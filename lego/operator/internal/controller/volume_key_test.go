@@ -18,12 +18,14 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -313,5 +315,182 @@ func TestEveryClusterSpecNamesTheDatastoreClass(t *testing.T) {
 				t.Fatalf("read replica storageClass = %v, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestEveryProjectedClaimOpensTheKeyGate (w4/m714): the passphrase gate
+// (DatastoreVolumeKeyReconciler.encrypts) must admit every claim the
+// Database and KeyValue reconcilers project onto the datastore class. Each
+// half is pinned alone — the class in
+// TestEveryClusterSpecNamesTheDatastoreClass, the gate's refusals in
+// TestVolumeKeyLeavesOtherClaimsAlone — but their agreement was not: a
+// projected claim the gate refuses mounts never, failing only at pod start
+// with no signal at plan or apply time. Every cell reads the class and the
+// labels from a real projection, builds the claim CNPG or the StatefulSet
+// controller would make for it, and runs the real gate and the real mint.
+// A new cluster kind or claim template must extend this table.
+func TestEveryProjectedClaimOpensTheKeyGate(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := appv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	scheme.AddKnownTypeWithName(cnpgClusterGVK, &unstructured.Unstructured{})
+
+	// projectCluster runs the real Cluster projection and returns the live
+	// spec exactly as the replica copier and CNPG read it.
+	projectCluster := func(t *testing.T, db *appv1alpha1.Database, p clusterParams) map[string]any {
+		t.Helper()
+		p.storageClass = testLUKSClass
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db).Build()
+		r := &DatabaseReconciler{Client: cl, Scheme: scheme}
+		cluster := &unstructured.Unstructured{}
+		cluster.SetGroupVersionKind(cnpgClusterGVK)
+		cluster.SetName(db.Name)
+		cluster.SetNamespace(db.Namespace)
+		if _, err := r.reconcileCluster(context.Background(), db, cluster, p); err != nil {
+			t.Fatal(err)
+		}
+		live := &unstructured.Unstructured{}
+		live.SetGroupVersionKind(cnpgClusterGVK)
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(db), live); err != nil {
+			t.Fatal(err)
+		}
+		spec, _, _ := unstructured.NestedMap(live.Object, "spec")
+		return spec
+	}
+
+	// claimLabels are the labels the projected Cluster carries onto its
+	// claims: CNPG propagates inheritedMetadata, and names the cluster.
+	claimLabels := func(t *testing.T, spec map[string]any, cluster string) map[string]string {
+		t.Helper()
+		inherited, _, _ := unstructured.NestedStringMap(spec, "inheritedMetadata", "labels")
+		if inherited[appv1alpha1.LabelComponent] != componentDatabase {
+			t.Fatalf("projected Cluster %s carries component %q, want %q — the key gate would mint nothing for its claims",
+				cluster, inherited[appv1alpha1.LabelComponent], componentDatabase)
+		}
+		labels := map[string]string{cnpgClusterLabel: cluster}
+		maps.Copy(labels, inherited)
+		return labels
+	}
+
+	type gateCell struct {
+		name       string
+		claim      string
+		labels     map[string]string
+		class      string
+		secretName string
+	}
+	var cells []gateCell
+
+	// A new database: reconcileCluster projects the primary.
+	{
+		db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-gate", Namespace: volumeKeyNS},
+			Spec: appv1alpha1.DatabaseSpec{Plan: "basic-256mb"}}
+		plan, gb := resolvePlan(db.Spec)
+		spec := projectCluster(t, db, clusterParams{name: db.Name, plan: plan, storageGB: gb,
+			dbname: "app", owner: "app", namespace: db.Namespace})
+		class, _, _ := unstructured.NestedString(spec, "storage", "storageClass")
+		cells = append(cells, gateCell{name: "postgres primary", claim: db.Name + "-1",
+			labels: claimLabels(t, spec, db.Name), class: class, secretName: volumeLUKSSecretName(db.Name + "-1")})
+
+		// A read replica: copied from the live primary spec, exactly as
+		// reconcileReadReplicas copies it — including the labels the key
+		// gate needs, which the bare-spec fixture never carried.
+		replica := readReplicaClusterSpec(db, "r1", spec, nil)
+		replicaName := appv1alpha1.ReadReplicaClusterName(db.Name, "r1")
+		replicaClass, _, _ := unstructured.NestedString(replica, "storage", "storageClass")
+		cells = append(cells, gateCell{name: "postgres read replica", claim: replicaName + "-1",
+			labels: claimLabels(t, replica, replicaName), class: replicaClass,
+			secretName: volumeLUKSSecretName(replicaName + "-1")})
+	}
+
+	// A restore to a new database: the recovered Cluster is a fresh
+	// projection with its own claims.
+	{
+		db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-gate-restore", Namespace: volumeKeyNS},
+			Spec: appv1alpha1.DatabaseSpec{Plan: "basic-256mb",
+				Recovery: &appv1alpha1.DatabaseRecovery{SourceDatabase: "dpg-gate"}}}
+		plan, gb := resolvePlan(db.Spec)
+		spec := projectCluster(t, db, clusterParams{name: db.Name, plan: plan, storageGB: gb,
+			dbname: "app", owner: "app", namespace: db.Namespace, store: &testStore, recovery: db.Spec.Recovery})
+		class, _, _ := unstructured.NestedString(spec, "storage", "storageClass")
+		cells = append(cells, gateCell{name: "postgres restore", claim: db.Name + "-1",
+			labels: claimLabels(t, spec, db.Name), class: class, secretName: volumeLUKSSecretName(db.Name + "-1")})
+	}
+
+	// A new Key Value: the claim template the StatefulSet is created with.
+	// The pre-mint names its Secret from keyValuePVCName, so the template
+	// must make exactly that claim on the datastore class with the labels
+	// the gate needs.
+	{
+		kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-gate", Namespace: volumeKeyNS},
+			Spec: appv1alpha1.KeyValueSpec{Name: "red-gate", Plan: "starter"}}
+		kvPlan, kvGB := resolveKVPlan(kv.Spec)
+		intent := keyValueIntentFor(kv, kvPlan, kvGB, "kv.example.test", false, false)
+		intent.storageClass = testLUKSClass
+		sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: kv.Name, Namespace: kv.Namespace}}
+		writeKeyValueStatefulSet(sts, kv, intent)
+		if len(sts.Spec.VolumeClaimTemplates) != 1 {
+			t.Fatalf("KeyValue projects %d claim templates, want 1", len(sts.Spec.VolumeClaimTemplates))
+		}
+		template := sts.Spec.VolumeClaimTemplates[0]
+		if want := keyValuePVCName(kv.Name); "data-"+sts.Name+"-0" != want {
+			t.Fatalf("claim template makes %q, want %q — the pre-minted Secret would name the wrong claim",
+				"data-"+sts.Name+"-0", want)
+		}
+		class := ""
+		if template.Spec.StorageClassName != nil {
+			class = *template.Spec.StorageClassName
+		}
+		cells = append(cells, gateCell{name: "keyvalue", claim: keyValuePVCName(kv.Name),
+			labels: template.Labels, class: class, secretName: volumeLUKSSecretName(keyValuePVCName(kv.Name))})
+	}
+
+	if len(cells) != 4 {
+		t.Fatalf("gate matrix covers %d projections, want 4 — a new cluster kind must extend this table", len(cells))
+	}
+	real := fake.NewClientBuilder().WithScheme(volumeKeyScheme(t)).Build()
+	gate := &DatastoreVolumeKeyReconciler{Client: real, SecretClient: real, StorageClass: testLUKSClass}
+	seen := map[string]bool{}
+	ran := 0
+	for _, cell := range cells {
+		pvc := &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: cell.claim, Namespace: volumeKeyNS,
+				UID: types.UID("uid-gate-" + cell.claim), Labels: cell.labels},
+			Spec: corev1.PersistentVolumeClaimSpec{StorageClassName: &cell.class},
+		}
+		if !gate.encrypts(pvc) {
+			t.Fatalf("%s: the gate refuses claim %s (class %q labels %v) the projection makes on %q",
+				cell.name, cell.claim, cell.class, cell.labels, testLUKSClass)
+		}
+		if cell.secretName != volumeLUKSSecretName(cell.claim) {
+			t.Fatalf("%s: Secret %q does not resolve from claim %q the way the CSI class templates it",
+				cell.name, cell.secretName, cell.claim)
+		}
+		if err := real.Create(context.Background(), pvc); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := gate.Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(pvc)}); err != nil {
+			t.Fatalf("%s: mint failed: %v", cell.name, err)
+		}
+		secret, ok := volumeKeySecret(t, real, cell.claim)
+		if !ok {
+			t.Fatalf("%s: no passphrase minted for the projected claim", cell.name)
+		}
+		passphrase := secret.StringData[luksPassphraseKey]
+		if len(passphrase) == 0 {
+			t.Fatalf("%s: minted Secret carries no passphrase", cell.name)
+		}
+		if seen[passphrase] {
+			t.Fatalf("%s shares a passphrase with another projection", cell.name)
+		}
+		seen[passphrase] = true
+		ran++
+	}
+	if ran != len(cells) {
+		t.Fatalf("gate matrix ran %d of %d cells", ran, len(cells))
 	}
 }
