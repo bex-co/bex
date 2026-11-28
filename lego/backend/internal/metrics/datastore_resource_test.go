@@ -372,3 +372,49 @@ func TestDatastorePercentageEndToEndOverHTTP(t *testing.T) {
 		t.Fatalf("KV memory percentage = %+v, %v, want 25%%", kvSeries, err)
 	}
 }
+
+// TestDatastoreAppMetricGuardsRunAuthzThenFiltersThenBackend: the datastore
+// App-metric verb judges guards in the service verb's order (window, then
+// authorization, then filter refusal, then the backend read). An unknown
+// resource with a garbage filter reads the authorization refusal (404/403),
+// never a 400 for the filter — like metricsInWindow reads an unknown app —
+// and a refused host/path/groupBy filter never reaches a backend, so a
+// failing store cannot turn the 400 into a backend error.
+func TestDatastoreAppMetricGuardsRunAuthzThenFiltersThenBackend(t *testing.T) {
+	const pgID = "dpg-c185th5c2rvvnhbguard"
+	svc := newService(nil, nil, sampleDatabase(pgID, false))
+	storeCalls := 0
+	svc.DatastoreResource = func(_ context.Context, _ DatastoreResourceRequest) ([]MetricSeries, error) {
+		storeCalls++
+		return nil, fmt.Errorf("store exploded")
+	}
+	ctx := context.Background()
+
+	// Authorization before filter validation: an unknown resource with a
+	// garbage statusCode must read the authorization refusal, not a 400.
+	if _, err := svc.datastoreAppMetric(ctx, MetricQuery{Metric: MetricCPU, StatusCodes: []string{"bogus"}}, "dpg-does-not-exist"); errors.Is(err, core.ErrBadRequest) ||
+		(!errors.Is(err, core.ErrNotFound) && !errors.Is(err, core.ErrForbidden)) {
+		t.Errorf("unknown datastore + garbage statusCode = %v, want the authorization refusal (not ErrBadRequest)", err)
+	}
+
+	// Filter validation before any backend: host, path and aggregateBy=host
+	// on a metric with no such axis 400 without calling the store, even
+	// though the wired store would fail.
+	for _, q := range []MetricQuery{
+		{Metric: MetricCPU, Hosts: []string{"example.com"}},
+		{Metric: MetricCPU, Paths: []string{"/api/*"}},
+		{Metric: MetricCPU, GroupBy: groupByHost},
+		{Metric: MetricMemory, Hosts: []string{"example.com"}, Paths: []string{"/api/*"}},
+	} {
+		if _, err := svc.datastoreAppMetric(ctx, q, pgID); !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("%+v = %v, want ErrBadRequest", q, err)
+		}
+	}
+	// An invalid statusCode on a known resource still 400s.
+	if _, err := svc.datastoreAppMetric(ctx, MetricQuery{Metric: MetricCPU, StatusCodes: []string{"bogus"}}, pgID); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("known datastore + garbage statusCode = %v, want ErrBadRequest", err)
+	}
+	if storeCalls != 0 {
+		t.Errorf("refused datastore filters reached the backend %d times, want 0", storeCalls)
+	}
+}

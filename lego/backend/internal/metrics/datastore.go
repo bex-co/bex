@@ -314,6 +314,44 @@ func logicalDiskCapacitySeries(resource string, storageGB int32, now time.Time) 
 	}}
 }
 
+// AuditVerbDatastoreMetrics is the verb datastore reads record. It is spelled
+// exactly as callerVerb derives it from the exported DatastoreMetrics verb:
+// the App-metric helper below reaches its authorization through handler
+// closures (REST/GraphQL/MCP), where callerVerb would record the closure's
+// name, so it names this verb through the ...As entry points instead (w21/093).
+const AuditVerbDatastoreMetrics = "metrics.DatastoreMetrics"
+
+// authorizeDatastoreResource authorizes the datastore (or service-disk)
+// resource without reading any metric series, so datastoreAppMetric can judge
+// authorization before filter validation like metricsInWindow judges the App
+// before judging its filters. It mirrors DatastoreMetrics' authorization
+// switch exactly (including the service branch answering against the App with
+// no deleting check, and the unknown-kind bare-authorize fallback), naming
+// AuditVerbDatastoreMetrics through the ...As entry points so the recorded
+// verb matches the one DatastoreMetrics derives; DatastoreMetrics keeps its
+// own switch because it also resolves the operational identities it measures.
+func (s *Service) authorizeDatastoreResource(ctx context.Context, kind, resource string) error {
+	switch kind {
+	case DatastoreDatabase:
+		db, err := s.AuthorizeDatabaseAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
+		if err != nil {
+			return err
+		}
+		return core.NotFoundIfDeleting(db)
+	case DatastoreKeyValue:
+		kv, err := s.AuthorizeKeyValueAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
+		if err != nil {
+			return err
+		}
+		return core.NotFoundIfDeleting(kv)
+	case DatastoreService:
+		_, err := s.AuthorizeAppAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
+		return err
+	default:
+		return s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity)
+	}
+}
+
 // DatastoreMetrics is the disk/db_connections/replication_lag/kv/cpu/memory
 // read, plus Render's database-activity and disk graphs (w7/m430) — the
 // Database/KeyValue-scoped sibling of Metrics. It fails with core.ErrNotFound
