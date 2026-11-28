@@ -27,78 +27,131 @@ type ErrorShape = {
   graphQLErrors?: unknown;
 };
 
+type SettledOutcome = Pick<
+  DeployActionError,
+  "delivery" | "refreshRequired" | "retry"
+>;
+
+/** A refused send: the server answered, so nothing may have committed. */
+const REJECTED_FINAL: SettledOutcome = {
+  delivery: "rejected_by_server",
+  refreshRequired: false,
+  retry: "none",
+};
+
+/** A refused send the caller's history may already contradict: refresh first. */
+const REJECTED_STALE: SettledOutcome = {
+  delivery: "rejected_by_server",
+  refreshRequired: true,
+  retry: "after_refresh",
+};
+
+type CodeRule = {
+  code: DeployActionErrorCode;
+  statuses?: readonly number[];
+  /** Matches status >= this when set (the 5xx family). */
+  statusAtLeast?: number;
+  /** Lower-cased message fragments. */
+  fragments?: readonly string[];
+  /** Error names (e.g. the DOM abort). */
+  names?: readonly string[];
+  /**
+   * Fixed outcome for a code the server settled. When absent the send may
+   * still be in flight, so the transport's delivery decides the outcome.
+   */
+  outcome?: SettledOutcome;
+};
+
+/**
+ * First match wins: the row order is the precedence. A status or message
+ * matching several rows takes the earlier code, and the last row is the
+ * catch-all for shapes nothing names.
+ */
+const CODE_RULES: readonly CodeRule[] = [
+  {
+    code: "forbidden",
+    statuses: [401, 403],
+    fragments: ["unauthorized", "forbidden"],
+    outcome: REJECTED_FINAL,
+  },
+  {
+    code: "conflict",
+    statuses: [409],
+    fragments: ["conflict", "already terminal"],
+    outcome: REJECTED_STALE,
+  },
+  {
+    code: "not_found",
+    statuses: [404],
+    fragments: ["not found"],
+    outcome: REJECTED_STALE,
+  },
+  {
+    code: "invalid_request",
+    statuses: [400],
+    fragments: ["bad request"],
+    outcome: REJECTED_FINAL,
+  },
+  {
+    code: "timeout",
+    fragments: ["timeout", "timed out"],
+    names: ["AbortError"],
+  },
+  {
+    code: "unavailable",
+    statuses: [503, 429],
+    statusAtLeast: 500,
+  },
+  { code: "network" },
+];
+
+function matchRule(
+  status: number | undefined,
+  lower: string,
+  name: string,
+): CodeRule {
+  for (const rule of CODE_RULES) {
+    if (
+      (status !== undefined && rule.statuses?.includes(status)) ||
+      (status !== undefined &&
+        rule.statusAtLeast !== undefined &&
+        status >= rule.statusAtLeast) ||
+      rule.fragments?.some((fragment) => lower.includes(fragment)) ||
+      (name !== "" && rule.names?.includes(name))
+    ) {
+      return rule;
+    }
+  }
+  // Unreachable: the catch-all row matches everything.
+  return CODE_RULES[CODE_RULES.length - 1];
+}
+
+function inFlightOutcome(delivery: MutationDelivery): SettledOutcome {
+  if (delivery === "possibly_sent") {
+    return {
+      delivery: "possibly_committed",
+      refreshRequired: true,
+      retry: "after_refresh",
+    };
+  }
+  return { delivery: "not_sent", refreshRequired: false, retry: "safe" };
+}
+
 export function mapDeployActionError(error: unknown): DeployActionError {
   const failure = error instanceof DeployMutationFailure ? error : undefined;
   const source = failure?.cause ?? error;
   const delivery: MutationDelivery = failure?.delivery ?? "possibly_sent";
   const message =
     errorMessage(source) || failure?.message || "Deploy action failed.";
-  const status = errorStatus(source);
-  const lower = message.toLowerCase();
-
-  let code: DeployActionErrorCode;
-  if (
-    status === 401 ||
-    status === 403 ||
-    lower.includes("unauthorized") ||
-    lower.includes("forbidden")
-  ) {
-    code = "forbidden";
-  } else if (
-    status === 409 ||
-    lower.includes("conflict") ||
-    lower.includes("already terminal")
-  ) {
-    code = "conflict";
-  } else if (status === 404 || lower.includes("not found")) code = "not_found";
-  else if (status === 400 || lower.includes("bad request"))
-    code = "invalid_request";
-  else if (
-    lower.includes("timeout") ||
-    lower.includes("timed out") ||
-    errorName(source) === "AbortError"
-  ) {
-    code = "timeout";
-  } else if (
-    status === 503 ||
-    status === 429 ||
-    (status !== undefined && status >= 500)
-  ) {
-    code = "unavailable";
-  } else {
-    code = "network";
-  }
-
-  const deterministic =
-    code === "forbidden" ||
-    code === "conflict" ||
-    code === "not_found" ||
-    code === "invalid_request";
-  if (deterministic) {
-    return {
-      code,
-      message,
-      delivery: "rejected_by_server",
-      refreshRequired: code === "conflict" || code === "not_found",
-      retry:
-        code === "conflict" || code === "not_found" ? "after_refresh" : "none",
-    };
-  }
-  if (delivery === "possibly_sent") {
-    return {
-      code,
-      message,
-      delivery: "possibly_committed",
-      refreshRequired: true,
-      retry: "after_refresh",
-    };
-  }
+  const rule = matchRule(
+    errorStatus(source),
+    message.toLowerCase(),
+    errorName(source),
+  );
   return {
-    code,
+    code: rule.code,
     message,
-    delivery: "not_sent",
-    refreshRequired: false,
-    retry: "safe",
+    ...(rule.outcome ?? inFlightOutcome(delivery)),
   };
 }
 
