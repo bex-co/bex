@@ -18,12 +18,14 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -272,6 +274,68 @@ func TestVolumeKeyAddsTheClaimToAPreMintedKeyValueSecret(t *testing.T) {
 	}
 	if len(after.OwnerReferences) != 2 || !uids[kv.UID] || !uids[pvc.UID] {
 		t.Fatalf("owners = %+v, want the KeyValue and the claim", after.OwnerReferences)
+	}
+}
+
+// A read replica's Cluster carries the primary's class and inherited
+// identity, so its claims mint passphrases and its pods join the workspace
+// and region NetworkPolicies: readReplicaClusterSpec copies both from the
+// primary's live spec, which reconcileCluster stamps. The stamp is the only
+// source — a replica projected from an unstamped primary carries no identity
+// and its claims match nothing, as does any claim when the configured class
+// moves away.
+func TestReadReplicaClusterCarriesTheClassAndIdentity(t *testing.T) {
+	identity := map[string]string{
+		appv1alpha1.LabelComponent: componentDatabase,
+		labelWorkspace:             "ws-r",
+		labelEnvironment:           "env-r",
+		labelRegion:                "oregon",
+	}
+	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-r", Namespace: volumeKeyNS}}
+	plan, gb := resolvePlan(appv1alpha1.DatabaseSpec{Plan: "basic-4gb"})
+	primary := cnpgClusterSpec(clusterParams{name: db.Name, plan: plan, storageGB: gb,
+		dbname: "d", owner: "d_user", namespace: volumeKeyNS, storageClass: testLUKSClass})
+	replicaName := appv1alpha1.ReadReplicaClusterName(db.Name, "a")
+	for _, tc := range []struct {
+		name            string
+		stamped         bool
+		configuredClass string
+		wantMint        bool
+	}{
+		{"stamped primary on the datastore class", true, testLUKSClass, true},
+		{"stamped primary after the configured class moves", true, "another-class", false},
+		{"unstamped primary on the datastore class", false, testLUKSClass, false},
+		{"unstamped primary after the configured class moves", false, "another-class", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := runtime.DeepCopyJSONValue(primary).(map[string]any)
+			if tc.stamped {
+				if err := unstructured.SetNestedStringMap(spec, identity, "inheritedMetadata", "labels"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			replica := readReplicaClusterSpec(db, "a", spec, nil)
+			if got, _, _ := unstructured.NestedString(replica, "storage", "storageClass"); got != testLUKSClass {
+				t.Errorf("replica storageClass = %q, want %q: its volumes would leave the datastore class", got, testLUKSClass)
+			}
+			gotLabels, _, _ := unstructured.NestedStringMap(replica, "inheritedMetadata", "labels")
+			if tc.stamped && !maps.Equal(gotLabels, identity) {
+				t.Errorf("replica inheritedMetadata.labels = %v, want %v", gotLabels, identity)
+			}
+			if !tc.stamped && len(gotLabels) != 0 {
+				t.Errorf("replica of an unstamped primary carries labels %v, want none: identity follows the primary's stamp", gotLabels)
+			}
+			labels := map[string]string{cnpgClusterLabel: replicaName}
+			maps.Copy(labels, gotLabels)
+			claim := &corev1.PersistentVolumeClaim{
+				ObjectMeta: metav1.ObjectMeta{Name: replicaName + "-1", Namespace: volumeKeyNS, Labels: labels},
+				Spec:       corev1.PersistentVolumeClaimSpec{StorageClassName: new(testLUKSClass)},
+			}
+			r := &DatastoreVolumeKeyReconciler{StorageClass: tc.configuredClass}
+			if got := r.encrypts(claim); got != tc.wantMint {
+				t.Errorf("encrypts(replica claim) = %t, want %t: the replica's volumes mount iff the class and identity agree", got, tc.wantMint)
+			}
+		})
 	}
 }
 
