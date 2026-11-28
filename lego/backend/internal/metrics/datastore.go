@@ -314,6 +314,36 @@ func logicalDiskCapacitySeries(resource string, storageGB int32, now time.Time) 
 	}}
 }
 
+// authorizeDatastoreResource authorizes the datastore (or service-disk)
+// resource without reading any metric series, so datastoreAppMetric can judge
+// authorization before filter validation like metricsInWindow judges the App
+// before judging its filters. It mirrors DatastoreMetrics' authorization
+// switch exactly (including the service branch answering against the App with
+// no deleting check, and the unknown-kind bare-authorize fallback);
+// DatastoreMetrics keeps its own switch because it also resolves the
+// operational identities it measures.
+func (s *Service) authorizeDatastoreResource(ctx context.Context, kind, resource string) error {
+	switch kind {
+	case DatastoreDatabase:
+		db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, resource)
+		if err != nil {
+			return err
+		}
+		return core.NotFoundIfDeleting(db)
+	case DatastoreKeyValue:
+		kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, resource)
+		if err != nil {
+			return err
+		}
+		return core.NotFoundIfDeleting(kv)
+	case DatastoreService:
+		_, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, resource)
+		return err
+	default:
+		return s.Authorize(ctx, core.RelCanViewActivity)
+	}
+}
+
 // DatastoreMetrics is the disk/db_connections/replication_lag/kv/cpu/memory
 // read, plus Render's database-activity and disk graphs (w7/m430) — the
 // Database/KeyValue-scoped sibling of Metrics. It fails with core.ErrNotFound

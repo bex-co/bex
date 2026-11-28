@@ -180,19 +180,38 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 // aggregation apply to its per-instance series identically to a service's.
 func (s *Service) datastoreAppMetric(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
 	kind := datastoreKindFor(resource)
-	if err := checkCPUAggregation(q.Metric, q.CPUAggregation); err != nil {
+	// Window first, like Metrics: an over-window request 400s before
+	// anything names the resource or judges a filter.
+	if err := s.checkWindow(q.Start, q.End); err != nil {
+		return nil, err
+	}
+	// Authorization before filter validation, like metricsInWindow
+	// authorizes the App before judging its filters: an unauthorized caller
+	// reads 403/404, never a 400 for a filter.
+	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
 		return nil, err
 	}
 	// No datastore metric has a per-request status axis, so any statusCode
 	// filter is refused before any store — like the service read's refusal.
 	// Validation lives here (not in DatastoreMetrics) because StatusCodes are
-	// dropped when building the DatastoreMetricQuery below.
+	// dropped when building the DatastoreMetricQuery below. Host/path and
+	// aggregateBy=host are judged here too, for the same reason: a refused
+	// filter must never cost a backend read or mask into a backend error.
 	statusCodes, err := normalizeStatusCodeFilters(q.StatusCodes)
 	if err != nil {
 		return nil, err
 	}
 	if len(statusCodes) > 0 {
 		return nil, fmt.Errorf("%w: statusCode filters apply only to http_requests and http_latency", core.ErrBadRequest)
+	}
+	if len(q.Hosts) > 0 || len(q.Paths) > 0 {
+		return nil, fmt.Errorf("%w: host/path filters apply only to http_requests and http_latency", core.ErrBadRequest)
+	}
+	if err := checkCPUAggregation(q.Metric, q.CPUAggregation); err != nil {
+		return nil, err
+	}
+	if q.GroupBy == groupByHost && q.Metric != MetricHTTPRequests {
+		return nil, fmt.Errorf("%w: aggregateBy=host applies only to http_requests", core.ErrBadRequest)
 	}
 	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: q.Metric,
@@ -202,12 +221,6 @@ func (s *Service) datastoreAppMetric(ctx context.Context, q MetricQuery, resourc
 	})
 	if err != nil {
 		return nil, err
-	}
-	if len(q.Hosts) > 0 || len(q.Paths) > 0 {
-		return nil, fmt.Errorf("%w: host/path filters apply only to http_requests and http_latency", core.ErrBadRequest)
-	}
-	if q.GroupBy == groupByHost && q.Metric != MetricHTTPRequests {
-		return nil, fmt.Errorf("%w: aggregateBy=host applies only to http_requests", core.ErrBadRequest)
 	}
 	q.App = resource
 	return applyInstanceSelection(q, series, nil)
