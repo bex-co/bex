@@ -1263,6 +1263,38 @@ export const ROUTE_SKELETON_MANIFEST = {
     owner: "routes/build-sources_.$buildSourceId.builds.index.tsx",
     destination: "/build-sources/$buildSourceId/ or its build's page",
   },
+  // Render's repository picker and project-scoped create URLs (w3/148).
+  "/select-repo": {
+    kind: "redirect",
+    owner: "routes/select-repo.tsx",
+    destination: "create page for ?type= (or /web/new)",
+  },
+  "/project/$projectId/environment/$environmentId/select-repo": {
+    kind: "redirect",
+    owner:
+      "routes/project.$projectId_.environment.$environmentId.select-repo.tsx",
+    destination: "environment create page for ?type= (or its chooser)",
+  },
+  "/project/$projectId/$serviceTypeSlug/new": {
+    kind: "redirect",
+    owner: "routes/project.$projectId_.$serviceTypeSlug.new.tsx",
+    destination: "create page for the slug with ?projectId",
+  },
+  "/project/$projectId/new/database": {
+    kind: "redirect",
+    owner: "routes/project.$projectId_.new.database.tsx",
+    destination: "/new/database?projectId=$projectId",
+  },
+  "/project/$projectId/new/redis": {
+    kind: "redirect",
+    owner: "routes/project.$projectId_.new.redis.tsx",
+    destination: "/new/redis?projectId=$projectId",
+  },
+  "/project/$projectId/sandbox-group/new": {
+    kind: "redirect",
+    owner: "routes/project.$projectId_.sandbox-group.new.tsx",
+    destination: "/?new=sandbox-group&projectId=$projectId",
+  },
 } satisfies { [Path in RoutePath]: RouteSkeletonDisposition };
 
 export type RouteSkeletonManifest = typeof ROUTE_SKELETON_MANIFEST;

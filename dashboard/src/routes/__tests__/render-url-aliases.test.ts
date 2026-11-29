@@ -19,6 +19,12 @@ import { Route as SpendLimit } from "../settings_.spend-limit";
 import { Route as Jules } from "../jules";
 import { Route as ResourceAlias } from "../resource.$";
 import { Route as BuildSourceBuilds } from "../build-sources_.$buildSourceId.builds.index";
+import { Route as SelectRepo } from "../select-repo";
+import { Route as EnvironmentSelectRepo } from "../project.$projectId_.environment.$environmentId.select-repo";
+import { Route as ProjectSlugNew } from "../project.$projectId_.$serviceTypeSlug.new";
+import { Route as ProjectNewDatabase } from "../project.$projectId_.new.database";
+import { Route as ProjectNewRedis } from "../project.$projectId_.new.redis";
+import { Route as ProjectSandboxGroupNew } from "../project.$projectId_.sandbox-group.new";
 
 // w3/m705: Render's resource and create URLs open bex's pages. The real alias
 // routes' beforeLoad runs in a router of their own; every landing is one
@@ -43,6 +49,24 @@ const ALIASES: Array<[string, AnyRoute]> = [
     "/build-sources/$buildSourceId/builds/",
     BuildSourceBuilds as unknown as AnyRoute,
   ],
+  ["/select-repo", SelectRepo as unknown as AnyRoute],
+  [
+    "/project/$projectId/environment/$environmentId/select-repo",
+    EnvironmentSelectRepo as unknown as AnyRoute,
+  ],
+  [
+    "/project/$projectId/$serviceTypeSlug/new",
+    ProjectSlugNew as unknown as AnyRoute,
+  ],
+  [
+    "/project/$projectId/new/database",
+    ProjectNewDatabase as unknown as AnyRoute,
+  ],
+  ["/project/$projectId/new/redis", ProjectNewRedis as unknown as AnyRoute],
+  [
+    "/project/$projectId/sandbox-group/new",
+    ProjectSandboxGroupNew as unknown as AnyRoute,
+  ],
 ];
 
 const LITERALS = [
@@ -52,10 +76,15 @@ const LITERALS = [
   "/new/project",
   "/new/workspace",
   "/web/new",
+  "/pserv/new",
   "/worker/new",
+  "/cron/new",
+  "/static/new",
   "/blueprint/new",
   "/env-groups",
   "/env-groups/$groupId",
+  "/project/$projectId/environment/$environmentId/new",
+  "/project/$projectId/environment/$environmentId/$serviceTypeSlug/new",
 ];
 
 async function land(href: string) {
@@ -181,6 +210,56 @@ describe("Render's resource and create URLs (w3/m705)", () => {
     [
       "/build-sources/bds-x/builds?build=bld-y",
       "/build-sources/bds-x/builds/bld-y",
+    ],
+    // Render's repository picker and project-scoped create URLs (w3/148).
+    ["/select-repo", "/web/new"],
+    [
+      "/select-repo?type=blueprint&repo=https%3A%2F%2Fgithub.com%2Fa%2Fb",
+      "/blueprint/new?type=blueprint&repo=https%3A%2F%2Fgithub.com%2Fa%2Fb",
+    ],
+    ["/select-repo?type=worker&ref=docs#h", "/worker/new?type=worker&ref=docs#h"],
+    ["/select-repo?type=static", "/static/new?type=static"],
+    ["/select-repo?type=cron", "/cron/new?type=cron"],
+    ["/select-repo?type=pserv", "/pserv/new?type=pserv"],
+    ["/select-repo?type=workflow&ref=1", "/web/new?type=workflow&ref=1"],
+    [
+      "/project/prj-1/environment/evm-2/select-repo?type=web&ref=docs#h",
+      "/project/prj-1/environment/evm-2/web/new?type=web&ref=docs#h",
+    ],
+    [
+      "/project/prj-1/environment/evm-2/select-repo?type=blueprint&repo=https%3A%2F%2Fgithub.com%2Fa%2Fb",
+      "/blueprint/new?type=blueprint&repo=https%3A%2F%2Fgithub.com%2Fa%2Fb",
+    ],
+    [
+      "/project/prj-1/environment/evm-2/select-repo",
+      "/project/prj-1/environment/evm-2/new",
+    ],
+    [
+      "/project/prj-1/environment/evm-2/select-repo?type=workflow",
+      "/project/prj-1/environment/evm-2/new?type=workflow",
+    ],
+    ["/project/prj-1/web/new", "/web/new?projectId=prj-1"],
+    [
+      "/project/prj-1/WEB/new?projectId=prj-other&ref=docs#h",
+      "/web/new?projectId=prj-1&ref=docs#h",
+    ],
+    [
+      "/project/prj-1/background-worker/new",
+      "/worker/new?projectId=prj-1",
+    ],
+    ["/project/prj-1/postgres/new", "/new/database?projectId=prj-1"],
+    ["/project/prj-1/kv/new", "/new/redis?projectId=prj-1"],
+    ["/project/prj-1/blueprint/new?ref=1", "/blueprint/new?ref=1"],
+    ["/project/prj-1/env-group/new", "/new/env-group"],
+    ["/project/prj-1/bogus/new?ref=1", "/web/new?projectId=prj-1&ref=1"],
+    [
+      "/project/prj-1/new/database?ref=docs#h",
+      "/new/database?projectId=prj-1&ref=docs#h",
+    ],
+    ["/project/prj-1/new/redis?ref=docs", "/new/redis?projectId=prj-1&ref=docs"],
+    [
+      "/project/prj-1/sandbox-group/new?new=project&ref=docs#h",
+      "/?new=sandbox-group&projectId=prj-1&ref=docs#h",
     ],
   ])("opens %s at %s", async (from, to) => {
     expect(await landing(from)).toBe(to);

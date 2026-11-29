@@ -49,6 +49,8 @@ export function RecoveryPanel({
   id,
   databaseName,
   backupsEnabled,
+  initialRestoreOpen = false,
+  onRestoreClose,
 }: {
   id: string;
   /**
@@ -62,6 +64,15 @@ export function RecoveryPanel({
    * skeleton takes the shape the panel resolves to.
    */
   backupsEnabled?: boolean | null;
+  /**
+   * Open the restore-to-new-instance dialog on arrival (Render's
+   * `/d/<id>/recovery/new/database`, w3/148), once the database's recovery
+   * window is established.
+   */
+  initialRestoreOpen?: boolean;
+  /** Called when the restore dialog closes, so a URL-owned `?restore=true`
+   *  clears itself. */
+  onRestoreClose?: () => void;
 }) {
   const { t } = useTranslations();
   const navigate = useNavigate();
@@ -85,12 +96,19 @@ export function RecoveryPanel({
     : exportInProgress
       ? t("databases.recoveryExportInProgress")
       : undefined;
-  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoreOpen, setRestoreOpen] = useState(initialRestoreOpen);
+  const [prevInitialRestoreOpen, setPrevInitialRestoreOpen] =
+    useState(initialRestoreOpen);
+  if (initialRestoreOpen !== prevInitialRestoreOpen) {
+    setPrevInitialRestoreOpen(initialRestoreOpen);
+    if (initialRestoreOpen) setRestoreOpen(true);
+  }
   const [newName, setNewName] = useState("");
   const [targetTime, setTargetTime] = useState("");
   // Sampled when the dialog opens: the picker's upper bound is ten minutes
-  // before that moment (w7/m453).
-  const [openedAtMs, setOpenedAtMs] = useState(0);
+  // before that moment (w7/m453). Seeded on mount so a URL-opened restore
+  // dialog (`/d/<id>/recovery/new/database`) already has a valid upper bound.
+  const [openedAtMs, setOpenedAtMs] = useState(() => Date.now());
   const bounds = restoreBounds(info.earliestRecoveryTime, openedAtMs);
   const target = restoreTarget(targetTime, bounds);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -99,6 +117,15 @@ export function RecoveryPanel({
   );
   const canRestore = recoveryWindowEstablished && !error;
   const retention = retentionHint(info.retention, t);
+
+  function handleRestoreOpenChange(next: boolean) {
+    setRestoreOpen(next);
+    if (next) {
+      setOpenedAtMs(Date.now());
+    } else {
+      onRestoreClose?.();
+    }
+  }
 
   async function handleRestore() {
     if (!canRestore) return;
@@ -226,7 +253,10 @@ export function RecoveryPanel({
         )}
       </CardContent>
 
-      <Dialog open={restoreOpen && canRestore} onOpenChange={setRestoreOpen}>
+      <Dialog
+        open={restoreOpen && canRestore}
+        onOpenChange={handleRestoreOpenChange}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("databases.recoveryRestoreTitle")}</DialogTitle>
@@ -276,7 +306,10 @@ export function RecoveryPanel({
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setRestoreOpen(false)}>
+            <Button
+              variant="outline"
+              onClick={() => handleRestoreOpenChange(false)}
+            >
               {t("databases.deleteCancel")}
             </Button>
             <Button

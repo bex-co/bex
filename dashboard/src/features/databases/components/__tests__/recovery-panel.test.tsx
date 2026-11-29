@@ -151,6 +151,52 @@ describe("RecoveryPanel restore window", () => {
       screen.queryByText(/Backups aren't enabled for this plan/),
     ).not.toBeInTheDocument();
   });
+
+  // Render's `/d/<id>/recovery/new/database` lands on Recovery with
+  // `?restore=true` (w3/148): opens the dialog automatically once the window
+  // is established, with a valid upper bound, and notifies on close.
+  it("opens the restore dialog on arrival when initialRestoreOpen is set", async () => {
+    const openedAt = Date.parse("2026-07-14T12:00:00Z");
+    const now = vi.spyOn(Date, "now").mockReturnValue(openedAt);
+    const onRestoreClose = vi.fn();
+    try {
+      const user = userEvent.setup();
+      render(
+        <RecoveryPanel
+          id="dpg-source"
+          initialRestoreOpen
+          onRestoreClose={onRestoreClose}
+        />,
+      );
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(screen.getByLabelText(/Point in time/)).toHaveAttribute(
+        "max",
+        toLocalInput(openedAt - 10 * 60 * 1000),
+      );
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(onRestoreClose).toHaveBeenCalledTimes(1);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("does not open the restore dialog on arrival when no recovery window exists", () => {
+    state.info = {
+      enabled: true,
+      earliestRecoveryTime: null,
+      latestRecoveryTime: null,
+      backups: [],
+      retention: null,
+    };
+    render(<RecoveryPanel id="dpg-source" initialRestoreOpen />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Restore becomes available once the first recoverability point is established.",
+      ),
+    ).toBeInTheDocument();
+  });
 });
 
 // w7/m453: the picker offers exactly the window bex-api allows: from the

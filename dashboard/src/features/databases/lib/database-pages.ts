@@ -53,7 +53,7 @@ export interface DatabaseSubpathLanding {
   /** The section to scroll to, unless the link carries a hash of its own. */
   hash?: string;
   /** Search keys the landing sets over the link's own query. */
-  search?: { range: RangePresetID };
+  search?: { range: RangePresetID } | { restore: true };
 }
 
 /**
@@ -62,21 +62,27 @@ export interface DatabaseSubpathLanding {
  * with `/plan` on Render too; `/high-availability-upgrade`, which a primary's
  * Render also sends to `/plan`, lands on Plan's High Availability card;
  * `/metrics/<period>` is Render's other Metrics route, on the window its
- * period table maps the period to (w3/m707). Anything else lands on Info, as
- * Render's `*` route shows Info. `/version-upgrade` is a page of its own
- * since w3/m676.
+ * period table maps the period to (w3/m707); `/recovery/new/database` opens
+ * the Recovery page's restore-to-new-instance dialog (w3/148). Anything else
+ * lands on Info, as Render's `*` route shows Info. `/version-upgrade` is a
+ * page of its own since w3/m676.
  */
 export function databaseSubpathLanding(
   splat: string | undefined,
 ): DatabaseSubpathLanding {
-  const [first, period] = splatParts(splat);
+  const parts = splatParts(splat);
+  const [first, second, third] = parts;
   switch (first) {
     case "upgrade":
       return { page: "/plan" };
     case "high-availability-upgrade":
       return { page: "/plan", hash: "high-availability" };
     case "metrics":
-      return { page: "/metrics", search: metricsPeriodSearch(period) };
+      return { page: "/metrics", search: metricsPeriodSearch(second) };
+    case "recovery":
+      return parts.length === 3 && second === "new" && third === "database"
+        ? { page: "/recovery", search: { restore: true } }
+        : { page: null };
     default:
       return { page: null };
   }

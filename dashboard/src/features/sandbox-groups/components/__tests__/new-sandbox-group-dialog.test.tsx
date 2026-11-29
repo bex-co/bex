@@ -630,5 +630,52 @@ describe("NewSandboxGroupDialog", () => {
         await screen.findByRole("combobox", { name: "Environment" }),
       ).toHaveTextContent("No environment");
     });
+
+    // Render's `/project/<id>/sandbox-group/new` (w3/148).
+    it("preselects the project's lone unprotected environment and lets the user clear it", async () => {
+      readEnvironments(environment("evm-prod", "Production"));
+      const user = userEvent.setup();
+      render(
+        <NewSandboxGroupDialog
+          open
+          onOpenChange={onOpenChange}
+          initialProjectId="prj-shop"
+        />,
+      );
+      const select = screen.getByRole("combobox", { name: "Environment" });
+      expect(select).toHaveTextContent("Shop / Production");
+
+      // Clearing back to No environment is respected, never overwritten.
+      await user.click(select);
+      await user.click(screen.getByRole("option", { name: "No environment" }));
+      expect(select).toHaveTextContent("No environment");
+    });
+
+    it("does not guess an environment when the project has more than one or its lone one is restricted", () => {
+      readEnvironments(...SHOP);
+      const { rerender } = render(
+        <NewSandboxGroupDialog
+          open
+          onOpenChange={onOpenChange}
+          initialProjectId="prj-shop"
+        />,
+      );
+      expect(
+        screen.getByRole("combobox", { name: "Environment" }),
+      ).toHaveTextContent("No environment");
+
+      placement.restrictsProtected = true;
+      readEnvironments(environment("evm-prod", "Production", "protected"));
+      rerender(
+        <NewSandboxGroupDialog
+          open
+          onOpenChange={onOpenChange}
+          initialProjectId="prj-shop"
+        />,
+      );
+      expect(
+        screen.getByRole("combobox", { name: "Environment" }),
+      ).toHaveTextContent("No environment");
+    });
   });
 });

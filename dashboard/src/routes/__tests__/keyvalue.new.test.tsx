@@ -240,6 +240,18 @@ describe("NewKeyValuePage", () => {
     );
   });
 
+  // Render's `/project/<id>/new/redis` (w3/148): project chosen, environment
+  // left for the user to pick.
+  it("opens with a project chosen when only initialProjectId is given", async () => {
+    renderPage({ initialProjectId: "prj-1" });
+    expect(
+      await screen.findByRole("combobox", { name: "Project" }),
+    ).toHaveTextContent("Commerce");
+    expect(
+      screen.getByRole("combobox", { name: "Environment" }),
+    ).toHaveTextContent("No environment");
+  });
+
   it("does not force persistence off on the Free plan — it defaults durable and stays editable (w6/m127)", async () => {
     const user = userEvent.setup();
     renderPage();

@@ -5,7 +5,10 @@ import { Route as BuildSourcesRoute } from "../build-sources";
 import { Route as BuildSourcesNewRoute } from "../build-sources_.new";
 import { Route as BuildSourceBuildsRoute } from "../build-sources_.$buildSourceId.builds.index";
 import { Route as DatabaseIndexRoute } from "../databases.$databaseId.index";
+import { Route as DatabaseRecoveryRoute } from "../databases.$databaseId.recovery";
 import { Route as EnvGroupsRoute } from "../env-groups";
+import { Route as NewDatabaseRoute } from "../new.database";
+import { Route as NewRedisRoute } from "../new.redis";
 import { Route as OrganizationWorkspacesRoute } from "../org.$orgId.workspaces";
 import { Route as DatabaseLogsRoute } from "../databases.$databaseId.logs";
 import { Route as DatabaseMetricsRoute } from "../databases.$databaseId.metrics";
@@ -174,6 +177,44 @@ describe.each([
     { range: "4h", rangeStart: "x", text: "boom" },
     { ...NO_METRICS_RANGE, range: "4h" },
   ],
+  // Render's `/d/<id>/recovery/new/database` lands with `?restore=true` (w3/148).
+  [
+    "/databases/$databaseId/recovery",
+    DatabaseRecoveryRoute,
+    { restore: "true", extra: 1 },
+    { restore: true },
+  ],
+  [
+    "/databases/$databaseId/recovery",
+    DatabaseRecoveryRoute,
+    { restore: 1 },
+    { restore: undefined },
+  ],
+  // Project-scoped datastore creates pass `?projectId=` (w3/148).
+  [
+    "/new/database",
+    NewDatabaseRoute,
+    { projectId: " prj-1 ", extra: "x" },
+    { projectId: "prj-1" },
+  ],
+  [
+    "/new/database",
+    NewDatabaseRoute,
+    { projectId: "  " },
+    { projectId: undefined },
+  ],
+  [
+    "/new/redis",
+    NewRedisRoute,
+    { projectId: "prj-2" },
+    { projectId: "prj-2" },
+  ],
+  [
+    "/new/redis",
+    NewRedisRoute,
+    { projectId: 42 },
+    { projectId: undefined },
+  ],
   // w3/m705: the create dialogs Render's URLs open.
   ["/env-groups", EnvGroupsRoute, { new: "env-group" }, { new: "env-group" }],
   ["/env-groups", EnvGroupsRoute, { new: "project" }, { new: undefined }],
@@ -204,39 +245,46 @@ describe.each([
   [
     "/",
     IndexRoute,
-    { new: "bogus", environmentId: "evm-1" },
-    { new: undefined, environmentId: undefined },
+    { new: "bogus", projectId: "prj-1", environmentId: "evm-1" },
+    { new: undefined, projectId: undefined, environmentId: undefined },
   ],
   [
     "/services/",
     ServicesIndexRoute,
-    { new: "bogus", environmentId: "evm-1" },
-    { new: undefined, environmentId: undefined },
+    { new: "bogus", projectId: "prj-1", environmentId: "evm-1" },
+    { new: undefined, projectId: undefined, environmentId: undefined },
   ],
   [
     "/$",
     SplatRoute,
-    { new: "bogus", environmentId: "evm-1" },
-    { new: undefined, environmentId: undefined },
+    { new: "bogus", projectId: "prj-1", environmentId: "evm-1" },
+    { new: undefined, projectId: undefined, environmentId: undefined },
   ],
   // The three create dialogs the overview owns in its URL (w1/m45, w22/m311).
   [
     "/",
     IndexRoute,
     { new: "database" },
-    { new: "database", environmentId: undefined },
+    { new: "database", projectId: undefined, environmentId: undefined },
   ],
   [
     "/",
     IndexRoute,
-    { new: "project", environmentId: "evm-1" },
-    { new: "project", environmentId: undefined },
+    { new: "project", projectId: "prj-1", environmentId: "evm-1" },
+    { new: "project", projectId: undefined, environmentId: undefined },
   ],
   [
     "/",
     IndexRoute,
     { new: "sandbox-group" },
-    { new: "sandbox-group", environmentId: undefined },
+    { new: "sandbox-group", projectId: undefined, environmentId: undefined },
+  ],
+  // A project's sandbox group create URL carries `projectId` (w3/148).
+  [
+    "/",
+    IndexRoute,
+    { new: "sandbox-group", projectId: " prj-1 " },
+    { new: "sandbox-group", projectId: "prj-1", environmentId: undefined },
   ],
   // An environment's sandbox group create URL chooses the dialog's
   // environment (w1/m684), in its canonical spelling.
@@ -244,7 +292,11 @@ describe.each([
     "/",
     IndexRoute,
     { new: "sandbox-group", environmentId: "env-0123456789abcdefghij" },
-    { new: "sandbox-group", environmentId: "evm-0123456789abcdefghij" },
+    {
+      new: "sandbox-group",
+      projectId: undefined,
+      environmentId: "evm-0123456789abcdefghij",
+    },
   ],
   [
     "/workspace/settings",

@@ -510,6 +510,18 @@ describe("NewDatabasePage", () => {
     );
   });
 
+  // Render's `/project/<id>/new/database` (w3/148): project chosen, environment
+  // left for the user to pick.
+  it("opens with a project chosen when only initialProjectId is given", async () => {
+    renderPage({ initialProjectId: "prj-1" });
+    expect(
+      await screen.findByRole("combobox", { name: "Project" }),
+    ).toHaveTextContent("Commerce");
+    expect(
+      screen.getByRole("combobox", { name: "Environment" }),
+    ).toHaveTextContent("No environment");
+  });
+
   // w4/156: the plans state their price at the point of choice, and the action
   // bar repeats the selected plan's, as on Render.
   it("prices each plan and summarizes the selected one in the action bar", async () => {

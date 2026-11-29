@@ -11,6 +11,7 @@ import {
 import { Route as IndexRoute } from "../databases.$databaseId.index";
 import { Route as LogsRoute } from "../databases.$databaseId.logs";
 import { Route as MetricsRoute } from "../databases.$databaseId.metrics";
+import { Route as RecoveryRoute } from "../databases.$databaseId.recovery";
 import { Route as SubpathRoute } from "../databases.$databaseId.$";
 import { Route as AliasRoute } from "../d.$";
 
@@ -60,7 +61,9 @@ async function land(href: string) {
           ? LogsRoute.options.validateSearch
           : page === "metrics"
             ? MetricsRoute.options.validateSearch
-            : undefined) as never,
+            : page === "recovery"
+              ? RecoveryRoute.options.validateSearch
+              : undefined) as never,
         component: stub(page),
       }),
     ),
@@ -170,6 +173,16 @@ describe("a Postgres database's old links and Render's sub-paths (w3/m641)", () 
     // Its `1w` is its 7-day window, kept over the link's own query.
     ["/metrics/1w?range=1h", "/metrics", { range: "7d" }, ""],
     ["/metrics/5m", "/metrics", { range: "30m" }, ""],
+    // Render's restore-to-a-new-database URL (w3/148): lands on Recovery with
+    // the restore dialog open, query and hash kept.
+    ["/recovery/new/database", "/recovery", { restore: true }, ""],
+    [
+      "/recovery/new/database?ref=docs#recovery",
+      "/recovery",
+      { restore: true, ref: "docs" },
+      "recovery",
+    ],
+    ["/recovery/new/other", "", {}, ""],
     ["/sharing", "", {}, ""],
     ["/no-such-page#connection", "", {}, "connection"],
   ])(

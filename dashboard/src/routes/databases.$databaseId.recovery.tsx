@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { DatabaseRecoverySkeleton } from "@/common/components/route-skeletons";
 import { RecoveryPanelSkeleton } from "@/features/databases/components/recovery-panel-skeleton";
 import { DatabaseStorageAlert } from "@/features/databases/components/database-storage-alert";
@@ -12,20 +12,44 @@ const RecoveryPanel = lazy(() =>
   })),
 );
 
+export interface DatabaseRecoverySearch {
+  restore?: true;
+}
+
 /**
  * A Postgres database's Recovery page, Render's `/d/<id>/recovery`:
  * point-in-time recovery and exports (w3/m641). Render's almost-full warning
  * sits under its title, before Export (w3/m656); bex's one card holds both,
- * so the warning leads it.
+ * so the warning leads it. `?restore=true` (Render's
+ * `/d/<id>/recovery/new/database`, w3/148) opens the restore dialog on
+ * arrival.
  */
 export const Route = createFileRoute("/databases/$databaseId/recovery")({
   head: databasePageHead("databases.navRecovery"),
   component: RouteComponent,
   pendingComponent: DatabaseRecoverySkeleton,
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): DatabaseRecoverySearch => ({
+    restore:
+      search.restore === true || search.restore === "true" ? true : undefined,
+  }),
 });
 
 function RouteComponent() {
   const { database } = useDatabaseDetail();
+  const { restore } = Route.useSearch();
+  const navigate = useNavigate();
+  const clearRestore = restore
+    ? () => {
+        void navigate({
+          to: "/databases/$databaseId/recovery",
+          params: { databaseId: database.id },
+          search: {},
+          replace: true,
+        });
+      }
+    : undefined;
   return (
     <>
       <DatabaseStorageAlert database={database} />
@@ -42,6 +66,8 @@ function RouteComponent() {
             id={database.id}
             databaseName={database.databaseName}
             backupsEnabled={database.backupsEnabled}
+            initialRestoreOpen={restore === true}
+            onRestoreClose={clearRestore}
           />
         </Suspense>
       </section>

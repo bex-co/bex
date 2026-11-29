@@ -282,6 +282,7 @@ export function HomePage() {
       <NewSandboxGroupDialog
         open={newSandboxGroupOpen}
         onOpenChange={setNewSandboxGroupOpen}
+        initialProjectId={search.projectId}
         initialEnvironmentId={search.environmentId}
       />
     </DashboardLayout>

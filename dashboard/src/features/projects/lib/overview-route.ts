@@ -27,6 +27,7 @@ const LEGACY_DATABASE_CREATE = "database";
 
 export interface OverviewSearch {
   new?: CreateDialogKind | typeof LEGACY_DATABASE_CREATE;
+  projectId?: string;
   environmentId?: string;
 }
 
@@ -38,7 +39,8 @@ export interface OverviewSearch {
  *
  * `environmentId` chooses the New Sandbox Group dialog's environment, as
  * Render's `/project/<id>/environment/<envId>/sandbox-group/new` does
- * (w1/m684); it means nothing to any other dialog.
+ * (w1/m684), and `projectId` carries `/project/<id>/sandbox-group/new`
+ * (w3/148); neither means anything to any other dialog.
  */
 export function validateOverviewSearch(
   search: Record<string, unknown>,
@@ -49,6 +51,12 @@ export function validateOverviewSearch(
       search.new === "project" ||
       search.new === "sandbox-group"
         ? search.new
+        : undefined,
+    projectId:
+      search.new === "sandbox-group" &&
+      typeof search.projectId === "string" &&
+      search.projectId.trim() !== ""
+        ? search.projectId.trim()
         : undefined,
     environmentId:
       search.new === "sandbox-group" &&

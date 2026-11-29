@@ -213,7 +213,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/d/:param/metrics/:param` | `d.$` → `/databases/$databaseId/metrics?range=…` | matched | `databaseSubpathLanding` (w3/m641), on the window Render's period table maps the period to (w3/m707) |
 | `/d/:param/plan` | `d.$` → `/databases/$databaseId/plan` | matched | w3/m641 |
 | `/d/:param/recovery` | `d.$` → `/databases/$databaseId/recovery` | matched | w3/m641 |
-| `/d/:param/recovery/new/database` | — | gap | Render's restore-to-a-new-database form; bex lands on Info: `w3/148` |
+| `/d/:param/recovery/new/database` | `d.$` → `databases.$databaseId.$` → `/databases/$databaseId/recovery?restore=true` | matched | `databaseSubpathLanding` (w3/148): opens the database's Recovery page with its Restore to new instance dialog open (query and hash kept; without a recovery window the Recovery page explains why) |
 | `/d/:param/sharing` | — | flagged | Render's grandfathered database sharing, `share-postgres` with `grandfather-owners-into-sharing` |
 | `/d/:param/upgrade` | `d.$` → `/databases/$databaseId/plan` | matched | `databaseSubpathLanding` (w3/m641) |
 | `/d/:param/version-upgrade` | `d.$` → `/databases/$databaseId/version-upgrade` | matched | `databases.$databaseId.version-upgrade.tsx` (w3/m676) |
@@ -296,7 +296,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/private-links/new` | — | gap | Render's private links have no disposition yet: `w7/071` |
 | `/project/:param` | `/project/$projectId` | matched | w1/m682 |
 | `/project/:param/*` | `/project/$projectId/…` | matched | bex's project pages, `routes/project.$projectId*.tsx` |
-| `/project/:param/:param/new` | — | gap | Render's project-scoped create URLs: `w3/148` |
+| `/project/:param/:param/new` | `project.$projectId_.$serviceTypeSlug.new` → the slug's create page with `?projectId=<projectId>` | matched | `projectCreatePath` (w3/148): the service types, Postgres and Key Value open with the project chosen, query and hash kept; Blueprint and Env Group open their pages |
 | `/project/:param/environment/:param` | `/project/$projectId/environment/$environmentId` | matched | the project page with the section outlined (w1/m682) |
 | `/project/:param/environment/:param/*` | `/project/$projectId/environment/$environmentId/…` | matched | w1/m682, w1/m683 |
 | `/project/:param/environment/:param/:param` | `…/environment/$environmentId/$page` → the project page | matched | Render's `:environmentPage` route (w1/m683) |
@@ -307,18 +307,18 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/project/:param/environment/:param/new/env-group` | `/project/$projectId/environment/$environmentId/new/env-group` | matched | `routes/project.$projectId_.environment.$environmentId.new.env-group.tsx` (w1/m684) |
 | `/project/:param/environment/:param/new/redis` | `/project/$projectId/environment/$environmentId/new/redis` | matched | `routes/project.$projectId_.environment.$environmentId.new.redis.tsx` (w1/m684) |
 | `/project/:param/environment/:param/sandbox-group/new` | `/project/$projectId/environment/$environmentId/sandbox-group/new` → `/?new=sandbox-group&environmentId=<envId>`, the create dialog with the environment chosen | partial | w1/m684; Render's New Sandbox Group page: `w3/156` |
-| `/project/:param/environment/:param/select-repo` | — | gap | `w3/148` |
+| `/project/:param/environment/:param/select-repo` | `project.$projectId_.environment.$environmentId.select-repo` → the type's create page in the environment (or the chooser) | matched | w3/148: bex's repository picker lives on each create form, so `?type=` opens that type's page in the environment (`blueprint` → `/blueprint/new`; absent or unknown → `…/new`), query and hash kept |
 | `/project/:param/environment/:param/settings` | `/project/$projectId/environment/$environmentId/settings` | matched | w1/m683 |
 | `/project/:param/environment/:param/settings#dedicated-ips` | — | non-goal | DO_NOT_DO: dedicated outbound IPs (ADR018 parity non-goals) |
 | `/project/:param/environment/:param/settings#networking` | `/project/$projectId/environment/$environmentId/settings#networking` | matched | `EnvironmentSettingsPage` (`features/environments/pages/environment-settings-page.tsx`, w1/m683, w3/147): scrolls to `#networking` |
-| `/project/:param/new/database` | — | gap | Render's project-scoped create URLs: `w3/148` |
-| `/project/:param/new/redis` | — | gap | Render's project-scoped create URLs: `w3/148` |
+| `/project/:param/new/database` | `project.$projectId_.new.database` → `/new/database?projectId=<projectId>` | matched | w3/148: New Postgres with the project chosen, query and hash kept |
+| `/project/:param/new/redis` | `project.$projectId_.new.redis` → `/new/redis?projectId=<projectId>` | matched | w3/148: New Key Value with the project chosen, query and hash kept |
 | `/project/:param/observability/*` | `/project/$projectId/observability/…` | matched | w1/m682: the project's logs and metrics pages |
 | `/project/:param/observability/logs/application` | `/project/$projectId/observability/logs/application` | matched | `routes/project.$projectId.observability.logs.application.tsx` |
 | `/project/:param/observability/logs/request` | `/project/$projectId/observability/logs/request` | matched | `routes/project.$projectId.observability.logs.request.tsx` |
 | `/project/:param/observability/metrics` | `/project/$projectId/observability/metrics` | matched | `routes/project.$projectId.observability.metrics.tsx` |
 | `/project/:param/observability/workflow-runs` | — | non-goal | DO_NOT_DO: workflows & tasks |
-| `/project/:param/sandbox-group/new` | — | gap | Render's project-scoped create URLs: `w3/148` |
+| `/project/:param/sandbox-group/new` | `project.$projectId_.sandbox-group.new` → `/?new=sandbox-group&projectId=<projectId>`, the create dialog | partial | w3/148: opens New Sandbox Group (choosing the project's lone unprotected environment when it has one); Render's New Sandbox Group page: `w3/156` |
 | `/project/:param/settings` | `/project/$projectId/settings` | matched | `routes/project.$projectId.settings.tsx` |
 | `/pserv/:param/*` | `pserv.$` → `/services/$serviceId/$rest` | matched | w5/m39 alias keeps the sub-path (`common/lib/render-alias.ts`) |
 | `/pserv/:param/builds/:param` | `pserv.$` → `/services/$serviceId/builds/$` | matched | `services.$serviceId.builds.$.tsx` (w3/m554) |
@@ -373,7 +373,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/sandbox-group/:param/snapshots/:param` | `sandbox-group.$` → `…/snapshots?snapshot=<snp-id>` | matched | w3/m705: the snapshot's drawer |
 | `/sandbox-group/new` | `sandbox-group.$` → `/?new=sandbox-group`, the create dialog | partial | w3/m705: the dialog bex's New menu opens; Render's New Sandbox Group page: `w3/156` |
 | `/select-plan` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
-| `/select-repo` | — | gap | Render's repository picker that starts a create: `w3/148` |
+| `/select-repo` | `select-repo` → the `?type=` create page (or `/web/new`) | matched | `selectRepoLanding` (w3/148): bex's repository picker lives on each create form, so `?type=blueprint` opens `/blueprint/new`, a service type opens its create page and an absent or unknown type opens `/web/new`, query and hash kept |
 | `/services` | `/services` → bex's home page | matched | `routes/services.index.tsx` draws the overview (`HomePage`) with the URL kept, as Render's `/services` route does (w3/146) |
 | `/settings` | `/settings` | matched | w1/m45 |
 | `/settings/spend-limit` | `settings_.spend-limit` → `/workspace/settings#build-pipeline` | matched | w3/m705: Render's `AccountSpendLimitRedirect` sends a team's owner to its workspace settings' `#build-pipeline` |

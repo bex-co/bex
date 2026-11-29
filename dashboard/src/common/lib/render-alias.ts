@@ -123,6 +123,82 @@ export function renderCreateSlugLanding(slug: string | undefined): string {
   return renderCreateSlugPage(slug) ?? RENDER_NEW_LANDING;
 }
 
+/**
+ * Where Render's `/select-repo` repository picker lands (w3/148): bex's
+ * repository choice lives on each create form, so `?type=` opens the matching
+ * create page (`?type=blueprint` → `/blueprint/new`, `?type=web` → `/web/new`,
+ * …), and an absent or unknown type opens `RENDER_NEW_LANDING` (`/web/new`).
+ */
+export function selectRepoLanding(type: string | undefined): string {
+  return renderCreateSlugLanding(type);
+}
+
+/** Create pages whose forms accept `?projectId=` preselection (w3/148). */
+const PROJECT_SCOPED_CREATE_PAGES = new Set<string>([
+  RENDER_CREATE_LANDINGS.web,
+  RENDER_CREATE_LANDINGS.worker,
+  RENDER_CREATE_LANDINGS.pserv,
+  RENDER_CREATE_LANDINGS.static,
+  RENDER_CREATE_LANDINGS.cron,
+  RENDER_CREATE_LANDINGS.d,
+  RENDER_CREATE_LANDINGS.r,
+]);
+
+/**
+ * Where Render's project-scoped create URL `/project/<id>/<slug>/new` lands
+ * (w3/148): the slug's create page with `?projectId=<id>` when that form
+ * chooses a project (the five service types, Postgres and Key Value, and any
+ * unknown slug on `/web/new`), or the page as-is when it has no project
+ * picker (`/blueprint/new`, `/new/env-group`).
+ */
+export function projectCreatePath(slug: string, projectId: string): string {
+  const page = renderCreateSlugLanding(slug);
+  return PROJECT_SCOPED_CREATE_PAGES.has(page)
+    ? withQuery(page, { projectId })
+    : page;
+}
+
+/**
+ * Where Render's `/project/<id>/sandbox-group/new` lands (w3/148): the
+ * overview's New Sandbox Group dialog carrying `projectId` so it can choose
+ * the project's lone environment when it has one.
+ */
+export function projectSandboxGroupCreatePath(projectId: string): string {
+  return withQuery("/", { new: "sandbox-group", projectId });
+}
+
+/** Read a single query parameter from a raw href without depending on a route's
+ *  `validateSearch` (redirect-only alias routes have none). */
+export function searchParamFromHref(
+  href: string,
+  key: string,
+): string | undefined {
+  const queryAt = href.indexOf("?");
+  if (queryAt < 0) return undefined;
+  const hashAt = href.indexOf("#", queryAt);
+  const raw =
+    hashAt < 0 ? href.slice(queryAt + 1) : href.slice(queryAt + 1, hashAt);
+  return new URLSearchParams(raw).get(key) ?? undefined;
+}
+
+export interface ProjectCreateSearch {
+  projectId?: string;
+}
+
+/**
+ * Search validator for create pages that accept `?projectId=` preselection
+ * (`/new/database`, `/new/redis`, w3/148). Returns `undefined` when omitted or
+ * rejected so TanStack Router never leaks raw invalid params.
+ */
+export function parseProjectCreateSearch(
+  search: Record<string, unknown>,
+): ProjectCreateSearch {
+  const raw = search.projectId;
+  return {
+    projectId: typeof raw === "string" && raw.trim() !== "" ? raw.trim() : undefined,
+  };
+}
+
 /** `/new/<page>` names bex serves itself, besides the create slugs; `team`
  *  is Render's older name for a workspace (`/new/team`). */
 const NEW_PAGES: Readonly<Record<string, string>> = {
@@ -310,10 +386,18 @@ export function preserveSuffix(path: string, incomingHref: string): string {
   // href encodes a character the decoded pathname spells out (`%20`).
   const at = incomingHref.search(/[?#]/);
   const [query, hash] = splitHash(at < 0 ? "" : incomingHref.slice(at));
-  const joined =
-    query.startsWith("?") && landing.includes("?")
-      ? `&${query.slice(1)}`
-      : query;
+  let joined = query;
+  if (query.startsWith("?") && landing.includes("?")) {
+    // Keys the landing URL sets itself (e.g. `projectId`, `new`) win over any
+    // duplicate in the incoming query.
+    const landingParams = new URLSearchParams(
+      landing.slice(landing.indexOf("?") + 1),
+    );
+    const incoming = new URLSearchParams(query.slice(1));
+    for (const key of landingParams.keys()) incoming.delete(key);
+    const rest = incoming.toString();
+    joined = rest ? `&${rest}` : "";
+  }
   const section = landingHash ?? hash;
   return `${landing}${joined}${section === undefined ? "" : `#${section}`}`;
 }

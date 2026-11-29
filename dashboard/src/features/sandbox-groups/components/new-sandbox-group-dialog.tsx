@@ -20,6 +20,7 @@ import { CopyButton } from "@/common/components/copy-button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspaceEnvironmentIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
 import { environmentNameIn } from "@/features/env-groups/lib/scope";
+import { useProtectedPlacement } from "@/features/environments/hooks/use-protected-placement";
 import { SandboxGroupEnvironmentField } from "@/features/sandbox-groups/components/sandbox-group-environment-field";
 import {
   SANDBOX_GROUP_NAME_MAX,
@@ -35,6 +36,10 @@ export interface NewSandboxGroupDialogProps {
    */
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The project Render's `/project/<id>/sandbox-group/new` names (w3/148):
+   *  when no environment is named and the project has a single non-restricted
+   *  environment, the dialog starts on it. */
+  initialProjectId?: string;
   /** The environment it opens on: Render's sandbox group create URL inside
    *  an environment chooses it (w1/m684). */
   initialEnvironmentId?: string;
@@ -60,27 +65,46 @@ export interface NewSandboxGroupDialogProps {
 export function NewSandboxGroupDialog({
   open,
   onOpenChange,
+  initialProjectId,
   initialEnvironmentId,
 }: NewSandboxGroupDialogProps) {
   const { t } = useTranslations();
   const { create, busy, refusal, clearRefusal } = useCreateSandboxGroup();
   const { currentWorkspaceId } = useWorkspace();
   const index = useWorkspaceEnvironmentIndex(open ? currentWorkspaceId : null);
+  const placement = useProtectedPlacement();
   const [name, setName] = useState("");
-  const [environmentChoice, setEnvironmentChoice] = useState<string | null>(
-    initialEnvironmentId ?? null,
-  );
+  // `undefined` until the user explicitly picks (including "No environment",
+  // which stores `null`), so a project-scoped open can fall through to the
+  // project's lone environment once the index loads without overwriting a
+  // manual clear.
+  const [environmentChoice, setEnvironmentChoice] = useState<
+    string | null | undefined
+  >(initialEnvironmentId);
   const [created, setCreated] = useState<SandboxGroup | null>(null);
 
   // The name bex-api sees: it refuses a padded one, and every other create
   // dialog trims too.
   const trimmed = name.trim();
+  const projectDefaultEnvironmentId = (() => {
+    if (!initialProjectId || initialEnvironmentId) return null;
+    const inProject = index.environments.filter(
+      (item) => item.projectId === initialProjectId,
+    );
+    return inProject.length === 1 && !placement.restricts(inProject[0])
+      ? inProject[0].id
+      : null;
+  })();
+  const requestedEnvironmentId =
+    environmentChoice === undefined
+      ? projectDefaultEnvironmentId
+      : environmentChoice;
   // The chosen environment, if the index still lists it: after a re-read that
   // dropped it the select shows No environment and none is sent.
   const environmentId = index.environments.some(
-    (item) => item.id === environmentChoice,
+    (item) => item.id === requestedEnvironmentId,
   )
-    ? environmentChoice
+    ? requestedEnvironmentId
     : null;
   // Until the environments are read, or fail to be, the select is not there
   // to choose from; a failed read lets the group be created without one.
@@ -105,10 +129,10 @@ export function NewSandboxGroupDialog({
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setEnvironmentChoice(initialEnvironmentId ?? null);
+    if (open) setEnvironmentChoice(initialEnvironmentId);
     if (!open) {
       setName("");
-      setEnvironmentChoice(null);
+      setEnvironmentChoice(undefined);
       setCreated(null);
       clearRefusal();
     }

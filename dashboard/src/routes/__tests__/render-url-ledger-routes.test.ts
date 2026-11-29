@@ -127,6 +127,20 @@ describe("Render's dashboard URLs bex serves (dashboard-routes.md)", () => {
     ["/sandbox-group/new", "/sandbox-group/$"],
     ["/resource/srv-dddddddddddddddddddd", "/resource/$"],
     ["/build-sources/bds-x/builds", "/build-sources_/$buildSourceId/builds/"],
+    // w3/148: repository picker, project-scoped creates and Postgres restore.
+    ["/select-repo", "/select-repo"],
+    [
+      "/project/prj-x/environment/evm-y/select-repo",
+      "/project/$projectId_/environment/$environmentId/select-repo",
+    ],
+    ["/project/prj-x/web/new", "/project/$projectId_/$serviceTypeSlug/new"],
+    ["/project/prj-x/new/database", "/project/$projectId_/new/database"],
+    ["/project/prj-x/new/redis", "/project/$projectId_/new/redis"],
+    [
+      "/project/prj-x/sandbox-group/new",
+      "/project/$projectId_/sandbox-group/new",
+    ],
+    ["/d/dpg-x/recovery/new/database", "/d/$"],
   ])("answers %s with %s", (path, routeId) => {
     const [, , found] = router.getMatchedRoutes(path);
     expect(found?.id).toBe(routeId);
