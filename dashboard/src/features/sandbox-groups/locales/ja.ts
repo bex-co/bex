@@ -133,7 +133,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Heading for the workspace sandbox groups page",
   },
   "sandboxGroups.pageDescription": {
-    message: "各グループのサンドボックス同時実行上限とアウトバウンド認証情報を管理します。",
+    message:
+      "各グループのサンドボックス同時実行上限とアウトバウンド認証情報を管理します。",
     description: "Subtitle for the workspace sandbox groups page",
   },
   "sandboxGroups.resourceType": {
@@ -142,7 +143,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.backToList": {
     message: "サンドボックスグループ一覧に戻る",
-    description: "Accessible label of the back link on a sandbox group detail page",
+    description:
+      "Accessible label of the back link on a sandbox group detail page",
   },
   "sandboxGroups.defaultBadge": {
     message: "デフォルト",
@@ -156,15 +158,17 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.environmentUpdated": {
     message: "「{name}」のサンドボックスグループを更新しました。",
     description:
-      "Toast after sandbox groups were moved into or out of an environment; {name} is the environment",
+      "Toast after sandbox groups were moved into an environment; {name} is the environment",
   },
   "sandboxGroups.environmentUpdateError": {
-    message: "サンドボックスグループ {group} を移動できませんでした。もう一度お試しください。",
+    message:
+      "サンドボックスグループ {group} を移動できませんでした。もう一度お試しください。",
     description:
       "Toast when moving a sandbox group into or out of an environment fails and the server gave no reason to show",
   },
   "sandboxGroups.listLoadError": {
-    message: "サンドボックスグループを読み込めませんでした。もう一度お試しください。",
+    message:
+      "サンドボックスグループを読み込めませんでした。もう一度お試しください。",
     description: "Error state when loading sandbox groups fails",
   },
   "sandboxGroups.listEmptyTitle": {
@@ -172,15 +176,18 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Empty state heading when the workspace has no sandbox groups",
   },
   "sandboxGroups.listEmptyDescription": {
-    message: "サンドボックスグループを作成して同時実行上限やアウトバウンド認証情報を設定します。",
+    message:
+      "サンドボックスグループを作成して同時実行上限やアウトバウンド認証情報を設定します。",
     description: "Empty state body when the workspace has no sandbox groups",
   },
   "sandboxGroups.manageCredentialsButton": {
     message: "認証情報",
-    description: "Button on each sandbox group row linking to its detail and credentials",
+    description:
+      "Button on each sandbox group row linking to its detail and credentials",
   },
   "sandboxGroups.detailLoadError": {
-    message: "このサンドボックスグループを読み込めませんでした。もう一度お試しください。",
+    message:
+      "このサンドボックスグループを読み込めませんでした。もう一度お試しください。",
     description: "Error state when loading a single sandbox group fails",
   },
   "sandboxGroups.credSectionTitle": {
@@ -197,7 +204,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Button to open the create sandbox group credential dialog",
   },
   "sandboxGroups.credLoadError": {
-    message: "サンドボックスグループの認証情報を読み込めませんでした。もう一度お試しください。",
+    message:
+      "サンドボックスグループの認証情報を読み込めませんでした。もう一度お試しください。",
     description: "Error state when fetching sandbox group credentials fails",
   },
   "sandboxGroups.credEmptyTitle": {
@@ -210,7 +218,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Empty state body for admins when no credentials exist",
   },
   "sandboxGroups.credEmptyDescriptionReadOnly": {
-    message: "ワークスペース管理者がこのグループのアウトバウンド認証情報を追加できます。",
+    message:
+      "ワークスペース管理者がこのグループのアウトバウンド認証情報を追加できます。",
     description: "Empty state body for non-admins when no credentials exist",
   },
   "sandboxGroups.credColId": {
@@ -286,7 +295,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Dialog title when creating a sandbox group credential",
   },
   "sandboxGroups.credCreateDescription": {
-    message: "このサンドボックスグループに書き込み専用のアウトバウンド認証情報を設定します。",
+    message:
+      "このサンドボックスグループに書き込み専用のアウトバウンド認証情報を設定します。",
     description: "Dialog description when creating a sandbox group credential",
   },
   "sandboxGroups.credEditTitle": {
@@ -308,7 +318,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for credential ID",
   },
   "sandboxGroups.credFieldIdHelp": {
-    message: "大文字小文字を区別し、英数字、.、_、~、- のみ使用できます。`rnd-` では始められません。",
+    message:
+      "大文字小文字を区別し、英数字、.、_、~、- のみ使用できます。`rnd-` では始められません。",
     description: "Help text for credential ID format",
   },
   "sandboxGroups.credFieldDomain": {
@@ -316,7 +327,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for destination hostname",
   },
   "sandboxGroups.credAdminOnlyDomainSecret": {
-    message: "ドメインやシークレット値を変更できるのはワークスペース管理者のみです。",
+    message:
+      "ドメインやシークレット値を変更できるのはワークスペース管理者のみです。",
     description: "Helper text shown to developers on read-only domain field",
   },
   "sandboxGroups.credFieldValue": {
@@ -364,7 +376,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for header, cookie, or query parameter name",
   },
   "sandboxGroups.credBasicHelp": {
-    message: "`Authorization` ヘッダーを自動で使用します。`username:password` 形式で指定してください。",
+    message:
+      "`Authorization` ヘッダーを自動で使用します。`username:password` 形式で指定してください。",
     description: "Helper text shown when basic auth injection is selected",
   },
   "sandboxGroups.credFieldTemplate": {
@@ -388,7 +401,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for path patterns textarea",
   },
   "sandboxGroups.credFieldPathsHelp": {
-    message: "/ で始まる絶対パスを指定します。セグメント全体の * と ** が使えます。空欄ですべてのパスに一致します。",
+    message:
+      "/ で始まる絶対パスを指定します。セグメント全体の * と ** が使えます。空欄ですべてのパスに一致します。",
     description: "Help text for path pattern syntax",
   },
   "sandboxGroups.credFieldEnabled": {
@@ -396,7 +410,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for credential enabled switch",
   },
   "sandboxGroups.credFieldEnabledHelp": {
-    message: "無効な認証情報はグループに残りますが、リクエストには注入されません。",
+    message:
+      "無効な認証情報はグループに残りますが、リクエストには注入されません。",
     description: "Help text for credential enabled switch",
   },
   "sandboxGroups.credCreateSubmit": {
@@ -436,7 +451,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Fallback error when deleting a credential fails",
   },
   "sandboxGroups.credRestoreError": {
-    message: "認証情報のバージョンを復元できませんでした。もう一度お試しください。",
+    message:
+      "認証情報のバージョンを復元できませんでした。もう一度お試しください。",
     description: "Fallback error when restoring a credential version fails",
   },
   "sandboxGroups.credErrorExists": {
@@ -444,12 +460,15 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Inline error when creating a duplicate credential ID",
   },
   "sandboxGroups.credErrorBusy": {
-    message: "このグループで別の認証情報の更新が進行中です。しばらくしてから再試行してください。",
-    description: "Error when concurrent credential writes contend on the group lock",
+    message:
+      "このグループで別の認証情報の更新が進行中です。しばらくしてから再試行してください。",
+    description:
+      "Error when concurrent credential writes contend on the group lock",
   },
   "sandboxGroups.credErrorUnavailable": {
     message: "認証情報ストレージは現在利用できません。",
-    description: "Error when OpenBao credential storage is unconfigured or unreachable",
+    description:
+      "Error when OpenBao credential storage is unconfigured or unreachable",
   },
   "sandboxGroups.credErrorVersionNotFound": {
     message: "その認証情報バージョンは保持されていません。",
@@ -493,10 +512,12 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credRestoreConfirmTitle": {
     message: "{id} を v{version} に復元しますか？",
-    description: "Confirmation dialog title when restoring a credential version",
+    description:
+      "Confirmation dialog title when restoring a credential version",
   },
   "sandboxGroups.credRestoreConfirmDescription": {
-    message: "v{version} の設定とシークレットを使って {id} の新しい現在バージョンを作成します。",
+    message:
+      "v{version} の設定とシークレットを使って {id} の新しい現在バージョンを作成します。",
     description: "Confirmation dialog body when restoring a credential version",
   },
   "sandboxGroups.credDeleteConfirmTitle": {
@@ -504,7 +525,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Confirmation dialog title when deleting a credential",
   },
   "sandboxGroups.credDeleteConfirmDescription": {
-    message: "{id} を削除すると、保存されたシークレットと保持中の全バージョンが完全に消去されます。",
+    message:
+      "{id} を削除すると、保存されたシークレットと保持中の全バージョンが完全に消去されます。",
     description: "Confirmation dialog body when deleting a credential",
   },
   "sandboxGroups.credValIdRequired": {
@@ -512,11 +534,14 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Validation error when credential ID is empty",
   },
   "sandboxGroups.credValIdInvalid": {
-    message: "英数字、ピリオド、アンダースコア、チルダ、ハイフンのみを使用してください。",
-    description: "Validation error when credential ID has disallowed characters",
+    message:
+      "英数字、ピリオド、アンダースコア、チルダ、ハイフンのみを使用してください。",
+    description:
+      "Validation error when credential ID has disallowed characters",
   },
   "sandboxGroups.credValIdReserved": {
-    message: "「.」「..」および `rnd-` で始まる認証情報 ID は予約されています。",
+    message:
+      "「.」「..」および `rnd-` で始まる認証情報 ID は予約されています。",
     description: "Validation error when credential ID is reserved",
   },
   "sandboxGroups.credValDomainRequired": {
@@ -524,11 +549,13 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Validation error when domain is empty",
   },
   "sandboxGroups.credValDomainInvalid": {
-    message: "ワイルドカード・ポート・パスを含まない有効な公開 DNS ホスト名を入力してください。",
+    message:
+      "ワイルドカード・ポート・パスを含まない有効な公開 DNS ホスト名を入力してください。",
     description: "Validation error when domain format is invalid",
   },
   "sandboxGroups.credValDomainPrivate": {
-    message: "ローカル・プライベート・クラスター内部のホスト名は使用できません。",
+    message:
+      "ローカル・プライベート・クラスター内部のホスト名は使用できません。",
     description: "Validation error when domain is private or cluster-local",
   },
   "sandboxGroups.credValValueRequired": {
@@ -561,11 +588,14 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValInjectionTemplateCount": {
     message: "テンプレートには {token} を 1〜{max} 回含める必要があります。",
-    description: "Validation error when template placeholder count is out of range",
+    description:
+      "Validation error when template placeholder count is out of range",
   },
   "sandboxGroups.credValInjectionBasicFormat": {
-    message: "Basic 認証の展開後の値は `username:password` 形式である必要があります。",
-    description: "Validation error when basic auth rendered value lacks username:password",
+    message:
+      "Basic 認証の展開後の値は `username:password` 形式である必要があります。",
+    description:
+      "Validation error when basic auth rendered value lacks username:password",
   },
   "sandboxGroups.credValInjectionHeaderControl": {
     message: "展開後のヘッダー値に改行や NUL バイトは含められません。",
@@ -573,10 +603,12 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValInjectionCookieInvalid": {
     message: "展開後のクッキー値にセミコロンや改行は含められません。",
-    description: "Validation error when cookie value contains semicolons or CR/LF",
+    description:
+      "Validation error when cookie value contains semicolons or CR/LF",
   },
   "sandboxGroups.credValPathsInvalid": {
-    message: "各パスは / で始まり、? や # を含まず、セグメント全体の * または ** のみを使用してください。",
+    message:
+      "各パスは / で始まり、? や # を含まず、セグメント全体の * または ** のみを使用してください。",
     description: "Validation error when a path pattern is invalid",
   },
 };

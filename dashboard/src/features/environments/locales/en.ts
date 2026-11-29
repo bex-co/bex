@@ -102,86 +102,141 @@ const enEnvironments: Record<string, TranslationEntry> = {
     description:
       "Warning after the environment was deleted but re-reading the list failed; deletion must not be retried or reported as failed (w4/290)",
   },
-  "environments.manageTitle": {
-    message: 'Manage resources in "{name}"',
-    description: "Manage-resources dialog title",
-  },
-  "environments.manageDescription": {
-    message:
-      "Check the resources that belong to this environment. Assigning a resource also adds it to this project.",
-    description: "Manage-resources dialog description",
-  },
-  "environments.tabServices": {
-    message: "Services",
-    description: "Manage-resources dialog tab label for the services checklist",
-  },
-  "environments.tabDatabases": {
-    message: "Databases",
-    description:
-      "Manage-resources dialog tab label for the databases checklist",
-  },
-  "environments.tabKeyValues": {
-    message: "Key Value",
-    description:
-      "Manage-resources dialog tab label for the key-value checklist",
-  },
-  "environments.manageNoServices": {
-    message: "This workspace has no services to assign yet.",
-    description:
-      "Manage-resources dialog empty state when the workspace has no services",
-  },
-  "environments.manageNoDatabases": {
-    message: "This workspace has no databases to assign yet.",
-    description:
-      "Manage-resources dialog empty state when the workspace has no databases",
-  },
-  "environments.manageNoKeyValues": {
-    message: "This workspace has no key-value instances to assign yet.",
-    description:
-      "Manage-resources dialog empty state when the workspace has no key-value instances",
-  },
-  "environments.manageResourceIn": {
-    message: "In {environment}",
-    description:
-      "Under a Manage resources row: the other environment the resource is in now ({environment} = its name)",
-  },
-  "environments.markerProtected": {
-    message: "Protected",
-    description:
-      "Marker: the environment the resource would leave is protected",
-  },
-  "environments.markerIsolated": {
-    message: "Isolated",
-    description:
-      "Marker: the environment the resource would leave has network isolation",
-  },
-  "environments.markerAllowList": {
-    message: "IP allow-list",
-    description:
-      "Marker: the environment the resource would leave restricts inbound IPs",
-  },
-  "environments.manageMovesOut": {
-    message: "Moves out of {environment}: {resources}",
-    description:
-      "Before Save: the selected resources this save moves out of another environment ({resources} = comma-separated names)",
-  },
-  "environments.manageNeedsAdminToMove": {
-    message: "Only an admin can move it out of {environment}.",
-    description:
-      "Why a Manage resources row is disabled: its current environment is admin-managed",
-  },
-  "environments.manageUnsaved": {
-    message: "Unsaved changes",
-    description:
-      "Accessible description of a Manage resources tab whose selection differs from the saved membership",
-  },
-  "environments.manageSubmit": {
-    message: "Save",
-    description: "Manage-resources dialog submit button",
-  },
   "environments.assignSuccess": {
     message: 'Services for "{name}" updated.',
     description: "Toast shown after an environment's services are updated",
+  },
+  "environments.moveServicesTitle": {
+    message: "Move Services",
+    description: "Move Services modal title (Render's words, w1/m685)",
+  },
+  "environments.moveServicesDescription": {
+    message: "Move the following services into my {environment} environment.",
+    description:
+      "Move Services modal description; {environment} = the environment's name as a chip that links to it",
+  },
+  "environments.moveServicesLabel": {
+    message: "Services",
+    description: "Move Services modal field label",
+  },
+  "environments.moveServicesSearch": {
+    message: "Search services to move…",
+    description: "Placeholder of the Move Services modal's search",
+  },
+  "environments.moveServicesUngroupedHeading": {
+    message: "Ungrouped services",
+    description:
+      "Move Services modal: heading over the resources that are in no project",
+  },
+  "environments.moveServicesFrom": {
+    message: "From {project} / {environment}",
+    description:
+      "Tooltip of a resource chosen in the Move Services modal: where it is now",
+  },
+  "environments.moveServicesUngrouped": {
+    message: "Ungrouped",
+    description:
+      "Tooltip of a resource chosen in the Move Services modal that is in no project",
+  },
+  "environments.moveServicesNone": {
+    message: "No available services",
+    description: "Move Services modal: nothing is left to choose",
+  },
+  "environments.moveServicesNoMatch": {
+    message: 'No services matching "{query}"',
+    description:
+      "Move Services modal: the search matches nothing; {query} = the text searched for",
+  },
+  "environments.moveServicesRemove": {
+    message: "Remove {name}",
+    description:
+      "Accessible name of the button that takes a chosen resource back out of the Move Services modal's field",
+  },
+  "environments.moveServicesUnavailable": {
+    message: "Some resources couldn't load, so they can't be moved right now.",
+    description:
+      "Move Services modal: a list it offers resources from failed to load; offers Try again",
+  },
+  "environments.moveServicesSubmit": {
+    message: "Move service",
+    description: "Move Services modal button with none or one resource chosen",
+  },
+  "environments.moveServicesSubmitCount_one": {
+    message: "Move {count} service",
+    description:
+      "Move Services modal button with two or more resources chosen; {count} = how many",
+  },
+  "environments.moveServicesSubmitCount_other": {
+    message: "Move {count} services",
+    description:
+      "Move Services modal button with two or more resources chosen; {count} = how many",
+  },
+  "environments.moveErrorTitle": {
+    message: "An error occurred.",
+    description: "Move Services modal: title of the error box",
+  },
+  "environments.moveError": {
+    message: "Error: {message}",
+    description:
+      "Move Services modal: why nothing could be moved, under the error box's title",
+  },
+  "environments.moveRefused": {
+    message: "{name}: {reason}",
+    description:
+      "Move Services modal: one line per resource that did not move; {name} = the resource, {reason} = why",
+  },
+  "environments.moveFailed_one": {
+    message: "Couldn't move service. Please try again in a bit. Sorry!",
+    description:
+      "Why a move failed when bex-api gives no reason (Render's words); the plural is for several resources",
+  },
+  "environments.moveFailed_other": {
+    message: "Couldn't move services. Please try again in a bit. Sorry!",
+    description:
+      "Why a move failed when bex-api gives no reason (Render's words); the plural is for several resources",
+  },
+  "environments.moveNeedsAdmin": {
+    message: "Only an admin can move it out of {environment}.",
+    description:
+      "Why a resource could not move: the environment it is in is isolated or restricts inbound IPs, so an admin has to move it out",
+  },
+  "environments.moveRefreshFailed": {
+    message:
+      "Couldn't refresh where the services are now. Try again or reload before moving them again.",
+    description:
+      "Warning after a move whose result could not be read back; its action reads again, it never moves again",
+  },
+  "environments.movedServiceInto": {
+    message: "Moved {name} into the {environment} environment of {project}.",
+    description:
+      "Toast after one resource moved into an environment; {name} and {project} link to their pages",
+  },
+  "environments.movedServicesInto_one": {
+    message:
+      "Moved {count} service into the {environment} environment of {project}.",
+    description:
+      "Toast after several resources moved into an environment; {project} links to its page",
+  },
+  "environments.movedServicesInto_other": {
+    message:
+      "Moved {count} services into the {environment} environment of {project}.",
+    description:
+      "Toast after several resources moved into an environment; {project} links to its page",
+  },
+  "environments.movedServiceOut": {
+    message: "Moved {name} out of {project}.",
+    description:
+      "Toast after one resource left its project; {name} and {project} link to their pages",
+  },
+  "environments.movedServicesOut_one": {
+    message: "Moved {count} service out of {project}.",
+    description:
+      "Toast after several resources left their project; {project} links to its page",
+  },
+  "environments.movedServicesOut_other": {
+    message: "Moved {count} services out of {project}.",
+    description:
+      "Toast after several resources left their project; {project} links to its page",
   },
   "environments.strandedMoveTitle": {
     message: "This move leaves linked groups behind",
@@ -242,23 +297,6 @@ const enEnvironments: Record<string, TranslationEntry> = {
     message: 'Failed to update key-value instances for "{name}".',
     description:
       "Toast shown when updating an environment's key-value instances fails",
-  },
-  "environments.tabEnvGroups": {
-    message: "Env Groups",
-    description: "Manage-resources dialog tab label for environment groups",
-  },
-  "environments.manageNoEnvGroups": {
-    message: "This workspace has no environment groups to assign yet.",
-    description: "Environment-groups checklist empty state",
-  },
-  "environments.tabSandboxGroups": {
-    message: "Sandbox Groups",
-    description:
-      "Manage-resources dialog tab label for the workspace's sandbox groups",
-  },
-  "environments.manageNoSandboxGroups": {
-    message: "This workspace has no sandbox groups to assign yet.",
-    description: "Sandbox-groups checklist empty state",
   },
   "environments.assignEnvGroupsSuccess": {
     message: 'Environment groups for "{name}" updated.',

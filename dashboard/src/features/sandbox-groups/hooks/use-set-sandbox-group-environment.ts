@@ -9,21 +9,19 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { placementErrorMessage } from "@/features/environments/lib/placement";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
-/** One sandbox group whose membership of an environment changes. */
+/** One sandbox group to put in an environment. */
 export interface SandboxGroupMove {
   id: string;
   name: string;
-  /** True puts the group in the environment, false takes it out of it. */
-  into: boolean;
 }
 
 export interface UseSetSandboxGroupEnvironmentResult {
   /**
-   * Puts each group in `environment` (or, with `into: false`, takes it out of
-   * the one it is in) through bex-api's `setSandboxGroupEnvironment`, Render's
-   * environment-resources move (w22/m603). The groups are written at once and
-   * each settles on its own: resolves the ids of the groups that moved, so a
-   * caller keeps the others selected or drafted for a retry.
+   * Puts each group in `environment` through bex-api's
+   * `setSandboxGroupEnvironment`, Render's environment-resources move
+   * (w22/m603). The groups are written at once and each settles on its own:
+   * resolves the ids of the groups that moved, so a caller keeps the others
+   * selected for a retry.
    */
   setGroupsEnvironment: (
     environment: { id: string; name: string },
@@ -34,9 +32,8 @@ export interface UseSetSandboxGroupEnvironmentResult {
 }
 
 /**
- * The sandbox-group writer of an environment's bulk Move and of its Manage
- * resources dialog. A group is in at most one environment, so putting it in
- * one moves it out of any other; a protected environment's move is an Admin's,
+ * The sandbox-group writer of an environment's bulk Move. A group is in at
+ * most one environment, so putting it in one moves it out of any other; a protected environment's move is an Admin's,
  * and a raced refusal reads as the same localized reason the disabled control
  * shows (`placementErrorMessage`).
  *
@@ -66,7 +63,7 @@ export function useSetSandboxGroupEnvironment(): UseSetSandboxGroupEnvironmentRe
               await mutate({
                 variables: {
                   id: move.id,
-                  environmentId: move.into ? environment.id : null,
+                  environmentId: environment.id,
                   ...(currentWorkspaceId
                     ? { ownerId: currentWorkspaceId }
                     : {}),

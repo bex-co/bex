@@ -146,7 +146,8 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.backToList": {
     message: "Back to sandbox groups",
-    description: "Accessible label of the back link on a sandbox group detail page",
+    description:
+      "Accessible label of the back link on a sandbox group detail page",
   },
   "sandboxGroups.defaultBadge": {
     message: "Default",
@@ -160,7 +161,7 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.environmentUpdated": {
     message: 'Sandbox groups for "{name}" updated.',
     description:
-      "Toast after sandbox groups were moved into or out of an environment; {name} is the environment",
+      "Toast after sandbox groups were moved into an environment; {name} is the environment",
   },
   "sandboxGroups.environmentUpdateError": {
     message: "Couldn't move sandbox group {group}. Please try again.",
@@ -182,7 +183,8 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.manageCredentialsButton": {
     message: "Credentials",
-    description: "Button on each sandbox group row linking to its detail and credentials",
+    description:
+      "Button on each sandbox group row linking to its detail and credentials",
   },
   "sandboxGroups.detailLoadError": {
     message: "Couldn't load this sandbox group. Please try again.",
@@ -456,11 +458,13 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credErrorBusy": {
     message:
       "Another credential update is in progress for this group. Please retry shortly.",
-    description: "Error when concurrent credential writes contend on the group lock",
+    description:
+      "Error when concurrent credential writes contend on the group lock",
   },
   "sandboxGroups.credErrorUnavailable": {
     message: "Credential storage is currently unavailable.",
-    description: "Error when OpenBao credential storage is unconfigured or unreachable",
+    description:
+      "Error when OpenBao credential storage is unconfigured or unreachable",
   },
   "sandboxGroups.credErrorVersionNotFound": {
     message: "That credential version is no longer retained.",
@@ -505,7 +509,8 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credRestoreConfirmTitle": {
     message: "Restore {id} to v{version}?",
-    description: "Confirmation dialog title when restoring a credential version",
+    description:
+      "Confirmation dialog title when restoring a credential version",
   },
   "sandboxGroups.credRestoreConfirmDescription": {
     message:
@@ -526,11 +531,14 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
     description: "Validation error when credential ID is empty",
   },
   "sandboxGroups.credValIdInvalid": {
-    message: "Use only letters, numbers, periods, underscores, tildes, and hyphens.",
-    description: "Validation error when credential ID has disallowed characters",
+    message:
+      "Use only letters, numbers, periods, underscores, tildes, and hyphens.",
+    description:
+      "Validation error when credential ID has disallowed characters",
   },
   "sandboxGroups.credValIdReserved": {
-    message: 'Credential IDs ".", "..", and values starting with "rnd-" are reserved.',
+    message:
+      'Credential IDs ".", "..", and values starting with "rnd-" are reserved.',
     description: "Validation error when credential ID is reserved",
   },
   "sandboxGroups.credValDomainRequired": {
@@ -538,7 +546,8 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
     description: "Validation error when domain is empty",
   },
   "sandboxGroups.credValDomainInvalid": {
-    message: "Enter a valid public DNS hostname without wildcards, ports, or paths.",
+    message:
+      "Enter a valid public DNS hostname without wildcards, ports, or paths.",
     description: "Validation error when domain format is invalid",
   },
   "sandboxGroups.credValDomainPrivate": {
@@ -574,12 +583,15 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
     description: "Validation error when target name has invalid characters",
   },
   "sandboxGroups.credValInjectionTemplateCount": {
-    message: "Template must include between 1 and {max} occurrences of {token}.",
-    description: "Validation error when template placeholder count is out of range",
+    message:
+      "Template must include between 1 and {max} occurrences of {token}.",
+    description:
+      "Validation error when template placeholder count is out of range",
   },
   "sandboxGroups.credValInjectionBasicFormat": {
     message: "Basic auth rendered value must have the form username:password.",
-    description: "Validation error when basic auth rendered value lacks username:password",
+    description:
+      "Validation error when basic auth rendered value lacks username:password",
   },
   "sandboxGroups.credValInjectionHeaderControl": {
     message: "Rendered header value cannot contain line breaks or NUL bytes.",
@@ -587,7 +599,8 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValInjectionCookieInvalid": {
     message: "Rendered cookie value cannot contain semicolons or line breaks.",
-    description: "Validation error when cookie value contains semicolons or CR/LF",
+    description:
+      "Validation error when cookie value contains semicolons or CR/LF",
   },
   "sandboxGroups.credValPathsInvalid": {
     message:

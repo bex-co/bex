@@ -55,26 +55,24 @@ async function place(
 
 // w22/m603: Render's environment-resources move of a sandbox group.
 describe("useSetSandboxGroupEnvironment", () => {
-  it("puts a group in the environment and takes another out, in the selected workspace", async () => {
+  it("puts each group in the environment, in the selected workspace", async () => {
     const { result } = renderHook(() => useSetSandboxGroupEnvironment());
 
     const moved = await place(result, [
-      { id: "sbg-in", name: "in", into: true },
-      { id: "sbg-out", name: "out", into: false },
+      { id: "sbg-a", name: "a" },
+      { id: "sbg-b", name: "b" },
     ]);
 
-    expect([...moved].sort()).toEqual(["sbg-in", "sbg-out"]);
-    expect(mutate).toHaveBeenCalledWith({
-      variables: {
-        id: "sbg-in",
-        environmentId: "evm-production",
-        ownerId: "tea-owner",
-      },
-    });
-    // A null environment takes the group out of the one it is in.
-    expect(mutate).toHaveBeenCalledWith({
-      variables: { id: "sbg-out", environmentId: null, ownerId: "tea-owner" },
-    });
+    expect([...moved].sort()).toEqual(["sbg-a", "sbg-b"]);
+    for (const id of ["sbg-a", "sbg-b"]) {
+      expect(mutate).toHaveBeenCalledWith({
+        variables: {
+          id,
+          environmentId: "evm-production",
+          ownerId: "tea-owner",
+        },
+      });
+    }
     expect(toastSuccess).toHaveBeenCalledOnce();
     expect(toastSuccess).toHaveBeenCalledWith(
       'Sandbox groups for "production" updated.',
@@ -98,9 +96,9 @@ describe("useSetSandboxGroupEnvironment", () => {
     const { result } = renderHook(() => useSetSandboxGroupEnvironment());
 
     const moved = await place(result, [
-      { id: "sbg-ok", name: "ok", into: true },
-      { id: "sbg-locked", name: "locked", into: true },
-      { id: "sbg-gone", name: "gone", into: true },
+      { id: "sbg-ok", name: "ok" },
+      { id: "sbg-locked", name: "locked" },
+      { id: "sbg-gone", name: "gone" },
     ]);
 
     expect([...moved]).toEqual(["sbg-ok"]);
@@ -115,9 +113,7 @@ describe("useSetSandboxGroupEnvironment", () => {
     mutate.mockRejectedValue(new Error("Failed to fetch"));
     const { result } = renderHook(() => useSetSandboxGroupEnvironment());
 
-    const moved = await place(result, [
-      { id: "sbg-a", name: "agents", into: true },
-    ]);
+    const moved = await place(result, [{ id: "sbg-a", name: "agents" }]);
 
     expect(moved.size).toBe(0);
     expect(toastError).toHaveBeenCalledWith(
@@ -131,9 +127,7 @@ describe("useSetSandboxGroupEnvironment", () => {
     refetchQueries.mockRejectedValue(new Error("refresh failed"));
     const { result } = renderHook(() => useSetSandboxGroupEnvironment());
 
-    const moved = await place(result, [
-      { id: "sbg-a", name: "agents", into: true },
-    ]);
+    const moved = await place(result, [{ id: "sbg-a", name: "agents" }]);
 
     expect([...moved]).toEqual(["sbg-a"]);
     expect(toastSuccess).toHaveBeenCalledOnce();

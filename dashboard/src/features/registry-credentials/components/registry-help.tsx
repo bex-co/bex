@@ -1,9 +1,8 @@
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { withNodes } from "@/common/lib/i18n-placeholder";
 import type { en } from "@/i18n";
 import type { RenderRegistry } from "@/features/registry-credentials/lib/registries";
-
-const MARK = "\u0000";
 
 /**
  * A translated message with React nodes (a link, inline code) in its
@@ -17,15 +16,7 @@ export function MessageWithNodes({
   nodes: Record<string, ReactNode>;
 }) {
   const { t } = useTranslations();
-  const marks = Object.fromEntries(
-    Object.keys(nodes).map((name) => [name, `${MARK}${name}${MARK}`]),
-  );
-  // Every odd part of the split is a placeholder's name.
-  return t(id, marks)
-    .split(MARK)
-    .map((part, i) =>
-      i % 2 === 1 ? <Fragment key={i}>{nodes[part]}</Fragment> : part,
-    );
+  return withNodes(nodes, (values) => t(id, values));
 }
 
 function Code({ children }: { children: string }) {

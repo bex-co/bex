@@ -24,7 +24,7 @@ import type { SandboxGroupItem } from "@/features/sandbox-groups/hooks/use-sandb
 import { inEnvironment } from "@/features/environments/lib/link-id";
 import type { ResourceRow } from "@/features/projects/types";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
-import { ManageResourcesDialog } from "@/features/environments/components/manage-resources-dialog";
+import { MoveServicesDialog } from "@/features/environments/components/move-services-dialog";
 import { EnvironmentMenu } from "@/features/environments/components/environment-menu";
 import { exportableResources } from "@/features/blueprints/lib/blueprint-export";
 import { EnvironmentNewMenu } from "@/features/environments/components/environment-new-menu";
@@ -69,7 +69,7 @@ export interface EnvironmentSectionProps {
   environment: EnvironmentView;
   /** The project's name, which the ••• menu's isolation dialog names. */
   projectName: string;
-  /** All the workspace's services — used to resolve this env's rows and as assign candidates. */
+  /** All the workspace's services — used to resolve this env's rows and to offer the rest to Move Services. */
   services: ServiceView[];
   /** All the workspace's databases — same role as `services` (w6/m20 extension). */
   databases: DatabaseView[];
@@ -82,9 +82,9 @@ export interface EnvironmentSectionProps {
   envGroups?: EnvGroupView[];
   /**
    * The workspace's sandbox groups (w22/m603): those whose `environmentId` is
-   * this environment are its rows, and all of them are Manage resources'
-   * candidates. Empty when bex-api has no sandboxes, which leaves the card as
-   * it is without them.
+   * this environment are its rows, and Move Services offers the others. Empty
+   * when bex-api has no sandboxes, which leaves the section as it is without
+   * them.
    */
   sandboxGroups?: SandboxGroupItem[];
   allEnvironments?: EnvironmentView[];
@@ -105,8 +105,8 @@ export interface EnvironmentSectionProps {
  * Key Value and sandbox groups, the table of its env groups, and Render's
  * empty state. The right of the switcher row holds Render's ••• menu
  * (w1/m683), and Render's New row under the resource table opens its New menu
- * (w1/m684), whose Move existing services opens Manage resources until
- * w1/m685 brings Render's Move Services modal (docs/ADR032-environments.md).
+ * (w1/m684). Its Move existing services, and the empty state's, open Render's
+ * Move Services modal (w1/m685, docs/ADR032-environments.md).
  */
 export function EnvironmentSection({
   environment,
@@ -129,7 +129,7 @@ export function EnvironmentSection({
   const [filter, setFilter] = useSectionFilter(environment.id);
   const [query, setQuery] = useState("");
 
-  const [assignOpen, setAssignOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
 
   const rows = useMemo((): ResourceRow[] => {
     const serviceById = new Map(services.map((s) => [s.id, s]));
@@ -206,8 +206,8 @@ export function EnvironmentSection({
     (candidate) => candidate.id !== environment.id,
   );
   // Every change to a protected environment's membership is an Admin's move
-  // (w3/m281): a non-Admin sees Manage resources and Move disabled with the
-  // reason, and a protected destination disabled in the move picker.
+  // (w3/m281): a non-Admin sees every move in or out disabled with the reason,
+  // and a protected destination disabled in the move picker.
   const placement = useProtectedPlacement();
   const placementReason = placement.restricts(environment)
     ? placement.reason
@@ -266,6 +266,7 @@ export function EnvironmentSection({
         environment: target,
         label: target.name,
       }))}
+      ungroupFrom={{ id: environment.projectId, name: projectName }}
       moveReason={placementReason}
       protectedEnvironment={isProtected}
     />
@@ -331,7 +332,7 @@ export function EnvironmentSection({
               environment={environment}
               offerMove={workspaceHasResources}
               reason={placeReason}
-              onMove={() => setAssignOpen(true)}
+              onMove={() => setMoveOpen(true)}
             />
           )
         ) : (
@@ -357,7 +358,7 @@ export function EnvironmentSection({
                   projectName,
                   environmentName: environment.name,
                 }}
-                onMove={() => setAssignOpen(true)}
+                onMove={() => setMoveOpen(true)}
               />
             ) : null}
           </div>
@@ -374,15 +375,16 @@ export function EnvironmentSection({
       ) : null}
       {noMatches ? <NoMatchingResources /> : null}
 
-      <ManageResourcesDialog
+      <MoveServicesDialog
         environment={environment}
+        projectName={projectName}
         services={services}
         databases={databases}
         keyValues={keyValues}
         sandboxGroups={sandboxGroups}
-        open={assignOpen}
-        onOpenChange={setAssignOpen}
         unread={unread}
+        open={moveOpen}
+        onOpenChange={setMoveOpen}
       />
     </section>
   );
@@ -393,8 +395,8 @@ export function EnvironmentSection({
  * offers moving only when the workspace has something to move, and Create new
  * service and Move existing services, disabled with the reason for a role
  * that cannot place a resource here. Create opens Render's service-type
- * chooser in this environment (w1/m684); Move opens Manage resources until
- * w1/m685 brings Render's Move Services modal.
+ * chooser in this environment (w1/m684), and Move Render's Move Services modal
+ * (w1/m685).
  */
 function EnvironmentEmptyState({
   environment,

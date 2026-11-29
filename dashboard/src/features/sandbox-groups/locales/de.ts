@@ -149,7 +149,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.backToList": {
     message: "Zurück zu den Sandbox-Gruppen",
-    description: "Accessible label of the back link on a sandbox group detail page",
+    description:
+      "Accessible label of the back link on a sandbox group detail page",
   },
   "sandboxGroups.defaultBadge": {
     message: "Standard",
@@ -163,7 +164,7 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.environmentUpdated": {
     message: "Sandbox-Gruppen für „{name}“ aktualisiert.",
     description:
-      "Toast after sandbox groups were moved into or out of an environment; {name} is the environment",
+      "Toast after sandbox groups were moved into an environment; {name} is the environment",
   },
   "sandboxGroups.environmentUpdateError": {
     message:
@@ -172,7 +173,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
       "Toast when moving a sandbox group into or out of an environment fails and the server gave no reason to show",
   },
   "sandboxGroups.listLoadError": {
-    message: "Sandbox-Gruppen konnten nicht geladen werden. Bitte versuche es erneut.",
+    message:
+      "Sandbox-Gruppen konnten nicht geladen werden. Bitte versuche es erneut.",
     description: "Error state when loading sandbox groups fails",
   },
   "sandboxGroups.listEmptyTitle": {
@@ -186,10 +188,12 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.manageCredentialsButton": {
     message: "Zugangsdaten",
-    description: "Button on each sandbox group row linking to its detail and credentials",
+    description:
+      "Button on each sandbox group row linking to its detail and credentials",
   },
   "sandboxGroups.detailLoadError": {
-    message: "Diese Sandbox-Gruppe konnte nicht geladen werden. Bitte versuche es erneut.",
+    message:
+      "Diese Sandbox-Gruppe konnte nicht geladen werden. Bitte versuche es erneut.",
     description: "Error state when loading a single sandbox group fails",
   },
   "sandboxGroups.credSectionTitle": {
@@ -206,7 +210,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Button to open the create sandbox group credential dialog",
   },
   "sandboxGroups.credLoadError": {
-    message: "Zugangsdaten der Sandbox-Gruppe konnten nicht geladen werden. Bitte versuche es erneut.",
+    message:
+      "Zugangsdaten der Sandbox-Gruppe konnten nicht geladen werden. Bitte versuche es erneut.",
     description: "Error state when fetching sandbox group credentials fails",
   },
   "sandboxGroups.credEmptyTitle": {
@@ -219,7 +224,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Empty state body for admins when no credentials exist",
   },
   "sandboxGroups.credEmptyDescriptionReadOnly": {
-    message: "Ein Workspace-Admin kann ausgehende Zugangsdaten für diese Gruppe hinzufügen.",
+    message:
+      "Ein Workspace-Admin kann ausgehende Zugangsdaten für diese Gruppe hinzufügen.",
     description: "Empty state body for non-admins when no credentials exist",
   },
   "sandboxGroups.credColId": {
@@ -295,7 +301,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Dialog title when creating a sandbox group credential",
   },
   "sandboxGroups.credCreateDescription": {
-    message: "Konfiguriere schreibgeschützte ausgehende Zugangsdaten für diese Sandbox-Gruppe.",
+    message:
+      "Konfiguriere schreibgeschützte ausgehende Zugangsdaten für diese Sandbox-Gruppe.",
     description: "Dialog description when creating a sandbox group credential",
   },
   "sandboxGroups.credEditTitle": {
@@ -317,7 +324,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for credential ID",
   },
   "sandboxGroups.credFieldIdHelp": {
-    message: "Groß-/Kleinschreibung beachten: Buchstaben, Ziffern, ., _, ~ oder -. Darf nicht mit `rnd-` beginnen.",
+    message:
+      "Groß-/Kleinschreibung beachten: Buchstaben, Ziffern, ., _, ~ oder -. Darf nicht mit `rnd-` beginnen.",
     description: "Help text for credential ID format",
   },
   "sandboxGroups.credFieldDomain": {
@@ -345,7 +353,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Placeholder for optional secret rotation input on edit",
   },
   "sandboxGroups.credFieldValueWriteOnlyHelp": {
-    message: "Nur Schreiben (bis zu 5 KiB). Wird nach dem Speichern nie wieder angezeigt.",
+    message:
+      "Nur Schreiben (bis zu 5 KiB). Wird nach dem Speichern nie wieder angezeigt.",
     description: "Help text explaining write-only secret handling",
   },
   "sandboxGroups.credFieldInjectionType": {
@@ -373,7 +382,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for header, cookie, or query parameter name",
   },
   "sandboxGroups.credBasicHelp": {
-    message: "Verwendet automatisch den `Authorization`-Header. Gib `username:password` an.",
+    message:
+      "Verwendet automatisch den `Authorization`-Header. Gib `username:password` an.",
     description: "Helper text shown when basic auth injection is selected",
   },
   "sandboxGroups.credFieldTemplate": {
@@ -397,7 +407,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for path patterns textarea",
   },
   "sandboxGroups.credFieldPathsHelp": {
-    message: "Absolute Pfade ab /. Unterstützt Segment-Platzhalter * und **. Leer lassen für alle Pfade.",
+    message:
+      "Absolute Pfade ab /. Unterstützt Segment-Platzhalter * und **. Leer lassen für alle Pfade.",
     description: "Help text for path pattern syntax",
   },
   "sandboxGroups.credFieldEnabled": {
@@ -405,7 +416,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for credential enabled switch",
   },
   "sandboxGroups.credFieldEnabledHelp": {
-    message: "Deaktivierte Zugangsdaten bleiben in der Gruppe, werden aber nicht eingefügt.",
+    message:
+      "Deaktivierte Zugangsdaten bleiben in der Gruppe, werden aber nicht eingefügt.",
     description: "Help text for credential enabled switch",
   },
   "sandboxGroups.credCreateSubmit": {
@@ -433,32 +445,40 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Success toast after restoring a credential version",
   },
   "sandboxGroups.credCreateError": {
-    message: "Zugangsdaten konnten nicht erstellt werden. Bitte prüfe deine Eingaben.",
+    message:
+      "Zugangsdaten konnten nicht erstellt werden. Bitte prüfe deine Eingaben.",
     description: "Fallback error when creating a credential fails",
   },
   "sandboxGroups.credUpdateError": {
-    message: "Zugangsdaten konnten nicht aktualisiert werden. Bitte versuche es erneut.",
+    message:
+      "Zugangsdaten konnten nicht aktualisiert werden. Bitte versuche es erneut.",
     description: "Fallback error when updating a credential fails",
   },
   "sandboxGroups.credDeleteError": {
-    message: "Zugangsdaten konnten nicht gelöscht werden. Bitte versuche es erneut.",
+    message:
+      "Zugangsdaten konnten nicht gelöscht werden. Bitte versuche es erneut.",
     description: "Fallback error when deleting a credential fails",
   },
   "sandboxGroups.credRestoreError": {
-    message: "Version konnte nicht wiederhergestellt werden. Bitte versuche es erneut.",
+    message:
+      "Version konnte nicht wiederhergestellt werden. Bitte versuche es erneut.",
     description: "Fallback error when restoring a credential version fails",
   },
   "sandboxGroups.credErrorExists": {
-    message: 'Zugangsdaten mit der ID „{id}“ existieren in dieser Gruppe bereits.',
+    message:
+      "Zugangsdaten mit der ID „{id}“ existieren in dieser Gruppe bereits.",
     description: "Inline error when creating a duplicate credential ID",
   },
   "sandboxGroups.credErrorBusy": {
-    message: "In dieser Gruppe läuft bereits eine andere Aktualisierung. Bitte gleich erneut versuchen.",
-    description: "Error when concurrent credential writes contend on the group lock",
+    message:
+      "In dieser Gruppe läuft bereits eine andere Aktualisierung. Bitte gleich erneut versuchen.",
+    description:
+      "Error when concurrent credential writes contend on the group lock",
   },
   "sandboxGroups.credErrorUnavailable": {
     message: "Der Zugangsdatenspeicher ist derzeit nicht verfügbar.",
-    description: "Error when OpenBao credential storage is unconfigured or unreachable",
+    description:
+      "Error when OpenBao credential storage is unconfigured or unreachable",
   },
   "sandboxGroups.credErrorVersionNotFound": {
     message: "Diese Version wird nicht mehr aufbewahrt.",
@@ -469,11 +489,13 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Dialog title for credential version history",
   },
   "sandboxGroups.credVersionsDescription": {
-    message: "Speichert die aktuelle Konfiguration sowie bis zu 3 verschiedene vorherige Konfigurationen.",
+    message:
+      "Speichert die aktuelle Konfiguration sowie bis zu 3 verschiedene vorherige Konfigurationen.",
     description: "Dialog subtitle explaining version retention policy",
   },
   "sandboxGroups.credVersionsError": {
-    message: "Versionsverlauf konnte nicht geladen werden. Bitte versuche es erneut.",
+    message:
+      "Versionsverlauf konnte nicht geladen werden. Bitte versuche es erneut.",
     description: "Error state when loading credential versions fails",
   },
   "sandboxGroups.credVersionsEmpty": {
@@ -502,10 +524,12 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credRestoreConfirmTitle": {
     message: "{id} auf v{version} wiederherstellen?",
-    description: "Confirmation dialog title when restoring a credential version",
+    description:
+      "Confirmation dialog title when restoring a credential version",
   },
   "sandboxGroups.credRestoreConfirmDescription": {
-    message: "Erstellt eine neue aktuelle Version für {id} mit Konfiguration und Geheimnis aus v{version}.",
+    message:
+      "Erstellt eine neue aktuelle Version für {id} mit Konfiguration und Geheimnis aus v{version}.",
     description: "Confirmation dialog body when restoring a credential version",
   },
   "sandboxGroups.credDeleteConfirmTitle": {
@@ -513,7 +537,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Confirmation dialog title when deleting a credential",
   },
   "sandboxGroups.credDeleteConfirmDescription": {
-    message: "Durch das Löschen von {id} werden das gespeicherte Geheimnis und alle Versionen endgültig entfernt.",
+    message:
+      "Durch das Löschen von {id} werden das gespeicherte Geheimnis und alle Versionen endgültig entfernt.",
     description: "Confirmation dialog body when deleting a credential",
   },
   "sandboxGroups.credValIdRequired": {
@@ -521,11 +546,13 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Validation error when credential ID is empty",
   },
   "sandboxGroups.credValIdInvalid": {
-    message: "Verwende nur Buchstaben, Ziffern, Punkte, Unterstriche, Tilden und Bindestriche.",
-    description: "Validation error when credential ID has disallowed characters",
+    message:
+      "Verwende nur Buchstaben, Ziffern, Punkte, Unterstriche, Tilden und Bindestriche.",
+    description:
+      "Validation error when credential ID has disallowed characters",
   },
   "sandboxGroups.credValIdReserved": {
-    message: 'Die IDs „.“, „..“ und Werte mit Präfix `rnd-` sind reserviert.',
+    message: "Die IDs „.“, „..“ und Werte mit Präfix `rnd-` sind reserviert.",
     description: "Validation error when credential ID is reserved",
   },
   "sandboxGroups.credValDomainRequired": {
@@ -533,7 +560,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Validation error when domain is empty",
   },
   "sandboxGroups.credValDomainInvalid": {
-    message: "Gib einen gültigen öffentlichen DNS-Hostnamen ohne Platzhalter, Ports oder Pfade ein.",
+    message:
+      "Gib einen gültigen öffentlichen DNS-Hostnamen ohne Platzhalter, Ports oder Pfade ein.",
     description: "Validation error when domain format is invalid",
   },
   "sandboxGroups.credValDomainPrivate": {
@@ -570,22 +598,29 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValInjectionTemplateCount": {
     message: "Die Vorlage muss 1 bis {max} Vorkommen von {token} enthalten.",
-    description: "Validation error when template placeholder count is out of range",
+    description:
+      "Validation error when template placeholder count is out of range",
   },
   "sandboxGroups.credValInjectionBasicFormat": {
-    message: "Der gerenderte Wert für Basic-Auth muss das Format `username:password` haben.",
-    description: "Validation error when basic auth rendered value lacks username:password",
+    message:
+      "Der gerenderte Wert für Basic-Auth muss das Format `username:password` haben.",
+    description:
+      "Validation error when basic auth rendered value lacks username:password",
   },
   "sandboxGroups.credValInjectionHeaderControl": {
-    message: "Der gerenderte Header-Wert darf keine Zeilenumbrüche oder NUL-Bytes enthalten.",
+    message:
+      "Der gerenderte Header-Wert darf keine Zeilenumbrüche oder NUL-Bytes enthalten.",
     description: "Validation error when header value contains CR/LF/NUL",
   },
   "sandboxGroups.credValInjectionCookieInvalid": {
-    message: "Der gerenderte Cookie-Wert darf keine Semikolons oder Zeilenumbrüche enthalten.",
-    description: "Validation error when cookie value contains semicolons or CR/LF",
+    message:
+      "Der gerenderte Cookie-Wert darf keine Semikolons oder Zeilenumbrüche enthalten.",
+    description:
+      "Validation error when cookie value contains semicolons or CR/LF",
   },
   "sandboxGroups.credValPathsInvalid": {
-    message: "Jeder Pfad muss mit / beginnen, darf kein ? oder # enthalten und nur ganze Segment-Platzhalter * oder ** verwenden.",
+    message:
+      "Jeder Pfad muss mit / beginnen, darf kein ? oder # enthalten und nur ganze Segment-Platzhalter * oder ** verwenden.",
     description: "Validation error when a path pattern is invalid",
   },
 };

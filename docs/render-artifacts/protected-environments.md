@@ -52,7 +52,7 @@ Evidence: `.playwright-mcp/render-environment-ip-rules.png` (current official da
 
 ## bex implementation decisions and drift
 
-`w5/m31` mirrors the discoverability of Render's Environment card: **All settings** opens protection, cross-environment isolation, and a full-replace CIDR editor. It also exposes Environment-group membership in the existing **Manage resources** dialog and reuses one Project/Environment selector across service, Postgres, and Key Value creation.
+`w5/m31` mirrors the discoverability of Render's Environment card: **All settings** opens protection, cross-environment isolation, and a full-replace CIDR editor. It also exposed Environment-group membership in the **Manage resources** dialog, which w1/m685 replaced with Render's Move Services modal (an env group moves from its own page), and reuses one Project/Environment selector across service, Postgres, and Key Value creation.
 
 `w5/m38` completes the Environment editor's rule fidelity: its GraphQL read/write path uses `ipAllowListEntries {cidrBlock, description}`, existing rules expose editable CIDR and optional-description fields, and new rules accept both values. Description-less legacy entries normalize to an empty optional description instead of disappearing. Add, edit, delete, save, and empty-list deny-all behavior now match the captured Render editor. The established product divergences remain explicit: bex supports IPv6 CIDRs and seeded existing environments with both `0.0.0.0/0` and `::/0`, whereas Render documents IPv4-only rules with a single IPv4 default.
 

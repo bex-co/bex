@@ -93,85 +93,119 @@ const zhEnvironments: Record<string, TranslationEntry> = {
     description:
       "Warning after the environment was deleted but re-reading the list failed; deletion must not be retried or reported as failed (w4/290)",
   },
-  "environments.manageTitle": {
-    message: "管理“{name}”中的资源",
-    description: "Manage-resources dialog title",
-  },
-  "environments.manageDescription": {
-    message: "勾选属于此环境的资源。分配资源时也会将其加入此项目。",
-    description: "Manage-resources dialog description",
-  },
-  "environments.tabServices": {
-    message: "服务",
-    description: "Manage-resources dialog tab label for the services checklist",
-  },
-  "environments.tabDatabases": {
-    message: "数据库",
-    description:
-      "Manage-resources dialog tab label for the databases checklist",
-  },
-  "environments.tabKeyValues": {
-    message: "Key Value",
-    description:
-      "Manage-resources dialog tab label for the key-value checklist",
-  },
-  "environments.manageNoServices": {
-    message: "此工作区暂无可分配的服务。",
-    description:
-      "Manage-resources dialog empty state when the workspace has no services",
-  },
-  "environments.manageNoDatabases": {
-    message: "此工作区暂无可分配的数据库。",
-    description:
-      "Manage-resources dialog empty state when the workspace has no databases",
-  },
-  "environments.manageNoKeyValues": {
-    message: "此工作区暂无可分配的 Key Value 实例。",
-    description:
-      "Manage-resources dialog empty state when the workspace has no key-value instances",
-  },
-  "environments.manageResourceIn": {
-    message: "位于 {environment}",
-    description:
-      "Under a Manage resources row: the other environment the resource is in now ({environment} = its name)",
-  },
-  "environments.markerProtected": {
-    message: "受保护",
-    description:
-      "Marker: the environment the resource would leave is protected",
-  },
-  "environments.markerIsolated": {
-    message: "已隔离",
-    description:
-      "Marker: the environment the resource would leave has network isolation",
-  },
-  "environments.markerAllowList": {
-    message: "IP 允许列表",
-    description:
-      "Marker: the environment the resource would leave restricts inbound IPs",
-  },
-  "environments.manageMovesOut": {
-    message: "将移出 {environment}：{resources}",
-    description:
-      "Before Save: the selected resources this save moves out of another environment ({resources} = comma-separated names)",
-  },
-  "environments.manageNeedsAdminToMove": {
-    message: "只有管理员可以将其移出 {environment}。",
-    description:
-      "Why a Manage resources row is disabled: its current environment is admin-managed",
-  },
-  "environments.manageUnsaved": {
-    message: "未保存的更改",
-    description:
-      "Accessible description of a Manage resources tab whose selection differs from the saved membership",
-  },
-  "environments.manageSubmit": {
-    message: "保存",
-    description: "Manage-resources dialog submit button",
-  },
   "environments.assignSuccess": {
     message: "已更新“{name}”的服务。",
     description: "Toast shown after an environment's services are updated",
+  },
+  "environments.moveServicesTitle": {
+    message: "移入服务",
+    description: "Move Services modal title (Render's words, w1/m685)",
+  },
+  "environments.moveServicesDescription": {
+    message: "将以下服务移入我的 {environment} 环境。",
+    description:
+      "Move Services modal description; {environment} = the environment's name as a chip that links to it",
+  },
+  "environments.moveServicesLabel": {
+    message: "服务",
+    description: "Move Services modal field label",
+  },
+  "environments.moveServicesSearch": {
+    message: "搜索要移动的服务…",
+    description: "Placeholder of the Move Services modal's search",
+  },
+  "environments.moveServicesUngroupedHeading": {
+    message: "未分组的服务",
+    description:
+      "Move Services modal: heading over the resources that are in no project",
+  },
+  "environments.moveServicesFrom": {
+    message: "来自 {project} / {environment}",
+    description:
+      "Tooltip of a resource chosen in the Move Services modal: where it is now",
+  },
+  "environments.moveServicesUngrouped": {
+    message: "未分组",
+    description:
+      "Tooltip of a resource chosen in the Move Services modal that is in no project",
+  },
+  "environments.moveServicesNone": {
+    message: "没有可用的服务",
+    description: "Move Services modal: nothing is left to choose",
+  },
+  "environments.moveServicesNoMatch": {
+    message: "没有与“{query}”匹配的服务",
+    description:
+      "Move Services modal: the search matches nothing; {query} = the text searched for",
+  },
+  "environments.moveServicesRemove": {
+    message: "移除 {name}",
+    description:
+      "Accessible name of the button that takes a chosen resource back out of the Move Services modal's field",
+  },
+  "environments.moveServicesUnavailable": {
+    message: "部分资源加载失败，暂时无法移动。",
+    description:
+      "Move Services modal: a list it offers resources from failed to load; offers Try again",
+  },
+  "environments.moveServicesSubmit": {
+    message: "移入服务",
+    description: "Move Services modal button with none or one resource chosen",
+  },
+  "environments.moveServicesSubmitCount_other": {
+    message: "移入 {count} 个服务",
+    description:
+      "Move Services modal button with two or more resources chosen; {count} = how many",
+  },
+  "environments.moveErrorTitle": {
+    message: "出错了。",
+    description: "Move Services modal: title of the error box",
+  },
+  "environments.moveError": {
+    message: "错误：{message}",
+    description:
+      "Move Services modal: why nothing could be moved, under the error box's title",
+  },
+  "environments.moveRefused": {
+    message: "{name}：{reason}",
+    description:
+      "Move Services modal: one line per resource that did not move; {name} = the resource, {reason} = why",
+  },
+  "environments.moveFailed_other": {
+    message: "无法移动服务。抱歉，请稍后重试！",
+    description:
+      "Why a move failed when bex-api gives no reason (Render's words); the plural is for several resources",
+  },
+  "environments.moveNeedsAdmin": {
+    message: "只有管理员可以将其移出 {environment}。",
+    description:
+      "Why a resource could not move: the environment it is in is isolated or restricts inbound IPs, so an admin has to move it out",
+  },
+  "environments.moveRefreshFailed": {
+    message:
+      "无法刷新服务当前所在的位置。请重试或重新加载页面，然后再移动它们。",
+    description:
+      "Warning after a move whose result could not be read back; its action reads again, it never moves again",
+  },
+  "environments.movedServiceInto": {
+    message: "已将 {name} 移入 {project} 的 {environment} 环境。",
+    description:
+      "Toast after one resource moved into an environment; {name} and {project} link to their pages",
+  },
+  "environments.movedServicesInto_other": {
+    message: "已将 {count} 个服务移入 {project} 的 {environment} 环境。",
+    description:
+      "Toast after several resources moved into an environment; {project} links to its page",
+  },
+  "environments.movedServiceOut": {
+    message: "已将 {name} 移出 {project}。",
+    description:
+      "Toast after one resource left its project; {name} and {project} link to their pages",
+  },
+  "environments.movedServicesOut_other": {
+    message: "已将 {count} 个服务移出 {project}。",
+    description:
+      "Toast after several resources left their project; {project} links to its page",
   },
   "environments.strandedMoveTitle": {
     message: "此次移动会留下已关联的环境组",
@@ -230,23 +264,6 @@ const zhEnvironments: Record<string, TranslationEntry> = {
     message: "更新“{name}”的 Key Value 实例失败。",
     description:
       "Toast shown when updating an environment's key-value instances fails",
-  },
-  "environments.tabEnvGroups": {
-    message: "环境组",
-    description: "Manage-resources dialog tab label for environment groups",
-  },
-  "environments.manageNoEnvGroups": {
-    message: "此工作区暂无可分配的环境组。",
-    description: "Environment-groups checklist empty state",
-  },
-  "environments.tabSandboxGroups": {
-    message: "沙箱组",
-    description:
-      "Manage-resources dialog tab label for the workspace's sandbox groups",
-  },
-  "environments.manageNoSandboxGroups": {
-    message: "此工作区暂无可分配的沙箱组。",
-    description: "Sandbox-groups checklist empty state",
   },
   "environments.assignEnvGroupsSuccess": {
     message: "已更新“{name}”的环境组。",

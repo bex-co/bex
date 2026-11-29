@@ -160,7 +160,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.backToList": {
     message: "Назад к группам песочниц",
-    description: "Accessible label of the back link on a sandbox group detail page",
+    description:
+      "Accessible label of the back link on a sandbox group detail page",
   },
   "sandboxGroups.defaultBadge": {
     message: "По умолчанию",
@@ -174,7 +175,7 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.environmentUpdated": {
     message: "Группы песочниц для «{name}» обновлены.",
     description:
-      "Toast after sandbox groups were moved into or out of an environment; {name} is the environment",
+      "Toast after sandbox groups were moved into an environment; {name} is the environment",
   },
   "sandboxGroups.environmentUpdateError": {
     message:
@@ -197,7 +198,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.manageCredentialsButton": {
     message: "Учетные данные",
-    description: "Button on each sandbox group row linking to its detail and credentials",
+    description:
+      "Button on each sandbox group row linking to its detail and credentials",
   },
   "sandboxGroups.detailLoadError": {
     message: "Не удалось загрузить эту группу песочниц. Попробуйте снова.",
@@ -230,7 +232,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Empty state body for admins when no credentials exist",
   },
   "sandboxGroups.credEmptyDescriptionReadOnly": {
-    message: "Администратор рабочего пространства может добавить исходящие учетные данные для этой группы.",
+    message:
+      "Администратор рабочего пространства может добавить исходящие учетные данные для этой группы.",
     description: "Empty state body for non-admins when no credentials exist",
   },
   "sandboxGroups.credColId": {
@@ -306,7 +309,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Dialog title when creating a sandbox group credential",
   },
   "sandboxGroups.credCreateDescription": {
-    message: "Настройте исходящие учетные данные только для записи для этой группы песочниц.",
+    message:
+      "Настройте исходящие учетные данные только для записи для этой группы песочниц.",
     description: "Dialog description when creating a sandbox group credential",
   },
   "sandboxGroups.credEditTitle": {
@@ -328,7 +332,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for credential ID",
   },
   "sandboxGroups.credFieldIdHelp": {
-    message: "С учетом регистра: буквы, цифры, ., _, ~ или -. Нельзя начинать с `rnd-`.",
+    message:
+      "С учетом регистра: буквы, цифры, ., _, ~ или -. Нельзя начинать с `rnd-`.",
     description: "Help text for credential ID format",
   },
   "sandboxGroups.credFieldDomain": {
@@ -336,7 +341,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for destination hostname",
   },
   "sandboxGroups.credAdminOnlyDomainSecret": {
-    message: "Только администраторы рабочего пространства могут изменять домен или секрет.",
+    message:
+      "Только администраторы рабочего пространства могут изменять домен или секрет.",
     description: "Helper text shown to developers on read-only domain field",
   },
   "sandboxGroups.credFieldValue": {
@@ -356,7 +362,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Placeholder for optional secret rotation input on edit",
   },
   "sandboxGroups.credFieldValueWriteOnlyHelp": {
-    message: "Только запись (до 5 КиБ). После сохранения значение больше не показывается.",
+    message:
+      "Только запись (до 5 КиБ). После сохранения значение больше не показывается.",
     description: "Help text explaining write-only secret handling",
   },
   "sandboxGroups.credFieldInjectionType": {
@@ -384,7 +391,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for header, cookie, or query parameter name",
   },
   "sandboxGroups.credBasicHelp": {
-    message: "Автоматически использует заголовок `Authorization`. Укажите `username:password`.",
+    message:
+      "Автоматически использует заголовок `Authorization`. Укажите `username:password`.",
     description: "Helper text shown when basic auth injection is selected",
   },
   "sandboxGroups.credFieldTemplate": {
@@ -400,7 +408,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for allowed HTTP methods multi-select",
   },
   "sandboxGroups.credFieldMethodsHelp": {
-    message: "Оставьте все невыбранными, чтобы подходить для любого метода HTTP.",
+    message:
+      "Оставьте все невыбранными, чтобы подходить для любого метода HTTP.",
     description: "Help text for HTTP methods selection",
   },
   "sandboxGroups.credFieldPaths": {
@@ -408,7 +417,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for path patterns textarea",
   },
   "sandboxGroups.credFieldPathsHelp": {
-    message: "Абсолютные пути с /. Поддерживаются * и ** на целый сегмент. Оставьте пустым для всех путей.",
+    message:
+      "Абсолютные пути с /. Поддерживаются * и ** на целый сегмент. Оставьте пустым для всех путей.",
     description: "Help text for path pattern syntax",
   },
   "sandboxGroups.credFieldEnabled": {
@@ -416,7 +426,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for credential enabled switch",
   },
   "sandboxGroups.credFieldEnabledHelp": {
-    message: "Отключенные учетные данные сохраняются в группе, но не подставляются.",
+    message:
+      "Отключенные учетные данные сохраняются в группе, но не подставляются.",
     description: "Help text for credential enabled switch",
   },
   "sandboxGroups.credCreateSubmit": {
@@ -464,12 +475,15 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Inline error when creating a duplicate credential ID",
   },
   "sandboxGroups.credErrorBusy": {
-    message: "В этой группе выполняется другое обновление учетных данных. Повторите попытку позже.",
-    description: "Error when concurrent credential writes contend on the group lock",
+    message:
+      "В этой группе выполняется другое обновление учетных данных. Повторите попытку позже.",
+    description:
+      "Error when concurrent credential writes contend on the group lock",
   },
   "sandboxGroups.credErrorUnavailable": {
     message: "Хранилище учетных данных сейчас недоступно.",
-    description: "Error when OpenBao credential storage is unconfigured or unreachable",
+    description:
+      "Error when OpenBao credential storage is unconfigured or unreachable",
   },
   "sandboxGroups.credErrorVersionNotFound": {
     message: "Эта версия учетных данных больше не хранится.",
@@ -480,7 +494,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Dialog title for credential version history",
   },
   "sandboxGroups.credVersionsDescription": {
-    message: "Хранит текущую конфигурацию и до 3 последних различных предыдущих конфигураций.",
+    message:
+      "Хранит текущую конфигурацию и до 3 последних различных предыдущих конфигураций.",
     description: "Dialog subtitle explaining version retention policy",
   },
   "sandboxGroups.credVersionsError": {
@@ -513,10 +528,12 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credRestoreConfirmTitle": {
     message: "Восстановить {id} до v{version}?",
-    description: "Confirmation dialog title when restoring a credential version",
+    description:
+      "Confirmation dialog title when restoring a credential version",
   },
   "sandboxGroups.credRestoreConfirmDescription": {
-    message: "Будет создана новая текущая версия {id} с конфигурацией и секретом версии v{version}.",
+    message:
+      "Будет создана новая текущая версия {id} с конфигурацией и секретом версии v{version}.",
     description: "Confirmation dialog body when restoring a credential version",
   },
   "sandboxGroups.credDeleteConfirmTitle": {
@@ -524,7 +541,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Confirmation dialog title when deleting a credential",
   },
   "sandboxGroups.credDeleteConfirmDescription": {
-    message: "Удаление {id} навсегда сотрет сохраненный секрет и все сохраненные версии.",
+    message:
+      "Удаление {id} навсегда сотрет сохраненный секрет и все сохраненные версии.",
     description: "Confirmation dialog body when deleting a credential",
   },
   "sandboxGroups.credValIdRequired": {
@@ -532,8 +550,10 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Validation error when credential ID is empty",
   },
   "sandboxGroups.credValIdInvalid": {
-    message: "Допустимы только буквы, цифры, точки, подчеркивания, тильды и дефисы.",
-    description: "Validation error when credential ID has disallowed characters",
+    message:
+      "Допустимы только буквы, цифры, точки, подчеркивания, тильды и дефисы.",
+    description:
+      "Validation error when credential ID has disallowed characters",
   },
   "sandboxGroups.credValIdReserved": {
     message: "Значения «.», «..» и ID, начинающиеся с `rnd-`, зарезервированы.",
@@ -544,7 +564,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Validation error when domain is empty",
   },
   "sandboxGroups.credValDomainInvalid": {
-    message: "Укажите корректное публичное DNS-имя без шаблонов, портов и путей.",
+    message:
+      "Укажите корректное публичное DNS-имя без шаблонов, портов и путей.",
     description: "Validation error when domain format is invalid",
   },
   "sandboxGroups.credValDomainPrivate": {
@@ -581,22 +602,29 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValInjectionTemplateCount": {
     message: "Шаблон должен содержать от 1 до {max} вхождений {token}.",
-    description: "Validation error when template placeholder count is out of range",
+    description:
+      "Validation error when template placeholder count is out of range",
   },
   "sandboxGroups.credValInjectionBasicFormat": {
-    message: "Итоговое значение базовой аутентификации должно иметь формат `username:password`.",
-    description: "Validation error when basic auth rendered value lacks username:password",
+    message:
+      "Итоговое значение базовой аутентификации должно иметь формат `username:password`.",
+    description:
+      "Validation error when basic auth rendered value lacks username:password",
   },
   "sandboxGroups.credValInjectionHeaderControl": {
-    message: "Значение заголовка не может содержать переносы строк или байты NUL.",
+    message:
+      "Значение заголовка не может содержать переносы строк или байты NUL.",
     description: "Validation error when header value contains CR/LF/NUL",
   },
   "sandboxGroups.credValInjectionCookieInvalid": {
-    message: "Значение куки не может содержать точки с запятой или переносы строк.",
-    description: "Validation error when cookie value contains semicolons or CR/LF",
+    message:
+      "Значение куки не может содержать точки с запятой или переносы строк.",
+    description:
+      "Validation error when cookie value contains semicolons or CR/LF",
   },
   "sandboxGroups.credValPathsInvalid": {
-    message: "Каждый путь должен начинаться с /, не содержать ? или # и использовать * или ** для целого сегмента.",
+    message:
+      "Каждый путь должен начинаться с /, не содержать ? или # и использовать * или ** для целого сегмента.",
     description: "Validation error when a path pattern is invalid",
   },
 };

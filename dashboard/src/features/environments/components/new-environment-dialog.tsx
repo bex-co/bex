@@ -39,7 +39,7 @@ export interface NewEnvironmentDialogProps {
  * "New Environment" on a Project's page (docs/ADR032-environments.md, w1/m32).
  * An environment groups a subset of the project's services under a name
  * (staging/production), so this dialog just collects a name — services are
- * assigned afterward from the environment's "Manage services" action.
+ * created in it or moved into it afterward, from its section.
  */
 export function NewEnvironmentDialog({
   projectId,

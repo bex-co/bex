@@ -6,7 +6,6 @@ import {
   PROTECTED_PLACEMENT_CODE,
   aclBearing,
   placementErrorMessage,
-  restrictionMarkers,
 } from "../placement";
 
 const env = (over: Partial<EnvironmentView>) =>
@@ -24,13 +23,9 @@ const env = (over: Partial<EnvironmentView>) =>
 describe("aclBearing", () => {
   it("ignores the seeded allow-all default", () => {
     expect(aclBearing(env({}))).toBe(false);
-    expect(restrictionMarkers(env({}))).toEqual([]);
   });
   it("counts an emptied (deny-all) list and a narrowing list", () => {
     expect(aclBearing(env({ ipAllowListEntries: [] }))).toBe(true);
-    expect(restrictionMarkers(env({ ipAllowListEntries: [] }))).toEqual([
-      "environments.markerAllowList",
-    ]);
     expect(
       aclBearing(
         env({

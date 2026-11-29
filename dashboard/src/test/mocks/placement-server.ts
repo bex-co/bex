@@ -1,0 +1,309 @@
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
+import { Observable } from "rxjs";
+import { apolloCacheConfig } from "@/common/apollo/cache";
+import type { DatabaseView } from "@/features/databases/types";
+import type { KeyValueView } from "@/features/keyvalue/types";
+import type { ServiceView } from "@/features/services/types";
+
+const FIELDS = ["serviceIds", "databaseIds", "keyValueIds"] as const;
+type Field = (typeof FIELDS)[number];
+type Members = Record<Field, string[]>;
+
+interface Environment extends Members {
+  name: string;
+  projectId: string;
+  envGroupIds: string[];
+  protectedStatus: string;
+  networkIsolationEnabled: boolean;
+}
+
+/** What a write answers instead of its result: `error` refuses it and changes
+ *  nothing, `lost` applies it, and `after` applies it to only that many of the
+ *  arriving ids; the last two then fail. */
+export type Interception =
+  { error: Error } | { lost: true } | { after: number };
+
+const isWrite = (op: string) => /^(Set|Move)/.test(op);
+
+const WRITES: Record<string, { on: "environment" | "project"; field: Field }> =
+  {
+    SetEnvironmentServices: { on: "environment", field: "serviceIds" },
+    SetEnvironmentDatabases: { on: "environment", field: "databaseIds" },
+    SetEnvironmentKeyValues: { on: "environment", field: "keyValueIds" },
+    SetProjectServices: { on: "project", field: "serviceIds" },
+    SetProjectDatabases: { on: "project", field: "databaseIds" },
+    SetProjectKeyValues: { on: "project", field: "keyValueIds" },
+  };
+
+/**
+ * A workspace's placement as bex-api keeps it, behind a real Apollo client: a
+ * resource is in at most one project and one of its environments, a write
+ * replaces a whole member list, and one leaving a project leaves its
+ * environment. Every request is in `log`, in order.
+ */
+export function placementServer() {
+  const projects: Record<string, { name: string } & Members> = {};
+  const environments: Record<string, Environment> = {};
+  const envGroups: Record<
+    string,
+    { name: string; environmentId: string | null; serviceLinks: string[] }
+  > = {};
+  const sandboxGroups: Record<string, string | null> = {};
+  const log: Array<{ op: string; vars: Record<string, unknown> }> = [];
+  const held: Array<{ op: string; go: () => void }> = [];
+  const server = {
+    projects,
+    environments,
+    envGroups,
+    sandboxGroups,
+    log,
+    /**
+     * Operations kept waiting until `release`. A held write has not been
+     * applied; a held read already has its answer, from when it was sent.
+     */
+    hold: new Set<string>(),
+    waiting: (op: string) => held.filter((request) => request.op === op).length,
+    release(op: string) {
+      server.hold.delete(op);
+      for (const request of held.splice(0)) {
+        if (request.op === op) request.go();
+        else held.push(request);
+      }
+    },
+    /** Decides how a write, or a read, fails. */
+    intercept: (_op: string, _vars: Record<string, unknown>) =>
+      undefined as Interception | undefined,
+    /** Adds a project, with the resources it holds in no environment. */
+    project(id: string, members: Partial<Members> = {}) {
+      projects[id] = { name: id, ...blank(), ...members };
+    },
+    /** Adds an environment; its members join its project. */
+    environment(id: string, projectId: string, own: Partial<Environment> = {}) {
+      environments[id] = {
+        name: id,
+        projectId,
+        ...blank(),
+        envGroupIds: [],
+        protectedStatus: "unprotected",
+        networkIsolationEnabled: false,
+        ...own,
+      };
+      for (const field of FIELDS) {
+        projects[projectId][field].push(...environments[id][field]);
+      }
+    },
+    /** The writes sent so far, as `[operation, ids]`. */
+    writes: () =>
+      log
+        .filter(({ op }) => isWrite(op))
+        .map(({ op, vars }) => [
+          op,
+          vars.serviceIds ?? vars.databaseIds ?? vars.keyValueIds ?? vars.id,
+        ]),
+    client: () =>
+      new ApolloClient({ link, cache: new InMemoryCache(apolloCacheConfig) }),
+  };
+
+  function blank(): Members {
+    return { serviceIds: [], databaseIds: [], keyValueIds: [] };
+  }
+  const without = (holder: Members, field: Field, ids: string[]) => {
+    holder[field] = holder[field].filter((id) => !ids.includes(id));
+  };
+
+  function replace(
+    on: "environment" | "project",
+    field: Field,
+    id: string,
+    wanted: string[],
+  ) {
+    const target = on === "environment" ? environments[id] : projects[id];
+    const dropped = target[field].filter((member) => !wanted.includes(member));
+    for (const environment of Object.values(environments)) {
+      if (environment === target) continue;
+      const foreign = on === "environment" || environment.projectId !== id;
+      without(environment, field, foreign ? wanted : dropped);
+    }
+    const home = on === "environment" ? environments[id].projectId : id;
+    for (const [projectId, project] of Object.entries(projects)) {
+      if (projectId !== home) without(project, field, wanted);
+    }
+    if (on === "environment") {
+      const project = projects[home];
+      project[field] = [...new Set([...project[field], ...wanted])];
+    }
+    target[field] = [...wanted];
+  }
+
+  const projectAnswer = (id: string) => ({
+    __typename: "Project",
+    id,
+    ownerId: "tea-test",
+    createdAt: "2026-11-01T00:00:00Z",
+    ...structuredClone(projects[id]),
+  });
+  const environmentAnswer = (id: string) => ({
+    __typename: "Environment",
+    id,
+    ownerId: "tea-test",
+    createdAt: "2026-11-01T00:00:00Z",
+    ipAllowList: ["0.0.0.0/0"],
+    ipAllowListEntries: [
+      {
+        __typename: "IPAllowListEntry",
+        cidrBlock: "0.0.0.0/0",
+        description: "",
+      },
+    ],
+    ipAllowListProxiedDomains: [],
+    ...structuredClone(environments[id]),
+  });
+  const sandboxGroupAnswer = (id: string) => ({
+    __typename: "SandboxGroup",
+    id,
+    name: id,
+    region: "oregon",
+    isDefault: false,
+    environmentId: sandboxGroups[id],
+    concurrencyLimit: 1,
+    ownerId: "tea-test",
+    createdAt: "2026-11-01T00:00:00Z",
+    updatedAt: "2026-11-01T00:00:00Z",
+  });
+
+  function read(op: string, vars: Record<string, unknown>) {
+    switch (op) {
+      case "Environments":
+        return {
+          environments: Object.keys(environments)
+            .filter((id) => environments[id].projectId === vars.projectId)
+            .map(environmentAnswer),
+        };
+      case "EnvGroupScopeIndex":
+        return {
+          projects: Object.keys(projects).map(projectAnswer),
+          workspaceEnvironments:
+            Object.keys(environments).map(environmentAnswer),
+        };
+      case "EnvGroups":
+        return {
+          envGroups: Object.entries(envGroups).map(([id, group]) => ({
+            __typename: "EnvGroup",
+            id,
+            ...group,
+            ownerId: "tea-test",
+            createdAt: "2026-11-01T00:00:00Z",
+            updatedAt: "2026-11-01T00:00:00Z",
+            revision: 1,
+            availability: null,
+            envVars: [],
+            secretFiles: [],
+          })),
+        };
+      case "SandboxGroups":
+        return {
+          sandboxGroups: Object.keys(sandboxGroups).map(sandboxGroupAnswer),
+        };
+      default:
+        throw new Error(`unexpected operation ${op}`);
+    }
+  }
+
+  function write(op: string, vars: Record<string, unknown>, after?: number) {
+    const id = vars.id as string;
+    const root = `${op[0].toLowerCase()}${op.slice(1)}`;
+    if (op === "SetSandboxGroupEnvironment") {
+      sandboxGroups[id] = vars.environmentId as string | null;
+      return { [root]: sandboxGroupAnswer(id) };
+    }
+    if (op === "MoveEnvGroup") {
+      const environmentId = (vars.environmentId as string) || null;
+      envGroups[id].environmentId = environmentId;
+      for (const [key, environment] of Object.entries(environments)) {
+        environment.envGroupIds = environment.envGroupIds.filter(
+          (group) => group !== id,
+        );
+        if (key === environmentId) environment.envGroupIds.push(id);
+      }
+      return {
+        [root]: {
+          __typename: "EnvGroup",
+          id,
+          environmentId,
+          updatedAt: "2026-11-02T00:00:00Z",
+        },
+      };
+    }
+    const { on, field } = WRITES[op];
+    const current = (on === "environment" ? environments : projects)[id][field];
+    const wanted = vars[field] as string[];
+    const arriving = wanted.filter((member) => !current.includes(member));
+    const late = after === undefined ? [] : arriving.slice(after);
+    replace(
+      on,
+      field,
+      id,
+      wanted.filter((member) => !late.includes(member)),
+    );
+    return {
+      [root]: on === "environment" ? environmentAnswer(id) : projectAnswer(id),
+    };
+  }
+
+  const link = new ApolloLink(
+    (operation) =>
+      new Observable((subscriber) => {
+        const op = operation.operationName ?? "";
+        const vars = structuredClone(operation.variables) as Record<
+          string,
+          unknown
+        >;
+        log.push({ op, vars });
+        const failure = server.intercept(op, vars);
+        if (failure && "error" in failure) {
+          subscriber.error(failure.error);
+          return;
+        }
+        const seen = isWrite(op) ? null : read(op, vars);
+        const go = () => {
+          const data =
+            seen ??
+            write(
+              op,
+              vars,
+              failure && "after" in failure ? failure.after : undefined,
+            );
+          if (failure) {
+            subscriber.error(new Error("Failed to fetch"));
+            return;
+          }
+          subscriber.next({ data });
+          subscriber.complete();
+        };
+        if (server.hold.has(op)) held.push({ op, go });
+        else go();
+      }),
+  );
+
+  return server;
+}
+
+/** List rows as the dashboard's hooks hand them over, named by their ids. */
+export const serviceViews = (...ids: string[]) =>
+  ids.map(
+    (id) =>
+      ({
+        id,
+        name: id,
+        type: "web_service",
+        createdAt: null,
+      }) as unknown as ServiceView,
+  );
+export const databaseViews = (...ids: string[]) =>
+  ids.map(
+    (id) => ({ id, name: id, createdAt: null }) as unknown as DatabaseView,
+  );
+export const keyValueViews = (...ids: string[]) =>
+  ids.map(
+    (id) => ({ id, name: id, createdAt: null }) as unknown as KeyValueView,
+  );

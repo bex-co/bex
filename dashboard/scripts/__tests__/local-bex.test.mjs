@@ -711,3 +711,69 @@ describe("updateEnvironment", () => {
     expect(body.errors[0].message).toMatch(/already exists in this project/);
   });
 });
+
+// w1/m685: Move Services, and Move to the workspace, across projects. As in
+// bex-api, a resource is in one project and one environment at most.
+describe("moves between projects", () => {
+  async function placement() {
+    const { data } = await graphql("EnvGroupScopeIndex", "query");
+    const holders = [...data.projects, ...data.workspaceEnvironments];
+    return (id) =>
+      holders
+        .filter((h) =>
+          [h.serviceIds, h.databaseIds, h.keyValueIds, h.envGroupIds]
+            .flat()
+            .includes(id),
+        )
+        .map((h) => h.name);
+  }
+
+  it("takes a resource out of the project and environment it came from", async () => {
+    const project = await graphql("CreateProject", "mutation", {
+      name: "Tools",
+      ownerId: "tea-localdefault00000001",
+    });
+    const environment = await graphql("CreateEnvironment", "mutation", {
+      projectId: project.data.createProject.id,
+      name: "Ops",
+    });
+    const { id } = environment.data.createEnvironment;
+    expect((await placement())("email-worker")).toEqual([
+      "storefront",
+      "Staging",
+    ]);
+
+    await graphql("SetEnvironmentServices", "mutation", {
+      id,
+      serviceIds: ["email-worker"],
+    });
+    expect((await placement())("email-worker")).toEqual(["Tools", "Ops"]);
+
+    await graphql("SetProjectServices", "mutation", {
+      id: project.data.createProject.id,
+      serviceIds: [],
+    });
+    expect((await placement())("email-worker")).toEqual([]);
+  });
+
+  it("moves an env group and a sandbox group in and out of an environment", async () => {
+    const moveEnvGroup = (environmentId) =>
+      graphql("MoveEnvGroup", "mutation", {
+        id: "evg-localproduction",
+        environmentId,
+      });
+    await moveEnvGroup("");
+    expect((await placement())("evg-localproduction")).toEqual([]);
+    await moveEnvGroup("env-localproduction");
+    expect((await placement())("evg-localproduction")).toEqual(["Production"]);
+
+    for (const environmentId of ["env-localstaging", null]) {
+      await graphql("SetSandboxGroupEnvironment", "mutation", {
+        id: "sbg-localdefault",
+        environmentId,
+      });
+      const { data } = await graphql("SandboxGroups", "query");
+      expect(data.sandboxGroups[0]).toMatchObject({ environmentId });
+    }
+  });
+});

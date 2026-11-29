@@ -22,11 +22,9 @@ export interface UseSetEnvironmentServicesResult {
 }
 
 /**
- * Wires the environment "Manage services" dialog to bex-api's
- * `setEnvironmentServices` — a full-replace verb, so the dialog computes the
- * wanted set client-side from its checkboxes (checked = assigned, unchecked =
- * removed) and hands it the complete list. That single verb covers both
- * assigning and removing a service.
+ * Wires the bulk Move to bex-api's `setEnvironmentServices` — a full-replace
+ * verb, so the caller hands it the environment's services with the arriving
+ * ones added.
  */
 export function useSetEnvironmentServices(): UseSetEnvironmentServicesResult {
   const { t } = useTranslations();

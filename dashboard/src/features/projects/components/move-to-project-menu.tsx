@@ -8,22 +8,14 @@ import {
   DropdownMenuSubTrigger,
 } from "@/common/components/ui/dropdown-menu";
 import { useTranslations } from "@/common/hooks/use-translations";
-import {
-  useMoveToProject,
-  type ProjectResourceKind,
-} from "@/features/projects/hooks/use-move-to-project";
-import type { ProjectResourceFamily } from "@/features/projects/lib/resource-filter";
+import { useMoveToProject } from "@/features/projects/hooks/use-move-to-project";
+import { FILTER_KIND_BY_RESOURCE } from "@/features/projects/lib/resource-filter";
+import type { ProjectResourceKind } from "@/features/projects/types";
 import { useMoveDisabled } from "@/features/projects/lib/move-disabled";
 import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
 import { placementIndex } from "@/features/environments/lib/placement";
 import { useProtectedPlacement } from "@/features/environments/hooks/use-protected-placement";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
-
-const FAMILY: Record<ProjectResourceKind, ProjectResourceFamily> = {
-  service: "services",
-  database: "databases",
-  keyvalue: "keyvalues",
-};
 
 export interface MoveToProjectMenuProps {
   kind: ProjectResourceKind;
@@ -84,7 +76,10 @@ function MoveToProjectItems({
   // non-Admin may not do to a protected one (w3/m281).
   const { environments } = useEnvGroupScopeIndex();
   const placement = useProtectedPlacement();
-  const leaves = placementIndex(environments)(FAMILY[kind], resourceId);
+  const leaves = placementIndex(environments)(
+    FILTER_KIND_BY_RESOURCE[kind],
+    resourceId,
+  );
   if (placement.restricts(leaves)) {
     return (
       <>

@@ -38,9 +38,9 @@ export function placementIndex(
 /**
  * bex-api's `aclBearing`: protected, isolated, or carrying an inbound IP
  * allow-list that restricts something (the allow-all default does not; an
- * emptied list is deny-all and does, w4/355). Taking a resource out of such an environment needs its admin
- * (w4/m232), so the dialog disables that move for anyone else instead of
- * letting Save meet a 403.
+ * emptied list is deny-all and does, w4/355). Taking a resource out of such an
+ * environment needs its admin (w4/m232), which Move Services says when the
+ * server refuses.
  */
 export function aclBearing(e: EnvironmentView): boolean {
   return (
@@ -57,19 +57,6 @@ function restrictsInbound(e: EnvironmentView): boolean {
   return !e.ipAllowListEntries.some((entry) =>
     ALLOW_ALL.includes(entry.cidrBlock),
   );
-}
-
-/**
- * The restrictions a resource sheds by leaving e, as marker locale keys. The
- * seeded allow-all pair restricts nothing, so it is not shown.
- */
-export function restrictionMarkers(e: EnvironmentView): string[] {
-  const markers: string[] = [];
-  if (e.protectedStatus === "protected")
-    markers.push("environments.markerProtected");
-  if (e.networkIsolationEnabled) markers.push("environments.markerIsolated");
-  if (restrictsInbound(e)) markers.push("environments.markerAllowList");
-  return markers;
 }
 
 /** bex-api's refusal of a non-Admin's protected placement (w3/m281). */

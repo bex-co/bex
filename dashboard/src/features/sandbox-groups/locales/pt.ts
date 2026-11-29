@@ -151,7 +151,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.backToList": {
     message: "Voltar para grupos de sandbox",
-    description: "Accessible label of the back link on a sandbox group detail page",
+    description:
+      "Accessible label of the back link on a sandbox group detail page",
   },
   "sandboxGroups.defaultBadge": {
     message: "Padrão",
@@ -165,7 +166,7 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.environmentUpdated": {
     message: "Grupos de sandbox de “{name}” atualizados.",
     description:
-      "Toast after sandbox groups were moved into or out of an environment; {name} is the environment",
+      "Toast after sandbox groups were moved into an environment; {name} is the environment",
   },
   "sandboxGroups.environmentUpdateError": {
     message:
@@ -188,10 +189,12 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.manageCredentialsButton": {
     message: "Credenciais",
-    description: "Button on each sandbox group row linking to its detail and credentials",
+    description:
+      "Button on each sandbox group row linking to its detail and credentials",
   },
   "sandboxGroups.detailLoadError": {
-    message: "Não foi possível carregar este grupo de sandbox. Tente novamente.",
+    message:
+      "Não foi possível carregar este grupo de sandbox. Tente novamente.",
     description: "Error state when loading a single sandbox group fails",
   },
   "sandboxGroups.credSectionTitle": {
@@ -208,7 +211,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Button to open the create sandbox group credential dialog",
   },
   "sandboxGroups.credLoadError": {
-    message: "Não foi possível carregar as credenciais do grupo. Tente novamente.",
+    message:
+      "Não foi possível carregar as credenciais do grupo. Tente novamente.",
     description: "Error state when fetching sandbox group credentials fails",
   },
   "sandboxGroups.credEmptyTitle": {
@@ -298,7 +302,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Dialog title when creating a sandbox group credential",
   },
   "sandboxGroups.credCreateDescription": {
-    message: "Configure uma credencial de saída somente gravação para este grupo de sandbox.",
+    message:
+      "Configure uma credencial de saída somente gravação para este grupo de sandbox.",
     description: "Dialog description when creating a sandbox group credential",
   },
   "sandboxGroups.credEditTitle": {
@@ -320,7 +325,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for credential ID",
   },
   "sandboxGroups.credFieldIdHelp": {
-    message: "Identificador sensível a maiúsculas com letras, números, ., _, ~ ou -. Não pode começar com `rnd-`.",
+    message:
+      "Identificador sensível a maiúsculas com letras, números, ., _, ~ ou -. Não pode começar com `rnd-`.",
     description: "Help text for credential ID format",
   },
   "sandboxGroups.credFieldDomain": {
@@ -328,7 +334,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for destination hostname",
   },
   "sandboxGroups.credAdminOnlyDomainSecret": {
-    message: "Somente administradores podem alterar o domínio ou o valor secreto.",
+    message:
+      "Somente administradores podem alterar o domínio ou o valor secreto.",
     description: "Helper text shown to developers on read-only domain field",
   },
   "sandboxGroups.credFieldValue": {
@@ -348,7 +355,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Placeholder for optional secret rotation input on edit",
   },
   "sandboxGroups.credFieldValueWriteOnlyHelp": {
-    message: "Somente gravação (até 5 KiB). Nunca será exibido novamente após salvar.",
+    message:
+      "Somente gravação (até 5 KiB). Nunca será exibido novamente após salvar.",
     description: "Help text explaining write-only secret handling",
   },
   "sandboxGroups.credFieldInjectionType": {
@@ -376,7 +384,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for header, cookie, or query parameter name",
   },
   "sandboxGroups.credBasicHelp": {
-    message: "Usa o cabeçalho `Authorization` automaticamente. Use o formato `username:password`.",
+    message:
+      "Usa o cabeçalho `Authorization` automaticamente. Use o formato `username:password`.",
     description: "Helper text shown when basic auth injection is selected",
   },
   "sandboxGroups.credFieldTemplate": {
@@ -392,7 +401,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for allowed HTTP methods multi-select",
   },
   "sandboxGroups.credFieldMethodsHelp": {
-    message: "Deixe todos desmarcados para corresponder a qualquer método HTTP.",
+    message:
+      "Deixe todos desmarcados para corresponder a qualquer método HTTP.",
     description: "Help text for HTTP methods selection",
   },
   "sandboxGroups.credFieldPaths": {
@@ -400,7 +410,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for path patterns textarea",
   },
   "sandboxGroups.credFieldPathsHelp": {
-    message: "Caminhos absolutos começando com /. Aceita curingas * e ** de segmento inteiro. Deixe vazio para todos os caminhos.",
+    message:
+      "Caminhos absolutos começando com /. Aceita curingas * e ** de segmento inteiro. Deixe vazio para todos os caminhos.",
     description: "Help text for path pattern syntax",
   },
   "sandboxGroups.credFieldEnabled": {
@@ -408,7 +419,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for credential enabled switch",
   },
   "sandboxGroups.credFieldEnabledHelp": {
-    message: "Credenciais inativas permanecem no grupo, mas nunca são injetadas.",
+    message:
+      "Credenciais inativas permanecem no grupo, mas nunca são injetadas.",
     description: "Help text for credential enabled switch",
   },
   "sandboxGroups.credCreateSubmit": {
@@ -448,7 +460,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Fallback error when deleting a credential fails",
   },
   "sandboxGroups.credRestoreError": {
-    message: "Não foi possível restaurar a versão da credencial. Tente novamente.",
+    message:
+      "Não foi possível restaurar a versão da credencial. Tente novamente.",
     description: "Fallback error when restoring a credential version fails",
   },
   "sandboxGroups.credErrorExists": {
@@ -456,12 +469,15 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Inline error when creating a duplicate credential ID",
   },
   "sandboxGroups.credErrorBusy": {
-    message: "Outra atualização de credenciais está em andamento neste grupo. Tente novamente em instantes.",
-    description: "Error when concurrent credential writes contend on the group lock",
+    message:
+      "Outra atualização de credenciais está em andamento neste grupo. Tente novamente em instantes.",
+    description:
+      "Error when concurrent credential writes contend on the group lock",
   },
   "sandboxGroups.credErrorUnavailable": {
     message: "O armazenamento de credenciais está indisponível no momento.",
-    description: "Error when OpenBao credential storage is unconfigured or unreachable",
+    description:
+      "Error when OpenBao credential storage is unconfigured or unreachable",
   },
   "sandboxGroups.credErrorVersionNotFound": {
     message: "Essa versão da credencial não está mais retida.",
@@ -472,11 +488,13 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Dialog title for credential version history",
   },
   "sandboxGroups.credVersionsDescription": {
-    message: "Retém a configuração atual e até 3 configurações anteriores distintas mais recentes.",
+    message:
+      "Retém a configuração atual e até 3 configurações anteriores distintas mais recentes.",
     description: "Dialog subtitle explaining version retention policy",
   },
   "sandboxGroups.credVersionsError": {
-    message: "Não foi possível carregar o histórico de versões. Tente novamente.",
+    message:
+      "Não foi possível carregar o histórico de versões. Tente novamente.",
     description: "Error state when loading credential versions fails",
   },
   "sandboxGroups.credVersionsEmpty": {
@@ -505,10 +523,12 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credRestoreConfirmTitle": {
     message: "Restaurar {id} para v{version}?",
-    description: "Confirmation dialog title when restoring a credential version",
+    description:
+      "Confirmation dialog title when restoring a credential version",
   },
   "sandboxGroups.credRestoreConfirmDescription": {
-    message: "Isso cria uma nova versão atual para {id} usando a configuração e o segredo de v{version}.",
+    message:
+      "Isso cria uma nova versão atual para {id} usando a configuração e o segredo de v{version}.",
     description: "Confirmation dialog body when restoring a credential version",
   },
   "sandboxGroups.credDeleteConfirmTitle": {
@@ -516,7 +536,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Confirmation dialog title when deleting a credential",
   },
   "sandboxGroups.credDeleteConfirmDescription": {
-    message: "Excluir {id} remove permanentemente o segredo armazenado e todas as versões retidas.",
+    message:
+      "Excluir {id} remove permanentemente o segredo armazenado e todas as versões retidas.",
     description: "Confirmation dialog body when deleting a credential",
   },
   "sandboxGroups.credValIdRequired": {
@@ -525,7 +546,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValIdInvalid": {
     message: "Use apenas letras, números, pontos, sublinhados, tis e hifens.",
-    description: "Validation error when credential ID has disallowed characters",
+    description:
+      "Validation error when credential ID has disallowed characters",
   },
   "sandboxGroups.credValIdReserved": {
     message: 'Os IDs ".", ".." e valores iniciados por `rnd-` são reservados.',
@@ -536,7 +558,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Validation error when domain is empty",
   },
   "sandboxGroups.credValDomainInvalid": {
-    message: "Informe um nome DNS público válido sem curingas, portas ou caminhos.",
+    message:
+      "Informe um nome DNS público válido sem curingas, portas ou caminhos.",
     description: "Validation error when domain format is invalid",
   },
   "sandboxGroups.credValDomainPrivate": {
@@ -573,22 +596,29 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValInjectionTemplateCount": {
     message: "O modelo deve conter entre 1 e {max} ocorrências de {token}.",
-    description: "Validation error when template placeholder count is out of range",
+    description:
+      "Validation error when template placeholder count is out of range",
   },
   "sandboxGroups.credValInjectionBasicFormat": {
-    message: "O valor renderizado da autenticação básica deve ter o formato `username:password`.",
-    description: "Validation error when basic auth rendered value lacks username:password",
+    message:
+      "O valor renderizado da autenticação básica deve ter o formato `username:password`.",
+    description:
+      "Validation error when basic auth rendered value lacks username:password",
   },
   "sandboxGroups.credValInjectionHeaderControl": {
-    message: "O valor renderizado do cabeçalho não pode conter quebras de linha nem bytes NUL.",
+    message:
+      "O valor renderizado do cabeçalho não pode conter quebras de linha nem bytes NUL.",
     description: "Validation error when header value contains CR/LF/NUL",
   },
   "sandboxGroups.credValInjectionCookieInvalid": {
-    message: "O valor renderizado do cookie não pode conter ponto e vírgula nem quebras de linha.",
-    description: "Validation error when cookie value contains semicolons or CR/LF",
+    message:
+      "O valor renderizado do cookie não pode conter ponto e vírgula nem quebras de linha.",
+    description:
+      "Validation error when cookie value contains semicolons or CR/LF",
   },
   "sandboxGroups.credValPathsInvalid": {
-    message: "Cada caminho deve começar com /, omitir ? ou # e usar curingas * ou ** de segmento inteiro.",
+    message:
+      "Cada caminho deve começar com /, omitir ? ou # e usar curingas * ou ** de segmento inteiro.",
     description: "Validation error when a path pattern is invalid",
   },
 };

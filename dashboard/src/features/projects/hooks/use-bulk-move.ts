@@ -8,13 +8,16 @@ import { useSetEnvironmentKeyValues } from "@/features/environments/hooks/use-se
 import { useSetEnvironmentEnvGroups } from "@/features/environments/hooks/use-set-environment-env-groups";
 import { useSetSandboxGroupEnvironment } from "@/features/sandbox-groups/hooks/use-set-sandbox-group-environment";
 import { useStrandedLinkGuard } from "@/features/env-groups/hooks/use-stranded-link-guard";
+import { WORKSPACE_SCOPE } from "@/features/env-groups/lib/scope";
 import { strandedPromptItems } from "@/features/env-groups/lib/stranded";
 import type { StrandedGroupPromptItem } from "@/features/environments/components/stranded-groups-confirm-dialog";
 import {
   resourceSelectionKey,
   type ResourceRow,
 } from "@/features/projects/types";
+import type { ProjectView } from "@/features/projects/hooks/use-projects";
 import type { ResourceSelection } from "@/features/projects/hooks/use-resource-selection";
+import { useUngroupResources } from "@/features/projects/hooks/use-ungroup-resources";
 
 export interface BulkMoveTarget {
   environment: EnvironmentView;
@@ -23,9 +26,10 @@ export interface BulkMoveTarget {
 }
 
 export interface BulkMove {
-  /** Move the selection into the environment with this id. */
+  /** Move the selection into the environment with this id, or out of the
+   *  project for `WORKSPACE_SCOPE`. */
   move: (targetId: string) => Promise<void>;
-  /** True while a write into this environment is in flight. */
+  /** True while a move to this target is in flight. */
   movingTo: (targetId: string) => boolean;
   /** The stranded-group confirmation a move is waiting on, or null. */
   strandedPrompt: { targetId: string; items: StrandedGroupPromptItem[] } | null;
@@ -36,12 +40,14 @@ export interface BulkMove {
 /**
  * The selection toolbar's Move, shared by a project environment's card and the
  * Overview's ungrouped list (w4/m550). `targets` are the environments the
- * selection may move into. Rows that moved leave the selection; rows whose
- * write failed stay selected, so a retry is one click.
+ * selection may move into, and `project` the one it may leave for the
+ * workspace. Rows that moved leave the selection; rows whose write failed stay
+ * selected, so a retry is one click.
  */
 export function useBulkMove(
   selection: ResourceSelection,
   targets: EnvironmentView[],
+  project?: Pick<ProjectView, "id" | "name">,
 ): BulkMove {
   const { t } = useTranslations();
   const { setServices, busyId: servicesBusyId } = useSetEnvironmentServices();
@@ -53,6 +59,7 @@ export function useBulkMove(
     useSetEnvironmentEnvGroups();
   const { setGroupsEnvironment, busyId: sandboxGroupsBusyId } =
     useSetSandboxGroupEnvironment();
+  const { ungroup, ungrouping } = useUngroupResources();
   const guard = useStrandedLinkGuard();
   const [strandedPrompt, setStrandedPrompt] =
     useState<BulkMove["strandedPrompt"]>(null);
@@ -67,7 +74,8 @@ export function useBulkMove(
   async function move(targetId: string) {
     const target = targets.find((candidate) => candidate.id === targetId);
     const selectedRows = selection.selectedRows;
-    if (!target || selectedRows.length === 0) return;
+    if (!target && targetId !== WORKSPACE_SCOPE) return;
+    if (selectedRows.length === 0) return;
 
     // w4/m238: a move that would leave a service linked to a group scoped
     // elsewhere asks first; with no stranded link the move is exactly the
@@ -84,19 +92,30 @@ export function useBulkMove(
       const movingGroupIds = selectedRows
         .filter((row) => row.kind === "envgroup")
         .map((row) => row.id);
-      const stranded = guard.strandedFor(movingServiceIds, target.id, {
+      const stranded = guard.strandedFor(movingServiceIds, target?.id ?? null, {
         groupIds: movingGroupIds,
-        destinationServiceIds: target.serviceIds,
+        destinationServiceIds: target?.serviceIds ?? [],
       });
       if (stranded.length > 0) {
         setStrandedPrompt({
-          targetId: target.id,
+          targetId,
           items: strandedPromptItems(stranded, guard.scopeNameFor),
         });
         return;
       }
     }
-    await performMove(target, selectedRows);
+    await perform(targetId, selectedRows);
+  }
+
+  async function perform(targetId: string, selectedRows: ResourceRow[]) {
+    if (targetId === WORKSPACE_SCOPE) {
+      if (!project) return;
+      const left = await ungroup(project, selectedRows);
+      selection.deselect(new Set(left.map(resourceSelectionKey)));
+      return;
+    }
+    const target = targets.find((candidate) => candidate.id === targetId);
+    if (target) await performMove(target, selectedRows);
   }
 
   async function performMove(
@@ -161,11 +180,7 @@ export function useBulkMove(
       ),
       setGroupsEnvironment(
         target,
-        sandboxGroups.map((row) => ({
-          id: row.id,
-          name: row.name,
-          into: true,
-        })),
+        sandboxGroups.map(({ id, name }) => ({ id, name })),
       ),
     ]);
     selection.deselect(
@@ -182,14 +197,16 @@ export function useBulkMove(
 
   return {
     move,
-    movingTo: (targetId) => busyIds.some((id) => id === targetId),
+    movingTo: (targetId) =>
+      targetId === WORKSPACE_SCOPE
+        ? ungrouping
+        : busyIds.some((id) => id === targetId),
     strandedPrompt,
     confirmStranded: () => {
-      const target = targets.find(
-        (candidate) => candidate.id === strandedPrompt?.targetId,
-      );
       setStrandedPrompt(null);
-      if (target) void performMove(target, selection.selectedRows);
+      if (strandedPrompt) {
+        void perform(strandedPrompt.targetId, selection.selectedRows);
+      }
     },
     dismissStranded: () => setStrandedPrompt(null),
   };

@@ -16,9 +16,9 @@ import { EnvironmentsPanel } from "@/features/environments/components/environmen
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
 import {
   useMoveToProject,
-  type ProjectResourceKind,
   type UseMoveToProjectResult,
 } from "@/features/projects/hooks/use-move-to-project";
+import type { ProjectResourceKind } from "@/features/projects/types";
 import type { ServiceView } from "@/features/services/types";
 import type { DatabaseView } from "@/features/databases/types";
 import type { KeyValueView } from "@/features/keyvalue/types";
@@ -48,8 +48,8 @@ vi.mock("@/features/projects/components/resource-table", () => ({
     </ul>
   ),
 }));
-vi.mock("@/features/environments/components/manage-resources-dialog", () => ({
-  ManageResourcesDialog: () => null,
+vi.mock("@/features/environments/components/move-services-dialog", () => ({
+  MoveServicesDialog: () => null,
 }));
 
 type Kind = "service" | "database" | "keyvalue";

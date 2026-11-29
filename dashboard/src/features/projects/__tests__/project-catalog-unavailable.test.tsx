@@ -28,6 +28,7 @@ import { useProjectResourceCatalog } from "@/features/projects/hooks/use-project
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
   useNavigate: () => vi.fn(),
+  useRouter: () => ({ invalidate: vi.fn() }),
 }));
 vi.mock("@/features/workspaces/context/hooks", () =>
   mockWorkspaceContext("tea-1"),
@@ -46,8 +47,8 @@ vi.mock("@/features/env-groups/hooks/use-stranded-link-guard", () => ({
   }),
 }));
 
-vi.mock("@/features/environments/components/manage-resources-dialog", () => ({
-  ManageResourcesDialog: () => null,
+vi.mock("@/features/environments/components/move-services-dialog", () => ({
+  MoveServicesDialog: () => null,
 }));
 vi.mock("@/features/projects/components/resource-table", () => ({
   resourceSelectionKey: (row: { kind: string; id: string }) =>

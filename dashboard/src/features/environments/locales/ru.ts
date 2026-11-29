@@ -113,87 +113,184 @@ const ruEnvironments: Record<string, TranslationEntry> = {
     description:
       "Warning after the environment was deleted but re-reading the list failed; deletion must not be retried or reported as failed (w4/290)",
   },
-  "environments.manageTitle": {
-    message: "Управление ресурсами в «{name}»",
-    description: "Manage-resources dialog title",
-  },
-  "environments.manageDescription": {
-    message:
-      "Отметьте ресурсы, которые относятся к этому окружению. Назначение ресурса также добавляет его в этот проект.",
-    description: "Manage-resources dialog description",
-  },
-  "environments.tabServices": {
-    message: "Сервисы",
-    description: "Manage-resources dialog tab label for the services checklist",
-  },
-  "environments.tabDatabases": {
-    message: "Базы данных",
-    description:
-      "Manage-resources dialog tab label for the databases checklist",
-  },
-  "environments.tabKeyValues": {
-    message: "Key Value",
-    description:
-      "Manage-resources dialog tab label for the key-value checklist",
-  },
-  "environments.manageNoServices": {
-    message: "В этом рабочем пространстве пока нет сервисов для назначения.",
-    description:
-      "Manage-resources dialog empty state when the workspace has no services",
-  },
-  "environments.manageNoDatabases": {
-    message: "В этом рабочем пространстве пока нет баз данных для назначения.",
-    description:
-      "Manage-resources dialog empty state when the workspace has no databases",
-  },
-  "environments.manageNoKeyValues": {
-    message:
-      "В этом рабочем пространстве пока нет инстансов Key Value для назначения.",
-    description:
-      "Manage-resources dialog empty state when the workspace has no key-value instances",
-  },
-  "environments.manageResourceIn": {
-    message: "В окружении {environment}",
-    description:
-      "Under a Manage resources row: the other environment the resource is in now ({environment} = its name)",
-  },
-  "environments.markerProtected": {
-    message: "Защищено",
-    description:
-      "Marker: the environment the resource would leave is protected",
-  },
-  "environments.markerIsolated": {
-    message: "Изолировано",
-    description:
-      "Marker: the environment the resource would leave has network isolation",
-  },
-  "environments.markerAllowList": {
-    message: "Список разрешённых IP",
-    description:
-      "Marker: the environment the resource would leave restricts inbound IPs",
-  },
-  "environments.manageMovesOut": {
-    message: "Будет перемещено из {environment}: {resources}",
-    description:
-      "Before Save: the selected resources this save moves out of another environment ({resources} = comma-separated names)",
-  },
-  "environments.manageNeedsAdminToMove": {
-    message: "Вывести его из {environment} может только администратор.",
-    description:
-      "Why a Manage resources row is disabled: its current environment is admin-managed",
-  },
-  "environments.manageUnsaved": {
-    message: "Несохранённые изменения",
-    description:
-      "Accessible description of a Manage resources tab whose selection differs from the saved membership",
-  },
-  "environments.manageSubmit": {
-    message: "Сохранить",
-    description: "Manage-resources dialog submit button",
-  },
   "environments.assignSuccess": {
     message: "Сервисы для «{name}» обновлены.",
     description: "Toast shown after an environment's services are updated",
+  },
+  "environments.moveServicesTitle": {
+    message: "Перенос сервисов",
+    description: "Move Services modal title (Render's words, w1/m685)",
+  },
+  "environments.moveServicesDescription": {
+    message: "Перенести следующие сервисы в моё окружение {environment}.",
+    description:
+      "Move Services modal description; {environment} = the environment's name as a chip that links to it",
+  },
+  "environments.moveServicesLabel": {
+    message: "Сервисы",
+    description: "Move Services modal field label",
+  },
+  "environments.moveServicesSearch": {
+    message: "Найдите сервисы для переноса…",
+    description: "Placeholder of the Move Services modal's search",
+  },
+  "environments.moveServicesUngroupedHeading": {
+    message: "Сервисы вне проектов",
+    description:
+      "Move Services modal: heading over the resources that are in no project",
+  },
+  "environments.moveServicesFrom": {
+    message: "Из {project} / {environment}",
+    description:
+      "Tooltip of a resource chosen in the Move Services modal: where it is now",
+  },
+  "environments.moveServicesUngrouped": {
+    message: "Вне проектов",
+    description:
+      "Tooltip of a resource chosen in the Move Services modal that is in no project",
+  },
+  "environments.moveServicesNone": {
+    message: "Нет доступных сервисов",
+    description: "Move Services modal: nothing is left to choose",
+  },
+  "environments.moveServicesNoMatch": {
+    message: "Нет сервисов по запросу «{query}»",
+    description:
+      "Move Services modal: the search matches nothing; {query} = the text searched for",
+  },
+  "environments.moveServicesRemove": {
+    message: "Удалить {name}",
+    description:
+      "Accessible name of the button that takes a chosen resource back out of the Move Services modal's field",
+  },
+  "environments.moveServicesUnavailable": {
+    message:
+      "Некоторые ресурсы не удалось загрузить, поэтому сейчас их нельзя перенести.",
+    description:
+      "Move Services modal: a list it offers resources from failed to load; offers Try again",
+  },
+  "environments.moveServicesSubmit": {
+    message: "Перенести сервис",
+    description: "Move Services modal button with none or one resource chosen",
+  },
+  "environments.moveServicesSubmitCount_one": {
+    message: "Перенести {count} сервис",
+    description:
+      "Move Services modal button with two or more resources chosen; {count} = how many",
+  },
+  "environments.moveServicesSubmitCount_other": {
+    message: "Перенести {count} сервиса",
+    description:
+      "Move Services modal button with two or more resources chosen; {count} = how many",
+  },
+  "environments.moveServicesSubmitCount_many": {
+    message: "Перенести {count} сервисов",
+    description:
+      "Move Services modal button with two or more resources chosen; {count} = how many",
+  },
+  "environments.moveServicesSubmitCount_few": {
+    message: "Перенести {count} сервиса",
+    description:
+      "Move Services modal button with two or more resources chosen; {count} = how many",
+  },
+  "environments.moveErrorTitle": {
+    message: "Произошла ошибка.",
+    description: "Move Services modal: title of the error box",
+  },
+  "environments.moveError": {
+    message: "Ошибка: {message}",
+    description:
+      "Move Services modal: why nothing could be moved, under the error box's title",
+  },
+  "environments.moveRefused": {
+    message: "{name}: {reason}",
+    description:
+      "Move Services modal: one line per resource that did not move; {name} = the resource, {reason} = why",
+  },
+  "environments.moveFailed_one": {
+    message: "Перенос не удался. Попробуйте ещё раз чуть позже. Извините!",
+    description:
+      "Why a move failed when bex-api gives no reason (Render's words); the plural is for several resources",
+  },
+  "environments.moveFailed_other": {
+    message: "Перенос не удался. Попробуйте ещё раз чуть позже. Извините!",
+    description:
+      "Why a move failed when bex-api gives no reason (Render's words); the plural is for several resources",
+  },
+  "environments.moveFailed_many": {
+    message: "Перенос не удался. Попробуйте ещё раз чуть позже. Извините!",
+    description:
+      "Why a move failed when bex-api gives no reason (Render's words); the plural is for several resources",
+  },
+  "environments.moveFailed_few": {
+    message: "Перенос не удался. Попробуйте ещё раз чуть позже. Извините!",
+    description:
+      "Why a move failed when bex-api gives no reason (Render's words); the plural is for several resources",
+  },
+  "environments.moveNeedsAdmin": {
+    message: "Вывести его из {environment} может только администратор.",
+    description:
+      "Why a resource could not move: the environment it is in is isolated or restricts inbound IPs, so an admin has to move it out",
+  },
+  "environments.moveRefreshFailed": {
+    message:
+      "Не удалось обновить, где сейчас находятся сервисы. Повторите попытку или перезагрузите страницу, прежде чем переносить их снова.",
+    description:
+      "Warning after a move whose result could not be read back; its action reads again, it never moves again",
+  },
+  "environments.movedServiceInto": {
+    message: "{name} теперь в окружении {environment} проекта {project}.",
+    description:
+      "Toast after one resource moved into an environment; {name} and {project} link to their pages",
+  },
+  "environments.movedServicesInto_one": {
+    message:
+      "{count} сервис теперь в окружении {environment} проекта {project}.",
+    description:
+      "Toast after several resources moved into an environment; {project} links to its page",
+  },
+  "environments.movedServicesInto_other": {
+    message:
+      "{count} сервиса теперь в окружении {environment} проекта {project}.",
+    description:
+      "Toast after several resources moved into an environment; {project} links to its page",
+  },
+  "environments.movedServicesInto_many": {
+    message:
+      "{count} сервисов теперь в окружении {environment} проекта {project}.",
+    description:
+      "Toast after several resources moved into an environment; {project} links to its page",
+  },
+  "environments.movedServicesInto_few": {
+    message:
+      "{count} сервиса теперь в окружении {environment} проекта {project}.",
+    description:
+      "Toast after several resources moved into an environment; {project} links to its page",
+  },
+  "environments.movedServiceOut": {
+    message: "{name} больше не в проекте {project}.",
+    description:
+      "Toast after one resource left its project; {name} and {project} link to their pages",
+  },
+  "environments.movedServicesOut_one": {
+    message: "{count} сервис больше не в проекте {project}.",
+    description:
+      "Toast after several resources left their project; {project} links to its page",
+  },
+  "environments.movedServicesOut_other": {
+    message: "{count} сервиса больше не в проекте {project}.",
+    description:
+      "Toast after several resources left their project; {project} links to its page",
+  },
+  "environments.movedServicesOut_many": {
+    message: "{count} сервисов больше не в проекте {project}.",
+    description:
+      "Toast after several resources left their project; {project} links to its page",
+  },
+  "environments.movedServicesOut_few": {
+    message: "{count} сервиса больше не в проекте {project}.",
+    description:
+      "Toast after several resources left their project; {project} links to its page",
   },
   "environments.strandedMoveTitle": {
     message: "После этого перемещения останутся связанные группы",
@@ -254,25 +351,6 @@ const ruEnvironments: Record<string, TranslationEntry> = {
     message: "Не удалось обновить инстансы Key Value для «{name}».",
     description:
       "Toast shown when updating an environment's key-value instances fails",
-  },
-  "environments.tabEnvGroups": {
-    message: "Группы окружения",
-    description: "Manage-resources dialog tab label for environment groups",
-  },
-  "environments.manageNoEnvGroups": {
-    message:
-      "В этом рабочем пространстве пока нет групп окружения для назначения.",
-    description: "Environment-groups checklist empty state",
-  },
-  "environments.tabSandboxGroups": {
-    message: "Группы песочниц",
-    description:
-      "Manage-resources dialog tab label for the workspace's sandbox groups",
-  },
-  "environments.manageNoSandboxGroups": {
-    message:
-      "В этом рабочем пространстве пока нет групп песочниц для назначения.",
-    description: "Sandbox-groups checklist empty state",
   },
   "environments.assignEnvGroupsSuccess": {
     message: "Группы окружения для «{name}» обновлены.",

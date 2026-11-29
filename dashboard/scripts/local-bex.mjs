@@ -1488,11 +1488,31 @@ const ENV_GROUPS = [
     id: "evg-localproduction",
     name: "production-shared",
     ownerId: WORKSPACE_DEFAULT,
+    environmentId: "env-localproduction",
     createdAt: "2026-06-25T10:10:00Z",
     updatedAt: "2026-07-12T09:30:00Z",
+    revision: 1,
+    availability: null,
     serviceLinks: ["eden-cms-v2"],
     envVars: [{ __typename: "EnvVar", key: "APP_MODE" }],
     secretFiles: [],
+  },
+];
+
+// The workspace's sandbox groups (w22/m311): the default one, in no
+// environment, so the project page's Move Services modal has one to move.
+const SANDBOX_GROUPS = [
+  {
+    __typename: "SandboxGroup",
+    id: "sbg-localdefault",
+    name: "default",
+    region: "oregon",
+    isDefault: true,
+    environmentId: null,
+    concurrencyLimit: 20,
+    ownerId: WORKSPACE_DEFAULT,
+    createdAt: "2026-06-25T10:15:00Z",
+    updatedAt: "2026-06-25T10:15:00Z",
   },
 ];
 
@@ -1719,10 +1739,16 @@ function byOwner(list, ownerId) {
   return list.filter((x) => x.ownerId === (ownerId || WORKSPACE_DEFAULT));
 }
 
+/** Keep only the members `keep` admits. */
+function keepMembers(holder, field, keep) {
+  holder[field] = (holder[field] ?? []).filter(keep);
+}
+
 /**
  * Apply the real Environment store's full-replace, single-membership contract
  * to one resource kind. Assigning ids to the target removes them from every
- * sibling Environment. Project-owned kinds are also auto-joined to the parent.
+ * sibling Environment. Project-owned kinds also join the parent Project, out
+ * of any other.
  */
 function setEnvironmentMembers({
   environmentId,
@@ -1737,19 +1763,44 @@ function setEnvironmentMembers({
   environment[environmentField] = wanted;
   for (const sibling of ENVIRONMENTS) {
     if (sibling.id !== environment.id) {
-      sibling[environmentField] = (sibling[environmentField] ?? []).filter(
-        (id) => !wanted.includes(id),
-      );
+      keepMembers(sibling, environmentField, (id) => !wanted.includes(id));
     }
   }
 
-  const project = PROJECTS.find((p) => p.id === environment.projectId);
-  if (project && projectField) {
-    project[projectField] = [
-      ...new Set([...(project[projectField] ?? []), ...wanted]),
-    ];
+  for (const project of projectField ? PROJECTS : []) {
+    keepMembers(project, projectField, (id) => !wanted.includes(id));
+    if (project.id === environment.projectId) {
+      project[projectField].push(...wanted);
+    }
   }
   return environment;
+}
+
+/**
+ * The real Project store's full replacement of one kind's members: each named
+ * id leaves any other project, and a resource this takes out of its project
+ * leaves its Environment with it.
+ */
+function setProjectMembers(projectId, field, ids) {
+  const project = PROJECTS.find((p) => p.id === projectId);
+  if (!project) return null;
+
+  const wanted = [...new Set(ids ?? [])];
+  const dropped = project[field].filter((id) => !wanted.includes(id));
+  for (const environment of ENVIRONMENTS) {
+    keepMembers(
+      environment,
+      field,
+      (id) =>
+        !dropped.includes(id) &&
+        (environment.projectId === projectId || !wanted.includes(id)),
+    );
+  }
+  for (const other of PROJECTS) {
+    keepMembers(other, field, (id) => !wanted.includes(id));
+  }
+  project[field] = wanted;
+  return project;
 }
 
 // GitHub App connection stub (w5/m15 create wizard): a pre-connected account
@@ -3155,23 +3206,56 @@ function resolveGraphQL({ operationName, variables = {} }) {
       if (i >= 0) PROJECTS.splice(i, 1);
       return { deleteProject: variables.id };
     }
-    case "SetProjectServices": {
-      const p = PROJECTS.find((pr) => pr.id === variables.id);
-      if (!p) return { setProjectServices: null };
-      p.serviceIds = variables.serviceIds ?? [];
-      return { setProjectServices: p };
+    case "SetProjectServices":
+      return {
+        setProjectServices: setProjectMembers(
+          variables.id,
+          "serviceIds",
+          variables.serviceIds,
+        ),
+      };
+    case "SetProjectDatabases":
+      return {
+        setProjectDatabases: setProjectMembers(
+          variables.id,
+          "databaseIds",
+          variables.databaseIds,
+        ),
+      };
+    case "SetProjectKeyValues":
+      return {
+        setProjectKeyValues: setProjectMembers(
+          variables.id,
+          "keyValueIds",
+          variables.keyValueIds,
+        ),
+      };
+    // Where everything in the workspace is: the env groups' scopes, and the
+    // candidates of the Move Services modal (w1/m685).
+    case "EnvGroupScopeIndex":
+      return {
+        projects: byOwner(PROJECTS, variables.ownerId),
+        workspaceEnvironments: byOwner(ENVIRONMENTS, variables.ownerId),
+      };
+    case "SandboxGroups":
+      return { sandboxGroups: byOwner(SANDBOX_GROUPS, variables.ownerId) };
+    case "SetSandboxGroupEnvironment": {
+      const group = SANDBOX_GROUPS.find((g) => g.id === variables.id);
+      if (group) group.environmentId = variables.environmentId ?? null;
+      return { setSandboxGroupEnvironment: group ?? null };
     }
-    case "SetProjectDatabases": {
-      const p = PROJECTS.find((pr) => pr.id === variables.id);
-      if (!p) return { setProjectDatabases: null };
-      p.databaseIds = variables.databaseIds ?? [];
-      return { setProjectDatabases: p };
-    }
-    case "SetProjectKeyValues": {
-      const p = PROJECTS.find((pr) => pr.id === variables.id);
-      if (!p) return { setProjectKeyValues: null };
-      p.keyValueIds = variables.keyValueIds ?? [];
-      return { setProjectKeyValues: p };
+    // "" makes the group the workspace's.
+    case "MoveEnvGroup": {
+      const group = ENV_GROUPS.find((g) => g.id === variables.id);
+      if (!group) return { moveEnvGroup: null };
+      group.environmentId = variables.environmentId || null;
+      for (const environment of ENVIRONMENTS) {
+        keepMembers(environment, "envGroupIds", (id) => id !== group.id);
+        if (environment.id === group.environmentId) {
+          environment.envGroupIds.push(group.id);
+        }
+      }
+      return { moveEnvGroup: group };
     }
     // Environments (w1/m32, bex extension) — project-scoped named service
     // subsets, mutated in place so the project page's environments panel is

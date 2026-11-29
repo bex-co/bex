@@ -98,86 +98,120 @@ const koEnvironments: Record<string, TranslationEntry> = {
     description:
       "Warning after the environment was deleted but re-reading the list failed; deletion must not be retried or reported as failed (w4/290)",
   },
-  "environments.manageTitle": {
-    message: "“{name}”의 리소스 관리",
-    description: "Manage-resources dialog title",
-  },
-  "environments.manageDescription": {
-    message:
-      "이 환경에 속할 리소스를 선택하세요. 리소스를 할당하면 이 프로젝트에도 추가됩니다.",
-    description: "Manage-resources dialog description",
-  },
-  "environments.tabServices": {
-    message: "서비스",
-    description: "Manage-resources dialog tab label for the services checklist",
-  },
-  "environments.tabDatabases": {
-    message: "데이터베이스",
-    description:
-      "Manage-resources dialog tab label for the databases checklist",
-  },
-  "environments.tabKeyValues": {
-    message: "Key Value",
-    description:
-      "Manage-resources dialog tab label for the key-value checklist",
-  },
-  "environments.manageNoServices": {
-    message: "이 워크스페이스에는 아직 할당할 서비스가 없습니다.",
-    description:
-      "Manage-resources dialog empty state when the workspace has no services",
-  },
-  "environments.manageNoDatabases": {
-    message: "이 워크스페이스에는 아직 할당할 데이터베이스가 없습니다.",
-    description:
-      "Manage-resources dialog empty state when the workspace has no databases",
-  },
-  "environments.manageNoKeyValues": {
-    message: "이 워크스페이스에는 아직 할당할 Key Value 인스턴스가 없습니다.",
-    description:
-      "Manage-resources dialog empty state when the workspace has no key-value instances",
-  },
-  "environments.manageResourceIn": {
-    message: "{environment}에 있음",
-    description:
-      "Under a Manage resources row: the other environment the resource is in now ({environment} = its name)",
-  },
-  "environments.markerProtected": {
-    message: "보호됨",
-    description:
-      "Marker: the environment the resource would leave is protected",
-  },
-  "environments.markerIsolated": {
-    message: "격리됨",
-    description:
-      "Marker: the environment the resource would leave has network isolation",
-  },
-  "environments.markerAllowList": {
-    message: "IP 허용 목록",
-    description:
-      "Marker: the environment the resource would leave restricts inbound IPs",
-  },
-  "environments.manageMovesOut": {
-    message: "{environment}에서 이동: {resources}",
-    description:
-      "Before Save: the selected resources this save moves out of another environment ({resources} = comma-separated names)",
-  },
-  "environments.manageNeedsAdminToMove": {
-    message: "관리자만 {environment}에서 이동할 수 있습니다.",
-    description:
-      "Why a Manage resources row is disabled: its current environment is admin-managed",
-  },
-  "environments.manageUnsaved": {
-    message: "저장되지 않은 변경 사항",
-    description:
-      "Accessible description of a Manage resources tab whose selection differs from the saved membership",
-  },
-  "environments.manageSubmit": {
-    message: "저장",
-    description: "Manage-resources dialog submit button",
-  },
   "environments.assignSuccess": {
     message: "“{name}”의 서비스를 업데이트했습니다.",
     description: "Toast shown after an environment's services are updated",
+  },
+  "environments.moveServicesTitle": {
+    message: "서비스 옮기기",
+    description: "Move Services modal title (Render's words, w1/m685)",
+  },
+  "environments.moveServicesDescription": {
+    message: "다음 서비스를 내 {environment} 환경으로 옮깁니다.",
+    description:
+      "Move Services modal description; {environment} = the environment's name as a chip that links to it",
+  },
+  "environments.moveServicesLabel": {
+    message: "서비스",
+    description: "Move Services modal field label",
+  },
+  "environments.moveServicesSearch": {
+    message: "옮길 서비스 검색…",
+    description: "Placeholder of the Move Services modal's search",
+  },
+  "environments.moveServicesUngroupedHeading": {
+    message: "그룹 없는 서비스",
+    description:
+      "Move Services modal: heading over the resources that are in no project",
+  },
+  "environments.moveServicesFrom": {
+    message: "현재 위치: {project} / {environment}",
+    description:
+      "Tooltip of a resource chosen in the Move Services modal: where it is now",
+  },
+  "environments.moveServicesUngrouped": {
+    message: "그룹 없음",
+    description:
+      "Tooltip of a resource chosen in the Move Services modal that is in no project",
+  },
+  "environments.moveServicesNone": {
+    message: "선택할 수 있는 서비스가 없습니다",
+    description: "Move Services modal: nothing is left to choose",
+  },
+  "environments.moveServicesNoMatch": {
+    message: "“{query}”와(과) 일치하는 서비스가 없습니다",
+    description:
+      "Move Services modal: the search matches nothing; {query} = the text searched for",
+  },
+  "environments.moveServicesRemove": {
+    message: "{name} 제거",
+    description:
+      "Accessible name of the button that takes a chosen resource back out of the Move Services modal's field",
+  },
+  "environments.moveServicesUnavailable": {
+    message: "일부 리소스를 불러오지 못해 지금은 옮길 수 없습니다.",
+    description:
+      "Move Services modal: a list it offers resources from failed to load; offers Try again",
+  },
+  "environments.moveServicesSubmit": {
+    message: "서비스 옮기기",
+    description: "Move Services modal button with none or one resource chosen",
+  },
+  "environments.moveServicesSubmitCount_other": {
+    message: "서비스 {count}개 옮기기",
+    description:
+      "Move Services modal button with two or more resources chosen; {count} = how many",
+  },
+  "environments.moveErrorTitle": {
+    message: "오류가 발생했습니다.",
+    description: "Move Services modal: title of the error box",
+  },
+  "environments.moveError": {
+    message: "오류: {message}",
+    description:
+      "Move Services modal: why nothing could be moved, under the error box's title",
+  },
+  "environments.moveRefused": {
+    message: "{name}: {reason}",
+    description:
+      "Move Services modal: one line per resource that did not move; {name} = the resource, {reason} = why",
+  },
+  "environments.moveFailed_other": {
+    message: "서비스를 옮기지 못했습니다. 잠시 후 다시 시도하세요. 죄송합니다!",
+    description:
+      "Why a move failed when bex-api gives no reason (Render's words); the plural is for several resources",
+  },
+  "environments.moveNeedsAdmin": {
+    message: "관리자만 {environment}에서 이동할 수 있습니다.",
+    description:
+      "Why a resource could not move: the environment it is in is isolated or restricts inbound IPs, so an admin has to move it out",
+  },
+  "environments.moveRefreshFailed": {
+    message:
+      "서비스의 현재 위치를 새로 고치지 못했습니다. 다시 옮기기 전에 재시도하거나 페이지를 새로 고치세요.",
+    description:
+      "Warning after a move whose result could not be read back; its action reads again, it never moves again",
+  },
+  "environments.movedServiceInto": {
+    message: "{name}을(를) {project}의 {environment} 환경으로 옮겼습니다.",
+    description:
+      "Toast after one resource moved into an environment; {name} and {project} link to their pages",
+  },
+  "environments.movedServicesInto_other": {
+    message:
+      "서비스 {count}개를 {project}의 {environment} 환경으로 옮겼습니다.",
+    description:
+      "Toast after several resources moved into an environment; {project} links to its page",
+  },
+  "environments.movedServiceOut": {
+    message: "{name}을(를) {project}에서 꺼냈습니다.",
+    description:
+      "Toast after one resource left its project; {name} and {project} link to their pages",
+  },
+  "environments.movedServicesOut_other": {
+    message: "서비스 {count}개를 {project}에서 꺼냈습니다.",
+    description:
+      "Toast after several resources left their project; {project} links to its page",
   },
   "environments.strandedMoveTitle": {
     message: "이 이동으로 연결된 그룹이 남게 됩니다",
@@ -238,23 +272,6 @@ const koEnvironments: Record<string, TranslationEntry> = {
     message: "“{name}”의 Key Value 인스턴스를 업데이트하지 못했습니다.",
     description:
       "Toast shown when updating an environment's key-value instances fails",
-  },
-  "environments.tabEnvGroups": {
-    message: "환경 그룹",
-    description: "Manage-resources dialog tab label for environment groups",
-  },
-  "environments.manageNoEnvGroups": {
-    message: "이 워크스페이스에는 아직 할당할 환경 그룹이 없습니다.",
-    description: "Environment-groups checklist empty state",
-  },
-  "environments.tabSandboxGroups": {
-    message: "샌드박스 그룹",
-    description:
-      "Manage-resources dialog tab label for the workspace's sandbox groups",
-  },
-  "environments.manageNoSandboxGroups": {
-    message: "이 워크스페이스에는 아직 할당할 샌드박스 그룹이 없습니다.",
-    description: "Sandbox-groups checklist empty state",
   },
   "environments.assignEnvGroupsSuccess": {
     message: "“{name}”의 환경 그룹을 업데이트했습니다.",

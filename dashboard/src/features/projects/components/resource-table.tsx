@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import {
   Table,
   TableBody,
@@ -13,7 +12,6 @@ import { Skeleton } from "@/common/components/ui/skeleton.tsx";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { regionLabel } from "@/common/lib/region-label";
 import { RelativeAge } from "@/common/components/relative-time";
-import { serviceBaseForType } from "@/features/services/lib/service-base";
 import { ServiceStatusBadge } from "@/features/services/components/service-status-badge";
 import { ServiceTypeBadge } from "@/features/services/components/service-type-badge";
 import { ServiceRowActions } from "@/features/services/components/service-row-actions";
@@ -25,6 +23,7 @@ import { KeyValueRowActionsWithCapabilities } from "@/features/keyvalue/componen
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { ResourceTypeBadge } from "@/features/projects/components/resource-type-badge";
 import { ResourceColumnHeads } from "@/features/projects/components/resource-column-heads";
+import { ResourceLink } from "@/features/projects/components/resource-link";
 import {
   resourceSelectionKey,
   type ResourceRow,
@@ -53,6 +52,8 @@ export interface ResourceTableProps {
   selectedKeys?: ReadonlySet<string>;
   onSelectedKeysChange?: (keys: Set<string>) => void;
 }
+
+const NAME_LINK = "block max-w-40 truncate hover:underline sm:max-w-56";
 
 /** Render-shaped mixed-resource table backed only by authoritative list facts. */
 export function ResourceTable({
@@ -200,7 +201,7 @@ function EnvGroupTableRow({
         </TableCell>
       ) : null}
       <TableCell className="min-w-0 font-medium">
-        <ResourceLink row={row} />
+        <ResourceLink row={row} className={NAME_LINK} />
         <p className="max-w-64 truncate font-mono text-xs font-normal text-muted-foreground">
           {row.id}
           {group
@@ -257,7 +258,7 @@ function ResourceTableRow({
         </TableCell>
       ) : null}
       <TableCell className="min-w-0 font-medium">
-        <ResourceLink row={row} />
+        <ResourceLink row={row} className={NAME_LINK} />
         <div className={projectMetadata ? "mt-1" : "mt-1 sm:hidden"}>
           <RowBadges row={row} />
         </div>
@@ -337,74 +338,6 @@ function RowBadges({ row }: { row: ResourceRow }) {
       <RowTypeBadge row={row} />
       <Badge variant="secondary">{t("sandboxGroups.defaultBadge")}</Badge>
     </span>
-  );
-}
-
-function ResourceLink({ row }: { row: ResourceRow }) {
-  const className = "block max-w-40 truncate hover:underline sm:max-w-56";
-  if (row.kind === "service") {
-    // Link straight to the type's canonical base: a static_site sent through
-    // /services/<id> costs a full extra navigation (loader round trip + route
-    // chunk) just to be bounced to /static/<id> by the canonicalizing loader.
-    return row.service && serviceBaseForType(row.service.type) === "/static" ? (
-      <Link
-        to="/static/$serviceId"
-        params={{ serviceId: row.id }}
-        className={className}
-      >
-        {row.name}
-      </Link>
-    ) : (
-      <Link
-        to="/services/$serviceId"
-        params={{ serviceId: row.id }}
-        className={className}
-      >
-        {row.name}
-      </Link>
-    );
-  }
-  if (row.kind === "database") {
-    return (
-      <Link
-        to="/databases/$databaseId"
-        params={{ databaseId: row.id }}
-        className={className}
-      >
-        {row.name}
-      </Link>
-    );
-  }
-  if (row.kind === "keyvalue") {
-    return (
-      <Link
-        to="/keyvalue/$keyValueId"
-        params={{ keyValueId: row.id }}
-        className={className}
-      >
-        {row.name}
-      </Link>
-    );
-  }
-  if (row.kind === "sandboxgroup") {
-    return (
-      <Link
-        to="/sandbox-groups/$sandboxGroupId"
-        params={{ sandboxGroupId: row.id }}
-        className={className}
-      >
-        {row.name}
-      </Link>
-    );
-  }
-  return (
-    <Link
-      to="/env-groups/$groupId"
-      params={{ groupId: row.id }}
-      className={className}
-    >
-      {row.name}
-    </Link>
   );
 }
 

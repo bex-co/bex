@@ -17,10 +17,13 @@ import {
   type ProjectView,
 } from "@/features/projects/hooks/use-projects";
 import { placementErrorMessage } from "@/features/environments/lib/placement";
+import type { ProjectResourceKind } from "@/features/projects/types";
 
-export type ProjectResourceKind = "service" | "database" | "keyvalue";
-
-function idsOf(kind: ProjectResourceKind, project: ProjectView): string[] {
+/** A project's members of one kind. */
+export function idsOf(
+  kind: ProjectResourceKind,
+  project: ProjectView,
+): string[] {
   if (kind === "service") return project.serviceIds;
   if (kind === "database") return project.databaseIds;
   return project.keyValueIds;

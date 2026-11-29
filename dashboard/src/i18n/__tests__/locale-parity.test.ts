@@ -230,7 +230,6 @@ const ZH_SAME_AS_EN = new Set<string>([
   "webhooks.group.keyValue",
   // Key Value stays the product's English name in zh (w4/646 glossary).
   "blueprints.previewKeyValue",
-  "environments.tabKeyValues",
   "keyvalue.cardTitle",
   "keyvalue.resourceType",
   "projects.typeKeyValue",

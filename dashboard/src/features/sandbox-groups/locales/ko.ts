@@ -131,7 +131,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Heading for the workspace sandbox groups page",
   },
   "sandboxGroups.pageDescription": {
-    message: "각 그룹의 샌드박스 동시성 제한과 아웃바운드 브로커 자격 증명을 관리하세요.",
+    message:
+      "각 그룹의 샌드박스 동시성 제한과 아웃바운드 브로커 자격 증명을 관리하세요.",
     description: "Subtitle for the workspace sandbox groups page",
   },
   "sandboxGroups.resourceType": {
@@ -140,7 +141,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.backToList": {
     message: "샌드박스 그룹 목록으로 돌아가기",
-    description: "Accessible label of the back link on a sandbox group detail page",
+    description:
+      "Accessible label of the back link on a sandbox group detail page",
   },
   "sandboxGroups.defaultBadge": {
     message: "기본값",
@@ -154,7 +156,7 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.environmentUpdated": {
     message: "“{name}”의 샌드박스 그룹을 업데이트했습니다.",
     description:
-      "Toast after sandbox groups were moved into or out of an environment; {name} is the environment",
+      "Toast after sandbox groups were moved into an environment; {name} is the environment",
   },
   "sandboxGroups.environmentUpdateError": {
     message: "{group} 샌드박스 그룹을 이동하지 못했습니다. 다시 시도하세요.",
@@ -170,12 +172,14 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Empty state heading when the workspace has no sandbox groups",
   },
   "sandboxGroups.listEmptyDescription": {
-    message: "샌드박스 그룹을 만들어 동시성 제한과 아웃바운드 자격 증명을 구성하세요.",
+    message:
+      "샌드박스 그룹을 만들어 동시성 제한과 아웃바운드 자격 증명을 구성하세요.",
     description: "Empty state body when the workspace has no sandbox groups",
   },
   "sandboxGroups.manageCredentialsButton": {
     message: "자격 증명",
-    description: "Button on each sandbox group row linking to its detail and credentials",
+    description:
+      "Button on each sandbox group row linking to its detail and credentials",
   },
   "sandboxGroups.detailLoadError": {
     message: "이 샌드박스 그룹을 불러올 수 없습니다. 다시 시도해 주세요.",
@@ -195,7 +199,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Button to open the create sandbox group credential dialog",
   },
   "sandboxGroups.credLoadError": {
-    message: "샌드박스 그룹 자격 증명을 불러올 수 없습니다. 다시 시도해 주세요.",
+    message:
+      "샌드박스 그룹 자격 증명을 불러올 수 없습니다. 다시 시도해 주세요.",
     description: "Error state when fetching sandbox group credentials fails",
   },
   "sandboxGroups.credEmptyTitle": {
@@ -208,7 +213,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Empty state body for admins when no credentials exist",
   },
   "sandboxGroups.credEmptyDescriptionReadOnly": {
-    message: "워크스페이스 관리자가 이 그룹의 아웃바운드 자격 증명을 추가할 수 있습니다.",
+    message:
+      "워크스페이스 관리자가 이 그룹의 아웃바운드 자격 증명을 추가할 수 있습니다.",
     description: "Empty state body for non-admins when no credentials exist",
   },
   "sandboxGroups.credColId": {
@@ -306,7 +312,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for credential ID",
   },
   "sandboxGroups.credFieldIdHelp": {
-    message: "대소문자를 구분하며 영문자, 숫자, ., _, ~, -만 사용할 수 있습니다. `rnd-`로 시작할 수 없습니다.",
+    message:
+      "대소문자를 구분하며 영문자, 숫자, ., _, ~, -만 사용할 수 있습니다. `rnd-`로 시작할 수 없습니다.",
     description: "Help text for credential ID format",
   },
   "sandboxGroups.credFieldDomain": {
@@ -362,7 +369,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for header, cookie, or query parameter name",
   },
   "sandboxGroups.credBasicHelp": {
-    message: "`Authorization` 헤더를 자동으로 사용합니다. `username:password` 형식으로 입력하세요.",
+    message:
+      "`Authorization` 헤더를 자동으로 사용합니다. `username:password` 형식으로 입력하세요.",
     description: "Helper text shown when basic auth injection is selected",
   },
   "sandboxGroups.credFieldTemplate": {
@@ -386,7 +394,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for path patterns textarea",
   },
   "sandboxGroups.credFieldPathsHelp": {
-    message: "/로 시작하는 절대 경로이며 전체 세그먼트 * 및 ** 와일드카드를 지원합니다. 비워 두면 모든 경로와 일치합니다.",
+    message:
+      "/로 시작하는 절대 경로이며 전체 세그먼트 * 및 ** 와일드카드를 지원합니다. 비워 두면 모든 경로와 일치합니다.",
     description: "Help text for path pattern syntax",
   },
   "sandboxGroups.credFieldEnabled": {
@@ -394,7 +403,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for credential enabled switch",
   },
   "sandboxGroups.credFieldEnabledHelp": {
-    message: "비활성화된 자격 증명은 그룹에 유지되지만 요청에 주입되지 않습니다.",
+    message:
+      "비활성화된 자격 증명은 그룹에 유지되지만 요청에 주입되지 않습니다.",
     description: "Help text for credential enabled switch",
   },
   "sandboxGroups.credCreateSubmit": {
@@ -442,12 +452,15 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Inline error when creating a duplicate credential ID",
   },
   "sandboxGroups.credErrorBusy": {
-    message: "이 그룹에서 다른 자격 증명 업데이트가 진행 중입니다. 잠시 후 다시 시도해 주세요.",
-    description: "Error when concurrent credential writes contend on the group lock",
+    message:
+      "이 그룹에서 다른 자격 증명 업데이트가 진행 중입니다. 잠시 후 다시 시도해 주세요.",
+    description:
+      "Error when concurrent credential writes contend on the group lock",
   },
   "sandboxGroups.credErrorUnavailable": {
     message: "자격 증명 저장소를 현재 사용할 수 없습니다.",
-    description: "Error when OpenBao credential storage is unconfigured or unreachable",
+    description:
+      "Error when OpenBao credential storage is unconfigured or unreachable",
   },
   "sandboxGroups.credErrorVersionNotFound": {
     message: "해당 자격 증명 버전은 더 이상 보관되지 않습니다.",
@@ -491,10 +504,12 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credRestoreConfirmTitle": {
     message: "{id}을(를) v{version}(으)로 복원할까요?",
-    description: "Confirmation dialog title when restoring a credential version",
+    description:
+      "Confirmation dialog title when restoring a credential version",
   },
   "sandboxGroups.credRestoreConfirmDescription": {
-    message: "v{version}의 구성과 비밀 값을 사용하여 {id}의 새 현재 버전을 만듭니다.",
+    message:
+      "v{version}의 구성과 비밀 값을 사용하여 {id}의 새 현재 버전을 만듭니다.",
     description: "Confirmation dialog body when restoring a credential version",
   },
   "sandboxGroups.credDeleteConfirmTitle": {
@@ -502,7 +517,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Confirmation dialog title when deleting a credential",
   },
   "sandboxGroups.credDeleteConfirmDescription": {
-    message: "{id}을(를) 삭제하면 저장된 비밀 값과 모든 보관 버전이 영구적으로 삭제됩니다.",
+    message:
+      "{id}을(를) 삭제하면 저장된 비밀 값과 모든 보관 버전이 영구적으로 삭제됩니다.",
     description: "Confirmation dialog body when deleting a credential",
   },
   "sandboxGroups.credValIdRequired": {
@@ -511,7 +527,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValIdInvalid": {
     message: "영문자, 숫자, 마침표, 밑줄, 물결표, 하이픈만 사용하세요.",
-    description: "Validation error when credential ID has disallowed characters",
+    description:
+      "Validation error when credential ID has disallowed characters",
   },
   "sandboxGroups.credValIdReserved": {
     message: '".", ".." 및 `rnd-`로 시작하는 자격 증명 ID는 예약되어 있습니다.',
@@ -522,7 +539,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Validation error when domain is empty",
   },
   "sandboxGroups.credValDomainInvalid": {
-    message: "와일드카드, 포트, 경로가 없는 유효한 공개 DNS 호스트 이름을 입력하세요.",
+    message:
+      "와일드카드, 포트, 경로가 없는 유효한 공개 DNS 호스트 이름을 입력하세요.",
     description: "Validation error when domain format is invalid",
   },
   "sandboxGroups.credValDomainPrivate": {
@@ -559,11 +577,13 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValInjectionTemplateCount": {
     message: "템플릿에는 {token}이(가) 1~{max}회 포함되어야 합니다.",
-    description: "Validation error when template placeholder count is out of range",
+    description:
+      "Validation error when template placeholder count is out of range",
   },
   "sandboxGroups.credValInjectionBasicFormat": {
     message: "Basic 인증 렌더링 값은 `username:password` 형식이어야 합니다.",
-    description: "Validation error when basic auth rendered value lacks username:password",
+    description:
+      "Validation error when basic auth rendered value lacks username:password",
   },
   "sandboxGroups.credValInjectionHeaderControl": {
     message: "렌더링된 헤더 값에는 줄바꿈이나 NUL 바이트를 포함할 수 없습니다.",
@@ -571,10 +591,12 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValInjectionCookieInvalid": {
     message: "렌더링된 쿠키 값에는 세미콜론이나 줄바꿈을 포함할 수 없습니다.",
-    description: "Validation error when cookie value contains semicolons or CR/LF",
+    description:
+      "Validation error when cookie value contains semicolons or CR/LF",
   },
   "sandboxGroups.credValPathsInvalid": {
-    message: "각 경로는 /로 시작하고 ?나 #을 포함하지 않으며 전체 세그먼트 * 또는 ** 와일드카드만 사용해야 합니다.",
+    message:
+      "각 경로는 /로 시작하고 ?나 #을 포함하지 않으며 전체 세그먼트 * 또는 ** 와일드카드만 사용해야 합니다.",
     description: "Validation error when a path pattern is invalid",
   },
 };

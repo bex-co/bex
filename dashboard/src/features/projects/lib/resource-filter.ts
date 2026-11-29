@@ -82,16 +82,16 @@ export interface ProjectResourceCounts {
 // family: their placement is read from the groups themselves, and a workspace
 // whose bex-api has no sandboxes cannot read them at all, so an unread groups
 // list is never shown as unknown rows.
-const FILTER_KIND_BY_RESOURCE: Record<
-  ResourceRow["kind"],
-  Exclude<keyof ProjectResourceCounts, "all">
-> = {
+export const FILTER_KIND_BY_RESOURCE = {
   service: "services",
   database: "databases",
   keyvalue: "keyvalues",
   envgroup: "envgroups",
   sandboxgroup: "sandboxgroups",
-};
+} as const satisfies Record<
+  ResourceRow["kind"],
+  Exclude<keyof ProjectResourceCounts, "all">
+>;
 
 /** Counts are scoped to one environment's members and intentionally pre-search. */
 export function countProjectResources(

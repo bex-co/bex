@@ -2,14 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useApolloClient } from "@apollo/client/react";
 import { EnvGroupScopeIndexDocument } from "@/graphql/definitions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import {
-  mapProjects,
-  type ProjectView,
-} from "@/features/projects/hooks/use-projects";
-import {
-  mapEnvironments,
-  type EnvironmentView,
-} from "@/features/environments/hooks/use-environments";
+import { mapPlacement } from "@/features/environments/lib/workspace-placement";
+import type { ProjectView } from "@/features/projects/hooks/use-projects";
+import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 
 const EMPTY_PROJECTS: ProjectView[] = [];
 const EMPTY_ENVIRONMENTS: EnvironmentView[] = [];
@@ -55,24 +50,10 @@ export function useWorkspaceEnvironmentIndex(ownerId: string | null) {
         errorPolicy: "none",
       })
       .then((result) => {
-        if (
-          !Array.isArray(result.data?.projects) ||
-          !Array.isArray(result.data?.workspaceEnvironments)
-        ) {
-          throw new Error("environment index is incomplete");
-        }
-        const loadedProjects = mapProjects(result.data?.projects, ownerId);
-        const loadedEnvironments = mapEnvironments(
-          result.data?.workspaceEnvironments,
-        );
+        const placement = mapPlacement(result.data, ownerId);
+        if (!placement) throw new Error("environment index is incomplete");
         if (active) {
-          setSnapshot({
-            ownerId,
-            attempt,
-            ready: true,
-            projects: loadedProjects,
-            environments: loadedEnvironments,
-          });
+          setSnapshot({ ownerId, attempt, ready: true, ...placement });
         }
       })
       .catch((cause: unknown) => {

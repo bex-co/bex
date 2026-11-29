@@ -137,7 +137,8 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.backToList": {
     message: "返回沙箱组列表",
-    description: "Accessible label of the back link on a sandbox group detail page",
+    description:
+      "Accessible label of the back link on a sandbox group detail page",
   },
   "sandboxGroups.defaultBadge": {
     message: "默认",
@@ -151,7 +152,7 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.environmentUpdated": {
     message: "已更新“{name}”的沙箱组。",
     description:
-      "Toast after sandbox groups were moved into or out of an environment; {name} is the environment",
+      "Toast after sandbox groups were moved into an environment; {name} is the environment",
   },
   "sandboxGroups.environmentUpdateError": {
     message: "无法移动沙箱组 {group}，请重试。",
@@ -172,7 +173,8 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.manageCredentialsButton": {
     message: "凭据",
-    description: "Button on each sandbox group row linking to its detail and credentials",
+    description:
+      "Button on each sandbox group row linking to its detail and credentials",
   },
   "sandboxGroups.detailLoadError": {
     message: "无法加载此沙箱组，请重试。",
@@ -289,8 +291,7 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     description: "Dialog title when editing a sandbox group credential",
   },
   "sandboxGroups.credEditDescriptionAdmin": {
-    message:
-      "更新匹配规则、注入方式、域名或轮换密钥值。密钥留空将保留当前值。",
+    message: "更新匹配规则、注入方式、域名或轮换密钥值。密钥留空将保留当前值。",
     description: "Dialog description when an admin edits a credential",
   },
   "sandboxGroups.credEditDescriptionDeveloper": {
@@ -359,7 +360,8 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     description: "Form label for header, cookie, or query parameter name",
   },
   "sandboxGroups.credBasicHelp": {
-    message: "自动使用 `Authorization` 请求头，密钥格式需为 `username:password`。",
+    message:
+      "自动使用 `Authorization` 请求头，密钥格式需为 `username:password`。",
     description: "Helper text shown when basic auth injection is selected",
   },
   "sandboxGroups.credFieldTemplate": {
@@ -440,11 +442,13 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credErrorBusy": {
     message: "该沙箱组有另一项凭据更新正在进行，请稍后重试。",
-    description: "Error when concurrent credential writes contend on the group lock",
+    description:
+      "Error when concurrent credential writes contend on the group lock",
   },
   "sandboxGroups.credErrorUnavailable": {
     message: "凭据存储当前不可用。",
-    description: "Error when OpenBao credential storage is unconfigured or unreachable",
+    description:
+      "Error when OpenBao credential storage is unconfigured or unreachable",
   },
   "sandboxGroups.credErrorVersionNotFound": {
     message: "该凭据版本已不再保留。",
@@ -488,7 +492,8 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credRestoreConfirmTitle": {
     message: "将 {id} 恢复到 v{version}？",
-    description: "Confirmation dialog title when restoring a credential version",
+    description:
+      "Confirmation dialog title when restoring a credential version",
   },
   "sandboxGroups.credRestoreConfirmDescription": {
     message: "这将使用 v{version} 的配置和密钥为 {id} 创建一个新的当前版本。",
@@ -508,7 +513,8 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValIdInvalid": {
     message: "仅支持字母、数字、句点、下划线、波浪号和连字符。",
-    description: "Validation error when credential ID has disallowed characters",
+    description:
+      "Validation error when credential ID has disallowed characters",
   },
   "sandboxGroups.credValIdReserved": {
     message: "“.”、“..”以及以 `rnd-` 开头的凭据 ID 为保留值。",
@@ -556,11 +562,13 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValInjectionTemplateCount": {
     message: "模板必须包含 1 到 {max} 个 {token}。",
-    description: "Validation error when template placeholder count is out of range",
+    description:
+      "Validation error when template placeholder count is out of range",
   },
   "sandboxGroups.credValInjectionBasicFormat": {
     message: "Basic 认证渲染后的值必须为 `username:password` 格式。",
-    description: "Validation error when basic auth rendered value lacks username:password",
+    description:
+      "Validation error when basic auth rendered value lacks username:password",
   },
   "sandboxGroups.credValInjectionHeaderControl": {
     message: "渲染后的请求头值不能包含换行符或 NUL 字节。",
@@ -568,7 +576,8 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credValInjectionCookieInvalid": {
     message: "渲染后的 Cookie 值不能包含分号或换行符。",
-    description: "Validation error when cookie value contains semicolons or CR/LF",
+    description:
+      "Validation error when cookie value contains semicolons or CR/LF",
   },
   "sandboxGroups.credValPathsInvalid": {
     message: "每条路径须以 / 开头，不含 ? 或 #，且通配符 * 或 ** 须占整段。",

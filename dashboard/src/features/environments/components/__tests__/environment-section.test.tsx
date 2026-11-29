@@ -90,7 +90,9 @@ vi.mock("sonner", () => ({ toast }));
 // The workspace plan the menu's plan gate reads (Pro unless a test says).
 const workspace = vi.hoisted(() => ({ plan: "pro" }));
 vi.mock("@/features/workspaces/context", () => ({
-  useWorkspace: () => ({ currentWorkspace: { plan: workspace.plan } }),
+  useWorkspace: () => ({
+    currentWorkspace: { name: "acme", plan: workspace.plan },
+  }),
 }));
 
 const setServices = vi.fn();
@@ -121,6 +123,12 @@ vi.mock(
   }),
 );
 
+// Move to the workspace ungroups through its own writer (w1/m685).
+const ungroup = vi.fn(async (_project: unknown, rows: unknown[]) => rows);
+vi.mock("@/features/projects/hooks/use-ungroup-resources", () => ({
+  useUngroupResources: () => ({ ungroup, ungrouping: false }),
+}));
+
 // w4/m238: the card consults the stranded-link guard before a bulk move.
 // Default: reads resolved, nothing stranded — individual tests override
 // strandedFor to exercise the confirmation.
@@ -138,12 +146,12 @@ vi.mock("@/features/env-groups/hooks/use-stranded-link-guard", () => ({
   }),
 }));
 
-// The manage-resources dialog reaches Apollo when opened; the card never opens
-// it in these tests, but stub it so mounting the (closed) dialog stays inert.
-const manageOpen = vi.fn();
-vi.mock("@/features/environments/components/manage-resources-dialog", () => ({
-  ManageResourcesDialog: ({ open }: { open: boolean }) => {
-    manageOpen(open);
+// Render's Move Services modal has its own tests; here it only says whether
+// the section opened it.
+const moveServices = vi.fn();
+vi.mock("@/features/environments/components/move-services-dialog", () => ({
+  MoveServicesDialog: (props: { open: boolean }) => {
+    moveServices(props);
     return null;
   },
 }));
@@ -349,8 +357,9 @@ describe("EnvironmentSection", () => {
     await user.click(
       screen.getByRole("button", { name: "Move existing services" }),
     );
-    // Manage resources stands in for Render's Move Services modal (w1/m685).
-    expect(manageOpen).toHaveBeenLastCalledWith(true);
+    expect(moveServices).toHaveBeenLastCalledWith(
+      expect.objectContaining({ open: true }),
+    );
   });
 
   // Render disables both with the permission's message; bex's reasons are
@@ -520,6 +529,68 @@ describe("EnvironmentSection", () => {
       "srv-api",
     ]);
     expect(screen.getByText("Selected: 0")).toBeInTheDocument();
+  });
+
+  // w1/m685: Render's Move offers the workspace on a project's page, also when
+  // the project has no other environment to move to.
+  it("moves the selection to the workspace, out of its project", async () => {
+    const user = userEvent.setup();
+    ungroup.mockClear();
+    strandedFor.mockReset();
+    strandedFor.mockReturnValue([]);
+    renderSection({
+      services: [apiService],
+      environment: { ...env, serviceIds: ["srv-api"] },
+    });
+    await user.click(screen.getByRole("button", { name: "select first row" }));
+    await user.click(
+      screen.getByRole("combobox", {
+        name: "Move selected resources to environment",
+      }),
+    );
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["acme"]);
+    await user.click(screen.getByRole("option", { name: "acme" }));
+    await user.click(screen.getByRole("button", { name: "Move" }));
+
+    expect(ungroup).toHaveBeenCalledWith({ id: "prj-1", name: "shop" }, [
+      expect.objectContaining({ kind: "service", id: "srv-api" }),
+    ]);
+    expect(strandedFor).toHaveBeenCalledWith(["srv-api"], null, {
+      groupIds: [],
+      destinationServiceIds: [],
+    });
+    expect(setServices).not.toHaveBeenCalled();
+    expect(screen.getByText("Selected: 0")).toBeInTheDocument();
+  });
+
+  it("asks before a move to the workspace that strands a linked group, then runs it", async () => {
+    const user = userEvent.setup();
+    ungroup.mockClear();
+    ungroup.mockResolvedValueOnce([]);
+    strandedFor.mockReset();
+    strandedFor.mockReturnValue([
+      { id: "evg-1", name: "prod-group", environmentId: "env-1" },
+    ]);
+    renderSection({
+      services: [apiService],
+      environment: { ...env, serviceIds: ["srv-api"] },
+    });
+    await user.click(screen.getByRole("button", { name: "select first row" }));
+    await user.click(
+      screen.getByRole("combobox", {
+        name: "Move selected resources to environment",
+      }),
+    );
+    await user.click(screen.getByRole("option", { name: "acme" }));
+    await user.click(screen.getByRole("button", { name: "Move" }));
+    expect(await screen.findByText("prod-group")).toBeInTheDocument();
+    expect(ungroup).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Move anyway" }));
+    expect(ungroup).toHaveBeenCalledOnce();
+    // It did not leave, so it stays selected for a retry.
+    expect(screen.getByText("Selected: 1")).toBeInTheDocument();
   });
 
   it("confirms before a bulk move that strands a linked group (w4/m238)", async () => {
@@ -1068,8 +1139,9 @@ describe("EnvironmentSection's New menu", () => {
     await user.click(
       screen.getByRole("menuitem", { name: "Move existing services" }),
     );
-    // Manage resources stands in for Render's Move Services modal (w1/m685).
-    expect(manageOpen).toHaveBeenLastCalledWith(true);
+    expect(moveServices).toHaveBeenLastCalledWith(
+      expect.objectContaining({ open: true }),
+    );
   });
 
   it("disables creating and moving with the reason for a Developer in a protected environment", async () => {

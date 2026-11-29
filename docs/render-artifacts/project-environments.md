@@ -76,15 +76,27 @@ Re-read for w1/m684 (2026-11-27) from the same bundle.
 
 ## For w1/m685: the Move Services modal
 
-- Title `Move Services`, description `Move the following services into my <environment badge> environment.`, a `Services` multi-select (placeholder `Search services to move…`) grouped by project (`Ungrouped services` first), each option's tooltip `From <project> / <environment>` or `Ungrouped`, and `No available services` / `No services matching "<query>"`.
-- The submit reads `Move service` or `Move <n> services`; an error shows `An error occurred.` with `Error: <message>`.
+Re-read for w1/m685 (2026-11-29) from the same entry chunk: the modal and its picker in `Project`, the multi-select in `MultiSelect-*.js` and `multi-select-utils-*.js` (react-select), and the move and its toast in `submit-*.js`.
+
+- **Head.** Title `Move Services`, description `Move the following services into my <environment badge> environment.`; the badge has the environment's icon and opens its URL in a new tab. A click outside does not close the modal.
+- **The field.** `Services`, a multi-select with the placeholder `Search services to move…`.
+  - It opens on a click, typing or an arrow key, not on focus. Choosing one keeps it open and takes it out of the list. Escape closes the list, not the modal.
+  - **Candidates:** every service, Postgres, Key Value, workflow and sandbox group of the workspace that is not in this environment, the same project's other environments included. Three placeholder rows show while they load.
+  - **Order:** `Ungrouped services` first, by name, then each project by name, its resources by environment and then by name (a numeric collator).
+  - **Each option** shows its icon, its name and, on the right, its environment.
+  - **Each chosen chip** has the tooltip `From <project> / <environment>`, or `Ungrouped`. The options have none.
+  - **Search** matches names with fuzzysort (threshold 0.4), ignoring the spaces and slashes typed, or a whole id.
+  - **Nothing to list:** `No available services`, or `No services matching "<query>"`.
+- **Submit** reads `Move service`, or `Move <n> services` for two or more, and is disabled with none.
+- **The move** is one mutation, `changeEnvironmentForResources(resourceIDs, environmentID)`. On success the modal closes and a toast says `Moved <resource | n services> into the <env> environment of <project>.`, with a lone resource and the project linked.
+- **An error** shows `An error occurred.` with `Error: <message>`, and the selection stays. The message is `Couldn't move service. Please try again in a bit. Sorry!` (`services` for several), or, when the server answers `cannot move service out of environment with linked env groups`, `Cannot move service with linked environment groups. Consider creating a new service instead.`
+- **Where Render moves things out.** The action bar's Move (entry chunk) offers, on a `/project/…` page, the workspace's name above the projects, which ungroups the selection: `Moved <…> out of <project>.` An env group moves from its own page: Manage, then `Move group`, to another environment or to the workspace.
 
 ## What bex does (w1/m682)
 
 The dashboard's project page draws this page, with these differences:
 
 - **Unassigned.** bex keeps resources that are in a project but in no environment (Render requires an environment). They have a section of their own after the environments, `Unassigned`, while it has rows or a resource list failed to load, so none becomes unreachable. An old `?env=unassigned` link lands on it.
-- **Move existing services** opens bex's Manage resources until w1/m685, from the New menu and from the empty state.
 - **Selection.** bex's env groups table keeps row selection, so an env group still moves with the section's Move toolbar (w4/564).
 - **Plan.** bex's environment limit is Hobby's two (ADR030); the paywall's Upgrade opens Render's plan page on Pro, `/billing/update-plan?plan=professional&next=<page>` (w3/m708), and Learn more opens bex's projects and environments docs.
 - **Old links.** `?env=<id>` redirects to the environment's URL, and `?q=` and `?kind=` are dropped.
@@ -110,3 +122,16 @@ The New row and its menu, the create URLs, the chooser and the New Environment G
 - **The chooser is only inside an environment**: `/new` still opens New Web Service (w3/154). Its links read as the create pages' headings (`New Background Worker`, `New Key Value`; Render's `New Worker`, `New Key Value Instance`; w1/183).
 - **The paywall** counts the workspace's listed services against Hobby's 25 (ADR030), names bex's Pro plan, and its Learn more opens bex's pricing page.
 - **Env groups.** The page keeps bex's Generate, `.env` import and row editors. A service's Environment page keeps its quick-create dialog, which links the new group to that service; the list and the environment settings page use the page. A `?new=env-group` link to the list (w3/m705) redirects to it.
+
+## What bex does (w1/m685)
+
+The Move Services modal is Render's, as read above, from both entries, and the Manage resources checklist is gone. Each of its jobs has Render's control: the modal brings resources in, sandbox groups and project-only resources included; each row's Move to project and the toolbar's Move take them out; and an env group moves from its own page. The toolbar's Move had no way out of a project, so it now offers the workspace on a project's page, as Render's does. The differences:
+
+- **A refusal is per resource.** What can move moves, and each refused resource stays chosen with its own reason (`<name>: <reason>`), because the refusal depends on the environment it leaves. Render's one mutation moves all or none. Only a failure that moved nothing reads `Error: <message>`.
+- **Full replacement.** The modal uses bex's `setEnvironment*` writes, which replace a whole member list. It first reads where everything is, and writes nothing when it cannot. A member another session added after the page was read is therefore kept. It writes each kind once per source environment, and after a write that failed it reads the members again before the next. A last read settles any write whose answer was lost.
+- **Env groups left behind.** A service with a linked env group that would stay in another environment moves after bex's confirmation (w4/m238), where Render refuses it ([w1/191](../../.pm/w1/191.md)).
+- **Where the keys are.** The option the arrow keys are on also has bex's focus ring (the tint alone is too faint), and the pointer's has only the tint.
+- **Project-only resources** are listed under their project as `Unassigned`, the name of their section on the page ([w1/176](../../.pm/w1/176.md)).
+- **Search** has fuzzysort's two main rules: a name that contains the text, and one that has its letters in order, each next to the last or at the start of a word. It keeps no score, so a match deep in a long name is listed here and not on Render.
+- **No Workflow** (a non-goal), and the modal cannot be closed while it moves.
+- **The toolbar's Move** stays bex's picker of the project's other environments, with the workspace above them. Render's goes through its projects, and can create a project or an environment.

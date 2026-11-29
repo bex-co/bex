@@ -99,88 +99,121 @@ const jaEnvironments: Record<string, TranslationEntry> = {
     description:
       "Warning after the environment was deleted but re-reading the list failed; deletion must not be retried or reported as failed (w4/290)",
   },
-  "environments.manageTitle": {
-    message: "「{name}」のリソースを管理",
-    description: "Manage-resources dialog title",
-  },
-  "environments.manageDescription": {
-    message:
-      "この環境に属するリソースをチェックしてください。リソースを割り当てると、このプロジェクトにも追加されます。",
-    description: "Manage-resources dialog description",
-  },
-  "environments.tabServices": {
-    message: "サービス",
-    description: "Manage-resources dialog tab label for the services checklist",
-  },
-  "environments.tabDatabases": {
-    message: "データベース",
-    description:
-      "Manage-resources dialog tab label for the databases checklist",
-  },
-  "environments.tabKeyValues": {
-    message: "Key Value",
-    description:
-      "Manage-resources dialog tab label for the key-value checklist",
-  },
-  "environments.manageNoServices": {
-    message: "このワークスペースには、割り当てられるサービスがまだありません。",
-    description:
-      "Manage-resources dialog empty state when the workspace has no services",
-  },
-  "environments.manageNoDatabases": {
-    message:
-      "このワークスペースには、割り当てられるデータベースがまだありません。",
-    description:
-      "Manage-resources dialog empty state when the workspace has no databases",
-  },
-  "environments.manageNoKeyValues": {
-    message:
-      "このワークスペースには、割り当てられる Key Value インスタンスがまだありません。",
-    description:
-      "Manage-resources dialog empty state when the workspace has no key-value instances",
-  },
-  "environments.manageResourceIn": {
-    message: "{environment} 内",
-    description:
-      "Under a Manage resources row: the other environment the resource is in now ({environment} = its name)",
-  },
-  "environments.markerProtected": {
-    message: "保護",
-    description:
-      "Marker: the environment the resource would leave is protected",
-  },
-  "environments.markerIsolated": {
-    message: "分離",
-    description:
-      "Marker: the environment the resource would leave has network isolation",
-  },
-  "environments.markerAllowList": {
-    message: "IP 許可リスト",
-    description:
-      "Marker: the environment the resource would leave restricts inbound IPs",
-  },
-  "environments.manageMovesOut": {
-    message: "{environment} から移動: {resources}",
-    description:
-      "Before Save: the selected resources this save moves out of another environment ({resources} = comma-separated names)",
-  },
-  "environments.manageNeedsAdminToMove": {
-    message: "{environment} から移動できるのは管理者のみです。",
-    description:
-      "Why a Manage resources row is disabled: its current environment is admin-managed",
-  },
-  "environments.manageUnsaved": {
-    message: "未保存の変更",
-    description:
-      "Accessible description of a Manage resources tab whose selection differs from the saved membership",
-  },
-  "environments.manageSubmit": {
-    message: "保存",
-    description: "Manage-resources dialog submit button",
-  },
   "environments.assignSuccess": {
     message: "「{name}」のサービスを更新しました。",
     description: "Toast shown after an environment's services are updated",
+  },
+  "environments.moveServicesTitle": {
+    message: "サービスの移動",
+    description: "Move Services modal title (Render's words, w1/m685)",
+  },
+  "environments.moveServicesDescription": {
+    message: "次のサービスを {environment} 環境に移動します。",
+    description:
+      "Move Services modal description; {environment} = the environment's name as a chip that links to it",
+  },
+  "environments.moveServicesLabel": {
+    message: "サービス",
+    description: "Move Services modal field label",
+  },
+  "environments.moveServicesSearch": {
+    message: "移動するサービスを検索…",
+    description: "Placeholder of the Move Services modal's search",
+  },
+  "environments.moveServicesUngroupedHeading": {
+    message: "グループ化されていないサービス",
+    description:
+      "Move Services modal: heading over the resources that are in no project",
+  },
+  "environments.moveServicesFrom": {
+    message: "移動元: {project} / {environment}",
+    description:
+      "Tooltip of a resource chosen in the Move Services modal: where it is now",
+  },
+  "environments.moveServicesUngrouped": {
+    message: "グループなし",
+    description:
+      "Tooltip of a resource chosen in the Move Services modal that is in no project",
+  },
+  "environments.moveServicesNone": {
+    message: "選択できるサービスはありません",
+    description: "Move Services modal: nothing is left to choose",
+  },
+  "environments.moveServicesNoMatch": {
+    message: "「{query}」に一致するサービスはありません",
+    description:
+      "Move Services modal: the search matches nothing; {query} = the text searched for",
+  },
+  "environments.moveServicesRemove": {
+    message: "{name} を削除",
+    description:
+      "Accessible name of the button that takes a chosen resource back out of the Move Services modal's field",
+  },
+  "environments.moveServicesUnavailable": {
+    message: "一部のリソースを読み込めなかったため、今は移動できません。",
+    description:
+      "Move Services modal: a list it offers resources from failed to load; offers Try again",
+  },
+  "environments.moveServicesSubmit": {
+    message: "サービスを移動",
+    description: "Move Services modal button with none or one resource chosen",
+  },
+  "environments.moveServicesSubmitCount_other": {
+    message: "{count} 件のサービスを移動",
+    description:
+      "Move Services modal button with two or more resources chosen; {count} = how many",
+  },
+  "environments.moveErrorTitle": {
+    message: "エラーが発生しました。",
+    description: "Move Services modal: title of the error box",
+  },
+  "environments.moveError": {
+    message: "エラー: {message}",
+    description:
+      "Move Services modal: why nothing could be moved, under the error box's title",
+  },
+  "environments.moveRefused": {
+    message: "{name}: {reason}",
+    description:
+      "Move Services modal: one line per resource that did not move; {name} = the resource, {reason} = why",
+  },
+  "environments.moveFailed_other": {
+    message:
+      "サービスを移動できませんでした。申し訳ありませんが、しばらくしてからもう一度お試しください。",
+    description:
+      "Why a move failed when bex-api gives no reason (Render's words); the plural is for several resources",
+  },
+  "environments.moveNeedsAdmin": {
+    message: "{environment} から移動できるのは管理者のみです。",
+    description:
+      "Why a resource could not move: the environment it is in is isolated or restricts inbound IPs, so an admin has to move it out",
+  },
+  "environments.moveRefreshFailed": {
+    message:
+      "サービスの現在の場所を更新できませんでした。再度移動する前に、もう一度お試しいただくか、再読み込みしてください。",
+    description:
+      "Warning after a move whose result could not be read back; its action reads again, it never moves again",
+  },
+  "environments.movedServiceInto": {
+    message: "{name} を {project} の {environment} 環境に移動しました。",
+    description:
+      "Toast after one resource moved into an environment; {name} and {project} link to their pages",
+  },
+  "environments.movedServicesInto_other": {
+    message:
+      "{count} 件のサービスを {project} の {environment} 環境に移動しました。",
+    description:
+      "Toast after several resources moved into an environment; {project} links to its page",
+  },
+  "environments.movedServiceOut": {
+    message: "{name} を {project} から外しました。",
+    description:
+      "Toast after one resource left its project; {name} and {project} link to their pages",
+  },
+  "environments.movedServicesOut_other": {
+    message: "{count} 件のサービスを {project} から外しました。",
+    description:
+      "Toast after several resources left their project; {project} links to its page",
   },
   "environments.strandedMoveTitle": {
     message: "この移動により、リンクされたグループが取り残されます",
@@ -241,25 +274,6 @@ const jaEnvironments: Record<string, TranslationEntry> = {
     message: "「{name}」の Key Value インスタンスを更新できませんでした。",
     description:
       "Toast shown when updating an environment's key-value instances fails",
-  },
-  "environments.tabEnvGroups": {
-    message: "環境グループ",
-    description: "Manage-resources dialog tab label for environment groups",
-  },
-  "environments.manageNoEnvGroups": {
-    message:
-      "このワークスペースには、割り当てられる環境グループがまだありません。",
-    description: "Environment-groups checklist empty state",
-  },
-  "environments.tabSandboxGroups": {
-    message: "サンドボックスグループ",
-    description:
-      "Manage-resources dialog tab label for the workspace's sandbox groups",
-  },
-  "environments.manageNoSandboxGroups": {
-    message:
-      "このワークスペースには、割り当てられるサンドボックスグループがまだありません。",
-    description: "Sandbox-groups checklist empty state",
   },
   "environments.assignEnvGroupsSuccess": {
     message: "「{name}」の環境グループを更新しました。",

@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Layers, Loader2, Pause, Play } from "lucide-react";
+import { Layers, Loader2, Pause, Play, Users } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
@@ -16,12 +17,15 @@ import { StrandedGroupsConfirmDialog } from "@/features/environments/components/
 import { BulkLifecycleDialog } from "@/features/projects/components/bulk-lifecycle-dialog";
 import { useOpenGenerateBlueprint } from "@/features/blueprints/hooks/use-open-generate-blueprint";
 import { exportableResources } from "@/features/blueprints/lib/blueprint-export";
+import { WORKSPACE_SCOPE } from "@/features/env-groups/lib/scope";
 import {
   useBulkMove,
   type BulkMoveTarget,
 } from "@/features/projects/hooks/use-bulk-move";
+import type { ProjectView } from "@/features/projects/hooks/use-projects";
 import type { ResourceSelection } from "@/features/projects/hooks/use-resource-selection";
 import { useMoveDisabled } from "@/features/projects/lib/move-disabled";
+import { useWorkspace } from "@/features/workspaces/context";
 import {
   bulkLifecycleReason,
   lifecycleTargets,
@@ -35,6 +39,9 @@ export interface BulkResourceToolbarProps {
   /** The environments the selection may move into; none in a list whose
    *  rows are not moved from it (`MoveDisabledContext`). */
   moveTargets?: BulkMoveTarget[];
+  /** On a project's page, the project: Move to the workspace takes the
+   *  selection out of it. */
+  ungroupFrom?: Pick<ProjectView, "id" | "name">;
   /** Why Move is unavailable for this list as a whole, or undefined. */
   moveReason?: string;
   /** The list is a protected environment's: lifecycle actions are Admins'. */
@@ -44,7 +51,9 @@ export interface BulkResourceToolbarProps {
 /**
  * The selection toolbar of a resource list (w4/m550), shared by a project
  * environment's card and the Overview's ungrouped list: the selection count,
- * Move, Generate Blueprint (w3/m681), and Render's Resume and Suspend. Resume
+ * Move, Generate Blueprint (w3/m681), and Render's Resume and Suspend. On a
+ * project's page, Move also offers the workspace, as Render's does, which
+ * takes the selection out of the project (w1/m685). Resume
  * shows while a selected resource is suspended and Suspend while one is
  * running, both in a mixed selection, as on Render; a refusal disables the
  * action with its reason rather than dropping rows
@@ -56,16 +65,19 @@ export interface BulkResourceToolbarProps {
 export function BulkResourceToolbar({
   selection,
   moveTargets = NO_MOVE_TARGETS,
+  ungroupFrom,
   moveReason,
   protectedEnvironment = false,
 }: BulkResourceToolbarProps) {
   const { t } = useTranslations();
   const moveDisabled = useMoveDisabled();
+  const { currentWorkspace } = useWorkspace();
   const capabilities = useCapabilities();
   const placement = useProtectedPlacement();
   const bulkMove = useBulkMove(
     selection,
     moveTargets.map((target) => target.environment),
+    ungroupFrom,
   );
   const [moveTargetId, setMoveTargetId] = useState("");
   const [lifecycle, setLifecycle] = useState<{
@@ -134,7 +146,7 @@ export function BulkResourceToolbar({
                 className="w-48"
                 aria-label={t("projects.moveTargetLabel")}
                 disabled={
-                  moveTargets.length === 0 ||
+                  (moveTargets.length === 0 && !ungroupFrom) ||
                   moving ||
                   moveBlocked !== undefined
                 }
@@ -144,6 +156,15 @@ export function BulkResourceToolbar({
                 />
               </SelectTrigger>
               <SelectContent>
+                {ungroupFrom ? (
+                  <>
+                    <SelectItem value={WORKSPACE_SCOPE}>
+                      <Users aria-hidden />
+                      {currentWorkspace?.name}
+                    </SelectItem>
+                    {moveTargets.length > 0 ? <SelectSeparator /> : null}
+                  </>
+                ) : null}
                 {moveTargets.map(({ environment, label }) =>
                   placement.restricts(environment) ? (
                     <SelectItem

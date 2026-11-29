@@ -104,6 +104,19 @@ describe("strandedGroupsForDestination (w4/m238)", () => {
     ).toEqual(["evg-prod", "evg-staging"]);
   });
 
+  // w1/m685: out of every environment a group becomes the workspace's, which
+  // links any service, wherever its other services stay.
+  it("leaves out a group that becomes the workspace's with its service", () => {
+    const shared = [group("evg-shared", "evm-prod", ["srv-1", "srv-2"])];
+    const moving = { groupIds: ["evg-shared"], destinationServiceIds: [] };
+    expect(
+      strandedGroupsForDestination(shared, ["srv-1"], null, moving),
+    ).toEqual([]);
+    expect(
+      strandedGroupsForDestination(shared, ["srv-1"], "evm-staging", moving),
+    ).toEqual(shared);
+  });
+
   it("ignores other services' links and unlinked groups", () => {
     expect(strandedGroupsForDestination(groups, ["srv-9"], null)).toEqual([]);
     expect(

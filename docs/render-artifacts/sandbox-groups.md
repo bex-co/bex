@@ -89,9 +89,9 @@ GraphQL `setSandboxGroupEnvironment` and MCP `set_sandbox_group_environment` tak
 ### bex's dashboard (w22/m603)
 
 - **The project page.** Each environment's card lists its sandbox groups among its resources: type "Sandbox Group", status "Ready", the Default badge, and the group's region. They are counted under "All" but have no type filter of their own, so the card's pills stay the ones its skeleton previews, and a group row has no row menu.
-- **Moving and removing.** Selected groups move with the card's bulk **Move**. The environment's **Manage resources** dialog has a Sandbox Groups tab, where a group is checked to put it in the environment and unchecked to take it out. Both write `setSandboxGroupEnvironment`.
+- **Moving and removing.** Selected groups move with the section's bulk **Move**, into another environment or to the workspace, which takes them out of theirs. **Move Services** lists the groups outside an environment and moves them in (both since w1/m685, which removed the Manage resources dialog). All of them write `setSandboxGroupEnvironment`.
 - **The group's own page** is unchanged, as Render's.
-- **Not yet as on Render (w22/031):** the Overview's ungrouped list does not list groups that are in no environment, and bulk Move has no workspace item that takes a selection out of its environment.
+- **Not yet as on Render (w22/031):** the Overview's ungrouped list does not list groups that are in no environment. Its other half, bulk Move's workspace item, shipped in w1/m685.
 
 ## What bex answers where Render is silent
 

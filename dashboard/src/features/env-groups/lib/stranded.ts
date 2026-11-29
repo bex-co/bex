@@ -27,8 +27,11 @@ export function strandedGroupsForDestination(
   // if every service it links lands there too: bex-api refuses a group move
   // that would leave one behind (ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES), and
   // the moving services would then stay linked across environments (w4/564).
+  // Out of every environment it becomes the workspace's, which links any.
   const movesAlong = (group: EnvGroupView) =>
-    groupIds.has(group.id) && group.serviceLinks.every((id) => landed.has(id));
+    groupIds.has(group.id) &&
+    (destinationEnvironmentId === null ||
+      group.serviceLinks.every((id) => landed.has(id)));
   return groups.filter(
     (group) =>
       group.environmentId !== null &&

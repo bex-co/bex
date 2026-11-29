@@ -8,6 +8,14 @@ import type { SandboxGroupItem } from "@/features/sandbox-groups/hooks/use-sandb
 export type ResourceKind =
   "service" | "database" | "keyvalue" | "envgroup" | "sandboxgroup";
 
+/** The kinds a project lists by id; an environment lists its env groups too. */
+export const PROJECT_RESOURCE_KINDS = [
+  "service",
+  "database",
+  "keyvalue",
+] as const;
+export type ProjectResourceKind = (typeof PROJECT_RESOURCE_KINDS)[number];
+
 /**
  * One row in the unified Projects page's merged table — a service, database,
  * or key-value instance normalized to the same shape so they can share one

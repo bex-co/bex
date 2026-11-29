@@ -25,8 +25,8 @@ export interface UseSetEnvironmentDatabasesResult {
 }
 
 /**
- * Wires the environment "Manage resources" dialog's Databases tab and the bulk
- * Move to bex-api's `setEnvironmentDatabases` — a full-replace verb.
+ * Wires the bulk Move to bex-api's `setEnvironmentDatabases` — a full-replace
+ * verb.
  *
  * A move changes two environments' membership, so the project's list must be
  * re-read after the write: a named refetch could dedupe onto an older

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Check, Copy } from "lucide-react";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
@@ -12,7 +12,7 @@ import {
 } from "@/common/hooks/use-resource-state-links";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatDashboardTitle } from "@/common/lib/document-head";
-import { PLACEHOLDER_SENTINEL } from "@/common/lib/i18n-placeholder";
+import { withNodes } from "@/common/lib/i18n-placeholder";
 import type { ResourceReadState } from "@/common/lib/resource-read-state";
 
 /**
@@ -71,39 +71,6 @@ function useStateDocumentTitle(title: string) {
       if (onThisPage() && document.title === wanted) document.title = previous;
     };
   }, [title]);
-}
-
-/**
- * One translation with several nodes in it: each node's placeholder gets a
- * numbered sentinel, so the translated words fall around the nodes in the
- * language's own order.
- */
-function TranslatedWithNodes({
-  translate,
-  nodes,
-}: {
-  translate: (params: Record<string, string>) => string;
-  nodes: Record<string, ReactNode>;
-}) {
-  const names = Object.keys(nodes);
-  const params = Object.fromEntries(
-    names.map((name, index) => [
-      name,
-      `${PLACEHOLDER_SENTINEL}${index}${PLACEHOLDER_SENTINEL}`,
-    ]),
-  );
-  const parts = translate(params).split(
-    new RegExp(`${PLACEHOLDER_SENTINEL}(\\d+)${PLACEHOLDER_SENTINEL}`),
-  );
-  return (
-    <>
-      {parts.map((part, index) => (
-        <Fragment key={index}>
-          {index % 2 === 0 ? part : nodes[names[Number(part)] ?? ""]}
-        </Fragment>
-      ))}
-    </>
-  );
 }
 
 /** The id as Render's inline code snippet: a code chip with a copy button. */
@@ -227,22 +194,21 @@ export function ResourceNotFound({
       testId={deleted ? "resource-deleted" : "resource-not-found"}
       title={t(deleted ? deletedKey : notFoundKey)}
       body={
-        body ? (
-          body(snippet)
-        ) : deleted ? (
-          <TranslatedWithNodes
-            translate={(params) => t("common.resourceDeletedBody", params)}
-            nodes={{
-              name: <span className="text-foreground font-medium">{name}</span>,
-              id: snippet,
-            }}
-          />
-        ) : (
-          <TranslatedWithNodes
-            translate={(params) => t("common.resourceNotFoundBody", params)}
-            nodes={{ id: snippet }}
-          />
-        )
+        body
+          ? body(snippet)
+          : deleted
+            ? withNodes(
+                {
+                  name: (
+                    <span className="text-foreground font-medium">{name}</span>
+                  ),
+                  id: snippet,
+                },
+                (params) => t("common.resourceDeletedBody", params),
+              )
+            : withNodes({ id: snippet }, (params) =>
+                t("common.resourceNotFoundBody", params),
+              )
       }
       links={buttons}
     />
@@ -261,14 +227,12 @@ export function NotFoundForParentBody({
   parent: string;
 }) {
   const { t } = useTranslations();
-  return (
-    <TranslatedWithNodes
-      translate={(params) => t("common.resourceNotFoundForBody", params)}
-      nodes={{
-        id,
-        parent: <span className="text-foreground font-medium">{parent}</span>,
-      }}
-    />
+  return withNodes(
+    {
+      id,
+      parent: <span className="text-foreground font-medium">{parent}</span>,
+    },
+    (params) => t("common.resourceNotFoundForBody", params),
   );
 }
 
@@ -289,12 +253,9 @@ export function PageNotFound({
     <ResourceStateFrame
       testId="page-not-found"
       title={t("common.notFoundTitle")}
-      body={
-        <TranslatedWithNodes
-          translate={(params) => t("common.resourceDoesNotExist", params)}
-          nodes={{ id: <ResourceIdSnippet id={id} /> }}
-        />
-      }
+      body={withNodes({ id: <ResourceIdSnippet id={id} /> }, (params) =>
+        t("common.resourceDoesNotExist", params),
+      )}
       links={[action ?? home]}
     />
   );
@@ -320,14 +281,11 @@ export function AccessDenied({
       testId="access-denied"
       title={t("common.accessDeniedTitle")}
       body={
-        id ? (
-          <TranslatedWithNodes
-            translate={(params) => t("common.accessDeniedBody", params)}
-            nodes={{ id: <ResourceIdSnippet id={id} /> }}
-          />
-        ) : (
-          t("common.accessDeniedBodyNoId")
-        )
+        id
+          ? withNodes({ id: <ResourceIdSnippet id={id} /> }, (params) =>
+              t("common.accessDeniedBody", params),
+            )
+          : t("common.accessDeniedBodyNoId")
       }
       links={[action ?? home]}
     />
@@ -345,12 +303,9 @@ export function ResourceLoadFailed({ id }: { id: string }) {
     <ResourceStateFrame
       testId="resource-load-failed"
       title={t("common.resourceLoadFailedTitle")}
-      body={
-        <TranslatedWithNodes
-          translate={(params) => t("common.resourceLoadFailedBody", params)}
-          nodes={{ id: <ResourceIdSnippet id={id} /> }}
-        />
-      }
+      body={withNodes({ id: <ResourceIdSnippet id={id} /> }, (params) =>
+        t("common.resourceLoadFailedBody", params),
+      )}
       links={[home]}
     />
   );

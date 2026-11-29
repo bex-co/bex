@@ -1,10 +1,10 @@
-import { Fragment, useId, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Info } from "lucide-react";
 import { useQuery } from "@apollo/client/react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { PLACEHOLDER_SENTINEL } from "@/common/lib/i18n-placeholder";
+import { withNodes } from "@/common/lib/i18n-placeholder";
 import { cn } from "@/common/lib/utils/utils";
 import {
   DeploysDocument,
@@ -34,25 +34,6 @@ export const FREE_PLANS_URL = "https://bex.co/pricing";
 
 const LINK_CLASS =
   "font-medium text-foreground underline underline-offset-4 hover:text-primary";
-
-/** A named slot of a translated sentence, for fill to put a node in. */
-const slot = (name: string) =>
-  `${PLACEHOLDER_SENTINEL}${name}${PLACEHOLDER_SENTINEL}`;
-const SLOT_PATTERN = new RegExp(
-  `${PLACEHOLDER_SENTINEL}(\\w+)${PLACEHOLDER_SENTINEL}`,
-);
-
-/**
- * translated, a sentence made with slot(name) values, with nodes[name] in
- * each slot wherever the language puts it.
- */
-function fill(translated: string, nodes: Record<string, ReactNode>) {
-  return translated
-    .split(SLOT_PATTERN)
-    .map((part, i) => (
-      <Fragment key={i}>{i % 2 === 1 ? nodes[part] : part}</Fragment>
-    ));
-}
 
 function ExternalLink({
   href,
@@ -208,17 +189,20 @@ function NoticeText({
     key: "deploys.noticeCancelPolicy" | "deploys.noticeQueuePolicy",
   ) => (
     <p>
-      {fill(t(key, { policy: slot("policy") }), {
-        policy: (
-          <Link
-            to="/workspace/settings"
-            hash="overlapping-deploy-policy"
-            className={LINK_CLASS}
-          >
-            {t("deploys.noticePolicyLink")}
-          </Link>
-        ),
-      })}
+      {withNodes(
+        {
+          policy: (
+            <Link
+              to="/workspace/settings"
+              hash="overlapping-deploy-policy"
+              className={LINK_CLASS}
+            >
+              {t("deploys.noticePolicyLink")}
+            </Link>
+          ),
+        },
+        (values) => t(key, values),
+      )}
     </p>
   );
 
@@ -233,13 +217,16 @@ function NoticeText({
           />
           {notice.troubleshoot ? (
             <p>
-              {fill(t("deploys.noticeTroubleshoot", { link: slot("link") }), {
-                link: (
-                  <ExternalLink href={TROUBLESHOOT_DOCS_URL}>
-                    {t("deploys.noticeTroubleshootLink")}
-                  </ExternalLink>
-                ),
-              })}
+              {withNodes(
+                {
+                  link: (
+                    <ExternalLink href={TROUBLESHOOT_DOCS_URL}>
+                      {t("deploys.noticeTroubleshootLink")}
+                    </ExternalLink>
+                  ),
+                },
+                (values) => t("deploys.noticeTroubleshoot", values),
+              )}
             </p>
           ) : null}
         </>
@@ -253,13 +240,16 @@ function NoticeText({
     case "rolledBackTo":
       return (
         <p>
-          {fill(t("deploys.noticeRolledBackTo", { deploy: slot("deploy") }), {
-            deploy: (
-              <span className="font-mono">
-                {deployLink(notice.deployId, notice.deployId)}
-              </span>
-            ),
-          })}
+          {withNodes(
+            {
+              deploy: (
+                <span className="font-mono">
+                  {deployLink(notice.deployId, notice.deployId)}
+                </span>
+              ),
+            },
+            (values) => t("deploys.noticeRolledBackTo", values),
+          )}
         </p>
       );
     case "buildGone":
@@ -267,8 +257,7 @@ function NoticeText({
     case "syncedFrom":
       return (
         <p>
-          {fill(
-            t("deploys.noticeSyncedFrom", { blueprint: slot("blueprint") }),
+          {withNodes(
             {
               blueprint: (
                 <Link
@@ -280,6 +269,7 @@ function NoticeText({
                 </Link>
               ),
             },
+            (values) => t("deploys.noticeSyncedFrom", values),
           )}
         </p>
       );
@@ -299,12 +289,15 @@ function NoticeText({
       return (
         <>
           <p>
-            {fill(t("deploys.noticeInProgress", { deploy: slot("deploy") }), {
-              deploy: deployLink(
-                notice.deployId,
-                t("deploys.noticeAnotherDeploy"),
-              ),
-            })}
+            {withNodes(
+              {
+                deploy: deployLink(
+                  notice.deployId,
+                  t("deploys.noticeAnotherDeploy"),
+                ),
+              },
+              (values) => t("deploys.noticeInProgress", values),
+            )}
           </p>
           {notice.policyLink ? policy("deploys.noticeQueuePolicy") : null}
         </>
@@ -319,18 +312,21 @@ function NoticeText({
           : "deploys.noticeHealthWaiting";
       return (
         <p>
-          {fill(t(key, { link: slot("link"), address: slot("address") }), {
-            link: (
-              <ExternalLink href={HEALTH_CHECK_DOCS_URL}>
-                {t("deploys.noticeHealthLink")}
-              </ExternalLink>
-            ),
-            address: (
-              <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs break-all text-foreground">
-                {notice.address}
-              </code>
-            ),
-          })}
+          {withNodes(
+            {
+              link: (
+                <ExternalLink href={HEALTH_CHECK_DOCS_URL}>
+                  {t("deploys.noticeHealthLink")}
+                </ExternalLink>
+              ),
+              address: (
+                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs break-all text-foreground">
+                  {notice.address}
+                </code>
+              ),
+            },
+            (values) => t(key, values),
+          )}
         </p>
       );
     }
@@ -357,12 +353,7 @@ function ReservedPortWarning({ port }: { port: number }) {
       <Info aria-hidden />
       <AlertDescription className="text-foreground">
         <p>
-          {fill(
-            t("deploys.reservedPortWarning", {
-              port: String(port),
-              link: slot("link"),
-              ports: RESERVED_PORTS.join(", "),
-            }),
+          {withNodes(
             {
               link: (
                 <ExternalLink href={FREE_PLANS_URL}>
@@ -370,6 +361,12 @@ function ReservedPortWarning({ port }: { port: number }) {
                 </ExternalLink>
               ),
             },
+            (values) =>
+              t("deploys.reservedPortWarning", {
+                ...values,
+                port: String(port),
+                ports: RESERVED_PORTS.join(", "),
+              }),
           )}
         </p>
       </AlertDescription>

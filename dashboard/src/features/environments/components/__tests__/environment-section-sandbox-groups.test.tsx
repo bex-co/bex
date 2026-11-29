@@ -61,10 +61,13 @@ vi.mock("@/features/env-groups/hooks/use-stranded-link-guard", () => ({
     scopeNameFor: () => undefined,
   }),
 }));
+vi.mock("@/features/projects/hooks/use-ungroup-resources", () => ({
+  useUngroupResources: () => ({ ungroup: vi.fn(), ungrouping: false }),
+}));
 // The dialog has its own tests; here it only has to receive the groups.
 const dialogGroups = vi.hoisted(() => ({ current: null as unknown }));
-vi.mock("@/features/environments/components/manage-resources-dialog", () => ({
-  ManageResourcesDialog: ({ sandboxGroups }: { sandboxGroups: unknown }) => {
+vi.mock("@/features/environments/components/move-services-dialog", () => ({
+  MoveServicesDialog: ({ sandboxGroups }: { sandboxGroups: unknown }) => {
     dialogGroups.current = sandboxGroups;
     return null;
   },
@@ -196,7 +199,7 @@ describe("EnvironmentSection sandbox groups", () => {
     expect(
       screen.queryByRole("button", { name: /Sandbox Groups/ }),
     ).not.toBeInTheDocument();
-    // Manage resources offers every group of the workspace.
+    // Move Services gets every group of the workspace.
     expect(dialogGroups.current).toBe(groups);
   });
 
@@ -265,7 +268,7 @@ describe("EnvironmentSection sandbox groups", () => {
 
     expect(setGroupsEnvironment).toHaveBeenCalledTimes(1);
     expect(setGroupsEnvironment).toHaveBeenCalledWith(production, [
-      { id: "sbg-batch", name: "batch", into: true },
+      { id: "sbg-batch", name: "batch" },
     ]);
     // Nothing else was selected, so nothing else is written.
     expect(setServices).not.toHaveBeenCalled();
@@ -287,8 +290,8 @@ describe("EnvironmentSection sandbox groups", () => {
       "srv-api",
     ]);
     expect(setGroupsEnvironment).toHaveBeenCalledWith(production, [
-      { id: "sbg-agents", name: "agents", into: true },
-      { id: "sbg-batch", name: "batch", into: true },
+      { id: "sbg-agents", name: "agents" },
+      { id: "sbg-batch", name: "batch" },
     ]);
     // The service and the group that moved leave the selection; the refused
     // group stays for a retry.
