@@ -88,6 +88,12 @@ export interface EditableFieldRowProps {
   /** Return an error to block save and show it inline; null ⇒ valid. Receives
    *  the raw draft (before normalization). */
   validate?: (draft: string) => string | null;
+  /** While true (e.g. an async uniqueness check is debouncing or in flight),
+   *  Save stays held without locking the input so typing continues (w3/140). */
+  validating?: boolean;
+  /** Called with the live draft while editing, and with `null` when edit mode
+   *  closes (Cancel or successful Save). */
+  onDraftChange?: (draft: string | null) => void;
   /** Optional human-readable description of the shown value (the draft while
    *  editing, else the persisted value), rendered as a muted line beneath the
    *  row — e.g. a cron schedule's "Every 5 minutes". Return null for no line. */
@@ -145,6 +151,8 @@ export function EditableFieldRow({
   normalize = trimDraft,
   dirty,
   validate,
+  validating = false,
+  onDraftChange,
   describe,
   confirm,
   onEdit,
@@ -194,7 +202,7 @@ export function EditableFieldRow({
   const description =
     validationError === null ? (describe?.(shown) ?? null) : null;
   const isDirty = dirty ? dirty(normalized) : normalized !== value;
-  const canSave = isDirty && validationError === null;
+  const canSave = isDirty && validationError === null && !validating;
 
   // An open row with a change it has not saved, and is not saving, holds a
   // navigation to another path with Render's Discard unsaved changes? (w3/118);
@@ -215,23 +223,33 @@ export function EditableFieldRow({
     control,
   );
 
+  function updateDraft(next: string) {
+    setDraft(next);
+    onDraftChange?.(next);
+  }
+
   function startEdit() {
     setDraft(value);
     setEditing(true);
     onEdit?.();
+    onDraftChange?.(value);
   }
 
   function cancel() {
     restoreFocusRef.current = true;
     setDraft(value);
     setEditing(false);
+    onDraftChange?.(null);
   }
 
   async function persist() {
     setConfirming(false);
     setSaving(true);
     const ok = await onSave(normalized).finally(() => setSaving(false));
-    if (ok) setEditing(false);
+    if (ok) {
+      setEditing(false);
+      onDraftChange?.(null);
+    }
   }
 
   function requestSave() {
@@ -294,7 +312,7 @@ export function EditableFieldRow({
             <Combobox
               options={comboboxOptions}
               value={shown}
-              onValueChange={setDraft}
+              onValueChange={updateDraft}
               disabled={disabled || !editing || busy}
               allowCustom
               ariaLabel={label}
@@ -306,7 +324,7 @@ export function EditableFieldRow({
           <Select
             value={shown}
             disabled={disabled || !editing || busy}
-            onValueChange={setDraft}
+            onValueChange={updateDraft}
           >
             <SelectTrigger
               ref={triggerRef}
@@ -360,7 +378,7 @@ export function EditableFieldRow({
               mono && "font-mono text-sm",
               readModeClass,
             )}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => updateDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();

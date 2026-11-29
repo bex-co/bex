@@ -47,6 +47,20 @@ query Blueprint($id: String!, $ownerId: String) {
   }
 }
 
+# Live uniqueness check while typing a Blueprint's name in Settings, matching
+# Render's blueprintNameExists(name, ownerId) with no cache (w3/140).
+query BlueprintNameExists(
+  $name: String!
+  $ownerId: String
+  $blueprintId: String
+) {
+  blueprintNameExists(
+    name: $name
+    ownerId: $ownerId
+    blueprintId: $blueprintId
+  )
+}
+
 query BlueprintSyncs(
   $id: String!
   $ownerId: String

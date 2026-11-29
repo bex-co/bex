@@ -20,6 +20,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/graphql-go/graphql"
+
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -147,5 +150,102 @@ func TestRenameRefusesATakenBlueprintName(t *testing.T) {
 	free := "bpC"
 	if _, err := svc.UpdateBlueprint(ctx, b.ID, connOwner, UpdateBlueprintRequest{Name: &free}); err != nil {
 		t.Fatalf("rename to a free name: %v", err)
+	}
+}
+
+// TestBlueprintNameExists pins w3/140: GraphQL blueprintNameExists(name, ownerId)
+// matches blueprintNameTaken's case-insensitive approved-Blueprint rule and
+// excepts a Blueprint's own name when blueprintId (exs- or blp-) is passed.
+func TestBlueprintNameExists(t *testing.T) {
+	svc, fs := connectionService(t)
+	ctx := ownershipCtx()
+	a := connectA(t, svc) // "bpA", approved (in_sync)
+	b, err := svc.CreateBlueprint(ctx, connOwner, CreateBlueprintRequest{Repo: repoBex, Branch: "main", Path: pathCron, Name: "bpB"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An unapproved ("created") Blueprint, a disconnected Blueprint, and an
+	// approved Blueprint in another workspace never count as taking a name.
+	fs.blueprints["blp-unapproved"] = store.Blueprint{
+		ID: "blp-unapproved", TenantID: connOwner, Name: "pending-bp", Status: store.BlueprintStatusCreated,
+	}
+	fs.blueprints["blp-gone"] = store.Blueprint{
+		ID: "blp-gone", TenantID: connOwner, Name: "gone-bp", Status: "disconnected",
+	}
+	fs.blueprints["blp-other-ws"] = store.Blueprint{
+		ID: "blp-other-ws", TenantID: "tea-other", Name: "other-ws-bp", Status: store.BlueprintStatusInSync,
+	}
+
+	schema := blueprintSchema(t, svc)
+	query := `query ($name: String!, $ownerId: String, $blueprintId: String) {
+		blueprintNameExists(name: $name, ownerId: $ownerId, blueprintId: $blueprintId)
+	}`
+	check := func(name, ownerID, blueprintID string) bool {
+		t.Helper()
+		vars := map[string]any{"name": name}
+		if ownerID != "" {
+			vars["ownerId"] = ownerID
+		}
+		if blueprintID != "" {
+			vars["blueprintId"] = blueprintID
+		}
+		res := graphql.Do(graphql.Params{
+			Schema:         schema,
+			Context:        ctx,
+			RequestString:  query,
+			VariableValues: vars,
+		})
+		if len(res.Errors) != 0 {
+			t.Fatalf("blueprintNameExists(%q, owner=%q, bp=%q): %v", name, ownerID, blueprintID, res.Errors)
+		}
+		got, ok := res.Data.(map[string]any)["blueprintNameExists"].(bool)
+		if !ok {
+			t.Fatalf("blueprintNameExists(%q) data = %#v, want bool", name, res.Data)
+		}
+		return got
+	}
+
+	for _, tc := range []struct {
+		label       string
+		name        string
+		ownerID     string
+		blueprintID string
+		want        bool
+	}{
+		{"taken exact without blueprintId", "bpA", connOwner, "", true},
+		{"taken case-insensitive without blueprintId", "BPA", connOwner, "", true},
+		{"taken padded with spaces", "  bpA  ", connOwner, "", true},
+		{"taken by another Blueprint (exs- id)", "bpA", connOwner, b.ID, true},
+		{"taken by another Blueprint case-insensitive", "bPa", connOwner, b.ID, true},
+		{"Blueprint's own name (exs- public id)", "bpA", connOwner, a.ID, false},
+		{"Blueprint's own name different case (exs- id)", "BPA", connOwner, a.ID, false},
+		{"Blueprint's own name (blp- storage id)", "bpA", connOwner, ids.BlueprintStorageID(a.ID), false},
+		{"Blueprint's own name resolved without ownerId", "bpA", "", a.ID, false},
+		{"other Blueprint's name resolved without ownerId", "bpB", "", a.ID, true},
+		{"free name", "bpC", connOwner, b.ID, false},
+		{"blank name", "   ", connOwner, b.ID, false},
+		{"unapproved created Blueprint does not take name", "pending-bp", connOwner, b.ID, false},
+		{"disconnected Blueprint does not take name", "gone-bp", connOwner, b.ID, false},
+		{"other workspace's Blueprint does not take name", "other-ws-bp", connOwner, b.ID, false},
+	} {
+		if got := check(tc.name, tc.ownerID, tc.blueprintID); got != tc.want {
+			t.Errorf("%s: blueprintNameExists(%q, owner=%q, bp=%q) = %v, want %v",
+				tc.label, tc.name, tc.ownerID, tc.blueprintID, got, tc.want)
+		}
+	}
+
+	// Passing a Blueprint id from another workspace with connOwner is refused.
+	res := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       ctx,
+		RequestString: query,
+		VariableValues: map[string]any{
+			"name":        "other-ws-bp",
+			"ownerId":     connOwner,
+			"blueprintId": ids.BlueprintPublicID("blp-other-ws"),
+		},
+	})
+	if len(res.Errors) == 0 {
+		t.Fatalf("cross-workspace blueprintId succeeded with %#v, want refusal", res.Data)
 	}
 }

@@ -2770,6 +2770,7 @@ type Query {
   autoscalingConfig(id: String!): Autoscaling
   avatarPresignedUpload(avatarOwnerId: String!, avatarSizeBytes: Int!, avatarType: AvatarType!): PresignedUpload!
   blueprint(id: String!, ownerId: String): Blueprint
+  blueprintNameExists(blueprintId: String, name: String!, ownerId: String): Boolean!
   blueprintPlannedSync(id: String!, ownerId: String): BlueprintPlannedSync
   blueprintPreview(blueprintId: String, branch: String, commitId: String, existingResources: String, name: String, ownerId: String, path: String, repo: String!): BlueprintPreview
   blueprintSync(id: String!, ownerId: String, syncId: String!): BlueprintSyncDetail

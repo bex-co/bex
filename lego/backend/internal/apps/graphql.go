@@ -1471,6 +1471,20 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				return s.GetBlueprintByID(p.Context, p.Args["id"].(string), gqlutil.Str(p.Args, "ownerId"))
 			},
 		},
+		// blueprintNameExists: live uniqueness check while typing a Blueprint's name
+		// in Settings, matching Render's blueprintNameExists(name, ownerId) (w3/140).
+		// Optional blueprintId (exs- or blp- form) excepts that Blueprint's own name.
+		"blueprintNameExists": &graphql.Field{
+			Type: graphql.NewNonNull(graphql.Boolean),
+			Args: graphql.FieldConfigArgument{
+				"name":        gqlutil.ReqArg(graphql.String),
+				"ownerId":     gqlutil.Arg(graphql.String),
+				"blueprintId": gqlutil.Arg(graphql.String),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.BlueprintNameExists(p.Context, gqlutil.Str(p.Args, "ownerId"), p.Args["name"].(string), gqlutil.Str(p.Args, "blueprintId"))
+			},
+		},
 		// blueprintPlannedSync: the plan a created Blueprint waits to have approved,
 		// null when there is none (w2/m256 t012).
 		"blueprintPlannedSync": &graphql.Field{

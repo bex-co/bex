@@ -226,6 +226,9 @@ vi.mock("@/features/blueprints/hooks/use-plan-blueprint-sync", () => ({
 vi.mock("@/features/blueprints/hooks/use-update-blueprint", () => ({
   useUpdateBlueprint: () => ({ update: vi.fn(), busy: false }),
 }));
+vi.mock("@/features/blueprints/hooks/use-blueprint-name-exists", () => ({
+  useBlueprintNameExists: () => ({ taken: false, checking: false }),
+}));
 vi.mock("@/features/blueprints/hooks/use-disconnect-blueprint", () => ({
   useDisconnectBlueprint: () => ({ disconnect: vi.fn(), busy: false }),
 }));

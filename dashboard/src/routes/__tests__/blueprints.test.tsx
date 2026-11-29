@@ -139,6 +139,16 @@ vi.mock("@/features/blueprints/hooks/use-update-blueprint", () => ({
   useUpdateBlueprint: () => ({ update, busy: false }),
 }));
 
+// --- live Blueprint Name uniqueness check stub (w3/140) ---
+const nameExistsState = { taken: false, checking: false };
+const checkBlueprintName = vi.fn();
+vi.mock("@/features/blueprints/hooks/use-blueprint-name-exists", () => ({
+  useBlueprintNameExists: (opts: { draft: string | null }) => {
+    checkBlueprintName(opts);
+    return nameExistsState;
+  },
+}));
+
 // --- disconnect hook stub: null once disconnected, else the refusal ---
 const disconnect = vi.fn(async (_id: string): Promise<string | null> => null);
 vi.mock("@/features/blueprints/hooks/use-disconnect-blueprint", () => ({
@@ -470,6 +480,9 @@ beforeEach(() => {
   disconnect.mockResolvedValue(null);
   update.mockReset();
   update.mockResolvedValue({ ok: true });
+  nameExistsState.taken = false;
+  nameExistsState.checking = false;
+  checkBlueprintName.mockClear();
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   plan.mockReset();
   plan.mockResolvedValue({ status: "planned", syncId: "exe-planned" });
@@ -1840,6 +1853,24 @@ describe("a Blueprint's Settings (w3/m679)", () => {
     expect(
       await screen.findByRole("button", { name: "Edit Blueprint Name" }),
     ).toBeInTheDocument();
+  });
+
+  it("reads Name already in use and holds Save as a taken name is typed, without saving", async () => {
+    blueprintDetailState.blueprint = bp();
+    const user = userEvent.setup();
+    renderDetailPage(SETTINGS);
+
+    await editRow(user, "Blueprint Name");
+    const name = screen.getByRole("textbox", { name: "Blueprint Name" });
+    nameExistsState.taken = true;
+    await user.clear(name);
+    await user.type(name, "taken");
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^Name already in use$/,
+    );
+    expect(save()).toBeDisabled();
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("moves the Blueprint to a branch from the repository's branches", async () => {

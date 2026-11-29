@@ -10,6 +10,7 @@ import {
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
 import { useRepoBranches } from "@/features/services/hooks/use-repo-branches";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
+import { useBlueprintNameExists } from "@/features/blueprints/hooks/use-blueprint-name-exists";
 import {
   useUpdateBlueprint,
   type BlueprintUpdate,
@@ -64,6 +65,15 @@ export function BlueprintSettingsCard({
     [branches],
   );
   const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [nameSession, setNameSession] = useState(0);
+  const nameCheck = useBlueprintNameExists({
+    blueprintId: blueprint.id,
+    ownerId: blueprint.ownerId,
+    currentName: blueprint.name,
+    draft: nameDraft,
+    session: nameSession,
+  });
 
   // Render reads Auto Sync as "not paused"; a paused Blueprint reads No.
   const autoSync = blueprint.autoSync && blueprint.status !== "paused";
@@ -128,7 +138,14 @@ export function BlueprintSettingsCard({
           hint={t("blueprints.settingsNameHint")}
           value={blueprint.name}
           editLabel={t("blueprints.editField", { field: nameLabel })}
-          validate={(draft) => required(draft) ?? refusedAt("name", draft)}
+          validating={nameCheck.checking}
+          onEdit={() => setNameSession((s) => s + 1)}
+          onDraftChange={setNameDraft}
+          validate={(draft) =>
+            required(draft) ??
+            (nameCheck.taken ? t("blueprints.settingsNameTaken") : null) ??
+            refusedAt("name", draft)
+          }
           onSave={(name) => save("name", { name })}
         />
         <EditableFieldRow

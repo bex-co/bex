@@ -4911,6 +4911,7 @@ export type Query = {
   autoscalingConfig: Maybe<Autoscaling>;
   avatarPresignedUpload: PresignedUpload;
   blueprint: Maybe<Blueprint>;
+  blueprintNameExists: Scalars['Boolean']['output'];
   blueprintPlannedSync: Maybe<BlueprintPlannedSync>;
   blueprintPreview: Maybe<BlueprintPreview>;
   blueprintSync: Maybe<BlueprintSyncDetail>;
@@ -5250,6 +5251,13 @@ export type QueryAvatarPresignedUploadArgs = {
 
 export type QueryBlueprintArgs = {
   id: Scalars['String']['input'];
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryBlueprintNameExistsArgs = {
+  blueprintId?: InputMaybe<Scalars['String']['input']>;
+  name: Scalars['String']['input'];
   ownerId?: InputMaybe<Scalars['String']['input']>;
 };
 

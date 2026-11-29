@@ -770,8 +770,9 @@ func (s *Service) ValidateBlueprint(ctx context.Context, ownerID, bexYAML, bluep
 // rather than derived: the REST, GraphQL and MCP adapters each reach them through
 // a closure, whose name would be the verb recorded.
 const (
-	AuditVerbValidateBlueprint = "apps.ValidateBlueprint"
-	AuditVerbPreviewBlueprint  = "apps.PreviewBlueprint"
+	AuditVerbValidateBlueprint   = "apps.ValidateBlueprint"
+	AuditVerbPreviewBlueprint    = "apps.PreviewBlueprint"
+	AuditVerbBlueprintNameExists = "apps.BlueprintNameExists"
 	// AuditVerbListBlueprintSyncs names the sync history's read on every
 	// surface, GraphQL's included, which reaches it through
 	// dashboardBlueprintSyncs (w3/m678).
@@ -1670,13 +1671,35 @@ func (s *Service) defaultBlueprintName(ctx context.Context, tenantID, base, suff
 	return "", nil
 }
 
+// BlueprintNameExists reports whether another live, approved Blueprint in the
+// workspace already has name (case-insensitive, trimmed), matching
+// UpdateBlueprint's uniqueness rule (w3/140). When blueprintID is set (exs- or
+// blp- form), that Blueprint is excepted and the check runs in its workspace.
+func (s *Service) BlueprintNameExists(ctx context.Context, ownerID, name, blueprintID string) (bool, error) {
+	ctx, blueprintID, err := s.blueprintRequestScope(ctx, AuditVerbBlueprintNameExists, core.RelCanView, blueprintID, ownerID)
+	if err != nil {
+		return false, err
+	}
+	tenantID := s.resolveTenantID(ctx)
+	if blueprintID != "" {
+		if _, err := s.Blueprints.GetBlueprint(ctx, blueprintID, tenantID); err != nil {
+			return false, store.MapError(err)
+		}
+	}
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || tenantID == "" {
+		return false, nil
+	}
+	return s.blueprintNameTaken(ctx, tenantID, trimmed, blueprintID)
+}
+
 // blueprintNameTaken reports whether an approved Blueprint in the workspace,
 // other than exceptID, has name. Without a store there are no Blueprints.
 func (s *Service) blueprintNameTaken(ctx context.Context, tenantID, name, exceptID string) (bool, error) {
 	if s.Blueprints == nil {
 		return false, nil
 	}
-	return s.Blueprints.BlueprintNameTaken(ctx, tenantID, name, exceptID)
+	return s.Blueprints.BlueprintNameTaken(ctx, tenantID, strings.TrimSpace(name), exceptID)
 }
 
 // completeAdmittedSync commits the terminal state of an admitted run together

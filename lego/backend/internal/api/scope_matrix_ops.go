@@ -314,6 +314,7 @@ var classifiedOps = map[string]string{
 	"GQL Query.autoscalingConfig":                                           core.OpClassRead,
 	"GQL Query.avatarPresignedUpload":                                       core.OpClassWrite,
 	"GQL Query.blueprint":                                                   core.OpClassRead,
+	"GQL Query.blueprintNameExists":                                         core.OpClassRead,
 	"GQL Query.blueprintPlannedSync":                                        core.OpClassRead,
 	"GQL Query.blueprintPreview":                                            core.OpClassSensitive,
 	"GQL Query.blueprintSync":                                               core.OpClassRead,
