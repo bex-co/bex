@@ -1,6 +1,6 @@
 # w1 · m686 — A new workspace's first resource lands in "My project" › "Production", as on Render
 
-**Worker:** worker1 **Goal:** a workspace that has never created a resource puts its first one in a new "My project" › "Production", as Render's create forms do, over Render's `firstServiceCreationCompleted` query. **Status:** todo (t001–t003 and t005–t007 done; t004 walked on dev-1, its production walk is next)
+**Worker:** worker1 **Goal:** a workspace that has never created a resource puts its first one in a new "My project" › "Production", as Render's create forms do, over Render's `firstServiceCreationCompleted` query. **Status:** blocked (pin must carry `928c9bd2fc`: t004's production walk of what needs no new workspace; and the user's decision on the first create, then t008; t001–t003 and t005–t007 done, and t004 walked on dev-1)
 
 ## Tasks (in order)
 
@@ -26,16 +26,16 @@ Total: **8 tasks, about 5h30m**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect of render parity to w3` (2026-11-26), filed to w1 by `/pm` the same day after re-reading Render's dashboard bundle. Render's public dashboard bundle, read 2026-11-26 without sign-in (entry `index-D5V4ZgbE.js`; chunk hashes change with every Render deploy, so find the code by the strings quoted here): `index` defines "My project" and "Production" and the hook that creates them when `firstServiceCreationCompleted === false` and the workspace has no projects; `NewServiceSourceCode`, `NewDatabase` and `NewRedis` call it, and the Key Value form hides its Project/Environment fields while it applies; `owner` holds the query. No flag gates it. render.com's docs do not describe it.
-- **Reverses a disposition:** [w1/m645](../done/m645/README.md)'s ledger called this query a growth experiment (n/a). The bundle shows it is neither flagged nor limited to one form, and where a new customer's first resource lives is visible behavior, so parity applies; the user may drop this milestone to keep the n/a.
+- **Reverses a disposition:** [w1/m645](../../done/m645/README.md)'s ledger called this query a growth experiment (n/a). The bundle shows it is neither flagged nor limited to one form, and where a new customer's first resource lives is visible behavior, so parity applies; the user may drop this milestone to keep the n/a.
 - **bex today (checked 2026-11-26):** no first-service fact and no default project; a new workspace's first resource has no project.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** a new workspace's first resource is grouped as on Render, so the project page (w1/m682) is where a newcomer finds it.
 - **Why now:** independent of w1/m682–m685, and small; the ledger row is wrong today.
 - **Render parity task:** included (t005): a GraphQL query and dashboard forms.
 
 ## Verdict (2026-11-29): work
 
-- **Render:** `bash scripts/render-dashboard-ops.sh check` reads the same entry chunk as the copy this milestone was written from (`index-D5V4ZgbE.js`, 459 chunks), and the query is still in it. The hook reads no feature flag. The README was right, except that the service, cron job and Postgres forms leave out the Project field too, not only Key Value's. What Render does is in [project-environments.md](../../../docs/render-artifacts/project-environments.md) § For w1/m686.
+- **Render:** `bash scripts/render-dashboard-ops.sh check` reads the same entry chunk as the copy this milestone was written from (`index-D5V4ZgbE.js`, 459 chunks), and the query is still in it. The hook reads no feature flag. The README was right, except that the service, cron job and Postgres forms leave out the Project field too, not only Key Value's. What Render does is in [project-environments.md](../../../../docs/render-artifacts/project-environments.md) § For w1/m686.
 - **bex:** it had no such query, the ledger row was `n/a`, and a new workspace's first resource had no project.
 
 ## What shipped
@@ -45,7 +45,7 @@ Total: **8 tasks, about 5h30m**.
   - **The query:** GraphQL `firstServiceCreationCompleted(ownerId: String!): Boolean!` can be read by any member. Anyone else gets `NOT_FOUND`. If the record is false but the workspace holds a resource, the read corrects it. If a read it needs fails, it answers an error, never `false`.
   - **The number:** main took 0357 while this was being built, so this migration moved from 0357 to 0358.
 - **The forms (t002).** `useFirstResource` is the rule, and the seven forms, the Postgres and Key Value loading frames and the shell all read it. `useFirstProject` is the submit.
-- **The docs (t003, t005).** The ledger row says matched. ADR018, ADR032 and the Render artifact say what bex now does. Follow-up: [w1/192](../192.md).
+- **The docs (t003, t005).** The ledger row says matched. ADR018, ADR032 and the Render artifact say what bex now does. Follow-up: [w1/192](../../192.md).
 
 ## Walks (t004)
 
@@ -57,7 +57,7 @@ Total: **8 tasks, about 5h30m**.
   - **Two first creates at the same moment.** Two browsers' `createProject` requests were held until both had been sent. bex-api answered one `created` and one `CONFLICT`. One `My project` held both resources.
   - **Other cases.** A resource made through the API while a form was open: the form made no project. A form opened from an environment's create URL in a workspace that had created nothing: it kept `Shop` / `Staging`.
 - **Frames, dev-1: 288 runs, in all eight languages at 1440 and 390 px.** Postgres and Key Value, in three workspaces: one with no Project row, one opened from an environment's URL, and one that had already created a resource. The dashboard files did not change during the runs. No run was refused, and bex-api's own count of refusals stayed at 0.
-  - **Frame against page (96 runs, no hover, every loader read held before and after the sample).** Every frame had as many rows as its form: 8 and 5 without the Project row, 9 and 6 with it. At 1440 px nothing differed. At 390 px only the rows of [w1/182](../182.md) and the action bar of [w1/190](../190.md) differed, by the same amounts with and without the Project row.
+  - **Frame against page (96 runs, no hover, every loader read held before and after the sample).** Every frame had as many rows as its form: 8 and 5 without the Project row, 9 and 6 with it. At 1440 px nothing differed. At 390 px only the rows of [w1/182](../../182.md) and the action bar of [w1/190](../../190.md) differed, by the same amounts with and without the Project row.
   - **After the page mounted:** nothing moved in any of the 192 frame runs. None of the 96 opened after a preload drew a frame.
   - **Direct loads (96 runs):** no frame was drawn and no row appeared or went. At 390 px the last row shrank 4 px (w1/190) in all 48 runs, with or without the Project row.
   - **The window never scrolled**, and nothing scrolled sideways.
@@ -105,3 +105,14 @@ Once a pin carries the commit, a worker can check the rest without that decision
 4. **Frames with the row:** Postgres and Key Value, at `/new/…` and at an environment's URL, in all eight languages at 1440 and 390 px. Hold every loader read, open the page after a hover, and load it directly. Compare with w1/182 and w1/190. Report the frame against the page separately from anything that moves after the page mounts, and check that the window cannot scroll.
 5. **Only with A:** in that workspace, check the frames and forms without the row **before** the first create, because the first create ends them for good. Then do the first and second creates, and check that the first lands in `My project` / `Production`. Delete what it made by id, then delete the workspace if it was made for this walk. Check that the QA user's other workspaces are unchanged.
 6. Delete every fixture by its recorded id, after checking its name. Leave the account's language in English, log out and confirm it. If the decision is still open, park again with it as the only gate. Once it is made and DoD 1–3 hold, run t008.
+
+## Parked (2026-11-29)
+
+Shipped in `928c9bd2fc`. The rebases before that push changed one line of it: w3/140 also took the swept-verb count in `lego/backend/internal/api/server_test.go` from 532 to 533, so it is 534 and its history names both verbs. The ship gates passed on `928c9bd2fc` itself. The dev-1 walks and frame runs above are from before those rebases and were not repeated.
+
+Two gates:
+
+1. **Clears by itself:** pin must carry `928c9bd2fc`. When this was parked, production's newest pin was `2b53f15d5bfa` (`48571bdd9c`), which does not carry it. Then a worker runs [Production](#production-t004-step-2) steps 1–4 and 6, with nothing needed from the user.
+2. **Needs the user (`/unblock w1`):** A or B in [Production](#production-t004-step-2), for the first create. With A, a worker also runs step 5. With B, DoD 3 and t004 say that dev-1 is where the first create was walked.
+
+Then t008. Nothing here has been walked on production. The one read made there was the `workspaceCreationPolicy` query above, and the QA user was then logged out.
