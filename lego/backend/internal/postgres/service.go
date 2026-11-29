@@ -644,6 +644,12 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		reason, reasonCode = core.DatastoreStatusReason(d.Status.Conditions, "database", unavailableReasons)
 	}
 	suspenders := core.Suspenders(d.Spec.Suspended)
+	// A platform billing suspension is never the owner's: the overdue-invoice
+	// enforcer's marker (which the edge serves the platform suspension page
+	// for, App.PlatformSuspended), like the free-expiry sweeper's below.
+	if d.Spec.Suspended && d.Annotations[core.AnnotBillingEnforcement] != "" {
+		suspenders = []string{"billing"}
+	}
 	expiresAt, free := FreeExpiresAt(d)
 	expires := ""
 	if free {

@@ -621,6 +621,12 @@ type AppView struct {
 	// exposes it as billingSuspension, so the dashboard can show Render's own
 	// banner for each (w3/125).
 	BillingSuspension string `json:"-"`
+	// BillingEnforced: the overdue-invoice enforcer suspended the service
+	// (core.AnnotBillingEnforcement). It reports the "billing" suspender with
+	// no named allowance — the dashboard's "Suspended by Render" fallback —
+	// agreeing with the edge, which serves the platform suspension page for
+	// it (App.PlatformSuspended).
+	BillingEnforced bool `json:"-"`
 	// CrashLoopSuspended: the platform suspended the service after it failed
 	// to start and become healthy for a whole window (w2/m253).
 	CrashLoopSuspended bool `json:"-"`
@@ -1324,6 +1330,7 @@ func view(a *appv1alpha1.App) AppView {
 		Replicas:             a.Spec.Replicas,
 		Suspended:            a.Spec.Suspended,
 		BillingSuspension:    billingSuspension(a),
+		BillingEnforced:      a.Annotations[core.AnnotBillingEnforcement] != "",
 		CrashLoopSuspended:   a.Annotations[core.AnnotCrashLoopSuspended] != "",
 		Schedule:             a.Spec.Schedule,
 		Command:              cronCommand(a.Spec),

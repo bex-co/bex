@@ -145,8 +145,10 @@ type renderService struct {
 	// canonical {id,name} summary above; retaining the id keeps GraphQL/MCP and
 	// existing bex clients symmetric.
 	RegistryCredentialID string `json:"registryCredentialId,omitempty"`
-	// Suspenders is who suspended it: ["user"] while suspended (bex's only
-	// suspend path), [] otherwise (w4/014, core.Suspenders). Free-tier idle
+	// Suspenders is who suspended it (Render's array; w4/014, core.SuspendersFor):
+	// ["user"] for an owner suspension, ["billing"] for a platform billing
+	// suspension (a spent allowance or overdue-invoice enforcement),
+	// ["stuck_crashlooping"] for a crash loop, [] otherwise. Free-tier idle
 	// auto-hibernation is NOT suspension: it scales the Deployment to 0 and
 	// observes phase Hibernated without touching spec.suspended, so an
 	// auto-slept service reports no suspenders. The event vocabulary keeps the
@@ -447,7 +449,7 @@ func toRenderServiceWithMetadata(a AppView, metadata resourcemeta.Config) render
 		ServiceDetails:            renderServiceDetails(a, svcType, region),
 		ImagePath:                 a.SourceImage,
 		RegistryCredentialID:      registryCredentialID,
-		Suspenders:                core.SuspendersFor(a.Suspended, a.BillingSuspension != "", a.CrashLoopSuspended),
+		Suspenders:                core.SuspendersFor(a.Suspended, a.BillingSuspension != "" || a.BillingEnforced, a.CrashLoopSuspended),
 		OwnerID:                   a.OwnerID,
 		ProjectID:                 a.ProjectID,
 		EnvironmentID:             a.EnvironmentID,

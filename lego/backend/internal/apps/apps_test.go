@@ -406,6 +406,11 @@ func TestBillingSuspensionNamesTheAllowance(t *testing.T) {
 			suspenders: "billing", want: BillingSuspensionBandwidth},
 		{name: "crash-loop", suspended: true, annotations: map[string]string{core.AnnotCrashLoopSuspended: "2026-11-03T12:00:00Z"},
 			suspenders: "stuck_crashlooping", want: nil},
+		// Overdue-invoice enforcement is a platform suspension (edge serves
+		// the platform page, PlatformSuspended), so it reports "billing"
+		// with no named allowance — the dashboard's byPlatform fallback.
+		{name: "billing-enforcement", suspended: true, annotations: map[string]string{core.AnnotBillingEnforcement: "marker-1"},
+			suspenders: "billing", want: nil},
 		{name: "user", suspended: true, suspenders: "user", want: nil},
 		{name: "running", suspended: false, annotations: map[string]string{core.AnnotFreeHoursSuspended: "2026-11"},
 			suspenders: "", want: nil},
