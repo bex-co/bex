@@ -998,6 +998,11 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "An export is already in progress.",
     description: "Reason the create-export button is disabled",
   },
+  "databases.recoveryExportTooLarge": {
+    message: "Exports are disabled for databases exceeding 1TB disk used.",
+    description:
+      "Render's tooltip when Create export is disabled because the database uses more than 1 TiB of disk (w3/130)",
+  },
   "databases.recoveryExportPreparing": {
     message: "The export is still being prepared.",
     description: "Reason an in-progress export cannot be downloaded",

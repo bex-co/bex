@@ -995,6 +995,12 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message: "Экспорт уже выполняется.",
     description: "Reason the create-export button is disabled",
   },
+  "databases.recoveryExportTooLarge": {
+    message:
+      "Экспорт отключён для баз данных с использованием диска более 1 ТБ.",
+    description:
+      "Render's tooltip when Create export is disabled because the database uses more than 1 TiB of disk (w3/130)",
+  },
   "databases.recoveryExportPreparing": {
     message: "Экспорт ещё готовится.",
     description: "Reason an in-progress export cannot be downloaded",

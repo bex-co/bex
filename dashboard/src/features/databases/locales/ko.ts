@@ -986,6 +986,12 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "이미 내보내기가 진행 중입니다.",
     description: "Reason the create-export button is disabled",
   },
+  "databases.recoveryExportTooLarge": {
+    message:
+      "사용 중인 디스크가 1TB를 초과하는 데이터베이스에서는 내보내기가 비활성화됩니다.",
+    description:
+      "Render's tooltip when Create export is disabled because the database uses more than 1 TiB of disk (w3/130)",
+  },
   "databases.recoveryExportPreparing": {
     message: "내보내기를 아직 준비하는 중입니다.",
     description: "Reason an in-progress export cannot be downloaded",

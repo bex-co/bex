@@ -45,16 +45,32 @@ export function storageGrowProblem(
 
 /** Render's GiB in its almost-full rule (`1073741824`). */
 const BYTES_PER_GIB = 1024 ** 3;
+/** Render's 1 TiB ceiling for logical exports (`1099511627776`, w3/130). */
+export const EXPORT_MAX_STORAGE_USED_BYTES = 1024 ** 4;
 /** Render warns once more than this percent of the storage is used… */
 const ALMOST_FULL_USED_PERCENT = 80;
 /** …and less than this many GiB are left. */
 const ALMOST_FULL_FREE_GIB = 5;
 
-/** The usage fields Render's rule reads (GraphQL `Database`, w3/m656). */
+/** The usage fields Render's storage rules read (GraphQL `Database`, w3/m656). */
 export interface DatabaseStorageUsage {
   storageUsedPercent: number | null;
+  /** The fullest instance volume's used bytes, a decimal string. */
+  storageUsed?: string | null;
   /** The logical size in bytes, a decimal string. */
   storageTotal: string | null;
+}
+
+/**
+ * Render's Recovery export ceiling (w3/130,
+ * docs/render-artifacts/postgres-dashboard.md § Almost-full warning):
+ * Create export is disabled when `Number(storageUsed) > 1099511627776`
+ * (1 TiB). Null, missing, zero or non-numeric usage leaves export enabled.
+ */
+export function exportExceedsStorageLimit(
+  usage: Pick<DatabaseStorageUsage, "storageUsed"> | null | undefined,
+): boolean {
+  return Number(usage?.storageUsed) > EXPORT_MAX_STORAGE_USED_BYTES;
 }
 
 /**

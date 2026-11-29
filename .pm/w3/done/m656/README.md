@@ -89,7 +89,7 @@ Not done on production: filling a database past the line, which t004 leaves out 
 - **`storageTotal` with no usage.** The task said all three fields read null when Prometheus fails; `storageTotal` is the database's own size and needs no Prometheus, so only the two usage fields go null.
 - **No new instant query.** The usage read reuses the disk graph's range source over the last ten minutes, newest sample per volume, fullest volume (`metrics.CurrentDiskUsed`), which the service-disk sweeper now shares, instead of a second Prometheus query shape.
 - **A query of its own.** The dashboard reads the three fields in `DatabaseStorage`, not in the page's `Database` read, so a slow Prometheus never delays a database page.
-- Follow-up filed: [w3/130](../../130.md), Render's 1 TB export limit.
+- Follow-up filed: [w3/130](../130.md), Render's 1 TB export limit.
 
 ## Parked (2026-11-25)
 

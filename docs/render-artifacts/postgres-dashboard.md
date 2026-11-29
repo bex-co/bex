@@ -115,12 +115,12 @@ Read 2026-11-25 from Render's public dashboard bundle, without sign-in: `index-D
 - The dashboard reads the three in a query of their own (`DatabaseStorage`), so a database page never waits on the usage read. The warning appears once they answer and Render's rule holds.
 - The endings: a plan whose storage is fixed (Free) gets "upgrade to a compute plan with more storage", linking `/databases/<id>/plan`. Storage already at its plan's maximum, which no plan grows further, gets "contact support to create a custom compute plan" as plain text. Any other database gets "increase its storage", linking `/databases/<id>/plan#storage`, the Plan page's Storage row. Render's `/d/<id>/plan#storage` lands there through the `/d/` alias, and so does `/databases/<id>#storage`.
 - Placement: above Info's and Plan's headings, and on Recovery under its heading, above its one card. bex's Recovery card holds both point-in-time recovery and exports, so the warning cannot sit between them.
+- Recovery's Create export reads the same `DatabaseStorage` query and disables the button when `Number(storageUsed) > 1099511627776` (1 TiB) with Render's tooltip ("Exports are disabled for databases exceeding 1TB disk used.") in all eight languages ([w3/130](../../.pm/w3/done/130.md)); null or smaller usage leaves it enabled. Render's REST `POST /postgres/{postgresId}/export` OpenAPI (`create-postgres-export`) and Postgres backup docs specify no 1 TB limit, so the dashboard rule is the whole parity.
 
 ### Still apart
 
 - Render's "update your custom compute plan": bex has no custom plans.
 - Render's "contact support" opens its chat; bex's is text, as bex has no support channel to link.
-- Render disables Create export above 1 TB used; bex does not ([w3/130](../../.pm/w3/130.md)).
 
 ## Plan review (w3/m674)
 

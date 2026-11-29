@@ -993,6 +993,12 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "エクスポートはすでに実行中です。",
     description: "Reason the create-export button is disabled",
   },
+  "databases.recoveryExportTooLarge": {
+    message:
+      "使用中のディスク容量が 1TB を超えるデータベースではエクスポートが無効になっています。",
+    description:
+      "Render's tooltip when Create export is disabled because the database uses more than 1 TiB of disk (w3/130)",
+  },
   "databases.recoveryExportPreparing": {
     message: "エクスポートはまだ準備中です。",
     description: "Reason an in-progress export cannot be downloaded",

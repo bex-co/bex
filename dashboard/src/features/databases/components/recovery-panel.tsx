@@ -23,6 +23,8 @@ import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { RelativeAge } from "@/common/components/relative-time";
 import { LocalDateTime } from "@/common/components/local-time";
+import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
+import { useDatabaseStorage } from "@/features/databases/hooks/use-database-storage";
 import {
   useRecovery,
   type BackupItem,
@@ -35,6 +37,7 @@ import {
   restoreBounds,
   restoreTarget,
 } from "@/features/databases/lib/restore-time";
+import { exportExceedsStorageLimit } from "@/features/databases/lib/storage";
 
 /**
  * The database detail's Recovery section (Render's Recovery tab): the PITR
@@ -75,6 +78,13 @@ export function RecoveryPanel({
     downloadingExportId,
     recover,
   } = useRecovery(id);
+  const storageUsage = useDatabaseStorage(id);
+  const exportTooLarge = exportExceedsStorageLimit(storageUsage);
+  const createExportDisabledReason = exportTooLarge
+    ? t("databases.recoveryExportTooLarge")
+    : exportInProgress
+      ? t("databases.recoveryExportInProgress")
+      : undefined;
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [targetTime, setTargetTime] = useState("");
@@ -174,23 +184,20 @@ export function RecoveryPanel({
                 <DatabaseBackup />
                 {t("databases.recoveryRestore")}
               </Button>
-              <Button
-                variant="outline"
-                onClick={() => void createExport()}
-                disabled={exporting || exportInProgress}
-                title={
-                  exportInProgress
-                    ? t("databases.recoveryExportInProgress")
-                    : undefined
-                }
-              >
-                {exporting ? (
-                  <Loader2 className="animate-spin" />
-                ) : (
-                  <Download />
-                )}
-                {t("databases.recoveryCreateExport")}
-              </Button>
+              <PermissionTooltip reason={createExportDisabledReason}>
+                <Button
+                  variant="outline"
+                  onClick={() => void createExport()}
+                  disabled={exporting || exportInProgress || exportTooLarge}
+                >
+                  {exporting ? (
+                    <Loader2 className="animate-spin" />
+                  ) : (
+                    <Download />
+                  )}
+                  {t("databases.recoveryCreateExport")}
+                </Button>
+              </PermissionTooltip>
             </div>
             {!recoveryWindowEstablished ? (
               <p className="text-sm text-muted-foreground">

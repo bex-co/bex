@@ -995,6 +995,12 @@ const ptDatabases: Record<string, TranslationEntry> = {
     message: "Já há uma exportação em andamento.",
     description: "Reason the create-export button is disabled",
   },
+  "databases.recoveryExportTooLarge": {
+    message:
+      "As exportações estão desativadas para bancos de dados que excedem 1 TB de disco usado.",
+    description:
+      "Render's tooltip when Create export is disabled because the database uses more than 1 TiB of disk (w3/130)",
+  },
   "databases.recoveryExportPreparing": {
     message: "A exportação ainda está sendo preparada.",
     description: "Reason an in-progress export cannot be downloaded",

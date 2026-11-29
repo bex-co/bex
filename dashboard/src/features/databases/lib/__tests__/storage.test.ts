@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  EXPORT_MAX_STORAGE_USED_BYTES,
   almostFullAction,
+  exportExceedsStorageLimit,
   storageAlmostFull,
 } from "@/features/databases/lib/storage";
 
@@ -60,5 +62,32 @@ describe("almostFullAction", () => {
     expect(almostFullAction({ diskSizeGB: 1 }, undefined)).toBe(
       "increaseStorage",
     );
+  });
+});
+
+// w3/130: Render's Recovery Export card disables Create export when
+// `Number(storageUsed) > 1099511627776` (1 TiB).
+describe("exportExceedsStorageLimit", () => {
+  it.each([
+    ["null usage", null, false],
+    ["undefined usage", undefined, false],
+    ["null storageUsed", { storageUsed: null }, false],
+    ["missing storageUsed", {}, false],
+    ["non-numeric storageUsed", { storageUsed: "lots" }, false],
+    ["zero bytes", { storageUsed: "0" }, false],
+    ["500 GiB used", { storageUsed: String(500 * GIB) }, false],
+    [
+      "exact 1 TiB ceiling (1099511627776 bytes)",
+      { storageUsed: String(EXPORT_MAX_STORAGE_USED_BYTES) },
+      false,
+    ],
+    [
+      "1 byte past 1 TiB (1099511627777 bytes)",
+      { storageUsed: String(EXPORT_MAX_STORAGE_USED_BYTES + 1) },
+      true,
+    ],
+    ["2 TiB used", { storageUsed: String(2 * 1024 * GIB) }, true],
+  ])("%s → %s", (_name, value, want) => {
+    expect(exportExceedsStorageLimit(value)).toBe(want);
   });
 });

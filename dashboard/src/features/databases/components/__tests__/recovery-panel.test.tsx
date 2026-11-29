@@ -9,6 +9,10 @@ import type {
   ExportItem,
   RecoveryInfo,
 } from "@/features/databases/hooks/use-recovery";
+import {
+  EXPORT_MAX_STORAGE_USED_BYTES,
+  type DatabaseStorageUsage,
+} from "@/features/databases/lib/storage";
 
 const navigate = vi.fn();
 vi.mock("@tanstack/react-router", () => ({
@@ -36,6 +40,7 @@ const state: {
   error: Error | undefined;
   downloadingExportId: string | null;
   loading: boolean;
+  storageUsage: DatabaseStorageUsage | null;
 } = {
   exports: [],
   exportInProgress: false,
@@ -43,7 +48,12 @@ const state: {
   error: undefined,
   downloadingExportId: null,
   loading: false,
+  storageUsage: null,
 };
+
+vi.mock("@/features/databases/hooks/use-database-storage", () => ({
+  useDatabaseStorage: () => state.storageUsage,
+}));
 
 vi.mock("@/features/databases/hooks/use-recovery", () => ({
   useRecovery: () => ({
@@ -68,6 +78,7 @@ beforeEach(() => {
   state.error = undefined;
   state.downloadingExportId = null;
   state.loading = false;
+  state.storageUsage = null;
   createExport.mockReset();
   downloadExport.mockReset();
   recover.mockReset();
@@ -346,7 +357,7 @@ describe("RecoveryPanel logical exports", () => {
     expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
   });
 
-  it("disables creating and downloading while another export is running", () => {
+  it("disables creating and downloading while another export is running", async () => {
     state.exportInProgress = true;
     state.exports = [
       {
@@ -359,11 +370,15 @@ describe("RecoveryPanel logical exports", () => {
       },
     ];
 
+    const user = userEvent.setup();
     render(<RecoveryPanel id="db" />);
 
-    expect(
-      screen.getByRole("button", { name: "Create export" }),
-    ).toBeDisabled();
+    const createButton = screen.getByRole("button", { name: "Create export" });
+    expect(createButton).toBeDisabled();
+    await user.hover(createButton.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "An export is already in progress.",
+    );
     expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
     expect(
       screen.getByText("The export is still being prepared."),
@@ -464,4 +479,65 @@ describe("RecoveryPanel logical exports", () => {
     rerender(<RecoveryPanel id="db" />);
     expect(screen.queryByText(/An export contains the database/)).toBeNull();
   });
+
+  // w3/130: Render's Recovery page disables Create export once storageUsed
+  // passes 1 TiB (1099511627776 bytes) with Render's exact tooltip sentence.
+  it("disables Create export with Render's reason when disk used exceeds 1 TiB", async () => {
+    state.storageUsage = {
+      storageUsedPercent: 75,
+      storageUsed: String(EXPORT_MAX_STORAGE_USED_BYTES + 1),
+      storageTotal: String(2 * EXPORT_MAX_STORAGE_USED_BYTES),
+    };
+    const user = userEvent.setup();
+    render(<RecoveryPanel id="db" />);
+
+    const button = screen.getByRole("button", { name: "Create export" });
+    expect(button).toBeDisabled();
+    await user.hover(button.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Exports are disabled for databases exceeding 1TB disk used.",
+    );
+    await user.click(button);
+    expect(createExport).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["unknown usage (null)", null],
+    [
+      "null storageUsed",
+      {
+        storageUsedPercent: null,
+        storageUsed: null,
+        storageTotal: String(2 * EXPORT_MAX_STORAGE_USED_BYTES),
+      },
+    ],
+    [
+      "usage below 1 TiB",
+      {
+        storageUsedPercent: 50,
+        storageUsed: String(512 * 1024 ** 3),
+        storageTotal: String(EXPORT_MAX_STORAGE_USED_BYTES),
+      },
+    ],
+    [
+      "usage equal to 1 TiB",
+      {
+        storageUsedPercent: 50,
+        storageUsed: String(EXPORT_MAX_STORAGE_USED_BYTES),
+        storageTotal: String(2 * EXPORT_MAX_STORAGE_USED_BYTES),
+      },
+    ],
+  ])(
+    "leaves Create export enabled with %s",
+    async (_label, usage: DatabaseStorageUsage | null) => {
+      state.storageUsage = usage;
+      const user = userEvent.setup();
+      render(<RecoveryPanel id="db" />);
+
+      const button = screen.getByRole("button", { name: "Create export" });
+      expect(button).toBeEnabled();
+      await user.click(button);
+      expect(createExport).toHaveBeenCalledTimes(1);
+    },
+  );
 });

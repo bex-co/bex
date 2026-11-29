@@ -1003,6 +1003,12 @@ const deDatabases: Record<string, TranslationEntry> = {
     message: "Ein Export läuft bereits.",
     description: "Reason the create-export button is disabled",
   },
+  "databases.recoveryExportTooLarge": {
+    message:
+      "Exporte sind für Datenbanken deaktiviert, deren genutzter Speicherplatz 1 TB überschreitet.",
+    description:
+      "Render's tooltip when Create export is disabled because the database uses more than 1 TiB of disk (w3/130)",
+  },
   "databases.recoveryExportPreparing": {
     message: "Der Export wird noch vorbereitet.",
     description: "Reason an in-progress export cannot be downloaded",

@@ -969,6 +969,11 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "已有导出正在进行。",
     description: "Reason the create-export button is disabled",
   },
+  "databases.recoveryExportTooLarge": {
+    message: "已使用磁盘空间超过 1TB 的数据库已禁用导出。",
+    description:
+      "Render's tooltip when Create export is disabled because the database uses more than 1 TiB of disk (w3/130)",
+  },
   "databases.recoveryExportPreparing": {
     message: "导出仍在准备中。",
     description: "Reason an in-progress export cannot be downloaded",
