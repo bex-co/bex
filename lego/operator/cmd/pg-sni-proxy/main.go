@@ -29,7 +29,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
-	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -454,8 +453,8 @@ func main() {
 }
 
 // handleConn handles one incoming client connection:
-//  1. Detects PostgreSQL SSLRequest preamble vs direct TLS.
-//  2. Buffers the TLS ClientHello and extracts the SNI hostname.
+//  1. Dispatches optional GSSENCRequest, SSLRequest, direct TLS, or plaintext StartupMessage.
+//  2. Buffers the TLS ClientHello and extracts the SNI hostname (refusing no-SNI over TLS).
 //  3. Dials the matching CNPG backend.
 //  4. Re-negotiates SSL with the backend (for preamble-mode clients).
 //  5. Splices the connection bidirectionally.
@@ -528,12 +527,10 @@ func handleConn(
 		}
 	}
 
-	msgLen := int32(binary.BigEndian.Uint32(peek[0:4]))
-	msgCode := int32(binary.BigEndian.Uint32(peek[4:8]))
-	isSSLRequest := msgLen == sslRequestLen && msgCode == sslRequestMagic
+	sslReq := isSSLRequest(peek)
 	isDirectTLS := peek[0] == sniproxy.TLSHandshakeType
 
-	if !isSSLRequest && !isDirectTLS {
+	if !sslReq && !isDirectTLS {
 		if startupLen, ok := isStartupHeader(peek); ok {
 			refuseTLSRequired(conn, reader, meter, source, startupLen, log)
 			return
@@ -542,7 +539,7 @@ func handleConn(
 		return
 	}
 
-	if isSSLRequest {
+	if sslReq {
 		// Tell the client we support SSL, then read its TLS ClientHello.
 		if _, err := conn.Write([]byte{sslByte}); err != nil {
 			return
@@ -600,7 +597,7 @@ func handleConn(
 	}
 	defer func() { _ = back.Close() }()
 
-	if isSSLRequest {
+	if sslReq {
 		// Replicate the SSLRequest/S handshake with the backend so it upgrades
 		// to TLS before we forward the ClientHello.
 		if _, err := back.Write(peek[:]); err != nil {

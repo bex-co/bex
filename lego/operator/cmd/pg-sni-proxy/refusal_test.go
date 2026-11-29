@@ -112,18 +112,19 @@ func buildStartupMessage(major, minor uint16, params ...string) []byte {
 	return out
 }
 
-func buildSSLRequest() []byte {
+func buildPGControlRequest(code int32) []byte {
 	buf := make([]byte, 8)
 	binary.BigEndian.PutUint32(buf[0:4], uint32(sslRequestLen))
-	binary.BigEndian.PutUint32(buf[4:8], uint32(sslRequestMagic))
+	binary.BigEndian.PutUint32(buf[4:8], uint32(code))
 	return buf
 }
 
+func buildSSLRequest() []byte {
+	return buildPGControlRequest(sslRequestMagic)
+}
+
 func buildGSSENCRequest() []byte {
-	buf := make([]byte, 8)
-	binary.BigEndian.PutUint32(buf[0:4], uint32(gssEncRequestLen))
-	binary.BigEndian.PutUint32(buf[4:8], uint32(gssEncRequestMagic))
-	return buf
+	return buildPGControlRequest(gssEncRequestMagic)
 }
 
 func buildCancelRequest() []byte {
@@ -175,8 +176,7 @@ func startRefusalEdge(t *testing.T, limiter *sniproxy.Limiter, trusted []netip.P
 					return
 				}
 				var received []byte
-				if int32(binary.BigEndian.Uint32(peek[0:4])) == sslRequestLen &&
-					int32(binary.BigEndian.Uint32(peek[4:8])) == sslRequestMagic {
+				if isSSLRequest(peek) {
 					received = append(received, peek[:]...)
 					if _, err := conn.Write([]byte{sslByte}); err != nil {
 						return
@@ -261,6 +261,12 @@ func TestPlaintextStartupMessageReadsSSLRequired(t *testing.T) {
 			binary.BigEndian.PutUint32(b[4:8], 3<<16)
 			return b
 		}()},
+		{"exact max-length 10000-byte v3.0", func() []byte {
+			b := make([]byte, maxStartupMessageLen)
+			binary.BigEndian.PutUint32(b[0:4], maxStartupMessageLen)
+			binary.BigEndian.PutUint32(b[4:8], 3<<16)
+			return b
+		}()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conn, err := net.Dial("tcp", edge.addr)
@@ -284,8 +290,8 @@ func TestPlaintextStartupMessageReadsSSLRequired(t *testing.T) {
 		})
 	}
 
-	if got := rejectedCount(t, edge.registry, rejectTLSRequired); got != 3 {
-		t.Fatalf("tls_required rejections = %v, want 3", got)
+	if got := rejectedCount(t, edge.registry, rejectTLSRequired); got != 4 {
+		t.Fatalf("tls_required rejections = %v, want 4", got)
 	}
 	if got := rejectedCount(t, edge.registry, rejectNoSNI); got != 0 {
 		t.Fatalf("no_sni rejections = %v, want 0", got)
@@ -377,6 +383,34 @@ func TestGSSENCRequestDeclinesAndContinues(t *testing.T) {
 		got, err := io.ReadAll(conn)
 		if err != nil || len(got) != 0 {
 			t.Fatalf("second GSSENCRequest read %q (%v), want bare close", got, err)
+		}
+	})
+
+	t.Run("followed by no-SNI TLS reads No SNI information found", func(t *testing.T) {
+		conn := dialAndDeclineGSS(t, edge.addr)
+		if _, err := conn.Write(buildSSLRequest()); err != nil {
+			t.Fatal(err)
+		}
+		var resp [1]byte
+		if _, err := io.ReadFull(conn, resp[:]); err != nil || resp[0] != sslByte {
+			t.Fatalf("SSLRequest reply = %q (%v), want 'S'", resp, err)
+		}
+		tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) //nolint:gosec
+		if err := tlsConn.Handshake(); err != nil {
+			t.Fatalf("TLS handshake: %v", err)
+		}
+		if _, err := tlsConn.Write(buildStartupMessage(3, 0, "user", "app")); err != nil {
+			t.Fatal(err)
+		}
+		pgErr := readPGError(t, tlsConn)
+		if pgErr.severity != "FATAL" || pgErr.code != "28000" || pgErr.message != "No SNI information found" {
+			t.Fatalf("got ErrorResponse %+v, want FATAL/28000/No SNI information found", pgErr)
+		}
+		if got := rejectedCount(t, edge.registry, rejectNoSNI); got != 1 {
+			t.Fatalf("no_sni rejections = %v, want 1", got)
+		}
+		if got := rejectedCount(t, edge.registry, rejectTLSRequired); got != 1 {
+			t.Fatalf("tls_required rejections = %v, want 1", got)
 		}
 	})
 }
@@ -692,6 +726,136 @@ func TestNoSNIHoldsHandshakeSlotAndRespectsDeadline(t *testing.T) {
 			t.Fatalf("stalled no-SNI closed after %v, want near 250ms deadline", elapsed)
 		}
 	})
+}
+
+func TestNoSNIBadStartupAndTLSVersionCloseWithoutReply(t *testing.T) {
+	shortenHandshakeTimeout(t, 250*time.Millisecond)
+	edge := startRefusalEdge(t, sniproxy.NewLimiter(defaultMaxConns, 0), nil)
+
+	dialNoSNITLS := func(t *testing.T) *tls.Conn {
+		t.Helper()
+		raw, err := net.Dial("tcp", edge.addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = raw.Close() })
+		_ = raw.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := raw.Write(buildSSLRequest()); err != nil {
+			t.Fatal(err)
+		}
+		var s [1]byte
+		if _, err := io.ReadFull(raw, s[:]); err != nil || s[0] != sslByte {
+			t.Fatalf("SSLRequest reply = %q (%v)", s, err)
+		}
+		tlsConn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) //nolint:gosec
+		if err := tlsConn.Handshake(); err != nil {
+			t.Fatalf("TLS handshake: %v", err)
+		}
+		return tlsConn
+	}
+
+	t.Run("oversized StartupMessage inside no-SNI TLS closes with no reply", func(t *testing.T) {
+		tlsConn := dialNoSNITLS(t)
+		hdr := make([]byte, 8)
+		binary.BigEndian.PutUint32(hdr[0:4], maxStartupMessageLen+1)
+		binary.BigEndian.PutUint32(hdr[4:8], 3<<16)
+		if _, err := tlsConn.Write(hdr); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := io.ReadAll(tlsConn)
+		if len(got) != 0 {
+			t.Fatalf("oversized no-SNI StartupMessage read %q, want no reply", got)
+		}
+	})
+
+	t.Run("CancelRequest inside no-SNI TLS closes with no reply", func(t *testing.T) {
+		tlsConn := dialNoSNITLS(t)
+		if _, err := tlsConn.Write(buildCancelRequest()); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := io.ReadAll(tlsConn)
+		if len(got) != 0 {
+			t.Fatalf("CancelRequest inside no-SNI TLS read %q, want no reply", got)
+		}
+	})
+
+	t.Run("slow StartupMessage body inside no-SNI TLS cut at deadline with no reply", func(t *testing.T) {
+		tlsConn := dialNoSNITLS(t)
+		hdr := make([]byte, 8)
+		binary.BigEndian.PutUint32(hdr[0:4], 200)
+		binary.BigEndian.PutUint32(hdr[4:8], 3<<16)
+		start := time.Now()
+		if _, err := tlsConn.Write(hdr); err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(tlsConn)
+		elapsed := time.Since(start)
+		if len(got) != 0 {
+			t.Fatalf("slow no-SNI StartupMessage read %q, want no reply", got)
+		}
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			t.Fatalf("client timed out before proxy cut slow no-SNI StartupMessage")
+		}
+		if elapsed < 100*time.Millisecond || elapsed > 2*time.Second {
+			t.Fatalf("slow no-SNI StartupMessage closed after %v, want near 250ms deadline", elapsed)
+		}
+	})
+
+	t.Run("TLS 1.1 no-SNI client is refused during handshake", func(t *testing.T) {
+		raw, err := net.Dial("tcp", edge.addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = raw.Close() }()
+		_ = raw.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := raw.Write(buildSSLRequest()); err != nil {
+			t.Fatal(err)
+		}
+		var s [1]byte
+		if _, err := io.ReadFull(raw, s[:]); err != nil || s[0] != sslByte {
+			t.Fatalf("SSLRequest reply = %q (%v)", s, err)
+		}
+		tlsConn := tls.Client(raw, &tls.Config{
+			InsecureSkipVerify: true, //nolint:gosec // testing protocol floor rejection
+			MinVersion:         tls.VersionTLS11,
+			MaxVersion:         tls.VersionTLS11,
+		})
+		if err := tlsConn.Handshake(); err == nil {
+			t.Fatal("TLS 1.1 no-SNI handshake succeeded, want protocol version error")
+		}
+	})
+}
+
+func TestAllowlistRefusalClosesWithoutReplyOrProtocolMetric(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+	edge := startRefusalEdge(t, sniproxy.NewLimiter(defaultMaxConns, 0), trusted)
+
+	conn, err := net.Dial("tcp", edge.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := fmt.Fprintf(conn, "PROXY TCP4 198.51.100.42 203.0.113.1 40001 5432\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write(buildClientHello("mydb.db.bex.co")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(conn)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("allowlist-denied client read %q (%v), want bare close", got, err)
+	}
+	if n := edge.backendCount.Load(); n != 0 {
+		t.Fatalf("allowlist-denied client dialed backend %d times, want 0", n)
+	}
+	if got := rejectedCount(t, edge.registry, rejectTLSRequired); got != 0 {
+		t.Fatalf("tls_required rejections = %v, want 0", got)
+	}
+	if got := rejectedCount(t, edge.registry, rejectNoSNI); got != 0 {
+		t.Fatalf("no_sni rejections = %v, want 0", got)
+	}
 }
 
 // TestPsqlReadsRenderMessages exercises the real libpq client when psql is

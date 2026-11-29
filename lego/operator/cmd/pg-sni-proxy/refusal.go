@@ -37,8 +37,7 @@ import (
 
 const (
 	gssEncRequestMagic   = int32(80877104) // 0x04D21630 — PostgreSQL GSSENCRequest magic
-	gssEncRequestLen     = int32(8)
-	gssDeclineByte       = byte('N') // server replies 'N' to decline GSSAPI encryption
+	gssDeclineByte       = byte('N')       // server replies 'N' to decline GSSAPI encryption
 	startupMajorVersion  = uint16(3)
 	maxStartupMessageLen = 10000 // PostgreSQL MAX_STARTUP_PACKET_LENGTH
 
@@ -87,9 +86,21 @@ func encodePGError(severity, code, message string) []byte {
 	return buf
 }
 
+type infoLogger interface {
+	Info(msg string, keysAndValues ...any)
+}
+
+func isPGControlRequest(peek [8]byte, code int32) bool {
+	return int32(binary.BigEndian.Uint32(peek[0:4])) == sslRequestLen &&
+		int32(binary.BigEndian.Uint32(peek[4:8])) == code
+}
+
+func isSSLRequest(peek [8]byte) bool {
+	return isPGControlRequest(peek, sslRequestMagic)
+}
+
 func isGSSENCRequest(peek [8]byte) bool {
-	return int32(binary.BigEndian.Uint32(peek[0:4])) == gssEncRequestLen &&
-		int32(binary.BigEndian.Uint32(peek[4:8])) == gssEncRequestMagic
+	return isPGControlRequest(peek, gssEncRequestMagic)
 }
 
 // isStartupHeader reports whether peek is the 8-byte header of a bounded
@@ -177,9 +188,7 @@ func refuseTLSRequired(
 	meter *sniproxy.ByteMeter,
 	source netip.Addr,
 	msgLen int,
-	log interface {
-		Info(msg string, keysAndValues ...any)
-	},
+	log infoLogger,
 ) {
 	if err := drainStartupBody(reader, msgLen); err != nil {
 		return
@@ -197,9 +206,7 @@ func refuseNoSNI(
 	reader io.Reader,
 	clientHello []byte,
 	tlsCfg *tls.Config,
-	log interface {
-		Info(msg string, keysAndValues ...any)
-	},
+	log infoLogger,
 ) {
 	if tlsCfg == nil {
 		return

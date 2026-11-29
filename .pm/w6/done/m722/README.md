@@ -1,6 +1,6 @@
 # w6 · m722 — An external Postgres client the edge cannot route reads Render's FATAL, not a bare close
 
-**Worker:** worker6 **Goal:** a client that reaches `*.db.bex.co` without TLS, or with TLS but no server name, reads the PostgreSQL error Render names (`SSL/TLS required`, `No SNI information found`) instead of "server closed the connection unexpectedly", and a client that asks for GSSAPI encryption first is told `N` and goes on, as PostgreSQL tells it. **Status:** blocked (t001–t003 done in `59ee54a668`; waiting for production pin to carry `59ee54a668` for t004–t008)
+**Worker:** worker6 **Goal:** a client that reaches `*.db.bex.co` without TLS, or with TLS but no server name, reads the PostgreSQL error Render names (`SSL/TLS required`, `No SNI information found`) instead of "server closed the connection unexpectedly", and a client that asks for GSSAPI encryption first is told `N` and goes on, as PostgreSQL tells it. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | t001 | [A plaintext StartupMessage reads `FATAL: SSL/TLS required`; a GSSENCRequest reads `N`](done/t001.md) — **DONE** | 1h | — |
 | t002 | [A ClientHello with no server name reads `FATAL: No SNI information found`](done/t002.md) — **DONE** | 1h30m | t001 |
 | t003 | [Amend ADR009 and ADR018](done/t003.md) — **DONE** | 20m | t002 |
-| t004 | [Production check: each refusal reads its message, and the copied URL still connects](t004.md) | 45m | t003 |
-| t005 | [Render parity](t005.md) | 30m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 45m | t005 |
-| t008 | [Closeout](t008.md) | 10m | t006, t007 |
+| t004 | [Production check: each refusal reads its message, and the copied URL still connects](done/t004.md) — **DONE** | 45m | t003 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 30m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
+| t008 | [Closeout](done/t008.md) — **DONE** | 10m | t006, t007 |
 
 ## Definition of done
 
@@ -64,3 +64,26 @@ A psql 18.6 client on a workstation outside the cluster connected to the edge `4
 | 3 | a raw GSSENCRequest (8 bytes, 80877104) | the connection closed after 0.17 s with no byte |
 | 3c | a raw SSLRequest (control) | `S` after 0.17 s |
 | 4 | a raw CancelRequest | the connection closed with no byte (stays so: w8/m87) |
+
+## UNBLOCKED — 2026-11-29: production pin `16206ec48ba7` carries `59ee54a668`
+
+- **Affected:** `w6/m722` `t004`–`t008`. **Source:** verified evidence, read by the `/loopx w6` worker on 2026-11-29.
+- **The pin:** `ac1f17281c` (`chore(deploy): pin platform images to 16206ec48ba7`) is on `origin/main`, and `git merge-base --is-ancestor 59ee54a668 16206ec48ba7` exited 0. On production, the `bex-pg-sni-proxy` DaemonSet (`bex-system`, 3/3 ready) runs `ghcr.io/bex-co/bex-operator@sha256:63cd5580875ece68c65d030c99781d1d6c141c57a7563dd3f8e083e4374991be`, matching `deploy/gitops/base/bex.yaml`.
+- **Remaining gates:** none. **Next:** run `t004`'s production check against a disposable public free Postgres in `bex-canary`, then complete `t005`–`t008`.
+
+## Verified on production (2026-11-29, t004, pin `16206ec48ba7`)
+
+Run from a workstation outside the cluster using `psql (PostgreSQL) 18.6` against disposable public Free PostgreSQL 18 fixture `qa-20261129-m722` (`dpg-dc6906cuoe8c73fu6nfg`, in `bex-canary`) at edge IPv4 `49.12.20.236`. All three `bex-pg-sni-proxy` pods ran `ghcr.io/bex-co/bex-operator@sha256:63cd5580875ece68c65d030c99781d1d6c141c57a7563dd3f8e083e4374991be` (`0` restarts).
+
+| case | what the client sent | what it got |
+| --- | --- | --- |
+| 1 | `sslmode=disable` (plaintext StartupMessage) | `FATAL:  SSL/TLS required` (exit 2) |
+| 2 | edge IP `49.12.20.236`, `sslmode=require` (ClientHello with no SNI) | `FATAL:  No SNI information found` (exit 2) |
+| 2b | edge IP `49.12.20.236`, default `sslmode=prefer` | `FATAL:  No SNI information found` followed by plaintext retry's `FATAL:  SSL/TLS required` (exit 2) |
+| 3 | raw `GSSENCRequest` (8 bytes, `80877104`) then `SSLRequest` + TLSv1.3 + SCRAM-SHA-256 + `SELECT 1` on same TCP connection | `N`, then `S`, then TLSv1.3 (`TLS_AES_256_GCM_SHA384`), then `SELECT 1` → `1` |
+| 4 | copied external URL (`sslmode=verify-full` + `PGSSLROOTCERT` because Let's Encrypt weekly limit was active) | `SELECT 1` → `1` (exit 0) |
+| 5 | hostname with no route (`w6-m722-noroute.db.bex.co`) | bare close, no reply (`SSL error: unexpected eof while reading`) |
+| 6 | source outside allowlist (patched `ipAllowList` to `198.51.100.1/32`) | bare close, no reply (`SSL error: unexpected eof while reading`) |
+| 7 | raw legacy `CancelRequest` (`80877102`) | bare close, 0 bytes |
+
+Proxy pod logs (`bex-pg-sni-proxy-n2svf`, `-pfmk8`, `-qrg7f`) recorded `"connection refused: TLS required"`, `"connection refused: no SNI in ClientHello"`, `"unknown protocol header, closing"` (`byte0: "00"`), and `"no route for SNI"` with zero error-level entries. Fixture deleted (`DELETE` 204, `GET` 404); disposable API key revoked and QA session logged out.
