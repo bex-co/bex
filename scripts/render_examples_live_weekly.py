@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import dataclasses
 import datetime as dt
 import json
@@ -36,21 +37,26 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import yaml
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-DEFAULT_LIST_FILE = REPO_ROOT / "scripts" / "render-examples-live-weekly.txt"
-LIVE_SCRIPT = REPO_ROOT / "scripts" / "render-examples-live.sh"
-CANARY_API_LIB = REPO_ROOT / "scripts" / "lib" / "canary-api.sh"
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from deploy_latency import PIN_SUBJECT  # noqa: E402
+
+REPO_ROOT = SCRIPTS_DIR.parent
+DEFAULT_LIST_FILE = SCRIPTS_DIR / "render-examples-live-weekly.txt"
+LIVE_SCRIPT = SCRIPTS_DIR / "render-examples-live.sh"
+CANARY_API_LIB = SCRIPTS_DIR / "lib" / "canary-api.sh"
 
 ISSUE_LABEL = "render-examples-live"
 ISSUE_COLOR = "B60205"
 ISSUE_DESCRIPTION = "A render-examples template failed in the weekly live run (w6/m663)"
 
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-PIN_SUBJECT_RE = re.compile(r"^chore\(deploy\): pin platform images to ([0-9a-f]{7,40})\b")
 MAX_CREATES_PER_RUN = 11
 
 # Skip patterns against the redacted result detail from scripts/render-examples-live.sh.
@@ -145,26 +151,17 @@ def _previews_enabled_in_obj(obj: dict[str, Any]) -> bool:
     return False
 
 
-def _collect_services(doc: dict[str, Any]) -> list[dict[str, Any]]:
-    services: list[dict[str, Any]] = []
-    for svc in doc.get("services") or []:
-        if isinstance(svc, dict):
-            services.append(svc)
-    ungrouped = doc.get("ungrouped")
-    if isinstance(ungrouped, dict):
-        for svc in ungrouped.get("services") or []:
-            if isinstance(svc, dict):
-                services.append(svc)
+def _iter_services(doc: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    scopes: list[Any] = [doc, doc.get("ungrouped")]
     for project in doc.get("projects") or []:
-        if not isinstance(project, dict):
+        if isinstance(project, dict):
+            scopes.extend(project.get("environments") or [])
+    for scope in scopes:
+        if not isinstance(scope, dict):
             continue
-        for env in project.get("environments") or []:
-            if not isinstance(env, dict):
-                continue
-            for svc in env.get("services") or []:
-                if isinstance(svc, dict):
-                    services.append(svc)
-    return services
+        for svc in scope.get("services") or []:
+            if isinstance(svc, dict):
+                yield svc
 
 
 def is_eligible_changed_manifest(yaml_text: str) -> tuple[bool, str]:
@@ -182,7 +179,7 @@ def is_eligible_changed_manifest(yaml_text: str) -> tuple[bool, str]:
         return False, "manifest root is not a mapping"
     if _previews_enabled_in_obj(doc):
         return False, "enables previews (DO_NOT_DO non-goal)"
-    for svc in _collect_services(doc):
+    for svc in _iter_services(doc):
         if str(svc.get("type", "")).lower() == "workflow":
             return False, "declares type: workflow (DO_NOT_DO non-goal)"
         if _previews_enabled_in_obj(svc):
@@ -343,10 +340,21 @@ def resolve_production_pin(repository: str, gh_api: Callable[[str], tuple[int, s
             break
         for entry in commits:
             msg = ((entry.get("commit") or {}).get("message") or "").splitlines()[0]
-            match = PIN_SUBJECT_RE.match(msg)
+            match = PIN_SUBJECT.match(msg)
             if match:
                 return match.group(1)
     return "unknown"
+
+
+@contextlib.contextmanager
+def _temp_markdown_file(content: str) -> Iterator[str]:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tf:
+        tf.write(content)
+        path = tf.name
+    try:
+        yield path
+    finally:
+        os.unlink(path)
 
 
 def _gh_run_with_retry(
@@ -365,12 +373,11 @@ def _gh_run_with_retry(
     return rc, out, err
 
 
-def _find_open_issue(
+def _list_open_issues(
     repository: str,
-    title: str,
     gh_exec: Callable[[list[str]], tuple[int, str, str]],
     retry_delay: float,
-) -> int | None:
+) -> dict[str, int]:
     rc, out, err = _gh_run_with_retry(
         gh_exec,
         [
@@ -392,10 +399,21 @@ def _find_open_issue(
     if rc != 0:
         raise RuntimeError(f"gh issue list failed: {err.strip() or out.strip()}")
     issues = json.loads(out) if out.strip() else []
+    by_title: dict[str, int] = {}
     for item in issues:
-        if item.get("title") == title:
-            return int(item["number"])
-    return None
+        title = item.get("title")
+        if title and title not in by_title:
+            by_title[title] = int(item["number"])
+    return by_title
+
+
+def _find_open_issue(
+    repository: str,
+    title: str,
+    gh_exec: Callable[[list[str]], tuple[int, str, str]],
+    retry_delay: float,
+) -> int | None:
+    return _list_open_issues(repository, gh_exec, retry_delay).get(title)
 
 
 def _ensure_label(
@@ -476,16 +494,21 @@ def reconcile_issue(
     *,
     retry_delay: float = 10.0,
     label_ensured: list[bool] | None = None,
+    open_issues: dict[str, int] | None = None,
 ) -> str:
     """Open, comment on, or close the template's single tracking issue.
 
-    Returns one of: 'skipped', 'ok', 'opened', 'commented', 'closed'.
+    Returns one of: 'skipped', 'ok', 'opened', 'commented #N', 'closed #N'.
     """
     if status == "skip":
         return "skipped"
 
     title = issue_title(res.template)
-    existing = _find_open_issue(repository, title, gh_exec, retry_delay)
+    existing = (
+        open_issues.get(title)
+        if open_issues is not None
+        else _find_open_issue(repository, title, gh_exec, retry_delay)
+    )
 
     if status == "pass":
         if existing is None:
@@ -498,15 +521,13 @@ def reconcile_issue(
         )
         if rc != 0:
             raise RuntimeError(f"gh issue close #{existing} failed: {err.strip() or out.strip()}")
+        if open_issues is not None:
+            open_issues.pop(title, None)
         return f"closed #{existing}"
 
     # status == "fail"
     if existing is not None:
-        body = _format_failure_body(res, pin, run_url, is_comment=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tf:
-            tf.write(body)
-            body_path = tf.name
-        try:
+        with _temp_markdown_file(_format_failure_body(res, pin, run_url, is_comment=True)) as body_path:
             rc, out, err = _gh_run_with_retry(
                 gh_exec,
                 ["issue", "comment", str(existing), "--repo", repository, "--body-file", body_path],
@@ -514,8 +535,6 @@ def reconcile_issue(
             )
             if rc != 0:
                 raise RuntimeError(f"gh issue comment #{existing} failed: {err.strip() or out.strip()}")
-        finally:
-            os.unlink(body_path)
         return f"commented #{existing}"
 
     if label_ensured is None or not label_ensured[0]:
@@ -523,11 +542,7 @@ def reconcile_issue(
         if label_ensured is not None:
             label_ensured[0] = True
 
-    body = _format_failure_body(res, pin, run_url, is_comment=False)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tf:
-        tf.write(body)
-        body_path = tf.name
-    try:
+    with _temp_markdown_file(_format_failure_body(res, pin, run_url, is_comment=False)) as body_path:
         # Retry create only after re-listing, so a lost response never opens a second issue.
         for attempt in range(1, 4):
             rc, out, err = gh_exec(
@@ -545,18 +560,23 @@ def reconcile_issue(
                 ]
             )
             if rc == 0:
+                m = re.search(r"/issues/(\d+)\b", out)
+                if m and open_issues is not None:
+                    open_issues[title] = int(m.group(1))
                 return "opened"
             if attempt < 3 and retry_delay > 0:
                 time.sleep(attempt * retry_delay)
             existing = _find_open_issue(repository, title, gh_exec, retry_delay)
             if existing is not None:
+                if open_issues is not None:
+                    open_issues[title] = existing
                 return f"opened #{existing}"
         existing = _find_open_issue(repository, title, gh_exec, retry_delay)
         if existing is not None:
+            if open_issues is not None:
+                open_issues[title] = existing
             return f"opened #{existing}"
         raise RuntimeError(f"gh issue create for {res.template} failed: {err.strip() or out.strip()}")
-    finally:
-        os.unlink(body_path)
 
 
 def parse_dispatch_templates(raw: str) -> list[str]:
@@ -727,6 +747,9 @@ def execute_weekly_run(
         return 0
 
     label_ensured = [False]
+    open_issues: dict[str, int] | None = (
+        _list_open_issues(repository, gh_exec, retry_delay) if manage_issues and repository else None
+    )
     rows: list[tuple[RunResult, str, str, str]] = []
     failures = 0
 
@@ -748,6 +771,7 @@ def execute_weekly_run(
                 gh_exec,
                 retry_delay=retry_delay,
                 label_ensured=label_ensured,
+                open_issues=open_issues,
             )
         if status == "skip":
             print(f"verdict: SKIP ({skip_reason})", flush=True)

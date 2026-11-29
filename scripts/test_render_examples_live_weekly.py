@@ -6,12 +6,14 @@ import base64
 import datetime as dt
 import io
 import json
+import os
 import pathlib
 import re
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -397,10 +399,32 @@ class EndToEndWeeklyRunnerTest(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             self.assertEqual(len(gh.issues), 0)
+            list_calls = [c for c in gh.calls if c[:2] == ["issue", "list"]]
+            self.assertEqual(len(list_calls), 1, "open issues should be listed once per run, not per template")
             summary = summary_file.read_text(encoding="utf-8")
             self.assertIn("`2b53f15d5bfa`", summary)
             self.assertIn("1 passed, 1 skipped, 0 failed", summary)
             self.assertIn("one-free-Postgres limit", summary)
+
+    def test_parse_run_output_forces_cleanup_failure_on_exit_3(self) -> None:
+        res = weekly.parse_run_output(
+            "postgrest",
+            "fixed",
+            3,
+            "postgrest failed plan this workspace already has a free Postgres database (x)\n"
+            "cleanup: LEFT dpg-123 — delete by hand\n",
+        )
+        self.assertEqual(res.stage, "cleanup")
+        self.assertEqual(res.outcome, "failed")
+        self.assertIn("LEFT dpg-123", res.detail)
+        self.assertEqual(weekly.classify_result(res), ("fail", ""))
+
+    def test_exchange_canary_token_env_handling(self) -> None:
+        with mock.patch.dict(os.environ, {"BEX_API_TOKEN": "direct-bearer"}, clear=True):
+            self.assertEqual(weekly._exchange_canary_token(verify_workspace=True), "direct-bearer")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "BEX_CANARY_API_KEY"):
+                weekly._exchange_canary_token(verify_workspace=False)
 
     def test_checks_override_requires_single_template(self) -> None:
         gh = FakeGH()
