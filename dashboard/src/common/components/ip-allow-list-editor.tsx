@@ -183,10 +183,16 @@ export function IPAllowListEditor({
     field: keyof IPAllowListEntryDraft,
     value: string,
   ) {
+    // A CIDR never contains whitespace, and bex-api judges the exact string
+    // (netip.ParsePrefix, no trim): storing a padded edit would enable Save
+    // and then fail with a 400. Trim here, as add() does, so the draft holds
+    // exactly what validation judged and the server will judge. Descriptions
+    // keep their spacing until add() trims them.
+    const next = field === "cidrBlock" ? value.trim() : value;
     setDraft(
       draft.map((row, rowIndex) =>
         rowIndex === index
-          ? { ...row, entry: { ...row.entry, [field]: value } }
+          ? { ...row, entry: { ...row.entry, [field]: next } }
           : row,
       ),
     );

@@ -411,6 +411,32 @@ describe("IPAllowListEditor row identity", () => {
     expect(onSave).toHaveBeenCalledWith([]);
   });
 
+  // bex-api's ValidateCIDRs is exact (netip.ParsePrefix, no trim), so a
+  // padded CIDR the editor calls valid would enable Save and then fail with
+  // a 400. The draft holds the trimmed value instead, exactly what the
+  // server judges — as add() already stores it.
+  it("trims a row's CIDR as it is edited, so Save sends what validation judged", async () => {
+    const user = userEvent.setup();
+    const onSave = renderEditor([
+      { cidrBlock: "10.0.0.0/8", description: "corp" },
+    ]);
+
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "CIDR block for rule 1",
+    });
+    await user.clear(input);
+    await user.type(input, " 192.168.0.0/16 ");
+
+    expect(input).toHaveValue("192.168.0.0/16");
+    expect(
+      screen.getByRole("button", { name: "Save allowlist" }),
+    ).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Save allowlist" }));
+    expect(onSave).toHaveBeenCalledWith([
+      { cidrBlock: "192.168.0.0/16", description: "corp" },
+    ]);
+  });
+
   it("is clean initially and again once an edit is reverted", async () => {
     const user = userEvent.setup();
     renderEditor([{ cidrBlock: "10.0.0.0/8", description: "corp" }]);
