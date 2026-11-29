@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -342,6 +343,248 @@ func TestUpgradeTargetBelowFloorRefusedEverywhere(t *testing.T) {
 		_ = cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: name}, &got)
 		if got.Spec.Version != "13" {
 			t.Errorf("spec.version = %q, want 13", got.Spec.Version)
+		}
+	})
+}
+
+// w3/150: a fresh recovery (upgrade clone) starts its upgrade as soon as it is
+// available — before its own first backup completes — when its live source
+// holds a completed backup in the restored generation. Once the clone itself
+// has moved to a post-upgrade generation, or if its source is gone or unbacked,
+// the backup guard still requires a completed backup.
+func TestFreshRecoveryUpgradeUsesSourceBackup(t *testing.T) {
+	ctx := context.Background()
+	now := metav1.NewTime(time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC))
+
+	newClone := func(name string, rec *appv1alpha1.DatabaseRecovery) *appv1alpha1.Database {
+		d := versionDatabase(name, "basic-1gb", "16", true)
+		d.Spec.Name = "orders-upgrade-clone-ab12"
+		d.Spec.Recovery = rec
+		d.Labels = map[string]string{core.LabelTenant: "tea-a"}
+		d.Status.BackupServerName = name
+		return d
+	}
+	newSource := func(name string) *appv1alpha1.Database {
+		d := versionDatabase(name, "basic-1gb", "16", true)
+		d.Spec.Name = "orders"
+		d.Labels = map[string]string{core.LabelTenant: "tea-a"}
+		d.Status.BackupServerName = name
+		return d
+	}
+
+	tests := []struct {
+		name     string
+		setup    func() ([]client.Object, string)
+		target   string
+		wantCode string
+	}{
+		{
+			name: "fresh clone backed by source plugin backup",
+			setup: func() ([]client.Object, string) {
+				src := newSource("dpg-src")
+				clone := newClone("dpg-clone", &appv1alpha1.DatabaseRecovery{
+					SourceDatabase:         "dpg-src",
+					SourceBackupServerName: "dpg-src",
+				})
+				return []client.Object{
+					src, clone,
+					pluginBackup("dpg-src", "src-b1", "completed", "2026-11-29T10:00:00Z", 16),
+					pluginBackup("dpg-clone", "clone-b1", "running", "", 16),
+				}, ""
+			},
+			target: "18",
+		},
+		{
+			name: "fresh clone backed by source ObjectStore window only",
+			setup: func() ([]client.Object, string) {
+				src := newSource("dpg-src")
+				src.Status.BackupServerName = "tea-a-dpg-src"
+				clone := newClone("dpg-clone", &appv1alpha1.DatabaseRecovery{
+					SourceDatabase:         "dpg-src",
+					SourceBackupServerName: "tea-a-dpg-src",
+				})
+				return []client.Object{src, clone}, "tea-a-dpg-src"
+			},
+			target: "18",
+		},
+		{
+			name: "fresh clone whose source already upgraded still has its PG-16 backup",
+			setup: func() ([]client.Object, string) {
+				src := newSource("dpg-src")
+				src.Spec.Version = "18"
+				src.Status.CurrentVersion = "18"
+				src.Status.BackupServerName = "dpg-src-pg18"
+				clone := newClone("dpg-clone", &appv1alpha1.DatabaseRecovery{
+					SourceDatabase:         "dpg-src",
+					SourceBackupServerName: "dpg-src",
+				})
+				return []client.Object{
+					src, clone,
+					pluginBackup("dpg-src", "src-b16", "completed", "2026-11-29T10:00:00Z", 16),
+				}, ""
+			},
+			target: "18",
+		},
+		{
+			name: "fresh clone with omitted SourceBackupServerName defaults to source archive base",
+			setup: func() ([]client.Object, string) {
+				src := newSource("dpg-src")
+				clone := newClone("dpg-clone", &appv1alpha1.DatabaseRecovery{SourceDatabase: "dpg-src"})
+				return []client.Object{
+					src, clone,
+					pluginBackup("dpg-src", "src-b1", "completed", "2026-11-29T10:00:00Z", 16),
+				}, ""
+			},
+			target: "18",
+		},
+		{
+			name: "fresh clone refused when source was deleted",
+			setup: func() ([]client.Object, string) {
+				clone := newClone("dpg-clone", &appv1alpha1.DatabaseRecovery{
+					SourceDatabase:         "dpg-src",
+					SourceBackupServerName: "dpg-src",
+				})
+				return []client.Object{clone}, "dpg-src"
+			},
+			target:   "18",
+			wantCode: "POSTGRES_UPGRADE_BACKUP_REQUIRED",
+		},
+		{
+			name: "fresh clone refused when source is deleting",
+			setup: func() ([]client.Object, string) {
+				src := newSource("dpg-src")
+				src.DeletionTimestamp = &now
+				src.Finalizers = []string{"app.bex.co/db-cleanup"}
+				clone := newClone("dpg-clone", &appv1alpha1.DatabaseRecovery{
+					SourceDatabase:         "dpg-src",
+					SourceBackupServerName: "dpg-src",
+				})
+				return []client.Object{
+					src, clone,
+					pluginBackup("dpg-src", "src-b1", "completed", "2026-11-29T10:00:00Z", 16),
+				}, ""
+			},
+			target:   "18",
+			wantCode: "POSTGRES_UPGRADE_BACKUP_REQUIRED",
+		},
+		{
+			name: "fresh clone refused when source has no completed backup in that generation",
+			setup: func() ([]client.Object, string) {
+				src := newSource("dpg-src")
+				clone := newClone("dpg-clone", &appv1alpha1.DatabaseRecovery{
+					SourceDatabase:         "dpg-src",
+					SourceBackupServerName: "dpg-src",
+				})
+				return []client.Object{
+					src, clone,
+					pluginBackup("dpg-src", "src-b1", "running", "", 16),
+				}, ""
+			},
+			target:   "18",
+			wantCode: "POSTGRES_UPGRADE_BACKUP_REQUIRED",
+		},
+		{
+			name: "clone already upgraded once needs its own new-generation backup",
+			setup: func() ([]client.Object, string) {
+				src := newSource("dpg-src")
+				clone := newClone("dpg-clone", &appv1alpha1.DatabaseRecovery{
+					SourceDatabase:         "dpg-src",
+					SourceBackupServerName: "dpg-src",
+				})
+				clone.Spec.Version = "17"
+				clone.Status.CurrentVersion = "17"
+				clone.Status.BackupServerName = "dpg-clone-pg17"
+				return []client.Object{
+					src, clone,
+					pluginBackup("dpg-src", "src-b1", "completed", "2026-11-29T10:00:00Z", 16),
+				}, "dpg-src"
+			},
+			target:   "18",
+			wantCode: "POSTGRES_UPGRADE_BACKUP_REQUIRED",
+		},
+		{
+			name: "non-recovered database named like an upgrade clone still needs its own backup",
+			setup: func() ([]client.Object, string) {
+				src := newSource("dpg-src")
+				fakeClone := newClone("dpg-clone", nil)
+				return []client.Object{
+					src, fakeClone,
+					pluginBackup("dpg-src", "src-b1", "completed", "2026-11-29T10:00:00Z", 16),
+				}, "dpg-src"
+			},
+			target:   "18",
+			wantCode: "POSTGRES_UPGRADE_BACKUP_REQUIRED",
+		},
+		{
+			name: "cross-tenant source in shared namespace cannot satisfy backup guard",
+			setup: func() ([]client.Object, string) {
+				src := newSource("dpg-src")
+				src.Labels = map[string]string{core.LabelTenant: "tea-other"}
+				clone := newClone("dpg-clone", &appv1alpha1.DatabaseRecovery{
+					SourceDatabase:         "dpg-src",
+					SourceBackupServerName: "dpg-src",
+				})
+				return []client.Object{
+					src, clone,
+					pluginBackup("dpg-src", "src-b1", "completed", "2026-11-29T10:00:00Z", 16),
+				}, "dpg-src"
+			},
+			target:   "18",
+			wantCode: "POSTGRES_UPGRADE_BACKUP_REQUIRED",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			objs, windowServer := tt.setup()
+			svc, cl := newServicePostgresResources(objs...)
+			if windowServer != "" {
+				seedBarmanRecoveryWindow(t, cl, windowServer, "2026-11-29T09:00:00Z", "2026-11-29T10:00:00Z")
+			}
+			_, err := svc.SetVersion(ctx, "dpg-clone", tt.target)
+			if got := codedErrorCode(err); got != tt.wantCode {
+				t.Fatalf("SetVersion error code = %q (err %v), want %q", got, err, tt.wantCode)
+			}
+			var got appv1alpha1.Database
+			if err := cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: "dpg-clone"}, &got); err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantCode == "" && got.Spec.Version != tt.target {
+				t.Errorf("spec.version = %q, want %q", got.Spec.Version, tt.target)
+			}
+		})
+	}
+
+	// Production databases live in their workspace namespace (<ws>), where the
+	// operator prefixes status.backupServerName with "<ws>-".
+	t.Run("workspace namespace fresh clone accepted across REST dryRun and SetVersion", func(t *testing.T) {
+		src := newSource("dpg-src")
+		src.Namespace = "tea-a"
+		src.Status.BackupServerName = "tea-a-dpg-src"
+		clone := newClone("dpg-clone", &appv1alpha1.DatabaseRecovery{
+			SourceDatabase:         "dpg-src",
+			SourceBackupServerName: "tea-a-dpg-src",
+		})
+		clone.Namespace = "tea-a"
+		clone.Status.BackupServerName = "tea-a-dpg-clone"
+		backup := pluginBackup("dpg-src", "src-b1", "completed", "2026-11-29T10:00:00Z", 16)
+		backup.SetNamespace("tea-a")
+
+		svc, cl := newServicePostgresResources(src, clone, backup)
+		svc.Namespace = "tea-a"
+
+		if code, errCode := upgradeDryRunREST(t, svc, "dpg-clone"); code != 200 {
+			t.Fatalf("dryRun upgrade = %d %s, want 200", code, errCode)
+		}
+		if _, err := svc.SetVersion(ctx, "dpg-clone", "18"); err != nil {
+			t.Fatalf("SetVersion: %v", err)
+		}
+		var got appv1alpha1.Database
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: "tea-a", Name: "dpg-clone"}, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Spec.Version != "18" {
+			t.Errorf("spec.version = %q, want 18", got.Spec.Version)
 		}
 	})
 }

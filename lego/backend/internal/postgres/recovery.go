@@ -289,12 +289,15 @@ func (s *Service) recoveryWindow(ctx context.Context, d *appv1alpha1.Database) (
 
 // objectStoreWindow is the plugin's recovery window for d's generation.
 func (s *Service) objectStoreWindow(ctx context.Context, d *appv1alpha1.Database) (recoveryWindowBounds, error) {
+	return s.objectStoreWindowFor(ctx, d.Namespace, d.Name, effectiveBackupServerName(d))
+}
+
+func (s *Service) objectStoreWindowFor(ctx context.Context, namespace, clusterName, serverName string) (recoveryWindowBounds, error) {
 	objectStore := &unstructured.Unstructured{}
 	objectStore.SetGroupVersionKind(barmanCloudObjectStoreGVK)
-	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: d.Namespace, Name: tenantBackupObjectStoreName}, objectStore); err != nil {
-		return recoveryWindowBounds{}, fmt.Errorf("read recovery window for %q: %w", d.Name, err)
+	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: tenantBackupObjectStoreName}, objectStore); err != nil {
+		return recoveryWindowBounds{}, fmt.Errorf("read recovery window for %q: %w", clusterName, err)
 	}
-	serverName := effectiveBackupServerName(d)
 	start, _, _ := unstructured.NestedString(objectStore.Object, "status", "serverRecoveryWindow", serverName, "firstRecoverabilityPoint")
 	end, _, _ := unstructured.NestedString(objectStore.Object, "status", "serverRecoveryWindow", serverName, "lastSuccessfulBackupTime")
 	window := recoveryWindowBounds{earliest: start, latest: end}
@@ -311,7 +314,11 @@ func (s *Service) objectStoreWindow(ctx context.Context, d *appv1alpha1.Database
 // GetLastSuccessfulBackupTime read each backup's end, CNPG's status.stoppedAt).
 // No completed backup is no window.
 func (s *Service) generationBackupWindow(ctx context.Context, d *appv1alpha1.Database) (recoveryWindowBounds, error) {
-	list, err := s.clusterBackups(ctx, d.Namespace, d.Name)
+	return s.generationBackupWindowFor(ctx, d.Namespace, d.Name, effectiveBackupServerName(d), currentPostgresVersion(d))
+}
+
+func (s *Service) generationBackupWindowFor(ctx context.Context, namespace, clusterName, generation, major string) (recoveryWindowBounds, error) {
+	list, err := s.clusterBackups(ctx, namespace, clusterName)
 	if err != nil {
 		return recoveryWindowBounds{}, err
 	}
@@ -321,7 +328,7 @@ func (s *Service) generationBackupWindow(ctx context.Context, d *appv1alpha1.Dat
 		phase, _, _ := unstructured.NestedString(backup, "status", "phase")
 		stoppedAt, _, _ := unstructured.NestedString(backup, "status", "stoppedAt")
 		at, err := time.Parse(time.RFC3339, stoppedAt)
-		if phase != "completed" || err != nil || !inCurrentGeneration(backup, d) {
+		if phase != "completed" || err != nil || !inBackupGeneration(backup, clusterName, generation, major) {
 			continue
 		}
 		if first.IsZero() || at.Before(first) {
@@ -337,24 +344,23 @@ func (s *Service) generationBackupWindow(ctx context.Context, d *appv1alpha1.Dat
 	return recoveryWindowBounds{earliest: first.UTC().Format(time.RFC3339), latest: last.UTC().Format(time.RFC3339)}, nil
 }
 
-// inCurrentGeneration reports whether a CNPG Backup belongs to d's current
-// archive generation. A Backup that names its server is judged by that name.
-// The Barman Cloud plugin never records one (v0.13.0 on production,
-// 2026-11-21), but CloudNativePG records the PostgreSQL major each Backup ran
-// on (status.majorVersion, since 1.26), and each generation is one major: an
-// upgrade, upward only, moves the database to <base>-pg<major>. So a backup
-// from before the last upgrade never counts. A Backup carrying neither field
-// predates both, and only a database's first generation under its bare name,
-// in the legacy apps namespace, can hold one.
-func inCurrentGeneration(backup map[string]any, d *appv1alpha1.Database) bool {
-	generation := effectiveBackupServerName(d)
+// inBackupGeneration reports whether a CNPG Backup belongs to the named
+// archive generation of clusterName. A Backup that names its server is judged
+// by that name. The Barman Cloud plugin never records one (v0.13.0 on
+// production, 2026-11-21), but CloudNativePG records the PostgreSQL major each
+// Backup ran on (status.majorVersion, since 1.26), and each generation is one
+// major: an upgrade, upward only, moves the database to <base>-pg<major>. So a
+// backup from before the last upgrade never counts. A Backup carrying neither
+// field predates both, and only a database's first generation under its bare
+// name, in the legacy apps namespace, can hold one.
+func inBackupGeneration(backup map[string]any, clusterName, generation, major string) bool {
 	if serverName, _, _ := unstructured.NestedString(backup, "status", "serverName"); serverName != "" {
 		return serverName == generation
 	}
-	if major, _, _ := unstructured.NestedInt64(backup, "status", "majorVersion"); major != 0 {
-		return strconv.FormatInt(major, 10) == currentPostgresVersion(d)
+	if backupMajor, _, _ := unstructured.NestedInt64(backup, "status", "majorVersion"); backupMajor != 0 {
+		return strconv.FormatInt(backupMajor, 10) == major
 	}
-	return generation == d.Name
+	return generation == clusterName
 }
 
 // clusterBackups lists the CNPG Backups of the named cluster.

@@ -2053,19 +2053,76 @@ func planRequiresUpgradeBackup(plan string) bool {
 	return ok && tier.Backup
 }
 
-// hasCompletedBackup reports whether the database's current archive generation
-// holds a completed base backup: a completed Backup of that generation
-// (inCurrentGeneration), or the window the Barman Cloud plugin recorded for it
-// in the ObjectStore. Either is enough: the plugin can drop its window write
-// (w34/009), and the window still vouches for a backup whose object lacks the
-// fields that place it. A new generation after an upgrade has neither until
-// its own first backup completes.
-func (s *Service) hasCompletedBackup(ctx context.Context, d *appv1alpha1.Database) bool {
-	if window, err := s.generationBackupWindow(ctx, d); err == nil && window.established() {
+// hasCompletedBackupFor reports whether the named archive generation of
+// clusterName holds a completed base backup: a completed Backup of that
+// generation (inBackupGeneration), or the window the Barman Cloud plugin
+// recorded for it in the ObjectStore. Either is enough: the plugin can drop
+// its window write (w34/009), and the window still vouches for a backup whose
+// object lacks the fields that place it. A new generation after an upgrade has
+// neither until its own first backup completes.
+func (s *Service) hasCompletedBackupFor(ctx context.Context, namespace, clusterName, generation, major string) bool {
+	if window, err := s.generationBackupWindowFor(ctx, namespace, clusterName, generation, major); err == nil && window.established() {
 		return true
 	}
-	window, err := s.objectStoreWindow(ctx, d)
+	window, err := s.objectStoreWindowFor(ctx, namespace, clusterName, generation)
 	return err == nil && window.established()
+}
+
+// hasUpgradeBackup reports whether a durable database has a completed physical
+// backup covering its current archive generation: either its own backup, or —
+// for a fresh recovery still in its initial archive generation — its live
+// source's backup in the archive generation it was restored from (w3/150). That
+// lets an upgrade clone start its test upgrade as soon as it is available, as
+// on Render, without waiting for the clone's own first backup to finish.
+func (s *Service) hasUpgradeBackup(ctx context.Context, d *appv1alpha1.Database) bool {
+	if s.hasCompletedBackupFor(ctx, d.Namespace, d.Name, effectiveBackupServerName(d), currentPostgresVersion(d)) {
+		return true
+	}
+	return s.hasRecoveredSourceBackup(ctx, d)
+}
+
+func (s *Service) hasRecoveredSourceBackup(ctx context.Context, d *appv1alpha1.Database) bool {
+	if !inInitialRecoveredGeneration(d) {
+		return false
+	}
+	rec := d.Spec.Recovery
+	var src appv1alpha1.Database
+	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: d.Namespace, Name: rec.SourceDatabase}, &src); err != nil {
+		return false
+	}
+	if !src.DeletionTimestamp.IsZero() {
+		return false
+	}
+	if tenant := d.Labels[core.LabelTenant]; tenant != "" && src.Labels[core.LabelTenant] != tenant {
+		return false
+	}
+	sourceServerName := rec.SourceBackupServerName
+	if sourceServerName == "" {
+		sourceServerName = defaultArchiveBase(d.Namespace, rec.SourceDatabase)
+	}
+	return s.hasCompletedBackupFor(ctx, d.Namespace, rec.SourceDatabase, sourceServerName, currentPostgresVersion(d))
+}
+
+// inInitialRecoveredGeneration reports whether d was restored from a source
+// database's backups and is still in its initial archive generation (before
+// any major upgrade of d itself). Once d upgrades, the operator moves
+// status.backupServerName to <base>-pg<major>, so a later upgrade must wait
+// for a backup of d's own new generation.
+func inInitialRecoveredGeneration(d *appv1alpha1.Database) bool {
+	if d.Spec.Recovery == nil || d.Spec.Recovery.SourceDatabase == "" {
+		return false
+	}
+	if d.Status.BackupServerName == "" {
+		return true
+	}
+	return d.Status.BackupServerName == d.Name || d.Status.BackupServerName == defaultArchiveBase(d.Namespace, d.Name)
+}
+
+func defaultArchiveBase(namespace, name string) string {
+	if namespace == "" || namespace == "default" {
+		return name
+	}
+	return namespace + "-" + name
 }
 
 // validateVersionUpgrade is the shared safety gate for the dedicated GraphQL/
@@ -2141,7 +2198,7 @@ func (s *Service) checkVersionUpgrade(ctx context.Context, d *appv1alpha1.Databa
 	if patchedPlan != nil {
 		requiresBackup = requiresBackup || planRequiresUpgradeBackup(*patchedPlan)
 	}
-	if requiresBackup && (!d.Status.BackupsEnabled || !s.hasCompletedBackup(ctx, d)) {
+	if requiresBackup && (!d.Status.BackupsEnabled || !s.hasUpgradeBackup(ctx, d)) {
 		return core.NewConflictError(
 			"POSTGRES_UPGRADE_BACKUP_REQUIRED",
 			"a completed physical backup is required before upgrading this durable Postgres instance",

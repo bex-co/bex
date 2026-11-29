@@ -198,14 +198,16 @@ function UpgradeSteps({
   const { extensions, loading: extensionsLoading } = useDatabaseExtensions(
     database.id,
   );
-  const pitr = usePitrReady(database.id, database.backupsEnabled);
+  // Render offers the clone way only where PITR can make one, and never on a
+  // clone itself; a clone also skips the PITR wait before its own upgrade
+  // (bex-api accepts a fresh clone backed by its live source's backup, w3/150).
+  const clone = isUpgradeClone(database.name);
+  const pitr = usePitrReady(database.id, database.backupsEnabled && !clone);
   const blocking = extensions
     .filter((e) => e.blocksUpgradeDatabase)
     .map((e) => e.name);
   const blocked = blocking.length > 0;
-  // Render offers the clone way only where PITR can make one, and never on a
-  // clone itself.
-  const cloneStep = database.backupsEnabled && !isUpgradeClone(database.name);
+  const cloneStep = database.backupsEnabled && !clone;
   const [docsBefore, docsAfter] = aroundPlaceholder(
     t("databases.versionUpgradeStepsDocs", { docs: PLACEHOLDER_SENTINEL }),
   );
@@ -425,9 +427,10 @@ function CloneStep({
 
 /**
  * Render's second way: upgrade this database to the latest major, with
- * today's guarded verb. Render waits for PITR before it (a clone needs no
- * wait); bex's own guards answer inline, and while the upgrade runs its
- * status and logs show here.
+ * today's guarded verb. Render waits for PITR before it, a clone excepted
+ * (bex-api accepts a fresh clone backed by its live source's backup, w3/150);
+ * other server guards answer inline, and while the upgrade runs its status
+ * and logs show here.
  */
 function UpgradeStep({
   database,

@@ -12,22 +12,37 @@ import type {
 // w3/m676: Render's guided version-upgrade page, section by section.
 
 const recover = vi.hoisted(() => vi.fn());
+const startPolling = vi.hoisted(() => vi.fn());
+const recoveryQueryCalls = vi.hoisted(
+  () => [] as { skip?: boolean; variables?: { id: string } }[],
+);
 const recoveryInfo = vi.hoisted(() => ({
   current: {
     enabled: true,
     earliestRecoveryTime: "2026-11-25T00:00:00Z",
     latestRecoveryTime: "2026-11-26T09:00:00Z",
   } as Record<string, unknown> | null,
+  loading: false,
 }));
 vi.mock("@apollo/client/react", () => ({
-  useQuery: () => ({
-    data: recoveryInfo.current
-      ? { databaseRecoveryInfo: recoveryInfo.current }
-      : undefined,
-    loading: false,
-    startPolling: vi.fn(),
-    stopPolling: vi.fn(),
-  }),
+  useQuery: (
+    _doc: unknown,
+    options?: { skip?: boolean; variables?: { id: string } },
+  ) => {
+    recoveryQueryCalls.push({
+      skip: options?.skip,
+      variables: options?.variables,
+    });
+    return {
+      data:
+        !options?.skip && recoveryInfo.current
+          ? { databaseRecoveryInfo: recoveryInfo.current }
+          : undefined,
+      loading: !options?.skip && recoveryInfo.loading,
+      startPolling,
+      stopPolling: vi.fn(),
+    };
+  },
   useMutation: () => [recover, { loading: false }],
 }));
 
@@ -144,6 +159,8 @@ function page(overrides: Partial<DatabaseDetailView> = {}) {
 
 beforeEach(() => {
   recover.mockReset();
+  startPolling.mockReset();
+  recoveryQueryCalls.length = 0;
   updateVersion.mockReset();
   acknowledge.mockReset();
   toastSuccess.mockReset();
@@ -155,6 +172,7 @@ beforeEach(() => {
     earliestRecoveryTime: "2026-11-25T00:00:00Z",
     latestRecoveryTime: "2026-11-26T09:00:00Z",
   };
+  recoveryInfo.loading = false;
   // The clone pairing is kept in localStorage, as Render keeps it.
   vi.stubGlobal("localStorage", memoryStorage());
 });
@@ -228,11 +246,55 @@ describe("the guided version-upgrade page", () => {
     expect(
       screen.getByRole("button", { name: "Upgrade to PostgreSQL 18" }),
     ).toBeDisabled();
+    expect(recoveryQueryCalls.at(-1)?.skip).toBe(false);
+    expect(startPolling).toHaveBeenCalled();
     unmount();
+    startPolling.mockReset();
+    recoveryQueryCalls.length = 0;
     page({ name: "orders-upgrade-clone-ab12" });
     expect(
       screen.getByRole("button", { name: "Upgrade to PostgreSQL 18" }),
     ).toBeEnabled();
+    expect(recoveryQueryCalls.at(-1)?.skip).toBe(true);
+    expect(startPolling).not.toHaveBeenCalled();
+  });
+
+  // w3/150: a fresh upgrade clone waits only until the clone itself is
+  // available — never for its own PITR window (bex-api accepts it using the
+  // live source's backup, matching Render's no-wait clone upgrade).
+  it("enables a fresh upgrade clone as soon as it is available, with no PITR wait", async () => {
+    recoveryInfo.current = null;
+    recoveryInfo.loading = true;
+    const { rerender } = page({
+      id: "dpg-clone",
+      name: "orders-upgrade-clone-g9mg",
+      status: "creating",
+      backupsEnabled: true,
+    });
+    expect(
+      screen.getByRole("button", { name: "Upgrade to PostgreSQL 18" }),
+    ).toBeDisabled();
+    expect(recoveryQueryCalls.at(-1)?.skip).toBe(true);
+
+    rerender(
+      <DatabaseVersionUpgrade
+        database={{
+          ...DATABASE,
+          id: "dpg-clone",
+          name: "orders-upgrade-clone-g9mg",
+          status: "available",
+          backupsEnabled: true,
+        }}
+      />,
+    );
+    const upgradeButton = screen.getByRole("button", {
+      name: "Upgrade to PostgreSQL 18",
+    });
+    expect(upgradeButton).toBeEnabled();
+    expect(recoveryQueryCalls.at(-1)?.skip).toBe(true);
+    expect(startPolling).not.toHaveBeenCalled();
+    await userEvent.click(upgradeButton);
+    expect(updateVersion).toHaveBeenCalledWith("dpg-clone", "18");
   });
 
   it("names the extensions that block the upgrade and holds both ways", () => {
