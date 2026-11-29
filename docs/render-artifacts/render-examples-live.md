@@ -117,7 +117,7 @@ Each template ran once to its outcome. A rerun replaced the first run where the 
 - Three runs (`fastapi`, `go-web-server`, `rails-7`) broke when the script file changed under them mid-run. `run.sh` now runs a copy.
 - `rails-7` went live, but its check fetched the database that shares the service's name. The script now looks up services only.
 - `django`, `n8n` and `postgrest` were refused at the plan while another QA session's free Postgres was in `bex-canary`. Render also allows one free database per workspace.
-- Seventeen creates of six templates were refused with `503` "GitHub is rate-limiting bex" between 04:51:53 and 05:11:41 UTC ([w6/185](../../.pm/w6/185.md)), and were retried until the hour's budget reset.
+- Seventeen creates of six templates were refused with `503` "GitHub is rate-limiting bex" between 04:51:53 and 05:11:41 UTC ([w6/185](../../.pm/w6/blocked/185.md)), and were retried until the hour's budget reset.
 
 The `umami`, `django`, `celery`, `minio` and `wordpress` failures were rerun with `--keep` to read their logs, and those fixtures were then deleted by ID.
 
@@ -144,7 +144,7 @@ The `umami`, `django`, `celery`, `minio` and `wordpress` failures were rerun wit
 | 19 | `minio` | failed, bex | deploy | [w6/186](../../.pm/w6/done/186.md): the Chainguard image runs as user `65532` and cannot create `/data/.minio.sys` on its disk; the template's PR #21 ran the same file on a Render Starter service with a 10 GB disk |
 | 20 | `wordpress` | failed, bex | deploy | [w6/186](../../.pm/w6/done/186.md): the image runs as `www-data`, and its entrypoint's `tar` into the disk at `/var/www/html` fails with `Cannot mkdir: Permission denied`; `mysql-wordpress` (from `render-examples/mysql`) went live |
 
-**Seen across templates:** creating a Blueprint from a public repository reads GitHub anonymously, on a 60-an-hour budget that every workspace shares. After about 25 creates in 35 minutes, every create answered `503` for the next 20 minutes ([w6/185](../../.pm/w6/185.md)). One create at that moment answered `400` "bex's GitHub app is not authorized to read this repository" for a public repository that the next create read.
+**Seen across templates:** creating a Blueprint from a public repository reads GitHub anonymously, on a 60-an-hour budget that every workspace shares. After about 25 creates in 35 minutes, every create answered `503` for the next 20 minutes ([w6/185](../../.pm/w6/blocked/185.md)). One create at that moment answered `400` "bex's GitHub app is not authorized to read this repository" for a public repository that the next create read.
 
 ### Rows 21–69 and the `clickhouse` rerun (w6/m653)
 
@@ -214,7 +214,7 @@ Run between 09:17 and 13:48 UTC on pin `9b91284a4a2e`. **34 of the 49 went live 
 
 - All ten Render-too failures are templates that went stale: images whose `latest` tag moved on (`ackee`, `gitpod-openvscode-server`, `matomo`, `questdb`, `retool`), an image Docker Hub stopped serving (`mattermost`), unpinned dependencies that now resolve to new majors (`mcp-server-python`, `nuxtjs-hello-world`), and a Prisma older than OpenSSL 3 (`blitzjs`, `remix-postgres`).
 - The five bex failures have three causes, all filed before this run except one. A non-root image cannot write its disk (w6/186: `elasticsearch`, `prometheus`, `rabbitmq`, and `temporal-elasticsearch`). An image service starts before its database is available (w6/184: `langfuse4-template`). A service starts before another service it reads is up (w6/189: `temporal`).
-- Creating a Blueprint from a public repository still reads GitHub anonymously ([w6/185](../../.pm/w6/185.md)). At no more than 18 creates an hour, no create answered `503`, but three answered `400` "not authorized" for a public repository.
+- Creating a Blueprint from a public repository still reads GitHub anonymously ([w6/185](../../.pm/w6/blocked/185.md)). At no more than 18 creates an hour, no create answered `503`, but three answered `400` "not authorized" for a public repository.
 
 The deploy-detail lines above come from each failed release's `deploy_ended` `failureReason` or its first log line that reads like an error. The ids and `onbex.co` hostnames they name were hashed with `scripts/lib/public_log.py`.
 
@@ -266,7 +266,7 @@ The 20 templates below cover all five runtimes and every service type, Postgres,
 Run on 2026-11-29 between 04:51 and 06:38 UTC on production pin `a55c5c8850e2` (`1fa5985cc2`), in `bex-canary`. **12 of the 20 went live through `requiredManualEnvVars` → `manualEnvVars` with no other change and passed every check.** Two failed for a bex gap (`openclaw-render` matched to [w6/186](../../.pm/w6/done/186.md), and `pgadmin` filed as [w6/193](../../.pm/w6/193.md) in the value path itself). Five failed for a cause that fails on Render too. One (`tailscale`) refused the placeholder key at start.
 
 - **Missing-value stop check:** before approving `flue`, running `scripts/render-examples-live.sh flue` with no `--value` stopped at stage `plan` with `the plan asks for values (sync: false) that were not given: flue-agents:ANTHROPIC_API_KEY` and deleted the Blueprint without approving. Running it with `--value flue-agents:ANTHROPIC_API_KEY=bex-placeholder-not-a-key` went live and printed no value.
-- **Pacing:** [w6/185](../../.pm/w6/185.md) was still open, so creates were paced 210–300 seconds apart (≤ 17/hr, then ≤ 12/hr). Two runs still hit w6/185's misread secondary limit (`400` "bex's GitHub app is not authorized to read this repository" at approve: `descope-render` at 05:38 UTC and `mastodon` at 05:47 UTC); both were rerun after cooldown and reached their outcomes below.
+- **Pacing:** [w6/185](../../.pm/w6/blocked/185.md) was still open, so creates were paced 210–300 seconds apart (≤ 17/hr, then ≤ 12/hr). Two runs still hit w6/185's misread secondary limit (`400` "bex's GitHub app is not authorized to read this repository" at approve: `descope-render` at 05:38 UTC and `mastodon` at 05:47 UTC); both were rerun after cooldown and reached their outcomes below.
 - **`RENDER_API_KEY` behavior:** `webhook-receiver` (live) and `webhook-discord-bot` check `RENDER_API_KEY` for non-empty at module load and call `${RENDER_API_URL || "https://api.render.com/v1"}` only after a signed webhook. `cronjob-scaler` (live) POSTs hard-coded `https://api.render.com/v1/services/$SERVICE_ID/scale` with `curl -s` (no `-f`), so a 401 still exits 0. `blog-thumbnails-workflows` passes `RENDER_API_KEY` to `@renderinc/sdk`, which hard-codes `https://api.render.com` per request; its deploy failed earlier on `minio/minio:latest`.
 - **Cleanup:** every Blueprint, resource, peer and project created by the 20 runs and their triage reruns was deleted (`404`), and a final listing of `bex-canary` confirmed none remained. The run-minted API key was revoked (`204`) and the QA session logged out.
 
@@ -375,7 +375,7 @@ Each kept repository below has a live Render guide (`render.com/docs/deploy-*`),
 
 Run on 2026-11-29 between 09:03 and 10:56 UTC on production pin `9444905dee6d` (`d708149620`), in `bex-canary`, through `scripts/render-examples-live.sh --guide <repo>` (pure Render `POST /v1/services`, plus `POST /v1/postgres` or `POST /v1/key-value` where the guide asks for a companion datastore). **22 of the 28 went live from their guide's settings and passed every check.** All six failures fail on Render too (evidence below); one of them (`gatsby-starter-default`) also hits the open bex `PATH` gap already filed as [w6/187](../../.pm/w6/187.md) before reaching the Node 24/OpenSSL 3 error. No new bex-side failure class was found.
 
-- **Pacing:** [w6/185](../../.pm/w6/185.md) was still open, so creates were paced 210 seconds apart (≤ 17 creates/hour, at most 3 builds in flight). Zero GitHub rate-limit errors occurred across all 28 runs plus the `gatsby-starter-default` triage rerun.
+- **Pacing:** [w6/185](../../.pm/w6/blocked/185.md) was still open, so creates were paced 210 seconds apart (≤ 17 creates/hour, at most 3 builds in flight). Zero GitHub rate-limit errors occurred across all 28 runs plus the `gatsby-starter-default` triage rerun.
 - **Cleanup:** every service and companion Postgres or Key Value instance created by the 28 runs and the `--keep` triage rerun was deleted (`404`), and a final listing of `bex-canary` services, Postgres and Key Value instances confirmed none matching `render-examples-live` remained. The run-minted API key was revoked (`revokeApiKey: true`) and the QA session logged out.
 
 | # | Repository | Outcome | Failing stage | Item or evidence |
