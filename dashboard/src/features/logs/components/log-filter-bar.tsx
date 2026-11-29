@@ -407,7 +407,6 @@ export function LogFilterBar({
             // page's): its selects and fields take the touch height on a
             // touch screen.
             data-touch-region=""
-            collisionPadding={16}
             className="max-h-[var(--radix-popover-content-available-height)] w-72 space-y-3 overflow-y-auto overscroll-contain pb-0"
             aria-label={t("logs.filtersButton")}
           >
