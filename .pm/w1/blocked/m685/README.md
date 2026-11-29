@@ -51,6 +51,7 @@ Render's entry chunk is still the one the Source names (`index-D5V4ZgbE.js`, che
 | Bring in a project-only resource (w1/176) | The modal, which lists it under its project as `Unassigned` |
 | Take out a service, Postgres or Key Value | Its row's Move to project (another project, or Remove from project), or the toolbar's Move |
 | Take out a sandbox group | **This had no home.** A sandbox group has no row menu, and the toolbar's Move offered only the project's other environments. So the toolbar's Move now offers the workspace too, as Render's does on a project's page. It takes every selected kind out of the environment, and services, Postgres and Key Value out of the project. An env group becomes the workspace's. |
+| Take a service, Postgres or Key Value out of its environment but keep it in the project | **Nothing in the dashboard does this now.** Unchecking it in Manage resources did. Render has no such state, and w1/176 asks what bex should do with it. REST's `PUT …-links`, GraphQL's `setEnvironment*` and MCP's `update_environment` still can. |
 | Move an env group in or out | Its own page (Manage, then Move group), as on Render. Its checkbox on the project page still works with the toolbar's Move (w1/177). |
 
 So the dialog, its checklist and its strings are gone. The toolbar's workspace item is the second half of w22/031. That note's first half is still open: the Overview's list of ungrouped sandbox groups.
