@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
 # Deploy one of Render's own render-examples Blueprints unchanged into a bex
-# workspace, check it the way its README or Render guide says, print one
-# result line, and delete everything the run created (w6/m644).
+# workspace — or, with --guide, create a single service from a no-Blueprint
+# Render guide's settings through POST /v1/services (w6/m718) — check it the
+# way its README or Render guide says, print one result line, and delete
+# everything the run created (w6/m644).
 #
 #   BEX_API_URL=https://api.bex.co BEX_API_TOKEN=<API key> \
-#     bash scripts/render-examples-live.sh [--keep] [--timeout MINUTES] \
+#     bash scripts/render-examples-live.sh [--guide] [--keep] [--timeout MINUTES] \
 #       [--values FILE] [--value <service>:<KEY>=<value>]... <repo>
 #
-# <repo> is a github.com/render-examples repository name (or its URL). The
-# Blueprint is created from the repository, as Render's Deploy to Render button
-# does (POST /v1/blueprints with source.repo, then approve the planned sync), and
-# named render-examples-live-<repo>. BEX_OWNER_ID picks the workspace when the
-# key can reach more than one. Results and the template list live in
-# docs/render-artifacts/render-examples-live.md.
+# <repo> is a github.com/render-examples repository name (or its URL). Without
+# --guide, the Blueprint is created from the repository, as Render's Deploy to
+# Render button does (POST /v1/blueprints with source.repo, then approve the
+# planned sync), and named render-examples-live-<repo>. With --guide, a single
+# service is created from the guide table (or RENDER_EXAMPLES_LIVE_GUIDE_SPEC)
+# using Render's POST /v1/services schema, provisioning and cleaning up any
+# companion Postgres or Key Value store the guide asks for. BEX_OWNER_ID picks
+# the workspace when the key can reach more than one. Results and the template
+# list live in docs/render-artifacts/render-examples-live.md.
 #
 # A template's `sync: false` variables are asked for as Render's Deploy to
 # Render form asks for them (w6/m654): the plan lists them in
@@ -48,11 +53,13 @@ usage() {
 }
 
 keep=0
+guide=0
 timeout_min="${RENDER_EXAMPLES_LIVE_TIMEOUT_MIN:-60}"
 repo=""
 value_sources=() # "value <spec>" and "values <file>", in the order given
 while [ $# -gt 0 ]; do
   case "$1" in
+    --guide) guide=1 ;;
     --keep) keep=1 ;;
     --timeout)
       [ $# -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]*$ ]] || usage
@@ -183,8 +190,8 @@ cleanup() {
   local ids=()
   for line in "${resources[@]-}"; do [ -n "$line" ] && ids+=("${line%% *}"); done
   [ -z "$peer_id" ] || ids+=("$peer_id")
-  if [ -n "$bp_id" ] && [ "$keep" = 1 ] && [ "$outcome" != live ]; then
-    echo "cleanup: kept for triage, delete by hand: Blueprint $bp_id ${ids[*]-} ${projects[*]-}"
+  if [ "$keep" = 1 ] && [ "$outcome" != live ] && { [ -n "$bp_id" ] || [ ${#ids[@]} -gt 0 ]; }; then
+    echo "cleanup: kept for triage, delete by hand: ${bp_id:+Blueprint $bp_id }${ids[*]-}${projects[0]:+ ${projects[*]}}"
     rm -rf "$tmp"
     exit 1
   fi
@@ -223,7 +230,11 @@ cleanup() {
     echo "cleanup: LEFT ${left[*]} — delete by hand"
     exit 3
   fi
-  [ -z "$bp_id" ] || echo "cleanup: ok, deleted the Blueprint and ${#ids[@]} resource(s)${projects[0]:+ and ${#projects[@]} project(s)}"
+  if [ -n "$bp_id" ]; then
+    echo "cleanup: ok, deleted the Blueprint and ${#ids[@]} resource(s)${projects[0]:+ and ${#projects[@]} project(s)}"
+  elif [ ${#ids[@]} -gt 0 ]; then
+    echo "cleanup: ok, deleted ${#ids[@]} resource(s)"
+  fi
   [ "$outcome" = live ] && exit 0
   exit 1
 }
@@ -247,6 +258,9 @@ add_value() {
   [[ "$left" == ?*:* && "${left##*:}" =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]] || usage_err "$2 is not <service>:<KEY>=<value>"
   printf '%s\0%s\0%s\0' "${left%:*}" "${left##*:}" "${1#*=}" >>"$tmp/values.raw"
 }
+if [ "$guide" = 1 ] && [ ${#value_sources[@]} -gt 0 ]; then
+  usage_err "--guide cannot be combined with --value or --values"
+fi
 for source in "${value_sources[@]-}"; do
   case "$source" in
     "value "*) add_value "${source#value }" "a --value" ;;
@@ -268,6 +282,208 @@ if [ -s "$tmp/values.raw" ]; then
   has_values=1
 else
   echo '[]' >"$tmp/values.json"
+fi
+
+# --- guide rows (w6/m718) --------------------------------------------------
+# Settings taken verbatim from each no-Blueprint repository's Render guide or
+# README (docs/render-artifacts/render-examples-live.md). Each entry is a JSON
+# object validated before any API call and turned into a pure Render
+# POST /v1/services body (no bex-only fields). RENDER_EXAMPLES_LIVE_GUIDE_SPEC
+# replaces the table's entry (the self-test uses it).
+guide_for() {
+  local phx_secret='bex-placeholder-not-a-secret-key-base-repeated-to-64-bytes-00000'
+  local laravel_key='base64:YmV4LXBsYWNlaG9sZGVyLWtleS1ub3QtYS1zZWNyZXQ='
+  case "$1" in
+    actix_todo)
+      echo '{"type":"web_service","branch":"main","runtime":"rust","buildCommand":"./build.sh","startCommand":"cargo run --release","plan":"starter","companion":{"kind":"postgres","wire":"DATABASE_URL"}}'
+      ;;
+    rocket-rust-hello-world)
+      echo '{"type":"web_service","branch":"main","runtime":"rust","buildCommand":"cargo build --release","startCommand":"cargo run --release","plan":"starter"}'
+      ;;
+    rust-graphql)
+      echo '{"type":"web_service","branch":"master","runtime":"rust","buildCommand":"cargo build --release","startCommand":"cargo run --release","plan":"starter"}'
+      ;;
+    elixir_cluster)
+      printf '{"type":"web_service","branch":"main","runtime":"elixir","buildCommand":"./build.sh","startCommand":"_build/prod/rel/elixir_cluster_demo/bin/elixir_cluster_demo start","plan":"starter","envVars":[{"key":"SECRET_KEY_BASE","value":"%s"}]}\n' "$phx_secret"
+      ;;
+    phoenix_hello)
+      printf '{"type":"web_service","branch":"master","runtime":"elixir","buildCommand":"./build.sh","startCommand":"_build/prod/rel/phoenix_hello/bin/server","plan":"starter","envVars":[{"key":"SECRET_KEY_BASE","value":"%s"}]}\n' "$phx_secret"
+      ;;
+    phoenix-distillery)
+      printf '{"type":"web_service","branch":"master","runtime":"elixir","buildCommand":"./build.sh","startCommand":"./_render/bin/phoenix_distillery foreground","plan":"starter","envVars":[{"key":"SECRET_KEY_BASE","value":"%s"}],"companion":{"kind":"postgres","wire":"DATABASE_URL"}}\n' "$phx_secret"
+      ;;
+    beego-WebIM)
+      echo '{"type":"web_service","branch":"master","runtime":"go","buildCommand":"go build -o app","startCommand":"./app","plan":"starter"}'
+      ;;
+    go-gin-web-server)
+      echo '{"type":"web_service","branch":"main","runtime":"go","buildCommand":"go build -tags netgo -ldflags '\''-s -w'\'' -o app","startCommand":"./app","plan":"starter"}'
+      ;;
+    express-hello-world-typescript)
+      echo '{"type":"web_service","branch":"master","runtime":"node","buildCommand":"yarn; yarn build","startCommand":"yarn start","plan":"starter"}'
+      ;;
+    hapi-quick-start)
+      echo '{"type":"web_service","branch":"master","runtime":"node","buildCommand":"npm install","startCommand":"node server.js","plan":"starter"}'
+      ;;
+    remix)
+      echo '{"type":"web_service","branch":"main","runtime":"node","buildCommand":"npm ci --production=false && npm run build && npm prune --production","startCommand":"npm start","plan":"free"}'
+      ;;
+    rendertron)
+      echo '{"type":"web_service","branch":"main","runtime":"node","buildCommand":"npm install && npm run build","startCommand":"npm run start","plan":"starter"}'
+      ;;
+    flask-hello-world)
+      echo '{"type":"web_service","branch":"main","runtime":"python","buildCommand":"pip install -r requirements.txt","startCommand":"gunicorn app:app","plan":"starter"}'
+      ;;
+    deno)
+      echo '{"type":"web_service","branch":"main","runtime":"docker","plan":"free"}'
+      ;;
+    fastai-v3)
+      echo '{"type":"web_service","branch":"main","runtime":"docker","plan":"starter"}'
+      ;;
+    fathom-analytics)
+      echo '{"type":"web_service","branch":"master","runtime":"docker","plan":"starter","companion":{"kind":"postgres","databaseName":"fathom","databaseUser":"fathom","wire":"fathom.env"}}'
+      ;;
+    gotify-server)
+      echo '{"type":"web_service","branch":"master","runtime":"docker","plan":"starter","companion":{"kind":"postgres","databaseName":"gotify","databaseUser":"gotify","wire":"GOTIFY_DATABASE_CONNECTION"}}'
+      ;;
+    php-laravel-docker)
+      printf '{"type":"web_service","branch":"main","runtime":"docker","plan":"starter","envVars":[{"key":"DB_CONNECTION","value":"pgsql"},{"key":"APP_KEY","value":"%s"}],"companion":{"kind":"postgres","wire":"DATABASE_URL"}}\n' "$laravel_key"
+      ;;
+    vapor)
+      echo '{"type":"web_service","branch":"main","runtime":"docker","plan":"starter"}'
+      ;;
+    webdis)
+      echo '{"type":"web_service","branch":"master","runtime":"docker","plan":"starter","companion":{"kind":"key_value","wire":"REDIS_HOST_PORT"}}'
+      ;;
+    create-react-app)
+      echo '{"type":"static_site","branch":"master","buildCommand":"yarn; yarn build","publishPath":"build"}'
+      ;;
+    docusaurus)
+      echo '{"type":"static_site","branch":"master","buildCommand":"npm install && npm run build","publishPath":"./build"}'
+      ;;
+    gatsby-starter-default)
+      echo '{"type":"static_site","branch":"master","buildCommand":"gatsby build","publishPath":"public"}'
+      ;;
+    hugo-quick-start)
+      echo '{"type":"static_site","branch":"main","buildCommand":"hugo --gc --minify","publishPath":"public"}'
+      ;;
+    jekyll)
+      echo '{"type":"static_site","branch":"master","buildCommand":"bundle exec jekyll build","publishPath":"_site"}'
+      ;;
+    pagecrypt)
+      echo '{"type":"static_site","branch":"main","buildCommand":"yarn && yarn run build","publishPath":"dist","envVars":[{"key":"PASSWORD","value":"bex-placeholder-pw"}]}'
+      ;;
+    vue-hello-world)
+      echo '{"type":"static_site","branch":"main","buildCommand":"yarn; yarn build","publishPath":"dist"}'
+      ;;
+    ruby-cron-job)
+      echo '{"type":"cron_job","branch":"master","runtime":"ruby","buildCommand":"bundle install","startCommand":"bundle exec ruby main.rb","schedule":"*/5 * * * *","plan":"starter"}'
+      ;;
+  esac
+}
+
+guide_checks_for() {
+  case "$1" in
+    actix_todo) echo "http $name / Actix Todo Example" ;;
+    rocket-rust-hello-world) printf '%s\n' "http $name / Hi!" "http $name /hello/world Hello, world!" ;;
+    rust-graphql)
+      printf '%s\n' "http $name / GraphQL Playground" \
+        "post $name /graphql {\"query\":\"{human(id:\\\"1002\\\"){name}}\"} Han Solo"
+      ;;
+    elixir_cluster) echo "http $name / Distributed Elixir Cluster with libcluster" ;;
+    phoenix_hello) echo "http $name / Phoenix Framework" ;;
+    phoenix-distillery) echo "http $name / Welcome to Phoenix!" ;;
+    beego-WebIM) echo "http $name / Welcome to chat" ;;
+    go-gin-web-server) echo "http $name /room/hn Server-Sent Events. Room \"hn\"" ;;
+    express-hello-world-typescript) echo "http $name / Hello from Render!" ;;
+    hapi-quick-start) echo "http $name / Hello, world!" ;;
+    remix) echo "http $name / Welcome to Remix" ;;
+    rendertron) printf '%s\n' "http $name /_ah/health OK" "http $name / <title>Rendertron</title>" ;;
+    flask-hello-world) echo "http $name / Hello, World!" ;;
+    deno) echo "http $name / Hello from Deno!" ;;
+    fastai-v3) echo "http $name / Classify Bear Images" ;;
+    fathom-analytics) echo "http $name / Fathom" ;;
+    gotify-server) echo "http $name /health \"health\":\"green\"" ;;
+    php-laravel-docker) echo "http $name / <title>Laravel</title>" ;;
+    vapor) echo "http $name /ping 123" ;;
+    webdis) printf '%s\n' "http $name /SET/hello/world OK" "http $name /GET/hello \"world\"" ;;
+    create-react-app) echo "http $name / <title>React App</title>" ;;
+    docusaurus) echo "http $name / Docusaurus Example" ;;
+    gatsby-starter-default) echo "http $name / Hi people" ;;
+    hugo-quick-start) echo "http $name / Deploy Hugo on Render" ;;
+    jekyll) echo "http $name / Jekyll on Render" ;;
+    pagecrypt) echo "http $name / password" ;;
+    vue-hello-world) echo "http $name / <title>vue-hello-world</title>" ;;
+    ruby-cron-job) printf '%s\n' "cron $name" "log $name Hello World from Render!" ;;
+  esac
+}
+
+# validate_guide_spec JSON: checks required settings for the row's service type
+# before any API request is made.
+validate_guide_spec() {
+  local err
+  err="$(printf '%s' "$1" | jq -r '
+    def ne: (. // "") | type == "string" and length > 0;
+    if type != "object" then "guide spec must be a JSON object"
+    elif ((.type // "") as $t | ["web_service","private_service","background_worker","cron_job","static_site"] | index($t)) == null then
+      "guide row missing or invalid type"
+    elif .type == "static_site" then
+      if (.publishPath | ne) | not then "static_site guide row requires publishPath"
+      elif (.runtime | ne) or (.plan | ne) or (.startCommand | ne) or (.schedule | ne) then
+        "static_site guide row cannot set runtime, plan, startCommand, or schedule"
+      else "" end
+    else
+      if (.runtime | ne) | not then "\(.type) guide row requires runtime"
+      elif (.plan | ne) | not then "\(.type) guide row requires plan"
+      elif .type == "cron_job" and ((.schedule | ne) | not) then "cron_job guide row requires schedule"
+      elif (.runtime != "docker" and .runtime != "image") and (((.buildCommand | ne) | not) or ((.startCommand | ne) | not)) then
+        "native \(.type) guide row requires buildCommand and startCommand"
+      else "" end
+    end
+  ' 2>/dev/null)" || usage_err "invalid guide spec JSON for $repo"
+  [ -z "$err" ] || usage_err "$repo: $err"
+}
+
+# build_guide_body SPEC EXTRA_ENV_JSON EXTRA_SECRET_FILES_JSON: emits a pure
+# Render POST /v1/services request body with no bex-only fields.
+build_guide_body() {
+  # shellcheck disable=SC2016 # jq variables
+  printf '%s' "$1" | jq -c \
+    --arg name "$name" \
+    --arg owner "$owner" \
+    --arg repo "https://github.com/render-examples/$repo" \
+    --argjson extra_env "$2" \
+    --argjson extra_secrets "$3" '
+    def ne: (. // "") | type == "string" and length > 0;
+    ((.envVars // []) + $extra_env) as $env
+    | ((.secretFiles // []) + $extra_secrets) as $secrets
+    | (
+        if .type == "static_site" then
+          {publishPath: .publishPath}
+          + (if (.buildCommand | ne) then {buildCommand: .buildCommand} else {} end)
+        else
+          {runtime: .runtime, plan: .plan}
+          + (if .type == "cron_job" then {schedule: .schedule} else {} end)
+          + (if (.buildCommand | ne) or (.startCommand | ne) then
+              {envSpecificDetails: (
+                (if (.buildCommand | ne) then {buildCommand: .buildCommand} else {} end)
+                + (if (.startCommand | ne) then {startCommand: .startCommand} else {} end)
+              )}
+            else {} end)
+        end
+      ) as $details
+    | {type: .type, name: $name, ownerId: $owner, repo: $repo, autoDeploy: "no", serviceDetails: $details}
+      + (if (.branch | ne) then {branch: .branch} else {} end)
+      + (if (.rootDir | ne) then {rootDir: .rootDir} else {} end)
+      + (if ($env | length) > 0 then {envVars: $env} else {} end)
+      + (if ($secrets | length) > 0 then {secretFiles: $secrets} else {} end)
+  '
+}
+
+guide_spec=""
+if [ "$guide" = 1 ]; then
+  guide_spec="${RENDER_EXAMPLES_LIVE_GUIDE_SPEC:-$(guide_for "$repo")}"
+  [ -n "$guide_spec" ] || usage_err "no guide settings recorded for $repo"
+  validate_guide_spec "$guide_spec"
 fi
 
 # --- the workspace ---------------------------------------------------------
@@ -458,62 +674,177 @@ checks_for() {
   esac
 }
 
-# --- 1. create the Blueprint: validate and plan ----------------------------
-stage=validate
-create_body="$(jq -nc --arg name "$name" --arg owner "$owner" --arg repo "https://github.com/render-examples/$repo" \
-  '{name: $name, ownerId: $owner, source: {repo: $repo}, autoSync: false}')"
-api GET "/v1/projects?ownerId=$owner&limit=100"
-projects_before="$(body '.[]?.project.id' | tr '\n' ' ')"
-api POST /v1/blueprints "$create_body"
-case "$status" in
-  200 | 201) ;;
-  *) fail validate "POST /v1/blueprints answered $status: $(error_text)" ;;
-esac
-bp_id="$(body '.blueprint.id // empty')"
-sync_id="$(body '.sync.id // empty')"
-stage=plan
-if [ "$(body '.planningOutcome')" != planned ] || [ -z "$sync_id" ]; then
-  fail plan "$(body '[.notices[]? | select(.severity == "error") | .message][0] // "planning outcome \(.planningOutcome)"')"
-fi
-not_create="$(body '[.sync.rawPlan.actions[]? | select(.operation != "create") | "\(.operation) \(.kind) \(.name)"] | join(", ")')"
-[ -z "$not_create" ] || fail plan "the plan would change existing resources, so it was not approved: $not_create"
-# The approval answers every requiredManualEnvVars entry from the values given,
-# and sends nothing else; the last value given for a service and key wins.
-# shellcheck disable=SC2016 # $v and $s are jq's variables
-jq -c --slurpfile v "$tmp/values.json" --arg s "$sync_id" '
-  (reduce $v[0][] as $x ({}; .[$x.service + "\u0000" + $x.key] = $x.value)) as $given
-  | [.sync.requiredManualEnvVars[]? | . + {value: $given[.serviceName + "\u0000" + .key]}] as $asked
-  | {missing: [$asked[] | select(.value == null) | "\(.serviceName):\(.key)"],
-     approve: {syncId: $s, manualEnvVars: [$asked[] | select(.value != null) | {serviceType, serviceName, key, value}]}}' \
-  "$tmp/body" >"$tmp/answers.json"
-missing="$(jq -r '.missing | join(", ")' "$tmp/answers.json")"
-[ -z "$missing" ] || fail plan "the plan asks for values (sync: false) that were not given: $missing"
-jq -c '.approve' "$tmp/answers.json" >"$tmp/approve.json"
-answered="$(jq '.approve.manualEnvVars | length' "$tmp/answers.json")"
-rm -f "$tmp/answers.json"
-
-# --- 2. approve the plan ---------------------------------------------------
-stage=apply
-api POST "/v1/blueprints/$bp_id/approve?ownerId=$owner" "@$tmp/approve.json"
-rm -f "$tmp/approve.json"
-apply_status="$status"
-apply_error="$(error_text)"
-apply_state="$(body '.state // empty')"
-refresh_resources
-api GET "/v1/projects?ownerId=$owner&limit=100"
-for id in $(body '.[]?.project.id'); do
-  case " $projects_before " in *" $id "*) continue ;; esac
-  # A new project is this run's only when it holds one of the run's resources.
-  api GET "/v1/environments?projectId=$id&limit=100"
-  held="$(body '[.[]?.environment | (.serviceIds // []) + (.databasesIds // []) + (.redisIds // []) + (.envGroupIds // [])] | flatten | join(" ")')"
-  for line in "${resources[@]-}"; do
-    case " $held " in *" ${line%% *} "*) projects+=("$id") && break ;; esac
+# --- 1. create the service (--guide) or the Blueprint (default) ------------
+wait_available() {
+  # wait_available PATH NAME: poll a datastore until status is available.
+  local st
+  while :; do
+    api GET "$1"
+    st="$(body '.status // empty')"
+    [ "$st" = available ] && return 0
+    if [ "$(now)" -ge "$deadline" ]; then
+      result timeout provision "after ${timeout_s}s: $2 ${st:-unknown}"
+      exit 1
+    fi
+    sleep "$poll"
   done
-done
-if [ "$apply_status" != 200 ] || [ "$apply_state" != success ]; then
-  fail apply "approve answered $apply_status${apply_state:+ ($apply_state)}: $apply_error"
+}
+
+answered=0
+if [ "$guide" = 1 ]; then
+  extra_env='[]'
+  extra_secrets='[]'
+  companion_kind="$(printf '%s' "$guide_spec" | jq -r '.companion.kind // empty')"
+  if [ -n "$companion_kind" ]; then
+    stage=provision
+    companion_wire="$(printf '%s' "$guide_spec" | jq -r '.companion.wire // empty')"
+    case "$companion_kind" in
+      postgres)
+        db_name="render-examples-live-db-$repo"
+        db_body="$(printf '%s' "$guide_spec" | jq -c --arg name "$db_name" --arg owner "$owner" '
+          {name: $name, ownerId: $owner, plan: "basic_256mb", version: "16"}
+          + (if (.companion.databaseName // "") != "" then {databaseName: .companion.databaseName} else {} end)
+          + (if (.companion.databaseUser // "") != "" then {databaseUser: .companion.databaseUser} else {} end)')"
+        api POST /v1/postgres "$db_body"
+        case "$status" in
+          200 | 201) ;;
+          *) fail provision "POST /v1/postgres answered $status: $(error_text)" ;;
+        esac
+        db_id="$(body '.id // empty')"
+        [ -n "$db_id" ] || fail provision "POST /v1/postgres returned no id"
+        resources+=("$db_id postgres $db_name")
+        wait_available "/v1/postgres/$db_id" "$db_name"
+        api GET "/v1/postgres/$db_id/connection-info"
+        [ "$status" = 200 ] || fail provision "GET /v1/postgres/$db_id/connection-info answered $status: $(error_text)"
+        db_url="$(body '.internalConnectionString // empty')"
+        db_pass="$(body '.password // empty')"
+        [ -n "$db_url" ] || fail provision "postgres connection-info returned no internalConnectionString"
+        # Mask the database URL and password in any subsequent output.
+        jq -c --arg u "$db_url" --arg p "$db_pass" \
+          '. + [{service:"companion",key:"DATABASE_URL",value:$u}] + (if $p != "" then [{service:"companion",key:"DB_PASSWORD",value:$p}] else [] end)' \
+          "$tmp/values.json" >"$tmp/values.next" && mv "$tmp/values.next" "$tmp/values.json"
+        has_values=1
+        read -r db_host db_port db_user db_dbname <<<"$(python3 -c '
+import sys
+from urllib.parse import urlsplit, unquote
+u = urlsplit(sys.argv[1])
+print(u.hostname or "", u.port or 5432, unquote(u.username or ""), (u.path or "").lstrip("/"))
+' "$db_url")"
+        case "$companion_wire" in
+          DATABASE_URL)
+            extra_env="$(jq -nc --arg v "$db_url" '[{key: "DATABASE_URL", value: $v}]')"
+            ;;
+          GOTIFY_DATABASE_CONNECTION)
+            extra_env="$(jq -nc --arg v "host=$db_host port=$db_port user=$db_user dbname=$db_dbname password=$db_pass" \
+              '[{key: "GOTIFY_DATABASE_CONNECTION", value: $v}]')"
+            ;;
+          fathom.env)
+            fathom_cfg="$(printf 'FATHOM_GZIP=true\nFATHOM_DEBUG=false\nFATHOM_DATABASE_DRIVER="postgres"\nFATHOM_DATABASE_NAME="%s"\nFATHOM_DATABASE_USER="%s"\nFATHOM_DATABASE_PASSWORD="%s"\nFATHOM_DATABASE_HOST="%s"\nFATHOM_SECRET="bex-placeholder-fathom-secret"\n' \
+              "$db_dbname" "$db_user" "$db_pass" "$db_host")"
+            extra_secrets="$(jq -nc --arg c "$fathom_cfg" '[{name: "fathom.env", content: $c}]')"
+            ;;
+          *) fail provision "unknown postgres wiring $companion_wire" ;;
+        esac
+        ;;
+      key_value)
+        kv_name="render-examples-live-kv-$repo"
+        kv_body="$(jq -nc --arg name "$kv_name" --arg owner "$owner" \
+          '{name: $name, ownerId: $owner, plan: "starter"}')"
+        api POST /v1/key-value "$kv_body"
+        case "$status" in
+          200 | 201) ;;
+          *) fail provision "POST /v1/key-value answered $status: $(error_text)" ;;
+        esac
+        kv_id="$(body '.id // empty')"
+        [ -n "$kv_id" ] || fail provision "POST /v1/key-value returned no id"
+        resources+=("$kv_id key_value $kv_name")
+        wait_available "/v1/key-value/$kv_id" "$kv_name"
+        api GET "/v1/key-value/$kv_id/connection-info"
+        [ "$status" = 200 ] || fail provision "GET /v1/key-value/$kv_id/connection-info answered $status: $(error_text)"
+        kv_url="$(body '.internalConnectionString // empty')"
+        [ -n "$kv_url" ] || fail provision "key-value connection-info returned no internalConnectionString"
+        read -r kv_host kv_port <<<"$(python3 -c '
+import sys
+from urllib.parse import urlsplit
+u = urlsplit(sys.argv[1])
+print(u.hostname or "", u.port or 6379)
+' "$kv_url")"
+        extra_env="$(jq -nc --arg h "$kv_host" --arg p "$kv_port" \
+          '[{key: "REDIS_HOST", value: $h}, {key: "REDIS_PORT", value: $p}]')"
+        ;;
+      *) fail provision "unknown companion kind $companion_kind" ;;
+    esac
+  fi
+
+  stage=validate
+  build_guide_body "$guide_spec" "$extra_env" "$extra_secrets" >"$tmp/service-create.json"
+  api POST /v1/services "@$tmp/service-create.json"
+  rm -f "$tmp/service-create.json"
+  case "$status" in
+    200 | 201) ;;
+    *) fail validate "POST /v1/services answered $status: $(error_text)" ;;
+  esac
+  svc_id="$(body '.service.id // empty')"
+  svc_type="$(printf '%s' "$guide_spec" | jq -r '.type')"
+  [ -n "$svc_id" ] || fail validate "POST /v1/services returned no service id"
+  resources+=("$svc_id $svc_type $name")
+else
+  stage=validate
+  create_body="$(jq -nc --arg name "$name" --arg owner "$owner" --arg repo "https://github.com/render-examples/$repo" \
+    '{name: $name, ownerId: $owner, source: {repo: $repo}, autoSync: false}')"
+  api GET "/v1/projects?ownerId=$owner&limit=100"
+  projects_before="$(body '.[]?.project.id' | tr '\n' ' ')"
+  api POST /v1/blueprints "$create_body"
+  case "$status" in
+    200 | 201) ;;
+    *) fail validate "POST /v1/blueprints answered $status: $(error_text)" ;;
+  esac
+  bp_id="$(body '.blueprint.id // empty')"
+  sync_id="$(body '.sync.id // empty')"
+  stage=plan
+  if [ "$(body '.planningOutcome')" != planned ] || [ -z "$sync_id" ]; then
+    fail plan "$(body '[.notices[]? | select(.severity == "error") | .message][0] // "planning outcome \(.planningOutcome)"')"
+  fi
+  not_create="$(body '[.sync.rawPlan.actions[]? | select(.operation != "create") | "\(.operation) \(.kind) \(.name)"] | join(", ")')"
+  [ -z "$not_create" ] || fail plan "the plan would change existing resources, so it was not approved: $not_create"
+  # The approval answers every requiredManualEnvVars entry from the values given,
+  # and sends nothing else; the last value given for a service and key wins.
+  # shellcheck disable=SC2016 # $v and $s are jq's variables
+  jq -c --slurpfile v "$tmp/values.json" --arg s "$sync_id" '
+    (reduce $v[0][] as $x ({}; .[$x.service + "\u0000" + $x.key] = $x.value)) as $given
+    | [.sync.requiredManualEnvVars[]? | . + {value: $given[.serviceName + "\u0000" + .key]}] as $asked
+    | {missing: [$asked[] | select(.value == null) | "\(.serviceName):\(.key)"],
+       approve: {syncId: $s, manualEnvVars: [$asked[] | select(.value != null) | {serviceType, serviceName, key, value}]}}' \
+    "$tmp/body" >"$tmp/answers.json"
+  missing="$(jq -r '.missing | join(", ")' "$tmp/answers.json")"
+  [ -z "$missing" ] || fail plan "the plan asks for values (sync: false) that were not given: $missing"
+  jq -c '.approve' "$tmp/answers.json" >"$tmp/approve.json"
+  answered="$(jq '.approve.manualEnvVars | length' "$tmp/answers.json")"
+  rm -f "$tmp/answers.json"
+
+  # --- 2. approve the plan -------------------------------------------------
+  stage=apply
+  api POST "/v1/blueprints/$bp_id/approve?ownerId=$owner" "@$tmp/approve.json"
+  rm -f "$tmp/approve.json"
+  apply_status="$status"
+  apply_error="$(error_text)"
+  apply_state="$(body '.state // empty')"
+  refresh_resources
+  api GET "/v1/projects?ownerId=$owner&limit=100"
+  for id in $(body '.[]?.project.id'); do
+    case " $projects_before " in *" $id "*) continue ;; esac
+    # A new project is this run's only when it holds one of the run's resources.
+    api GET "/v1/environments?projectId=$id&limit=100"
+    held="$(body '[.[]?.environment | (.serviceIds // []) + (.databasesIds // []) + (.redisIds // []) + (.envGroupIds // [])] | flatten | join(" ")')"
+    for line in "${resources[@]-}"; do
+      case " $held " in *" ${line%% *} "*) projects+=("$id") && break ;; esac
+    done
+  done
+  if [ "$apply_status" != 200 ] || [ "$apply_state" != success ]; then
+    fail apply "approve answered $apply_status${apply_state:+ ($apply_state)}: $apply_error"
+  fi
+  [ ${#resources[@]} -gt 0 ] || fail apply "the approved sync created no resources"
 fi
-[ ${#resources[@]} -gt 0 ] || fail apply "the approved sync created no resources"
 
 # --- 3. wait for every first deploy ----------------------------------------
 first_error_line() {
@@ -700,11 +1031,18 @@ run_until_done() {
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ -d "@$(($(now) - 3600))" 2>/dev/null || date -u -r "$(($(now) - 3600))" +%Y-%m-%dT%H:%M:%SZ)"
 # A fresh deploy can take a few minutes to answer through the edge or to log.
 check_window="${RENDER_EXAMPLES_LIVE_CHECK_SECONDS:-300}"
-checks="${RENDER_EXAMPLES_LIVE_CHECKS:-$(checks_for "$repo")}"
+if [ "$guide" = 1 ]; then
+  checks="${RENDER_EXAMPLES_LIVE_CHECKS:-$(guide_checks_for "$repo")}"
+else
+  checks="${RENDER_EXAMPLES_LIVE_CHECKS:-$(checks_for "$repo")}"
+fi
 if [ -z "$checks" ]; then
   for line in "${resources[@]}"; do
     read -r id type rname <<<"$line"
-    [ "$type" = web_service ] && checks+="http $rname /"$'\n'
+    case "$type" in
+      web_service | static_site) checks+="http $rname /"$'\n' ;;
+      cron_job) checks+="cron $rname"$'\n' ;;
+    esac
   done
 fi
 

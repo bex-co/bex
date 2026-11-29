@@ -1,8 +1,8 @@
 # Render's own templates, deployed unchanged on bex
 
-Captured 2026-11-26 (UTC) for [w6/m644](../../.pm/w6/done/m644/README.md), which ran twenty templates, and [w6/m653](../../.pm/w6/done/m653/README.md), which ran the other 49, and extended 2026-11-29 (UTC) for [w6/m654](../../.pm/w6/done/m654/README.md), which ran 20 templates that ask for `sync: false` values. Validation alone (w5/m143 and the weekly `TestRenderExamplesCorpus` job from w33/001) says whether bex accepts a `render-examples` Blueprint. This page says whether it runs: every one of the 69 Blueprints that need no values was deployed unchanged on production, from its own repository, and checked the way its README or Render guide says to, and 20 Blueprints that ask for values were deployed through `requiredManualEnvVars` and `manualEnvVars`.
+Captured 2026-11-26 (UTC) for [w6/m644](../../.pm/w6/done/m644/README.md), which ran twenty templates, and [w6/m653](../../.pm/w6/done/m653/README.md), which ran the other 49, and extended 2026-11-29 (UTC) for [w6/m654](../../.pm/w6/done/m654/README.md) (20 templates that ask for `sync: false` values) and [w6/m718](../../.pm/w6/done/m718/README.md) (all 28 no-Blueprint `render-examples` repositories that have a Render guide or README instructions, including native Rust, native Elixir and the static-site generators). Validation alone (w5/m143 and the weekly `TestRenderExamplesCorpus` job from w33/001) says whether bex accepts a `render-examples` Blueprint. This page says whether it runs: every one of the 69 Blueprints that need no values was deployed unchanged on production, from its own repository, and checked the way its README or Render guide says to; 20 Blueprints that ask for values were deployed through `requiredManualEnvVars` and `manualEnvVars`; and 28 no-Blueprint guide repositories were created through Render's `POST /v1/services` schema.
 
-- **Production pins:** `2bd6e1f415d3` for rows 1–20 (`043827a8e8`), `9b91284a4a2e` for rows 21–69 and the `clickhouse` rerun (`c767c1bbd9`), `11695fb886cb` for the `pg_pinecone_render` rerun (`ec6211f2ca`), and `a55c5c8850e2` for the 20 asked-for-values templates (`1fa5985cc2`). Each is the newest `chore(deploy): pin platform images to …` on `main` during its run.
+- **Production pins:** `2bd6e1f415d3` for rows 1–20 (`043827a8e8`), `9b91284a4a2e` for rows 21–69 and the `clickhouse` rerun (`c767c1bbd9`), `11695fb886cb` for the `pg_pinecone_render` rerun (`ec6211f2ca`), `a55c5c8850e2` for the 20 asked-for-values templates (`1fa5985cc2`), and `9444905dee6d` for the 28 no-Blueprint guides (`d708149620`). Each is the newest `chore(deploy): pin platform images to …` on `main` during its run.
 - **Where and how:** workspace `bex-canary`, as the QA user with a run-minted API key that was revoked afterwards. Each template ran through [`scripts/render-examples-live.sh`](../../scripts/render-examples-live.sh). The script creates the Blueprint from `https://github.com/render-examples/<repo>` as Render's Deploy to Render button does (`POST /v1/blueprints` with `source.repo`, then it approves the planned sync). It waits for every resource's first deploy, runs the checks below, prints one line, and deletes what it created. Rerun any one with `bash scripts/render-examples-live.sh <repo>` given `BEX_API_URL` and an API key for the workspace in `BEX_API_TOKEN`.
 - **Cleanup:** every Blueprint, resource, peer and project a run created was deleted, and its by-id `GET` answered `404`.
 
@@ -299,3 +299,119 @@ Run on 2026-11-29 between 04:51 and 06:38 UTC on production pin `a55c5c8850e2` (
 - The one new bex gap in the value path itself is [w6/193](../../.pm/w6/193.md): `requiredManualEnvVars` names a service by its normalized slug (`pgadmin`) rather than its `render.yaml` name (`pgAdmin`).
 - Non-root disk ownership ([w6/186](../../.pm/w6/done/186.md)) struck `openclaw-render` (`USER node` on `/data`), bringing that single cause to six templates across m644, m653 and m654.
 - Five templates fail on Render too for stale bases or incomplete Blueprints (`goatcounter`, `webhook-discord-bot`, `blog-thumbnails-workflows`, `mastodon`, `gha-runner`), and one (`tailscale`) cleanly refused the placeholder auth key at its control plane.
+
+## Guides and templates without a Blueprint (w6/m718)
+
+Of the 240 unarchived `render-examples` repositories fetched on 2026-11-29, 185 carry a `render.yaml` (or `render.yml`) and 55 do not. None of the 185 Blueprints declares a native `rust` or `elixir` service, so the Blueprint runs above ([w6/m644](../../.pm/w6/done/m644/README.md), [w6/m653](../../.pm/w6/done/m653/README.md), [w6/m654](../../.pm/w6/done/m654/README.md)) never reached either runtime.
+
+Each kept repository below has a live Render guide (`render.com/docs/deploy-*`), Render blog post, or README deployment instructions that give concrete service settings and need no third-party API key to start. None of the guides names a region, so every create omits `region` (bex single-region default). Where a guide names no plan for a non-static service, `starter` is used (Render's default paid plan); `deno` and `remix` explicitly name `free`. Where a guide asks the user to create a Render Postgres or Key Value store first, `scripts/render-examples-live.sh --guide` provisions a companion `basic_256mb` Postgres or `starter` Key Value store through Render's `POST /v1/postgres` or `POST /v1/key-value`, reads its `connection-info`, passes the guide's environment variables or secret file into `POST /v1/services`, and deletes the companion datastore with the service.
+
+### Kept repositories (28)
+
+| # | Repository | Branch | Type | Runtime | Root dir | Build command | Start / command | Publish dir | Plan | Companion & env / secret files | Guide | Check |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `actix_todo` | `main` | `web_service` | `rust` | — | `./build.sh` | `cargo run --release` | — | `starter` | Postgres → `DATABASE_URL` | [deploy-actix-todo](https://render.com/docs/deploy-actix-todo) | `http /` `Actix Todo Example` |
+| 2 | `rocket-rust-hello-world` | `main` | `web_service` | `rust` | — | `cargo build --release` | `cargo run --release` | — | `starter` | — | [deploy-rocket-rust](https://render.com/docs/deploy-rocket-rust) | `http /` `Hi!`; `http /hello/world` `Hello, world!` |
+| 3 | `rust-graphql` | `master` | `web_service` | `rust` | — | `cargo build --release` | `cargo run --release` | — | `starter` | — | [deploy-rust-graphql](https://render.com/docs/deploy-rust-graphql) | `http /` `GraphQL Playground`; `post /graphql` `{"query":"{ human(id: \"1002\") { name } }"}` `Han Solo` |
+| 4 | `elixir_cluster` | `main` | `web_service` | `elixir` | — | `./build.sh` | `_build/prod/rel/elixir_cluster_demo/bin/elixir_cluster_demo start` | — | `starter` | `SECRET_KEY_BASE` (64-byte placeholder) | [deploy-elixir-cluster](https://render.com/docs/deploy-elixir-cluster) | `http /` `Distributed Elixir Cluster with libcluster` |
+| 5 | `phoenix_hello` | `master` | `web_service` | `elixir` | — | `./build.sh` | `_build/prod/rel/phoenix_hello/bin/server` | — | `starter` | `SECRET_KEY_BASE` (64-byte placeholder) | [deploy-phoenix](https://render.com/docs/deploy-phoenix) | `http /` `Phoenix Framework` |
+| 6 | `phoenix-distillery` | `master` | `web_service` | `elixir` | — | `./build.sh` | `./_render/bin/phoenix_distillery foreground` | — | `starter` | Postgres → `DATABASE_URL`; `SECRET_KEY_BASE` (64-byte placeholder) | [deploy-phoenix-distillery](https://render.com/docs/deploy-phoenix-distillery) | `http /` `Welcome to Phoenix!` |
+| 7 | `beego-WebIM` | `master` | `web_service` | `go` | — | `go build -o app` | `./app` | — | `starter` | — | [deploy-beego](https://render.com/docs/deploy-beego) | `http /` `Welcome to chat` |
+| 8 | `go-gin-web-server` | `main` | `web_service` | `go` | — | `go build -tags netgo -ldflags '-s -w' -o app` | `./app` | — | `starter` | — | [deploy-go-gin](https://render.com/docs/deploy-go-gin) | `http /room/hn` `Server-Sent Events. Room "hn"` |
+| 9 | `express-hello-world-typescript` | `master` | `web_service` | `node` | — | `yarn; yarn build` | `yarn start` | — | `starter` | — | README / [deploy-node-express-app](https://render.com/docs/deploy-node-express-app) | `http /` `Hello from Render!` |
+| 10 | `hapi-quick-start` | `master` | `web_service` | `node` | — | `npm install` | `node server.js` | — | `starter` | — | README | `http /` `Hello, world!` |
+| 11 | `remix` | `main` | `web_service` | `node` | — | `npm ci --production=false && npm run build && npm prune --production` | `npm start` | — | `free` | — | [deploy-remix#just-the-basics](https://render.com/docs/deploy-remix#just-the-basics) | `http /` `Welcome to Remix` |
+| 12 | `rendertron` | `main` | `web_service` | `node` | — | `npm install && npm run build` | `npm run start` | — | `starter` | — | [deploy-puppeteer-node](https://render.com/docs/deploy-puppeteer-node) | `http /_ah/health` `OK`; `http /` `<title>Rendertron</title>` |
+| 13 | `flask-hello-world` | `main` | `web_service` | `python` | — | `pip install -r requirements.txt` | `gunicorn app:app` | — | `starter` | — | [deploy-flask](https://render.com/docs/deploy-flask) | `http /` `Hello, World!` |
+| 14 | `deno` | `main` | `web_service` | `docker` | — | — (`Dockerfile`) | — (`Dockerfile`) | — | `free` | — | README | `http /` `Hello from Deno!` |
+| 15 | `fastai-v3` | `main` | `web_service` | `docker` | — | — (`Dockerfile`) | — (`Dockerfile`) | — | `starter` | — | README / gallery | `http /` `Classify Bear Images` |
+| 16 | `fathom-analytics` | `master` | `web_service` | `docker` | — | — (`Dockerfile`) | — (`Dockerfile`) | — | `starter` | Postgres (`fathom`/`fathom`) → secret file `fathom.env` | [deploy-fathom-analytics](https://render.com/docs/deploy-fathom-analytics) | `http /` `Fathom` |
+| 17 | `gotify-server` | `master` | `web_service` | `docker` | — | — (`Dockerfile`) | — (`Dockerfile`) | — | `starter` | Postgres (`gotify`/`gotify`) → `GOTIFY_DATABASE_CONNECTION` | [deploy-gotify](https://render.com/docs/deploy-gotify) | `http /health` `"health":"green"` |
+| 18 | `php-laravel-docker` | `main` | `web_service` | `docker` | — | — (`Dockerfile`) | — (`Dockerfile`) | — | `starter` | Postgres → `DATABASE_URL`; `DB_CONNECTION=pgsql`; `APP_KEY` (32-byte base64 placeholder) | [deploy-php-laravel-docker](https://render.com/docs/deploy-php-laravel-docker) | `http /` `<title>Laravel</title>` |
+| 19 | `vapor` | `main` | `web_service` | `docker` | — | — (`Dockerfile`) | — (`Dockerfile`) | — | `starter` | — | README | `http /ping` `123` |
+| 20 | `webdis` | `master` | `web_service` | `docker` | — | — (`Dockerfile`) | — (`Dockerfile`) | — | `starter` | Key Value → `REDIS_HOST`, `REDIS_PORT` | [deploy-webdis-docker](https://render.com/docs/deploy-webdis-docker) | `http /SET/hello/world` `OK`; `http /GET/hello` `"world"` |
+| 21 | `create-react-app` | `master` | `static_site` | — | — | `yarn; yarn build` | — | `build` | — | — | [deploy-create-react-app](https://render.com/docs/deploy-create-react-app) | `http /` `<title>React App</title>` |
+| 22 | `docusaurus` | `master` | `static_site` | — | — | `npm install && npm run build` | — | `./build` | — | — | [deploy-docusaurus](https://render.com/docs/deploy-docusaurus) | `http /` `Docusaurus Example` |
+| 23 | `gatsby-starter-default` | `master` | `static_site` | — | — | `gatsby build` | — | `public` | — | — | [deploy-gatsby](https://render.com/docs/deploy-gatsby) | `http /` `Hi people` |
+| 24 | `hugo-quick-start` | `main` | `static_site` | — | — | `hugo --gc --minify` | — | `public` | — | — | [deploy-hugo](https://render.com/docs/deploy-hugo) | `http /` `Deploy Hugo on Render` |
+| 25 | `jekyll` | `master` | `static_site` | — | — | `bundle exec jekyll build` | — | `_site` | — | — | [deploy-jekyll](https://render.com/docs/deploy-jekyll) | `http /` `Jekyll on Render` |
+| 26 | `pagecrypt` | `main` | `static_site` | — | — | `yarn && yarn run build` | — | `dist` | — | `PASSWORD=bex-placeholder-pw` | README / [static-site-auth-pagecrypt](https://render.com/blog/static-site-auth-pagecrypt) | `http /` `password` |
+| 27 | `vue-hello-world` | `main` | `static_site` | — | — | `yarn; yarn build` | — | `dist` | — | — | [deploy-vue-js](https://render.com/docs/deploy-vue-js) | `http /` `<title>vue-hello-world</title>` |
+| 28 | `ruby-cron-job` | `master` | `cron_job` | `ruby` | — | `bundle install` | `bundle exec ruby main.rb` (schedule `*/5 * * * *`) | — | `starter` | — | README | `cron`; `log` `Hello World from Render!` |
+
+### Dropped repositories (27)
+
+| Repository | Reason dropped |
+| --- | --- |
+| `claude-managed-agents-sandbox` | Render Sandboxes + Claude Managed Agents tutorial; needs external Anthropic credentials and Render Sandboxes SDK. |
+| `cursor-cloud-agent-sandbox` | Render Sandboxes + Cursor Cloud Agents tutorial; needs Cursor Enterprise credentials and Render Sandboxes. |
+| `cursor-cloud-agents-sandboxes` | Render Sandboxes + Cursor Cloud Agents preview starter; needs Cursor API credentials and Render Sandboxes. |
+| `django-quick-start` | README marks it deprecated in favor of `render-examples/django` (Blueprint already run in w6/m644). |
+| `oauth2-proxy` | Fork of `oauth2-proxy/oauth2-proxy` (`adfs-default-claims`) with no Render guide; needs OAuth provider credentials. |
+| `openai-agents-api-sandbox` | Render Sandboxes + OpenAI Agents API tutorial; needs OpenAI API credentials and Render Sandboxes. |
+| `pg-toolkit` | Utility image (`FROM postgres:14`) for manual Shell Postgres operations against an existing DB; no standalone service guide or check. |
+| `pgvector-music-recommendations` | Linked guide (`render.com/docs/deploy-postgres-pgvector`) returns 404; README describes a manual data-loading workflow rather than service settings. |
+| `render-api-examples` | Local Python/Bash scripts calling the Render API, not a deployable service. |
+| `render-auditlogs` | Terraform + Go audit-log exporter requiring an AWS S3 bucket, AWS credentials and an Organization/Enterprise Render API key. |
+| `render-recipes` | Markdown prompt guides (`event-to-pr.md`) for coding agents, not a deployable service. |
+| `render-sandbox-bucket-mounts` | Render Sandboxes S3/R2 mount demo requiring AWS S3 or Cloudflare R2 credentials and Render Sandboxes. |
+| `render-shopify-example` | Shopify Remix template with no Render deployment guide; requires a Shopify Partner account and development store. |
+| `render-workflows-examples-python` | Render Workflows examples (`DO_NOT_DO.md`: Workflows & tasks are a non-goal). |
+| `render-workflows-examples-ts` | Render Workflows examples (`DO_NOT_DO.md`: Workflows & tasks are a non-goal). |
+| `sample-static-site` | Empty README with no Render guide or template gallery link. |
+| `sample-temporal-app` | Companion service deployed by `render-examples/temporal`'s Blueprint (already run in w6/m653); needs `TEMPORAL_CLUSTER_HOST`. |
+| `sandbox-images` | Catalog of Docker images and snapshot recipes for Render Sandboxes, not a hosted service guide. |
+| `scale-service` | Local Python/Bash API scaling scripts, not a deployable service. |
+| `strapiconf2022-workshop-remix` | Multi-branch conference workshop starter (`step-1`) with no Render deployment guide; requires a Strapi backend. |
+| `temporal-rest-proxy` | Companion REST-to-gRPC proxy for a running Temporal cluster (`deploy-temporal` deploys the `render-examples/temporal` Blueprint already run in w6/m653). |
+| `ts-sandbox-demo` | Render Sandboxes TypeScript code-block demo, not a hosted service guide. |
+| `workflow-agents-workshop-py` | Render Workflows workshop (`DO_NOT_DO.md`: Workflows non-goal; also requires LLM API keys and uses nested Blueprints). |
+| `workflow-agents-workshop-ts` | Render Workflows workshop (`DO_NOT_DO.md`: Workflows non-goal; also requires LLM API keys and uses nested Blueprints). |
+| `workflow-visualizer` | Reusable React component library (`pnpm add github:render-examples/workflow-visualizer`), not a deployable service. |
+| `workflows-template-python` | Render Workflows template (`DO_NOT_DO.md`: Workflows non-goal). |
+| `workflows-template-ts` | Render Workflows template (`DO_NOT_DO.md`: Workflows non-goal). |
+
+### Results for the 28 no-Blueprint guides (w6/m718)
+
+Run on 2026-11-29 between 09:03 and 10:56 UTC on production pin `9444905dee6d` (`d708149620`), in `bex-canary`, through `scripts/render-examples-live.sh --guide <repo>` (pure Render `POST /v1/services`, plus `POST /v1/postgres` or `POST /v1/key-value` where the guide asks for a companion datastore). **22 of the 28 went live from their guide's settings and passed every check.** All six failures fail on Render too (evidence below); one of them (`gatsby-starter-default`) also hits the open bex `PATH` gap already filed as [w6/187](../../.pm/w6/187.md) before reaching the Node 24/OpenSSL 3 error. No new bex-side failure class was found.
+
+- **Pacing:** [w6/185](../../.pm/w6/185.md) was still open, so creates were paced 210 seconds apart (≤ 17 creates/hour, at most 3 builds in flight). Zero GitHub rate-limit errors occurred across all 28 runs plus the `gatsby-starter-default` triage rerun.
+- **Cleanup:** every service and companion Postgres or Key Value instance created by the 28 runs and the `--keep` triage rerun was deleted (`404`), and a final listing of `bex-canary` services, Postgres and Key Value instances confirmed none matching `render-examples-live` remained. The run-minted API key was revoked (`revokeApiKey: true`) and the QA session logged out.
+
+| # | Repository | Outcome | Failing stage | Item or evidence |
+| --- | --- | --- | --- | --- |
+| 1 | `actix_todo` | failed, Render too | build | `build.sh` runs `cargo install sqlx-cli@^0.7 --no-default-features --features=postgres,rustls` (resolving `sqlx-cli 0.7.4`, last repo commit 2024-10-14; open PR #13 is `Bump sqlx from 0.7.4 to 0.8.1`). On latest stable Rust (bex `rust:1-bookworm` `1.100.0`; Render's default is also latest stable per [rust-toolchain](https://render.com/docs/rust-toolchain)), `sqlx-cli 0.7.4` fails to compile with Rust's type-inference regression (`see issue #148922 <https://github.com/rust-lang/rust/issues/148922>`). |
+| 2 | `rocket-rust-hello-world` | live | — | native Rust (`cargo build --release` / `cargo run --release`); `/` (`Hi!`) and `/hello/world` (`Hello, world!`) passed |
+| 3 | `rust-graphql` | live | — | native Rust resolved `nightly-2019-11-01` from `rust-toolchain`; `/` (`GraphQL Playground`) and `POST /graphql` (`Han Solo`) passed |
+| 4 | `elixir_cluster` | live | — | native Elixir (`./build.sh` + Mix release); `/` (`Distributed Elixir Cluster with libcluster`) passed |
+| 5 | `phoenix_hello` | live | — | native Elixir (`./build.sh` + Mix release); `/` (`Phoenix Framework`) passed |
+| 6 | `phoenix-distillery` | failed, Render too | build | `mix.lock` pins Phoenix `1.4.9`, Distillery `2.1.1` and `gettext 0.17.0` (last repo commit 2021-08-31, `elixir: "~> 1.5"`). Under Elixir `1.18.4` / Erlang/OTP `28.0.2` (Render's default since 2025-06-12 per [elixir-erlang-versions](https://render.com/docs/elixir-erlang-versions)), compiling `gettext 0.17.0` fails on `defp parse_error_reason('syntax error before: ' = prefix, "<<" <> rest)`. |
+| 7 | `beego-WebIM` | live | — | native Go (`go build -o app`); `/` (`Welcome to chat`) passed |
+| 8 | `go-gin-web-server` | live | — | native Go (`go build -tags netgo -ldflags '-s -w' -o app`); `/room/hn` (`Server-Sent Events. Room "hn"`) passed |
+| 9 | `express-hello-world-typescript` | live | — | native Node (`yarn; yarn build` / `yarn start`); `/` (`Hello from Render!`) passed |
+| 10 | `hapi-quick-start` | live | — | native Node resolved `engines.node: ">=10 <11"`; `/` (`Hello, world!`) passed |
+| 11 | `remix` | live | — | native Node (`free` plan, `engines.node: "16.14.2"`); `/` (`Welcome to Remix`) passed |
+| 12 | `rendertron` | live | — | native Node with Puppeteer / Headless Chrome; `/_ah/health` (`OK`) and `/` (`<title>Rendertron</title>`) passed |
+| 13 | `flask-hello-world` | live | — | native Python (`pip install -r requirements.txt` / `gunicorn app:app`); `/` (`Hello, World!`) passed |
+| 14 | `deno` | live | — | Docker (`free` plan); `/` (`Hello from Deno!`) passed |
+| 15 | `fastai-v3` | failed, Render too | build | `Dockerfile` starts `FROM python:3.8-slim-buster` and runs `apt-get update`; Debian 10 (`buster`) reached EOL and was removed from `deb.debian.org`, so `apt-get update` answers `404 Not Found` on every platform. |
+| 16 | `fathom-analytics` | failed, Render too | deploy | `Dockerfile` uses `FROM usefathom/fathom:latest` (archived Fathom Lite v1.2.1 from 2019), whose pre-SCRAM Go `lib/pq` driver fails against PostgreSQL 16 with `pq: unknown authentication response: 10` (`SCRAM-SHA-256`). Render Postgres defaults to PostgreSQL 18 (major versions 13–18 available for new instances, where 14+ default to `scram-sha-256`). |
+| 17 | `gotify-server` | live | — | Docker + companion Postgres (`gotify`/`gotify`, `GOTIFY_DATABASE_CONNECTION`); `/health` (`"health":"green"`) passed |
+| 18 | `php-laravel-docker` | live | — | Docker (Laravel 11) + companion Postgres (`DATABASE_URL`, `DB_CONNECTION=pgsql`, `APP_KEY`); `/` (`<title>Laravel</title>`) passed |
+| 19 | `vapor` | live | — | Docker (Swift 5.5); `/ping` (`123`) passed |
+| 20 | `webdis` | live | — | Docker + companion Key Value (`REDIS_HOST`, `REDIS_PORT`); `/SET/hello/world` (`OK`) and `/GET/hello` (`"world"`) passed |
+| 21 | `create-react-app` | live | — | static site (`yarn; yarn build`, `build`); `/` (`<title>React App</title>`) passed |
+| 22 | `docusaurus` | failed, Render too | build | `npm error code ENOENT` at repo root: Render's [deploy-docusaurus](https://render.com/docs/deploy-docusaurus) guide was rewritten for Docusaurus v2/v3 (`npm install && npm run build`, `./build`, no Root Directory), while `render-examples/docusaurus` is Docusaurus v1 with its `package.json` under `website/` and none at repo root. |
+| 23 | `gatsby-starter-default` | failed, Render too | build | On bex, Yarn auto-installed dependencies (`yarn.lock`) and the build stopped at `/bin/bash: line 6: gatsby: command not found` (exit 127) because bex does not put `node_modules/.bin` on `PATH` — the same gap already filed as [w6/187](../../.pm/w6/187.md) (now seen on a static site as well as `blitzjs`). Locally on `node:24.22.1-bookworm` (Render's default Node) with `node_modules/.bin` on `PATH`, `gatsby build` (Gatsby 3.0 / webpack MD4 hash) fails with `Error: error:0308010C:digital envelope routines::unsupported` under OpenSSL 3. |
+| 24 | `hugo-quick-start` | live | — | static site (`hugo --gc --minify`, `public`); `/` (`Deploy Hugo on Render`) passed |
+| 25 | `jekyll` | live | — | static site (Ruby `3.3.14`, `bundle exec jekyll build`, `_site`); `/` (`Jekyll on Render`) passed |
+| 26 | `pagecrypt` | live | — | static site (`yarn && yarn run build`, `dist`, `PASSWORD` env var); `/` (`password`) passed |
+| 27 | `vue-hello-world` | live | — | static site (`yarn; yarn build`, `dist`); `/` (`<title>vue-hello-world</title>`) passed |
+| 28 | `ruby-cron-job` | live | — | native Ruby cron job (`bundle install`, `bundle exec ruby main.rb`, `*/5 * * * *`); triggered run ended `successful` and app log showed `Hello World from Render!` |
+
+**Seen across the 28 no-Blueprint guides:**
+
+- **22 of 28 went live** across every native runtime (Rust 2/3, Elixir 2/3, Go 2/2, Node 4/4, Python 1/1, Ruby cron 1/1), Docker (5/7, including companion Postgres and Key Value wiring) and static-site generators (5/7, including Hugo, Jekyll, Create React App, Vue CLI and PageCrypt).
+- **Native Rust and Elixir both work end to end on production** — including `rust-toolchain` (`nightly-2019-11-01` on `rust-graphql`), `cargo build/run --release` (`rocket-rust-hello-world`), and Phoenix Mix releases (`elixir_cluster`, `phoenix_hello`).
+- **All six failures fail on Render too** because the example repositories or guides went stale: `sqlx-cli ^0.7` on latest stable Rust (`actix_todo`, rust-lang/rust#148922), Phoenix 1.4 / Distillery 2.1 / `gettext 0.17.0` on Elixir 1.18.4 (`phoenix-distillery`), EOL `python:3.8-slim-buster` (`fastai-v3`), pre-SCRAM `usefathom/fathom:latest` on PostgreSQL 14+ (`fathom-analytics`), a Docusaurus v2/v3 guide paired with a Docusaurus v1 repo (`docusaurus`), and Gatsby 3.0's MD4 webpack hash on Node 24 / OpenSSL 3 (`gatsby-starter-default`).
+- **One existing bex gap surfaced again:** `gatsby-starter-default` hits [w6/187](../../.pm/w6/187.md) (`node_modules/.bin` not on `PATH` → `gatsby: command not found`, exit 127) on a static site build before reaching Gatsby 3's OpenSSL 3 error. No new bex-side failure class was found.

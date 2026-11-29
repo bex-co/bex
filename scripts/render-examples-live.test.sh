@@ -115,27 +115,57 @@ elif path.endswith("/deploys"):
     status = "live"
     if scenario == "build-failed":
         status = "build_failed"
-    elif scenario in ("deploy-failed", "values-leak"):
+    elif scenario in ("deploy-failed", "values-leak", "guide-db-leak"):
         status = "update_failed"
     elif scenario == "timeout":
         status = "build_in_progress"
     elif count("deploys-" + rid) < 2:
         status = "build_in_progress"
     code, body = 200, [{"deploy": {"id": "dep-1", "status": status}}]
+elif path == "/v1/postgres" and method == "POST":
+    open(os.path.join(state, "postgres-body"), "w").write(data or "")
+    code, body = 201, {"id": "dpg-guide", "status": "creating"}
+elif path == "/v1/postgres/dpg-guide/connection-info":
+    code, body = 200, {
+        "internalConnectionString": "postgresql://fathom:bex-db-secret-9999@dpg-guide:5432/fathom",
+        "password": "bex-db-secret-9999",
+    }
 elif path.startswith("/v1/postgres/"):
     rid = path.split("/")[3]
     if not gone(rid):
         code, body = 200, {"id": rid, "status": "available" if count(rid) > 1 else "creating"}
+elif path == "/v1/key-value" and method == "POST":
+    open(os.path.join(state, "kv-body"), "w").write(data or "")
+    code, body = 201, {"id": "red-guide", "status": "creating"}
+elif path == "/v1/key-value/red-guide/connection-info":
+    code, body = 200, {"internalConnectionString": "redis://red-guide:6379"}
+elif path.startswith("/v1/key-value/"):
+    rid = path.split("/")[3]
+    if not gone(rid):
+        code, body = 200, {"id": rid, "status": "available" if count(rid) > 1 else "creating"}
+elif path == "/v1/cron-jobs/crn-guide/runs" and method == "POST":
+    code, body = 200, {"id": "crnrun-1", "status": "pending"}
+elif path == "/v1/cron-jobs/crn-guide/runs/crnrun-1":
+    code, body = 200, {"id": "crnrun-1", "status": "successful"}
 elif path.endswith("/events"):
     code, body = 200, [{"event": {"type": "deploy_ended",
                                   "details": {"failureReason": "container exited shortly after start (last exit code 1)"}}}]
 elif path == "/v1/services" and method == "POST":
-    # The peer worker: its body is kept for the test to read.
-    open(os.path.join(state, "peer-body"), "w").write(data)
-    code, body = 201, {"service": {"id": "srv-peer", "name": json.loads(data)["name"]}}
+    payload = json.loads(data)
+    if payload.get("name", "").startswith("render-examples-live-peer-"):
+        # The peer worker: its body is kept for the test to read.
+        open(os.path.join(state, "peer-body"), "w").write(data)
+        code, body = 201, {"service": {"id": "srv-peer", "name": payload["name"]}}
+    elif scenario == "guide-refused":
+        open(os.path.join(state, "service-body"), "w").write(data)
+        code, body = 400, {"message": "serviceDetails.runtime: unsupported runtime"}
+    else:
+        open(os.path.join(state, "service-body"), "w").write(data)
+        sid = "crn-guide" if payload.get("type") == "cron_job" else "srv-guide"
+        code, body = 201, {"service": {"id": sid, "name": payload["name"]}}
 elif path.startswith("/v1/services/"):
     rid = path.split("/")[3]
-    if rid.startswith("srv-") and (not gone(rid) or scenario == "stuck"):
+    if (rid.startswith("srv-") or rid.startswith("crn-")) and (not gone(rid) or scenario == "stuck"):
         code, body = 200, {"id": rid, "slug": rid, "serviceDetails": {"url": "https://web.test"}}
         if scenario == "long-name" and rid == "srv-web":
             body["name"] = "wrapped-for-linkedin-screenshots"
@@ -150,10 +180,25 @@ elif path == "/v1/logs":
         code, body = 200, {"logs": [{"message": "npm ERR! missing script: build"}, {"message": "==> Cloning"}]}
     else:
         logs = {"worker": ["worker ready."], "deploy-failed": ["== Sinatra has ended his set (crowd applauds)"],
-                "values-leak": ["Error: the provider refused key bex-test-value-0001 (401)"]}
+                "values-leak": ["Error: the provider refused key bex-test-value-0001 (401)"],
+                "guide-cron": ["Hello World from Render!"],
+                "guide-db-leak": ["Error: password authentication failed for bex-db-secret-9999"]}
         code, body = 200, {"logs": [{"message": m} for m in logs.get(scenario, [])]}
 elif url == "https://web.test/":
-    code, body = (500, "oops") if scenario == "check-failed" else (200, "<h1>Hello from Render!</h1>")
+    if scenario == "check-failed":
+        code, body = 500, "oops"
+    elif scenario == "guide-web":
+        code, body = 200, "Hello, World!"
+    elif scenario == "guide-static":
+        code, body = 200, "<title>React App</title>"
+    elif scenario == "guide-fathom":
+        code, body = 200, "<h1>Fathom</h1>"
+    else:
+        code, body = 200, "<h1>Hello from Render!</h1>"
+elif url == "https://web.test/SET/hello/world":
+    code, body = 200, '{"SET":[true,"OK"]}'
+elif url == "https://web.test/GET/hello":
+    code, body = 200, '{"GET":"world"}'
 
 text = body if isinstance(body, str) else json.dumps(body)
 if out:
@@ -181,6 +226,7 @@ run() {
     BEX_API_TOKEN=bex_test_secret BEX_OWNER_ID="${OWNER-tea-test}" RENDER_EXAMPLES_LIVE_POLL_SECONDS=0 \
     RENDER_EXAMPLES_LIVE_CLEANUP_SECONDS=2 RENDER_EXAMPLES_LIVE_TIMEOUT_SECONDS="${TIMEOUT:-30}" \
     RENDER_EXAMPLES_LIVE_CHECK_SECONDS=1 RENDER_EXAMPLES_LIVE_CHECKS="${CHECKS:-}" SECRET_VALUES="${SECRET_VALUES:-}" \
+    RENDER_EXAMPLES_LIVE_GUIDE_SPEC="${GUIDE_SPEC:-}" \
     bash "$tmp/live.sh" "$@" "$repo" 2>&1)"
   rc=$?
   set -e
@@ -424,5 +470,124 @@ unset SECRET_VALUES
 
 run stuck fixture-a
 expect "a resource that never goes away is reported" 3 "fixture-a live - " "cleanup: LEFT srv-web"
+
+# --- guide mode (w6/m718) ---------------------------------------------------
+service_body_ok() {
+  if [ -e "$tmp/state/service-body" ] && jq -e "$2" "$tmp/state/service-body" >/dev/null; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1 — service body: $(cat "$tmp/state/service-body" 2>/dev/null || echo none)" >&2
+    fails=$((fails + 1))
+  fi
+}
+
+run guide-web flask-hello-world --guide
+expect "guide web_service creates, checks and deletes via POST /v1/services" 0 \
+  "flask-hello-world live - 1 resource(s) up and every check passed" \
+  "POST https://api.test/v1/services" "cleanup: ok, deleted 1 resource(s)"
+service_body_ok "guide web_service sends pure Render POST /v1/services body" \
+  '.type == "web_service" and .name == "render-examples-live-flask-hello-world"
+   and .ownerId == "tea-test" and .repo == "https://github.com/render-examples/flask-hello-world"
+   and .branch == "main" and .autoDeploy == "no"
+   and .serviceDetails == {runtime: "python", plan: "starter",
+       envSpecificDetails: {buildCommand: "pip install -r requirements.txt", startCommand: "gunicorn app:app"}}
+   and (keys - ["type","name","ownerId","repo","branch","autoDeploy","serviceDetails"] | length == 0)'
+if [ ! -e "$tmp/state/deleted-srv-guide" ] || printf '%s' "$calls" | grep -q '/v1/blueprints'; then
+  echo "FAIL: guide web_service did not clean up or called /v1/blueprints: $calls" >&2
+  fails=$((fails + 1))
+fi
+
+run guide-static create-react-app --guide
+expect "guide static_site creates, checks and deletes via POST /v1/services" 0 \
+  "create-react-app live - 1 resource(s) up and every check passed" \
+  "cleanup: ok, deleted 1 resource(s)"
+service_body_ok "guide static_site nests buildCommand and publishPath directly under serviceDetails with no runtime/plan" \
+  '.type == "static_site" and .branch == "master"
+   and .serviceDetails == {publishPath: "build", buildCommand: "yarn; yarn build"}
+   and (.serviceDetails | has("runtime") | not) and (.serviceDetails | has("plan") | not)'
+
+run guide-cron ruby-cron-job --guide
+expect "guide cron_job triggers run, checks log and deletes via POST /v1/services" 0 \
+  "ruby-cron-job live - 1 resource(s) up and every check passed" \
+  "POST https://api.test/v1/cron-jobs/crn-guide/runs" "cleanup: ok, deleted 1 resource(s)"
+service_body_ok "guide cron_job sends schedule and envSpecificDetails under serviceDetails" \
+  '.type == "cron_job" and .branch == "master"
+   and .serviceDetails == {runtime: "ruby", plan: "starter", schedule: "*/5 * * * *",
+       envSpecificDetails: {buildCommand: "bundle install", startCommand: "bundle exec ruby main.rb"}}'
+if [ ! -e "$tmp/state/deleted-crn-guide" ]; then
+  echo "FAIL: guide cron_job did not delete crn-guide" >&2
+  fails=$((fails + 1))
+fi
+
+run guide-fathom fathom-analytics --guide
+expect "guide docker service with companion Postgres wires secret file and deletes both" 0 \
+  "fathom-analytics live - 2 resource(s) up and every check passed" \
+  "POST https://api.test/v1/postgres" "cleanup: ok, deleted 2 resource(s)"
+service_body_ok "guide fathom-analytics carries fathom.env secret file with DB host and no bex-only fields" \
+  '.type == "web_service" and .serviceDetails == {runtime: "docker", plan: "starter"}
+   and (.secretFiles | length == 1) and .secretFiles[0].name == "fathom.env"
+   and (.secretFiles[0].content | contains("FATHOM_DATABASE_HOST=\"dpg-guide\"") and contains("FATHOM_DATABASE_NAME=\"fathom\""))'
+no_value_in_output "guide companion Postgres password never appears in stdout" bex-db-secret-9999
+if [ ! -e "$tmp/state/deleted-dpg-guide" ] || [ ! -e "$tmp/state/deleted-srv-guide" ]; then
+  echo "FAIL: guide companion Postgres did not clean up both resources" >&2
+  fails=$((fails + 1))
+fi
+
+run live webdis --guide
+expect "guide docker service with companion Key Value wires REDIS_HOST/PORT and deletes both" 0 \
+  "webdis live - 2 resource(s) up and every check passed" \
+  "POST https://api.test/v1/key-value" "cleanup: ok, deleted 2 resource(s)"
+service_body_ok "guide webdis carries REDIS_HOST and REDIS_PORT envVars" \
+  '.envVars == [{key: "REDIS_HOST", value: "red-guide"}, {key: "REDIS_PORT", value: "6379"}]'
+if [ ! -e "$tmp/state/deleted-red-guide" ] || [ ! -e "$tmp/state/deleted-srv-guide" ]; then
+  echo "FAIL: guide companion Key Value did not clean up both resources" >&2
+  fails=$((fails + 1))
+fi
+
+GUIDE_SPEC='{"type":"web_service","branch":"main","rootDir":"apps/api","runtime":"node","buildCommand":"npm ci","startCommand":"npm start","plan":"starter","envVars":[{"key":"FOO","value":"bar"}]}' \
+  CHECKS='http render-examples-live-fixture-g / Hello from Render!' run live fixture-g --guide
+expect "guide spec with rootDir and envVars passes them in Render schema" 0 "fixture-g live - "
+service_body_ok "guide rootDir and envVars appear at top level" \
+  '.rootDir == "apps/api" and .envVars == [{key: "FOO", value: "bar"}]'
+
+run guide-refused flask-hello-world --guide
+expect "a refused guide POST /v1/services is stage validate" 1 \
+  "flask-hello-world failed validate POST /v1/services answered 400: serviceDetails.runtime"
+
+run build-failed flask-hello-world --guide --keep
+expect "--guide --keep leaves the failed service without Blueprint wording" 1 \
+  "flask-hello-world failed build" "cleanup: kept for triage, delete by hand: srv-guide"
+if printf '%s' "$calls" | grep -q DELETE; then
+  echo "FAIL: --guide --keep deleted something: $calls" >&2
+  fails=$((fails + 1))
+fi
+
+# Refusals of rows lacking required settings (no API call is made).
+for case_line in \
+  'unknown-repo||no guide settings recorded for unknown-repo' \
+  'missing-type|{"runtime":"node"}|missing or invalid type' \
+  'static-no-publish|{"type":"static_site","buildCommand":"npm run build"}|static_site guide row requires publishPath' \
+  'static-with-runtime|{"type":"static_site","publishPath":"dist","runtime":"node"}|static_site guide row cannot set runtime' \
+  'web-no-runtime|{"type":"web_service","plan":"starter","buildCommand":"a","startCommand":"b"}|web_service guide row requires runtime' \
+  'web-no-plan|{"type":"web_service","runtime":"docker"}|web_service guide row requires plan' \
+  'native-no-start|{"type":"web_service","runtime":"rust","plan":"starter","buildCommand":"cargo build"}|native web_service guide row requires buildCommand and startCommand' \
+  'native-no-build|{"type":"web_service","runtime":"rust","plan":"starter","startCommand":"cargo run"}|native web_service guide row requires buildCommand and startCommand' \
+  'cron-no-schedule|{"type":"cron_job","runtime":"ruby","plan":"starter","buildCommand":"bundle install","startCommand":"ruby main.rb"}|cron_job guide row requires schedule'; do
+  IFS='|' read -r label spec want_err <<<"$case_line"
+  GUIDE_SPEC="$spec" run live "$label" --guide
+  expect "guide refusal ($label)" 2 "error: " "$want_err"
+  if [ -n "$calls" ]; then
+    echo "FAIL: guide refusal ($label) made API calls: $calls" >&2
+    fails=$((fails + 1))
+  fi
+done
+
+run guide-db-leak fathom-analytics --guide
+expect "a companion DB password echoed in an app log is masked" 1 \
+  "fathom-analytics failed deploy render-examples-live-fathom-analytics (update_failed): Error: password authentication failed for [value]"
+no_value_in_output "a failed companion run never prints the DB password" bex-db-secret-9999
+
+run guide-web flask-hello-world --guide --value web:FOO=bar
+expect "--guide refuses --value" 2 "error: --guide cannot be combined with --value or --values"
 
 [ "$fails" -eq 0 ] || exit 1
