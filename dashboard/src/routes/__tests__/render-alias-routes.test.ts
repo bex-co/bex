@@ -41,6 +41,8 @@ describe("Render dashboard-route aliases", () => {
     ["/billing/$first/$"],
     ["/login"],
     ["/register"],
+    ["/jules"],
+    ["/services/"],
     ["/new/database"],
     ["/new/redis"],
     ["/new/project"],
@@ -48,7 +50,7 @@ describe("Render dashboard-route aliases", () => {
     expect(topLevel.find((route) => route.fullPath === fullPath)).toBeDefined();
   });
 
-  it("keeps the root 404 catch-all for unknown segments", () => {
+  it("keeps the root catch-all for unknown segments", () => {
     expect(topLevel.find((route) => route.fullPath === "/$")).toBeDefined();
   });
 

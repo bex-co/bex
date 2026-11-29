@@ -13,7 +13,7 @@ src/
 │   ├── services.$serviceId.tsx            # service-detail shell + tab nav, with child tabs:
 │   │     services.$serviceId.{index,env,logs,metrics,compute,settings}.tsx
 │   ├── settings.tsx        # account settings (Kratos settings flow)
-│   └── $.tsx               # catch-all 404
+│   └── $.tsx               # catch-all home page fallback (Render parity, w3/146)
 ├── features/auth/          # login/registration/recovery/settings pages + shared page shell
 ├── features/onboarding/     # payment wall page + `EmailVerificationGate` / `PaymentSetupGate` (root walls) + their pure decisions
 ├── features/services/       # service list + detail tabs (overview/env/compute/settings), lifecycle actions

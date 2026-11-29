@@ -13,6 +13,8 @@ import { Route as VerificationRoute } from "@/routes/auth.verification";
 import { Route as BlueprintsRoute } from "@/routes/blueprints";
 import { Route as EnvGroupsRoute } from "@/routes/env-groups";
 import { Route as IndexRoute } from "@/routes/index";
+import { Route as ServicesIndexRoute } from "@/routes/services.index";
+import { Route as SplatRoute } from "@/routes/$";
 import { Route as NewKeyValueRoute } from "@/routes/new.redis";
 import { Route as NewDatabaseRoute } from "@/routes/new.database";
 import { Route as NewWorkspaceRoute } from "@/routes/new.workspace";
@@ -142,6 +144,14 @@ const staticRouteCases: Array<
     "环境组",
   ],
   ["Overview", IndexRoute, { search: {} }, "Overview", "概览"],
+  [
+    "Overview (/services)",
+    ServicesIndexRoute,
+    { search: {} },
+    "Overview",
+    "概览",
+  ],
+  ["Overview (/*)", SplatRoute, { search: {} }, "Overview", "概览"],
   [
     "new project",
     IndexRoute,

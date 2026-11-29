@@ -138,7 +138,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | Render URL | bex | Disposition | Pointer |
 | --- | --- | --- | --- |
 | `/` | `/` | matched | the projects home, `routes/index.tsx` |
-| `/*` | `/$` → bex's not-found page | gap | Render draws its home page for any path it does not route: `w3/146` |
+| `/*` | `/$` → bex's home page | matched | `routes/$.tsx` draws the overview (`HomePage`) with the URL kept, as Render's `*` route does (w3/146); dead resource links keep w3/m706's not-found page |
 | `/:param/:param` | the service aliases → `/services/$serviceId` | matched | w5/m39 aliases for `web`, `worker`, `pserv`, `static`, `cron` (`common/lib/render-alias.ts`) |
 | `/:param/:param/definitions/*` | — | non-goal | a workflow's sidebar pattern; DO_NOT_DO: workflows & tasks |
 | `/:param/:param/deploys` | the service aliases → `/services/$serviceId/deploys` | matched | w5/m39 aliases (`common/lib/render-alias.ts`) |
@@ -245,7 +245,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/i/:param/view/*` | — | gap | Render's invoice, usage and upcoming-invoice pages: `w3/149` |
 | `/integrations/*` | — | non-goal | DO_NOT_DO: external log and metric drains |
 | `/invites` | — | n/a | Render's referral program (Invite a friend): growth marketing, not a product surface |
-| `/jules` | — | gap | Render sends it to `/u/settings#api-keys`: `w3/146` |
+| `/jules` | `/jules` → `/settings#api-keys` | matched | `routes/jules.tsx` sends `/jules` to the API Keys card, as Render sends it to `/u/settings#api-keys` (w3/146) |
 | `/login` | `/login` → `/auth/login` | matched | w1/m45; query and hash kept |
 | `/login-again` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
 | `/login-as` | — | n/a | Render's staff impersonation |
@@ -374,7 +374,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/sandbox-group/new` | `sandbox-group.$` → `/?new=sandbox-group`, the create dialog | partial | w3/m705: the dialog bex's New menu opens; Render's New Sandbox Group page: `w3/156` |
 | `/select-plan` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
 | `/select-repo` | — | gap | Render's repository picker that starts a create: `w3/148` |
-| `/services` | — | gap | Render draws its home page at `/services`: `w3/146` |
+| `/services` | `/services` → bex's home page | matched | `routes/services.index.tsx` draws the overview (`HomePage`) with the URL kept, as Render's `/services` route does (w3/146) |
 | `/settings` | `/settings` | matched | w1/m45 |
 | `/settings/spend-limit` | `settings_.spend-limit` → `/workspace/settings#build-pipeline` | matched | w3/m705: Render's `AccountSpendLimitRedirect` sends a team's owner to its workspace settings' `#build-pipeline` |
 | `/signup-survey` | — | flagged | Render's sign-up survey, `signup_survey_oct_2026` |

@@ -49,7 +49,12 @@ export const ROUTE_SKELETON_MANIFEST = {
     shape: "overview",
     regions: ["page-header", "projects", "resources"],
   },
-  "/$": { kind: "not-found", owner: "routes/$.tsx" },
+  "/$": {
+    kind: "render",
+    owner: "routes/$.tsx",
+    shape: "overview",
+    regions: ["page-header", "projects", "resources"],
+  },
   "/router": {
     kind: "render",
     owner: "routes/router.tsx",
@@ -173,6 +178,11 @@ export const ROUTE_SKELETON_MANIFEST = {
     owner: "routes/invite.tsx",
     shape: "invite",
     regions: ["opening"],
+  },
+  "/jules": {
+    kind: "redirect",
+    owner: "routes/jules.tsx",
+    destination: "/settings#api-keys",
   },
   "/deploy": {
     kind: "redirect",
@@ -638,6 +648,12 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "redirect",
     owner: "routes/r.$.tsx",
     destination: "canonical datastore route",
+  },
+  "/services/": {
+    kind: "render",
+    owner: "routes/services.index.tsx",
+    shape: "overview",
+    regions: ["page-header", "projects", "resources"],
   },
   "/services/$serviceId": {
     kind: "render",

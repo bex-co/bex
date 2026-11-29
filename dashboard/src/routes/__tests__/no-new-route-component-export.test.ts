@@ -30,7 +30,6 @@ const ALLOWLIST = new Set<string>([
   "blueprints.tsx BlueprintsPage",
   "env-groups_.$groupId.tsx EnvGroupDetailPage",
   "env-groups.tsx EnvGroupsPage",
-  "index.tsx HomePage",
   "new.workspace.tsx NewWorkspacePage",
   "project.$projectId.settings.tsx ProjectSettingsPage",
   "services.$serviceId.env.tsx ServiceEnvPage",

@@ -33,7 +33,7 @@ describe("page frame invariant", () => {
 
   it("titles list, settings and create pages with PageHeader", () => {
     const framed = [
-      "routes/index.tsx",
+      "features/projects/pages/home-page.tsx",
       "routes/webhooks.tsx",
       "routes/notifications.tsx",
       "routes/env-groups.tsx",

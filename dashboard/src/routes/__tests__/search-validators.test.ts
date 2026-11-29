@@ -10,6 +10,8 @@ import { Route as OrganizationWorkspacesRoute } from "../org.$orgId.workspaces";
 import { Route as DatabaseLogsRoute } from "../databases.$databaseId.logs";
 import { Route as DatabaseMetricsRoute } from "../databases.$databaseId.metrics";
 import { Route as IndexRoute } from "../index";
+import { Route as ServicesIndexRoute } from "../services.index";
+import { Route as SplatRoute } from "../$";
 import { Route as KeyValueIndexRoute } from "../keyvalue.$keyValueId.index";
 import { Route as KeyValueLogsRoute } from "../keyvalue.$keyValueId.logs";
 import { Route as KeyValueMetricsRoute } from "../keyvalue.$keyValueId.metrics";
@@ -202,6 +204,18 @@ describe.each([
   [
     "/",
     IndexRoute,
+    { new: "bogus", environmentId: "evm-1" },
+    { new: undefined, environmentId: undefined },
+  ],
+  [
+    "/services/",
+    ServicesIndexRoute,
+    { new: "bogus", environmentId: "evm-1" },
+    { new: undefined, environmentId: undefined },
+  ],
+  [
+    "/$",
+    SplatRoute,
     { new: "bogus", environmentId: "evm-1" },
     { new: undefined, environmentId: undefined },
   ],

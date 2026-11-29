@@ -18,6 +18,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
   readonly string[]
 > = {
   content: [
+    "$.tsx",
     "_serviceCreate.cron.new.tsx",
     "_serviceCreate.pserv.new.tsx",
     "_serviceCreate.static.new.tsx",
@@ -113,6 +114,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "services.$serviceId.runs.tsx",
     "services.$serviceId.settings.tsx",
     "services.$serviceId.shell.tsx",
+    "services.index.tsx",
     "settings.tsx",
     "setup.payment.tsx",
     "static.$serviceId.deploys.index.tsx",
@@ -163,6 +165,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "deploy.tsx",
     "env-group.$.tsx",
     "env-groups_.new.tsx",
+    "jules.tsx",
     "keyvalue.$keyValueId.$.tsx",
     "keyvalue.new.tsx",
     "legal.agent-models.tsx",
@@ -198,7 +201,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "worker.$.tsx",
   ],
   "non-html": ["api.connected-agents.tsx", "api.sessions.tsx", "healthz.tsx"],
-  fallback: ["$.tsx", "__root.tsx"],
+  fallback: ["__root.tsx"],
 };
 
 export const CLASSIFIED_ROUTE_FILES =

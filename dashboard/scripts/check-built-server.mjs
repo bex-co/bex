@@ -117,8 +117,15 @@ test("a missing asset answers 404 no-store, never the HTML shell", async () => {
 });
 
 test("a page stays private and revalidated", async () => {
-  const res = await head("/does-not-exist-page");
+  const res = await head("/auth/error");
+  assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "private, no-cache");
+});
+
+test("an unrouted path opens the home fallback (redirecting unauthenticated visitors to login)", async () => {
+  const res = await head("/does-not-exist-page");
+  assert.equal(res.status, 307);
+  assert.match(res.headers.get("location") ?? "", /^\/auth\/login\?/);
 });
 
 test("the association documents keep their public lifetime", async () => {

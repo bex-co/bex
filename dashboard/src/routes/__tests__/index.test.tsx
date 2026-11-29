@@ -8,7 +8,10 @@ import {
   createRoute,
   createMemoryHistory,
 } from "@tanstack/react-router";
-import { HomePage, Route } from "../index";
+import { HomePage } from "@/features/projects/pages/home-page";
+import { Route } from "../index";
+import { Route as ServicesIndexRoute } from "../services.index";
+import { Route as SplatRoute } from "../$";
 import { OverviewPageSkeleton } from "@/common/components/route-skeletons";
 import type { ServiceView } from "@/features/services/types";
 import type { DatabaseView } from "@/features/databases/types";
@@ -901,5 +904,159 @@ describe("URL-owned create dialogs (w1/m45)", () => {
     expect(within(dialog).getByLabelText("Name")).toHaveValue(
       "Friendly project",
     );
+  });
+});
+
+// w3/146: Render's root router table mounts its home page component on `*`
+// and `/services` alongside `/`, keeping the URL in place.
+describe("Render home fallbacks (/services and /*, w3/146)", () => {
+  function renderFallbackHome(initialPath: string) {
+    const rootRoute = createRootRoute();
+    const indexRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/",
+      component: HomePage,
+      validateSearch: Route.options.validateSearch,
+    });
+    const servicesIndexRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/services/",
+      component: HomePage,
+      validateSearch: ServicesIndexRoute.options.validateSearch,
+    });
+    const splatRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/$",
+      component: HomePage,
+      validateSearch: SplatRoute.options.validateSearch,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([
+        indexRoute,
+        servicesIndexRoute,
+        splatRoute,
+      ]),
+      history: createMemoryHistory({ initialEntries: [initialPath] }),
+      context: { client: {} as never, session: null },
+    });
+    return { ...render(<RouterProvider router={router} />), router };
+  }
+
+  function renderFallbackBeforeLoad(
+    initialPath: string,
+    authenticated: boolean,
+  ) {
+    const rootRoute = createRootRoute();
+    const servicesIndexRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/services/",
+      component: () => <p>Home rendered</p>,
+      validateSearch: ServicesIndexRoute.options.validateSearch,
+      beforeLoad: (ctx) =>
+        ServicesIndexRoute.options.beforeLoad?.(ctx as never),
+    });
+    const splatRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/$",
+      component: () => <p>Home rendered</p>,
+      validateSearch: SplatRoute.options.validateSearch,
+      beforeLoad: (ctx) => SplatRoute.options.beforeLoad?.(ctx as never),
+    });
+    const loginRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/auth/login",
+      component: () => <p>Login destination</p>,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([
+        servicesIndexRoute,
+        splatRoute,
+        loginRoute,
+      ]),
+      history: createMemoryHistory({ initialEntries: [initialPath] }),
+      context: {
+        client: {} as never,
+        session: authenticated ? ({ id: "sess-1" } as never) : null,
+      },
+    });
+    return { ...render(<RouterProvider router={router} />), router };
+  }
+
+  it.each([
+    ["/services", "/services"],
+    ["/no-such-page", "/no-such-page"],
+    ["/no-such-page/deep", "/no-such-page/deep"],
+  ])(
+    "draws the home page for %s while keeping the URL",
+    async (initialPath, expectedPathname) => {
+      servicesState.services = [svc({ id: "hello-go", name: "hello-go" })];
+      const { router } = renderFallbackHome(initialPath);
+
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "Overview" }),
+      ).toBeInTheDocument();
+      expect(await screen.findByText("hello-go")).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe(expectedPathname);
+      expect(screen.queryByText("404")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(["/services", "/no-such-page"])(
+    "opens and closes the New Project dialog on %s without changing pathname",
+    async (initialPath) => {
+      const user = userEvent.setup();
+      const { router } = renderFallbackHome(initialPath);
+
+      const heading = await screen.findByRole("heading", {
+        level: 1,
+        name: "Overview",
+      });
+      await user.click(
+        within(heading.closest<HTMLElement>("[data-page-header]")!).getByRole(
+          "button",
+          { name: "New" },
+        ),
+      );
+      await user.click(
+        await screen.findByRole("menuitem", { name: "New Project" }),
+      );
+
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe(initialPath);
+      expect(router.state.location.search).toEqual({ new: "project" });
+
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+      expect(router.state.location.pathname).toBe(initialPath);
+      expect(router.state.location.search).toEqual({});
+    },
+  );
+
+  it.each(["/services", "/no-such-page"])(
+    "requires authentication on %s and preserves next",
+    async (initialPath) => {
+      const { router } = renderFallbackBeforeLoad(initialPath, false);
+
+      expect(await screen.findByText("Login destination")).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe("/auth/login");
+      expect(router.state.location.search).toMatchObject({ next: initialPath });
+    },
+  );
+
+  it.each(["/services", "/no-such-page"])(
+    "admits an authenticated visitor on %s without redirecting",
+    async (initialPath) => {
+      const { router } = renderFallbackBeforeLoad(initialPath, true);
+
+      expect(await screen.findByText("Home rendered")).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe(initialPath);
+    },
+  );
+
+  it("mounts both /services/ and /$ inside dashboard chrome", () => {
+    expect(ServicesIndexRoute.options.staticData).toEqual({ chrome: true });
+    expect(SplatRoute.options.staticData).toEqual({ chrome: true });
   });
 });
