@@ -206,7 +206,7 @@ func pingUpstream(t *testing.T, password string) string {
 					}
 					reply := "+PONG\r\n"
 					if strings.Contains(string(buf[:n]), "INFO") {
-						reply = "$20\r\nconnected_clients:1\r\n\r\n"
+						reply = "$21\r\nconnected_clients:1\r\n\r\n"
 					}
 					if _, err := io.WriteString(conn, reply); err != nil {
 						return
@@ -260,7 +260,7 @@ func ping(t *testing.T, conn net.Conn) {
 func awaitClosed(t *testing.T, addr string) {
 	t.Helper()
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		conn, err := net.Dial("tcp", addr)
+		conn, err := net.DialTimeout("tcp", addr, time.Second)
 		if err != nil {
 			return
 		}
@@ -280,16 +280,19 @@ func awaitEOF(t *testing.T, conn net.Conn, within time.Duration) {
 	}
 }
 
-// With BEX_KV_DRAIN_SECONDS the drain trigger closes both listeners, while a
-// held stream keeps being served until the deadline, when run returns.
+// With BEX_KV_DRAIN_SECONDS the drain trigger closes all three listeners, while
+// a held stream keeps being served until the deadline, when run returns.
 func TestRunDrainsUntilTheDeadline(t *testing.T) {
-	const password = "secret"
+	const (
+		password      = "secret"
+		drainDeadline = 3 * time.Second
+	)
 	upstream := pingUpstream(t, password)
 	addr, tlsAddr, refusalAddr := freeAddr(t), freeAddr(t), freeAddr(t)
 	certFile, keyFile, _ := writeCertificate(t)
 	env := map[string]string{
 		"BEX_KV_UPSTREAM_ADDR": upstream, "VALKEY_PASSWORD": password, "BEX_KV_INTERNAL_ADDR": addr,
-		"BEX_KV_TLS_ADDR": tlsAddr, "BEX_KV_TLS_UPSTREAM_ADDR": "127.0.0.1:1", "BEX_KV_DRAIN_SECONDS": "1",
+		"BEX_KV_TLS_ADDR": tlsAddr, "BEX_KV_TLS_UPSTREAM_ADDR": "127.0.0.1:1", "BEX_KV_DRAIN_SECONDS": "3",
 		"BEX_KV_ALLOWLIST_REFUSAL_ADDR": refusalAddr, "BEX_KV_TLS_CERT_FILE": certFile, "BEX_KV_TLS_KEY_FILE": keyFile,
 	}
 	drain := make(chan struct{})
@@ -307,11 +310,11 @@ func TestRunDrainsUntilTheDeadline(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(drainDeadline + 3*time.Second):
 		t.Fatal("run did not return at the drain's deadline")
 	}
-	if elapsed := time.Since(began); elapsed < time.Second {
-		t.Fatalf("run returned %v after the drain began, before its 1s deadline", elapsed)
+	if elapsed := time.Since(began); elapsed < drainDeadline {
+		t.Fatalf("run returned %v after the drain began, before its %v deadline", elapsed, drainDeadline)
 	}
 	awaitEOF(t, held, time.Second)
 }
