@@ -755,3 +755,106 @@ spec:
             # the classified kube-apiserver backend port after DNAT.
             - port: "6443"
               protocol: TCP
+---
+# Egress-routed external image-pull CONNECT proxy ingress (w4/m717,
+# docs/ADR125-stable-tenant-egress.md D12). Excluded from bex-system's broad
+# deny-tenant-ingress allow so ONLY the exact callers may reach TCP 3128:
+#   - host / remote-node (tenant-node containerd via NodePort 30501 + kubelet probes),
+#   - bex-controller-manager (operator pre-rollout and periodic image checks),
+#   - bex-api (GraphQL isDeployableImage pre-create check).
+# Tenant pods, sandboxes, Traefik, monitoring, and every other bex-system pod
+# stay default-denied.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: image-pull-proxy-ingress
+  namespace: bex-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app.bex.co/component: image-pull-proxy
+  ingress:
+    - fromEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "3128"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: bex-system
+            k8s:io.cilium.k8s.policy.serviceaccount: bex-controller-manager
+            k8s:control-plane: controller-manager
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: bex-system
+            k8s:io.cilium.k8s.policy.serviceaccount: bex-api
+            k8s:app.kubernetes.io/name: bex-api
+      toPorts:
+        - ports:
+            - port: "3128"
+              protocol: TCP
+---
+# Egress-routed external image-pull CONNECT proxy egress (w4/m717,
+# docs/ADR125-stable-tenant-egress.md D12). Defense-in-depth beneath the
+# proxy's own dial-time netutil.SafeDialContext SSRF guard: default-deny all
+# egress except cluster DNS (:53) and public non-reserved IPv4 TCP :443, with
+# explicit egressDeny on nodes, kube-apiserver, link-local metadata, and
+# private/CGNAT CIDRs on TCP 443.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: image-pull-proxy-egress
+  namespace: bex-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app.bex.co/component: image-pull-proxy
+  enableDefaultDeny:
+    egress: true
+  egressDeny:
+    - toEntities:
+        - host
+        - remote-node
+        - kube-apiserver
+    - toCIDR:
+        - 169.254.0.0/16
+        - fe80::/10
+    - toCIDR:
+        - 10.0.0.0/8
+        - 100.64.0.0/10
+        - 127.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - fc00::/7
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            - 0.0.0.0/8
+            - 10.0.0.0/8
+            - 100.64.0.0/10
+            - 127.0.0.0/8
+            - 169.254.0.0/16
+            - 172.16.0.0/12
+            - 192.0.0.0/24
+            - 192.168.0.0/16
+            - 198.18.0.0/15
+            - 224.0.0.0/4
+            - 240.0.0.0/4
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

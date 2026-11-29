@@ -323,6 +323,15 @@ else
   fails=$((fails + 1))
 fi
 
+# ── RED (w4/m717): tenant image-pull proxy activator and platform isolation ──
+d="$(fixture image-proxy-dropped)"
+yq -i '(select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-tenant-0") | .spec.template.spec.preKubeadmCommands) |= map(select(test("bex-image-proxy-activate") | not))' "$d/cluster.yaml"
+assert "tenant bootstrap without non-blocking image-proxy activator" 1 "$d" "KubeadmConfigTemplate/bex-tenant-0 must start bex-image-proxy-activate.service with --no-block"
+
+d="$(fixture image-proxy-on-platform)"
+yq -i '(select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-platform") | .spec.template.spec.preKubeadmCommands) += ["systemctl start --no-block bex-image-proxy-activate.service"]' "$d/cluster.yaml"
+assert "platform template must not depend on tenant image-pull proxy" 1 "$d" "KubeadmConfigTemplate/bex-platform must NOT depend on the tenant image-pull proxy"
+
 # ── GREEN: the real tree, with no overrides at all ───────────────────────────
 if "$SCRIPT" >/dev/null 2>&1; then
   echo "ok: real tree passes end-to-end"

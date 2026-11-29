@@ -454,6 +454,14 @@ func setupAppReconciler(
 		setupLog.Error(err, "refusing to start with an incomplete S3 build cache")
 		os.Exit(1)
 	}
+	extRegistryClient, err := boundedhttp.NewExternalRegistryClient(
+		boundedhttp.RequestTimeout,
+		os.Getenv("BEX_IMAGE_REGISTRY_PROXY_URL"),
+	)
+	if err != nil {
+		setupLog.Error(err, "invalid BEX_IMAGE_REGISTRY_PROXY_URL; refusing startup")
+		os.Exit(1)
+	}
 	appReconciler := &controller.AppReconciler{
 		PortScanner: portscan.Dialer{},
 		// Each pod's listeners come from the reader on its node (w6/m530,
@@ -541,8 +549,11 @@ func setupAppReconciler(
 		RenderV1UserNamespaces: controller.ParseWorkspaceSet(os.Getenv("BEX_RENDER_V1_USER_NAMESPACES")),
 		// w4/m671: how often a running image service's image is checked.
 		ImageCheckInterval: imageCheckInterval(),
-		// w4/754: bounded registry client for image metadata and size checks.
+		// w4/754: bounded registry client for internal Zot reads and finalization.
 		HTTPClient: boundedhttp.Shared,
+		// w4/m717 (ADR125 D12): external OCI registry metadata/availability
+		// reads tunnel through BEX_IMAGE_REGISTRY_PROXY_URL when set.
+		ExternalRegistryHTTPClient: extRegistryClient,
 	}
 	// Build-namespace pull credential for build-plane Jobs (the static-site publish
 	// Job) that pull the just-built tenant image from Zot. The per-App/shared tenant

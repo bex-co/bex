@@ -112,6 +112,20 @@ patches:
       metadata:
         name: opensandbox-controller-egress
       $patch: delete
+  - patch: |-
+      apiVersion: cilium.io/v2
+      kind: CiliumNetworkPolicy
+      metadata:
+        name: image-pull-proxy-ingress
+        namespace: bex-system
+      $patch: delete
+  - patch: |-
+      apiVersion: cilium.io/v2
+      kind: CiliumNetworkPolicy
+      metadata:
+        name: image-pull-proxy-egress
+        namespace: bex-system
+      $patch: delete
   # The CAPD mock has neither Cilium nor the runsc-backed sandbox pool. Keep
   # installing the OpenSandbox CRDs/controller for API tests, but do not deploy
   # the production lifecycle server or advertise a RuntimeClass with no handler.

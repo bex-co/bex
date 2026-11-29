@@ -17,17 +17,23 @@
 package main
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha1" //nolint:gosec // WebSocket's wire protocol requires SHA-1.
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -35,7 +41,9 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -80,6 +88,12 @@ func main() {
 		err = serveSourceEcho(argument(os.Args[2:], 0, ":18001"))
 	case "source-client":
 		err = runSourceClient(os.Args[2:])
+	case "gen-cert":
+		err = runGenCert(os.Args[2:])
+	case "private-registry":
+		err = servePrivateRegistry(os.Args[2:])
+	case "registry-check":
+		err = runRegistryCheck(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown mode %q", os.Args[1])
 	}
@@ -609,4 +623,298 @@ func readSource(addr string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(line), nil
+}
+
+// runGenCert writes a self-signed CA cert plus leaf cert/key valid for ipSAN
+// (and optional DNS SANs): `gen-cert <ip> <out-dir>`.
+func runGenCert(args []string) error {
+	if len(args) < 2 {
+		return errors.New("usage: egress-fixture gen-cert <ip> <out-dir>")
+	}
+	ip := net.ParseIP(args[0])
+	if ip == nil {
+		return fmt.Errorf("invalid IP SAN %q", args[0])
+	}
+	outDir := args[1]
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	caSerial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
+	if err != nil {
+		return err
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber:          caSerial,
+		Subject:               pkix.Name{CommonName: "egress-matrix-registry-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		return err
+	}
+
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	leafSerial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
+	if err != nil {
+		return err
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: leafSerial,
+		Subject:      pkix.Name{CommonName: args[0]},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{ip},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caTmpl, &leafKey.PublicKey, caKey)
+	if err != nil {
+		return err
+	}
+	leafKeyDER, err := x509.MarshalECPrivateKey(leafKey)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(outDir+"/ca.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(outDir+"/server.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(outDir+"/server.key", pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: leafKeyDER}), 0o600)
+}
+
+// servePrivateRegistry serves an HTTPS OCI Distribution v2 registry holding
+// acme/private-app:v1 (built dynamically from this binary so pulled pods run
+// cleanly on either arm64 or amd64). Every request must arrive from allowIP
+// AND carry the expected Basic credential; every allow/deny logs the observed
+// peer IP so verify-egress-gateway.sh can assert exact source IPs and ADR022
+// credential isolation.
+//
+// Usage: private-registry <addr> <allow-ip> <user:pass> <cert-file> <key-file>
+func servePrivateRegistry(args []string) error {
+	if len(args) < 5 {
+		return errors.New("usage: egress-fixture private-registry <addr> <allow-ip> <user:pass> <cert-file> <key-file>")
+	}
+	addr, allowIP, wantCred, certFile, keyFile := args[0], args[1], args[2], args[3], args[4]
+	wantUser, wantPass, ok := strings.Cut(wantCred, ":")
+	if !ok || wantUser == "" {
+		return errors.New("credential must be user:pass")
+	}
+
+	layerBytes, diffID, err := buildFixtureLayer()
+	if err != nil {
+		return fmt.Errorf("build fixture layer: %w", err)
+	}
+	layerDigest := sha256Digest(layerBytes)
+
+	cfgObj := map[string]any{
+		"architecture": runtime.GOARCH,
+		"os":           "linux",
+		"config": map[string]any{
+			"Entrypoint": []string{"/egress-fixture"},
+		},
+		"rootfs": map[string]any{
+			"type":     "layers",
+			"diff_ids": []string{diffID},
+		},
+	}
+	cfgBytes, err := json.Marshal(cfgObj)
+	if err != nil {
+		return err
+	}
+	cfgDigest := sha256Digest(cfgBytes)
+
+	manifestObj := map[string]any{
+		"schemaVersion": 2,
+		"mediaType":     "application/vnd.oci.image.manifest.v1+json",
+		"config": map[string]any{
+			"mediaType": "application/vnd.oci.image.config.v1+json",
+			"size":      len(cfgBytes),
+			"digest":    cfgDigest,
+		},
+		"layers": []map[string]any{
+			{
+				"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+				"size":      len(layerBytes),
+				"digest":    layerDigest,
+			},
+		},
+	}
+	manifestBytes, err := json.Marshal(manifestObj)
+	if err != nil {
+		return err
+	}
+	manifestDigest := sha256Digest(manifestBytes)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		peerIP, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if peerIP != allowIP {
+			fmt.Printf("DENY_IP %s %s %s\n", peerIP, r.Method, r.URL.Path)
+			http.Error(w, "source IP not in allowlist", http.StatusForbidden)
+			return
+		}
+		user, pass, hasAuth := r.BasicAuth()
+		if !hasAuth {
+			fmt.Printf("CHALLENGE %s %s %s\n", peerIP, r.Method, r.URL.Path)
+			w.Header().Set("WWW-Authenticate", `Basic realm="egress-matrix"`)
+			w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		if user != wantUser || pass != wantPass {
+			fmt.Printf("DENY_AUTH %s %s %s\n", peerIP, r.Method, r.URL.Path)
+			http.Error(w, "invalid credentials", http.StatusForbidden)
+			return
+		}
+		fmt.Printf("ALLOW %s %s %s\n", peerIP, r.Method, r.URL.Path)
+		w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
+
+		switch r.URL.Path {
+		case "/v2/":
+			w.WriteHeader(http.StatusOK)
+		case "/v2/acme/private-app/manifests/v1", "/v2/acme/private-app/manifests/" + manifestDigest:
+			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+			w.Header().Set("Docker-Content-Digest", manifestDigest)
+			w.Header().Set("Content-Length", strconv.Itoa(len(manifestBytes)))
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(manifestBytes)
+			}
+		case "/v2/acme/private-app/blobs/" + cfgDigest:
+			w.Header().Set("Content-Type", "application/vnd.oci.image.config.v1+json")
+			w.Header().Set("Docker-Content-Digest", cfgDigest)
+			w.Header().Set("Content-Length", strconv.Itoa(len(cfgBytes)))
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(cfgBytes)
+			}
+		case "/v2/acme/private-app/blobs/" + layerDigest:
+			w.Header().Set("Content-Type", "application/vnd.oci.image.layer.v1.tar+gzip")
+			w.Header().Set("Docker-Content-Digest", layerDigest)
+			w.Header().Set("Content-Length", strconv.Itoa(len(layerBytes)))
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(layerBytes)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("READY %s manifest=%s\n", addr, manifestDigest)
+	return srv.ServeTLS(ln, "", "")
+}
+
+func buildFixtureLayer() (gzipBytes []byte, diffID string, err error) {
+	exePath, err := os.Executable()
+	if err != nil {
+		return nil, "", err
+	}
+	exeBytes, err := os.ReadFile(exePath)
+	if err != nil {
+		return nil, "", err
+	}
+	var tarBuf bytes.Buffer
+	tw := tar.NewWriter(&tarBuf)
+	if err := tw.WriteHeader(&tar.Header{
+		Name: "egress-fixture",
+		Mode: 0o755,
+		Size: int64(len(exeBytes)),
+	}); err != nil {
+		return nil, "", err
+	}
+	if _, err := tw.Write(exeBytes); err != nil {
+		return nil, "", err
+	}
+	if err := tw.Close(); err != nil {
+		return nil, "", err
+	}
+	diffID = sha256Digest(tarBuf.Bytes())
+	var gzBuf bytes.Buffer
+	gw := gzip.NewWriter(&gzBuf)
+	if _, err := gw.Write(tarBuf.Bytes()); err != nil {
+		return nil, "", err
+	}
+	if err := gw.Close(); err != nil {
+		return nil, "", err
+	}
+	return gzBuf.Bytes(), diffID, nil
+}
+
+func sha256Digest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// runRegistryCheck performs an HTTPS manifest read against the private
+// registry fixture with optional HTTP CONNECT proxy:
+// `registry-check <url> <user:pass> <ca-file> [proxy-url]`.
+func runRegistryCheck(args []string) error {
+	if len(args) < 3 {
+		return errors.New("usage: egress-fixture registry-check <url> <user:pass> <ca-file> [proxy-url]")
+	}
+	targetURL, cred, caFile := args[0], args[1], args[2]
+	user, pass, ok := strings.Cut(cred, ":")
+	if !ok {
+		return errors.New("credential must be user:pass")
+	}
+	caPEM, err := os.ReadFile(caFile)
+	if err != nil {
+		return err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return errors.New("invalid CA PEM")
+	}
+	tr := &http.Transport{
+		Proxy:           nil,
+		TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+	}
+	if len(args) > 3 && args[3] != "" {
+		proxyURL, err := url.Parse(args[3])
+		if err != nil {
+			return err
+		}
+		tr.Proxy = http.ProxyURL(proxyURL)
+	}
+	client := &http.Client{Transport: tr, Timeout: 10 * time.Second}
+	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
+	if err != nil {
+		return err
+	}
+	req.SetBasicAuth(user, pass)
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("registry answered status %d", resp.StatusCode)
+	}
+	fmt.Printf("ok %d %s\n", resp.StatusCode, resp.Header.Get("Docker-Content-Digest"))
+	return nil
 }

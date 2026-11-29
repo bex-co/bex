@@ -94,6 +94,49 @@ spec:
           owner: root:root
           path: /etc/systemd/system/containerd.service
           permissions: "0744"
+        # w4/m717 (ADR125 D12): route tenant-node containerd external HTTPS
+        # image pulls through bex-image-pull-proxy (NodePort 30501 on 127.0.0.1)
+        # once Cilium's eBPF NodePort reaches a Ready proxy pod. Writing the
+        # drop-in under /run keeps every fresh boot and reboot deadlock-free
+        # while Cilium pulls its own images before kube-proxy replacement is up.
+        - content: |
+            #!/usr/bin/env bash
+            set -euo pipefail
+            PROXY_URL="http://127.0.0.1:30501"
+            NO_PROXY_LIST="127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,zot.bex-registry.svc,zot.local,.svc,.cluster.local"
+            DROPIN="/run/systemd/system/containerd.service.d/30-bex-image-proxy.conf"
+
+            until curl -fsS --connect-timeout 2 --max-time 3 "${PROXY_URL}/readyz" >/dev/null 2>&1; do
+              sleep 0.5
+            done
+
+            mkdir -p /run/systemd/system/containerd.service.d
+            cat >"${DROPIN}" <<EOF
+            [Service]
+            Environment="HTTPS_PROXY=${PROXY_URL}"
+            Environment="NO_PROXY=${NO_PROXY_LIST}"
+            EOF
+            systemctl daemon-reload
+            systemctl restart containerd
+            systemctl show -p Environment containerd | grep -q "HTTPS_PROXY=${PROXY_URL}"
+          owner: root:root
+          path: /usr/local/sbin/bex-image-proxy-activate.sh
+          permissions: "0755"
+        - content: |
+            [Unit]
+            Description=Activate bex egress-routed image-pull proxy for containerd once NodePort 30501 is ready
+            After=containerd.service kubelet.service
+            Wants=containerd.service
+
+            [Service]
+            Type=simple
+            ExecStart=/usr/local/sbin/bex-image-proxy-activate.sh
+
+            [Install]
+            WantedBy=multi-user.target
+          owner: root:root
+          path: /etc/systemd/system/bex-image-proxy-activate.service
+          permissions: "0644"
       joinConfiguration:
         nodeRegistration:
           kubeletExtraArgs:
@@ -176,6 +219,11 @@ spec:
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
         - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16'
         - systemctl enable kubelet
+        # w4/m717 (ADR125 D12): arm the non-blocking proxy activator before
+        # kubeadm join so containerd switches to HTTPS_PROXY=http://127.0.0.1:30501
+        # as soon as Cilium brings up NodePort 30501.
+        - systemctl daemon-reload && systemctl enable bex-image-proxy-activate.service
+        - systemctl start --no-block bex-image-proxy-activate.service
         - echo 'source <(kubectl completion bash)' >>/root/.bashrc
         - echo 'export KUBECONFIG=/etc/kubernetes/admin.conf' >>/root/.bashrc
 ---
@@ -270,6 +318,49 @@ spec:
           owner: root:root
           path: /etc/systemd/system/containerd.service
           permissions: "0744"
+        # w4/m717 (ADR125 D12): route tenant-node containerd external HTTPS
+        # image pulls through bex-image-pull-proxy (NodePort 30501 on 127.0.0.1)
+        # once Cilium's eBPF NodePort reaches a Ready proxy pod. Writing the
+        # drop-in under /run keeps every fresh boot and reboot deadlock-free
+        # while Cilium pulls its own images before kube-proxy replacement is up.
+        - content: |
+            #!/usr/bin/env bash
+            set -euo pipefail
+            PROXY_URL="http://127.0.0.1:30501"
+            NO_PROXY_LIST="127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,zot.bex-registry.svc,zot.local,.svc,.cluster.local"
+            DROPIN="/run/systemd/system/containerd.service.d/30-bex-image-proxy.conf"
+
+            until curl -fsS --connect-timeout 2 --max-time 3 "${PROXY_URL}/readyz" >/dev/null 2>&1; do
+              sleep 0.5
+            done
+
+            mkdir -p /run/systemd/system/containerd.service.d
+            cat >"${DROPIN}" <<EOF
+            [Service]
+            Environment="HTTPS_PROXY=${PROXY_URL}"
+            Environment="NO_PROXY=${NO_PROXY_LIST}"
+            EOF
+            systemctl daemon-reload
+            systemctl restart containerd
+            systemctl show -p Environment containerd | grep -q "HTTPS_PROXY=${PROXY_URL}"
+          owner: root:root
+          path: /usr/local/sbin/bex-image-proxy-activate.sh
+          permissions: "0755"
+        - content: |
+            [Unit]
+            Description=Activate bex egress-routed image-pull proxy for containerd once NodePort 30501 is ready
+            After=containerd.service kubelet.service
+            Wants=containerd.service
+
+            [Service]
+            Type=simple
+            ExecStart=/usr/local/sbin/bex-image-proxy-activate.sh
+
+            [Install]
+            WantedBy=multi-user.target
+          owner: root:root
+          path: /etc/systemd/system/bex-image-proxy-activate.service
+          permissions: "0644"
       joinConfiguration:
         nodeRegistration:
           # The build pools' one divergence from bex-tenant-0: nodes register
@@ -366,6 +457,11 @@ spec:
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
         - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16'
         - systemctl enable kubelet
+        # w4/m717 (ADR125 D12): arm the non-blocking proxy activator before
+        # kubeadm join so containerd switches to HTTPS_PROXY=http://127.0.0.1:30501
+        # as soon as Cilium brings up NodePort 30501.
+        - systemctl daemon-reload && systemctl enable bex-image-proxy-activate.service
+        - systemctl start --no-block bex-image-proxy-activate.service
         - echo 'source <(kubectl completion bash)' >>/root/.bashrc
         - echo 'export KUBECONFIG=/etc/kubernetes/admin.conf' >>/root/.bashrc
 ---
@@ -461,6 +557,49 @@ spec:
           owner: root:root
           path: /etc/systemd/system/containerd.service
           permissions: "0744"
+        # w4/m717 (ADR125 D12): route tenant-node containerd external HTTPS
+        # image pulls through bex-image-pull-proxy (NodePort 30501 on 127.0.0.1)
+        # once Cilium's eBPF NodePort reaches a Ready proxy pod. Writing the
+        # drop-in under /run keeps every fresh boot and reboot deadlock-free
+        # while Cilium pulls its own images before kube-proxy replacement is up.
+        - content: |
+            #!/usr/bin/env bash
+            set -euo pipefail
+            PROXY_URL="http://127.0.0.1:30501"
+            NO_PROXY_LIST="127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,zot.bex-registry.svc,zot.local,.svc,.cluster.local"
+            DROPIN="/run/systemd/system/containerd.service.d/30-bex-image-proxy.conf"
+
+            until curl -fsS --connect-timeout 2 --max-time 3 "${PROXY_URL}/readyz" >/dev/null 2>&1; do
+              sleep 0.5
+            done
+
+            mkdir -p /run/systemd/system/containerd.service.d
+            cat >"${DROPIN}" <<EOF
+            [Service]
+            Environment="HTTPS_PROXY=${PROXY_URL}"
+            Environment="NO_PROXY=${NO_PROXY_LIST}"
+            EOF
+            systemctl daemon-reload
+            systemctl restart containerd
+            systemctl show -p Environment containerd | grep -q "HTTPS_PROXY=${PROXY_URL}"
+          owner: root:root
+          path: /usr/local/sbin/bex-image-proxy-activate.sh
+          permissions: "0755"
+        - content: |
+            [Unit]
+            Description=Activate bex egress-routed image-pull proxy for containerd once NodePort 30501 is ready
+            After=containerd.service kubelet.service
+            Wants=containerd.service
+
+            [Service]
+            Type=simple
+            ExecStart=/usr/local/sbin/bex-image-proxy-activate.sh
+
+            [Install]
+            WantedBy=multi-user.target
+          owner: root:root
+          path: /etc/systemd/system/bex-image-proxy-activate.service
+          permissions: "0644"
       joinConfiguration:
         nodeRegistration:
           # The serving pool's divergence from bex-tenant-0: nodes register with
@@ -557,6 +696,11 @@ spec:
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
         - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16'
         - systemctl enable kubelet
+        # w4/m717 (ADR125 D12): arm the non-blocking proxy activator before
+        # kubeadm join so containerd switches to HTTPS_PROXY=http://127.0.0.1:30501
+        # as soon as Cilium brings up NodePort 30501.
+        - systemctl daemon-reload && systemctl enable bex-image-proxy-activate.service
+        - systemctl start --no-block bex-image-proxy-activate.service
         - echo 'source <(kubectl completion bash)' >>/root/.bashrc
         - echo 'export KUBECONFIG=/etc/kubernetes/admin.conf' >>/root/.bashrc
 ---
@@ -652,6 +796,49 @@ spec:
           owner: root:root
           path: /etc/systemd/system/containerd.service
           permissions: "0744"
+        # w4/m717 (ADR125 D12): route tenant-node containerd external HTTPS
+        # image pulls through bex-image-pull-proxy (NodePort 30501 on 127.0.0.1)
+        # once Cilium's eBPF NodePort reaches a Ready proxy pod. Writing the
+        # drop-in under /run keeps every fresh boot and reboot deadlock-free
+        # while Cilium pulls its own images before kube-proxy replacement is up.
+        - content: |
+            #!/usr/bin/env bash
+            set -euo pipefail
+            PROXY_URL="http://127.0.0.1:30501"
+            NO_PROXY_LIST="127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,zot.bex-registry.svc,zot.local,.svc,.cluster.local"
+            DROPIN="/run/systemd/system/containerd.service.d/30-bex-image-proxy.conf"
+
+            until curl -fsS --connect-timeout 2 --max-time 3 "${PROXY_URL}/readyz" >/dev/null 2>&1; do
+              sleep 0.5
+            done
+
+            mkdir -p /run/systemd/system/containerd.service.d
+            cat >"${DROPIN}" <<EOF
+            [Service]
+            Environment="HTTPS_PROXY=${PROXY_URL}"
+            Environment="NO_PROXY=${NO_PROXY_LIST}"
+            EOF
+            systemctl daemon-reload
+            systemctl restart containerd
+            systemctl show -p Environment containerd | grep -q "HTTPS_PROXY=${PROXY_URL}"
+          owner: root:root
+          path: /usr/local/sbin/bex-image-proxy-activate.sh
+          permissions: "0755"
+        - content: |
+            [Unit]
+            Description=Activate bex egress-routed image-pull proxy for containerd once NodePort 30501 is ready
+            After=containerd.service kubelet.service
+            Wants=containerd.service
+
+            [Service]
+            Type=simple
+            ExecStart=/usr/local/sbin/bex-image-proxy-activate.sh
+
+            [Install]
+            WantedBy=multi-user.target
+          owner: root:root
+          path: /etc/systemd/system/bex-image-proxy-activate.service
+          permissions: "0644"
       joinConfiguration:
         nodeRegistration:
           # The serving pool's divergence from bex-tenant-0: nodes register with
@@ -748,6 +935,11 @@ spec:
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
         - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16'
         - systemctl enable kubelet
+        # w4/m717 (ADR125 D12): arm the non-blocking proxy activator before
+        # kubeadm join so containerd switches to HTTPS_PROXY=http://127.0.0.1:30501
+        # as soon as Cilium brings up NodePort 30501.
+        - systemctl daemon-reload && systemctl enable bex-image-proxy-activate.service
+        - systemctl start --no-block bex-image-proxy-activate.service
         - echo 'source <(kubectl completion bash)' >>/root/.bashrc
         - echo 'export KUBECONFIG=/etc/kubernetes/admin.conf' >>/root/.bashrc
 ---

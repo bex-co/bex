@@ -14,6 +14,10 @@ resources:
   # The CAPI pre-drain hook for node rolls (w1/m186). Prod-only: production
   # CAPI manages its own cluster; the local mock keeps it in kind-bex-mgmt.
   - ../drain-guard
+  # TLS-passthrough CONNECT proxy for external OCI registry traffic (w4/m717,
+  # docs/ADR125-stable-tenant-egress.md D12). Prod-only: local CAPD/Calico
+  # clusters have no Cilium egress gateway and dial registries directly.
+  - ../image-pull-proxy
 patches:
   # Tenant Postgres physical backups resolve through the namespaced Barman
   # Cloud ObjectStore, while logical exports and finalizer purge Jobs consume
@@ -174,6 +178,15 @@ patches:
         value:
           name: BEX_HEALTH_PROBE_IMAGE_VOLUME
           value: "true"
+      # w4/m717 (ADR125 D12): route external OCI registry metadata and 6-hourly
+      # availability checks through bex-image-pull-proxy so they leave from the
+      # published outbound IPs alongside tenant-node containerd pulls. Internal
+      # Zot reads stay direct. Prod-only: local/dev clusters stay direct.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_IMAGE_REGISTRY_PROXY_URL
+          value: http://bex-image-pull-proxy.bex-system.svc.cluster.local:3128
   # THE objectgw KILL SWITCH (docs/ADR112-object-storage.md D4,
   # docs/runbooks/objectgw-kill-switch.md). Argo CD syncs production from this
   # overlay with selfHeal, so a `kubectl scale` is reverted within minutes;
@@ -251,6 +264,15 @@ patches:
         value:
           name: BEX_EDGE_IPV4
           value: 49.12.20.236
+      # w4/m717 (ADR125 D12): route GraphQL isDeployableImage external registry
+      # checks through bex-image-pull-proxy so pre-create checks leave from the
+      # same published outbound IPs as operator verification and kubelet pulls.
+      # Prod-only: local/dev clusters stay direct.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_IMAGE_REGISTRY_PROXY_URL
+          value: http://bex-image-pull-proxy.bex-system.svc.cluster.local:3128
       # w2/029: preferred, not required. With 2 replicas + required anti-affinity
       # on 3 platform nodes, every rollout's surge pod (plus the 15s-drain
       # terminating pod it replaces) momentarily needs a 4th node and sat

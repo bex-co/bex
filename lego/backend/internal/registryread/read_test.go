@@ -17,6 +17,8 @@ limitations under the License.
 package registryread
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,6 +29,8 @@ import (
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/random"
+
+	"github.com/bex-co/bex/lego/types/netutil"
 )
 
 // declaredConfig is an image whose manifest declares a config of size bytes,
@@ -126,5 +130,51 @@ func TestManifestCapMatchesManifestReadsOnly(t *testing.T) {
 	hop.Response = &http.Response{Request: req("/v2/acme/app/manifests/1")}
 	if !isManifestRequest(hop) {
 		t.Error("a redirected manifest read escaped the cap")
+	}
+}
+
+func TestNewGuardedTransportUnsetInvalidAndProxy(t *testing.T) {
+	direct, err := NewGuardedTransport("")
+	if err != nil {
+		t.Fatalf("NewGuardedTransport(\"\") = %v", err)
+	}
+	if direct != GuardedTransport {
+		t.Fatal("empty proxy URL must return GuardedTransport unchanged")
+	}
+	for _, bad := range []string{"https://proxy:3128", "http://u:p@proxy:3128", "http://proxy:3128/sub", "://bad"} {
+		if _, err := NewGuardedTransport(bad); err == nil {
+			t.Errorf("NewGuardedTransport(%q) = nil, want error", bad)
+		}
+	}
+
+	var sawConnect string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		sawConnect = r.Host
+		w.Header().Set(netutil.ProxyErrorHeader, netutil.ProxyErrorBlockedAddress)
+		http.Error(w, "blocked", http.StatusForbidden)
+	}))
+	defer proxy.Close()
+
+	tr, err := NewGuardedTransport(proxy.URL)
+	if err != nil {
+		t.Fatalf("NewGuardedTransport(valid) = %v", err)
+	}
+	checker := &Checker{Transport: tr}
+	verdict := checker.Check(context.Background(), "rebound.example.test/acme/app:latest", nil)
+	if verdict.Deployable || verdict.Code != FailureInvalidInputURL {
+		t.Fatalf("blocked proxy verdict = %+v, want FailureInvalidInputURL", verdict)
+	}
+	if sawConnect != "rebound.example.test:443" {
+		t.Fatalf("proxy saw CONNECT %q, want rebound.example.test:443", sawConnect)
+	}
+
+	// Literal private/metadata targets are refused client-side with ErrBlockedAddress.
+	req, _ := http.NewRequest(http.MethodGet, "https://169.254.169.254/v2/", nil)
+	if _, err := tr.RoundTrip(req); !errors.Is(err, netutil.ErrBlockedAddress) {
+		t.Fatalf("metadata target err = %v, want ErrBlockedAddress", err)
 	}
 }

@@ -211,7 +211,7 @@ func (r *AppReconciler) checkServedImage(ctx context.Context, app, holder *appv1
 		if authorization, err = r.externalImageAuthHeader(ctx, holder, host); err != nil {
 			return err
 		}
-		return registry.CheckImageManifest(ctx, r.HTTPClient, host, repo, reference, authorization)
+		return registry.CheckImageManifest(ctx, r.externalRegistryHTTPClient(), host, repo, reference, authorization)
 	})
 	busy, isBusy := errors.AsType[*registryBusyError](err)
 	transient, isTransient := errors.AsType[*registry.TransientError](err)

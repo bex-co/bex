@@ -104,8 +104,14 @@ type Config struct {
 	// what a deploy will resolve. Unset is linux/amd64 (production); the arm64
 	// local cluster sets linux/arm64. Any other value refuses startup.
 	ImagePlatform v1.Platform
-	RouterURL     string
-	RouterSecret  string
+	// BEX_IMAGE_REGISTRY_PROXY_URL is the optional cluster-internal HTTP CONNECT
+	// proxy (http://bex-image-pull-proxy.bex-system.svc.cluster.local:3128 in
+	// production, ADR125 D12, w4/m717) through which isDeployableImage reads
+	// external OCI registries so checks leave from the published outbound IPs.
+	// Unset keeps direct dialing through GuardedTransport.
+	ImageRegistryProxyURL string
+	RouterURL             string
+	RouterSecret          string
 	// BEX_REGION is the explicit platform placement surfaced in Render resource
 	// metadata. Empty is honestly omitted.
 	Region       string
@@ -453,6 +459,11 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 		p.errorf("invalid BEX_IMAGE_PLATFORM: %v", err)
 	} else {
 		cfg.ImagePlatform = platform
+	}
+	if proxyURL, err := netutil.ParseHTTPProxyURL(getenv("BEX_IMAGE_REGISTRY_PROXY_URL")); err != nil {
+		p.errorf("invalid BEX_IMAGE_REGISTRY_PROXY_URL: %v", err)
+	} else if proxyURL != nil {
+		cfg.ImageRegistryProxyURL = proxyURL.String()
 	}
 	cfg.RouterURL = getenv("BEX_ROUTER_URL")
 	cfg.RouterSecret = getenv("BEX_ROUTER_ASSERTION_SECRET")

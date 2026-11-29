@@ -544,10 +544,17 @@ type AppReconciler struct {
 	// "app-<name>" htpasswd user scoped to its image repository, replacing the
 	// shared bex-puller credential. Nil => shared RegistryPullSecret path (w7/m8).
 	PerAppRegistry *registry.Creds
-	// HTTPClient is the bounded shared client used for registry reads and
-	// finalization (cmd/manager/main.go wires boundedhttp.Shared). When nil in
-	// tests, non-image-port services skip the external manifest check (w4/754).
+	// HTTPClient is the bounded shared client used for internal registry (Zot)
+	// reads and finalization (cmd/manager/main.go wires boundedhttp.Shared).
+	// When nil in tests, non-image-port services skip the external manifest
+	// check (w4/754).
 	HTTPClient *http.Client
+	// ExternalRegistryHTTPClient is the bounded client for external OCI
+	// registry metadata and availability reads (ADR125 D12, w4/m717). When set
+	// (BEX_IMAGE_REGISTRY_PROXY_URL in production), external reads tunnel
+	// through bex-image-pull-proxy while internal Zot reads stay direct on
+	// HTTPClient. Nil falls back to HTTPClient.
+	ExternalRegistryHTTPClient *http.Client
 	// ImageCheckInterval is how often the app-image-check controller asks the
 	// registry whether a running image service's image is still served
 	// (BEX_IMAGE_CHECK_INTERVAL, 6 h by default; image_check.go, w4/m671).

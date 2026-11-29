@@ -42,6 +42,22 @@ var GuardedTransport = func() http.RoundTripper {
 	return tr
 }()
 
+// NewGuardedTransport builds the transport for external registry reads
+// (ADR125 D12, w4/m717). An empty proxyRaw returns GuardedTransport unchanged.
+// A non-empty proxyRaw must be a valid http://<host>[:port] URL and tunnels
+// external HTTPS registry requests through it while preserving client-side
+// target guards and ErrBlockedAddress propagation.
+func NewGuardedTransport(proxyRaw string) (http.RoundTripper, error) {
+	proxyURL, err := netutil.ParseHTTPProxyURL(proxyRaw)
+	if err != nil {
+		return nil, err
+	}
+	if proxyURL == nil {
+		return GuardedTransport, nil
+	}
+	return netutil.NewGuardedProxyTransport(nil, proxyURL, 30*time.Second), nil
+}
+
 // A registry's manifest and an image's config are read into bex-api's memory
 // (round 24, S-2: a config declared 400 MB, or -1 with a chunked body, took a
 // 128 MiB bex-api replica down). A config is a few KiB; real manifests are

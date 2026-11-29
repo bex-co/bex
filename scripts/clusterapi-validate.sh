@@ -1072,4 +1072,46 @@ for site in "${image_volume_sites[@]}"; do
   fi
 done
 
+# w4/m717 (ADR125 D12): every tenant pool activates containerd's HTTPS_PROXY
+# (NodePort 30501 -> bex-image-pull-proxy) non-blockingly once Cilium is up,
+# keeping Zot + private CIDRs in NO_PROXY and leaving platform/CP/sandbox pools
+# untouched so the proxy itself has no circular dependency.
+echo "==> $OVERLAY routes tenant-node containerd external pulls via NodePort 30501 without touching platform/CP"
+for tenant_kct in bex-tenant-0 bex-tenant-build bex-tenant-xl bex-tenant-xxl; do
+  proxy_script="$(yq -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$tenant_kct\") | .spec.template.spec.files[] | select(.path == \"/usr/local/sbin/bex-image-proxy-activate.sh\") | .content" "$OVERLAY")"
+  proxy_unit="$(yq -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$tenant_kct\") | .spec.template.spec.files[] | select(.path == \"/etc/systemd/system/bex-image-proxy-activate.service\") | .content" "$OVERLAY")"
+  proxy_prek="$(yq -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$tenant_kct\") | .spec.template.spec.preKubeadmCommands[]" "$OVERLAY")"
+  if ! grep -qF 'PROXY_URL="http://127.0.0.1:30501"' <<<"$proxy_script" \
+    || ! grep -qF 'DROPIN="/run/systemd/system/containerd.service.d/30-bex-image-proxy.conf"' <<<"$proxy_script" \
+    || ! grep -qF 'zot.bex-registry.svc' <<<"$proxy_script" \
+    || ! grep -qF 'zot.local' <<<"$proxy_script" \
+    || ! grep -qF '169.254.0.0/16' <<<"$proxy_script" \
+    || ! grep -qF 'Environment="HTTPS_PROXY=${PROXY_URL}"' <<<"$proxy_script" \
+    || grep -q 'HTTP_PROXY=' <<<"$proxy_script"; then
+    echo "FAIL: KubeadmConfigTemplate/$tenant_kct is missing or drifted in /usr/local/sbin/bex-image-proxy-activate.sh (w4/m717)" >&2
+    fail=1
+  fi
+  if ! grep -qF 'ExecStart=/usr/local/sbin/bex-image-proxy-activate.sh' <<<"$proxy_unit" \
+    || ! grep -qF 'Type=simple' <<<"$proxy_unit"; then
+    echo "FAIL: KubeadmConfigTemplate/$tenant_kct is missing or drifted in bex-image-proxy-activate.service (w4/m717)" >&2
+    fail=1
+  fi
+  if ! grep -qF 'systemctl start --no-block bex-image-proxy-activate.service' <<<"$proxy_prek"; then
+    echo "FAIL: KubeadmConfigTemplate/$tenant_kct must start bex-image-proxy-activate.service with --no-block so fresh node bootstrap never deadlocks (w4/m717)" >&2
+    fail=1
+  fi
+done
+for non_tenant in \
+  "KubeadmConfigTemplate bex-platform $OVERLAY" \
+  "KubeadmControlPlane bex-control-plane $OVERLAY" \
+  "KubeadmConfigTemplate bex-sandbox $SANDBOX_OVERLAY"; do
+  read -r kind name file <<<"$non_tenant"
+  [ -f "$file" ] || continue
+  blob="$(yq -N "select(.kind==\"$kind\" and .metadata.name==\"$name\")" "$file")"
+  if grep -qE 'bex-image-proxy-activate|127\.0\.0\.1:30501' <<<"$blob"; then
+    echo "FAIL: $kind/$name must NOT depend on the tenant image-pull proxy (w4/m717)" >&2
+    fail=1
+  fi
+done
+
 [ "$fail" -eq 0 ] && echo "PASS: CAPH overlay is internally consistent (reviewed snapshot ⟺ no privileged bootstrap downloads)" || { echo "FAIL: see errors above" >&2; exit 1; }

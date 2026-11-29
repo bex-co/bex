@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/http"
 	"sync"
 	"time"
 
@@ -190,12 +191,22 @@ func (r *AppReconciler) registryReads() *registryReadGate {
 	return r.registryReadGate
 }
 
+// externalRegistryHTTPClient returns the client for external OCI registry reads
+// (falling back to HTTPClient when no separate proxy client is configured).
+// Internal Zot reads always use HTTPClient directly.
+func (r *AppReconciler) externalRegistryHTTPClient() *http.Client {
+	if r.ExternalRegistryHTTPClient != nil {
+		return r.ExternalRegistryHTTPClient
+	}
+	return r.HTTPClient
+}
+
 // readExternalImageConfig reads a tenant-named registry's image config through
 // the read gate.
 func (r *AppReconciler) readExternalImageConfig(ctx context.Context, namespace, host, repo, reference, authorization string) (registry.ImageConfig, error) {
 	var metadata registry.ImageConfig
 	err := gatedRegistryRead(ctx, r.registryReads(), host, namespace, func() (err error) {
-		metadata, err = registry.ReadImageConfig(ctx, r.HTTPClient, host, repo, reference, authorization)
+		metadata, err = registry.ReadImageConfig(ctx, r.externalRegistryHTTPClient(), host, repo, reference, authorization)
 		return err
 	})
 	return metadata, err
@@ -206,7 +217,7 @@ func (r *AppReconciler) readExternalImageConfig(ctx context.Context, namespace, 
 func (r *AppReconciler) readExternalImageUser(ctx context.Context, namespace, host, repo, reference, authorization string) (registry.ImageUser, error) {
 	var user registry.ImageUser
 	err := gatedRegistryRead(ctx, r.registryReads(), host, namespace, func() (err error) {
-		user, err = registry.ReadImageUser(ctx, r.HTTPClient, host, repo, reference, authorization)
+		user, err = registry.ReadImageUser(ctx, r.externalRegistryHTTPClient(), host, repo, reference, authorization)
 		return err
 	})
 	return user, err

@@ -41,29 +41,54 @@ var Shared = New(RequestTimeout)
 
 func New(totalTimeout time.Duration) *http.Client {
 	return &http.Client{
-		Transport: &http.Transport{
-			// No ambient proxy (w1/m66 F9): this client's destination policy is
-			// implemented at dial time (below), and ProxyFromEnvironment would hand
-			// the dialer the PROXY's address while the proxy resolved and fetched the
-			// tenant-influenced target — silently bypassing the metadata guard. A
-			// dial-time guard and an ambient proxy are incompatible.
-			Proxy: nil,
-			// SSRF guard (w1/m53): block the cloud-metadata endpoint / link-local
-			// while still permitting the private ClusterIP services this client
-			// legitimately reaches (Zot registry, Prometheus) and loopback — so a
-			// tenant-influenced image host can never steer an operator dial at
-			// 169.254.169.254.
-			DialContext:           netutil.SafeDialContextFunc(2*time.Second, netutil.UnsafeMetadataIP),
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          100,
-			MaxIdleConnsPerHost:   10,
-			IdleConnTimeout:       60 * time.Second,
-			TLSHandshakeTimeout:   2 * time.Second,
-			ResponseHeaderTimeout: 3 * time.Second,
-			ExpectContinueTimeout: time.Second,
-		},
-		Timeout: totalTimeout,
+		Transport: newDirectTransport(),
+		Timeout:   totalTimeout,
 	}
+}
+
+func newDirectTransport() *http.Transport {
+	return &http.Transport{
+		// No ambient proxy (w1/m66 F9): this client's destination policy is
+		// implemented at dial time (below), and ProxyFromEnvironment would hand
+		// the dialer the PROXY's address while the proxy resolved and fetched the
+		// tenant-influenced target — silently bypassing the metadata guard. A
+		// dial-time guard and an ambient proxy are incompatible.
+		Proxy: nil,
+		// SSRF guard (w1/m53): block the cloud-metadata endpoint / link-local
+		// while still permitting the private ClusterIP services this client
+		// legitimately reaches (Zot registry, Prometheus) and loopback — so a
+		// tenant-influenced image host can never steer an operator dial at
+		// 169.254.169.254.
+		DialContext:           netutil.SafeDialContextFunc(2*time.Second, netutil.UnsafeMetadataIP),
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   10,
+		IdleConnTimeout:       60 * time.Second,
+		TLSHandshakeTimeout:   2 * time.Second,
+		ResponseHeaderTimeout: 3 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
+}
+
+// NewExternalRegistryClient builds the bounded HTTP client for external OCI
+// registry reads (ADR125 D12, w4/m717). When proxyRaw is empty it returns
+// New(totalTimeout) so local/dev clusters keep dialing directly with Proxy: nil.
+// When set, proxyRaw must be a valid http://<host>[:port] URL (failing closed
+// otherwise), and external HTTPS requests tunnel through it while preserving
+// client-side target guards and ErrBlockedAddress propagation. Internal Zot
+// reads never use this client.
+func NewExternalRegistryClient(totalTimeout time.Duration, proxyRaw string) (*http.Client, error) {
+	proxyURL, err := netutil.ParseHTTPProxyURL(proxyRaw)
+	if err != nil {
+		return nil, err
+	}
+	if proxyURL == nil {
+		return New(totalTimeout), nil
+	}
+	return &http.Client{
+		Transport: netutil.NewGuardedProxyTransport(newDirectTransport(), proxyURL, 2*time.Second),
+		Timeout:   totalTimeout,
+	}, nil
 }
 
 // WithTimeout adds the operator's total request deadline while preserving an

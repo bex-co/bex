@@ -884,6 +884,23 @@ func TestLoadConfigImagePlatformTakesTheOperatorsValues(t *testing.T) {
 	}
 }
 
+func TestLoadConfigImageRegistryProxyURL(t *testing.T) {
+	cfg, _, err := loadFor(t, map[string]string{})
+	if err != nil || cfg.ImageRegistryProxyURL != "" {
+		t.Fatalf("unset BEX_IMAGE_REGISTRY_PROXY_URL => %q, %v", cfg.ImageRegistryProxyURL, err)
+	}
+	want := "http://bex-image-pull-proxy.bex-system.svc.cluster.local:3128"
+	cfg, _, err = loadFor(t, map[string]string{"BEX_IMAGE_REGISTRY_PROXY_URL": want})
+	if err != nil || cfg.ImageRegistryProxyURL != want {
+		t.Fatalf("valid BEX_IMAGE_REGISTRY_PROXY_URL => %q, %v", cfg.ImageRegistryProxyURL, err)
+	}
+	for _, bad := range []string{"https://proxy:3128", "http://u:p@proxy:3128", "http://proxy:3128/path"} {
+		if _, _, err := loadFor(t, map[string]string{"BEX_IMAGE_REGISTRY_PROXY_URL": bad}); err == nil {
+			t.Errorf("BEX_IMAGE_REGISTRY_PROXY_URL=%q was accepted, want error", bad)
+		}
+	}
+}
+
 // The turn bounds and the Completer's retry window are never disabled: a set
 // Go duration is used, 0 means the default silently, and an invalid value
 // keeps the default and warns.

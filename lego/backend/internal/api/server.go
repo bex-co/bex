@@ -857,6 +857,10 @@ type Deps struct {
 	// (BEX_IMAGE_PLATFORM), which isDeployableImage checks an image against
 	// (w1/m673). Zero is linux/amd64.
 	ImagePlatform v1.Platform
+	// ImageRegistryTransport overrides the transport used by isDeployableImage
+	// (BEX_IMAGE_REGISTRY_PROXY_URL, ADR125 D12, w4/m717). Nil uses
+	// registryread.GuardedTransport directly.
+	ImageRegistryTransport http.RoundTripper
 	// CLITelemetryStore, when set (the control-plane store is wired), backs
 	// the CLI-telemetry ingest feature (w5/m92) — one row per
 	// `POST /v1/cli-telemetry-events` delivery. Concrete *store.PGStore (not
@@ -1033,7 +1037,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 	rc := &registrycreds.Service{
 		Base: base, Store: d.RegistryCredsStore, Secret: d.Secrets,
 		MaxCredentials: d.MaxRegistryCredentialsPerWorkspace,
-		ImageCheck:     &registryread.Checker{Platform: d.ImagePlatform},
+		ImageCheck:     &registryread.Checker{Platform: d.ImagePlatform, Transport: d.ImageRegistryTransport},
 	}
 	// The CLI-telemetry ingest service is always non-nil; its verb 503s until
 	// the control-plane store is wired (same convention as rc above).

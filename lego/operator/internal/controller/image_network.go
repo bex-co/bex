@@ -369,7 +369,7 @@ func (r *AppReconciler) readVerifiedExternalImage(ctx context.Context, app, hold
 // (w4/754). Tests that construct AppReconciler without HTTPClient stay offline;
 // cmd/manager/main.go always wires boundedhttp.Shared.
 func (r *AppReconciler) checksExternalImage(app *appv1alpha1.App, image string) bool {
-	if r.HTTPClient == nil || image == "" || app.Spec.Type == appv1alpha1.TypeStaticSite {
+	if r.externalRegistryHTTPClient() == nil || image == "" || app.Spec.Type == appv1alpha1.TypeStaticSite {
 		return false
 	}
 	if _, _, platform := r.platformRepoReference(image); platform {

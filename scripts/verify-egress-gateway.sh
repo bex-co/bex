@@ -27,7 +27,13 @@
 #   4. how soon a new pod's first connection leaves from the egress IP (D11);
 #   5. a build pod in bex-build, under production's own build-boundary
 #      policies, leaves from the egress IP on 443 and still cannot reach a port
-#      the boundary does not open (D5, w4/741).
+#      the boundary does not open (D5, w4/741);
+#   6. an image-backed tenant pod's kubelet pull — and a control-plane metadata
+#      check from bex-system/bex-api — against an HTTPS private registry on
+#      8.8.8.8:443 that enforces BOTH source IP == $EGRESS_IP AND Basic auth
+#      succeed via bex-image-pull-proxy + CiliumEgressGatewayPolicy, while
+#      missing/wrong imagePullSecrets and direct non-proxied platform checks
+#      are refused (D12, w4/m717).
 #
 # The control-plane node plays the internet: it holds 8.8.8.8/32 and runs the
 # peers, and the workers route 8.8.8.8 to it. The egress IP is a spare address
@@ -43,6 +49,7 @@ CONTEXT="kind-${CLUSTER_NAME}"
 KEEP_CLUSTER=${KEEP_CLUSTER:-0}
 REUSE_CLUSTER=${REUSE_CLUSTER:-0}
 OPERATOR_IMAGE="bex/operator:egress-gw"
+PROXY_IMAGE="bex/image-pull-proxy:egress-gw"
 FIXTURE_IMAGE="bex/egress-fixture:egress-gw"
 PUBLIC_IP=8.8.8.8
 BYTES_PORT=18000
@@ -202,8 +209,9 @@ scratch_image() {
   rm -rf -- "$build"
 }
 scratch_image "$OPERATOR_IMAGE" "$ROOT/lego/operator" ./cmd/egress-meter egress-meter
+scratch_image "$PROXY_IMAGE" "$ROOT/lego/operator" ./cmd/image-pull-proxy image-pull-proxy
 scratch_image "$FIXTURE_IMAGE" "$ROOT/scripts/fixtures/egress-matrix" ./main.go egress-fixture
-kind load docker-image --name "$CLUSTER_NAME" "$OPERATOR_IMAGE" "$FIXTURE_IMAGE" >/dev/null
+kind load docker-image --name "$CLUSTER_NAME" "$OPERATOR_IMAGE" "$PROXY_IMAGE" "$FIXTURE_IMAGE" >/dev/null
 
 k create namespace system --dry-run=client -o yaml | k apply -f - >/dev/null
 k apply -k "$ROOT/lego/operator/config/egress-meter" >/dev/null
@@ -301,9 +309,10 @@ wait_source tenant-client "$TENANT_IP"
 wait_source build-client "$TENANT_IP" "$BUILD_PORT" "$BUILD_NS"
 printf 'ok: without the policy, tenant and build egress leave from their node (%s)\n' "$TENANT_IP"
 
-# The policy t003 ships (ADR125 D5): workspace pods, build pods in bex-build
-# included, minus datastores and sandboxes, to public destinations. The egress-gateway controller (t004) owns
-# the gateway selection and egressIP on production.
+# The policy t003 ships (ADR125 D5 + D12): workspace pods (build pods in
+# bex-build included) minus datastores and sandboxes, plus bex-system's
+# image-pull-proxy pods, to public destinations. The egress-gateway controller
+# (t004) owns the gateway selection and egressIP on production.
 k apply -f - >/dev/null <<YAML
 apiVersion: cilium.io/v2
 kind: CiliumEgressGatewayPolicy
@@ -318,6 +327,12 @@ spec:
           - {key: app.bex.co/keyvalue, operator: DoesNotExist}
           - {key: bex.co/sandbox-id, operator: DoesNotExist}
           - {key: bex.co/agent-session, operator: DoesNotExist}
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: bex-system
+      podSelector:
+        matchLabels:
+          app.bex.co/component: image-pull-proxy
   destinationCIDRs: ["0.0.0.0/0"]
   excludedCIDRs: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"]
   egressGateway:
@@ -403,5 +418,300 @@ start=$(awk 'NR == 1 { print $1 }' <<<"$fresh")
 printf 'new pod: %s of 50 connections left from another address; the first from the egress IP came %s ms after the first attempt\n' \
   "$leaked" "$(awk -v a="${first_ok:-0}" -v b="${start:-0}" 'BEGIN { print a - b }')"
 printf '%s\n' "$fresh" | awk '{ print "  " $0 }' | head -8
+
+# ADR125 D12 (w4/m717): private-registry kubelet pull + control-plane metadata
+# check through bex-image-pull-proxy and CiliumEgressGatewayPolicy.
+# Free 8.8.8.8:443 (held by build-peer above) so the private HTTPS OCI registry
+# listens on real TCP 443 with no port relaxation on the proxy.
+k -n default delete pod build-peer --ignore-not-found --wait=true >/dev/null
+k -n default delete pod -l egress-gw-matrix=image-pull --ignore-not-found --wait=true >/dev/null
+k -n bex-system delete pod -l egress-gw-matrix=image-pull --ignore-not-found --wait=true >/dev/null 2>&1 || true
+
+REG_CERT_DIR=$(mktemp -d)
+(cd "$ROOT/scripts/fixtures/egress-matrix" && GOWORK=off go run ./main.go gen-cert "$PUBLIC_IP" "$REG_CERT_DIR")
+REG_GOOD_CRED="tenant-a:secret-a"
+REG_BAD_CRED="tenant-b:wrong-secret"
+
+k create namespace bex-system --dry-run=client -o yaml | k apply -f - >/dev/null
+k -n default create secret generic egress-reg-tls \
+  --from-file=server.crt="$REG_CERT_DIR/server.crt" \
+  --from-file=server.key="$REG_CERT_DIR/server.key" \
+  --dry-run=client -o yaml | k apply -f - >/dev/null
+k -n bex-system create configmap egress-reg-ca \
+  --from-file=ca.crt="$REG_CERT_DIR/ca.crt" \
+  --dry-run=client -o yaml | k apply -f - >/dev/null
+k -n default create secret docker-registry tenant-reg-good \
+  --docker-server="$PUBLIC_IP" --docker-username=tenant-a --docker-password=secret-a \
+  --dry-run=client -o yaml | k apply -f - >/dev/null
+k -n default create secret docker-registry tenant-reg-bad \
+  --docker-server="$PUBLIC_IP" --docker-username=tenant-b --docker-password=wrong-secret \
+  --dry-run=client -o yaml | k apply -f - >/dev/null
+
+# Deploy bex-image-pull-proxy (real binary + Service NodePort 30501 +
+# production's own CiliumNetworkPolicies) off the tenant node, plus the
+# allowlisted private HTTPS registry on 8.8.8.8:443 and a bex-api metadata
+# probe pod in bex-system.
+{
+  printf -- '---\n'
+  manifest_doc "$ROOT/deploy/gitops/base/tenant-node-egress.yaml" image-pull-proxy-ingress
+  printf '\n---\n'
+  manifest_doc "$ROOT/deploy/gitops/base/tenant-node-egress.yaml" image-pull-proxy-egress
+  printf '\n---\n'
+  cat <<YAML
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: bex-image-pull-proxy, namespace: bex-system}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: bex-api, namespace: bex-system}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: bex-image-pull-proxy, namespace: bex-system}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.bex.co/component: image-pull-proxy}
+  template:
+    metadata:
+      labels: {app.bex.co/component: image-pull-proxy, app.kubernetes.io/name: bex-image-pull-proxy}
+    spec:
+      serviceAccountName: bex-image-pull-proxy
+      automountServiceAccountToken: false
+      nodeName: ${GATEWAY_NODE}
+      containers:
+        - name: image-pull-proxy
+          image: ${PROXY_IMAGE}
+          imagePullPolicy: IfNotPresent
+          ports: [{name: proxy, containerPort: 3128}]
+          readinessProbe:
+            httpGet: {path: /readyz, port: proxy}
+            initialDelaySeconds: 1
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: {name: bex-image-pull-proxy, namespace: bex-system}
+spec:
+  type: NodePort
+  selector: {app.bex.co/component: image-pull-proxy}
+  ports: [{name: proxy, protocol: TCP, port: 3128, targetPort: proxy, nodePort: 30501}]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: registry-peer
+  namespace: default
+  labels: {egress-gw-matrix: image-pull}
+spec:
+  hostNetwork: true
+  nodeName: ${CP}
+  tolerations: [{operator: Exists}]
+  containers:
+    - name: fixture
+      image: ${FIXTURE_IMAGE}
+      imagePullPolicy: IfNotPresent
+      args: ["private-registry", "${PUBLIC_IP}:443", "${EGRESS_IP}", "${REG_GOOD_CRED}", "/tls/server.crt", "/tls/server.key"]
+      volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
+  volumes:
+    - name: tls
+      secret: {secretName: egress-reg-tls}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: api-registry-probe
+  namespace: bex-system
+  labels: {egress-gw-matrix: image-pull, app.kubernetes.io/name: bex-api}
+spec:
+  serviceAccountName: bex-api
+  nodeName: ${TENANT_NODE}
+  containers:
+    - name: fixture
+      image: ${FIXTURE_IMAGE}
+      imagePullPolicy: IfNotPresent
+      args: ["idle"]
+      volumeMounts: [{name: ca, mountPath: /ca, readOnly: true}]
+  volumes:
+    - name: ca
+      configMap: {name: egress-reg-ca}
+YAML
+} | k apply -f - >/dev/null
+
+k -n bex-system rollout status deployment/bex-image-pull-proxy --timeout=2m >/dev/null
+k -n default wait pod/registry-peer --for=condition=Ready --timeout=2m >/dev/null
+k -n bex-system wait pod/api-registry-probe --for=condition=Ready --timeout=2m >/dev/null
+
+# Wait until registry-peer is listening on 8.8.8.8:443.
+for _ in $(seq 1 30); do
+  if k -n default logs registry-peer 2>/dev/null | grep -q "^READY "; then
+    break
+  fi
+  sleep 1
+done
+k -n default logs registry-peer | grep -q "^READY " || fail "registry-peer did not report READY"
+
+# Configure $TENANT_NODE containerd with the test CA cert and t003's exact
+# /run/systemd/system/containerd.service.d/30-bex-image-proxy.conf once
+# NodePort 127.0.0.1:30501/readyz answers 200 OK.
+docker exec "$TENANT_NODE" bash -euo pipefail -c '
+  until curl -fsS --connect-timeout 2 --max-time 3 http://127.0.0.1:30501/readyz >/dev/null 2>&1; do
+    sleep 0.5
+  done
+  mkdir -p /etc/containerd/certs.d/'"$PUBLIC_IP"' /run/systemd/system/containerd.service.d
+'
+docker cp "$REG_CERT_DIR/ca.crt" "${TENANT_NODE}:/etc/containerd/certs.d/${PUBLIC_IP}/ca.crt"
+docker exec "$TENANT_NODE" bash -euo pipefail -c '
+  cat >/etc/containerd/certs.d/'"$PUBLIC_IP"'/hosts.toml <<EOF
+server = "https://'"$PUBLIC_IP"'"
+[host."https://'"$PUBLIC_IP"'"]
+  ca = "/etc/containerd/certs.d/'"$PUBLIC_IP"'/ca.crt"
+  capabilities = ["pull", "resolve"]
+EOF
+  if ! grep -q '\''config_path = "/etc/containerd/certs.d"'\'' /etc/containerd/config.toml; then
+    sed -i -E '\''/^[[:space:]]*\[plugins\..*cri.*\.registry\]$/,/^[[:space:]]*\[/ s#^([[:space:]]*)config_path =.*#\1config_path = "/etc/containerd/certs.d"#'\'' /etc/containerd/config.toml
+  fi
+  cat >/run/systemd/system/containerd.service.d/30-bex-image-proxy.conf <<EOF
+[Service]
+Environment="HTTPS_PROXY=http://127.0.0.1:30501"
+Environment="NO_PROXY=127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,zot.bex-registry.svc,zot.local,.svc,.cluster.local"
+EOF
+  systemctl daemon-reload
+  systemctl restart containerd
+  systemctl show -p Environment containerd | grep -q "HTTPS_PROXY=http://127.0.0.1:30501"
+'
+rm -rf -- "$REG_CERT_DIR"
+printf 'ok: tenant-node containerd activated HTTPS_PROXY=http://127.0.0.1:30501 after /readyz\n'
+
+# 1. Positive kubelet pull: valid imagePullSecret from allowlisted private registry.
+k apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: private-pull-ok
+  namespace: default
+  labels: {egress-gw-matrix: image-pull, app.bex.co/workspace: tea-gw-matrix}
+spec:
+  nodeName: ${TENANT_NODE}
+  restartPolicy: Never
+  imagePullSecrets: [{name: tenant-reg-good}]
+  containers:
+    - name: app
+      image: ${PUBLIC_IP}/acme/private-app:v1
+      imagePullPolicy: Always
+      args: ["source-client", "${PUBLIC_IP}:${SOURCE_PORT}"]
+YAML
+k -n default wait pod/private-pull-ok --for=jsonpath='{.status.phase}'=Succeeded --timeout=2m >/dev/null
+reg_logs=$(k -n default logs registry-peer)
+grep -qE "ALLOW ${EGRESS_IP} (HEAD|GET) /v2/acme/private-app/manifests/v1" <<<"$reg_logs" || fail "registry-peer did not log ALLOW from ${EGRESS_IP} for manifest"
+grep -q "ALLOW ${EGRESS_IP} GET /v2/acme/private-app/manifests/sha256:" <<<"$reg_logs" || fail "registry-peer did not log ALLOW from ${EGRESS_IP} for manifest digest"
+grep -q "ALLOW ${EGRESS_IP} GET /v2/acme/private-app/blobs/" <<<"$reg_logs" || fail "registry-peer did not log ALLOW from ${EGRESS_IP} for blobs"
+printf 'ok: tenant pod pulled allowlisted private image with valid imagePullSecret via %s\n' "$EGRESS_IP"
+
+# 2. ADR022 isolation negative tests: missing secret and wrong-tenant secret
+#    must both fail with ErrImagePull / ImagePullBackOff (zero shared cache or
+#    credential leak).
+wait_pull_refused() {
+  local pod=$1 reason=""
+  for _ in $(seq 1 45); do
+    reason=$(k -n default get pod "$pod" -o jsonpath='{.status.containerStatuses[0].state.waiting.reason}' 2>/dev/null || true)
+    [[ "$reason" == "ErrImagePull" || "$reason" == "ImagePullBackOff" ]] && return 0
+    sleep 1
+  done
+  fail "$pod waiting reason='${reason}', want ErrImagePull or ImagePullBackOff"
+}
+
+k apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: private-pull-noauth
+  namespace: default
+  labels: {egress-gw-matrix: image-pull, app.bex.co/workspace: tea-gw-matrix}
+spec:
+  nodeName: ${TENANT_NODE}
+  restartPolicy: Never
+  containers:
+    - name: app
+      image: ${PUBLIC_IP}/acme/private-app:v1
+      imagePullPolicy: Always
+      args: ["idle"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: private-pull-badauth
+  namespace: default
+  labels: {egress-gw-matrix: image-pull, app.bex.co/workspace: tea-gw-matrix}
+spec:
+  nodeName: ${TENANT_NODE}
+  restartPolicy: Never
+  imagePullSecrets: [{name: tenant-reg-bad}]
+  containers:
+    - name: app
+      image: ${PUBLIC_IP}/acme/private-app:v1
+      imagePullPolicy: Always
+      args: ["idle"]
+YAML
+wait_pull_refused private-pull-noauth
+wait_pull_refused private-pull-badauth
+reg_logs=$(k -n default logs registry-peer)
+grep -q "CHALLENGE ${EGRESS_IP} " <<<"$reg_logs" || fail "registry-peer did not challenge unauthenticated pull from ${EGRESS_IP}"
+grep -q "DENY_AUTH ${EGRESS_IP} " <<<"$reg_logs" || fail "registry-peer did not deny wrong-tenant pull from ${EGRESS_IP}"
+k -n default delete pod private-pull-noauth private-pull-badauth --ignore-not-found --wait=false >/dev/null
+printf 'ok: missing and wrong-tenant imagePullSecrets were refused (ADR022 credential isolation)\n'
+
+# 3. Control-plane metadata check (t004): bex-api succeeds via ClusterIP proxy
+#    from $EGRESS_IP and is refused 403 when dialing directly without the proxy.
+k -n bex-system exec api-registry-probe -- /egress-fixture registry-check \
+  "https://${PUBLIC_IP}/v2/acme/private-app/manifests/v1" "${REG_GOOD_CRED}" /ca/ca.crt \
+  "http://bex-image-pull-proxy.bex-system.svc.cluster.local:3128" >/dev/null \
+  || fail "bex-api metadata check through bex-image-pull-proxy failed"
+if k -n bex-system exec api-registry-probe -- /egress-fixture registry-check \
+  "https://${PUBLIC_IP}/v2/acme/private-app/manifests/v1" "${REG_GOOD_CRED}" /ca/ca.crt >/dev/null 2>&1; then
+  fail "direct non-proxied bex-api metadata check unexpectedly succeeded against IP-allowlisted registry"
+fi
+reg_logs=$(k -n default logs registry-peer)
+grep -q "DENY_IP ${TENANT_IP} " <<<"$reg_logs" || fail "registry-peer did not log DENY_IP for direct platform probe from ${TENANT_IP}"
+printf 'ok: control-plane metadata check succeeds via proxy (%s) and fails direct (%s)\n' "$EGRESS_IP" "$TENANT_IP"
+
+# 4. Non-bypass proof: scaling the proxy to 0 causes even a valid-secret pull
+#    (imagePullPolicy: Always) to fail, proving pulls truly traverse the proxy
+#    rather than bypassing it or succeeding from a local cache.
+k -n bex-system scale deployment/bex-image-pull-proxy --replicas=0 >/dev/null
+for _ in $(seq 1 30); do
+  [[ "$(k -n bex-system get pods -l app.bex.co/component=image-pull-proxy -o name | wc -l | tr -d ' ')" == 0 ]] && break
+  sleep 1
+done
+k apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: private-pull-proxy-down
+  namespace: default
+  labels: {egress-gw-matrix: image-pull, app.bex.co/workspace: tea-gw-matrix}
+spec:
+  nodeName: ${TENANT_NODE}
+  restartPolicy: Never
+  imagePullSecrets: [{name: tenant-reg-good}]
+  containers:
+    - name: app
+      image: ${PUBLIC_IP}/acme/private-app:v1
+      imagePullPolicy: Always
+      args: ["idle"]
+YAML
+wait_pull_refused private-pull-proxy-down
+k -n default delete pod private-pull-proxy-down --ignore-not-found --wait=false >/dev/null
+k -n bex-system scale deployment/bex-image-pull-proxy --replicas=1 >/dev/null
+k -n bex-system rollout status deployment/bex-image-pull-proxy --timeout=2m >/dev/null
+printf 'ok: stopping bex-image-pull-proxy fails a valid-secret pull (no proxy bypass)\n'
+
+# 5. Non-regression: platform pod without workspace label still keeps $TENANT_IP.
+platform_source_after=$(source_of platform-client "$SOURCE_PORT")
+[[ "$platform_source_after" == "$TENANT_IP" ]] || fail "platform pod after proxy setup left from '${platform_source_after}', want ${TENANT_IP}"
+printf 'ok: unrelated platform pod still keeps its node IP (%s)\n' "$TENANT_IP"
 
 printf 'egress gateway matrix: ok\n'

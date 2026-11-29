@@ -18,13 +18,19 @@ package httpclient
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bex-co/bex/lego/types/netutil"
 )
 
 const testDeadline = 80 * time.Millisecond
@@ -104,5 +110,108 @@ func TestReadAllBoundsResponseBody(t *testing.T) {
 	_, err := ReadAll(strings.NewReader(strings.Repeat("x", MaxBodyBytes+1)))
 	if err == nil {
 		t.Fatal("oversized body was accepted")
+	}
+}
+
+func TestNewExternalRegistryClientUnsetStaysDirect(t *testing.T) {
+	client, err := NewExternalRegistryClient(RequestTimeout, "")
+	if err != nil {
+		t.Fatalf("NewExternalRegistryClient(\"\") = %v", err)
+	}
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("unset proxy returned %T, want *http.Transport", client.Transport)
+	}
+	if tr.Proxy != nil {
+		t.Fatal("unset proxy must keep Proxy == nil")
+	}
+}
+
+func TestNewExternalRegistryClientRejectsMalformedURL(t *testing.T) {
+	for _, bad := range []string{"https://proxy:3128", "http://user:pass@proxy:3128", "http://proxy:3128/path", "not-a-url"} {
+		if _, err := NewExternalRegistryClient(RequestTimeout, bad); err == nil {
+			t.Errorf("NewExternalRegistryClient(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestNewExternalRegistryClientRoutesViaConnectProxy(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok-through-proxy")
+	}))
+	defer upstream.Close()
+	upURL, _ := url.Parse(upstream.URL)
+	upPort, _ := strconv.Atoi(upURL.Port())
+
+	var seenConnect string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		seenConnect = r.Host
+		if strings.HasPrefix(r.Host, "blocked.") {
+			w.Header().Set(netutil.ProxyErrorHeader, netutil.ProxyErrorBlockedAddress)
+			http.Error(w, "blocked", http.StatusForbidden)
+			return
+		}
+		upConn, err := net.DialTimeout("tcp", upURL.Host, 2*time.Second)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		hj := w.(http.Hijacker)
+		clientConn, _, err := hj.Hijack()
+		if err != nil {
+			_ = upConn.Close()
+			return
+		}
+		_, _ = io.WriteString(clientConn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		go func() {
+			_, _ = io.Copy(upConn, clientConn)
+			_ = upConn.Close()
+		}()
+		_, _ = io.Copy(clientConn, upConn)
+		_ = clientConn.Close()
+	}))
+	defer proxy.Close()
+
+	// Exercise the real NewExternalRegistryClient wiring and then trust the
+	// local httptest CA so TLS verification passes end-to-end.
+	client, err := NewExternalRegistryClient(RequestTimeout, proxy.URL)
+	if err != nil {
+		t.Fatalf("NewExternalRegistryClient: %v", err)
+	}
+	// Verify client-side literal private/metadata refusal before any CONNECT.
+	if _, err := client.Get("https://169.254.169.254/v2/"); !errors.Is(err, netutil.ErrBlockedAddress) {
+		t.Fatalf("metadata target err = %v, want ErrBlockedAddress", err)
+	}
+	// Verify proxy-side blocked-address header propagates as ErrBlockedAddress.
+	if _, err := client.Get("https://blocked.example.test:443/v2/"); !errors.Is(err, netutil.ErrBlockedAddress) {
+		t.Fatalf("blocked target err = %v, want ErrBlockedAddress", err)
+	}
+
+	// Build with upstream's TLS root CA to verify full CONNECT TLS round-trip.
+	proxyURL, _ := url.Parse(proxy.URL)
+	baseTr := upstream.Client().Transport.(*http.Transport).Clone()
+	baseTr.TLSClientConfig = &tls.Config{
+		RootCAs:    baseTr.TLSClientConfig.RootCAs,
+		ServerName: "127.0.0.1",
+	}
+	tlsClient := &http.Client{
+		Transport: netutil.NewGuardedProxyTransport(baseTr, proxyURL, 2*time.Second),
+		Timeout:   RequestTimeout,
+	}
+	resp, err := tlsClient.Get("https://registry.example.test:" + strconv.Itoa(upPort) + "/v2/")
+	if err != nil {
+		t.Fatalf("GET via CONNECT proxy: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if string(body) != "ok-through-proxy" {
+		t.Fatalf("body = %q, want ok-through-proxy", body)
+	}
+	if seenConnect != "registry.example.test:"+strconv.Itoa(upPort) {
+		t.Fatalf("proxy saw CONNECT %q", seenConnect)
 	}
 }

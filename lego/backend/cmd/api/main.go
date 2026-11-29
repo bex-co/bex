@@ -79,6 +79,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/registrycreds"
+	"github.com/bex-co/bex/lego/backend/internal/registryread"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
@@ -1976,6 +1977,13 @@ func wireAgentSessions(deps *api.Deps, cfg *Config) {
 	deps.MaxRegistryCredentialsPerWorkspace = cfg.MaxRegistryCredentialsPerWorkspace
 	// The image check before create reads what a deploy will (w1/m673).
 	deps.ImagePlatform = cfg.ImagePlatform
+	if cfg.ImageRegistryProxyURL != "" {
+		tr, err := registryread.NewGuardedTransport(cfg.ImageRegistryProxyURL)
+		if err != nil {
+			log.Fatalf("bex-api: invalid BEX_IMAGE_REGISTRY_PROXY_URL: %v", err)
+		}
+		deps.ImageRegistryTransport = tr
+	}
 	// codex-security round 18: custom-domain cardinality quotas (default 100
 	// per service — the round-12 #3 routes/headers scale — and 500 per
 	// workspace; 0 disables). Beyond either, claims are refused with
