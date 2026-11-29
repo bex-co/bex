@@ -1461,6 +1461,7 @@ const ENVIRONMENTS = [
     // Seeded allow-all, as the real store seeds every new environment.
     ipAllowList: ["0.0.0.0/0", "::/0"],
     ipAllowListEntries: seededWorkspaceIPAllowList(),
+    ipAllowListProxiedDomains: [],
   },
   {
     __typename: "Environment",
@@ -1477,6 +1478,7 @@ const ENVIRONMENTS = [
     networkIsolationEnabled: false,
     ipAllowList: ["0.0.0.0/0", "::/0"],
     ipAllowListEntries: seededWorkspaceIPAllowList(),
+    ipAllowListProxiedDomains: [],
   },
 ];
 
@@ -3201,6 +3203,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
         networkIsolationEnabled: false,
         ipAllowList: ["0.0.0.0/0", "::/0"],
         ipAllowListEntries: seededWorkspaceIPAllowList(),
+        ipAllowListProxiedDomains: [],
       };
       ENVIRONMENTS.push(created);
       return { createEnvironment: created };

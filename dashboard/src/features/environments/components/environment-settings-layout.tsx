@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
+import { Info, type LucideIcon } from "lucide-react";
+import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { cn } from "@/common/lib/utils/utils";
 
 /**
@@ -94,6 +95,27 @@ export function PlanGateRow({
       <p className="relative">{text}</p>
       {action}
     </div>
+  );
+}
+
+/** The Delete Environment card's notice on a project's only environment. */
+export function LastEnvironmentNotice({ children }: { children: ReactNode }) {
+  return (
+    <Alert>
+      <Info />
+      <AlertDescription>
+        <p className="relative">{children}</p>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** The Environment Groups card's line when the environment has none. */
+export function NoEnvGroupsLine({ children }: { children: ReactNode }) {
+  return (
+    <p className="py-6 text-center text-sm text-muted-foreground">
+      <span className="relative">{children}</span>
+    </p>
   );
 }
 

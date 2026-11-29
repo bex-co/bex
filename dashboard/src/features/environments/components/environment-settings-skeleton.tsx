@@ -1,5 +1,6 @@
-import { Layers, Pencil, Trash2 } from "lucide-react";
+import { Layers, Pencil, Plus, Trash2 } from "lucide-react";
 import { RuleRowSkeleton } from "@/common/components/ip-allow-list-editor";
+import { IPAllowListProxiedNotice } from "@/common/components/ip-allow-list-proxied-notice";
 import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels";
 import {
   ReservedButton,
@@ -15,15 +16,36 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import { buttonVariants } from "@/common/components/ui/button";
-import { Skeleton } from "@/common/components/ui/skeleton";
+import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/common/components/ui/table";
 import { useTranslations } from "@/common/hooks/use-translations";
+import {
+  PLACEHOLDER_SENTINEL,
+  aroundPlaceholder,
+} from "@/common/lib/i18n-placeholder";
+import {
+  ALLOW_ALL_PAIR_ENTRIES,
+  isAllowAllRule,
+  type IPAllowListEntryDraft,
+} from "@/common/lib/ip-allow-list";
 import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
+import type { CachedEnvironment } from "@/features/environments/hooks/use-cached-environment";
+import type { EnvironmentSettingsAccess } from "@/features/environments/hooks/use-environment-settings-access";
 import type { EnvironmentSettingsSection } from "@/features/environments/lib/settings";
 import {
   CHOICE_RADIO_CLASS,
   ChoiceCardBody,
   ChoiceOptionRow,
+  LastEnvironmentNotice,
+  NoEnvGroupsLine,
   PlanGateRow,
 } from "@/features/environments/components/environment-settings-layout";
 import {
@@ -35,21 +57,38 @@ import {
 const INPUT_BAR = cn("h-9 w-full", TOUCH_TARGET_HEIGHT);
 
 /**
- * The Environment Groups card's table while its env groups load: the ready
- * table's 36px header and one 53px row (an env group's name over its id),
- * both in the card and in the page's pending frame.
+ * The Environment Groups card's table while its env groups load, both in the
+ * card and in the page's pending frame: the ready table's own header and one
+ * row (an env group's name over its id) per env group the environment holds.
  */
-export function EnvGroupsTableSkeleton() {
+export function EnvGroupsTableSkeleton({ rows }: { rows: number }) {
   return (
     <div aria-hidden="true" data-skeleton-region="env-groups-table">
-      <div className="flex h-9 items-center gap-4 border-b px-2">
-        <Skeleton className="h-3 w-16" />
-        <Skeleton className="ml-auto h-3 w-24" />
-      </div>
-      <div className="flex h-[53px] items-center gap-4 border-b px-2">
-        <Skeleton className="h-4 w-32" />
-        <Skeleton className="ml-auto h-4 w-16" />
-      </div>
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead>
+              <Skeleton className="h-3 w-16" />
+            </TableHead>
+            <TableHead>
+              <Skeleton className="ml-auto h-3 w-24" />
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {Array.from({ length: rows }, (_, index) => (
+            <TableRow key={index} className="hover:bg-transparent">
+              <TableCell>
+                <Skeleton className="h-5 w-32" />
+                <Skeleton className="h-4 w-48" />
+              </TableCell>
+              <TableCell>
+                <Skeleton className="ml-auto h-4 w-16" />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
     </div>
   );
 }
@@ -144,26 +183,92 @@ function ChoiceCardSkeleton({
   );
 }
 
+/** The Networking card's rules on Scale: a row each, or the blocked line. */
+function RuleRowsSkeleton({ rules }: { rules: number }) {
+  const { t } = useTranslations();
+  return rules === 0 ? (
+    <span className="relative text-sm">
+      <ReservedText>{t("environments.ipAllowListOpen")}</ReservedText>
+    </span>
+  ) : (
+    <div className="space-y-2" data-preview="ip-rule-rows">
+      {Array.from({ length: rules }, (_, index) => (
+        <RuleRowSkeleton key={index} touch />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The Networking card's rules below Scale: the open line while they allow
+ * all, else what is still enforced (its rules, or the blocked line) with the
+ * reset.
+ */
+function LockedRulesSkeleton({ rules }: { rules: IPAllowListEntryDraft[] }) {
+  const { t } = useTranslations();
+  if (isAllowAllRule(rules)) {
+    return (
+      // The ready line is a bare span, so it sits in a line box at the card's
+      // own 24px line height.
+      <div>
+        <span className="relative text-sm">
+          <ReservedText>{t("environments.ipAllowListAllowsAll")}</ReservedText>
+        </span>
+      </div>
+    );
+  }
+  const reset = (
+    <ReservedButton variant="outline" size="sm" className={TOUCH_TARGET_HEIGHT}>
+      <Plus />
+      {t("environments.ipAllowListResetAllowAll")}
+    </ReservedButton>
+  );
+  return rules.length === 0 ? (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <span className="relative text-sm">
+        <ReservedText>{t("environments.ipAllowListOpen")}</ReservedText>
+      </span>
+      {reset}
+    </div>
+  ) : (
+    <>
+      <div className="space-y-1">
+        {rules.map((rule) => (
+          <Skeleton key={rule.cidrBlock} className="h-5 w-48 max-w-full" />
+        ))}
+      </div>
+      {reset}
+    </>
+  );
+}
+
 /**
  * The environment settings page's cards while the environment loads
- * (w1/m683), each at its ready card's geometry in read mode: the Name card's
- * field and Edit, the two choice cards with both options and Edit (the
- * Connections card's plan gate below Pro), the Environment Groups search over
- * two rows, the Networking editor over the seeded allow-all pair (its reset
- * below Scale) under the workspace level's skeleton (w4/m710), and Delete
- * Environment. Static copy is reserved with its own
- * translated text; nothing the environment decides is shown.
+ * (w1/m683), each at its ready card's geometry in read mode. The role and the
+ * plan decide the sections and gates (`useEnvironmentSettingsAccess`, as on
+ * the page). `known` is the environment as the cache already has it, as it
+ * does when the page is opened from its project: it decides the parts that
+ * depend on the environment, which are its env groups (a row each, or the
+ * line for none), its inbound IP rules and their proxied-domain notice, and
+ * the notice on a project's only environment. Unknown, it is drawn as a new
+ * one beside another: no env groups, the seeded allow-all pair and no notice.
+ * Static copy is reserved with its own translated text; no value of the
+ * environment's is shown.
  */
 export function EnvironmentSettingsCardsSkeleton({
-  sections,
-  connectionsGated,
-  belowScale,
+  access: { sections, connectionsGated, belowScale, deleteReason },
+  known,
 }: {
-  sections: EnvironmentSettingsSection[];
-  connectionsGated: boolean;
-  belowScale: boolean;
+  access: EnvironmentSettingsAccess;
+  known: CachedEnvironment | null;
 }) {
   const { t } = useTranslations();
+  const envGroups = known?.environment.envGroupIds.length ?? 0;
+  const rules = known?.environment.ipAllowListEntries ?? ALLOW_ALL_PAIR_ENTRIES;
+  const proxiedDomains = known?.environment.ipAllowListProxiedDomains ?? [];
+  const [beforeProject, afterProject] = aroundPlaceholder(
+    t("environments.deleteLastEnvironment", { project: PLACEHOLDER_SENTINEL }),
+  );
   const cards: Record<EnvironmentSettingsSection, React.ReactNode> = {
     name: (
       <Card>
@@ -230,7 +335,13 @@ export function EnvironmentSettingsCardsSkeleton({
         </CardHeader>
         <CardContent className="space-y-4">
           <Skeleton className={INPUT_BAR} />
-          <EnvGroupsTableSkeleton />
+          {envGroups === 0 ? (
+            <NoEnvGroupsLine>
+              <ReservedText>{t("environments.envGroupsNone")}</ReservedText>
+            </NoEnvGroupsLine>
+          ) : (
+            <EnvGroupsTableSkeleton rows={envGroups} />
+          )}
         </CardContent>
       </Card>
     ),
@@ -241,6 +352,17 @@ export function EnvironmentSettingsCardsSkeleton({
           <DescriptionBar>{t("environments.ipAllowListLabel")}</DescriptionBar>
         </CardHeader>
         <CardContent className="space-y-4">
+          {proxiedDomains.length > 0 ? (
+            <div
+              className="relative"
+              data-skeleton-region="ip-allow-list-proxied-notice"
+            >
+              <div className="invisible">
+                <IPAllowListProxiedNotice domains={proxiedDomains} />
+              </div>
+              <SkeletonSpan />
+            </div>
+          ) : null}
           {/* The workspace's rules, which also apply (w4/m710). */}
           <InboundIPLevelsSkeleton
             environment={false}
@@ -264,25 +386,14 @@ export function EnvironmentSettingsCardsSkeleton({
                   {t("environments.upgrade")}
                 </span>
               </p>
-              {/* The ready line is a bare span, so it sits in a line box at
-                  the card's own 24px line height. */}
-              <div>
-                <span className="relative text-sm">
-                  <ReservedText>
-                    {t("environments.ipAllowListAllowsAll")}
-                  </ReservedText>
-                </span>
-              </div>
+              <LockedRulesSkeleton rules={rules} />
             </div>
           ) : (
             <div className="space-y-2">
               <p className="relative text-xs">
                 <ReservedText>{t("environments.ipAllowListHint")}</ReservedText>
               </p>
-              <div className="space-y-2">
-                <RuleRowSkeleton touch />
-                <RuleRowSkeleton touch />
-              </div>
+              <RuleRowsSkeleton rules={rules.length} />
               <div className="flex flex-wrap gap-2">
                 <Skeleton className={cn(INPUT_BAR, "max-w-xs min-w-0")} />
                 <Skeleton className={cn(INPUT_BAR, "max-w-xs min-w-0")} />
@@ -314,7 +425,14 @@ export function EnvironmentSettingsCardsSkeleton({
         </CardContent>
       </Card>
     ),
-    "delete-environment": (
+    "delete-environment": deleteReason ? (
+      <Card>
+        <CardHeader>
+          <TitleBar>{t("environments.deleteCardDenied")}</TitleBar>
+          <DescriptionBar>{deleteReason}</DescriptionBar>
+        </CardHeader>
+      </Card>
+    ) : (
       <Card className="border-destructive/50">
         <CardHeader>
           <TitleBar>{t("environments.deleteCardTitle")}</TitleBar>
@@ -323,6 +441,17 @@ export function EnvironmentSettingsCardsSkeleton({
           </DescriptionBar>
         </CardHeader>
         <CardContent className="space-y-6">
+          {known?.onlyEnvironment ? (
+            <LastEnvironmentNotice>
+              <ReservedText>
+                {beforeProject}
+                <span className="font-medium">
+                  {t("environments.deleteLastEnvironmentProject")}
+                </span>
+                {afterProject}
+              </ReservedText>
+            </LastEnvironmentNotice>
+          ) : null}
           <ReservedButton variant="destructive" className={TOUCH_TARGET_HEIGHT}>
             <Trash2 />
             {t("environments.deleteButton")}

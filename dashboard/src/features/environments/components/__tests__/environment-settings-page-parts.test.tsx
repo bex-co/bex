@@ -136,9 +136,8 @@ describe("environment settings sections (w1/m683)", () => {
       const sections = environmentSettingsSections(adminDenied);
       const { container } = render(
         <EnvironmentSettingsCardsSkeleton
-          sections={sections}
-          connectionsGated={false}
-          belowScale={false}
+          access={{ sections, connectionsGated: false, belowScale: false }}
+          known={null}
         />,
       );
       const regions = [
@@ -149,11 +148,11 @@ describe("environment settings sections (w1/m683)", () => {
   );
 
   it("previews the plan gates the page is about to show", () => {
+    const sections = environmentSettingsSections(false);
     const { container, rerender } = render(
       <EnvironmentSettingsCardsSkeleton
-        sections={environmentSettingsSections(false)}
-        connectionsGated
-        belowScale
+        access={{ sections, connectionsGated: true, belowScale: true }}
+        known={null}
       />,
     );
     const text = () => container.textContent ?? "";
@@ -163,9 +162,8 @@ describe("environment settings sections (w1/m683)", () => {
     expect(text()).toContain("Open to all source IPs");
     rerender(
       <EnvironmentSettingsCardsSkeleton
-        sections={environmentSettingsSections(false)}
-        connectionsGated={false}
-        belowScale={false}
+        access={{ sections, connectionsGated: false, belowScale: false }}
+        known={null}
       />,
     );
     expect(text()).not.toContain("by upgrading to the Pro plan");
@@ -233,6 +231,18 @@ describe("EnvironmentEnvGroupsCard (w1/m683)", () => {
     );
     expect(screen.queryByText("shared")).toBeNull();
     expect(screen.getByText("secrets")).toBeInTheDocument();
+  });
+
+  it("holds a row per env group of the environment while they load", () => {
+    groups.loading = true;
+    const { container } = render(
+      <EnvironmentEnvGroupsCard environment={staging} />,
+    );
+    expect(
+      container.querySelectorAll(
+        '[data-skeleton-region="env-groups-table"] tbody tr',
+      ),
+    ).toHaveLength(staging.envGroupIds.length);
   });
 
   it("says Render's sentence when the environment has none", () => {

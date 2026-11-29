@@ -7,6 +7,7 @@
 // w6/m11/t004 exists to cover.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -632,6 +633,45 @@ describe("local-bex.mjs project observability views", () => {
       series.map((s) => s.labels.map(({ field, value }) => [field, value])),
     ).toEqual(resources.map((r) => [["RESOURCE", r.id]]));
     expect(series.every((s) => s.values.length > 0)).toBe(true);
+  });
+});
+
+// w1/m683: a field the dashboard reads and the stub leaves out makes the cached
+// list incomplete. The page then reads it again, and a loading frame that
+// draws from the cache finds no environment in it.
+describe("environments", () => {
+  it("answers every field the dashboard's EnvironmentFields selects, for a seeded and a created one", async () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/features/environments/api/environments.graphql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const fragment = source.match(
+      /fragment EnvironmentFields on Environment \{\n([\s\S]*?)\n\}/,
+    )[1];
+    const fields = [...fragment.matchAll(/^ {2}(\w+)/gm)].map(([, f]) => f);
+    expect(fields).toContain("ipAllowListProxiedDomains");
+
+    const created = await graphql("CreateEnvironment", "mutation", {
+      projectId: "prj-local0001",
+      name: "Fields",
+    });
+    const { id } = created.data.createEnvironment;
+    try {
+      const body = await graphql("Environments", "query", {
+        projectId: "prj-local0001",
+      });
+      expect(body.data.environments.map((e) => e.id)).toContain(id);
+      for (const environment of body.data.environments) {
+        expect(Object.keys(environment)).toEqual(
+          expect.arrayContaining(fields),
+        );
+      }
+    } finally {
+      await graphql("DeleteEnvironment", "mutation", { id });
+    }
   });
 });
 

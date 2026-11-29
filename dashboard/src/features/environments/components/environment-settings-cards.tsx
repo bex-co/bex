@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
-import { Info, Loader2, Pencil, Trash2 } from "lucide-react";
+import { Loader2, Pencil, Trash2 } from "lucide-react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -38,6 +38,7 @@ import {
   ChoiceCardBody,
   ChoiceOptionRow,
   EDIT_FOOTER_CLASS,
+  LastEnvironmentNotice,
   PlanGateRow,
 } from "@/features/environments/components/environment-settings-layout";
 import {
@@ -631,22 +632,17 @@ export function EnvironmentDeleteCard({
       </CardHeader>
       <CardContent className="space-y-6">
         {onlyEnvironment ? (
-          <Alert>
-            <Info />
-            <AlertDescription>
-              <p>
-                {before}
-                <Link
-                  to="/project/$projectId/settings"
-                  params={{ projectId }}
-                  className="font-medium text-foreground underline underline-offset-4"
-                >
-                  {t("environments.deleteLastEnvironmentProject")}
-                </Link>
-                {after}
-              </p>
-            </AlertDescription>
-          </Alert>
+          <LastEnvironmentNotice>
+            {before}
+            <Link
+              to="/project/$projectId/settings"
+              params={{ projectId }}
+              className="font-medium text-foreground underline underline-offset-4"
+            >
+              {t("environments.deleteLastEnvironmentProject")}
+            </Link>
+            {after}
+          </LastEnvironmentNotice>
         ) : null}
         <Button
           variant="destructive"

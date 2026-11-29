@@ -10,6 +10,7 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import { Input } from "@/common/components/ui/input";
+import { NoEnvGroupsLine } from "@/features/environments/components/environment-settings-layout";
 import { EnvGroupsTableSkeleton } from "@/features/environments/components/environment-settings-skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -95,15 +96,13 @@ export function EnvironmentEnvGroupsCard({
           />
         </div>
         {pending ? (
-          <EnvGroupsTableSkeleton />
+          <EnvGroupsTableSkeleton rows={environment.envGroupIds.length} />
         ) : error && rows.length === 0 && environment.envGroupIds.length > 0 ? (
           <p className="text-sm text-destructive">
             {t("environments.resourcesUnavailable")}
           </p>
         ) : rows.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            {t("environments.envGroupsNone")}
-          </p>
+          <NoEnvGroupsLine>{t("environments.envGroupsNone")}</NoEnvGroupsLine>
         ) : visible.length > 0 ? (
           <ResourceTable
             rows={visible}

@@ -1,6 +1,6 @@
 # w1 · m683 — An environment's settings are Render's page at `/project/<id>/environment/<envId>/settings`, opened from the section's ••• menu
 
-**Worker:** worker1 **Goal:** each environment has Render's settings page and ••• menu, and bex's settings dialog is retired. **Status:** blocked (pin must carry `cf73fe4fab`: t008's production walk as the QA user, then t012; t001–t007 and t009–t011 done, and t008's local walk passed)
+**Worker:** worker1 **Goal:** each environment has Render's settings page and ••• menu, and bex's settings dialog is retired. **Status:** todo (t001–t007 and t009–t011 done, t008's local walk passed; next: t008 step 3 on production, then t012)
 
 ## Tasks (in order)
 
@@ -33,7 +33,7 @@ Total: **12 tasks, about 8h45m**.
 
 - **Source:** `/pm-brainstorm one aspect of render parity to w3` (2026-11-26), filed to w1 by `/pm` the same day after re-reading Render's dashboard bundle. Render's public dashboard bundle, read 2026-11-26 without sign-in (entry `index-D5V4ZgbE.js`; chunk hashes change with every Render deploy, so find the code by the strings quoted here): `index` holds the settings page's cards ("Environment name is required", "Name is already used by another environment in this project", "For staging and development", "Best for production", "Restrict connections", "Yes, remove restrictions", `sudo delete environment`, "projects require at least one environment"); the `Project` chunk holds the ••• menu ("Block cross-environment connections", "All settings"). render.com/docs/projects documents "••• → All settings".
 - **bex today (checked 2026-11-26):** settings are a dialog (`environment-settings-dialog.tsx`); `/project/<id>/environment/<envId>/settings` answers NotFound; nothing refuses deleting the last environment.
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** the path Render's docs describe works on bex, and a Render URL to an environment's settings opens the same page.
 - **Why now:** w1/m682 adds the section this menu sits on; the dialog's controls (protection, isolation, IP rules) already exist and only change place and words, so the gap is the page and the menu.
 - **Render parity task:** included (t009): dashboard UI, and possibly a coded last-environment refusal on REST/GraphQL/MCP.
@@ -47,4 +47,25 @@ Total: **12 tasks, about 8h45m**.
   - DoD 4: `environment-settings-dialog.tsx` and the section's Rename / Settings / Delete are gone; `rg EnvironmentSettingsDialog dashboard/src` finds nothing.
   - DoD 5: with the Environments read held 5 s (`LOCAL_BEX_HOLD_OPS=Environments`), the pending frame against the ready page, navigating straight and after a preload: the heading, the section navigation and every card's height and inner rows matched in all eight languages at 1440 and 390 px, on Hobby (the Connections gate and the Networking reset) and on Scale (the editor), 64 comparisons; the window itself never scrolled. The Environment Groups table previews one row, so an environment with none (`No environment groups found`) moves the cards under it by 21 px.
   - The Permissions, Connections and Networking cards and the menu's toggle by component tests for a non-Admin (Render shows them only to a member who may change them).
-- **Production:** not yet — needs a pin that carries this milestone.
+- **Production, 2026-11-29** ([t008](t008.md#production-walk-2026-11-29)): DoD 1 and 2 held on pin `a55c5c8850e2` at 1440 and 390 px (the Hobby plan gate was simulated in the browser). DoD 3 was seen while the pin was moving to `9444905dee6d`, so it is not tied to either one. DoD 5 did not hold: the frame did not draw the environment its project's page had already read.
+
+## Unblock (2026-11-29)
+
+- **Affects:** t008 (step 3, the production walk), then t012.
+- **Source:** verified evidence. Production's newest pin when this was recorded, before the walk, `chore(deploy): pin platform images to a55c5c8850e2` (`1fa5985cc2`), carries `cf73fe4fab` (`git merge-base --is-ancestor cf73fe4fab a55c5c8850e2` exits 0), so the gate `pin must carry cf73fe4fab` holds. The pin also carries w1/m682 (`7d4d5df684`, the sections the ••• menu sits on). It does not carry w1/m684 (`fb80cde92b`), so the Environment Groups card's New Env Group opens the create dialog and the menu still has Generate Blueprint. No decision was needed and none was made.
+- **Remaining gates:** none. No user action is needed.
+- **Next:** t008 step 3 as the QA user in `bex-canary` on a disposable project with two environments, one isolated and one holding an env group: DoD 1–5 at 1440 and 390 px, each pending frame against its ready page in all eight locales. Then the project and everything in it is deleted, the session is logged out, and t012 runs.
+
+## Production walk and the loading frame (2026-11-29)
+
+t008 ran as the QA user in `bex-canary` on a project (disposable) that it then deleted with everything in it ([t008](t008.md#production-walk-2026-11-29)). DoD 1 and 2 held at 1440 and 390 px on pin `a55c5c8850e2`. `bex-canary` is on Scale, so the Hobby gate was simulated in the browser and is not a production result.
+
+The pin moved to `9444905dee6d` during the walk. DoD 3 and some of the frame measurements came after it, so they cannot be tied to either pin. The next walk repeats DoD 3.
+
+DoD 5 did not hold. The frame drew one fixed environment, although the project's page had already read the real one:
+
+- With no env groups, the cards below Environment Groups landed 21 px higher than in the frame. With two, they landed 52.5 px lower.
+- The frame of a project's only environment left out its notice (95.5 px at 1440, 141 at 390).
+- With three inbound IP rules, the frame drew two (102 and 174 px).
+
+The 0.5 px difference with one env group is gone too. The frame now draws the environment from the cached list, and shares the page's role and plan decisions ([t008](t008.md#the-fix-2026-11-29)). Locally it matches in all eight locales at both widths. Production checks it again once a pin carries the fix.
