@@ -1,6 +1,6 @@
 # w1 · m683 — An environment's settings are Render's page at `/project/<id>/environment/<envId>/settings`, opened from the section's ••• menu
 
-**Worker:** worker1 **Goal:** each environment has Render's settings page and ••• menu, and bex's settings dialog is retired. **Status:** blocked (pin must carry `65f594d2ac`: t008 § Next on production as the QA user, then t012; t001–t007 and t009–t011 done; DoD 1–2 held on pin `a55c5c8850e2`)
+**Worker:** worker1 **Goal:** each environment has Render's settings page and ••• menu, and bex's settings dialog is retired. **Status:** blocked (your decision: how the plan gates are checked on production, t008 § Next, after the user's decision; then t012. t001–t007 and t009–t011 done; everything else in DoD 1–5 held on pin `2b53f15d5bfa`)
 
 ## Tasks (in order)
 
@@ -48,6 +48,7 @@ Total: **12 tasks, about 8h45m**.
   - DoD 5: with the Environments read held 5 s (`LOCAL_BEX_HOLD_OPS=Environments`), the pending frame against the ready page, navigating straight and after a preload: the heading, the section navigation and every card's height and inner rows matched in all eight languages at 1440 and 390 px, on Hobby (the Connections gate and the Networking reset) and on Scale (the editor), 64 comparisons; the window itself never scrolled. The Environment Groups table previews one row, so an environment with none (`No environment groups found`) moves the cards under it by 21 px.
   - The Permissions, Connections and Networking cards and the menu's toggle by component tests for a non-Admin (Render shows them only to a member who may change them).
 - **Production, 2026-11-29** ([t008](t008.md#production-walk-2026-11-29)): DoD 1 and 2 held on pin `a55c5c8850e2` at 1440 and 390 px (the Hobby plan gate was simulated in the browser). DoD 3 was seen while the pin was moving to `9444905dee6d`, so it is not tied to either one. DoD 5 did not hold: the frame did not draw the environment its project's page had already read.
+- **Production, 2026-11-29, pin `2b53f15d5bfa`** ([t008](t008.md#second-production-walk-2026-11-29-pin-2b53f15d5bfa)): everything `bex-canary` can show held at 1440 and 390 px, on this one pin. All 108 loading frames matched the page to 0 px, and nothing moved after the page mounted in any of 216 runs. The plan gates in DoD 1 and 2 were only simulated.
 
 ## Unblock (2026-11-29)
 
@@ -73,3 +74,29 @@ The 0.5 px difference with one env group is gone too. The frame now draws the en
 ## Parked (2026-11-29)
 
 **Gate:** pin must carry `65f594d2ac`. Nothing is needed from the user. Then a worker runs [t008 § Next](t008.md#next-once-the-pin-carries-the-fix) and t012.
+
+## Unblock (2026-11-29, pin `2b53f15d5bfa`)
+
+- **Affects:** t008 (§ Next, the production walk), then t012.
+- **Source:** verified evidence.
+  - **The pin carries the fix.** Production's newest pin, `chore(deploy): pin platform images to 2b53f15d5bfa` (`48571bdd9c`, 14:08:05Z), carries `65f594d2ac` (`git merge-base --is-ancestor 65f594d2ac 2b53f15d5bfa` exits 0). So the gate `pin must carry 65f594d2ac` holds.
+  - **Its `deploy.yml` run (46268628409) finished at 14:18:38Z, and it failed** at the wait for the Postgres proxy, which is now [w1/195](../../195.md). The steps that rolled bex-api and the dashboard succeeded, and this page does not use the proxy.
+  - **Production serves this pin's dashboard.** This was checked again for this walk, from the pinned index digest (`bex-dashboard@sha256:55fc90e9…`) through its amd64 manifest to its layer. All 11 asset files on the live sign-in page are in it. Eight of those are not in the previous pin's image (`sha256:1c287022…`), and none are only there.
+- **Also on this pin:**
+  - w1/m684 (`fb80cde92b`): New Env Group opens a page instead of a dialog, and the ••• menu has no Generate Blueprint.
+  - w1/m685 (`e2cd0ab5b2`): the Move Services modal. It is walked under its own item.
+  - w4/759 (`41ddf1c6ec`): "Use my IP address" in the Networking card's rules editor. It landed after the frame fix, so DoD 5 also checks it.
+  - w1/m686 (`928c9bd2fc`) is not on it. No decision was needed and none was made.
+- **Remaining gates:** none. No user action is needed.
+- **Next:** [t008 § Next](t008.md#next-once-the-pin-carries-the-fix) as the QA user in `bex-canary`, repeating every check the last walk could not tie to one pin. Then the project and everything in it is deleted, the session is logged out, and t012 runs.
+
+## Parked again (2026-11-29, pin `2b53f15d5bfa`)
+
+[t008's second walk](t008.md#second-production-walk-2026-11-29-pin-2b53f15d5bfa) redid DoD 1–5, including everything the first walk could not tie to one pin. It all held on `2b53f15d5bfa`, apart from [the plan gates](t008.md#the-plan-gates-are-not-a-production-result), which production has only shown simulated. Nothing new was filed.
+
+**Gate: your decision** (`/unblock w1`). [t008 § Next](t008.md#next-after-the-users-decision) describes both choices:
+
+- **A.** Let a worker check the gates in `tian-personal`, on a disposable project that it then deletes.
+- **B.** Accept the simulated check.
+
+t012 runs after either one.
