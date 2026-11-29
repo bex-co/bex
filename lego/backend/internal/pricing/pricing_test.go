@@ -1098,3 +1098,117 @@ func TestSandboxUsageSwitchInstant(t *testing.T) {
 		t.Errorf("estimate names an agent switch the sheet does not have: %q", est.AgentSandboxUsageBilledFrom)
 	}
 }
+
+// w4/m715: cron_instance_seconds prices at Render's per-minute cron price × 0.70,
+// displays in minutes, converts to exact compute-meter units for Stripe export
+// (keeping BillableMeterNames at 20), and validates cronJob.billedFrom + tiers.
+func TestCronInstancePricingAndComputeUnits(t *testing.T) {
+	if got := len(Default.BillableMeterNames()); got != 20 {
+		t.Fatalf("BillableMeterNames has %d entries, want 20 (Stripe subscription cap)", got)
+	}
+	from := Default.CronBilledFrom()
+	if want := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC); !from.Equal(want) {
+		t.Fatalf("CronBilledFrom = %s, want %s", from, want)
+	}
+	if Default.CronBilledAt(from.Add(-time.Hour)) || !Default.CronBilledAt(from) || !Default.CronBilledAt(from.Add(time.Hour)) {
+		t.Error("CronBilledAt must hold at and after billedFrom only")
+	}
+
+	// Estimate displays cron_instance_seconds in minutes at Render × 0.70/min.
+	est := Default.Estimate([]store.UsageSummaryRow{
+		{ServiceID: "crn-1", Kind: store.UsageKindCronInstanceSeconds, Tier: "standard", ResourceKind: store.ResourceKindService, Total: 6000}, // 100 min × $0.000406 = $0.0406 → $0.04
+	})
+	if len(est.Resources) != 1 || len(est.Resources[0].Charges) != 1 {
+		t.Fatalf("estimate = %+v, want one cron resource with one charge", est)
+	}
+	line := est.Resources[0].Charges[0]
+	if line.Kind != store.UsageKindCronInstanceSeconds || line.Tier != "standard" || line.Unit != "min" ||
+		line.RateUSD != "0.000406" || line.Quantity != "100.00" || line.CostUSD != "0.04" || est.TotalUSD != "0.04" {
+		t.Errorf("cron charge line = %+v (total %s), want 100.00 min at $0.000406/min = $0.04", line, est.TotalUSD)
+	}
+	// Non-service resource kinds must never price as cron compute.
+	other := Default.Estimate([]store.UsageSummaryRow{
+		{ServiceID: "pg-1", Kind: store.UsageKindCronInstanceSeconds, Tier: "standard", ResourceKind: store.ResourceKindPostgres, Total: 6000},
+	})
+	if other.TotalUSD != "0.00" {
+		t.Errorf("non-service cron_instance_seconds priced at %s, want 0.00", other.TotalUSD)
+	}
+
+	// Every paid compute tier converts to exact compute-meter units to 12 decimals.
+	for tier, computeRate := range Default.compute {
+		if computeRate <= 0 {
+			continue
+		}
+		for _, secs := range []int64{1, 60, 3600, 86400} {
+			units, ok := Default.CronComputeUnits(tier, strconv.FormatInt(secs, 10))
+			if !ok {
+				t.Fatalf("CronComputeUnits(%q, %d) not convertible", tier, secs)
+			}
+			if i := strings.IndexByte(units, '.'); i >= 0 && len(units)-i-1 > 12 {
+				t.Errorf("CronComputeUnits(%q, %d) = %q has >12 decimals", tier, secs, units)
+			}
+			n, err := strconv.ParseFloat(units, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			viaStripe := n * computeRate
+			direct := float64(secs) * Default.cron[tier]
+			if math.Abs(viaStripe-direct) > 1e-12 {
+				t.Errorf("tier %s × %ds: %s compute units cost $%.15f, direct $%.15f", tier, secs, units, viaStripe, direct)
+			}
+			// CronInstanceMicroUSD matches direct × 1e6.
+			micro, _ := Default.CronInstanceMicroUSD(tier, secs).Float64()
+			if math.Abs(micro-direct*1e6) > 1e-6 {
+				t.Errorf("CronInstanceMicroUSD(%q, %d) = %f, want %f", tier, secs, micro, direct*1e6)
+			}
+		}
+	}
+	if _, ok := Default.CronComputeUnits("free", "60"); ok {
+		t.Error("free tier must not convert in CronComputeUnits")
+	}
+	if _, ok := Default.CronComputeUnits("unknown", "60"); ok {
+		t.Error("unknown tier must not convert in CronComputeUnits")
+	}
+	if _, ok := Default.CronComputeUnits("starter", "not-a-number"); ok {
+		t.Error("unreadable quantity must not convert in CronComputeUnits")
+	}
+	if Default.CronInstanceMicroUSD("free", 60).Sign() != 0 || Default.CronInstanceMicroUSD("starter", 0).Sign() != 0 {
+		t.Error("free or zero seconds must price to 0 micro-USD")
+	}
+
+	// Validation of cronJob.billedFrom and cronJob.tiers.
+	sheet := string(sheetYAML)
+	edit := func(old, new string) string {
+		t.Helper()
+		if strings.Count(sheet, old) != 1 {
+			t.Fatalf("pricing.yaml no longer has exactly one %q", old)
+		}
+		return strings.Replace(sheet, old, new, 1)
+	}
+	const cronFrom = "  minimumUsdPerMonth: 0.70   # Render $1.00 × 0.70\n  billedFrom: \"2026-12-01T00:00:00Z\""
+	for name, raw := range map[string]string{
+		"not on hour":  edit(cronFrom, "  minimumUsdPerMonth: 0.70\n  billedFrom: \"2026-12-01T00:15:00Z\""),
+		"missing from": edit(cronFrom, "  minimumUsdPerMonth: 0.70"),
+		"zero rate":    edit("usdPerSecond: 0.00004725", "usdPerSecond: 0"),
+		"missing tier": edit("    - tier: pro-ultra\n      usdPerSecond: 0.0001215666666666666667", ""),
+		"dup tier":     edit("    - tier: pro-ultra\n      usdPerSecond: 0.0001215666666666666667", "    - tier: starter\n      usdPerSecond: 0.0001215666666666666667"),
+		"unknown tier": edit("    - tier: pro-ultra\n      usdPerSecond: 0.0001215666666666666667", "    - tier: mystery\n      usdPerSecond: 0.0001215666666666666667"),
+	} {
+		if _, err := parseSheet([]byte(raw)); err == nil || !strings.Contains(err.Error(), "cronJob") {
+			t.Errorf("%s: err = %v, want cronJob validation failure", name, err)
+		}
+	}
+	// A sheet omitting both cronJob.billedFrom and cronJob.tiers parses cleanly and never switches.
+	start := strings.Index(sheet, "\n  billedFrom: \"2026-12-01T00:00:00Z\"\n  tiers:\n")
+	end := strings.Index(sheet[start:], "\n# sandbox_snapshot_gb_seconds")
+	if start < 0 || end < 0 {
+		t.Fatal("pricing.yaml cronJob.tiers section layout changed")
+	}
+	minimal, err := parseSheet([]byte(sheet[:start] + sheet[start+end:]))
+	if err != nil {
+		t.Fatalf("sheet without cronJob.tiers: %v", err)
+	}
+	if !minimal.CronBilledFrom().IsZero() || minimal.CronBilledAt(time.Now()) {
+		t.Error("sheet without cronJob.billedFrom must not switch")
+	}
+}

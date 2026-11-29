@@ -37,6 +37,7 @@ describe("the kinds bex-api declares", () => {
     expect(values).toEqual(
       expect.arrayContaining([
         "instance_seconds",
+        "cron_instance_seconds",
         "object_storage_gb_seconds",
         "object_storage_ingress_bytes",
         "object_storage_egress_bytes",

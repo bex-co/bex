@@ -30,8 +30,13 @@ import (
 // UsageKind names the metering dimensions.
 const (
 	UsageKindInstanceSeconds = "instance_seconds"
-	UsageKindEgressBytes     = "egress_bytes"
-	UsageKindBuildSeconds    = "build_seconds"
+	// UsageKindCronInstanceSeconds is a cron job's active run time from
+	// pricing.yaml cronJob.billedFrom (w4/m715), priced at Render's per-minute
+	// cron price × 0.70 (over Render's 30-day month) rather than the 730-hour
+	// compute rate. Pre-cutover cron hours remain on UsageKindInstanceSeconds.
+	UsageKindCronInstanceSeconds = "cron_instance_seconds"
+	UsageKindEgressBytes         = "egress_bytes"
+	UsageKindBuildSeconds        = "build_seconds"
 	// UsageKindStorageGBSeconds is the average USED datastore volume size in
 	// decimal GB multiplied by window seconds, for Postgres and Key Value. It
 	// is billed before PGStore.StorageCapacityBilledFrom and, from it, a
@@ -349,6 +354,20 @@ func upsertUsageSourceObservation(ctx context.Context, exec usageSourceExecer, r
 		// first window, not across the hours it had no disk (w4/575).
 		UsageKindDiskGBSeconds); err != nil {
 		return err
+	}
+	if record.Kind == UsageKindCronInstanceSeconds {
+		// Once a cron job switches to cron_instance_seconds at expectedFrom
+		// (pricing.yaml cronJob.billedFrom, w4/m715), close any pre-cutover
+		// instance_seconds stream for the same service at that boundary so
+		// post-cutover hours are not flagged as unmetered instance_seconds holes.
+		if _, err := exec.Exec(ctx, `
+			UPDATE usage_source_streams
+			SET expected_through = LEAST(COALESCE(expected_through, $4), $4)
+			WHERE resource_kind = $1 AND service_id = $2 AND kind = $3 AND source = $5
+			  AND expected_from < $4`,
+			rk, record.ServiceID, UsageKindInstanceSeconds, expectedFrom, record.Source); err != nil {
+			return err
+		}
 	}
 	_, err := exec.Exec(ctx, `
 		INSERT INTO usage_source_health
@@ -792,7 +811,7 @@ func (s *PGStore) UsageMonthToDate(ctx context.Context, workspaceID string, now 
 			  AND month = ($2::timestamptz AT TIME ZONE 'UTC')::date
 		) u
 		GROUP BY service_id, kind, tier, resource_kind, unbilled
-		HAVING kind = 'instance_seconds' OR SUM(quantity) <> 0
+		HAVING kind IN ('instance_seconds', 'cron_instance_seconds') OR SUM(quantity) <> 0
 		ORDER BY service_id, kind, tier, resource_kind, unbilled DESC`,
 		workspaceID, monthStart, now, sandboxUsageKinds, s.sandboxUsageBilledFrom(), s.storageCapacityBilledFrom())
 	if err != nil {

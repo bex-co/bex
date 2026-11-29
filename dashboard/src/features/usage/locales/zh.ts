@@ -794,6 +794,11 @@ const zhUsage: Record<string, TranslationEntry> = {
     message: "计算",
     description: "Charge line for metered instance time",
   },
+  "usage.chargeCronCompute": {
+    message: "定时任务计算",
+    description:
+      "Charge line for metered cron job run time billed at the cron per-minute rate (w4/m715)",
+  },
   "usage.chargeBandwidth": {
     message: "带宽",
     description: "Charge line for metered outbound bandwidth",

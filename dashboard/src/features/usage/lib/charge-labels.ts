@@ -35,6 +35,7 @@ export const CATEGORY_LABEL_KEYS: Record<string, string> = {
 /** Meter kinds read as charge names on a bill, not as raw meter identifiers. */
 export const CHARGE_LABEL_KEYS: Record<string, string> = {
   instance_seconds: "usage.chargeCompute",
+  cron_instance_seconds: "usage.chargeCronCompute",
   egress_bytes: "usage.chargeBandwidth",
   build_seconds: "usage.chargeBuild",
   // A Postgres's storage capacity is the billed "Storage" line, and the bytes

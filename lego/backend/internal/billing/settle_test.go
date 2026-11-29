@@ -68,6 +68,52 @@ func TestAwaitMeteredUsageConvertsToMeterUnits(t *testing.T) {
 	}
 }
 
+// w4/m715 t003: a workspace with both a web service (instance_seconds) and a
+// cron job (cron_instance_seconds) on the same tier combines unscaled web
+// seconds and scaled cron seconds onto one instance_seconds.service.<tier>
+// Stripe meter target.
+func TestMeterTargetsCombinesWebAndCronOnSameTierMeter(t *testing.T) {
+	cronUnits, ok := pricing.Default.CronComputeUnits("standard", "3600")
+	if !ok {
+		t.Fatal("CronComputeUnits(standard, 3600) failed")
+	}
+	wantTotal := 3600.0 + decimalValue(cronUnits)
+	cronRecent, _ := pricing.Default.CronComputeUnits("standard", "600")
+	wantRecent := 1200.0 + decimalValue(cronRecent)
+
+	c, stub := newStripeTest(t, func(method, path string) (int, string) {
+		if method == http.MethodGet && path == "/v1/billing/meters/mtr_std/event_summaries" {
+			return 200, fmt.Sprintf(`{"object":"list","data":[{"id":"mtrusg_1","object":"billing.meter_event_summary","aggregated_value":%.12f}],"has_more":false,"url":"/x"}`, wantTotal)
+		}
+		return 500, `{"error":{"type":"api_error","message":"unexpected route"}}`
+	})
+	c.priceIDs = []string{"price_std"}
+	c.priceByKey = map[string]string{"instance_seconds.service.standard": "price_std"}
+	c.priceMeters = map[string]string{"price_std": "mtr_std"}
+
+	totals := []store.ExportedUsageTotal{
+		{Kind: store.UsageKindInstanceSeconds, Tier: "standard", ResourceKind: store.ResourceKindService, Quantity: 3600, Recent: 1200},
+		{Kind: store.UsageKindCronInstanceSeconds, Tier: "standard", ResourceKind: store.ResourceKindService, Quantity: 3600, Recent: 600},
+	}
+	targets, err := c.meterTargets(context.Background(), totals)
+	if err != nil {
+		t.Fatalf("meterTargets: %v", err)
+	}
+	target := targets["mtr_std"]
+	if target == nil || target.eventName != "instance_seconds.service.standard" {
+		t.Fatalf("targets = %+v, want single mtr_std target", targets)
+	}
+	if math.Abs(target.sent-wantTotal) > 1e-9 || math.Abs(target.recent-wantRecent) > 1e-9 {
+		t.Fatalf("target = (sent=%.12f, recent=%.12f), want (%.12f, %.12f)", target.sent, target.recent, wantTotal, wantRecent)
+	}
+	if err := c.AwaitMeteredUsage(context.Background(), settleContractFixture, totals); err != nil {
+		t.Fatalf("AwaitMeteredUsage: %v", err)
+	}
+	if n := stub.count("/v1/billing/meters/mtr_std/event_summaries"); n != 1 {
+		t.Fatalf("summary reads = %d, want 1", n)
+	}
+}
+
 // Lagging summaries refuse with the retryable BILLING_SETTLING, within the
 // caller's own deadline rather than the full wait.
 func TestAwaitMeteredUsageRefusesWithinCallerDeadline(t *testing.T) {

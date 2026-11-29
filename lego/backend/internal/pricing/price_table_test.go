@@ -226,19 +226,10 @@ func checkConnections(t reporter, row planRow, ref string, limit int32) {
 	}
 }
 
-// cronMinutesPerMonth is the month Render prices a cron job's minute over:
-// each row of its cron table is the same plan's monthly compute price over 30
-// days (43,200 minutes), shown to five decimals ($7 → $0.00016, $85 →
-// $0.00197). bex bills a cron run per second at the plan's compute rate,
-// derived over 730 hours (MonthSeconds), so its minute is Render's × 0.70 ×
-// 720/730, 1.4% under ADR030's promise: w4/752 owns the difference.
-const cronMinutesPerMonth = 30 * 24 * 60
-
-// cronTier is a Render cron plan run on a bex compute tier: Render's cron
-// minute is the monthly price the compute check holds the tier to, over
-// Render's 30-day month.
+// cronTier holds a cron job tier's per-minute price in pricing.yaml
+// (cronJob.tiers, w4/m715) directly to Render's cron table × 0.70.
 func cronTier(tier string) planDisposition {
-	ref := fmt.Sprintf("pricing.yaml compute %s (a run billed per second, ADR030 §7; the 720/730 month is w4/752)", tier)
+	ref := fmt.Sprintf("pricing.yaml cronJob.tiers %s", tier)
 	return planDisposition{kind: "tier", ref: ref, check: func(t reporter, row planRow) {
 		t.Helper()
 		planID, price := row.values[3], row.values[1]
@@ -247,10 +238,13 @@ func cronTier(tier string) planDisposition {
 			t.Errorf("%s: unreadable price per minute %q", row.key, price)
 			return
 		}
-		rate, _ := Default.instanceRate(tier, store.ResourceKindService)
-		renderMonthly := rate * MonthSeconds / 0.70
-		if implied := renderMonthly / cronMinutesPerMonth; math.Abs(implied-perMinute) > 0.000005+1e-12 {
-			t.Errorf("%s: Render's cron minute is %s, but %s is Render's $%.2f/month × 0.70, which over Render's 30-day month is $%.6f a minute: Render's cron and compute prices moved apart; move the tier or price cron on its own (w4/752)", row.key, price, ref, renderMonthly, implied)
+		rate, listed := Default.cron[tier]
+		if !listed {
+			t.Errorf("%s: %s is missing from pricing.yaml", row.key, ref)
+			return
+		}
+		if got, want := rate*60, perMinute*0.70; math.Abs(got-want) > 1e-9 {
+			t.Errorf("%s: Render %s × 0.70 = $%.6f a minute, but %s × 60 = $%.6f a minute", row.key, price, want, ref, got)
 		}
 		if tiers.ComputeSpecID(tier) != planID {
 			t.Errorf("%s: the tier catalog does not resolve Render's plan ID %q to %s", row.key, planID, tier)
@@ -467,7 +461,12 @@ func TestEveryPricedTierAnswersARenderRow(t *testing.T) {
 	for _, d := range priceDispositions {
 		answered[d.ref] = true
 	}
-	for family, rates := range map[string]map[string]float64{"compute": Default.compute, "postgres": Default.postgres, "keyvalue": Default.keyvalue} {
+	for family, rates := range map[string]map[string]float64{
+		"compute":       Default.compute,
+		"postgres":      Default.postgres,
+		"keyvalue":      Default.keyvalue,
+		"cronJob.tiers": Default.cron,
+	} {
 		for tier := range rates {
 			if ref := fmt.Sprintf("pricing.yaml %s %s", family, tier); !answered[ref] {
 				t.Errorf("%s is priced but answers no row of Render's %s table", ref, family)
@@ -519,12 +518,12 @@ func TestPriceTableGuardFailsOnACentAndNamesTheTier(t *testing.T) {
 	if checked < 30 {
 		t.Fatalf("only %d tier rows checked", checked)
 	}
-	// A cron minute one displayed digit off fails too.
+	// A cron minute one displayed digit off fails too and names its pricing.yaml tier.
 	row := planRow{key: "cron: 2c-4g", values: []string{"2 CPU", "$0.00198/minute", "4 GB RAM", "2c-4g"}}
 	var f failures
 	priceDispositions[row.key].check(&f, row)
-	if !f.failed {
-		t.Error("a cron minute one digit off Render's must fail")
+	if !f.failed || !strings.Contains(strings.Join(f.messages, "\n"), "pricing.yaml cronJob.tiers pro") {
+		t.Errorf("a cron minute one digit off Render's must fail and name pricing.yaml cronJob.tiers pro, got %v", f.messages)
 	}
 }
 

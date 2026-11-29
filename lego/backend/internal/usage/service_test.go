@@ -42,6 +42,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
+	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -2229,6 +2230,101 @@ func TestCronInstanceSecondsUnreadableRunsRetry(t *testing.T) {
 	}
 	if len(st.rows) != 0 {
 		t.Errorf("wrote rows %+v", st.rows)
+	}
+}
+
+// w4/m715 t002: cron jobs meter into instance_seconds before CronBilledFrom()
+// and cron_instance_seconds from it, without duplicate rows across the 48-hour
+// catch-up window, and deleted cron jobs retain service_type = cron_job to
+// meter their final hour as cron_instance_seconds from run facts.
+func TestCronInstanceSecondsCutoverCatchupAndRetirement(t *testing.T) {
+	cutover := pricing.Default.CronBilledFrom()
+	if cutover.IsZero() {
+		t.Fatal("pricing.Default.CronBilledFrom() must be configured")
+	}
+	created := cutover.Add(-10 * time.Hour)
+	app := store.App{
+		ID: "srv-cron-cut", TenantID: "tea-h", Name: "nightly",
+		Tier: "standard", Type: appv1alpha1.TypeCronJob, CreatedAt: created,
+	}
+	st := newMemUsageStore()
+	runIn := func(w time.Time, secs time.Duration) store.CronRunRecord {
+		return store.CronRunRecord{
+			Name: "run-" + w.Format("1504"), StartedAt: w.Add(5 * time.Minute),
+			FinishedAt: w.Add(5*time.Minute + secs), Status: store.EventStatusSucceeded,
+		}
+	}
+	st.cronRuns = map[string][]store.CronRunRecord{
+		app.ID: {
+			runIn(cutover.Add(-2*time.Hour), 30*time.Second),
+			runIn(cutover.Add(-time.Hour), 40*time.Second),
+			runIn(cutover, 50*time.Second),
+			runIn(cutover.Add(time.Hour), 60*time.Second),
+			runIn(cutover.Add(2*time.Hour), 70*time.Second),
+		},
+	}
+	prom := fakeProm(0)
+	defer prom.Close()
+	svc := NewService(&core.Base{Namespace: "default"}, st, prom.URL, prom.Client())
+
+	// First catch-up straddles the cutover: cutover-2h .. cutover+1h.
+	svc.catchUpAppMeter(context.Background(), app, store.UsageKindInstanceSeconds, cutover.Add(-2*time.Hour), cutover.Add(time.Hour))
+	// Second pass advances through cutover+2h and must not double-write any earlier hour.
+	svc.catchUpAppMeter(context.Background(), app, store.UsageKindInstanceSeconds, cutover.Add(-2*time.Hour), cutover.Add(2*time.Hour))
+
+	st.mu.Lock()
+	var got []store.HourlyRow
+	for _, r := range st.rows {
+		if r.ServiceID == app.ID {
+			got = append(got, r)
+		}
+	}
+	st.mu.Unlock()
+	if len(got) != 5 {
+		t.Fatalf("got %d rows for cron across cutover, want exactly 5 (zero duplicates): %+v", len(got), got)
+	}
+	wantByHour := map[time.Time]struct {
+		kind         string
+		qty          int64
+		expectedFrom time.Time
+	}{
+		cutover.Add(-2 * time.Hour): {store.UsageKindInstanceSeconds, 30, created},
+		cutover.Add(-time.Hour):     {store.UsageKindInstanceSeconds, 40, created},
+		cutover:                     {store.UsageKindCronInstanceSeconds, 50, cutover},
+		cutover.Add(time.Hour):      {store.UsageKindCronInstanceSeconds, 60, cutover},
+		cutover.Add(2 * time.Hour):  {store.UsageKindCronInstanceSeconds, 70, cutover},
+	}
+	for _, r := range got {
+		w, ok := wantByHour[r.WindowStart]
+		if !ok {
+			t.Errorf("unexpected window %v", r.WindowStart)
+			continue
+		}
+		if r.Kind != w.kind || r.Quantity != w.qty || r.Tier != "standard" {
+			t.Errorf("window %v = (%s, %s, %d), want (%s, standard, %d)", r.WindowStart, r.Kind, r.Tier, r.Quantity, w.kind, w.qty)
+		}
+		if len(r.SourceHealth) != 1 || !r.SourceHealth[0].ExpectedFrom.Equal(w.expectedFrom) {
+			t.Errorf("window %v expectedFrom = %+v, want %v", r.WindowStart, r.SourceHealth, w.expectedFrom)
+		}
+	}
+
+	// Retired cron job deleted inside a post-cutover hour meters its final hour
+	// as cron_instance_seconds using ServiceType = cron_job from run facts.
+	retiredHour := cutover.Add(5 * time.Hour)
+	retiredCron := store.RetiredUsageResource{
+		ResourceKind: store.ResourceKindService, ResourceID: "crn-del", WorkspaceID: "tea-h",
+		Name: "ephemeral-cron", Tier: "pro", ServiceType: appv1alpha1.TypeCronJob,
+		CreatedAt: retiredHour.Add(10 * time.Minute), RetiredAt: retiredHour.Add(40 * time.Minute),
+	}
+	st.retired = []store.RetiredUsageResource{retiredCron}
+	st.cronRuns["crn-del"] = []store.CronRunRecord{runIn(retiredHour, 95*time.Second)}
+	svc.meterRetiredThrough(context.Background(), nil, retiredHour)
+	st.mu.Lock()
+	delRow, delOK := st.rows[usageKey{store.ResourceKindService, "crn-del", store.UsageKindCronInstanceSeconds, "pro", retiredHour}]
+	_, wrongInst := st.rows[usageKey{store.ResourceKindService, "crn-del", store.UsageKindInstanceSeconds, "pro", retiredHour}]
+	st.mu.Unlock()
+	if !delOK || delRow.Quantity != 95 || wrongInst {
+		t.Fatalf("retired cron final hour = (%+v, ok=%v, wrongInst=%v), want cron_instance_seconds=95", delRow, delOK, wrongInst)
 	}
 }
 

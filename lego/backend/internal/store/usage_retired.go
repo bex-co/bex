@@ -38,13 +38,14 @@ type RetiredUsageResource struct {
 	WorkspaceID  string
 	// Name is an App's service name (its pod identity derives from it) or a
 	// datastore's CR name; Namespace, Display and Public are datastores' only.
-	Name      string
-	Namespace string
-	Display   string
-	Public    bool
-	Tier      string
-	CreatedAt time.Time
-	RetiredAt time.Time
+	Name        string
+	Namespace   string
+	Display     string
+	Public      bool
+	Tier        string
+	ServiceType string
+	CreatedAt   time.Time
+	RetiredAt   time.Time
 	// Egress is a deleted App's last resolved egress identity, nil when its
 	// live egress meter never resolved one (w6/m333).
 	Egress *EgressIdentity
@@ -92,7 +93,11 @@ func RetiredUsageDebtsOf(retired []RetiredUsageResource) RetiredUsageDebts {
 	debts := RetiredUsageDebts{}
 	for _, r := range retired {
 		if r.ResourceKind == ResourceKindService {
-			debts[r.ResourceID] = append(RetiredAppKinds(r), UsageKindDiskGBSeconds)
+			owed := append(slices.Clone(RetiredAppKinds(r)), UsageKindDiskGBSeconds)
+			if r.ServiceType == appv1alpha1.TypeCronJob {
+				owed = append(owed, UsageKindCronInstanceSeconds)
+			}
+			debts[r.ResourceID] = owed
 		}
 	}
 	return debts
@@ -150,13 +155,13 @@ func RetiredDatastoreFor(obj client.Object) (r RetiredUsageResource, ok bool) {
 // again (a delete retried after one that failed) replaces the record.
 func (s *PGStore) RecordRetiredUsageResource(ctx context.Context, r RetiredUsageResource) error {
 	_, err := s.Pool.Exec(ctx,
-		`INSERT INTO usage_retired_resources (resource_kind, resource_id, workspace_id, name, namespace, display_name, public, tier, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		`INSERT INTO usage_retired_resources (resource_kind, resource_id, workspace_id, name, namespace, display_name, public, tier, service_type, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		 ON CONFLICT (resource_kind, resource_id) DO UPDATE SET
 		   workspace_id = EXCLUDED.workspace_id, name = EXCLUDED.name, namespace = EXCLUDED.namespace,
 		   display_name = EXCLUDED.display_name, public = EXCLUDED.public, tier = EXCLUDED.tier,
-		   created_at = EXCLUDED.created_at, retired_at = EXCLUDED.retired_at`,
-		NormalizeResourceKind(r.ResourceKind), r.ResourceID, r.WorkspaceID, r.Name, r.Namespace, r.Display, r.Public, r.Tier, r.CreatedAt.UTC())
+		   service_type = EXCLUDED.service_type, created_at = EXCLUDED.created_at, retired_at = EXCLUDED.retired_at`,
+		NormalizeResourceKind(r.ResourceKind), r.ResourceID, r.WorkspaceID, r.Name, r.Namespace, r.Display, r.Public, r.Tier, r.ServiceType, r.CreatedAt.UTC())
 	return err
 }
 
@@ -164,7 +169,7 @@ func (s *PGStore) RecordRetiredUsageResource(ctx context.Context, r RetiredUsage
 // whose workspace still exists.
 func (s *PGStore) ListRetiredUsageResources(ctx context.Context, since time.Time) ([]RetiredUsageResource, error) {
 	rows, err := s.Pool.Query(ctx,
-		`SELECT r.resource_kind, r.resource_id, r.workspace_id, r.name, r.namespace, r.display_name, r.public, r.tier, r.created_at, r.retired_at,
+		`SELECT r.resource_kind, r.resource_id, r.workspace_id, r.name, r.namespace, r.display_name, r.public, r.tier, r.service_type, r.created_at, r.retired_at,
 		        i.routers, i.direct
 		 FROM usage_retired_resources AS r
 		 LEFT JOIN usage_egress_identities AS i ON r.resource_kind = 'service' AND i.service_id = r.resource_id
@@ -179,7 +184,7 @@ func (s *PGStore) ListRetiredUsageResources(ctx context.Context, since time.Time
 		var r RetiredUsageResource
 		var routers []string
 		var direct *bool
-		if err := rows.Scan(&r.ResourceKind, &r.ResourceID, &r.WorkspaceID, &r.Name, &r.Namespace, &r.Display, &r.Public, &r.Tier, &r.CreatedAt, &r.RetiredAt,
+		if err := rows.Scan(&r.ResourceKind, &r.ResourceID, &r.WorkspaceID, &r.Name, &r.Namespace, &r.Display, &r.Public, &r.Tier, &r.ServiceType, &r.CreatedAt, &r.RetiredAt,
 			&routers, &direct); err != nil {
 			return nil, err
 		}

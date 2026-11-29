@@ -805,6 +805,11 @@ const enUsage: Record<string, TranslationEntry> = {
     message: "Compute",
     description: "Charge line for metered instance time",
   },
+  "usage.chargeCronCompute": {
+    message: "Cron job compute",
+    description:
+      "Charge line for metered cron job run time billed at the cron per-minute rate (w4/m715)",
+  },
   "usage.chargeBandwidth": {
     message: "Bandwidth",
     description: "Charge line for metered outbound bandwidth",

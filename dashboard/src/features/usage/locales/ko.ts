@@ -805,6 +805,11 @@ const koUsage: Record<string, TranslationEntry> = {
     message: "컴퓨팅",
     description: "Charge line for metered instance time",
   },
+  "usage.chargeCronCompute": {
+    message: "Cron Job 컴퓨팅",
+    description:
+      "Charge line for metered cron job run time billed at the cron per-minute rate (w4/m715)",
+  },
   "usage.chargeBandwidth": {
     message: "대역폭",
     description: "Charge line for metered outbound bandwidth",

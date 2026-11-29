@@ -561,6 +561,69 @@ describe("ChargesCard", () => {
     }
   });
 
+  // w4/m715: post-cutover cron runs bill as cron_instance_seconds in minutes
+  // at Render's per-minute price × 0.70 and render localized beside the minimum.
+  it.each([
+    ["en", /Services/, "Cron job compute", "Cron job minimum"],
+    ["zh", /服务/, "定时任务计算", "定时任务最低收费"],
+    ["ja", /サービス/, "Cron Job コンピュート", "Cron Job の最低料金"],
+  ] as const)(
+    "renders cron_instance_seconds localized beside cron_minimum_microusd in %s",
+    async (lng, category, computeLabel, minimumLabel) => {
+      await ensureLanguage(lng);
+      await i18n.changeLanguage(lng);
+      try {
+        render(
+          <ChargesCard
+            estimatedCost={estimate(
+              [
+                resource({
+                  serviceId: "crn-nightly",
+                  serviceName: "nightly",
+                  costUsd: "0.70",
+                  charges: [
+                    {
+                      kind: "cron_instance_seconds",
+                      tier: "standard",
+                      unit: "min",
+                      rateUsd: "0.000406",
+                      quantity: "100.00",
+                      costUsd: "0.04",
+                    },
+                    {
+                      kind: "cron_minimum_microusd",
+                      tier: "",
+                      unit: "USD",
+                      rateUsd: "0.000001",
+                      quantity: "0.66",
+                      costUsd: "0.66",
+                    },
+                  ],
+                }),
+              ],
+              "0.70",
+            )}
+            invoicedUsd={null}
+            loading={false}
+            period=""
+            now={MID_JULY}
+          />,
+        );
+        fireEvent.click(screen.getByRole("button", { name: category }));
+        fireEvent.click(screen.getByRole("button", { name: /nightly/ }));
+        expect(screen.getByText(computeLabel)).toBeInTheDocument();
+        expect(screen.getByText(minimumLabel)).toBeInTheDocument();
+        expect(screen.getByText("$0.000406/min")).toBeInTheDocument();
+        expect(screen.getByText("100.00 min")).toBeInTheDocument();
+        expect(
+          screen.queryByText(/cron_instance_seconds/),
+        ).not.toBeInTheDocument();
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    },
+  );
+
   it("labels a service disk charge instead of its meter name", () => {
     render(
       <ChargesCard

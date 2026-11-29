@@ -115,6 +115,9 @@ func (s *Service) chargeCronMinimumMonth(ctx context.Context, month time.Time, m
 		for tier, seconds := range job.SecondsByTier {
 			run.Add(run, pricing.Default.ServiceInstanceMicroUSD(tier, seconds))
 		}
+		for tier, seconds := range job.CronSecondsByTier {
+			run.Add(run, pricing.Default.CronInstanceMicroUSD(tier, seconds))
+		}
 		topUp := cronMinimumTopUp(minimum, run)
 		if topUp == 0 {
 			continue

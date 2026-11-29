@@ -263,14 +263,14 @@ describe("InstanceTypePicker", () => {
   // its cards and the confirmation price run time, never the always-on month.
   it("prices a cron job's instance types per minute of run time", async () => {
     instanceTypesState.instanceTypes = [
-      { ...STANDARD, usdPerMinute: "0.0004" },
+      { ...STANDARD, usdPerMinute: "0.00041" },
       { ...PRO, usdPerMinute: "0.0014" },
     ];
     const user = userEvent.setup();
     await renderPicker("standard", "cron_job");
 
     expect(
-      await screen.findByText("$0.0004/min of run time"),
+      await screen.findByText("$0.00041/min of run time"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/\/month/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: /Pro\b/ }));

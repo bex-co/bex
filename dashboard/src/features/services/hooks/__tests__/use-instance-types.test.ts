@@ -31,7 +31,7 @@ const CATALOG = [
     cpu: "1",
     memory: "2Gi",
     monthlyUsd: "17.50",
-    usdPerMinute: "0.0004",
+    usdPerMinute: "0.00041",
     available: false,
     unavailableReason: "paused",
   },
@@ -66,7 +66,7 @@ describe("useInstanceTypes", () => {
         cpu: "1",
         memory: "2Gi",
         monthlyUsd: "17.50",
-        usdPerMinute: "0.0004",
+        usdPerMinute: "0.00041",
         available: false,
         unavailableReason:
           '"Standard" is temporarily unavailable; choose Free or a smaller compute plan.',

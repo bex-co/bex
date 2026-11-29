@@ -569,6 +569,24 @@ func stripeMeterEvent(e Event) (eventName, value string, skip bool) {
 			return "", "", true // unknown/zero-rate tier: same policy as pricing estimate
 		}
 		return name, e.Properties["value"], false
+	case store.UsageKindCronInstanceSeconds:
+		// Cron job active run time from pricing.yaml cronJob.billedFrom (w4/m715):
+		// exported onto the existing instance_seconds.service.<tier> Stripe meter
+		// scaled by exact rational cronRate / computeRate so the catalog stays
+		// within Stripe's 20 items per Subscription.
+		tier := e.Properties["tier"]
+		if tier == "" || tier == "free" || store.NormalizeResourceKind(e.Properties["resource_kind"]) != store.ResourceKindService {
+			return "", "", true
+		}
+		name := fmt.Sprintf("instance_seconds.%s.%s", store.ResourceKindService, tier)
+		if _, ok := billableMeterNames[name]; !ok {
+			return "", "", true
+		}
+		units, ok := pricing.Default.CronComputeUnits(tier, e.Properties["value"])
+		if !ok {
+			return "", "", true
+		}
+		return name, units, false
 	case store.UsageKindEgressBytes:
 		return "egress_gib", scaleDown(e.Properties["value"], pricing.BytesPerGiB), false
 	case store.UsageKindStorageGBSeconds:

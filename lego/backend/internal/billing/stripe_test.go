@@ -291,6 +291,11 @@ func TestStripeMeterEventMapping(t *testing.T) {
 		{"instance per-tier", Event{EventType: "instance_seconds", Properties: map[string]string{"tier": "pro-plus", "resource_kind": "service", "value": "3600"}}, "instance_seconds.service.pro-plus", "3600", false},
 		{"instance postgres", Event{EventType: "instance_seconds", Properties: map[string]string{"tier": "basic-1gb", "resource_kind": "postgres", "value": "60"}}, "instance_seconds.postgres.basic-1gb", "60", false},
 		{"free tier skipped", Event{EventType: "instance_seconds", Properties: map[string]string{"tier": "free", "resource_kind": "service", "value": "3600"}}, "", "", true},
+		// w4/m715: cron_instance_seconds rides instance_seconds.service.<tier> scaled by cronRate / computeRate.
+		{"cron standard scaled onto tier compute meter", Event{EventType: store.UsageKindCronInstanceSeconds, Properties: map[string]string{"tier": "standard", "resource_kind": "service", "value": "3600"}}, "instance_seconds.service.standard", mustCronUnits(t, "standard", "3600"), false},
+		{"cron free tier skipped", Event{EventType: store.UsageKindCronInstanceSeconds, Properties: map[string]string{"tier": "free", "resource_kind": "service", "value": "3600"}}, "", "", true},
+		{"cron unknown tier skipped", Event{EventType: store.UsageKindCronInstanceSeconds, Properties: map[string]string{"tier": "mystery", "resource_kind": "service", "value": "3600"}}, "", "", true},
+		{"cron non-service kind skipped", Event{EventType: store.UsageKindCronInstanceSeconds, Properties: map[string]string{"tier": "standard", "resource_kind": "postgres", "value": "3600"}}, "", "", true},
 		{"egress re-based to GiB", Event{EventType: "egress_bytes", Properties: map[string]string{"value": "2147483648"}}, "egress_gib", "2", false},
 		{"egress rounded to Stripe precision", Event{EventType: "egress_bytes", Properties: map[string]string{"value": "1528842059"}}, "egress_gib", "1.423845122568", false},
 		{"single byte retained", Event{EventType: "egress_bytes", Properties: map[string]string{"value": "1"}}, "egress_gib", "0.000000000931", false},
@@ -350,6 +355,39 @@ func TestStripeMeterEventMapping(t *testing.T) {
 				t.Fatalf("got (%q,%q,%v), want (%q,%q,%v)", name, val, skip, tc.wantName, tc.wantVal, tc.wantSkip)
 			}
 		})
+	}
+}
+
+func mustCronUnits(t *testing.T, tier, secs string) string {
+	t.Helper()
+	u, ok := pricing.Default.CronComputeUnits(tier, secs)
+	if !ok {
+		t.Fatalf("CronComputeUnits(%q, %q) failed", tier, secs)
+	}
+	return u
+}
+
+// w4/m715 t003: every paid cron tier exports onto instance_seconds.service.<tier>
+// with exact scaled units matching cronRate × seconds, without adding any new
+// Stripe catalog item (TestCatalogFitsOneSubscription stays at 20).
+func TestCronInstanceSecondsExportsOnTierComputeMeter(t *testing.T) {
+	for _, tier := range []string{"starter", "standard", "pro", "pro-plus", "pro-max", "pro-ultra"} {
+		e := Event{
+			EventType: store.UsageKindCronInstanceSeconds,
+			Properties: map[string]string{
+				"tier":          tier,
+				"resource_kind": store.ResourceKindService,
+				"value":         "3600",
+			},
+		}
+		name, val, skip := stripeMeterEvent(e)
+		if skip || name != "instance_seconds.service."+tier {
+			t.Fatalf("tier %s: got (%q, %q, skip=%v), want instance_seconds.service.%s", tier, name, val, skip, tier)
+		}
+		want := mustCronUnits(t, tier, "3600")
+		if val != want {
+			t.Errorf("tier %s: exported units = %q, want %q", tier, val, want)
+		}
 	}
 }
 

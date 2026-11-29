@@ -27,12 +27,15 @@ import (
 // Cron job minimum) is computed from: which cron jobs were active in each
 // calendar month, and their run time there.
 
-// CronJobMonth is one cron job seen active in a month, with its instance
-// seconds there by tier (empty when it ran nothing).
+// CronJobMonth is one cron job seen active in a month, with its run seconds
+// there by tier (empty when it ran nothing): SecondsByTier holds pre-cutover
+// instance_seconds rows and CronSecondsByTier holds post-cutover
+// cron_instance_seconds rows (w4/m715).
 type CronJobMonth struct {
-	WorkspaceID   string
-	ServiceID     string
-	SecondsByTier map[string]int64
+	WorkspaceID       string
+	ServiceID         string
+	SecondsByTier     map[string]int64
+	CronSecondsByTier map[string]int64
 }
 
 func monthDate(month time.Time) string { return MonthStartUTC(month).Format(time.DateOnly) }
@@ -51,19 +54,21 @@ func (s *PGStore) RecordActiveCronJobs(ctx context.Context, month time.Time) err
 }
 
 // CronJobMonths returns every cron job recorded active in month, with its
-// instance seconds in the month by tier, ordered by workspace and service.
+// pre-cutover instance_seconds and post-cutover cron_instance_seconds in the
+// month by tier, ordered by workspace and service.
 func (s *PGStore) CronJobMonths(ctx context.Context, month time.Time) ([]CronJobMonth, error) {
 	from := MonthStartUTC(month)
 	rows, err := s.Pool.Query(ctx, `
-		SELECT m.workspace_id, m.service_id, u.tier, COALESCE(sum(u.quantity), 0)::bigint
+		SELECT m.workspace_id, m.service_id, u.kind, u.tier, COALESCE(sum(u.quantity), 0)::bigint
 		FROM cron_minimum_months m
 		LEFT JOIN usage_hourly u
-		  ON u.resource_kind = $1 AND u.service_id = m.service_id AND u.kind = $2
-		 AND u.window_start >= $3 AND u.window_start < $4
-		WHERE m.month = $5::date
-		GROUP BY m.workspace_id, m.service_id, u.tier
-		ORDER BY m.workspace_id, m.service_id, u.tier`,
-		ResourceKindService, UsageKindInstanceSeconds, from, from.AddDate(0, 1, 0), monthDate(month))
+		  ON u.resource_kind = $1 AND u.service_id = m.service_id
+		 AND u.kind IN ($2, $3)
+		 AND u.window_start >= $4 AND u.window_start < $5
+		WHERE m.month = $6::date
+		GROUP BY m.workspace_id, m.service_id, u.kind, u.tier
+		ORDER BY m.workspace_id, m.service_id, u.kind, u.tier`,
+		ResourceKindService, UsageKindInstanceSeconds, UsageKindCronInstanceSeconds, from, from.AddDate(0, 1, 0), monthDate(month))
 	if err != nil {
 		return nil, err
 	}
@@ -71,16 +76,25 @@ func (s *PGStore) CronJobMonths(ctx context.Context, month time.Time) ([]CronJob
 	var out []CronJobMonth
 	for rows.Next() {
 		var workspace, service string
-		var tier *string
+		var kind, tier *string
 		var seconds int64
-		if err := rows.Scan(&workspace, &service, &tier, &seconds); err != nil {
+		if err := rows.Scan(&workspace, &service, &kind, &tier, &seconds); err != nil {
 			return nil, err
 		}
 		if n := len(out); n == 0 || out[n-1].ServiceID != service || out[n-1].WorkspaceID != workspace {
-			out = append(out, CronJobMonth{WorkspaceID: workspace, ServiceID: service, SecondsByTier: map[string]int64{}})
+			out = append(out, CronJobMonth{
+				WorkspaceID:       workspace,
+				ServiceID:         service,
+				SecondsByTier:     map[string]int64{},
+				CronSecondsByTier: map[string]int64{},
+			})
 		}
-		if tier != nil && seconds > 0 {
-			out[len(out)-1].SecondsByTier[*tier] += seconds
+		if kind != nil && tier != nil && seconds > 0 {
+			if *kind == UsageKindCronInstanceSeconds {
+				out[len(out)-1].CronSecondsByTier[*tier] += seconds
+			} else {
+				out[len(out)-1].SecondsByTier[*tier] += seconds
+			}
 		}
 	}
 	return out, rows.Err()

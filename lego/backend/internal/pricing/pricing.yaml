@@ -11,6 +11,7 @@
 #
 # All rates are in USD per unit of the matching meter kind:
 #   instance_seconds → usdPerSecond
+#   cron_instance_seconds → cronJob.tiers[].usdPerSecond (from cronJob.billedFrom)
 #   egress_bytes     → bandwidth.usdPerByte
 #   build_seconds    → build.usdPerSecond
 #   storage_capacity_gb_seconds → storage.usdPerGBSecond (a Postgres's
@@ -202,16 +203,40 @@ disk:
 customDomains:
   usdPerDomainSecond: 0.000000066590563165905631659056   # $0.175 / 2,628,000 domain-seconds
 
-# The cron job minimum: $0.70 per cron job per calendar month (Render's
-# "minimum monthly charge of $1 per cron job service" × 0.70;
-# render.com/docs/cronjobs, read 2026-11-16). A cron job active in a month
-# whose runs cost less than this is charged the difference, once the month's
-# run time is final (usage_hourly cron_minimum_microusd). Not a Stripe meter:
-# the catalog is at Stripe's 20 items per Subscription, so the top-up is a
-# "Cron job minimum" invoice item on the workspace's Subscription. Policy:
-# docs/ADR030-pricing.md § Cron job minimum (w9/m448).
+# Cron job pricing (w9/m448, w4/m715; docs/ADR030 §7, §9, §18):
+#   minimumUsdPerMonth: $0.70 per cron job per calendar month (Render's
+#                       "minimum monthly charge of $1 per cron job service" × 0.70;
+#                       render.com/docs/cronjobs, read 2026-11-16). A cron job
+#                       active in a month whose runs cost less than this is
+#                       charged the difference once the month's run time is final
+#                       (usage_hourly cron_minimum_microusd, billed as a "Cron job
+#                       minimum" invoice item on the workspace's Subscription).
+#   billedFrom & tiers: Render prices a cron job per minute of run time over a
+#                       30-day month (testdata/render-cron-prices.tsv), whereas
+#                       compute above uses a 730-hour month. From billedFrom (a
+#                       UTC hour boundary after deploy), cron runs meter into
+#                       cron_instance_seconds at Render's per-minute cron price ×
+#                       0.70 ÷ 60, and export onto the existing
+#                       instance_seconds.service.<tier> Stripe meter scaled by
+#                       cronRate / computeRate so the catalog stays at Stripe's
+#                       20 items per Subscription. Pre-cutover cron hours stay on
+#                       instance_seconds and are never re-priced.
 cronJob:
   minimumUsdPerMonth: 0.70   # Render $1.00 × 0.70
+  billedFrom: "2026-12-01T00:00:00Z"
+  tiers:
+    - tier: starter
+      usdPerSecond: 0.0000018666666666666667   # $0.000112/min (Render $0.00016/min × 0.70)
+    - tier: standard
+      usdPerSecond: 0.0000067666666666666667   # $0.000406/min (Render $0.00058/min × 0.70)
+    - tier: pro
+      usdPerSecond: 0.0000229833333333333333   # $0.001379/min (Render $0.00197/min × 0.70)
+    - tier: pro-plus
+      usdPerSecond: 0.00004725                 # $0.002835/min (Render $0.00405/min × 0.70)
+    - tier: pro-max
+      usdPerSecond: 0.0000607833333333333333   # $0.003647/min (Render $0.00521/min × 0.70)
+    - tier: pro-ultra
+      usdPerSecond: 0.0001215666666666666667   # $0.007294/min (Render $0.01042/min × 0.70)
 
 # sandbox_snapshot_gb_seconds rate: $0.056/GB-month of a suspended sandbox's
 # retained image (Render's snapshot storage $0.08/GB-month × 0.70; Render's

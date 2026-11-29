@@ -107,6 +107,14 @@ type Sheet struct {
 	// cronMinimumMicroUSD is what a cron job active in a calendar month is
 	// charged at least, in micro-USD (cronJob.minimumUsdPerMonth, w9/m448).
 	cronMinimumMicroUSD int64
+	// cron holds per-second cron job rates (Render's per-minute cron price ×
+	// 0.70 ÷ 60, w4/m715), exact micro-USD/s for cron minimum accounting, the
+	// exact cron/compute ratio for exporting onto instance_seconds.service.<tier>,
+	// and the UTC hour boundary cronBilledFrom when cron_instance_seconds begins.
+	cron             map[string]float64
+	cronMicroUSD     map[string]*big.Rat
+	cronComputeUnits map[string]*big.Rat
+	cronBilledFrom   time.Time
 	// sandboxUSD is the same rate, exact, for pricing one session's compute
 	// (SandboxSessionMicroUSD).
 	sandboxUSD *big.Rat
@@ -199,15 +207,24 @@ const KeyValueCostMeter = "key_value_cost_microusd"
 // The arithmetic is exact rational on the rate's shortest decimal spelling (its
 // pricing.yaml literal), never a float product.
 func (s *Sheet) KeyValueCostMicroUSD(tier, seconds string) (string, bool) {
-	rate := s.keyvalueMicroUSD[tier]
-	if rate == nil {
+	if s == nil {
 		return "", false
 	}
-	n, ok := new(big.Rat).SetString(seconds)
+	return scaleUnits(s.keyvalueMicroUSD[tier], seconds, 6)
+}
+
+// scaleUnits multiplies a decimal/integer string quantity by exact rational
+// factor and renders the result rounded to places decimals without trailing
+// zeros. ok is false when factor is nil or quantity is unreadable.
+func scaleUnits(factor *big.Rat, quantity string, places int) (string, bool) {
+	if factor == nil {
+		return "", false
+	}
+	n, ok := new(big.Rat).SetString(quantity)
 	if !ok {
 		return "", false
 	}
-	return TrimDecimal(n.Mul(n, rate), 6), true
+	return TrimDecimal(n.Mul(n, factor), places), true
 }
 
 // SandboxSessionMicroUSD prices what the sandbox meters attributed to one agent
@@ -286,14 +303,10 @@ func (s *Sheet) SandboxUsageBilledAt(window time.Time) bool {
 // exact rational on the rates' shortest decimal spellings; ok is false for
 // another kind or an unpriced sheet.
 func (s *Sheet) SandboxUsageWeightedUnits(kind, quantity string) (string, bool) {
-	if s == nil || s.sandboxUsageUnits[kind] == nil {
+	if s == nil {
 		return "", false
 	}
-	n, ok := new(big.Rat).SetString(quantity)
-	if !ok {
-		return "", false
-	}
-	return TrimDecimal(n.Mul(n, s.sandboxUsageUnits[kind]), 12), true
+	return scaleUnits(s.sandboxUsageUnits[kind], quantity, 12)
 }
 
 // CronMinimumMicroUSD is what a cron job active in a calendar month is charged
@@ -305,11 +318,56 @@ func (s *Sheet) CronMinimumMicroUSD() int64 {
 	return s.cronMinimumMicroUSD
 }
 
+// CronBilledFrom is the UTC hour boundary from which cron job runs meter into
+// cron_instance_seconds at Render's per-minute cron price × 0.70 (w4/m715);
+// zero when the sheet defines no cron cutover.
+func (s *Sheet) CronBilledFrom() time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	return s.cronBilledFrom
+}
+
+// CronBilledAt reports whether cron job runs in the hour starting at window
+// meter into cron_instance_seconds at the cron per-minute rate.
+func (s *Sheet) CronBilledAt(window time.Time) bool {
+	from := s.CronBilledFrom()
+	return !from.IsZero() && !window.Before(from)
+}
+
+// CronInstanceMicroUSD prices seconds of a cron job's tier in micro-USD, exact
+// rational on the cron rate's shortest decimal spelling (its pricing.yaml
+// literal); a free or unknown tier costs nothing.
+func (s *Sheet) CronInstanceMicroUSD(tier string, seconds int64) *big.Rat {
+	if s == nil {
+		return new(big.Rat)
+	}
+	return instanceMicroUSD(s.cronMicroUSD[tier], seconds)
+}
+
+// CronComputeUnits converts seconds (an integer string) of a cron job's tier
+// into the number of instance_seconds.service.<tier> compute units that cost
+// the same, rounded to the 12 decimals Stripe accepts in a meter event.
+// Exporting onto the existing tier compute meter keeps the catalog within
+// Stripe's 20 items per Subscription (w4/m715).
+func (s *Sheet) CronComputeUnits(tier, seconds string) (string, bool) {
+	if s == nil {
+		return "", false
+	}
+	return scaleUnits(s.cronComputeUnits[tier], seconds, 12)
+}
+
 // ServiceInstanceMicroUSD prices seconds of an App service's instance tier in
 // micro-USD, exact rational on the rate's shortest decimal spelling (its
 // pricing.yaml literal); a free or unknown tier costs nothing.
 func (s *Sheet) ServiceInstanceMicroUSD(tier string, seconds int64) *big.Rat {
-	rate := s.computeMicroUSD[tier]
+	if s == nil {
+		return new(big.Rat)
+	}
+	return instanceMicroUSD(s.computeMicroUSD[tier], seconds)
+}
+
+func instanceMicroUSD(rate *big.Rat, seconds int64) *big.Rat {
 	if rate == nil || seconds <= 0 {
 		return new(big.Rat)
 	}
@@ -784,6 +842,8 @@ func unitFor(kind string) meterUnit {
 	switch kind {
 	case store.UsageKindInstanceSeconds:
 		return meterUnit{"hr", 3600}
+	case store.UsageKindCronInstanceSeconds:
+		return meterUnit{"min", 60}
 	case store.UsageKindEgressBytes:
 		return meterUnit{"GB", BytesPerGiB}
 	case store.UsageKindBuildSeconds:
@@ -855,6 +915,10 @@ func (s *Sheet) rateFor(kind, tier, resourceKind string) float64 {
 	case store.UsageKindInstanceSeconds:
 		rate, _ := s.instanceRate(tier, resourceKind)
 		return rate
+	case store.UsageKindCronInstanceSeconds:
+		if resourceKind == store.ResourceKindService {
+			return s.cron[tier]
+		}
 	case store.UsageKindEgressBytes:
 		return s.bandwidth
 	case store.UsageKindBuildSeconds:
@@ -993,6 +1057,14 @@ type sandboxUsage struct {
 	USDPerMemoryGBSecond float64 `json:"usdPerMemoryGBSecond"`
 }
 
+// cronJobFile is pricing.yaml's cronJob section: the monthly minimum plus the
+// per-tier per-second cron rates and the UTC hour cutover they begin at.
+type cronJobFile struct {
+	MinimumUSDPerMonth float64    `json:"minimumUsdPerMonth"`
+	BilledFrom         string     `json:"billedFrom"`
+	Tiers              []tierRate `json:"tiers"`
+}
+
 // sheetFile is pricing.yaml. Its customer-facing sections are publicSheet
 // (public.go), which GET /pricing serves as they are; the rest stays private.
 type sheetFile struct {
@@ -1008,9 +1080,7 @@ type sheetFile struct {
 	CustomDomains struct {
 		USDPerDomainSecond float64 `json:"usdPerDomainSecond"`
 	} `json:"customDomains"`
-	CronJob struct {
-		MinimumUSDPerMonth float64 `json:"minimumUsdPerMonth"`
-	} `json:"cronJob"`
+	CronJob    cronJobFile `json:"cronJob"`
 	AgentModel struct {
 		Markup             float64 `json:"markup"`
 		MaxCapMultiplier   float64 `json:"maxCapMultiplier"`
@@ -1062,6 +1132,56 @@ func (s *Sheet) parseSandboxUsage(f sandboxUsage) error {
 		r, _ := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
 		s.sandboxUsageRates[kind] = r
 		s.sandboxUsageUnits[kind] = new(big.Rat).Quo(r, s.sandboxUSD)
+	}
+	return nil
+}
+
+// parseCronJob loads pricing.yaml's cronJob.billedFrom and cronJob.tiers after
+// compute has been loaded (each cron tier exports onto its compute tier's
+// Stripe meter by exact rational ratio cronRate / computeRate). Both fields may
+// be omitted together on minimal test sheets; setting either requires a UTC
+// hour-boundary billedFrom and a positive rate for every paid compute tier.
+func (s *Sheet) parseCronJob(f cronJobFile) error {
+	if f.BilledFrom == "" && len(f.Tiers) == 0 {
+		return nil
+	}
+	from, err := time.Parse(time.RFC3339, f.BilledFrom)
+	if err != nil || !from.Equal(from.Truncate(time.Hour)) {
+		return fmt.Errorf("cronJob.billedFrom %q must be an RFC 3339 instant on an hour boundary", f.BilledFrom)
+	}
+	s.cronBilledFrom = from.UTC()
+	s.cron = make(map[string]float64, len(f.Tiers))
+	s.cronMicroUSD = make(map[string]*big.Rat, len(f.Tiers))
+	s.cronComputeUnits = make(map[string]*big.Rat, len(f.Tiers))
+	for _, e := range f.Tiers {
+		if e.Tier == "" {
+			return fmt.Errorf("cronJob.tiers entry has empty tier")
+		}
+		if _, dup := s.cron[e.Tier]; dup {
+			return fmt.Errorf("cronJob.tiers lists tier %s twice", e.Tier)
+		}
+		if math.IsNaN(e.USDPerSecond) || math.IsInf(e.USDPerSecond, 0) || e.USDPerSecond <= 0 {
+			return fmt.Errorf("cronJob.tiers %s must have a positive rate, got %v", e.Tier, e.USDPerSecond)
+		}
+		computeMicro := s.computeMicroUSD[e.Tier]
+		if computeMicro == nil {
+			return fmt.Errorf("cronJob.tiers %s has no paid compute tier to export on", e.Tier)
+		}
+		r, ok := new(big.Rat).SetString(strconv.FormatFloat(e.USDPerSecond, 'f', -1, 64))
+		if !ok {
+			return fmt.Errorf("cronJob.tiers %s has a non-finite rate", e.Tier)
+		}
+		s.cron[e.Tier] = e.USDPerSecond
+		cronMicro := new(big.Rat).Mul(r, big.NewRat(microUSDPerUSD, 1))
+		s.cronMicroUSD[e.Tier] = cronMicro
+		s.cronComputeUnits[e.Tier] = new(big.Rat).Quo(cronMicro, computeMicro)
+	}
+	for tier, rate := range s.compute {
+		if rate > 0 {
+			if _, ok := s.cron[tier]; !ok {
+				return fmt.Errorf("cronJob.tiers is missing paid compute tier %s", tier)
+			}
+		}
 	}
 	return nil
 }
@@ -1158,6 +1278,9 @@ func parseSheet(raw []byte) (*Sheet, error) {
 			}
 			s.computeMicroUSD[e.Tier] = r.Mul(r, big.NewRat(1_000_000, 1))
 		}
+	}
+	if err := s.parseCronJob(f.CronJob); err != nil {
+		return nil, err
 	}
 	for _, e := range f.Postgres {
 		if e.Tier == "" {

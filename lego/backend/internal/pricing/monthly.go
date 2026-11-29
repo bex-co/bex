@@ -67,10 +67,17 @@ func (s *Sheet) StorageMonthlyUSDPerGB(tier, resourceKind string) string {
 
 // InstanceUSDPerMinute returns one catalog instance tier's rate per minute of
 // run time, to two significant digits ("0.00011"): the price of a cron job,
-// which is billed per second only while a run executes (w4/546, VariableCron),
-// where the monthly estimate would be the cost of running all month. listed
-// is false for an unknown tier or resource kind; a free tier returns "0".
+// which is billed per second only while a run executes (w4/546, VariableCron,
+// w4/m715), where the monthly estimate would be the cost of running all month.
+// For services it quotes the cron tier rate (Render's per-minute cron price ×
+// 0.70) when listed, falling back to instanceRate on sheets without cron tiers.
+// listed is false for an unknown tier or resource kind; a free tier returns "0".
 func (s *Sheet) InstanceUSDPerMinute(tier, resourceKind string) (usd string, listed bool) {
+	if s != nil && resourceKind == store.ResourceKindService {
+		if rate, ok := s.cron[tier]; ok {
+			return formatDecimal(rate*60, 2, 2), true
+		}
+	}
 	rate, listed := s.instanceRate(tier, resourceKind)
 	if !listed {
 		return "", false

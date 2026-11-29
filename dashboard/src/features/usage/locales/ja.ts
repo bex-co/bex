@@ -812,6 +812,11 @@ const jaUsage: Record<string, TranslationEntry> = {
     message: "コンピュート",
     description: "Charge line for metered instance time",
   },
+  "usage.chargeCronCompute": {
+    message: "Cron Job コンピュート",
+    description:
+      "Charge line for metered cron job run time billed at the cron per-minute rate (w4/m715)",
+  },
   "usage.chargeBandwidth": {
     message: "帯域幅",
     description: "Charge line for metered outbound bandwidth",

@@ -2249,7 +2249,7 @@ func TestGraphQLInstanceTypes(t *testing.T) {
 	}
 
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ instanceTypes { id planId name cpu memory monthlyUsd } }`})
+		RequestString: `{ instanceTypes { id planId name cpu memory monthlyUsd usdPerMinute } }`})
 	if len(res.Errors) > 0 {
 		t.Fatalf("gql: %v", res.Errors)
 	}
@@ -2258,8 +2258,8 @@ func TestGraphQLInstanceTypes(t *testing.T) {
 		t.Fatalf("want %d instance types, got %d", len(tiers.Compute.IDs()), len(list))
 	}
 	first := list[0].(map[string]any)
-	if first["id"] != "free" || first["planId"] != "free" || first["name"] != "Free" || first["monthlyUsd"] != "0.00" {
-		t.Errorf("first entry = %+v, want id=free planId=free name=Free monthlyUsd=0.00 (ladder order)", first)
+	if first["id"] != "free" || first["planId"] != "free" || first["name"] != "Free" || first["monthlyUsd"] != "0.00" || first["usdPerMinute"] != "0" {
+		t.Errorf("first entry = %+v, want id=free planId=free name=Free monthlyUsd=0.00 usdPerMinute=0 (ladder order)", first)
 	}
 	// w6/m483: each paid rung carries the Render plan ID the alias table
 	// resolves back to it, so the dashboard shows Render's mapping.
@@ -2270,8 +2270,11 @@ func TestGraphQLInstanceTypes(t *testing.T) {
 			t.Errorf("entry %+v: planId must be the Render plan ID that resolves to %v", e, e["id"])
 		}
 	}
-	if starter := list[1].(map[string]any); starter["id"] != "starter" || starter["planId"] != "0.5c-512mb" {
-		t.Errorf("second entry = %+v, want starter with planId 0.5c-512mb", starter)
+	if starter := list[1].(map[string]any); starter["id"] != "starter" || starter["planId"] != "0.5c-512mb" || starter["usdPerMinute"] != "0.00011" {
+		t.Errorf("second entry = %+v, want starter with planId 0.5c-512mb usdPerMinute 0.00011", starter)
+	}
+	if standard := list[2].(map[string]any); standard["id"] != "standard" || standard["usdPerMinute"] != "0.00041" {
+		t.Errorf("third entry = %+v, want standard with usdPerMinute 0.00041", standard)
 	}
 }
 

@@ -1139,7 +1139,7 @@ func (s *Service) meterRetiredThrough(ctx context.Context, live []store.App, las
 			takenOver = append(takenOver, ref)
 			continue
 		default:
-			app := store.App{ID: r.ResourceID, TenantID: r.WorkspaceID, Name: r.Name, Tier: r.Tier, CreatedAt: r.CreatedAt, Egress: r.Egress}
+			app := store.App{ID: r.ResourceID, TenantID: r.WorkspaceID, Name: r.Name, Type: r.ServiceType, Tier: r.Tier, CreatedAt: r.CreatedAt, Egress: r.Egress}
 			for _, kind := range store.RetiredAppKinds(r) {
 				s.catchUpAppMeter(ctx, app, kind, floor, through)
 			}
@@ -1239,6 +1239,20 @@ func (s *Service) catchUpAppMeter(ctx context.Context, app store.App, kind strin
 		log.Printf("usage: catch-up: latest %s window for %s: %v", kind, app.ID, err)
 		return
 	}
+	// A cron job writes instance_seconds before pricing.Default.CronBilledFrom()
+	// and cron_instance_seconds from it (w4/m715). Advancing from the later of
+	// both cursors keeps the 48-hour catch-up loop from revisiting pre-cutover
+	// hours or double-counting across the cutover boundary.
+	if kind == store.UsageKindInstanceSeconds && app.Type == appv1alpha1.TypeCronJob {
+		latestCron, err := s.Store.LatestUsageWindow(ctx, store.ResourceKindService, app.ID, store.UsageKindCronInstanceSeconds)
+		if err != nil {
+			log.Printf("usage: catch-up: latest %s window for %s: %v", store.UsageKindCronInstanceSeconds, app.ID, err)
+			return
+		}
+		if latestCron.After(latest) {
+			latest = latestCron
+		}
+	}
 	if created := app.CreatedAt.UTC().Truncate(time.Hour); !created.IsZero() && created.After(floor) {
 		floor = created
 	}
@@ -1299,6 +1313,7 @@ func (s *Service) processAppMeterWindowResult(ctx context.Context, app store.App
 	var ok bool
 	var health []store.UsageSourceObservation
 	expectedFrom := usageExpectedFrom(app.CreatedAt)
+	rowKind := kind
 	tier := ""
 	switch kind {
 	case store.UsageKindInstanceSeconds:
@@ -1313,6 +1328,12 @@ func (s *Service) processAppMeterWindowResult(ctx context.Context, app store.App
 		cr, resolved := s.resolveAppCR(ctx, app, store.UsageKindInstanceSeconds)
 		tier = meteredTier(app, cr)
 		if isCronApp(app, cr) {
+			if pricing.Default.CronBilledAt(window) {
+				rowKind = store.UsageKindCronInstanceSeconds
+				if cutover := pricing.Default.CronBilledFrom(); expectedFrom.Before(cutover) {
+					expectedFrom = cutover
+				}
+			}
 			quantity, ok = s.queryCronRunSeconds(ctx, app.ID, cr, window, end)
 			health = oneSourceHealth(store.UsageSourceInstance, ok, expectedFrom)
 			break
@@ -1351,20 +1372,20 @@ func (s *Service) processAppMeterWindowResult(ctx context.Context, app store.App
 		return appMeterWindowSourceUnavailable
 	}
 	if !ok {
-		s.recordSourceHealth(ctx, app.TenantID, store.ResourceKindService, app.ID, kind, window, health)
+		s.recordSourceHealth(ctx, app.TenantID, store.ResourceKindService, app.ID, rowKind, window, health)
 		return appMeterWindowSourceUnavailable
 	}
 	if err := s.Store.UpsertUsageHourly(ctx, store.HourlyRow{
 		WorkspaceID:  app.TenantID,
 		ServiceID:    app.ID,
 		ResourceKind: store.ResourceKindService,
-		Kind:         kind,
+		Kind:         rowKind,
 		Tier:         tier,
 		WindowStart:  window,
 		Quantity:     quantity,
 		SourceHealth: health,
 	}); err != nil {
-		log.Printf("usage: upsert %s %s: %v", kind, app.ID, err)
+		log.Printf("usage: upsert %s %s: %v", rowKind, app.ID, err)
 		return appMeterWindowStoreFailure
 	}
 	return appMeterWindowSuccess

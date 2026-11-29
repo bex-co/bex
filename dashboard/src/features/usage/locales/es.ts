@@ -818,6 +818,11 @@ const esUsage: Record<string, TranslationEntry> = {
     message: "Cómputo",
     description: "Charge line for metered instance time",
   },
+  "usage.chargeCronCompute": {
+    message: "Cómputo del Cron Job",
+    description:
+      "Charge line for metered cron job run time billed at the cron per-minute rate (w4/m715)",
+  },
   "usage.chargeBandwidth": {
     message: "Ancho de banda",
     description: "Charge line for metered outbound bandwidth",

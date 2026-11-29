@@ -201,6 +201,79 @@ func TestPGCronMinimum(t *testing.T) {
 	}
 }
 
+// w4/m715 t002: chargeCronMinimumMonth prices pre-cutover instance_seconds at
+// ServiceInstanceMicroUSD and post-cutover cron_instance_seconds at
+// CronInstanceMicroUSD across pure post-cutover and mixed transition months.
+func TestPGCronMinimumAcrossCutover(t *testing.T) {
+	st, pool, ctx := newCronMinimumStore(t)
+	s := &Service{Store: st}
+	minimum := pricing.Default.CronMinimumMicroUSD()
+	tenant, err := st.CreateTenant(ctx, "cron-minimum-cutover", store.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkCron := func(name, tier string) store.App {
+		t.Helper()
+		a, err := st.CreateApp(ctx, store.App{
+			TenantID: tenant.ID, Name: name, Type: appv1alpha1.TypeCronJob,
+			Image: "busybox:1", Branch: "main", Port: 3000, Replicas: 1, Tier: tier,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	postOnly := mkCron("post-only", "standard")
+	mixed := mkCron("mixed", "standard")
+	overMin := mkCron("over-min", "standard")
+
+	december := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if err := st.RecordActiveCronJobs(ctx, december); err != nil {
+		t.Fatal(err)
+	}
+	upsert := func(id, kind string, h time.Time, secs int64) {
+		t.Helper()
+		if err := st.UpsertUsageHourly(ctx, store.HourlyRow{
+			WorkspaceID: tenant.ID, ServiceID: id, Kind: kind, Tier: "standard",
+			ResourceKind: store.ResourceKindService, WindowStart: h, Quantity: secs,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Pure post-cutover cron job: 60,000 s (1,000 min × $0.000406 = $0.406 → top-up $0.294).
+	upsert(postOnly.ID, store.UsageKindCronInstanceSeconds, december.Add(10*time.Hour), 60_000)
+	// Mixed transition cron job: 30,000 s pre-cutover instance_seconds + 30,000 s post-cutover cron_instance_seconds.
+	upsert(mixed.ID, store.UsageKindInstanceSeconds, december.Add(2*time.Hour), 30_000)
+	upsert(mixed.ID, store.UsageKindCronInstanceSeconds, december.Add(12*time.Hour), 30_000)
+	// Post-cutover cron job exceeding the $0.70 minimum: 120,000 s (2,000 min × $0.000406 = $0.812 → $0 top-up).
+	upsert(overMin.ID, store.UsageKindCronInstanceSeconds, december.Add(14*time.Hour), 120_000)
+
+	if err := s.chargeCronMinimumMonth(ctx, december, minimum); err != nil {
+		t.Fatal(err)
+	}
+	got := cronMinimums(t, ctx, pool)
+	wantPost := cronMinimumTopUp(minimum, pricing.Default.CronInstanceMicroUSD("standard", 60_000))
+	mixedRun := pricing.Default.ServiceInstanceMicroUSD("standard", 30_000)
+	mixedRun.Add(mixedRun, pricing.Default.CronInstanceMicroUSD("standard", 30_000))
+	wantMixed := cronMinimumTopUp(minimum, mixedRun)
+
+	if len(got) != 2 {
+		t.Fatalf("cron minimum rows = %v, want 2 (over-min owes nothing)", got)
+	}
+	if got[postOnly.ID].Quantity != wantPost {
+		t.Errorf("post-only top-up = %d, want %d", got[postOnly.ID].Quantity, wantPost)
+	}
+	if got[mixed.ID].Quantity != wantMixed {
+		t.Errorf("mixed top-up = %d, want %d", got[mixed.ID].Quantity, wantMixed)
+	}
+	// Verify post-only paid strictly less top-up than pure pre-cutover would have
+	// (because standard cron rate $0.000406/min > 730h compute rate $0.0003995/min).
+	preOnly := cronMinimumTopUp(minimum, pricing.Default.ServiceInstanceMicroUSD("standard", 60_000))
+	if wantPost >= preOnly {
+		t.Errorf("expected post-cutover top-up (%d) < pre-cutover top-up (%d)", wantPost, preOnly)
+	}
+}
+
 func countKind(rows []store.HourlyRow, kind string) int {
 	n := 0
 	for _, r := range rows {

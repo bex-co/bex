@@ -17,6 +17,11 @@
 #   instance_seconds → per-(resource_kind, tier) meter  event=instance_seconds.<rk>.<tier>
 #                      (Key Value: one key_value_cost_microusd meter, w5/m266)
 #                      value = seconds, price = usdPerSecond×100 cents/sec (paid tiers only)
+#   cron_instance_seconds → NO Stripe meter of its own (w4/m715). From
+#                      pricing.yaml cronJob.billedFrom, cron run seconds export
+#                      on the existing instance_seconds.service.<tier> meter
+#                      scaled by cronRate / computeRate, keeping the catalog at
+#                      Stripe's 20 items per Subscription.
 #   egress_bytes     → re-based to per-GiB               event=egress_gib
 #                      value = bytes/2^30, price = 1.5 cents/GiB  (Stripe's 12-decimal
 #                      unit_amount_decimal can't express $1.4e-11/byte)

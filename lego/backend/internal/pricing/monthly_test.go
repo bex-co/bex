@@ -74,16 +74,19 @@ func TestStorageMonthlyUSDPerGB(t *testing.T) {
 	}
 }
 
-// A cron job's price is per minute of run time (w4/546): Starter's per-second
-// rate × 60, to two significant digits.
+// A cron job's price is per minute of run time (w4/546, w4/m715): Render's
+// cron per-minute price × 0.70, to two significant digits.
 func TestInstanceUSDPerMinute(t *testing.T) {
 	for _, tt := range []struct {
 		tier, want string
 		listed     bool
 	}{
 		{"starter", "0.00011", true},
-		{"standard", "0.0004", true},
+		{"standard", "0.00041", true},
+		{"pro", "0.0014", true},
+		{"pro-plus", "0.0028", true},
 		{"pro-max", "0.0036", true},
+		{"pro-ultra", "0.0073", true},
 		{"free", "0", true},
 		{"gold", "", false},
 	} {
