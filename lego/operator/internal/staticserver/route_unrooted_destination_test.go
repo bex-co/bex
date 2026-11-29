@@ -45,13 +45,11 @@ func TestUnrootedDestinationIsNeverServed(t *testing.T) {
 				}
 			}
 
-			// A redirect rule answers every method alike (w8/324); a rewrite
-			// that is not external leaves other methods Render's bare 200.
+			// Neither an unrooted rewrite nor an unrooted redirect is an
+			// external URL, so non-GET/HEAD methods keep Render's bare 200
+			// (w4/758).
 			post := do(h, http.MethodPost, "/.redwood/functions/graphql")
-			if action == "redirect" && post.Code != http.StatusBadRequest {
-				t.Fatalf("POST matched = %d %q, want the redirect's 400", post.Code, post.Body)
-			}
-			if action == "rewrite" && (post.Code != http.StatusOK || post.Body.Len() != 0) {
+			if post.Code != http.StatusOK || post.Body.Len() != 0 || post.Header().Get("Content-Length") != "0" {
 				t.Fatalf("POST matched = %d %q, want Render's bare 200", post.Code, post.Body)
 			}
 

@@ -40,6 +40,7 @@ func TestEveryAnswerReadsRendersCacheStatus(t *testing.T) {
 		Headers:       []appv1alpha1.StaticHeader{rule},
 		Routes: []appv1alpha1.StaticRoute{
 			{Type: "redirect", Source: "/old", Destination: "/new"},
+			{Type: "redirect", Source: "/ext/*", Destination: "https://cdn.example.com/ext/*"},
 			{Type: "rewrite", Source: "/app/*", Destination: "/index.html"},
 		},
 	}, map[string]Object{
@@ -64,10 +65,13 @@ func TestEveryAnswerReadsRendersCacheStatus(t *testing.T) {
 		{http.MethodGet, "/missing.png", nil, 404, "BYPASS"},
 		{http.MethodHead, "/missing.png", nil, 404, "BYPASS"},
 		{http.MethodGet, "/old", nil, 301, "BYPASS"},
+		{http.MethodGet, "/ext/a.png", nil, 301, "BYPASS"},
 		{http.MethodGet, "/broken/a.json", nil, 502, "BYPASS"},
 		{http.MethodGet, "/.git/config", nil, 404, "BYPASS"},
 		{http.MethodPost, "/", nil, 200, "DYNAMIC"},
-		{http.MethodDelete, "/old", nil, 301, "DYNAMIC"},
+		{http.MethodPost, "/old", nil, 200, "DYNAMIC"},
+		{http.MethodDelete, "/old", nil, 200, "DYNAMIC"},
+		{http.MethodDelete, "/ext/a.png", nil, 301, "DYNAMIC"},
 		{http.MethodOptions, "/missing.png", nil, 200, "DYNAMIC"},
 	} {
 		rec := doWith(h, tc.method, tc.path, tc.header)

@@ -315,8 +315,8 @@ func TestUnknownHost404(t *testing.T) {
 // 200 (no body, no content type, none of the site's headers), on every path,
 // whether a file is there or not (four Render sites, 24 probes, 2026-11-13).
 func TestOtherMethodsGetABareOK(t *testing.T) {
-	// A local rewrite serves GET only: another method is never rewritten.
-	// Redirects answer every method (TestRedirectAnswersEveryMethod).
+	// A local rewrite or local redirect serves GET/HEAD only; external rules
+	// handle other methods (TestExternalRedirectAnswersEveryMethod).
 	h, _ := newTestHandler(t, Site{Headers: markerHeaders(), NoSPAFallback: true, Routes: []appv1alpha1.StaticRoute{
 		{Type: "rewrite", Source: "/*", Destination: "/index.html"},
 	}}, map[string]Object{

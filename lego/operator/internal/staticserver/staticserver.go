@@ -396,17 +396,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // serveOtherMethod answers a method other than GET and HEAD on a live site. A
 // site's objects are read with those two; any other method reaches content
 // only through an external rewrite, Render's way to reach an API from a
-// static site (w8/184). A matched redirect rule answers with GET's 301
-// (w8/324), file or not: no lookup runs, as for an external rewrite, and
-// Render's answer for a file under a redirect rule is uncaptured. Anything
-// else gets Render's edge answer: a bare 200 with no body and none of the
-// site's headers, on any path (w8/319, captured on four Render static sites
-// 2026-11-13).
+// static site (w8/184). Only an external redirect rule (full URL destination)
+// answers non-GET/HEAD with 301 (w8/324, w4/758: captured 2026-11-29 on
+// wc3v.onrender.com and perf-email.onrender.com); no lookup runs, as for an
+// external rewrite, and Render's answer for a file under an external redirect
+// rule is uncaptured. A local redirect rule (catch-all, wildcard or exact)
+// leaves those methods to Render's bare 200 (captured 2026-11-28/29 on
+// vue.onrender.com, v5.chriskrycho.com and beeblog.onrender.com), along with
+// anything else: Content-Length: 0, no body and none of the site's headers
+// (w8/319, captured on four Render static sites 2026-11-13).
 func (h *Handler) serveOtherMethod(w http.ResponseWriter, r *http.Request, site Site, requestPath string) {
 	act, target, err := matchRoutes(site.Routes, requestPath)
 	switch {
-	case act == actRedirect && !hasGitSegment(requestPath):
-		serveRedirect(w, r, site, requestPath, target, err)
+	case err == nil && isExternalRedirect(act, target) && !hasGitSegment(requestPath):
+		serveRedirect(w, r, site, requestPath, target, nil)
 		return
 	case err == nil && isExternalRewrite(act, target) && requestPath != "/":
 		// The root path is never rewritten, as on the GET path.
@@ -418,13 +421,16 @@ func (h *Handler) serveOtherMethod(w http.ResponseWriter, r *http.Request, site 
 }
 
 // serveRedirect answers a matched redirect rule as Render does (w8/324,
-// captured on wc3v.onrender.com 2026-11-14): a 301 to the expanded destination
-// carrying the request's query, for every method, with only Content-Type and
-// Location — none of the site's rules, HSTS or the cache policy. A target that
-// failed to expand (expandErr) is a 400 instead. The request's query is
-// checked apart from the destination: past the "?" a reverse solidus cannot
-// move the Location's host or path. A raw "#" in it is escaped, so the
-// visitor's text never becomes the Location's fragment.
+// w4/758, captured on wc3v, perf-email, vue, v5.chriskrycho.com and beeblog):
+// a 301 to the expanded destination carrying the request's query, with none of
+// the site's rules, HSTS or the cache policy. GET and HEAD carry Content-Type,
+// Location and Vary: Accept-Encoding (CF-Cache-Status: BYPASS); non-GET/HEAD
+// external redirects carry Location and Content-Length: 0 with no Content-Type
+// or Vary (CF-Cache-Status: DYNAMIC). A target that failed to expand
+// (expandErr) is a 400 instead. The request's query is checked apart from the
+// destination: past the "?" a reverse solidus cannot move the Location's host
+// or path. A raw "#" in it is escaped, so the visitor's text never becomes the
+// Location's fragment.
 func serveRedirect(w http.ResponseWriter, r *http.Request, site Site, requestPath string, target *url.URL, expandErr error) {
 	query := r.URL.RawQuery
 	var location string
@@ -438,17 +444,25 @@ func serveRedirect(w http.ResponseWriter, r *http.Request, site Site, requestPat
 	if query != "" {
 		location = withVisitorQuery(target, strings.ReplaceAll(query, "#", "%23")).String()
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		// http.Redirect types only a GET or HEAD answer; Render types them all.
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		w.Header().Set("Vary", "Accept-Encoding")
+	} else {
+		w.Header().Set("Content-Length", "0")
 	}
 	http.Redirect(w, r, location, http.StatusMovedPermanently)
+}
+
+// isExternalRedirect reports whether a matched rule redirects to a full URL,
+// which answers non-GET/HEAD methods with 301 as on Render (w4/758). A local
+// redirect rule leaves those methods to Render's bare 200.
+func isExternalRedirect(act routeAction, target *url.URL) bool {
+	return act == actRedirect && target != nil && target.Host != ""
 }
 
 // isExternalRewrite reports whether a matched rule rewrites to a full URL,
 // which the static server proxies (w8/184).
 func isExternalRewrite(act routeAction, target *url.URL) bool {
-	return act == actRewrite && target.Host != ""
+	return act == actRewrite && target != nil && target.Host != ""
 }
 
 // serveNotFound answers a miss as Render does (w8/322, captured 2026-11-14 on
