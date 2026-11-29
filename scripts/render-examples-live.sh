@@ -1048,10 +1048,11 @@ fi
 
 # One peer probes every private service the checks name, every 10 seconds, and
 # logs each answer as `peer <host>:<port><path> answered: <printable bytes>`.
-# It joins the first one's environment, which network isolation may close to
-# every service outside it, as a user would place a client there.
+# It joins the first one's environment and region, which network isolation
+# (w4/m712) may close to services outside them, as a user would place a client.
 peer_calls=""
 peer_env=""
+peer_region=""
 while IFS= read -r check; do
   read -r kind svc rest <<<"$check"
   [ "$kind" = peer ] || continue
@@ -1064,14 +1065,16 @@ while IFS= read -r check; do
   fi
   peer_calls+="$(peer_call "${url%:*}")"
   [ -n "$peer_env" ] || peer_env="$(body '.environmentId // empty')"
+  [ -n "$peer_region" ] || peer_region="$(body '.serviceDetails.region // empty')"
 done <<<"$checks"
 if [ -n "$peer_calls" ]; then
   # shellcheck disable=SC2016 # the peer's shell expands these
   peer_cmd='sh -c '\''trap "exit 0" TERM; p() { a="$(printf "$3" | nc -w 10 "$1" "$2" | tr -c " -~" " " | head -c 2000)"; if [ -n "$a" ]; then echo "peer $1:$2$4 answered: $a"; else echo "peer $1:$2$4 got no answer"; fi; }; while :; do '"$peer_calls"'sleep 10; done'\'
   api POST /v1/services "$(jq -nc --arg name "render-examples-live-peer-$repo" --arg owner "$owner" --arg cmd "$peer_cmd" \
-    --arg image "${RENDER_EXAMPLES_LIVE_PEER_IMAGE:-docker.io/library/busybox:1.37}" --arg env "$peer_env" \
+    --arg image "${RENDER_EXAMPLES_LIVE_PEER_IMAGE:-docker.io/library/busybox:1.37}" --arg env "$peer_env" --arg region "$peer_region" \
     '{type: "background_worker", name: $name, ownerId: $owner, image: {ownerId: $owner, imagePath: $image},
-      serviceDetails: {runtime: "image", plan: "starter", envSpecificDetails: {dockerCommand: $cmd}}}
+      serviceDetails: ({runtime: "image", plan: "starter", envSpecificDetails: {dockerCommand: $cmd}}
+        + if $region == "" then {} else {region: $region} end)}
       + if $env == "" then {} else {environmentId: $env} end')"
   peer_id="$(body '.service.id // empty')"
   [[ "$status" == 2* && -n "$peer_id" ]] || fail check "creating the peer answered $status: $(error_text)"

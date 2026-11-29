@@ -170,7 +170,7 @@ elif path.startswith("/v1/services/"):
         if scenario == "long-name" and rid == "srv-web":
             body["name"] = "wrapped-for-linkedin-screenshots"
         if rid == "srv-ps":
-            body.update(serviceDetails={"url": "ps-abc:8123"}, environmentId="evm-1")
+            body.update(serviceDetails={"url": "ps-abc:8123", "region": "oregon"}, environmentId="evm-1")
 elif path == "/v1/logs" and "resource=srv-peer" in url:
     lines = {"peer": ["peer ps-abc:8123 answered: HTTP/1.1 200 OK  Content-Type: text/plain  Ok. "],
              "peer-refused": ["peer ps-abc:8123 got no answer"]}
@@ -348,12 +348,13 @@ expect "a peer that reads the expected text passes" 0 "fixture-p live - 2 resour
 peer_gone "a passing peer check"
 # shellcheck disable=SC2016 # the peer's shell expands these
 if ! jq -e '.type == "background_worker" and .name == "render-examples-live-peer-fixture-p" and .environmentId == "evm-1"
+    and .serviceDetails.region == "oregon"
     and .image.imagePath == "docker.io/library/busybox:1.37"
     and (.serviceDetails.envSpecificDetails.dockerCommand
       | startswith("sh -c '"'"'") and contains("nc -w 10 \"$1\" \"$2\"")
         and contains("p ps-abc 8123 \"GET / HTTP/1.0\\r\\nHost: ps-abc\\r\\n\\r\\n\" \"\"; "))' \
   "$tmp/state/peer-body" >/dev/null; then
-  echo "FAIL: the peer is not a busybox worker in ps's environment sending GET / to ps-abc:8123: $(cat "$tmp/state/peer-body")" >&2
+  echo "FAIL: the peer is not a busybox worker in ps's environment and region sending GET / to ps-abc:8123: $(cat "$tmp/state/peer-body")" >&2
   fails=$((fails + 1))
 fi
 
