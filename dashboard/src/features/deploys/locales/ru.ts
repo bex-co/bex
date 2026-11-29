@@ -631,6 +631,12 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure reason by its code (bex-api DeployReason image_too_large, w4/734): a prebuilt image over Render's 10 GB compressed-size limit, refused before any pull; {size} is its compressed size in decimal GB, a number such as 10.40; params are the sentence's values",
   },
+  "deploys.reason.image_user_unknown": {
+    message:
+      "в образе {image} задан пользователь {user}, которого не удалось найти в /etc/passwd или /etc/group образа. Укажите в USER числовые uid:gid или пользователя, определённого в образе, и выполните деплой снова",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason image_user_unknown, w6/m716): the image's OCI USER could not be resolved to a numeric uid:gid to initialize a newly created persistent disk; params are the sentence's values",
+  },
   "deploys.reason.image_unavailable_serving": {
     message:
       "{cause}. Работающие инстансы не затронуты, но любое действие, которое заново загружает образ, например перезапуск или масштабирование, завершится ошибкой, пока образ снова не станет доступен",

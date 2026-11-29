@@ -117,6 +117,18 @@ spec:
           o.?controller.orValue(false) && o.uid != '' &&
           o.name == variables.podMetadata.?labels['app.bex.co/app'].orValue('') &&
           variables.podMetadata.?labels['app.bex.co/app-uid'].orValue(o.uid) == o.uid)
+    # Non-root disk mount-root initialization (ADR082 § D3, w6/m716): a newly
+    # created ext4 disk starts owned by root:root (0755), so a non-root
+    # service image needs the bex-disk-chown init container to chown the fresh
+    # mount root alone. Confined to App-owned Deployments carrying a PVC-backed
+    # disk volume, holding only CHOWN with drop ALL, no privilege escalation,
+    # read-only rootfs and RuntimeDefault seccomp.
+    - name: diskChownWorkload
+      expression: >-
+        request.resource.resource == 'deployments' &&
+        variables.appOwnedWorkload &&
+        has(variables.pod.volumes) &&
+        variables.pod.volumes.exists(v, v.name == 'disk' && has(v.persistentVolumeClaim))
     # The Valkey StatefulSet of a KeyValue whose tier names a serving pool
     # (w5/m266): a store larger than a standard node runs there, as an App
     # of a large tier does.
@@ -312,7 +324,12 @@ spec:
              (c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
               c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false)) &&
            !c.?securityContext.?allowPrivilegeEscalation.orValue(false) &&
-           c.?securityContext.?capabilities.?add.orValue([]).size() == 0 &&
+           ((variables.diskChownWorkload && c.name == 'bex-disk-chown' &&
+             c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
+             c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+             c.?securityContext.?readOnlyRootFilesystem.orValue(false) == true &&
+             c.?securityContext.?capabilities.?add.orValue([]).all(cap, cap == 'CHOWN')) ||
+            c.?securityContext.?capabilities.?add.orValue([]).size() == 0) &&
            c.?securityContext.?seccompProfile.?type.orValue(
              variables.pod.?securityContext.?seccompProfile.?type.orValue('')) == 'RuntimeDefault')))
       reason: Forbidden

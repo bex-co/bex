@@ -235,6 +235,14 @@ type deploymentParams struct {
 	// diskMove is where a disk made before w6/m558 is also mounted
 	// (diskMountPaths); the zero value for none.
 	diskMove diskMove
+	// diskOwner is the non-root runtime UID/GID to chown a newly created
+	// disk's fresh mount root to (disk_ownership.go, w6/m716); nil for root
+	// images, pre-existing disks, or diskless services.
+	diskOwner *diskOwnership
+	// diskChownImage is the bex helper image that runs /disk-chown; "" omits
+	// the init container. Stored templates keep their own helper image across
+	// operator upgrades until the next roll (keepStoredTemplate).
+	diskChownImage string
 	// openPortCheck is a first web image release whose template must not
 	// depend on the HTTP port discovery chooses (checksAnyOpenPort, w4/m350).
 	openPortCheck bool
@@ -886,7 +894,15 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 	// deploy, restart or config change, not on a scale.
 	keptSpread := storedSpread(stored.Spec)
 	spreadStale := keptSpread != p.spread
-	if drainStale || periodStale || probeStale || installStale || imageVolumeStale || pathStale || cacheStale || startupStale || nodeStale || moveStale || spreadStale {
+	// So is the bex-disk-chown helper image (w6/m716): a running non-root
+	// disk service keeps the helper image its pod was started with across
+	// operator upgrades until its next deploy, restart or settings change.
+	keptDiskChownImage, diskChownImageStale := staleDiskChownImage(stored.Spec, app, p)
+	stale := slices.Contains([]bool{
+		drainStale, periodStale, probeStale, installStale, imageVolumeStale,
+		pathStale, cacheStale, startupStale, nodeStale, moveStale, spreadStale, diskChownImageStale,
+	}, true)
+	if stale {
 		// Keep whatever the stored template carries when nothing else
 		// about it changes; any other change adopts the current values.
 		unchanged := dep.DeepCopy()
@@ -903,6 +919,7 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		kept.livenessGrace = keptLivenessGrace
 		kept.storedCache = keptCache
 		kept.spread = keptSpread
+		kept.diskChownImage = keptDiskChownImage
 		keptDrainFor := drain
 		if drainStale {
 			keptDrainFor = keptDrain
@@ -913,6 +930,16 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		}
 	}
 	return drain, p
+}
+
+// staleDiskChownImage returns the stored bex-disk-chown helper image and
+// whether keeping it differs from p.diskChownImage.
+func staleDiskChownImage(stored corev1.PodSpec, app *appv1alpha1.App, p deploymentParams) (string, bool) {
+	kept := storedDiskChownImage(stored)
+	if app.Spec.Disk != nil && p.diskOwner != nil && p.diskOwner.uid > 0 && kept != "" && kept != p.diskChownImage {
+		return kept, true
+	}
+	return p.diskChownImage, false
 }
 
 // storedIneffectiveHealthPath is the stored path a stored template still
@@ -1036,6 +1063,10 @@ func projectDeployment(dep *appsv1.Deployment, app *appv1alpha1.App, p deploymen
 			dep.Spec.Template.Spec.Volumes = append(dep.Spec.Template.Spec.Volumes, healthProbeVolume())
 			dep.Spec.Template.Spec.InitContainers = []corev1.Container{healthProbeInstallContainer(p.healthProbeImage, install)}
 		}
+	}
+	if app.Spec.Disk != nil && p.diskOwner != nil && p.diskOwner.uid > 0 && p.diskChownImage != "" {
+		dep.Spec.Template.Spec.InitContainers = append(dep.Spec.Template.Spec.InitContainers,
+			diskChownInitContainer(p.diskChownImage, *p.diskOwner, container.Resources))
 	}
 	projectKeptEdgeCache(&dep.Spec.Template, p.storedCache)
 	dep.Spec.Template.Spec.ImagePullSecrets = p.pullSecrets

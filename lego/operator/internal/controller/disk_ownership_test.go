@@ -1,0 +1,458 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+func buildDiskOwnershipTestLayer(t *testing.T, files map[string]string) ([]byte, string) {
+	t.Helper()
+	var raw bytes.Buffer
+	tw := tar.NewWriter(&raw)
+	for name, content := range files {
+		if err := tw.WriteHeader(&tar.Header{
+			Name:     name,
+			Mode:     0o644,
+			Size:     int64(len(content)),
+			Typeflag: tar.TypeReg,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var gz bytes.Buffer
+	gw := gzip.NewWriter(&gz)
+	if _, err := gw.Write(raw.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	blob := gz.Bytes()
+	return blob, fmt.Sprintf("sha256:%x", sha256.Sum256(blob))
+}
+
+func startDiskOwnershipRegistry(t *testing.T, repo, ref, userSpec string, files map[string]string) (host, manifestDigest string, layerHits *atomic.Int32) {
+	t.Helper()
+	layerBlob, layerDigest := buildDiskOwnershipTestLayer(t, files)
+	cfgBytes, err := json.Marshal(map[string]any{
+		"os":           "linux",
+		"architecture": "amd64",
+		"config": map[string]any{
+			"User":         userSpec,
+			"ExposedPorts": map[string]any{"9000/tcp": map[string]any{}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(cfgBytes))
+	manifestBytes, err := json.Marshal(map[string]any{
+		"schemaVersion": 2,
+		"mediaType":     "application/vnd.oci.image.manifest.v1+json",
+		"config":        map[string]any{"digest": cfgDigest, "size": len(cfgBytes)},
+		"layers": []map[string]any{{
+			"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+			"digest":    layerDigest,
+			"size":      len(layerBlob),
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestDigest = fmt.Sprintf("sha256:%x", sha256.Sum256(manifestBytes))
+	layerHits = &atomic.Int32{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/" + repo + "/manifests/" + ref, "/v2/" + repo + "/manifests/" + manifestDigest:
+			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+			_, _ = w.Write(manifestBytes)
+		case "/v2/" + repo + "/blobs/" + cfgDigest:
+			_, _ = w.Write(cfgBytes)
+		case "/v2/" + repo + "/blobs/" + layerDigest:
+			layerHits.Add(1)
+			_, _ = w.Write(layerBlob)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return strings.TrimPrefix(srv.URL, "http://"), manifestDigest, layerHits
+}
+
+func assertDiskChownInitContainer(t *testing.T, dep *appsv1.Deployment, helper string, wantCmd []string, userNamespaces bool) {
+	t.Helper()
+	if userNamespaces && (dep.Spec.Template.Spec.HostUsers == nil || *dep.Spec.Template.Spec.HostUsers) {
+		t.Fatalf("HostUsers = %v, want false", dep.Spec.Template.Spec.HostUsers)
+	}
+	if !userNamespaces && dep.Spec.Template.Spec.HostUsers != nil {
+		t.Fatalf("HostUsers = %v, want nil", dep.Spec.Template.Spec.HostUsers)
+	}
+	init := storedDiskChownContainer(dep.Spec.Template.Spec)
+	if init == nil {
+		t.Fatalf("expected %s init container, got %+v", diskChownInitName, dep.Spec.Template.Spec.InitContainers)
+	}
+	if init.Image != helper || init.ImagePullPolicy != corev1.PullIfNotPresent {
+		t.Errorf("image = %q (%s), want %q (IfNotPresent)", init.Image, init.ImagePullPolicy, helper)
+	}
+	if !slices.Equal(init.Command, wantCmd) {
+		t.Errorf("command = %v, want %v", init.Command, wantCmd)
+	}
+	if len(init.VolumeMounts) != 1 || init.VolumeMounts[0].Name != diskVolumeName || init.VolumeMounts[0].MountPath != diskChownMountPath || init.VolumeMounts[0].ReadOnly {
+		t.Errorf("mounts = %+v, want single rw disk mount at %s", init.VolumeMounts, diskChownMountPath)
+	}
+	sec := init.SecurityContext
+	if sec == nil || sec.RunAsUser == nil || *sec.RunAsUser != 0 || sec.RunAsGroup == nil || *sec.RunAsGroup != 0 {
+		t.Fatalf("SecurityContext user = %+v, want 0:0", sec)
+	}
+	if sec.ReadOnlyRootFilesystem == nil || !*sec.ReadOnlyRootFilesystem || sec.AllowPrivilegeEscalation == nil || *sec.AllowPrivilegeEscalation {
+		t.Errorf("SecurityContext hardening = %+v, want ro rootfs + no escalation", sec)
+	}
+	if sec.Capabilities == nil || !slices.Equal(sec.Capabilities.Drop, []corev1.Capability{"ALL"}) ||
+		!slices.Equal(sec.Capabilities.Add, []corev1.Capability{"CHOWN"}) {
+		t.Errorf("Capabilities = %+v, want drop ALL + add CHOWN only", sec.Capabilities)
+	}
+	if sec.SeccompProfile == nil || sec.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+		t.Errorf("SeccompProfile = %+v, want RuntimeDefault", sec.SeccompProfile)
+	}
+}
+
+func TestDiskOwnershipProjectionForUserFormsAndUserNamespaces(t *testing.T) {
+	const helper = "ghcr.io/bex-co/bex@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	for _, userNamespaces := range []bool{false, true} {
+		mode := "plain"
+		if userNamespaces {
+			mode = "userns"
+		}
+		t.Run(mode, func(t *testing.T) {
+			app := diskProjectionApp(func(a *appv1alpha1.App) {
+				a.Spec.ContainerPolicy = appv1alpha1.ContainerPolicyRenderV1
+			})
+
+			// Root image: pod template must be byte-identical to a template
+			// projected with no disk ownership at all.
+			baseParams := diskParams("")
+			baseParams.userNamespaces = userNamespaces
+			baseParams.diskChownImage = helper
+			withoutOwner := project(app, baseParams)
+
+			rootParams := baseParams
+			rootParams.diskOwner = &diskOwnership{uid: 0, gid: 0}
+			rootDep := project(app, rootParams)
+			if !equalPodTemplate(rootDep.Spec.Template, withoutOwner.Spec.Template) {
+				t.Fatalf("root image pod template changed: initContainers=%+v", rootDep.Spec.Template.Spec.InitContainers)
+			}
+
+			// Non-root images: numeric uid, uid:gid with gid 0, named user/group.
+			for _, tc := range []struct {
+				name    string
+				uid     int64
+				gid     int64
+				wantCmd []string
+			}{
+				{"chainguard minio numeric uid", 65532, 65532, []string{"/disk-chown", "--uid", "65532", "--gid", "65532", "/disk"}},
+				{"elasticsearch uid:0", 1000, 0, []string{"/disk-chown", "--uid", "1000", "--gid", "0", "/disk"}},
+				{"wordpress www-data:www-data", 33, 33, []string{"/disk-chown", "--uid", "33", "--gid", "33", "/disk"}},
+				{"prometheus nobody", 65534, 65534, []string{"/disk-chown", "--uid", "65534", "--gid", "65534", "/disk"}},
+				{"rabbitmq", 999, 999, []string{"/disk-chown", "--uid", "999", "--gid", "999", "/disk"}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					p := baseParams
+					p.diskOwner = &diskOwnership{uid: tc.uid, gid: tc.gid}
+					assertDiskChownInitContainer(t, project(app, p), helper, tc.wantCmd, userNamespaces)
+				})
+			}
+		})
+	}
+}
+
+func TestExistingDiskKeepsPodTemplateAndHelperUpgradeDoesNotRestart(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = appsv1.AddToScheme(scheme)
+	_ = appv1alpha1.AddToScheme(scheme)
+
+	const helperV1 = "ghcr.io/bex-co/bex@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	const helperV2 = "ghcr.io/bex-co/bex@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+
+	t.Run("pre-existing PVC without annotDiskOwnership gets no init container", func(t *testing.T) {
+		app := diskProjectionApp()
+		app.Namespace = "default"
+		app.Status.Disk = &appv1alpha1.DiskStatus{
+			Owner: &appv1alpha1.DiskOwnerStatus{Image: "nginx:1", UID: 65532, GID: 65532},
+		}
+		legacyPVC := &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        diskPVCName(app.Name),
+				Namespace:   app.Namespace,
+				Annotations: map[string]string{annotDiskLayout: diskLayoutRootDirectory},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(legacyPVC).Build()
+		r := &AppReconciler{Client: cl, Scheme: scheme, BackupHelperImage: helperV1}
+
+		needs, err := r.diskNeedsOwnershipInit(context.Background(), app)
+		if err != nil || needs {
+			t.Fatalf("diskNeedsOwnershipInit = %v, %v; want false, nil for pre-existing claim", needs, err)
+		}
+		owner, err := r.diskOwnershipFor(context.Background(), app, app, "nginx:1")
+		if err != nil || owner != nil {
+			t.Fatalf("diskOwnershipFor = %+v, %v; want nil, nil for pre-existing claim", owner, err)
+		}
+
+		// Reconciling a Deployment for a pre-existing disk keeps its stored template byte-identical.
+		p := diskParams("")
+		stored := project(app, p)
+		upgraded := stored.DeepCopy()
+		p.diskChownImage = helperV1
+		p.diskOwner = owner
+		applyDeploymentSpec(upgraded, app, p)
+		if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
+			t.Fatal("pre-existing disk pod template changed on operator upgrade")
+		}
+	})
+
+	t.Run("operator helper image upgrade does not roll running non-root disk service", func(t *testing.T) {
+		app := diskProjectionApp()
+		p := diskParams("")
+		p.diskChownImage = helperV1
+		p.diskOwner = &diskOwnership{uid: 65532, gid: 65532}
+		stored := project(app, p)
+
+		// Operator upgrades to helperV2 with no app change: template must stay identical.
+		upgraded := stored.DeepCopy()
+		p.diskChownImage = helperV2
+		applyDeploymentSpec(upgraded, app, p)
+		if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
+			t.Fatal("non-root disk service pod template rolled on operator helper upgrade")
+		}
+		if got := storedDiskChownImage(upgraded.Spec.Template.Spec); got != helperV1 {
+			t.Errorf("kept helper image = %q, want %q", got, helperV1)
+		}
+
+		// A real restart rolls the pod and adopts helperV2.
+		rolled := stored.DeepCopy()
+		applyDeploymentSpec(rolled, diskProjectionApp(restartedAt("2026-11-29T12:00:00Z")), p)
+		if got := storedDiskChownImage(rolled.Spec.Template.Spec); got != helperV2 {
+			t.Errorf("rolled helper image = %q, want %q", got, helperV2)
+		}
+	})
+}
+
+func assertResolvedDiskOwner(t *testing.T, app *appv1alpha1.App, wantUID, wantGID int64) {
+	t.Helper()
+	if app.Status.Disk == nil || app.Status.Disk.Owner == nil || app.Status.Disk.Owner.UID != wantUID || app.Status.Disk.Owner.GID != wantGID {
+		t.Fatalf("status.disk.owner = %+v, want %d:%d", app.Status.Disk, wantUID, wantGID)
+	}
+}
+
+func TestResolveDiskOwnerBuiltAndPrebuilt(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = appsv1.AddToScheme(scheme)
+	_ = appv1alpha1.AddToScheme(scheme)
+
+	const helper = "ghcr.io/bex-co/bex@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	passwd := "root:x:0:0:root:/root:/bin/sh\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\nnonroot:x:65532:65532:nonroot:/home/nonroot:/sbin/nologin\n"
+	group := "root:x:0:\nwww-data:x:33:\nnonroot:x:65532:\n"
+
+	t.Run("prebuilt Chainguard image (numeric uid 65532) and caching", func(t *testing.T) {
+		host, digest, layerHits := startDiskOwnershipRegistry(t, "chainguard/minio", "latest", "65532", map[string]string{
+			"etc/passwd": passwd,
+		})
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: "minio", Namespace: "default", Generation: 1},
+			Spec: appv1alpha1.AppSpec{
+				Type:  appv1alpha1.TypeWebService,
+				Tier:  "starter",
+				Image: host + "/chainguard/minio:latest",
+				Disk:  &appv1alpha1.DiskSpec{Name: "data", MountPath: "/data", SizeGB: 10},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
+		r := &AppReconciler{Client: cl, Scheme: scheme, BackupHelperImage: helper, HTTPClient: http.DefaultClient}
+		pinned := host + "/chainguard/minio@" + digest
+
+		if err := r.resolveDiskOwner(context.Background(), app, pinned, "65532", true); err != nil {
+			t.Fatalf("resolveDiskOwner err = %v", err)
+		}
+		assertResolvedDiskOwner(t, app, 65532, 65532)
+		if got := layerHits.Load(); got != 1 {
+			t.Errorf("layer hits = %d, want 1", got)
+		}
+		if err := r.resolveDiskOwner(context.Background(), app, pinned, "", false); err != nil {
+			t.Fatalf("cached resolveDiskOwner err = %v", err)
+		}
+		if got := layerHits.Load(); got != 1 {
+			t.Errorf("layer hits after cache = %d, want 1", got)
+		}
+	})
+
+	t.Run("built Docker image (named www-data:www-data) from platform registry", func(t *testing.T) {
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: "wp", Namespace: "default", Generation: 1},
+			Spec: appv1alpha1.AppSpec{
+				Type:    appv1alpha1.TypeWebService,
+				Tier:    "standard",
+				Repo:    "https://github.com/render-examples/wordpress",
+				Runtime: "docker",
+				Disk:    &appv1alpha1.DiskSpec{Name: "wordpress", MountPath: "/var/www/html", SizeGB: 20},
+			},
+		}
+		repo := appIdentity(app).Repo()
+		host, digest, layerHits := startDiskOwnershipRegistry(t, repo, "gen-1", "www-data:www-data", map[string]string{
+			"etc/passwd": passwd,
+			"etc/group":  group,
+		})
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
+		r := &AppReconciler{
+			Client:            cl,
+			Scheme:            scheme,
+			Registry:          host,
+			BackupHelperImage: helper,
+			HTTPClient:        http.DefaultClient,
+		}
+		builtImage := host + "/" + repo + "@" + digest
+
+		if err := r.resolveDiskOwner(context.Background(), app, builtImage, "www-data:www-data", true); err != nil {
+			t.Fatalf("resolveDiskOwner err = %v", err)
+		}
+		assertResolvedDiskOwner(t, app, 33, 33)
+		if got := layerHits.Load(); got != 1 {
+			t.Errorf("layer hits = %d, want 1", got)
+		}
+	})
+
+	t.Run("background worker with numeric uid:0 (elasticsearch) resolves with zero layer reads", func(t *testing.T) {
+		host, digest, layerHits := startDiskOwnershipRegistry(t, "acme/worker", "v1", "1000:0", map[string]string{
+			"etc/passwd": passwd,
+		})
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: "es-worker", Namespace: "default", Generation: 1},
+			Spec: appv1alpha1.AppSpec{
+				Type:  appv1alpha1.TypeBackgroundWorker,
+				Tier:  "standard",
+				Image: host + "/acme/worker:v1",
+				Disk:  &appv1alpha1.DiskSpec{Name: "esdata", MountPath: "/usr/share/elasticsearch/data", SizeGB: 10},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
+		r := &AppReconciler{Client: cl, Scheme: scheme, BackupHelperImage: helper, HTTPClient: http.DefaultClient}
+
+		if err := r.resolveDiskOwner(context.Background(), app, host+"/acme/worker@"+digest, "", false); err != nil {
+			t.Fatalf("resolveDiskOwner err = %v", err)
+		}
+		assertResolvedDiskOwner(t, app, 1000, 0)
+		if got := layerHits.Load(); got != 0 {
+			t.Errorf("layer hits = %d, want 0 for numeric uid:gid", got)
+		}
+	})
+}
+
+func TestResolveDiskOwnerUnknownUserFailsClosedBeforeDispatch(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = appsv1.AddToScheme(scheme)
+	_ = appv1alpha1.AddToScheme(scheme)
+
+	const helper = "ghcr.io/bex-co/bex@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	host, _, _ := startDiskOwnershipRegistry(t, "acme/baduser", "v1", "nonexistent", map[string]string{
+		"etc/passwd": "root:x:0:0:root:/root:/bin/sh\n",
+	})
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "bad-user",
+			Namespace:  "default",
+			Generation: 1,
+		},
+		Spec: appv1alpha1.AppSpec{
+			Type:  appv1alpha1.TypeBackgroundWorker,
+			Tier:  "starter",
+			Image: host + "/acme/baduser:v1",
+			Disk:  &appv1alpha1.DiskSpec{Name: "data", MountPath: "/data", SizeGB: 1},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(app).WithObjects(app).Build()
+	r := &AppReconciler{
+		Client:            cl,
+		Scheme:            scheme,
+		Mode:              ModeKubernetes,
+		BackupHelperImage: helper,
+		HTTPClient:        http.DefaultClient,
+	}
+
+	var lastErr error
+	for range 2 {
+		_, lastErr = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)})
+	}
+	if lastErr == nil {
+		t.Fatal("Reconcile succeeded despite unresolvable image user")
+	}
+	var updated appv1alpha1.App
+	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Status.Phase != appv1alpha1.PhaseFailed {
+		t.Fatalf("Phase = %q, want Failed", updated.Status.Phase)
+	}
+	ready := meta.FindStatusCondition(updated.Status.Conditions, appv1alpha1.ConditionReady)
+	if ready == nil || ready.Status != metav1.ConditionFalse {
+		t.Fatalf("Ready condition = %+v, want False", ready)
+	}
+	code, params, ok := appv1alpha1.ParseDeployReason(ready.Message)
+	if !ok || code != appv1alpha1.DeployReasonImageUserUnknown {
+		t.Fatalf("Ready.Message = %q (parsed=%v code=%q), want %q", ready.Message, ok, code, appv1alpha1.DeployReasonImageUserUnknown)
+	}
+	if !slices.Contains(params, appv1alpha1.DeployReasonParam{Name: "user", Value: "nonexistent"}) {
+		t.Errorf("params = %+v, want user=nonexistent", params)
+	}
+	// Must fail closed before creating any Deployment.
+	var dep appsv1.Deployment
+	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &dep); err == nil {
+		t.Fatal("Deployment was created despite unresolvable image user")
+	}
+}

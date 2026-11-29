@@ -590,6 +590,12 @@ const jaDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure reason by its code (bex-api DeployReason image_too_large, w4/734): a prebuilt image over Render's 10 GB compressed-size limit, refused before any pull; {size} is its compressed size in decimal GB, a number such as 10.40; params are the sentence's values",
   },
+  "deploys.reason.image_user_unknown": {
+    message:
+      "イメージ {image} で設定されているユーザー {user} は、イメージの /etc/passwd または /etc/group に見つかりませんでした。USER に数値の uid:gid またはイメージ内で定義されたユーザーを指定して、もう一度デプロイしてください",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason image_user_unknown, w6/m716): the image's OCI USER could not be resolved to a numeric uid:gid to initialize a newly created persistent disk; params are the sentence's values",
+  },
   "deploys.reason.image_unavailable_serving": {
     message:
       "{cause}。実行中のインスタンスには影響しませんが、再起動やスケールアップなどイメージを再度 pull する操作は、イメージに再びアクセスできるようになるまで失敗します",

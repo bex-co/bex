@@ -2178,6 +2178,29 @@ type DiskStatus struct {
 	// resize.
 	// +optional
 	CapacityGB int32 `json:"capacityGB,omitempty"`
+
+	// Owner caches the resolved runtime UID and GID of the service's image for
+	// initializing a newly created disk's mount root (ADR082 § D3, w6/m716).
+	// +optional
+	Owner *DiskOwnerStatus `json:"owner,omitempty"`
+}
+
+// DiskOwnerStatus is the resolved numeric runtime identity of a disk-bearing
+// service's image, cached per image and release revision so the operator does
+// not re-read image metadata on every reconcile.
+type DiskOwnerStatus struct {
+	// Image is the image reference whose runtime user was resolved.
+	Image string `json:"image"`
+	// Revision is the release revision that resolved it, so a mutable tag
+	// re-resolves on the next deploy.
+	// +optional
+	Revision string `json:"revision,omitempty"`
+	// UID is the image's resolved numeric user id (0 for root).
+	// +kubebuilder:validation:Minimum=0
+	UID int64 `json:"uid"`
+	// GID is the image's resolved numeric group id.
+	// +kubebuilder:validation:Minimum=0
+	GID int64 `json:"gid"`
 }
 
 // ImageRevisionStatus is the commit one image was built from, and whether its

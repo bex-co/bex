@@ -792,6 +792,10 @@ func (r *AppReconciler) applyServingDeployment(ctx context.Context, app *appv1al
 		if params.diskMove, err = r.earlierDiskMove(ctx, runtime); err != nil {
 			return 0, err
 		}
+		params.diskChownImage = r.BackupHelperImage
+		if params.diskOwner, err = r.diskOwnershipFor(ctx, app, runtime, params.image); err != nil {
+			return 0, err
+		}
 	} else {
 		recordManagedOIDCOf(app, *restore)
 	}

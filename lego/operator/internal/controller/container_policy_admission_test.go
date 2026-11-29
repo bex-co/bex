@@ -564,6 +564,59 @@ var _ = Describe("Application container policy admission", func() {
 				expectPoolDenied(operator.Create(ctx, bad, client.DryRunAll), scenario)
 			}
 		}
+
+		By("confining the bex-disk-chown init container to App-owned disk Deployments (w6/m716)")
+		for _, hostUsers := range []bool{false, true} {
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "disk-nonroot", Namespace: workspace, UID: "disk-nonroot-uid"},
+				Spec: appv1alpha1.AppSpec{
+					Type:            appv1alpha1.TypeWebService,
+					Tier:            "starter",
+					Image:           "cgr.dev/chainguard/minio:latest",
+					ContainerPolicy: appv1alpha1.ContainerPolicyRenderV1,
+					Disk:            &appv1alpha1.DiskSpec{Name: "data", MountPath: "/data", SizeGB: 10},
+				},
+			}
+			dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: workspace}}
+			p := deploymentParams{
+				image:          app.Spec.Image,
+				port:           9000,
+				replicas:       1,
+				userNamespaces: !hostUsers,
+				diskChownImage: "ghcr.io/bex-co/bex:test",
+				diskOwner:      &diskOwnership{uid: 65532, gid: 65532},
+			}
+			applyDeploymentSpec(dep, app, p)
+			Expect(controllerutil.SetControllerReference(app, dep, admin.Scheme())).To(Succeed())
+			Expect(operator.Create(ctx, admissionFreshWorkload(dep), client.DryRunAll)).To(Succeed(), "valid bex-disk-chown hostUsers=%v", hostUsers)
+
+			for _, mutation := range []struct {
+				name   string
+				change func(*appsv1.Deployment)
+			}{
+				{"wrong-init-name", func(d *appsv1.Deployment) {
+					d.Spec.Template.Spec.InitContainers[0].Name = "other-init"
+				}},
+				{"extra-capability", func(d *appsv1.Deployment) {
+					d.Spec.Template.Spec.InitContainers[0].SecurityContext.Capabilities.Add = []corev1.Capability{"CHOWN", "DAC_OVERRIDE"}
+				}},
+				{"writable-rootfs", func(d *appsv1.Deployment) {
+					d.Spec.Template.Spec.InitContainers[0].SecurityContext.ReadOnlyRootFilesystem = new(false)
+				}},
+				{"no-disk-pvc-volume", func(d *appsv1.Deployment) {
+					d.Spec.Template.Spec.Volumes = []corev1.Volume{{
+						Name: diskVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+					}}
+				}},
+				{"unowned-deployment", func(d *appsv1.Deployment) {
+					d.OwnerReferences = nil
+				}},
+			} {
+				bad := dep.DeepCopy()
+				mutation.change(bad)
+				expectDenied(operator.Create(ctx, admissionFreshWorkload(bad), client.DryRunAll), "disk-chown/"+mutation.name)
+			}
+		}
 		Expect(keyValueStatefulSets).To(Equal(1), "the platform workloads include the Valkey StatefulSet")
 		// The Valkey StatefulSet's allowance is as narrow as an App's: only its
 		// own KeyValue, the exact toleration shape and a cataloged pool.

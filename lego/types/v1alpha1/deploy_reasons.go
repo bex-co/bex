@@ -60,6 +60,11 @@ const (
 	// MaxImageCompressedBytes, refused before any node pulls it. {size} is
 	// its compressed size in decimal GB, rounded up to the hundredth.
 	DeployReasonImageTooLarge = "image_too_large"
+	// w6/m716: a disk-bearing service whose image configures a named user or
+	// group that does not exist in the image's /etc/passwd or /etc/group,
+	// refused before dispatch so the disk is never initialized with a guessed
+	// owner.
+	DeployReasonImageUserUnknown = "image_user_unknown"
 	// w4/m671: the image a running service runs is no longer served (its
 	// ConditionImageAvailable turned False). {cause} is one of the image
 	// reasons above, worded as a part of its own; the sentence says what
@@ -248,6 +253,7 @@ var deployReasonTemplates = map[string]string{
 	DeployReasonImageRegistryUnavailable: "the registry {host} is unavailable and could not serve the image {image}. " + registryUnavailableRemedy,
 	DeployReasonImageRegistryRateLimited: "the registry {host} rate-limited the pull of the image {image} (HTTP 429). Wait for the rate limit to reset, use a registry credential for an account with a higher rate limit, or mirror the image to another registry",
 	DeployReasonImageTooLarge:            "the image {image} is {size} GB compressed, over the 10 GB limit on an image's compressed size. Reduce the image's size, for example with a multi-stage build or a smaller base image, then deploy again",
+	DeployReasonImageUserUnknown:         "the image {image} configures user {user}, which could not be found in the image's /etc/passwd or /etc/group. Set USER to a numeric uid:gid or a user defined in the image, then deploy again",
 	DeployReasonImageUnavailableServing:  "{cause}. Running instances are unaffected, but any action that pulls the image again, such as a restart or a scale-up, will fail until the image is reachable again",
 	DeployReasonBuildTimedOut:            "the build did not finish within the build window; check the build logs",
 	DeployReasonPreDeployTimedOut:        "the pre-deploy command did not finish within its window; check the pre-deploy logs",

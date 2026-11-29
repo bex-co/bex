@@ -1,14 +1,14 @@
 # w6 · m716 — An image that runs as a non-root user writes to its disk from the first deploy, as on Render
 
-**Worker:** worker6 **Goal:** a service whose image runs as a non-root user (a numeric uid such as `65532`, a `uid:gid` such as `1000:0`, or a name such as `www-data`, `nobody` or `rabbitmq`) can create files at its disk's mount path on its first deploy, as Render's `minio`, `wordpress`, `elasticsearch`, `prometheus` and `rabbitmq` templates do on Render, while an existing disk keeps every file's owner and mode. **Status:** todo
+**Worker:** worker6 **Goal:** a service whose image runs as a non-root user (a numeric uid such as `65532`, a `uid:gid` such as `1000:0`, or a name such as `www-data`, `nobody` or `rabbitmq`) can create files at its disk's mount path on its first deploy, as Render's `minio`, `wordpress`, `elasticsearch`, `prometheus` and `rabbitmq` templates do on Render, while an existing disk keeps every file's owner and mode. **Status:** blocked (t001–t003 done; waiting for production pin carrying t002/t003 before t004)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Decide how a new disk becomes writable for the image's user, and record it in ADR082](t001.md) | 45m | — |
-| t002 | [Give a new disk's mount root to the service's runtime user before its first start](t002.md) | 2h | t001 |
-| t003 | [Leave an existing disk's files and its service's pod template as they are](t003.md) | 45m | t002 |
+| t001 | [Decide how a new disk becomes writable for the image's user, and record it in ADR082](done/t001.md) — **DONE** | 45m | — |
+| t002 | [Give a new disk's mount root to the service's runtime user before its first start](done/t002.md) — **DONE** | 2h | t001 |
+| t003 | [Leave an existing disk's files and its service's pod template as they are](done/t003.md) — **DONE** | 45m | t002 |
 | t004 | [Production check: the five templates go live unchanged](t004.md) | 1h15m | t003 |
 | t005 | [Render parity](t005.md) | 20m | t004 |
 | t006 | [Simplify](t006.md) | 20m | t005 |

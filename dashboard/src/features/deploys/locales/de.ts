@@ -605,6 +605,12 @@ const deDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure reason by its code (bex-api DeployReason image_too_large, w4/734): a prebuilt image over Render's 10 GB compressed-size limit, refused before any pull; {size} is its compressed size in decimal GB, a number such as 10.40; params are the sentence's values",
   },
+  "deploys.reason.image_user_unknown": {
+    message:
+      "das Image {image} konfiguriert den Benutzer {user}, der in /etc/passwd oder /etc/group des Images nicht gefunden werden konnte. Setze USER auf eine numerische uid:gid oder auf einen im Image definierten Benutzer und deploye dann erneut",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason image_user_unknown, w6/m716): the image's OCI USER could not be resolved to a numeric uid:gid to initialize a newly created persistent disk; params are the sentence's values",
+  },
   "deploys.reason.image_unavailable_serving": {
     message:
       "{cause}. Laufende Instanzen sind nicht betroffen, aber jede Aktion, die das Image erneut pullt, etwa ein Neustart oder eine Skalierung nach oben, schlägt fehl, bis das Image wieder erreichbar ist",

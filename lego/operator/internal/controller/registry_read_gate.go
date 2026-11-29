@@ -201,6 +201,17 @@ func (r *AppReconciler) readExternalImageConfig(ctx context.Context, namespace, 
 	return metadata, err
 }
 
+// readExternalImageUser resolves a tenant-named registry image's runtime
+// UID/GID through the same read gate.
+func (r *AppReconciler) readExternalImageUser(ctx context.Context, namespace, host, repo, reference, authorization string) (registry.ImageUser, error) {
+	var user registry.ImageUser
+	err := gatedRegistryRead(ctx, r.registryReads(), host, namespace, func() (err error) {
+		user, err = registry.ReadImageUser(ctx, r.HTTPClient, host, repo, reference, authorization)
+		return err
+	})
+	return user, err
+}
+
 // gatedRegistryRead runs read, a read of host for a workspace's namespace,
 // once gate admits it, or returns a *registryBusyError. A read that got no
 // answer (a transient status or a failed request) counts against the host.

@@ -1,0 +1,441 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package registry
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+const (
+	// imageUserTimeout bounds the full top-down layer scan when resolving a
+	// named user or primary group from an image's /etc/passwd and /etc/group.
+	imageUserTimeout = 90 * time.Second
+	// maxPasswdFileBytes caps /etc/passwd and /etc/group reads in memory.
+	maxPasswdFileBytes = 1 << 20
+	// maxImageUserLayerDecompressedBytes caps decompressed tar bytes scanned
+	// per layer so a decompression bomb cannot spin operator CPU.
+	maxImageUserLayerDecompressedBytes = 4 << 30
+)
+
+// ImageUser is the resolved numeric runtime identity of a container image.
+// UID == 0 means the image runs as root and needs no disk mount-root chown.
+type ImageUser struct {
+	UID int64
+	GID int64
+}
+
+// UnknownImageUserError reports that the image's configured User string could
+// not be resolved from its /etc/passwd or /etc/group (or is out of range).
+// Callers fail the deploy closed rather than guessing an owner.
+type UnknownImageUserError struct {
+	Spec    string
+	Missing string
+}
+
+func (e *UnknownImageUserError) Error() string {
+	if e.Missing != "" && e.Missing != e.Spec {
+		return fmt.Errorf("image user %q: %q not found in /etc/passwd or /etc/group", e.Spec, e.Missing).Error()
+	}
+	return fmt.Errorf("image user %q could not be resolved", e.Spec).Error()
+}
+
+// ParseDirectImageUser resolves an OCI config User string when no image layer
+// read is needed: root ("", "0", "0:*", "root", "root:*") and explicit numeric
+// "uid:gid" pairs (such as "1000:0"). resolved is false when /etc/passwd or
+// /etc/group from the image is needed (a named user/group or a bare numeric
+// non-root UID whose primary GID may be in /etc/passwd).
+func ParseDirectImageUser(spec string) (user ImageUser, resolved bool, err error) {
+	if spec == "" {
+		return ImageUser{}, true, nil
+	}
+	userPart, groupPart, _ := strings.Cut(spec, ":")
+	if userPart == "" || userPart == "0" || userPart == "root" {
+		return ImageUser{}, true, nil
+	}
+	uid, userNumeric, err := parseUserID(userPart, spec)
+	if err != nil {
+		return ImageUser{}, false, err
+	}
+	if !userNumeric {
+		return ImageUser{}, false, nil
+	}
+	if groupPart == "" {
+		return ImageUser{}, false, nil
+	}
+	gid, groupNumeric, err := parseUserID(groupPart, spec)
+	if err != nil {
+		return ImageUser{}, false, err
+	}
+	if !groupNumeric {
+		return ImageUser{}, false, nil
+	}
+	return ImageUser{UID: uid, GID: gid}, true, nil
+}
+
+// ReadImageUser resolves the hosting-platform runtime UID and GID of an image.
+// Root images and numeric uid:gid images read only the manifest and config.
+// Named users/groups and bare numeric UIDs stream layers top-down in constant
+// memory until /etc/passwd (and /etc/group when needed) are resolved.
+func ReadImageUser(ctx context.Context, httpClient *http.Client, registryHost, repo, reference, authorization string) (ImageUser, error) {
+	return readImageUser(ctx, httpClient, registryHost, repo, reference, authorization, hostingPlatform)
+}
+
+func readImageUser(ctx context.Context, httpClient *http.Client, registryHost, repo, reference, authorization string, platform Platform) (ImageUser, error) {
+	_, _, document, session, err := readImageConfigDocumentWithSession(ctx, httpClient, registryHost, repo, reference, authorization, platform)
+	if err != nil {
+		return ImageUser{}, err
+	}
+	if user, resolved, err := ParseDirectImageUser(document.Config.User); resolved || err != nil {
+		return user, err
+	}
+	_, groupPart, _ := strings.Cut(document.Config.User, ":")
+	needGroup := false
+	if groupPart != "" {
+		if _, numeric, err := parseUserID(groupPart, document.Config.User); err != nil {
+			return ImageUser{}, err
+		} else if !numeric {
+			needGroup = true
+		}
+	}
+	passwd, group, err := readIdentityFiles(ctx, session, document.layers, needGroup)
+	if err != nil {
+		return ImageUser{}, err
+	}
+	return resolveUserFromFiles(document.Config.User, passwd, group)
+}
+
+// readIdentityFiles scans layers from top to bottom until etc/passwd (and
+// etc/group when needGroup is true) is found or masked by an OCI whiteout.
+func readIdentityFiles(ctx context.Context, session *repoSession, layers []layerDescriptor, needGroup bool) (passwd, group []byte, err error) {
+	ctx, cancel := context.WithTimeout(ctx, imageUserTimeout)
+	defer cancel()
+	streamClient := *session.client
+	streamClient.Timeout = imageUserTimeout
+	streamSession := &repoSession{
+		client:        &streamClient,
+		tokens:        session.tokens,
+		base:          session.base,
+		authorization: session.authorization,
+		bearer:        session.bearer,
+	}
+
+	var passwdDone, groupDone bool
+	groupDone = !needGroup
+	var totalCompressed int64
+
+	for i := len(layers) - 1; i >= 0 && (!passwdDone || !groupDone); i-- {
+		layer := layers[i]
+		if !IsDigest(layer.Digest) || layer.Size < 0 {
+			return nil, nil, fmt.Errorf("invalid image layer descriptor %q", layer.Digest)
+		}
+		if layer.Size == 0 {
+			continue
+		}
+		if totalCompressed > appv1alpha1.MaxImageCompressedBytes-layer.Size {
+			return nil, nil, fmt.Errorf("image layer scan exceeds %d bytes", appv1alpha1.MaxImageCompressedBytes)
+		}
+		totalCompressed += layer.Size
+
+		found, err := scanLayerIdentityFiles(ctx, streamSession, layer, !passwdDone, !groupDone)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !passwdDone {
+			if found.passwdSet {
+				passwd, passwdDone = found.passwd, true
+			} else if found.passwdDeleted || found.etcOpaque {
+				passwdDone = true
+			}
+		}
+		if !groupDone {
+			if found.groupSet {
+				group, groupDone = found.group, true
+			} else if found.groupDeleted || found.etcOpaque {
+				groupDone = true
+			}
+		}
+	}
+	return passwd, group, nil
+}
+
+type layerIdentityResult struct {
+	passwd        []byte
+	passwdSet     bool
+	passwdDeleted bool
+	group         []byte
+	groupSet      bool
+	groupDeleted  bool
+	etcOpaque     bool
+}
+
+func scanLayerIdentityFiles(ctx context.Context, session *repoSession, layer layerDescriptor, wantPasswd, wantGroup bool) (layerIdentityResult, error) {
+	resp, err := session.doStream(ctx, http.MethodGet, "blobs/"+layer.Digest)
+	if err != nil {
+		return layerIdentityResult{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	limited := io.LimitReader(resp.Body, layer.Size+1)
+	tarReader, closeDecompressor, err := openLayerTar(limited, layer.MediaType)
+	if err != nil {
+		return layerIdentityResult{}, err
+	}
+	defer closeDecompressor()
+
+	var res layerIdentityResult
+	for {
+		hdr, err := tarReader.Next()
+		if errors.Is(err, io.EOF) {
+			return res, nil
+		}
+		if err != nil {
+			return layerIdentityResult{}, fmt.Errorf("read image layer %s: %w", layer.Digest, err)
+		}
+		clean := cleanTarPath(hdr.Name)
+		switch clean {
+		case ".wh.etc", "etc/.wh..wh..opq":
+			res.etcOpaque = true
+		case "etc/.wh.passwd":
+			res.passwdDeleted = true
+		case "etc/.wh.group":
+			res.groupDeleted = true
+		case "etc/passwd":
+			if !wantPasswd || hdr.Typeflag != tar.TypeReg {
+				continue
+			}
+			data, err := readBoundedTarFile(tarReader, "etc/passwd")
+			if err != nil {
+				return layerIdentityResult{}, err
+			}
+			res.passwd, res.passwdSet = data, true
+		case "etc/group":
+			if !wantGroup || hdr.Typeflag != tar.TypeReg {
+				continue
+			}
+			data, err := readBoundedTarFile(tarReader, "etc/group")
+			if err != nil {
+				return layerIdentityResult{}, err
+			}
+			res.group, res.groupSet = data, true
+		}
+	}
+}
+
+func openLayerTar(r io.Reader, mediaType string) (*tar.Reader, func(), error) {
+	switch mediaType {
+	case "application/vnd.oci.image.layer.v1.tar+gzip",
+		"application/vnd.docker.image.rootfs.diff.tar.gzip":
+		gz, err := gzip.NewReader(r)
+		if err != nil {
+			return nil, func() {}, fmt.Errorf("open gzip layer: %w", err)
+		}
+		return tar.NewReader(io.LimitReader(gz, maxImageUserLayerDecompressedBytes)), func() { _ = gz.Close() }, nil
+	case "application/vnd.oci.image.layer.v1.tar+zstd":
+		dec, err := zstd.NewReader(r)
+		if err != nil {
+			return nil, func() {}, fmt.Errorf("open zstd layer: %w", err)
+		}
+		return tar.NewReader(io.LimitReader(dec, maxImageUserLayerDecompressedBytes)), dec.Close, nil
+	case "application/vnd.oci.image.layer.v1.tar",
+		"application/vnd.docker.image.rootfs.diff.tar":
+		return tar.NewReader(io.LimitReader(r, maxImageUserLayerDecompressedBytes)), func() {}, nil
+	default:
+		return nil, func() {}, fmt.Errorf("unsupported image layer media type %q", mediaType)
+	}
+}
+
+func cleanTarPath(name string) string {
+	trimmed := strings.TrimLeft(name, "/")
+	cleaned := path.Clean(trimmed)
+	if cleaned == "." {
+		return ""
+	}
+	return cleaned
+}
+
+func readBoundedTarFile(r io.Reader, name string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxPasswdFileBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s from image layer: %w", name, err)
+	}
+	if len(data) > maxPasswdFileBytes {
+		return nil, fmt.Errorf("%s in image layer exceeds %d bytes", name, maxPasswdFileBytes)
+	}
+	return data, nil
+}
+
+// resolveUserFromFiles resolves spec against /etc/passwd and /etc/group bytes
+// following OCI/runc rules.
+func resolveUserFromFiles(spec string, passwd, group []byte) (ImageUser, error) {
+	if user, resolved, err := ParseDirectImageUser(spec); resolved || err != nil {
+		return user, err
+	}
+	userPart, groupPart, _ := strings.Cut(spec, ":")
+
+	uid, userNumeric, err := parseUserID(userPart, spec)
+	if err != nil {
+		return ImageUser{}, err
+	}
+	var primaryGID int64
+	if userNumeric {
+		if gid, found := lookupPasswdByUID(passwd, uid); found {
+			primaryGID = gid
+		}
+	} else {
+		foundUID, foundGID, found := lookupPasswdByName(passwd, userPart)
+		if !found {
+			return ImageUser{}, &UnknownImageUserError{Spec: spec, Missing: userPart}
+		}
+		uid, primaryGID = foundUID, foundGID
+	}
+
+	if uid == 0 {
+		return ImageUser{}, nil
+	}
+
+	gid := primaryGID
+	if groupPart != "" {
+		parsedGID, groupNumeric, err := parseUserID(groupPart, spec)
+		if err != nil {
+			return ImageUser{}, err
+		}
+		if groupNumeric {
+			gid = parsedGID
+		} else {
+			foundGID, found := lookupGroupByName(group, groupPart)
+			if !found {
+				return ImageUser{}, &UnknownImageUserError{Spec: spec, Missing: groupPart}
+			}
+			gid = foundGID
+		}
+	}
+	return ImageUser{UID: uid, GID: gid}, nil
+}
+
+// parseUserID reports whether token is a numeric id (all ASCII digits). A
+// negative number or an out-of-range integer returns UnknownImageUserError so
+// callers fail closed immediately without scanning layers.
+func parseUserID(token, spec string) (id int64, numeric bool, err error) {
+	if strings.HasPrefix(token, "-") || strings.HasPrefix(token, "+") {
+		return 0, false, &UnknownImageUserError{Spec: spec, Missing: token}
+	}
+	if !isAllDigits(token) {
+		return 0, false, nil
+	}
+	v, perr := strconv.ParseInt(token, 10, 64)
+	if perr != nil || v < 0 || v > math.MaxInt32 {
+		return 0, false, &UnknownImageUserError{Spec: spec, Missing: token}
+	}
+	return v, true, nil
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func lookupPasswdByName(data []byte, name string) (uid, gid int64, found bool) {
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Split(line, ":")
+		if len(fields) < 4 || fields[0] != name {
+			continue
+		}
+		u, err1 := parseValidIDField(fields[2])
+		g, err2 := parseValidIDField(fields[3])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		return u, g, true
+	}
+	return 0, 0, false
+}
+
+func lookupPasswdByUID(data []byte, uid int64) (gid int64, found bool) {
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Split(line, ":")
+		if len(fields) < 4 {
+			continue
+		}
+		u, err1 := parseValidIDField(fields[2])
+		g, err2 := parseValidIDField(fields[3])
+		if err1 != nil || err2 != nil || u != uid {
+			continue
+		}
+		return g, true
+	}
+	return 0, false
+}
+
+func lookupGroupByName(data []byte, name string) (gid int64, found bool) {
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Split(line, ":")
+		if len(fields) < 3 || fields[0] != name {
+			continue
+		}
+		g, err := parseValidIDField(fields[2])
+		if err != nil {
+			continue
+		}
+		return g, true
+	}
+	return 0, false
+}
+
+func parseValidIDField(field string) (int64, error) {
+	if !isAllDigits(field) {
+		return 0, errors.New("non-numeric id")
+	}
+	v, err := strconv.ParseInt(field, 10, 64)
+	if err != nil || v < 0 || v > math.MaxInt32 {
+		return 0, errors.New("id out of range")
+	}
+	return v, nil
+}

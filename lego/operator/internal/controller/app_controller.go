@@ -862,25 +862,45 @@ func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	if app.Spec.Type == appv1alpha1.TypeBuildSource {
 		return ctrl.Result{}, r.markBuilt(ctx, &app, image)
 	}
+	image, port, res, halted, err = r.resolveImageMetadataBeforeDispatch(ctx, &app, image, port)
+	if halted {
+		return res, err
+	}
+	return r.dispatchRuntime(ctx, &app, image, port)
+}
+
+func (r *AppReconciler) resolveImageMetadataBeforeDispatch(
+	ctx context.Context,
+	app *appv1alpha1.App,
+	image string,
+	port int,
+) (string, int, ctrl.Result, bool, error) {
+	var resolvedConfigUser string
+	var hasResolvedConfigUser bool
 	if app.Spec.HasImagePorts() {
-		if imageReadFailureRecorded(&app) {
-			if held, res, err := r.holdPendingArtifact(ctx, &app, ctrl.Result{}); held {
-				return res, err
+		if imageReadFailureRecorded(app) {
+			if held, res, err := r.holdPendingArtifact(ctx, app, ctrl.Result{}); held {
+				return "", 0, res, true, err
 			}
 		}
 		requested := image
-		image, port, err = r.resolveImageNetwork(ctx, &app, image)
-		if registryWaitExpired(&app, err, r.registryReads().now()) {
-			err = registryUnreachableError(&app, requested, err)
+		var err error
+		image, port, resolvedConfigUser, hasResolvedConfigUser, err = r.resolveImageNetworkWithUser(ctx, app, image)
+		if registryWaitExpired(app, err, r.registryReads().now()) {
+			err = registryUnreachableError(app, requested, err)
 		}
-		if wait, waiting := r.imageRegistryWait(ctx, &app, err); waiting {
-			return r.holdRegistryWait(ctx, &app, wait), nil
+		if wait, waiting := r.imageRegistryWait(ctx, app, err); waiting {
+			return "", 0, r.holdRegistryWait(ctx, app, wait), true, nil
 		}
 		if err != nil {
-			return r.failBeforeDispatch(ctx, &app, imageMetadataFailureReason(err), imageRefusalError(requested, err, app.ReleasePullSecret() != ""))
+			res, ferr := r.failBeforeDispatch(ctx, app, imageMetadataFailureReason(err), imageRefusalError(requested, err, app.ReleasePullSecret() != ""))
+			return "", 0, res, true, ferr
 		}
 	}
-	return r.dispatchRuntime(ctx, &app, image, port)
+	if res, halted, err := r.reconcileDiskOwnerBeforeDispatch(ctx, app, image, resolvedConfigUser, hasResolvedConfigUser); halted {
+		return "", 0, res, true, err
+	}
+	return image, port, ctrl.Result{}, false, nil
 }
 
 // convergeRegistryCredentials mints this App's per-App pull credentials, mirrors

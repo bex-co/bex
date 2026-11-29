@@ -263,8 +263,13 @@ func imageNetworkProcessPort(app *appv1alpha1.App, configured bool) int32 {
 // prebuilt image (web, w4/m243; private, w6/095) is read anonymously, or with
 // the workspace registry credential bound to this App for that image's host.
 func (r *AppReconciler) resolveImageNetwork(ctx context.Context, app *appv1alpha1.App, image string) (string, int, error) {
+	resolved, port, _, _, err := r.resolveImageNetworkWithUser(ctx, app, image)
+	return resolved, port, err
+}
+
+func (r *AppReconciler) resolveImageNetworkWithUser(ctx context.Context, app *appv1alpha1.App, image string) (string, int, string, bool, error) {
 	if !app.Spec.HasImagePorts() {
-		return image, int(releaseRuntimeSpec(app).EffectivePort()), nil
+		return image, int(releaseRuntimeSpec(app).EffectivePort()), "", false, nil
 	}
 	// The configured primary: an explicit port, or a web service's own PORT
 	// env (EnvPort), which wins over the image's choice (w4/m243).
@@ -276,7 +281,7 @@ func (r *AppReconciler) resolveImageNetwork(ctx context.Context, app *appv1alpha
 	if cached := app.Status.ImageNetwork; reusableImageNetwork(app, cached, image, configuredPort, configured) {
 		cached.Revision = releaseRevision(app)
 		retainWebHTTPSelection(app, cached, configured)
-		return cached.Image, int(cached.PrimaryPort), nil
+		return cached.Image, int(cached.PrimaryPort), "", false, nil
 	}
 	source := image
 	var metadata registry.ImageConfig
@@ -285,37 +290,37 @@ func (r *AppReconciler) resolveImageNetwork(ctx context.Context, app *appv1alpha
 		prefix = r.Registry + "/" + appIdentity(app).Repo()
 		authorization, ready, err := r.registryAuthHeader(ctx, app)
 		if err != nil {
-			return "", 0, err
+			return "", 0, "", false, err
 		}
 		if !ready {
-			return "", 0, fmt.Errorf("image registry credential is not active yet")
+			return "", 0, "", false, fmt.Errorf("image registry credential is not active yet")
 		}
 		var err2 error
 		metadata, err2 = registry.ReadImageConfig(ctx, r.HTTPClient, r.Registry, appIdentity(app).Repo(), reference, authorization)
 		if err2 != nil {
-			return "", 0, err2
+			return "", 0, "", false, err2
 		}
 	} else if credentials, external, err := r.externalImageCredentials(ctx, app, image); err != nil {
-		return "", 0, err
+		return "", 0, "", false, err
 	} else if external {
 		host, repo, repoPath, reference, ok := parseExternalImageReference(image)
 		if !ok {
-			return "", 0, fmt.Errorf("image port discovery cannot parse image %q", image)
+			return "", 0, "", false, fmt.Errorf("image port discovery cannot parse image %q", image)
 		}
 		authorization, err := r.externalImageAuthHeader(ctx, credentials, host)
 		if err != nil {
-			return "", 0, err
+			return "", 0, "", false, err
 		}
 		metadata, err = r.readExternalImageConfig(ctx, app.Namespace, host, repo, reference, authorization)
 		if err != nil {
-			return "", 0, err
+			return "", 0, "", false, err
 		}
 		if metadata.CompressedBytes > appv1alpha1.MaxImageCompressedBytes {
-			return "", 0, newImageTooLargeError(image, metadata.CompressedBytes)
+			return "", 0, "", false, newImageTooLargeError(image, metadata.CompressedBytes)
 		}
 		prefix = repoPath
 	} else {
-		return "", 0, fmt.Errorf("image port discovery requires this service's built image repository")
+		return "", 0, "", false, fmt.Errorf("image port discovery requires this service's built image repository")
 	}
 	ports := metadata.TCPPorts
 	if len(ports) == 0 {
@@ -328,7 +333,7 @@ func (r *AppReconciler) resolveImageNetwork(ctx context.Context, app *appv1alpha
 	if configured {
 		primary = configuredPrimary
 		if primary < 1 || primary > 65535 || appv1alpha1.IsReservedImagePort(primary) {
-			return "", 0, fmt.Errorf("configured primary port is unsupported")
+			return "", 0, "", false, fmt.Errorf("configured primary port is unsupported")
 		}
 	}
 	ports = publishedImagePorts(ports, primary)
@@ -342,7 +347,7 @@ func (r *AppReconciler) resolveImageNetwork(ctx context.Context, app *appv1alpha
 	primary = network.PrimaryPort
 	// Future reconciles reuse exactly the manifest whose metadata was verified.
 	app.Status.ArtifactImage = image
-	return image, int(primary), nil
+	return image, int(primary), metadata.User, true, nil
 }
 
 // privateServiceProjection is the selector and ports of both stable serving

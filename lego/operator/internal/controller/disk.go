@@ -89,6 +89,14 @@ const (
 	// a place in the service's own tree (diskMountPaths).
 	annotDiskLayout         = "app.bex.co/disk-layout"
 	diskLayoutRootDirectory = "root-directory"
+	// annotDiskOwnership marks a disk claim created after non-root mount-root
+	// initialization shipped (ADR082 § D3, w6/m716), with
+	// diskOwnershipRootChown as its only value. Claims created before lack it
+	// and never gain the bex-disk-chown init container, keeping their files
+	// and pod templates untouched across operator upgrades, deploys and
+	// restarts.
+	annotDiskOwnership     = "app.bex.co/disk-ownership"
+	diskOwnershipRootChown = "root-chown"
 )
 
 // diskPVCName and diskLUKSSecretName are this package's names for the disk's
@@ -408,10 +416,13 @@ func (r *AppReconciler) createDiskPVC(ctx context.Context, app *appv1alpha1.App)
 	sizeGB := max(app.Spec.Disk.SizeGB, diskAllocatedGB(app))
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:        diskPVCName(app.Name),
-			Namespace:   app.Namespace,
-			Labels:      map[string]string{labelApp: app.Name},
-			Annotations: map[string]string{annotDiskLayout: diskLayoutRootDirectory},
+			Name:      diskPVCName(app.Name),
+			Namespace: app.Namespace,
+			Labels:    map[string]string{labelApp: app.Name},
+			Annotations: map[string]string{
+				annotDiskLayout:    diskLayoutRootDirectory,
+				annotDiskOwnership: diskOwnershipRootChown,
+			},
 		},
 		Spec: corev1.PersistentVolumeClaimSpec{
 			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},

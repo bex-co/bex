@@ -189,7 +189,7 @@ func TestDeployReasonsRoundTrip(t *testing.T) {
 		{Name: "ref", Value: "g3-1a2b3c4d"}, {Name: "reserved", Value: "18012"}, {Name: "resources", Value: "cpu, ephemeral-storage"},
 		{Name: "restarts", Value: "3"}, {Name: "result", Value: "HTTP health check failed: dial tcp 10.0.0.7:8080: connect: connection refused"},
 		{Name: "size", Value: "10.40"}, {Name: "status", Value: "403"},
-		{Name: "wait", Value: "3h0m0s"},
+		{Name: "user", Value: "ghost"}, {Name: "wait", Value: "3h0m0s"},
 	}
 	parts := appv1alpha1.DeployReasonPartTemplates()
 	for code, tmpl := range appv1alpha1.DeployReasonTemplates() {

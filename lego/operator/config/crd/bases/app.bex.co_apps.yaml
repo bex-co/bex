@@ -1430,6 +1430,36 @@ spec:
                       unchanged spec whose allocation has since grown past it.
                     format: int32
                     type: integer
+                  owner:
+                    description: |-
+                      Owner caches the resolved runtime UID and GID of the service's image for
+                      initializing a newly created disk's mount root (ADR082 § D3, w6/m716).
+                    properties:
+                      gid:
+                        description: GID is the image's resolved numeric group id.
+                        format: int64
+                        minimum: 0
+                        type: integer
+                      image:
+                        description: Image is the image reference whose runtime user
+                          was resolved.
+                        type: string
+                      revision:
+                        description: |-
+                          Revision is the release revision that resolved it, so a mutable tag
+                          re-resolves on the next deploy.
+                        type: string
+                      uid:
+                        description: UID is the image's resolved numeric user id (0
+                          for root).
+                        format: int64
+                        minimum: 0
+                        type: integer
+                    required:
+                    - gid
+                    - image
+                    - uid
+                    type: object
                 type: object
               endpoint:
                 description: Endpoint is the raw runtime target for the edge ("host:port/prefix").

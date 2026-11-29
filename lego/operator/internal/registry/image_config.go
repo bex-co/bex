@@ -93,6 +93,9 @@ type ImageConfig struct {
 	// CompressedBytes is the sum of the platform manifest's compressed layer
 	// sizes: the image's size as Render's 10 GB limit counts it (w4/734).
 	CompressedBytes int64
+	// User is the hosting-platform config's configured runtime user
+	// (e.g. "", "65532", "1000:0", "www-data:www-data", "nobody").
+	User string
 }
 
 // TransientError is a registry answer a later read may not repeat: a rate
@@ -192,7 +195,13 @@ func readImageConfig(ctx context.Context, httpClient *http.Client, registryHost,
 	if err != nil {
 		return ImageConfig{}, err
 	}
-	return ImageConfig{Digest: digest, PlatformDigest: platformDigest, TCPPorts: privateTCPPorts(document.Config.ExposedPorts), CompressedBytes: size}, nil
+	return ImageConfig{
+		Digest:          digest,
+		PlatformDigest:  platformDigest,
+		TCPPorts:        privateTCPPorts(document.Config.ExposedPorts),
+		CompressedBytes: size,
+		User:            document.Config.User,
+	}, nil
 }
 
 // compressedBytes sums a manifest's compressed layer sizes, refusing the
@@ -249,6 +258,7 @@ type imageConfigDocument struct {
 		Env          []string                   `json:"Env"`
 		ExposedPorts map[string]json.RawMessage `json:"ExposedPorts"`
 		Labels       map[string]string          `json:"Labels"`
+		User         string                     `json:"User"`
 	} `json:"config"`
 	// layers are the platform manifest's, in order (not part of the config).
 	layers []layerDescriptor
@@ -264,9 +274,27 @@ type layerDescriptor struct {
 // target under redirectPolicy. redirected reports that the answer came from a
 // redirect target rather than the registry itself.
 func fetchOnce(ctx context.Context, client *http.Client, method, target, authorization, bearer string) (data []byte, status int, header http.Header, redirected bool, err error) {
+	resp, redirected, err := fetchStreamOnce(ctx, client, method, target, authorization, bearer)
+	if err != nil {
+		if resp != nil {
+			return nil, resp.StatusCode, nil, redirected, err
+		}
+		return nil, 0, nil, redirected, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, resp.StatusCode, resp.Header, redirected, nil
+	}
+	data, err = boundedhttp.ReadAll(resp.Body)
+	return data, resp.StatusCode, nil, redirected, err
+}
+
+// fetchStreamOnce sends method to target under redirectPolicy and returns the
+// open response for callers that stream large blobs without buffering.
+func fetchStreamOnce(ctx context.Context, client *http.Client, method, target, authorization, bearer string) (resp *http.Response, redirected bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, method, target, nil)
 	if err != nil {
-		return nil, 0, nil, false, err
+		return nil, false, err
 	}
 	req.Header.Set("Accept", manifestAccept)
 	if authorization != "" {
@@ -280,22 +308,18 @@ func fetchOnce(ctx context.Context, client *http.Client, method, target, authori
 		redirected = true
 		return redirectPolicy(next, via)
 	}
-	resp, err := hops.Do(req)
+	resp, err = hops.Do(req)
 	if err != nil {
 		var hop *url.Error
 		if resp != nil && errors.As(err, &hop) {
+			_ = resp.Body.Close()
 			// The policy refused a hop. A retry meets the same redirect, so the
 			// redirect is the registry's definitive answer.
-			return nil, resp.StatusCode, nil, true, &RefusedError{Status: resp.StatusCode, err: hop.Err}
+			return resp, true, &RefusedError{Status: resp.StatusCode, err: hop.Err}
 		}
-		return nil, 0, nil, redirected, &TransientError{err: err}
+		return nil, redirected, &TransientError{err: err}
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, resp.StatusCode, resp.Header, redirected, nil
-	}
-	data, err = boundedhttp.ReadAll(resp.Body)
-	return data, resp.StatusCode, nil, redirected, err
+	return resp, redirected, nil
 }
 
 // bearerToken answers a registry's Bearer challenge: GET the realm with the
@@ -462,6 +486,33 @@ func (s *repoSession) do(ctx context.Context, method, path string) ([]byte, erro
 	}
 }
 
+// doStream is do for callers that stream a layer blob without buffering it.
+// The caller owns resp.Body on nil error.
+func (s *repoSession) doStream(ctx context.Context, method, path string) (*http.Response, error) {
+	exchanged := false
+	for {
+		resp, redirected, err := fetchStreamOnce(ctx, s.client, method, s.base+path, s.authorization, s.bearer)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode == http.StatusOK {
+			return resp, nil
+		}
+		status, header := resp.StatusCode, resp.Header
+		_ = resp.Body.Close()
+		challenge := header.Get("WWW-Authenticate")
+		if status == http.StatusUnauthorized && !exchanged && !redirected && exchangesForBearer(s.authorization, challenge) {
+			token, terr := bearerToken(ctx, s.tokens, challenge, s.authorization)
+			if terr != nil {
+				return nil, terr
+			}
+			s.bearer, exchanged = token, true
+			continue
+		}
+		return nil, statusFailure("image layer request", status, header)
+	}
+}
+
 // CheckImageManifest asks whether the registry still serves reference's
 // manifest: one HEAD, with the same authorization, token exchange, redirect
 // policy and address refusals as ReadImageConfig, that downloads no manifest,
@@ -483,9 +534,14 @@ func CheckImageManifest(ctx context.Context, httpClient *http.Client, registryHo
 }
 
 func readImageConfigDocument(ctx context.Context, httpClient *http.Client, registryHost, repo, reference, authorization string, platform Platform) (string, string, imageConfigDocument, error) {
+	digest, platformDigest, doc, _, err := readImageConfigDocumentWithSession(ctx, httpClient, registryHost, repo, reference, authorization, platform)
+	return digest, platformDigest, doc, err
+}
+
+func readImageConfigDocumentWithSession(ctx context.Context, httpClient *http.Client, registryHost, repo, reference, authorization string, platform Platform) (string, string, imageConfigDocument, *repoSession, error) {
 	base, err := imageRepoBase(registryHost, repo, reference, authorization)
 	if err != nil {
-		return "", "", imageConfigDocument{}, err
+		return "", "", imageConfigDocument{}, nil, err
 	}
 	ctx, cancel := boundedhttp.WithTimeout(ctx)
 	defer cancel()
@@ -511,7 +567,7 @@ func readImageConfigDocument(ctx context.Context, httpClient *http.Client, regis
 		}
 		body, digest, err := fetch("manifests/"+reference, expected)
 		if err != nil {
-			return "", "", imageConfigDocument{}, err
+			return "", "", imageConfigDocument{}, nil, err
 		}
 		requestedDigest = cmp.Or(requestedDigest, digest)
 		var manifest struct {
@@ -530,10 +586,10 @@ func readImageConfigDocument(ctx context.Context, httpClient *http.Client, regis
 			} `json:"manifests"`
 		}
 		if err := json.Unmarshal(body, &manifest); err != nil {
-			return "", "", imageConfigDocument{}, fmt.Errorf("decode image manifest: %w", err)
+			return "", "", imageConfigDocument{}, nil, fmt.Errorf("decode image manifest: %w", err)
 		}
 		if manifest.SchemaVersion != 2 {
-			return "", "", imageConfigDocument{}, fmt.Errorf("unsupported image manifest schema")
+			return "", "", imageConfigDocument{}, nil, fmt.Errorf("unsupported image manifest schema")
 		}
 		switch manifest.MediaType {
 		case "application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json":
@@ -541,38 +597,38 @@ func readImageConfigDocument(ctx context.Context, httpClient *http.Client, regis
 			for _, child := range manifest.Manifests {
 				if child.Platform.OS == platform.OS && child.Platform.Architecture == platform.Architecture {
 					if !imageDigestPattern.MatchString(child.Digest) {
-						return "", "", imageConfigDocument{}, fmt.Errorf("invalid image manifest digest")
+						return "", "", imageConfigDocument{}, nil, fmt.Errorf("invalid image manifest digest")
 					}
 					reference = child.Digest
 					break
 				}
 			}
 			if reference == "" {
-				return "", "", imageConfigDocument{}, fmt.Errorf("image has no %s manifest", platform)
+				return "", "", imageConfigDocument{}, nil, fmt.Errorf("image has no %s manifest", platform)
 			}
 			continue
 		case "application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json":
 		default:
-			return "", "", imageConfigDocument{}, fmt.Errorf("unsupported image manifest media type")
+			return "", "", imageConfigDocument{}, nil, fmt.Errorf("unsupported image manifest media type")
 		}
 		if !imageDigestPattern.MatchString(manifest.Config.Digest) {
-			return "", "", imageConfigDocument{}, fmt.Errorf("invalid image config digest")
+			return "", "", imageConfigDocument{}, nil, fmt.Errorf("invalid image config digest")
 		}
 		config, _, err := fetch("blobs/"+manifest.Config.Digest, manifest.Config.Digest)
 		if err != nil {
-			return "", "", imageConfigDocument{}, err
+			return "", "", imageConfigDocument{}, nil, err
 		}
 		var document imageConfigDocument
 		if err := json.Unmarshal(config, &document); err != nil {
-			return "", "", imageConfigDocument{}, fmt.Errorf("decode image config: %w", err)
+			return "", "", imageConfigDocument{}, nil, fmt.Errorf("decode image config: %w", err)
 		}
 		if document.OS != platform.OS || document.Architecture != platform.Architecture {
-			return "", "", imageConfigDocument{}, fmt.Errorf("image config is not %s", platform)
+			return "", "", imageConfigDocument{}, nil, fmt.Errorf("image config is not %s", platform)
 		}
 		document.layers = manifest.Layers
-		return requestedDigest, digest, document, nil
+		return requestedDigest, digest, document, session, nil
 	}
-	return "", "", imageConfigDocument{}, fmt.Errorf("image index nesting exceeds the supported limit")
+	return "", "", imageConfigDocument{}, nil, fmt.Errorf("image index nesting exceeds the supported limit")
 }
 
 // privateTCPPorts is every TCP port an image's EXPOSE declares, ascending. No
