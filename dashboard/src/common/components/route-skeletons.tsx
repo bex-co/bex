@@ -636,12 +636,12 @@ export function OverviewEmptySkeleton() {
 }
 
 /**
- * A resource list's selection toolbar (w4/m550): the count, the Move picker
- * and Move, at the ready toolbar's sizes (73px of "Selected: 0", the 192px
- * picker, the 62px button). It wraps as the toolbar does, so where an
- * environment card is too narrow for one row (390px wide) Move drops to a
- * second row in both states (36 + 8 + 32px), rather than the ready card
- * pushing its table 40px down.
+ * A resource list's selection toolbar (w4/m550): the count, the 192px Move
+ * picker and Move. The count and Move are the ready toolbar's own words, laid
+ * out invisibly, so it wraps where the toolbar does in every language. At
+ * English widths, an environment section at 390px (358px wide) kept Move on
+ * the first row in Spanish, Portuguese, Russian and German too, where the
+ * ready toolbar wraps it and the table landed 52px lower (w1/m682).
  */
 function SelectionToolbarSkeleton({
   touch = false,
@@ -654,17 +654,22 @@ function SelectionToolbarSkeleton({
    *  the count alone, on the toolbar's 32px row. */
   move?: boolean;
 }) {
-  const touchHeight = touch && TOUCH_TARGET_HEIGHT;
+  const { t } = useTranslations();
+  const touchHeight = touch ? TOUCH_TARGET_HEIGHT : undefined;
   return (
     <div
       data-skeleton-item="selection-toolbar"
       className="flex min-h-8 flex-wrap items-center gap-2"
     >
-      <Skeleton className="h-3.5 w-[4.5625rem]" />
+      <span className="relative text-sm">
+        <ReservedText>{t("projects.selectedCount", { count: 0 })}</ReservedText>
+      </span>
       {move ? (
         <>
           <Skeleton className={cn("h-9 w-48", touchHeight)} />
-          <Skeleton className={cn("h-8 w-[3.875rem]", touchHeight)} />
+          <ReservedButton variant="outline" size="sm" className={touchHeight}>
+            {t("projects.moveSelected")}
+          </ReservedButton>
         </>
       ) : null}
     </div>

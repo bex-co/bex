@@ -21,6 +21,15 @@ const FILTER_KEYS: Array<{
 ];
 
 /**
+ * Digits of one width, so the pills are as wide loading, at `(0)`, as ready
+ * with any single-digit count, and the row wraps the same way in both. With
+ * proportional digits, English at 390px put the ••• menu on a second row only
+ * while loading: `(0) (0) (0)` needs 361px of the row's 358, `(4) (3) (1)`
+ * 357 (w1/m682).
+ */
+const COUNT_CLASS = "tabular-nums";
+
+/**
  * An environment section's counted All / Services / Env Groups switcher, as
  * Render's project page draws it (w1/m682). Each count is the section's own,
  * before search.
@@ -50,6 +59,7 @@ export function EnvironmentResourceSwitcher({
             key={option}
             size="sm"
             variant={selected ? "default" : "outline"}
+            className={COUNT_CLASS}
             aria-pressed={selected}
             onClick={() => onChange(option)}
           >
@@ -104,9 +114,10 @@ export function EnvironmentResourceSwitcherSkeleton() {
       {FILTER_KEYS.map(({ filter, key }) => (
         <ReservedButton
           key={filter}
-          variant="outline"
+          // All, the default choice, is the filled pill: it has no border.
+          variant={filter === "all" ? "default" : "outline"}
           size="sm"
-          className={TOUCH_TARGET_HEIGHT}
+          className={cn(COUNT_CLASS, TOUCH_TARGET_HEIGHT)}
         >
           {t(key)} (0)
         </ReservedButton>

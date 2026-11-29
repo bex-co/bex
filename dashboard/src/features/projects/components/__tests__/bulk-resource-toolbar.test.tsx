@@ -21,6 +21,9 @@ import type { EnvironmentView } from "@/features/environments/hooks/use-environm
 import type { Capabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
+import { switchLanguage } from "@/i18n/init";
+import { SUPPORTED_LANGUAGES } from "@/i18n/config";
+import { ProjectEnvironmentSectionSkeleton } from "@/common/components/route-skeletons";
 
 beforeAll(() => {
   if (!Element.prototype.hasPointerCapture) {
@@ -534,4 +537,51 @@ describe("BulkResourceToolbar Generate Blueprint (w3/m681)", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(CREATE_REASON);
     expect(navigate).not.toHaveBeenCalled();
   });
+});
+
+// jsdom lays nothing out, so this holds what decides where the row wraps: the
+// frame's count and Move are the ready toolbar's own words in its own type and
+// button styles. At English widths, Spanish, Portuguese, Russian and German
+// wrapped Move only once ready at 390px, and the table fell 52px (w1/m682).
+describe("BulkResourceToolbar loading frame (w1/m682)", () => {
+  it.each(SUPPORTED_LANGUAGES)(
+    "reserves the ready toolbar's own words in %s",
+    async (language) => {
+      await switchLanguage(language);
+      try {
+        const ready = render(<MoveHarness rows={[web]} />);
+        const toolbar = ready.container.querySelector<HTMLElement>(
+          '[aria-live="polite"]',
+        )!;
+        const readyCount = toolbar.querySelector<HTMLElement>("span")!;
+        const readyMove = [
+          ...toolbar.querySelectorAll<HTMLElement>("button"),
+        ].find((button) => button.getAttribute("role") !== "combobox")!;
+
+        const frame = render(<ProjectEnvironmentSectionSkeleton />);
+        const bar = frame.container.querySelector<HTMLElement>(
+          '[data-skeleton-item="selection-toolbar"]',
+        )!;
+        expect(bar.className).toBe(toolbar.className);
+        const [count, picker, move] = [...bar.children] as HTMLElement[];
+        expect(bar.children).toHaveLength(3);
+
+        expect(count.textContent).toBe(readyCount.textContent);
+        expect(count).toHaveClass("text-sm");
+        expect(readyCount).toHaveClass("text-sm");
+        // The picker is 192px whatever its words.
+        expect(picker).toHaveClass("w-48");
+        expect(toolbar.querySelector('[role="combobox"]')).toHaveClass("w-48");
+
+        expect(readyMove.textContent).not.toBe("");
+        expect(move.textContent).toBe(readyMove.textContent);
+        // The touch height aside, its box is the ready button's own.
+        expect(move.querySelector(".invisible")).toHaveClass(
+          ...readyMove.className.split(" "),
+        );
+      } finally {
+        await switchLanguage("en");
+      }
+    },
+  );
 });

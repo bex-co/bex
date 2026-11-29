@@ -42,7 +42,9 @@ export function EnvironmentSectionHeader({
         </Title>
         {description}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* gap-x-2: beside single-digit counts, the ••• menu stays on the
+          switcher's row in English at 390px (w1/m682). */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-3">
         {switcher}
         <div className="flex flex-wrap items-center gap-2">{actions}</div>
       </div>

@@ -1,6 +1,6 @@
 # w1 · m682 — A project's page stacks every environment as its own section, as Render's does
 
-**Worker:** worker1 **Goal:** `/project/<id>` draws each environment as Render's section (name, protection, counted switcher, search, tables, empty state), serves Render's `/project/<id>/environment/<envId>` URL, and carries Render's header. **Status:** blocked (pin must carry `7d4d5df684`: t009's production walk as the QA user, then t013; t001–t008 and t010–t012 done, and t009's local walk passed)
+**Worker:** worker1 **Goal:** `/project/<id>` draws each environment as Render's section (name, protection, counted switcher, search, tables, empty state), serves Render's `/project/<id>/environment/<envId>` URL, and carries Render's header. **Status:** todo (t001–t008 and t010–t012 done; DoD 1–4 walked on production pin `a55c5c8850e2`, DoD 5's fix to check on a later pin in t009, then t013)
 
 ## Tasks (in order)
 
@@ -48,4 +48,19 @@ Total: **13 tasks, about 9h50m**.
   - DoD 3: the name link opened Project Settings with the Name field focused and `?edit=name` cleared; the stub's Hobby workspace at two environments showed `Add environment 2/2`, which opened `Get more environments with Pro`.
   - DoD 5: the pending frame (Project read held) against the ready page: the header rule, the first section's h2 and its switcher row at the same y at 1440 and 390 px; the search box sits 24 px lower on a protected environment, whose `Protected environment` line the frame cannot know.
   - DoD 4 (a Developer in a protected environment) by component tests, since the stub has no second role.
-- **Production:** not yet — needs a pin that carries this milestone.
+- **Production, 2026-11-29, pin `a55c5c8850e2`:** DoD 1–4 held at 1440 and 390 px (the paywall and the Developer simulated in the browser). DoD 5 did not: at 390 px in four languages, the table landed 52 px below its frame ([t009](t009.md#production-walk-2026-11-29-pin-a55c5c8850e2)).
+
+## Unblock (2026-11-29)
+
+- **Affects:** t009 (step 2, the production walk), then t013.
+- **Source:** verified evidence. Production's newest pin, `chore(deploy): pin platform images to a55c5c8850e2` (`1fa5985cc2`), carries `7d4d5df684` (`git merge-base --is-ancestor 7d4d5df684 a55c5c8850e2` exits 0), so the gate `pin must carry 7d4d5df684` holds. The pin also carries w1/m683 (`cf73fe4fab`, the section's ••• menu and the environment settings page) and not w1/m684 (`fb80cde92b`, the New row and create pages), so each section is judged with New Service and Manage resources in its switcher row. No decision was needed and none was made.
+- **Remaining gates:** none. No user action is needed.
+- **Next:** t009 step 2 as the QA user in `bex-canary` on a disposable project: DoD 1–5 at 1440 and 390 px, with the pending frame against the ready page in all eight locales. Then the project and everything in it is deleted, the session is logged out, and t013 runs.
+
+## Production walk and the loading frame (2026-11-29)
+
+t009 ran on pin `a55c5c8850e2` as the QA user in `bex-canary`, on a project (disposable) that it then deleted with everything in it ([t009](t009.md#production-walk-2026-11-29-pin-a55c5c8850e2)). DoD 1–4 held at 1440 and 390 px.
+
+DoD 5 did not hold. At 390 px in Spanish, Portuguese, Russian and German, the selection toolbar wraps its Move button and its frame, drawn at English widths, did not. The table landed 52 px below its frame. When the first environment is protected, its `Protected environment` line adds 24 px in every locale at both widths. The frame cannot know about that line.
+
+The fix draws the toolbar's frame with its own translated words. With w1/m684 in this tree, the frame also wrapped the ••• menu where the finished English page at 390 px did not. The switcher's equal-width digits and an 8 px gap fix that ([t009](t009.md#the-fix-2026-11-29)). Locally, the frame now matches in all eight locales at both widths, apart from the 24 px line. Production checks it again once a pin carries the fix.
