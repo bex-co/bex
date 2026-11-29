@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -223,6 +224,69 @@ func (r *AppReconciler) datastorePending(ctx context.Context, namespace string, 
 func (r *AppReconciler) buildDatabasePending(ctx context.Context, app *appv1alpha1.App, refs []buildEnvRef) (string, error) {
 	pending, err := r.datastorePending(ctx, app.Namespace, refs)
 	return pending.name, err
+}
+
+// waitForServiceNames returns the unique, non-empty App CR names listed on
+// app's AnnotationWaitForServices, excluding app itself.
+func waitForServiceNames(app *appv1alpha1.App) []string {
+	raw := app.Annotations[appv1alpha1.AnnotationWaitForServices]
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	seen := map[string]struct{}{app.Name: {}}
+	for part := range strings.SplitSeq(raw, ",") {
+		name := strings.TrimSpace(part)
+		if name == "" {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	return out
+}
+
+// serviceCreating reports an App that has not served its first release yet and
+// is still actively working toward it. An already-served service (even if
+// restarting, redeploying, or hibernated), a suspended service, a deleted
+// service, or one whose first deploy already failed or was canceled never holds
+// a consumer (w6/189).
+func serviceCreating(target *appv1alpha1.App) bool {
+	if target.Spec.Suspended || !target.DeletionTimestamp.IsZero() || releaseHasServed(target) {
+		return false
+	}
+	if failedFirstRelease(target) || preDeployFailedFor(target, releaseGeneration(target)) || canceledReleaseIsLatest(target) {
+		return false
+	}
+	switch target.Status.Phase {
+	case "", appv1alpha1.PhasePending, appv1alpha1.PhaseBuilding, appv1alpha1.PhaseDeploying:
+		return true
+	}
+	return false
+}
+
+// servicePending names a linked service in app's namespace (from
+// AnnotationWaitForServices, w6/189) whose first deploy is still in flight, so
+// this App's build or runtime release waits for it to go live first. A missing
+// (deleted) or already-served service never holds the deploy.
+func (r *AppReconciler) servicePending(ctx context.Context, app *appv1alpha1.App) (string, error) {
+	for _, name := range waitForServiceNames(app) {
+		var target appv1alpha1.App
+		err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, &target)
+		if err == nil {
+			if serviceCreating(&target) {
+				return name, nil
+			}
+			continue
+		}
+		if !apierrors.IsNotFound(err) {
+			return "", err
+		}
+	}
+	return "", nil
 }
 
 // buildReachPorts are the datastore ports a build may open: Postgres (and its

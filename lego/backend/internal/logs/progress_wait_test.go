@@ -549,3 +549,110 @@ func TestQueuedImageDeployNarratesDatastoreWait(t *testing.T) {
 		})
 	}
 }
+
+// w6/189: a Blueprint service queued while a linked sibling service finishes
+// its first deploy narrates what it waited for in its deploy log (both for
+// prebuilt image services and source builds), falling back to a neutral line
+// on any unrecognised or forged operator message.
+func TestQueuedDeployNarratesServiceWait(t *testing.T) {
+	t.Run("image deploy waiting on linked service", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			message string
+			want    string
+		}{
+			{
+				name:    "linked service",
+				message: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonWaitingService, appv1alpha1.DeployReasonParam{Name: "service", Value: "srv-clickhouse"}),
+				want:    "==> Waiting for linked service srv-clickhouse to go live",
+			},
+			{
+				name:    "forged id falls back to neutral service line",
+				message: "Waiting for linked service tea-other/srv to go live",
+				want:    waitLineService,
+			},
+			{
+				name:    "free-form operator message falls back to neutral service line",
+				message: "node-3 is busy",
+				want:    waitLineService,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				app := sampleApp("langfuse")
+				app.Spec.Image = "docker.io/langfuse/langfuse:4"
+				app.Status.Phase = appv1alpha1.PhaseDeploying
+				app.Status.Conditions = []metav1.Condition{{
+					Type:               appv1alpha1.ConditionReady,
+					Status:             metav1.ConditionFalse,
+					Reason:             appv1alpha1.ReasonServicePending,
+					Message:            tc.message,
+					ObservedGeneration: app.Generation,
+					LastTransitionTime: metav1.NewTime(time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)),
+				}}
+				svc := newService(nil, app)
+				svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
+				svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
+					return []DeployProgress{{
+						ID:        "dep-langfuse-1",
+						Status:    "queued",
+						Image:     app.Spec.Image,
+						CreatedAt: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC),
+					}}, nil
+				}
+				got := buildNarration(t, svc, "langfuse")
+				want := []string{"==> Deploy queued", tc.want}
+				if !slices.Equal(got, want) {
+					t.Fatalf("narration = %v, want %v", got, want)
+				}
+			})
+		}
+	})
+
+	t.Run("source build waiting on linked service", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			message string
+			want    string
+		}{
+			{
+				name:    "linked service before building",
+				message: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedService, appv1alpha1.DeployReasonParam{Name: "service", Value: "srv-history"}),
+				want:    "==> Waiting for linked service srv-history to go live before building",
+			},
+			{
+				name:    "forged id falls back to neutral capacity line",
+				message: "Waiting for linked service ../bad to go live before building",
+				want:    waitLineNeutral,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				app := sampleApp("temporal-worker")
+				app.Spec.Repo = "https://github.com/render-examples/temporal"
+				app.Status.Phase = appv1alpha1.PhaseBuilding
+				app.Status.Conditions = []metav1.Condition{{
+					Type:               appv1alpha1.ConditionReady,
+					Status:             metav1.ConditionFalse,
+					Reason:             appv1alpha1.ReasonBuildQueued,
+					Message:            tc.message,
+					ObservedGeneration: app.Generation,
+					LastTransitionTime: metav1.NewTime(time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)),
+				}}
+				svc := newService(nil, app)
+				svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
+				svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
+					return []DeployProgress{{
+						ID:        "dep-worker-1",
+						Status:    "queued",
+						Repo:      app.Spec.Repo,
+						CreatedAt: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC),
+					}}, nil
+				}
+				got := buildNarration(t, svc, "temporal-worker")
+				want := []string{"==> Build queued", tc.want}
+				if !slices.Equal(got, want) {
+					t.Fatalf("narration = %v, want %v", got, want)
+				}
+			})
+		}
+	})
+}

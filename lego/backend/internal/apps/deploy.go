@@ -704,6 +704,7 @@ type parsedService struct {
 	databaseRefs  []bexEnvVar       // resolved after database IDs are known
 	kvRefs        []bexEnvVar       // resolved after keyvalue CR names are known
 	hostRefs      []hostRef         // fromService host/hostport/port — resolved at apply from the target's slug and serving port
+	serviceDeps   []string          // declared sibling names referenced via fromService (host/hostport/port/envVarKey), deduplicated
 	groupLinks    []string          // fromGroup names, linked as a create writes the service or after an update
 	seedLiterals  map[string]string // sync:false literals, seeded once
 	seedGenerates []string          // generateValue keys, minted + seeded once
@@ -1472,6 +1473,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		return nil, err
 	}
 	tracker := blueprintSyncActionTrackerFrom(ctx)
+	acyclicDeps := acyclicServiceDeps(st.services)
 	views := make(map[string]AppView, len(st.services))
 	for _, svc := range referencedFirst(st.services, appsByName) {
 		if err := requireDeployAuthority(ctx, s); err != nil {
@@ -1500,6 +1502,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		svc.req.initialEnvGroups = withoutMovingGroups(svc.groupLinks, moving)
 		created := appsByName[svc.req.Name] == nil
 		svc.req.initialSeedEnv = firstEnv[svc.req.Name]
+		svc.req.waitForServices = waitForServiceCRNames(acyclicDeps[svc.req.Name], created, appsByName, lookupTarget)
 		seededAtCreate := created && s.CreateSecrets != nil
 		v, app, err := s.applyStackService(ctx, svc.req, svc.fields, appsByName)
 		if err != nil {
@@ -1600,14 +1603,17 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 }
 
 // referencedFirst orders services so each comes after the declared siblings
-// this apply creates that its host references name, and otherwise keeps file
-// order. A sibling's slug is minted at its create, so a service written before
-// it took the reference only in the second pass (patchDeferredStackServices),
-// whose re-apply opened a second deploy that canceled the new service's first
-// (w8/306). A target that already exists resolves in any order, so a re-sync
-// keeps file order, which a domain handed between services relies on (the
-// apply's host-claim index). A reference cycle's back edges resolve from the
-// sibling's predicted slug (resolveProvisionalRefs, w8/316).
+// this apply creates that its fromService references name, and otherwise keeps
+// file order. A sibling's slug is minted at its create, so a service written
+// before it took the reference only in the second pass
+// (patchDeferredStackServices), whose re-apply opened a second deploy that
+// canceled the new service's first (w8/306). Ordering all acyclic fromService
+// targets first (host/hostport/port and envVarKey) also ensures every target's
+// CR name is known when the consumer's AnnotationWaitForServices is stamped on
+// its first write (w6/189). A target that already exists resolves in any order,
+// so a re-sync keeps file order, which a domain handed between services relies
+// on (the apply's host-claim index). A reference cycle's back edges resolve
+// from the sibling's predicted slug (resolveProvisionalRefs, w8/316).
 func referencedFirst(services []parsedService, existing map[string]*appv1alpha1.App) []parsedService {
 	index := make(map[string]int, len(services))
 	for i, svc := range services {
@@ -1626,12 +1632,93 @@ func referencedFirst(services []parsedService, existing map[string]*appv1alpha1.
 				visit(j)
 			}
 		}
+		for _, dep := range services[i].serviceDeps {
+			if j, ok := index[dep]; ok && existing[dep] == nil {
+				visit(j)
+			}
+		}
 		ordered = append(ordered, services[i])
 	}
 	for i := range services {
 		visit(i)
 	}
 	return ordered
+}
+
+// acyclicServiceDeps returns, for each declared service in services, the
+// same-sync services it references via fromService that cannot reach it back
+// through fromService edges (w6/189). Excluding edges inside any cycle keeps
+// the wait graph a DAG so mutually referencing services never deadlock on
+// their first deploy, while preserving waits on shared downstream targets.
+func acyclicServiceDeps(services []parsedService) map[string][]string {
+	graph := make(map[string][]string, len(services))
+	for _, svc := range services {
+		if len(svc.serviceDeps) > 0 {
+			graph[svc.req.Name] = svc.serviceDeps
+		}
+	}
+	reaches := func(start, goal string) bool {
+		if start == goal {
+			return true
+		}
+		seen := map[string]bool{start: true}
+		queue := []string{start}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			for _, next := range graph[cur] {
+				if next == goal {
+					return true
+				}
+				if !seen[next] {
+					seen[next] = true
+					queue = append(queue, next)
+				}
+			}
+		}
+		return false
+	}
+	out := make(map[string][]string, len(graph))
+	for _, svc := range services {
+		var deps []string
+		for _, target := range svc.serviceDeps {
+			if !reaches(target, svc.req.Name) {
+				deps = append(deps, target)
+			}
+		}
+		if len(deps) > 0 {
+			out[svc.req.Name] = deps
+		}
+	}
+	return out
+}
+
+// waitForServiceCRNames resolves a service's acyclic same-sync dependencies to
+// their App CR names. New services wait for every declared sibling they
+// reference (the operator skips any that have already served); existing
+// services only record newly created siblings so unchanged re-syncs stay
+// no-ops.
+func waitForServiceCRNames(deps []string, created bool, existing map[string]*appv1alpha1.App, lookupTarget func(string) *appv1alpha1.App) []string {
+	if len(deps) == 0 {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]struct{}, len(deps))
+	for _, dep := range deps {
+		if !created && existing[dep] != nil {
+			continue
+		}
+		target := lookupTarget(dep)
+		if target == nil || target.Name == "" {
+			continue
+		}
+		if _, dup := seen[target.Name]; dup {
+			continue
+		}
+		seen[target.Name] = struct{}{}
+		out = append(out, target.Name)
+	}
+	return out
 }
 
 // patchDeferredStackServices is the second pass: every service now exists,
@@ -3109,6 +3196,11 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 			return err
 		}
 	}
+	recordDep := func() {
+		if declaredService && ref.Name != svc.req.Name && !slices.Contains(svc.serviceDeps, ref.Name) {
+			svc.serviceDeps = append(svc.serviceDeps, ref.Name)
+		}
+	}
 	// host, hostport and port all name a declared sibling's network address,
 	// which only web/private services have; a worker, cron job or static
 	// site has no port to resolve (it would become "0"/"<slug>:0", w8/081).
@@ -3136,6 +3228,7 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 			key: r.Key, target: ref.Name, property: ref.Property,
 			refType: ref.Type, index: r.index,
 		})
+		recordDep()
 		return nil
 	}
 	// A copy of one of a sibling's Render platform variables (its
@@ -3155,6 +3248,7 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 				key: r.Key, target: ref.Name, property: platformEnvRefProperty + ref.EnvVarKey,
 				refType: ref.Type, index: r.index,
 			})
+			recordDep()
 			return nil
 		}
 	}
@@ -3172,6 +3266,7 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 		}
 		svc.generatedCopies = append(svc.generatedCopies, generatedCopy{key: r.Key, source: ref.Name, sourceKey: ref.EnvVarKey, optional: prompt})
 		svc.req.storeEnvKeys = append(svc.req.storeEnvKeys, r.Key)
+		recordDep()
 		return nil
 	}
 	ev, err := resolveRef(r.bexEnvVar, idx.serviceKnownEnv)
@@ -3184,6 +3279,7 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 		}
 	}
 	svc.req.Env = append(svc.req.Env, ev)
+	recordDep()
 	return nil
 }
 
@@ -4563,6 +4659,9 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 		// final already holds desired applied over existing (the change probe
 		// above), so adopt it instead of running a second apply pass.
 		existing.Spec = final.Spec
+		if len(req.waitForServices) > 0 {
+			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, appv1alpha1.AnnotationWaitForServices, strings.Join(req.waitForServices, ","))
+		}
 		// A sync that moves the service off a prebuilt image declares its own
 		// commands, so it forgets the ones kept for a switch back (w32/056).
 		if !prebuiltImageSource(existing.Spec) {

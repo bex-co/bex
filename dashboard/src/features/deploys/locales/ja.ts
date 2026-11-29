@@ -1011,6 +1011,12 @@ const jaDeploys: Record<string, TranslationEntry> = {
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_key_value, w6/184): what the build waited on; params are the sentence's values",
   },
+  "deploys.reason.queued_service": {
+    message:
+      "ビルド前に、リンクされたサービス {service} が稼働するのを待機しています",
+    description:
+      "A never-started build's cause by its code (bex-api DeployReason part queued_service, w6/189): what the build waited on; params are the sentence's values",
+  },
   "deploys.reason.queued_datastore": {
     message: "ビルド前に、リンクされたデータストアの接続情報を待機しています",
     description:
@@ -1027,6 +1033,11 @@ const jaDeploys: Record<string, TranslationEntry> = {
       "リンクされた Key Value {keyvalue} が利用可能になるのを待機しています",
     description:
       "A queued deploy's wait reason by its code (bex-api DeployReason waiting_key_value, w6/184): waiting for a linked Key Value store to finish provisioning before starting the release; params are the sentence's values",
+  },
+  "deploys.reason.waiting_service": {
+    message: "リンクされたサービス {service} が稼働するのを待機しています",
+    description:
+      "A queued deploy's wait reason by its code (bex-api DeployReason waiting_service, w6/189): waiting for a linked Blueprint service to finish its first deploy before starting the release; params are the sentence's values",
   },
   "deploys.reason.queued_build_credential": {
     message:

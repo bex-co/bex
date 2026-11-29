@@ -530,3 +530,92 @@ var _ = Describe("Image service waits for creating linked datastores (w6/184)", 
 		Expect(k8sClient.Get(ctx, depKey, &appsv1.Deployment{})).To(Succeed())
 	})
 })
+
+// w6/189 end to end through the real API server: a Blueprint sync creates two
+// services where the consumer references the dependency through fromService
+// (AnnotationWaitForServices). The consumer holds off creating its Deployment
+// while the dependency has not served its first release yet, reports
+// ReasonServicePending, and rolls out once the dependency goes live.
+var _ = Describe("Blueprint service waits for linked sibling service (w6/189)", func() {
+	ctx := context.Background()
+	const (
+		consumerName = "srv-w6189-worker"
+		targetName   = "srv-w6189-history"
+		ws           = "tea-w6189w6189w6189w6189"
+	)
+	consumerKey := types.NamespacedName{Name: consumerName, Namespace: ws}
+	targetKey := types.NamespacedName{Name: targetName, Namespace: ws}
+
+	It("does not create the consumer Deployment until the linked service is live", func() {
+		_ = k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ws}})
+		target := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: targetName, Namespace: ws, Labels: map[string]string{labelWorkspace: ws},
+				Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"},
+			},
+			Spec: appv1alpha1.AppSpec{
+				Image: "docker.io/clickhouse/clickhouse-server:25.12",
+				Type:  appv1alpha1.TypePrivateService,
+				Port:  8123,
+			},
+		}
+		consumer := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: consumerName, Namespace: ws, Labels: map[string]string{labelWorkspace: ws},
+				Annotations: map[string]string{
+					appv1alpha1.AnnotationReleaseGeneration: "1",
+					appv1alpha1.AnnotationWaitForServices:   targetName,
+				},
+			},
+			Spec: appv1alpha1.AppSpec{
+				Image: "docker.io/langfuse/langfuse:4",
+				Type:  appv1alpha1.TypeWebService,
+				Port:  3000,
+			},
+		}
+		Expect(k8sClient.Create(ctx, target)).To(Succeed())
+		Expect(k8sClient.Create(ctx, consumer)).To(Succeed())
+		r := &AppReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes}
+		DeferCleanup(func() {
+			for _, key := range []types.NamespacedName{consumerKey, targetKey} {
+				a := &appv1alpha1.App{}
+				if k8sClient.Get(ctx, key, a) == nil {
+					_ = k8sClient.Delete(ctx, a)
+					for range 3 {
+						_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+					}
+				}
+				_ = k8sClient.Delete(ctx, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: ws}})
+				_ = k8sClient.Delete(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: ws}})
+			}
+		})
+
+		reconcileN := func(n int) {
+			GinkgoHelper()
+			for range n {
+				_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: consumerKey})
+				Expect(err).NotTo(HaveOccurred())
+			}
+		}
+		depKey := client.ObjectKey{Namespace: ws, Name: consumerName}
+
+		By("holding the consumer while the linked service has not served yet")
+		reconcileN(3)
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, depKey, &appsv1.Deployment{}))).To(BeTrue())
+		held := &appv1alpha1.App{}
+		Expect(k8sClient.Get(ctx, consumerKey, held)).To(Succeed())
+		Expect(held.Status.Phase).To(Equal(appv1alpha1.PhaseDeploying))
+		ready := meta.FindStatusCondition(held.Status.Conditions, appv1alpha1.ConditionReady)
+		Expect(ready).NotTo(BeNil())
+		Expect(ready.Reason).To(Equal(appv1alpha1.ReasonServicePending))
+		Expect(ready.Message).To(Equal("Waiting for linked service " + targetName + " to go live"))
+
+		By("creating the consumer Deployment once the linked service goes live")
+		Expect(k8sClient.Get(ctx, targetKey, target)).To(Succeed())
+		target.Status.Phase = appv1alpha1.PhaseRunning
+		target.Status.ActiveRevision = "rev-1"
+		Expect(k8sClient.Status().Update(ctx, target)).To(Succeed())
+		reconcileN(2)
+		Expect(k8sClient.Get(ctx, depKey, &appsv1.Deployment{})).To(Succeed())
+	})
+})

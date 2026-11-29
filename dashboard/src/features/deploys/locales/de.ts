@@ -1027,6 +1027,12 @@ const deDeploys: Record<string, TranslationEntry> = {
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_key_value, w6/184): what the build waited on; params are the sentence's values",
   },
+  "deploys.reason.queued_service": {
+    message:
+      "Warten, bis der verknüpfte Dienst {service} live ist, bevor der Build startet",
+    description:
+      "A never-started build's cause by its code (bex-api DeployReason part queued_service, w6/189): what the build waited on; params are the sentence's values",
+  },
   "deploys.reason.queued_datastore": {
     message:
       "Warten auf die Verbindungsdetails eines verknüpften Datastores, bevor der Build startet",
@@ -1042,6 +1048,11 @@ const deDeploys: Record<string, TranslationEntry> = {
     message: "Warten, bis der verknüpfte Key Value {keyvalue} verfügbar ist",
     description:
       "A queued deploy's wait reason by its code (bex-api DeployReason waiting_key_value, w6/184): waiting for a linked Key Value store to finish provisioning before starting the release; params are the sentence's values",
+  },
+  "deploys.reason.waiting_service": {
+    message: "Warten, bis der verknüpfte Dienst {service} live ist",
+    description:
+      "A queued deploy's wait reason by its code (bex-api DeployReason waiting_service, w6/189): waiting for a linked Blueprint service to finish its first deploy before starting the release; params are the sentence's values",
   },
   "deploys.reason.queued_build_credential": {
     message:

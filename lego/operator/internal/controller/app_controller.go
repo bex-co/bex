@@ -1988,6 +1988,14 @@ func effectiveBuilder(spec appv1alpha1.AppSpec) string {
 func (r *AppReconciler) prepareSourceBuildEnv(ctx context.Context, app *appv1alpha1.App, buildNs, builder string) ([]corev1.EnvVar, buildInputs, string, error) {
 	literals := buildEnv(builder, app.Spec.Env)
 	if builder == build.BuilderBuildpack {
+		pendingService, err := r.servicePending(ctx, app)
+		if err != nil {
+			return nil, buildInputs{}, "", fmt.Errorf("checking linked services: %w", err)
+		}
+		if pendingService != "" {
+			return nil, buildInputs{}, appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedService,
+				appv1alpha1.DeployReasonParam{Name: "service", Value: pendingService}), nil
+		}
 		projected, err := r.projectBuildpackBuildEnv(ctx, app, literals)
 		if err != nil {
 			return nil, buildInputs{}, "", err
@@ -2002,6 +2010,14 @@ func (r *AppReconciler) prepareSourceBuildEnv(ctx context.Context, app *appv1alp
 	}
 	if pending.kind != pendingDatastoreNone {
 		return nil, buildInputs{}, pending.buildWaitMessage(), nil
+	}
+	pendingService, err := r.servicePending(ctx, app)
+	if err != nil {
+		return nil, buildInputs{}, "", fmt.Errorf("checking linked services: %w", err)
+	}
+	if pendingService != "" {
+		return nil, buildInputs{}, appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedService,
+			appv1alpha1.DeployReasonParam{Name: "service", Value: pendingService}), nil
 	}
 	// Native builds and Dockerfile builds (including "auto", which builds the
 	// repo's Dockerfile) both receive the merged env and secret files: a
@@ -3327,13 +3343,17 @@ func (r *AppReconciler) planReplicas(ctx context.Context, app *appv1alpha1.App, 
 }
 
 // deployPreDispatchGates runs the gates that must pass before a release creates
-// or rolls any workload: pull-credential activation on the internal registry
-// and initial provisioning of any linked Database or KeyValue (w6/184).
+// or rolls any workload: pull-credential activation on the internal registry,
+// initial provisioning of any linked Database or KeyValue (w6/184), and first
+// deploy readiness of any linked Blueprint service (w6/189).
 func (r *AppReconciler) deployPreDispatchGates(ctx context.Context, app *appv1alpha1.App, image string) (ctrl.Result, bool, error) {
 	if res, halted := r.deployRegistryGate(ctx, app, image); halted {
 		return res, true, nil
 	}
 	if res, halted, err := r.deployDatastoreGate(ctx, app); halted || err != nil {
+		return res, true, err
+	}
+	if res, halted, err := r.deployServiceGate(ctx, app); halted || err != nil {
 		return res, true, err
 	}
 	return ctrl.Result{}, false, nil
@@ -3357,6 +3377,35 @@ func (r *AppReconciler) deployRegistryGate(ctx context.Context, app *appv1alpha1
 // Postgres Database or KeyValue (w6/184). Reads hit the local informer cache.
 const deployDatastoreWaitRequeue = 5 * time.Second
 
+// deployDependencyGateEligible reports whether app's current release may wait
+// on a creating linked datastore or Blueprint sibling service before dispatch.
+func deployDependencyGateEligible(app *appv1alpha1.App) bool {
+	if app.Spec.Suspended || app.Spec.Type == appv1alpha1.TypeStaticSite {
+		return false
+	}
+	if releaseHasServed(app) && !newerReleaseUnserved(app) {
+		return false
+	}
+	if failedFirstRelease(app) || failedRolloutOverServed(app) || preDeployFailedFor(app, releaseGeneration(app)) {
+		return false
+	}
+	return true
+}
+
+// holdForPendingDependency parks an eligible release in PhaseDeploying with
+// reason and message, keeping any previously served release serving until the
+// dependency clears.
+func (r *AppReconciler) holdForPendingDependency(ctx context.Context, app *appv1alpha1.App, reason, message string) (ctrl.Result, bool, error) {
+	r.setPhaseWith(ctx, app, appv1alpha1.PhaseDeploying, reason, message, false)
+	wait := ctrl.Result{RequeueAfter: deployDatastoreWaitRequeue}
+	if releaseHasServed(app) {
+		if held, res, holdErr := r.holdServingRelease(ctx, app, wait, true); held {
+			return res, true, holdErr
+		}
+	}
+	return wait, true, nil
+}
+
 // deployDatastoreGate holds a release before pre-deploy and workload dispatch
 // while a linked Postgres Database or KeyValue created alongside it is still
 // provisioning (w6/184). Source builds wait before building
@@ -3364,13 +3413,7 @@ const deployDatastoreWaitRequeue = 5 * time.Second
 // and would otherwise start pods and fail startup migrations while the
 // datastore is still creating.
 func (r *AppReconciler) deployDatastoreGate(ctx context.Context, app *appv1alpha1.App) (ctrl.Result, bool, error) {
-	if app.Spec.Suspended || app.Spec.Type == appv1alpha1.TypeStaticSite {
-		return ctrl.Result{}, false, nil
-	}
-	if releaseHasServed(app) && !newerReleaseUnserved(app) {
-		return ctrl.Result{}, false, nil
-	}
-	if failedFirstRelease(app) || failedRolloutOverServed(app) || preDeployFailedFor(app, releaseGeneration(app)) {
+	if !deployDependencyGateEligible(app) {
 		return ctrl.Result{}, false, nil
 	}
 	pending, err := r.datastorePending(ctx, app.Namespace, envRefs(releaseRuntimeSpec(app).Env))
@@ -3380,14 +3423,28 @@ func (r *AppReconciler) deployDatastoreGate(ctx context.Context, app *appv1alpha
 	if pending.kind == pendingDatastoreNone {
 		return ctrl.Result{}, false, nil
 	}
-	r.setPhaseWith(ctx, app, appv1alpha1.PhaseDeploying, appv1alpha1.ReasonDatastorePending, pending.deployWaitMessage(), false)
-	wait := ctrl.Result{RequeueAfter: deployDatastoreWaitRequeue}
-	if releaseHasServed(app) {
-		if held, res, holdErr := r.holdServingRelease(ctx, app, wait, true); held {
-			return res, true, holdErr
-		}
+	return r.holdForPendingDependency(ctx, app, appv1alpha1.ReasonDatastorePending, pending.deployWaitMessage())
+}
+
+// deployServiceGate holds a release before pre-deploy and workload dispatch
+// while a linked service created in the same Blueprint sync has not yet served
+// its first release (w6/189). Source builds wait before building
+// (prepareSourceBuildEnv), while prebuilt image services skip the build plane
+// and wait here instead of starting before their dependency is live.
+func (r *AppReconciler) deployServiceGate(ctx context.Context, app *appv1alpha1.App) (ctrl.Result, bool, error) {
+	if !deployDependencyGateEligible(app) {
+		return ctrl.Result{}, false, nil
 	}
-	return wait, true, nil
+	pending, err := r.servicePending(ctx, app)
+	if err != nil {
+		return ctrl.Result{}, false, fmt.Errorf("checking linked services: %w", err)
+	}
+	if pending == "" {
+		return ctrl.Result{}, false, nil
+	}
+	msg := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonWaitingService,
+		appv1alpha1.DeployReasonParam{Name: "service", Value: pending})
+	return r.holdForPendingDependency(ctx, app, appv1alpha1.ReasonServicePending, msg)
 }
 
 // rolloutPending reports whether something is actually rolling out. A settled

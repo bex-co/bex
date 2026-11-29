@@ -198,9 +198,11 @@ const (
 	DeployReasonQueuedSlotTaken      = "queued_slot_taken"
 	DeployReasonQueuedDatabase       = "queued_database"
 	DeployReasonQueuedKeyValue       = "queued_key_value"
+	DeployReasonQueuedService        = "queued_service"
 	DeployReasonQueuedDatastore      = "queued_datastore"
 	DeployReasonWaitingDatabase      = "waiting_database"
 	DeployReasonWaitingKeyValue      = "waiting_key_value"
+	DeployReasonWaitingService       = "waiting_service"
 	DeployReasonQueuedBuildCred      = "queued_build_credential"
 	DeployReasonQueuedPullCred       = "queued_pull_credential"
 	DeployReasonQueuedCapacity       = "queued_capacity"
@@ -309,6 +311,7 @@ var deployReasonTemplates = map[string]string{
 	DeployReasonDeployWaitTimedOut:  "the deploy this one waited for did not finish within {wait}",
 	DeployReasonWaitingDatabase:     "Waiting for linked database {database} to become available",
 	DeployReasonWaitingKeyValue:     "Waiting for linked Key Value {keyvalue} to become available",
+	DeployReasonWaitingService:      "Waiting for linked service {service} to go live",
 }
 
 // registryUnavailableRemedy is Render's "Wait and retry, or check your
@@ -364,6 +367,7 @@ var deployReasonPartTemplates = map[string]string{
 	DeployReasonQueuedSlotTaken:   "a concurrent dispatch took the last build slot; waiting for a slot",
 	DeployReasonQueuedDatabase:    "Waiting for linked database {database} to become available before building",
 	DeployReasonQueuedKeyValue:    "Waiting for linked Key Value {keyvalue} to become available before building",
+	DeployReasonQueuedService:     "Waiting for linked service {service} to go live before building",
 	DeployReasonQueuedDatastore:   "Waiting for a linked datastore's connection details before building",
 	DeployReasonQueuedBuildCred:   "Waiting for the registry to accept this app's build credential",
 	DeployReasonQueuedPullCred:    "Waiting for the registry to accept this app's pull credential",

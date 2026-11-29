@@ -1004,6 +1004,12 @@ const koDeploys: Record<string, TranslationEntry> = {
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_key_value, w6/184): what the build waited on; params are the sentence's values",
   },
+  "deploys.reason.queued_service": {
+    message:
+      "빌드하기 전에 연결된 서비스 {service}이(가) 라이브 상태가 될 때까지 기다리는 중입니다",
+    description:
+      "A never-started build's cause by its code (bex-api DeployReason part queued_service, w6/189): what the build waited on; params are the sentence's values",
+  },
   "deploys.reason.queued_datastore": {
     message:
       "빌드하기 전에 연결된 데이터 저장소의 연결 정보를 기다리는 중입니다",
@@ -1021,6 +1027,12 @@ const koDeploys: Record<string, TranslationEntry> = {
       "연결된 Key Value {keyvalue}을(를) 사용할 수 있을 때까지 기다리는 중입니다",
     description:
       "A queued deploy's wait reason by its code (bex-api DeployReason waiting_key_value, w6/184): waiting for a linked Key Value store to finish provisioning before starting the release; params are the sentence's values",
+  },
+  "deploys.reason.waiting_service": {
+    message:
+      "연결된 서비스 {service}이(가) 라이브 상태가 될 때까지 기다리는 중입니다",
+    description:
+      "A queued deploy's wait reason by its code (bex-api DeployReason waiting_service, w6/189): waiting for a linked Blueprint service to finish its first deploy before starting the release; params are the sentence's values",
   },
   "deploys.reason.queued_build_credential": {
     message:

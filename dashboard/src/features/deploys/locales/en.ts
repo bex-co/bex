@@ -1020,6 +1020,12 @@ const enDeploys: Record<string, TranslationEntry> = {
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_key_value, w6/184): what the build waited on; params are the sentence's values",
   },
+  "deploys.reason.queued_service": {
+    message:
+      "Waiting for linked service {service} to go live before building",
+    description:
+      "A never-started build's cause by its code (bex-api DeployReason part queued_service, w6/189): what the build waited on; params are the sentence's values",
+  },
   "deploys.reason.queued_datastore": {
     message:
       "Waiting for a linked datastore's connection details before building",
@@ -1035,6 +1041,11 @@ const enDeploys: Record<string, TranslationEntry> = {
     message: "Waiting for linked Key Value {keyvalue} to become available",
     description:
       "A queued deploy's wait reason by its code (bex-api DeployReason waiting_key_value, w6/184): waiting for a linked Key Value store to finish provisioning before starting the release; params are the sentence's values",
+  },
+  "deploys.reason.waiting_service": {
+    message: "Waiting for linked service {service} to go live",
+    description:
+      "A queued deploy's wait reason by its code (bex-api DeployReason waiting_service, w6/189): waiting for a linked Blueprint service to finish its first deploy before starting the release; params are the sentence's values",
   },
   "deploys.reason.queued_build_credential": {
     message: "Waiting for the registry to accept this app's build credential",

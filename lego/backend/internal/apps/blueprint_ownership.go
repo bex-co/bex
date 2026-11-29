@@ -623,6 +623,7 @@ func releaseBlueprintMarkers(obj client.Object) {
 		return
 	}
 	delete(app.Annotations, serviceRefsAnnotation)
+	delete(app.Annotations, appv1alpha1.AnnotationWaitForServices)
 	metav1.SetMetaDataAnnotation(&app.ObjectMeta, core.AnnotationBlueprintEnv, "")
 }
 

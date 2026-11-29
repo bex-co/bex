@@ -2219,6 +2219,9 @@ type CreateRequest struct {
 	// initialSeedEnv is a new Blueprint service's env-store content, written
 	// with its first write (createdServicesSeedEnv).
 	initialSeedEnv map[string]string
+	// waitForServices are same-sync Blueprint sibling App CR names whose first
+	// deploy must go live before this service starts its release (w6/189).
+	waitForServices []string
 	// storeEnvKeys are Blueprint-declared keys whose value lives in the env
 	// store (copies of a sibling's generated value), never on spec.Env.
 	storeEnvKeys []string
@@ -3065,6 +3068,9 @@ func (s *Service) planStackApp(ctx context.Context, req CreateRequest, desired a
 			a.Annotations = map[string]string{}
 		}
 		a.Annotations[initialDeployHookAnnotation] = req.InitialDeployHook
+	}
+	if len(req.waitForServices) > 0 {
+		metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationWaitForServices, strings.Join(req.waitForServices, ","))
 	}
 	// No env-literal move here: this is the Blueprint/stack create path, where
 	// spec.Env is manifest-owned and re-applied on every sync

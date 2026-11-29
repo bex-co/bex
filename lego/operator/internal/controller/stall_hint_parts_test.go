@@ -206,6 +206,11 @@ func TestStallHintsAndQueuedCausesAreTemplated(t *testing.T) {
 			want:  "Waiting for linked Key Value red-abc to become available before building",
 			codes: []string{appv1alpha1.DeployReasonQueuedKeyValue},
 		},
+		"a linked service": {
+			got:   appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedService, appv1alpha1.DeployReasonParam{Name: "service", Value: "srv-abc"}),
+			want:  "Waiting for linked service srv-abc to go live before building",
+			codes: []string{appv1alpha1.DeployReasonQueuedService},
+		},
 		"a linked datastore": {
 			got:   appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedDatastore),
 			want:  "Waiting for a linked datastore's connection details before building",

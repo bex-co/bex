@@ -313,7 +313,7 @@ func appBuildWait(app *appv1alpha1.App) buildWait {
 			continue
 		}
 		switch c.Reason {
-		case appv1alpha1.ReasonBuildQueued, appv1alpha1.ReasonRegistryCredsPending, appv1alpha1.ReasonDatastorePending:
+		case appv1alpha1.ReasonBuildQueued, appv1alpha1.ReasonRegistryCredsPending, appv1alpha1.ReasonDatastorePending, appv1alpha1.ReasonServicePending:
 			return buildWait{Reason: c.Reason, Message: c.Message}
 		}
 		return buildWait{}
@@ -337,6 +337,7 @@ const (
 	waitLineNeutral          = "==> Waiting for platform build capacity"
 	waitLineRegistryCreds    = "==> Preparing registry credentials"
 	waitLineDatastore        = "==> Waiting for a linked datastore to become available"
+	waitLineService          = "==> Waiting for a linked service to go live"
 	workspaceCapMessageStart = "workspace has "
 	workspaceCapMessageEnd   = " concurrent builds active; waiting for a slot"
 )
@@ -352,6 +353,11 @@ func waitLine(w buildWait) string {
 			return line
 		}
 		return waitLineDatastore
+	case appv1alpha1.ReasonServicePending:
+		if line, ok := serviceWaitLine(w.Message); ok {
+			return line
+		}
+		return waitLineService
 	case appv1alpha1.ReasonBuildQueued:
 		if counts, ok := workspaceCapCounts(w.Message); ok {
 			return "==> Waiting for a build slot: this workspace has " + counts + " builds running"
@@ -381,15 +387,29 @@ func datastoreWaitLine(message string) (string, bool) {
 	return "", false
 }
 
-// buildDatastoreWaitLine recognizes the operator's allow-listed datastore wait
-// sentences for a queued build (w8/m129, w6/184).
+// serviceWaitLine recognizes the operator's allow-listed linked-service wait
+// sentence for a runtime release (w6/189), validating the service id so
+// free-form operator text can never reach a tenant.
+func serviceWaitLine(message string) (string, bool) {
+	code, params, ok := appv1alpha1.ParseDeployReason(message)
+	if !ok || code != appv1alpha1.DeployReasonWaitingService {
+		return "", false
+	}
+	if len(params) == 1 && isDatastoreID(params[0].Value) {
+		return "==> " + appv1alpha1.FormatDeployReason(code, params...), true
+	}
+	return "", false
+}
+
+// buildDatastoreWaitLine recognizes the operator's allow-listed datastore and
+// linked-service wait sentences for a queued build (w8/m129, w6/184, w6/189).
 func buildDatastoreWaitLine(message string) (string, bool) {
 	parts, remainder := appv1alpha1.ParseDeployReasonParts(message)
 	if len(parts) != 1 || remainder != "" {
 		return "", false
 	}
 	switch parts[0].Code {
-	case appv1alpha1.DeployReasonQueuedDatabase, appv1alpha1.DeployReasonQueuedKeyValue:
+	case appv1alpha1.DeployReasonQueuedDatabase, appv1alpha1.DeployReasonQueuedKeyValue, appv1alpha1.DeployReasonQueuedService:
 		if len(parts[0].Params) == 1 && isDatastoreID(parts[0].Params[0].Value) {
 			return "==> " + parts[0].Text, true
 		}

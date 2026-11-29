@@ -2072,11 +2072,14 @@ func observedDeployStatus(open Deploy, app *appv1alpha1.App, timedOut bool) stri
 		}
 	case appv1alpha1.PhaseDeploying:
 		if conditionCurrent {
-			if reason == appv1alpha1.ReasonDatastorePending {
+			if reason == appv1alpha1.ReasonDatastorePending || reason == appv1alpha1.ReasonServicePending {
 				if timedOut {
 					return DeployUpdateFailed
 				}
-				return DeployQueued
+				if open.Status == DeployCreated || open.Status == DeployQueued {
+					return DeployQueued
+				}
+				return DeployUpdateInProgress
 			}
 			// The operator stamps Deploying when it dispatches a first release,
 			// a pass before it creates the pre-deploy Job and records the step
@@ -2690,7 +2693,7 @@ func stallDiagnosis(reason string) bool {
 		"CreateContainerConfigError", "RolloutBlockedByQuota", appv1alpha1.ReasonUnschedulable,
 		appv1alpha1.ReasonContainerCreating, appv1alpha1.ReasonServedReleaseCannotStart,
 		appv1alpha1.ReasonImageRegistryRateLimited, appv1alpha1.ReasonImageRegistryUnavailable,
-		appv1alpha1.ReasonDatastorePending:
+		appv1alpha1.ReasonDatastorePending, appv1alpha1.ReasonServicePending:
 		return true
 	}
 	return false
@@ -2751,7 +2754,7 @@ func concreteContainerFailure(reason string) bool {
 func preRuntimeFailure(reason string) bool {
 	switch reason {
 	case "ProtectedSecretReference", "PerAppRegistryCredsFailed", "RegistryPullSecretFailed",
-		appv1alpha1.ReasonDatastorePending:
+		appv1alpha1.ReasonDatastorePending, appv1alpha1.ReasonServicePending:
 		return true
 	}
 	return false
