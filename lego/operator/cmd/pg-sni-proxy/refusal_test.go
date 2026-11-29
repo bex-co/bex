@@ -696,48 +696,51 @@ func TestNoSNIHoldsHandshakeSlotAndRespectsDeadline(t *testing.T) {
 			}
 		}
 	})
+}
 
-	t.Run("stalled no-SNI handshake cut at deadline", func(t *testing.T) {
-		shortenHandshakeTimeout(t, 250*time.Millisecond)
-		edge := startRefusalEdge(t, sniproxy.NewLimiter(0, 0), nil)
+// TestStalledNoSNIHandshakeCountsNoRefusal pins that a no-SNI connection cut
+// at the handshake deadline counts no refusal: nothing was drained, so no
+// FATAL was composed — mirroring its tls_required sibling.
+func TestStalledNoSNIHandshakeCountsNoRefusal(t *testing.T) {
+	shortenHandshakeTimeout(t, 250*time.Millisecond)
+	edge := startRefusalEdge(t, sniproxy.NewLimiter(0, 0), nil)
 
-		raw, err := net.Dial("tcp", edge.addr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = raw.Close() }()
-		_ = raw.SetDeadline(time.Now().Add(3 * time.Second))
-		if _, err := raw.Write(buildSSLRequest()); err != nil {
-			t.Fatal(err)
-		}
-		var s [1]byte
-		if _, err := io.ReadFull(raw, s[:]); err != nil || s[0] != sslByte {
-			t.Fatalf("SSLRequest reply = %q (%v)", s, err)
-		}
-		tlsConn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) //nolint:gosec
-		start := time.Now()
-		if err := tlsConn.Handshake(); err != nil {
-			t.Fatalf("TLS handshake: %v", err)
-		}
-		// Never send StartupMessage: proxy must close at handshakeTimeout with no reply.
-		got, err := io.ReadAll(tlsConn)
-		elapsed := time.Since(start)
-		if len(got) != 0 {
-			t.Fatalf("stalled no-SNI client read %q, want no reply", got)
-		}
-		var netErr net.Error
-		if errors.As(err, &netErr) && netErr.Timeout() {
-			t.Fatalf("client timed out before proxy cut the stalled no-SNI connection")
-		}
-		if elapsed < 150*time.Millisecond || elapsed > 2*time.Second {
-			t.Fatalf("stalled no-SNI closed after %v, want near 250ms deadline", elapsed)
-		}
-		// The stalled handshake never drained a StartupMessage, so no refusal
-		// was composed: like its tls_required sibling, it must count nothing.
-		if got := rejectedCount(t, edge.registry, rejectNoSNI); got != 0 {
-			t.Fatalf("stalled no-SNI no_sni rejections = %v, want 0", got)
-		}
-	})
+	raw, err := net.Dial("tcp", edge.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	_ = raw.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := raw.Write(buildSSLRequest()); err != nil {
+		t.Fatal(err)
+	}
+	var s [1]byte
+	if _, err := io.ReadFull(raw, s[:]); err != nil || s[0] != sslByte {
+		t.Fatalf("SSLRequest reply = %q (%v)", s, err)
+	}
+	tlsConn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) //nolint:gosec
+	start := time.Now()
+	if err := tlsConn.Handshake(); err != nil {
+		t.Fatalf("TLS handshake: %v", err)
+	}
+	// Never send StartupMessage: proxy must close at handshakeTimeout with no reply.
+	got, err := io.ReadAll(tlsConn)
+	elapsed := time.Since(start)
+	if len(got) != 0 {
+		t.Fatalf("stalled no-SNI client read %q, want no reply", got)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		t.Fatalf("client timed out before proxy cut the stalled no-SNI connection")
+	}
+	if elapsed < 150*time.Millisecond || elapsed > 2*time.Second {
+		t.Fatalf("stalled no-SNI closed after %v, want near 250ms deadline", elapsed)
+	}
+	// The stalled handshake never drained a StartupMessage, so no refusal
+	// was composed: like its tls_required sibling, it must count nothing.
+	if got := rejectedCount(t, edge.registry, rejectNoSNI); got != 0 {
+		t.Fatalf("stalled no-SNI no_sni rejections = %v, want 0", got)
+	}
 }
 
 func TestNoSNIBadStartupAndTLSVersionCloseWithoutReply(t *testing.T) {
