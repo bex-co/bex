@@ -1,6 +1,6 @@
 # w6 · m720 — Render's webhook templates call the API of the platform they run on: every service gets `RENDER_API_URL`
 
-**Worker:** worker6 **Goal:** every service's environment carries `RENDER_API_URL`, set to bex-api's public origin plus `/v1` (`https://api.bex.co/v1` on production), unless the service sets that key itself. Render's `webhook-receiver`, `webhook-github-action` and `webhook-discord-bot` templates read `process.env.RENDER_API_URL || "https://api.render.com/v1"`, so with this variable they call bex's API with the bex key they are given. **Status:** blocked (t001, t002, t004, t005, t006 done in `833f27c228`; pin must carry `833f27c228`, then t003 and t007)
+**Worker:** worker6 **Goal:** every service's environment carries `RENDER_API_URL`, set to bex-api's public origin plus `/v1` (`https://api.bex.co/v1` on production), unless the service sets that key itself. Render's `webhook-receiver`, `webhook-github-action` and `webhook-discord-bot` templates read `process.env.RENDER_API_URL || "https://api.render.com/v1"`, so with this variable they call bex's API with the bex key they are given. **Status:** done (2026-11-29)
 
 ## Tasks (in order)
 
@@ -8,11 +8,11 @@
 | --- | --- | --- | --- |
 | t001 | [Record the user's decision and the templates' contract in ADR018](done/t001.md) — **DONE** | 30m | — |
 | t002 | [Put `RENDER_API_URL` in every service's environment, with the service's own value winning](done/t002.md) — **DONE** | 1h30m | t001 |
-| t003 | [Production check: `webhook-receiver` logs a bex deploy it was sent](t003.md) | 1h | t002, w6/m654/t002 |
+| t003 | [Production check: `webhook-receiver` logs a bex deploy it was sent](done/t003.md) — **DONE** | 1h | t002, w6/m654/t002 |
 | t004 | [Render parity](done/t004.md) — **DONE** | 20m | t003 |
 | t005 | [Simplify](done/t005.md) — **DONE** | 20m | t004 |
 | t006 | [Test coverage](done/t006.md) — **DONE** | 45m | t004 |
-| t007 | [Closeout](t007.md) | 10m | t005, t006 |
+| t007 | [Closeout](done/t007.md) — **DONE** | 10m | t005, t006 |
 
 ## Definition of done
 
@@ -37,3 +37,9 @@
   - bex's webhooks already match Render's on the API side, so the base URL is the last gap.
   - m654 will deploy templates that ask for `RENDER_API_KEY` (19 files), and these three would only record a `401`.
 - **Render parity task included:** a new default variable is visible to tenants. t004 checks that REST, GraphQL, MCP and the dashboard treat it exactly as they treat the other default variables.
+
+## Unblock record (2026-11-29)
+
+- **Affected:** `w6/m720`, `w6/m720/t003`.
+- **Source:** verified evidence (`git merge-base --is-ancestor 833f27c228 2b53f15d5bfa` exited 0; production pin commit `48571bdd9c`, `chore(deploy): pin platform images to 2b53f15d5bfa [skip ci]`).
+- **Outcome:** production pin gate cleared. Remaining work: run `t003` live checks in `bex-canary`, update `default-env-live.md` and `render-examples-live.md`, clean up all resources to `404`, then close out (`t007`).

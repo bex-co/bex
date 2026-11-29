@@ -110,13 +110,14 @@ Each runtime's web fixture. Every one of these names was unset on every other ru
 
 ## Beyond the page
 
-Render's page does not list this one, but its native environment sets it, and the probe prints it since w9/m493.
+Render's page does not list these variables, and the probe prints them since w9/m493 (`XDG_CACHE_HOME`) and w6/m720 (`RENDER_API_URL`).
 
 | Runtime | Variable | Render's value | Build | Runtime | Observed |
 | --- | --- | --- | --- | --- | --- |
 | every native runtime, static builds included | `XDG_CACHE_HOME` | `/opt/render/.cache`, at build and at runtime; the directory persists between builds only | ✅ | ✅ | `/opt/render/.cache` at build and at runtime, read on native Python on pin `4b2cebd0bd03` (w9/m493 t004, 2026-11-19): a marker written in one build was read in the next, the running service found the directory empty, and a clear-cache deploy started it empty |
+| every runtime and service type | `RENDER_API_URL` | unset on Render (bex signed-off divergence, 2026-11-26, [ADR018](../ADR018/environment-config.md)) | — | — | `https://api.bex.co/v1` on pin `2b53f15d5bfa` (`48571bdd9c`, w6/m720 t003, 2026-11-29) in `bex-canary`: read at build, pre-deploy, runtime and Web Shell on a fresh `default-env-probe` Node Starter service (while `GET /v1/services/{id}/env-vars` returned `[]`), on a triggered prebuilt-image cron run (`successful`), and on pre-existing `hello-go` (`srv-dbkq3hdhhjfs73eiahe0`, absent before deploy so no upgrade roll, adopted on its next deploy); setting `RENDER_API_URL=https://override.example/v1` on the probe service won across build, pre-deploy, runtime and Web Shell |
 
-Render's value comes from a Render staff answer on community.render.com ("XDG_CACHE_HOME is writable, but is only persisted between builds") and a printed Render runtime environment (`XDG_CACHE_HOME: '/opt/render/.cache'`). The Docker fixture declares it as an `ARG`, so its build line shows whether a Docker build receives it; Render's Docker builds are not documented to.
+Render's `XDG_CACHE_HOME` value comes from a Render staff answer on community.render.com ("XDG_CACHE_HOME is writable, but is only persisted between builds") and a printed Render runtime environment (`XDG_CACHE_HOME: '/opt/render/.cache'`). The Docker fixture declares both variables as `ARG`s, so its build line shows whether a Docker build receives them; Render's Docker builds are not documented to set `XDG_CACHE_HOME`, and Render does not set `RENDER_API_URL` (bex sets it from the operator's `BEX_API_PUBLIC_URL` so Render's webhook templates call bex-api unchanged).
 
 ## Acceptance checks owed elsewhere
 
