@@ -99,10 +99,10 @@ Every card of bex's former single Key Value page goes to Info, in the order of i
 - `/keyvalue/<id>` and `/keyvalue/<id>/info` show Info; `/logs` and `/metrics` show their pages, each with its sidebar label as its heading and a document title led by it ("Logs ・ sessions-cache ・ Key Value ・ bex Dashboard"). Render's `/r/<id>/<page>` reaches them through the `/r/` alias, query and hash kept, and bex-api's `dashboardUrl` (`/r/<id>`) opens Info.
 - `/plan` (and Render's `/r/<id>/plan`) opens the full-page plan chooser (`KeyValuePlanPage`, [w3/127](../../.pm/w3/done/127.md)) under the Key Value layout, with no sidebar entry open and no page heading (`"/plan": null` on Render), whose Cancel and whose confirmed plan change both return to `/keyvalue/<id>`. Info's own plan card stays, `#compute` still scrolls to it, `/metrics/<period>` lands on `/metrics`, and any other sub-path on Info.
 - The old single page's links land on their page: `?tab=logs` on `/logs` and `?tab=metrics` on `/metrics`, with their range and filter keys; each section anchor stays on Info, its card scrolled into view.
+- Logs and Metrics draw no instance header, as Render's do ([w3/128](../../.pm/w3/done/128.md), 2026-11-29, matching Postgres [w3/117](../../.pm/w3/done/117.md)): each opens on its heading, then the log viewer's toolbar or the charts, and so does its loading frame. Render's Key Value layout passes `hideResourceHeader` from the same fluid-layout hook the Postgres layout uses (`index-D5V4ZgbE.js` + `CronJob-DioyV2Vf.js`), confirmed signed in on 2026-11-25 ([w3/106](../../.pm/w3/done/106.md)). The sidebar and the breadcrumb still name the instance there. Info and Plan keep the header.
 
 ### Still apart
 
-- Render's Logs and Metrics pages hide the resource header; bex keeps it ([w3/128](../../.pm/w3/128.md)), where a Postgres database's Logs and Metrics have none since [w3/117](../../.pm/w3/done/117.md).
 - Render folds Maxmemory Policy and Persistence Mode into General; bex keeps them as cards of their own beside it.
 - Render's document title has no page name; bex's names the page first, as its service tabs do.
 
@@ -167,7 +167,7 @@ Read from the same bundle and chunks as [postgres-dashboard.md § Header](postgr
 
 ### What bex does (w3/m675)
 
-- Every page of an instance (Info, Logs, Metrics) has the Postgres header ([postgres-dashboard.md § What bex does](postgres-dashboard.md#what-bex-does-w3m675)). The plan badge opens `/keyvalue/<id>/info#compute`, Info's plan card, and View docs opens https://bex.co/docs/platform/key-value.
+- Info and Plan have the Postgres header ([postgres-dashboard.md § What bex does](postgres-dashboard.md#what-bex-does-w3m675)); Logs and Metrics have none, as on Render ([w3/128](../../.pm/w3/done/128.md)). The plan badge opens `/keyvalue/<id>/info#compute`, Info's plan card, and View docs opens https://bex.co/docs/platform/key-value.
 - Connect's rows are Render's Internal Redis URL, External Redis URL and Redis CLI Command, with `bex kv-cli <id>`. While the instance is private the External tab shows Render's note, linking Info's Networking card (`#networking`). The URLs come from the Info card's `keyValueConnectionInfo` query.
 
 ### Still apart

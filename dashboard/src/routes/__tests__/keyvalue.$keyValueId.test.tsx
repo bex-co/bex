@@ -424,15 +424,14 @@ describe("a Key Value instance's Info page", () => {
     keyValueState.keyValue = kv({ id: "red-sessions", name: "sessions-cache" });
     renderPage("/keyvalue/sessions-cache/metrics");
 
-    await screen.findByRole("heading", { name: "sessions-cache" });
+    // Render's Active Connections chart reads the store's plan limit (w6/m459).
+    expect(await screen.findByText("Limit 250")).toBeInTheDocument();
     expect(datastoreMetricsCalls.length).toBeGreaterThan(0);
     for (const call of datastoreMetricsCalls) {
       expect(call).toEqual({ kind: "keyvalue", resource: "red-sessions" });
     }
     expect(metricsRetentionCalls.length).toBeGreaterThan(0);
     expect(new Set(metricsRetentionCalls)).toEqual(new Set(["red-sessions"]));
-    // Render's Active Connections chart reads the store's plan limit (w6/m459).
-    expect(screen.getByText("Limit 250")).toBeInTheDocument();
   });
 
   it("does not render the metrics panel on Info", async () => {

@@ -99,9 +99,10 @@ function RouteComponent() {
  * A Key Value instance's pages share this layout (w3/m649), as Render's do:
  * the header (name, status, plan badge, View docs and Connect, w3/m675), the
  * open page's heading, which is its sidebar entry's label, and an `<Outlet/>`
- * for the page. The sidebar is
- * DashboardSidebar's KeyValueSidebar. The layout reads the instance once and
- * hands it to its pages through KeyValueDetailProvider.
+ * for the page. As on Render, Logs and Metrics draw no header at all
+ * (w3/128, matching Postgres w3/117). The sidebar is DashboardSidebar's
+ * KeyValueSidebar. The layout reads the instance once and hands it to its
+ * pages through KeyValueDetailProvider.
  */
 function KeyValueDetailLayout({
   routePending = false,
@@ -136,6 +137,8 @@ function KeyValueDetailLayout({
     : resourceReadState(loaded, loading, error, routeState);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const pageLabelKey = keyValuePageLabelKey(pathname, keyValueId);
+  // From the pathname, so the pending frame leaves the header out too.
+  const headerHidden = headerHiddenOn(pageLabelKey);
   useScrollToHashedCard(pathname, keyValue !== null, KEY_VALUE_HASH_ALIASES);
 
   if (readState) {
@@ -152,36 +155,38 @@ function KeyValueDetailLayout({
         className="contents"
         data-route-skeleton={!keyValue ? "keyvalue-detail" : undefined}
       >
-        <div
-          data-skeleton-region={!keyValue ? "resource-header" : undefined}
-          className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-4 sm:px-6"
-        >
-          {keyValue ? (
-            <div className="flex min-w-0 max-w-full items-center gap-2">
-              <h1 className="truncate text-xl font-semibold">
-                {keyValue.name}
-              </h1>
-              <KeyValueStatusBadge keyValue={keyValue} />
-              <KeyValuePlanBadge keyValue={keyValue} />
-            </div>
-          ) : (
-            <div
-              data-skeleton-region="resource-title"
-              className="flex min-w-0 max-w-full items-center gap-2"
-            >
-              {/* The h1's text-xl line box is 28px (w4/m209); a badge is
-                  22px. */}
-              <Skeleton className="h-7 w-48" />
-              <Skeleton className="h-[22px] w-16 rounded-full" />
-              <Skeleton className="h-[22px] w-14 rounded-full" />
-            </div>
-          )}
-          {keyValue ? (
-            <KeyValueHeaderActions keyValue={keyValue} />
-          ) : (
-            <DatastoreHeaderActionsSkeleton />
-          )}
-        </div>
+        {headerHidden ? null : (
+          <div
+            data-skeleton-region={!keyValue ? "resource-header" : undefined}
+            className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-4 sm:px-6"
+          >
+            {keyValue ? (
+              <div className="flex min-w-0 max-w-full items-center gap-2">
+                <h1 className="truncate text-xl font-semibold">
+                  {keyValue.name}
+                </h1>
+                <KeyValueStatusBadge keyValue={keyValue} />
+                <KeyValuePlanBadge keyValue={keyValue} />
+              </div>
+            ) : (
+              <div
+                data-skeleton-region="resource-title"
+                className="flex min-w-0 max-w-full items-center gap-2"
+              >
+                {/* The h1's text-xl line box is 28px (w4/m209); a badge is
+                    22px. */}
+                <Skeleton className="h-7 w-48" />
+                <Skeleton className="h-[22px] w-16 rounded-full" />
+                <Skeleton className="h-[22px] w-14 rounded-full" />
+              </div>
+            )}
+            {keyValue ? (
+              <KeyValueHeaderActions keyValue={keyValue} />
+            ) : (
+              <DatastoreHeaderActionsSkeleton />
+            )}
+          </div>
+        )}
 
         <PageScroll
           data-skeleton-region={!keyValue ? "active-page" : undefined}
@@ -207,6 +212,23 @@ function KeyValueDetailLayout({
         </PageScroll>
       </div>
     </DashboardLayout>
+  );
+}
+
+/**
+ * The pages Render draws without the Key Value header (w3/128, matching
+ * Postgres w3/117): Logs and Metrics. Render's Key Value layout passes
+ * `hideResourceHeader` from the same fluid-layout hook the Postgres layout
+ * uses (`index-D5V4ZgbE.js` + `CronJob-*.js`: a path with `/logs`, `/metrics`
+ * or `/shell`), and its shared page template then skips the header and the
+ * banners under it, giving the log explorer and the charts the page's full
+ * height. The sidebar and the breadcrumb still name the instance.
+ */
+function headerHiddenOn(
+  labelKey: ReturnType<typeof keyValuePageLabelKey>,
+): boolean {
+  return (
+    labelKey === "keyvalue.navLogs" || labelKey === "keyvalue.navMetrics"
   );
 }
 

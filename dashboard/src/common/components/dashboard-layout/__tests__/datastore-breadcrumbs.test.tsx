@@ -68,6 +68,7 @@ function renderAt(pathname: string) {
     "/databases/$databaseId",
     "/databases/$databaseId/$page",
     "/keyvalue/$keyValueId",
+    "/keyvalue/$keyValueId/$page",
   ].map((path) =>
     createRoute({
       getParentRoute: () => root,
@@ -122,4 +123,20 @@ describe("datastore breadcrumbs (w4/144)", () => {
     expect(nav).not.toHaveTextContent("red-cache");
     expect(screen.queryByRole("button", { name: /Storefront/ })).toBeNull();
   });
+
+  // Logs and Metrics draw no Key Value header (w3/128): the trail still
+  // names the instance there.
+  it.each(["logs", "metrics"])(
+    "names the Key Value on its %s page, which has no header",
+    async (page) => {
+      renderAt(`/keyvalue/red-cache/${page}`);
+
+      const nav = await screen.findByRole("navigation", {
+        name: "Breadcrumbs",
+      });
+      expect(nav).toHaveTextContent("Key Value");
+      expect(nav).toHaveTextContent("session-cache");
+      expect(nav).not.toHaveTextContent("red-cache");
+    },
+  );
 });

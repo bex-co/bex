@@ -150,9 +150,6 @@ describe("a Key Value instance's pages (w3/m649)", () => {
     await renderKeyValuePages(ROUTES, href);
 
     expect(
-      await screen.findByRole("heading", { level: 1, name: "sessions-cache" }),
-    ).toBeVisible();
-    expect(
       await screen.findByRole("heading", { level: 2, name: heading }),
     ).toBeVisible();
     await waitFor(() => expect(cards()).toEqual(expected));
@@ -215,9 +212,12 @@ describe("a Key Value instance's pages (w3/m649)", () => {
 
 // w3/m675: every page's header is Render's: the name, the status, the plan
 // badge opening Info's plan card (Render's `/info#compute`), View docs and
-// Connect (docs/render-artifacts/key-value.md § Header).
+// Connect (docs/render-artifacts/key-value.md § Header). Logs and Metrics
+// have none (w3/128, below).
 describe("a Key Value instance's header (w3/m675)", () => {
-  it.each(["", "/info", "/logs", "/metrics", "/plan"])(
+  const PAGES = ["", "/info", "/plan"];
+
+  it.each(PAGES)(
     "/keyvalue/red-main%s carries Render's header",
     async (page) => {
       catalog.current = [{ id: "starter", name: "Starter" }];
@@ -240,10 +240,7 @@ describe("a Key Value instance's header (w3/m675)", () => {
 
   it("connects a private instance's services, and sends the external URL to Networking", async () => {
     const user = userEvent.setup();
-    const router = await renderKeyValuePages(
-      ROUTES,
-      "/keyvalue/red-main/metrics",
-    );
+    const router = await renderKeyValuePages(ROUTES, "/keyvalue/red-main/plan");
     await user.click(await screen.findByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("redis://red-main:6379")).toBeVisible();
@@ -316,4 +313,69 @@ describe("a Key Value instance's header (w3/m675)", () => {
 
     expect(pending).toEqual(ready);
   });
+});
+
+// w3/128: Render's Key Value layout passes `hideResourceHeader` on its Logs
+// and Metrics pages (the same hook the Postgres layout uses, w3/117), so the
+// log explorer and the charts open at the page's top; the sidebar and the
+// breadcrumb still name the instance. The pending frame leaves the header out
+// too, so it opens where the ready page does.
+describe("a Key Value instance's Logs and Metrics pages (w3/128)", () => {
+  const resourceHeader = () =>
+    document.querySelector('[data-skeleton-region="resource-header"]');
+
+  it.each([
+    ["logs", "Logs", ["logs"]],
+    ["metrics", "Metrics", ["metrics"]],
+  ])("/%s draws no Key Value header", async (page, heading, expected) => {
+    catalog.current = [{ id: "starter", name: "Starter" }];
+    await renderKeyValuePages(ROUTES, `/keyvalue/red-main/${page}`);
+
+    const title = await screen.findByRole("heading", {
+      level: 2,
+      name: heading,
+    });
+    await waitFor(() => expect(cards()).toEqual(expected));
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.queryByText("sessions-cache")).toBeNull();
+    expect(screen.queryByText("Available")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Starter" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "View docs" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    // The page's heading is the first thing in the scroller.
+    const scroller = title.closest("[data-page-scroll]")!;
+    expect(scroller.previousElementSibling).toBeNull();
+  });
+
+  it.each(["logs", "metrics"])(
+    "/%s's pending frame draws no header frame either",
+    async (page) => {
+      await renderDatastorePendingFrame(
+        "keyValue",
+        `/keyvalue/red-main/${page}`,
+      );
+
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-skeleton-region="active-page"]'),
+        ).not.toBeNull(),
+      );
+      expect(resourceHeader()).toBeNull();
+      expect(
+        document.querySelector('[data-route-skeleton="keyvalue-detail"]'),
+      ).not.toBeNull();
+    },
+  );
+
+  it.each(["", "/info", "/plan"])(
+    "/keyvalue/red-main%s's pending frame keeps the header frame",
+    async (page) => {
+      await renderDatastorePendingFrame(
+        "keyValue",
+        `/keyvalue/red-main${page}`,
+      );
+
+      await waitFor(() => expect(resourceHeader()).not.toBeNull());
+    },
+  );
 });
