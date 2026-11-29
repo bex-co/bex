@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import signal
 import subprocess
 import sys
 import tempfile
@@ -39,8 +40,13 @@ A, B = "session-a", "session-b"
 
 
 def reap(proc: subprocess.Popen) -> None:
-    """Stop a background guard process and close its pipes."""
-    proc.kill()
+    """Stop a background guard process (and any child git fetch) and close its pipes."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        proc.kill()
     proc.communicate()
 
 
@@ -49,13 +55,13 @@ class GuardFixture(unittest.TestCase):
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
+        # Registered via addCleanup (LIFO) instead of tearDown so any background
+        # wait process reaped via addCleanup stops before the temp dir is deleted.
+        self.addCleanup(self._tmp.cleanup)
         self.repo = pathlib.Path(self._tmp.name)
         (self.repo / ".git").mkdir()
         self.board("w2", milestones=["m53"], notes=["089.md"])
         self.board("w5", notes=["779.md"])
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
 
     def board(self, workstream: str, milestones=(), notes=()) -> None:
         root = self.repo / ".pm" / workstream
@@ -421,6 +427,10 @@ class RemoteFixture(unittest.TestCase):
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
+        # Registered via addCleanup (LIFO) instead of tearDown so any background
+        # wait process reaped via addCleanup stops before the temp dir is deleted
+        # (tearDown runs before doCleanups, racing git fetch on .git/objects).
+        self.addCleanup(self._tmp.cleanup)
         root = pathlib.Path(self._tmp.name)
         self.origin = root / "origin.git"
         self.repo = root / "work"  # the loop's checkout
@@ -431,9 +441,6 @@ class RemoteFixture(unittest.TestCase):
         self.write(".pm/w2/done/001.md", "done\n")
         self.push("seed")
         self.git(root, "clone", "-q", str(self.origin), str(self.repo))
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
 
     def git(self, cwd: pathlib.Path, *args: str) -> str:
         result = subprocess.run(
@@ -559,6 +566,7 @@ class RemoteTest(RemoteFixture):
         proc = subprocess.Popen(
             [sys.executable, str(GUARD), "wait", "w2", *FAST, "--fetch-give-up", "30"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.guard_env(),
+            start_new_session=True,
         )
         self.addCleanup(reap, proc)
         time.sleep(0.6)  # dozens of failed polls: the old count-based limit would have quit
@@ -574,6 +582,7 @@ class RemoteTest(RemoteFixture):
         first = subprocess.Popen(
             [sys.executable, str(GUARD), "wait", "w2", *FAST, "--give-up", "30"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.guard_env(),
+            start_new_session=True,
         )
         self.addCleanup(reap, first)
         time.sleep(0.4)
@@ -1567,6 +1576,7 @@ class GateTest(RemoteFixture):
         proc = subprocess.Popen(
             [sys.executable, str(GUARD), "wait", "w2", *FAST, "--give-up", "20"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.guard_env(),
+            start_new_session=True,
         )
         self.addCleanup(lambda: proc.poll() is None and reap(proc))
         time.sleep(0.5)
