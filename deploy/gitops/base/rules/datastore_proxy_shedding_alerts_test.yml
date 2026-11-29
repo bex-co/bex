@@ -43,6 +43,11 @@ tests:
       # w8/m562: a client a store's own allow list refuses, retrying all along.
       - series: bex_kv_proxy_connections_rejected_total{job="bex-kv-proxy",reason="allowlist",pod="kv-sni-proxy-a"}
         values: 0+30x40
+      # w6/m722: plaintext or no-SNI Postgres clients answered with Render's FATAL.
+      - series: bex_pg_proxy_connections_rejected_total{job="bex-pg-proxy",reason="tls_required",pod="pg-sni-proxy-a"}
+        values: 0+30x40
+      - series: bex_pg_proxy_connections_rejected_total{job="bex-pg-proxy",reason="no_sni",pod="pg-sni-proxy-a"}
+        values: 0+30x40
     alert_rule_test:
       - eval_time: 15m
         alertname: DatastoreProxyShedding

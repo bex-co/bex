@@ -28,6 +28,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -37,6 +38,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -62,10 +64,6 @@ const (
 	defaultAddr        = ":5432"
 	defaultMetricsAddr = ":9092"
 	dialTimeout        = 10 * time.Second
-	// handshakeTimeout bounds the PROXY/TLS preamble so a slow- or no-byte
-	// connection cannot pin a goroutine + file descriptor indefinitely (the
-	// sibling kv-sni-proxy sets the same control). Cleared once SNI is resolved.
-	handshakeTimeout = 10 * time.Second
 
 	// Admission bounds (finding 6); 0 disables a dimension. Each
 	// route admits twice its server's own limit (sniproxy.RouteCapacity), so
@@ -93,6 +91,20 @@ const (
 	idleTimeoutEnv = "BEX_PROXY_IDLE_TIMEOUT"
 	maxLifetimeEnv = "BEX_PROXY_MAX_LIFETIME"
 )
+
+// handshakeTimeoutNanos bounds the PROXY/TLS preamble and protocol refusals so
+// a slow- or no-byte connection cannot pin a goroutine + file descriptor
+// indefinitely (the sibling kv-sni-proxy sets the same control). Cleared once
+// SNI is resolved. Atomic so tests can shorten it without racing active handlers.
+var handshakeTimeoutNanos atomic.Int64
+
+func init() {
+	handshakeTimeoutNanos.Store(int64(10 * time.Second))
+}
+
+func currentHandshakeTimeout() time.Duration {
+	return time.Duration(handshakeTimeoutNanos.Load())
+}
 
 // backendSSLReplyTimeout bounds the wait for the backend's one-byte answer to
 // the proxy's SSLRequest. A variable so a test can shorten it.
@@ -356,6 +368,11 @@ func main() {
 	}
 
 	router := newRouter(domain)
+	noSNITLS, err := newNoSNITLSConfig()
+	if err != nil {
+		log.Error(err, "failed to generate no-SNI self-signed certificate")
+		os.Exit(1)
+	}
 	registry := prometheus.NewRegistry()
 	meter := sniproxy.NewByteMeter(registry, "pg_proxy", "postgres")
 
@@ -424,7 +441,7 @@ func main() {
 	// returns once a drain's last stream has ended.
 	drain := sniproxy.Drain{Start: stopping.Done(), Timeout: drainTimeout}
 	sniproxy.Serve(ctx, ln, limiter, meter, drain, func(conn net.Conn) {
-		handleConn(conn, router, meter, trustedProxyCIDRs, limiter, idleTimeout, maxLifetime, log)
+		handleConn(conn, router, meter, trustedProxyCIDRs, limiter, noSNITLS, idleTimeout, maxLifetime, log)
 	}, func(err error) {
 		log.Error(err, "accept error")
 	})
@@ -448,6 +465,7 @@ func handleConn(
 	meter *sniproxy.ByteMeter,
 	trustedProxyCIDRs []netip.Prefix,
 	limiter *sniproxy.Limiter,
+	noSNITLS *tls.Config,
 	idle, maxLifetime time.Duration,
 	log interface {
 		Info(msg string, keysAndValues ...any)
@@ -491,12 +509,24 @@ func handleConn(
 	}
 	defer releaseHandshake()
 
-	// Peek at the first 8 bytes to distinguish SSLRequest from direct TLS.
+	// Peek at the first 8 bytes to dispatch GSSENCRequest, SSLRequest,
+	// direct TLS, or a plaintext StartupMessage.
 	var peek [8]byte
 	if _, err := io.ReadFull(reader, peek[:]); err != nil {
 		return
 	}
-	_ = conn.SetReadDeadline(start.Add(handshakeTimeout))
+	_ = conn.SetDeadline(start.Add(currentHandshakeTimeout()))
+
+	// Accept at most one GSSENCRequest per connection, answer 'N', and
+	// dispatch the client's follow-up opening on the same connection.
+	if isGSSENCRequest(peek) {
+		if _, err := conn.Write([]byte{gssDeclineByte}); err != nil {
+			return
+		}
+		if _, err := io.ReadFull(reader, peek[:]); err != nil {
+			return
+		}
+	}
 
 	msgLen := int32(binary.BigEndian.Uint32(peek[0:4]))
 	msgCode := int32(binary.BigEndian.Uint32(peek[4:8]))
@@ -504,6 +534,10 @@ func handleConn(
 	isDirectTLS := peek[0] == sniproxy.TLSHandshakeType
 
 	if !isSSLRequest && !isDirectTLS {
+		if startupLen, ok := isStartupHeader(peek); ok {
+			refuseTLSRequired(conn, reader, meter, source, startupLen, log)
+			return
+		}
 		log.Info("unknown protocol header, closing", "byte0", fmt.Sprintf("%02x", peek[0]))
 		return
 	}
@@ -528,15 +562,21 @@ func handleConn(
 	}
 
 	sni, err := sniproxy.ExtractSNI(clientHello)
-	if err != nil || sni == "" {
-		log.Info("no SNI in ClientHello", "err", err)
+	if err != nil {
+		log.Info("invalid TLS ClientHello", "err", err)
+		return
+	}
+	if sni == "" {
+		meter.Reject(rejectNoSNI)
+		log.Info("connection refused: no SNI in ClientHello", "source", source.String())
+		refuseNoSNI(conn, reader, clientHello, noSNITLS, log)
 		return
 	}
 	// Handshake consumed — free its slot and clear the deadline so backend
 	// reads/relaying are governed only by the upstream proxy's own timeouts,
 	// not this bound.
 	releaseHandshake()
-	_ = conn.SetReadDeadline(time.Time{})
+	_ = conn.SetDeadline(time.Time{})
 
 	route, ok := router.resolve(sni, source)
 	if !ok {

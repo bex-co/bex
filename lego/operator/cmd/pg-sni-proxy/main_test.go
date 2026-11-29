@@ -391,7 +391,7 @@ func TestPublicAccessWithdrawalClosesDatabaseTLSRoutes(t *testing.T) {
 				defer close(handled)
 				conn, err := proxy.Accept()
 				if err == nil {
-					handleConn(conn, router, meter, nil, sniproxy.NewLimiter(0, 0), 0, 0, testLogger{})
+					handleConn(conn, router, meter, nil, sniproxy.NewLimiter(0, 0), nil, 0, 0, testLogger{})
 				}
 			}()
 		}
@@ -778,7 +778,7 @@ func TestStalledBackendSSLReplyReleasesTheSlots(t *testing.T) {
 		defer close(handled)
 		conn, err := proxy.Accept()
 		if err == nil {
-			handleConn(conn, router, meter, nil, limiter, 0, 0, testLogger{})
+			handleConn(conn, router, meter, nil, limiter, nil, 0, 0, testLogger{})
 		}
 	}()
 

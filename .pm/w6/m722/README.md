@@ -1,14 +1,14 @@
 # w6 · m722 — An external Postgres client the edge cannot route reads Render's FATAL, not a bare close
 
-**Worker:** worker6 **Goal:** a client that reaches `*.db.bex.co` without TLS, or with TLS but no server name, reads the PostgreSQL error Render names (`SSL/TLS required`, `No SNI information found`) instead of "server closed the connection unexpectedly", and a client that asks for GSSAPI encryption first is told `N` and goes on, as PostgreSQL tells it. **Status:** todo
+**Worker:** worker6 **Goal:** a client that reaches `*.db.bex.co` without TLS, or with TLS but no server name, reads the PostgreSQL error Render names (`SSL/TLS required`, `No SNI information found`) instead of "server closed the connection unexpectedly", and a client that asks for GSSAPI encryption first is told `N` and goes on, as PostgreSQL tells it. **Status:** todo (t001–t003 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [A plaintext StartupMessage reads `FATAL: SSL/TLS required`; a GSSENCRequest reads `N`](t001.md) | 1h | — |
-| t002 | [A ClientHello with no server name reads `FATAL: No SNI information found`](t002.md) | 1h30m | t001 |
-| t003 | [Amend ADR009 and ADR018](t003.md) | 20m | t002 |
+| t001 | [A plaintext StartupMessage reads `FATAL: SSL/TLS required`; a GSSENCRequest reads `N`](done/t001.md) — **DONE** | 1h | — |
+| t002 | [A ClientHello with no server name reads `FATAL: No SNI information found`](done/t002.md) — **DONE** | 1h30m | t001 |
+| t003 | [Amend ADR009 and ADR018](done/t003.md) — **DONE** | 20m | t002 |
 | t004 | [Production check: each refusal reads its message, and the copied URL still connects](t004.md) | 45m | t003 |
 | t005 | [Render parity](t005.md) | 30m | t004 |
 | t006 | [Simplify](t006.md) | 20m | t005 |

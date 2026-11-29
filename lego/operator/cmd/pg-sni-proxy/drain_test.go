@@ -108,7 +108,7 @@ func TestADrainingProxyRelaysTheResultOfARunningQuery(t *testing.T) {
 	go func() {
 		defer close(served)
 		sniproxy.Serve(stop, ln, limiter, meter, drain, func(conn net.Conn) {
-			handleConn(conn, router, meter, nil, limiter, 0, 0, testLogger{})
+			handleConn(conn, router, meter, nil, limiter, nil, 0, 0, testLogger{})
 		}, nil)
 	}()
 	t.Cleanup(func() { sigterm(); hardStop(); <-served })

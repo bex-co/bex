@@ -89,7 +89,7 @@ func TestASilentConnectionIsClosedAfterThePreHeaderTimeout(t *testing.T) {
 			conn, err := proxy.Accept()
 			if err == nil {
 				meter := sniproxy.NewByteMeter(prometheus.NewRegistry(), "pg_proxy", "postgres")
-				handleConn(conn, newRouter("db.bex.co"), meter, nil, sniproxy.NewLimiter(0, 0), 0, 0, testLogger{})
+				handleConn(conn, newRouter("db.bex.co"), meter, nil, sniproxy.NewLimiter(0, 0), nil, 0, 0, testLogger{})
 			}
 		}()
 		client, err = net.Dial("tcp", proxy.Addr().String())
@@ -162,7 +162,7 @@ func TestStalledHandshakesFromOneNetworkAreShedAtItsShare(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() { cancel(); _ = ln.Close() })
 	go sniproxy.Serve(ctx, ln, limiter, meter, sniproxy.Drain{}, func(conn net.Conn) {
-		handleConn(conn, router, meter, trusted, limiter, 0, 0, testLogger{})
+		handleConn(conn, router, meter, trusted, limiter, nil, 0, 0, testLogger{})
 	}, nil)
 
 	proxyHeader := func(src string) []byte {
