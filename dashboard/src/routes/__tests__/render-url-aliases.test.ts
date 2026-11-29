@@ -13,6 +13,7 @@ import { Route as OrganizationAlias } from "../organization.$";
 import { Route as NewSplat } from "../new.$";
 import { Route as SlugNew } from "../$serviceTypeSlug.new";
 import { Route as TeamAlias } from "../t.$";
+import { Route as UserAlias } from "../u.$";
 import { Route as NetworkAccess } from "../network-access.$";
 import { Route as SpendLimit } from "../settings_.spend-limit";
 import { Route as Jules } from "../jules";
@@ -33,6 +34,7 @@ const ALIASES: Array<[string, AnyRoute]> = [
   ["/new/$", NewSplat as unknown as AnyRoute],
   ["/$serviceTypeSlug/new", SlugNew as unknown as AnyRoute],
   ["/t/$", TeamAlias as unknown as AnyRoute],
+  ["/u/$", UserAlias as unknown as AnyRoute],
   ["/network-access/$", NetworkAccess as unknown as AnyRoute],
   ["/settings/spend-limit", SpendLimit as unknown as AnyRoute],
   ["/jules", Jules as unknown as AnyRoute],
@@ -146,6 +148,16 @@ describe("Render's resource and create URLs (w3/m705)", () => {
     // Render's older team scheme opens what /w/ opens.
     ["/t/tea-x/settings?a=1#b", "/w/tea-x/settings?a=1#b"],
     ["/t/tea-x/settings/members", "/w/tea-x/settings/members"],
+    // Render's account settings aliases; `#build-pipeline` lives in Workspace
+    // Settings on bex (w3/147).
+    ["/u/usr-x/settings#cli-tokens", "/settings#cli-tokens"],
+    ["/u/settings#account-security", "/settings#account-security"],
+    ["/u/usr-x/settings#build-pipeline", "/workspace/settings#build-pipeline"],
+    ["/u/settings#build-pipeline", "/workspace/settings#build-pipeline"],
+    [
+      "/u/usr-x/settings?from=docs#build-pipeline",
+      "/workspace/settings?from=docs#build-pipeline",
+    ],
     // Workspace pages bex keeps as cards.
     ["/network-access?a=1", "/workspace/settings?a=1#inbound-ip-rules"],
     ["/settings/spend-limit", "/workspace/settings#build-pipeline"],

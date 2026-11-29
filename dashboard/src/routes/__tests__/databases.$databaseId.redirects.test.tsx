@@ -135,10 +135,17 @@ describe("a Postgres database's old links and Render's sub-paths (w3/m641)", () 
     "sql-console",
     "access-control",
     "danger-zone",
+    "delete-database",
   ])("keeps the #%s anchor on Info, whose card it names", async (anchor) => {
     const location = await land(`/databases/dpg-main#${anchor}`);
     expect(location.pathname).toBe("/databases/dpg-main");
     expect(location.hash).toBe(anchor);
+  });
+
+  it("keeps Render's #delete-database anchor across the /d/ alias (w3/147)", async () => {
+    const location = await land("/d/dpg-main#delete-database");
+    expect(location.pathname).toBe("/databases/dpg-main");
+    expect(location.hash).toBe("delete-database");
   });
 
   it.each(PAGES)(

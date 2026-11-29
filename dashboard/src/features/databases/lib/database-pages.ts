@@ -12,11 +12,13 @@ import {
 
 /**
  * Render's anchors for an Info card that bex's Info page gives another id:
- * Render's Postgres Connect note links `/info#networking`, and bex's IP allow
- * list lives on its `#access-control` card (w3/133, mirroring
- * `KEY_VALUE_HASH_ALIASES` for `#compute`).
+ * Render's Postgres Connect note links `/info#networking` (bex's IP allow list
+ * lives on `#access-control`, w3/133), and Render's `urls` chunk links
+ * `/d/<id>#delete-database` (bex's delete action lives in `#danger-zone`,
+ * w3/147), mirroring `KEY_VALUE_HASH_ALIASES` for `#compute`.
  */
 export const DATABASE_HASH_ALIASES: Readonly<Record<string, string>> = {
+  "delete-database": "danger-zone",
   networking: "access-control",
 };
 

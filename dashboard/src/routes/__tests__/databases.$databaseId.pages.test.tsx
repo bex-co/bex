@@ -229,12 +229,15 @@ describe("a Postgres database's pages (w3/m641)", () => {
     expect(document.getElementById("sql-console")).not.toBeNull();
   });
 
-  // w3/133: Render's Postgres Connect note links Info's `#networking`; bex's
-  // IP rules live on `#access-control`.
+  // w3/133, w3/147: Render's Postgres Connect note links Info's `#networking`
+  // (`#access-control`), and its `urls` chunk links `/d/<id>#delete-database`
+  // (`#danger-zone`).
   it.each([
-    ["access-control", "access-control"],
-    ["networking", "access-control"],
-  ])("scrolls an Info link's #%s to #%s", async (anchor, cardId) => {
+    ["/info", "access-control", "access-control"],
+    ["/info", "networking", "access-control"],
+    ["", "delete-database", "danger-zone"],
+    ["/info", "delete-database", "danger-zone"],
+  ])("scrolls %s#%s to #%s", async (subpath, anchor, cardId) => {
     const scrolled: string[] = [];
     const spy = vi
       .spyOn(Element.prototype, "scrollIntoView")
@@ -243,12 +246,14 @@ describe("a Postgres database's pages (w3/m641)", () => {
       });
     try {
       const router = await renderDatabasePages(
-        { "/info": InfoRoute },
-        `/databases/dpg-main/info#${anchor}`,
+        { "/": IndexRoute, "/info": InfoRoute },
+        `/databases/dpg-main${subpath}#${anchor}`,
       );
       await waitFor(() => expect(scrolled.at(-1)).toBe(cardId));
       expect(new Set(scrolled)).toEqual(new Set([cardId]));
-      expect(router.state.location.pathname).toBe("/databases/dpg-main/info");
+      expect(router.state.location.pathname).toBe(
+        `/databases/dpg-main${subpath}`,
+      );
       expect(router.state.location.hash).toBe(anchor);
     } finally {
       spy.mockRestore();

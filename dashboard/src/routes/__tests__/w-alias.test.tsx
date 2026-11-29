@@ -125,6 +125,36 @@ describe("/w/{tea-id} alias (w1/m45)", () => {
     );
     expect(setCurrentWorkspaceId).not.toHaveBeenCalled();
   });
+
+  // w3/147: `/w/<tea-id>/settings#…` and `/w/<tea-id>/billing#…` keep the
+  // incoming hash and query across the workspace switch, as `/w/settings` does.
+  it.each([
+    [
+      "/w/tea-other/settings#team-members",
+      "/workspace/settings",
+      "",
+      "team-members",
+    ],
+    [
+      "/w/tea-other/settings?a=1#audit-logs",
+      "/workspace/settings",
+      "?a=1",
+      "audit-logs",
+    ],
+    [
+      "/w/tea-other/billing?x=1#unbilled-charges",
+      "/billing",
+      "?x=1",
+      "unbilled-charges",
+    ],
+  ])("keeps query and hash for %s", async (from, pathname, searchStr, hash) => {
+    const router = await renderAt(from);
+    await waitFor(() => expect(router.state.location.pathname).toBe(pathname));
+    expect(setCurrentWorkspaceId).toHaveBeenCalledWith("tea-other");
+    expect(router.state.location.searchStr).toBe(searchStr);
+    expect(router.state.location.hash).toBe(hash);
+    expect(router.history.length).toBe(1);
+  });
 });
 
 // w3/m708: Render's `/w/<id>/billing/update-plan` forms open bex's plan pages
@@ -147,6 +177,17 @@ describe("/w/{tea-id}/billing plan pages (w3/m708)", () => {
     });
     expect(router.state.location.state.afterPlanUpdate).toBe("/billing");
     expect(router.history.length).toBe(1);
+  });
+
+  it("opens /billing/update-plan with query and hash kept", async () => {
+    const router = await renderAt(
+      "/w/tea-other/billing/update-plan?plan=pro#plans",
+    );
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/billing/update-plan"),
+    );
+    expect(router.state.location.search).toEqual({ plan: "professional" });
+    expect(router.state.location.hash).toBe("plans");
   });
 
   it("lands any other billing sub-page on Billing", async () => {

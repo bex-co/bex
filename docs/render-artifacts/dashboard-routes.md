@@ -203,7 +203,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/cron/:param/shell` | — | non-goal | DO_NOT_DO: cron and ephemeral shells (ADR018 parity non-goals) |
 | `/cron/new` | `/cron/new` | matched | `routes/_serviceCreate.cron.new.tsx` (w1/m45) |
 | `/d/:param` | `d.$` → `/databases/$databaseId` | matched | w5/m39 alias; `databases.$databaseId.tsx` |
-| `/d/:param#delete-database` | — | gap | Info has no `delete-database` anchor: `w3/147` |
+| `/d/:param#delete-database` | `d.$` → `/databases/$databaseId#delete-database` → the Danger Zone section | matched | `DATABASE_HASH_ALIASES` in `features/databases/lib/database-pages.ts` (w3/147): Render's delete-database anchor scrolls to `#danger-zone` on Info |
 | `/d/:param/*` | `d.$` → `/databases/$databaseId/…` | matched | w5/m39 alias keeps the sub-path |
 | `/d/:param/apps` | `d.$` → `/databases/$databaseId/apps` | matched | w3/m641 |
 | `/d/:param/high-availability-upgrade` | `d.$` → `/databases/$databaseId/plan#high-availability` | matched | `databaseSubpathLanding` (w3/m641) |
@@ -310,7 +310,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/project/:param/environment/:param/select-repo` | — | gap | `w3/148` |
 | `/project/:param/environment/:param/settings` | `/project/$projectId/environment/$environmentId/settings` | matched | w1/m683 |
 | `/project/:param/environment/:param/settings#dedicated-ips` | — | non-goal | DO_NOT_DO: dedicated outbound IPs (ADR018 parity non-goals) |
-| `/project/:param/environment/:param/settings#networking` | — | gap | the environment settings page has no `networking` anchor: `w3/147` |
+| `/project/:param/environment/:param/settings#networking` | `/project/$projectId/environment/$environmentId/settings#networking` | matched | `EnvironmentSettingsPage` (`features/environments/pages/environment-settings-page.tsx`, w1/m683, w3/147): scrolls to `#networking` |
 | `/project/:param/new/database` | — | gap | Render's project-scoped create URLs: `w3/148` |
 | `/project/:param/new/redis` | — | gap | Render's project-scoped create URLs: `w3/148` |
 | `/project/:param/observability/*` | `/project/$projectId/observability/…` | matched | w1/m682: the project's logs and metrics pages |
@@ -419,12 +419,12 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/u/:param/*` | `u.$` → `/settings` | matched | w1/m45 |
 | `/u/:param/settings` | `u.$` → `/settings` | matched | w1/m45 |
 | `/u/:param/settings#account-security` | `u.$` → `/settings#account-security` → the Account section | matched | `settings-page/index.tsx` (w3/m707): Render's Account Security (password, sign-in methods, two-factor) is the Kratos flow's cards under bex's Account section |
-| `/u/:param/settings#build-pipeline` | `u.$` → `/settings` | gap | bex's build pipeline is a workspace setting: `w3/147` |
+| `/u/:param/settings#build-pipeline` | `u.$` → `/workspace/settings#build-pipeline` | matched | `routes/u.$.tsx` and `settings-page/index.tsx` (w3/147): bex keeps Build Pipeline in Workspace Settings, so the anchor lands on `/workspace/settings#build-pipeline` |
 | `/u/:param/settings#cli-tokens` | `u.$` → `/settings#cli-tokens` | matched | w1/m45; the hash is kept |
 | `/u/:param/settings/*` | `u.$` → `/settings` | matched | w1/m45 |
 | `/u/settings` | `u.$` → `/settings` | matched | w1/m45 |
 | `/u/settings#account-security` | `u.$` → `/settings#account-security` → the Account section | matched | `settings-page/index.tsx` (w3/m707): Render's Account Security (password, sign-in methods, two-factor) is the Kratos flow's cards under bex's Account section |
-| `/u/settings#build-pipeline` | `u.$` → `/settings` | gap | bex's build pipeline is a workspace setting: `w3/147` |
+| `/u/settings#build-pipeline` | `u.$` → `/workspace/settings#build-pipeline` | matched | `routes/u.$.tsx` and `settings-page/index.tsx` (w3/147): bex keeps Build Pipeline in Workspace Settings, so the anchor lands on `/workspace/settings#build-pipeline` |
 | `/u/settings#cli-tokens` | `u.$` → `/settings#cli-tokens` | matched | w1/m45; the hash is kept |
 | `/u/settings/*` | `u.$` → `/settings` | matched | w1/m45 |
 | `/usage/*` | — | gap | Render's invoice, usage and upcoming-invoice pages: `w3/149` |
@@ -442,15 +442,15 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/w/:param/billing/update-plan-confirm` | `w.$` → `/billing/update-plan-confirm` | matched | w3/m708 |
 | `/w/:param/billing/update-plan-preview` | `w.$` → `/billing/update-plan-preview` → the confirmation | partial | w3/m708, as `/billing/update-plan-preview`: `w3/164` |
 | `/w/:param/settings` | `w.$` → `/workspace/settings` | matched | w1/m45 |
-| `/w/:param/settings#audit-logs` | `w.$` → `/workspace/settings`, anchor dropped | partial | the section exists; `w.$` drops the hash on a workspace id: `w3/147` |
-| `/w/:param/settings#build-pipeline` | `w.$` → `/workspace/settings`, anchor dropped | partial | the section exists; `w.$` drops the hash on a workspace id: `w3/147` |
+| `/w/:param/settings#audit-logs` | `w.$` → `/workspace/settings#audit-logs` | matched | `routes/w.$.tsx` keeps the hash across the workspace switch and `workspace.settings.tsx` scrolls to `#audit-logs` (w3/147) |
+| `/w/:param/settings#build-pipeline` | `w.$` → `/workspace/settings#build-pipeline` | matched | `routes/w.$.tsx` keeps the hash across the workspace switch and `workspace.settings.tsx` scrolls to `#build-pipeline` (w3/147) |
 | `/w/:param/settings#compliance` | — | gap | Render's HIPAA-enabled workspaces: `w7/071` |
-| `/w/:param/settings#deploy-policy` | `w.$` → `/workspace/settings` | gap | no section under Render's anchor, and `w.$` drops the hash: `w3/147` |
+| `/w/:param/settings#deploy-policy` | `w.$` → `/workspace/settings#deploy-policy` → the Overlapping Deploy Policy section | matched | `routes/w.$.tsx` keeps the hash and `WORKSPACE_SETTINGS_HASH_ALIASES` scrolls to `#overlapping-deploy-policy` (w3/147) |
 | `/w/:param/settings#hipaa-compliance` | — | gap | Render's HIPAA-enabled workspaces: `w7/071` |
-| `/w/:param/settings#invite-team-members` | `w.$` → `/workspace/settings` | gap | no section under Render's anchor, and `w.$` drops the hash: `w3/147` |
-| `/w/:param/settings#registry-credentials` | `w.$` → `/workspace/settings`, anchor dropped | partial | the section exists; `w.$` drops the hash on a workspace id: `w3/147` |
-| `/w/:param/settings#security` | `w.$` → `/workspace/settings` | gap | no section under Render's anchor, and `w.$` drops the hash: `w3/147` |
-| `/w/:param/settings#team-members` | `w.$` → `/workspace/settings` | gap | no section under Render's anchor, and `w.$` drops the hash: `w3/147` |
+| `/w/:param/settings#invite-team-members` | `w.$` → `/workspace/settings#invite-team-members` → the Team section | matched | `routes/w.$.tsx` keeps the hash and `WORKSPACE_SETTINGS_HASH_ALIASES` scrolls to `#team` (w3/147) |
+| `/w/:param/settings#registry-credentials` | `w.$` → `/workspace/settings#registry-credentials` | matched | `routes/w.$.tsx` keeps the hash across the workspace switch and `workspace.settings.tsx` scrolls to `#registry-credentials` (w3/147) |
+| `/w/:param/settings#security` | `w.$` → `/workspace/settings#security` → the Two-Factor Authentication section | matched | `routes/w.$.tsx` keeps the hash and `WORKSPACE_SETTINGS_HASH_ALIASES` scrolls to `#two-factor` (w3/147) |
+| `/w/:param/settings#team-members` | `w.$` → `/workspace/settings#team-members` → the Team section | matched | `routes/w.$.tsx` keeps the hash and `WORKSPACE_SETTINGS_HASH_ALIASES` scrolls to `#team` (w3/147) |
 | `/w/:param/settings/*` | `w.$` → `/workspace/settings` | matched | w1/m45 |
 | `/w/settings` | `w.$` → `/workspace/settings` | matched | w1/m45 |
 | `/w/settings/*` | `w.$` → `/workspace/settings` | matched | w1/m45 |

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { render, renderHook, screen } from "@testing-library/react";
+import { render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -237,7 +237,10 @@ const primaryWorkspace: WorkspaceView = {
   privacy: null,
 };
 
-async function renderPage(WorkspaceSettingsPage = Route.options.component) {
+async function renderPage(
+  WorkspaceSettingsPage = Route.options.component,
+  initialEntry = "/workspace/settings",
+) {
   if (!WorkspaceSettingsPage) {
     throw new Error("workspace settings route component is missing");
   }
@@ -255,7 +258,7 @@ async function renderPage(WorkspaceSettingsPage = Route.options.component) {
   const router = createRouter({
     routeTree: rootRoute.addChildren([settingsRoute, planRoute]),
     history: createMemoryHistory({
-      initialEntries: ["/workspace/settings"],
+      initialEntries: [initialEntry],
     }),
     context: { client: {} as never, session: null },
   });
@@ -879,5 +882,34 @@ describe("a direct load's pending frame (w3/073)", () => {
     expect(allRegions(route.container)).toEqual(warm.regions);
     expect(railSections(route.container)).toEqual(warm.rail);
     expect(screen.getByTestId("delete-workspace-skeleton")).toBeInTheDocument();
+  });
+});
+
+// w3/147: Render's Workspace Settings anchors scroll to their bex sections.
+describe("Render's Workspace Settings anchors (w3/147)", () => {
+  it.each([
+    ["build-pipeline", "build-pipeline"],
+    ["team-members", "team"],
+    ["invite-team-members", "team"],
+    ["audit-logs", "audit-logs"],
+    ["deploy-policy", "overlapping-deploy-policy"],
+    ["security", "two-factor"],
+    ["registry-credentials", "registry-credentials"],
+  ])("scrolls #%s to #%s", async (anchor, targetId) => {
+    const scrolled: string[] = [];
+    const spy = vi
+      .spyOn(Element.prototype, "scrollIntoView")
+      .mockImplementation(function (this: Element) {
+        scrolled.push(this.id);
+      });
+    try {
+      await renderPage(
+        Route.options.component,
+        `/workspace/settings#${anchor}`,
+      );
+      await waitFor(() => expect(scrolled).toContain(targetId));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

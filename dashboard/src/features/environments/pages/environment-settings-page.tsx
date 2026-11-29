@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, useRouterState } from "@tanstack/react-router";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
+import { useScrollToHashedCard } from "@/common/hooks/use-scroll-to-hashed-card";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   useEnvironments,
@@ -50,6 +51,8 @@ export function EnvironmentSettingsPage() {
       : undefined);
   const { sections, createReason, deleteReason, connectionsGated, belowScale } =
     useEnvironmentSettingsAccess(environment);
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  useScrollToHashedCard(pathname, environment !== undefined);
 
   if (!environment) {
     return (

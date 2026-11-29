@@ -297,29 +297,37 @@ export function redirectOrNotFound(
 }
 
 /**
- * Throw a replace-redirect to `path`, carrying the incoming query string and
- * hash along (the alias contract: `/web/srv-x/logs?level=error` keeps its
- * filter). A landing that already carries its own query (`/?new=project`)
- * folds the incoming one in with `&`; one that names its own section
- * (`/workspace/settings#build-pipeline`) keeps it, after the query.
+ * Combine `path` with the incoming query string and hash (the alias contract:
+ * `/web/srv-x/logs?level=error` keeps its filter). A landing that already
+ * carries its own query (`/?new=project`) folds the incoming one in with `&`;
+ * one that names its own section (`/workspace/settings#build-pipeline`) keeps
+ * it, after the query.
  */
-export function redirectPreservingSuffix(
-  path: string,
-  location: ParsedLocation,
-): never {
+export function preserveSuffix(path: string, incomingHref: string): string {
   const [landing, landingHash] = splitHash(path);
   // The suffix starts at the href's first `?` or `#`, which a path cannot
   // hold unencoded; slicing at the pathname's length misses it whenever the
   // href encodes a character the decoded pathname spells out (`%20`).
-  const at = location.href.search(/[?#]/);
-  const [query, hash] = splitHash(at < 0 ? "" : location.href.slice(at));
+  const at = incomingHref.search(/[?#]/);
+  const [query, hash] = splitHash(at < 0 ? "" : incomingHref.slice(at));
   const joined =
     query.startsWith("?") && landing.includes("?")
       ? `&${query.slice(1)}`
       : query;
   const section = landingHash ?? hash;
+  return `${landing}${joined}${section === undefined ? "" : `#${section}`}`;
+}
+
+/**
+ * Throw a replace-redirect to `path`, carrying the incoming query string and
+ * hash along (`preserveSuffix`).
+ */
+export function redirectPreservingSuffix(
+  path: string,
+  location: ParsedLocation,
+): never {
   throw redirect({
-    href: `${landing}${joined}${section === undefined ? "" : `#${section}`}`,
+    href: preserveSuffix(path, location.href),
     replace: true,
   });
 }

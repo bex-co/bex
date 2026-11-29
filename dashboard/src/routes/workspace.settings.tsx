@@ -2,6 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { translatedTitleHead } from "@/common/lib/document-head";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
+import { useScrollToHashedCard } from "@/common/hooks/use-scroll-to-hashed-card";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { WorkspaceDetailsCard } from "@/features/workspaces/components/workspace-details-card";
@@ -67,6 +68,21 @@ export const Route = createFileRoute("/workspace/settings")({
 });
 
 /**
+ * Render's Workspace Settings anchors whose names differ from bex's section ids
+ * (w3/147): Render builds `/w/<id>/settings` with `#team-members`,
+ * `#invite-team-members`, `#deploy-policy` and `#security`, while bex's
+ * sections are `#team`, `#overlapping-deploy-policy` and `#two-factor`
+ * (followed immediately by `#google-login`). `#build-pipeline`,
+ * `#registry-credentials` and `#audit-logs` already match bex's ids.
+ */
+const WORKSPACE_SETTINGS_HASH_ALIASES: Readonly<Record<string, string>> = {
+  "deploy-policy": "overlapping-deploy-policy",
+  "invite-team-members": "team",
+  security: "two-factor",
+  "team-members": "team",
+};
+
+/**
  * Workspace settings (w6/m3/t003-t004): the currently selected workspace's
  * rename/plan/metadata card plus its delete danger zone — distinct from
  * `/settings` (account settings, Kratos-backed) since a workspace and a user
@@ -98,6 +114,11 @@ function WorkspaceSettingsPage() {
   // While the workspace loads, the rail lists the sections the skeleton draws.
   const pending = !currentWorkspace && loading;
   const skeleton = useWorkspaceSettingsSkeletonSections();
+  useScrollToHashedCard(
+    "/workspace/settings",
+    Boolean(currentWorkspace),
+    WORKSPACE_SETTINGS_HASH_ALIASES,
+  );
 
   // A plan-gated card's Change plan opens Render's plan page on the plan that
   // allows it, and comes back here (Render's

@@ -1,4 +1,5 @@
-import { getRouteApi } from "@tanstack/react-router";
+import { useLayoutEffect } from "react";
+import { getRouteApi, useLocation, useNavigate } from "@tanstack/react-router";
 import { useOryFlow } from "@/common/hooks/use-ory-flow";
 import { useScrollToHashedCard } from "@/common/hooks/use-scroll-to-hashed-card";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
@@ -37,7 +38,25 @@ export default function SettingsPage() {
   const search = settingsRoute.useSearch();
   const flow = useOryFlow("settings", search.flow);
   const { t } = useTranslations();
-  useScrollToHashedCard("/settings", true, ACCOUNT_HASH_ALIASES);
+  const navigate = useNavigate();
+  const hash = useLocation({ select: (location) => location.hash });
+  // Render links `/u/settings#build-pipeline` and `/u/<id>/settings#build-pipeline`;
+  // on a full load the fragment never reaches SSR, so `u.$` redirects to
+  // `/settings` and the browser re-attaches `#build-pipeline` here (w3/147).
+  const movedToBuildPipeline = hash === "build-pipeline";
+  useLayoutEffect(() => {
+    if (!movedToBuildPipeline) return;
+    void navigate({
+      to: "/workspace/settings",
+      hash: "build-pipeline",
+      replace: true,
+    });
+  }, [movedToBuildPipeline, navigate]);
+  useScrollToHashedCard(
+    "/settings",
+    !movedToBuildPipeline,
+    ACCOUNT_HASH_ALIASES,
+  );
 
   return (
     <DashboardLayout>

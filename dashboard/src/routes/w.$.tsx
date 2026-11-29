@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
 import {
+  preserveSuffix,
   redirectPreservingSuffix,
   splatParts,
 } from "@/common/lib/render-alias";
@@ -94,22 +95,31 @@ function WorkspaceAliasPage() {
   const isMember = workspaces.some((w) => w.id === teaId);
   const planPage = planPageFor(sub, page);
   const search = useRouterState({ select: (s) => s.location.search });
+  const href = useRouterState({ select: (s) => s.location.href });
+  const hash = useRouterState({ select: (s) => s.location.hash });
 
   useEffect(() => {
     if (loading || !isMember) return;
     if (teaId !== currentWorkspaceId) setCurrentWorkspaceId(teaId);
     if (planPage) {
-      // The plan page keeps its query, and returns to Billing when it names
-      // no `next`, as Render's `/w/<id>/billing/update-plan` does.
+      // The plan page keeps its query and hash, and returns to Billing when it
+      // names no `next`, as Render's `/w/<id>/billing/update-plan` does.
       void navigate({
         to: planPage,
         search: validateUpdatePlanSearch(search),
+        hash: hash || undefined,
         state: AFTER_PLAN_UPDATE_BILLING,
         replace: true,
       });
       return;
     }
-    void navigate({ to: landingFor(sub), replace: true });
+    // Keep the incoming query and hash as `/w/settings` does (w3/147), so
+    // `/w/<tea-id>/settings#team-members` and `/w/<tea-id>/billing#free-usage`
+    // reach their section after the workspace switch.
+    void navigate({
+      href: preserveSuffix(landingFor(sub), href),
+      replace: true,
+    });
   }, [
     loading,
     isMember,
@@ -117,6 +127,8 @@ function WorkspaceAliasPage() {
     sub,
     planPage,
     search,
+    href,
+    hash,
     currentWorkspaceId,
     setCurrentWorkspaceId,
     navigate,
