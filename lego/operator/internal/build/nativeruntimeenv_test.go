@@ -111,6 +111,7 @@ const nativeBuildRun = "\nRUN --mount=type=secret,id=render-env"
 // no other runtime gets it.
 func TestNativeBuildDefaultsPrecedeTheBuild(t *testing.T) {
 	for _, tc := range []struct{ runtime, versionEnv, versionFile, want, name string }{
+		{nativeNodeRuntime, "NODE_VERSION", "", "ENV PATH=/opt/render/project/src/node_modules/.bin:$PATH\n", "node_modules/.bin"},
 		{"elixir", "ELIXIR_VERSION", "", "ENV MIX_ENV=prod\n", "MIX_ENV"},
 		{nativePythonRuntime, "PYTHON_VERSION", "", `ENV GUNICORN_CMD_ARGS="--preload --access-logfile - --bind=0.0.0.0:10000"` + "\n", "GUNICORN_CMD_ARGS"},
 		{nativePythonRuntime, "PYTHON_VERSION", "", `ENV FORWARDED_ALLOW_IPS="*"` + "\n", "FORWARDED_ALLOW_IPS"},
@@ -774,4 +775,73 @@ func TestNativeRuntimeDefaultsFromRendersTable(t *testing.T) {
 			}
 		}
 	}
+}
+
+// w6/187: Render puts /opt/render/project/src/node_modules/.bin on PATH for
+// native Node services (build and start, even with a root directory) and
+// static sites, so bare package binaries (`blitz`, `gatsby`) resolve without a
+// package-manager wrapper. Default static sites resolve to nativeNodeRuntime
+// and inherit the same line; the line stays before the build RUN and is never
+// overwritten afterwards, so build, pre-deploy and start all see it.
+func TestNativeNodePathIncludesLocalBin(t *testing.T) {
+	const want = "ENV PATH=/opt/render/project/src/node_modules/.bin:$PATH\n"
+	cases := map[string]Options{
+		"node":         nativeOptions(),
+		"node-rootdir": func() Options { o := nativeOptions(); o.RootDir = "apps/web"; return o }(),
+		"static":       func() Options { o := nativeOptions(); o.StaticSite, o.Runtime, o.StartCommand = true, "", ""; return o }(),
+	}
+	for name, o := range cases {
+		t.Run(name, func(t *testing.T) {
+			df := nativeDockerfile(o)
+			at := strings.Index(df, "\n"+want)
+			build := strings.Index(df, nativeBuildRun)
+			if strings.Count(df, want) != 1 || at < 0 || at > build {
+				t.Fatalf("%s: want %q once before build RUN:\n%s", name, want, df)
+			}
+			if strings.Contains(df[build:], "ENV PATH=") {
+				t.Fatalf("%s: PATH is overwritten after the build RUN:\n%s", name, df)
+			}
+		})
+	}
+}
+
+// TestNativeNodeImageRunsLocalBinByName is w6/187's execution regression gate:
+// a Node service whose build, pre-deploy and start commands invoke a package's
+// binary in node_modules/.bin by bare name (as Render's deploy-blitz and
+// deploy-gatsby guides do) builds and runs cleanly, a default static site
+// resolves its local binary the same way, and an explicit service PATH still
+// overrides the image default. Opt-in: needs Docker.
+func TestNativeNodeImageRunsLocalBinByName(t *testing.T) {
+	if os.Getenv("BEX_BUILDKIT_INTEGRATION") == "" {
+		t.Skip("set BEX_BUILDKIT_INTEGRATION=1 to build and run the generated image")
+	}
+	t.Run("node service build pre-deploy and start", func(t *testing.T) {
+		o := nativeOptions()
+		o.BuildEnv = nil
+		o.BuildCommand = `mkdir -p node_modules/.bin && printf '#!/bin/sh\necho "local-bin:$1"\n' > node_modules/.bin/blitz-fixture && chmod +x node_modules/.bin/blitz-fixture && blitz-fixture build > built.txt`
+		o.StartCommand = `printf 'built=%s start=%s\n' "$(cat built.txt)" "$(blitz-fixture start)"`
+		tag := buildResolvedImage(t, o, nil, nil, fmt.Sprintf("bex-native-node-bin-it:%d", os.Getpid()))
+		out, err := exec.Command("docker", "run", "--rm", "--network", "none", tag).CombinedOutput()
+		if want := "built=local-bin:build start=local-bin:start"; err != nil || !strings.Contains(string(out), want) {
+			t.Fatalf("start run = %v\n%s; want %q", err, out, want)
+		}
+		preDeploy, err := exec.Command("docker", "run", "--rm", "--network", "none", tag, "/bin/bash", "-c", "blitz-fixture predeploy").CombinedOutput()
+		if want := "local-bin:predeploy"; err != nil || !strings.Contains(string(preDeploy), want) {
+			t.Fatalf("pre-deploy run = %v\n%s; want %q", err, preDeploy, want)
+		}
+		override, err := exec.Command("docker", "run", "--rm", "--network", "none", "-e", "PATH=/usr/local/bin:/usr/bin:/bin", tag, "/bin/bash", "-c", "command -v blitz-fixture || echo overridden").CombinedOutput()
+		if err != nil || !strings.Contains(string(override), "overridden") {
+			t.Fatalf("explicit PATH override = %v\n%s; want service PATH to win", err, override)
+		}
+	})
+	t.Run("static site build", func(t *testing.T) {
+		o := nativeOptions()
+		o.StaticSite, o.Runtime, o.StartCommand, o.BuildEnv = true, "", "", nil
+		o.BuildCommand = `mkdir -p node_modules/.bin public && printf '#!/bin/sh\necho "static-built"\n' > node_modules/.bin/gatsby-fixture && chmod +x node_modules/.bin/gatsby-fixture && gatsby-fixture > public/index.html`
+		tag := buildResolvedImage(t, o, nil, nil, fmt.Sprintf("bex-native-static-bin-it:%d", os.Getpid()))
+		out, err := exec.Command("docker", "run", "--rm", "--network", "none", "--entrypoint", "/bin/cat", tag, "/opt/render/project/src/public/index.html").CombinedOutput()
+		if err != nil || string(out) != "static-built\n" {
+			t.Fatalf("static publish file = %v %q; want %q", err, out, "static-built\n")
+		}
+	})
 }

@@ -153,6 +153,9 @@ func nativeInitQualificationExpect(choices []NativeChoice, arch, run string, sta
 		if _, duplicate := environment[key]; !valid || !nativeImageEnvName.MatchString(key) || duplicate {
 			return nativeInitQualificationExpected{}, fmt.Errorf("invalid selected Node primary ENV")
 		}
+		if key == "PATH" {
+			value = nativeNodeBin + ":" + value
+		}
 		environment[key] = value
 	}
 	node := environment["NODE_VERSION"]

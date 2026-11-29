@@ -619,6 +619,13 @@ const nativeXDGCacheMount = " --mount=type=cache,id=" + nativeXDGCacheID + ",tar
 // site-packages (w6/m558).
 const nativePythonVenv = NativeWorkdir + "/.venv"
 
+// nativeNodeBin is the project's local Node binary directory on Render's PATH
+// for native Node services (build and runtime, even with a root directory) and
+// static sites (measured live on render.com 2026-11-29, w6/187), so bare
+// package binaries like `blitz` or `gatsby` resolve in build, pre-deploy and
+// start commands without a package-manager wrapper.
+const nativeNodeBin = NativeWorkdir + "/node_modules/.bin"
+
 // NativeWorkdir is where Render keeps a native service's source
 // (render.com/docs/disks): every runtime but Go works in it, or in the root
 // directory under it.
@@ -857,11 +864,16 @@ func gitHostPath(repo string) (host, repoPath string, ok bool) {
 // install into an active virtualenv, so a build command's packages land there
 // and its commands resolve from there. A build that keeps its dependency
 // directories also records the virtualenv as made (nativeDepsRecord), so the
-// next build's seed can put the kept one in its place (w9/127). One is left
-// out, with its own follow-up: NODE_MODULES_CACHE (would have to turn the
-// dependency cache off when false).
+// next build's seed can put the kept one in its place (w9/127). Node puts
+// /opt/render/project/src/node_modules/.bin on PATH for build, pre-deploy and
+// start commands (and default static-site builds, whose nativeRuntime is node),
+// matching Render's measured PATH (w6/187). One is left out, with its own
+// follow-up: NODE_MODULES_CACHE (would have to turn the dependency cache off
+// when false).
 func nativeBuildDefaults(o Options) string {
 	switch nativeRuntime(o) {
+	case nativeNodeRuntime:
+		return "ENV PATH=" + nativeNodeBin + ":$PATH\n"
 	case "elixir":
 		return "ENV MIX_ENV=prod\nENV RELEASE_DISTRIBUTION=name\n"
 	case "go":

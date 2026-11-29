@@ -407,7 +407,7 @@ func TestCommonNodeDonorMatchesDatedPrimaryRecipe(t *testing.T) {
 	must(t, err)
 	executed, overlay, err := commonNodeQualificationRecipe(string(canonical), node)
 	must(t, err)
-	const admitted = "3a6da825db2d7b834adcbd42a115309396aa7125bc5f183a3ac7a10d4020df85"
+	const admitted = "6fde201ac543de6965c1b4ff0ebc0f922d2e971465d7d434db4632ccc84133c7"
 	if overlay || executed != string(canonical) || fmt.Sprintf("%x", sha256.Sum256(canonical)) != admitted {
 		t.Fatalf("donor branch changed the admitted primary canonical recipe (sha256 %x) or acquired an overlay (%v)", sha256.Sum256(canonical), overlay)
 	}
