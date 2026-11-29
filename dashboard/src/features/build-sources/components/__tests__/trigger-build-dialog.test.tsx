@@ -46,6 +46,7 @@ const GIT_SOURCE: BuildSourceView = {
     { id: "srv-1", name: "api-web" },
     { id: "srv-2", name: "jobs-worker" },
   ],
+  latestBuild: null,
   createdAt: "2026-11-23T00:00:00Z",
   updatedAt: "2026-11-24T00:00:00Z",
   cursor: "bds-git-1",

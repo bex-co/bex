@@ -48,13 +48,31 @@ type buildSourceStore struct {
 	carriers int
 	// failLinkCall fails the nth SetAppBuildSource call (1-based; 0 never),
 	// as a transient store error would.
-	failLinkCall int
-	linkCalls    int
-	projectReads int
+	failLinkCall       int
+	linkCalls          int
+	projectReads       int
+	latestDeploys      map[string]store.Deploy
+	latestDeploysCalls int
 }
 
 func newBuildSourceStore() *buildSourceStore {
-	return &buildSourceStore{recordingStore: &recordingStore{}, rows: map[string]store.App{}, links: map[string][]store.App{}}
+	return &buildSourceStore{
+		recordingStore: &recordingStore{},
+		rows:           map[string]store.App{},
+		links:          map[string][]store.App{},
+		latestDeploys:  map[string]store.Deploy{},
+	}
+}
+
+func (b *buildSourceStore) LatestDeploysByApp(_ context.Context, appIDs []string) (map[string]store.Deploy, error) {
+	b.latestDeploysCalls++
+	out := make(map[string]store.Deploy, len(appIDs))
+	for _, id := range appIDs {
+		if d, ok := b.latestDeploys[id]; ok {
+			out[id] = d
+		}
+	}
+	return out, nil
 }
 
 // CreateApp follows PGStore: a carrier keeps its minted id, any other row

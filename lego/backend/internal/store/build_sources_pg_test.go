@@ -165,6 +165,24 @@ func TestBuildSourceCarrierRowsPG(t *testing.T) {
 	if d, err := st.GetDeploy(ctx, web.ID, web.FirstDeployID); err != nil || d.BuildID != "" {
 		t.Fatalf("an unbuilt deploy's build = %q, %v; want none", d.BuildID, err)
 	}
+	// LatestDeploysByApp returns each requested app's newest deploy in one query.
+	emptyLatest, err := st.LatestDeploysByApp(ctx, nil)
+	if err != nil || len(emptyLatest) != 0 {
+		t.Fatalf("LatestDeploysByApp(nil) = %+v, %v; want empty", emptyLatest, err)
+	}
+	latest, err := st.LatestDeploysByApp(ctx, []string{web.ID, carrier.ID, "bds-missing"})
+	if err != nil {
+		t.Fatalf("LatestDeploysByApp: %v", err)
+	}
+	if latest[web.ID].ID != shipped.ID {
+		t.Errorf("LatestDeploysByApp[web] = %q, want newest deploy %q", latest[web.ID].ID, shipped.ID)
+	}
+	if latest[carrier.ID].ID != carrier.FirstDeployID {
+		t.Errorf("LatestDeploysByApp[carrier] = %q, want %q", latest[carrier.ID].ID, carrier.FirstDeployID)
+	}
+	if _, ok := latest["bds-missing"]; ok {
+		t.Errorf("LatestDeploysByApp included unknown app: %+v", latest["bds-missing"])
+	}
 	// A deploy selects the source's next build on the linked row only.
 	if err := st.SetAppBuildSourceImage(ctx, api.ID, carrier.ID, "zot/src@sha256:next"); err != nil {
 		t.Fatal(err)

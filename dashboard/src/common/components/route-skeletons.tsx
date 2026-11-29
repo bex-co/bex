@@ -1312,8 +1312,8 @@ export function BlueprintResourceTableFrame({ rows }: { rows: number }) {
 }
 
 /**
- * A Blueprint's Build Sources table while it loads (w3/m680): its columns,
- * one project's row and the build sources' rows under it.
+ * A Blueprint's Build Sources table while it loads (w3/m680, w3/142): its four
+ * columns, one collapsible project row and the build sources' rows under it.
  */
 export function BlueprintBuildSourcesFrame({ rows }: { rows: number }) {
   const { t } = useTranslations();
@@ -1323,7 +1323,10 @@ export function BlueprintBuildSourcesFrame({ rows }: { rows: number }) {
         <TableHeader>
           <TableRow>
             <TableHead>{t("blueprints.colBuildSourceName")}</TableHead>
-            <TableHead>{t("buildSources.colSource")}</TableHead>
+            <TableHead>{t("blueprints.colBuildSourceLatestBuild")}</TableHead>
+            <TableHead className="hidden md:table-cell">
+              {t("buildSources.colSource")}
+            </TableHead>
             <TableHead className="hidden sm:table-cell">
               {t("buildSources.colUpdated")}
             </TableHead>
@@ -1331,8 +1334,9 @@ export function BlueprintBuildSourcesFrame({ rows }: { rows: number }) {
         </TableHeader>
         <TableBody>
           <TableRow>
-            <TableCell colSpan={3}>
+            <TableCell colSpan={4}>
               <span className="flex h-5 items-center gap-2">
+                <Skeleton className="size-4" />
                 <Skeleton className="size-4" />
                 <Skeleton className="h-4 w-24" />
               </span>
@@ -1347,6 +1351,12 @@ export function BlueprintBuildSourcesFrame({ rows }: { rows: number }) {
                 </span>
               </TableCell>
               <TableCell>
+                <span className="flex min-h-[22px] items-center gap-1.5">
+                  <Skeleton className="size-4 rounded-full" />
+                  <Skeleton className="h-4 w-28" />
+                </span>
+              </TableCell>
+              <TableCell className="hidden md:table-cell">
                 <Skeleton className="h-4 w-40" />
               </TableCell>
               <TableCell className="hidden sm:table-cell">

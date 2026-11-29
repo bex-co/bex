@@ -798,6 +798,11 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "A Blueprint's Resources page: the Build Sources table's name column, Render's 'Build Source Name' (w3/m680)",
   },
+  "blueprints.colBuildSourceLatestBuild": {
+    message: "Latest build",
+    description:
+      "A Blueprint's Resources page: the Build Sources table's latest build column, Render's 'Latest build' (w3/142)",
+  },
   "blueprints.buildSourceUnlinked": {
     message: "Unlinked",
     description:

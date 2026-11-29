@@ -105,6 +105,17 @@ type BuildSourceServiceLink struct {
 	Name string `json:"name"`
 }
 
+// BuildSourceLatestBuild is a build source's newest build, returned on GraphQL
+// BuildSource.latestBuild so a table of build sources renders each source's
+// latest build state, id and timestamp in one read (w3/142). REST and MCP omit
+// it because Render's public REST BuildSource object carries none.
+type BuildSourceLatestBuild struct {
+	ID        string
+	Status    string
+	CreatedAt string
+	UpdatedAt string
+}
+
 // BuildSourceView is Render's build source object.
 type BuildSourceView struct {
 	ID           string                   `json:"id"`
@@ -116,6 +127,7 @@ type BuildSourceView struct {
 	CreatedAt    string                   `json:"createdAt"`
 	UpdatedAt    string                   `json:"updatedAt"`
 	ServiceLinks []BuildSourceServiceLink `json:"serviceLinks"`
+	LatestBuild  *BuildSourceLatestBuild  `json:"-"`
 }
 
 // CreateBuildSourceRequest is Render's create-build-source body.
@@ -530,18 +542,36 @@ func (s *Service) ListBuildSources(ctx context.Context, ownerID string, f BuildS
 	if err := s.ListByTenant(ctx, &list, tenantID); err != nil {
 		return nil, err
 	}
+	var carriers []*appv1alpha1.App
 	var views []BuildSourceView
 	for i := range list.Items {
 		a := &list.Items[i]
 		if !core.IsBuildSource(a) || core.NotFoundIfDeleting(a) != nil {
 			continue
 		}
-		v, err := s.buildSourceView(ctx, a)
+		v, err := s.buildSourceViewBase(ctx, a)
 		if err != nil {
 			return nil, err
 		}
 		if buildSourceMatches(v, f) {
+			carriers = append(carriers, a)
 			views = append(views, v)
+		}
+	}
+	if len(views) == 0 {
+		return views, nil
+	}
+	appIDs := make([]string, len(views))
+	for i, v := range views {
+		appIDs[i] = v.ID
+	}
+	latest, err := s.latestDeploysByApp(ctx, appIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i, a := range carriers {
+		if d, ok := latest[views[i].ID]; ok {
+			views[i].LatestBuild = buildSourceLatestBuild(a, d)
 		}
 	}
 	return views, nil
@@ -566,8 +596,26 @@ func buildSourceMatches(v BuildSourceView, f BuildSourceFilter) bool {
 	return true
 }
 
-// buildSourceView renders a carrier as Render's build source object.
+// buildSourceView renders a carrier as Render's build source object, including
+// its latest build for GraphQL reads.
 func (s *Service) buildSourceView(ctx context.Context, a *appv1alpha1.App) (BuildSourceView, error) {
+	out, err := s.buildSourceViewBase(ctx, a)
+	if err != nil {
+		return BuildSourceView{}, err
+	}
+	latest, err := s.latestDeploysByApp(ctx, []string{out.ID})
+	if err != nil {
+		return BuildSourceView{}, err
+	}
+	if d, ok := latest[out.ID]; ok {
+		out.LatestBuild = buildSourceLatestBuild(a, d)
+	}
+	return out, nil
+}
+
+// buildSourceViewBase renders a carrier without loading its latest build so
+// ListBuildSources can batch that lookup across all matching carriers in one query.
+func (s *Service) buildSourceViewBase(ctx context.Context, a *appv1alpha1.App) (BuildSourceView, error) {
 	v := s.view(a)
 	out := BuildSourceView{
 		ID: v.ID, Name: buildSourceName(a), OwnerID: v.OwnerID,
@@ -599,6 +647,66 @@ func (s *Service) buildSourceView(ctx context.Context, a *appv1alpha1.App) (Buil
 		out.ServiceLinks = append(out.ServiceLinks, BuildSourceServiceLink{ID: l.ID, Name: cmp.Or(l.DisplayName, l.Name)})
 	}
 	return out, nil
+}
+
+// latestDeploysByApp loads the newest deploy row per app in appIDs, using
+// PGStore's single-query batch read when available and falling back to
+// per-app ListDeploys(Limit: 1) for minimal test doubles.
+func (s *Service) latestDeploysByApp(ctx context.Context, appIDs []string) (map[string]store.Deploy, error) {
+	if s.Store == nil || len(appIDs) == 0 {
+		return nil, nil
+	}
+	if batch, ok := s.Store.(interface {
+		LatestDeploysByApp(context.Context, []string) (map[string]store.Deploy, error)
+	}); ok {
+		return batch.LatestDeploysByApp(ctx, appIDs)
+	}
+	lister, ok := s.Store.(interface {
+		ListDeploys(context.Context, string, store.DeployFilter) ([]store.Deploy, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	out := make(map[string]store.Deploy, len(appIDs))
+	for _, id := range appIDs {
+		rows, err := lister.ListDeploys(ctx, id, store.DeployFilter{Limit: 1})
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) > 0 {
+			out[id] = rows[0]
+		}
+	}
+	return out, nil
+}
+
+func buildSourceLatestBuild(a *appv1alpha1.App, d store.Deploy) *BuildSourceLatestBuild {
+	if d.ID == "" {
+		return nil
+	}
+	buildID, ok := ids.Rekind(ids.Build, d.ID)
+	if !ok {
+		return nil
+	}
+	status := store.BuildRunStatus(d.Status)
+	if a.Spec.Repo == "" {
+		status = store.BuildRunSucceeded
+	}
+	createdAt := ""
+	if !d.CreatedAt.IsZero() {
+		createdAt = d.CreatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	updated := cmp.Or(d.UpdatedAt, d.CreatedAt)
+	updatedAt := ""
+	if !updated.IsZero() {
+		updatedAt = updated.UTC().Format(time.RFC3339Nano)
+	}
+	return &BuildSourceLatestBuild{
+		ID:        buildID,
+		Status:    status,
+		CreatedAt: createdAt,
+		UpdatedAt: updatedAt,
+	}
 }
 
 // UpdateBuildSource is Render's update: each top-level field is a true patch,

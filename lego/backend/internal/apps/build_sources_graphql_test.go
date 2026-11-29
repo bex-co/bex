@@ -22,12 +22,15 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -561,5 +564,105 @@ func TestBuildSourceMCPCreateTools(t *testing.T) {
 				t.Errorf("%s error = %q, want substring %q", tc.tool, text, tc.wantSub)
 			}
 		})
+	}
+}
+
+// w3/142: GraphQL BuildSource.latestBuild returns each build source's newest
+// build in one batch store read, while REST and MCP JSON serialization omit it.
+func TestBuildSourceGraphQLLatestBuild(t *testing.T) {
+	svc, st, ctx := newBuildSourceService(t)
+	gitSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a", Name: "Mono",
+		Git: &BuildSourceGit{RepoURL: "https://github.com/acme/mono", Branch: "main", Runtime: "node", BuildCommand: "npm ci"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a", Name: "Base",
+		Image: &BuildSourceImage{ImageURL: "docker.io/acme/base:1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptySrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a", Name: "Unbuilt",
+		Git: &BuildSourceGit{RepoURL: "https://github.com/acme/empty", Branch: "main", Runtime: "node", BuildCommand: "npm ci"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gitDepID := ids.New(ids.Deploy)
+	imgDepID := ids.New(ids.Deploy)
+	gitBuildID, _ := ids.Rekind(ids.Build, gitDepID)
+	imgBuildID, _ := ids.Rekind(ids.Build, imgDepID)
+	t1 := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 11, 28, 10, 5, 0, 0, time.UTC)
+	st.latestDeploys[gitSrc.ID] = store.Deploy{
+		ID: gitDepID, AppID: gitSrc.ID, Status: store.DeployBuildInProgress,
+		CreatedAt: t1, UpdatedAt: t2,
+	}
+	st.latestDeploys[imgSrc.ID] = store.Deploy{
+		ID: imgDepID, AppID: imgSrc.ID, Status: store.DeployCreated,
+		CreatedAt: t1, UpdatedAt: t1,
+	}
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(q string) map[string]any {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: q})
+		if res.HasErrors() {
+			t.Fatalf("%s: %v", q, res.Errors)
+		}
+		return res.Data.(map[string]any)
+	}
+
+	st.latestDeploysCalls = 0
+	rows := do(`{ buildSources(ownerId:"tea-a") { id name latestBuild { id status createdAt updatedAt } } }`)["buildSources"].([]any)
+	if st.latestDeploysCalls != 1 {
+		t.Fatalf("LatestDeploysByApp calls = %d, want 1 batch read for all %d build sources", st.latestDeploysCalls, len(rows))
+	}
+	byID := map[string]map[string]any{}
+	for _, raw := range rows {
+		m := raw.(map[string]any)
+		byID[m["id"].(string)] = m
+	}
+
+	gotGit, ok := byID[gitSrc.ID]["latestBuild"].(map[string]any)
+	if !ok || gotGit["id"] != gitBuildID || gotGit["status"] != store.BuildRunInProgress ||
+		gotGit["createdAt"] != t1.Format(time.RFC3339Nano) || gotGit["updatedAt"] != t2.Format(time.RFC3339Nano) {
+		t.Fatalf("git latestBuild = %#v, want id=%s status=%s", byID[gitSrc.ID]["latestBuild"], gitBuildID, store.BuildRunInProgress)
+	}
+	gotImg, ok := byID[imgSrc.ID]["latestBuild"].(map[string]any)
+	if !ok || gotImg["id"] != imgBuildID || gotImg["status"] != store.BuildRunSucceeded {
+		t.Fatalf("image latestBuild = %#v, want id=%s status=%s", byID[imgSrc.ID]["latestBuild"], imgBuildID, store.BuildRunSucceeded)
+	}
+	if byID[emptySrc.ID]["latestBuild"] != nil {
+		t.Fatalf("unbuilt latestBuild = %#v, want nil", byID[emptySrc.ID]["latestBuild"])
+	}
+
+	// Single read carries latestBuild too.
+	single := do(`{ buildSource(id:"` + gitSrc.ID + `") { id latestBuild { id status } } }`)["buildSource"].(map[string]any)
+	if lb, ok := single["latestBuild"].(map[string]any); !ok || lb["id"] != gitBuildID || lb["status"] != store.BuildRunInProgress {
+		t.Fatalf("buildSource latestBuild = %#v, want id=%s", single["latestBuild"], gitBuildID)
+	}
+
+	// REST / MCP JSON serialization omits latestBuild (Render's public REST BuildSource has none).
+	view, err := svc.GetBuildSource(ctx, gitSrc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawJSON, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawJSON), "latestBuild") {
+		t.Fatalf("BuildSourceView JSON leaked latestBuild: %s", rawJSON)
 	}
 }

@@ -1191,6 +1191,7 @@ type BuildSource {
   git: BuildSourceGit
   id: String
   image: BuildSourceImage
+  latestBuild: BuildSourceLatestBuild
   name: String
   ownerId: String
   projectId: String
@@ -1235,6 +1236,13 @@ input BuildSourceImageInput {
   imageUrl: String
   ownerId: String
   registryCredentialId: String
+}
+
+type BuildSourceLatestBuild {
+  createdAt: String
+  id: String
+  status: String
+  updatedAt: String
 }
 
 type BuildSourceServiceLink {

@@ -201,6 +201,7 @@ const GIT_SOURCE: BuildSourceView = {
   },
   image: null,
   serviceLinks: [{ id: "srv-linked", name: "api-web" }],
+  latestBuild: null,
   createdAt: "2026-11-23T00:00:00Z",
   updatedAt: "2026-11-24T00:00:00Z",
   cursor: "bds-git-1",

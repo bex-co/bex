@@ -749,6 +749,11 @@ const zhBlueprints: Record<string, TranslationEntry> = {
     description:
       "A Blueprint's Resources page: the Build Sources table's name column, Render's 'Build Source Name' (w3/m680)",
   },
+  "blueprints.colBuildSourceLatestBuild": {
+    message: "最新构建",
+    description:
+      "A Blueprint's Resources page: the Build Sources table's latest build column, Render's 'Latest build' (w3/142)",
+  },
   "blueprints.buildSourceUnlinked": {
     message: "未关联",
     description:

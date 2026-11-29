@@ -35,6 +35,15 @@ export interface BuildSourceServiceLinkView {
   name: string;
 }
 
+/** Newest build of a Build Source, returned inline on GraphQL BuildSource (w3/142). */
+export interface BuildSourceLatestBuildView {
+  id: string;
+  /** Render buildRun.status: created | inProgress | succeeded | failed | canceled. */
+  status: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
 /** Normalized workspace Build Source (ADR097, Render BuildSource object). */
 export interface BuildSourceView {
   id: string;
@@ -45,6 +54,7 @@ export interface BuildSourceView {
   git: BuildSourceGitView | null;
   image: BuildSourceImageView | null;
   serviceLinks: BuildSourceServiceLinkView[];
+  latestBuild: BuildSourceLatestBuildView | null;
   createdAt: string | null;
   updatedAt: string | null;
   cursor: string;
@@ -130,6 +140,14 @@ export function mapBuildSource(
   const serviceLinks = (raw.serviceLinks ?? []).flatMap((link) =>
     link?.id ? [{ id: link.id, name: link.name ?? link.id }] : [],
   );
+  const latestBuild = raw.latestBuild?.id
+    ? {
+        id: raw.latestBuild.id,
+        status: raw.latestBuild.status ?? "",
+        createdAt: raw.latestBuild.createdAt ?? null,
+        updatedAt: raw.latestBuild.updatedAt ?? null,
+      }
+    : null;
 
   return {
     id: raw.id,
@@ -140,6 +158,7 @@ export function mapBuildSource(
     git,
     image,
     serviceLinks,
+    latestBuild,
     createdAt: raw.createdAt ?? null,
     updatedAt: raw.updatedAt ?? null,
     cursor: raw.cursor ?? raw.id,

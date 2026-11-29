@@ -72,6 +72,16 @@ var buildSourceServiceLinkGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+var buildSourceLatestBuildGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "BuildSourceLatestBuild",
+	Fields: graphql.Fields{
+		"id":        gqlutil.StrField(func(b *BuildSourceLatestBuild) any { return b.ID }),
+		"status":    gqlutil.StrField(func(b *BuildSourceLatestBuild) any { return b.Status }),
+		"createdAt": gqlutil.StrField(func(b *BuildSourceLatestBuild) any { return b.CreatedAt }),
+		"updatedAt": gqlutil.StrField(func(b *BuildSourceLatestBuild) any { return b.UpdatedAt }),
+	},
+})
+
 var buildSourceGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "BuildSource",
 	Fields: graphql.Fields{
@@ -82,6 +92,12 @@ var buildSourceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"git":          gqlutil.Typed(buildSourceGitGQLType, func(b BuildSourceView) any { return b.Git }),
 		"image":        gqlutil.Typed(buildSourceImageGQLType, func(b BuildSourceView) any { return b.Image }),
 		"serviceLinks": gqlutil.Typed(graphql.NewList(buildSourceServiceLinkGQLType), func(b BuildSourceView) any { return b.ServiceLinks }),
+		"latestBuild": gqlutil.Typed(buildSourceLatestBuildGQLType, func(b BuildSourceView) any {
+			if b.LatestBuild == nil {
+				return nil
+			}
+			return b.LatestBuild
+		}),
 		"envVar": &graphql.Field{
 			Type: envVarGQLType,
 			Args: graphql.FieldConfigArgument{

@@ -749,6 +749,12 @@ describe("a Blueprint's Resources (w3/m680)", () => {
     name: string,
     projectId: string | null,
     serviceLinks: string[],
+    latestBuild: {
+      id: string;
+      status: string;
+      createdAt: string;
+      updatedAt: string;
+    } | null = null,
   ) =>
     ({
       id,
@@ -758,6 +764,7 @@ describe("a Blueprint's Resources (w3/m680)", () => {
       git: null,
       image: { imageUrl: `docker.io/acme/${name}:latest` },
       serviceLinks: serviceLinks.map((link) => ({ id: link, name: link })),
+      latestBuild,
       updatedAt: "2026-11-02T00:00:00Z",
     }) as unknown as BuildSourceView;
   const shared = {
@@ -785,7 +792,12 @@ describe("a Blueprint's Resources (w3/m680)", () => {
     lists.databases = [db];
     lists.keyValues = [cache];
     lists.buildSources = [
-      image("bds-web", "web-image", "prj-1", ["srv-api"]),
+      image("bds-web", "web-image", "prj-1", ["srv-api"], {
+        id: "bld-web1",
+        status: "succeeded",
+        createdAt: "2026-11-28T10:00:00Z",
+        updatedAt: "2026-11-28T10:01:00Z",
+      }),
       image("bds-tools", "tools", null, []),
     ];
     lists.envGroups = [shared];
@@ -860,24 +872,30 @@ describe("a Blueprint's Resources (w3/m680)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("draws its build sources under Build Source Name, a row per project, the unused one Unlinked", async () => {
+  it("draws its build sources under Build Source Name and Latest build, a row per project, the unused one Unlinked", async () => {
     blueprintDetailState.blueprint = bp({ resources: managed.slice(3, 5) });
     renderDetailPage();
 
     expect(await tables()).toEqual([
       {
-        columns: ["Build Source Name", "Source", "Updated"],
+        columns: ["Build Source Name", "Latest build", "Source", "Updated"],
         rows: [
           "Ungrouped",
-          expect.stringMatching(/^toolsUnlinkeddocker\.io\/acme\/tools/),
+          expect.stringMatching(/^toolsUnlinked—docker\.io\/acme\/tools/),
           "shop",
-          expect.stringMatching(/^web-imagedocker\.io\/acme\/web-image/),
+          expect.stringMatching(
+            /^web-imageSucceededbld-web1docker\.io\/acme\/web-image/,
+          ),
         ],
       },
     ]);
     expect(screen.getByRole("link", { name: "web-image" })).toHaveAttribute(
       "href",
       "/build-sources/bds-web",
+    );
+    expect(screen.getByRole("link", { name: /bld-web1/ })).toHaveAttribute(
+      "href",
+      "/build-sources/bds-web/builds/bld-web1",
     );
   });
 
@@ -911,7 +929,7 @@ describe("a Blueprint's Resources (w3/m680)", () => {
 
     expect((await tables()).map((table) => table.columns[1] ?? "")).toEqual([
       "Name",
-      "Source",
+      "Latest build",
       "Environment",
     ]);
   });

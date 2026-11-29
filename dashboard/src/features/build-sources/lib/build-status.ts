@@ -45,6 +45,7 @@ export function buildStatusLabelKey(status: string): string {
       return "buildSources.buildStatusFailed";
     case "canceled":
       return "buildSources.buildStatusCanceled";
+    case "inProgress":
     case "in_progress":
     case "build_in_progress":
       return "buildSources.buildStatusInProgress";

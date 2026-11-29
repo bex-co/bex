@@ -31,6 +31,12 @@ fragment BuildSourceFields on BuildSource {
     id
     name
   }
+  latestBuild {
+    id
+    status
+    createdAt
+    updatedAt
+  }
 }
 
 fragment BuildSourceBuildFields on Build {

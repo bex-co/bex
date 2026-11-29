@@ -796,6 +796,11 @@ const deBlueprints: Record<string, TranslationEntry> = {
     description:
       "A Blueprint's Resources page: the Build Sources table's name column, Render's 'Build Source Name' (w3/m680)",
   },
+  "blueprints.colBuildSourceLatestBuild": {
+    message: "Letzter Build",
+    description:
+      "A Blueprint's Resources page: the Build Sources table's latest build column, Render's 'Latest build' (w3/142)",
+  },
   "blueprints.buildSourceUnlinked": {
     message: "Nicht verknüpft",
     description:
