@@ -50,7 +50,7 @@ Total: **9 tasks, about 6h**.
 
 ## Record — 2026-11-27
 
-- **Shipped:** `9e9cb29f8f` (t001–t004: the plugin's redirect statuses, the unknown host's `404`, the static server's statuses, Render's captures, ADR018/ADR022/ADR029, and [w4/755](../../blocked/755.md) for the suspended answers).
+- **Shipped:** `9e9cb29f8f` (t001–t004: the plugin's redirect statuses, the unknown host's `404`, the static server's statuses, Render's captures, ADR018/ADR022/ADR029, and [w4/755](../../done/755.md) for the suspended answers).
 - **On production:** the Traefik pods run the new plugin since 12:26:07 UTC; the four first-party sites answered as before throughout; the unknown host shows item 2 (t005).
 - **Gate:** the operator image, which writes a static site's redirect spec and runs the static server, deploys with the next `chore(deploy): pin platform images to …` that carries `9e9cb29f8f` (`deploy.yml` deploys at most every 6 hours). Then t005 steps 3–4, t006 steps 1 and 3, and t009.
 
