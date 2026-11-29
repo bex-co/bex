@@ -484,6 +484,7 @@ func setupAppReconciler(
 		PlatformRegion:        controller.PlatformRenderRegion(os.Getenv("BEX_REGION")),
 		Runtime:               bexruntime.New(env.Or("BEX_OPENSANDBOX_URL", "http://127.0.0.1:8077")),
 		BaseDomain:            baseDomain,
+		APIPublicURL:          os.Getenv("BEX_API_PUBLIC_URL"),
 		ClusterIssuer:         env.Or("BEX_CLUSTER_ISSUER", "letsencrypt-staging"),
 		WildcardClusterIssuer: env.Or("BEX_WILDCARD_CLUSTER_ISSUER", ""),
 		SecondClusterIssuer:   os.Getenv("BEX_SECOND_CLUSTER_ISSUER"),

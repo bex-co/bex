@@ -52,6 +52,24 @@ const (
 	WebConcurrency   = "RENDER_WEB_CONCURRENCY"
 )
 
+// APIURL is the bex default pointing Render's webhook templates
+// (webhook-receiver, webhook-github-action, webhook-discord-bot) at this
+// platform's Render-compatible v1 API (w6/m720; ADR018, user sign-off
+// 2026-11-26). It is deliberately outside names/IsPlatformName: Render does not
+// set it, and a service's own RENDER_API_URL always wins.
+const APIURL = "RENDER_API_URL"
+
+// APIBaseURL formats a platform public API origin (e.g. "https://api.bex.co")
+// as the v1 API base URL ("https://api.bex.co/v1") injected into RENDER_API_URL.
+// Returns "" when origin is empty or whitespace.
+func APIBaseURL(origin string) string {
+	o := strings.TrimRight(strings.TrimSpace(origin), "/")
+	if o == "" {
+		return ""
+	}
+	return o + "/v1"
+}
+
 // LabelAppID is the label carrying a store-managed App's id: the same value
 // as the operator's labelAppID and bex-api's core.LabelAppID, neither of
 // which types can import.

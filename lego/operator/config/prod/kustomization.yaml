@@ -187,6 +187,20 @@ patches:
         value:
           name: BEX_IMAGE_REGISTRY_PROXY_URL
           value: http://bex-image-pull-proxy.bex-system.svc.cluster.local:3128
+      # w6/m720 (ADR018, user sign-off 2026-11-26): inject
+      # RENDER_API_URL=https://api.bex.co/v1 into every service's build,
+      # runtime, pre-deploy, cron and Shell environment unless the service sets
+      # RENDER_API_URL itself, so Render's webhook templates call bex-api
+      # unchanged instead of api.render.com. Matches bex-api's own
+      # BEX_API_PUBLIC_URL (scripts/gitops-validate.sh checks agreement).
+      # Existing Deployments adopt it lazily on their next deploy, restart or
+      # config change; turning it on rolls no service. Prod-only so local/dev-N
+      # stacks that do not set it add no variable. Rollback: remove this.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_API_PUBLIC_URL
+          value: https://api.bex.co
   # THE objectgw KILL SWITCH (docs/ADR112-object-storage.md D4,
   # docs/runbooks/objectgw-kill-switch.md). Argo CD syncs production from this
   # overlay with selfHeal, so a `kubectl scale` is reverted within minutes;

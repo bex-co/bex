@@ -316,3 +316,34 @@ func TestInvalidNameDebrisIsListedAndRemovable(t *testing.T) {
 		}
 	}
 }
+
+// w6/m720 (t004): RENDER_API_URL is an operator default like
+// RENDER_EXTERNAL_URL — absent from API/UI env lists when unset by the service,
+// and an ordinary read/write variable when the service sets its own value.
+func TestRenderAPIURLParityOnEnvVarSurfaces(t *testing.T) {
+	store := newFakeSecretStore()
+	svc := newService(store, sampleApp("web"))
+	ctx := context.Background()
+
+	list, err := svc.ListEnvVars(ctx, "web")
+	if err != nil {
+		t.Fatalf("ListEnvVars: %v", err)
+	}
+	for _, v := range list {
+		if v.Key == "RENDER_API_URL" || v.Key == "RENDER_EXTERNAL_URL" {
+			t.Fatalf("unset default %q must not appear on env-vars list: %+v", v.Key, list)
+		}
+	}
+
+	if _, err := svc.SetEnvVar(ctx, "web", "RENDER_API_URL", EnvVarWrite{Value: "https://custom.example/v1"}); err != nil {
+		t.Fatalf("SetEnvVar(RENDER_API_URL): %v", err)
+	}
+	got, err := svc.GetEnvVar(ctx, "web", "RENDER_API_URL")
+	if err != nil || got.Value != "https://custom.example/v1" {
+		t.Fatalf("GetEnvVar(RENDER_API_URL) = %+v, err=%v", got, err)
+	}
+	keys, err := svc.EnvVarKeys(ctx, "web")
+	if err != nil || len(keys) != 1 || keys[0].Key != "RENDER_API_URL" {
+		t.Fatalf("EnvVarKeys = %+v, err=%v", keys, err)
+	}
+}

@@ -1,17 +1,17 @@
 # w6 · m720 — Render's webhook templates call the API of the platform they run on: every service gets `RENDER_API_URL`
 
-**Worker:** worker6 **Goal:** every service's environment carries `RENDER_API_URL`, set to bex-api's public origin plus `/v1` (`https://api.bex.co/v1` on production), unless the service sets that key itself. Render's `webhook-receiver`, `webhook-github-action` and `webhook-discord-bot` templates read `process.env.RENDER_API_URL || "https://api.render.com/v1"`, so with this variable they call bex's API with the bex key they are given. **Status:** todo
+**Worker:** worker6 **Goal:** every service's environment carries `RENDER_API_URL`, set to bex-api's public origin plus `/v1` (`https://api.bex.co/v1` on production), unless the service sets that key itself. Render's `webhook-receiver`, `webhook-github-action` and `webhook-discord-bot` templates read `process.env.RENDER_API_URL || "https://api.render.com/v1"`, so with this variable they call bex's API with the bex key they are given. **Status:** todo (t001, t002, t004, t005, t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Record the user's decision and the templates' contract in ADR018](t001.md) | 30m | — |
-| t002 | [Put `RENDER_API_URL` in every service's environment, with the service's own value winning](t002.md) | 1h30m | t001 |
+| t001 | [Record the user's decision and the templates' contract in ADR018](done/t001.md) — **DONE** | 30m | — |
+| t002 | [Put `RENDER_API_URL` in every service's environment, with the service's own value winning](done/t002.md) — **DONE** | 1h30m | t001 |
 | t003 | [Production check: `webhook-receiver` logs a bex deploy it was sent](t003.md) | 1h | t002, w6/m654/t002 |
-| t004 | [Render parity](t004.md) | 20m | t003 |
-| t005 | [Simplify](t005.md) | 20m | t004 |
-| t006 | [Test coverage](t006.md) | 45m | t004 |
+| t004 | [Render parity](done/t004.md) — **DONE** | 20m | t003 |
+| t005 | [Simplify](done/t005.md) — **DONE** | 20m | t004 |
+| t006 | [Test coverage](done/t006.md) — **DONE** | 45m | t004 |
 | t007 | [Closeout](t007.md) | 10m | t005, t006 |
 
 ## Definition of done

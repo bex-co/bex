@@ -102,3 +102,20 @@ func TestPlanCPUsIsTheDecimalPlanQuantity(t *testing.T) {
 		t.Errorf("RENDER_CPU_COUNT for starter = %q, %v; want 0.5", got, ok)
 	}
 }
+
+func TestAPIBaseURLAndOverridableContract(t *testing.T) {
+	if IsPlatformName(APIURL) {
+		t.Fatalf("IsPlatformName(%q) = true, want false so a service's own value wins", APIURL)
+	}
+	for in, want := range map[string]string{
+		"https://api.bex.co":       "https://api.bex.co/v1",
+		"https://api.bex.co/":      "https://api.bex.co/v1",
+		"  https://api.bex.co/// ": "https://api.bex.co/v1",
+		"":                         "",
+		"   ":                      "",
+	} {
+		if got := APIBaseURL(in); got != want {
+			t.Errorf("APIBaseURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -151,6 +152,48 @@ func withBuildPlatformEnv(env []corev1.EnvVar, app *appv1alpha1.App, baseDomain 
 		}
 	}
 	return out
+}
+
+// renderAPIURLDefault is the RENDER_API_URL default for app
+// ("<BEX_API_PUBLIC_URL>/v1"), or "" when BEX_API_PUBLIC_URL is unset or the
+// service configures RENDER_API_URL itself (literal, SecretKeyRef, linked env
+// group, or its own env Secret — an explicit empty value included). Unlike
+// Render's documented platform variables, a service's own value always wins
+// (w6/m720; ADR018).
+func (r *AppReconciler) renderAPIURLDefault(ctx context.Context, app *appv1alpha1.App) (string, error) {
+	base := renderenv.APIBaseURL(r.APIPublicURL)
+	if base == "" {
+		return "", nil
+	}
+	_, set, err := r.configuredEnv(ctx, app, renderenv.APIURL)
+	if err != nil || set {
+		return "", err
+	}
+	return base, nil
+}
+
+// withRenderAPIURL inserts RENDER_API_URL just before PORT on runtime
+// containers (Deployment, CronJob, pre-deploy) when url is non-empty and env
+// does not already define it.
+func withRenderAPIURL(env []corev1.EnvVar, url string) []corev1.EnvVar {
+	if url == "" || hasEnvName(env, renderenv.APIURL) {
+		return env
+	}
+	return beforePort(env, corev1.EnvVar{Name: renderenv.APIURL, Value: execution.KubernetesLiteral(url)})
+}
+
+// withBuildRenderAPIURL appends RENDER_API_URL to a build's raw literal env
+// when url is non-empty and env does not already define it. Build inputs stay
+// unescaped (no KubernetesLiteral), matching withBuildPlatformEnv.
+func withBuildRenderAPIURL(env []corev1.EnvVar, url string) []corev1.EnvVar {
+	if url == "" || hasEnvName(env, renderenv.APIURL) {
+		return env
+	}
+	return append(env, corev1.EnvVar{Name: renderenv.APIURL, Value: url})
+}
+
+func hasEnvName(env []corev1.EnvVar, name string) bool {
+	return slices.ContainsFunc(env, func(e corev1.EnvVar) bool { return e.Name == name })
 }
 
 // reconcileDiscoveryService converges the headless Service whose DNS name

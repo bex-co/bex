@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/types/deploybudgets"
+	"github.com/bex-co/bex/lego/types/renderenv"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
@@ -196,6 +197,11 @@ type deploymentParams struct {
 	// servingPortEnv gives a native Python, Ruby or Rust service its
 	// runtime's port variable at the serving port (servingPortDefault).
 	servingPortEnv bool
+	// renderAPIURL is "<BEX_API_PUBLIC_URL>/v1" when the operator sets
+	// BEX_API_PUBLIC_URL and the service does not configure RENDER_API_URL
+	// itself (w6/m720; ADR018). Empty adds nothing. Adopted lazily on stored
+	// templates so turning it on rolls no service by itself.
+	renderAPIURL string
 	// userNamespaces is BEX_RENDER_V1_USER_NAMESPACES (appHostUsers).
 	userNamespaces bool
 	// platform carries the Render default variables' inputs that do not come
@@ -436,11 +442,13 @@ func containerLaunch(c *corev1.Container) launchMode {
 }
 
 // appContainerEnv is the app container's env: the user's literals, Render's
-// platform set, the WEB_CONCURRENCY and serving-port defaults, then PORT.
+// platform set, the WEB_CONCURRENCY, RENDER_API_URL and serving-port defaults,
+// then PORT.
 func appContainerEnv(app *appv1alpha1.App, p deploymentParams) []corev1.EnvVar {
 	in := p.platform
 	in.baseDomain = p.baseDomain
 	env := withWebConcurrency(withPlatformEnv(appEnv(app, p.port), platformEnv(app, in)), p.webConcurrency)
+	env = withRenderAPIURL(env, p.renderAPIURL)
 	return withServingPortDefault(env, app.Spec.Runtime, p.port, p.servingPortEnv)
 }
 
@@ -898,9 +906,18 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 	// disk service keeps the helper image its pod was started with across
 	// operator upgrades until its next deploy, restart or settings change.
 	keptDiskChownImage, diskChownImageStale := staleDiskChownImage(stored.Spec, app, p)
+	// So is RENDER_API_URL (w6/m720): a stored template from before the
+	// operator injected it keeps its absence until the next deploy, restart or
+	// settings change, so turning BEX_API_PUBLIC_URL on rolls no service.
+	keptRenderAPIURL := p.renderAPIURL
+	renderAPIURLStale := p.renderAPIURL != "" && !storedHasEnv(stored.Spec, renderenv.APIURL)
+	if renderAPIURLStale {
+		keptRenderAPIURL = ""
+	}
 	stale := slices.Contains([]bool{
 		drainStale, periodStale, probeStale, installStale, imageVolumeStale,
-		pathStale, cacheStale, startupStale, nodeStale, moveStale, spreadStale, diskChownImageStale,
+		pathStale, cacheStale, startupStale, nodeStale, moveStale, spreadStale,
+		diskChownImageStale, renderAPIURLStale,
 	}, true)
 	if stale {
 		// Keep whatever the stored template carries when nothing else
@@ -920,6 +937,7 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		kept.storedCache = keptCache
 		kept.spread = keptSpread
 		kept.diskChownImage = keptDiskChownImage
+		kept.renderAPIURL = keptRenderAPIURL
 		keptDrainFor := drain
 		if drainStale {
 			keptDrainFor = keptDrain
@@ -930,6 +948,17 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		}
 	}
 	return drain, p
+}
+
+// storedHasEnv reports whether the stored app container declares an env entry
+// with the given name.
+func storedHasEnv(stored corev1.PodSpec, name string) bool {
+	for _, c := range stored.Containers {
+		if c.Name == appContainerName {
+			return hasEnvName(c.Env, name)
+		}
+	}
+	return false
 }
 
 // staleDiskChownImage returns the stored bex-disk-chown helper image and

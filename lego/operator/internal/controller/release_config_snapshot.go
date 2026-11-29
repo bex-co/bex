@@ -778,6 +778,9 @@ func (r *AppReconciler) applyServingDeployment(ctx context.Context, app *appv1al
 		if params.servingPortEnv, err = r.servingPortDefault(ctx, runtime); err != nil {
 			return 0, err
 		}
+		if params.renderAPIURL, err = r.renderAPIURLDefault(ctx, runtime); err != nil {
+			return 0, err
+		}
 		// The release's own variables decide its token mounts, as above.
 		if params.managedOIDC, err = r.managedOIDC(ctx, app, runtime); err != nil {
 			return 0, err

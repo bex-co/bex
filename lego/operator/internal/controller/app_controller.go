@@ -438,6 +438,7 @@ type AppReconciler struct {
 	PlatformRegion string
 	Runtime        *bexruntime.OpenSandbox // OpenSandbox client (ModeOpenSandbox)
 	BaseDomain     string                  // optional: "<name>.<BaseDomain>" when Expose && Host=="" (e.g. bex.co)
+	APIPublicURL   string                  // optional: bex-api's public origin (BEX_API_PUBLIC_URL, e.g. https://api.bex.co); injects RENDER_API_URL=<origin>/v1 unless the service sets it (w6/m720)
 	ClusterIssuer  string                  // cert-manager ClusterIssuer for App Ingresses (letsencrypt-staging|-prod)
 	// WildcardClusterIssuer issues wildcard custom domains' certificates by
 	// DNS-01 through each domain's delegated _acme-challenge CNAME (w4/m326).
@@ -2008,8 +2009,14 @@ func (r *AppReconciler) prepareSourceBuildEnv(ctx context.Context, app *appv1alp
 	// (w1/m178). Its literals reach BuildKit directly, so they need no Secret,
 	// and only native builds use the cache revision they feed. Render's
 	// build-time platform variables ride along (w5/m148); the commit is added
-	// in the build pod, the only place that knows it.
-	literals = withBuildPlatformEnv(literals, app, r.BaseDomain)
+	// in the build pod, the only place that knows it. RENDER_API_URL is added
+	// when BEX_API_PUBLIC_URL is set and the release does not configure it
+	// itself (w6/m720).
+	renderAPIURL, err := r.renderAPIURLDefault(ctx, inFlightRelease(ctx, app))
+	if err != nil {
+		return nil, buildInputs{}, "", err
+	}
+	literals = withBuildRenderAPIURL(withBuildPlatformEnv(literals, app, r.BaseDomain), renderAPIURL)
 	projectLiterals := literals
 	if builder != build.BuilderNative {
 		projectLiterals = nil
@@ -5736,7 +5743,12 @@ func (r *AppReconciler) reconcileCronJob(ctx context.Context, app *appv1alpha1.A
 		syncTemplateLabel(&tmpl, labelRegion, labels[labelRegion])
 		recordManagedOIDCOf(app, tmpl)
 	} else {
+		renderAPIURL, err := r.renderAPIURLDefault(ctx, effectiveApp)
+		if err != nil {
+			return r.fail(ctx, app, "DeployFailed", err)
+		}
 		tmpl = r.cronPodSpec(effectiveApp, image, port, labels, launch, r.imageProvenance(ctx, app, image).Commit)
+		tmpl.Spec.Containers[0].Env = withRenderAPIURL(tmpl.Spec.Containers[0].Env, renderAPIURL)
 		tmpl.Spec.ImagePullSecrets = r.withLinkedSourcePullSecret(ctx, effectiveApp, image, tmpl.Spec.ImagePullSecrets)
 		// Every run of this release reads its token files (managed_oidc.go).
 		oidc, err := r.managedOIDC(ctx, app, effectiveApp)
@@ -8053,7 +8065,11 @@ func (r *AppReconciler) reconcilePreDeploy(ctx context.Context, app *appv1alpha1
 	opts.Image = image
 	opts.Command, opts.Args = preDeployLaunch(selected, image, launch, command)
 	native, provenance := runsNativeEntrypoint(selected, image, launch), r.imageProvenance(ctx, app, image)
-	opts.Env = withManagedOIDC(withPlatformEnv(appEnv(app, port), platformEnv(app, platformEnvInputs{baseDomain: r.BaseDomain, gitCommit: provenance.Commit})), oidc.providers)
+	renderAPIURL, err := r.renderAPIURLDefault(ctx, release)
+	if err != nil {
+		return notStarted(err)
+	}
+	opts.Env = withManagedOIDC(withRenderAPIURL(withPlatformEnv(appEnv(app, port), platformEnv(app, platformEnvInputs{baseDomain: r.BaseDomain, gitCommit: provenance.Commit})), renderAPIURL), oidc.providers)
 	// The step's `==> Running '<command>'` is the deploy log's (preDeployLines,
 	// w32/m572), which the CLI's live tail carries and the step's own output
 	// does not reach yet (w32/092), so its native-init is told not to write

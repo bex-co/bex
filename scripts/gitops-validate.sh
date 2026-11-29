@@ -937,6 +937,33 @@ if [ -z "$prod_base_domain" ]; then
   fail=1
 fi
 
+# w6/m720: the operator injects RENDER_API_URL=<BEX_API_PUBLIC_URL>/v1 in
+# production so Render's webhook templates call bex-api instead of
+# api.render.com. Production's operator value must be non-empty and agree with
+# bex-api's own BEX_API_PUBLIC_URL; the local/default render leaves it unset so
+# dev-N stacks that do not configure it add no variable.
+echo "==> BEX_API_PUBLIC_URL prod agreement + local/default unset (w6/m720)"
+prod_operator_api_url="$(yq -N '
+  select(.kind == "Deployment" and .metadata.name == "bex-controller-manager") |
+  .spec.template.spec.containers[] | select(.name == "manager") |
+  [.env[]? | select(.name == "BEX_API_PUBLIC_URL") | .value] | .[0] // ""' \
+  - <<<"$prod_operator_render" | tr -d '\n')"
+prod_api_public_url="$(yq -N '
+  select(.kind == "Deployment" and .metadata.name == "bex-api") |
+  [.spec.template.spec.containers[].env[]? | select(.name == "BEX_API_PUBLIC_URL") | .value] | .[0] // ""' \
+  - <<<"$prod_operator_render" | tr -d '\n')"
+if [ -z "$prod_operator_api_url" ] || [ "$prod_operator_api_url" != "$prod_api_public_url" ]; then
+  echo "FAIL: prod operator BEX_API_PUBLIC_URL is '$prod_operator_api_url' (want non-empty and equal to bex-api's '$prod_api_public_url')" >&2
+  fail=1
+fi
+if yq -e '
+  select(.kind == "Deployment" and .metadata.name == "bex-controller-manager") |
+  .spec.template.spec.containers[] | select(.name == "manager") |
+  .env[]? | select(.name == "BEX_API_PUBLIC_URL")' - <<<"$default_operator_render" >/dev/null 2>&1; then
+  echo "FAIL: default/local operator config must not set BEX_API_PUBLIC_URL (local/dev-N stacks add no RENDER_API_URL unless configured)" >&2
+  fail=1
+fi
+
 # w4/740: an apex custom domain's A-record fallback is the one committed edge
 # address, BEX_EDGE_IPV4, as Render's is 216.24.57.1. Production must declare it
 # on bex-api as a single dotted IPv4 (bex-api refuses startup on anything else,
