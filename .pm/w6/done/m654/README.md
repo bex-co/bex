@@ -35,7 +35,7 @@
 - **Why now:**
   - w6/m644's first batch found a bex-side failure in 4 of 20 templates, and none of the templates that ask for values has ever been run.
   - The harness exists.
-  - t003 waits on [w6/185](../../blocked/185.md) for the same GitHub budget reason as w6/m653.
+  - t003 waits on [w6/185](../185.md) for the same GitHub budget reason as w6/m653.
 - **Corpus facts (2026-11-26):** `bash scripts/render-examples-corpus.sh <dir>` fetched 185 files. Leaving out the 44 with a workflow or previews, about 66 have at least one `sync: false` key; t001 recounts.
   - The most common keys are `ANTHROPIC_API_KEY` (19 files), `RENDER_API_KEY` (19) and `OPENAI_API_KEY` (18).
   - Files ask for between one key and more than five: 11 ask for one, 16 for two, 18 for three, and 18 for five or more.

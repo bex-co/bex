@@ -37,7 +37,7 @@
 - **Why now:**
   - The first batch found a bex-side failure in 4 of 20 templates (w6/183, w6/184, w6/186, plus the GitHub budget in w6/185). Reading Render's docs found one stale claim across five aspects the same day.
   - The harness exists, so the remaining cost is mostly waiting on builds.
-  - t003 waits on [w6/185](../../blocked/185.md) because anonymous GitHub reads are 60 an hour across every workspace. If w6/185 is parked instead, t003 runs at no more than 20 creates an hour and says so.
+  - t003 waits on [w6/185](../185.md) because anonymous GitHub reads are 60 an hour across every workspace. If w6/185 is parked instead, t003 runs at no more than 20 creates an hour and says so.
 - **Render parity task omitted:** this milestone measures, extends a script and records. It changes no REST, GraphQL, MCP or dashboard surface. Each gap it finds is filed as its own item, which carries its own parity check.
 - **Assumption, not a user decision:** as in w6/m644, templates that name paid plans are deployed as written in `bex-canary` (a first-party workspace) and deleted after each run.
 
