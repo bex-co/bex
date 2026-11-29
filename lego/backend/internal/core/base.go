@@ -390,6 +390,14 @@ func DeployLiftsFreeHoursSuspension(a *appv1alpha1.App) bool {
 // payment method is added, and resumes when the month ends or one is.
 const AnnotBandwidthSuspended = appv1alpha1.AnnotationBandwidthSuspended
 
+// AnnotBillingEnforcement marks a resource the overdue-invoice enforcer
+// suspended (billing.BillingEnforcementAnnotation); its value is the
+// enforcement marker id. Such a resource reports the "billing" suspender
+// with no named allowance, cannot be resumed by hand while enforcement
+// holds, and is released by the enforcer's recovery, never by a manual
+// resume (which leaves this marker alone).
+const AnnotBillingEnforcement = appv1alpha1.AnnotationBillingEnforcement
+
 // AnnotCrashLoopSuspended marks an App the platform suspended because it
 // failed to start and become healthy for a whole window (w2/m253, Render's
 // "stuck_crashlooping" suspender); its value is the RFC 3339 suspension time.
@@ -411,8 +419,8 @@ const AnnotCrashLoopObserved = "app.bex.co/crashloop-observed"
 const AnnotationRestartFreeGeneration = "app.bex.co/restart-free-generation"
 
 // SuspendersFor is Suspenders for an App the platform may have suspended
-// rather than its owner: for a spent monthly allowance (billing), or for a
-// crash loop.
+// rather than its owner: for a billing cause (a spent monthly allowance or
+// overdue-invoice enforcement), or for a crash loop.
 func SuspendersFor(suspended, billing, crashLoop bool) []string {
 	switch {
 	case suspended && billing:

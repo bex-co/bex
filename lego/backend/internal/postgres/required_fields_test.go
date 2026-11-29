@@ -304,3 +304,18 @@ func TestPostgresSuspendersAndRolePresent(t *testing.T) {
 	}
 	surfaces("suspended", []string{"user"})
 }
+
+// TestPostgresBillingEnforcementSuspenders: a database the overdue-invoice
+// enforcer suspended (billing.bex.co/enforcement, PlatformSuspended's fourth
+// cause) reports the "billing" suspender, never "user" — the edge serves the
+// platform suspension page for it, so the API must not attribute it to the
+// owner.
+func TestPostgresBillingEnforcementSuspenders(t *testing.T) {
+	d := freeDatabase("dpg-enforced", "basic-256mb", expiryCreated)
+	d.Spec.Suspended = true
+	d.Annotations = map[string]string{appv1alpha1.AnnotationBillingEnforcement: "marker-1"}
+	v := pgView(d)
+	if len(v.Suspenders) != 1 || v.Suspenders[0] != "billing" {
+		t.Errorf("enforcement-suspended suspenders = %v, want [billing]", v.Suspenders)
+	}
+}
