@@ -1,6 +1,6 @@
 # w6 · m723 — A TLS 1.2 client connects to a bex Postgres, as Render accepts TLS 1.2 or higher
 
-**Worker:** worker6 **Goal:** every external Postgres hostname accepts TLS 1.2 with Render's ECDHE AEAD suites, as Render's docs promise, and still refuses weaker ones. TLS 1.3 is unchanged, and no database restarts. Today production refuses every TLS 1.2 handshake. **Status:** todo (t001–t003 done)
+**Worker:** worker6 **Goal:** every external Postgres hostname accepts TLS 1.2 with Render's ECDHE AEAD suites, as Render's docs promise, and still refuses weaker ones. TLS 1.3 is unchanged, and no database restarts. Today production refuses every TLS 1.2 handshake. **Status:** blocked (t001–t003 done in `2b352ab365`; pin must carry `2b352ab365`)
 
 ## Tasks (in order)
 
@@ -40,7 +40,7 @@
   - PostgreSQL documents `ssl_min_protocol_version` and `ssl_ciphers` as settable only in `postgresql.conf` or on the command line, so a reload applies them.
 - **Why the ECDSA suites too:** publicly trusted certificates are Let's Encrypt RSA-2048, so Render's ECDHE-RSA suites fit. A database whose certificate is not yet issued serves CNPG's own ECDSA P-256 certificate, as a `bex-canary` database did on 2026-11-27. Only ECDHE-ECDSA suites can complete with that certificate. Adding them is the parity-sufficient choice, not a user decision: the client range is the same, for the certificate bex happens to serve.
 - **The Pooler:** CNPG v1.30.1's Pooler admits `client_tls_ciphers`, `client_tls13_ciphers` and `client_tls_sslmode`, but not `client_tls_protocols` (`AllowedPgbouncerGenericConfigurationParameters`, `internal/webhook/v1/pooler_webhook.go`). So bex can set the suites but not the floor. The floor stays PgBouncer's default, which t001 measures. If that default refuses TLS 1.2, the remaining gap is filed against CNPG, not worked around. Production has no Pooler today.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); ADR009 §3, the External URL contract.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); ADR009 §3, the External URL contract.
 - **Expected outcome:** a client limited to TLS 1.2 that connects to Render also connects to bex, instead of failing the handshake with no message.
 - **Why now:** every TLS 1.2 handshake is refused today on every external hostname measured (§ Verified). The fix is one platform parameter pair plus the Pooler's suites. Both reload, so every existing database adopts them without a restart.
 - **Render parity:** included. The wire contract changes, and the server settings that the parameter and Insights reads list change value.
