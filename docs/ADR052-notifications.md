@@ -64,7 +64,7 @@ The window end is fixed before the interval snapshot, so a toggle the snapshot m
 
 **Events nothing sends yet (w4/349, 2026-10-19).** Each row of the urgency table also carries `sent` (REST and GraphQL `pushEventUrgencies`). It is false for a selectable event that no projection emits, `notifications.unsentPushEvents`, today only `agent_needs_decision`. The push panel labels such an event "Not sent yet: nothing sends this event today." and keeps it selectable. A saved selection is never rewritten, so it starts working when the producer ships. Hiding it was the other option. `TestProjectedPushUrgencyIsPublished` pins `sent` to the projections, so a producer shipping without the table changing (or the reverse) fails.
 
-Two adjacent email streams share the mailer but are **not** part of this policy system and are deliberately not opt-out-able: billing lifecycle notices (ADR040/ADR046 dunning — mandatory admin messages) and workspace invites (ADR024).
+Three adjacent email streams share the mailer but are **not** part of this policy system and are deliberately not opt-out-able: billing lifecycle notices (ADR040/ADR046 dunning — mandatory admin messages), workspace invites (ADR024), and customer security advisories ([runbooks/security-advisories.md](runbooks/security-advisories.md) — mandatory admin notices when a platform or runtime vulnerability needs a workspace to act).
 
 ### D4 — Two settings surfaces: the workspace policy and the caller's own preferences
 

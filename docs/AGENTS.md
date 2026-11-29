@@ -113,7 +113,7 @@ Docs live here — one file per topic. Root [AGENTS.md](../AGENTS.md) points her
 - [ADR030-pricing.md](ADR030-pricing.md) — price sheet + `estimatedCost` (advisory; invoices = ADR040)
 - [ADR046-payment-onboarding-and-paid-gating.md](ADR046-payment-onboarding-and-paid-gating.md) — JIT payment-method gate (`BEX_REQUIRE_PAYMENT_METHOD`)
 - [ADR071-tenant-billing-credits.md](ADR071-tenant-billing-credits.md) — Stripe Credit Grants
-- [ADR052-notifications.md](ADR052-notifications.md) — deploy + audit → email / webhooks / push
+- [ADR052-notifications.md](ADR052-notifications.md) — deploy + audit → email / webhooks / push; mandatory customer security advisories follow [runbooks/security-advisories.md](runbooks/security-advisories.md)
 - [ADR075-user-onboarding.md](ADR075-user-onboarding.md) — first-run checklist, card wall, demo-mode deferral
 
 ### Secrets, backups, isolation
