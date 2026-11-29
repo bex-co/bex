@@ -160,8 +160,8 @@ func setDiskOwner(app *appv1alpha1.App, image string, user registry.ImageUser) {
 // failure message while passing registry refusals and transient errors through
 // unchanged for the shared retry/refusal handling.
 func diskOwnerError(image string, err error) error {
-	var unknown *registry.UnknownImageUserError
-	if !errors.As(err, &unknown) {
+	unknown, ok := errors.AsType[*registry.UnknownImageUserError](err)
+	if !ok {
 		return err
 	}
 	return errors.New(appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageUserUnknown,
@@ -179,7 +179,7 @@ func (r *AppReconciler) reconcileDiskOwnerBeforeDispatch(
 	image, configUser string,
 	hasConfigUser bool,
 ) (ctrl.Result, bool, error) {
-	if app.Spec.Disk == nil || r.BackupHelperImage == "" || app.Spec.Suspended || !app.RollsDeployment() {
+	if app.Spec.Disk == nil || r.BackupHelperImage == "" || image == "" || app.Spec.Suspended || !app.RollsDeployment() {
 		return ctrl.Result{}, false, nil
 	}
 	needsOwner, err := r.diskNeedsOwnershipInit(ctx, app)
@@ -194,7 +194,7 @@ func (r *AppReconciler) reconcileDiskOwnerBeforeDispatch(
 			return res, true, err
 		}
 	}
-	if err := r.resolveDiskOwner(ctx, app, image, configUser, hasConfigUser); err != nil {
+	if err := r.resolveDiskOwnerForNewDisk(ctx, app, image, configUser, hasConfigUser); err != nil {
 		if registryWaitExpired(app, err, r.registryReads().now()) {
 			err = registryUnreachableError(app, image, err)
 		}
@@ -220,6 +220,10 @@ func (r *AppReconciler) resolveDiskOwner(ctx context.Context, app *appv1alpha1.A
 	if err != nil || !needs {
 		return err
 	}
+	return r.resolveDiskOwnerForNewDisk(ctx, app, image, configUser, hasConfigUser)
+}
+
+func (r *AppReconciler) resolveDiskOwnerForNewDisk(ctx context.Context, app *appv1alpha1.App, image, configUser string, hasConfigUser bool) error {
 	if app.Status.Disk != nil && reusableDiskOwner(app, app.Status.Disk.Owner, image) {
 		return nil
 	}
@@ -233,6 +237,7 @@ func (r *AppReconciler) resolveDiskOwner(ctx context.Context, app *appv1alpha1.A
 	}
 
 	var user registry.ImageUser
+	var err error
 	if reference, ok := r.ownImageReference(app, image); ok {
 		authorization, ready, authErr := r.registryAuthHeader(ctx, app)
 		if authErr != nil {

@@ -89,17 +89,19 @@ func buildTarLayer(t *testing.T, compression string, files map[string]string) (m
 	return mediaType, blob, digest
 }
 
+type testImageLayer struct {
+	mediaType string
+	blob      []byte
+	digest    string
+}
+
 type fakeUserRegistry struct {
 	server    *httptest.Server
 	host      string
 	layerGets atomic.Int32
 }
 
-func newFakeUserRegistry(t *testing.T, repo, ref, userSpec string, layers []struct {
-	mediaType string
-	blob      []byte
-	digest    string
-}) *fakeUserRegistry {
+func newFakeUserRegistry(t *testing.T, repo, ref, userSpec string, layers []testImageLayer) *fakeUserRegistry {
 	t.Helper()
 	cfgDoc := map[string]any{
 		"os":           "linux",
@@ -160,97 +162,88 @@ func newFakeUserRegistry(t *testing.T, repo, ref, userSpec string, layers []stru
 }
 
 func TestReadImageUserForms(t *testing.T) {
-	layer := func(comp string, files map[string]string) struct {
-		mediaType string
-		blob      []byte
-		digest    string
-	} {
+	layer := func(comp string, files map[string]string) testImageLayer {
 		mt, b, d := buildTarLayer(t, comp, files)
-		return struct {
-			mediaType string
-			blob      []byte
-			digest    string
-		}{mt, b, d}
+		return testImageLayer{mediaType: mt, blob: b, digest: d}
 	}
 
-	passwd := "root:x:0:0:root:/root:/bin/sh\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\nrabbitmq:x:999:999::/var/lib/rabbitmq:/bin/sh\nnonroot:x:65532:65532:nonroot:/home/nonroot:/sbin/nologin\n"
+	passwd := "root:x:0:0:root:/root:/bin/sh\nsuperadmin:x:0:0:alias:/root:/bin/sh\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\nrabbitmq:x:999:999::/var/lib/rabbitmq:/bin/sh\nnonroot:x:65532:65532:nonroot:/home/nonroot:/sbin/nologin\n"
 	group := "root:x:0:\nwww-data:x:33:\nrabbitmq:x:999:\nnonroot:x:65532:\n"
 
 	for _, tc := range []struct {
-		name     string
-		userSpec string
-		layers   []struct {
-			mediaType string
-			blob      []byte
-			digest    string
-		}
+		name          string
+		userSpec      string
+		layers        []testImageLayer
 		want          ImageUser
 		wantLayerGets int32
 		wantUnknown   bool
 	}{
 		{
-			name:     "empty user is root with zero layer reads",
-			userSpec: "",
-			layers: []struct {
-				mediaType string
-				blob      []byte
-				digest    string
-			}{layer("gzip", map[string]string{"etc/passwd": passwd})},
+			name:          "empty user is root with zero layer reads",
+			userSpec:      "",
+			layers:        []testImageLayer{layer("gzip", map[string]string{"etc/passwd": passwd})},
 			want:          ImageUser{UID: 0, GID: 0},
 			wantLayerGets: 0,
 		},
 		{
-			name:     "explicit root user needs zero layer reads",
-			userSpec: "root:root",
-			layers: []struct {
-				mediaType string
-				blob      []byte
-				digest    string
-			}{layer("gzip", map[string]string{"etc/passwd": passwd})},
+			name:          "explicit root user needs zero layer reads",
+			userSpec:      "root:root",
+			layers:        []testImageLayer{layer("gzip", map[string]string{"etc/passwd": passwd})},
 			want:          ImageUser{UID: 0, GID: 0},
 			wantLayerGets: 0,
 		},
 		{
-			name:     "numeric uid:gid with gid 0 (elasticsearch) needs zero layer reads",
-			userSpec: "1000:0",
-			layers: []struct {
-				mediaType string
-				blob      []byte
-				digest    string
-			}{layer("gzip", map[string]string{"etc/passwd": passwd})},
+			name:          "named alias resolving to uid 0 treats image as root",
+			userSpec:      "superadmin",
+			layers:        []testImageLayer{layer("gzip", map[string]string{"etc/passwd": passwd})},
+			want:          ImageUser{UID: 0, GID: 0},
+			wantLayerGets: 1,
+		},
+		{
+			name:          "numeric uid:gid with gid 0 (elasticsearch) needs zero layer reads",
+			userSpec:      "1000:0",
+			layers:        []testImageLayer{layer("gzip", map[string]string{"etc/passwd": passwd})},
 			want:          ImageUser{UID: 1000, GID: 0},
 			wantLayerGets: 0,
 		},
 		{
-			name:     "bare numeric uid (chainguard minio) reads primary gid from passwd",
-			userSpec: "65532",
-			layers: []struct {
-				mediaType string
-				blob      []byte
-				digest    string
-			}{layer("gzip", map[string]string{"etc/passwd": passwd})},
+			name:          "bare numeric uid (chainguard minio) reads primary gid from passwd",
+			userSpec:      "65532",
+			layers:        []testImageLayer{layer("gzip", map[string]string{"etc/passwd": passwd})},
 			want:          ImageUser{UID: 65532, GID: 65532},
 			wantLayerGets: 1,
 		},
 		{
-			name:     "bare numeric uid with no passwd (scratch/distroless) falls back to gid 0",
-			userSpec: "65532",
-			layers: []struct {
-				mediaType string
-				blob      []byte
-				digest    string
-			}{layer("gzip", map[string]string{"bin/app": "elf"})},
+			name:          "bare numeric uid with no passwd (scratch/distroless) falls back to gid 0",
+			userSpec:      "65532",
+			layers:        []testImageLayer{layer("gzip", map[string]string{"bin/app": "elf"})},
 			want:          ImageUser{UID: 65532, GID: 0},
+			wantLayerGets: 1,
+		},
+		{
+			name:     "numeric uid with named group skips lower passwd layer once group is found",
+			userSpec: "65532:nonroot",
+			layers: []testImageLayer{
+				layer("gzip", map[string]string{"etc/passwd": passwd}),
+				layer("gzip", map[string]string{"etc/group": group}),
+			},
+			want:          ImageUser{UID: 65532, GID: 65532},
+			wantLayerGets: 1,
+		},
+		{
+			name:     "named user with numeric gid 0 reads passwd only",
+			userSpec: "www-data:0",
+			layers: []testImageLayer{
+				layer("gzip", map[string]string{"etc/group": group}),
+				layer("gzip", map[string]string{"etc/passwd": passwd}),
+			},
+			want:          ImageUser{UID: 33, GID: 0},
 			wantLayerGets: 1,
 		},
 		{
 			name:     "named user:group (wordpress www-data:www-data) across gzip layers stops early",
 			userSpec: "www-data:www-data",
-			layers: []struct {
-				mediaType string
-				blob      []byte
-				digest    string
-			}{
+			layers: []testImageLayer{
 				layer("gzip", map[string]string{"should/not/be/read": "base"}),
 				layer("gzip", map[string]string{"etc/passwd": passwd, "etc/group": group}),
 				layer("gzip", map[string]string{"app/index.php": "hi"}),
@@ -259,24 +252,16 @@ func TestReadImageUserForms(t *testing.T) {
 			wantLayerGets: 2, // top layer + middle layer; bottom layer skipped!
 		},
 		{
-			name:     "named user alone (prometheus nobody) on zstd layer",
-			userSpec: "nobody",
-			layers: []struct {
-				mediaType string
-				blob      []byte
-				digest    string
-			}{layer("zstd", map[string]string{"etc/passwd": passwd})},
+			name:          "named user alone (prometheus nobody) on zstd layer",
+			userSpec:      "nobody",
+			layers:        []testImageLayer{layer("zstd", map[string]string{"etc/passwd": passwd})},
 			want:          ImageUser{UID: 65534, GID: 65534},
 			wantLayerGets: 1,
 		},
 		{
 			name:     "named user:group (rabbitmq) on uncompressed tar layer with top layer override",
 			userSpec: "rabbitmq:rabbitmq",
-			layers: []struct {
-				mediaType string
-				blob      []byte
-				digest    string
-			}{
+			layers: []testImageLayer{
 				layer("tar", map[string]string{"etc/passwd": "rabbitmq:x:101:101::/:/bin/sh\n", "etc/group": group}),
 				layer("tar", map[string]string{"etc/passwd": passwd}),
 			},
@@ -286,11 +271,7 @@ func TestReadImageUserForms(t *testing.T) {
 		{
 			name:     "whiteout hides lower etc/passwd and fails closed",
 			userSpec: "nobody",
-			layers: []struct {
-				mediaType string
-				blob      []byte
-				digest    string
-			}{
+			layers: []testImageLayer{
 				layer("gzip", map[string]string{"etc/passwd": passwd}),
 				layer("gzip", map[string]string{"etc/.wh.passwd": ""}),
 			},
@@ -298,25 +279,31 @@ func TestReadImageUserForms(t *testing.T) {
 			wantUnknown:   true,
 		},
 		{
-			name:     "unknown user name fails closed",
-			userSpec: "ghost",
-			layers: []struct {
-				mediaType string
-				blob      []byte
-				digest    string
-			}{layer("gzip", map[string]string{"etc/passwd": passwd})},
+			name:          "unknown user name fails closed",
+			userSpec:      "ghost",
+			layers:        []testImageLayer{layer("gzip", map[string]string{"etc/passwd": passwd})},
 			wantLayerGets: 1,
 			wantUnknown:   true,
 		},
 		{
-			name:     "unknown group name fails closed",
-			userSpec: "www-data:no-such-group",
-			layers: []struct {
-				mediaType string
-				blob      []byte
-				digest    string
-			}{layer("gzip", map[string]string{"etc/passwd": passwd, "etc/group": group})},
+			name:          "unknown group name fails closed",
+			userSpec:      "www-data:no-such-group",
+			layers:        []testImageLayer{layer("gzip", map[string]string{"etc/passwd": passwd, "etc/group": group})},
 			wantLayerGets: 1,
+			wantUnknown:   true,
+		},
+		{
+			name:          "negative numeric uid fails closed with zero layer reads",
+			userSpec:      "-1:0",
+			layers:        []testImageLayer{layer("gzip", map[string]string{"etc/passwd": passwd})},
+			wantLayerGets: 0,
+			wantUnknown:   true,
+		},
+		{
+			name:          "out-of-range numeric uid fails closed with zero layer reads",
+			userSpec:      "4294967296:0",
+			layers:        []testImageLayer{layer("gzip", map[string]string{"etc/passwd": passwd})},
+			wantLayerGets: 0,
 			wantUnknown:   true,
 		},
 	} {

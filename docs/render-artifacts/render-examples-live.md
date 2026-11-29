@@ -110,7 +110,7 @@ A private service's guide checks it from a peer, by connecting to it over the pr
 
 ### Rows 1–20 (w6/m644)
 
-Run between 04:22 and 06:03 UTC on pin `2bd6e1f415d3`. **12 of the 20 went live unchanged and passed their checks.** Four failed for a cause bex has to fix, each filed. Four failed for a cause that fails on Render too, with the evidence below. One of the four bex failures, `pg_pinecone_render`, went live when it was [run again](#the-pg_pinecone_render-rerun-w6183) after its fix, so 13 of the 20 now run.
+Run between 04:22 and 06:03 UTC on pin `2bd6e1f415d3`. **12 of the 20 went live unchanged and passed their checks.** Four failed for a cause bex has to fix, each filed. Four failed for a cause that fails on Render too, with the evidence below. Three of the four bex failures now run on rerun — `pg_pinecone_render` ([w6/183](#the-pg_pinecone_render-rerun-w6183)) and `minio` + `wordpress` ([w6/m716](#the-non-root-disk-reruns-w6m716)) — so 15 of the 20 now run.
 
 Each template ran once to its outcome. A rerun replaced the first run where the failure was the run's own, not the template's. That happened in four cases:
 
@@ -141,14 +141,14 @@ The `umami`, `django`, `celery`, `minio` and `wordpress` failures were rerun wit
 | 16 | `redwoodjs` | failed, Render too | deploy | `redwoodjs-api` exits with `Unknown binaryTarget debian-openssl-3.0.x`: Redwood 0.33's Prisma (the repository's last commit is from 2021-06-10) predates OpenSSL 3, and Render's native runtimes run Debian 12 with OpenSSL 3 ([native-runtimes](https://render.com/docs/native-runtimes)). |
 | 17 | `vuepress` | live | — | — |
 | 18 | `postgrest` | live | — | — |
-| 19 | `minio` | failed, bex | deploy | [w6/186](../../.pm/w6/done/186.md): the Chainguard image runs as user `65532` and cannot create `/data/.minio.sys` on its disk; the template's PR #21 ran the same file on a Render Starter service with a 10 GB disk |
-| 20 | `wordpress` | failed, bex | deploy | [w6/186](../../.pm/w6/done/186.md): the image runs as `www-data`, and its entrypoint's `tar` into the disk at `/var/www/html` fails with `Cannot mkdir: Permission denied`; `mysql-wordpress` (from `render-examples/mysql`) went live |
+| 19 | `minio` | live on rerun | — | [w6/186](../../.pm/w6/done/186.md) / [w6/m716](../../.pm/w6/done/m716/README.md): this run failed on deploy because the Chainguard image runs as user `65532` and could not create `/data/.minio.sys` on its disk; the [rerun](#the-non-root-disk-reruns-w6m716) on pin `2b53f15d5bfa`, after the fix, went live |
+| 20 | `wordpress` | live on rerun | — | [w6/186](../../.pm/w6/done/186.md) / [w6/m716](../../.pm/w6/done/m716/README.md): this run failed on deploy because the image runs as `www-data` and its entrypoint's `tar` into `/var/www/html` got permission denied; the [rerun](#the-non-root-disk-reruns-w6m716) on pin `2b53f15d5bfa`, after the fix, went live |
 
 **Seen across templates:** creating a Blueprint from a public repository reads GitHub anonymously, on a 60-an-hour budget that every workspace shares. After about 25 creates in 35 minutes, every create answered `503` for the next 20 minutes ([w6/185](../../.pm/w6/blocked/185.md)). One create at that moment answered `400` "bex's GitHub app is not authorized to read this repository" for a public repository that the next create read.
 
 ### Rows 21–69 and the `clickhouse` rerun (w6/m653)
 
-Run between 09:17 and 13:48 UTC on pin `9b91284a4a2e`. **34 of the 49 went live unchanged and passed their checks, so 46 of the 69 run on bex** (47 with the `pg_pinecone_render` rerun below). Fifteen failed. Five failed for a cause bex has to fix, each with its item, and ten for a cause that fails on Render too, with the evidence below.
+Run between 09:17 and 13:48 UTC on pin `9b91284a4a2e`. **34 of the 49 went live unchanged and passed their checks, so 46 of the 69 run on bex** (52 of 69 after the `pg_pinecone_render` and non-root disk reruns below). Fifteen failed. Five failed for a cause bex has to fix, each with its item, and ten for a cause that fails on Render too, with the evidence below.
 
 - **Pacing:** w6/185 was still open, so creates were paced at no more than 18 an hour (two or three runs at a time, at least 150 seconds apart), and the last seven at no more than 8 an hour. GitHub still refused some: three creates answered `400` "bex's GitHub app is not authorized to read this repository" for a public repository (`matomo` at 10:03, `render-tanstack-demo` at 12:09 and `retool` at 12:15). That is w6/185's misread secondary limit. Each was run again later.
 - **The peer:** `clickhouse` was run again with `peer clickhouse 8123 Ok.` and went live, and its peer was deleted with it. A second run added `peer clickhouse 9999`, a port nothing listens on, and failed at `check` with "the peer never read an answer from clickhouse-…:9999; its last line: peer clickhouse-…:9999 got no answer". The peer check passed for every private service whose template reached the check stage: MySQL (`mysql`, and `ghost`'s), MongoDB, Redis on port 10000 (`redis`, and `redash`'s), ParadeDB's Postgres and ClickHouse.
@@ -165,7 +165,7 @@ Run between 09:17 and 13:48 UTC on pin `9b91284a4a2e`. **34 of the 49 went live 
 | 23 | `astro-ssr` | live | — | — |
 | 24 | `blitzjs` | failed, Render too | build | On bex the build stops at `blitz: command not found` (exit 127): bex does not put `node_modules/.bin` on `PATH`, which Render's `deploy-blitz` guide relies on ([w6/187](../../.pm/w6/187.md), to confirm against Render). With the binary on `PATH`, the same build on `node:24.22.1-bookworm` (Render's default Node on Debian 12) stops at `blitz prisma generate` with `Unknown binaryTarget debian-openssl-3.0.x`: Prisma 2.27 predates OpenSSL 3, as with `redwoodjs` (row 16). |
 | 25 | `crawl4ai-url-to-markdown` | live | — | the README's `POST /crawl` of `https://example.com` answered "Example Domain" |
-| 26 | `elasticsearch` | failed, bex | deploy | [w6/186](../../.pm/w6/done/186.md): the image runs as `1000:0` and cannot write its disk: `AccessDeniedException[/usr/share/elasticsearch/data/nodes]` |
+| 26 | `elasticsearch` | live on rerun | — | [w6/186](../../.pm/w6/done/186.md) / [w6/m716](../../.pm/w6/done/m716/README.md): this run failed on deploy because the image runs as `1000:0` (`AccessDeniedException[/usr/share/elasticsearch/data/nodes]`); the [rerun](#the-non-root-disk-reruns-w6m716) on pin `2b53f15d5bfa`, after the fix, went live |
 | 27 | `elysiajs-hello-world` | live | — | — |
 | 28 | `fastapi-uv` | live | — | — |
 | 29 | `fastify-hello-world` | live | — | — |
@@ -188,11 +188,11 @@ Run between 09:17 and 13:48 UTC on pin `9b91284a4a2e`. **34 of the 49 went live 
 | 46 | `patient-api` | live | — | its Docker build ran `prisma migrate dev` against the database |
 | 47 | `pocketbase` | live | — | the app log showed the README's first-run `/_/#/pbinstall/` link |
 | 48 | `postgresql-missing-trigger-index` | live | — | the database reached `available` |
-| 49 | `prometheus` | failed, bex | deploy | [w6/186](../../.pm/w6/done/186.md): the image runs as `nobody` and cannot create `/var/data/prometheus` on its disk (`Failed to create directory for logging active queries`) |
+| 49 | `prometheus` | live on rerun | — | [w6/186](../../.pm/w6/done/186.md) / [w6/m716](../../.pm/w6/done/m716/README.md): this run failed on deploy because the image runs as `nobody` (`Failed to create directory for logging active queries` on `/var/data/prometheus`); the [rerun](#the-non-root-disk-reruns-w6m716) on pin `2b53f15d5bfa`, after the fix, went live |
 | 50 | `python-memray-profiling` | live | — | — |
 | 51 | `python-poetry` | live | — | — |
 | 52 | `questdb` | failed, Render too | check | The service names no plan, so it runs on Starter (512 MB), Render's default for a Blueprint service. There `questdb/questdb:latest` (10.2.0) exits 55 at boot with `OutOfMemoryError: Java heap space`, also locally under `docker run -m 512m`. The deploy went live on its open port 9003 before the first crash, and the edge then answered `503`. |
-| 53 | `rabbitmq` | failed, bex | deploy | [w6/186](../../.pm/w6/done/186.md): the image runs as `rabbitmq` and cannot write its disk at `/var/lib/rabbitmq/mnesia` ("Ra could not create its data directory") |
+| 53 | `rabbitmq` | live on rerun | — | [w6/186](../../.pm/w6/done/186.md) / [w6/m716](../../.pm/w6/done/m716/README.md): this run failed on deploy because the image runs as `rabbitmq` ("Ra could not create its data directory" at `/var/lib/rabbitmq/mnesia`); the [rerun](#the-non-root-disk-reruns-w6m716) on pin `2b53f15d5bfa`, after the fix, went live |
 | 54 | `rails-6` | live | — | — |
 | 55 | `redash` | live | — | the peer's `PING` to `redash-redis:10000` read `PONG`. The readers' first deploys ran with an empty `REDIS_HOSTPORT` until the port was detected ([w6/188](../../.pm/w6/188.md)). The web service and workers still need the README's `render-redash create_db` step. |
 | 56 | `redis` | live | — | the peer's `PING` to port 10000 read `PONG` |
@@ -221,6 +221,18 @@ The deploy-detail lines above come from each failed release's `deploy_ended` `fa
 ### The `pg_pinecone_render` rerun (w6/183)
 
 Run from 15:44 to 15:46 UTC on pin `11695fb886cb`, the first production pin carrying `1feaeeeaea`, which removed the App CRD's 4096-byte cap on commands. **`pg_pinecone_render` went live unchanged and passed its check.** Validate and the plan accepted its 4,717-byte `dockerCommand`, the private service came up with its 1 GB disk, and the peer read Postgres's answer to its SSLRequest on `pg-pinecone:5432`. With it, 47 of the 69 templates run on bex. The run deleted its Blueprint, the service and the peer, and a listing of `bex-canary` afterwards showed none of them and no disk.
+
+### The non-root disk reruns (w6/m716)
+
+Run between 14:39 and 14:55 UTC on 2026-11-29 on pin `2b53f15d5bfa` (`48571bdd9c`), which carries `8429bbcbe5` (non-root disk mount-root initialization via `bex-disk-chown`, [ADR082 § D3](../ADR082-persistent-disks.md#d3--mechanism-deployment--operator-managed-pvc-recreate-strategy)). **All five non-root disk templates went live unchanged in `bex-canary` and passed every documented check**, bringing the no-value corpus to **52 of 69** running on bex:
+
+- `minio live - 2 resource(s) up and every check passed` (`cgr.dev/chainguard/minio`, bare numeric `65532` with no shell; `/minio/health/live` + console; deleted Blueprint + 2 resources)
+- `wordpress live - 2 resource(s) up and every check passed` (`www-data:www-data`; `/wp-admin/install.php` + `mysql-wordpress`; first attempt stopped with a transient `exit 5` during deploy polling and cleaned up; rerun went live and deleted Blueprint + 2 resources)
+- `elasticsearch live - 1 resource(s) up and every check passed` (`1000:0` private service; peer on `9200` read "You Know, for Search"; deleted Blueprint + service + peer)
+- `prometheus live - 1 resource(s) up and every check passed` (`nobody`; `/graph`, `/-/healthy`, and `/api/v1/query?query=prometheus_http_requests_total`; deleted Blueprint + 1 resource)
+- `rabbitmq live - 1 resource(s) up and every check passed` (`rabbitmq:rabbitmq`; `/` read "RabbitMQ Management"; deleted Blueprint + 1 resource)
+
+`temporal` was not rerun because [w6/189](../../.pm/w6/189.md) is still open; its `temporal-elasticsearch` disk failure is covered by `elasticsearch` above. A live Render parity check on a Starter web service running `docker.io/prom/prometheus:v2.52.0` with a 1 GB disk confirmed zero `disk-chown` or mount-root lines in build/app logs, only standard Render `deploy_started`/`deploy_ended` events, and identical unchanged Render disk fields across REST (`GET /v1/disks/{id}`), GraphQL (`disks`), MCP (`get_disk`/`list_disks`, shared `DiskView`), and the dashboard Disk tab. Every resource was deleted (`404`) and a listing of `bex-canary` afterwards showed none of the run's Blueprints, services, peers, or disks.
 
 ## Templates that ask for values (w6/m654)
 

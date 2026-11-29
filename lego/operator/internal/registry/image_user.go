@@ -63,9 +63,9 @@ type UnknownImageUserError struct {
 
 func (e *UnknownImageUserError) Error() string {
 	if e.Missing != "" && e.Missing != e.Spec {
-		return fmt.Errorf("image user %q: %q not found in /etc/passwd or /etc/group", e.Spec, e.Missing).Error()
+		return fmt.Sprintf("image user %q: %q not found in /etc/passwd or /etc/group", e.Spec, e.Missing)
 	}
-	return fmt.Errorf("image user %q could not be resolved", e.Spec).Error()
+	return fmt.Sprintf("image user %q could not be resolved", e.Spec)
 }
 
 // ParseDirectImageUser resolves an OCI config User string when no image layer
@@ -117,7 +117,12 @@ func readImageUser(ctx context.Context, httpClient *http.Client, registryHost, r
 	if user, resolved, err := ParseDirectImageUser(document.Config.User); resolved || err != nil {
 		return user, err
 	}
-	_, groupPart, _ := strings.Cut(document.Config.User, ":")
+	userPart, groupPart, _ := strings.Cut(document.Config.User, ":")
+	_, userNumeric, err := parseUserID(userPart, document.Config.User)
+	if err != nil {
+		return ImageUser{}, err
+	}
+	needPasswd := !userNumeric || groupPart == ""
 	needGroup := false
 	if groupPart != "" {
 		if _, numeric, err := parseUserID(groupPart, document.Config.User); err != nil {
@@ -126,16 +131,17 @@ func readImageUser(ctx context.Context, httpClient *http.Client, registryHost, r
 			needGroup = true
 		}
 	}
-	passwd, group, err := readIdentityFiles(ctx, session, document.layers, needGroup)
+	passwd, group, err := readIdentityFiles(ctx, session, document.layers, needPasswd, needGroup)
 	if err != nil {
 		return ImageUser{}, err
 	}
 	return resolveUserFromFiles(document.Config.User, passwd, group)
 }
 
-// readIdentityFiles scans layers from top to bottom until etc/passwd (and
-// etc/group when needGroup is true) is found or masked by an OCI whiteout.
-func readIdentityFiles(ctx context.Context, session *repoSession, layers []layerDescriptor, needGroup bool) (passwd, group []byte, err error) {
+// readIdentityFiles scans layers from top to bottom until every requested
+// identity file (etc/passwd and/or etc/group) is found or masked by an OCI
+// whiteout.
+func readIdentityFiles(ctx context.Context, session *repoSession, layers []layerDescriptor, needPasswd, needGroup bool) (passwd, group []byte, err error) {
 	ctx, cancel := context.WithTimeout(ctx, imageUserTimeout)
 	defer cancel()
 	streamClient := *session.client
@@ -148,8 +154,8 @@ func readIdentityFiles(ctx context.Context, session *repoSession, layers []layer
 		bearer:        session.bearer,
 	}
 
-	var passwdDone, groupDone bool
-	groupDone = !needGroup
+	passwdDone := !needPasswd
+	groupDone := !needGroup
 	var totalCompressed int64
 
 	for i := len(layers) - 1; i >= 0 && (!passwdDone || !groupDone); i-- {
@@ -351,8 +357,8 @@ func parseUserID(token, spec string) (id int64, numeric bool, err error) {
 	if !isAllDigits(token) {
 		return 0, false, nil
 	}
-	v, perr := strconv.ParseInt(token, 10, 64)
-	if perr != nil || v < 0 || v > math.MaxInt32 {
+	v, perr := parseValidIDField(token)
+	if perr != nil {
 		return 0, false, &UnknownImageUserError{Spec: spec, Missing: token}
 	}
 	return v, true, nil
@@ -370,63 +376,64 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-func lookupPasswdByName(data []byte, name string) (uid, gid int64, found bool) {
+func scanColonFile(data []byte, minFields int, match func([]string) bool) {
 	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		fields := strings.Split(line, ":")
-		if len(fields) < 4 || fields[0] != name {
+		if len(fields) < minFields {
 			continue
+		}
+		if match(fields) {
+			return
+		}
+	}
+}
+
+func lookupPasswdByName(data []byte, name string) (uid, gid int64, found bool) {
+	scanColonFile(data, 4, func(fields []string) bool {
+		if fields[0] != name {
+			return false
 		}
 		u, err1 := parseValidIDField(fields[2])
 		g, err2 := parseValidIDField(fields[3])
 		if err1 != nil || err2 != nil {
-			continue
+			return false
 		}
-		return u, g, true
-	}
-	return 0, 0, false
+		uid, gid, found = u, g, true
+		return true
+	})
+	return uid, gid, found
 }
 
 func lookupPasswdByUID(data []byte, uid int64) (gid int64, found bool) {
-	for line := range strings.SplitSeq(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Split(line, ":")
-		if len(fields) < 4 {
-			continue
-		}
+	scanColonFile(data, 4, func(fields []string) bool {
 		u, err1 := parseValidIDField(fields[2])
 		g, err2 := parseValidIDField(fields[3])
 		if err1 != nil || err2 != nil || u != uid {
-			continue
+			return false
 		}
-		return g, true
-	}
-	return 0, false
+		gid, found = g, true
+		return true
+	})
+	return gid, found
 }
 
 func lookupGroupByName(data []byte, name string) (gid int64, found bool) {
-	for line := range strings.SplitSeq(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Split(line, ":")
-		if len(fields) < 3 || fields[0] != name {
-			continue
+	scanColonFile(data, 3, func(fields []string) bool {
+		if fields[0] != name {
+			return false
 		}
 		g, err := parseValidIDField(fields[2])
 		if err != nil {
-			continue
+			return false
 		}
-		return g, true
-	}
-	return 0, false
+		gid, found = g, true
+		return true
+	})
+	return gid, found
 }
 
 func parseValidIDField(field string) (int64, error) {

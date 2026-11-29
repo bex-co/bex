@@ -1,6 +1,6 @@
 # w6 · m716 — An image that runs as a non-root user writes to its disk from the first deploy, as on Render
 
-**Worker:** worker6 **Goal:** a service whose image runs as a non-root user (a numeric uid such as `65532`, a `uid:gid` such as `1000:0`, or a name such as `www-data`, `nobody` or `rabbitmq`) can create files at its disk's mount path on its first deploy, as Render's `minio`, `wordpress`, `elasticsearch`, `prometheus` and `rabbitmq` templates do on Render, while an existing disk keeps every file's owner and mode. **Status:** blocked (pin must carry `8429bbcbe5`)
+**Worker:** worker6 **Goal:** a service whose image runs as a non-root user (a numeric uid such as `65532`, a `uid:gid` such as `1000:0`, or a name such as `www-data`, `nobody` or `rabbitmq`) can create files at its disk's mount path on its first deploy, as Render's `minio`, `wordpress`, `elasticsearch`, `prometheus` and `rabbitmq` templates do on Render, while an existing disk keeps every file's owner and mode. **Status:** done 2026-11-29
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | t001 | [Decide how a new disk becomes writable for the image's user, and record it in ADR082](done/t001.md) — **DONE** | 45m | — |
 | t002 | [Give a new disk's mount root to the service's runtime user before its first start](done/t002.md) — **DONE** | 2h | t001 |
 | t003 | [Leave an existing disk's files and its service's pod template as they are](done/t003.md) — **DONE** | 45m | t002 |
-| t004 | [Production check: the five templates go live unchanged](t004.md) | 1h15m | t003 |
-| t005 | [Render parity](t005.md) | 20m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 45m | t005 |
-| t008 | [Closeout](t008.md) | 10m | t006, t007 |
+| t004 | [Production check: the five templates go live unchanged](done/t004.md) — **DONE** | 1h15m | t003 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 20m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
+| t008 | [Closeout](done/t008.md) — **DONE** | 10m | t006, t007 |
 
 ## Definition of done
 
@@ -49,4 +49,17 @@
 
 ## Parked (2026-11-29)
 
-**Gate:** pin must carry `8429bbcbe5`. Nothing is needed from the user. t001–t003 landed in `8429bbcbe5` (ADR082 § D3, ADR018, `/disk-chown` non-recursive init container, OCI `USER` resolution with fail-closed `image_user_unknown` deploy reason, admission policy for `bex-disk-chown`, and preservation of pre-existing disks' files and pod templates). Once production runs a pin carrying `8429bbcbe5`, a worker runs [t004](t004.md) (`minio`, `wordpress`, `elasticsearch`, `prometheus` and `rabbitmq` live in `bex-canary`, then cleanup), followed by t005–t008.
+**Gate:** pin must carry `8429bbcbe5`. Nothing is needed from the user. t001–t003 landed in `8429bbcbe5` (ADR082 § D3, ADR018, `/disk-chown` non-recursive init container, OCI `USER` resolution with fail-closed `image_user_unknown` deploy reason, admission policy for `bex-disk-chown`, and preservation of pre-existing disks' files and pod templates). Once production runs a pin carrying `8429bbcbe5`, a worker runs [t004](done/t004.md) (`minio`, `wordpress`, `elasticsearch`, `prometheus` and `rabbitmq` live in `bex-canary`, then cleanup), followed by t005–t008.
+
+## Unblocked (2026-11-29)
+
+- **Affected IDs:** `w6/m716` (`t004`–`t008`).
+- **Source:** verified evidence — production's newest deploy pin `2b53f15d5bfa` (`48571bdd9c chore(deploy): pin platform images to 2b53f15d5bfa`) carries `8429bbcbe5` (`git merge-base --is-ancestor 8429bbcbe5 2b53f15d5bfa` exited 0).
+- **Remaining gates:** none.
+- **Next steps:** run [t004](done/t004.md) (`minio`, `wordpress`, `elasticsearch`, `prometheus`, `rabbitmq` live in `bex-canary` via `scripts/render-examples-live.sh`, update `render-examples-live.md`, verify `404` cleanup), then [t005](done/t005.md) (Render parity across deploy log, events, REST, GraphQL, MCP, dashboard), [t006](done/t006.md) (Simplify), [t007](done/t007.md) (Test coverage), and [t008](done/t008.md) (Closeout).
+
+## Closeout (2026-11-29, `/loopx w6`)
+
+- **Production check (`t004`, pin `2b53f15d5bfa` / `48571bdd9c`):** all five templates (`minio`, `wordpress`, `elasticsearch`, `prometheus`, `rabbitmq`) deployed unchanged in `bex-canary` via `scripts/render-examples-live.sh`, printed `live` with every check passing (52 of 69 no-value templates now run on bex), and cleaned up cleanly (`404`). `temporal` was not rerun because [w6/189](../../189.md) is still open (`temporal-elasticsearch` is covered by `elasticsearch`). Updated [render-examples-live.md](../../../../docs/render-artifacts/render-examples-live.md#the-non-root-disk-reruns-w6m716) and [ADR018](../../../../docs/ADR018/other-datastores-storage.md).
+- **Render parity (`t005`):** verified live on a Starter web service (`docker.io/prom/prometheus:v2.52.0`, 1 GB disk) in `bex-canary` that build/app logs contain zero `chown`/`bex-disk-chown` lines, events show only standard Render `deploy_started`/`deploy_ended`, and disk settings match across REST, GraphQL, MCP and the dashboard Disk tab with no extra fields. Fixture deleted (`404`), temporary API key revoked (`204`), and QA session logged out.
+- **Simplify & test coverage (`t006`, `t007`):** removed duplicate `diskNeedsOwnershipInit` PVC lookup per reconcile, deduplicated `/etc/passwd` & `/etc/group` scanning (`scanColonFile`), skipped `/etc/passwd` scan for numeric-uid + named-group, and added full-`Reconcile` and multi-owner existing-disk tests covering every case in DoD items 2–3. `make test` and `make lint` (0 issues across all four Go modules) passed.

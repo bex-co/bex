@@ -34,8 +34,10 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -230,6 +232,12 @@ func TestExistingDiskKeepsPodTemplateAndHelperUpgradeDoesNotRestart(t *testing.T
 				Name:        diskPVCName(app.Name),
 				Namespace:   app.Namespace,
 				Annotations: map[string]string{annotDiskLayout: diskLayoutRootDirectory},
+			},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources: corev1.VolumeResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("10Gi")},
+				},
 			},
 		}
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(legacyPVC).Build()
@@ -455,4 +463,228 @@ func TestResolveDiskOwnerUnknownUserFailsClosedBeforeDispatch(t *testing.T) {
 	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &dep); err == nil {
 		t.Fatal("Deployment was created despite unresolvable image user")
 	}
+}
+
+func TestReconcileDiskOwnershipEndToEnd(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = appv1alpha1.AddToScheme(scheme)
+
+	const helper = "ghcr.io/bex-co/bex@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	passwd := "root:x:0:0:root:/root:/bin/sh\nnonroot:x:65532:65532:nonroot:/home/nonroot:/sbin/nologin\n"
+
+	t.Run("no-shell distroless prebuilt image creates annotated PVC and projects helper init container", func(t *testing.T) {
+		// Layer carries only the ELF binary (no /bin/sh, no /etc/passwd):
+		// falls back to gid 0 and runs /disk-chown from helper, not app image.
+		host, _, layerHits := startDiskOwnershipRegistry(t, "chainguard/noshell", "v1", "65532", map[string]string{
+			"app/server": "elf-binary",
+		})
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: "noshell", Namespace: "default", Generation: 1},
+			Spec: appv1alpha1.AppSpec{
+				Type:  appv1alpha1.TypeWebService,
+				Tier:  "starter",
+				Image: host + "/chainguard/noshell:v1",
+				Disk:  &appv1alpha1.DiskSpec{Name: "data", MountPath: "/data", SizeGB: 10},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(app).WithObjects(app).Build()
+		r := &AppReconciler{
+			Client:            cl,
+			Scheme:            scheme,
+			Mode:              ModeKubernetes,
+			BackupHelperImage: helper,
+			HTTPClient:        http.DefaultClient,
+		}
+
+		for range 3 {
+			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
+				t.Fatalf("Reconcile err = %v", err)
+			}
+		}
+
+		var pvc corev1.PersistentVolumeClaim
+		if err := cl.Get(context.Background(), client.ObjectKey{Namespace: app.Namespace, Name: diskPVCName(app.Name)}, &pvc); err != nil {
+			t.Fatalf("get PVC: %v", err)
+		}
+		if got := pvc.Annotations[annotDiskOwnership]; got != diskOwnershipRootChown {
+			t.Fatalf("PVC annotation %s = %q, want %q", annotDiskOwnership, got, diskOwnershipRootChown)
+		}
+
+		var dep appsv1.Deployment
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &dep); err != nil {
+			t.Fatalf("get Deployment: %v", err)
+		}
+		assertDiskChownInitContainer(t, &dep, helper, []string{"/disk-chown", "--uid", "65532", "--gid", "0", "/disk"}, false)
+		if init := storedDiskChownContainer(dep.Spec.Template.Spec); init.Image == app.Spec.Image {
+			t.Fatalf("init container must run from helper image, not no-shell app image")
+		}
+		if got := layerHits.Load(); got != 1 {
+			t.Errorf("layer hits = %d, want 1", got)
+		}
+	})
+
+	t.Run("private service with numeric uid:0 (elasticsearch) projects init container with zero layer reads", func(t *testing.T) {
+		host, _, layerHits := startDiskOwnershipRegistry(t, "acme/elasticsearch", "v1", "1000:0", map[string]string{
+			"etc/passwd": passwd,
+		})
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: "es-pserv", Namespace: "default", Generation: 1},
+			Spec: appv1alpha1.AppSpec{
+				Type:  appv1alpha1.TypePrivateService,
+				Tier:  "standard",
+				Image: host + "/acme/elasticsearch:v1",
+				Disk:  &appv1alpha1.DiskSpec{Name: "esdata", MountPath: "/usr/share/elasticsearch/data", SizeGB: 10},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(app).WithObjects(app).Build()
+		r := &AppReconciler{
+			Client:            cl,
+			Scheme:            scheme,
+			Mode:              ModeKubernetes,
+			BackupHelperImage: helper,
+			HTTPClient:        http.DefaultClient,
+		}
+
+		for range 3 {
+			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
+				t.Fatalf("Reconcile err = %v", err)
+			}
+		}
+
+		var dep appsv1.Deployment
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &dep); err != nil {
+			t.Fatalf("get Deployment: %v", err)
+		}
+		assertDiskChownInitContainer(t, &dep, helper, []string{"/disk-chown", "--uid", "1000", "--gid", "0", "/disk"}, false)
+		if got := layerHits.Load(); got != 0 {
+			t.Errorf("layer hits = %d, want 0", got)
+		}
+	})
+
+	t.Run("root image keeps pod template without bex-disk-chown and zero layer reads", func(t *testing.T) {
+		host, _, layerHits := startDiskOwnershipRegistry(t, "acme/rootapp", "v1", "", map[string]string{
+			"etc/passwd": passwd,
+		})
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: "rootapp", Namespace: "default", Generation: 1},
+			Spec: appv1alpha1.AppSpec{
+				Type:  appv1alpha1.TypeWebService,
+				Tier:  "starter",
+				Image: host + "/acme/rootapp:v1",
+				Disk:  &appv1alpha1.DiskSpec{Name: "data", MountPath: "/data", SizeGB: 10},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(app).WithObjects(app).Build()
+		r := &AppReconciler{
+			Client:            cl,
+			Scheme:            scheme,
+			Mode:              ModeKubernetes,
+			BackupHelperImage: helper,
+			HTTPClient:        http.DefaultClient,
+		}
+
+		for range 3 {
+			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
+				t.Fatalf("Reconcile err = %v", err)
+			}
+		}
+
+		var dep appsv1.Deployment
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &dep); err != nil {
+			t.Fatalf("get Deployment: %v", err)
+		}
+		if init := storedDiskChownContainer(dep.Spec.Template.Spec); init != nil {
+			t.Fatalf("root image should not get %s init container, got %+v", diskChownInitName, init)
+		}
+		if got := layerHits.Load(); got != 0 {
+			t.Errorf("layer hits = %d, want 0", got)
+		}
+	})
+
+	t.Run("pre-existing PVC never gains bex-disk-chown across deploy and restart", func(t *testing.T) {
+		host, _, layerHits := startDiskOwnershipRegistry(t, "acme/legacy", "v1", "65532", map[string]string{
+			"etc/passwd": passwd,
+		})
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: "legacy", Namespace: "default", Generation: 1},
+			Spec: appv1alpha1.AppSpec{
+				Type:  appv1alpha1.TypeWebService,
+				Tier:  "starter",
+				Image: host + "/acme/legacy:v1",
+				Disk:  &appv1alpha1.DiskSpec{Name: "data", MountPath: "/data", SizeGB: 10},
+			},
+		}
+		legacyPVC := &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        diskPVCName(app.Name),
+				Namespace:   app.Namespace,
+				Annotations: map[string]string{annotDiskLayout: diskLayoutRootDirectory},
+			},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources: corev1.VolumeResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("10Gi")},
+				},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(app).WithObjects(app, legacyPVC).Build()
+		r := &AppReconciler{
+			Client:            cl,
+			Scheme:            scheme,
+			Mode:              ModeKubernetes,
+			BackupHelperImage: helper,
+			HTTPClient:        http.DefaultClient,
+		}
+
+		for range 3 {
+			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
+				t.Fatalf("initial Reconcile err = %v", err)
+			}
+		}
+		// Trigger a restart and a subsequent deploy generation.
+		var cur appv1alpha1.App
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &cur); err != nil {
+			t.Fatal(err)
+		}
+		cur.Spec.RestartedAt = "2026-11-29T15:00:00Z"
+		cur.Generation++
+		if err := cl.Update(context.Background(), &cur); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
+				t.Fatalf("post-restart Reconcile err = %v", err)
+			}
+		}
+
+		var dep appsv1.Deployment
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &dep); err != nil {
+			t.Fatalf("get Deployment: %v", err)
+		}
+		if init := storedDiskChownContainer(dep.Spec.Template.Spec); init != nil {
+			t.Fatalf("pre-existing PVC gained %s init container across deploy/restart: %+v", diskChownInitName, init)
+		}
+		if got := layerHits.Load(); got != 0 {
+			t.Errorf("layer hits = %d, want 0 for pre-existing PVC", got)
+		}
+	})
+
+	t.Run("mutable tag re-resolves on new release revision while digest pin reuses cache", func(t *testing.T) {
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: "cache-app", Namespace: "default", Generation: 1},
+		}
+		digestImg := "registry.example/acme/app@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		cachedDigest := &appv1alpha1.DiskOwnerStatus{Image: digestImg, Revision: "gen-1", UID: 1000, GID: 1000}
+		app.Generation = 2
+		if !reusableDiskOwner(app, cachedDigest, digestImg) {
+			t.Error("digest-pinned image should stay cached across release revisions")
+		}
+
+		tagImg := "registry.example/acme/app:latest"
+		cachedTag := &appv1alpha1.DiskOwnerStatus{Image: tagImg, Revision: "gen-1", UID: 1000, GID: 1000}
+		if reusableDiskOwner(app, cachedTag, tagImg) {
+			t.Error("mutable tag should re-resolve when release revision advances")
+		}
+	})
 }

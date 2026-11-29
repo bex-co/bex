@@ -86,35 +86,91 @@ func TestEnsureFreshRootOwnerLeavesExistingDataUntouched(t *testing.T) {
 		}
 	})
 
-	t.Run("root-owned volume with mixed-mode files", func(t *testing.T) {
+	t.Run("populated volume with files of several owners and modes survives rollout, deploy and restart", func(t *testing.T) {
 		dir := t.TempDir()
 		mustMkdir(t, filepath.Join(dir, "lost+found"), 0o700)
-		secret := filepath.Join(dir, "secret.key")
-		mustWrite(t, secret, "keep", 0o600)
-		subdir := filepath.Join(dir, "nested")
-		mustMkdir(t, subdir, 0o700)
-		nestedFile := filepath.Join(subdir, "data")
-		mustWrite(t, nestedFile, "nested", 0o640)
+		rootSecret := filepath.Join(dir, "root-secret.key")
+		mustWrite(t, rootSecret, "root-owned", 0o600)
+		wwwDir := filepath.Join(dir, "uploads")
+		mustMkdir(t, wwwDir, 0o750)
+		wwwFile := filepath.Join(wwwDir, "avatar.png")
+		mustWrite(t, wwwFile, "www-owned", 0o640)
+		dbFile := filepath.Join(dir, "pg.conf")
+		mustWrite(t, dbFile, "db-owned", 0o600)
 
-		called := false
-		changed, err := ensureFreshRootOwner(dir, 33, 33, fakeOwner(0, 0), func(string, int, int) error {
-			called = true
-			return nil
-		})
-		if err != nil || changed || called {
-			t.Fatalf("ensureFreshRootOwner = %v, %v, called=%v; want false, nil, false", changed, err, called)
+		type owner struct{ uid, gid uint32 }
+		owners := map[string]owner{
+			dir:        {0, 0},
+			rootSecret: {0, 0},
+			wwwDir:     {33, 33},
+			wwwFile:    {33, 33},
+			dbFile:     {999, 999},
 		}
-		for path, wantPerm := range map[string]os.FileMode{
-			secret:     0o600,
-			subdir:     0o700,
-			nestedFile: 0o640,
+		recordChown := func(path string, uid, gid int) error {
+			owners[path] = owner{uint32(uid), uint32(gid)}
+			t.Errorf("unexpected chown(%s, %d, %d) on populated volume", path, uid, gid)
+			return nil
+		}
+
+		// Simulate rollout, subsequent deploy with a new user, and restart.
+		for _, target := range [][2]int64{{33, 33}, {65532, 65532}, {1000, 0}} {
+			changed, err := ensureFreshRootOwner(dir, target[0], target[1], func(os.FileInfo) (uint32, uint32, error) {
+				o := owners[dir]
+				return o.uid, o.gid, nil
+			}, recordChown)
+			if err != nil || changed {
+				t.Fatalf("target %v: ensureFreshRootOwner = %v, %v; want false, nil", target, changed, err)
+			}
+		}
+
+		for path, want := range map[string]struct {
+			owner owner
+			perm  os.FileMode
+		}{
+			rootSecret: {owner{0, 0}, 0o600},
+			wwwDir:     {owner{33, 33}, 0o750},
+			wwwFile:    {owner{33, 33}, 0o640},
+			dbFile:     {owner{999, 999}, 0o600},
 		} {
+			if got := owners[path]; got != want.owner {
+				t.Errorf("%s owner = %+v, want %+v", path, got, want.owner)
+			}
 			info, err := os.Lstat(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if info.Mode().Perm() != wantPerm {
-				t.Errorf("%s perm = %o, want %o", path, info.Mode().Perm(), wantPerm)
+			if info.Mode().Perm() != want.perm {
+				t.Errorf("%s perm = %o, want %o", path, info.Mode().Perm(), want.perm)
+			}
+		}
+	})
+
+	t.Run("fresh disk chowns mount root once then stays untouched across deploy and restart", func(t *testing.T) {
+		dir := t.TempDir()
+		mustMkdir(t, filepath.Join(dir, "lost+found"), 0o700)
+		var rootUID, rootGID uint32
+		chownCalls := 0
+		chownFn := func(path string, uid, gid int) error {
+			if path != dir {
+				t.Fatalf("chown touched non-root path %s", path)
+			}
+			chownCalls++
+			rootUID, rootGID = uint32(uid), uint32(gid)
+			return nil
+		}
+		statFn := func(os.FileInfo) (uint32, uint32, error) { return rootUID, rootGID, nil }
+
+		// First deploy on a fresh volume chowns the mount root once.
+		changed, err := ensureFreshRootOwner(dir, 65532, 65532, statFn, chownFn)
+		if err != nil || !changed || chownCalls != 1 || rootUID != 65532 || rootGID != 65532 {
+			t.Fatalf("first start = (%v, %v, calls=%d, owner=%d:%d)", changed, err, chownCalls, rootUID, rootGID)
+		}
+		// App writes data; subsequent deploys and restarts must not chown again.
+		mustWrite(t, filepath.Join(dir, "data.bin"), "payload", 0o600)
+		for _, target := range [][2]int64{{65532, 65532}, {1000, 0}} {
+			changed, err = ensureFreshRootOwner(dir, target[0], target[1], statFn, chownFn)
+			if err != nil || changed || chownCalls != 1 {
+				t.Fatalf("subsequent start %v = (%v, %v, calls=%d); want false, nil, 1", target, changed, err, chownCalls)
 			}
 		}
 	})
