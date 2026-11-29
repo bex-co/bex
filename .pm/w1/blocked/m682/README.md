@@ -1,6 +1,6 @@
 # w1 · m682 — A project's page stacks every environment as its own section, as Render's does
 
-**Worker:** worker1 **Goal:** `/project/<id>` draws each environment as Render's section (name, protection, counted switcher, search, tables, empty state), serves Render's `/project/<id>/environment/<envId>` URL, and carries Render's header. **Status:** todo (t001–t008 and t010–t012 done; DoD 1–4 walked on production pin `a55c5c8850e2`, DoD 5's fix to check on a later pin in t009, then t013)
+**Worker:** worker1 **Goal:** `/project/<id>` draws each environment as Render's section (name, protection, counted switcher, search, tables, empty state), serves Render's `/project/<id>/environment/<envId>` URL, and carries Render's header. **Status:** blocked (pin must carry `d0c247c8c8`: t009's DoD 5 check on production, then t013; t001–t008 and t010–t012 done, and DoD 1–4 walked on production pin `a55c5c8850e2`)
 
 ## Tasks (in order)
 
@@ -64,3 +64,7 @@ t009 ran on pin `a55c5c8850e2` as the QA user in `bex-canary`, on a project (dis
 DoD 5 did not hold. At 390 px in Spanish, Portuguese, Russian and German, the selection toolbar wraps its Move button and its frame, drawn at English widths, did not. The table landed 52 px below its frame. When the first environment is protected, its `Protected environment` line adds 24 px in every locale at both widths. The frame cannot know about that line.
 
 The fix draws the toolbar's frame with its own translated words. With w1/m684 in this tree, the frame also wrapped the ••• menu where the finished English page at 390 px did not. The switcher's equal-width digits and an 8 px gap fix that ([t009](t009.md#the-fix-2026-11-29)). Locally, the frame now matches in all eight locales at both widths, apart from the 24 px line. Production checks it again once a pin carries the fix.
+
+## Parked (2026-11-29)
+
+**Gate:** pin must carry `d0c247c8c8`. Nothing is needed from the user. Then a worker runs [t009 § Next](t009.md#next-once-the-pin-carries-the-fix) and t013.
