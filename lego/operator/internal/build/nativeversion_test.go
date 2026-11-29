@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -790,7 +791,8 @@ func TestResolveNativeBun(t *testing.T) {
 		{"bun-v prefix", map[string]string{"BUN_VERSION": "bun-v1.3.0"}, nil, "1.3", "BUN_VERSION=bun-v1.3.0", "1.3.0", ""},
 		{"a line", map[string]string{"BUN_VERSION": "1.3"}, nil, "1.3", "BUN_VERSION=1.3", "", ""},
 		{"bare major", map[string]string{"BUN_VERSION": "1"}, nil, "1.4", "BUN_VERSION=1", "", ""},
-		{"latest", map[string]string{"BUN_VERSION": "latest"}, nil, "1.4", "BUN_VERSION=latest", "", ""},
+		{"latest starts on the default line for live lookup (w3/129)", map[string]string{"BUN_VERSION": "latest"}, nil, "1.4", "BUN_VERSION=latest", "latest", ""},
+		{".bun-version latest", nil, map[string]string{".bun-version": "Latest\n"}, "1.4", ".bun-version", "latest", ""},
 		{"range", map[string]string{"BUN_VERSION": "~1.2.0"}, nil, "1.2", "BUN_VERSION=~1.2.0", "", ""},
 		{"text lockfile", nil, map[string]string{"bun.lock": "{}"}, "1.4", "bun.lock", "", ""},
 		{"binary lockfile", nil, map[string]string{"bun.lockb": "\x00"}, "1.4", "bun.lockb", "", ""},
@@ -806,8 +808,8 @@ func TestResolveNativeBun(t *testing.T) {
 		{"bun-v prefix on no reviewed line", map[string]string{"BUN_VERSION": "bun-v1.1.0"}, nil, "1.4", "BUN_VERSION=bun-v1.1.0", "1.1.0", ""},
 		{"a 0.x release", map[string]string{"BUN_VERSION": "0.8.1"}, nil, "1.4", "BUN_VERSION=0.8.1", "0.8.1", ""},
 		{"no such release waits for the registry", map[string]string{"BUN_VERSION": "9.9.9"}, nil, "1.4", "BUN_VERSION=9.9.9", "9.9.9", ""},
-		{"a line no review carries", map[string]string{"BUN_VERSION": "1.1"}, nil, "", "", "", "BUN_VERSION=1.1 is not a supported Bun version; supported Bun lines are 1.2, 1.3, 1.4 or canary, and any other Bun release installs when named exactly (such as 1.1.38)"},
-		{"a range no review carries", nil, map[string]string{".bun-version": "~1.1.0"}, "", "", "", `.bun-version "~1.1.0" is not a supported Bun version; supported Bun lines are 1.2, 1.3, 1.4 or canary, and any other Bun release installs when named exactly (such as 1.1.38)`},
+		{"a line no review carries", map[string]string{"BUN_VERSION": "1.1"}, nil, "", "", "", "BUN_VERSION=1.1 is not a supported Bun version; supported Bun lines are 1.2, 1.3, 1.4, latest or canary, and any other Bun release installs when named exactly (such as 1.1.38)"},
+		{"a range no review carries", nil, map[string]string{".bun-version": "~1.1.0"}, "", "", "", `.bun-version "~1.1.0" is not a supported Bun version; supported Bun lines are 1.2, 1.3, 1.4, latest or canary, and any other Bun release installs when named exactly (such as 1.1.38)`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			readFile := func(name string) ([]byte, bool) {
@@ -826,16 +828,19 @@ func TestResolveNativeBun(t *testing.T) {
 				t.Fatalf("= %+v, %v, %v; want line %q from %q, exact %q", choice, found, err, tc.line, tc.source, tc.exact)
 			}
 			// Only a release on no reviewed line must install or fail by name.
-			if want := tc.exact != "" && tc.exact != nativeBunCanary && !strings.HasPrefix(tc.exact, tc.line+"."); choice.unreviewed != want {
+			if want := tc.exact != "" && !slices.Contains(nativeBun.floating, tc.exact) && !strings.HasPrefix(tc.exact, tc.line+"."); choice.unreviewed != want {
 				t.Errorf("unreviewed = %v for %+v, want %v", choice.unreviewed, choice, want)
 			}
 		})
 	}
-	// Canary resolves to the reviewed default image plus the tag to pin, so no
-	// choice ever carries an unpinned image.
-	canary, _, _ := ResolveNativeBun(time.Time{}, map[string]string{"BUN_VERSION": "canary"}, func(string) ([]byte, bool) { return nil, false })
-	if reviewed, _ := nativeBun.find(nativeBun.defaultLine); canary.Image != reviewed.image || canary.Exact != "canary" {
-		t.Errorf("canary choice = %+v, want the reviewed default image with Exact canary", canary)
+	// Floating tags (latest, canary) resolve to the reviewed default image plus
+	// the tag to pin, so no choice ever carries an unpinned image.
+	reviewed, _ := nativeBun.find(nativeBun.defaultLine)
+	for _, tag := range []string{"latest", "canary"} {
+		got, _, _ := ResolveNativeBun(time.Time{}, map[string]string{"BUN_VERSION": tag}, func(string) ([]byte, bool) { return nil, false })
+		if got.Image != reviewed.image || got.Exact != tag {
+			t.Errorf("%s choice = %+v, want the reviewed default image with Exact %s", tag, got, tag)
+		}
 	}
 	choice, _, _ := ResolveNativeBun(time.Time{}, map[string]string{"BUN_VERSION": "1.3"}, func(string) ([]byte, bool) { return nil, false })
 	if got := shown(choice.Narration()); got != "==> Using Bun 1.3.14 (from BUN_VERSION=1.3)"+bunDocs {
@@ -930,6 +935,57 @@ func TestResolveNativeBuildPinsBunCanary(t *testing.T) {
 	}
 }
 
+// BUN_VERSION=latest (and .bun-version latest) builds with the oven/bun:latest
+// digest current at build time, pinned and narrated; an unreachable registry
+// keeps the reviewed default line and says so (w3/129).
+func TestResolveNativeBuildPinsBunLatest(t *testing.T) {
+	o := nativeOptions()
+	o.Runtime = "node"
+	exact := &fakeExact{digests: map[string]string{bunRepo + ":latest": exactDigest}}
+	for _, tc := range []struct {
+		name     string
+		env      map[string]string
+		files    map[string]string
+		wantHead string
+	}{
+		{"BUN_VERSION", map[string]string{"BUN_VERSION": "latest"}, map[string]string{".nvmrc": "22\n"}, "==> Using Bun latest (from BUN_VERSION=latest)"},
+		{".bun-version", nil, map[string]string{".nvmrc": "22\n", ".bun-version": "latest\n"}, "==> Using Bun latest (from .bun-version)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle, dockerfile, src := writeResolveFixture(t, o, tc.env, tc.files)
+			choices, err := ResolveNativeBuildExact(t.Context(), exact, time.Time{}, "node", bundle, dockerfile, src)
+			if err != nil || len(choices) != 2 || choices[1].Line != "latest" || choices[1].Image != "oven/bun:latest@"+exactDigest {
+				t.Fatalf("choices = %+v, %v; want Bun latest pinned to its digest", choices, err)
+			}
+			wantNarration := tc.wantHead + bunDocs + "\n==> Bun latest is oven/bun:latest@" + exactDigest
+			if got := shown(choices[1].Narration()); got != wantNarration {
+				t.Errorf("narration = %q, want %q", got, wantNarration)
+			}
+			if df, _ := os.ReadFile(dockerfile); !strings.Contains(string(df), "COPY --link --from=oven/bun:latest@"+exactDigest+" /usr/local/bin/bun") {
+				t.Fatalf("Dockerfile does not copy the pinned latest:\n%s", df)
+			}
+		})
+	}
+
+	offline := &fakeExact{err: errors.New("registry down")}
+	bundle, dockerfile, src := writeResolveFixture(t, o, map[string]string{"BUN_VERSION": "latest"}, nil)
+	choices, err := ResolveNativeBuildExact(t.Context(), offline, time.Time{}, "node", bundle, dockerfile, src)
+	reviewed, _ := nativeBun.find(nativeBun.defaultLine)
+	if err != nil || len(choices) != 2 || choices[1].Image != reviewed.image {
+		t.Fatalf("offline choices = %+v, %v; want the reviewed default Bun", choices, err)
+	}
+	if !strings.Contains(shown(choices[1].Narration()), "Could not look up oven/bun:latest") {
+		t.Errorf("offline narration = %q", shown(choices[1].Narration()))
+	}
+
+	missing := &fakeExact{}
+	bundle, dockerfile, src = writeResolveFixture(t, o, map[string]string{"BUN_VERSION": "latest"}, nil)
+	choices, err = ResolveNativeBuildExact(t.Context(), missing, time.Time{}, "node", bundle, dockerfile, src)
+	if err != nil || len(choices) != 2 || choices[1].Image != reviewed.image || !strings.Contains(shown(choices[1].Narration()), "No official image oven/bun:latest") {
+		t.Fatalf("missing tag choices = %+v, %v", choices, err)
+	}
+}
+
 // w8/315: an exact BUN_VERSION installs that release's official image, pinned
 // by digest, as Render installs the exact version; a missing tag keeps the
 // reviewed line and says so.
@@ -995,9 +1051,9 @@ func TestResolveNativeBuildInstallsAnyBunRelease(t *testing.T) {
 	for _, tc := range []struct {
 		name, request, file, wantErr string
 	}{
-		{"BUN_VERSION", "9.9.9", "", "BUN_VERSION=9.9.9 is not a Bun release: no official image oven/bun:9.9.9 exists; set a published Bun release, latest, or a supported Bun line (1.2, 1.3, 1.4 or canary)"},
-		{".bun-version", "", "v1.1.99\n", `.bun-version "v1.1.99" is not a Bun release: no official image oven/bun:1.1.99 exists; set a published Bun release, latest, or a supported Bun line (1.2, 1.3, 1.4 or canary)`},
-		{"a version no tag can name", "1.1." + strings.Repeat("9", 200), "", "BUN_VERSION=1.1." + strings.Repeat("9", 104) + "… is not a Bun release: no official image oven/bun:1.1." + strings.Repeat("9", 116) + "… exists; set a published Bun release, latest, or a supported Bun line (1.2, 1.3, 1.4 or canary)"},
+		{"BUN_VERSION", "9.9.9", "", "BUN_VERSION=9.9.9 is not a Bun release: no official image oven/bun:9.9.9 exists; set a published Bun release or a supported Bun line (1.2, 1.3, 1.4, latest or canary)"},
+		{".bun-version", "", "v1.1.99\n", `.bun-version "v1.1.99" is not a Bun release: no official image oven/bun:1.1.99 exists; set a published Bun release or a supported Bun line (1.2, 1.3, 1.4, latest or canary)`},
+		{"a version no tag can name", "1.1." + strings.Repeat("9", 200), "", "BUN_VERSION=1.1." + strings.Repeat("9", 104) + "… is not a Bun release: no official image oven/bun:1.1." + strings.Repeat("9", 116) + "… exists; set a published Bun release or a supported Bun line (1.2, 1.3, 1.4, latest or canary)"},
 	} {
 		t.Run("no such release from "+tc.name, func(t *testing.T) {
 			env, files := map[string]string{"BUN_VERSION": tc.request}, map[string]string{}
@@ -1067,7 +1123,7 @@ func TestResolveNativeBunDatedDefault(t *testing.T) {
 		{"unknown age", time.Time{}, nil, lock, "1.4", "", "==> Using Bun version " + bun14.version + " (default)"},
 		{"an explicit BUN_VERSION=1.4.4 wins", at("2026-11-21T00:00:00Z"), map[string]string{"BUN_VERSION": "1.4.4"}, lock, "1.4", exact("1.4", "1.4.4"), "==> Using Bun 1.4.4 (from BUN_VERSION=1.4.4)"},
 		{"a .bun-version line wins", at("2026-11-21T00:00:00Z"), nil, map[string]string{".bun-version": "1.3\n", "bun.lock": "{}"}, "1.3", "", ""},
-		{"latest", at("2026-11-21T00:00:00Z"), map[string]string{"BUN_VERSION": "latest"}, nil, "1.4", "", ""},
+		{"latest", at("2026-11-21T00:00:00Z"), map[string]string{"BUN_VERSION": "latest"}, lock, "1.4", "latest", ""},
 		{"canary", at("2026-11-21T00:00:00Z"), map[string]string{"BUN_VERSION": "canary"}, lock, "1.4", "canary", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -447,6 +447,12 @@ func TestNativeNodeBunWritesStartLinesForNativeInit(t *testing.T) {
 			wantLines: []string{"==> Using Bun 1.3.0 (from BUN_VERSION=1.3.0)", bunDocs},
 		},
 		{
+			name:      "BUN_VERSION latest omits digest note",
+			env:       map[string]string{"BUN_VERSION": "latest"},
+			digests:   map[string]string{bunRepo + ":latest": exactDigest},
+			wantLines: []string{"==> Using Bun latest (from BUN_VERSION=latest)", bunDocs},
+		},
+		{
 			name:      "BUN_VERSION canary omits digest note",
 			env:       map[string]string{"BUN_VERSION": "canary"},
 			digests:   map[string]string{bunRepo + ":canary": exactDigest},

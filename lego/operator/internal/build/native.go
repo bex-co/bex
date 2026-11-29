@@ -240,7 +240,7 @@ var nativeToolchains = map[string]nativeToolchain{
 // out of the pinned image, so build, pre-deploy and start all run with it.
 // Any other Bun release a service names exactly is installed from its own
 // official image (anyRelease, w8/372).
-var nativeBun = nativeToolchain{label: "Bun", defaultLine: "1.4", floating: nativeBunCanary, anyRelease: "any other Bun release installs when named exactly (such as 1.1.38)", lines: []nativeLine{
+var nativeBun = nativeToolchain{label: "Bun", defaultLine: "1.4", floating: []string{nativeBunLatest, nativeBunCanary}, anyRelease: "any other Bun release installs when named exactly (such as 1.1.38)", lines: []nativeLine{
 	{line: "1.2", version: "1.2.23", image: "oven/bun:1.2@sha256:6ebf306367da43ad75c4d5119563e24de9b66372929ad4fa31546be053a16f74"},
 	{line: "1.3", version: "1.3.14", image: "oven/bun:1.3@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4"},
 	{line: "1.4", version: "1.4.5", image: "oven/bun:1.4@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18"},
@@ -260,10 +260,11 @@ func nativeToolchainOf(t toolchains.Toolchain) nativeToolchain {
 type nativeToolchain struct {
 	label       string
 	defaultLine string
-	// floating is an upstream tag a service may request that is no reviewed
-	// line (Bun's canary): it resolves to the default line's pinned image with
-	// Exact set to the tag, which the build then pins to that tag's digest.
-	floating string
+	// floating are upstream tags a service may request that are no reviewed
+	// line (Bun's latest and canary): each resolves to the default line's
+	// pinned image with Exact set to the tag, which the build then pins to
+	// that tag's digest.
+	floating []string
 	// anyRelease, when set, says what a refusal adds: an exact release on no
 	// reviewed line starts on the default line's pinned image, which the
 	// resolve phase swaps for that release's own or fails by name (Bun:

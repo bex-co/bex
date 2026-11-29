@@ -540,9 +540,13 @@ func (r resolver) datedBunDefault(created time.Time, choice NativeChoice) Native
 	return dated
 }
 
-// nativeBunCanary is Render's BUN_VERSION / .bun-version value for Bun's
-// canary build (Render changelog 2026-10-16).
-const nativeBunCanary = "canary"
+// nativeBunLatest and nativeBunCanary are Render's floating BUN_VERSION /
+// .bun-version tags, resolved live against oven/bun at every build (w3/129,
+// Render changelog 2026-10-16).
+const (
+	nativeBunLatest = "latest"
+	nativeBunCanary = "canary"
+)
 
 // nativeBunLockfiles are Bun's lockfiles, which opt a build into Bun and mark
 // a project as Bun's rather than npm's (w8/m86).
@@ -626,18 +630,17 @@ func ResolveNativeUV(created time.Time, env map[string]string, readFile func(str
 	return NativeChoice{Label: "uv", Line: version, Source: "UV_VERSION=" + request}, true, nil
 }
 
-// bunRequest maps a Bun version request: `canary`, `latest`, a plain version onto its
-// major.minor line (a bare major onto that major's newest line), otherwise a
-// semver range. A fully qualified release on no reviewed line is returned as
-// itself: Render installs any exact Bun release (w8/372), and r.choice starts
-// it on the default line's image until the resolve phase pins its own.
+// bunRequest maps a Bun version request: floating tags (`latest`, `canary`),
+// a plain version onto its major.minor line (a bare major onto that major's
+// newest line), otherwise a semver range. A fully qualified release on no
+// reviewed line is returned as itself: Render installs any exact Bun release
+// (w8/372), and r.choice starts it on the default line's image until the
+// resolve phase pins its own.
 func (r resolver) bunRequest(request string) (string, bool) {
 	lower := strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(request)), "bun-"), "v")
 	switch {
-	case lower == r.t.floating:
+	case slices.Contains(r.t.floating, lower):
 		return lower, true
-	case lower == "latest":
-		return r.t.lines[len(r.t.lines)-1].line, true
 	case plainVersion.MatchString(lower) && !strings.Contains(lower, "."):
 		return r.highestSatisfying(lower + ".x")
 	case plainVersion.MatchString(lower):
@@ -697,7 +700,7 @@ func (r resolver) firstFound(signals ...signal) (NativeChoice, bool, error) {
 }
 
 func (r resolver) choice(line, source string) (NativeChoice, error) {
-	if line != "" && line == r.t.floating {
+	if line != "" && slices.Contains(r.t.floating, line) {
 		c, err := r.choice(r.t.defaultLine, source)
 		c.Exact = line
 		return c, err
@@ -729,17 +732,17 @@ func (r resolver) unsupported(what string) error {
 	return toolchains.Unsupported(what, r.t.label, supported)
 }
 
-// supportedLines lists the reviewed lines and the floating tag for a refusal.
+// supportedLines lists the reviewed lines and any floating tags for a refusal.
 func (t nativeToolchain) supportedLines() string {
-	lines := make([]string, len(t.lines))
-	for i, l := range t.lines {
-		lines[i] = l.line
+	lines := make([]string, 0, len(t.lines)+len(t.floating))
+	for _, l := range t.lines {
+		lines = append(lines, l.line)
 	}
-	supported := strings.Join(lines, ", ")
-	if t.floating != "" {
-		supported += " or " + t.floating
+	if len(t.floating) == 0 {
+		return strings.Join(lines, ", ")
 	}
-	return supported
+	lines = append(lines, t.floating...)
+	return strings.Join(lines[:len(lines)-1], ", ") + " or " + lines[len(lines)-1]
 }
 
 // fromEnv reads one env var; source names it with its value, as Render's docs do.

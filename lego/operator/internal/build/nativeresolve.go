@@ -481,10 +481,10 @@ func nativeVersionResolver(o Options) corev1.Container {
 }
 
 // resolveNativeBunExact is ResolveNativeBun with an exact version or a
-// floating tag (canary) pinned to the digest it has for this build, the
-// floating one narrated in the build log; an unreachable registry keeps the
-// reviewed line (pinExactVersion). A release on no reviewed line has no line
-// to keep, so it installs or fails by name (pinBunRelease).
+// floating tag (latest, canary) pinned to the digest it has for this build,
+// the floating one narrated in the build log; an unreachable registry keeps
+// the reviewed line (pinExactVersion). A release on no reviewed line has no
+// line to keep, so it installs or fails by name (pinBunRelease).
 func resolveNativeBunExact(ctx context.Context, exact ExactImageResolver, created time.Time, env map[string]string, readFile func(string) ([]byte, bool)) (NativeChoice, bool, error) {
 	bun, withBun, err := ResolveNativeBun(created, env, readFile)
 	if err != nil || !withBun || bun.Exact == "" {
@@ -495,7 +495,7 @@ func resolveNativeBunExact(ctx context.Context, exact ExactImageResolver, create
 		return bun, withBun, err
 	}
 	bun = pinExactVersion(ctx, exact, bun)
-	if bun.Line == nativeBunCanary {
+	if slices.Contains(nativeBun.floating, bun.Line) {
 		bun.note = "==> Bun " + bun.Exact + " is " + bun.Image
 	}
 	return bun, withBun, nil
@@ -524,7 +524,7 @@ func pinBunRelease(ctx context.Context, exact ExactImageResolver, bun NativeChoi
 			what = fmt.Sprintf("%s %q", what, firstLine(readFile, what))
 		}
 		return NativeChoice{}, &UnsupportedVersionError{Msg: fmt.Sprintf(
-			"%s is not a Bun release: no official image %s:%s exists; set a published Bun release, latest, or a supported Bun line (%s)",
+			"%s is not a Bun release: no official image %s:%s exists; set a published Bun release or a supported Bun line (%s)",
 			toolchains.BoundedRequest(what), bunRepo, toolchains.BoundedRequest(bun.Exact), nativeBun.supportedLines())}
 	}
 	bun.Image = bunRepo + ":" + bun.Exact + "@" + digest
