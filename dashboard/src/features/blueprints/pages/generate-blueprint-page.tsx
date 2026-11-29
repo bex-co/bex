@@ -106,7 +106,11 @@ function GenerateBlueprintReady({ handed }: { handed: BlueprintExport }) {
           )}
       </p>
       {manifest !== null ? (
-        <Snippet text={manifest} className="max-h-96 overflow-y-auto" />
+        <Snippet
+          text={manifest}
+          scrollClassName="max-h-96 overflow-y-auto"
+          dialogTitle={data?.generateBlueprint?.filename || "render.yaml"}
+        />
       ) : (
         <Alert variant="destructive">
           <AlertDescription>

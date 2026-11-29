@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import type { ReactNode } from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -15,6 +16,8 @@ import { ROUTE_SKELETON_MANIFEST } from "@/common/lib/route-skeleton-manifest";
 import { BlueprintGenerateFrame } from "@/common/components/route-skeletons";
 import { downloadTextFile } from "@/common/lib/download-file";
 import { GenerateBlueprintDocument } from "@/graphql/definitions";
+import { SUPPORTED_LANGUAGES } from "@/i18n/config";
+import i18n, { ensureLanguage } from "@/i18n/init";
 import type {
   BlueprintExport,
   BlueprintExportResource,
@@ -213,23 +216,36 @@ describe("the Create Blueprint page (w3/m681)", () => {
   it("downloads render.yaml and copies it, reading Copied! for two seconds", async () => {
     const user = userEvent.setup();
     await open(handed([web]));
-    const code = await screen.findByText(/name: web/);
-    expect(code.textContent).toBe(MANIFEST);
-
-    await user.click(
-      screen.getByRole("button", { name: "Download render.yaml" }),
+    await screen.findByText(/name: web/);
+    const numbered = document.querySelector<HTMLElement>(
+      '[data-snippet-numbered="true"]',
     );
+    expect(numbered).not.toBeNull();
+    expect(
+      [...numbered!.querySelectorAll("code")].map((c) => c.textContent),
+    ).toStrictEqual(["services:", "  - type: web", "    name: web"]);
+
+    const downloadBtn = screen.getByRole("button", {
+      name: "Download render.yaml",
+    });
+    await user.click(downloadBtn);
     expect(downloadTextFile).toHaveBeenCalledWith(
       "render.yaml",
       MANIFEST,
       "application/yaml",
     );
 
-    await user.click(screen.getByRole("button", { name: "Copy" }));
+    const actionBar = downloadBtn.parentElement!;
+    await user.click(within(actionBar).getByRole("button", { name: "Copy" }));
     expect(await navigator.clipboard.readText()).toBe(MANIFEST);
-    expect(screen.getByRole("button", { name: "Copied!" })).toBeVisible();
+    expect(
+      within(actionBar).getByRole("button", { name: "Copied!" }),
+    ).toBeVisible();
     await waitFor(
-      () => expect(screen.getByRole("button", { name: "Copy" })).toBeVisible(),
+      () =>
+        expect(
+          within(actionBar).getByRole("button", { name: "Copy" }),
+        ).toBeVisible(),
       { timeout: 3000 },
     );
   });
@@ -239,13 +255,16 @@ describe("the Create Blueprint page (w3/m681)", () => {
     await open(handed([web]));
     expect(await screen.findByText("Generating render.yaml...")).toBeVisible();
     expect(screen.queryByText(/^Includes/)).toBeNull();
-    for (const name of [
-      "Download render.yaml",
-      "Copy",
-      "Connect a new Blueprint",
-    ]) {
-      expect(screen.getByRole("button", { name })).toBeDisabled();
-    }
+    const downloadBtn = screen.getByRole("button", {
+      name: "Download render.yaml",
+    });
+    expect(downloadBtn).toBeDisabled();
+    expect(
+      within(downloadBtn.parentElement!).getByRole("button", { name: "Copy" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Connect a new Blueprint" }),
+    ).toBeDisabled();
   });
 
   it("shows the server's refusal in place of the file", async () => {
@@ -317,5 +336,156 @@ describe("the Create Blueprint page (w3/m681)", () => {
       (h) => h.textContent,
     );
     expect(readySteps).toStrictEqual(pendingSteps);
+  });
+
+  // w3/145: Render's CodeSnippet line numbers, expand modal (up to 60vh), and
+  // 2s Copied! / Failed to copy tooltip with no toast.
+  it("numbers the YAML snippet and opens it full height in a dialog; the commit snippet does neither", async () => {
+    const user = userEvent.setup();
+    await open(handed([web]));
+    await screen.findByText(/name: web/);
+
+    const items = [...document.querySelectorAll<HTMLElement>("main ol > li")];
+    const step1 = items[0]!;
+    const step2 = items[1]!;
+
+    // Step 1 YAML snippet has 1-based line numbers (no trailing blank line 4) and an expand button.
+    const lineNums = [
+      ...step1.querySelectorAll<HTMLElement>("[data-line-number]"),
+    ].map((el) => el.textContent);
+    expect(lineNums).toStrictEqual(["1", "2", "3"]);
+    const expandBtn = within(step1).getByRole("button", {
+      name: "Expand code snippet",
+    });
+
+    // Step 2 commit snippet has neither line numbers nor an expand button.
+    expect(step2.querySelectorAll("[data-line-number]")).toHaveLength(0);
+    expect(
+      within(step2).queryByRole("button", { name: "Expand code snippet" }),
+    ).toBeNull();
+
+    // Expanding opens the YAML at up to 60vh in a dialog with line numbers and Copy, no second Expand.
+    await user.click(expandBtn);
+    const dialog = await screen.findByRole("dialog", { name: "render.yaml" });
+    const expandedBody = dialog.querySelector<HTMLElement>(
+      '[data-snippet-expanded="true"]',
+    );
+    expect(expandedBody).not.toBeNull();
+    expect(
+      [...dialog.querySelectorAll<HTMLElement>("[data-line-number]")].map(
+        (el) => el.textContent,
+      ),
+    ).toStrictEqual(["1", "2", "3"]);
+    expect(
+      within(dialog).queryByRole("button", { name: "Expand code snippet" }),
+    ).toBeNull();
+
+    // Copying inside the expanded dialog writes the full manifest and shows the Copied! tooltip.
+    await user.click(within(dialog).getByRole("button", { name: "Copy" }));
+    expect(await navigator.clipboard.readText()).toBe(MANIFEST);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Copied!");
+
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("shows Copied! beside each snippet's Copy button for 2 seconds without toasting", async () => {
+    const toastSuccess = vi.spyOn(toast, "success");
+    const toastError = vi.spyOn(toast, "error");
+    const user = userEvent.setup();
+    await open(handed([web]));
+    await screen.findByText(/name: web/);
+
+    const yamlSnippet = document.querySelector<HTMLElement>(
+      '[data-snippet-numbered="true"]',
+    )!;
+    await user.click(within(yamlSnippet).getByRole("button", { name: "Copy" }));
+    expect(await navigator.clipboard.readText()).toBe(MANIFEST);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Copied!");
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull(), {
+      timeout: 3000,
+    });
+
+    const step2 = document.querySelectorAll<HTMLElement>("main ol > li")[1]!;
+    await user.click(within(step2).getByRole("button", { name: "Copy" }));
+    expect(await navigator.clipboard.readText()).toBe(
+      'git add render.yaml\ngit commit -m "Add render.yaml"\ngit push',
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Copied!");
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull(), {
+      timeout: 3000,
+    });
+    toastSuccess.mockRestore();
+    toastError.mockRestore();
+  });
+
+  it("shows Failed to copy tooltip for 2 seconds without toasting when clipboard write rejects", async () => {
+    const toastError = vi.spyOn(toast, "error");
+    const writeSpy = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValueOnce(new Error("denied"));
+    const user = userEvent.setup();
+    await open(handed([web]));
+    await screen.findByText(/name: web/);
+
+    const yamlSnippet = document.querySelector<HTMLElement>(
+      '[data-snippet-numbered="true"]',
+    )!;
+    await user.click(within(yamlSnippet).getByRole("button", { name: "Copy" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Failed to copy",
+    );
+    expect(toastError).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull(), {
+      timeout: 3000,
+    });
+    writeSpy.mockRestore();
+    toastError.mockRestore();
+  });
+
+  it("translates snippet Copy, Copied!, Failed to copy and Expand in all eight locales", async () => {
+    const previous = i18n.language;
+    try {
+      for (const lang of SUPPORTED_LANGUAGES) {
+        await ensureLanguage(lang);
+        await act(() => i18n.changeLanguage(lang));
+        for (const key of [
+          "blueprints.generateCopy",
+          "blueprints.generateCopiedLabel",
+          "blueprints.snippetCopyFailed",
+          "blueprints.snippetExpand",
+        ]) {
+          const value = i18n.t(key);
+          expect(value, `${lang}:${key}`).not.toBe(key);
+          expect(value.trim().length, `${lang}:${key}`).toBeGreaterThan(0);
+        }
+      }
+
+      // Render in zh and verify the tooltip uses the localized Copied! text.
+      await ensureLanguage("zh");
+      await act(() => i18n.changeLanguage("zh"));
+      const user = userEvent.setup();
+      await open(handed([web]));
+      await screen.findByText(/name: web/);
+      const yamlSnippet = document.querySelector<HTMLElement>(
+        '[data-snippet-numbered="true"]',
+      )!;
+      expect(
+        within(yamlSnippet).getByRole("button", { name: "展开代码片段" }),
+      ).toBeVisible();
+      await user.click(
+        within(yamlSnippet).getByRole("button", { name: "复制" }),
+      );
+      expect(await screen.findByRole("tooltip")).toHaveTextContent("已复制！");
+    } finally {
+      await act(() => i18n.changeLanguage(previous));
+    }
   });
 });

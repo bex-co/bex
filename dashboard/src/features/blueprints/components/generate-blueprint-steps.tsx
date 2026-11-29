@@ -1,7 +1,18 @@
-import type { ReactNode } from "react";
-import { ExternalLink, Loader2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, Copy, ExternalLink, Loader2, Maximize2 } from "lucide-react";
+import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
-import { CopyButton } from "@/common/components/copy-button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/common/components/ui/dialog";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/common/components/ui/tooltip";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 
@@ -56,7 +67,12 @@ export function GenerateBlueprintSteps({
           region={region("commit")}
           description={t("blueprints.generateStepCommitBody")}
         >
-          <Snippet text={COMMIT_SNIPPET} className="max-w-md" />
+          <Snippet
+            text={COMMIT_SNIPPET}
+            className="max-w-md"
+            hideLineNumbers
+            hideExpandButton
+          />
         </Step>
         <Step
           number={3}
@@ -148,29 +164,214 @@ function Step({
   );
 }
 
-/** A code snippet with a copy control in its corner, as Render's has. */
+/** Split code text into display lines without a phantom trailing blank line. */
+function snippetLines(text: string): string[] {
+  return text.replace(/\r?\n$/, "").split(/\r?\n/);
+}
+
+/**
+ * A code snippet matching Render's `CodeSnippet` (`CodeSnippet-*.js`, w3/145):
+ * wrapped lines, 1-based line numbers unless `hideLineNumbers`, an expand
+ * button unless `hideExpandButton` that opens the snippet at up to 60vh in a
+ * dialog, and a corner Copy button (`aria-label` Copy) whose tooltip reads
+ * "Copied!" or "Failed to copy" for 2 seconds instead of toasting.
+ */
 export function Snippet({
   text,
   className,
+  scrollClassName,
+  hideLineNumbers = false,
+  hideExpandButton = false,
+  dialogTitle,
 }: {
   text: string;
   className?: string;
+  /** Scroll/height classes for the inner viewport so corner actions stay pinned. */
+  scrollClassName?: string;
+  /** Omit the 1-based line-number gutter (Render's `hideLineNumbers`). */
+  hideLineNumbers?: boolean;
+  /** Omit the expand-to-dialog button (Render's `hideExpandButton`). */
+  hideExpandButton?: boolean;
+  /** Heading of the expanded dialog (defaults to a generic translated title). */
+  dialogTitle?: string;
 }) {
   const { t } = useTranslations();
+  const [expanded, setExpanded] = useState(false);
+  const rightPad = hideExpandButton ? "pr-12" : "pr-24";
+
   return (
-    <div className={cn("relative rounded-md border bg-muted/50", className)}>
-      <pre className="overflow-x-auto p-3 pr-12 font-mono text-xs leading-5 whitespace-pre-wrap break-words">
+    <>
+      <div
+        data-snippet-numbered={hideLineNumbers ? undefined : "true"}
+        className={cn("relative rounded-md border bg-muted/50", className)}
+      >
+        <div
+          className={cn(
+            "overflow-x-auto",
+            !hideLineNumbers && "py-2",
+            scrollClassName,
+          )}
+        >
+          <SnippetCodeBody
+            text={text}
+            hideLineNumbers={hideLineNumbers}
+            rightPadClassName={rightPad}
+          />
+        </div>
+        <div className="absolute top-1.5 right-1.5 z-10 flex items-center gap-2">
+          {hideExpandButton ? null : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="relative after:absolute after:-inset-1 after:content-['']"
+              onClick={() => setExpanded(true)}
+              aria-label={t("blueprints.snippetExpand")}
+            >
+              <Maximize2 aria-hidden="true" />
+            </Button>
+          )}
+          <SnippetCopyButton value={text} />
+        </div>
+      </div>
+
+      {hideExpandButton ? null : (
+        <Dialog open={expanded} onOpenChange={setExpanded}>
+          <DialogContent aria-describedby={undefined} className="sm:max-w-4xl">
+            <DialogHeader>
+              <DialogTitle className="font-mono text-sm">
+                {dialogTitle ?? t("blueprints.snippetExpandedTitle")}
+              </DialogTitle>
+            </DialogHeader>
+            <div
+              data-snippet-expanded="true"
+              className="relative rounded-md border bg-muted/50"
+            >
+              <div
+                className={cn(
+                  "max-h-[60vh] overflow-x-auto overflow-y-auto",
+                  !hideLineNumbers && "py-2",
+                )}
+              >
+                <SnippetCodeBody
+                  text={text}
+                  hideLineNumbers={hideLineNumbers}
+                  rightPadClassName="pr-12"
+                />
+              </div>
+              <div className="absolute top-1.5 right-1.5 z-10">
+                <SnippetCopyButton value={text} />
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+function SnippetCodeBody({
+  text,
+  hideLineNumbers,
+  rightPadClassName,
+}: {
+  text: string;
+  hideLineNumbers: boolean;
+  rightPadClassName: string;
+}) {
+  if (hideLineNumbers) {
+    return (
+      <pre
+        className={cn(
+          "p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words",
+          rightPadClassName,
+        )}
+      >
         {text}
       </pre>
-      <div className="absolute top-1.5 right-1.5">
-        <CopyButton
-          value={text}
-          label={t("common.copyCode")}
-          successText={t("blueprints.copied")}
-          errorText={t("blueprints.generateCopyFailed")}
-        />
-      </div>
-    </div>
+    );
+  }
+
+  const lines = snippetLines(text);
+  return (
+    <table className="w-full border-collapse font-mono text-xs leading-5">
+      <tbody>
+        {lines.map((line, index) => (
+          <tr key={index} data-line={index + 1}>
+            <td
+              data-line-number={index + 1}
+              className="sticky left-0 w-1 select-none border-r border-border bg-muted/50 px-3 py-0.5 text-right align-top tabular-nums text-muted-foreground"
+            >
+              {index + 1}
+            </td>
+            <td
+              className={cn("w-full py-0.5 pl-3 align-top", rightPadClassName)}
+            >
+              <pre className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                <code>{line || "\n"}</code>
+              </pre>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/**
+ * Corner copy button for Render's `CodeSnippet`: `aria-label` Copy, showing a
+ * tooltip reading "Copied!" or "Failed to copy" for 2 seconds with no toast.
+ */
+function SnippetCopyButton({ value }: { value: string }) {
+  const { t } = useTranslations();
+  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setStatus("copied");
+    } catch {
+      setStatus("failed");
+    }
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setStatus("idle"), 2000);
+  };
+
+  const tooltipText =
+    status === "failed"
+      ? t("blueprints.snippetCopyFailed")
+      : t("blueprints.generateCopiedLabel");
+
+  return (
+    <Tooltip open={status !== "idle"}>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="relative after:absolute after:-inset-1 after:content-['']"
+          onClick={() => void handleCopy()}
+          aria-label={t("blueprints.generateCopy")}
+        >
+          {status === "copied" ? (
+            <Check aria-hidden="true" className="text-green-600" />
+          ) : (
+            <Copy aria-hidden="true" />
+          )}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={6}>
+        {tooltipText}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

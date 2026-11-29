@@ -554,9 +554,20 @@ const zhBlueprints: Record<string, TranslationEntry> = {
     description:
       "Create Blueprint page: link to the Blueprint docs in the Helpful Resources card",
   },
-  "blueprints.copied": {
-    message: "已复制",
-    description: "Toast after copying a code snippet on a Blueprint page",
+  "blueprints.snippetCopyFailed": {
+    message: "复制失败",
+    description:
+      "Code snippet copy button tooltip for 2 seconds when clipboard write fails (Render CodeSnippet, w3/145)",
+  },
+  "blueprints.snippetExpand": {
+    message: "展开代码片段",
+    description:
+      "Accessible name of the button that opens a code snippet full height in a dialog (Render CodeSnippet, w3/145)",
+  },
+  "blueprints.snippetExpandedTitle": {
+    message: "代码片段",
+    description:
+      "Fallback dialog title when expanding a code snippet without a filename (w3/145)",
   },
   "blueprints.generateCopy": {
     message: "复制",
@@ -1073,91 +1084,113 @@ const zhBlueprints: Record<string, TranslationEntry> = {
   // --- Sync action sentences, inline file errors & scroll (w3/m719) ---
   "blueprints.syncTypeWebService": {
     message: "Web 服务",
-    description: "Sync action sentence: service type label for web_service (Render lowercase, w3/m719)",
+    description:
+      "Sync action sentence: service type label for web_service (Render lowercase, w3/m719)",
   },
   "blueprints.syncTypePrivateService": {
     message: "私有服务",
-    description: "Sync action sentence: service type label for private_service (Render lowercase, w3/m719)",
+    description:
+      "Sync action sentence: service type label for private_service (Render lowercase, w3/m719)",
   },
   "blueprints.syncTypeBackgroundWorker": {
     message: "后台 Worker",
-    description: "Sync action sentence: service type label for background_worker (Render lowercase, w3/m719)",
+    description:
+      "Sync action sentence: service type label for background_worker (Render lowercase, w3/m719)",
   },
   "blueprints.syncTypeCronJob": {
     message: "定时任务",
-    description: "Sync action sentence: service type label for cron_job (Render lowercase, w3/m719)",
+    description:
+      "Sync action sentence: service type label for cron_job (Render lowercase, w3/m719)",
   },
   "blueprints.syncTypeStaticSite": {
     message: "静态站点",
-    description: "Sync action sentence: service type label for static_site (Render lowercase, w3/m719)",
+    description:
+      "Sync action sentence: service type label for static_site (Render lowercase, w3/m719)",
   },
   "blueprints.syncTypeService": {
     message: "服务",
-    description: "Sync action sentence: fallback service type label when serviceType is unknown (w3/m719)",
+    description:
+      "Sync action sentence: fallback service type label when serviceType is unknown (w3/m719)",
   },
   "blueprints.syncTypePostgres": {
     message: "数据库",
-    description: "Sync action sentence: resource kind label for Postgres (Render's 'database', w3/m719)",
+    description:
+      "Sync action sentence: resource kind label for Postgres (Render's 'database', w3/m719)",
   },
   "blueprints.syncTypeBuildSource": {
     message: "构建源",
-    description: "Sync action sentence: resource kind label for build source (w3/m719)",
+    description:
+      "Sync action sentence: resource kind label for build source (w3/m719)",
   },
   "blueprints.syncTypeEnvGroup": {
     message: "环境组",
-    description: "Sync action sentence: resource kind label for environment group (w3/m719)",
+    description:
+      "Sync action sentence: resource kind label for environment group (w3/m719)",
   },
   "blueprints.syncTypeEnvironment": {
     message: "环境",
-    description: "Sync action sentence: resource kind label for environment (w3/m719)",
+    description:
+      "Sync action sentence: resource kind label for environment (w3/m719)",
   },
   "blueprints.syncActionCreateWithBuildSource": {
     message: "使用构建源 {buildSource} 创建 {resource}",
-    description: "Sync action sentence: create a service linked to a build source (Render JL, w3/m719)",
+    description:
+      "Sync action sentence: create a service linked to a build source (Render JL, w3/m719)",
   },
   "blueprints.syncActionUpdateFieldTo": {
     message: "将 {resource} 的 {field} 更新为 {value}",
-    description: "Sync action sentence: update a resource field to a non-secret value (Render _L, w3/m719)",
+    description:
+      "Sync action sentence: update a resource field to a non-secret value (Render _L, w3/m719)",
   },
   "blueprints.syncActionUpdateField": {
     message: "更新 {resource} 的 {field}",
-    description: "Sync action sentence: update a resource field without a target value (Render WR / pre-t002 fallback, w3/m719)",
+    description:
+      "Sync action sentence: update a resource field without a target value (Render WR / pre-t002 fallback, w3/m719)",
   },
   "blueprints.syncActionUpdateDiskSize": {
     message: "将 {resource} 的磁盘大小从 {from} GB 更新为 {to} GB",
-    description: "Sync action sentence: grow Postgres disk size from X GB to Y GB (Render PL, w3/m719)",
+    description:
+      "Sync action sentence: grow Postgres disk size from X GB to Y GB (Render PL, w3/m719)",
   },
   "blueprints.syncActionEnableSetting": {
     message: "在 {resource} 上启用 {setting}",
-    description: "Sync action sentence: enable a boolean feature on a resource (Render NL/RL/zL/gR/hR, w3/m719)",
+    description:
+      "Sync action sentence: enable a boolean feature on a resource (Render NL/RL/zL/gR/hR, w3/m719)",
   },
   "blueprints.syncActionDisableSetting": {
     message: "在 {resource} 上禁用 {setting}",
-    description: "Sync action sentence: disable a boolean feature on a resource (Render NL/RL/zL/gR/hR, w3/m719)",
+    description:
+      "Sync action sentence: disable a boolean feature on a resource (Render NL/RL/zL/gR/hR, w3/m719)",
   },
   "blueprints.syncActionUpdateMaintenanceUri": {
     message: "将 {resource} 的维护模式 URI 更新为 {value}",
-    description: "Sync action sentence: update maintenance mode URI (Render _R, w3/m719)",
+    description:
+      "Sync action sentence: update maintenance mode URI (Render _R, w3/m719)",
   },
   "blueprints.syncActionAddDisk": {
     message: "为 {resource} 添加挂载于 {value} 的磁盘",
-    description: "Sync action sentence: add disk mounted at path (Render bR, w3/m719)",
+    description:
+      "Sync action sentence: add disk mounted at path (Render bR, w3/m719)",
   },
   "blueprints.syncActionUpdateDisk": {
     message: "将 {resource} 的磁盘挂载点更新为 {value}",
-    description: "Sync action sentence: update disk mount path (Render xR, w3/m719)",
+    description:
+      "Sync action sentence: update disk mount path (Render xR, w3/m719)",
   },
   "blueprints.syncActionAddAutoscaling": {
     message: "为 {resource} 添加自动扩缩 · {value}",
-    description: "Sync action sentence: add autoscaling policy (Render ER, w3/m719)",
+    description:
+      "Sync action sentence: add autoscaling policy (Render ER, w3/m719)",
   },
   "blueprints.syncActionUpdateAutoscaling": {
     message: "更新 {resource} 的自动扩缩 · {value}",
-    description: "Sync action sentence: update autoscaling policy (Render DR, w3/m719)",
+    description:
+      "Sync action sentence: update autoscaling policy (Render DR, w3/m719)",
   },
   "blueprints.syncActionRemoveAutoscaling": {
     message: "从 {resource} 移除自动扩缩",
-    description: "Sync action sentence: remove autoscaling policy (Render DR, w3/m719)",
+    description:
+      "Sync action sentence: remove autoscaling policy (Render DR, w3/m719)",
   },
   "blueprints.syncActionAddBuildFilter": {
     message: "为 {resource} 添加构建过滤器",
@@ -1165,83 +1198,103 @@ const zhBlueprints: Record<string, TranslationEntry> = {
   },
   "blueprints.syncActionUpdateBuildFilter": {
     message: "更新 {resource} 的构建过滤器",
-    description: "Sync action sentence: update build filter (Render wR, w3/m719)",
+    description:
+      "Sync action sentence: update build filter (Render wR, w3/m719)",
   },
   "blueprints.syncActionRemoveBuildFilter": {
     message: "从 {resource} 移除构建过滤器",
-    description: "Sync action sentence: remove build filter (Render wR, w3/m719)",
+    description:
+      "Sync action sentence: remove build filter (Render wR, w3/m719)",
   },
   "blueprints.syncActionUpdateBuildSource": {
     message: "将 {resource} 的构建源更新为 {buildSource}",
-    description: "Sync action sentence: link service to build source (Render SL, w3/m719)",
+    description:
+      "Sync action sentence: link service to build source (Render SL, w3/m719)",
   },
   "blueprints.syncActionRemoveBuildSource": {
     message: "从 {resource} 移除构建源 {buildSource}",
-    description: "Sync action sentence: detach build source from service (Render CL, w3/m719)",
+    description:
+      "Sync action sentence: detach build source from service (Render CL, w3/m719)",
   },
   "blueprints.syncActionUpdateImageFromTo": {
     message: "将 {resource} 的镜像从 {from} 更新为 {to}",
-    description: "Sync action sentence: update service image from before to after (Render UpdateServiceImage, w3/m719)",
+    description:
+      "Sync action sentence: update service image from before to after (Render UpdateServiceImage, w3/m719)",
   },
   "blueprints.syncActionUpdateImageTo": {
     message: "将 {resource} 的镜像更新为 {to}",
-    description: "Sync action sentence: update service image to target URL (Render UpdateServiceImage, w3/m719)",
+    description:
+      "Sync action sentence: update service image to target URL (Render UpdateServiceImage, w3/m719)",
   },
   "blueprints.syncActionRemoveImage": {
     message: "从 {resource} 移除镜像",
-    description: "Sync action sentence: remove image from service (Render UpdateServiceImage, w3/m719)",
+    description:
+      "Sync action sentence: remove image from service (Render UpdateServiceImage, w3/m719)",
   },
   "blueprints.syncActionUpdateEnvVars": {
     message: "更新 {resource} 的环境变量",
-    description: "Sync action sentence: update environment variables without revealing values (w3/m719)",
+    description:
+      "Sync action sentence: update environment variables without revealing values (w3/m719)",
   },
   "blueprints.syncActionAddEnvironment": {
     message: "将 {resource} 添加到 {to} 环境",
-    description: "Sync action sentence: add resource to an environment (Render kL, w3/m719)",
+    description:
+      "Sync action sentence: add resource to an environment (Render kL, w3/m719)",
   },
   "blueprints.syncActionUpdateEnvironment": {
     message: "将 {resource} 的环境从 {from} 更新为 {to}",
-    description: "Sync action sentence: move resource between environments (Render kL, w3/m719)",
+    description:
+      "Sync action sentence: move resource between environments (Render kL, w3/m719)",
   },
   "blueprints.syncActionRemoveEnvironment": {
     message: "将 {resource} 从 {from} 环境中移除",
-    description: "Sync action sentence: remove resource from its environment (Render kL, w3/m719)",
+    description:
+      "Sync action sentence: remove resource from its environment (Render kL, w3/m719)",
   },
   "blueprints.syncActionUpdateState": {
     message: "将 {resource} 更新为 {value}",
-    description: "Sync action sentence: update environment state to isolated/unisolated/protected/unprotected (Render FR/IR, w3/m719)",
+    description:
+      "Sync action sentence: update environment state to isolated/unisolated/protected/unprotected (Render FR/IR, w3/m719)",
   },
   "blueprints.syncActionRename": {
     message: "将 {resource} 从 {from} 重命名为 {to}",
-    description: "Sync action sentence: restore a renamed env group back to its declared name (w3/m719)",
+    description:
+      "Sync action sentence: restore a renamed env group back to its declared name (w3/m719)",
   },
   "blueprints.syncSecondsValue": {
     message: "{seconds} 秒",
-    description: "Sync action inline value: max shutdown delay in seconds (Render vR, w3/m719)",
+    description:
+      "Sync action inline value: max shutdown delay in seconds (Render vR, w3/m719)",
   },
   "blueprints.syncEmptyValue": {
     message: "<空>",
-    description: "Sync action inline value: empty string marker (Render _L, w3/m719)",
+    description:
+      "Sync action inline value: empty string marker (Render _L, w3/m719)",
   },
   "blueprints.syncSettingHighAvailability": {
     message: "高可用性",
-    description: "Sync action toggle setting name: high availability (Render NL, w3/m719)",
+    description:
+      "Sync action toggle setting name: high availability (Render NL, w3/m719)",
   },
   "blueprints.syncSettingStorageAutoscaling": {
     message: "存储自动扩容",
-    description: "Sync action toggle setting name: storage autoscaling (Render RL, w3/m719)",
+    description:
+      "Sync action toggle setting name: storage autoscaling (Render RL, w3/m719)",
   },
   "blueprints.syncSettingConnectionPooling": {
     message: "连接池",
-    description: "Sync action toggle setting name: connection pooling (Render zL, w3/m719)",
+    description:
+      "Sync action toggle setting name: connection pooling (Render zL, w3/m719)",
   },
   "blueprints.syncSettingSubdomain": {
     message: "默认子域名",
-    description: "Sync action toggle setting name: default subdomain (Render hR equivalent, w3/m719)",
+    description:
+      "Sync action toggle setting name: default subdomain (Render hR equivalent, w3/m719)",
   },
   "blueprints.syncSettingMaintenanceMode": {
     message: "维护模式",
-    description: "Sync action toggle setting name: maintenance mode (Render gR, w3/m719)",
+    description:
+      "Sync action toggle setting name: maintenance mode (Render gR, w3/m719)",
   },
   "blueprints.syncFieldPlan": {
     message: "套餐",
@@ -1289,7 +1342,8 @@ const zhBlueprints: Record<string, TranslationEntry> = {
   },
   "blueprints.syncFieldDockerContext": {
     message: "基础目录",
-    description: "Sync action field label: base directory / Docker context (w3/m719)",
+    description:
+      "Sync action field label: base directory / Docker context (w3/m719)",
   },
   "blueprints.syncFieldRegistryCredential": {
     message: "镜像仓库凭证",
@@ -1321,7 +1375,8 @@ const zhBlueprints: Record<string, TranslationEntry> = {
   },
   "blueprints.syncFieldAutoDeployTrigger": {
     message: "自动部署触发设置",
-    description: "Sync action field label: auto-deploy-trigger setting (Render WR, w3/m719)",
+    description:
+      "Sync action field label: auto-deploy-trigger setting (Render WR, w3/m719)",
   },
   "blueprints.syncFieldInitialDeployHook": {
     message: "首次部署钩子",
@@ -1393,15 +1448,18 @@ const zhBlueprints: Record<string, TranslationEntry> = {
   },
   "blueprints.errorFileLineSrError": {
     message: "错误：",
-    description: "Screen-reader prefix before an inline error message on a YAML line (Render CodeSnippet, w3/m719)",
+    description:
+      "Screen-reader prefix before an inline error message on a YAML line (Render CodeSnippet, w3/m719)",
   },
   "blueprints.errorFileRegionLabel": {
     message: "标出错误的 Blueprint 文件",
-    description: "Accessible label for the Blueprint file inline error viewer (w3/m719)",
+    description:
+      "Accessible label for the Blueprint file inline error viewer (w3/m719)",
   },
   "blueprints.syncsLoadingMore": {
     message: "正在加载更早的同步记录…",
-    description: "Syncs page: status text while infinite scroll fetches older syncs (w3/m719)",
+    description:
+      "Syncs page: status text while infinite scroll fetches older syncs (w3/m719)",
   },
 };
 
