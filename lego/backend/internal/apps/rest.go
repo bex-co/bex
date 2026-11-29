@@ -1859,12 +1859,14 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 			// existingResources reviews a not-yet-created Blueprint as adopt
 			// (the default) or create_new (w8/m153).
 			ExistingResources string `json:"existingResources"`
+			// commitId pins the file read to an exact Git commit SHA (w3/m719).
+			CommitID string `json:"commitId"`
 		}
 		if err := core.DecodeJSON(r, &body); err != nil {
 			return nil, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
 		}
 		return s.previewBlueprintWith(r.Context(), body.OwnerID, body.Repo, body.Branch, body.Path,
-			blueprintPreviewOptions{ForBlueprintID: body.BlueprintID, ExistingResources: body.ExistingResources})
+			blueprintPreviewOptions{ForBlueprintID: body.BlueprintID, ExistingResources: body.ExistingResources, CommitID: body.CommitID})
 	}))
 	mux.HandleFunc("GET /v1/blueprints", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()

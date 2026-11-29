@@ -123,6 +123,11 @@ vi.mock("@/features/blueprints/hooks/use-validate-blueprint", () => ({
   }),
 }));
 
+// --- commit-pinned file read stub (used by BlueprintErrorFile, w3/m719) ---
+vi.mock("@/features/blueprints/hooks/use-blueprint-file-at-commit", () => ({
+  useBlueprintFileAtCommit: () => ({ manifest: null, loading: false }),
+}));
+
 // --- update hook stub ---
 const update = vi.fn(
   async (
@@ -338,6 +343,7 @@ function detail(
         action: {
           operation: "create",
           kind: "service",
+          serviceType: "web_service",
           name: "express-hello-world",
           sourcePath: "#/services/0",
           resourceId: null,
@@ -1352,7 +1358,7 @@ describe("a sync's page (w3/m678)", () => {
     const card = screen.getByTestId("blueprint-sync-card");
     expect(within(card).queryByText("View details")).not.toBeInTheDocument();
     const actions = screen.getByRole("list", { name: "Planned changes" });
-    expect(actions).toHaveTextContent("Create Service express-hello-world");
+    expect(actions).toHaveTextContent("Create web service express-hello-world");
     expect(
       within(actions).getByRole("img", { name: "Awaiting approval" }),
     ).toBeVisible();

@@ -1,3 +1,5 @@
+import { Fragment, type ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   CircleArrowRight,
   CircleCheck,
@@ -6,19 +8,31 @@ import {
   Clock,
   LoaderCircle,
 } from "lucide-react";
+import type { en } from "@/i18n";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
-import { blueprintKindLabel } from "@/features/blueprints/lib/kind-labels";
-import {
-  PLACEHOLDER_SENTINEL,
-  aroundPlaceholder,
-} from "@/common/lib/i18n-placeholder";
 import {
   SYNC_ACTION_SENTENCE,
   SYNC_STATE_LABEL,
   changingSyncActions,
 } from "@/features/blueprints/lib/sync-state";
-import type { BlueprintSyncAction } from "@/features/blueprints/types";
+import {
+  SYNC_FIELD_LABEL_KEY,
+  describeActionResource,
+  expandSyncActionRows,
+  formatPaidPlanLabel,
+  resolveBuildSourceHref,
+  type SyncActionDisplayRow,
+} from "@/features/blueprints/lib/sync-action-format";
+import type {
+  BlueprintFieldChange,
+  BlueprintPlanAction,
+  BlueprintResource,
+  BlueprintSyncAction,
+} from "@/features/blueprints/types";
+
+type TranslationKey = keyof typeof en;
+type TranslateFn = ReturnType<typeof useTranslations>["t"];
 
 // Each action state's icon on Render's sync page (the row's leading mark):
 // waiting an outlined arrow, pending a clock, running a spinner, success a
@@ -38,26 +52,407 @@ const ACTION_STATE_ICON: Record<
 };
 const UNKNOWN_STATE = { Icon: CircleHelp, tone: "text-muted-foreground" };
 
-function ActionRow({ action, state, message }: BlueprintSyncAction) {
-  const { t } = useTranslations();
-  const { Icon, tone } = ACTION_STATE_ICON[state] ?? UNKNOWN_STATE;
-  const kindKey = blueprintKindLabel(action.kind);
-  const stateKey = SYNC_STATE_LABEL[state];
-  const [before, after] = aroundPlaceholder(
-    t(SYNC_ACTION_SENTENCE[action.operation], {
-      kind: kindKey ? t(kindKey) : action.kind,
-      name: PLACEHOLDER_SENTINEL,
-    }),
+const SLOT_DELIMITER = "\uFFFC";
+const SENTINEL_RE = /(\uFFFC[a-zA-Z0-9_]+\uFFFC)/g;
+
+/** Substitute named sentinel tokens in a translated string with React nodes. */
+function renderSlots(
+  t: TranslateFn,
+  key: TranslationKey,
+  slots: Record<string, ReactNode>,
+  plainParams?: Record<string, string | number>,
+): ReactNode {
+  const params: Record<string, string | number> = { ...plainParams };
+  for (const name of Object.keys(slots)) {
+    params[name] = `${SLOT_DELIMITER}${name}${SLOT_DELIMITER}`;
+  }
+  const formatted = t(key, params);
+  const parts = formatted.split(SENTINEL_RE);
+  return parts.map((part, idx) => {
+    if (part.startsWith(SLOT_DELIMITER) && part.endsWith(SLOT_DELIMITER)) {
+      const slotName = part.slice(1, -1);
+      if (Object.hasOwn(slots, slotName)) {
+        return <Fragment key={idx}>{slots[slotName]}</Fragment>;
+      }
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
+function InlineCode({ children }: { children: ReactNode }) {
+  return (
+    <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+      {children}
+    </code>
   );
-  const fields = (action.changedFields ?? [])
-    .map((field) => field.path)
-    .filter(Boolean);
+}
+
+function ResourceName({
+  name,
+  href,
+}: {
+  name: string;
+  href: string | null;
+}) {
+  if (href) {
+    return (
+      <Link
+        to={href as never}
+        className="font-semibold underline underline-offset-2 hover:text-primary"
+      >
+        {name}
+      </Link>
+    );
+  }
+  return <strong className="font-semibold">{name}</strong>;
+}
+
+const TOGGLE_SETTING_KEY: Record<string, TranslationKey> = {
+  highAvailability: "blueprints.syncSettingHighAvailability",
+  storageAutoscalingEnabled: "blueprints.syncSettingStorageAutoscaling",
+  connectionPool: "blueprints.syncSettingConnectionPooling",
+  renderSubdomainPolicy: "blueprints.syncSettingSubdomain",
+};
+
+/**
+ * Render's `<type> <Link|strong>` resource fragment (`qR`–`$R`):
+ * e.g. `web service api`, `database app-db`, `Key Value cache`,
+ * `build source shared`, `environment group shared-env`, `environment prod / staging`.
+ */
+function ResourceFragment({
+  typeLabel,
+  displayName,
+  href,
+}: {
+  typeLabel: string;
+  displayName: string;
+  href: string | null;
+}) {
+  return (
+    <>
+      {typeLabel} <ResourceName name={displayName} href={href} />
+    </>
+  );
+}
+
+/** Format one changed field into Render's `WR` per-field sentence. */
+function renderFieldUpdateSentence(
+  action: BlueprintPlanAction,
+  field: BlueprintFieldChange,
+  resourceNode: ReactNode,
+  resourceHref: string | null,
+  resources: readonly BlueprintResource[] | null | undefined,
+  t: TranslateFn,
+): ReactNode {
+  const rawPath = field.path;
+  const normalizedPath =
+    action.kind === "build_source" && rawPath.startsWith("git.")
+      ? rawPath.slice(4)
+      : rawPath;
+  const from = field.from ?? "";
+  const to = field.to ?? "";
+
+  if (normalizedPath === "envVars") {
+    if (action.kind === "env_var_group") {
+      return renderSlots(
+        t,
+        "blueprints.syncActionUpdate",
+        { name: <ResourceName name={action.name} href={resourceHref} /> },
+        { kind: t("blueprints.syncTypeEnvGroup") },
+      );
+    }
+    return renderSlots(t, "blueprints.syncActionUpdateEnvVars", {
+      resource: resourceNode,
+    });
+  }
+
+  if (normalizedPath === "name" && from && to) {
+    return renderSlots(t, "blueprints.syncActionRename", {
+      resource: resourceNode,
+      from: <InlineCode>{from}</InlineCode>,
+      to: <InlineCode>{to}</InlineCode>,
+    });
+  }
+
+  if (normalizedPath === "diskSizeGB" && from && to) {
+    return renderSlots(
+      t,
+      "blueprints.syncActionUpdateDiskSize",
+      { resource: resourceNode },
+      { from, to },
+    );
+  }
+
+  if (Object.hasOwn(TOGGLE_SETTING_KEY, normalizedPath)) {
+    const setting = t(TOGGLE_SETTING_KEY[normalizedPath]);
+    if (to === "true" || to === "enabled") {
+      return renderSlots(
+        t,
+        "blueprints.syncActionEnableSetting",
+        { resource: resourceNode },
+        { setting },
+      );
+    }
+    if (to === "false" || to === "disabled") {
+      return renderSlots(
+        t,
+        "blueprints.syncActionDisableSetting",
+        { resource: resourceNode },
+        { setting },
+      );
+    }
+  }
+
+  if (normalizedPath === "maintenanceMode") {
+    const setting = t("blueprints.syncSettingMaintenanceMode");
+    if (to === "enabled") {
+      return renderSlots(
+        t,
+        "blueprints.syncActionEnableSetting",
+        { resource: resourceNode },
+        { setting },
+      );
+    }
+    if (to === "disabled") {
+      return renderSlots(
+        t,
+        "blueprints.syncActionDisableSetting",
+        { resource: resourceNode },
+        { setting },
+      );
+    }
+    if (to.startsWith("uri:")) {
+      const uri = to.slice(4);
+      return renderSlots(t, "blueprints.syncActionUpdateMaintenanceUri", {
+        resource: resourceNode,
+        value: <InlineCode>{uri || t("blueprints.syncEmptyValue")}</InlineCode>,
+      });
+    }
+  }
+
+  if (normalizedPath === "disk") {
+    if (to) {
+      return renderSlots(
+        t,
+        from ? "blueprints.syncActionUpdateDisk" : "blueprints.syncActionAddDisk",
+        {
+          resource: resourceNode,
+          value: <InlineCode>{to}</InlineCode>,
+        },
+      );
+    }
+  }
+
+  if (normalizedPath === "scaling") {
+    if (!from && to) {
+      return renderSlots(
+        t,
+        "blueprints.syncActionAddAutoscaling",
+        { resource: resourceNode },
+        { value: to },
+      );
+    }
+    if (from && !to) {
+      return renderSlots(t, "blueprints.syncActionRemoveAutoscaling", {
+        resource: resourceNode,
+      });
+    }
+    if (to) {
+      return renderSlots(
+        t,
+        "blueprints.syncActionUpdateAutoscaling",
+        { resource: resourceNode },
+        { value: to },
+      );
+    }
+  }
+
+  if (normalizedPath === "buildFilter") {
+    if (!from && to) {
+      return renderSlots(t, "blueprints.syncActionAddBuildFilter", {
+        resource: resourceNode,
+      });
+    }
+    if (from && !to) {
+      return renderSlots(t, "blueprints.syncActionRemoveBuildFilter", {
+        resource: resourceNode,
+      });
+    }
+    return renderSlots(t, "blueprints.syncActionUpdateBuildFilter", {
+      resource: resourceNode,
+    });
+  }
+
+  if (normalizedPath === "buildSource") {
+    if (to) {
+      const bsHref = resolveBuildSourceHref(to, resources);
+      return renderSlots(t, "blueprints.syncActionUpdateBuildSource", {
+        resource: resourceNode,
+        buildSource: <ResourceName name={to} href={bsHref} />,
+      });
+    }
+    if (from) {
+      const bsHref = resolveBuildSourceHref(from, resources);
+      return renderSlots(t, "blueprints.syncActionRemoveBuildSource", {
+        resource: resourceNode,
+        buildSource: <ResourceName name={from} href={bsHref} />,
+      });
+    }
+  }
+
+  if (normalizedPath === "image") {
+    if (from && to) {
+      return renderSlots(t, "blueprints.syncActionUpdateImageFromTo", {
+        resource: resourceNode,
+        from: <InlineCode>{from}</InlineCode>,
+        to: <InlineCode>{to}</InlineCode>,
+      });
+    }
+    if (to) {
+      return renderSlots(t, "blueprints.syncActionUpdateImageTo", {
+        resource: resourceNode,
+        to: <InlineCode>{to}</InlineCode>,
+      });
+    }
+    if (from && !to) {
+      return renderSlots(t, "blueprints.syncActionRemoveImage", {
+        resource: resourceNode,
+      });
+    }
+  }
+
+  if (normalizedPath === "environment") {
+    if (to === "ungrouped" && from) {
+      return renderSlots(t, "blueprints.syncActionRemoveEnvironment", {
+        resource: resourceNode,
+        from: <InlineCode>{from}</InlineCode>,
+      });
+    }
+    if (!from && to && to !== "ungrouped") {
+      return renderSlots(t, "blueprints.syncActionAddEnvironment", {
+        resource: resourceNode,
+        to: <InlineCode>{to}</InlineCode>,
+      });
+    }
+    if (from && to && to !== "ungrouped") {
+      return renderSlots(t, "blueprints.syncActionUpdateEnvironment", {
+        resource: resourceNode,
+        from: <InlineCode>{from}</InlineCode>,
+        to: <InlineCode>{to}</InlineCode>,
+      });
+    }
+  }
+
+  if (
+    (normalizedPath === "networking.isolation" ||
+      normalizedPath === "permissions.protection" ||
+      normalizedPath === "networkIsolation") &&
+    to
+  ) {
+    return renderSlots(t, "blueprints.syncActionUpdateState", {
+      resource: resourceNode,
+      value: <InlineCode>{to}</InlineCode>,
+    });
+  }
+
+  const labelKey = SYNC_FIELD_LABEL_KEY[normalizedPath];
+  const fieldLabel = labelKey ? t(labelKey) : rawPath;
+
+  if (normalizedPath === "maxShutdownDelaySeconds" && to) {
+    return renderSlots(
+      t,
+      "blueprints.syncActionUpdateFieldTo",
+      {
+        resource: resourceNode,
+        value: (
+          <InlineCode>
+            {t("blueprints.syncSecondsValue", { seconds: to })}
+          </InlineCode>
+        ),
+      },
+      { field: fieldLabel },
+    );
+  }
+
+  if (to || from) {
+    return renderSlots(
+      t,
+      "blueprints.syncActionUpdateFieldTo",
+      {
+        resource: resourceNode,
+        value: <InlineCode>{to || t("blueprints.syncEmptyValue")}</InlineCode>,
+      },
+      { field: fieldLabel },
+    );
+  }
+
+  return renderSlots(
+    t,
+    "blueprints.syncActionUpdateField",
+    { resource: resourceNode },
+    { field: fieldLabel },
+  );
+}
+
+function ActionRow({
+  row,
+  resources,
+}: {
+  row: SyncActionDisplayRow;
+  resources?: readonly BlueprintResource[] | null;
+}) {
+  const { t } = useTranslations();
+  const { action, state, message } = row.syncAction;
+  const { Icon, tone } = ACTION_STATE_ICON[state] ?? UNKNOWN_STATE;
+  const stateKey = SYNC_STATE_LABEL[state];
+  const { typeKey, displayName, href } = describeActionResource(
+    action,
+    resources,
+  );
+  const typeLabel = typeKey ? t(typeKey) : action.kind;
+  const resourceNode = (
+    <ResourceFragment
+      typeLabel={typeLabel}
+      displayName={displayName}
+      href={href}
+    />
+  );
+  const paidPlan =
+    action.operation === "create" ? formatPaidPlanLabel(action.plan) : null;
+
+  let sentence: ReactNode;
+  if (action.operation === "update" && row.fieldChange) {
+    sentence = renderFieldUpdateSentence(
+      action,
+      row.fieldChange,
+      resourceNode,
+      href,
+      resources,
+      t,
+    );
+  } else if (action.operation === "create" && action.buildSource) {
+    const bsHref = resolveBuildSourceHref(action.buildSource, resources);
+    sentence = renderSlots(t, "blueprints.syncActionCreateWithBuildSource", {
+      resource: resourceNode,
+      buildSource: <ResourceName name={action.buildSource} href={bsHref} />,
+    });
+  } else {
+    sentence = renderSlots(
+      t,
+      SYNC_ACTION_SENTENCE[action.operation],
+      { name: <ResourceName name={displayName} href={href} /> },
+      { kind: typeLabel },
+    );
+  }
+
   const errorReason =
-    state === "error" && message
+    row.showErrorReason &&
+    (state === "error" && message
       ? message
       : action.operation === "error" && action.message
         ? action.message
-        : null;
+        : null);
+
   return (
     <li className="flex items-start gap-3 text-sm leading-5">
       <Icon
@@ -69,17 +464,11 @@ function ActionRow({ action, state, message }: BlueprintSyncAction) {
       />
       <div className="min-w-0 space-y-0.5">
         <p className="break-words">
-          {before}
-          <strong className="font-semibold">{action.name}</strong>
-          {after}
+          {sentence}
+          {paidPlan ? (
+            <span className="text-muted-foreground"> ({paidPlan})</span>
+          ) : null}
         </p>
-        {action.operation === "update" && fields.length > 0 ? (
-          <p className="break-words text-xs text-muted-foreground">
-            {t("blueprints.previewChangedFields", {
-              fields: fields.join(", "),
-            })}
-          </p>
-        ) : null}
         {action.operation === "detach" ? (
           <p className="break-words text-xs text-muted-foreground">
             {t("blueprints.syncActionDetachNote")}
@@ -94,22 +483,25 @@ function ActionRow({ action, state, message }: BlueprintSyncAction) {
 }
 
 /**
- * The actions a sync planned, one row each with its state, as Render's sync
- * page lists them (w3/m678, docs/render-artifacts/blueprint-pages.md § A
- * sync's page): **Resources already up to date** for a plan with none, Render's
- * critical line for a failed sync that has neither actions nor errors, and,
- * for a sync recorded before every sync kept its actions, a line saying so.
+ * The actions a sync planned, one row per action (splitting updates into one
+ * row per changed field), as Render's sync page lists them (w3/m678, w3/m719,
+ * docs/render-artifacts/blueprint-pages.md § A sync's page): **Resources
+ * already up to date** for a plan with none, Render's critical line for a
+ * failed sync that has neither actions nor errors, and, for a sync recorded
+ * before every sync kept its actions, a line saying so.
  */
 export function BlueprintSyncActions({
   state,
   actions,
   actionsRecorded,
   hasErrors,
+  resources,
 }: {
   state: string;
   actions: readonly BlueprintSyncAction[];
   actionsRecorded: boolean;
   hasErrors: boolean;
+  resources?: readonly BlueprintResource[] | null;
 }) {
   const { t } = useTranslations();
   if (!actionsRecorded) {
@@ -119,12 +511,12 @@ export function BlueprintSyncActions({
       </p>
     );
   }
-  const changing = changingSyncActions(actions);
-  if (changing.length > 0) {
+  const rows = expandSyncActionRows(changingSyncActions(actions));
+  if (rows.length > 0) {
     return (
       <ul aria-label={t("blueprints.plannedActions")} className="space-y-3">
-        {changing.map((a, i) => (
-          <ActionRow key={`${a.action.kind}:${a.action.name}:${i}`} {...a} />
+        {rows.map((row) => (
+          <ActionRow key={row.key} row={row} resources={resources} />
         ))}
       </ul>
     );

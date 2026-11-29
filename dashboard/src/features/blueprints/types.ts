@@ -97,13 +97,23 @@ export interface BlueprintPreviewPlan {
   actions: BlueprintPlanAction[] | null;
 }
 
+export interface BlueprintFieldChange {
+  path: string;
+  from?: string | null;
+  to?: string | null;
+}
+
 export interface BlueprintPlanAction {
   operation: string;
   kind: string;
   name: string;
   sourcePath: string;
   resourceId: string | null;
-  changedFields: Array<{ path: string }> | null;
+  serviceType?: string | null;
+  plan?: string | null;
+  buildSource?: string | null;
+  project?: string | null;
+  changedFields: BlueprintFieldChange[] | null;
   message: string | null;
 }
 

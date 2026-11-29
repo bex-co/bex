@@ -102,11 +102,14 @@ const (
 	BlueprintPlanDetach BlueprintPlanOperation = "detach"
 )
 
-// BlueprintFieldChange carries only the changed field path. It deliberately
-// omits values: plan output must remain safe for `value`, generated env vars,
-// and secret references.
+// BlueprintFieldChange carries the changed field path and optional safe
+// non-secret display values. From/To are populated strictly from an explicit
+// allowlist of non-secret fields (blueprint_plan_values.go): plan output must
+// remain safe for `value`, generated env vars, secret files, and credentials.
 type BlueprintFieldChange struct {
 	Path string `json:"path"`
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
 }
 
 // BlueprintPlanAction is a deterministic authorized-current-state decision.
@@ -116,6 +119,10 @@ type BlueprintPlanAction struct {
 	Name          string                 `json:"name"`
 	SourcePath    string                 `json:"sourcePath"`
 	ResourceID    string                 `json:"resourceId,omitempty"`
+	ServiceType   string                 `json:"serviceType,omitempty"`
+	Plan          string                 `json:"plan,omitempty"`
+	BuildSource   string                 `json:"buildSource,omitempty"`
+	Project       string                 `json:"project,omitempty"`
 	ChangedFields []BlueprintFieldChange `json:"changedFields,omitempty"`
 	Message       string                 `json:"message,omitempty"`
 }

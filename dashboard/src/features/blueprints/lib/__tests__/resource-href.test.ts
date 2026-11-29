@@ -22,6 +22,12 @@ describe("blueprintResourceHref", () => {
     expect(blueprintResourceHref("environment_group", "evg-1")).toBe(
       "/env-groups/evg-1",
     );
+    expect(blueprintResourceHref("env_var_group", "evg-2")).toBe(
+      "/env-groups/evg-2",
+    );
+    expect(blueprintResourceHref("build_source", "bsr-1")).toBe(
+      "/build-sources/bsr-1",
+    );
   });
 
   // A static site is canonical under /static/<id>, not /services/<id>

@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -78,8 +79,12 @@ func (s *Service) blueprintActionPlan(ctx context.Context, ir BlueprintIR, st pa
 // blueprintDetachAction is a plan's action for a resource the manifest no
 // longer names: the plan shows it, and a sync records it (w3/m678).
 func blueprintDetachAction(resource blueprintDetachment) BlueprintPlanAction {
-	return BlueprintPlanAction{Operation: BlueprintPlanDetach, Kind: resource.kind, Name: resource.Name, ResourceID: resource.ID,
+	action := BlueprintPlanAction{Operation: BlueprintPlanDetach, Kind: resource.kind, Name: resource.Name, ResourceID: resource.ID,
 		Message: "Stops being managed by this blueprint; continues running and may incur charges."}
+	if resource.kind == BlueprintResourceService {
+		action.ServiceType = effectiveType(resource.Type)
+	}
+	return action
 }
 
 type blueprintActionResolver struct {
@@ -276,6 +281,7 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 			if err := r.freeDatabaseRefusals[resource.Name]; err != nil {
 				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: resource.Kind, name: resource.Name, err: err}}
 			}
+			action.Plan = cmp.Or(db.spec.Plan, "free")
 		}
 		if resource.Kind == BlueprintResourceEnvVarGroup {
 			group, ok := parsedBlueprintEnvGroup(r.parsed, resource.Name)
@@ -306,25 +312,32 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 			if err := r.freeKeyValueRefusals[resource.Name]; err != nil {
 				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: resource.Kind, name: resource.Name, err: err}}
 			}
+			action.Plan = cmp.Or(kv.spec.Plan, "free")
 		}
 		// A create the apply would refuse for a paid-tier feature is a plan
 		// refusal, not a create: validate and the apply run these gates on
 		// every service write (validateBlueprintService, applyStackService).
 		// A spec that does not build is left to those stages, which report
 		// the spec error; the gates below need the built spec to judge.
-		if resource.Kind == BlueprintResourceService && r.service != nil {
+		if resource.Kind == BlueprintResourceService {
 			if svc, ok := parsedBlueprintService(r.parsed, resource.Name); ok {
-				if want, err := blueprintReadSpec(ctx, svc.req); err == nil {
-					if err := r.service.checkBlueprintServicePlanGates(ctx, want, nil); err != nil {
-						return BlueprintPlanAction{}, blueprintServiceResourceError(resource, err)
+				if r.service != nil {
+					if want, err := blueprintReadSpec(ctx, svc.req); err == nil {
+						if err := r.service.checkBlueprintServicePlanGates(ctx, want, nil); err != nil {
+							return BlueprintPlanAction{}, blueprintServiceResourceError(resource, err)
+						}
 					}
+				}
+				svcType := effectiveType(svc.req.Type)
+				action.ServiceType = svcType
+				action.Plan = effectiveBlueprintServicePlan(svcType, svc.req.Plan)
+				action.BuildSource = svc.req.blueprintBuildSource
+				if len(svc.generatedCopies) > 0 {
+					action.Message = generatedCopyMessage(svc.generatedCopies)
 				}
 			}
 		}
 		action.Operation = BlueprintPlanCreate
-		if svc, ok := parsedBlueprintService(r.parsed, resource.Name); ok && resource.Kind == BlueprintResourceService && len(svc.generatedCopies) > 0 {
-			action.Message = generatedCopyMessage(svc.generatedCopies)
-		}
 		return action, nil
 	}
 	switch resource.Kind {
@@ -344,6 +357,7 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 		if err != nil {
 			return BlueprintPlanAction{}, err
 		}
+		action.ServiceType = effectiveType(want.Type)
 		want.BuildSource = desiredBuildSourceLink(svc, r.links)
 		// The sync refuses a paid-tier feature the workspace plan does not
 		// include, as validate and the apply do (validateBlueprintService,
@@ -405,6 +419,8 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 				probe := *served.DeepCopy()
 				return probeBlueprintServiceSpec(&probe, want, svc.fields, name)
 			})
+			enrichServiceFieldChanges(action.ChangedFields, served, probe,
+				currentBuildSourceDisplayName(served, r.buildSources), svc.req.blueprintBuildSource, svc.registryCredentialName)
 		}
 		// A copy of a sibling's generated value lands in the store, which the
 		// plan does not read: like a group's write-only values, it is a
@@ -422,7 +438,11 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 		current := r.services[resource.Name]
 		rolls := len(svc.generatedCopies) > 0 || refsPending || (changed && appv1alpha1.SpecRollsRelease(current.Spec, probe))
 		if running := servingImage(current); rolls && running != "" {
-			addChangedFields(&action, "image")
+			setChangedField(&action, BlueprintFieldChange{
+				Path: "image",
+				From: store.PublicImageRef(running),
+				To:   store.PublicImageRef(probe.Image),
+			})
 			message := imageOverrideMessage(running, probe.Image)
 			if action.Message != "" {
 				message = action.Message + "; " + message
@@ -458,6 +478,7 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 			action.ChangedFields = blueprintPlanFieldChanges(maps.Keys(resource.Fields), func(name string) (bool, error) {
 				return ApplyBlueprintDatabaseSpec(live.DeepCopy(), database.spec, oneField(database.fields, name), now)
 			})
+			enrichDatabaseFieldChanges(action.ChangedFields, live.Spec, probe.Spec)
 		}
 		if err := r.planMoves(ctx, &action, database.grouping, database.ungrouped, false, live.Labels); err != nil {
 			return BlueprintPlanAction{}, err
@@ -498,6 +519,7 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 				probe := *liveSpec.DeepCopy()
 				return ApplyBlueprintKeyValueSpec(&probe, keyValue.spec, oneField(keyValue.fields, name)), nil
 			})
+			enrichKeyValueFieldChanges(action.ChangedFields, liveSpec, probe)
 		}
 		if err := r.planMoves(ctx, &action, keyValue.grouping, keyValue.ungrouped, false, live.Labels); err != nil {
 			return BlueprintPlanAction{}, err
@@ -508,8 +530,8 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 	case BlueprintResourceEnvVarGroup:
 		// A group matched by its name keeps it. One renamed outside the file
 		// was matched by this Blueprint's claim, and the sync names it back.
-		if r.liveEnvGroupName(resource.Name) != resource.Name {
-			addChangedFields(&action, "name")
+		if liveName := r.liveEnvGroupName(resource.Name); liveName != resource.Name {
+			setChangedField(&action, BlueprintFieldChange{Path: "name", From: liveName, To: resource.Name})
 		}
 		if err := r.planEnvGroupVars(ctx, &action, resource.Name); err != nil {
 			return BlueprintPlanAction{}, err
@@ -578,17 +600,41 @@ func (r *blueprintActionResolver) withPlannedRefs(svc parsedService) (req Create
 // (applyBlueprintGroupings).
 func (r *blueprintActionResolver) planMoves(ctx context.Context, action *BlueprintPlanAction, grouping string, ungrouped, isolation bool, labels map[string]string) error {
 	var placements blueprintPlacements
-	if grouping != "" {
-		if _, scoped := r.service.Tenant(ctx); r.service.BlueprintGroups == nil || !scoped {
+	needGroupings := grouping != "" || (ungrouped && labels[core.LabelEnvironment] != "")
+	if needGroupings {
+		if _, scoped := r.service.Tenant(ctx); r.service.BlueprintGroups != nil && scoped {
+			var err error
+			if placements, err = r.service.blueprintEnvironmentPlacements(ctx, r.snap, r.parsed.groupings); err != nil {
+				return err
+			}
+		} else if grouping != "" {
 			return nil
 		}
-		var err error
-		if placements, err = r.service.blueprintEnvironmentPlacements(ctx, r.snap, r.parsed.groupings); err != nil {
-			return err
-		}
 	}
-	if moves := placements.moves(grouping, ungrouped, isolation, labels); len(moves) > 0 {
-		addChangedFields(action, moves...)
+	moves := placements.moves(grouping, ungrouped, isolation, labels)
+	if len(moves) == 0 {
+		return nil
+	}
+	fromEnv := placements.envLabels[labels[core.LabelEnvironment]]
+	toEnv := blueprintGroupingDisplayName(grouping)
+	if ungrouped {
+		toEnv = "ungrouped"
+	}
+	for _, path := range moves {
+		switch path {
+		case "environment":
+			setChangedField(action, BlueprintFieldChange{Path: "environment", From: fromEnv, To: toEnv})
+		case "networkIsolation":
+			wasIsolated := labels[core.LabelNetworkIsolation] == "true"
+			target := placements.targets[grouping]
+			setChangedField(action, BlueprintFieldChange{
+				Path: "networkIsolation",
+				From: isolationLabel(wasIsolated),
+				To:   isolationLabel(target.isolated),
+			})
+		default:
+			addChangedFields(action, path)
+		}
 	}
 	return nil
 }
@@ -677,7 +723,11 @@ func (r *blueprintActionResolver) planEnvGroupMove(ctx context.Context, action *
 	if err := r.refuseStrandedEnvGroupMove(ctx, name, group, placements); err != nil {
 		return err
 	}
-	addChangedFields(action, "environment")
+	setChangedField(action, BlueprintFieldChange{
+		Path: "environment",
+		From: placements.envLabels[current],
+		To:   blueprintGroupingDisplayName(group.grouping),
+	})
 	return nil
 }
 
@@ -876,13 +926,36 @@ func (r *blueprintActionResolver) planEnvironments(ctx context.Context) ([]Bluep
 	var actions []BlueprintPlanAction
 	for _, g := range groupings {
 		target := placements.targets[blueprintGroupingKey(g.projectName, g.environmentName)]
-		action := BlueprintPlanAction{Operation: BlueprintPlanCreate, Kind: BlueprintResourceEnvironment, Name: g.environmentName, SourcePath: g.pointer}
+		action := BlueprintPlanAction{
+			Operation:  BlueprintPlanCreate,
+			Kind:       BlueprintResourceEnvironment,
+			Name:       g.environmentName,
+			Project:    g.projectName,
+			SourcePath: g.pointer,
+		}
 		if target.environmentID != "" {
 			if len(target.changed) == 0 {
 				continue
 			}
 			action.ResourceID = ids.EnvironmentPublicID(target.environmentID)
-			addChangedFields(&action, target.changed...)
+			for _, path := range target.changed {
+				switch path {
+				case "networking.isolation":
+					setChangedField(&action, BlueprintFieldChange{
+						Path: path,
+						From: isolationLabel(target.wasIsolated),
+						To:   isolationLabel(target.isolated),
+					})
+				case "permissions.protection":
+					setChangedField(&action, BlueprintFieldChange{
+						Path: path,
+						From: protectionLabel(target.wasProtected),
+						To:   protectionLabel(target.desiredProtected),
+					})
+				default:
+					addChangedFields(&action, path)
+				}
+			}
 		}
 		actions = append(actions, action)
 	}
@@ -897,6 +970,18 @@ func addChangedFields(action *BlueprintPlanAction, paths ...string) {
 		if !slices.ContainsFunc(action.ChangedFields, func(c BlueprintFieldChange) bool { return c.Path == path }) {
 			action.ChangedFields = append(action.ChangedFields, BlueprintFieldChange{Path: path})
 		}
+	}
+	sort.Slice(action.ChangedFields, func(i, j int) bool { return action.ChangedFields[i].Path < action.ChangedFields[j].Path })
+}
+
+// setChangedField adds or updates one changed-field entry (with its safe
+// non-secret From/To values) on action and keeps ChangedFields in path order.
+func setChangedField(action *BlueprintPlanAction, change BlueprintFieldChange) {
+	action.Operation = BlueprintPlanUpdate
+	if idx := slices.IndexFunc(action.ChangedFields, func(c BlueprintFieldChange) bool { return c.Path == change.Path }); idx >= 0 {
+		action.ChangedFields[idx] = change
+	} else {
+		action.ChangedFields = append(action.ChangedFields, change)
 	}
 	sort.Slice(action.ChangedFields, func(i, j int) bool { return action.ChangedFields[i].Path < action.ChangedFields[j].Path })
 }

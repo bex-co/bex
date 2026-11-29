@@ -87,8 +87,14 @@ query BlueprintSync($id: String!, $syncId: String!, $ownerId: String) {
       name
       sourcePath
       resourceId
+      serviceType
+      plan
+      buildSource
+      project
       changedFields {
         path
+        from
+        to
       }
       message
     }
@@ -200,8 +206,14 @@ query BlueprintPreview(
           name
           sourcePath
           resourceId
+          serviceType
+          plan
+          buildSource
+          project
           changedFields {
             path
+            from
+            to
           }
           message
         }
@@ -241,6 +253,30 @@ query GenerateBlueprint(
   ) {
     manifest
     filename
+  }
+}
+
+# Commit-pinned Blueprint file read for inline error highlighting on a sync's
+# page and on Resources (Render's blueprintContents / rL, w3/m719).
+query BlueprintFileContents(
+  $repo: String!
+  $branch: String
+  $path: String
+  $ownerId: String
+  $blueprintId: String
+  $commitId: String
+) {
+  blueprintPreview(
+    repo: $repo
+    branch: $branch
+    path: $path
+    ownerId: $ownerId
+    blueprintId: $blueprintId
+    commitId: $commitId
+  ) {
+    found
+    manifest
+    commitId
   }
 }
 

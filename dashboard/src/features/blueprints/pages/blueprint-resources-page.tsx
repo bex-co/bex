@@ -16,7 +16,7 @@ import {
   isBlueprintServiceType,
   type BlueprintResourceTables,
 } from "@/features/blueprints/lib/resource-tables";
-import { BlueprintErrorList } from "@/features/blueprints/components/blueprint-error-list";
+import { BlueprintErrorFile } from "@/features/blueprints/components/blueprint-error-file";
 import { BlueprintBuildSourcesTable } from "@/features/blueprints/components/blueprint-build-sources-table";
 import { groupBuildSources } from "@/features/blueprints/lib/build-source-groups";
 import { useBlueprintSyncs } from "@/features/blueprints/hooks/use-blueprint-syncs";
@@ -101,7 +101,9 @@ function FailedSyncResources({
   }
   const errors = sync?.errors ?? [];
   if (errors.some(isFileError))
-    return <BlueprintFileProblems errors={errors} />;
+    return (
+      <BlueprintFileProblems errors={errors} commitId={sync?.commitId ?? ""} />
+    );
   return <BlueprintResourceTables tables={tables} />;
 }
 
@@ -112,24 +114,28 @@ function isFileError(error: BlueprintValidationError): boolean {
 
 /**
  * Render's "There was a problem syncing with your Blueprint file:" ("were a
- * few problems" for several) over each located error.
+ * few problems" for several) over each located error and the Blueprint file
+ * with erroring lines marked (w3/m680, w3/m719).
  */
 function BlueprintFileProblems({
   errors,
+  commitId,
 }: {
   errors: BlueprintValidationError[];
+  commitId: string;
 }) {
   const { t } = useTranslations();
+  const { blueprint } = useBlueprintDetail();
   return (
     <Card data-testid="blueprint-file-problems">
       <CardContent className="space-y-3 text-sm">
         <p className="text-muted-foreground">
           {t("blueprints.resourcesFileProblems", { count: errors.length })}
         </p>
-        <BlueprintErrorList
-          className="text-destructive"
-          errors={errors.map((e) => e.error)}
-          details={errors}
+        <BlueprintErrorFile
+          errors={errors}
+          blueprint={blueprint}
+          commitId={commitId}
         />
       </CardContent>
     </Card>

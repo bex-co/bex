@@ -532,6 +532,8 @@ type previewBlueprintArgs struct {
 	BlueprintID string `json:"blueprintId,omitempty" jsonschema:"preview on behalf of this existing blueprint (exs-…, or the legacy blp-…); omit when previewing before a create"`
 	// existingResources is the mode a not-yet-created Blueprint is reviewed in (w8/m153).
 	ExistingResources string `json:"existingResources,omitempty" jsonschema:"review a not-yet-created Blueprint as adopt (the default: manage the resources the file names) or create_new (a separate set whose names carry a suffix; the review shows one as resourceSuffix, and create_blueprint assigns its own)"`
+	// commitId pins the file read to an exact Git commit SHA instead of branch HEAD (w3/m719).
+	CommitID string `json:"commitId,omitempty" jsonschema:"optional Git commit SHA to read the Blueprint file at instead of resolving branch HEAD"`
 }
 
 // generateBlueprintArgs is generate_blueprint's input (w8/m22 + w4/040).
@@ -1184,7 +1186,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 		Description: "Fetch a repo's render.yaml and dry-run validate it WITHOUT creating anything — the pre-flight for create_blueprint. Empty path discovers render.yaml first, then the legacy bex.yml alias (with a warning); both files require an explicit path. Returns {found, manifest?, commitId?, warning?, error?, existingResources?, resourceSuffix?, matchedResources?: [{kind, name}], validation?: {valid, errors, plan, estimatedPricing?}}; matchedResources are the declared resources whose names already exist in the workspace: adopt (the default) would manage those, and existingResources create_new reviews a separate set under an example resourceSuffix instead (create_blueprint assigns the real one); estimatedPricing is the always-on monthly cost projection on bex's price sheet. A missing file reports found=false with the fetch error instead of failing. bex extension.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in previewBlueprintArgs) (*mcp.CallToolResult, BlueprintPreview, error) {
 		p, err := s.previewBlueprintWith(ctx, core.NamedWorkspace(ctx), in.Repo, in.Branch, in.Path,
-			blueprintPreviewOptions{ForBlueprintID: in.BlueprintID, ExistingResources: in.ExistingResources})
+			blueprintPreviewOptions{ForBlueprintID: in.BlueprintID, ExistingResources: in.ExistingResources, CommitID: in.CommitID})
 		return nil, p, err
 	})
 

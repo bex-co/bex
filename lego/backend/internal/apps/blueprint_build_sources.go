@@ -484,6 +484,7 @@ func (r *blueprintActionResolver) planBlueprintBuildSource(ctx context.Context, 
 		}
 	}
 	sort.Slice(action.ChangedFields, func(i, j int) bool { return action.ChangedFields[i].Path < action.ChangedFields[j].Path })
+	enrichBuildSourceFieldChanges(action.ChangedFields, current.Spec, probe, b.svc.registryCredentialName)
 	return action, nil
 }
 

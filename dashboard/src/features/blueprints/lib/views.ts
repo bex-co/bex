@@ -207,8 +207,16 @@ function toPlanAction(a: NonNullable<PlanActionData>): BlueprintPlanAction {
     name: a.name ?? "",
     sourcePath: a.sourcePath ?? "",
     resourceId: a.resourceId,
+    serviceType: a.serviceType || null,
+    plan: a.plan || null,
+    buildSource: a.buildSource || null,
+    project: a.project || null,
     changedFields: a.changedFields
-      ? a.changedFields.filter(nonNull).map((c) => ({ path: c.path ?? "" }))
+      ? a.changedFields.filter(nonNull).map((c) => ({
+          path: c.path ?? "",
+          from: c.from || null,
+          to: c.to || null,
+        }))
       : null,
     message: a.message,
   };

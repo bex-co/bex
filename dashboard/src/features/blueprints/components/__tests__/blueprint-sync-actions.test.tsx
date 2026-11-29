@@ -1,0 +1,324 @@
+import { describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { render, screen } from "@testing-library/react";
+import { BlueprintSyncActions } from "@/features/blueprints/components/blueprint-sync-actions";
+import type {
+  BlueprintResource,
+  BlueprintSyncAction,
+} from "@/features/blueprints/types";
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({
+    to,
+    children,
+    className,
+  }: {
+    to: string;
+    children: ReactNode;
+    className?: string;
+  }) => (
+    <a href={to} className={className}>
+      {children}
+    </a>
+  ),
+}));
+
+const makeAction = (
+  overrides: Partial<BlueprintSyncAction["action"]>,
+  state = "created",
+  message?: string,
+): BlueprintSyncAction => ({
+  action: {
+    operation: "create",
+    kind: "service",
+    name: "api",
+    sourcePath: "#/services/0",
+    resourceId: null,
+    changedFields: null,
+    message: null,
+    ...overrides,
+  },
+  state,
+  message,
+});
+
+describe("BlueprintSyncActions (w3/m719)", () => {
+  it("words create actions by service type and resource kind, with paid plan in parentheses and build source", () => {
+    const resources: BlueprintResource[] = [
+      { id: "bsr-shared", name: "shared-src", type: "build_source" },
+    ];
+    render(
+      <BlueprintSyncActions
+        state="created"
+        actionsRecorded
+        hasErrors={false}
+        resources={resources}
+        actions={[
+          makeAction({
+            kind: "service",
+            serviceType: "web_service",
+            name: "api",
+            plan: "starter",
+            buildSource: "shared-src",
+          }),
+          makeAction({
+            kind: "service",
+            serviceType: "private_service",
+            name: "internal",
+            plan: "standard",
+          }),
+          makeAction({
+            kind: "service",
+            serviceType: "background_worker",
+            name: "jobs",
+            plan: "free",
+          }),
+          makeAction({
+            kind: "service",
+            serviceType: "cron_job",
+            name: "nightly",
+            plan: "starter",
+          }),
+          makeAction({
+            kind: "service",
+            serviceType: "static_site",
+            name: "docs",
+          }),
+          makeAction({
+            kind: "postgres",
+            name: "orders-db",
+            plan: "basic-256mb",
+          }),
+          makeAction({
+            kind: "key_value",
+            name: "cache-kv",
+            plan: "starter",
+          }),
+          makeAction({ kind: "build_source", name: "new-src" }),
+          makeAction({ kind: "env_var_group", name: "shared-env" }),
+          makeAction({
+            kind: "environment",
+            project: "acme",
+            name: "production",
+          }),
+        ]}
+      />,
+    );
+
+    const items = screen.getAllByRole("listitem").map((el) => el.textContent);
+    expect(items).toEqual([
+      "Create web service api using build source shared-src (Starter)",
+      "Create private service internal (Standard)",
+      "Create background worker jobs",
+      "Create cron job nightly (Starter)",
+      "Create static site docs",
+      "Create database orders-db (Basic-256mb)",
+      "Create Key Value cache-kv (Starter)",
+      "Create build source new-src",
+      "Create environment group shared-env",
+      "Create environment acme / production",
+    ]);
+
+    // Existing build source is linked; not-yet-created resources are bold (no link).
+    expect(screen.getByRole("link", { name: "shared-src" })).toHaveAttribute(
+      "href",
+      "/build-sources/bsr-shared",
+    );
+    expect(screen.queryByRole("link", { name: "api" })).toBeNull();
+  });
+
+  it("links every existing resource kind to its detail page", () => {
+    const resources: BlueprintResource[] = [
+      { id: "srv-web", name: "web", type: "web_service" },
+      { id: "srv-site", name: "docs", type: "static_site" },
+      { id: "dpg-1", name: "db", type: "postgres" },
+      { id: "red-1", name: "kv", type: "key_value" },
+      { id: "evg-1", name: "shared", type: "environment_group" },
+      { id: "bsr-1", name: "src", type: "build_source" },
+    ];
+    render(
+      <BlueprintSyncActions
+        state="success"
+        actionsRecorded
+        hasErrors={false}
+        resources={resources}
+        actions={[
+          makeAction(
+            { kind: "service", serviceType: "web_service", name: "web" },
+            "success",
+          ),
+          makeAction(
+            { kind: "service", serviceType: "static_site", name: "docs" },
+            "success",
+          ),
+          makeAction({ kind: "postgres", name: "db" }, "success"),
+          makeAction({ kind: "key_value", name: "kv" }, "success"),
+          makeAction({ kind: "env_var_group", name: "shared" }, "success"),
+          makeAction({ kind: "build_source", name: "src" }, "success"),
+        ]}
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: "web" })).toHaveAttribute(
+      "href",
+      "/services/srv-web",
+    );
+    expect(screen.getByRole("link", { name: "docs" })).toHaveAttribute(
+      "href",
+      "/static/srv-site",
+    );
+    expect(screen.getByRole("link", { name: "db" })).toHaveAttribute(
+      "href",
+      "/databases/dpg-1",
+    );
+    expect(screen.getByRole("link", { name: "kv" })).toHaveAttribute(
+      "href",
+      "/keyvalue/red-1",
+    );
+    expect(screen.getByRole("link", { name: "shared" })).toHaveAttribute(
+      "href",
+      "/env-groups/evg-1",
+    );
+    expect(screen.getByRole("link", { name: "src" })).toHaveAttribute(
+      "href",
+      "/build-sources/bsr-1",
+    );
+  });
+
+  it("splits multi-field updates into Render per-field sentences and drops redundant project beside environment", () => {
+    render(
+      <BlueprintSyncActions
+        state="error"
+        actionsRecorded
+        hasErrors={false}
+        actions={[
+          makeAction(
+            {
+              operation: "update",
+              kind: "service",
+              serviceType: "web_service",
+              name: "api",
+              resourceId: "srv-api",
+              changedFields: [
+                { path: "autoDeployTrigger", from: "commit", to: "checksPass" },
+                { path: "plan", from: "starter", to: "standard" },
+                { path: "maxShutdownDelaySeconds", from: "30", to: "60" },
+                { path: "disk", from: "", to: "/var/data" },
+                {
+                  path: "scaling",
+                  from: "",
+                  to: "CPU: 70%, Instances: 1-3",
+                },
+                {
+                  path: "environment",
+                  from: "acme / dev",
+                  to: "acme / prod",
+                },
+                { path: "project" },
+                { path: "envVars" },
+              ],
+            },
+            "error",
+            "quota exceeded",
+          ),
+          makeAction(
+            {
+              operation: "update",
+              kind: "postgres",
+              name: "orders-db",
+              resourceId: "dpg-1",
+              changedFields: [
+                { path: "diskSizeGB", from: "5", to: "20" },
+                { path: "highAvailability", from: "false", to: "true" },
+                {
+                  path: "storageAutoscalingEnabled",
+                  from: "true",
+                  to: "false",
+                },
+                { path: "connectionPool", from: "false", to: "true" },
+              ],
+            },
+            "success",
+          ),
+          makeAction(
+            {
+              operation: "update",
+              kind: "environment",
+              project: "acme",
+              name: "prod",
+              changedFields: [
+                {
+                  path: "networking.isolation",
+                  from: "unisolated",
+                  to: "isolated",
+                },
+                {
+                  path: "permissions.protection",
+                  from: "unprotected",
+                  to: "protected",
+                },
+              ],
+            },
+            "success",
+          ),
+          makeAction(
+            {
+              operation: "detach",
+              kind: "service",
+              serviceType: "background_worker",
+              name: "old-worker",
+              resourceId: "srv-old",
+            },
+            "success",
+          ),
+        ]}
+      />,
+    );
+
+    const items = screen.getAllByRole("listitem").map((el) => el.textContent);
+    expect(items).toEqual([
+      "Update web service api auto-deploy-trigger setting to checksPass",
+      "Update web service api plan to standard",
+      "Update web service api max shutdown delay to 60 seconds",
+      "Add disk to web service api mounted at /var/data",
+      "Add autoscaling to web service api · CPU: 70%, Instances: 1-3",
+      "Update web service api environment from acme / dev to acme / prod",
+      "Update environment variables for web service apiquota exceeded",
+      "Update database orders-db disk size from 5 GB to 20 GB",
+      "Enable high availability on database orders-db",
+      "Disable storage autoscaling on database orders-db",
+      "Enable connection pooling on database orders-db",
+      "Update environment acme / prod to isolated",
+      "Update environment acme / prod to protected",
+      "Stop managing background worker old-workerIt keeps running and may incur charges.",
+    ]);
+  });
+
+  it("renders pre-t002 legacy sync actions without serviceType or field values cleanly", () => {
+    render(
+      <BlueprintSyncActions
+        state="success"
+        actionsRecorded
+        hasErrors={false}
+        actions={[
+          makeAction({ operation: "create", kind: "service", name: "legacy" }, "success"),
+          makeAction(
+            {
+              operation: "update",
+              kind: "postgres",
+              name: "legacy-db",
+              changedFields: [{ path: "plan" }],
+            },
+            "success",
+          ),
+        ]}
+      />,
+    );
+
+    const items = screen.getAllByRole("listitem").map((el) => el.textContent);
+    expect(items).toEqual([
+      "Create service legacy",
+      "Update database legacy-db plan",
+    ]);
+  });
+});

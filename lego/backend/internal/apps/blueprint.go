@@ -321,25 +321,35 @@ func discoverBlueprintFile(ctx context.Context, fetcher BlueprintFetcher, worksp
 	if err != nil {
 		return "", "", "", err
 	}
+	contents, filePath, err = discoverBlueprintFileAtCommit(ctx, fetcher, workspaceID, repo, commitSHA, explicitPath)
+	if err != nil {
+		return "", "", "", err
+	}
+	return contents, commitSHA, filePath, nil
+}
+
+// discoverBlueprintFileAtCommit applies ADR049's filename rule at an already
+// pinned Git commit SHA without resolving a branch tip (w3/m719).
+func discoverBlueprintFileAtCommit(ctx context.Context, fetcher BlueprintFetcher, workspaceID, repo, commitSHA, explicitPath string) (contents, filePath string, err error) {
 	if explicitPath != "" {
 		explicitPath, err = approvedBlueprintPath(explicitPath)
 		if err != nil {
-			return "", "", "", err
+			return "", "", err
 		}
 		contents, err = fetcher.FetchBlueprintFileAtCommit(ctx, workspaceID, repo, commitSHA, explicitPath)
-		return contents, commitSHA, explicitPath, err
+		return contents, explicitPath, err
 	}
 	canonicalContents, canonicalErr := fetcher.FetchBlueprintFileAtCommit(ctx, workspaceID, repo, commitSHA, CanonicalBlueprintFilename)
 	legacyContents, legacyErr := fetcher.FetchBlueprintFileAtCommit(ctx, workspaceID, repo, commitSHA, LegacyBlueprintFilename)
 	switch {
 	case canonicalErr == nil && legacyErr == nil:
-		return "", "", "", ErrBlueprintFilenameAmbiguous
+		return "", "", ErrBlueprintFilenameAmbiguous
 	case canonicalErr == nil:
-		return canonicalContents, commitSHA, CanonicalBlueprintFilename, nil
+		return canonicalContents, CanonicalBlueprintFilename, nil
 	case legacyErr == nil:
-		return legacyContents, commitSHA, LegacyBlueprintFilename, nil
+		return legacyContents, LegacyBlueprintFilename, nil
 	default:
-		return "", "", "", canonicalErr
+		return "", "", canonicalErr
 	}
 }
 
@@ -699,6 +709,10 @@ type blueprintPreviewOptions struct {
 	// repository's (a form that proposes its own default); SuggestedName is
 	// worked out against it (w8/250).
 	Name string
+	// CommitID pins the file read to an exact Git commit SHA instead of
+	// resolving branch HEAD, so a failed sync's page can show the Blueprint
+	// file at that sync's commit (w3/m719).
+	CommitID string
 }
 
 // BlueprintResourceRef names one resource a Blueprint file declares. Kind is
@@ -1288,17 +1302,35 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 		return BlueprintPreview{}, err
 	}
 	tenantID := s.resolveTenantID(ctx)
-	branch, err = s.blueprintBranch(ctx, tenantID, repo, branch)
-	if err != nil {
-		if reason, message, ok := blueprintBranchRefusal(err, repo); ok {
-			return BlueprintPreview{Reason: reason, Error: message}, nil
+	if forBlueprintID != "" && s.Blueprints != nil {
+		if _, err := s.Blueprints.GetBlueprint(ctx, forBlueprintID, tenantID); err != nil {
+			return BlueprintPreview{}, store.MapError(err)
 		}
-		return BlueprintPreview{}, err
 	}
-	contents, commitSHA, discoveredPath, err := discoverBlueprintFile(ctx, s.GitFetcher, tenantID, repo, branch, filePath)
-	if err != nil {
-		reason, message := classifyBlueprintFetchError(err, repo, filePath, branch)
-		return BlueprintPreview{Branch: branch, Reason: reason, Error: message}, nil
+	var contents, commitSHA, discoveredPath string
+	if pinned := strings.TrimSpace(opts.CommitID); pinned != "" {
+		if !core.ValidCommitSHA(pinned) {
+			return BlueprintPreview{}, fmt.Errorf("%w: commitId must be a valid Git commit SHA", core.ErrBadRequest)
+		}
+		commitSHA = pinned
+		contents, discoveredPath, err = discoverBlueprintFileAtCommit(ctx, s.GitFetcher, tenantID, repo, commitSHA, filePath)
+		if err != nil {
+			reason, message := classifyBlueprintFetchError(err, repo, filePath, branch)
+			return BlueprintPreview{Branch: branch, CommitID: commitSHA, Reason: reason, Error: message}, nil
+		}
+	} else {
+		branch, err = s.blueprintBranch(ctx, tenantID, repo, branch)
+		if err != nil {
+			if reason, message, ok := blueprintBranchRefusal(err, repo); ok {
+				return BlueprintPreview{Reason: reason, Error: message}, nil
+			}
+			return BlueprintPreview{}, err
+		}
+		contents, commitSHA, discoveredPath, err = discoverBlueprintFile(ctx, s.GitFetcher, tenantID, repo, branch, filePath)
+		if err != nil {
+			reason, message := classifyBlueprintFetchError(err, repo, filePath, branch)
+			return BlueprintPreview{Branch: branch, Reason: reason, Error: message}, nil
+		}
 	}
 	preview := BlueprintPreview{Found: true, Branch: branch, Manifest: contents, CommitID: commitSHA}
 	var validation BlueprintValidation

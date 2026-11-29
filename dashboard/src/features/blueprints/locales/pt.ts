@@ -1139,6 +1139,340 @@ const ptBlueprints: Record<string, TranslationEntry> = {
     description:
       "A sync's page: the line above its errors, Render's 'There was a problem' / 'There were a few problems' (w3/m678)",
   },
+
+  // --- Sync action sentences, inline file errors & scroll (w3/m719) ---
+  "blueprints.syncTypeWebService": {
+    message: "serviço web",
+    description: "Sync action sentence: service type label for web_service (Render lowercase, w3/m719)",
+  },
+  "blueprints.syncTypePrivateService": {
+    message: "serviço privado",
+    description: "Sync action sentence: service type label for private_service (Render lowercase, w3/m719)",
+  },
+  "blueprints.syncTypeBackgroundWorker": {
+    message: "worker em segundo plano",
+    description: "Sync action sentence: service type label for background_worker (Render lowercase, w3/m719)",
+  },
+  "blueprints.syncTypeCronJob": {
+    message: "tarefa cron",
+    description: "Sync action sentence: service type label for cron_job (Render lowercase, w3/m719)",
+  },
+  "blueprints.syncTypeStaticSite": {
+    message: "site estático",
+    description: "Sync action sentence: service type label for static_site (Render lowercase, w3/m719)",
+  },
+  "blueprints.syncTypeService": {
+    message: "serviço",
+    description: "Sync action sentence: fallback service type label when serviceType is unknown (w3/m719)",
+  },
+  "blueprints.syncTypePostgres": {
+    message: "banco de dados",
+    description: "Sync action sentence: resource kind label for Postgres (Render's 'database', w3/m719)",
+  },
+  "blueprints.syncTypeBuildSource": {
+    message: "origem de build",
+    description: "Sync action sentence: resource kind label for build source (w3/m719)",
+  },
+  "blueprints.syncTypeEnvGroup": {
+    message: "grupo de ambiente",
+    description: "Sync action sentence: resource kind label for environment group (w3/m719)",
+  },
+  "blueprints.syncTypeEnvironment": {
+    message: "ambiente",
+    description: "Sync action sentence: resource kind label for environment (w3/m719)",
+  },
+  "blueprints.syncActionCreateWithBuildSource": {
+    message: "Criar {resource} usando a origem de build {buildSource}",
+    description: "Sync action sentence: create a service linked to a build source (Render JL, w3/m719)",
+  },
+  "blueprints.syncActionUpdateFieldTo": {
+    message: "Atualizar {field} de {resource} para {value}",
+    description: "Sync action sentence: update a resource field to a non-secret value (Render _L, w3/m719)",
+  },
+  "blueprints.syncActionUpdateField": {
+    message: "Atualizar {field} de {resource}",
+    description: "Sync action sentence: update a resource field without a target value (Render WR / pre-t002 fallback, w3/m719)",
+  },
+  "blueprints.syncActionUpdateDiskSize": {
+    message: "Atualizar tamanho do disco de {resource} de {from} GB para {to} GB",
+    description: "Sync action sentence: grow Postgres disk size from X GB to Y GB (Render PL, w3/m719)",
+  },
+  "blueprints.syncActionEnableSetting": {
+    message: "Ativar {setting} em {resource}",
+    description: "Sync action sentence: enable a boolean feature on a resource (Render NL/RL/zL/gR/hR, w3/m719)",
+  },
+  "blueprints.syncActionDisableSetting": {
+    message: "Desativar {setting} em {resource}",
+    description: "Sync action sentence: disable a boolean feature on a resource (Render NL/RL/zL/gR/hR, w3/m719)",
+  },
+  "blueprints.syncActionUpdateMaintenanceUri": {
+    message: "Atualizar URI do modo de manutenção em {resource} para {value}",
+    description: "Sync action sentence: update maintenance mode URI (Render _R, w3/m719)",
+  },
+  "blueprints.syncActionAddDisk": {
+    message: "Adicionar disco a {resource} montado em {value}",
+    description: "Sync action sentence: add disk mounted at path (Render bR, w3/m719)",
+  },
+  "blueprints.syncActionUpdateDisk": {
+    message: "Atualizar disco em {resource} para montar em {value}",
+    description: "Sync action sentence: update disk mount path (Render xR, w3/m719)",
+  },
+  "blueprints.syncActionAddAutoscaling": {
+    message: "Adicionar escalonamento automático a {resource} · {value}",
+    description: "Sync action sentence: add autoscaling policy (Render ER, w3/m719)",
+  },
+  "blueprints.syncActionUpdateAutoscaling": {
+    message: "Atualizar escalonamento automático de {resource} · {value}",
+    description: "Sync action sentence: update autoscaling policy (Render DR, w3/m719)",
+  },
+  "blueprints.syncActionRemoveAutoscaling": {
+    message: "Remover escalonamento automático de {resource}",
+    description: "Sync action sentence: remove autoscaling policy (Render DR, w3/m719)",
+  },
+  "blueprints.syncActionAddBuildFilter": {
+    message: "Adicionar filtro de build a {resource}",
+    description: "Sync action sentence: add build filter (Render CR, w3/m719)",
+  },
+  "blueprints.syncActionUpdateBuildFilter": {
+    message: "Atualizar filtro de build de {resource}",
+    description: "Sync action sentence: update build filter (Render wR, w3/m719)",
+  },
+  "blueprints.syncActionRemoveBuildFilter": {
+    message: "Remover filtro de build de {resource}",
+    description: "Sync action sentence: remove build filter (Render wR, w3/m719)",
+  },
+  "blueprints.syncActionUpdateBuildSource": {
+    message: "Atualizar origem de build de {resource} para {buildSource}",
+    description: "Sync action sentence: link service to build source (Render SL, w3/m719)",
+  },
+  "blueprints.syncActionRemoveBuildSource": {
+    message: "Remover origem de build {buildSource} de {resource}",
+    description: "Sync action sentence: detach build source from service (Render CL, w3/m719)",
+  },
+  "blueprints.syncActionUpdateImageFromTo": {
+    message: "Atualizar imagem de {resource} de {from} para {to}",
+    description: "Sync action sentence: update service image from before to after (Render UpdateServiceImage, w3/m719)",
+  },
+  "blueprints.syncActionUpdateImageTo": {
+    message: "Atualizar imagem de {resource} para {to}",
+    description: "Sync action sentence: update service image to target URL (Render UpdateServiceImage, w3/m719)",
+  },
+  "blueprints.syncActionRemoveImage": {
+    message: "Remover imagem de {resource}",
+    description: "Sync action sentence: remove image from service (Render UpdateServiceImage, w3/m719)",
+  },
+  "blueprints.syncActionUpdateEnvVars": {
+    message: "Atualizar variáveis de ambiente de {resource}",
+    description: "Sync action sentence: update environment variables without revealing values (w3/m719)",
+  },
+  "blueprints.syncActionAddEnvironment": {
+    message: "Adicionar {resource} ao ambiente {to}",
+    description: "Sync action sentence: add resource to an environment (Render kL, w3/m719)",
+  },
+  "blueprints.syncActionUpdateEnvironment": {
+    message: "Atualizar ambiente de {resource} de {from} para {to}",
+    description: "Sync action sentence: move resource between environments (Render kL, w3/m719)",
+  },
+  "blueprints.syncActionRemoveEnvironment": {
+    message: "Remover {resource} do ambiente {from}",
+    description: "Sync action sentence: remove resource from its environment (Render kL, w3/m719)",
+  },
+  "blueprints.syncActionUpdateState": {
+    message: "Atualizar {resource} para {value}",
+    description: "Sync action sentence: update environment state to isolated/unisolated/protected/unprotected (Render FR/IR, w3/m719)",
+  },
+  "blueprints.syncActionRename": {
+    message: "Renomear {resource} de {from} para {to}",
+    description: "Sync action sentence: restore a renamed env group back to its declared name (w3/m719)",
+  },
+  "blueprints.syncSecondsValue": {
+    message: "{seconds} segundos",
+    description: "Sync action inline value: max shutdown delay in seconds (Render vR, w3/m719)",
+  },
+  "blueprints.syncEmptyValue": {
+    message: "<vazio>",
+    description: "Sync action inline value: empty string marker (Render _L, w3/m719)",
+  },
+  "blueprints.syncSettingHighAvailability": {
+    message: "alta disponibilidade",
+    description: "Sync action toggle setting name: high availability (Render NL, w3/m719)",
+  },
+  "blueprints.syncSettingStorageAutoscaling": {
+    message: "escalonamento automático de armazenamento",
+    description: "Sync action toggle setting name: storage autoscaling (Render RL, w3/m719)",
+  },
+  "blueprints.syncSettingConnectionPooling": {
+    message: "pool de conexões",
+    description: "Sync action toggle setting name: connection pooling (Render zL, w3/m719)",
+  },
+  "blueprints.syncSettingSubdomain": {
+    message: "subdomínio padrão",
+    description: "Sync action toggle setting name: default subdomain (Render hR equivalent, w3/m719)",
+  },
+  "blueprints.syncSettingMaintenanceMode": {
+    message: "modo de manutenção",
+    description: "Sync action toggle setting name: maintenance mode (Render gR, w3/m719)",
+  },
+  "blueprints.syncFieldPlan": {
+    message: "plano",
+    description: "Sync action field label: plan (w3/m719)",
+  },
+  "blueprints.syncFieldRuntime": {
+    message: "runtime",
+    description: "Sync action field label: runtime (w3/m719)",
+  },
+  "blueprints.syncFieldRepo": {
+    message: "repositório",
+    description: "Sync action field label: repo (w3/m719)",
+  },
+  "blueprints.syncFieldBranch": {
+    message: "branch",
+    description: "Sync action field label: branch (w3/m719)",
+  },
+  "blueprints.syncFieldBuilder": {
+    message: "builder",
+    description: "Sync action field label: builder (w3/m719)",
+  },
+  "blueprints.syncFieldRootDir": {
+    message: "diretório raiz",
+    description: "Sync action field label: root directory (w3/m719)",
+  },
+  "blueprints.syncFieldBuildCommand": {
+    message: "comando de build",
+    description: "Sync action field label: build command (w3/m719)",
+  },
+  "blueprints.syncFieldStartCommand": {
+    message: "comando de início",
+    description: "Sync action field label: start command (w3/m719)",
+  },
+  "blueprints.syncFieldPreDeployCommand": {
+    message: "comando pré-deploy",
+    description: "Sync action field label: pre-deploy command (w3/m719)",
+  },
+  "blueprints.syncFieldDockerCommand": {
+    message: "comando Docker",
+    description: "Sync action field label: Docker command (w3/m719)",
+  },
+  "blueprints.syncFieldDockerfilePath": {
+    message: "caminho do Dockerfile",
+    description: "Sync action field label: Dockerfile path (w3/m719)",
+  },
+  "blueprints.syncFieldDockerContext": {
+    message: "diretório base",
+    description: "Sync action field label: base directory / Docker context (w3/m719)",
+  },
+  "blueprints.syncFieldRegistryCredential": {
+    message: "credencial de registro",
+    description: "Sync action field label: registry credential (w3/m719)",
+  },
+  "blueprints.syncFieldSchedule": {
+    message: "agendamento",
+    description: "Sync action field label: schedule (w3/m719)",
+  },
+  "blueprints.syncFieldHealthCheckPath": {
+    message: "caminho de verificação de integridade",
+    description: "Sync action field label: health check path (w3/m719)",
+  },
+  "blueprints.syncFieldStaticPublishPath": {
+    message: "caminho de publicação estática",
+    description: "Sync action field label: static publish path (w3/m719)",
+  },
+  "blueprints.syncFieldNumInstances": {
+    message: "número de instâncias",
+    description: "Sync action field label: number of instances (w3/m719)",
+  },
+  "blueprints.syncFieldMaxShutdownDelay": {
+    message: "atraso máximo de desligamento",
+    description: "Sync action field label: max shutdown delay (w3/m719)",
+  },
+  "blueprints.syncFieldAutoDeploy": {
+    message: "configuração de deploy automático",
+    description: "Sync action field label: auto-deploy setting (w3/m719)",
+  },
+  "blueprints.syncFieldAutoDeployTrigger": {
+    message: "configuração de gatilho de deploy automático",
+    description: "Sync action field label: auto-deploy-trigger setting (Render WR, w3/m719)",
+  },
+  "blueprints.syncFieldInitialDeployHook": {
+    message: "hook de deploy inicial",
+    description: "Sync action field label: initial deploy hook (w3/m719)",
+  },
+  "blueprints.syncFieldPostgresVersion": {
+    message: "versão do Postgres",
+    description: "Sync action field label: Postgres major version (w3/m719)",
+  },
+  "blueprints.syncFieldMaxmemoryPolicy": {
+    message: "política de memória máxima",
+    description: "Sync action field label: maxmemory policy (w3/m719)",
+  },
+  "blueprints.syncFieldPersistenceMode": {
+    message: "modo de persistência",
+    description: "Sync action field label: persistence mode (w3/m719)",
+  },
+  "blueprints.syncFieldDiskSize": {
+    message: "tamanho do disco",
+    description: "Sync action field label: disk size (w3/m719)",
+  },
+  "blueprints.syncFieldDisk": {
+    message: "disco",
+    description: "Sync action field label: disk (w3/m719)",
+  },
+  "blueprints.syncFieldAutoscaling": {
+    message: "escalonamento automático",
+    description: "Sync action field label: autoscaling (w3/m719)",
+  },
+  "blueprints.syncFieldRoutes": {
+    message: "rotas",
+    description: "Sync action field label: routes (w3/m719)",
+  },
+  "blueprints.syncFieldHeaders": {
+    message: "cabeçalhos",
+    description: "Sync action field label: headers (w3/m719)",
+  },
+  "blueprints.syncFieldIpAllowList": {
+    message: "lista de IPs permitidos",
+    description: "Sync action field label: IP allowlist (w3/m719)",
+  },
+  "blueprints.syncFieldDomains": {
+    message: "domínios",
+    description: "Sync action field label: domains (w3/m719)",
+  },
+  "blueprints.syncFieldReadReplicas": {
+    message: "réplicas de leitura",
+    description: "Sync action field label: read replicas (w3/m719)",
+  },
+  "blueprints.syncFieldServiceType": {
+    message: "tipo de serviço",
+    description: "Sync action field label: service type (w3/m719)",
+  },
+  "blueprints.syncFieldImage": {
+    message: "imagem",
+    description: "Sync action field label: image (w3/m719)",
+  },
+  "blueprints.syncFieldBuildSource": {
+    message: "origem de build",
+    description: "Sync action field label: build source (w3/m719)",
+  },
+  "blueprints.syncFieldEnvironment": {
+    message: "ambiente",
+    description: "Sync action field label: environment (w3/m719)",
+  },
+  "blueprints.syncFieldNetworkIsolation": {
+    message: "isolamento de rede",
+    description: "Sync action field label: network isolation (w3/m719)",
+  },
+  "blueprints.errorFileLineSrError": {
+    message: "Erro:",
+    description: "Screen-reader prefix before an inline error message on a YAML line (Render CodeSnippet, w3/m719)",
+  },
+  "blueprints.errorFileRegionLabel": {
+    message: "Arquivo Blueprint com erros destacados",
+    description: "Accessible label for the Blueprint file inline error viewer (w3/m719)",
+  },
+  "blueprints.syncsLoadingMore": {
+    message: "Carregando sincronizações anteriores…",
+    description: "Syncs page: status text while infinite scroll fetches older syncs (w3/m719)",
+  },
 };
 
 export default ptBlueprints;

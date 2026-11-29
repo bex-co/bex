@@ -11,7 +11,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { isNotFoundError } from "@/common/lib/graphql-error";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
-import { BlueprintErrorList } from "@/features/blueprints/components/blueprint-error-list";
+import { BlueprintErrorFile } from "@/features/blueprints/components/blueprint-error-file";
 import { BlueprintSyncCard } from "@/features/blueprints/components/blueprint-sync-card";
 import { BlueprintSyncActions } from "@/features/blueprints/components/blueprint-sync-actions";
 import { changingSyncActions } from "@/features/blueprints/lib/sync-state";
@@ -148,6 +148,7 @@ function BlueprintSyncDetail({
               actions={sync.actions}
               actionsRecorded={sync.actionsRecorded}
               hasErrors={hasErrors}
+              resources={blueprint.resources}
             />
             {sync.state === "created" ? (
               <ApproveSync
@@ -165,10 +166,10 @@ function BlueprintSyncDetail({
             <p className="text-sm text-muted-foreground">
               {t("blueprints.syncErrorsIntro", { count: sync.errors.length })}
             </p>
-            <BlueprintErrorList
-              className="text-sm text-destructive"
-              errors={sync.errors.map((e) => e.error)}
-              details={sync.errors}
+            <BlueprintErrorFile
+              errors={sync.errors}
+              blueprint={blueprint}
+              commitId={sync.commitId}
             />
           </CardContent>
         </Card>

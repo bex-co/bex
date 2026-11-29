@@ -1152,6 +1152,8 @@ var blueprintPlanFieldChangeGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "BlueprintPlanFieldChange",
 	Fields: graphql.Fields{
 		"path": gqlutil.StrField(func(c BlueprintFieldChange) any { return c.Path }),
+		"from": gqlutil.StrField(func(c BlueprintFieldChange) any { return c.From }),
+		"to":   gqlutil.StrField(func(c BlueprintFieldChange) any { return c.To }),
 	},
 })
 
@@ -1163,6 +1165,10 @@ var blueprintPlanActionGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"name":          gqlutil.StrField(func(a BlueprintPlanAction) any { return a.Name }),
 		"sourcePath":    gqlutil.StrField(func(a BlueprintPlanAction) any { return a.SourcePath }),
 		"resourceId":    gqlutil.StrField(func(a BlueprintPlanAction) any { return a.ResourceID }),
+		"serviceType":   gqlutil.StrField(func(a BlueprintPlanAction) any { return a.ServiceType }),
+		"plan":          gqlutil.StrField(func(a BlueprintPlanAction) any { return a.Plan }),
+		"buildSource":   gqlutil.StrField(func(a BlueprintPlanAction) any { return a.BuildSource }),
+		"project":       gqlutil.StrField(func(a BlueprintPlanAction) any { return a.Project }),
 		"changedFields": gqlutil.Typed(graphql.NewList(blueprintPlanFieldChangeGQLType), func(a BlueprintPlanAction) any { return a.ChangedFields }),
 		"message":       gqlutil.StrField(func(a BlueprintPlanAction) any { return a.Message }),
 	},
@@ -1532,12 +1538,16 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				// the repository's; suggestedName is worked out against it
 				// (w8/250).
 				"name": gqlutil.Arg(graphql.String),
+				// commitId pins the read to an exact commit SHA instead of
+				// resolving branch HEAD (w3/m719).
+				"commitId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.previewBlueprintWith(p.Context, gqlutil.Str(p.Args, "ownerId"),
 					p.Args["repo"].(string), gqlutil.Str(p.Args, "branch"), gqlutil.Str(p.Args, "path"),
 					blueprintPreviewOptions{ForBlueprintID: gqlutil.Str(p.Args, "blueprintId"),
-						ExistingResources: gqlutil.Str(p.Args, "existingResources"), Name: gqlutil.Str(p.Args, "name")})
+						ExistingResources: gqlutil.Str(p.Args, "existingResources"), Name: gqlutil.Str(p.Args, "name"),
+						CommitID: gqlutil.Str(p.Args, "commitId")})
 			},
 		},
 		// blueprintSyncs: sync run history for a blueprint (w2/m62), with the

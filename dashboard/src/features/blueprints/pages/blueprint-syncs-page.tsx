@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Button } from "@/common/components/ui/button";
@@ -8,16 +9,49 @@ import { useBlueprintSyncs } from "@/features/blueprints/hooks/use-blueprint-syn
 import { useBlueprintDetail } from "@/features/blueprints/lib/blueprint-detail";
 
 /**
- * A Blueprint's Syncs page, Render's `/blueprint/<id>/syncs` (w3/m678,
+ * A Blueprint's Syncs page, Render's `/blueprint/<id>/syncs` (w3/m678, w3/m719,
  * docs/render-artifacts/blueprint-pages.md § Syncs): its sync cards, newest
  * first, each opening its sync's page, a plan waiting for approval among
- * them; "No syncs yet." when there are none; Load more for older ones.
+ * them; "No syncs yet." when there are none; scrolls on for older syncs via
+ * an IntersectionObserver sentinel (250 px rootMargin matching Render's `mP`),
+ * with a keyboard-accessible Load more fallback and error retry.
  */
 export function BlueprintSyncsPage() {
   const { t } = useTranslations();
   const { blueprint, linkId } = useBlueprintDetail();
-  const { syncs, loading, loadingMore, error, hasMore, loadMore } =
-    useBlueprintSyncs(blueprint.id);
+  const {
+    syncs,
+    loading,
+    loadingMore,
+    loadMoreError,
+    error,
+    hasMore,
+    loadMore,
+  } = useBlueprintSyncs(blueprint.id);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (
+      !hasMore ||
+      loadingMore ||
+      loadMoreError ||
+      typeof IntersectionObserver === "undefined"
+    ) {
+      return;
+    }
+    const el = sentinelRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadMore();
+        }
+      },
+      { rootMargin: "250px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, loadingMore, loadMoreError, loadMore]);
 
   if (syncs.length === 0) {
     // The syncs read is not awaited by the route's title loader, so a fresh
@@ -46,18 +80,24 @@ export function BlueprintSyncsPage() {
         ))}
       </ul>
       {hasMore ? (
-        <div className="flex justify-center">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={loadMore}
-            disabled={loadingMore}
-          >
-            {loadingMore ? (
-              <Loader2 aria-hidden="true" className="animate-spin" />
-            ) : null}
-            {t("blueprints.syncsLoadMore")}
-          </Button>
+        <div
+          ref={sentinelRef}
+          data-testid="blueprint-syncs-sentinel"
+          className="flex justify-center py-1"
+        >
+          {loadingMore ? (
+            <div
+              role="status"
+              className="flex items-center gap-2 text-sm text-muted-foreground"
+            >
+              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+              <span>{t("blueprints.syncsLoadingMore")}</span>
+            </div>
+          ) : (
+            <Button variant="outline" size="sm" onClick={loadMore}>
+              {t("blueprints.syncsLoadMore")}
+            </Button>
+          )}
         </div>
       ) : null}
     </div>

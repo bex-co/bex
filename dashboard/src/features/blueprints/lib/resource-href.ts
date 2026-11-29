@@ -32,7 +32,10 @@ export function blueprintResourceHref(
     case "key_value":
       return `/keyvalue/${id}`;
     case "environment_group":
+    case "env_var_group":
       return `/env-groups/${id}`;
+    case "build_source":
+      return `/build-sources/${id}`;
     default:
       return type && isBlueprintServiceType(type)
         ? `${serviceBaseForType(type)}/${id}`

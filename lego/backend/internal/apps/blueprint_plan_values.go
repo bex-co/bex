@@ -1,0 +1,303 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package apps
+
+import (
+	"cmp"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// Safe non-secret value extractors for BlueprintFieldChange (w3/m719).
+//
+// Every helper below uses an explicit allowlist of non-secret fields so that
+// env-var values, secret files, generated values, passwords, and tokens can
+// never enter planned action JSON or GraphQL responses.
+
+func stripRepoURLUserinfo(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !strings.Contains(trimmed, "://") {
+		return trimmed
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.User == nil {
+		return trimmed
+	}
+	parsed.User = nil
+	return parsed.String()
+}
+
+func effectiveBlueprintServicePlan(svcType, rawPlan string) string {
+	if svcType == appv1alpha1.TypeStaticSite {
+		return ""
+	}
+	if tier, err := resolveTierForType(svcType, rawPlan); err == nil {
+		return tier
+	}
+	return strings.TrimSpace(rawPlan)
+}
+
+func effectiveSpecReplicas(spec appv1alpha1.AppSpec) int32 {
+	if spec.Replicas <= 0 {
+		return 1
+	}
+	return spec.Replicas
+}
+
+func effectiveServiceCommand(spec appv1alpha1.AppSpec) string {
+	if effectiveType(spec.Type) == appv1alpha1.TypeCronJob && spec.Command != "" {
+		return spec.Command
+	}
+	return spec.StartCommand
+}
+
+func formatShutdownDelay(delay *int32) string {
+	if delay == nil {
+		return "30"
+	}
+	return strconv.Itoa(int(*delay))
+}
+
+func effectiveSubdomainPolicy(policy string) string {
+	if policy == "" {
+		return "enabled"
+	}
+	return policy
+}
+
+func formatAutoscalingSummary(spec *appv1alpha1.AutoscalingSpec) string {
+	if spec == nil || !spec.Enabled {
+		return ""
+	}
+	parts := make([]string, 0, 3)
+	if spec.TargetCPUPercent != nil && *spec.TargetCPUPercent > 0 {
+		parts = append(parts, fmt.Sprintf("CPU: %d%%", *spec.TargetCPUPercent))
+	}
+	if spec.TargetMemoryPercent != nil && *spec.TargetMemoryPercent > 0 {
+		parts = append(parts, fmt.Sprintf("Memory: %d%%", *spec.TargetMemoryPercent))
+	}
+	minR := spec.MinReplicas
+	if minR <= 0 {
+		minR = 1
+	}
+	parts = append(parts, fmt.Sprintf("Instances: %d-%d", minR, spec.MaxReplicas))
+	return strings.Join(parts, ", ")
+}
+
+func diskMountPath(disk *appv1alpha1.DiskSpec) string {
+	if disk == nil {
+		return ""
+	}
+	return disk.MountPath
+}
+
+func buildFilterConfigured(filter *appv1alpha1.BuildFilterSpec) string {
+	if filter == nil || (len(filter.Paths) == 0 && len(filter.IgnoredPaths) == 0) {
+		return ""
+	}
+	return "configured"
+}
+
+func joinServiceDomains(spec appv1alpha1.AppSpec) string {
+	domains := make([]string, 0, len(spec.Hosts)+1)
+	if spec.Host != "" {
+		domains = append(domains, spec.Host)
+	}
+	domains = append(domains, spec.Hosts...)
+	return strings.Join(domains, ", ")
+}
+
+func maintenanceEnabledLabel(m *appv1alpha1.MaintenanceModeSpec) string {
+	if m != nil && m.Enabled {
+		return "enabled"
+	}
+	return "disabled"
+}
+
+func maintenanceURI(m *appv1alpha1.MaintenanceModeSpec) string {
+	if m == nil {
+		return ""
+	}
+	return strings.TrimSpace(m.URI)
+}
+
+// serviceFieldDisplayValues returns safe non-secret (from, to) display strings
+// for an allowlisted service field path. Any unlisted path — including envVars,
+// secretFiles, ipAllowList, routes, and headers — returns ("", "").
+func serviceFieldDisplayValues(path string, served, probe appv1alpha1.AppSpec, currentBuildSource, desiredBuildSource, regCredName string) (string, string) {
+	switch path {
+	case "type":
+		return effectiveType(served.Type), effectiveType(probe.Type)
+	case "plan":
+		return cmp.Or(served.Tier, "free"), cmp.Or(probe.Tier, "free")
+	case "runtime":
+		return core.EffectiveRuntime(served, effectiveType(served.Type)), core.EffectiveRuntime(probe, effectiveType(probe.Type))
+	case "repo":
+		return stripRepoURLUserinfo(served.Repo), stripRepoURLUserinfo(probe.Repo)
+	case "branch":
+		return served.Branch, probe.Branch
+	case "builder":
+		return served.Builder, probe.Builder
+	case "rootDir":
+		return served.RootDir, probe.RootDir
+	case "buildCommand":
+		return served.BuildCommand, probe.BuildCommand
+	case "startCommand", "dockerCommand":
+		return effectiveServiceCommand(served), effectiveServiceCommand(probe)
+	case "preDeployCommand":
+		return served.PreDeployCommand, probe.PreDeployCommand
+	case "dockerfilePath":
+		return served.DockerfilePath, probe.DockerfilePath
+	case "dockerContext":
+		return served.DockerContext, probe.DockerContext
+	case "registryCredential":
+		return "", strings.TrimSpace(regCredName)
+	case "schedule":
+		return served.Schedule, probe.Schedule
+	case "healthCheckPath":
+		return served.HealthCheckPath, probe.HealthCheckPath
+	case "staticPublishPath":
+		return served.PublishPath, probe.PublishPath
+	case "numInstances":
+		return strconv.Itoa(int(effectiveSpecReplicas(served))), strconv.Itoa(int(effectiveSpecReplicas(probe)))
+	case "maxShutdownDelaySeconds":
+		return formatShutdownDelay(served.MaxShutdownDelaySeconds), formatShutdownDelay(probe.MaxShutdownDelaySeconds)
+	case "autoDeploy":
+		return strconv.FormatBool(served.AutoDeploy), strconv.FormatBool(probe.AutoDeploy)
+	case "autoDeployTrigger":
+		return renderAutoDeployTrigger(served), renderAutoDeployTrigger(probe)
+	case "renderSubdomainPolicy":
+		return effectiveSubdomainPolicy(served.SubdomainPolicy), effectiveSubdomainPolicy(probe.SubdomainPolicy)
+	case "maintenanceMode":
+		fromEnabled, toEnabled := maintenanceEnabledLabel(served.MaintenanceMode), maintenanceEnabledLabel(probe.MaintenanceMode)
+		if fromEnabled != toEnabled {
+			return fromEnabled, toEnabled
+		}
+		fromURI, toURI := maintenanceURI(served.MaintenanceMode), maintenanceURI(probe.MaintenanceMode)
+		if fromURI != toURI {
+			return "uri:" + fromURI, "uri:" + toURI
+		}
+		return "", ""
+	case "disk":
+		return diskMountPath(served.Disk), diskMountPath(probe.Disk)
+	case "scaling":
+		return formatAutoscalingSummary(served.Autoscaling), formatAutoscalingSummary(probe.Autoscaling)
+	case "buildFilter":
+		return buildFilterConfigured(served.BuildFilter), buildFilterConfigured(probe.BuildFilter)
+	case "buildSource":
+		return currentBuildSource, desiredBuildSource
+	case "image":
+		return store.PublicImageRef(served.Image), store.PublicImageRef(probe.Image)
+	case "domains", "domain":
+		return joinServiceDomains(served), joinServiceDomains(probe)
+	case "initialDeployHook":
+		return served.InitialDeployHook, probe.InitialDeployHook
+	default:
+		return "", ""
+	}
+}
+
+func enrichServiceFieldChanges(changes []BlueprintFieldChange, served, probe appv1alpha1.AppSpec, currentBuildSource, desiredBuildSource, regCredName string) {
+	for i := range changes {
+		changes[i].From, changes[i].To = serviceFieldDisplayValues(changes[i].Path, served, probe, currentBuildSource, desiredBuildSource, regCredName)
+	}
+}
+
+func enrichBuildSourceFieldChanges(changes []BlueprintFieldChange, served, probe appv1alpha1.AppSpec, regCredName string) {
+	for i := range changes {
+		field := strings.TrimPrefix(changes[i].Path, "git.")
+		if field == "envVars" {
+			continue
+		}
+		changes[i].From, changes[i].To = serviceFieldDisplayValues(field, served, probe, "", "", regCredName)
+	}
+}
+
+func enrichDatabaseFieldChanges(changes []BlueprintFieldChange, live, probe appv1alpha1.DatabaseSpec) {
+	for i := range changes {
+		switch changes[i].Path {
+		case "plan":
+			changes[i].From, changes[i].To = cmp.Or(live.Plan, "free"), cmp.Or(probe.Plan, "free")
+		case "diskSizeGB":
+			changes[i].From, changes[i].To = strconv.Itoa(int(live.StorageGB)), strconv.Itoa(int(probe.StorageGB))
+		case "postgresMajorVersion":
+			changes[i].From, changes[i].To = live.Version, probe.Version
+		case "highAvailability":
+			changes[i].From, changes[i].To = strconv.FormatBool(live.HighAvailability), strconv.FormatBool(probe.HighAvailability)
+		case "storageAutoscalingEnabled":
+			changes[i].From, changes[i].To = strconv.FormatBool(live.DiskAutoscaling), strconv.FormatBool(probe.DiskAutoscaling)
+		case "connectionPool":
+			changes[i].From, changes[i].To = strconv.FormatBool(live.Pooler), strconv.FormatBool(probe.Pooler)
+		}
+	}
+}
+
+func enrichKeyValueFieldChanges(changes []BlueprintFieldChange, live, probe appv1alpha1.KeyValueSpec) {
+	for i := range changes {
+		switch changes[i].Path {
+		case "plan":
+			changes[i].From, changes[i].To = cmp.Or(live.Plan, "free"), cmp.Or(probe.Plan, "free")
+		case "maxmemoryPolicy":
+			changes[i].From, changes[i].To = live.MaxmemoryPolicy, probe.MaxmemoryPolicy
+		case "persistenceMode":
+			changes[i].From, changes[i].To = live.PersistenceMode, probe.PersistenceMode
+		}
+	}
+}
+
+func isolationLabel(isolated bool) string {
+	if isolated {
+		return "isolated"
+	}
+	return "unisolated"
+}
+
+func protectionLabel(protected bool) string {
+	if protected {
+		return "protected"
+	}
+	return "unprotected"
+}
+
+func blueprintGroupingDisplayName(grouping string) string {
+	if grouping == "" {
+		return ""
+	}
+	project, env, ok := strings.Cut(grouping, "\x00")
+	if !ok || project == "" {
+		return env
+	}
+	return project + " / " + env
+}
+
+func currentBuildSourceDisplayName(spec appv1alpha1.AppSpec, carriers map[string]*appv1alpha1.App) string {
+	if spec.BuildSource == nil || spec.BuildSource.Name == "" {
+		return ""
+	}
+	for name, carrier := range carriers {
+		if carrier != nil && (carrier.Name == spec.BuildSource.Name || core.AppPublicID(carrier) == spec.BuildSource.Name) {
+			return name
+		}
+	}
+	return spec.BuildSource.Name
+}

@@ -1061,6 +1061,340 @@ const jaBlueprints: Record<string, TranslationEntry> = {
     description:
       "A sync's page: the line above its errors, Render's 'There was a problem' / 'There were a few problems' (w3/m678)",
   },
+
+  // --- Sync action sentences, inline file errors & scroll (w3/m719) ---
+  "blueprints.syncTypeWebService": {
+    message: "Web サービス",
+    description: "Sync action sentence: service type label for web_service (Render lowercase, w3/m719)",
+  },
+  "blueprints.syncTypePrivateService": {
+    message: "プライベートサービス",
+    description: "Sync action sentence: service type label for private_service (Render lowercase, w3/m719)",
+  },
+  "blueprints.syncTypeBackgroundWorker": {
+    message: "バックグラウンドワーカー",
+    description: "Sync action sentence: service type label for background_worker (Render lowercase, w3/m719)",
+  },
+  "blueprints.syncTypeCronJob": {
+    message: "Cron ジョブ",
+    description: "Sync action sentence: service type label for cron_job (Render lowercase, w3/m719)",
+  },
+  "blueprints.syncTypeStaticSite": {
+    message: "静的サイト",
+    description: "Sync action sentence: service type label for static_site (Render lowercase, w3/m719)",
+  },
+  "blueprints.syncTypeService": {
+    message: "サービス",
+    description: "Sync action sentence: fallback service type label when serviceType is unknown (w3/m719)",
+  },
+  "blueprints.syncTypePostgres": {
+    message: "データベース",
+    description: "Sync action sentence: resource kind label for Postgres (Render's 'database', w3/m719)",
+  },
+  "blueprints.syncTypeBuildSource": {
+    message: "ビルドソース",
+    description: "Sync action sentence: resource kind label for build source (w3/m719)",
+  },
+  "blueprints.syncTypeEnvGroup": {
+    message: "環境グループ",
+    description: "Sync action sentence: resource kind label for environment group (w3/m719)",
+  },
+  "blueprints.syncTypeEnvironment": {
+    message: "環境",
+    description: "Sync action sentence: resource kind label for environment (w3/m719)",
+  },
+  "blueprints.syncActionCreateWithBuildSource": {
+    message: "ビルドソース {buildSource} を使用して {resource} を作成",
+    description: "Sync action sentence: create a service linked to a build source (Render JL, w3/m719)",
+  },
+  "blueprints.syncActionUpdateFieldTo": {
+    message: "{resource} の {field} を {value} に更新",
+    description: "Sync action sentence: update a resource field to a non-secret value (Render _L, w3/m719)",
+  },
+  "blueprints.syncActionUpdateField": {
+    message: "{resource} の {field} を更新",
+    description: "Sync action sentence: update a resource field without a target value (Render WR / pre-t002 fallback, w3/m719)",
+  },
+  "blueprints.syncActionUpdateDiskSize": {
+    message: "{resource} のディスクサイズを {from} GB から {to} GB に更新",
+    description: "Sync action sentence: grow Postgres disk size from X GB to Y GB (Render PL, w3/m719)",
+  },
+  "blueprints.syncActionEnableSetting": {
+    message: "{resource} で {setting} を有効化",
+    description: "Sync action sentence: enable a boolean feature on a resource (Render NL/RL/zL/gR/hR, w3/m719)",
+  },
+  "blueprints.syncActionDisableSetting": {
+    message: "{resource} で {setting} を無効化",
+    description: "Sync action sentence: disable a boolean feature on a resource (Render NL/RL/zL/gR/hR, w3/m719)",
+  },
+  "blueprints.syncActionUpdateMaintenanceUri": {
+    message: "{resource} のメンテナンスモード URI を {value} に更新",
+    description: "Sync action sentence: update maintenance mode URI (Render _R, w3/m719)",
+  },
+  "blueprints.syncActionAddDisk": {
+    message: "{resource} に {value} へマウントするディスクを追加",
+    description: "Sync action sentence: add disk mounted at path (Render bR, w3/m719)",
+  },
+  "blueprints.syncActionUpdateDisk": {
+    message: "{resource} のディスクのマウント先を {value} に更新",
+    description: "Sync action sentence: update disk mount path (Render xR, w3/m719)",
+  },
+  "blueprints.syncActionAddAutoscaling": {
+    message: "{resource} にオートスケーリングを追加 · {value}",
+    description: "Sync action sentence: add autoscaling policy (Render ER, w3/m719)",
+  },
+  "blueprints.syncActionUpdateAutoscaling": {
+    message: "{resource} のオートスケーリングを更新 · {value}",
+    description: "Sync action sentence: update autoscaling policy (Render DR, w3/m719)",
+  },
+  "blueprints.syncActionRemoveAutoscaling": {
+    message: "{resource} からオートスケーリングを削除",
+    description: "Sync action sentence: remove autoscaling policy (Render DR, w3/m719)",
+  },
+  "blueprints.syncActionAddBuildFilter": {
+    message: "{resource} にビルドフィルターを追加",
+    description: "Sync action sentence: add build filter (Render CR, w3/m719)",
+  },
+  "blueprints.syncActionUpdateBuildFilter": {
+    message: "{resource} のビルドフィルターを更新",
+    description: "Sync action sentence: update build filter (Render wR, w3/m719)",
+  },
+  "blueprints.syncActionRemoveBuildFilter": {
+    message: "{resource} からビルドフィルターを削除",
+    description: "Sync action sentence: remove build filter (Render wR, w3/m719)",
+  },
+  "blueprints.syncActionUpdateBuildSource": {
+    message: "{resource} のビルドソースを {buildSource} に更新",
+    description: "Sync action sentence: link service to build source (Render SL, w3/m719)",
+  },
+  "blueprints.syncActionRemoveBuildSource": {
+    message: "{resource} からビルドソース {buildSource} を削除",
+    description: "Sync action sentence: detach build source from service (Render CL, w3/m719)",
+  },
+  "blueprints.syncActionUpdateImageFromTo": {
+    message: "{resource} のイメージを {from} から {to} に更新",
+    description: "Sync action sentence: update service image from before to after (Render UpdateServiceImage, w3/m719)",
+  },
+  "blueprints.syncActionUpdateImageTo": {
+    message: "{resource} のイメージを {to} に更新",
+    description: "Sync action sentence: update service image to target URL (Render UpdateServiceImage, w3/m719)",
+  },
+  "blueprints.syncActionRemoveImage": {
+    message: "{resource} からイメージを削除",
+    description: "Sync action sentence: remove image from service (Render UpdateServiceImage, w3/m719)",
+  },
+  "blueprints.syncActionUpdateEnvVars": {
+    message: "{resource} の環境変数を更新",
+    description: "Sync action sentence: update environment variables without revealing values (w3/m719)",
+  },
+  "blueprints.syncActionAddEnvironment": {
+    message: "{resource} を {to} 環境に追加",
+    description: "Sync action sentence: add resource to an environment (Render kL, w3/m719)",
+  },
+  "blueprints.syncActionUpdateEnvironment": {
+    message: "{resource} の環境を {from} から {to} に更新",
+    description: "Sync action sentence: move resource between environments (Render kL, w3/m719)",
+  },
+  "blueprints.syncActionRemoveEnvironment": {
+    message: "{resource} を {from} 環境から削除",
+    description: "Sync action sentence: remove resource from its environment (Render kL, w3/m719)",
+  },
+  "blueprints.syncActionUpdateState": {
+    message: "{resource} を {value} に更新",
+    description: "Sync action sentence: update environment state to isolated/unisolated/protected/unprotected (Render FR/IR, w3/m719)",
+  },
+  "blueprints.syncActionRename": {
+    message: "{resource} の名前を {from} から {to} に変更",
+    description: "Sync action sentence: restore a renamed env group back to its declared name (w3/m719)",
+  },
+  "blueprints.syncSecondsValue": {
+    message: "{seconds} 秒",
+    description: "Sync action inline value: max shutdown delay in seconds (Render vR, w3/m719)",
+  },
+  "blueprints.syncEmptyValue": {
+    message: "<空>",
+    description: "Sync action inline value: empty string marker (Render _L, w3/m719)",
+  },
+  "blueprints.syncSettingHighAvailability": {
+    message: "高可用性",
+    description: "Sync action toggle setting name: high availability (Render NL, w3/m719)",
+  },
+  "blueprints.syncSettingStorageAutoscaling": {
+    message: "ストレージ自動スケーリング",
+    description: "Sync action toggle setting name: storage autoscaling (Render RL, w3/m719)",
+  },
+  "blueprints.syncSettingConnectionPooling": {
+    message: "コネクションプーリング",
+    description: "Sync action toggle setting name: connection pooling (Render zL, w3/m719)",
+  },
+  "blueprints.syncSettingSubdomain": {
+    message: "デフォルトサブドメイン",
+    description: "Sync action toggle setting name: default subdomain (Render hR equivalent, w3/m719)",
+  },
+  "blueprints.syncSettingMaintenanceMode": {
+    message: "メンテナンスモード",
+    description: "Sync action toggle setting name: maintenance mode (Render gR, w3/m719)",
+  },
+  "blueprints.syncFieldPlan": {
+    message: "プラン",
+    description: "Sync action field label: plan (w3/m719)",
+  },
+  "blueprints.syncFieldRuntime": {
+    message: "ランタイム",
+    description: "Sync action field label: runtime (w3/m719)",
+  },
+  "blueprints.syncFieldRepo": {
+    message: "リポジトリ",
+    description: "Sync action field label: repo (w3/m719)",
+  },
+  "blueprints.syncFieldBranch": {
+    message: "ブランチ",
+    description: "Sync action field label: branch (w3/m719)",
+  },
+  "blueprints.syncFieldBuilder": {
+    message: "ビルダー",
+    description: "Sync action field label: builder (w3/m719)",
+  },
+  "blueprints.syncFieldRootDir": {
+    message: "ルートディレクトリ",
+    description: "Sync action field label: root directory (w3/m719)",
+  },
+  "blueprints.syncFieldBuildCommand": {
+    message: "ビルドコマンド",
+    description: "Sync action field label: build command (w3/m719)",
+  },
+  "blueprints.syncFieldStartCommand": {
+    message: "起動コマンド",
+    description: "Sync action field label: start command (w3/m719)",
+  },
+  "blueprints.syncFieldPreDeployCommand": {
+    message: "プレデプロイコマンド",
+    description: "Sync action field label: pre-deploy command (w3/m719)",
+  },
+  "blueprints.syncFieldDockerCommand": {
+    message: "Docker コマンド",
+    description: "Sync action field label: Docker command (w3/m719)",
+  },
+  "blueprints.syncFieldDockerfilePath": {
+    message: "Dockerfile パス",
+    description: "Sync action field label: Dockerfile path (w3/m719)",
+  },
+  "blueprints.syncFieldDockerContext": {
+    message: "ベースディレクトリ",
+    description: "Sync action field label: base directory / Docker context (w3/m719)",
+  },
+  "blueprints.syncFieldRegistryCredential": {
+    message: "レジストリ認証情報",
+    description: "Sync action field label: registry credential (w3/m719)",
+  },
+  "blueprints.syncFieldSchedule": {
+    message: "スケジュール",
+    description: "Sync action field label: schedule (w3/m719)",
+  },
+  "blueprints.syncFieldHealthCheckPath": {
+    message: "ヘルスチェックパス",
+    description: "Sync action field label: health check path (w3/m719)",
+  },
+  "blueprints.syncFieldStaticPublishPath": {
+    message: "静的公開パス",
+    description: "Sync action field label: static publish path (w3/m719)",
+  },
+  "blueprints.syncFieldNumInstances": {
+    message: "インスタンス数",
+    description: "Sync action field label: number of instances (w3/m719)",
+  },
+  "blueprints.syncFieldMaxShutdownDelay": {
+    message: "最大シャットダウン遅延",
+    description: "Sync action field label: max shutdown delay (w3/m719)",
+  },
+  "blueprints.syncFieldAutoDeploy": {
+    message: "自動デプロイ設定",
+    description: "Sync action field label: auto-deploy setting (w3/m719)",
+  },
+  "blueprints.syncFieldAutoDeployTrigger": {
+    message: "自動デプロイトリガー設定",
+    description: "Sync action field label: auto-deploy-trigger setting (Render WR, w3/m719)",
+  },
+  "blueprints.syncFieldInitialDeployHook": {
+    message: "初回デプロイフック",
+    description: "Sync action field label: initial deploy hook (w3/m719)",
+  },
+  "blueprints.syncFieldPostgresVersion": {
+    message: "Postgres バージョン",
+    description: "Sync action field label: Postgres major version (w3/m719)",
+  },
+  "blueprints.syncFieldMaxmemoryPolicy": {
+    message: "maxmemory ポリシー",
+    description: "Sync action field label: maxmemory policy (w3/m719)",
+  },
+  "blueprints.syncFieldPersistenceMode": {
+    message: "永続化モード",
+    description: "Sync action field label: persistence mode (w3/m719)",
+  },
+  "blueprints.syncFieldDiskSize": {
+    message: "ディスクサイズ",
+    description: "Sync action field label: disk size (w3/m719)",
+  },
+  "blueprints.syncFieldDisk": {
+    message: "ディスク",
+    description: "Sync action field label: disk (w3/m719)",
+  },
+  "blueprints.syncFieldAutoscaling": {
+    message: "オートスケーリング",
+    description: "Sync action field label: autoscaling (w3/m719)",
+  },
+  "blueprints.syncFieldRoutes": {
+    message: "ルート",
+    description: "Sync action field label: routes (w3/m719)",
+  },
+  "blueprints.syncFieldHeaders": {
+    message: "ヘッダー",
+    description: "Sync action field label: headers (w3/m719)",
+  },
+  "blueprints.syncFieldIpAllowList": {
+    message: "IP 許可リスト",
+    description: "Sync action field label: IP allowlist (w3/m719)",
+  },
+  "blueprints.syncFieldDomains": {
+    message: "ドメイン",
+    description: "Sync action field label: domains (w3/m719)",
+  },
+  "blueprints.syncFieldReadReplicas": {
+    message: "リードレプリカ",
+    description: "Sync action field label: read replicas (w3/m719)",
+  },
+  "blueprints.syncFieldServiceType": {
+    message: "サービスタイプ",
+    description: "Sync action field label: service type (w3/m719)",
+  },
+  "blueprints.syncFieldImage": {
+    message: "イメージ",
+    description: "Sync action field label: image (w3/m719)",
+  },
+  "blueprints.syncFieldBuildSource": {
+    message: "ビルドソース",
+    description: "Sync action field label: build source (w3/m719)",
+  },
+  "blueprints.syncFieldEnvironment": {
+    message: "環境",
+    description: "Sync action field label: environment (w3/m719)",
+  },
+  "blueprints.syncFieldNetworkIsolation": {
+    message: "ネットワーク分離",
+    description: "Sync action field label: network isolation (w3/m719)",
+  },
+  "blueprints.errorFileLineSrError": {
+    message: "エラー:",
+    description: "Screen-reader prefix before an inline error message on a YAML line (Render CodeSnippet, w3/m719)",
+  },
+  "blueprints.errorFileRegionLabel": {
+    message: "エラーが強調表示された Blueprint ファイル",
+    description: "Accessible label for the Blueprint file inline error viewer (w3/m719)",
+  },
+  "blueprints.syncsLoadingMore": {
+    message: "過去の同期を読み込んでいます…",
+    description: "Syncs page: status text while infinite scroll fetches older syncs (w3/m719)",
+  },
 };
 
 export default jaBlueprints;

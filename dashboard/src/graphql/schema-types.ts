@@ -63,7 +63,6 @@ export type ActionDecision = {
   reason: Maybe<Scalars['String']['output']>;
 };
 
-/** A secret a session's latest turn received: its name and why. */
 export type AgentAppliedSecret = {
   __typename: 'AgentAppliedSecret';
   name: Scalars['String']['output'];
@@ -94,7 +93,6 @@ export type AgentAttachmentLimits = {
   maxSessionBytes: Scalars['Float']['output'];
 };
 
-/** A schedule trigger plus a session template that runs as the member who created it (ADR101). */
 export type AgentAutomation = {
   __typename: 'AgentAutomation';
   consecutiveFailures: Scalars['Int']['output'];
@@ -119,7 +117,6 @@ export type AgentAutomation = {
 export type AgentAutomationAgentConfig = {
   __typename: 'AgentAutomationAgentConfig';
   agent: Scalars['String']['output'];
-  /** This automation's gh binding: null inherits the workspace's automations default, false turns gh off for its sessions, true turns it on against an inherited off. Its sessions read it live, so an edit applies from their next gh call. */
   githubCli: Maybe<Scalars['Boolean']['output']>;
   model: Maybe<Scalars['String']['output']>;
   template: Maybe<Scalars['String']['output']>;
@@ -127,24 +124,18 @@ export type AgentAutomationAgentConfig = {
 
 export type AgentAutomationAgentConfigInput = {
   agent: Scalars['String']['input'];
-  /** Omit (or null) to inherit the workspace's automations default. Only a workspace admin may set or change a binding (AGENT_AUTOMATION_GITHUB_CLI_LOCKED, reason admin_required); an unchanged value is never re-checked. false turns gh off for the automation's sessions. true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). */
   githubCli?: InputMaybe<Scalars['Boolean']['input']>;
   model?: InputMaybe<Scalars['String']['input']>;
   template?: InputMaybe<Scalars['String']['input']>;
 };
 
-/** An automation's fields. On update, omitted fields keep their value; triggers and template replace the stored ones whole. */
 export type AgentAutomationInput = {
   enabled?: InputMaybe<Scalars['Boolean']['input']>;
-  /** Update only: refuse unless the automation is still at this version. */
   ifVersion?: InputMaybe<Scalars['Int']['input']>;
   name?: InputMaybe<Scalars['String']['input']>;
-  /** Which run outcomes email the creator; on create the default is {email: on_failure}. */
   notifications?: InputMaybe<AgentAutomationNotificationsInput>;
-  /** skip (the default and the only policy so far): a fire while the previous run's session is still active is recorded skipped_overlap. */
   overlapPolicy?: InputMaybe<Scalars['String']['input']>;
   template?: InputMaybe<AgentAutomationTemplateInput>;
-  /** Exactly one trigger, of type schedule. */
   triggers?: InputMaybe<Array<AgentAutomationTriggerInput>>;
 };
 
@@ -155,19 +146,15 @@ export type AgentAutomationList = {
   ownerId: Scalars['String']['output'];
 };
 
-/** How an automation tells its creator about runs (w9/m343). */
 export type AgentAutomationNotifications = {
   __typename: 'AgentAutomationNotifications';
-  /** always, on_failure, on_success or never: which run outcomes email the creator. */
   email: Scalars['String']['output'];
 };
 
 export type AgentAutomationNotificationsInput = {
-  /** always, on_failure (the default), on_success or never. */
   email: Scalars['String']['input'];
 };
 
-/** One fire of an automation (ADR101 D3, D7). */
 export type AgentAutomationRun = {
   __typename: 'AgentAutomationRun';
   automationId: Scalars['String']['output'];
@@ -176,7 +163,6 @@ export type AgentAutomationRun = {
   fireAt: Maybe<Scalars['String']['output']>;
   missedTicks: Scalars['Int']['output'];
   outcome: Scalars['String']['output'];
-  /** Where the session the run started stands: waiting for a sandbox machine, or a start that failed and why; null when the run started none or its session was deleted. */
   session: Maybe<AgentAutomationRunSession>;
   sessionId: Maybe<Scalars['String']['output']>;
   settledAt: Maybe<Scalars['String']['output']>;
@@ -189,20 +175,15 @@ export type AgentAutomationRunList = {
   runs: Array<AgentAutomationRun>;
 };
 
-/** An automation run's session as the run's activity shows it (ADR047 § w10/m497). */
 export type AgentAutomationRunSession = {
   __typename: 'AgentAutomationRunSession';
-  /** A failed start's cause, beside failureReasonCode SANDBOX_START_FAILED only: pool_full, image_pull, runtime, quota or unknown. */
   failureCause: Maybe<Scalars['String']['output']>;
   failureReasonCode: Maybe<Scalars['String']['output']>;
   state: Scalars['String']['output'];
-  /** What a working session waits for before its turn can start: sandbox_capacity while no sandbox machine has room for it; null otherwise. */
   waitingFor: Maybe<Scalars['String']['output']>;
-  /** When the session began waiting for what waitingFor names; null when it does not wait. */
   waitingSince: Maybe<Scalars['String']['output']>;
 };
 
-/** When an automation fires (ADR101 D2). */
 export type AgentAutomationSchedule = {
   __typename: 'AgentAutomationSchedule';
   at: Maybe<Scalars['String']['output']>;
@@ -216,24 +197,16 @@ export type AgentAutomationSchedule = {
 };
 
 export type AgentAutomationScheduleInput = {
-  /** HH:MM, 24-hour. */
   at?: InputMaybe<Scalars['String']['input']>;
-  /** Five fields, for custom. */
   cron?: InputMaybe<Scalars['String']['input']>;
-  /** RFC 3339 instant, exclusive. */
   endsAt?: InputMaybe<Scalars['String']['input']>;
-  /** once, hour, day, week or custom. */
   frequency: Scalars['String']['input'];
   minute?: InputMaybe<Scalars['Int']['input']>;
-  /** RFC 3339 instant, for once. */
   runAt?: InputMaybe<Scalars['String']['input']>;
-  /** An IANA time zone name. */
   timezone: Scalars['String']['input'];
-  /** mon..sun */
   weekdays?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
-/** The session each fire starts (ADR101 D5). */
 export type AgentAutomationTemplate = {
   __typename: 'AgentAutomationTemplate';
   agentConfig: AgentAutomationAgentConfig;
@@ -241,7 +214,6 @@ export type AgentAutomationTemplate = {
   egressAllowlist: Maybe<Array<Scalars['String']['output']>>;
   maxSpendUSD: Maybe<Scalars['Float']['output']>;
   outputRequired: Maybe<Scalars['Boolean']['output']>;
-  /** The JSON Schema each session's result must satisfy, as JSON text, or null. */
   outputSchema: Maybe<Scalars['String']['output']>;
   repo: Maybe<Scalars['String']['output']>;
   secretNames: Maybe<Array<Scalars['String']['output']>>;
@@ -251,18 +223,14 @@ export type AgentAutomationTemplate = {
   title: Maybe<Scalars['String']['output']>;
 };
 
-/** The session each fire starts: a create-session request without resumeSessionId, attachments, inline secrets and idempotencyKey. */
 export type AgentAutomationTemplateInput = {
   agentConfig: AgentAutomationAgentConfigInput;
   branch?: InputMaybe<Scalars['String']['input']>;
   egressAllowlist?: InputMaybe<Array<Scalars['String']['input']>>;
-  /** Required when the model is platform-metered. */
   maxSpendUSD?: InputMaybe<Scalars['Float']['input']>;
   outputRequired?: InputMaybe<Scalars['Boolean']['input']>;
-  /** A JSON Schema object as JSON text. */
   outputSchema?: InputMaybe<Scalars['String']['input']>;
   repo?: InputMaybe<Scalars['String']['input']>;
-  /** Workspace agent secrets exposed as env vars. */
   secretNames?: InputMaybe<Array<Scalars['String']['input']>>;
   skills?: InputMaybe<Array<AgentSessionSkillInput>>;
   tags?: InputMaybe<Array<Scalars['String']['input']>>;
@@ -278,7 +246,6 @@ export type AgentAutomationTrigger = {
 
 export type AgentAutomationTriggerInput = {
   schedule?: InputMaybe<AgentAutomationScheduleInput>;
-  /** schedule */
   type: Scalars['String']['input'];
 };
 
@@ -291,131 +258,80 @@ export type AgentDataUse = {
 
 export type AgentEnvironment = {
   __typename: 'AgentEnvironment';
-  /** Each agent profile whose model provider may train on what its sessions send, and the admin acknowledgement turning it on requires. */
   agentDataUse: Array<AgentDataUse>;
-  /** Reaching nextChargeThresholdUsd charges the workspace's card and it keeps working. False where bex cannot charge it (no subscription, excluded or comped), on its own model key, or under a payment hold. */
   agentModelChargesAtThreshold: Maybe<Scalars['Boolean']['output']>;
-  /** The billing credit (USD) taken off this charge window's agent-model spend before the card is charged: credits pay first. 0 until bex has read the balance in this window; null when the store is off. */
   agentModelCreditUsd: Maybe<Scalars['Float']['output']>;
-  /** The highest override an admin may set (10x the plan default). */
   agentModelMaxSpendCapUsd: Maybe<Scalars['Float']['output']>;
-  /** Effective monthly agent-model spend cap in USD: min(the admin override or the plan default, the trust tier's ceiling). */
   agentModelMonthlySpendCapUsd: Maybe<Scalars['Float']['output']>;
-  /** The plan's default monthly agent-model spend cap in USD. */
   agentModelPlanSpendCapUsd: Maybe<Scalars['Float']['output']>;
-  /** The admin's spend cap override in USD; null means the plan default. */
   agentModelSpendCapOverrideUsd: Maybe<Scalars['Float']['output']>;
-  /** Platform-model requests are refused at the spend cap now. False while the next request would charge the card at the trust tier's threshold instead. */
   agentModelSpendCapReached: Maybe<Scalars['Boolean']['output']>;
-  /** The trust tier's ceiling, not the plan default or override, sets the effective spend cap. */
   agentModelSpendCapTierLimited: Maybe<Scalars['Boolean']['output']>;
-  /** Month-to-date agent-model spend in USD (UTC calendar month). */
   agentModelSpendMonthToDateUsd: Maybe<Scalars['Float']['output']>;
-  /** The agent-model spend (USD) a threshold charge would collect now: this charge window's spend less the billing credit and the charges already paid in it. */
   agentModelUnbilledUsd: Maybe<Scalars['Float']['output']>;
-  /** Devin's "Allow all models" mode: true while the workspace offers every platform catalog model, one added to the catalog later included; false under an allowlist (enabledModels), which leaves a model added to the catalog later off (newModels) even while it lists every current model, or a filter by provider (enabledProviders). True on the workspace's own key, where any model id is accepted. */
   allowAllModels: Scalars['Boolean']['output'];
-  /** The gh binding of the sessions the workspace's automations start: null inherits githubCliEnabled, false turns gh off for them, true turns it on for them. An automation's own template.agentConfig.githubCli wins over it, and it has no effect under a mandatory off. */
   automationsGithubCliEnabled: Maybe<Scalars['Boolean']['output']>;
-  /** A failed invoice is unpaid, so platform-model requests are refused with BILLING_BALANCE_DUE until it is paid. */
   billingBalanceDue: Maybe<Scalars['Boolean']['output']>;
   customHosts: Array<Scalars['String']['output']>;
   defaultModel: Maybe<Scalars['String']['output']>;
-  /** The sandbox template a session or automation run that names none runs on: the workspace default, else agent. */
   defaultTemplate: Scalars['String']['output'];
-  /** The agent profiles members can start sessions with, as the workspace's admins chose. */
   enabledAgents: Array<Scalars['String']['output']>;
-  /** The catalog models the workspace's admins left on: the models a claude session, a message, an automation and defaultModel may name, the catalog's default always first. Every catalog model, one added to the catalog later included, while allowAllModels is true; otherwise an allowlist, and a model added to the catalog later is off (newModels) until an admin turns it on, even when the allowlist lists every earlier model. Under a filter by provider (enabledProviders) it is every catalog model of a listed provider, one added later included, plus the catalog's default. A defaultModel not listed here does not take effect: the catalog's default runs. Empty on the workspace's own key. */
   enabledModels: Array<Scalars['String']['output']>;
-  /** The providers the workspace's admins allow while its models are filtered by provider, Devin's other filter type (one at a time): every catalog model of a listed provider is offered, one added to the catalog later included, plus the catalog's default, and a model of any other provider is off. Null while the list is by model (enabledModels, newModels) and on the workspace's own key. */
   enabledProviders: Maybe<Array<Scalars['String']['output']>>;
-  /** Whether the workspace's repo sessions get a gh that reaches their repository through bex; true unless an admin turned it off. Off, turns dispatched afterwards get no gh configuration and a running session's next gh call is refused; Git pushes to the session branch and the bex MCP tools keep working. */
   githubCliEnabled: Scalars['Boolean']['output'];
-  /** Whether the workspace's gh off is mandatory: while githubCliEnabled is false, no automations default, automation or session turns gh back on. No effect while githubCliEnabled is true. */
   githubCliMandatory: Scalars['Boolean']['output'];
-  /** Whether the workspace's plan lets its admins set idleTimeoutMinutes (Enterprise). */
   idleTimeoutConfigurable: Scalars['Boolean']['output'];
-  /** How long, in minutes, the sandbox of a session a person started stays up after its turn ends or its last editor disconnects: the workspace's own timeout on Enterprise, else the platform's 5. A closed session's next message runs in a fresh sandbox. Automations' and child sessions' sandboxes close when their turn ends. */
   idleTimeoutMinutes: Scalars['Int']['output'];
   modelKeySet: Scalars['Boolean']['output'];
-  /** True on the platform model route, whose gateway pins each claude session to the catalog model it chose. */
   modelPinned: Scalars['Boolean']['output'];
   modelSource: AgentModelSource;
-  /** The whole platform model catalog, its default first; enabledModels is the part members may choose. Empty on the workspace's own key, where any model id is accepted. */
   models: Array<Scalars['String']['output']>;
   networkTier: AgentNetworkTier;
-  /** The catalog models off only because they joined the catalog after an admin narrowed the list (the allowlist predates them), apart from the ones an admin turned off; an admin turns one on through enabledModels. Empty while every model is allowed, under a filter by provider (a model of an unlisted provider is off by the filter) and on the workspace's own key. */
   newModels: Array<Scalars['String']['output']>;
-  /** The agent-model spend beyond billing credits (which pay first) at which the card is charged mid-cycle; null at the top tier (month-end only) and wherever bex would not charge it (a payment hold, an unpaid invoice, the workspace's own key, or an unchargeable workspace). */
   nextChargeThresholdUsd: Maybe<Scalars['Float']['output']>;
   ownerId: Scalars['String']['output'];
-  /** The platform catalog's default model; models lists every choice. */
   pinnedModel: Maybe<Scalars['String']['output']>;
-  /** The platform catalog's providers in catalog order, a model's provider being its id's prefix before /: what enabledProviders may list. Empty where models is. */
   providers: Array<Scalars['String']['output']>;
   registryHosts: Array<Scalars['String']['output']>;
-  /** The agent sandbox templates a session may name, smallest first. */
   templates: Array<AgentSandboxTemplate>;
-  /** The workspace's billing trust tier (T0 new .. T4). */
   trustTier: Maybe<Scalars['String']['output']>;
-  /** A failed or disputed payment holds the workspace at the first trust tier. */
   trustTierLocked: Maybe<Scalars['Boolean']['output']>;
   updatedAt: Maybe<Scalars['String']['output']>;
 };
 
 export type AgentEnvironmentInput = {
-  /** Agent profiles from agentDataUse whose data use this admin acknowledges. */
   acknowledgeAgentDataUse?: InputMaybe<Array<Scalars['String']['input']>>;
-  /** Monthly agent-model spend cap in USD (more than 0, at most 10x the plan default). */
   agentModelMonthlySpendCapUsd?: InputMaybe<Scalars['Float']['input']>;
-  /** Devin's "Allow all models" mode: true offers every catalog model, one added to the catalog later included, from an allowlist or a filter by provider, and is refused beside enabledModels or enabledProviders (AGENT_ENVIRONMENT_MODELS_INVALID). false alone keeps the models on now as an allowlist, which leaves a model added to the catalog later off (newModels) until an admin turns it on, and changes nothing on an allowlist or a filter by provider; with enabledModels it stores that allowlist even when it lists every catalog model. */
   allowAllModels?: InputMaybe<Scalars['Boolean']['input']>;
-  /** The gh binding of the sessions automations start: false turns gh off for them, true turns it on for them, resetAutomationsGithubCli returns it to inheriting githubCliEnabled. true is refused with AGENT_ENVIRONMENT_GITHUB_CLI_LOCKED while the workspace's gh off is mandatory. */
   automationsGithubCliEnabled?: InputMaybe<Scalars['Boolean']['input']>;
-  /** true removes the workspace's own model provider key. */
   clearModelApiKey?: InputMaybe<Scalars['Boolean']['input']>;
-  /** Replaces the whole list; [] clears it. Opened only by the CUSTOM tier. */
   customHosts?: InputMaybe<Array<Scalars['String']['input']>>;
-  /** "" returns to the provider default. */
   defaultModel?: InputMaybe<Scalars['String']['input']>;
-  /** The sandbox template sessions and automation runs that name none run on: one of templates; "" returns to agent. Applies to sessions created afterwards. */
   defaultTemplate?: InputMaybe<Scalars['String']['input']>;
-  /** Replaces the agent profiles members can start sessions with; the others are turned off. A profile in agentDataUse needs its acknowledgement first. */
   enabledAgents?: InputMaybe<Array<Scalars['String']['input']>>;
-  /** Replaces the catalog models members may choose, and a filter by provider; the catalog's others are turned off. It keeps the allowAllModels mode: an allowlist stays one even when it lists every catalog model, so a model added to the catalog later stays off until an admin turns it on; on a workspace that allows all models, listing every model changes nothing and leaving any off makes it an allowlist. allowAllModels true returns to allowing all. It must keep the catalog's default and name only catalog models (AGENT_ENVIRONMENT_MODELS_INVALID). New sessions, messages and automation saves see it at once; a session already on a turned-off model keeps it for the turn in flight and runs the workspace default from its next turn. */
   enabledModels?: InputMaybe<Array<Scalars['String']['input']>>;
-  /** Filters the catalog models members may choose by provider instead of by model, Devin's one filter type at a time: every catalog model of a listed provider is offered, one added to the catalog later included, plus the catalog's default. Lists providers from providers, at least one; naming enabledModels or allowAllModels true too, an empty list or another provider is refused (AGENT_ENVIRONMENT_MODELS_INVALID). A workspace that allowed all models no longer does. A later enabledModels write returns to the by-model list. */
   enabledProviders?: InputMaybe<Array<Scalars['String']['input']>>;
-  /** false turns gh off for the workspace's agent sessions: turns dispatched afterwards get no gh configuration and a running session's next gh call is refused. true turns it back on. */
   githubCliEnabled?: InputMaybe<Scalars['Boolean']['input']>;
-  /** true makes the workspace's gh off mandatory: while githubCliEnabled is false nothing below turns gh back on, and saving an automations default, automation or session that would is refused with a GITHUB_CLI_LOCKED code. false lets lower levels choose again. */
   githubCliMandatory?: InputMaybe<Scalars['Boolean']['input']>;
-  /** How long, in minutes, the sandbox of a session a person started stays up after its turn ends or its last editor disconnects: 5 to 120 (AGENT_ENVIRONMENT_IDLE_TIMEOUT_INVALID). Enterprise only: any other plan is refused with PLAN_FEATURE_REQUIRED. */
   idleTimeoutMinutes?: InputMaybe<Scalars['Int']['input']>;
-  /** Write-only: sets or rotates the workspace's own model provider key. Never returned; read modelKeySet. */
   modelApiKey?: InputMaybe<Scalars['String']['input']>;
   networkTier?: InputMaybe<AgentNetworkTier>;
-  /** true returns the spend cap to the plan default. */
   resetAgentModelMonthlySpendCap?: InputMaybe<Scalars['Boolean']['input']>;
-  /** true returns the automations default to inheriting githubCliEnabled (the explicit null this input cannot carry). */
   resetAutomationsGithubCli?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
-/** The model credential a workspace's claude sessions use: BYO (the workspace's own key), PLATFORM (bex-provided, billed at the model provider's cost + 30%) or NONE. */
 export enum AgentModelSource {
   Byo = 'BYO',
   None = 'NONE',
   Platform = 'PLATFORM'
 }
 
-/** The period's platform-route agent model spend, billed at the model provider's cost + 30% (ADR091 D6). */
 export type AgentModelUsage = {
   __typename: 'AgentModelUsage';
   models: Array<AgentModelUsageBreakdown>;
   monthToDateUsd: Scalars['String']['output'];
 };
 
-/** One model's share of the period's platform-route agent model spend (ADR091 D6). Token counts are display only; costUsd is what is billed. */
 export type AgentModelUsageBreakdown = {
   __typename: 'AgentModelUsageBreakdown';
   cacheReadTokens: Scalars['Float']['output'];
@@ -426,52 +342,39 @@ export type AgentModelUsageBreakdown = {
   outputTokens: Scalars['Float']['output'];
 };
 
-/** Sandbox network access for a workspace's agent sessions. FULL reaches any public host over HTTP(S) through the bex egress proxy (model providers stay blocked; no raw TCP or SSH). */
 export enum AgentNetworkTier {
   Custom = 'CUSTOM',
   Full = 'FULL',
   Registries = 'REGISTRIES'
 }
 
-/** A repository's environment for agent sessions (ADR109): setup steps run before the agent, checks it runs before delivering. */
 export type AgentRepoEnvironment = {
   __typename: 'AgentRepoEnvironment';
   checks: Array<AgentRepoStep>;
-  /** The newest build of the repository's environment, if it has one. */
   latestBuild: Maybe<AgentRepoEnvironmentBuild>;
   ownerId: Scalars['String']['output'];
   repo: Scalars['String']['output'];
   setup: Array<AgentRepoStep>;
   updatedAt: Maybe<Scalars['String']['output']>;
-  /** The SHA-256 of the setup steps; a build of another version is stale. */
   version: Scalars['String']['output'];
 };
 
-/** A build of a repository environment's setup steps into the image its sessions boot from (ADR111). */
 export type AgentRepoEnvironmentBuild = {
   __typename: 'AgentRepoEnvironmentBuild';
   createdAt: Maybe<Scalars['String']['output']>;
-  /** setup_failed, step_timeout, build_timeout, checkout_failed, storage_limit_reached or internal_error, on a failed build. */
   failureCode: Maybe<Scalars['String']['output']>;
   failureReason: Maybe<Scalars['String']['output']>;
   finishedAt: Maybe<Scalars['String']['output']>;
-  /** The default branch commit the build checked out. */
   headSha: Maybe<Scalars['String']['output']>;
   id: Scalars['String']['output'];
-  /** Whether sessions can boot from the build's image. */
   imageAvailable: Scalars['Boolean']['output'];
   ownerId: Scalars['String']['output'];
   repo: Scalars['String']['output'];
-  /** The image's compressed size. */
   sizeBytes: Maybe<Scalars['Float']['output']>;
   startedAt: Maybe<Scalars['String']['output']>;
-  /** queued, building, success, failed or cancelled. */
   status: Scalars['String']['output'];
-  /** The build's redacted log; null on lists, read agentRepoEnvironmentBuild(id) for it. */
   steps: Maybe<Array<AgentRepoEnvironmentBuildStep>>;
-  /** environment_saved, secret_changed, manual or refresh. */
   trigger: Scalars['String']['output'];
-  /** The environment version the build baked; sessions use it while the environment's version is the same. */
   version: Scalars['String']['output'];
 };
 
@@ -482,11 +385,9 @@ export type AgentRepoEnvironmentBuildList = {
   repo: Scalars['String']['output'];
 };
 
-/** One setup step of a build: its exit, duration and redacted output tail. */
 export type AgentRepoEnvironmentBuildStep = {
   __typename: 'AgentRepoEnvironmentBuildStep';
   durationMs: Scalars['Float']['output'];
-  /** Null for a step that was killed or never started. */
   exitCode: Maybe<Scalars['Int']['output']>;
   name: Scalars['String']['output'];
   output: Scalars['String']['output'];
@@ -498,7 +399,6 @@ export type AgentRepoEnvironmentList = {
   ownerId: Scalars['String']['output'];
 };
 
-/** A repository environment's setup step or check: a name and a shell command. */
 export type AgentRepoStep = {
   __typename: 'AgentRepoStep';
   name: Scalars['String']['output'];
@@ -510,22 +410,17 @@ export type AgentRepoStepInput = {
   run: Scalars['String']['input'];
 };
 
-/** An agent sandbox template a session can name in agentConfig.template: its CPU and memory. */
 export type AgentSandboxTemplate = {
   __typename: 'AgentSandboxTemplate';
-  /** CPU cores. */
   cpu: Scalars['Float']['output'];
-  /** Memory in GB. */
   memoryGb: Scalars['Float']['output'];
   name: Scalars['String']['output'];
 };
 
-/** A workspace agent secret: its name and scope. The value is never readable. */
 export type AgentSecret = {
   __typename: 'AgentSecret';
   name: Scalars['String']['output'];
   repo: Maybe<Scalars['String']['output']>;
-  /** workspace (every session receives it), repo (sessions on `repo`) or explicit (only sessions that name it in secretNames). */
   scope: Scalars['String']['output'];
 };
 
@@ -538,25 +433,19 @@ export type AgentSecretList = {
 export type AgentSession = {
   __typename: 'AgentSession';
   agentConfig: AgentSessionConfig;
-  /** The secrets the latest turn received, each with its source (inline, explicit, repo or workspace); values are never returned. */
   appliedSecrets: Array<AgentAppliedSecret>;
   archivedAt: Maybe<Scalars['String']['output']>;
-  /** The agent automation (aut-…) that started this session, when one did. */
   automationId: Maybe<Scalars['String']['output']>;
   branch: Scalars['String']['output'];
   canceledAt: Maybe<Scalars['String']['output']>;
   created: Maybe<Scalars['Boolean']['output']>;
   createdAt: Scalars['String']['output'];
-  /** Who started the session: a member's identity id, or an API key's client id. An automation's sessions carry the automation's creator and a child session its parent's creator. Absent on sessions from before it was recorded. */
   createdBy: Maybe<Scalars['String']['output']>;
   deliveryMode: Maybe<Scalars['String']['output']>;
   deliveryNote: Maybe<Scalars['String']['output']>;
-  /** Distance from the root of the session's tree; 0 for a top-level session. */
   depth: Scalars['Int']['output'];
-  /** The repository environment build (arb-…) the latest turn's sandbox booted from; null when it ran the setup steps. */
   environmentBuildId: Maybe<Scalars['String']['output']>;
   expiresAt: Maybe<Scalars['String']['output']>;
-  /** A failed start's cause, beside failureReasonCode SANDBOX_START_FAILED only: pool_full, image_pull, runtime, quota or unknown. */
   failureCause: Maybe<Scalars['String']['output']>;
   failureReason: Maybe<Scalars['String']['output']>;
   failureReasonCode: Maybe<Scalars['String']['output']>;
@@ -565,29 +454,20 @@ export type AgentSession = {
   maxSpendUSD: Maybe<Scalars['String']['output']>;
   outcome: Maybe<AgentSessionOutcome>;
   ownerId: Scalars['String']['output'];
-  /** The agent session (ags-…) that spawned this one, when one did. */
   parentSessionId: Maybe<Scalars['String']['output']>;
-  /** How many queued messages wait to run as this session's next turns (ADR047 D12); set on lists and single-session reads. */
   pendingMessages: Scalars['Int']['output'];
   phase: Scalars['String']['output'];
-  /** The GitHub auto-merge armed on the open pull request as bex last read it, with who armed it and when; null when none is. */
   prAutoMerge: Maybe<AgentSessionPrAutoMerge>;
-  /** Whether the pull request is in its base branch's merge queue, as bex last read it. */
   prMergeQueued: Scalars['Boolean']['output'];
   prNumber: Maybe<Scalars['Int']['output']>;
-  /** The pull request's state as bex last read it from GitHub: open (a draft too), merged or closed; null until first read. */
   prState: Maybe<Scalars['String']['output']>;
   prStateAt: Maybe<Scalars['String']['output']>;
   prUrl: Maybe<Scalars['String']['output']>;
-  /** The message a steerAgentSession queued behind the running turn instead of starting a turn; null when it started one. */
   queuedMessage: Maybe<AgentSessionQueuedMessage>;
-  /** The messages waiting to run, next first; only on a single-session read. */
   queuedMessages: Maybe<Array<AgentSessionQueuedMessage>>;
   repo: Scalars['String']['output'];
-  /** The top of this session's tree, absent on a top-level session. */
   rootSessionId: Maybe<Scalars['String']['output']>;
   sandboxId: Maybe<Scalars['String']['output']>;
-  /** Names of the secrets attached to the session; values are never returned. */
   secretNames: Maybe<Array<Scalars['String']['output']>>;
   sshAddress: Maybe<Scalars['String']['output']>;
   state: Scalars['String']['output'];
@@ -597,14 +477,11 @@ export type AgentSession = {
   tags: Maybe<Array<Scalars['String']['output']>>;
   ticket: Maybe<Scalars['String']['output']>;
   title: Maybe<Scalars['String']['output']>;
-  /** Which turns PR feedback started (a review, a comment or a failed CI run); only on a single-session read. */
   turnOrigins: Maybe<Array<AgentSessionTurnOrigin>>;
   turns: Maybe<Scalars['Int']['output']>;
   updatedAt: Scalars['String']['output'];
   url: Maybe<Scalars['String']['output']>;
-  /** What a working session waits for before its turn can start: sandbox_capacity while no sandbox machine has room for it; null otherwise. */
   waitingFor: Maybe<Scalars['String']['output']>;
-  /** When the session began waiting for what waitingFor names; null when it does not wait. */
   waitingSince: Maybe<Scalars['String']['output']>;
 };
 
@@ -612,14 +489,12 @@ export type AgentSessionCapabilities = {
   __typename: 'AgentSessionCapabilities';
   agents: Array<AgentSessionProfile>;
   attachments: AgentAttachmentLimits;
-  /** The sandbox template a session or automation run that names none runs on: the workspace default, else agent. */
   defaultTemplate: Scalars['String']['output'];
   enabled: Scalars['Boolean']['output'];
   github: AgentSessionGitHubReadiness;
   modelKeyReady: Scalars['Boolean']['output'];
   ready: Scalars['Boolean']['output'];
   sshEnabled: Scalars['Boolean']['output'];
-  /** The agent sandbox templates a session may name, smallest first. */
   templates: Array<AgentSandboxTemplate>;
   terminalEnabled: Scalars['Boolean']['output'];
 };
@@ -627,7 +502,6 @@ export type AgentSessionCapabilities = {
 export type AgentSessionConfig = {
   __typename: 'AgentSessionConfig';
   agent: Scalars['String']['output'];
-  /** This session's own gh binding: null inherits the workspace's GitHub CLI setting, false turned gh off for it, true turned it on against an inherited off. A child session is governed by its tree's chain and its own binding can only turn gh off. */
   githubCli: Maybe<Scalars['Boolean']['output']>;
   model: Maybe<Scalars['String']['output']>;
   modelEndpoint: Maybe<Scalars['String']['output']>;
@@ -637,7 +511,6 @@ export type AgentSessionConfig = {
 
 export type AgentSessionConfigInput = {
   agent: Scalars['String']['input'];
-  /** Omit (or null) to inherit the workspace's GitHub CLI setting. Only a workspace admin may name a binding (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required). false turns gh off for this session. true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory). A child session can only turn gh off. A workspace admin changes it later with updateAgentSession. */
   githubCli?: InputMaybe<Scalars['Boolean']['input']>;
   model?: InputMaybe<Scalars['String']['input']>;
   modelEndpoint?: InputMaybe<Scalars['String']['input']>;
@@ -646,11 +519,9 @@ export type AgentSessionConfigInput = {
 };
 
 export type AgentSessionConfigUpdateInput = {
-  /** This session's gh binding, which only a workspace admin changes (AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required; saving the stored binding is never refused). false turns gh off for it, true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory); resetGithubCli returns it to inheriting. Omit it (or null, which this input cannot carry) to keep the binding. An off refuses the session's next gh call; gh returns from its next turn. A child session can only turn gh off. */
   githubCli?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
-/** What the session has cost so far, in USD decimal strings: its platform-route model requests and its attributed sandbox compute (ADR094 D7). */
 export type AgentSessionCost = {
   __typename: 'AgentSessionCost';
   computeUSD: Scalars['String']['output'];
@@ -665,12 +536,9 @@ export type AgentSessionGitHubReadiness = {
   installUrl: Maybe<Scalars['String']['output']>;
 };
 
-/** What a session's platform-route model requests cost (provider cost + 30%), in total and per turn (ADR091 D6). A session on the workspace's own model key records none. */
 export type AgentSessionModelCost = {
   __typename: 'AgentSessionModelCost';
-  /** The session's charge so far in USD, rounded to the cent ("1.56"), the same format as usage.agentModel. */
   costUsd: Scalars['String']['output'];
-  /** The model route the session runs on: PLATFORM (bex bills its requests) or BYO (the workspace's own provider bills them, so cost stays 0.00). */
   modelSource: AgentModelSource;
   requests: Scalars['Int']['output'];
   sessionId: Scalars['String']['output'];
@@ -684,7 +552,6 @@ export type AgentSessionOutcome = {
   failureReasonCode: Maybe<Scalars['String']['output']>;
   files: Maybe<Array<AgentSessionTurnAttachment>>;
   pullRequest: Maybe<AgentSessionPullRequest>;
-  /** The current turn's last valid final structured result (ADR094 D5) as JSON text, or null. */
   result: Maybe<Scalars['String']['output']>;
   state: Scalars['String']['output'];
   steerable: Scalars['Boolean']['output'];
@@ -692,13 +559,10 @@ export type AgentSessionOutcome = {
   turn: Maybe<Scalars['Int']['output']>;
 };
 
-/** GitHub auto-merge armed on a session's pull request: GitHub merges it once its required reviews and checks pass. */
 export type AgentSessionPrAutoMerge = {
   __typename: 'AgentSessionPRAutoMerge';
   enabledAt: Maybe<Scalars['String']['output']>;
-  /** The GitHub login that armed it; null when GitHub does not say. */
   enabledBy: Maybe<Scalars['String']['output']>;
-  /** The merge method GitHub merges it with: merge, squash or rebase. */
   method: Scalars['String']['output'];
 };
 
@@ -706,10 +570,8 @@ export type AgentSessionProfile = {
   __typename: 'AgentSessionProfile';
   id: Scalars['String']['output'];
   label: Scalars['String']['output'];
-  /** The model a session of this agent runs when it names none: the workspace default while it is offered, else the platform catalog's first model or the agent's fixed one. Null when the provider's own default runs. */
   model: Maybe<Scalars['String']['output']>;
   modelKeyReady: Scalars['Boolean']['output'];
-  /** The models a session of this agent may name: on the platform model route the catalog models the workspace's admins left on (enabledModels on the agent environment). Empty where any model the workspace's own provider serves is accepted. */
   models: Array<Scalars['String']['output']>;
 };
 
@@ -721,20 +583,16 @@ export type AgentSessionPullRequest = {
   url: Scalars['String']['output'];
 };
 
-/** A message sent to an agent session while its turn ran, waiting to run as its own turn (ADR047 D12). */
 export type AgentSessionQueuedMessage = {
   __typename: 'AgentSessionQueuedMessage';
   attachmentIds: Maybe<Array<Scalars['String']['output']>>;
-  /** The member the turn runs as: who queued the message, or who last edited it. */
   author: Scalars['String']['output'];
-  /** Why the last attempt to run it failed (a spend or live-sandbox limit); it is retried about every half minute. */
   blockedReason: Maybe<Scalars['String']['output']>;
   createdAt: Maybe<Scalars['String']['output']>;
   droppedReason: Maybe<Scalars['String']['output']>;
   egressAllowlist: Maybe<Array<Scalars['String']['output']>>;
   hasOutputSchema: Scalars['Boolean']['output'];
   id: Scalars['String']['output'];
-  /** The model its turn switches the session to; null keeps the session's. */
   model: Maybe<Scalars['String']['output']>;
   position: Scalars['Int']['output'];
   prompt: Scalars['String']['output'];
@@ -745,14 +603,11 @@ export type AgentSessionQueuedMessage = {
   updatedAt: Maybe<Scalars['String']['output']>;
 };
 
-/** An inline secret for one agent session (ADR098): the agent reads it as the env var name. Write-only. */
 export type AgentSessionSecretInput = {
   name: Scalars['String']['input'];
-  /** 1 B to 32 KiB; never returned, redacted from the transcript. */
   value: Scalars['String']['input'];
 };
 
-/** A Terminal ticket for an agent session's sandbox: the browser presents ticket to the gateway WebSocket at url before expiresAt. sandbox is up when the shell opens at once, starting when it opens once the sandbox started. */
 export type AgentSessionShellSession = {
   __typename: 'AgentSessionShellSession';
   expiresAt: Scalars['String']['output'];
@@ -767,7 +622,6 @@ export type AgentSessionSkill = {
   name: Scalars['String']['output'];
 };
 
-/** A workspace skill a turn must follow (ADR099), with optional arguments for $ARGUMENTS. */
 export type AgentSessionSkillInput = {
   arguments?: InputMaybe<Scalars['String']['input']>;
   name: Scalars['String']['input'];
@@ -775,7 +629,6 @@ export type AgentSessionSkillInput = {
 
 export type AgentSessionToolOutput = {
   __typename: 'AgentSessionToolOutput';
-  /** One entry per stored field, sorted by field. */
   outputs: Array<AgentSessionToolOutputField>;
   sessionId: Scalars['String']['output'];
   toolCallId: Scalars['String']['output'];
@@ -784,9 +637,7 @@ export type AgentSessionToolOutput = {
 
 export type AgentSessionToolOutputField = {
   __typename: 'AgentSessionToolOutputField';
-  /** output, errorText, or terminal:<terminalId>. */
   field: Scalars['String']['output'];
-  /** The complete text, at most 1 MiB (a longer one ends in a [bex: full output capped at 1 MiB, N chars omitted] marker). */
   text: Scalars['String']['output'];
 };
 
@@ -809,48 +660,33 @@ export type AgentSessionTranscriptPart = {
 
 export type AgentSessionTranscriptTurn = {
   __typename: 'AgentSessionTranscriptTurn';
-  /** The files this turn attached (ADR095), as recorded when it was accepted. */
   attachments: Array<AgentSessionTurnAttachment>;
   completedAt: Maybe<Scalars['String']['output']>;
   createdAt: Scalars['String']['output'];
   deliveryMode: Scalars['String']['output'];
-  /** A person stopped the turn before it ended on its own (ADR047 D12). */
   interrupted: Scalars['Boolean']['output'];
   outputRequired: Scalars['Boolean']['output'];
-  /** The JSON Schema the turn was accepted with (ADR094 D5), as JSON text, or null for a free-form turn. */
   outputSchema: Maybe<Scalars['String']['output']>;
   prompt: Scalars['String']['output'];
-  /** The agent's last valid structured result for the turn as JSON text, readable while the turn runs, or null. */
   result: Maybe<Scalars['String']['output']>;
-  /** The agent declared result final; only a final result becomes outcome.result. */
   resultFinal: Scalars['Boolean']['output'];
-  /** When the disk of a kept turn expires (RFC 3339); null for every other retention. */
   retainedUntil: Maybe<Scalars['String']['output']>;
-  /** What became of the work the turn's sandbox held undelivered (its disk, ADR047 D12): none (nothing was kept and nothing is owed: the turn left nothing undelivered, retention is off, or the session was archived), saving (being saved now), kept (until retainedUntil; the next message continues from it), continued (the next turn started from it) or lost (retentionLostReason says why, when it is known). A stopped turn's disk is always kept; a turn that failed, was left idle until its sandbox closed, or was followed by a message keeps its disk when its checkout held uncommitted changes or unpushed commits. */
   retention: Scalars['String']['output'];
-  /** What ended the sandbox whose disk was kept or lost: stopped (a person stopped the turn), failed (the turn failed), replaced (the next message replaced the sandbox) or idle_closed (the sandbox was closed after the session sat idle). Empty when retention is none. */
   retentionCause: Scalars['String']['output'];
-  /** Why a lost disk was lost: expired, storage_full (the workspace's storage cap was full), save_failed, editor_open (an editor was open on the sandbox when it was stopped or replaced), canceled, archived, not_restored (the next turn could not start from it) or sandbox_lost (the sandbox was gone before its disk could be kept). Empty otherwise. */
   retentionLostReason: Scalars['String']['output'];
-  /** The workspace skills this turn invoked (ADR099). */
   skills: Array<AgentSessionSkill>;
-  /** Set on a turn that started from a fresh checkout although the turn before it left work undelivered: the sentence its delivery note begins with, saying that work could not be restored or was lost. Empty otherwise. */
   startNote: Scalars['String']['output'];
   transcriptComplete: Scalars['Boolean']['output'];
   transcriptTruncated: Scalars['Boolean']['output'];
   truncationReason: Scalars['String']['output'];
   turn: Scalars['Int']['output'];
-  /** Whether the turn's checkout held uncommitted changes, for a turn whose disk was kept or lost. Null when retention is none or it is unknown. */
   uncommittedChanges: Maybe<Scalars['Boolean']['output']>;
-  /** How many commits the turn's checkout held that were not on the remote session branch, for a turn whose disk was kept or lost. Null when retention is none or the count is unknown. */
   unpushedCommits: Maybe<Scalars['Int']['output']>;
 };
 
-/** The tree of agent sessions a session belongs to (ADR102): its root and every session below it. */
 export type AgentSessionTree = {
   __typename: 'AgentSessionTree';
   rootSessionId: Scalars['String']['output'];
-  /** The root first, then by depth and creation time. */
   sessions: Array<AgentSession>;
 };
 
@@ -862,7 +698,6 @@ export type AgentSessionTurnAttachment = {
   size: Scalars['Float']['output'];
 };
 
-/** One turn's platform-route model requests (ADR091 D6). Token counts are display only. */
 export type AgentSessionTurnModelCost = {
   __typename: 'AgentSessionTurnModelCost';
   cacheReadTokens: Scalars['Float']['output'];
@@ -886,7 +721,6 @@ export type AgentSessionTurnOrigin = {
   url: Maybe<Scalars['String']['output']>;
 };
 
-/** A workspace skill for cloud agents (ADR099): a SKILL.md every session of the workspace receives. body and content are on single reads only. */
 export type AgentSkill = {
   __typename: 'AgentSkill';
   body: Maybe<Scalars['String']['output']>;
@@ -903,17 +737,13 @@ export type AgentSkill = {
   version: Scalars['Int']['output'];
 };
 
-/** A workspace skill's fields, or a whole SKILL.md as content. On update, omitted fields keep their value. */
 export type AgentSkillInput = {
   body?: InputMaybe<Scalars['String']['input']>;
-  /** A whole SKILL.md, instead of name, description, triggers and body. */
   content?: InputMaybe<Scalars['String']['input']>;
   description?: InputMaybe<Scalars['String']['input']>;
   enabled?: InputMaybe<Scalars['Boolean']['input']>;
-  /** Update only: refuse unless the skill is still at this version. */
   ifVersion?: InputMaybe<Scalars['Int']['input']>;
   name?: InputMaybe<Scalars['String']['input']>;
-  /** ["user","model"] (default) or ["user"] (only when invoked). */
   triggers?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
@@ -923,7 +753,6 @@ export type AgentSkillList = {
   skills: Array<AgentSkill>;
 };
 
-/** One saved version of a workspace skill (ADR099 D2). content, previousVersion and diff are on a single version read only; diff is a unified line diff against the previous version. */
 export type AgentSkillVersion = {
   __typename: 'AgentSkillVersion';
   content: Maybe<Scalars['String']['output']>;
@@ -1241,18 +1070,24 @@ export type BlueprintNotice = {
 
 export type BlueprintPlanAction = {
   __typename: 'BlueprintPlanAction';
+  buildSource: Maybe<Scalars['String']['output']>;
   changedFields: Maybe<Array<Maybe<BlueprintPlanFieldChange>>>;
   kind: Maybe<Scalars['String']['output']>;
   message: Maybe<Scalars['String']['output']>;
   name: Maybe<Scalars['String']['output']>;
   operation: Maybe<Scalars['String']['output']>;
+  plan: Maybe<Scalars['String']['output']>;
+  project: Maybe<Scalars['String']['output']>;
   resourceId: Maybe<Scalars['String']['output']>;
+  serviceType: Maybe<Scalars['String']['output']>;
   sourcePath: Maybe<Scalars['String']['output']>;
 };
 
 export type BlueprintPlanFieldChange = {
   __typename: 'BlueprintPlanFieldChange';
+  from: Maybe<Scalars['String']['output']>;
   path: Maybe<Scalars['String']['output']>;
+  to: Maybe<Scalars['String']['output']>;
 };
 
 export type BlueprintPlanResult = {
@@ -1447,7 +1282,6 @@ export type BuildImage = {
   sha: Maybe<Scalars['String']['output']>;
 };
 
-/** The period's build minutes against the build minutes the workspace plan includes (w6/m308); included is 0 where no plan applies. */
 export type BuildMinutes = {
   __typename: 'BuildMinutes';
   included: Maybe<Scalars['Float']['output']>;
@@ -1943,12 +1777,10 @@ export type DiskSnapshot = {
   snapshotKey: Maybe<Scalars['String']['output']>;
 };
 
-/** Whether a disk's nightly snapshots are being taken (bex extension). */
 export type DiskSnapshotHealth = {
   __typename: 'DiskSnapshotHealth';
   dueBy: Maybe<Scalars['String']['output']>;
   lastSnapshotAt: Maybe<Scalars['String']['output']>;
-  /** unavailable: the operator's DiskReady reason code; failing: the stage the last backup stopped at (read, upload, config); otherwise empty. */
   reason: Maybe<Scalars['String']['output']>;
   state: Maybe<Scalars['String']['output']>;
 };
@@ -2117,7 +1949,6 @@ export type EstimatedCost = {
 
 export type EventUser = {
   __typename: 'EventUser';
-  /** The uploaded avatar image, or null when there is none (the client then shows the default). */
   avatarDownload: Maybe<PresignedDownload>;
   email: Maybe<Scalars['String']['output']>;
   id: Maybe<Scalars['String']['output']>;
@@ -2188,14 +2019,12 @@ export type IpAllowListEntryInput = {
   description?: InputMaybe<Scalars['String']['input']>;
 };
 
-/** The period's outbound bandwidth against the bandwidth the workspace plan includes, in GB as billed, 2^30 bytes (w6/m319); included is 0 where no plan applies. */
 export type IncludedBandwidth = {
   __typename: 'IncludedBandwidth';
   included: Maybe<Scalars['Float']['output']>;
   used: Maybe<Scalars['Float']['output']>;
 };
 
-/** The workspace's verified custom domains now against the count its plan includes (w7/m429): 2 on Hobby, 15 on Pro, 25 on Scale; unlimited on Enterprise. Each domain above it is charged per domain-month, prorated, as the custom_domain_seconds line of estimatedCost; a domain is never refused for the count. */
 export type IncludedCustomDomains = {
   __typename: 'IncludedCustomDomains';
   included: Scalars['Int']['output'];
@@ -2366,13 +2195,11 @@ export type LoginMethodStatus = {
   signedIn: Scalars['Boolean']['output'];
 };
 
-/** A login requirement a workspace or an organization can turn on: two-factor authentication, or signing in with Google. */
 export enum LoginRequirement {
   GoogleLogin = 'GOOGLE_LOGIN',
   TwoFactor = 'TWO_FACTOR'
 }
 
-/** Who turning a login requirement on would block, decided by the enforcement gate's own checks: members who would lose access or whose keys would stop working, and API keys no member created. Empty lists mean nobody would be blocked. */
 export type LoginRequirementImpact = {
   __typename: 'LoginRequirementImpact';
   members: Array<LoginRequirementImpactMember>;
@@ -2495,7 +2322,6 @@ export type MetricsQueryInput = {
   name: Scalars['String']['input'];
   parameters?: InputMaybe<Array<InputMaybe<MetricsParameterInput>>>;
   percentage?: InputMaybe<Scalars['Boolean']['input']>;
-  /** Step in seconds; default 60. BANDWIDTH (bex) refuses a step below 60 or a window shorter than 60 seconds. */
   resolution?: InputMaybe<Scalars['Int']['input']>;
   start?: InputMaybe<Scalars['String']['input']>;
 };
@@ -2533,7 +2359,6 @@ export type Mutation = {
   approveBlueprint: Maybe<BlueprintApprovedSync>;
   archiveAgentSession: Maybe<AgentSession>;
   attachAgentSession: Maybe<AgentSession>;
-  /** Build a repository environment now (admins only). A queued build is replaced; a running one finishes first. At most 12 builds start per repository in 24 hours. */
   buildAgentRepoEnvironment: AgentRepoEnvironmentBuild;
   cancelAgentSession: Maybe<AgentSession>;
   cancelCronJobRun: Maybe<CronRun>;
@@ -2546,11 +2371,9 @@ export type Mutation = {
   claimGit: Maybe<GitClaim>;
   cloneEnvGroup: Maybe<EnvGroup>;
   connectGit: Maybe<GitConnection>;
-  /** Add an automation owned by the caller. */
   createAgentAutomation: AgentAutomation;
   createAgentSession: Maybe<AgentSession>;
   createAgentSessionShellSession: Maybe<AgentSessionShellSession>;
-  /** Add a workspace skill (admins only). */
   createAgentSkill: AgentSkill;
   createApiKey: Maybe<ApiKey>;
   createBillingCheckoutSession: Maybe<BillingHostedSession>;
@@ -2558,7 +2381,6 @@ export type Mutation = {
   createBlueprint: Maybe<Blueprint>;
   createBuildSource: Maybe<BuildSource>;
   createDatabase: Maybe<Database>;
-  /** Add a login that becomes the database's default credential; read its password from databaseConnectionInfo. */
   createDatabaseCredential: Maybe<Array<Maybe<DatabaseCredential>>>;
   createDatabaseExport: Maybe<DatabaseExport>;
   createDatabaseUser: Maybe<DatabaseUserWithPassword>;
@@ -2567,7 +2389,6 @@ export type Mutation = {
   createJob: Maybe<Job>;
   createKeyValue: Maybe<KeyValue>;
   createObjectAccessKey: Maybe<CreatedObjectAccessKey>;
-  /** Create a workspace in an organization (Owner only): it takes the org's plan, with no plan fee or payment step. privacy is public or invite_only (the default). */
   createOrganizationWorkspace: Maybe<Workspace>;
   createPlannedBlueprint: Maybe<BlueprintPlanResult>;
   createProject: Maybe<Project>;
@@ -2584,25 +2405,17 @@ export type Mutation = {
   createWebhookEndpoint: Maybe<WebhookEndpoint>;
   createWorkspace: Maybe<Workspace>;
   deleteAccount: Maybe<AccountDeletion>;
-  /** Deletes your own upload that no turn has attached yet. */
   deleteAgentAttachment: Maybe<Scalars['Boolean']['output']>;
-  /** Delete an automation and its run history (its creator or a workspace admin). */
   deleteAgentAutomation: Maybe<Scalars['Boolean']['output']>;
-  /** Delete a repository's environment (admins only). */
   deleteAgentRepoEnvironment: Maybe<Scalars['Boolean']['output']>;
-  /** Delete a workspace agent secret (admins only). */
   deleteAgentSecret: Maybe<Scalars['Boolean']['output']>;
   deleteAgentSession: Maybe<Scalars['Boolean']['output']>;
-  /** Delete a workspace skill (admins only). */
   deleteAgentSkill: Maybe<Scalars['Boolean']['output']>;
-  /** Reset an account's or a workspace's avatar to its default. */
   deleteAvatar: Scalars['Boolean']['output'];
   deleteBuildSource: Maybe<Scalars['Boolean']['output']>;
   deleteCustomDomain: Maybe<Scalars['Boolean']['output']>;
   deleteDatabase: Maybe<Scalars['Boolean']['output']>;
-  /** Delete a credential other than the default. The original owner is never dropped: its login is revoked and it keeps owning the database's objects. */
   deleteDatabaseCredential: Maybe<Array<Maybe<DatabaseCredential>>>;
-  /** Request revocation of an additional login role. true means the request was accepted; the role is retired (NOLOGIN, NULL password) on the next reconcile, keeping its grants and owned objects. */
   deleteDatabaseUser: Maybe<Scalars['Boolean']['output']>;
   deleteDisk: Maybe<Scalars['Boolean']['output']>;
   deleteEnvGroup: Maybe<Scalars['Boolean']['output']>;
@@ -2612,7 +2425,6 @@ export type Mutation = {
   deleteEnvironment: Maybe<Scalars['String']['output']>;
   deleteKeyValue: Maybe<Scalars['Boolean']['output']>;
   deleteProject: Maybe<Scalars['String']['output']>;
-  /** Removes a pending message so it never runs. */
   deleteQueuedAgentSessionMessage: Maybe<Scalars['Boolean']['output']>;
   deleteRegistryCredential: Maybe<Scalars['Boolean']['output']>;
   deleteRouterKey: Maybe<Scalars['Boolean']['output']>;
@@ -2631,14 +2443,12 @@ export type Mutation = {
   disconnectBlueprint: Maybe<Scalars['Boolean']['output']>;
   disconnectGit: Maybe<Scalars['Boolean']['output']>;
   duplicateSavedSearch: Maybe<SavedSearch>;
-  /** Replaces a pending message's prompt; the turn then runs as you. */
   editQueuedAgentSessionMessage: AgentSessionQueuedMessage;
   enableKeyValueInternalAuth: Maybe<KeyValue>;
   executeDatabaseQuery: Maybe<DatabaseQueryResult>;
   failoverDatabase: Maybe<Scalars['Boolean']['output']>;
   finalizeWorkspaceCreation: Maybe<Workspace>;
   importSandboxImage: Maybe<SandboxImage>;
-  /** Stop turn: ends only the running turn. The session settles as completed with the turn interrupted and stays steerable; queued messages keep their place. Cancel, which ends the session, is unchanged. */
   interruptAgentSession: Maybe<AgentSession>;
   inviteOrganizationMember: Maybe<OrganizationInvite>;
   inviteWorkspaceMember: Maybe<WorkspaceInvite>;
@@ -2649,15 +2459,12 @@ export type Mutation = {
   linkEnvGroup: Maybe<Scalars['Boolean']['output']>;
   markPushNotificationRead: Scalars['Boolean']['output'];
   moveEnvGroup: Maybe<EnvGroup>;
-  /** Moves a pending message to a place in the queue (1 runs next; past the end is last) and returns the queue. Send now is interruptAgentSession, then a move to 1. */
   moveQueuedAgentSessionMessage: Array<AgentSessionQueuedMessage>;
   patchEnvGroupEnvironment: Maybe<EnvGroupEnvironmentPatchResult>;
   patchServiceEnvironment: EnvironmentPatchResult;
-  /** Stop an automation firing. */
   pauseAgentAutomation: AgentAutomation;
   planBlueprintSync: Maybe<BlueprintPlanResult>;
   prepareWorkspaceCreation: Maybe<WorkspaceCreationAttempt>;
-  /** Create an organization API key with read-only access to the audit logs of the organization and all of its workspaces (Org Owners). token, the key's bearer form, is shown only here. */
   provisionOrganizationAuditLogToken: ProvisionedOrganizationApiToken;
   purgeServiceCache: Maybe<Service>;
   recoverDatabase: Maybe<Database>;
@@ -2679,7 +2486,6 @@ export type Mutation = {
   restartServer: Maybe<Deploy>;
   restoreDiskSnapshot: Maybe<Disk>;
   restoreSandboxGroupCredential: Maybe<SandboxGroupCredential>;
-  /** Re-enable an automation. */
   resumeAgentAutomation: AgentAutomation;
   resumeAgentSession: Maybe<AgentSession>;
   resumeDatabase: Maybe<Database>;
@@ -2688,23 +2494,17 @@ export type Mutation = {
   revokeApiKey: Maybe<Scalars['Boolean']['output']>;
   revokeNotificationDeviceSubscriptions: Maybe<Scalars['Int']['output']>;
   revokeObjectAccessKey: Scalars['Boolean']['output'];
-  /** Revoke one of an organization's API keys (Org Owners); it stops at once. */
   revokeOrganizationAPIToken: Maybe<Scalars['Boolean']['output']>;
   revokeOrganizationInvite: Maybe<Scalars['Boolean']['output']>;
   revokeWorkspaceInvite: Maybe<Scalars['String']['output']>;
   rollbackService: Maybe<Deploy>;
-  /** Fire an automation now, as a normal run. */
   runAgentAutomation: AgentAutomationRun;
   runCronJob: Maybe<CronRun>;
   scaleService: Maybe<Service>;
   selectGitClaim: Maybe<GitConnection>;
-  /** Email a reminder to enable two-factor authentication to each member of a workspace that requires it who has not (admin only, once per workspace per UTC day). Returns how many reminders were sent. */
   sendWorkspaceTwoFactorReminders: Scalars['Int']['output'];
-  /** Create or replace a repository's environment (admins only). */
   setAgentRepoEnvironment: AgentRepoEnvironment;
-  /** Create, rotate or rescope a workspace agent secret (admins only). The value is write-only; omit it to change only the scope of an existing secret. A new secret without a scope is workspace-wide. */
   setAgentSecret: AgentSecret;
-  /** Replaces all of a session's tags; [] clears them. Refused on an archived session. */
   setAgentSessionTags: Maybe<AgentSession>;
   setAutoDeploy: Maybe<Service>;
   setAutoDeployTrigger: Maybe<Service>;
@@ -2734,9 +2534,7 @@ export type Mutation = {
   setIdleTimeout: Maybe<Service>;
   setImage: Maybe<Service>;
   setKeyValueIpAllowList: Maybe<KeyValue>;
-  /** Change the store's eviction policy. It applies to the running store within seconds, without a restart, so no connection drops and no key is lost to a restart. Accepted without a confirmation outside a protected environment; in one, pass the confirm phrase the refusal names. */
   setKeyValueMaxmemoryPolicy: Maybe<KeyValue>;
-  /** Change the store's persistence mode. The change restarts the store, which is unavailable for up to a minute. A switch to or from off deletes every key in the restart; a switch between journal-snapshot and snapshot keeps the persisted data. Accepted without a confirmation outside a protected environment; in one, pass the confirm phrase the refusal names. */
   setKeyValuePersistenceMode: Maybe<KeyValue>;
   setKeyValuePublic: Maybe<KeyValue>;
   setMaintenanceMode: Maybe<Service>;
@@ -2744,9 +2542,7 @@ export type Mutation = {
   setNotificationsToSend: Maybe<Service>;
   setNotifyOnFail: Maybe<Service>;
   setObjectBucketPublic: Maybe<ObjectBucketPublic>;
-  /** Require signing in with Google in every workspace of an organization, and on the org itself, or stop requiring it (Owner only; Render's ChangeOrgAllowedLoginMethodsEvent). Turning it on is refused while the acting Owner is not signed in with Google (WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN). */
   setOrganizationRequireGoogleLogin: Maybe<Organization>;
-  /** Require two-factor authentication in every workspace of an organization, and on the org itself, or stop requiring it (Owner only; Render's ChangeOrg2FAEnforcementEvent). Turning it on is refused while the acting Owner has no second factor (WORKSPACE_2FA_ADMIN_NOT_ENROLLED). */
   setOrganizationRequireTwoFactor: Maybe<Organization>;
   setPipelineSpendLimit: Maybe<PipelineSettings>;
   setPort: Maybe<Service>;
@@ -2772,7 +2568,6 @@ export type Mutation = {
   setWorkspaceBillingInfo: Maybe<WorkspaceBillingInfo>;
   setWorkspaceIPAllowList: Maybe<Workspace>;
   setWorkspaceOverlappingDeployPolicy: Maybe<Workspace>;
-  /** Set an organization workspace's privacy, public or invite_only (workspace admins). */
   setWorkspacePrivacy: Maybe<Workspace>;
   setWorkspaceRequireGoogleLogin: Maybe<Workspace>;
   setWorkspaceRequireTwoFactor: Maybe<Workspace>;
@@ -2782,7 +2577,6 @@ export type Mutation = {
   suspendSandbox: Scalars['Boolean']['output'];
   suspendService: Maybe<Service>;
   syncBlueprint: Maybe<SyncBlueprintResult>;
-  /** Make the calling workspace admin the automation's creator. */
   takeOverAgentAutomation: AgentAutomation;
   terminateSandbox: Scalars['Boolean']['output'];
   triggerBuild: Maybe<Build>;
@@ -2791,12 +2585,9 @@ export type Mutation = {
   unlinkEnvGroup: Maybe<Scalars['Boolean']['output']>;
   unregisterNotificationDeviceSubscription: Maybe<Scalars['Boolean']['output']>;
   unregisterNotificationWebPushSubscription: Maybe<Scalars['Boolean']['output']>;
-  /** Change an automation (its creator only). */
   updateAgentAutomation: AgentAutomation;
   updateAgentEnvironment: AgentEnvironment;
-  /** Changes a session's settings after create, as Devin's session settings do: today its own gh binding (agentConfig.githubCli), which only a workspace admin changes. Refused on an archived session. */
   updateAgentSession: Maybe<AgentSession>;
-  /** Change a workspace skill (admins only). */
   updateAgentSkill: AgentSkill;
   updateApiKeyPermissions: Maybe<ApiKey>;
   updateBlueprint: Maybe<Blueprint>;
@@ -2810,7 +2601,6 @@ export type Mutation = {
   updateDatabaseVersion: Maybe<Database>;
   updateDisk: Maybe<Disk>;
   updateEnvironment: Maybe<Environment>;
-  /** Change the store's instance plan. The change restarts the store, which is unavailable for a minute or two, and it changes what the workspace is billed. A store with persistenceMode off loses every key in the restart; journal-snapshot and snapshot stores keep their persisted data. */
   updateKeyValuePlan: Maybe<KeyValue>;
   updateNotificationSettings: Maybe<NotificationSettings>;
   updateOwnerNotificationSettings: OwnerNotificationSettings;
@@ -4725,7 +4515,6 @@ export type NameAvailability = {
   suggestion: Maybe<Scalars['String']['output']>;
 };
 
-/** A workspace member who does not meet a login requirement right now (w1/m647): Render's "Members without two-factor authentication" and "Members without Google sign-on". */
 export type NonCompliantMember = {
   __typename: 'NonCompliantMember';
   email: Scalars['String']['output'];
@@ -4802,13 +4591,11 @@ export type OrgUserAuthStatus = {
   loginMethodStatuses: Array<LoginMethodStatus>;
 };
 
-/** A Render organization (ADR115): a Scale or Enterprise primary workspace and the workspaces it holds under its plan. */
 export type Organization = {
   __typename: 'Organization';
   createdAt: Scalars['String']['output'];
   id: Scalars['String']['output'];
   name: Scalars['String']['output'];
-  /** The organization's audit-log API keys, oldest first (Org Owners). */
   organizationAPITokens: Array<ApiToken>;
   plan: Scalars['String']['output'];
   primaryWorkspaceId: Scalars['String']['output'];
@@ -4838,7 +4625,6 @@ export type OrganizationInvitePreview = {
 
 export type OrganizationMember = {
   __typename: 'OrganizationMember';
-  /** The uploaded avatar image, or null when there is none (the client then shows the default). */
   avatarDownload: Maybe<PresignedDownload>;
   createdAt: Maybe<Scalars['String']['output']>;
   email: Maybe<Scalars['String']['output']>;
@@ -4858,7 +4644,6 @@ export type OrganizationMemberWorkspace = {
 
 export type OrganizationWorkspace = {
   __typename: 'OrganizationWorkspace';
-  /** The uploaded avatar image, or null when there is none (the client then shows the default). */
   avatarDownload: Maybe<PresignedDownload>;
   id: Scalars['String']['output'];
   name: Scalars['String']['output'];
@@ -4887,19 +4672,15 @@ export type OwnerNotificationSettings = {
 
 export type OwnerNotificationSettingsInput = {
   emailEnabled?: InputMaybe<Scalars['Boolean']['input']>;
-  /** none, failure or all. */
   notificationsToSend?: InputMaybe<Scalars['String']['input']>;
-  /** Only false is accepted: bex has no preview environments. */
   previewNotificationsEnabled?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
-/** Why the last card offered was refused at binding: PREPAID_CARD (prepaid cards aren't accepted) or UNPAID_BALANCE (the card is linked to an unpaid balance). */
 export enum PaymentMethodRejection {
   PrepaidCard = 'PREPAID_CARD',
   UnpaidBalance = 'UNPAID_BALANCE'
 }
 
-/** A workspace's Build Pipeline settings (w6/m309): Render's Workspace Settings → Build Pipeline. */
 export type PipelineSettings = {
   __typename: 'PipelineSettings';
   spendLimitUsd: Maybe<Scalars['String']['output']>;
@@ -4976,9 +4757,7 @@ export type ProjectMetrics = {
 export type ProjectMetricsQueryInput = {
   end?: InputMaybe<Scalars['String']['input']>;
   filterDocument?: InputMaybe<Scalars['JSONObject']['input']>;
-  /** Render's metrics-view group-by: RESOURCE (default; one series per resource), STATUS_CODE (HTTP_REQUESTS only) or NONE (one series for the view; not HTTP_LATENCY). */
   groupBy?: InputMaybe<Scalars['String']['input']>;
-  /** CPU, MEMORY, INSTANCES, HTTP_REQUESTS, HTTP_LATENCY or BANDWIDTH. */
   name: Scalars['String']['input'];
   parameters?: InputMaybe<Array<InputMaybe<MetricsParameterInput>>>;
   project: Scalars['String']['input'];
@@ -5105,47 +4884,31 @@ export enum PushNotificationWeekday {
 export type Query = {
   __typename: 'Query';
   accountDeletionPreview: Maybe<AccountDeletionPreview>;
-  /** One agent attachment with a fresh 15-minute downloadUrl (ADR095). */
   agentAttachment: Maybe<AgentAttachment>;
-  /** One automation by aut- id or name. */
   agentAutomation: AgentAutomation;
-  /** An automation's runs, newest first. */
   agentAutomationRuns: AgentAutomationRunList;
-  /** The workspace's agent automations, newest first. mine keeps the caller's own. */
   agentAutomations: AgentAutomationList;
-  /** The workspace's agent environment, readable by every member. Its agent-model spend figures, caps and trust tier are billing details: null for a caller who may not view billing (a Contributor, a Viewer, or an API key whose grant lacks Workspaces Read), who still reads agentModelSpendCapReached and billingBalanceDue. */
   agentEnvironment: AgentEnvironment;
-  /** One repository environment build with its redacted log. */
   agentRepoEnvironmentBuild: AgentRepoEnvironmentBuild;
-  /** A repository's environment builds, newest first (the last 20). */
   agentRepoEnvironmentBuilds: AgentRepoEnvironmentBuildList;
-  /** The workspace's repository environments (setup steps and checks). */
   agentRepoEnvironments: AgentRepoEnvironmentList;
-  /** The workspace's agent secrets, names only. */
   agentSecrets: AgentSecretList;
   agentSession: Maybe<AgentSession>;
-  /** A session's attachments oldest first; cursor is the previous page's last id. */
   agentSessionAttachments: Array<AgentAttachment>;
   agentSessionCapabilities: AgentSessionCapabilities;
   agentSessionModelCost: AgentSessionModelCost;
-  /** The complete output of one tool call whose transcript part is flagged fullOutput (w10/m18). Not found when no full copy was kept. */
   agentSessionToolOutput: AgentSessionToolOutput;
   agentSessionTranscript: AgentSessionTranscriptPage;
   agentSessionTree: AgentSessionTree;
   agentSessions: Array<AgentSession>;
-  /** One workspace skill by skl- id or name, with its body and SKILL.md. */
   agentSkill: AgentSkill;
-  /** One saved version of a workspace skill with its content and the diff against the previous version. */
   agentSkillVersion: AgentSkillVersion;
-  /** A workspace skill's saved versions, newest first, without content. id is a skl- id or name. */
   agentSkillVersions: AgentSkillVersionList;
-  /** The workspace's skills for cloud agents, without bodies. */
   agentSkills: AgentSkillList;
   apiKeyPermissionCatalog: Array<ApiKeyPermissionArea>;
   apiKeys: Maybe<Array<Maybe<ApiKey>>>;
   auditLogs: Maybe<Array<Maybe<AuditLog>>>;
   autoscalingConfig: Maybe<Autoscaling>;
-  /** A one-time URL to upload an account's or a workspace's avatar to (PUT, exactly avatarSizeBytes of PNG or JPEG, within 10 minutes). The account's own, or a workspace's as its Admin. */
   avatarPresignedUpload: PresignedUpload;
   blueprint: Maybe<Blueprint>;
   blueprintPlannedSync: Maybe<BlueprintPlannedSync>;
@@ -5198,7 +4961,6 @@ export type Query = {
   environments: Maybe<Array<Maybe<Environment>>>;
   generateBlueprint: Maybe<GeneratedBlueprint>;
   gitClaimSelection: Maybe<GitClaimSelection>;
-  /** @deprecated A workspace can hold several GitHub connections (ADR078); use gitConnections. This returns the oldest connection only. */
   gitConnection: Maybe<GitConnection>;
   gitConnections: Maybe<Array<Maybe<GitConnection>>>;
   instanceTypes: Maybe<Array<Maybe<InstanceType>>>;
@@ -5226,14 +4988,11 @@ export type Query = {
   notificationWebPushSubscriptions: Maybe<Array<Maybe<NotificationWebPushSubscription>>>;
   objectAccessKeys: Maybe<Array<Maybe<ObjectAccessKey>>>;
   objectBucket: Maybe<ObjectBucket>;
-  /** An organization member's login methods (pwd, google, github), whether they have signed in with each, and whether they have two-factor authentication (Org Owners). userID is the member's userId, usr-…, or their subject. */
   orgUserAuthStatus: OrgUserAuthStatus;
-  /** One organization the caller belongs to, by id (or organizationId, Render's name for it). */
   organization: Maybe<Organization>;
   organizationAuditLogs: Maybe<Array<Maybe<AuditLog>>>;
   organizationInvitePreview: Maybe<OrganizationInvitePreview>;
   organizationInvites: Array<OrganizationInvite>;
-  /** Who turning a login requirement on for an organization would block in any of its workspaces, with what the org already requires (Owner only). */
   organizationLoginRequirementImpact: LoginRequirementImpact;
   organizationMembers: Array<OrganizationMember>;
   organizations: Array<Organization>;
@@ -5279,7 +5038,6 @@ export type Query = {
   serverActions: Array<ActionDecision>;
   service: Maybe<Service>;
   serviceEvent: Maybe<ServiceEvent>;
-  /** Service activity, newest first. Without startTime, returns the last hour; pass an explicit range for older history. */
   serviceEvents: Maybe<Array<Maybe<ServiceEvent>>>;
   serviceInstances: Maybe<Array<Maybe<ServiceInstance>>>;
   serviceNameAvailable: Maybe<NameAvailability>;
@@ -5306,12 +5064,9 @@ export type Query = {
   workspaceInvitePreview: Maybe<WorkspaceInvitePreview>;
   workspaceInvites: Maybe<Array<Maybe<WorkspaceInvite>>>;
   workspaceLimits: Maybe<ResourceLimits>;
-  /** Who turning a login requirement on in a workspace would block, with what the workspace already requires (admin only). */
   workspaceLoginRequirementImpact: LoginRequirementImpact;
   workspaceMembers: Maybe<Array<Maybe<WorkspaceMember>>>;
-  /** The workspace's members who do not meet a login requirement right now, by the enforcement gate's own check (admin only). */
   workspaceNonCompliantMembers: Array<NonCompliantMember>;
-  /** What would keep changeWorkspacePlan from moving the workspace to plan, by its own checks; empty when nothing would (admin only). */
   workspacePlanChangeBlockers: Array<WorkspacePlanChangeBlocker>;
   workspaceSeatUsage: Maybe<WorkspaceSeatUsage>;
   workspaces: Maybe<Array<Maybe<Workspace>>>;
@@ -5508,6 +5263,7 @@ export type QueryBlueprintPlannedSyncArgs = {
 export type QueryBlueprintPreviewArgs = {
   blueprintId?: InputMaybe<Scalars['String']['input']>;
   branch?: InputMaybe<Scalars['String']['input']>;
+  commitId?: InputMaybe<Scalars['String']['input']>;
   existingResources?: InputMaybe<Scalars['String']['input']>;
   name?: InputMaybe<Scalars['String']['input']>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
@@ -7289,7 +7045,6 @@ export type UsageSummary = {
 
 export type User = {
   __typename: 'User';
-  /** The uploaded avatar image, or null when there is none (the client then shows the default). */
   avatarDownload: Maybe<PresignedDownload>;
   id: Scalars['String']['output'];
   logThemeSetting: LogThemeSetting;
@@ -7352,7 +7107,6 @@ export type WebhookEndpoint = {
 
 export type Workspace = {
   __typename: 'Workspace';
-  /** The uploaded avatar image, or null when there is none (the client then shows the default). */
   avatarDownload: Maybe<PresignedDownload>;
   createdAt: Maybe<Scalars['String']['output']>;
   id: Maybe<Scalars['String']['output']>;
@@ -7369,7 +7123,6 @@ export type Workspace = {
   slug: Maybe<Scalars['String']['output']>;
 };
 
-/** Where a workspace's invoices and billing notices go (w6/m627). email is the owner's account email on Hobby, and on a higher plan until the workspace sets its own; configurable is whether its plan lets it set one (Pro and higher). */
 export type WorkspaceBillingEmail = {
   __typename: 'WorkspaceBillingEmail';
   configurable: Scalars['Boolean']['output'];
@@ -7377,7 +7130,6 @@ export type WorkspaceBillingEmail = {
   workspaceId: Scalars['String']['output'];
 };
 
-/** The company name, address and VAT or tax ID a workspace's invoices carry, as Render's Billing page billing info. billTo is the name invoices bill: the company name, else the workspace's name. */
 export type WorkspaceBillingInfo = {
   __typename: 'WorkspaceBillingInfo';
   address: Maybe<BillingAddress>;
@@ -7443,7 +7195,6 @@ export type WorkspaceInvitePreview = {
 
 export type WorkspaceMember = {
   __typename: 'WorkspaceMember';
-  /** The uploaded avatar image, or null when there is none (the client then shows the default). */
   avatarDownload: Maybe<PresignedDownload>;
   createdAt: Maybe<Scalars['String']['output']>;
   email: Maybe<Scalars['String']['output']>;
@@ -7465,7 +7216,6 @@ export type WorkspaceOrganization = {
   requireTwoFactor: Scalars['Boolean']['output'];
 };
 
-/** One refusal changeWorkspacePlan would give for a plan (w3/m708): Render's plan page names each under Plan selection errors before Select plan. */
 export type WorkspacePlanChangeBlocker = {
   __typename: 'WorkspacePlanChangeBlocker';
   items: Array<Scalars['String']['output']>;

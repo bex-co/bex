@@ -175,6 +175,9 @@ type blueprintPlacements struct {
 	protected map[string]bool
 	targets   map[string]groupingTarget
 	projects  map[string]string
+	// envLabels maps an existing environment storage id to "project / env"
+	// for Blueprint plan display (w3/m719).
+	envLabels map[string]string
 }
 
 type groupingTarget struct {
@@ -184,6 +187,11 @@ type groupingTarget struct {
 	// isolated is the network isolation the apply leaves the environment
 	// with (parsedGrouping.desiredIsolation).
 	isolated bool
+	// wasProtected, desiredProtected, and wasIsolated record live vs desired
+	// environment settings for per-field plan summaries.
+	wasProtected     bool
+	desiredProtected bool
+	wasIsolated      bool
 	// changed are the render.yaml paths of the existing environment's own
 	// settings the apply changes (environmentControls.changed).
 	changed []string
@@ -292,7 +300,12 @@ func (p blueprintPlacements) buildSourceProject(project string) (id string, ok b
 // against the environments in snap's workspace, as applyBlueprintGroupingsWith
 // will.
 func (s *Service) blueprintEnvironmentPlacements(ctx context.Context, snap *workspaceSnapshot, groupings []parsedGrouping) (blueprintPlacements, error) {
-	out := blueprintPlacements{protected: map[string]bool{}, targets: map[string]groupingTarget{}, projects: map[string]string{}}
+	out := blueprintPlacements{
+		protected: map[string]bool{},
+		targets:   map[string]groupingTarget{},
+		projects:  map[string]string{},
+		envLabels: map[string]string{},
+	}
 	rows, err := snap.groupings(ctx)
 	if err != nil {
 		return out, err
@@ -313,6 +326,7 @@ func (s *Service) blueprintEnvironmentPlacements(ctx context.Context, snap *work
 			continue
 		}
 		out.protected[e.ID] = e.ProtectedStatus == core.ProtectedStatusProtected
+		out.envLabels[e.ID] = name + " / " + e.Name
 		byName[name][e.Name] = e
 	}
 	for _, g := range groupings {
@@ -321,10 +335,16 @@ func (s *Service) blueprintEnvironmentPlacements(ctx context.Context, snap *work
 		if exists {
 			target.environmentID = e.ID
 			target.protected = out.protected[e.ID]
+			target.wasProtected = out.protected[e.ID]
+			target.desiredProtected = out.protected[e.ID]
+			target.wasIsolated = e.NetworkIsolationEnabled
 			target.changed = g.controls(e).changed(e)
 		}
-		if g.protectionSpecified && g.protectedStatus == core.ProtectedStatusProtected {
-			target.protected = true
+		if g.protectionSpecified {
+			target.desiredProtected = g.protectedStatus == core.ProtectedStatusProtected
+			if target.desiredProtected {
+				target.protected = true
+			}
 		}
 		out.targets[blueprintGroupingKey(g.projectName, g.environmentName)] = target
 	}

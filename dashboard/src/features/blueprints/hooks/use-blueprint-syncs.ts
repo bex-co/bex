@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useApolloClient, useQuery } from "@apollo/client/react";
 import { toast } from "sonner";
 import { BlueprintSyncsDocument } from "@/graphql/definitions";
@@ -22,6 +22,7 @@ export interface UseBlueprintSyncsResult {
   syncs: BlueprintSyncView[];
   loading: boolean;
   loadingMore: boolean;
+  loadMoreError: boolean;
   error: Error | undefined;
   hasMore: boolean;
   loadMore: () => void;
@@ -59,6 +60,8 @@ export function useBlueprintSyncs(
   const [appended, setAppended] =
     useState<AppendedPages<BlueprintSyncView>>(NO_APPENDED);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
+  const loadingMoreRef = useRef(false);
   const {
     rows: syncs,
     hasMore,
@@ -79,39 +82,46 @@ export function useBlueprintSyncs(
     firstPage.some((s) => isApplyingSyncState(s.state)),
   );
 
-  async function loadMore() {
-    if (loadingMore || !next) return;
+  const loadMore = useCallback(() => {
+    if (loadingMoreRef.current || !next) return;
     const request = next;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
-    try {
-      const result = await client.query({
-        query: BlueprintSyncsDocument,
-        variables: {
-          id: blueprintId,
-          cursor: request.cursor,
-          limit: BLUEPRINT_SYNCS_PAGE_SIZE,
-        },
-        fetchPolicy: "network-only",
-        errorPolicy: "all",
-      });
-      if (result.data?.blueprintSyncs) {
-        const page = toRows(result.data.blueprintSyncs);
-        setAppended((prev) => appendPage(prev, request, page));
+    setLoadMoreError(false);
+    void (async () => {
+      try {
+        const result = await client.query({
+          query: BlueprintSyncsDocument,
+          variables: {
+            id: blueprintId,
+            cursor: request.cursor,
+            limit: BLUEPRINT_SYNCS_PAGE_SIZE,
+          },
+          fetchPolicy: "network-only",
+          errorPolicy: "all",
+        });
+        if (result.data?.blueprintSyncs) {
+          const page = toRows(result.data.blueprintSyncs);
+          setAppended((prev) => appendPage(prev, request, page));
+        }
+        if (result.error || !result.data?.blueprintSyncs) throw result.error;
+      } catch {
+        setLoadMoreError(true);
+        toast.error(t("blueprints.syncsLoadMoreError"));
+      } finally {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
       }
-      if (result.error || !result.data?.blueprintSyncs) throw result.error;
-    } catch {
-      toast.error(t("blueprints.syncsLoadMoreError"));
-    } finally {
-      setLoadingMore(false);
-    }
-  }
+    })();
+  }, [blueprintId, client, next, t]);
 
   return {
     syncs,
     loading: loading && syncs.length === 0,
     loadingMore,
+    loadMoreError,
     error,
     hasMore,
-    loadMore: () => void loadMore(),
+    loadMore,
   };
 }
