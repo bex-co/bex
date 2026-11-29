@@ -43,14 +43,17 @@ class LiveModeGateTest(TestCase):
                     RECONCILE.stripe_json(["get", "/v1/billing/meters"])
 
 
-def row(kind, quantity, event, state="emitted", transaction="tx-1"):
-    return {
+def row(kind, quantity, event, state="emitted", transaction="tx-1", tier=None):
+    out = {
         "kind": kind,
         "quantity": quantity,
         "eventName": event,
         "state": state,
         "transactionId": transaction,
     }
+    if tier is not None:
+        out["tier"] = tier
+    return out
 
 
 class ReconcileTest(TestCase):
@@ -125,6 +128,84 @@ class ReconcileTest(TestCase):
                     RECONCILE.Decimal("1"),
                     RECONCILE.normalized_value(row(kind, 3600, event)),
                 )
+
+    def test_cron_rows_scale_like_the_exporter(self):
+        # w4/m715: cron run time exports onto instance_seconds.service.<tier>
+        # scaled by the exact rational cronRate / computeRate
+        # (pricing.Sheet.CronComputeUnits), not as raw seconds. The expected
+        # strings below are the Go exporter's own output for one hour per tier
+        # (CronComputeUnits(tier, "3600")), so this pins the script to the
+        # exporter, not to itself. If the sheet's cron rates change, refresh
+        # these against the exporter and keep them in agreement.
+        ratios = RECONCILE.cron_compute_ratios()
+        self.assertEqual(
+            {"starter", "standard", "pro", "pro-plus", "pro-max", "pro-ultra"},
+            set(ratios),
+        )
+        for tier, want in [
+            ("starter", "3604.114285714977"),
+            ("standard", "3658.17599999976"),
+            ("pro", "3654.465882352928"),
+            ("pro-plus", "3649.16571428571"),
+            ("pro-max", "3651.168000000004"),
+            ("pro-ultra", "3651.168000000004"),
+        ]:
+            with self.subTest(tier=tier):
+                got = RECONCILE.normalized_value(
+                    row("cron_instance_seconds", 3600, f"instance_seconds.service.{tier}", tier=tier)
+                )
+                self.assertEqual(RECONCILE.Decimal(want), got)
+
+    def test_cron_and_web_share_one_meter_line(self):
+        # Settle combines a tier's web and cron seconds on the one
+        # instance_seconds.service.<tier> meter; a clean hour of both must
+        # reconcile as the scaled cron units plus the raw web seconds, with
+        # the shared invoice line quantity floored and the amount exact.
+        ratios = RECONCILE.cron_compute_ratios()
+        cron_units = RECONCILE.normalized_value(
+            row("cron_instance_seconds", 3600, "instance_seconds.service.standard", tier="standard"),
+            ratios,
+        )
+        self.assertEqual(RECONCILE.Decimal("3658.17599999976"), cron_units)
+        local = {
+            "workspaceId": "tea-test",
+            "livemode": False,
+            "rows": [
+                row("cron_instance_seconds", 3600, "instance_seconds.service.standard",
+                    transaction="tx-cron-1", tier="standard"),
+                row("instance_seconds", 3600, "instance_seconds.service.standard",
+                    transaction="tx-web-1", tier="standard"),
+            ],
+        }
+        total = cron_units + RECONCILE.Decimal(3600)
+        result = RECONCILE.compare(
+            local,
+            {"instance_seconds.service.standard": str(total)},
+            [{"lookupKey": "instance_seconds.service.standard", "quantity": 7258,
+              "amount": 73, "currency": "usd", "unitAmountDecimal": "0.01"}],
+        )
+        self.assertTrue(result["ok"], result)
+
+    def test_cron_row_without_a_rated_tier_compares_raw(self):
+        # Free and unknown tiers never reach a meter (the exporter skips them
+        # to local_zero_rate before any event is sent), so there is no scaled
+        # value to compare: the raw seconds flow through and flag the row as a
+        # quantity mismatch for a human, instead of crashing the report.
+        self.assertEqual(
+            RECONCILE.Decimal("3600"),
+            RECONCILE.normalized_value(
+                row("cron_instance_seconds", 3600, "local_zero_rate", tier="mystery")
+            ),
+        )
+        local = {
+            "workspaceId": "tea-test",
+            "livemode": False,
+            "rows": [row("cron_instance_seconds", 3600, "instance_seconds.service.mystery",
+                          tier="mystery")],
+        }
+        result = RECONCILE.compare(local, {"instance_seconds.service.mystery": "3600"}, [])
+        kinds = {problem["type"] for problem in result["problems"]}
+        self.assertIn("missing_invoice_line", kinds)
 
     def test_invoice_preview_fetches_every_paginated_line(self):
         first = [{"id": f"il_{index}"} for index in range(100)]

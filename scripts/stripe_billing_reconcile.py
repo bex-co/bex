@@ -10,13 +10,90 @@ import os
 import subprocess
 import sys
 from collections import Counter, defaultdict
-from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from pathlib import Path
 
 
 BYTES_PER_GIB = Decimal(1073741824)
 SECONDS_PER_HOUR = Decimal(3600)
 STRIPE_METER_PRECISION = Decimal("1e-12")
+
+
+def pricing_sheet_path() -> Path:
+    # The price sheet lives beside the exporter; resolving it from this file
+    # (not the working directory) keeps `report` correct however it is invoked.
+    return Path(__file__).resolve().parent.parent / "lego" / "backend" / "internal" / "pricing" / "pricing.yaml"
+
+
+def sheet_rate_pairs(text: str) -> tuple[dict[str, Decimal], dict[str, Decimal]]:
+    """Read the compute and cron per-second rates out of pricing.yaml.
+
+    Returns (compute, cron) tier → USD/second. Each literal goes through the
+    float64 shortest-round-trip spelling first (float → repr), exactly mirroring
+    the exporter's Go derivation (strconv.FormatFloat(rate, 'f', -1, 64) into
+    big.Rat): a sheet literal with more digits than the double holds must not
+    contribute phantom precision to the ratio.
+    """
+    compute: dict[str, Decimal] = {}
+    cron: dict[str, Decimal] = {}
+    section: str | None = None
+    pending_tier: str | None = None
+    pending_section: str | None = None
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        if not raw[:1].isspace() and line.rstrip().endswith(":"):
+            section = line.strip()[:-1]
+            pending_tier = None
+            continue
+        if section not in ("compute", "cronJob"):
+            continue
+        if line.strip().startswith("- tier:"):
+            pending_tier = line.strip()[len("- tier:"):].strip()
+            pending_section = section
+            continue
+        if line.strip().startswith("usdPerSecond:") and pending_tier is not None and pending_section == section:
+            token = line.strip()[len("usdPerSecond:"):].strip().split()[0]
+            try:
+                rate = Decimal(repr(float(token)))
+            except ValueError as exc:
+                raise ValueError(f"invalid usdPerSecond {token!r} for tier {pending_tier!r}") from exc
+            if section == "compute":
+                compute[pending_tier] = rate
+            else:
+                cron[pending_tier] = rate
+            pending_tier = None
+    return compute, cron
+
+
+_cached_cron_ratios: dict[str, Decimal] | None = None
+
+
+def cron_compute_ratios(sheet: Path | None = None) -> dict[str, Decimal]:
+    """Per-tier cronRate / computeRate, the exact factor the exporter scales
+    cron_instance_seconds by onto instance_seconds.service.<tier>
+    (pricing.Sheet.CronComputeUnits, w4/m715). Parsed from the live sheet so a
+    rate change flows through without a script edit; cached for the run."""
+    global _cached_cron_ratios
+    if sheet is None and _cached_cron_ratios is not None:
+        return _cached_cron_ratios
+    try:
+        text = (sheet if sheet is not None else pricing_sheet_path()).read_text()
+    except OSError as exc:
+        raise ValueError(f"cannot read the pricing sheet for cron ratios: {exc}") from exc
+    compute, cron = sheet_rate_pairs(text)
+    ratios: dict[str, Decimal] = {}
+    for tier, rate in cron.items():
+        base = compute.get(tier)
+        if base is None or base == 0:
+            continue  # no paid compute tier to export on; the exporter skips it
+        with localcontext() as ctx:
+            ctx.prec = 60
+            ratios[tier] = rate / base
+    if sheet is None:
+        _cached_cron_ratios = ratios
+    return ratios
 
 
 def decimal(value: object) -> Decimal:
@@ -26,11 +103,26 @@ def decimal(value: object) -> Decimal:
         raise ValueError(f"invalid decimal quantity {value!r}") from exc
 
 
-def normalized_value(row: dict) -> Decimal:
+def normalized_value(row: dict, ratios: dict[str, Decimal] | None = None) -> Decimal:
     # billedQuantity is what was sent when it was not the whole row: build
     # minutes above the plan's included minutes (w6/m308).
     billed = row.get("billedQuantity")
     value = decimal(row["quantity"] if billed is None else billed)
+    if row["kind"] == "cron_instance_seconds":
+        # Cron run time exports onto instance_seconds.service.<tier> scaled by
+        # the exact rational cronRate / computeRate (stripeMeterEvent via
+        # pricing.Sheet.CronComputeUnits, w4/m715), not as raw seconds: a clean
+        # hour compares as scaled, or every workspace with post-cutover cron
+        # usage fails `report` with quantity, invoice quantity and invoice
+        # amount mismatches. Free and unknown tiers never reach a meter (the
+        # exporter skips them), so without a rated tier there is nothing to
+        # scale: return the raw value and let the mismatch flag the row.
+        ratio = (ratios if ratios is not None else cron_compute_ratios()).get(row.get("tier", ""))
+        if ratio is None:
+            return value
+        with localcontext() as ctx:
+            ctx.prec = 60
+            return (value * ratio).quantize(STRIPE_METER_PRECISION, rounding=ROUND_HALF_UP)
     if row["kind"] == "egress_bytes":
         return (value / BYTES_PER_GIB).quantize(STRIPE_METER_PRECISION, rounding=ROUND_HALF_UP)
     if row["kind"] in (
