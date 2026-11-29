@@ -10,7 +10,7 @@ import { Route as PlanRoute } from "../databases.$databaseId.plan";
 import { Route as AppsRoute } from "../databases.$databaseId.apps";
 import { Route as RecoveryRoute } from "../databases.$databaseId.recovery";
 import {
-  datastoreHeaderGeometry as headerGeometry,
+  datastoreDetailHeaderGeometry as headerGeometry,
   renderDatabasePages,
   renderDatastorePendingFrame,
 } from "@/test/datastore-pages";
@@ -26,8 +26,9 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 
 const { card, storage, catalog, db } = vi.hoisted(() => ({
   card: (name: string) => () => <div data-card={name} />,
-  // Whether an IP rule admits external traffic (w3/m675).
-  db: { public: false },
+  // Whether an IP rule admits external traffic (w3/m675), its plan (w3/133),
+  // and whether the cached database is absent (cold pending frame).
+  db: { public: false, plan: "basic-1gb", missing: false },
   // The almost-full warning's usage read and the plan catalog (w3/m656).
   storage: {
     current: null as {
@@ -59,23 +60,25 @@ vi.mock("@/common/components/deferred-mount", () => ({
 }));
 vi.mock("@/features/databases/hooks/use-database", () => ({
   useDatabase: (id: string) => ({
-    database: {
-      id,
-      name: "orders-db",
-      ownerId: "tea-1",
-      status: "available",
-      plan: "basic-1gb",
-      version: "16",
-      diskSizeGB: 10,
-      createdAt: null,
-      public: db.public,
-      suspended: "not_suspended",
-      highAvailabilityEnabled: false,
-      readReplicas: [],
-      databaseName: "orders",
-      backupsEnabled: true,
-    },
-    loading: false,
+    database: db.missing
+      ? null
+      : {
+          id,
+          name: "orders-db",
+          ownerId: "tea-1",
+          status: "available",
+          plan: db.plan,
+          version: "16",
+          diskSizeGB: 10,
+          createdAt: null,
+          public: db.public,
+          suspended: "not_suspended",
+          highAvailabilityEnabled: false,
+          readReplicas: [],
+          databaseName: "orders",
+          backupsEnabled: true,
+        },
+    loading: db.missing,
     error: undefined,
     refetch: vi.fn(),
   }),
@@ -91,10 +94,6 @@ vi.mock("@/features/databases/hooks/use-database-instance-types", () => ({
 }));
 vi.mock("@/features/databases/hooks/use-database-storage", () => ({
   useDatabaseStorage: () => storage.current,
-}));
-vi.mock("@/features/databases/components/database-status-badge", () => ({
-  // A stand-in badge, so the header keeps its ready items.
-  DatabaseStatusBadge: () => <span>Available</span>,
 }));
 // The header's Connect reads with the Info card's own fetch (w3/m675).
 // One client for the whole file, as the provider's is.
@@ -177,6 +176,8 @@ beforeEach(() => {
   catalog.current = [];
   catalog.error = undefined;
   db.public = false;
+  db.plan = "basic-1gb";
+  db.missing = false;
 });
 
 describe("a Postgres database's pages (w3/m641)", () => {
@@ -226,6 +227,32 @@ describe("a Postgres database's pages (w3/m641)", () => {
     await waitFor(() => expect(cards()).toEqual(INFO));
     expect(router.state.location.pathname).toBe("/databases/dpg-main/info");
     expect(document.getElementById("sql-console")).not.toBeNull();
+  });
+
+  // w3/133: Render's Postgres Connect note links Info's `#networking`; bex's
+  // IP rules live on `#access-control`.
+  it.each([
+    ["access-control", "access-control"],
+    ["networking", "access-control"],
+  ])("scrolls an Info link's #%s to #%s", async (anchor, cardId) => {
+    const scrolled: string[] = [];
+    const spy = vi
+      .spyOn(Element.prototype, "scrollIntoView")
+      .mockImplementation(function (this: Element) {
+        scrolled.push(this.id);
+      });
+    try {
+      const router = await renderDatabasePages(
+        { "/info": InfoRoute },
+        `/databases/dpg-main/info#${anchor}`,
+      );
+      await waitFor(() => expect(scrolled.at(-1)).toBe(cardId));
+      expect(new Set(scrolled)).toEqual(new Set([cardId]));
+      expect(router.state.location.pathname).toBe("/databases/dpg-main/info");
+      expect(router.state.location.hash).toBe(anchor);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
@@ -344,11 +371,13 @@ describe("a Postgres database's almost-full warning (w3/m656)", () => {
   });
 });
 
-// w3/m675: every page's header is Render's: the name, the status, the plan
-// badge opening Plan, View docs and Connect, and no overflow menu
+// w3/m675 + w3/133: every header-bearing page carries Render's header: the
+// POSTGRESQL eyebrow, the name and plan badge opening Plan (plus "Upgrade
+// your instance" on Free), View docs and Connect, the Service ID row with a
+// copy button, no status badge, and no overflow menu
 // (docs/render-artifacts/postgres-dashboard.md § Header). Logs and Metrics
 // have none (w3/117, below).
-describe("a Postgres database's header (w3/m675)", () => {
+describe("a Postgres database's header (w3/m675, w3/133)", () => {
   const PAGES = ["", "/info", "/plan", "/apps", "/recovery"];
 
   it.each(PAGES)(
@@ -364,22 +393,64 @@ describe("a Postgres database's header (w3/m675)", () => {
       ];
       await renderDatabasePages(ROUTES, `/databases/dpg-main${page}`);
 
-      await screen.findByRole("heading", { level: 1, name: "orders-db" });
-      expect(screen.getByRole("link", { name: "Basic-1gb" })).toHaveAttribute(
-        "href",
-        "/databases/dpg-main/plan",
-      );
-      const docs = screen.getByRole("link", { name: "View docs" });
+      const heading = await screen.findByRole("heading", {
+        level: 1,
+        name: "orders-db",
+      });
+      const header = heading.closest<HTMLElement>(".border-b")!;
+      // Eyebrow, Service ID row and copy button.
+      expect(within(header).getByText("PostgreSQL")).toBeVisible();
+      expect(within(header).getByText("Service ID:")).toBeVisible();
+      expect(within(header).getByText("dpg-main")).toBeVisible();
+      expect(
+        within(header).getByRole("button", { name: "Copy service ID" }),
+      ).toBeEnabled();
+      // Paid plan: badge links Plan, no "Upgrade your instance", no status badge.
+      expect(
+        within(header).getByRole("link", { name: "Basic-1gb" }),
+      ).toHaveAttribute("href", "/databases/dpg-main/plan");
+      expect(
+        within(header).queryByRole("link", { name: "Upgrade your instance" }),
+      ).toBeNull();
+      expect(within(header).queryByText("Available")).toBeNull();
+      const docs = within(header).getByRole("link", { name: "View docs" });
       expect(docs).toHaveAttribute(
         "href",
         "https://bex.co/docs/platform/postgres",
       );
       expect(docs).toHaveAttribute("target", "_blank");
-      expect(screen.getByRole("button", { name: "Connect" })).toBeEnabled();
+      expect(
+        within(header).getByRole("button", { name: "Connect" }),
+      ).toBeEnabled();
       // Suspend, Resume, Restart and Delete are in Info's danger zone only.
       expect(
-        screen.queryByRole("button", { name: "Actions for orders-db" }),
+        within(header).queryByRole("button", { name: "Actions for orders-db" }),
       ).toBeNull();
+    },
+  );
+
+  it.each([
+    [
+      "by plan id",
+      "free",
+      [{ id: "free", name: "Free", storageGB: 1, maxStorageGB: 1 }],
+    ],
+    [
+      "by catalogue name",
+      "tier-0",
+      [{ id: "tier-0", name: "Free", storageGB: 1, maxStorageGB: 1 }],
+    ],
+  ])(
+    "adds 'Upgrade your instance' on a Free plan (%s), linking /plan",
+    async (_case, plan, types) => {
+      db.plan = plan;
+      catalog.current = types;
+      await renderDatabasePages(ROUTES, "/databases/dpg-main/info");
+
+      const upgrade = await screen.findByRole("link", {
+        name: "Upgrade your instance",
+      });
+      expect(upgrade).toHaveAttribute("href", "/databases/dpg-main/plan");
     },
   );
 
@@ -482,32 +553,55 @@ describe("a Postgres database's header (w3/m675)", () => {
     ).toBeGreaterThan(0);
   });
 
-  // The pending frame reserves each control's own box (AGENTS.md's skeleton
-  // rule): jsdom has no layout, so compare what sets the geometry.
-  it("reserves the ready header's boxes while it is pending", async () => {
-    await renderDatabasePages(ROUTES, "/databases/dpg-main");
-    const ready = headerGeometry(
-      (await screen.findByRole("heading", { level: 1 })).closest(".border-b")!,
-    );
-    document.body.innerHTML = "";
+  // The pending frame reserves the eyebrow, title+plan, actions and Service ID
+  // rows (AGENTS.md's skeleton rule, w3/133): jsdom has no layout, so compare
+  // what sets the geometry on cold (no cache), paid and Free loads.
+  it.each([
+    ["cold load", "basic-1gb", true],
+    ["cached paid database", "basic-1gb", false],
+    ["cached Free database", "free", false],
+  ])(
+    "reserves the ready header's rows and boxes while pending (%s)",
+    async (_case, plan, coldPending) => {
+      db.plan = plan;
+      catalog.current = [
+        {
+          id: plan,
+          name: plan === "free" ? "Free" : "Basic-1gb",
+          storageGB: plan === "free" ? 1 : 5,
+          maxStorageGB: plan === "free" ? 1 : 16384,
+        },
+      ];
+      await renderDatabasePages(ROUTES, "/databases/dpg-main");
+      const ready = headerGeometry(
+        (await screen.findByRole("heading", { level: 1 })).closest(
+          ".border-b",
+        )!,
+      );
+      document.body.innerHTML = "";
 
-    await renderDatastorePendingFrame("database", "/databases/dpg-main");
-    const pending = headerGeometry(
-      await waitFor(() => {
-        const header = document.querySelector(
-          '[data-skeleton-region="resource-header"]',
-        );
-        expect(header).not.toBeNull();
-        return header!;
-      }),
-    );
+      db.missing = coldPending;
+      await renderDatastorePendingFrame("database", "/databases/dpg-main");
+      const pending = headerGeometry(
+        await waitFor(() => {
+          const header = document.querySelector(
+            '[data-skeleton-region="resource-header"]',
+          );
+          expect(header).not.toBeNull();
+          return header!;
+        }),
+      );
 
-    expect(pending).toEqual(ready);
-    expect(ready.actions.boxes.map((box) => box.label)).toEqual([
-      "View docs",
-      "Connect",
-    ]);
-  });
+      expect(pending).toEqual(ready);
+      expect(ready.eyebrow.label).toBe("PostgreSQL");
+      expect(ready.serviceId.text).toBe("Service ID:dpg-main");
+      expect(ready.serviceId.copySize).toBe("size-8");
+      expect(ready.actions.boxes.map((box) => box.label)).toEqual([
+        "View docs",
+        "Connect",
+      ]);
+    },
+  );
 });
 
 // w3/117: Render's Postgres layout passes `hideResourceHeader` on its Logs and
@@ -533,8 +627,9 @@ describe("a Postgres database's Logs and Metrics pages (w3/117)", () => {
     });
     await waitFor(() => expect(cards()).toEqual(expected));
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.queryByText("PostgreSQL")).toBeNull();
     expect(screen.queryByText("orders-db")).toBeNull();
-    expect(screen.queryByText("Available")).toBeNull();
+    expect(screen.queryByText("Service ID:")).toBeNull();
     expect(screen.queryByRole("link", { name: "Basic-1gb" })).toBeNull();
     expect(screen.queryByRole("link", { name: "View docs" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();

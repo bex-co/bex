@@ -9,8 +9,18 @@ export interface UseDeferredMountOptions {
    * hydration disagreement.
    */
   eager?: boolean;
-  /** Section id without `#`; if the location hash matches, mount after paint. */
-  hashId?: string;
+  /** Section id(s) without `#`; if the location hash matches, mount after paint. */
+  hashId?: string | readonly string[];
+}
+
+function matchesLocationHash(
+  hashId: string | readonly string[] | undefined,
+): boolean {
+  if (!hashId || !window.location.hash) return false;
+  const current = window.location.hash.slice(1);
+  return typeof hashId === "string"
+    ? current === hashId
+    : hashId.includes(current);
 }
 
 /**
@@ -32,7 +42,7 @@ export function useDeferredMount({
   useEffect(() => {
     if (mounted) return;
 
-    if (hashId && window.location.hash === `#${hashId}`) {
+    if (matchesLocationHash(hashId)) {
       let cancelled = false;
       queueMicrotask(() => {
         if (!cancelled) setMounted(true);

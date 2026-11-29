@@ -159,19 +159,18 @@ Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D
   - A member without `viewDatabaseConnectionInfo` gets the button disabled, with the permission's message in a tooltip.
 - **Suspended.** The header does not change: View docs and Connect stay, and the suspension notice is a banner under it.
 
-### What bex does (w3/m675)
+### What bex does (w3/m675, w3/133)
 
-- Info, Plan, Apps and Recovery have the header: the name, the status, the plan badge, and at the row's end View docs and Connect. At 390 the actions wrap under the name. Logs and Metrics have none, as on Render (w3/117).
+- Info, Plan, Apps and Recovery have the header (`DatastoreHeader`, `dashboard/src/common/components/datastore-header.tsx`): the `POSTGRESQL` eyebrow with the database icon, then one row with the name, the plan badge (plus "Upgrade your instance" with a forward arrow on a Free plan, linking `/databases/<id>/plan`), and View docs and Connect at the row's end, then the **Service ID** row (`dpg-…`) with its copy button — and no status badge (status lives in Info's Details card). At 390 the actions wrap under the name. Logs and Metrics have none, as on Render (w3/117).
 - The plan badge shows the plan's catalogue name and opens `/databases/<id>/plan`. View docs opens https://bex.co/docs/platform/postgres in a new tab.
 - Connect (`dashboard/src/common/components/datastore-connect-menu.tsx`) has Render's two tabs, titles and lines, with bex's name where Render names itself. Its links go to bex's docs and CLI page. The command is `bex psql <id>`, the CLI's Render-compatible `psql` command.
-- The external endpoint admits traffic once the database is public, bex's counterpart of a non-empty allow list. Until then the External tab shows Render's note, linking Info's Access control card (`#access-control`), which holds the IP rules.
+- The external endpoint admits traffic once the database is public, bex's counterpart of a non-empty allow list. Until then the External tab shows Render's note, linking Info's Access control card (`#access-control`), which holds the IP rules. Render's `/databases/<id>/info#networking` hash is aliased to `#access-control` (`DATABASE_HASH_ALIASES`, w3/133).
 - Opening the menu reads the URLs with the Info card's `databaseConnectionInfo` query, every time it opens. Closing it drops them. A failed read shows Render's retry on each value.
 - A member who cannot reveal secrets (`can_view_sensitive`, or an Admin-only verb in a protected environment) gets Connect disabled, with the reason the Info card's Reveal gives.
 - The header has no kebab. Suspend, Resume, Restart and Delete stay in Info's danger zone, and the list rows keep their menu.
-- The pending frame reserves the name, the two badges, and each action's own box with its own label.
+- The pending frame reserves the eyebrow, the name and plan badge (plus "Upgrade your instance" when a cached Free database is pending), each action's own box with its own label, and the Service ID row (matching ready height at 1440 and 390, 0 px diff).
 
 ### Still apart
 
-- Render's header carries the `POSTGRESQL` eyebrow, the Service ID row and, on a Free plan, "Upgrade your instance", and shows no status badge. bex keeps the status beside the name and has none of the three ([w3/133](../../.pm/w3/133.md)).
 - Render reads the values once per page and keeps them. bex reads them each time Connect opens and drops them when it closes, as its Info card's Reveal does.
 - Render's network note says "Networking section"; bex names its own card, "Access control section".

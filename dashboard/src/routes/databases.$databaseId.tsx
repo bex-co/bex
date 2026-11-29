@@ -4,6 +4,7 @@ import {
   createFileRoute,
   useRouterState,
 } from "@tanstack/react-router";
+import { Database } from "lucide-react";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import {
@@ -23,17 +24,16 @@ import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
 import { useScrollToHashedCard } from "@/common/hooks/use-scroll-to-hashed-card";
 import { resourceReadState } from "@/common/lib/resource-read-state";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { Skeleton } from "@/common/components/ui/skeleton";
 import { useDatabase } from "@/features/databases/hooks/use-database";
 import type { DatabaseDetailView } from "@/features/databases/types";
 import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt-resource-workspace";
 import { useDatabaseLifecycle } from "@/features/databases/hooks/use-database-lifecycle";
-import { DatabaseStatusBadge } from "@/features/databases/components/database-status-badge";
 import {
   DatabaseHeaderActions,
   DatabasePlanBadge,
 } from "@/features/databases/components/database-header";
-import { DatastoreHeaderActionsSkeleton } from "@/common/components/datastore-connect-menu";
+import { DatastoreHeader } from "@/common/components/datastore-header";
+import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 import { DatabaseStorageAlert } from "@/features/databases/components/database-storage-alert";
 import {
   DatabaseUpgradeAvailableBanner,
@@ -42,6 +42,7 @@ import {
 } from "@/features/databases/components/database-upgrade-notices";
 import { databasePageLabelKey } from "@/features/databases/components/database-nav";
 import { DatabaseDetailProvider } from "@/features/databases/lib/database-detail";
+import { DATABASE_HASH_ALIASES } from "@/features/databases/lib/database-pages";
 import { DatabaseDocument } from "@/graphql/definitions";
 import {
   loadRouteResource,
@@ -105,13 +106,15 @@ function RouteComponent() {
 
 /**
  * A Postgres database's pages share this layout (w3/m641), as Render's do:
- * the header (name, status, plan badge, View docs and Connect, w3/m675), the
- * open page's heading, which is its sidebar entry's label, and an `<Outlet/>`
- * for the page. As on Render, the header has no overflow menu: Suspend,
- * Resume, Restart and Delete are in Info's danger zone, and Logs and Metrics
- * draw no header at all (w3/117). The sidebar is DashboardSidebar's
- * DatabaseSidebar. The layout reads the database once and hands it to its
- * pages through DatabaseDetailProvider.
+ * the header (POSTGRESQL eyebrow, name, plan badge + Free-plan Upgrade link,
+ * View docs and Connect, Service ID row, and no status badge — w3/m675,
+ * w3/133), the open page's heading, which is its sidebar entry's label, and
+ * an `<Outlet/>` for the page. As on Render, the header has no overflow menu:
+ * Suspend, Resume, Restart and Delete are in Info's danger zone, status lives
+ * in Info's Details card, and Logs and Metrics draw no header at all
+ * (w3/117). The sidebar is DashboardSidebar's DatabaseSidebar. The layout
+ * reads the database once and hands it to its pages through
+ * DatabaseDetailProvider.
  */
 function DatabaseDetailLayout({
   routePending = false,
@@ -149,7 +152,7 @@ function DatabaseDetailLayout({
   const pageLabelKey = databasePageLabelKey(pathname, databaseId);
   // From the pathname, so the pending frame leaves the header out too.
   const headerHidden = headerHiddenOn(pageLabelKey);
-  useScrollToHashedCard(pathname, database !== null);
+  useScrollToHashedCard(pathname, database !== null, DATABASE_HASH_ALIASES);
 
   if (readState) {
     return (
@@ -166,36 +169,20 @@ function DatabaseDetailLayout({
         data-route-skeleton={!database ? "database-detail" : undefined}
       >
         {headerHidden ? null : (
-          <div
-            data-skeleton-region={!database ? "resource-header" : undefined}
-            className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-4 sm:px-6"
-          >
-            {database ? (
-              <div className="flex min-w-0 max-w-full items-center gap-2">
-                <h1 className="truncate text-xl font-semibold">
-                  {database.name}
-                </h1>
-                <DatabaseStatusBadge database={database} />
-                <DatabasePlanBadge database={database} />
-              </div>
-            ) : (
-              <div
-                data-skeleton-region="resource-title"
-                className="flex min-w-0 max-w-full items-center gap-2"
-              >
-                {/* The h1's text-xl line box is 28px (w4/m209); a badge is
-                    22px. */}
-                <Skeleton className="h-7 w-48" />
-                <Skeleton className="h-[22px] w-16 rounded-full" />
-                <Skeleton className="h-[22px] w-14 rounded-full" />
-              </div>
-            )}
-            {database ? (
-              <DatabaseHeaderActions database={database} />
-            ) : (
-              <DatastoreHeaderActionsSkeleton />
-            )}
-          </div>
+          <DatastoreHeader
+            icon={Database}
+            typeLabel={t("databases.headerType")}
+            id={databaseId}
+            name={database?.name}
+            cachedName={loaded?.name}
+            cachedFree={isFreeDatastorePlan(loaded?.plan)}
+            plan={database ? <DatabasePlanBadge database={database} /> : null}
+            actions={
+              database ? <DatabaseHeaderActions database={database} /> : null
+            }
+            copySuccessText={t("databases.copied")}
+            copyErrorText={t("databases.copyError")}
+          />
         )}
 
         <PageScroll

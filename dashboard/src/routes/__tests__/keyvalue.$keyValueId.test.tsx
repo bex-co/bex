@@ -270,9 +270,9 @@ describe("a Key Value instance's Info page", () => {
     expect(
       await screen.findByRole("heading", { name: "sessions-cache" }),
     ).toBeInTheDocument();
-    // Header badge and Details row, which used to print the raw
-    // wire value beside it (w1/m159).
-    expect(screen.getAllByText("Available")).toHaveLength(2);
+    // Details row shows the derived status (no status badge in the header,
+    // matching Render — w3/133).
+    expect(screen.getByText("Available")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Suspend Key Value Instance" }),
     ).toBeInTheDocument();
@@ -300,14 +300,12 @@ describe("a Key Value instance's Info page", () => {
   });
 
   it("reads the suspended status and the plan's name in the Details card (w1/m159)", async () => {
-    // A suspended store still reports status "available" on the wire, so the
-    // Details card used to contradict the badge beside it (w1/085).
+    // A suspended store still reports status "available" on the wire; the
+    // Details card derives Suspended instead of printing the raw wire value.
     keyValueState.keyValue = kv({ suspended: true, plan: "starter" });
     renderPage();
 
-    expect(
-      (await screen.findAllByText("Suspended")).length,
-    ).toBeGreaterThanOrEqual(2);
+    expect(await screen.findByText("Suspended")).toBeInTheDocument();
     expect(screen.queryByText("available")).not.toBeInTheDocument();
     expect(screen.getAllByText("Starter").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("starter")).not.toBeInTheDocument();
@@ -317,7 +315,7 @@ describe("a Key Value instance's Info page", () => {
     keyValueState.keyValue = kv({ status: "creating", plan: "free" });
     renderPage();
 
-    expect(await screen.findAllByText("Creating")).toHaveLength(2);
+    expect(await screen.findByText("Creating")).toBeInTheDocument();
     // The Reveal control is present, but nothing sensitive is ever pre-rendered.
     expect(
       screen.getByRole("button", { name: "Reveal connection info" }),

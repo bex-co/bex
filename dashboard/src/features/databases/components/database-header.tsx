@@ -1,10 +1,15 @@
 import { Link } from "@tanstack/react-router";
+import { ArrowRight } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   DatastoreConnectMenu,
   DatastoreHeaderActions,
 } from "@/common/components/datastore-connect-menu";
+import {
+  DATASTORE_UPGRADE_LINK_CLASS,
+  isFreeDatastorePlan,
+} from "@/common/lib/datastore-plan";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useConnectionRevealGate } from "@/features/capabilities/hooks/use-connection-reveal-gate";
 import { fetchConnectionInfo } from "@/features/databases/hooks/use-connection-info";
@@ -16,35 +21,52 @@ const DOCS_HREF = "https://bex.co/docs/platform/postgres";
 
 /**
  * A database's plan in its header, opening the Plan page, as Render's plan
- * badge opens `/plan` (w3/m675). Its name comes from the plan catalogue.
+ * badge opens `/plan` (w3/m675). Its name comes from the plan catalogue. On a
+ * Free plan, Render adds "Upgrade your instance" with a forward arrow going to
+ * the same Plan page (w3/133).
  */
 export function DatabasePlanBadge({
   database,
 }: {
   database: Pick<DatabaseDetailView, "id" | "plan">;
 }) {
+  const { t } = useTranslations();
   const { instanceTypes, error } = useDatabaseInstanceTypes();
   if (!database.plan) return null;
   const name = instanceTypes.find((it) => it.id === database.plan)?.name;
-  // Until the catalogue answers, the badge holds its place: the server render
-  // and the first paint have no catalogue yet, and the raw id would flash.
-  // A failed catalogue, or a plan missing from it, shows the id.
-  if (!name && instanceTypes.length === 0 && !error) {
-    return (
+  const isFree = isFreeDatastorePlan(database.plan, name);
+  const badge =
+    // Until the catalogue answers, the badge holds its place: the server
+    // render and the first paint have no catalogue yet, and the raw id would
+    // flash. A failed catalogue, or a plan missing from it, shows the id.
+    !name && instanceTypes.length === 0 && !error ? (
       <Skeleton aria-hidden="true" className="h-[22px] w-14 rounded-full" />
+    ) : (
+      <Link
+        to="/databases/$databaseId/plan"
+        params={{ databaseId: database.id }}
+        // A 46 px target around the 22 px badge, as the service header's.
+        className="relative flex shrink-0 after:absolute after:-inset-x-1 after:-inset-y-3 after:content-['']"
+      >
+        <Badge variant="outline" className="hover:bg-accent">
+          {name ?? database.plan}
+        </Badge>
+      </Link>
     );
-  }
   return (
-    <Link
-      to="/databases/$databaseId/plan"
-      params={{ databaseId: database.id }}
-      // A 46 px target around the 22 px badge, as the service header's.
-      className="relative flex shrink-0 after:absolute after:-inset-x-1 after:-inset-y-3 after:content-['']"
-    >
-      <Badge variant="outline" className="hover:bg-accent">
-        {name ?? database.plan}
-      </Badge>
-    </Link>
+    <>
+      {badge}
+      {isFree ? (
+        <Link
+          to="/databases/$databaseId/plan"
+          params={{ databaseId: database.id }}
+          className={DATASTORE_UPGRADE_LINK_CLASS}
+        >
+          {t("common.datastoreUpgradeInstance")}
+          <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+        </Link>
+      ) : null}
+    </>
   );
 }
 

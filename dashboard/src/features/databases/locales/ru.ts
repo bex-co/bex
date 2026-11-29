@@ -5,6 +5,11 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message: "База данных",
     description: "Managed Postgres resource type used in document titles",
   },
+  "databases.headerType": {
+    message: "PostgreSQL",
+    description:
+      "Small-caps resource type eyebrow above the database name in the header (Render's POSTGRESQL, w3/133)",
+  },
   "databases.statTotal": {
     message: "Всего баз данных",
     description: "Databases page stat card label",

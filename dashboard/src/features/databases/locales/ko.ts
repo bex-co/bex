@@ -5,6 +5,11 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "데이터베이스",
     description: "Managed Postgres resource type used in document titles",
   },
+  "databases.headerType": {
+    message: "PostgreSQL",
+    description:
+      "Small-caps resource type eyebrow above the database name in the header (Render's POSTGRESQL, w3/133)",
+  },
   "databases.statTotal": {
     message: "전체 데이터베이스",
     description: "Databases page stat card label",

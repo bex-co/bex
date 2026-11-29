@@ -11,6 +11,16 @@ import {
 } from "@/features/metrics/lib/range";
 
 /**
+ * Render's anchors for an Info card that bex's Info page gives another id:
+ * Render's Postgres Connect note links `/info#networking`, and bex's IP allow
+ * list lives on its `#access-control` card (w3/133, mirroring
+ * `KEY_VALUE_HASH_ALIASES` for `#compute`).
+ */
+export const DATABASE_HASH_ALIASES: Readonly<Record<string, string>> = {
+  networking: "access-control",
+};
+
+/**
  * The old single page's section anchors whose cards left Info when it split
  * into Render's pages (w3/m641), and Render's `#storage` (w3/m656), with the
  * page each card lives on now. The

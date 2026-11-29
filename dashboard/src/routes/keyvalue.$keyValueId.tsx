@@ -4,6 +4,7 @@ import {
   createFileRoute,
   useRouterState,
 } from "@tanstack/react-router";
+import { KeyRound } from "lucide-react";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import {
@@ -20,15 +21,14 @@ import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
 import { useScrollToHashedCard } from "@/common/hooks/use-scroll-to-hashed-card";
 import { resourceReadState } from "@/common/lib/resource-read-state";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { Skeleton } from "@/common/components/ui/skeleton";
 import { useKeyValue } from "@/features/keyvalue/hooks/use-key-value";
 import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt-resource-workspace";
-import { KeyValueStatusBadge } from "@/features/keyvalue/components/key-value-status-badge";
 import {
   KeyValueHeaderActions,
   KeyValuePlanBadge,
 } from "@/features/keyvalue/components/key-value-header";
-import { DatastoreHeaderActionsSkeleton } from "@/common/components/datastore-connect-menu";
+import { DatastoreHeader } from "@/common/components/datastore-header";
+import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 import {
   isKeyValuePlanPage,
   keyValuePageLabelKey,
@@ -97,12 +97,14 @@ function RouteComponent() {
 
 /**
  * A Key Value instance's pages share this layout (w3/m649), as Render's do:
- * the header (name, status, plan badge, View docs and Connect, w3/m675), the
- * open page's heading, which is its sidebar entry's label, and an `<Outlet/>`
- * for the page. As on Render, Logs and Metrics draw no header at all
- * (w3/128, matching Postgres w3/117). The sidebar is DashboardSidebar's
- * KeyValueSidebar. The layout reads the instance once and hands it to its
- * pages through KeyValueDetailProvider.
+ * the header (KEY VALUE eyebrow, name, plan badge + Free-plan Upgrade link,
+ * View docs and Connect, Service ID row, and no status badge — w3/m675,
+ * w3/133), the open page's heading, which is its sidebar entry's label, and
+ * an `<Outlet/>` for the page. As on Render, status lives in Info's Details
+ * card, and Logs and Metrics draw no header at all (w3/128, matching Postgres
+ * w3/117). The sidebar is DashboardSidebar's KeyValueSidebar. The layout
+ * reads the instance once and hands it to its pages through
+ * KeyValueDetailProvider.
  */
 function KeyValueDetailLayout({
   routePending = false,
@@ -156,36 +158,20 @@ function KeyValueDetailLayout({
         data-route-skeleton={!keyValue ? "keyvalue-detail" : undefined}
       >
         {headerHidden ? null : (
-          <div
-            data-skeleton-region={!keyValue ? "resource-header" : undefined}
-            className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-4 sm:px-6"
-          >
-            {keyValue ? (
-              <div className="flex min-w-0 max-w-full items-center gap-2">
-                <h1 className="truncate text-xl font-semibold">
-                  {keyValue.name}
-                </h1>
-                <KeyValueStatusBadge keyValue={keyValue} />
-                <KeyValuePlanBadge keyValue={keyValue} />
-              </div>
-            ) : (
-              <div
-                data-skeleton-region="resource-title"
-                className="flex min-w-0 max-w-full items-center gap-2"
-              >
-                {/* The h1's text-xl line box is 28px (w4/m209); a badge is
-                    22px. */}
-                <Skeleton className="h-7 w-48" />
-                <Skeleton className="h-[22px] w-16 rounded-full" />
-                <Skeleton className="h-[22px] w-14 rounded-full" />
-              </div>
-            )}
-            {keyValue ? (
-              <KeyValueHeaderActions keyValue={keyValue} />
-            ) : (
-              <DatastoreHeaderActionsSkeleton />
-            )}
-          </div>
+          <DatastoreHeader
+            icon={KeyRound}
+            typeLabel={t("keyvalue.resourceType")}
+            id={keyValueId}
+            name={keyValue?.name}
+            cachedName={loaded?.name}
+            cachedFree={isFreeDatastorePlan(loaded?.plan)}
+            plan={keyValue ? <KeyValuePlanBadge keyValue={keyValue} /> : null}
+            actions={
+              keyValue ? <KeyValueHeaderActions keyValue={keyValue} /> : null
+            }
+            copySuccessText={t("keyvalue.copied")}
+            copyErrorText={t("keyvalue.copyError")}
+          />
         )}
 
         <PageScroll
@@ -227,9 +213,7 @@ function KeyValueDetailLayout({
 function headerHiddenOn(
   labelKey: ReturnType<typeof keyValuePageLabelKey>,
 ): boolean {
-  return (
-    labelKey === "keyvalue.navLogs" || labelKey === "keyvalue.navMetrics"
-  );
+  return labelKey === "keyvalue.navLogs" || labelKey === "keyvalue.navMetrics";
 }
 
 /**

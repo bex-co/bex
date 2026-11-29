@@ -1043,6 +1043,21 @@ const deCommon: Record<string, TranslationEntry> = {
     description:
       "Create page action bar: Submit waits only for the plan catalog to load (not the user's fault)",
   },
+  "common.datastoreServiceId": {
+    message: "Service-ID:",
+    description:
+      "A Postgres's or Key Value's header metadata label for its immutable resource id (Render's Service ID row, w3/133)",
+  },
+  "common.datastoreCopyServiceId": {
+    message: "Service-ID kopieren",
+    description:
+      "Accessible label for a Postgres's or Key Value's header Service ID copy button (w3/133)",
+  },
+  "common.datastoreUpgradeInstance": {
+    message: "Instanz upgraden",
+    description:
+      "Free-plan highlight link beside the plan badge in a Postgres's or Key Value's header (Render's Upgrade your instance, w3/133)",
+  },
   "common.datastoreViewDocs": {
     message: "Doku ansehen",
     description:

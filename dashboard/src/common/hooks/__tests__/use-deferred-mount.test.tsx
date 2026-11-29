@@ -80,4 +80,15 @@ describe("DeferredMount", () => {
     expect(await screen.findByText("insights")).toBeInTheDocument();
     window.location.hash = "";
   });
+
+  it("mounts when the location hash matches any alias in hashId", async () => {
+    window.location.hash = "#networking";
+    render(
+      <DeferredMount hashId={["access-control", "networking"]}>
+        <span>access control</span>
+      </DeferredMount>,
+    );
+    expect(await screen.findByText("access control")).toBeInTheDocument();
+    window.location.hash = "";
+  });
 });

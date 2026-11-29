@@ -165,12 +165,11 @@ Read from the same bundle and chunks as [postgres-dashboard.md § Header](postgr
 - Connect's rows are **Internal Redis URL**, **External Redis URL** and **Redis CLI Command**, with `render kv-cli <id>` as the command: the copy takes the resource's type name, `Redis`. Info's Connections card names the same values Internal Key Value URL, External Key Value URL and Valkey CLI Command.
 - The values are read once per visit to the instance's pages. The gate is `viewRedisConnectionInfo`.
 
-### What bex does (w3/m675)
+### What bex does (w3/m675, w3/133)
 
-- Info and Plan have the Postgres header ([postgres-dashboard.md § What bex does](postgres-dashboard.md#what-bex-does-w3m675)); Logs and Metrics have none, as on Render ([w3/128](../../.pm/w3/done/128.md)). The plan badge opens `/keyvalue/<id>/info#compute`, Info's plan card, and View docs opens https://bex.co/docs/platform/key-value.
+- Info and Plan have the shared datastore header ([postgres-dashboard.md § What bex does](postgres-dashboard.md#what-bex-does-w3m675-w3133)): the `KEY VALUE` eyebrow, the name, the plan badge (plus "Upgrade your instance" on a Free plan, both opening `/keyvalue/<id>/info#compute`), View docs (https://bex.co/docs/platform/key-value) and Connect, and the **Service ID** row (`red-…`) with its copy button, with no status badge. Logs and Metrics have none, as on Render ([w3/128](../../.pm/w3/done/128.md)).
 - Connect's rows are Render's Internal Redis URL, External Redis URL and Redis CLI Command, with `bex kv-cli <id>`. While the instance is private the External tab shows Render's note, linking Info's Networking card (`#networking`). The URLs come from the Info card's `keyValueConnectionInfo` query.
 
 ### Still apart
 
-- The eyebrow, the Service ID row, "Upgrade your instance" and the status badge, as for Postgres ([w3/133](../../.pm/w3/133.md)).
 - An external endpoint whose certificate is still issuing: Info's Connections card says so under the external URL, and Connect, like Render's, does not.

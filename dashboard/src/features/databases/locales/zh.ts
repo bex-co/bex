@@ -5,6 +5,11 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "数据库",
     description: "Managed Postgres resource type used in document titles",
   },
+  "databases.headerType": {
+    message: "PostgreSQL",
+    description:
+      "Small-caps resource type eyebrow above the database name in the header (Render's POSTGRESQL, w3/133)",
+  },
   // --- List page stat tiles ---
   "databases.statTotal": {
     message: "数据库总数",

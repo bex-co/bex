@@ -8,7 +8,7 @@ import { Route as LogsRoute } from "../keyvalue.$keyValueId.logs";
 import { Route as MetricsRoute } from "../keyvalue.$keyValueId.metrics";
 import { Route as PlanRoute } from "../keyvalue.$keyValueId.plan";
 import {
-  datastoreHeaderGeometry as headerGeometry,
+  datastoreDetailHeaderGeometry as headerGeometry,
   renderDatastorePendingFrame,
   renderKeyValuePages,
 } from "@/test/datastore-pages";
@@ -25,8 +25,9 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 
 const { card, kv, catalog } = vi.hoisted(() => ({
   card: (name: string) => () => <div data-card={name} />,
-  // Whether an IP rule admits external traffic (w3/m675).
-  kv: { public: false },
+  // Whether an IP rule admits external traffic (w3/m675), its plan (w3/133),
+  // and whether the cached instance is absent (cold pending frame).
+  kv: { public: false, plan: "starter", missing: false },
   catalog: { current: [] as { id: string; name: string }[] },
 }));
 
@@ -40,20 +41,22 @@ vi.mock("@/features/workspaces/hooks/use-adopt-resource-workspace", () => ({
 }));
 vi.mock("@/features/keyvalue/hooks/use-key-value", () => ({
   useKeyValue: (id: string) => ({
-    keyValue: {
-      id,
-      name: "sessions-cache",
-      ownerId: "tea-1",
-      status: "available",
-      plan: "starter",
-      version: "8",
-      createdAt: null,
-      externalHost: null,
-      public: kv.public,
-      suspended: false,
-      region: null,
-    },
-    loading: false,
+    keyValue: kv.missing
+      ? null
+      : {
+          id,
+          name: "sessions-cache",
+          ownerId: "tea-1",
+          status: "available",
+          plan: kv.plan,
+          version: "8",
+          createdAt: null,
+          externalHost: null,
+          public: kv.public,
+          suspended: false,
+          region: null,
+        },
+    loading: kv.missing,
     error: undefined,
     refetch: vi.fn(),
   }),
@@ -74,10 +77,6 @@ vi.mock("@/features/keyvalue/hooks/use-connection-info", () => ({
     externalConnectionString: "rediss://red-main:pw@red-main.kv.bex.co:6379",
     cliCommand: "valkey-cli --tls",
   }),
-}));
-vi.mock("@/features/keyvalue/components/key-value-status-badge", () => ({
-  // A stand-in badge, so the header keeps its ready items.
-  KeyValueStatusBadge: () => <span>Available</span>,
 }));
 vi.mock("@/features/keyvalue/components/key-value-metadata-card", () => ({
   KeyValueMetadataCard: card("details"),
@@ -137,6 +136,8 @@ const cards = () =>
 beforeEach(() => {
   document.body.innerHTML = "";
   kv.public = false;
+  kv.plan = "starter";
+  kv.missing = false;
   catalog.current = [];
 });
 
@@ -210,11 +211,13 @@ describe("a Key Value instance's pages (w3/m649)", () => {
   });
 });
 
-// w3/m675: every page's header is Render's: the name, the status, the plan
-// badge opening Info's plan card (Render's `/info#compute`), View docs and
-// Connect (docs/render-artifacts/key-value.md § Header). Logs and Metrics
-// have none (w3/128, below).
-describe("a Key Value instance's header (w3/m675)", () => {
+// w3/m675 + w3/133: every header-bearing page carries Render's header: the
+// KEY VALUE eyebrow, the name and plan badge opening Info's plan card
+// (Render's `/info#compute`), plus "Upgrade your instance" on Free, View docs
+// and Connect, the Service ID row with a copy button, and no status badge
+// (docs/render-artifacts/key-value.md § Header). Logs and Metrics have none
+// (w3/128, below).
+describe("a Key Value instance's header (w3/m675, w3/133)", () => {
   const PAGES = ["", "/info", "/plan"];
 
   it.each(PAGES)(
@@ -223,18 +226,55 @@ describe("a Key Value instance's header (w3/m675)", () => {
       catalog.current = [{ id: "starter", name: "Starter" }];
       await renderKeyValuePages(ROUTES, `/keyvalue/red-main${page}`);
 
-      await screen.findByRole("heading", { level: 1, name: "sessions-cache" });
-      expect(screen.getByRole("link", { name: "Starter" })).toHaveAttribute(
-        "href",
-        "/keyvalue/red-main/info#compute",
-      );
-      const docs = screen.getByRole("link", { name: "View docs" });
+      const heading = await screen.findByRole("heading", {
+        level: 1,
+        name: "sessions-cache",
+      });
+      const header = heading.closest<HTMLElement>(".border-b")!;
+      // Eyebrow, Service ID row and copy button.
+      expect(within(header).getByText("Key Value")).toBeVisible();
+      expect(within(header).getByText("Service ID:")).toBeVisible();
+      expect(within(header).getByText("red-main")).toBeVisible();
+      expect(
+        within(header).getByRole("button", { name: "Copy service ID" }),
+      ).toBeEnabled();
+      // Paid plan: badge links /info#compute, no "Upgrade your instance", no status badge.
+      expect(
+        within(header).getByRole("link", { name: "Starter" }),
+      ).toHaveAttribute("href", "/keyvalue/red-main/info#compute");
+      expect(
+        within(header).queryByRole("link", { name: "Upgrade your instance" }),
+      ).toBeNull();
+      expect(within(header).queryByText("Available")).toBeNull();
+      const docs = within(header).getByRole("link", { name: "View docs" });
       expect(docs).toHaveAttribute(
         "href",
         "https://bex.co/docs/platform/key-value",
       );
       expect(docs).toHaveAttribute("target", "_blank");
-      expect(screen.getByRole("button", { name: "Connect" })).toBeEnabled();
+      expect(
+        within(header).getByRole("button", { name: "Connect" }),
+      ).toBeEnabled();
+    },
+  );
+
+  it.each([
+    ["by plan id", "free", [{ id: "free", name: "Free" }]],
+    ["by catalogue name", "tier-0", [{ id: "tier-0", name: "Free" }]],
+  ])(
+    "adds 'Upgrade your instance' on a Free plan (%s), linking /info#compute",
+    async (_case, plan, types) => {
+      kv.plan = plan;
+      catalog.current = types;
+      await renderKeyValuePages(ROUTES, "/keyvalue/red-main/info");
+
+      const upgrade = await screen.findByRole("link", {
+        name: "Upgrade your instance",
+      });
+      expect(upgrade).toHaveAttribute(
+        "href",
+        "/keyvalue/red-main/info#compute",
+      );
     },
   );
 
@@ -293,26 +333,43 @@ describe("a Key Value instance's header (w3/m675)", () => {
     ).toBeDisabled();
   });
 
-  it("reserves the ready header's boxes while it is pending", async () => {
-    await renderKeyValuePages(ROUTES, "/keyvalue/red-main");
-    const ready = headerGeometry(
-      (await screen.findByRole("heading", { level: 1 })).closest(".border-b")!,
-    );
-    document.body.innerHTML = "";
+  it.each([
+    ["cold load", "starter", true],
+    ["cached paid instance", "starter", false],
+    ["cached Free instance", "free", false],
+  ])(
+    "reserves the ready header's rows and boxes while pending (%s)",
+    async (_case, plan, coldPending) => {
+      kv.plan = plan;
+      catalog.current = [
+        { id: plan, name: plan === "free" ? "Free" : "Starter" },
+      ];
+      await renderKeyValuePages(ROUTES, "/keyvalue/red-main");
+      const ready = headerGeometry(
+        (await screen.findByRole("heading", { level: 1 })).closest(
+          ".border-b",
+        )!,
+      );
+      document.body.innerHTML = "";
 
-    await renderDatastorePendingFrame("keyValue", "/keyvalue/red-main");
-    const pending = headerGeometry(
-      await waitFor(() => {
-        const header = document.querySelector(
-          '[data-skeleton-region="resource-header"]',
-        );
-        expect(header).not.toBeNull();
-        return header!;
-      }),
-    );
+      kv.missing = coldPending;
+      await renderDatastorePendingFrame("keyValue", "/keyvalue/red-main");
+      const pending = headerGeometry(
+        await waitFor(() => {
+          const header = document.querySelector(
+            '[data-skeleton-region="resource-header"]',
+          );
+          expect(header).not.toBeNull();
+          return header!;
+        }),
+      );
 
-    expect(pending).toEqual(ready);
-  });
+      expect(pending).toEqual(ready);
+      expect(ready.eyebrow.label).toBe("Key Value");
+      expect(ready.serviceId.text).toBe("Service ID:red-main");
+      expect(ready.serviceId.copySize).toBe("size-8");
+    },
+  );
 });
 
 // w3/128: Render's Key Value layout passes `hideResourceHeader` on its Logs
@@ -337,8 +394,9 @@ describe("a Key Value instance's Logs and Metrics pages (w3/128)", () => {
     });
     await waitFor(() => expect(cards()).toEqual(expected));
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.queryByText("Key Value")).toBeNull();
     expect(screen.queryByText("sessions-cache")).toBeNull();
-    expect(screen.queryByText("Available")).toBeNull();
+    expect(screen.queryByText("Service ID:")).toBeNull();
     expect(screen.queryByRole("link", { name: "Starter" })).toBeNull();
     expect(screen.queryByRole("link", { name: "View docs" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();

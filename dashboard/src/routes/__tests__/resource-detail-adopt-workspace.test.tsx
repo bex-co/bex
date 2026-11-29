@@ -88,9 +88,6 @@ vi.mock("@/features/keyvalue/hooks/use-key-value", () => ({
     refetch: vi.fn(),
   }),
 }));
-vi.mock("@/features/keyvalue/components/key-value-status-badge", () => ({
-  KeyValueStatusBadge: stub,
-}));
 
 // --- Postgres ---
 vi.mock("@/features/databases/hooks/use-database", () => ({
@@ -119,9 +116,6 @@ vi.mock("@/features/databases/hooks/use-database-lifecycle", () => ({
 }));
 vi.mock("@/features/databases/components/database-metadata-card", () => ({
   DatabaseMetadataCard: stub,
-}));
-vi.mock("@/features/databases/components/database-status-badge", () => ({
-  DatabaseStatusBadge: stub,
 }));
 vi.mock("@/features/databases/components/database-row-actions", () => ({
   DatabaseRowActions: stub,

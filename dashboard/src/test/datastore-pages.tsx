@@ -108,10 +108,10 @@ export function renderDatastorePendingFrame(
 }
 
 /**
- * What sets a datastore header's geometry, since jsdom has no layout: its
- * row's classes, how many items its title group holds, and each action's
- * container, label and box classes. A pending frame's reserved box counts as
- * its ready control's box (w3/m675).
+ * What sets a single-row resource header's geometry (e.g. Blueprint's), since
+ * jsdom has no layout: its row's classes, how many items its title group holds,
+ * and each action's container, label and box classes. A pending frame's
+ * reserved box counts as its ready control's box (w3/m675, w3/m677).
  */
 export function datastoreHeaderGeometry(header: Element) {
   const [title, actions] = [...header.children];
@@ -133,6 +133,54 @@ export function datastoreHeaderGeometry(header: Element) {
         label: box(child).textContent,
         classes: classes(box(child)),
       })),
+    },
+  };
+}
+
+/**
+ * What sets a datastore's three-row header geometry (eyebrow, name+plan+actions,
+ * Service ID row — w3/133), since jsdom has no layout. A pending frame's
+ * reserved box counts as its ready control's box.
+ */
+export function datastoreDetailHeaderGeometry(header: Element) {
+  const stack = header.firstElementChild!;
+  const [eyebrow, mainRow, serviceIdRow] = [...stack.children];
+  const [title, actions] = [...mainRow.children];
+  const box = (element: Element) =>
+    element.matches("[data-slot=button]")
+      ? element
+      : (element.querySelector("[data-slot=button], .invisible") ?? element);
+  const classes = (element: Element) =>
+    element.className
+      .split(" ")
+      .filter(
+        (name) =>
+          name && name !== "invisible" && name !== "text-muted-foreground",
+      )
+      .join(" ");
+  return {
+    wrapper: classes(header),
+    stack: classes(stack),
+    eyebrow: {
+      classes: classes(eyebrow),
+      label: eyebrow.textContent,
+    },
+    row: classes(mainRow),
+    titleClasses: classes(title),
+    titleItems: title.children.length,
+    actions: {
+      container: classes(actions),
+      boxes: [...actions.children].map((child) => ({
+        label: box(child).textContent,
+        classes: classes(box(child)),
+      })),
+    },
+    serviceId: {
+      classes: classes(serviceIdRow),
+      text: serviceIdRow.textContent,
+      copySize: serviceIdRow.lastElementChild?.className
+        .split(" ")
+        .find((c) => /^size-\d+$/.test(c)),
     },
   };
 }

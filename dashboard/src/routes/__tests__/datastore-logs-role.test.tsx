@@ -118,9 +118,6 @@ vi.mock("@/features/databases/hooks/use-database-lifecycle", () => ({
 vi.mock("@/features/databases/components/database-metadata-card", () => ({
   DatabaseMetadataCard: stub,
 }));
-vi.mock("@/features/databases/components/database-status-badge", () => ({
-  DatabaseStatusBadge: stub,
-}));
 vi.mock("@/features/databases/components/database-row-actions", () => ({
   DatabaseRowActions: stub,
 }));
@@ -153,9 +150,6 @@ vi.mock("@/features/keyvalue/hooks/use-key-value", () => ({
     error: undefined,
     refetch: vi.fn(),
   }),
-}));
-vi.mock("@/features/keyvalue/components/key-value-status-badge", () => ({
-  KeyValueStatusBadge: stub,
 }));
 
 const MOUNTS = [

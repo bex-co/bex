@@ -20,6 +20,9 @@ const SQLConsole = lazy(() =>
   })),
 );
 
+/** `#access-control` plus Render's `#networking` alias (w3/133). */
+const ACCESS_CONTROL_HASHES = ["access-control", "networking"] as const;
+
 /**
  * A Postgres database's Info page, at its bare URL and at `/info`, as on
  * Render (w3/m641, docs/render-artifacts/postgres-dashboard.md). Render's Info
@@ -57,7 +60,7 @@ export function DatabaseInfoPage() {
         />
       </section>
       <section id="access-control" className="scroll-mt-6">
-        <DeferredMount hashId="access-control" minHeight={240}>
+        <DeferredMount hashId={ACCESS_CONTROL_HASHES} minHeight={240}>
           <Suspense fallback={<CardSkeleton rows={3} />}>
             <AccessControlPanel
               database={database}
