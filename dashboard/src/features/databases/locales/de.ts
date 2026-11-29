@@ -439,6 +439,12 @@ const deDatabases: Record<string, TranslationEntry> = {
     description:
       "Version upgrade page: irreversible change — point-in-time recovery restarts at the upgrade",
   },
+  "databases.versionUpgradeChangeExtensions": {
+    message:
+      "Installierte Erweiterungen werden mit ALTER EXTENSION UPDATE aktualisiert.",
+    description:
+      "Version upgrade page: irreversible change — installed extensions are updated with ALTER EXTENSION UPDATE",
+  },
   "databases.versionUpgradeChangeNoDowngrade": {
     message: "Die Datenbank kann nicht zu PostgreSQL {version} zurückkehren.",
     description:

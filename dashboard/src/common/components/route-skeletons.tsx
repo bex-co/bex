@@ -4809,13 +4809,14 @@ export function DatabaseVersionUpgradeSkeleton({
                   <Skeleton className="h-5 w-72 max-w-full" />
                 </div>
                 {/* What the upgrade changes for good: its title and one line
-                    per change, wrapped on a phone. */}
+                    per change (PITR when backups are enabled, extension updates,
+                    and no downgrade), wrapped on a phone. */}
                 <Skeleton
                   className={cn(
                     "w-full rounded-lg",
                     backups
-                      ? "h-[8.5rem] sm:h-[5.75rem]"
-                      : "h-[5.5rem] sm:h-[4.375rem]",
+                      ? "h-[11rem] sm:h-[7.125rem]"
+                      : "h-[8rem] sm:h-[5.75rem]",
                   )}
                 />
                 <div>

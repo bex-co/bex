@@ -263,6 +263,7 @@ function UpgradeSteps({
           {database.backupsEnabled ? (
             <li>{t("databases.versionUpgradeChangePitr")}</li>
           ) : null}
+          <li>{t("databases.versionUpgradeChangeExtensions")}</li>
           <li>
             {t("databases.versionUpgradeChangeNoDowngrade", {
               version: database.version ?? "—",

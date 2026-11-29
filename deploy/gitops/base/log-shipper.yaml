@@ -696,29 +696,53 @@ spec:
                 // against one fixture file.
                 stage.json {
                   expressions = {
-                    cnpg_json      = "`true`",
-                    cnpg_record    = "logger == 'postgres' && msg == 'record' && type(record) == 'object'",
-                    pg_time        = "record.log_time",
-                    pg_pid         = "record.process_id",
-                    pg_severity    = "record.error_severity",
-                    pg_message     = "record.message",
-                    pg_detail      = "record.detail",
-                    pg_hint        = "record.hint",
-                    upgrade_logger = "logger",
-                    upgrade_msg    = "msg",
-                    upgrade_level  = "level",
+                    cnpg_json        = "`true`",
+                    cnpg_record      = "logger == 'postgres' && msg == 'record' && type(record) == 'object'",
+                    cnpg_ext_upgrade = "logger == 'extension-upgrade' && type(msg) == 'string' && msg != ''",
+                    pg_time          = "record.log_time",
+                    pg_pid           = "record.process_id",
+                    pg_severity      = "record.error_severity",
+                    pg_message       = "record.message",
+                    pg_detail        = "record.detail",
+                    pg_hint          = "record.hint",
+                    upgrade_logger   = "logger",
+                    upgrade_msg      = "msg",
+                    upgrade_level    = "level",
                   }
                 }
                 stage.labels {
                   values = {
-                    cnpg_json   = "",
-                    cnpg_record = "",
+                    cnpg_json        = "",
+                    cnpg_record      = "",
+                    cnpg_ext_upgrade = "",
                   }
                 }
                 stage.match {
-                  selector            = "{container=\"postgres\", cnpg_json=\"true\", cnpg_record!=\"true\"}"
+                  selector            = "{container=\"postgres\", cnpg_json=\"true\", cnpg_record!=\"true\", cnpg_ext_upgrade!=\"true\"}"
                   action              = "drop"
                   drop_counter_reason = "cnpg_instance_manager"
+                }
+                // Post-upgrade extension updates run in the primary's postgres
+                // container once the upgraded server starts (deploy/cnpg-operator
+                // patch 0002, w3/m724). Keep their dedicated logger in the same
+                // `<logger>: <msg>` shape as the upgrade Job's lines while
+                // continuing to drop ordinary instance-manager chatter.
+                stage.match {
+                  selector = "{container=\"postgres\", cnpg_ext_upgrade=\"true\"}"
+                  stage.template {
+                    source   = "ext_upgrade_line"
+                    template = "extension-upgrade: {{ "{{" }} or .upgrade_msg \"\" {{ "}}" }}"
+                  }
+                  stage.template {
+                    source   = "level"
+                    template = "{{ "{{" }} $l := or .upgrade_level \"\" {{ "}}" }}{{ "{{" }} if eq $l \"error\" {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warning\") (eq $l \"warn\") {{ "}}" }}warning{{ "{{" }} else if eq $l \"debug\" {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}info{{ "{{" }} end {{ "}}" }}"
+                  }
+                  stage.labels {
+                    values = { level = "level" }
+                  }
+                  stage.output {
+                    source = "ext_upgrade_line"
+                  }
                 }
                 // The upgrade Job's instance manager is the upgrade's own
                 // story (initdb, pg_upgrade's checks and why one failed), so
@@ -759,7 +783,7 @@ spec:
                   }
                 }
                 stage.label_drop {
-                  values = ["cnpg_json", "cnpg_record"]
+                  values = ["cnpg_json", "cnpg_record", "cnpg_ext_upgrade"]
                 }
 
                 stage.static_labels {

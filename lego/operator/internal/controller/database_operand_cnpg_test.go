@@ -37,9 +37,10 @@ import (
 
 // qualificationCNPGImage is the CloudNativePG operator production runs: bex's
 // build of 1.30.1, whose instance manager keeps an extension whose library the
-// cluster preloads (deploy/cnpg-operator, w21/m606). It must equal
+// cluster preloads (0001, w21/m606) and updates installed extensions after
+// major upgrades (0002, w3/m724). It must equal
 // deploy/gitops/base/cnpg-operator.yaml's pin.
-const qualificationCNPGImage = "ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.1-07557237b85d3984fdf38665f8310288fb166596@sha256:5f8658442ad6979fb2c9060e3889dd5e54b13f4107d65243c67c79d9f88daa85"
+const qualificationCNPGImage = "ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.2-59fb2141f56a5225dcb7c610cc1c355c516db7df@sha256:7bd6714706048080135b75dea6b020618763414a9670d56b3f393f8fb952059f"
 
 // upstreamCNPGImage is the release that build patches, its runtime base. The
 // matrix accepts it only to show what the patch changes: on it, the owner's

@@ -433,6 +433,12 @@ const jaDatabases: Record<string, TranslationEntry> = {
     description:
       "Version upgrade page: irreversible change — point-in-time recovery restarts at the upgrade",
   },
+  "databases.versionUpgradeChangeExtensions": {
+    message:
+      "インストール済みの拡張機能は ALTER EXTENSION UPDATE で更新されます。",
+    description:
+      "Version upgrade page: irreversible change — installed extensions are updated with ALTER EXTENSION UPDATE",
+  },
   "databases.versionUpgradeChangeNoDowngrade": {
     message: "データベースを PostgreSQL {version} に戻すことはできません。",
     description:

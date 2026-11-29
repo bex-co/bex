@@ -441,3 +441,34 @@ func TestCollectUnwrapsPostgresOnly(t *testing.T) {
 		t.Errorf("key value entries = %+v, %v; want all lines untouched", kv, err)
 	}
 }
+
+// w3/m724: post-upgrade extension updates run in the primary postgres container
+// under logger=extension-upgrade; Collect keeps their formatted progress and
+// actionable error lines with accurate levels while continuing to drop ordinary
+// CNPG instance-manager JSON.
+func TestCollectKeepsPostUpgradeExtensionLines(t *testing.T) {
+	stream := "2026-11-29T10:00:00Z {\"level\":\"info\",\"logger\":\"instance-manager\",\"msg\":\"Starting EventSource\"}\n" +
+		"2026-11-29T10:00:01Z {\"level\":\"info\",\"logger\":\"extension-upgrade\",\"msg\":\"Updated extension \\\"pg_stat_statements\\\" in database \\\"app\\\" from 1.10 to 1.12\"}\n" +
+		"2026-11-29T10:00:02Z {\"level\":\"error\",\"logger\":\"extension-upgrade\",\"msg\":\"Could not update extension \\\"pg_stat_statements\\\" in database \\\"extra_db\\\" from 1.10 to 1.12: cannot drop view pg_stat_statements\"}\n" +
+		"2026-11-29T10:00:03Z {\"level\":\"warning\",\"logger\":\"extension-upgrade\",\"msg\":\"Could not connect to database \\\"app\\\"\"}\n"
+	source := func(context.Context, string, string, string, int64) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(stream)), nil
+	}
+	got, err := Collect(context.Background(), Instance{Name: "dpg-x", Kind: KindPostgres, Pods: []string{"dpg-x-1"}, PodLogs: source}, Query{Limit: 10})
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %d entries (%+v); want 3 extension-upgrade entries", len(got), got)
+	}
+	want := []struct{ msg, level string }{
+		{`extension-upgrade: Updated extension "pg_stat_statements" in database "app" from 1.10 to 1.12`, "info"},
+		{`extension-upgrade: Could not update extension "pg_stat_statements" in database "extra_db" from 1.10 to 1.12: cannot drop view pg_stat_statements`, "error"},
+		{`extension-upgrade: Could not connect to database "app"`, "warning"},
+	}
+	for i, w := range want {
+		if got[i].Message != w.msg || got[i].Labels["level"] != w.level {
+			t.Errorf("entry[%d] = (%q, level=%q); want (%q, level=%q)", i, got[i].Message, got[i].Labels["level"], w.msg, w.level)
+		}
+	}
+}

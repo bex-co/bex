@@ -157,6 +157,32 @@
     {
       "name": "bare null",
       "line": "null"
+    },
+    {
+      "name": "post-upgrade extension updated (w3/m724)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-11-29T10:00:01Z\",\"logger\":\"extension-upgrade\",\"msg\":\"Updated extension \\\"pg_stat_statements\\\" in database \\\"app\\\" from 1.10 to 1.12\",\"database\":\"app\",\"extension\":\"pg_stat_statements\",\"fromVersion\":\"1.10\",\"toVersion\":\"1.12\",\"logging_pod\":\"dpg-test-1\"}",
+      "message": "extension-upgrade: Updated extension \"pg_stat_statements\" in database \"app\" from 1.10 to 1.12",
+      "level": "info"
+    },
+    {
+      "name": "post-upgrade extension failure with actionable PostgreSQL error (w3/m724)",
+      "line": "{\"level\":\"error\",\"ts\":\"2026-11-29T10:00:02Z\",\"logger\":\"extension-upgrade\",\"msg\":\"Could not update extension \\\"postgis\\\" in database \\\"app\\\" from 3.4.0 to 3.5.0: cannot drop function legacy_fn() because other objects depend on it; detail: view public.user_summary depends on function legacy_fn(). Resolve the issue and run ALTER EXTENSION \\\"postgis\\\" UPDATE.\",\"error\":\"ERROR: cannot drop function legacy_fn()\",\"database\":\"app\",\"extension\":\"postgis\",\"logging_pod\":\"dpg-test-1\"}",
+      "message": "extension-upgrade: Could not update extension \"postgis\" in database \"app\" from 3.4.0 to 3.5.0: cannot drop function legacy_fn() because other objects depend on it; detail: view public.user_summary depends on function legacy_fn(). Resolve the issue and run ALTER EXTENSION \"postgis\" UPDATE.",
+      "level": "error"
+    },
+    {
+      "name": "post-upgrade extension database access warning (w3/m724)",
+      "line": "{\"level\":\"warning\",\"ts\":\"2026-11-29T10:00:03Z\",\"logger\":\"extension-upgrade\",\"msg\":\"Could not connect to database \\\"app\\\" to update installed extensions after major upgrade: connection refused\",\"database\":\"app\",\"logging_pod\":\"dpg-test-1\"}",
+      "message": "extension-upgrade: Could not connect to database \"app\" to update installed extensions after major upgrade: connection refused",
+      "level": "warning"
+    },
+    {
+      "name": "extension-upgrade empty msg dropped (w3/m724)",
+      "line": "{\"level\":\"info\",\"logger\":\"extension-upgrade\",\"msg\":\"\"}"
+    },
+    {
+      "name": "extension-upgrade non-string msg dropped (w3/m724)",
+      "line": "{\"level\":\"info\",\"logger\":\"extension-upgrade\",\"msg\":42}"
     }
   ],
   "keyvalue": [

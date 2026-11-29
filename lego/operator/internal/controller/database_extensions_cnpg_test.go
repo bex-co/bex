@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -223,4 +224,228 @@ func waitFor(t *testing.T, timeout time.Duration, what string, done func() bool)
 		}
 	}
 	t.Fatalf("timed out waiting for %s", what)
+}
+
+// TestMajorUpgradeUpdatesExtensionsOnCNPG is w3/m724's real-CloudNativePG
+// major-upgrade proof: on a cluster running bex's patched CNPG operator
+// (cnpg-1.30.1-bex.2), an in-place PG 16 -> PG 18 upgrade automatically runs
+// ALTER EXTENSION ... UPDATE as superuser across every accessible database
+// (updating pg_stat_statements from 1.10 to 1.12 in the application database,
+// an extra user-created database, postgres, and template1), consumes
+// $PGDATA/update_extensions.sql, replaces the major-upgrade Job's unreachable
+// PGDATA instruction, and logs actionable per-extension errors under
+// logger="extension-upgrade" when an extension is blocked by a dependent view
+// while continuing to update other extensions and keeping the cluster healthy.
+func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
+	kubeconfig := os.Getenv("BEX_CNPG_KUBECONFIG")
+	if kubeconfig == "" {
+		t.Skip("set BEX_CNPG_KUBECONFIG to a cluster running CloudNativePG")
+	}
+	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl, err := client.New(cfg, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyCNPGOperandController(t, cl, cfg.Host)
+
+	ctx := context.Background()
+	const dbname, owner = "orders_prod", "orders_app"
+	ns, asOwner := startCNPGDatabase(t, cl, kubeconfig, "bex-upgrade-ext", "16", dbname, owner, nil)
+	databases := []string{dbname, "extra_db", "postgres", "template1"}
+
+	if out, err := asOwner("CREATE TABLE upgrade_probe (id int primary key, note text); INSERT INTO upgrade_probe VALUES (1, 'm724-ok'); CREATE DATABASE extra_db;"); err != nil {
+		t.Fatalf("seed PG 16 database: %v %s", err, out)
+	}
+	for _, db := range databases {
+		ver, err := execCNPGSuperuserSQL(kubeconfig, ns, db, "SELECT installed_version FROM pg_catalog.pg_available_extensions WHERE name = 'pg_stat_statements'")
+		if err != nil || ver != "1.10" {
+			t.Fatalf("before upgrade: %s pg_stat_statements = %q (%v), want 1.10", db, ver, err)
+		}
+	}
+
+	upgradeLogs := runCNPGMajorUpgrade16To18(t, ctx, cl, kubeconfig, ns, dbname, owner)
+	verifyPostUpgradeExtensionsOnCNPG(t, kubeconfig, ns, databases, asOwner, upgradeLogs)
+	verifyPostUpgradeExtensionFailureOnCNPG(t, ctx, cl, kubeconfig, ns)
+}
+
+func execCNPGSuperuserSQL(kubeconfig, ns, db, sql string) (string, error) {
+	cmd := exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", "-i", "pg-1", "-c", "postgres", "--",
+		"psql", "-X", "-v", "ON_ERROR_STOP=1", "-At", "-d", db)
+	cmd.Stdin = strings.NewReader(sql)
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func waitForUpdateExtensionsScriptConsumed(t *testing.T, kubeconfig, ns, what string) {
+	t.Helper()
+	waitFor(t, 2*time.Minute, what, func() bool {
+		cmd := exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", "pg-1", "-c", "postgres", "--",
+			"sh", "-c", "test ! -e /var/lib/postgresql/data/pgdata/update_extensions.sql")
+		return cmd.Run() == nil
+	})
+}
+
+func readCNPGPrimaryLogs(t *testing.T, kubeconfig, ns string) string {
+	t.Helper()
+	out, err := exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "logs", "pg-1", "-c", "postgres").CombinedOutput()
+	if err != nil {
+		t.Fatalf("read pg-1 logs: %v %s", err, out)
+	}
+	return string(out)
+}
+
+func extensionUpgradeLogMessages(logs, level string) []string {
+	var msgs []string
+	for line := range strings.SplitSeq(logs, "\n") {
+		var entry map[string]any
+		if json.Unmarshal([]byte(line), &entry) == nil && entry["logger"] == "extension-upgrade" && entry["level"] == level {
+			if msg, ok := entry["msg"].(string); ok {
+				msgs = append(msgs, msg)
+			}
+		}
+	}
+	return msgs
+}
+
+func runCNPGMajorUpgrade16To18(t *testing.T, ctx context.Context, cl client.Client, kubeconfig, ns, dbname, owner string) string {
+	t.Helper()
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: "pg"}, cluster); err != nil {
+		t.Fatal(err)
+	}
+	plan, _ := resolvePlan(appv1alpha1.DatabaseSpec{})
+	pendingSpec := cnpgClusterSpec(clusterParams{
+		plan: plan, storageGB: 1, version: "18", runningVersion: "16", dataVersion: "16",
+		dbname: dbname, owner: owner, namespace: ns,
+	})
+	delete(pendingSpec["storage"].(map[string]any), "storageClass")
+	if err := projectUnstructuredSpec(cluster, pendingSpec); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Update(ctx, cluster); err != nil {
+		t.Fatal(err)
+	}
+
+	var upgradeLogs string
+	waitFor(t, 10*time.Minute, "CNPG to complete PG 16 -> 18 major upgrade", func() bool {
+		var pods corev1.PodList
+		if err := cl.List(ctx, &pods, client.InNamespace(ns)); err == nil {
+			for _, p := range pods.Items {
+				if strings.Contains(p.Name, "major-upgrade") {
+					if out, err := exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "logs", p.Name, "-c", "major-upgrade").CombinedOutput(); err == nil && len(out) > 0 {
+						upgradeLogs = string(out)
+					}
+				}
+			}
+		}
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: "pg"}, cluster); err != nil {
+			return false
+		}
+		major, _, _ := unstructured.NestedInt64(cluster.Object, "status", "pgDataImageInfo", "majorVersion")
+		ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+		phase, _, _ := unstructured.NestedString(cluster.Object, "status", "phase")
+		return major == 18 && ready == 1 && phase == "Cluster in healthy state"
+	})
+	return upgradeLogs
+}
+
+func verifyPostUpgradeExtensionsOnCNPG(t *testing.T, kubeconfig, ns string, databases []string, asOwner func(string) (string, error), upgradeLogs string) {
+	t.Helper()
+	waitForUpdateExtensionsScriptConsumed(t, kubeconfig, ns, "primary instance manager to consume update_extensions.sql")
+
+	if out, err := asOwner("SELECT current_setting('server_version_num'), (SELECT note FROM upgrade_probe WHERE id = 1)"); err != nil || out != "180007|m724-ok" {
+		t.Fatalf("after upgrade: version/data = %q (%v), want 180007|m724-ok", out, err)
+	}
+	for _, db := range databases {
+		out, err := execCNPGSuperuserSQL(kubeconfig, ns, db, "SELECT installed_version || '|' || default_version FROM pg_catalog.pg_available_extensions WHERE name = 'pg_stat_statements'")
+		if err != nil || out != "1.12|1.12" {
+			t.Fatalf("after upgrade: %s pg_stat_statements = %q (%v), want 1.12|1.12", db, out, err)
+		}
+		lagging, err := execCNPGSuperuserSQL(kubeconfig, ns, db, "SELECT count(*) FROM pg_catalog.pg_available_extensions WHERE installed_version IS NOT NULL AND default_version IS NOT NULL AND installed_version <> default_version")
+		if err != nil || lagging != "0" {
+			t.Fatalf("after upgrade: %s lagging extensions = %q (%v), want 0", db, lagging, err)
+		}
+	}
+
+	if !strings.Contains(upgradeLogs, "Installed extensions will be updated automatically once the upgraded server starts.") {
+		t.Fatalf("major-upgrade logs missing automatic update notice:\n%s", upgradeLogs)
+	}
+	if strings.Contains(upgradeLogs, "pg_upgrade emitted update_extensions.sql in PGDATA on the primary") {
+		t.Fatalf("major-upgrade logs still tell user to run update_extensions.sql in PGDATA:\n%s", upgradeLogs)
+	}
+
+	infoLines := extensionUpgradeLogMessages(readCNPGPrimaryLogs(t, kubeconfig, ns), "info")
+	for _, db := range databases {
+		want := fmt.Sprintf("Updated extension %q in database %q from 1.10 to 1.12", "pg_stat_statements", db)
+		if !slices.Contains(infoLines, want) {
+			t.Fatalf("primary extension-upgrade info logs missing %q; got %v", want, infoLines)
+		}
+	}
+	t.Logf("PG 16 -> 18 extension-upgrade info lines (%d): %v", len(infoLines), infoLines)
+}
+
+func verifyPostUpgradeExtensionFailureOnCNPG(t *testing.T, ctx context.Context, cl client.Client, kubeconfig, ns string) {
+	t.Helper()
+	if out, err := execCNPGSuperuserSQL(kubeconfig, ns, "extra_db", `
+		DROP EXTENSION pg_stat_statements;
+		CREATE EXTENSION pg_stat_statements VERSION '1.10';
+		CREATE VIEW public.blocking_ext_view AS SELECT query FROM pg_stat_statements;
+		CREATE EXTENSION pg_trgm VERSION '1.5';
+	`); err != nil {
+		t.Fatalf("seed failure-path extensions in extra_db: %v %s", err, out)
+	}
+	if out, err := exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", "pg-1", "-c", "postgres", "--",
+		"sh", "-c", ": > /var/lib/postgresql/data/pgdata/update_extensions.sql").CombinedOutput(); err != nil {
+		t.Fatalf("create update_extensions.sql trigger: %v %s", err, out)
+	}
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: "pg"}, cluster); err != nil {
+		t.Fatal(err)
+	}
+	ann := cluster.GetAnnotations()
+	if ann == nil {
+		ann = map[string]string{}
+	}
+	ann["bex.co/m724-reconcile"] = "1"
+	cluster.SetAnnotations(ann)
+	if err := cl.Update(ctx, cluster); err != nil {
+		t.Fatal(err)
+	}
+
+	waitForUpdateExtensionsScriptConsumed(t, kubeconfig, ns, "primary instance manager to process failure-path update_extensions.sql")
+
+	if ver, err := execCNPGSuperuserSQL(kubeconfig, ns, "extra_db", "SELECT installed_version FROM pg_catalog.pg_available_extensions WHERE name = 'pg_trgm'"); err != nil || ver != "1.6" {
+		t.Fatalf("failure path: extra_db pg_trgm = %q (%v), want 1.6 (sibling extension must still update)", ver, err)
+	}
+	if ver, err := execCNPGSuperuserSQL(kubeconfig, ns, "extra_db", "SELECT installed_version FROM pg_catalog.pg_available_extensions WHERE name = 'pg_stat_statements'"); err != nil || ver != "1.10" {
+		t.Fatalf("failure path: extra_db pg_stat_statements = %q (%v), want 1.10", ver, err)
+	}
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: "pg"}, cluster); err != nil {
+		t.Fatal(err)
+	}
+	if ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances"); ready != 1 {
+		t.Fatalf("failure path: cluster readyInstances = %d, want 1", ready)
+	}
+
+	primaryLogs := readCNPGPrimaryLogs(t, kubeconfig, ns)
+	errorLines := extensionUpgradeLogMessages(primaryLogs, "error")
+	if len(errorLines) == 0 {
+		t.Fatalf("failure path: expected an extension-upgrade error log line; full logs:\n%s", primaryLogs)
+	}
+	errMsg := errorLines[len(errorLines)-1]
+	for _, want := range []string{
+		`Could not update extension "pg_stat_statements" in database "extra_db" from 1.10 to 1.12`,
+		`blocking_ext_view`,
+		`ALTER EXTENSION "pg_stat_statements" UPDATE`,
+	} {
+		if !strings.Contains(errMsg, want) {
+			t.Errorf("failure-path error log %q missing %q", errMsg, want)
+		}
+	}
+	t.Logf("failure-path extension-upgrade error line: %s", errMsg)
 }

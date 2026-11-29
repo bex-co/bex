@@ -422,6 +422,11 @@ const zhDatabases: Record<string, TranslationEntry> = {
     description:
       "Version upgrade page: irreversible change — point-in-time recovery restarts at the upgrade",
   },
+  "databases.versionUpgradeChangeExtensions": {
+    message: "已安装的扩展将通过 ALTER EXTENSION UPDATE 更新。",
+    description:
+      "Version upgrade page: irreversible change — installed extensions are updated with ALTER EXTENSION UPDATE",
+  },
   "databases.versionUpgradeChangeNoDowngrade": {
     message: "数据库无法退回到 PostgreSQL {version}。",
     description:

@@ -237,16 +237,26 @@ func (in Instance) parseLine(pod, line string) (Entry, bool) {
 // CNPGLine unwraps one line of a CNPG postgres container (w8/030), by the
 // allow-list the log shipper's type=postgres pipeline applies (w5/m122; one
 // fixture file tests both). That container's PID 1 is CNPG's instance
-// manager: it logs its own JSON and re-emits PostgreSQL's csvlog as
-// logger=postgres msg=record with the line under record. A record becomes
-// PostgreSQL's own stderr shape with its severity as the level; a line that is
-// not a JSON object passes unchanged; any other JSON is the manager's and is
-// dropped (keep=false). It reads the line as the shipper's JSON stage does:
-// exact keys, any value types.
+// manager: it logs its own JSON, re-emits PostgreSQL's csvlog as
+// logger=postgres msg=record with the line under record, and logs post-upgrade
+// extension updates under logger=extension-upgrade (w3/m724). A record becomes
+// PostgreSQL's own stderr shape with its severity as the level; an
+// extension-upgrade entry with a non-empty string msg is formatted as
+// "extension-upgrade: <msg>" with CNPG's level; a line that is not a JSON
+// object passes unchanged; any other JSON is the manager's and is dropped
+// (keep=false). It reads the line as the shipper's JSON stage does: exact
+// keys, any value types.
 func CNPGLine(line string) (message, level string, keep bool) {
 	var entry map[string]any
 	if json.Unmarshal([]byte(line), &entry) != nil {
 		return line, "", true
+	}
+	if entry["logger"] == "extension-upgrade" {
+		msg, ok := entry["msg"].(string)
+		if !ok || msg == "" {
+			return "", "", false
+		}
+		return "extension-upgrade: " + msg, cnpgManagerLevel(field(entry["level"])), true
 	}
 	record, isRecord := entry["record"].(map[string]any)
 	if entry["logger"] != "postgres" || entry["msg"] != "record" || !isRecord {
@@ -261,6 +271,21 @@ func CNPGLine(line string) (message, level string, keep bool) {
 		message += " HINT:  " + hint
 	}
 	return message, postgresLevel(severity), true
+}
+
+// cnpgManagerLevel maps a CNPG instance-manager JSON level onto the shipper's
+// level vocabulary, matching the database_logs pipeline's template.
+func cnpgManagerLevel(level string) string {
+	switch level {
+	case "error":
+		return "error"
+	case "warning", "warn":
+		return "warning"
+	case "debug":
+		return "debug"
+	default:
+		return "info"
+	}
 }
 
 // field renders one record value as the shipper's template does: absent or

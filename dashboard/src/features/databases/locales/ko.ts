@@ -429,6 +429,12 @@ const koDatabases: Record<string, TranslationEntry> = {
     description:
       "Version upgrade page: irreversible change — point-in-time recovery restarts at the upgrade",
   },
+  "databases.versionUpgradeChangeExtensions": {
+    message:
+      "설치된 확장 프로그램은 ALTER EXTENSION UPDATE로 업데이트됩니다.",
+    description:
+      "Version upgrade page: irreversible change — installed extensions are updated with ALTER EXTENSION UPDATE",
+  },
   "databases.versionUpgradeChangeNoDowngrade": {
     message: "데이터베이스를 PostgreSQL {version}(으)로 되돌릴 수 없습니다.",
     description:

@@ -1,20 +1,20 @@
 # w3 · m724 — In-place Postgres major upgrades update installed extensions with `ALTER EXTENSION … UPDATE` and log actionable failures, as on Render
 
-**Worker:** worker3 **Goal:** after a successful in-place Postgres major-version upgrade, every installed extension the target major can update is updated as superuser (`ALTER EXTENSION … UPDATE`), any extension that cannot be updated produces an actionable run-log line naming the extension and reason, and the guided `/version-upgrade` page and ADR018/ADR009/ADR092 record it, matching Render. **Status:** todo (t001 done)
+**Worker:** worker3 **Goal:** after a successful in-place Postgres major-version upgrade, every installed extension the target major can update is updated as superuser (`ALTER EXTENSION … UPDATE`), any extension that cannot be updated produces an actionable run-log line naming the extension and reason, and the guided `/version-upgrade` page and ADR018/ADR009/ADR092 record it, matching Render. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Patch CloudNativePG's instance manager to update installed extensions after a major upgrade and log actionable per-extension failures (`0002` + unit tests) — **DONE** | 1h | — |
-| [t002](t002.md) | Wire post-upgrade extension-update log lines through Alloy (`log-shipper.yaml`) and backend direct-pod reads (`datastorelogs`) with shared fixture parity | 45m | t001 |
-| [t003](t003.md) | Publish, qualify on kind, and adopt the updated CloudNativePG operator build (`cnpg-operator.yaml`, `gitops-validate.sh`, qualification suite) | 1h | t001 |
-| [t004](t004.md) | Update the guided `/version-upgrade` page's irreversible-changes list (8 locales) and docs (ADR018, ADR009, ADR092, `postgres-version-upgrade.md`) | 45m | t001 |
-| [t005](t005.md) | Local cluster end-to-end proof: PG 16 → 18 updates `pg_stat_statements` to 18's default and surfaces actionable logs when an extension fails to update | 1h | t002, t003 |
-| [t006](t006.md) | Render parity — verify SQL, upgrade logs, dashboard guided page, and API/MCP surfaces against Render's contract | 30m | t004, t005 |
-| [t007](t007.md) | Simplify | 25m | t006 |
-| [t008](t008.md) | Test coverage | 35m | t006 |
-| [t009](t009.md) | Closeout | 15m | t007, t008 |
+| [t002](done/t002.md) | Wire post-upgrade extension-update log lines through Alloy (`log-shipper.yaml`) and backend direct-pod reads (`datastorelogs`) with shared fixture parity — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | Publish, qualify on kind, and adopt the updated CloudNativePG operator build (`cnpg-operator.yaml`, `gitops-validate.sh`, qualification suite) — **DONE** | 1h | t001 |
+| [t004](done/t004.md) | Update the guided `/version-upgrade` page's irreversible-changes list (8 locales) and docs (ADR018, ADR009, ADR092, `postgres-version-upgrade.md`) — **DONE** | 45m | t001 |
+| [t005](done/t005.md) | Local cluster end-to-end proof: PG 16 → 18 updates `pg_stat_statements` to 18's default and surfaces actionable logs when an extension fails to update — **DONE** | 1h | t002, t003 |
+| [t006](done/t006.md) | Render parity — verify SQL, upgrade logs, dashboard guided page, and API/MCP surfaces against Render's contract — **DONE** | 30m | t004, t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 25m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 35m | t006 |
+| [t009](done/t009.md) | Closeout — **DONE** | 15m | t007, t008 |
 
 ## Definition of done
 
@@ -26,8 +26,8 @@
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w3/151](../done/151.md) on 2026-11-29 by `/loopx w3`, originally found by [w3/m676](../done/m676/README.md) t007's production walk on 2026-11-27 (pin `546d61ac7343`, `bex-canary`, a paid 16 clone upgraded to 18.7, disposable: `pg_stat_statements` stayed at 1.10 where 18's default is 1.12, and the guided page's logs ended asking the user to run `update_extensions.sql` in PGDATA).
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). Render's guided upgrade page (`docs/render-artifacts/postgres-version-upgrade.md`) lists "each extension updated with `ALTER EXTENSION UPDATE`" among its upgrade changes, and ADR018 has no user sign-off to diverge.
+- **Source:** promoted from inbox note [w3/151](../151.md) on 2026-11-29 by `/loopx w3`, originally found by [w3/m676](../m676/README.md) t007's production walk on 2026-11-27 (pin `546d61ac7343`, `bex-canary`, a paid 16 clone upgraded to 18.7, disposable: `pg_stat_statements` stayed at 1.10 where 18's default is 1.12, and the guided page's logs ended asking the user to run `update_extensions.sql` in PGDATA).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). Render's guided upgrade page (`docs/render-artifacts/postgres-version-upgrade.md`) lists "each extension updated with `ALTER EXTENSION UPDATE`" among its upgrade changes, and ADR018 has no user sign-off to diverge.
 - **Expected outcome:** in-place Postgres major upgrades leave installed extensions on the target major's versions automatically as on Render, replace unreachable PGDATA instructions with real extension-update execution and actionable error logs, and align the guided page and parity ledger.
 - **Why now:** w3/m676 shipped the guided upgrade page and w3/m702 made every source major 13–17 upgrade to 18 cleanly, leaving extension updates as the remaining unsigned divergence observed in production. Triage confirmed `lego/operator` is DB-free (no `pgx`/`database/sql`, no `pods/exec`, no `enableSuperuserAccess`), whereas production already runs bex's patched CloudNativePG 1.30.1 image (`deploy/cnpg-operator/`, `w21/m606`), whose instance manager runs inside the primary pod as superuser with PGDATA access; updating it plus wiring Alloy (`deploy/gitops/base/log-shipper.yaml`), `datastorelogs`, dashboard locales, and a live local 16 → 18 proof spans ~6h across multiple tasks and belongs in a milestone.
 - **Render parity task included:** touches user-facing upgrade logs, post-upgrade SQL extension state, and the dashboard's `/version-upgrade` guided page across eight locales.

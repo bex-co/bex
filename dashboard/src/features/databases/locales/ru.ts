@@ -433,6 +433,12 @@ const ruDatabases: Record<string, TranslationEntry> = {
     description:
       "Version upgrade page: irreversible change — point-in-time recovery restarts at the upgrade",
   },
+  "databases.versionUpgradeChangeExtensions": {
+    message:
+      "Установленные расширения обновляются с помощью ALTER EXTENSION UPDATE.",
+    description:
+      "Version upgrade page: irreversible change — installed extensions are updated with ALTER EXTENSION UPDATE",
+  },
   "databases.versionUpgradeChangeNoDowngrade": {
     message: "Вернуть базу данных на PostgreSQL {version} будет нельзя.",
     description:

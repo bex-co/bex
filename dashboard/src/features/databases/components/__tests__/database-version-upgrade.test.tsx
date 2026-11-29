@@ -208,9 +208,14 @@ describe("the guided version-upgrade page", () => {
       "href",
       "https://www.postgresql.org/docs/18/release-18.html",
     );
-    // What the upgrade changes for good: PITR restarts, and no way back.
+    // What the upgrade changes for good: PITR restarts, extensions update, and no way back.
     expect(
       screen.getByText(/Point-in-Time Recovery starts again from the upgrade/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Installed extensions are updated with ALTER EXTENSION UPDATE.",
+      ),
     ).toBeVisible();
     expect(
       screen.getByText("The database can't return to PostgreSQL 16."),
@@ -225,6 +230,11 @@ describe("the guided version-upgrade page", () => {
     expect(
       screen.queryByText(/Point-in-Time Recovery starts again/),
     ).toBeNull();
+    expect(
+      screen.getByText(
+        "Installed extensions are updated with ALTER EXTENSION UPDATE.",
+      ),
+    ).toBeVisible();
     unmount();
     page({ name: "orders-upgrade-clone-ab12" });
     expect(
