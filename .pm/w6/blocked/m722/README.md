@@ -1,6 +1,6 @@
 # w6 · m722 — An external Postgres client the edge cannot route reads Render's FATAL, not a bare close
 
-**Worker:** worker6 **Goal:** a client that reaches `*.db.bex.co` without TLS, or with TLS but no server name, reads the PostgreSQL error Render names (`SSL/TLS required`, `No SNI information found`) instead of "server closed the connection unexpectedly", and a client that asks for GSSAPI encryption first is told `N` and goes on, as PostgreSQL tells it. **Status:** todo (t001–t003 done)
+**Worker:** worker6 **Goal:** a client that reaches `*.db.bex.co` without TLS, or with TLS but no server name, reads the PostgreSQL error Render names (`SSL/TLS required`, `No SNI information found`) instead of "server closed the connection unexpectedly", and a client that asks for GSSAPI encryption first is told `N` and goes on, as PostgreSQL tells it. **Status:** blocked (t001–t003 done in `59ee54a668`; waiting for production pin to carry `59ee54a668` for t004–t008)
 
 ## Tasks (in order)
 
@@ -31,8 +31,8 @@
 - **bex today:** `handleConn` in `lego/operator/cmd/pg-sni-proxy/main.go` (lines 503–534 at `6fa6b04860`) returns without writing a byte in two cases:
   - The first 8 bytes are neither an SSLRequest nor a TLS record. That covers a plaintext StartupMessage, a GSSENCRequest and a CancelRequest alike (`unknown protocol header, closing`).
   - The ClientHello carries no SNI (`no SNI in ClientHello`).
-  - On production on 2026-11-11, `sslmode=disable` read "server closed the connection unexpectedly". [w4/586](../../w4/done/586.md) recorded "the bare close is not filed".
-  - [w9/m164](../../w9/done/m164/README.md)'s goal already said a refused client "is told so, never dropped with a bare TLS EOF".
+  - On production on 2026-11-11, `sslmode=disable` read "server closed the connection unexpectedly". [w4/586](../../../w4/done/586.md) recorded "the bare close is not filed".
+  - [w9/m164](../../../w9/done/m164/README.md)'s goal already said a refused client "is told so, never dropped with a bare TLS EOF".
 - **Render** ([render.com/docs/postgresql-creating-connecting](https://render.com/docs/postgresql-creating-connecting), read 2026-11-26):
   - "Render rejects external connections that set `sslmode=disable`."
   - The troubleshooting entry `"FATAL:  No SNI information found"` says to connect with "your database's full external connection URL, _not_ an IP address".
@@ -41,10 +41,10 @@
 - **Kept as it is:**
   - **A source outside the allowlist:** Render's refusal reads as a timeout or an EOF too ([community.render.com/t/postgresql-connection-issues/15304](https://community.render.com/t/postgresql-connection-issues/15304), [render-oss/render-mcp-server#6](https://github.com/render-oss/render-mcp-server/issues/6)).
   - **An unknown hostname:** answering it would tell anyone which names exist.
-  - **A legacy CancelRequest:** a user-signed difference ([ADR009 § TLS passthrough and query cancellation](../../../docs/ADR009-postgresql-management.md#tls-passthrough-and-query-cancellation-w8m87-user-decision-2026-11-01), w8/m87).
+  - **A legacy CancelRequest:** a user-signed difference ([ADR009 § TLS passthrough and query cancellation](../../../../docs/ADR009-postgresql-management.md#tls-passthrough-and-query-cancellation-w8m87-user-decision-2026-11-01), w8/m87).
 - **Trust boundary:** the no-SNI reply terminates TLS only for a connection that names no database, with a certificate the process generates for itself at start. The proxy holds no tenant key and sees no tenant traffic, so ADR009's passthrough contract is unchanged.
-- **Precedent:** [w8/m562](../../w8/done/m562/README.md) answers a refused Key Value client in Render's words after a TLS handshake.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); ADR009 §3 and §7, which say the edge accepts nothing but TLS.
+- **Precedent:** [w8/m562](../../../w8/done/m562/README.md) answers a refused Key Value client in Render's words after a TLS handshake.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); ADR009 §3 and §7, which say the edge accepts nothing but TLS.
 - **Expected outcome:** a user who reads Render's troubleshooting page finds the cause from the message bex prints, instead of a generic EOF.
 - **Why now:**
   - libpq's default `prefer` turns a failed attempt over TLS into a plaintext retry (`CONNECTION_FAILED()` after an ErrorResponse, then `select_next_encryption_method`; `src/interfaces/libpq/fe-connect.c`, REL_18_STABLE), and today that retry ends in the same bare close: see § Verified, case 2b.
