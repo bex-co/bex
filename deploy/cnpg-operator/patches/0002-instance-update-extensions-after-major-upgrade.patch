@@ -1,0 +1,661 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sun, 29 Nov 2026 14:47:51 -0800
+Subject: [PATCH] feat(instance-manager): update installed extensions after a
+ major upgrade
+
+After pg_upgrade completes in-place, PostgreSQL writes
+$PGDATA/update_extensions.sql when any installed extension has a newer
+default version in the target major, and upstream CloudNativePG only
+logs a message asking the operator to run that script manually inside
+PGDATA.
+
+Run ALTER EXTENSION ... UPDATE as superuser on the primary instance
+manager once the upgraded server starts, across every accessible
+database, whenever $PGDATA/update_extensions.sql is present:
+
+- On target majors below 16 (before pg_upgrade emitted
+  update_extensions.sql), write an empty marker so older targets get the
+  same pass.
+- Replace the major-upgrade Job's PGDATA instruction with a notice that
+  installed extensions will be updated automatically once the upgraded
+  server starts.
+- Update each updatable extension independently with multi-pass retries
+  so inter-extension dependencies converge without spurious failures.
+- Emit structured logs under the dedicated extension-upgrade logger
+  recording updated extensions and actionable per-extension PostgreSQL
+  error messages (including DETAIL and HINT) when an extension cannot be
+  updated, without blocking cluster readiness or skipping other
+  extensions.
+- Remove update_extensions.sql once all databases have been scanned so
+  subsequent reconciles and restarts are a no-op.
+---
+ .../manager/instance/upgrade/execute/cmd.go   |  17 +-
+ .../instance/upgrade/execute/cmd_test.go      |  54 ++++
+ .../controller/extension_upgrade.go           | 250 ++++++++++++++++++
+ .../controller/extension_upgrade_test.go      | 234 ++++++++++++++++
+ .../controller/instance_controller.go         |   2 +
+ 5 files changed, 552 insertions(+), 5 deletions(-)
+ create mode 100644 internal/management/controller/extension_upgrade.go
+ create mode 100644 internal/management/controller/extension_upgrade_test.go
+
+diff --git a/internal/cmd/manager/instance/upgrade/execute/cmd.go b/internal/cmd/manager/instance/upgrade/execute/cmd.go
+index 117b787..b394f2b 100644
+--- a/internal/cmd/manager/instance/upgrade/execute/cmd.go
++++ b/internal/cmd/manager/instance/upgrade/execute/cmd.go
+@@ -299,10 +299,10 @@ func (ui upgradeInfo) upgradeSubCommand(ctx context.Context, instance *postgres.
+ 
+ 	contextLogger.Info("Upgrade completed successfully")
+ 
+-	return logExtensionUpdateScript(ctx, ui.pgData, instance.GetPodName())
++	return logExtensionUpdateScript(ctx, ui.pgData, targetVersion, instance.GetPodName())
+ }
+ 
+-func logExtensionUpdateScript(ctx context.Context, pgData, primaryPodName string) error {
++func logExtensionUpdateScript(ctx context.Context, pgData string, targetVersion int, primaryPodName string) error {
+ 	contextLogger := log.FromContext(ctx)
+ 
+ 	scriptPath := path.Join(pgData, "update_extensions.sql")
+@@ -310,11 +310,18 @@ func logExtensionUpdateScript(ctx context.Context, pgData, primaryPodName string
+ 	if err != nil {
+ 		return fmt.Errorf("checking for update_extensions.sql at %q: %w", scriptPath, err)
+ 	}
++	if !exists && targetVersion < 16 {
++		// pg_upgrade began emitting update_extensions.sql in PostgreSQL 16.
++		// Write an empty marker on older target majors so the primary instance
++		// manager still runs post-upgrade ALTER EXTENSION ... UPDATE once.
++		if err := os.WriteFile(scriptPath, nil, 0o600); err != nil {
++			return fmt.Errorf("creating post-upgrade extension marker at %q: %w", scriptPath, err)
++		}
++		exists = true
++	}
+ 	if exists {
+ 		contextLogger.Info(
+-			"pg_upgrade emitted update_extensions.sql in PGDATA on the primary. "+
+-				"Once the cluster is back online, review the script and apply extension updates as needed.",
+-			"scriptPath", scriptPath,
++			"Installed extensions will be updated automatically once the upgraded server starts.",
+ 			"primaryPodName", primaryPodName,
+ 		)
+ 	}
+diff --git a/internal/cmd/manager/instance/upgrade/execute/cmd_test.go b/internal/cmd/manager/instance/upgrade/execute/cmd_test.go
+index 562ea90..fc1f291 100644
+--- a/internal/cmd/manager/instance/upgrade/execute/cmd_test.go
++++ b/internal/cmd/manager/instance/upgrade/execute/cmd_test.go
+@@ -20,6 +20,13 @@ SPDX-License-Identifier: Apache-2.0
+ package execute
+ 
+ import (
++	"context"
++	"os"
++	"path/filepath"
++
++	"github.com/go-logr/logr/funcr"
++	ctrlLog "sigs.k8s.io/controller-runtime/pkg/log"
++
+ 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+ 	"github.com/cloudnative-pg/cloudnative-pg/pkg/utils"
+ 
+@@ -99,3 +106,50 @@ var _ = Describe("tryAddDataChecksums", func() {
+ 		Expect(options).ToNot(ContainElement("--no-data-checksums"))
+ 	})
+ })
++
++var _ = Describe("logExtensionUpdateScript", func() {
++	captureCtx := func() (context.Context, *[]string) {
++		var lines []string
++		logger := funcr.New(func(_, args string) {
++			lines = append(lines, args)
++		}, funcr.Options{})
++		return ctrlLog.IntoContext(context.Background(), logger), &lines
++	}
++
++	It("announces automatic updates without pointing users to PGDATA when update_extensions.sql exists", func() {
++		pgData := GinkgoT().TempDir()
++		scriptPath := filepath.Join(pgData, "update_extensions.sql")
++		Expect(os.WriteFile(scriptPath, []byte("-- pg_upgrade\n"), 0o600)).To(Succeed())
++
++		ctx, lines := captureCtx()
++		Expect(logExtensionUpdateScript(ctx, pgData, 18, "cluster-1")).To(Succeed())
++
++		Expect(*lines).To(HaveLen(1))
++		Expect((*lines)[0]).To(ContainSubstring("Installed extensions will be updated automatically once the upgraded server starts."))
++		Expect((*lines)[0]).ToNot(ContainSubstring("update_extensions.sql"))
++		Expect((*lines)[0]).ToNot(ContainSubstring("PGDATA"))
++		_, err := os.Stat(scriptPath)
++		Expect(err).ToNot(HaveOccurred())
++	})
++
++	It("does not create update_extensions.sql on PostgreSQL 16+ when pg_upgrade did not emit one", func() {
++		pgData := GinkgoT().TempDir()
++		ctx, lines := captureCtx()
++
++		Expect(logExtensionUpdateScript(ctx, pgData, 18, "cluster-1")).To(Succeed())
++		Expect(*lines).To(BeEmpty())
++		_, err := os.Stat(filepath.Join(pgData, "update_extensions.sql"))
++		Expect(os.IsNotExist(err)).To(BeTrue())
++	})
++
++	It("creates the marker file on PostgreSQL < 16 so the primary still updates extensions", func() {
++		pgData := GinkgoT().TempDir()
++		ctx, lines := captureCtx()
++
++		Expect(logExtensionUpdateScript(ctx, pgData, 15, "cluster-1")).To(Succeed())
++		Expect(*lines).To(HaveLen(1))
++		Expect((*lines)[0]).To(ContainSubstring("Installed extensions will be updated automatically once the upgraded server starts."))
++		_, err := os.Stat(filepath.Join(pgData, "update_extensions.sql"))
++		Expect(err).ToNot(HaveOccurred())
++	})
++})
+diff --git a/internal/management/controller/extension_upgrade.go b/internal/management/controller/extension_upgrade.go
+new file mode 100644
+index 0000000..71116ec
+--- /dev/null
++++ b/internal/management/controller/extension_upgrade.go
+@@ -0,0 +1,250 @@
++/*
++Copyright © contributors to CloudNativePG, established as
++CloudNativePG a Series of LF Projects, LLC.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++
++SPDX-License-Identifier: Apache-2.0
++*/
++
++package controller
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"fmt"
++	"os"
++	"path/filepath"
++	"slices"
++	"strings"
++
++	"github.com/cloudnative-pg/machinery/pkg/log"
++	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/pgconn"
++)
++
++const (
++	// updateExtensionsScriptName is the file pg_upgrade writes in PGDATA when
++	// installed extensions have newer default versions in the target major.
++	updateExtensionsScriptName = "update_extensions.sql"
++
++	// extensionUpgradeLoggerName is the dedicated logger name for post-upgrade
++	// extension update progress and failure lines so log pipelines can surface
++	// them to users without admitting ordinary instance-manager logs.
++	extensionUpgradeLoggerName = "extension-upgrade"
++
++	updatableExtensionsSQL = `SELECT name, installed_version, default_version
++FROM pg_catalog.pg_available_extensions
++WHERE installed_version IS NOT NULL
++  AND default_version IS NOT NULL
++  AND installed_version <> default_version
++ORDER BY name`
++)
++
++type pendingExtensionUpdate struct {
++	name             string
++	installedVersion string
++	defaultVersion   string
++}
++
++// reconcilePostUpgradeExtensions runs once on the primary after a major-version
++// upgrade when PGDATA carries update_extensions.sql. It updates every installed
++// extension whose target default version differs across all accessible
++// databases, logs actionable per-extension failures without blocking readiness
++// or skipping other extensions, and removes the marker file once every database
++// has been processed.
++func (r *InstanceReconciler) reconcilePostUpgradeExtensions(ctx context.Context, databases []string) {
++	if r.instance == nil || r.instance.PgData == "" {
++		return
++	}
++	reconcilePostUpgradeExtensions(
++		ctx,
++		log.WithName(extensionUpgradeLoggerName),
++		r.instance.PgData,
++		databases,
++		r.instance.ConnectionPool().Connection,
++	)
++}
++
++func reconcilePostUpgradeExtensions(
++	ctx context.Context,
++	extLog log.Logger,
++	pgData string,
++	databases []string,
++	openDB func(databaseName string) (*sql.DB, error),
++) {
++	scriptPath := filepath.Join(pgData, updateExtensionsScriptName)
++	if _, err := os.Stat(scriptPath); err != nil {
++		if !errors.Is(err, os.ErrNotExist) {
++			extLog.Warning(
++				fmt.Sprintf("Could not check for post-upgrade extension updates: %s", err),
++				"path", scriptPath,
++			)
++		}
++		return
++	}
++
++	sortedDatabases := slices.Clone(databases)
++	slices.Sort(sortedDatabases)
++
++	dbAccessFailed := false
++	for _, databaseName := range sortedDatabases {
++		db, err := openDB(databaseName)
++		if err != nil {
++			dbAccessFailed = true
++			extLog.Warning(
++				fmt.Sprintf(
++					"Could not connect to database %q to update installed extensions after major upgrade: %s",
++					databaseName,
++					formatExtensionUpdateError(err),
++				),
++				"database", databaseName,
++			)
++			continue
++		}
++		if err := updateExtensionsInDatabase(ctx, extLog, databaseName, db); err != nil {
++			dbAccessFailed = true
++		}
++	}
++
++	if !dbAccessFailed {
++		if err := os.Remove(scriptPath); err != nil && !errors.Is(err, os.ErrNotExist) {
++			extLog.Warning(
++				fmt.Sprintf("Could not remove %s after updating extensions: %s", updateExtensionsScriptName, err),
++				"path", scriptPath,
++			)
++		}
++	}
++}
++
++func updateExtensionsInDatabase(
++	ctx context.Context,
++	extLog log.Logger,
++	databaseName string,
++	db *sql.DB,
++) error {
++	pending, err := listUpdatableExtensions(ctx, db)
++	if err != nil {
++		extLog.Warning(
++			fmt.Sprintf(
++				"Could not list installed extensions to update in database %q: %s",
++				databaseName,
++				formatExtensionUpdateError(err),
++			),
++			"database", databaseName,
++		)
++		return err
++	}
++
++	// Retry failed updates while another extension made progress in the same
++	// pass so extensions with inter-extension dependencies (for example
++	// postgis_topology depending on postgis, or an extension whose name sorts
++	// before its dependency) converge without spurious failure logs.
++	for len(pending) > 0 {
++		var failed []pendingExtensionUpdate
++		lastErrors := make(map[string]error, len(pending))
++		progressed := false
++
++		for _, ext := range pending {
++			stmt := fmt.Sprintf("ALTER EXTENSION %s UPDATE", pgx.Identifier{ext.name}.Sanitize())
++			if _, err := db.ExecContext(ctx, stmt); err != nil {
++				failed = append(failed, ext)
++				lastErrors[ext.name] = err
++				continue
++			}
++			progressed = true
++			extLog.Info(
++				fmt.Sprintf(
++					"Updated extension %q in database %q from %s to %s",
++					ext.name, databaseName, ext.installedVersion, ext.defaultVersion,
++				),
++				"database", databaseName,
++				"extension", ext.name,
++				"fromVersion", ext.installedVersion,
++				"toVersion", ext.defaultVersion,
++			)
++		}
++
++		if !progressed {
++			for _, ext := range failed {
++				err := lastErrors[ext.name]
++				extLog.Error(
++					err,
++					fmt.Sprintf(
++						"Could not update extension %q in database %q from %s to %s: %s. "+
++							"Resolve the issue and run ALTER EXTENSION %s UPDATE.",
++						ext.name,
++						databaseName,
++						ext.installedVersion,
++						ext.defaultVersion,
++						formatExtensionUpdateError(err),
++						pgx.Identifier{ext.name}.Sanitize(),
++					),
++					"database", databaseName,
++					"extension", ext.name,
++					"fromVersion", ext.installedVersion,
++					"toVersion", ext.defaultVersion,
++				)
++			}
++			break
++		}
++
++		pending = failed
++	}
++
++	return nil
++}
++
++func listUpdatableExtensions(ctx context.Context, db *sql.DB) ([]pendingExtensionUpdate, error) {
++	rows, err := db.QueryContext(ctx, updatableExtensionsSQL)
++	if err != nil {
++		return nil, err
++	}
++	defer func() {
++		_ = rows.Close()
++	}()
++
++	var extensions []pendingExtensionUpdate
++	for rows.Next() {
++		var ext pendingExtensionUpdate
++		if err := rows.Scan(&ext.name, &ext.installedVersion, &ext.defaultVersion); err != nil {
++			return nil, err
++		}
++		extensions = append(extensions, ext)
++	}
++	if err := rows.Err(); err != nil {
++		return nil, err
++	}
++	return extensions, nil
++}
++
++func formatExtensionUpdateError(err error) string {
++	var pgErr *pgconn.PgError
++	if errors.As(err, &pgErr) {
++		var parts []string
++		if pgErr.Message != "" {
++			parts = append(parts, pgErr.Message)
++		} else {
++			parts = append(parts, err.Error())
++		}
++		if pgErr.Detail != "" {
++			parts = append(parts, "detail: "+pgErr.Detail)
++		}
++		if pgErr.Hint != "" {
++			parts = append(parts, "hint: "+pgErr.Hint)
++		}
++		return strings.Join(parts, "; ")
++	}
++	return err.Error()
++}
+diff --git a/internal/management/controller/extension_upgrade_test.go b/internal/management/controller/extension_upgrade_test.go
+new file mode 100644
+index 0000000..4eeea08
+--- /dev/null
++++ b/internal/management/controller/extension_upgrade_test.go
+@@ -0,0 +1,234 @@
++/*
++Copyright © contributors to CloudNativePG, established as
++CloudNativePG a Series of LF Projects, LLC.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++
++SPDX-License-Identifier: Apache-2.0
++*/
++
++package controller
++
++import (
++	"database/sql"
++	"errors"
++	"os"
++	"path/filepath"
++
++	"github.com/DATA-DOG/go-sqlmock"
++	"github.com/cloudnative-pg/machinery/pkg/log"
++	"github.com/go-logr/logr"
++	"github.com/jackc/pgx/v5/pgconn"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++type recordedLogEntry struct {
++	level string
++	msg   string
++	err   error
++}
++
++type recordingLog struct {
++	entries []recordedLogEntry
++}
++
++func (r *recordingLog) Enabled() bool { return true }
++func (r *recordingLog) Error(err error, msg string, _ ...interface{}) {
++	r.entries = append(r.entries, recordedLogEntry{level: "error", msg: msg, err: err})
++}
++func (r *recordingLog) Warning(msg string, _ ...interface{}) {
++	r.entries = append(r.entries, recordedLogEntry{level: "warning", msg: msg})
++}
++func (r *recordingLog) Info(msg string, _ ...interface{}) {
++	r.entries = append(r.entries, recordedLogEntry{level: "info", msg: msg})
++}
++func (r *recordingLog) Debug(msg string, _ ...interface{}) {
++	r.entries = append(r.entries, recordedLogEntry{level: "debug", msg: msg})
++}
++func (r *recordingLog) Trace(msg string, _ ...interface{}) {
++	r.entries = append(r.entries, recordedLogEntry{level: "trace", msg: msg})
++}
++func (r *recordingLog) WithCaller() log.Logger                   { return r }
++func (r *recordingLog) WithValues(_ ...interface{}) log.Logger   { return r }
++func (r *recordingLog) WithName(_ string) log.Logger             { return r }
++func (r *recordingLog) GetLogger() logr.Logger                   { return logr.Discard() }
++
++var _ = Describe("reconcilePostUpgradeExtensions", func() {
++	var (
++		pgData     string
++		scriptPath string
++		recLog     *recordingLog
++	)
++
++	BeforeEach(func() {
++		pgData = GinkgoT().TempDir()
++		scriptPath = filepath.Join(pgData, updateExtensionsScriptName)
++		recLog = &recordingLog{}
++	})
++
++	newMockDB := func() (*sql.DB, sqlmock.Sqlmock) {
++		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
++		Expect(err).ToNot(HaveOccurred())
++		return db, mock
++	}
++
++	It("is a no-op when update_extensions.sql is absent", func(ctx SpecContext) {
++		called := false
++		reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"app", "postgres"}, func(string) (*sql.DB, error) {
++			called = true
++			return nil, errors.New("should not connect")
++		})
++		Expect(called).To(BeFalse())
++		Expect(recLog.entries).To(BeEmpty())
++	})
++
++	It("updates extensions across multiple databases and removes update_extensions.sql", func(ctx SpecContext) {
++		Expect(os.WriteFile(scriptPath, []byte("-- pg_upgrade script\n"), 0o600)).To(Succeed())
++
++		appDB, appMock := newMockDB()
++		defer func() { _ = appDB.Close() }()
++		pgDB, pgMock := newMockDB()
++		defer func() { _ = pgDB.Close() }()
++
++		appMock.ExpectQuery(updatableExtensionsSQL).WillReturnRows(
++			sqlmock.NewRows([]string{"name", "installed_version", "default_version"}).
++				AddRow("citext", "1.6", "1.8").
++				AddRow("pg_stat_statements", "1.10", "1.12"),
++		)
++		appMock.ExpectExec(`ALTER EXTENSION "citext" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++		appMock.ExpectExec(`ALTER EXTENSION "pg_stat_statements" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++
++		pgMock.ExpectQuery(updatableExtensionsSQL).WillReturnRows(
++			sqlmock.NewRows([]string{"name", "installed_version", "default_version"}).
++				AddRow("pg_stat_statements", "1.10", "1.12"),
++		)
++		pgMock.ExpectExec(`ALTER EXTENSION "pg_stat_statements" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++
++		dbs := map[string]*sql.DB{"app": appDB, "postgres": pgDB}
++		reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"postgres", "app"}, func(name string) (*sql.DB, error) {
++			return dbs[name], nil
++		})
++
++		Expect(appMock.ExpectationsWereMet()).To(Succeed())
++		Expect(pgMock.ExpectationsWereMet()).To(Succeed())
++		_, err := os.Stat(scriptPath)
++		Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
++
++		Expect(recLog.entries).To(HaveLen(3))
++		Expect(recLog.entries[0]).To(Equal(recordedLogEntry{
++			level: "info",
++			msg:   `Updated extension "citext" in database "app" from 1.6 to 1.8`,
++		}))
++		Expect(recLog.entries[1]).To(Equal(recordedLogEntry{
++			level: "info",
++			msg:   `Updated extension "pg_stat_statements" in database "app" from 1.10 to 1.12`,
++		}))
++		Expect(recLog.entries[2]).To(Equal(recordedLogEntry{
++			level: "info",
++			msg:   `Updated extension "pg_stat_statements" in database "postgres" from 1.10 to 1.12`,
++		}))
++
++		// A subsequent reconcile is a no-op because update_extensions.sql was consumed.
++		reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"postgres", "app"}, func(string) (*sql.DB, error) {
++			return nil, errors.New("should not connect again")
++		})
++		Expect(recLog.entries).To(HaveLen(3))
++	})
++
++	It("continues past a failing extension, logs an actionable PostgreSQL error, and removes the script", func(ctx SpecContext) {
++		Expect(os.WriteFile(scriptPath, []byte("-- pg_upgrade script\n"), 0o600)).To(Succeed())
++
++		appDB, appMock := newMockDB()
++		defer func() { _ = appDB.Close() }()
++
++		pgErr := &pgconn.PgError{
++			Severity: "ERROR",
++			Code:     "2BP01",
++			Message:  `cannot drop function legacy_fn() because other objects depend on it`,
++			Detail:   `view public.user_summary depends on function legacy_fn()`,
++			Hint:     `Drop the dependent view before updating the extension.`,
++		}
++
++		// Pass 1: broken_ext fails, pg_stat_statements succeeds.
++		// Pass 2: broken_ext is retried once because pass 1 made progress, then fails permanently.
++		appMock.ExpectQuery(updatableExtensionsSQL).WillReturnRows(
++			sqlmock.NewRows([]string{"name", "installed_version", "default_version"}).
++				AddRow("broken_ext", "1.0", "2.0").
++				AddRow("pg_stat_statements", "1.10", "1.12"),
++		)
++		appMock.ExpectExec(`ALTER EXTENSION "broken_ext" UPDATE`).WillReturnError(pgErr)
++		appMock.ExpectExec(`ALTER EXTENSION "pg_stat_statements" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++		appMock.ExpectExec(`ALTER EXTENSION "broken_ext" UPDATE`).WillReturnError(pgErr)
++
++		reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"app"}, func(string) (*sql.DB, error) {
++			return appDB, nil
++		})
++
++		Expect(appMock.ExpectationsWereMet()).To(Succeed())
++		_, err := os.Stat(scriptPath)
++		Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
++
++		Expect(recLog.entries).To(HaveLen(2))
++		Expect(recLog.entries[0].level).To(Equal("info"))
++		Expect(recLog.entries[0].msg).To(ContainSubstring(`Updated extension "pg_stat_statements"`))
++		Expect(recLog.entries[1].level).To(Equal("error"))
++		Expect(recLog.entries[1].msg).To(ContainSubstring(`Could not update extension "broken_ext" in database "app" from 1.0 to 2.0`))
++		Expect(recLog.entries[1].msg).To(ContainSubstring(`cannot drop function legacy_fn() because other objects depend on it`))
++		Expect(recLog.entries[1].msg).To(ContainSubstring(`detail: view public.user_summary depends on function legacy_fn()`))
++		Expect(recLog.entries[1].msg).To(ContainSubstring(`hint: Drop the dependent view before updating the extension.`))
++		Expect(recLog.entries[1].msg).To(ContainSubstring(`ALTER EXTENSION "broken_ext" UPDATE`))
++	})
++
++	It("retries an extension whose dependency sorts after it and succeeds without logging an error", func(ctx SpecContext) {
++		Expect(os.WriteFile(scriptPath, []byte("-- pg_upgrade script\n"), 0o600)).To(Succeed())
++
++		appDB, appMock := newMockDB()
++		defer func() { _ = appDB.Close() }()
++
++		appMock.ExpectQuery(updatableExtensionsSQL).WillReturnRows(
++			sqlmock.NewRows([]string{"name", "installed_version", "default_version"}).
++				AddRow("a_child", "1.0", "2.0").
++				AddRow("z_parent", "1.0", "2.0"),
++		)
++		appMock.ExpectExec(`ALTER EXTENSION "a_child" UPDATE`).WillReturnError(errors.New("requires z_parent 2.0"))
++		appMock.ExpectExec(`ALTER EXTENSION "z_parent" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++		appMock.ExpectExec(`ALTER EXTENSION "a_child" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++
++		reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"app"}, func(string) (*sql.DB, error) {
++			return appDB, nil
++		})
++
++		Expect(appMock.ExpectationsWereMet()).To(Succeed())
++		Expect(recLog.entries).To(HaveLen(2))
++		Expect(recLog.entries[0].level).To(Equal("info"))
++		Expect(recLog.entries[0].msg).To(ContainSubstring(`Updated extension "z_parent"`))
++		Expect(recLog.entries[1].level).To(Equal("info"))
++		Expect(recLog.entries[1].msg).To(ContainSubstring(`Updated extension "a_child"`))
++	})
++
++	It("retains update_extensions.sql when a database cannot be reached so a later reconcile retries", func(ctx SpecContext) {
++		Expect(os.WriteFile(scriptPath, []byte("-- pg_upgrade script\n"), 0o600)).To(Succeed())
++
++		reconcilePostUpgradeExtensions(ctx, recLog, pgData, []string{"app"}, func(string) (*sql.DB, error) {
++			return nil, errors.New("connection refused")
++		})
++
++		_, err := os.Stat(scriptPath)
++		Expect(err).ToNot(HaveOccurred())
++		Expect(recLog.entries).To(HaveLen(1))
++		Expect(recLog.entries[0].level).To(Equal("warning"))
++		Expect(recLog.entries[0].msg).To(ContainSubstring(`Could not connect to database "app"`))
++	})
++})
+diff --git a/internal/management/controller/instance_controller.go b/internal/management/controller/instance_controller.go
+index 217a8bd..6147d99 100644
+--- a/internal/management/controller/instance_controller.go
++++ b/internal/management/controller/instance_controller.go
+@@ -748,6 +748,8 @@ func (r *InstanceReconciler) reconcileDatabases(ctx context.Context, cluster *ap
+ 
+ 	r.extensionStatus = extensionStatus
+ 
++	r.reconcilePostUpgradeExtensions(ctx, databases)
++
+ 	return nil
+ }
+ 
+-- 
+2.55.0
+

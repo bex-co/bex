@@ -4,8 +4,15 @@
 # patches/0001-instance-keep-extensions-the-cluster-preloads.patch keeps an
 # owner's `CREATE EXTENSION pgaudit` through an instance manager restart: the
 # release drops every managed extension no `pgaudit.*`-style parameter uses,
-# even one whose library the cluster preloads itself. Each patch comes out once
-# an upstream release carries an equivalent fix.
+# even one whose library the cluster preloads itself.
+#
+# patches/0002-instance-update-extensions-after-major-upgrade.patch runs
+# `ALTER EXTENSION ... UPDATE` as superuser on the primary after an in-place
+# major upgrade (consuming $PGDATA/update_extensions.sql), logs updated
+# extensions and actionable per-extension failures under the
+# `extension-upgrade` logger, and replaces the major-upgrade Job's unreachable
+# PGDATA instruction. Each patch comes out once an upstream release carries an
+# equivalent fix.
 #
 # One binary is both the operator and the instance manager CloudNativePG copies
 # into every Postgres pod, and the image carries it for both architectures
@@ -44,8 +51,8 @@ RUN for patch in /bex/patches/*.patch; do \
 RUN n=0; until go mod download; do n=$((n+1)); [ "$n" -ge 3 ] && exit 1; sleep $((n*15)); done
 # The patched packages' tests, upstream's and the patch's own.
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./internal/management/controller/ \
-    && go test ./internal/management/controller/... ./pkg/postgres/...
+    go vet ./internal/management/controller/ ./internal/cmd/manager/instance/upgrade/execute/ \
+    && go test ./internal/management/controller/... ./internal/cmd/manager/instance/upgrade/execute/... ./pkg/postgres/...
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
     && commit="$(printf %.9s "$CNPG_COMMIT")-bex.${BEX_REVISION}" \
     && date="$(git log -1 --pretty=format:%ad --date=short "$CNPG_COMMIT")" \

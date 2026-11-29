@@ -1,12 +1,12 @@
 # w3 · m724 — In-place Postgres major upgrades update installed extensions with `ALTER EXTENSION … UPDATE` and log actionable failures, as on Render
 
-**Worker:** worker3 **Goal:** after a successful in-place Postgres major-version upgrade, every installed extension the target major can update is updated as superuser (`ALTER EXTENSION … UPDATE`), any extension that cannot be updated produces an actionable run-log line naming the extension and reason, and the guided `/version-upgrade` page and ADR018/ADR009/ADR092 record it, matching Render. **Status:** todo
+**Worker:** worker3 **Goal:** after a successful in-place Postgres major-version upgrade, every installed extension the target major can update is updated as superuser (`ALTER EXTENSION … UPDATE`), any extension that cannot be updated produces an actionable run-log line naming the extension and reason, and the guided `/version-upgrade` page and ADR018/ADR009/ADR092 record it, matching Render. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Patch CloudNativePG's instance manager to update installed extensions after a major upgrade and log actionable per-extension failures (`0002` + unit tests) | 1h | — |
+| [t001](done/t001.md) | Patch CloudNativePG's instance manager to update installed extensions after a major upgrade and log actionable per-extension failures (`0002` + unit tests) — **DONE** | 1h | — |
 | [t002](t002.md) | Wire post-upgrade extension-update log lines through Alloy (`log-shipper.yaml`) and backend direct-pod reads (`datastorelogs`) with shared fixture parity | 45m | t001 |
 | [t003](t003.md) | Publish, qualify on kind, and adopt the updated CloudNativePG operator build (`cnpg-operator.yaml`, `gitops-validate.sh`, qualification suite) | 1h | t001 |
 | [t004](t004.md) | Update the guided `/version-upgrade` page's irreversible-changes list (8 locales) and docs (ADR018, ADR009, ADR092, `postgres-version-upgrade.md`) | 45m | t001 |
