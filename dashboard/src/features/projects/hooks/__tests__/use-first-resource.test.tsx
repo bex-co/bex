@@ -106,6 +106,33 @@ describe("useFirstResource", () => {
     expect(server.count("FirstServiceCreationCompleted")).toBe(3);
   });
 
+  // A project made elsewhere ends the first-resource state too: the forms get
+  // their row back without a reload, and the shell stops polling. The record
+  // never flips for a bare project, so only a projects poll notices it.
+  it("notices a project made elsewhere, then stops", async () => {
+    vi.useFakeTimers();
+    const { result } = render({ poll: true });
+    const tick = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    await tick(10);
+    expect(result.current).toBe(true);
+    const projectsReads = server.count("Projects");
+    expect(projectsReads).toBe(1);
+
+    server.addProject("Site", ["Prod"]);
+    await tick(RESOURCE_POLL_INTERVAL_MS + 10);
+    expect(server.count("Projects")).toBeGreaterThan(projectsReads);
+    expect(result.current).toBe(false);
+
+    const recordReads = server.count("FirstServiceCreationCompleted");
+    const projectReads = server.count("Projects");
+    await tick(RESOURCE_POLL_INTERVAL_MS * 4);
+    expect(server.count("FirstServiceCreationCompleted")).toBe(recordReads);
+    expect(server.count("Projects")).toBe(projectReads);
+  });
+
   it("does not poll once the workspace has a project, whose forms have their row", async () => {
     vi.useFakeTimers();
     server.addProject("Site");
