@@ -916,8 +916,9 @@ const servicesBase = "/v1/services"
 
 // RegisterREST mounts the App-lifecycle routes — Render-public-API compatible.
 // Paths, the {service, cursor} list envelope, the string suspended enum, and the
-// verb status codes (suspend/resume 202, restart 200) all match Render's OpenAPI
-// spec. Served at Render's canonical /v1/services route;
+// verb status codes and empty bodies (suspend/resume 202, restart 200, scale
+// 202) all match Render's OpenAPI spec. Served at Render's canonical
+// /v1/services route;
 // it holds no logic beyond routing + Render serialization. Each registrar
 // mounts one route family into the same shared mux — the internal/api layer
 // requires one root — in the same family order the routes were registered in
@@ -1057,27 +1058,28 @@ func (s *Service) registerServiceRoutes(mux *http.ServeMux) {
 	}))
 }
 
-// restVerb maps a Service action to a handler with a Render-accurate status
-// code. ?confirm=<phrase> rides the context on every verb (core.WithConfirm) —
-// a no-op for most of them, but it's what arms Suspend's protected-
-// environment guard (w6/m19, ProtectedConfirmation) without needing a
+// restVerb maps a Service lifecycle action (suspend/resume/restart) to a
+// handler with Render's status code and empty response body (w4/756; errors
+// keep their JSON shapes). ?confirm=<phrase> rides the context on every verb
+// (core.WithConfirm) — a no-op for most of them, but it's what arms Suspend's
+// protected-environment guard (w6/m19, ProtectedConfirmation) without needing a
 // bespoke handler alongside Restart/Resume.
 func (s *Service) restVerb(status int, fn func(context.Context, string) (AppView, error)) http.HandlerFunc {
-	return core.HandleJSON(status, func(r *http.Request) (any, error) {
+	return core.HandleNoBody(status, func(r *http.Request) error {
 		ctx := core.WithConfirm(r.Context(), r.URL.Query().Get("confirm"))
-		app, err := fn(ctx, r.PathValue("id"))
-		if err != nil {
-			return nil, err
-		}
-		return s.restService(r.Context(), app), nil
+		_, err := fn(ctx, r.PathValue("id"))
+		return err
 	})
 }
 
-// getService serves GET /v1/services/{id}. The PATCH handler also answers with
-// it for a dry run carrying no plan and for a body with no supported field —
-// both read-only no-ops that reflect current state unchanged.
+// getService serves GET /v1/services/{id}.
 func (s *Service) getService(w http.ResponseWriter, r *http.Request) {
-	s.restVerb(http.StatusOK, s.Get)(w, r)
+	app, err := s.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	core.WriteJSON(w, http.StatusOK, s.restService(r.Context(), app))
 }
 
 // patchFields is the PATCH /v1/services/{id} body coalesced to one value per

@@ -2081,6 +2081,110 @@ func TestRESTScaleService(t *testing.T) {
 	}
 }
 
+// w4/756: Render's pinned spec answers suspend (202), resume (202) and restart
+// (200) with no response content, so REST success carries an empty body and no
+// Content-Type while errors keep their JSON {id, message} bodies and GraphQL
+// and MCP keep returning the service.
+func TestRESTLifecycleVerbsAnswerBodiless(t *testing.T) {
+	spec := rendertest.Load(t)
+	for _, tc := range []struct {
+		op     string
+		status int
+	}{
+		{"suspend-service", http.StatusAccepted},
+		{"resume-service", http.StatusAccepted},
+		{"restart-service", http.StatusOK},
+	} {
+		resp := spec.Operation(tc.op).Operation.Responses.Status(tc.status)
+		if resp == nil || len(resp.Value.Content) != 0 {
+			t.Fatalf("the pinned spec no longer answers %s with a bodiless %d; revisit w4/756", tc.op, tc.status)
+		}
+	}
+
+	cron := sampleApp("cron")
+	cron.Spec.Type = appv1alpha1.TypeCronJob
+	cron.Spec.Schedule = "0 * * * *"
+	svc, cl := newService(nil, sampleApp("web"), cron)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+
+	for _, tc := range []struct {
+		verb   string
+		status int
+		check  func(t *testing.T)
+	}{
+		{
+			verb:   "suspend",
+			status: http.StatusAccepted,
+			check: func(t *testing.T) {
+				t.Helper()
+				if !getApp(t, cl, "web").Spec.Suspended {
+					t.Errorf("suspend did not set spec.suspended")
+				}
+			},
+		},
+		{
+			verb:   "resume",
+			status: http.StatusAccepted,
+			check: func(t *testing.T) {
+				t.Helper()
+				if getApp(t, cl, "web").Spec.Suspended {
+					t.Errorf("resume did not clear spec.suspended")
+				}
+			},
+		},
+		{
+			verb:   "restart",
+			status: http.StatusOK,
+			check: func(t *testing.T) {
+				t.Helper()
+				if getApp(t, cl, "web").Spec.RestartedAt == "" {
+					t.Errorf("restart did not stamp spec.restartedAt")
+				}
+			},
+		},
+	} {
+		rec := httptest.NewRecorder()
+		validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services/web/"+tc.verb, nil))
+		if rec.Code != tc.status || rec.Body.Len() != 0 || rec.Header().Get("Content-Type") != "" {
+			t.Fatalf("%s => %d %q (Content-Type %q), want %d with an empty body", tc.verb, rec.Code, rec.Body, rec.Header().Get("Content-Type"), tc.status)
+		}
+		tc.check(t)
+
+		// Unknown service keeps its 404 JSON {id, message} error body.
+		missing := httptest.NewRecorder()
+		validated(t, mux).ServeHTTP(missing, httptest.NewRequest(http.MethodPost, "/v1/services/nope/"+tc.verb, nil))
+		var notFound struct{ ID, Message string }
+		if missing.Code != http.StatusNotFound || json.Unmarshal(missing.Body.Bytes(), &notFound) != nil || notFound.ID == "" || notFound.Message == "" {
+			t.Errorf("%s of an unknown service => %d %q, want 404 with Render's {id, message} body", tc.verb, missing.Code, missing.Body)
+		}
+	}
+
+	// Refused restart on a cron job keeps its 400 JSON {id, message} error body.
+	rec := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services/cron/restart", nil))
+	var refusal struct{ ID, Message string }
+	if rec.Code != http.StatusBadRequest || json.Unmarshal(rec.Body.Bytes(), &refusal) != nil || refusal.ID == "" || !strings.Contains(refusal.Message, "cron") {
+		t.Errorf("cron restart => %d %q, want 400 with Render's {id, message} naming cron jobs", rec.Code, rec.Body)
+	}
+
+	// GET /v1/services/{id} still returns the service JSON body.
+	getRec := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/v1/services/web", nil))
+	var got renderService
+	if getRec.Code != http.StatusOK || json.Unmarshal(getRec.Body.Bytes(), &got) != nil || got.Name != "web" {
+		t.Errorf("GET /v1/services/web => %d %q, want 200 with service JSON", getRec.Code, getRec.Body)
+	}
+
+	// MCP lifecycle tools are unchanged and still return the service object.
+	for _, tool := range []string{"suspend_service", "resume_service", "restart_service"} {
+		res := callMCPTool(t, svc, tool, map[string]any{"serviceId": "web"})
+		if res.IsError || !strings.Contains(mcpResultText(res), `"name":"web"`) {
+			t.Errorf("MCP %s = %s (isError=%v), want service JSON", tool, mcpResultText(res), res.IsError)
+		}
+	}
+}
+
 func TestRESTDeleteService(t *testing.T) {
 	svc, cl := newService(nil, sampleApp("web"))
 	mux := http.NewServeMux()

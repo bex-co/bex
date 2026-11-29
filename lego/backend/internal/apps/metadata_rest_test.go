@@ -32,7 +32,8 @@ import (
 // metadata_rest_test.go is w9/m41/t005's REST-boundary metadata-parity test —
 // the Service sibling of postgres/metadata_rest_test.go and
 // keyvalue/metadata_rest_test.go. Every response body a Service REST handler
-// can write (list/get/create/update/suspend/resume) must carry the same
+// can write (list/get/create/update; suspend/resume answer Render's bodiless
+// 202, w4/756) must carry the same
 // `owner`/`updatedAt`/`dashboardUrl` shape (nested `owner`, top-level
 // `dashboardUrl`/`updatedAt`) as its siblings, and `region` at Render's own
 // Service location — `serviceDetails.region`, not top-level (documented,
@@ -110,8 +111,8 @@ func assertFieldAbsent(t *testing.T, step string, body map[string]any, key strin
 	}
 }
 
-// TestRESTServiceMetadataParity_Present exercises create/list/get/update/
-// suspend/resume with a resolvable owner and a configured region + dashboard
+// TestRESTServiceMetadataParity_Present exercises create/list/get/update and
+// the get after suspend/resume with a resolvable owner and a configured region + dashboard
 // base URL, and checks owner/region/dashboardUrl/updatedAt on every one.
 func TestRESTServiceMetadataParity_Present(t *testing.T) {
 	svc := danaService()
@@ -184,7 +185,9 @@ func TestRESTServiceMetadataParity_Present(t *testing.T) {
 	if suspendRec.Code != http.StatusAccepted {
 		t.Fatalf("suspend => %d: %s", suspendRec.Code, suspendRec.Body.String())
 	}
-	check("suspend", decodeMap(t, suspendRec.Body.Bytes()))
+	getAfterSuspend := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(getAfterSuspend, httptest.NewRequest(http.MethodGet, "/v1/services/"+id, nil).WithContext(ctxAs("dana")))
+	check("get after suspend", decodeMap(t, getAfterSuspend.Body.Bytes()))
 
 	resumeRec := httptest.NewRecorder()
 	resumeReq := httptest.NewRequest(http.MethodPost, "/v1/services/"+id+"/resume", nil)
@@ -192,7 +195,9 @@ func TestRESTServiceMetadataParity_Present(t *testing.T) {
 	if resumeRec.Code != http.StatusAccepted {
 		t.Fatalf("resume => %d: %s", resumeRec.Code, resumeRec.Body.String())
 	}
-	check("resume", decodeMap(t, resumeRec.Body.Bytes()))
+	getAfterResume := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(getAfterResume, httptest.NewRequest(http.MethodGet, "/v1/services/"+id, nil).WithContext(ctxAs("dana")))
+	check("get after resume", decodeMap(t, getAfterResume.Body.Bytes()))
 }
 
 // TestRESTServiceMetadataParity_OmittedWhenUnresolved is the omission half:
@@ -264,7 +269,9 @@ func TestRESTServiceMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 	if suspendRec.Code != http.StatusAccepted {
 		t.Fatalf("suspend => %d: %s", suspendRec.Code, suspendRec.Body.String())
 	}
-	check("suspend", decodeMap(t, suspendRec.Body.Bytes()))
+	getAfterSuspend := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(getAfterSuspend, httptest.NewRequest(http.MethodGet, "/v1/services/"+id, nil).WithContext(ctxAs("dana")))
+	check("get after suspend", decodeMap(t, getAfterSuspend.Body.Bytes()))
 
 	resumeRec := httptest.NewRecorder()
 	resumeReq := httptest.NewRequest(http.MethodPost, "/v1/services/"+id+"/resume", nil)
@@ -272,7 +279,9 @@ func TestRESTServiceMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 	if resumeRec.Code != http.StatusAccepted {
 		t.Fatalf("resume => %d: %s", resumeRec.Code, resumeRec.Body.String())
 	}
-	check("resume", decodeMap(t, resumeRec.Body.Bytes()))
+	getAfterResume := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(getAfterResume, httptest.NewRequest(http.MethodGet, "/v1/services/"+id, nil).WithContext(ctxAs("dana")))
+	check("get after resume", decodeMap(t, getAfterResume.Body.Bytes()))
 }
 
 // TestGraphQLServiceListMetadata exposes the same authoritative placement and
