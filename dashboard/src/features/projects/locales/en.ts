@@ -127,9 +127,36 @@ const enProjects: Record<string, TranslationEntry> = {
     message: "New Key Value",
     description: "New-resource menu item that starts the key value create form",
   },
-  "projects.colName": {
-    message: "Name",
-    description: "Merged resource table column header",
+  "projects.colServiceName": {
+    message: "Service Name",
+    description:
+      "Merged resource table primary column header (Render's ServicesTable, w3/m721)",
+  },
+  "projects.blueprintBadge": {
+    message: "Blueprint",
+    description:
+      "Inline badge beside Service Name when the resource is managed by a Blueprint (w3/m721)",
+  },
+  "projects.blueprintManagedTooltip": {
+    message: "Managed by a Blueprint",
+    description:
+      "Tooltip for the Blueprint badge beside a Blueprint-managed resource's name (w3/m721)",
+  },
+  "projects.rowActionMetrics": {
+    message: "Metrics",
+    description: "Resource row menu item linking to the resource's Metrics page (w3/m721)",
+  },
+  "projects.rowActionSettings": {
+    message: "Settings",
+    description: "Resource row menu item linking to the resource's Settings page (w3/m721)",
+  },
+  "projects.rowActionSuspend": {
+    message: "Suspend",
+    description: "Resource row menu item that suspends the resource (w3/m721)",
+  },
+  "projects.rowActionResume": {
+    message: "Resume",
+    description: "Resource row menu item that resumes the resource (w3/m721)",
   },
   "projects.colType": {
     message: "Type",
@@ -137,10 +164,6 @@ const enProjects: Record<string, TranslationEntry> = {
   },
   "projects.colStatus": {
     message: "Status",
-    description: "Merged resource table column header",
-  },
-  "projects.colCreated": {
-    message: "Created",
     description: "Merged resource table column header",
   },
   "projects.colRuntime": {
@@ -407,9 +430,9 @@ const enProjects: Record<string, TranslationEntry> = {
     description: "Toast shown when deleting a project fails",
   },
   "projects.moveToProject": {
-    message: "Move to project",
+    message: "Move",
     description:
-      "Row-actions submenu label for assigning a resource to a project",
+      "Row-actions submenu label for assigning a resource to a project (Render's Move)",
   },
   "projects.removeFromProject": {
     message: "Remove from project",

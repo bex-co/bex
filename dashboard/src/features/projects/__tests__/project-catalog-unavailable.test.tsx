@@ -210,8 +210,6 @@ function ProjectOverview() {
       catalog={catalog}
       servicePending={null}
       onRunServiceAction={vi.fn()}
-      onDatabaseDeleted={vi.fn()}
-      onKeyValueDeleted={vi.fn()}
     />
   );
 }

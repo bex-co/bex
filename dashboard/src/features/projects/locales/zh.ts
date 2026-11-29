@@ -118,9 +118,36 @@ const zhProjects: Record<string, TranslationEntry> = {
     message: "新建 Key Value",
     description: "New-resource menu item that starts the key value create form",
   },
-  "projects.colName": {
-    message: "名称",
-    description: "Merged resource table column header",
+  "projects.colServiceName": {
+    message: "服务名称",
+    description:
+      "Merged resource table primary column header (Render's ServicesTable, w3/m721)",
+  },
+  "projects.blueprintBadge": {
+    message: "Blueprint",
+    description:
+      "Inline badge beside Service Name when the resource is managed by a Blueprint (w3/m721)",
+  },
+  "projects.blueprintManagedTooltip": {
+    message: "由 Blueprint 管理",
+    description:
+      "Tooltip for the Blueprint badge beside a Blueprint-managed resource's name (w3/m721)",
+  },
+  "projects.rowActionMetrics": {
+    message: "指标",
+    description: "Resource row menu item linking to the resource's Metrics page (w3/m721)",
+  },
+  "projects.rowActionSettings": {
+    message: "设置",
+    description: "Resource row menu item linking to the resource's Settings page (w3/m721)",
+  },
+  "projects.rowActionSuspend": {
+    message: "暂停",
+    description: "Resource row menu item that suspends the resource (w3/m721)",
+  },
+  "projects.rowActionResume": {
+    message: "恢复",
+    description: "Resource row menu item that resumes the resource (w3/m721)",
   },
   "projects.colType": {
     message: "类型",
@@ -128,10 +155,6 @@ const zhProjects: Record<string, TranslationEntry> = {
   },
   "projects.colStatus": {
     message: "状态",
-    description: "Merged resource table column header",
-  },
-  "projects.colCreated": {
-    message: "创建时间",
     description: "Merged resource table column header",
   },
   "projects.colRuntime": {
@@ -397,9 +420,9 @@ const zhProjects: Record<string, TranslationEntry> = {
     description: "Toast shown when deleting a project fails",
   },
   "projects.moveToProject": {
-    message: "移动到项目",
+    message: "移动",
     description:
-      "Row-actions submenu label for assigning a resource to a project",
+      "Row-actions submenu label for assigning a resource to a project (Render's Move)",
   },
   "projects.removeFromProject": {
     message: "从项目中移除",

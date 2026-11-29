@@ -673,11 +673,78 @@ function SelectionToolbarSkeleton({
 }
 
 /**
+ * Shared loading preview for Render's unified `ResourceTable` (`ServicesTable`,
+ * w3/m721): checkbox, Type icon, Service Name, Status, Runtime pill, Region,
+ * Updated, and Actions — one single-line row geometry shared across Overview,
+ * project environments, and Blueprint Resources at 1440 and 390 px.
+ */
+function ResourceTablePreviewSkeleton({
+  rows,
+  touch = false,
+}: {
+  rows: number;
+  touch?: boolean;
+}) {
+  const { t } = useTranslations();
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead className="w-10">
+            <Skeleton className="size-4 rounded-[4px]" />
+          </TableHead>
+          <ResourceColumnHeads />
+          <TableHead className="w-0 text-right">
+            <span className="sr-only">{t("projects.colActions")}</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {Array.from({ length: rows }, (_, row) => (
+          <TableRow key={row} data-skeleton-item="resource-row">
+            <TableCell className="w-10">
+              <Skeleton className="size-4 rounded-[4px]" />
+            </TableCell>
+            <TableCell className="w-8 pr-0">
+              <Skeleton className="size-4 rounded-sm" />
+            </TableCell>
+            <TableCell>
+              <Skeleton className="h-5 w-32 max-w-40" />
+            </TableCell>
+            <TableCell>
+              <ReservedBadge variant="secondary">
+                {t("services.statusRunning")}
+              </ReservedBadge>
+            </TableCell>
+            <TableCell className="hidden md:table-cell">
+              <Skeleton className="h-5 w-16 rounded-full" />
+            </TableCell>
+            <TableCell className="hidden lg:table-cell">
+              <Skeleton className="h-4 w-16" />
+            </TableCell>
+            <TableCell className="hidden sm:table-cell">
+              <Skeleton className="h-4 w-10" />
+            </TableCell>
+            <TableCell className="text-right">
+              <Skeleton
+                className={cn(
+                  "ml-auto size-8 rounded-md",
+                  touch && TOUCH_TARGET_SIZE,
+                )}
+              />
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+/**
  * The Overview resource list at the size this workspace last had: one card per
  * project plus the "New project" card (98px; alone, the new-project card is
  * 86px), then, when there were ungrouped resources, the selection toolbar
- * and the borderless resource table (36px header, 49px rows — 63px below
- * `sm`, where cells wrap).
+ * and the unified `ResourceTable` preview (w3/m721).
  */
 export function OverviewPopulatedSkeleton({
   projects,
@@ -712,20 +779,7 @@ export function OverviewPopulatedSkeleton({
             <Skeleton className="h-3.5 w-36" />
           </div>
           <SelectionToolbarSkeleton />
-          <div>
-            <div className="flex h-9 items-center border-b">
-              <Skeleton className="h-3 w-24" />
-            </div>
-            {Array.from({ length: rows }, (_, index) => (
-              <div
-                key={index}
-                data-skeleton-item="resource-row"
-                className="flex h-[63px] items-center border-b sm:h-[49px]"
-              >
-                <Skeleton className="h-4 w-40" />
-              </div>
-            ))}
-          </div>
+          <ResourceTablePreviewSkeleton rows={rows} />
         </Region>
       ) : null}
     </>
@@ -1249,64 +1303,15 @@ export function BlueprintResourcesFrame({
 
 /**
  * The resource table of a Blueprint's services and datastores while it loads
- * (w3/m680): the selection toolbar's count (no Move), then the table's own
- * columns (`ResourceColumnHeads`, operational metadata) and its rows, each as
- * tall as a ready row: the name over its type badge, the status badge, the
- * menu.
+ * (w3/m680, w3/m721): the selection toolbar's count (no Move), then the
+ * unified `ResourceTable` preview (Type icon, Service Name, Status, Runtime
+ * pill, Region, Updated, Actions).
  */
 export function BlueprintResourceTableFrame({ rows }: { rows: number }) {
-  const { t } = useTranslations();
   return (
     <Region name="resource-table" aria-hidden="true" className="space-y-3">
       <SelectionToolbarSkeleton move={false} />
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="w-10">
-              <Skeleton className="size-4 rounded-[4px]" />
-            </TableHead>
-            <TableHead>{t("projects.colName")}</TableHead>
-            <ResourceColumnHeads projectMetadata />
-            <TableHead className="w-0 text-right">
-              <span className="sr-only">{t("projects.colActions")}</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {Array.from({ length: rows }, (_, row) => (
-            <TableRow key={row}>
-              <TableCell className="w-10">
-                <Skeleton className="size-4 rounded-[4px]" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-5 w-32 max-w-40" />
-                <div className="mt-1">
-                  <ReservedBadge variant="outline">
-                    {t("services.typeWeb")}
-                  </ReservedBadge>
-                </div>
-              </TableCell>
-              <TableCell>
-                <ReservedBadge variant="secondary">
-                  {t("services.statusRunning")}
-                </ReservedBadge>
-              </TableCell>
-              <TableCell className="hidden md:table-cell">
-                <Skeleton className="h-4 w-16" />
-              </TableCell>
-              <TableCell className="hidden lg:table-cell">
-                <Skeleton className="h-4 w-16" />
-              </TableCell>
-              <TableCell className="hidden sm:table-cell">
-                <Skeleton className="h-4 w-10" />
-              </TableCell>
-              <TableCell className="text-right">
-                <Skeleton className="ml-auto size-8" />
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <ResourceTablePreviewSkeleton rows={rows} />
     </Region>
   );
 }
@@ -1902,7 +1907,7 @@ export function ProjectEnvironmentSectionSkeleton() {
       <EnvironmentResourceSearchSkeleton />
       <div className="space-y-3">
         <SelectionToolbarSkeleton touch />
-        <TableRowsSkeleton rows={3} columns={5} />
+        <ResourceTablePreviewSkeleton rows={3} touch />
         {/* Render's New row under the table (w1/m684), at its ready box. */}
         <div className="flex h-12 items-center border-t px-2">
           <Skeleton className="h-4 w-14" />

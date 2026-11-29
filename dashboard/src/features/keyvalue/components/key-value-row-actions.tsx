@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { MoreHorizontal, Loader2 } from "lucide-react";
+import { Loader2, MoreHorizontal, Pause, Play } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
   DropdownMenu,
@@ -8,75 +8,64 @@ import {
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { DeleteKeyValueDialog } from "@/features/keyvalue/components/key-value-confirm-dialogs";
-import { useDeleteKeyValue } from "@/features/keyvalue/hooks/use-delete-key-value";
+import { SuspendKeyValueDialog } from "@/features/keyvalue/components/key-value-confirm-dialogs";
+import {
+  useKeyValueLifecycle,
+  type UseKeyValueLifecycleResult,
+} from "@/features/keyvalue/hooks/use-key-value-lifecycle";
 import type { KeyValueView } from "@/features/keyvalue/types";
 import { MoveToProjectMenu } from "@/features/projects/components/move-to-project-menu";
+import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
 import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
 import { ProtectedConfirmationDialog } from "@/common/components/protected-confirmation-dialog";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
-import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import {
-  useCapabilities,
-  type Capabilities,
-} from "@/features/capabilities/hooks/use-capabilities";
+  useLifecycleGate,
+  type LifecycleVerb,
+} from "@/features/capabilities/hooks/use-lifecycle-gate";
 
 export interface KeyValueRowActionsProps {
   keyValue: KeyValueView;
-  /** Called after a successful delete (refetch the list / leave the detail page). */
-  onDeleted: (id: string) => void;
+  /** Optional external lifecycle hook (e.g. tests); defaults to row-local mutations. */
+  lifecycle?: UseKeyValueLifecycleResult;
 }
 
 /**
- * The per-store actions menu. Delete is the only lifecycle verb this menu
- * serves — suspend/resume live on the detail page's own action bar (matching
- * Render's KV detail capture, docs/render-artifacts/key-value.md), not this
- * compact row menu. Destructive and irreversible (cascades the Valkey
- * StatefulSet + PVC), so it uses the same exact typed sudo confirmation as
- * Render's Key Value detail page. It follows the store's delete decision, so
- * a Developer in a protected environment reads Render's "This action is
- * limited to admins." before typing the phrase (w4/724).
+ * Render's Key Value table row menu (`yxe`, w3/m721): Metrics and Settings
+ * (base Info/Settings route), divider, Move (omitted on Blueprint Resources)
+ * and Generate Blueprint, divider, then Suspend or Resume gated by
+ * `keyValueActions` (admin-only in protected environments).
  */
-export function KeyValueRowActions(props: KeyValueRowActionsProps) {
-  const capabilities = useCapabilities();
-  return (
-    <KeyValueRowActionsWithCapabilities
-      {...props}
-      capabilities={capabilities}
-    />
-  );
-}
-
-export function KeyValueRowActionsWithCapabilities({
+export function KeyValueRowActions({
   keyValue,
-  onDeleted,
-  capabilities,
-}: KeyValueRowActionsProps & {
-  capabilities: Pick<Capabilities, "canCreate">;
-}) {
+  lifecycle: externalLifecycle,
+}: KeyValueRowActionsProps) {
   const { t } = useTranslations();
-  const createDenied = !capabilities.canCreate;
-  const { remove, deleting } = useDeleteKeyValue();
-  const deleteReason = useAdminOnlyActions("keyValue", keyValue.id)("delete");
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [protectedConfirmation, setProtectedConfirmation] = useState<
-    string | null
-  >(null);
+  const internalLifecycle = useKeyValueLifecycle();
+  const lifecycle = externalLifecycle ?? internalLifecycle;
+  const gate = useLifecycleGate("keyValue", keyValue.id, keyValue.suspended);
+  const [suspendConfirmOpen, setSuspendConfirmOpen] = useState(false);
+  const [protectedConfirm, setProtectedConfirm] = useState<{
+    action: LifecycleVerb;
+    confirmation: string;
+  } | null>(null);
 
-  const busy = deleting === keyValue.id;
+  const busy = lifecycle.pending !== null || gate.checking;
+  const verb: LifecycleVerb = keyValue.suspended ? "resume" : "suspend";
+  const permissionReason = gate.reason(verb);
 
-  async function handleDelete(confirmation?: string) {
-    if (createDenied) return;
-    const result = confirmation
-      ? await remove(keyValue.id, keyValue.name, confirmation)
-      : await remove(keyValue.id, keyValue.name);
-    if (result.status === "confirmation_required") {
-      setConfirmOpen(false);
-      setProtectedConfirmation(result.confirmation);
-    } else if (result.status === "success") {
-      setConfirmOpen(false);
-      setProtectedConfirmation(null);
-      onDeleted(keyValue.id);
+  async function runLifecycle(action: LifecycleVerb, confirmation?: string) {
+    const run = () =>
+      confirmation
+        ? lifecycle.run(action, keyValue.id, keyValue.name, confirmation)
+        : lifecycle.run(action, keyValue.id, keyValue.name);
+    const result = await gate.dispatch(action, run);
+    if (result?.status === "confirmation_required") {
+      setSuspendConfirmOpen(false);
+      setProtectedConfirm({ action, confirmation: result.confirmation });
+    } else if (result?.status === "success") {
+      setSuspendConfirmOpen(false);
+      setProtectedConfirm(null);
     }
   }
 
@@ -94,22 +83,16 @@ export function KeyValueRowActionsWithCapabilities({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <PermissionMenuItem
-            permissionReason={deleteReason}
-            variant="destructive"
-            onSelect={() => {
-              if (!deleteReason) setConfirmOpen(true);
-            }}
-          >
-            {t("keyvalue.actionDelete")}
-          </PermissionMenuItem>
+          <ResourceRowNavItems
+            target={{ kind: "keyvalue", id: keyValue.id }}
+            disabled={busy}
+          />
           <MoveToProjectMenu
             kind="keyvalue"
             resourceId={keyValue.id}
             resourceName={keyValue.name}
             disabled={busy}
           />
-          <DropdownMenuSeparator />
           <GenerateBlueprintMenuItem
             disabled={busy}
             handed={{
@@ -119,28 +102,54 @@ export function KeyValueRowActionsWithCapabilities({
               source: "table row menu",
             }}
           />
+          <DropdownMenuSeparator />
+          <PermissionMenuItem
+            disabled={busy}
+            permissionReason={permissionReason}
+            variant={verb === "suspend" ? "destructive" : "default"}
+            onSelect={() => {
+              if (permissionReason) return;
+              if (verb === "suspend") setSuspendConfirmOpen(true);
+              else void runLifecycle("resume");
+            }}
+          >
+            {verb === "suspend" ? <Pause /> : <Play />}
+            {t(
+              verb === "suspend"
+                ? "projects.rowActionSuspend"
+                : "projects.rowActionResume",
+            )}
+          </PermissionMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <DeleteKeyValueDialog
+      <SuspendKeyValueDialog
         keyValue={keyValue}
-        open={confirmOpen && !createDenied}
-        onOpenChange={(open) => {
-          if (!createDenied) setConfirmOpen(open);
-        }}
+        open={suspendConfirmOpen}
+        onOpenChange={setSuspendConfirmOpen}
         busy={busy}
-        onConfirm={handleDelete}
+        onConfirm={() => void runLifecycle("suspend")}
       />
 
       <ProtectedConfirmationDialog
-        key={protectedConfirmation ? `open:${protectedConfirmation}` : "closed"}
-        open={protectedConfirmation !== null && !createDenied}
+        key={
+          protectedConfirm ? `open:${protectedConfirm.confirmation}` : "closed"
+        }
+        open={protectedConfirm !== null}
         resourceName={keyValue.name}
-        requiredConfirmation={protectedConfirmation ?? ""}
-        actionLabel={t("keyvalue.deleteConfirm")}
+        requiredConfirmation={protectedConfirm?.confirmation ?? ""}
+        actionLabel={
+          protectedConfirm?.action === "resume"
+            ? t("projects.rowActionResume")
+            : t("projects.rowActionSuspend")
+        }
         busy={busy}
-        onOpenChange={(open) => !open && setProtectedConfirmation(null)}
-        onConfirm={handleDelete}
+        onOpenChange={(open) => !open && setProtectedConfirm(null)}
+        onConfirm={(confirmation) =>
+          protectedConfirm
+            ? runLifecycle(protectedConfirm.action, confirmation)
+            : Promise.resolve()
+        }
       />
     </>
   );

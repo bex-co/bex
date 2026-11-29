@@ -16,6 +16,7 @@ import {
   AuthWidgetSkeleton,
   BillingPageSkeleton,
   BlueprintCreatePageSkeleton,
+  BlueprintResourceTableFrame,
   BlueprintResourcesSkeleton,
   BlueprintSettingsSkeleton,
   BlueprintSyncsSkeleton,
@@ -32,6 +33,8 @@ import {
   KeyValueInfoSkeleton,
   KeyValuePlanSkeleton,
   NotificationsPageSkeleton,
+  OverviewPopulatedSkeleton,
+  ProjectEnvironmentSectionSkeleton,
   ProjectOverviewPageSkeleton,
   ServiceComputeSkeleton,
   ServiceEnvironmentSkeleton,
@@ -1834,4 +1837,54 @@ describe("service settings card heights with a coarse pointer", () => {
     expect(steps.length).toBeGreaterThan(0);
     for (const step of steps) expect(step).toMatch(/^lg:/);
   });
+});
+
+describe("unified resource-table pending frames (w3/m721)", () => {
+  const EXPECTED_HEADERS = [
+    "",
+    "Type",
+    "Service Name",
+    "Status",
+    "Runtime",
+    "Region",
+    "Updated",
+    "Actions",
+  ];
+
+  it.each([
+    [
+      "OverviewPopulatedSkeleton",
+      () => <OverviewPopulatedSkeleton projects={1} rows={2} />,
+      false,
+    ],
+    [
+      "BlueprintResourceTableFrame",
+      () => <BlueprintResourceTableFrame rows={2} />,
+      false,
+    ],
+    [
+      "ProjectEnvironmentSectionSkeleton",
+      () => <ProjectEnvironmentSectionSkeleton />,
+      true,
+    ],
+  ])(
+    "%s renders Render's unified resource-table columns and matches touch-region action sizing",
+    (_, renderFrame, expectsTouchAction) => {
+      const { container } = render(renderFrame());
+      const headers = [...container.querySelectorAll("thead th")].map(
+        (th) => th.textContent?.trim() ?? "",
+      );
+      expect(headers).toEqual(EXPECTED_HEADERS);
+
+      const firstRow = container.querySelector("tbody tr");
+      expect(firstRow).not.toBeNull();
+      const actionSkeleton = firstRow!.querySelector("td:last-child > div");
+      expect(actionSkeleton).not.toBeNull();
+      if (expectsTouchAction) {
+        expect(actionSkeleton!.className).toContain("max-lg:size-11");
+      } else {
+        expect(actionSkeleton!.className).not.toContain("max-lg:size-11");
+      }
+    },
+  );
 });

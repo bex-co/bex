@@ -149,8 +149,6 @@ function renderCard(sandboxGroups?: SandboxGroupItem[]) {
       sandboxGroups={sandboxGroups}
       servicePending={null}
       onRunServiceAction={vi.fn()}
-      onDatabaseDeleted={vi.fn()}
-      onKeyValueDeleted={vi.fn()}
     />,
   );
 }
@@ -186,10 +184,10 @@ beforeEach(() => {
 });
 
 describe("EnvironmentSection sandbox groups", () => {
-  it("lists only this environment's groups, after its services, in its count", () => {
+  it("lists only this environment's groups alongside its services, in its count", () => {
     renderCard(groups);
 
-    expect(bodyRowNames()).toEqual(["api", "agents", "batch"]);
+    expect(bodyRowNames()).toEqual(["agents", "api", "batch"]);
     // "All" counts them, and so does Render's Services category (w1/m682);
     // they have no category of their own.
     expect(screen.getByRole("button", { name: "All (3)" })).toBeInTheDocument();
@@ -223,8 +221,6 @@ describe("EnvironmentSection sandbox groups", () => {
         ]}
         servicePending={null}
         onRunServiceAction={vi.fn()}
-        onDatabaseDeleted={vi.fn()}
-        onKeyValueDeleted={vi.fn()}
       />,
     );
     expect(screen.getByRole("link", { name: "legacy" })).toBeInTheDocument();
@@ -237,7 +233,9 @@ describe("EnvironmentSection sandbox groups", () => {
     expect(
       within(agents).getByRole("link", { name: "agents" }),
     ).toHaveAttribute("href", "/sandbox-groups/sbg-agents");
-    expect(within(agents).getByText("Sandbox Group")).toBeInTheDocument();
+    expect(
+      within(agents).getByRole("img", { name: "Sandbox Group" }),
+    ).toBeInTheDocument();
     expect(within(agents).getByText("Default")).toBeInTheDocument();
     expect(within(agents).getByText("Ready")).toBeInTheDocument();
     expect(within(agents).getByText("Oregon, USA")).toBeInTheDocument();

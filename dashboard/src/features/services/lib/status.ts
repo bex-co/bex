@@ -169,6 +169,7 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
     dockerContext: "dockerContext" in s ? (s.dockerContext ?? null) : null,
     registryCredentialId:
       "registryCredentialId" in s ? (s.registryCredentialId ?? null) : null,
+    blueprintId: "blueprintId" in s ? s.blueprintId || null : null,
     buildFilter: "buildFilter" in s ? toBuildFilter(s.buildFilter) : null,
     autoDeploy: "autoDeploy" in s ? (s.autoDeploy ?? null) : null,
     autoDeployTrigger:

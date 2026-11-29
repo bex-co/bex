@@ -423,6 +423,7 @@ const SERVICE_DEFAULTS = {
   branch: null,
   rootDir: null,
   buildFilter: null,
+  blueprintId: null,
   runtime: null,
   region: null,
   builder: null,
@@ -461,6 +462,7 @@ const SERVICE = {
   maxShutdownDelaySeconds: 30,
   repo: "https://github.com/acme-corp/eden-cms-v2",
   branch: "main",
+  blueprintId: "exs-local0001",
   // The connected installation grants this repository (REPOS below), so
   // Update Source opens on the GitHub tab with it selected.
   pushDeliveryMethod: "github_app",
@@ -494,6 +496,7 @@ const WORKER = {
   maxShutdownDelaySeconds: 45,
   runtime: "node",
   region: "fsn1",
+  blueprintId: "exs-local0001",
 };
 
 const CRON = {
@@ -1236,6 +1239,7 @@ function makeDatabase(over = {}) {
     projectId: null,
     environmentId: null,
     ownerId: WORKSPACE_DEFAULT,
+    blueprintId: null,
     ...over,
   };
 }
@@ -1381,6 +1385,7 @@ function makeKeyValue(over = {}) {
     ipAllowListEntries: [],
     projectId: null,
     environmentId: null,
+    blueprintId: null,
     ...over,
   };
 }
@@ -1942,6 +1947,66 @@ const VIEWER_CAPABILITIES = [
   ["canManageBilling", "can_manage_billing"],
   ["canViewBilling", "can_view_billing"],
   ["canViewActivity", "can_view_activity"],
+];
+
+const BLUEPRINTS = [
+  {
+    __typename: "Blueprint",
+    id: "exs-local0001",
+    ownerId: WORKSPACE_DEFAULT,
+    name: "eden-stack",
+    resourceSuffix: "",
+    repo: "https://github.com/acme-corp/eden-cms-v2",
+    branch: "main",
+    path: "render.yaml",
+    autoSync: true,
+    manifest: "services:\n  - name: eden-cms-v2\n    type: web_service\n",
+    status: "active",
+    createdAt: "2026-06-01T09:00:00Z",
+    updatedAt: "2026-07-16T18:30:00Z",
+    lastSync: {
+      __typename: "BlueprintSync",
+      id: "exe-local0001",
+      state: "success",
+      commitId: "abcdef1234567890",
+      commitMessage: "chore: initial render.yaml",
+      startedAt: "2026-07-12T09:30:00Z",
+      completedAt: "2026-07-12T09:31:00Z",
+      failureReason: null,
+    },
+    resources: [
+      {
+        __typename: "BlueprintResource",
+        id: "eden-cms-v2",
+        name: "eden-cms-v2",
+        type: "web_service",
+      },
+      {
+        __typename: "BlueprintResource",
+        id: "email-worker",
+        name: "email-worker",
+        type: "background_worker",
+      },
+      {
+        __typename: "BlueprintResource",
+        id: "dpg-c185th5c2rvvnhbfiltg",
+        name: "orders-db",
+        type: "postgres",
+      },
+      {
+        __typename: "BlueprintResource",
+        id: "sessions-cache",
+        name: "sessions-cache",
+        type: "key_value",
+      },
+      {
+        __typename: "BlueprintResource",
+        id: "evg-localproduction",
+        name: "production-shared",
+        type: "env_group",
+      },
+    ],
+  },
 ];
 
 // Resolve one GraphQL operation to canned data. Only the reads the dashboard
@@ -3606,13 +3671,31 @@ function resolveGraphQL({ operationName, variables = {} }) {
         },
       };
     }
-    // Blueprints (w7/m27) — no seeded blueprints in the dev stub; return an
-    // empty list so Apollo's InMemoryCache doesn't log "Missing field" warnings
-    // when writing a `{}` fallback for an unhandled operation name.
+    // Blueprints (w7/m27, w3/m721) — one seeded Blueprint managing the local
+    // service, database, Key Value, and env group so Blueprint Resources and
+    // Blueprint badges work offline against local-bex.
     case "Blueprints":
-      return { blueprints: [] };
-    case "Blueprint":
-      return { blueprint: null };
+      return { blueprints: BLUEPRINTS };
+    case "Blueprint": {
+      const id = variables.id;
+      const bp = BLUEPRINTS.find((b) => b.id === id) ?? null;
+      return { blueprint: bp };
+    }
+    case "BlueprintSyncs":
+      return {
+        blueprintSyncs: [
+          {
+            __typename: "BlueprintSync",
+            id: "exe-local0001",
+            state: "success",
+            commitId: "abcdef1234567890",
+            commitMessage: "chore: initial render.yaml",
+            startedAt: "2026-07-12T09:30:00Z",
+            completedAt: "2026-07-12T09:31:00Z",
+            failureReason: null,
+          },
+        ],
+      };
     // Generate Blueprint (w8/m22, the Create Blueprint page since w3/m681): a
     // render.yaml naming the selected resources, so the page runs offline.
     // bex-api's own file carries each resource's whole configuration.

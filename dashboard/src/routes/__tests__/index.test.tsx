@@ -189,13 +189,13 @@ vi.mock("@/features/projects/hooks/use-projects", () => ({
   useProjects: () => projectsState,
 }));
 
-// DatabaseRowActions/KeyValueRowActions call their delete hook unconditionally
-// (not gated behind the closed "•••" menu).
-vi.mock("@/features/databases/hooks/use-delete-database", () => ({
-  useDeleteDatabase: () => ({ remove: vi.fn(), deleting: null }),
+// DatabaseRowActions/KeyValueRowActions call their lifecycle hooks
+// unconditionally (not gated behind the closed "•••" menu).
+vi.mock("@/features/databases/hooks/use-database-lifecycle", () => ({
+  useDatabaseLifecycle: () => ({ pending: null, run: vi.fn() }),
 }));
-vi.mock("@/features/keyvalue/hooks/use-delete-key-value", () => ({
-  useDeleteKeyValue: () => ({ remove: vi.fn(), deleting: null }),
+vi.mock("@/features/keyvalue/hooks/use-key-value-lifecycle", () => ({
+  useKeyValueLifecycle: () => ({ pending: null, run: vi.fn() }),
 }));
 const createProject = vi.fn();
 vi.mock("@/features/projects/hooks/use-create-project", () => ({
@@ -418,13 +418,20 @@ describe("HomePage", () => {
     expect(within(table).getByText("shop-db")).toBeInTheDocument();
     expect(within(table).getByText("sessions-cache")).toBeInTheDocument();
 
-    // Each kind has a desktop Type-cell badge and a mobile badge below its
-    // name; responsive display classes ensure exactly one is visible. A service
-    // row shows its SPECIFIC type — the web_service fixture badges "Web Service",
-    // not a generic "Service" (w4/047).
-    expect(within(table).getAllByText("Web Service")).toHaveLength(2);
-    expect(within(table).getAllByText("Database")).toHaveLength(2);
-    expect(within(table).getAllByText("Key Value")).toHaveLength(2);
+    // Each row shows its specific resource type icon with its localized label
+    // as both tooltip and accessible name (w4/047, w3/m721).
+    expect(
+      within(table).getByRole("columnheader", { name: "Service Name" }),
+    ).toBeInTheDocument();
+    expect(
+      within(table).getByRole("img", { name: "Web Service" }),
+    ).toBeInTheDocument();
+    expect(
+      within(table).getByRole("img", { name: "Postgres" }),
+    ).toBeInTheDocument();
+    expect(
+      within(table).getByRole("img", { name: "Key Value" }),
+    ).toBeInTheDocument();
 
     // each row still links to its own kind's detail page
     expect(within(table).getByText("hello-go").closest("a")).toHaveAttribute(

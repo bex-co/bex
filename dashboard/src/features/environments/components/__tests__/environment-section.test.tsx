@@ -272,8 +272,6 @@ function renderSection(
       keyValues={[]}
       servicePending={null}
       onRunServiceAction={vi.fn()}
-      onDatabaseDeleted={vi.fn()}
-      onKeyValueDeleted={vi.fn()}
       {...props}
     />,
   );
@@ -828,8 +826,6 @@ describe("EnvironmentSection", () => {
         allEnvironments={[source, right]}
         servicePending={null}
         onRunServiceAction={vi.fn()}
-        onDatabaseDeleted={vi.fn()}
-        onKeyValueDeleted={vi.fn()}
       />
     );
     const { rerender } = render(card(left(["evg-first", "evg-second"])));
@@ -1352,8 +1348,6 @@ describe("EnvironmentSection's remembered switcher", () => {
           keyValues={[]}
           servicePending={null}
           onRunServiceAction={vi.fn()}
-          onDatabaseDeleted={vi.fn()}
-          onKeyValueDeleted={vi.fn()}
         />
         <EnvironmentSection
           projectName="shop"
@@ -1363,8 +1357,6 @@ describe("EnvironmentSection's remembered switcher", () => {
           keyValues={[]}
           servicePending={null}
           onRunServiceAction={vi.fn()}
-          onDatabaseDeleted={vi.fn()}
-          onKeyValueDeleted={vi.fn()}
         />
       </>
     );

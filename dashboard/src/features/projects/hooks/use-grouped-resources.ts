@@ -32,6 +32,7 @@ export function toServiceRow(s: ServiceView): ResourceRow {
     runtime:
       formatRuntime(s.runtime) ?? (s.type === "static_site" ? "Static" : null),
     region: s.region ?? null,
+    blueprintId: s.blueprintId ?? null,
     service: s,
   };
 }
@@ -46,6 +47,7 @@ export function toDatabaseRow(d: DatabaseView): ResourceRow {
     updatedAt: d.updatedAt ?? null,
     runtime: d.version ? `PostgreSQL ${d.version}` : "PostgreSQL",
     region: d.region ?? null,
+    blueprintId: d.blueprintId ?? null,
     database: d,
   };
 }
@@ -60,6 +62,7 @@ export function toKeyValueRow(k: KeyValueView): ResourceRow {
     updatedAt: k.updatedAt ?? null,
     runtime: k.version ? `Valkey ${k.version}` : "Valkey",
     region: k.region ?? null,
+    blueprintId: k.blueprintId ?? null,
     keyValue: k,
   };
 }
@@ -74,6 +77,7 @@ export function toEnvGroupRow(group: EnvGroupView): ResourceRow {
     updatedAt: group.updatedAt,
     runtime: null,
     region: null,
+    blueprintId: null,
     envGroup: group,
   };
 }
@@ -92,11 +96,13 @@ export function toSandboxGroupRow(group: SandboxGroupItem): ResourceRow {
     updatedAt: group.updatedAt ?? null,
     runtime: null,
     region: group.region || null,
+    blueprintId: null,
     sandboxGroup: group,
   };
 }
 
 const RUNTIME_LABELS: Record<string, string> = {
+  bun: "Bun",
   docker: "Docker",
   elixir: "Elixir",
   go: "Go",

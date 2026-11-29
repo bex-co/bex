@@ -1,3 +1,6 @@
+import { useMemo } from "react";
+import { Link } from "@tanstack/react-router";
+import { Layers } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -9,21 +12,38 @@ import {
 import { Badge } from "@/common/components/ui/badge.tsx";
 import { Checkbox } from "@/common/components/ui/checkbox";
 import { Skeleton } from "@/common/components/ui/skeleton.tsx";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/common/components/ui/tooltip";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { regionLabel } from "@/common/lib/region-label";
 import { RelativeAge } from "@/common/components/relative-time";
+import { canonicalBlueprintLinkId } from "@/features/blueprints/lib/link-id";
 import { ServiceStatusBadge } from "@/features/services/components/service-status-badge";
-import { ServiceTypeBadge } from "@/features/services/components/service-type-badge";
 import { ServiceRowActions } from "@/features/services/components/service-row-actions";
 import { DatabaseStatusBadge } from "@/features/databases/components/database-status-badge";
 import { DatabaseExpiryHint } from "@/features/databases/components/database-expiry";
-import { DatabaseRowActionsWithCapabilities } from "@/features/databases/components/database-row-actions";
+import { DatabaseRowActions } from "@/features/databases/components/database-row-actions";
 import { KeyValueStatusBadge } from "@/features/keyvalue/components/key-value-status-badge";
-import { KeyValueRowActionsWithCapabilities } from "@/features/keyvalue/components/key-value-row-actions";
-import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { ResourceTypeBadge } from "@/features/projects/components/resource-type-badge";
+import { KeyValueRowActions } from "@/features/keyvalue/components/key-value-row-actions";
 import { ResourceColumnHeads } from "@/features/projects/components/resource-column-heads";
 import { ResourceLink } from "@/features/projects/components/resource-link";
+import { ResourceTypeIcon } from "@/features/projects/components/resource-type-icon";
+import { SortableTableHead } from "@/features/projects/components/sortable-table-head";
+import {
+  DEFAULT_ENV_GROUP_SORT,
+  DEFAULT_RESOURCE_SORT,
+  ENV_GROUP_SORT_KEYS,
+  ENV_GROUP_SORT_STORAGE_KEY,
+  RESOURCE_SORT_KEYS,
+  RESOURCE_SORT_STORAGE_KEY,
+  resourceTypeLabelKey,
+  sortEnvGroupRows,
+  sortResourceRows,
+  usePersistedSort,
+} from "@/features/projects/lib/resource-sort";
 import {
   resourceSelectionKey,
   type ResourceRow,
@@ -38,14 +58,11 @@ export interface ResourceTableProps {
   loading?: boolean;
   servicePending: PendingLifecycle | null;
   onRunServiceAction: RunServiceAction;
-  onDatabaseDeleted: (id: string) => void;
-  onKeyValueDeleted: (id: string) => void;
-  /** Project Environment views use Render's operational metadata columns. */
-  projectMetadata?: boolean;
   /**
-   * An environment section's env groups table (w1/m682): Render's Env Groups
-   * list columns without its Environment column — Name, Env Vars, Secret
-   * Files and Updated. Every row is an env group.
+   * An environment section's env groups table (w1/m682, w3/m721): Render's Env
+   * Groups list columns without its Environment column — Env Group Name,
+   * conditional Env Vars / Secret Files counts, and Updated. Every row is an
+   * env group.
    */
   envGroupColumns?: boolean;
   /** Supplying both selection props enables accessible row/select-visible-all checkboxes. */
@@ -55,28 +72,83 @@ export interface ResourceTableProps {
 
 const NAME_LINK = "block max-w-40 truncate hover:underline sm:max-w-56";
 
-/** Render-shaped mixed-resource table backed only by authoritative list facts. */
+/**
+ * Render-shaped mixed-resource table (`ServicesTable`, `eL`) shared across
+ * Overview, project environments, and Blueprint Resources (w3/m721), plus an
+ * environment's sortable env groups table (`JI`) when `envGroupColumns` is set.
+ */
 export function ResourceTable({
   rows,
   loading,
   servicePending,
   onRunServiceAction,
-  onDatabaseDeleted,
-  onKeyValueDeleted,
-  projectMetadata = false,
   envGroupColumns = false,
   selectedKeys,
   onSelectedKeysChange,
 }: ResourceTableProps) {
   const { t } = useTranslations();
-  const capabilities = useCapabilities();
+  const [resourceSort, toggleResourceSort] = usePersistedSort(
+    RESOURCE_SORT_STORAGE_KEY,
+    RESOURCE_SORT_KEYS,
+    DEFAULT_RESOURCE_SORT,
+  );
+  const [envGroupSort, toggleEnvGroupSort] = usePersistedSort(
+    ENV_GROUP_SORT_STORAGE_KEY,
+    ENV_GROUP_SORT_KEYS,
+    DEFAULT_ENV_GROUP_SORT,
+  );
+
+  const showEnvVars =
+    envGroupColumns &&
+    rows.some((row) => (row.envGroup?.envVarKeys.length ?? 0) > 0);
+  const showSecretFiles =
+    envGroupColumns &&
+    rows.some((row) => (row.envGroup?.secretFileNames.length ?? 0) > 0);
+
+  const sortedRows = useMemo(() => {
+    if (envGroupColumns) {
+      const effectiveSort =
+        envGroupSort.key === "environment" ||
+        (envGroupSort.key === "varKeys" && !showEnvVars) ||
+        (envGroupSort.key === "fileKeys" && !showSecretFiles)
+          ? DEFAULT_ENV_GROUP_SORT
+          : envGroupSort;
+      return sortEnvGroupRows(
+        rows.map((row) => ({
+          id: row.id,
+          name: row.name,
+          envVarCount: row.envGroup?.envVarKeys.length ?? 0,
+          secretFileCount: row.envGroup?.secretFileNames.length ?? 0,
+          updatedAt: row.updatedAt,
+          environmentLabel: null,
+          row,
+        })),
+        effectiveSort,
+      ).map((entry) => entry.row);
+    }
+    return sortResourceRows(
+      rows,
+      resourceSort,
+      (row) => t(resourceTypeLabelKey(row)),
+      (region) => regionLabel(region, t),
+    );
+  }, [
+    envGroupColumns,
+    envGroupSort,
+    resourceSort,
+    rows,
+    showEnvVars,
+    showSecretFiles,
+    t,
+  ]);
+
   const selectable = selectedKeys != null && onSelectedKeysChange != null;
-  const visibleKeys = rows.map(resourceSelectionKey);
+  const visibleKeys = sortedRows.map(resourceSelectionKey);
   const selectedVisibleCount = selectable
     ? visibleKeys.filter((key) => selectedKeys.has(key)).length
     : 0;
   const allVisibleSelected =
-    rows.length > 0 && selectedVisibleCount === rows.length;
+    sortedRows.length > 0 && selectedVisibleCount === sortedRows.length;
   const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
 
   function selectVisible(checked: boolean) {
@@ -100,26 +172,63 @@ export function ResourceTable({
                 checked={
                   someVisibleSelected ? "indeterminate" : allVisibleSelected
                 }
-                disabled={rows.length === 0}
+                disabled={sortedRows.length === 0}
                 onCheckedChange={(checked) => selectVisible(checked === true)}
               />
             </TableHead>
           ) : null}
-          <TableHead>{t("projects.colName")}</TableHead>
           {envGroupColumns ? (
             <>
-              <TableHead className="whitespace-nowrap text-right">
-                {t("envGroups.colEnvVars")}
-              </TableHead>
-              <TableHead className="whitespace-nowrap text-right">
-                {t("envGroups.colSecretFiles")}
-              </TableHead>
-              <TableHead className="hidden whitespace-nowrap text-right sm:table-cell">
-                {t("envGroups.colUpdated")}
-              </TableHead>
+              <SortableTableHead
+                label={t("envGroups.colName")}
+                sortDirection={
+                  envGroupSort.key === "name" ? envGroupSort.direction : null
+                }
+                onSort={() => toggleEnvGroupSort("name")}
+              />
+              {showEnvVars ? (
+                <SortableTableHead
+                  label={t("envGroups.colEnvVars")}
+                  sortDirection={
+                    envGroupSort.key === "varKeys"
+                      ? envGroupSort.direction
+                      : null
+                  }
+                  onSort={() => toggleEnvGroupSort("varKeys")}
+                  alignRight
+                  className="whitespace-nowrap text-right"
+                />
+              ) : null}
+              {showSecretFiles ? (
+                <SortableTableHead
+                  label={t("envGroups.colSecretFiles")}
+                  sortDirection={
+                    envGroupSort.key === "fileKeys"
+                      ? envGroupSort.direction
+                      : null
+                  }
+                  onSort={() => toggleEnvGroupSort("fileKeys")}
+                  alignRight
+                  className="whitespace-nowrap text-right"
+                />
+              ) : null}
+              <SortableTableHead
+                label={t("envGroups.colUpdated")}
+                sortDirection={
+                  envGroupSort.key === "updatedAt"
+                    ? envGroupSort.direction
+                    : null
+                }
+                onSort={() => toggleEnvGroupSort("updatedAt")}
+                alignRight
+                className="hidden whitespace-nowrap text-right sm:table-cell"
+              />
             </>
           ) : (
-            <ResourceColumnHeads projectMetadata={projectMetadata} />
+            <ResourceColumnHeads
+              sort={resourceSort}
+              onSort={toggleResourceSort}
+            />
           )}
           <TableHead className="w-0 text-right">
             <span className="sr-only">{t("projects.colActions")}</span>
@@ -129,13 +238,9 @@ export function ResourceTable({
       <TableBody>
         {loading
           ? Array.from({ length: 2 }).map((_, i) => (
-              <ResourceSkeletonRow
-                key={i}
-                selectable={selectable}
-                projectMetadata={projectMetadata}
-              />
+              <ResourceSkeletonRow key={i} selectable={selectable} />
             ))
-          : rows.map((row) => {
+          : sortedRows.map((row) => {
               const key = resourceSelectionKey(row);
               const checked = selectedKeys?.has(key) ?? false;
               const onCheckedChange = selectable
@@ -150,6 +255,8 @@ export function ResourceTable({
                 <EnvGroupTableRow
                   key={key}
                   row={row}
+                  showEnvVars={showEnvVars}
+                  showSecretFiles={showSecretFiles}
                   checked={checked}
                   onCheckedChange={onCheckedChange}
                 />
@@ -157,14 +264,10 @@ export function ResourceTable({
                 <ResourceTableRow
                   key={key}
                   row={row}
-                  projectMetadata={projectMetadata}
                   checked={checked}
                   onCheckedChange={onCheckedChange}
                   servicePending={servicePending}
                   onRunServiceAction={onRunServiceAction}
-                  onDatabaseDeleted={onDatabaseDeleted}
-                  onKeyValueDeleted={onKeyValueDeleted}
-                  capabilities={capabilities}
                 />
               );
             })}
@@ -174,16 +277,21 @@ export function ResourceTable({
 }
 
 /**
- * One env group in an environment section's env groups table (w1/m682), as
- * Render's Env Groups list draws it: the name over its id and linked-service
- * count, its variable and secret file counts, and when it last changed.
+ * One env group in an environment section's env groups table (w1/m682,
+ * w3/m721), as Render's Env Groups list (`JI`) draws it: the name over its id
+ * and linked-service count, optional variable and secret file counts (omitted
+ * when every listed group has 0), and when it last changed.
  */
 function EnvGroupTableRow({
   row,
+  showEnvVars,
+  showSecretFiles,
   checked,
   onCheckedChange,
 }: {
   row: ResourceRow;
+  showEnvVars: boolean;
+  showSecretFiles: boolean;
   checked: boolean;
   onCheckedChange?: (checked: boolean) => void;
 }) {
@@ -209,12 +317,16 @@ function EnvGroupTableRow({
             : null}
         </p>
       </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {group ? group.envVarKeys.length : <UnknownValue />}
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {group ? group.secretFileNames.length : <UnknownValue />}
-      </TableCell>
+      {showEnvVars ? (
+        <TableCell className="text-right tabular-nums">
+          {group ? group.envVarKeys.length : <UnknownValue />}
+        </TableCell>
+      ) : null}
+      {showSecretFiles ? (
+        <TableCell className="text-right tabular-nums">
+          {group ? group.secretFileNames.length : <UnknownValue />}
+        </TableCell>
+      ) : null}
       <TableCell className="hidden whitespace-nowrap text-right tabular-nums text-muted-foreground sm:table-cell">
         <RelativeAge value={row.updatedAt} fallback={<UnknownValue />} />
       </TableCell>
@@ -227,23 +339,15 @@ function EnvGroupTableRow({
 function ResourceTableRow({
   row,
   checked,
-  projectMetadata,
   onCheckedChange,
   servicePending,
   onRunServiceAction,
-  onDatabaseDeleted,
-  onKeyValueDeleted,
-  capabilities,
 }: {
   row: ResourceRow;
   checked: boolean;
-  projectMetadata: boolean;
   onCheckedChange?: (checked: boolean) => void;
   servicePending: PendingLifecycle | null;
   onRunServiceAction: RunServiceAction;
-  onDatabaseDeleted: (id: string) => void;
-  onKeyValueDeleted: (id: string) => void;
-  capabilities: ReturnType<typeof useCapabilities>;
 }) {
   const { t } = useTranslations();
   return (
@@ -257,87 +361,87 @@ function ResourceTableRow({
           />
         </TableCell>
       ) : null}
+      <TableCell className="w-8 pr-0">
+        <ResourceTypeIcon row={row} />
+      </TableCell>
       <TableCell className="min-w-0 font-medium">
-        <ResourceLink row={row} className={NAME_LINK} />
-        <div className={projectMetadata ? "mt-1" : "mt-1 sm:hidden"}>
-          <RowBadges row={row} />
+        <div className="flex min-w-0 items-center gap-2">
+          <ResourceLink row={row} className={NAME_LINK} />
+          {row.kind === "sandboxgroup" && row.sandboxGroup?.isDefault ? (
+            <Badge variant="secondary">{t("sandboxGroups.defaultBadge")}</Badge>
+          ) : null}
+          {row.blueprintId ? (
+            <BlueprintManagedBadge blueprintId={row.blueprintId} />
+          ) : null}
         </div>
       </TableCell>
-      {!projectMetadata ? (
-        <TableCell className="hidden sm:table-cell">
-          <RowBadges row={row} />
-        </TableCell>
-      ) : null}
       <TableCell>
         <ResourceStatus row={row} />
       </TableCell>
-      {projectMetadata ? (
-        <>
-          <TableCell className="hidden text-muted-foreground md:table-cell">
-            {row.runtime ?? (
-              <UnknownValue
-                notApplicable={
-                  row.kind === "envgroup" || row.kind === "sandboxgroup"
-                }
-              />
-            )}
-          </TableCell>
-          <TableCell className="hidden text-muted-foreground lg:table-cell">
-            {row.region !== null ? (
-              regionLabel(row.region, t)
-            ) : (
-              <UnknownValue notApplicable={row.kind === "envgroup"} />
-            )}
-          </TableCell>
-          <TableCell className="hidden tabular-nums text-muted-foreground sm:table-cell">
-            <RelativeAge value={row.updatedAt} fallback={<UnknownValue />} />
-          </TableCell>
-        </>
-      ) : (
-        <TableCell className="hidden tabular-nums text-muted-foreground md:table-cell">
-          <RelativeAge value={row.createdAt} />
-        </TableCell>
-      )}
+      <TableCell className="hidden md:table-cell">
+        {row.runtime ? (
+          <Badge
+            variant="outline"
+            className="max-w-36 rounded-full font-normal"
+          >
+            <span className="truncate" title={row.runtime}>
+              {row.runtime}
+            </span>
+          </Badge>
+        ) : (
+          <UnknownValue
+            notApplicable={
+              row.kind === "envgroup" || row.kind === "sandboxgroup"
+            }
+          />
+        )}
+      </TableCell>
+      <TableCell className="hidden text-muted-foreground lg:table-cell">
+        {row.region !== null ? (
+          regionLabel(row.region, t)
+        ) : (
+          <UnknownValue notApplicable={row.kind === "envgroup"} />
+        )}
+      </TableCell>
+      <TableCell className="hidden tabular-nums text-muted-foreground sm:table-cell">
+        <RelativeAge value={row.updatedAt} fallback={<UnknownValue />} />
+      </TableCell>
       <TableCell className="text-right">
         <ResourceActions
           row={row}
           servicePending={servicePending}
           onRunServiceAction={onRunServiceAction}
-          onDatabaseDeleted={onDatabaseDeleted}
-          onKeyValueDeleted={onKeyValueDeleted}
-          capabilities={capabilities}
         />
       </TableCell>
     </TableRow>
   );
 }
 
-// The Type-column badge for one row. A service row shows its SPECIFIC type
-// (Web Service / Private Service / Background Worker / Cron Job / Static Site)
-// via the shared ServiceTypeBadge — the same component the detail header uses,
-// so the list and header can't drift — instead of the generic "Service" the
-// merged-table badge would otherwise render for every service kind (w4/047).
-// database/keyvalue/envgroup/sandboxgroup rows keep their generic kind label.
-function RowTypeBadge({ row }: { row: ResourceRow }) {
-  if (row.kind === "service" && row.service) {
-    return <ServiceTypeBadge service={row.service} />;
-  }
-  return <ResourceTypeBadge kind={row.kind} />;
-}
-
-// Render marks the workspace's default sandbox group with a Default badge in
-// the resource list, as bex's sandbox group pages do (w22/m603). The two wrap
-// as one group in a narrow Name cell; every other row keeps its lone badge.
-function RowBadges({ row }: { row: ResourceRow }) {
+/**
+ * Render's Blueprint indicator (`Rn`) beside Service Name: a compact linked
+ * Blueprint badge with a tooltip linking straight to the managing Blueprint.
+ */
+function BlueprintManagedBadge({ blueprintId }: { blueprintId: string }) {
   const { t } = useTranslations();
-  if (row.kind !== "sandboxgroup" || !row.sandboxGroup?.isDefault) {
-    return <RowTypeBadge row={row} />;
-  }
+  const linkId = canonicalBlueprintLinkId(blueprintId);
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      <RowTypeBadge row={row} />
-      <Badge variant="secondary">{t("sandboxGroups.defaultBadge")}</Badge>
-    </span>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge variant="outline" asChild>
+          <Link
+            to="/blueprints/$blueprintId"
+            params={{ blueprintId: linkId }}
+            className="px-1.5 font-normal text-muted-foreground hover:text-foreground sm:px-2"
+          >
+            <Layers aria-hidden="true" />
+            <span className="sr-only sm:not-sr-only">
+              {t("projects.blueprintBadge")}
+            </span>
+          </Link>
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent>{t("projects.blueprintManagedTooltip")}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -370,18 +474,8 @@ function ResourceActions({
   row,
   servicePending,
   onRunServiceAction,
-  onDatabaseDeleted,
-  onKeyValueDeleted,
-  capabilities,
-}: Pick<
-  ResourceTableProps,
-  | "servicePending"
-  | "onRunServiceAction"
-  | "onDatabaseDeleted"
-  | "onKeyValueDeleted"
-> & {
+}: Pick<ResourceTableProps, "servicePending" | "onRunServiceAction"> & {
   row: ResourceRow;
-  capabilities: ReturnType<typeof useCapabilities>;
 }) {
   if (row.kind === "service" && row.service) {
     return (
@@ -393,22 +487,10 @@ function ResourceActions({
     );
   }
   if (row.kind === "database" && row.database) {
-    return (
-      <DatabaseRowActionsWithCapabilities
-        database={row.database}
-        onDeleted={onDatabaseDeleted}
-        capabilities={capabilities}
-      />
-    );
+    return <DatabaseRowActions database={row.database} />;
   }
   if (row.kind === "keyvalue" && row.keyValue) {
-    return (
-      <KeyValueRowActionsWithCapabilities
-        keyValue={row.keyValue}
-        onDeleted={onKeyValueDeleted}
-        capabilities={capabilities}
-      />
-    );
+    return <KeyValueRowActions keyValue={row.keyValue} />;
   }
   // An env group has no row menu, and Render offers none on a sandbox group
   // row: it moves with the selection toolbar and is managed on its own page.
@@ -424,6 +506,7 @@ function UnknownValue({ notApplicable = false }: { notApplicable?: boolean }) {
   const { t } = useTranslations();
   return (
     <span
+      className="text-muted-foreground"
       aria-label={t(
         notApplicable
           ? "projects.metadataNotApplicable"
@@ -435,48 +518,32 @@ function UnknownValue({ notApplicable = false }: { notApplicable?: boolean }) {
   );
 }
 
-function ResourceSkeletonRow({
-  selectable,
-  projectMetadata = false,
-}: {
-  selectable: boolean;
-  projectMetadata?: boolean;
-}) {
+function ResourceSkeletonRow({ selectable }: { selectable: boolean }) {
   return (
     <TableRow>
       {selectable ? (
-        <TableCell>
+        <TableCell className="w-10">
           <Skeleton className="size-4" />
         </TableCell>
       ) : null}
+      <TableCell className="w-8 pr-0">
+        <Skeleton className="size-4 rounded-sm" />
+      </TableCell>
       <TableCell>
         <Skeleton className="h-4 w-32" />
       </TableCell>
-      {!projectMetadata ? (
-        <TableCell className="hidden sm:table-cell">
-          <Skeleton className="h-5 w-20 rounded-md" />
-        </TableCell>
-      ) : null}
       <TableCell>
         <Skeleton className="h-5 w-16 rounded-md" />
       </TableCell>
-      {projectMetadata ? (
-        <>
-          <TableCell className="hidden md:table-cell">
-            <Skeleton className="h-4 w-16" />
-          </TableCell>
-          <TableCell className="hidden lg:table-cell">
-            <Skeleton className="h-4 w-12" />
-          </TableCell>
-          <TableCell className="hidden sm:table-cell">
-            <Skeleton className="h-4 w-10" />
-          </TableCell>
-        </>
-      ) : (
-        <TableCell className="hidden md:table-cell">
-          <Skeleton className="h-4 w-10" />
-        </TableCell>
-      )}
+      <TableCell className="hidden md:table-cell">
+        <Skeleton className="h-5 w-16 rounded-full" />
+      </TableCell>
+      <TableCell className="hidden lg:table-cell">
+        <Skeleton className="h-4 w-14" />
+      </TableCell>
+      <TableCell className="hidden sm:table-cell">
+        <Skeleton className="h-4 w-10" />
+      </TableCell>
       <TableCell className="text-right">
         <Skeleton className="ml-auto size-8 rounded-md" />
       </TableCell>

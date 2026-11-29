@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { MoreHorizontal, Loader2, Pause, Play, RotateCw } from "lucide-react";
+import { Loader2, MoreHorizontal, Pause, Play } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
   DropdownMenu,
@@ -8,135 +8,67 @@ import {
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useDeleteDatabase } from "@/features/databases/hooks/use-delete-database";
 import { isSuspended } from "@/features/databases/lib/status";
+import { DatabaseLifecycleConfirmDialog } from "@/features/databases/components/database-confirm-dialogs";
 import {
-  DeleteDatabaseDialog,
-  DatabaseLifecycleConfirmDialog,
-} from "@/features/databases/components/database-confirm-dialogs";
-import { MoveToProjectMenu } from "@/features/projects/components/move-to-project-menu";
-import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
-import type {
-  DatabaseLifecycleAction,
-  UseDatabaseLifecycleResult,
+  useDatabaseLifecycle,
+  type UseDatabaseLifecycleResult,
 } from "@/features/databases/hooks/use-database-lifecycle";
+import { MoveToProjectMenu } from "@/features/projects/components/move-to-project-menu";
+import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
+import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
 import type { DatabaseView } from "@/features/databases/types";
 import { ProtectedConfirmationDialog } from "@/common/components/protected-confirmation-dialog";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
-import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import {
-  useCapabilities,
-  type Capabilities,
-} from "@/features/capabilities/hooks/use-capabilities";
-import { useLifecycleGate } from "@/features/capabilities/hooks/use-lifecycle-gate";
+  useLifecycleGate,
+  type LifecycleVerb,
+} from "@/features/capabilities/hooks/use-lifecycle-gate";
 
 export interface DatabaseRowActionsProps {
   database: DatabaseView;
-  /** Called after a successful delete (refetch the list / leave the detail page). */
-  onDeleted: (id: string) => void;
-  /** When present, the menu also offers suspend/resume/restart (detail page). */
+  /** Optional external lifecycle hook (e.g. tests); defaults to row-local mutations. */
   lifecycle?: UseDatabaseLifecycleResult;
 }
 
-/**
- * The per-database actions menu. Delete (a typed-name confirm, since it cascades
- * the CNPG cluster + PVC) is present for every database; when `lifecycle` is wired (the
- * detail page) the menu also offers suspend/resume/restart — resume runs
- * immediately, the disruptive verbs (suspend/restart) go through a confirm.
- * Suspend and Resume gate on the database's `databaseActions` decision, which
- * in a protected environment admits only an Admin (w4/m578); Restart, which
- * Render leaves open there, on the workspace's can_operate. Delete follows the
- * database's delete decision on every row, so a Developer in a protected
- * environment reads Render's "This action is limited to admins." before
- * typing the phrase (w4/724).
- */
-export function DatabaseRowActions(props: DatabaseRowActionsProps) {
-  const capabilities = useCapabilities();
-  return (
-    <DatabaseRowActionsWithCapabilities
-      {...props}
-      capabilities={capabilities}
-    />
-  );
-}
+const noop = () => undefined;
 
-export function DatabaseRowActionsWithCapabilities({
+/**
+ * Render's Postgres table row menu (`yxe`, w3/m721): Metrics and Settings
+ * (base Info/Settings route), divider, Move (omitted on Blueprint Resources)
+ * and Generate Blueprint, divider, then Suspend or Resume gated by
+ * `databaseActions` (admin-only in protected environments).
+ */
+export function DatabaseRowActions({
   database,
-  onDeleted,
-  lifecycle,
-  capabilities,
-}: DatabaseRowActionsProps & {
-  capabilities: Pick<Capabilities, "canCreate" | "canOperate" | "reasonKey">;
-}) {
+  lifecycle: externalLifecycle,
+}: DatabaseRowActionsProps) {
   const { t } = useTranslations();
-  const { canCreate, canOperate } = capabilities;
-  const createDenied = !canCreate;
-  const operateDenied = !canOperate;
-  const operateReasonKey = capabilities.reasonKey("can_operate");
-  const operateReason = operateReasonKey ? t(operateReasonKey) : undefined;
-  const { remove, deleting } = useDeleteDatabase();
-  const deleteReason = useAdminOnlyActions("database", database.id)("delete");
+  const internalLifecycle = useDatabaseLifecycle({ refetch: noop });
+  const lifecycle = externalLifecycle ?? internalLifecycle;
   const suspended = isSuspended(database);
-  // The list's rows carry no lifecycle items, so they ask for no lifecycle
-  // decisions.
-  const gate = useLifecycleGate(
-    "database",
-    database.id,
-    suspended,
-    lifecycle !== undefined,
-  );
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  // The disruptive lifecycle verb awaiting confirmation (suspend | restart).
-  const [confirmVerb, setConfirmVerb] = useState<Extract<
-    DatabaseLifecycleAction,
-    "suspend" | "restart"
-  > | null>(null);
+  const gate = useLifecycleGate("database", database.id, suspended);
+  const [suspendConfirmOpen, setSuspendConfirmOpen] = useState(false);
   const [protectedConfirm, setProtectedConfirm] = useState<{
-    action: "delete" | DatabaseLifecycleAction;
+    action: LifecycleVerb;
     confirmation: string;
   } | null>(null);
 
-  const lifecycleBusy = lifecycle?.pending?.id === database.id || gate.checking;
-  const busy = deleting === database.id || lifecycleBusy;
-  // Why a lifecycle verb cannot run: Suspend and Resume per the database's own
-  // decision, Restart per the workspace role.
-  const lifecycleReason = (action: DatabaseLifecycleAction) =>
-    action === "restart" ? operateReason : gate.reason(action);
-  const lifecycleDenied = (action: DatabaseLifecycleAction) =>
-    action === "restart" ? operateDenied : !!gate.reason(action);
+  const busy = lifecycle.pending?.id === database.id || gate.checking;
+  const verb: LifecycleVerb = suspended ? "resume" : "suspend";
+  const permissionReason = gate.reason(verb);
 
-  async function handleDelete(confirmation?: string) {
-    if (createDenied) return;
-    const result = confirmation
-      ? await remove(database.id, database.name, confirmation)
-      : await remove(database.id, database.name);
-    if (result.status === "confirmation_required") {
-      setConfirmOpen(false);
-      setProtectedConfirm({
-        action: "delete",
-        confirmation: result.confirmation,
-      });
-    } else if (result.status === "success") {
-      setConfirmOpen(false);
-      setProtectedConfirm(null);
-      onDeleted(database.id);
-    }
-  }
-
-  async function runLifecycle(
-    action: DatabaseLifecycleAction,
-    confirmation?: string,
-  ) {
-    if (!lifecycle || (action === "restart" && operateDenied)) return;
+  async function runLifecycle(action: LifecycleVerb, confirmation?: string) {
     const run = () =>
       confirmation
         ? lifecycle.run(action, database, confirmation)
         : lifecycle.run(action, database);
-    const result =
-      action === "restart" ? await run() : await gate.dispatch(action, run);
+    const result = await gate.dispatch(action, run);
     if (result?.status === "confirmation_required") {
+      setSuspendConfirmOpen(false);
       setProtectedConfirm({ action, confirmation: result.confirmation });
     } else if (result?.status === "success") {
+      setSuspendConfirmOpen(false);
       setProtectedConfirm(null);
     }
   }
@@ -155,58 +87,16 @@ export function DatabaseRowActionsWithCapabilities({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {lifecycle ? (
-            <>
-              {suspended ? (
-                <PermissionMenuItem
-                  permissionReason={lifecycleReason("resume")}
-                  onSelect={() => {
-                    if (!lifecycleDenied("resume")) void runLifecycle("resume");
-                  }}
-                >
-                  <Play />
-                  {t("databases.actionResume")}
-                </PermissionMenuItem>
-              ) : (
-                <PermissionMenuItem
-                  permissionReason={lifecycleReason("suspend")}
-                  onSelect={() => {
-                    if (!lifecycleDenied("suspend")) setConfirmVerb("suspend");
-                  }}
-                >
-                  <Pause />
-                  {t("databases.actionSuspend")}
-                </PermissionMenuItem>
-              )}
-              <PermissionMenuItem
-                permissionReason={suspended ? undefined : operateReason}
-                onSelect={() => {
-                  if (!operateDenied) setConfirmVerb("restart");
-                }}
-                disabled={suspended}
-              >
-                <RotateCw />
-                {t("databases.actionRestart")}
-              </PermissionMenuItem>
-              <DropdownMenuSeparator />
-            </>
-          ) : null}
-          <PermissionMenuItem
-            permissionReason={deleteReason}
-            variant="destructive"
-            onSelect={() => {
-              if (!deleteReason) setConfirmOpen(true);
-            }}
-          >
-            {t("databases.actionDelete")}
-          </PermissionMenuItem>
+          <ResourceRowNavItems
+            target={{ kind: "database", id: database.id }}
+            disabled={busy}
+          />
           <MoveToProjectMenu
             kind="database"
             resourceId={database.id}
             resourceName={database.name}
             disabled={busy}
           />
-          <DropdownMenuSeparator />
           <GenerateBlueprintMenuItem
             disabled={busy}
             handed={{
@@ -216,56 +106,53 @@ export function DatabaseRowActionsWithCapabilities({
               source: "table row menu",
             }}
           />
+          <DropdownMenuSeparator />
+          <PermissionMenuItem
+            disabled={busy}
+            permissionReason={permissionReason}
+            variant={verb === "suspend" ? "destructive" : "default"}
+            onSelect={() => {
+              if (permissionReason) return;
+              if (verb === "suspend") setSuspendConfirmOpen(true);
+              else void runLifecycle("resume");
+            }}
+          >
+            {verb === "suspend" ? <Pause /> : <Play />}
+            {t(
+              verb === "suspend"
+                ? "projects.rowActionSuspend"
+                : "projects.rowActionResume",
+            )}
+          </PermissionMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <DeleteDatabaseDialog
-        database={database}
-        open={confirmOpen && !createDenied}
-        onOpenChange={(open) => {
-          if (!createDenied) setConfirmOpen(open);
-        }}
-        busy={busy}
-        onConfirm={() => void handleDelete()}
-      />
-
       <DatabaseLifecycleConfirmDialog
         database={database}
-        verb={confirmVerb}
-        busy={lifecycleBusy}
-        onClose={() => setConfirmVerb(null)}
-        onConfirm={(verb) => void runLifecycle(verb)}
+        verb={suspendConfirmOpen ? "suspend" : null}
+        busy={busy}
+        onClose={() => setSuspendConfirmOpen(false)}
+        onConfirm={() => void runLifecycle("suspend")}
       />
 
       <ProtectedConfirmationDialog
         key={
           protectedConfirm ? `open:${protectedConfirm.confirmation}` : "closed"
         }
-        open={
-          protectedConfirm !== null &&
-          (protectedConfirm.action === "delete"
-            ? !createDenied
-            : !operateDenied)
-        }
+        open={protectedConfirm !== null}
         resourceName={database.name}
         requiredConfirmation={protectedConfirm?.confirmation ?? ""}
         actionLabel={
-          protectedConfirm?.action === "delete"
-            ? t("databases.deleteConfirm")
-            : protectedConfirm?.action === "suspend"
-              ? t("databases.actionSuspend")
-              : protectedConfirm?.action === "resume"
-                ? t("databases.actionResume")
-                : t("databases.actionRestart")
+          protectedConfirm?.action === "resume"
+            ? t("projects.rowActionResume")
+            : t("projects.rowActionSuspend")
         }
         busy={busy}
         onOpenChange={(open) => !open && setProtectedConfirm(null)}
         onConfirm={(confirmation) =>
-          protectedConfirm?.action === "delete"
-            ? handleDelete(confirmation)
-            : protectedConfirm
-              ? runLifecycle(protectedConfirm.action, confirmation)
-              : Promise.resolve()
+          protectedConfirm
+            ? runLifecycle(protectedConfirm.action, confirmation)
+            : Promise.resolve()
         }
       />
     </>

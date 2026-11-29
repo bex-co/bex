@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import { LocalDateTime } from "@/common/components/local-time";
 import {
@@ -10,10 +11,18 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { EnvGroupsTableHeader } from "@/features/env-groups/components/env-groups-table-header";
 import { environmentNameIn } from "@/features/env-groups/lib/scope";
 import type { EnvGroupView } from "@/features/env-groups/types";
+import {
+  DEFAULT_ENV_GROUP_SORT,
+  ENV_GROUP_SORT_KEYS,
+  ENV_GROUP_SORT_STORAGE_KEY,
+  sortEnvGroupRows,
+  usePersistedSort,
+} from "@/features/projects/lib/resource-sort";
 
 /**
- * Environment Groups in Render's Env Groups table: the name over its id and
- * linked-service count, its Environment, its variable and secret file counts,
+ * Environment Groups in Render's sortable Env Groups table (`JI`, w3/m721):
+ * the name over its id and linked-service count, its Environment, conditional
+ * variable and secret file counts (each omitted when no listed group has any),
  * and when it last changed. The Environment Groups list and a Blueprint's
  * Resources page (w3/m680), where Render draws the same table, share it; the
  * list puts it in a border.
@@ -27,18 +36,52 @@ export function EnvGroupsTable({
   scope: Parameters<typeof environmentNameIn>[0];
 }) {
   const { t } = useTranslations();
-  const environmentLabel = (environmentId: string | null) => {
-    if (!environmentId) return t("envGroups.workspaceScope");
-    return (
-      environmentNameIn(scope, environmentId) ??
-      t("envGroups.unknownEnvironment", { id: environmentId })
-    );
-  };
+  const [sort, toggleSort] = usePersistedSort(
+    ENV_GROUP_SORT_STORAGE_KEY,
+    ENV_GROUP_SORT_KEYS,
+    DEFAULT_ENV_GROUP_SORT,
+  );
+  const showEnvVars = groups.some((group) => group.envVarKeys.length > 0);
+  const showSecretFiles = groups.some(
+    (group) => group.secretFileNames.length > 0,
+  );
+  const effectiveSort =
+    (sort.key === "varKeys" && !showEnvVars) ||
+    (sort.key === "fileKeys" && !showSecretFiles)
+      ? DEFAULT_ENV_GROUP_SORT
+      : sort;
+
+  const sortedEntries = useMemo(() => {
+    const entries = groups.map((group) => ({
+      id: group.id,
+      name: group.name,
+      envVarCount: group.envVarKeys.length,
+      secretFileCount: group.secretFileNames.length,
+      updatedAt: group.updatedAt,
+      // Sort workspace-scoped groups as null (last), matching Render's kxe.
+      environmentLabel: group.environmentId
+        ? (environmentNameIn(scope, group.environmentId) ??
+          t("envGroups.unknownEnvironment", { id: group.environmentId }))
+        : null,
+      displayEnvironment: group.environmentId
+        ? (environmentNameIn(scope, group.environmentId) ??
+          t("envGroups.unknownEnvironment", { id: group.environmentId }))
+        : t("envGroups.workspaceScope"),
+      group,
+    }));
+    return sortEnvGroupRows(entries, effectiveSort);
+  }, [groups, scope, effectiveSort, t]);
+
   return (
     <Table>
-      <EnvGroupsTableHeader />
+      <EnvGroupsTableHeader
+        showEnvVars={showEnvVars}
+        showSecretFiles={showSecretFiles}
+        sort={effectiveSort}
+        onSort={toggleSort}
+      />
       <TableBody>
-        {groups.map((group) => (
+        {sortedEntries.map(({ group, displayEnvironment }) => (
           <TableRow key={group.id}>
             <TableCell className="min-w-48">
               <Link
@@ -58,14 +101,18 @@ export function EnvGroupsTable({
             {/* One line, as the column's label: the table scrolls on a
                 phone rather than wrapping a row taller (w3/m680). */}
             <TableCell className="min-w-40 whitespace-nowrap">
-              {environmentLabel(group.environmentId)}
+              {displayEnvironment}
             </TableCell>
-            <TableCell className="text-right tabular-nums">
-              {group.envVarKeys.length}
-            </TableCell>
-            <TableCell className="text-right tabular-nums">
-              {group.secretFileNames.length}
-            </TableCell>
+            {showEnvVars ? (
+              <TableCell className="text-right tabular-nums">
+                {group.envVarKeys.length}
+              </TableCell>
+            ) : null}
+            {showSecretFiles ? (
+              <TableCell className="text-right tabular-nums">
+                {group.secretFileNames.length}
+              </TableCell>
+            ) : null}
             <TableCell className="whitespace-nowrap text-right text-muted-foreground">
               <LocalDateTime value={group.updatedAt} />
             </TableCell>

@@ -38,6 +38,8 @@ export interface KeyValueView {
   internalAuth?: boolean;
   /** The external endpoint's certificate state (w4/m357); detail query only. */
   externalCertificate?: string | null;
+  /** The Blueprint managing this store (w3/m721), or null when unmanaged. */
+  blueprintId?: string | null;
 }
 
 /** The connection strings, fetched on demand (never in the list). The

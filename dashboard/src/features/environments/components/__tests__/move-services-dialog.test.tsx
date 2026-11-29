@@ -109,8 +109,6 @@ async function renderProject(catalog?: ProjectResourceCatalog) {
           catalog={catalog}
           servicePending={null}
           onRunServiceAction={vi.fn()}
-          onDatabaseDeleted={vi.fn()}
-          onKeyValueDeleted={vi.fn()}
         />
         {/* The other project's page, as its own read shows it. */}
         <output aria-label="ops">

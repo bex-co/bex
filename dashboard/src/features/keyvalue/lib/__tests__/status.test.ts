@@ -24,6 +24,7 @@ describe("toKeyValueViews", () => {
         region: null,
         externalHost: "sessions-cache.kv.bex.co",
         public: true,
+        blueprintId: null,
       },
       null,
     ]);
@@ -43,6 +44,7 @@ describe("toKeyValueViews", () => {
       region: null,
       statusReason: null,
       statusReasonCode: null,
+      blueprintId: null,
     });
   });
 
@@ -64,6 +66,7 @@ describe("toKeyValueViews", () => {
       region: null,
       externalHost: null,
       public: null,
+      blueprintId: null,
     });
     expect(v.name).toBe("kv1");
     expect(v.status).toBe("");
@@ -88,6 +91,7 @@ describe("toKeyValueViews", () => {
       region: null,
       externalHost: "",
       public: false,
+      blueprintId: null,
     });
     expect(v.externalHost).toBeNull();
   });
@@ -113,6 +117,7 @@ describe("toKeyValueViews", () => {
       maxmemoryPolicy: null,
       persistenceMode: null,
       internalAuth: false,
+      externalCertificate: null,
     });
     expect(v.ownerId).toBe("tea-2");
   });

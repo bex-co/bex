@@ -363,6 +363,11 @@ export interface ServiceView {
    */
   maintenanceMode: MaintenanceModeView | null;
   /**
+   * The Blueprint that manages this service (`spec` / `app.bex.co/blueprint`
+   * label, w3/m721), or null when unmanaged.
+   */
+  blueprintId?: string | null;
+  /**
    * Render's edge cache profile (`serviceDetails.cache.profile`): "no-cache",
    * "origin-controlled" or "origin-controlled-all" on a web_service, null on
    * any other type or when not selected (only the detail `server` query

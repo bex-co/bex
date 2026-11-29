@@ -60,8 +60,6 @@ export interface EnvironmentsPanelProps {
   catalog?: ProjectResourceCatalog;
   servicePending: PendingLifecycle | null;
   onRunServiceAction: RunServiceAction;
-  onDatabaseDeleted: (id: string) => void;
-  onKeyValueDeleted: (id: string) => void;
   /** The section Render's environment URL names, outlined while set. */
   focusedId?: string | null;
   /** Opens the new-environment dialog, from the Add environment card. */
@@ -87,8 +85,6 @@ export function EnvironmentsPanel({
   projectRows = [],
   servicePending,
   onRunServiceAction,
-  onDatabaseDeleted,
-  onKeyValueDeleted,
   catalog,
   focusedId = null,
   onAddEnvironment = () => undefined,
@@ -186,8 +182,6 @@ export function EnvironmentsPanel({
           keyValues={keyValues}
           servicePending={servicePending}
           onRunServiceAction={onRunServiceAction}
-          onDatabaseDeleted={onDatabaseDeleted}
-          onKeyValueDeleted={onKeyValueDeleted}
           envGroups={envGroups}
           sandboxGroups={sandboxGroups}
           unread={unread}
@@ -205,8 +199,6 @@ export function EnvironmentsPanel({
           rows={unassignedRows}
           servicePending={servicePending}
           onRunServiceAction={onRunServiceAction}
-          onDatabaseDeleted={onDatabaseDeleted}
-          onKeyValueDeleted={onKeyValueDeleted}
           unread={unread}
           unknown={unassignedUnknown}
           focused={focusedId === UNASSIGNED_SECTION}
@@ -247,8 +239,6 @@ function UnassignedSection({
   rows,
   servicePending,
   onRunServiceAction,
-  onDatabaseDeleted,
-  onKeyValueDeleted,
   unread,
   unknown,
   focused,
@@ -256,8 +246,6 @@ function UnassignedSection({
   rows: ResourceRow[];
   servicePending: PendingLifecycle | null;
   onRunServiceAction: RunServiceAction;
-  onDatabaseDeleted: (id: string) => void;
-  onKeyValueDeleted: (id: string) => void;
   unread: UnreadResources;
   /** The families its rows depend on that have not answered. */
   unknown: ProjectResourceFamily[];
@@ -312,9 +300,6 @@ function UnassignedSection({
           rows={visibleRows}
           servicePending={servicePending}
           onRunServiceAction={onRunServiceAction}
-          onDatabaseDeleted={onDatabaseDeleted}
-          onKeyValueDeleted={onKeyValueDeleted}
-          projectMetadata
         />
       ) : unknown.length > 0 ? null : rows.length > 0 &&
         filter !== "envgroups" ? (

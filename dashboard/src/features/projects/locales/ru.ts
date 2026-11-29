@@ -149,9 +149,36 @@ const ruProjects: Record<string, TranslationEntry> = {
     message: "Новый Key Value",
     description: "New-resource menu item that starts the key value create form",
   },
-  "projects.colName": {
-    message: "Название",
-    description: "Merged resource table column header",
+  "projects.colServiceName": {
+    message: "Имя сервиса",
+    description:
+      "Merged resource table primary column header (Render's ServicesTable, w3/m721)",
+  },
+  "projects.blueprintBadge": {
+    message: "Blueprint",
+    description:
+      "Inline badge beside Service Name when the resource is managed by a Blueprint (w3/m721)",
+  },
+  "projects.blueprintManagedTooltip": {
+    message: "Управляется через Blueprint",
+    description:
+      "Tooltip for the Blueprint badge beside a Blueprint-managed resource's name (w3/m721)",
+  },
+  "projects.rowActionMetrics": {
+    message: "Метрики",
+    description: "Resource row menu item linking to the resource's Metrics page (w3/m721)",
+  },
+  "projects.rowActionSettings": {
+    message: "Настройки",
+    description: "Resource row menu item linking to the resource's Settings page (w3/m721)",
+  },
+  "projects.rowActionSuspend": {
+    message: "Приостановить",
+    description: "Resource row menu item that suspends the resource (w3/m721)",
+  },
+  "projects.rowActionResume": {
+    message: "Возобновить",
+    description: "Resource row menu item that resumes the resource (w3/m721)",
   },
   "projects.colType": {
     message: "Тип",
@@ -159,10 +186,6 @@ const ruProjects: Record<string, TranslationEntry> = {
   },
   "projects.colStatus": {
     message: "Статус",
-    description: "Merged resource table column header",
-  },
-  "projects.colCreated": {
-    message: "Создан",
     description: "Merged resource table column header",
   },
   "projects.colRuntime": {
@@ -429,9 +452,9 @@ const ruProjects: Record<string, TranslationEntry> = {
     description: "Toast shown when deleting a project fails",
   },
   "projects.moveToProject": {
-    message: "Переместить в проект",
+    message: "Переместить",
     description:
-      "Row-actions submenu label for assigning a resource to a project",
+      "Row-actions submenu label for assigning a resource to a project (Render's Move)",
   },
   "projects.removeFromProject": {
     message: "Убрать из проекта",

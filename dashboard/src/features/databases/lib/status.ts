@@ -29,8 +29,10 @@ export function highAvailabilityRequested(db: DatabaseDetailView): boolean {
   return db.highAvailabilityRequested ?? db.highAvailabilityEnabled;
 }
 
-/** Map a wire `Database` list node onto the normalized DatabaseView. */
-export function toDatabaseView(d: DatabaseNode): DatabaseView {
+/** Map a wire `Database` node onto the normalized DatabaseView. */
+export function toDatabaseView(
+  d: DatabaseNode | DatabaseDetailNode,
+): DatabaseView {
   return {
     id: d.id ?? "",
     name: d.name ?? d.id ?? "",
@@ -44,6 +46,7 @@ export function toDatabaseView(d: DatabaseNode): DatabaseView {
     region: "region" in d ? d.region || null : null,
     public: d.public ?? false,
     suspended: d.suspended ?? "",
+    blueprintId: "blueprintId" in d ? d.blueprintId || null : null,
   };
 }
 

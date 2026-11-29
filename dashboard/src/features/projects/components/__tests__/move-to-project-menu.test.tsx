@@ -68,7 +68,7 @@ async function choose(user: ReturnType<typeof userEvent.setup>, label: string) {
   // Drive the submenu by keyboard: jsdom's zero-size rects defeat Radix's
   // pointer-intent grace area, so a pointer click on a sub item never
   // selects. ArrowRight opens the submenu; Enter selects the focused item.
-  const sub = await screen.findByText("Move to project");
+  const sub = await screen.findByText("Move");
   sub.focus();
   await user.keyboard("{ArrowRight}");
   const item = await screen.findByRole("menuitem", { name: label });
@@ -135,7 +135,7 @@ describe("MoveToProjectMenu protected placement (w3/m281)", () => {
     renderMenu();
     await user.click(screen.getByText("open"));
     const item = await screen.findByRole("menuitem", {
-      name: "Move to project",
+      name: "Move",
     });
     expect(item).toHaveAttribute("aria-disabled", "true");
     await user.keyboard("{ArrowDown}");
@@ -158,12 +158,12 @@ describe("MoveToProjectMenu protected placement (w3/m281)", () => {
 
 // A Blueprint's Resources page has no Move, as Render's disableMove (w3/m680).
 describe("MoveToProjectMenu in a list without Move (w3/m680)", () => {
-  it("offers Move to project where the list allows it", async () => {
+  it("offers Move where the list allows it", async () => {
     const user = userEvent.setup();
     renderMenu();
     await user.click(screen.getByText("open"));
     expect(
-      await screen.findByRole("menuitem", { name: "Move to project" }),
+      await screen.findByRole("menuitem", { name: "Move" }),
     ).toBeInTheDocument();
   });
 
@@ -187,6 +187,6 @@ describe("MoveToProjectMenu in a list without Move (w3/m680)", () => {
     );
     await user.click(screen.getByText("open"));
     expect(await screen.findByRole("menu")).toBeInTheDocument();
-    expect(screen.queryByText("Move to project")).not.toBeInTheDocument();
+    expect(screen.queryByText("Move")).not.toBeInTheDocument();
   });
 });

@@ -30,6 +30,8 @@ export interface DatabaseView {
   public: boolean;
   /** Render's string suspended enum ("suspended" / "not_suspended"). */
   suspended: string;
+  /** The Blueprint managing this database (w3/m721), or null when unmanaged. */
+  blueprintId?: string | null;
 }
 
 /** Host-only connection info for one named read replica (no password). */

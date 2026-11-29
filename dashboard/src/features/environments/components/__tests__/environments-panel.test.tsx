@@ -96,8 +96,6 @@ function renderPanel(
       keyValues={[]}
       servicePending={null}
       onRunServiceAction={vi.fn()}
-      onDatabaseDeleted={vi.fn()}
-      onKeyValueDeleted={vi.fn()}
       {...props}
     />,
   );
@@ -211,8 +209,6 @@ describe("EnvironmentsPanel", () => {
         keyValues={[]}
         servicePending={null}
         onRunServiceAction={vi.fn()}
-        onDatabaseDeleted={vi.fn()}
-        onKeyValueDeleted={vi.fn()}
         focusedId="evm-unknown"
       />,
     );

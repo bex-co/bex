@@ -186,7 +186,6 @@ export function HomePage() {
     databases,
     loading: databasesLoading,
     error: databasesError,
-    refetch: refetchDatabases,
     startPolling: startDatabasePolling,
     stopPolling: stopDatabasePolling,
   } = useDatabases();
@@ -194,7 +193,6 @@ export function HomePage() {
     keyValues,
     loading: keyValuesLoading,
     error: keyValuesError,
-    refetch: refetchKeyValues,
     startPolling: startKeyValuePolling,
     stopPolling: stopKeyValuePolling,
   } = useKeyValues();
@@ -290,13 +288,6 @@ export function HomePage() {
     ungrouped.length,
   ]);
 
-  function refetchAll() {
-    void refetchServices();
-    void refetchDatabases();
-    void refetchKeyValues();
-    void refetchProjects();
-  }
-
   return (
     <DashboardLayout>
       <PageFrame
@@ -385,7 +376,6 @@ export function HomePage() {
                 rows={ungrouped}
                 servicePending={pending}
                 onRunServiceAction={run}
-                onDeleted={refetchAll}
               />
             )}
           </>
@@ -420,12 +410,10 @@ function UngroupedResources({
   rows,
   servicePending,
   onRunServiceAction,
-  onDeleted,
 }: {
   rows: ResourceRow[];
   servicePending: PendingLifecycle | null;
   onRunServiceAction: RunServiceAction;
-  onDeleted: () => void;
 }) {
   const { t } = useTranslations();
   const selection = useResourceSelection(rows);
@@ -440,8 +428,6 @@ function UngroupedResources({
         rows={rows}
         servicePending={servicePending}
         onRunServiceAction={onRunServiceAction}
-        onDatabaseDeleted={onDeleted}
-        onKeyValueDeleted={onDeleted}
         selectedKeys={selection.selected}
         onSelectedKeysChange={selection.setSelected}
       />

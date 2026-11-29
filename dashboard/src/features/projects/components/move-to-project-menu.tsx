@@ -82,58 +82,50 @@ function MoveToProjectItems({
   );
   if (placement.restricts(leaves)) {
     return (
-      <>
-        <DropdownMenuSeparator />
-        <PermissionMenuItem permissionReason={placement.reason}>
-          <FolderKanban />
-          {t("projects.moveToProject")}
-        </PermissionMenuItem>
-      </>
+      <PermissionMenuItem permissionReason={placement.reason}>
+        <FolderKanban />
+        {t("projects.moveToProject")}
+      </PermissionMenuItem>
     );
   }
 
-  // Owns its own leading separator (rather than each row-actions caller adding
-  // one) so a workspace with no projects yet renders no dangling separator.
   return (
-    <>
-      <DropdownMenuSeparator />
-      <DropdownMenuSub>
-        <DropdownMenuSubTrigger disabled={disabled || busy}>
-          <FolderKanban />
-          {t("projects.moveToProject")}
-        </DropdownMenuSubTrigger>
-        <DropdownMenuPortal>
-          <DropdownMenuSubContent>
-            {projects.map((p) => (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger disabled={disabled || busy}>
+        <FolderKanban />
+        {t("projects.moveToProject")}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuSubContent>
+          {projects.map((p) => (
+            <DropdownMenuItem
+              key={p.id}
+              disabled={p.id === current || busy}
+              onSelect={() =>
+                attempt(() => void moveTo(resourceId, resourceName, p.id))
+              }
+            >
+              {p.name}
+            </DropdownMenuItem>
+          ))}
+          {current ? (
+            <>
+              <DropdownMenuSeparator />
               <DropdownMenuItem
-                key={p.id}
-                disabled={p.id === current || busy}
+                disabled={busy}
                 onSelect={() =>
-                  attempt(() => void moveTo(resourceId, resourceName, p.id))
+                  attempt(
+                    () => void removeFromProject(resourceId, resourceName),
+                  )
                 }
               >
-                {p.name}
+                <FolderMinus />
+                {t("projects.removeFromProject")}
               </DropdownMenuItem>
-            ))}
-            {current ? (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  disabled={busy}
-                  onSelect={() =>
-                    attempt(
-                      () => void removeFromProject(resourceId, resourceName),
-                    )
-                  }
-                >
-                  <FolderMinus />
-                  {t("projects.removeFromProject")}
-                </DropdownMenuItem>
-              </>
-            ) : null}
-          </DropdownMenuSubContent>
-        </DropdownMenuPortal>
-      </DropdownMenuSub>
-    </>
+            </>
+          ) : null}
+        </DropdownMenuSubContent>
+      </DropdownMenuPortal>
+    </DropdownMenuSub>
   );
 }

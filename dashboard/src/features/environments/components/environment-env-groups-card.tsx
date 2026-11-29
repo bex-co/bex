@@ -23,7 +23,6 @@ import { matchesResourceQuery } from "@/features/projects/lib/resource-filter";
 import { environmentCreateLink } from "@/features/environments/lib/environment-create-links";
 import type { RunServiceAction } from "@/features/services/hooks/use-service-lifecycle";
 
-const noop = () => undefined;
 /** An env groups table runs no service action; the table still takes one. */
 const noServiceAction: RunServiceAction = async () => ({ status: "error" });
 
@@ -109,8 +108,6 @@ export function EnvironmentEnvGroupsCard({
             envGroupColumns
             servicePending={null}
             onRunServiceAction={noServiceAction}
-            onDatabaseDeleted={noop}
-            onKeyValueDeleted={noop}
           />
         ) : (
           <NoMatchingResources />

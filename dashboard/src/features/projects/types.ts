@@ -34,6 +34,8 @@ export interface ResourceRow {
   runtime: string | null;
   /** Explicit installation placement; null means the fact is unavailable. */
   region: string | null;
+  /** The Blueprint managing this resource, or null when unmanaged (w3/m721). */
+  blueprintId?: string | null;
   service?: ServiceView;
   database?: DatabaseView;
   keyValue?: KeyValueView;

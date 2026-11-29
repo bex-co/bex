@@ -1,40 +1,54 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { KeyValueRowActions } from "@/features/keyvalue/components/key-value-row-actions";
 import type { KeyValueView } from "@/features/keyvalue/types";
+import { MoveDisabledContext } from "@/features/projects/lib/move-disabled";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { mockCapabilities } from "@/test/mocks/capabilities";
-import {
-  ADMIN_ONLY_REASON,
-  ROLE_REASON,
-  adminOnlyAs,
-} from "@/test/mocks/admin-only";
+import { lifecycleRows, lifecycleState } from "@/test/mocks/resource-actions";
 
-// Generate Blueprint opens the Create Blueprint page (w3/m681).
 const navigate = vi.hoisted(() => vi.fn());
-vi.mock("@tanstack/react-router", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  useNavigate: () => navigate,
-}));
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const { PlainLink } = await import("@/test/mocks/router-link");
+  return {
+    ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+    Link: PlainLink,
+    useNavigate: () => navigate,
+  };
+});
 
-const remove = vi.fn();
-vi.mock("@/features/keyvalue/hooks/use-delete-key-value", () => ({
-  useDeleteKeyValue: () => ({ remove, deleting: null }),
+const projection = vi.hoisted(() => ({
+  state: null as unknown,
 }));
-
-// KeyValueRowActions renders a "Move to project" submenu via useMoveToProject,
-// which needs an ApolloProvider + workspace context neither this render nor
-// the component under test cares about — stub it to the empty-projects shape
-// (the submenu renders nothing when there are no projects).
+vi.mock("@/features/capabilities/hooks/use-resource-actions", () => ({
+  useDatastoreActions: () => projection.state,
+}));
+const apolloQuery = vi.hoisted(() => vi.fn());
+const apolloMutate = vi.hoisted(() => vi.fn());
+vi.mock("@apollo/client/react", () => ({
+  useApolloClient: () => ({ query: apolloQuery }),
+  useMutation: () => [apolloMutate],
+}));
+vi.mock("@/features/workspaces/context/hooks", () => ({
+  useWorkspace: () => ({ currentWorkspaceId: "tea-test" }),
+}));
 vi.mock("@/features/projects/hooks/use-move-to-project", () => ({
   useMoveToProject: () => ({
-    projects: [],
+    projects: [{ id: "prj-1", name: "Shop" }],
     currentProjectId: () => null,
     moveTo: vi.fn(),
     removeFromProject: vi.fn(),
     busyId: null,
+  }),
+}));
+vi.mock("@/features/env-groups/hooks/use-env-group-scope-index", () => ({
+  useEnvGroupScopeIndex: () => ({ environments: [], projects: [] }),
+}));
+vi.mock("@/features/environments/hooks/use-protected-placement", () => ({
+  useProtectedPlacement: () => ({
+    restricts: () => false,
+    reason: undefined,
   }),
 }));
 
@@ -52,135 +66,170 @@ const KV: KeyValueView = {
 
 beforeEach(() => {
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
-  adminOnlyAs("admin");
-  remove.mockReset();
-  remove.mockResolvedValue({ status: "success" });
+  projection.state = lifecycleState(KV.id, "allowed");
+  apolloQuery.mockReset();
+  apolloQuery.mockResolvedValue({
+    data: { keyValueActions: lifecycleRows("allowed") },
+  });
+  apolloMutate.mockReset();
+  apolloMutate.mockResolvedValue({ data: {} });
+  navigate.mockReset();
 });
 
 describe("KeyValueRowActions", () => {
-  it("keeps a denied delete focusable with a reason and suppresses selection", async () => {
-    vi.mocked(useCapabilities).mockReturnValue(
-      mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
-    );
-    // Delete opens with can_create, so its decision is the role's refusal.
-    adminOnlyAs("viewer");
+  it("lists Metrics, Settings, Move, Generate Blueprint, and Suspend/Resume in Render's exact order", async () => {
     const user = userEvent.setup();
-    render(<KeyValueRowActions keyValue={KV} onDeleted={vi.fn()} />);
+    render(<KeyValueRowActions keyValue={KV} />);
 
-    await user.tab();
-    // w4/511: the trigger names its row, so a list of rows has distinct menus.
-    expect(
+    await user.click(
       screen.getByRole("button", { name: "Actions for sessions-cache" }),
-    ).toHaveFocus();
-    // The menu opens on its first item, Delete; Generate Blueprint follows.
-    await user.keyboard("{Enter}");
-    const removeItem = await screen.findByRole("menuitem", { name: "Delete" });
-    expect(removeItem).toHaveAttribute("aria-disabled", "true");
-    expect(removeItem).toHaveFocus();
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(ROLE_REASON);
-
-    await user.keyboard("{Enter}");
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(remove).not.toHaveBeenCalled();
-  });
-
-  // w4/724: Render lets only an Admin delete a protected environment's Key
-  // Value, from the list's row menu too. A Developer used to type the phrase
-  // and read "Forbidden".
-  it("disables Delete for a Developer in a protected environment with Render's reason", async () => {
-    adminOnlyAs("developer");
-    const user = userEvent.setup();
-    render(<KeyValueRowActions keyValue={KV} onDeleted={vi.fn()} />);
-    expect(useAdminOnlyActions).toHaveBeenCalledWith("keyValue", KV.id);
-
-    await user.click(screen.getByRole("button", { name: /^Actions for / }));
-    const item = await screen.findByRole("menuitem", { name: "Delete" });
-    expect(item).toHaveAttribute("aria-disabled", "true");
-    await user.hover(item);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      ADMIN_ONLY_REASON,
     );
-    await user.click(item);
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(remove).not.toHaveBeenCalled();
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((el) => el.textContent?.trim())).toEqual([
+      "Metrics",
+      "Settings",
+      "Move",
+      "Generate Blueprint",
+      "Suspend",
+    ]);
+    expect(items[0]).toHaveAttribute(
+      "href",
+      "/keyvalue/sessions-cache/metrics",
+    );
+    expect(items[1]).toHaveAttribute("href", "/keyvalue/sessions-cache");
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 
-  it("gates delete behind Render's exact sudo confirmation", async () => {
-    const onDeleted = vi.fn();
+  it("omits Move under MoveDisabledContext (Blueprint Resources)", async () => {
     const user = userEvent.setup();
-    render(<KeyValueRowActions keyValue={KV} onDeleted={onDeleted} />);
+    render(
+      <MoveDisabledContext.Provider value>
+        <KeyValueRowActions keyValue={KV} />
+      </MoveDisabledContext.Provider>,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Actions for sessions-cache" }),
+    );
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((el) => el.textContent?.trim())).toEqual([
+      "Metrics",
+      "Settings",
+      "Generate Blueprint",
+      "Suspend",
+    ]);
+  });
+
+  it.each([
+    ["Suspend", KV],
+    ["Resume", { ...KV, suspended: true }],
+  ])(
+    "disables %s with Render's admin-only reason in a protected environment",
+    async (name, keyValue) => {
+      projection.state = lifecycleState(KV.id, "adminOnly");
+      const run = vi.fn().mockResolvedValue({ status: "success" });
+      const user = userEvent.setup();
+      render(
+        <KeyValueRowActions
+          keyValue={keyValue}
+          lifecycle={{ pending: null, run }}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: /^Actions for / }));
+      const item = await screen.findByRole("menuitem", { name });
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      await user.hover(item);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "This action is limited to admins.",
+      );
+      await user.click(item);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+
+  it("gates Suspend behind the sudo phrase and supports protected confirmation", async () => {
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: "confirmation_required",
+        confirmation: "sudo suspend key value sessions-cache",
+      })
+      .mockResolvedValueOnce({ status: "success" });
+    const user = userEvent.setup();
+    render(
+      <KeyValueRowActions keyValue={KV} lifecycle={{ pending: null, run }} />,
+    );
 
     await user.click(screen.getByRole("button", { name: /^Actions for / }));
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Suspend" }));
 
     const dialog = await screen.findByRole("alertdialog");
     const confirm = within(dialog).getByRole("button", {
-      name: "Delete Key Value Instance",
+      name: "Suspend Key Value Instance",
     });
-    expect(confirm).toBeDisabled(); // nothing typed yet
-
-    const input = within(dialog).getByRole("textbox");
-    await user.type(input, "wrong-name");
     expect(confirm).toBeDisabled();
-
-    await user.clear(input);
-    await user.type(input, "sudo delete key value sessions-cache");
-    expect(confirm).toBeEnabled();
-
-    await user.click(confirm);
-    expect(remove).toHaveBeenCalledWith("sessions-cache", "sessions-cache");
-    expect(onDeleted).toHaveBeenCalledWith("sessions-cache");
-  });
-
-  it("retries a protected delete only with the server-issued phrase", async () => {
-    remove
-      .mockResolvedValueOnce({
-        status: "confirmation_required",
-        confirmation: "sudo delete key value sessions-cache",
-      })
-      .mockResolvedValueOnce({ status: "success" });
-    const onDeleted = vi.fn();
-    const user = userEvent.setup();
-    render(<KeyValueRowActions keyValue={KV} onDeleted={onDeleted} />);
-
-    await user.click(screen.getByRole("button", { name: /^Actions for / }));
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const localDialog = await screen.findByRole("alertdialog");
     await user.type(
-      within(localDialog).getByRole("textbox"),
-      "sudo delete key value sessions-cache",
+      within(dialog).getByRole("textbox"),
+      "sudo suspend key value sessions-cache",
     );
-    await user.click(
-      within(localDialog).getByRole("button", {
-        name: "Delete Key Value Instance",
-      }),
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+
+    await waitFor(() =>
+      expect(run).toHaveBeenCalledWith(
+        "suspend",
+        "sessions-cache",
+        "sessions-cache",
+      ),
     );
 
     const protectedDialog = await screen.findByRole("dialog");
     await user.type(
       within(protectedDialog).getByRole("textbox"),
-      "sudo delete key value sessions-cache",
+      "sudo suspend key value sessions-cache",
     );
     await user.click(
-      within(protectedDialog).getByRole("button", {
-        name: "Delete Key Value Instance",
-      }),
+      within(protectedDialog).getByRole("button", { name: "Suspend" }),
     );
-    expect(remove).toHaveBeenLastCalledWith(
-      "sessions-cache",
-      "sessions-cache",
-      "sudo delete key value sessions-cache",
+    await waitFor(() =>
+      expect(run).toHaveBeenLastCalledWith(
+        "suspend",
+        "sessions-cache",
+        "sessions-cache",
+        "sudo suspend key value sessions-cache",
+      ),
     );
-    expect(onDeleted).toHaveBeenCalledWith("sessions-cache");
+  });
+
+  it("resumes a suspended Key Value instance directly once allowed", async () => {
+    const suspendedKv = { ...KV, suspended: true };
+    const run = vi.fn().mockResolvedValue({ status: "success" });
+    const user = userEvent.setup();
+    render(
+      <KeyValueRowActions
+        keyValue={suspendedKv}
+        lifecycle={{ pending: null, run }}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /^Actions for / }));
+    await user.click(await screen.findByRole("menuitem", { name: "Resume" }));
+    await waitFor(() =>
+      expect(run).toHaveBeenCalledWith(
+        "resume",
+        "sessions-cache",
+        "sessions-cache",
+      ),
+    );
   });
 });
 
 describe("KeyValueRowActions Generate Blueprint (w3/m681)", () => {
-  beforeEach(() => navigate.mockReset());
-
   it("opens the Create Blueprint page with this Key Value", async () => {
     const user = userEvent.setup();
-    render(<KeyValueRowActions keyValue={KV} onDeleted={vi.fn()} />);
+    render(<KeyValueRowActions keyValue={KV} />);
     await user.click(
       screen.getByRole("button", { name: "Actions for sessions-cache" }),
     );
@@ -205,7 +254,7 @@ describe("KeyValueRowActions Generate Blueprint (w3/m681)", () => {
       mockCapabilities({ role: "VIEWER", canCreate: false, canOperate: false }),
     );
     const user = userEvent.setup();
-    render(<KeyValueRowActions keyValue={KV} onDeleted={vi.fn()} />);
+    render(<KeyValueRowActions keyValue={KV} />);
     await user.click(
       screen.getByRole("button", { name: "Actions for sessions-cache" }),
     );

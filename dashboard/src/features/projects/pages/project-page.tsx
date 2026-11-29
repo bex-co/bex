@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  getRouteApi,
-  useNavigate,
-  useParams,
-  useRouter,
-} from "@tanstack/react-router";
+import { getRouteApi, useNavigate, useParams } from "@tanstack/react-router";
 import { PageScroll } from "@/common/components/page-frame";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -43,19 +38,11 @@ export function ProjectPage() {
     strict: false,
     select: (params) => params.environmentId,
   });
-  const router = useRouter();
   const navigate = useNavigate();
   const { t } = useTranslations();
 
-  const {
-    services,
-    databases,
-    keyValues,
-    refetchServices,
-    refetchDatabases,
-    refetchKeyValues,
-    catalog,
-  } = useProjectResourceCatalog();
+  const { services, databases, keyValues, refetchServices, catalog } =
+    useProjectResourceCatalog();
   const { pending, run } = useServiceLifecycle({ refetch: refetchServices });
   const projectResult = projectRoute.useLoaderData();
   const project =
@@ -96,13 +83,6 @@ export function ProjectPage() {
     ),
   });
 
-  function refetchAll() {
-    void refetchServices();
-    void refetchDatabases();
-    void refetchKeyValues();
-    void router.invalidate();
-  }
-
   return (
     <PageScroll onScroll={focus.onScroll}>
       <div className="w-full space-y-10">
@@ -132,8 +112,6 @@ export function ProjectPage() {
             catalog={catalog}
             servicePending={pending}
             onRunServiceAction={run}
-            onDatabaseDeleted={refetchAll}
-            onKeyValueDeleted={refetchAll}
             focusedId={focus.focusedId}
             onAddEnvironment={() => setNewEnvironmentOpen(true)}
             addEnvironmentReason={addEnvironmentReason}

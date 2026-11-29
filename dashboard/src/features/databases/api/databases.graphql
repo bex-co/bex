@@ -26,6 +26,7 @@ query Databases($ownerId: String) {
     expiresAt
     region
     public
+    blueprintId
   }
 }
 
@@ -632,6 +633,7 @@ query PostgresAdminApps($databaseId: String!) {
       repo
       branch
       registryCredentialId
+      blueprintId
     }
   }
 }

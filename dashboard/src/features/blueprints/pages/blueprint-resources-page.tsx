@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import { useApolloClient } from "@apollo/client/react";
 import { Loader2 } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { GithubIcon } from "@/common/components/github-icon";
@@ -267,18 +266,17 @@ function idsOf(resources: readonly BlueprintResource[]): Set<string> {
 }
 
 /**
- * The Blueprint's services, Postgres and Key Value, in the file's order, in
- * the resource table the Overview uses (`projectMetadata`: status, runtime,
- * region, updated), read from the workspace's own lists so each row is the
- * Overview's, with its live status and menu. A resource a list lacks is gone
- * since the Blueprint was read, and is left out.
+ * The Blueprint's services, Postgres and Key Value in Render's unified
+ * `ResourceTable` (type icon, Service Name + Blueprint badge, Status, Runtime,
+ * Region, Updated, sortable columns, and row menus), read from the workspace's
+ * own lists so each row has live status and lifecycle actions. A resource a
+ * list lacks is gone since the Blueprint was read, and is left out.
  */
 function BlueprintServicesTable({
   resources,
 }: {
   resources: BlueprintResource[];
 }) {
-  const client = useApolloClient();
   const services = useServices();
   const databases = useDatabases();
   const keyValues = useKeyValues();
@@ -310,21 +308,13 @@ function BlueprintServicesTable({
   }
   if (rows.length === 0) return null;
 
-  // A deleted datastore leaves the Blueprint's resources too.
-  const deleted = (refetch: () => Promise<unknown>) => () => {
-    void refetch();
-    void client.refetchQueries({ include: ["Blueprint"] });
-  };
   return (
     <div className="space-y-3">
       <BulkResourceToolbar selection={selection} />
       <ResourceTable
         rows={rows}
-        projectMetadata
         servicePending={pending}
         onRunServiceAction={run}
-        onDatabaseDeleted={deleted(databases.refetch)}
-        onKeyValueDeleted={deleted(keyValues.refetch)}
         selectedKeys={selection.selected}
         onSelectedKeysChange={selection.setSelected}
       />

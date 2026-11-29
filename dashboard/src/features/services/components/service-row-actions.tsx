@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { MoreHorizontal, Loader2 } from "lucide-react";
+import { Loader2, MoreHorizontal, Pause, Play } from "lucide-react";
 import { Button } from "@/common/components/ui/button.tsx";
 import {
   DropdownMenu,
@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu.tsx";
 import { MoveToProjectMenu } from "@/features/projects/components/move-to-project-menu";
+import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
 import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -18,10 +19,7 @@ import { ProtectedConfirmationDialog } from "@/common/components/protected-confi
 import { isCron, publiclyRoutable } from "@/features/services/lib/service-type";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
 import { ConfirmGateStatus } from "@/features/capabilities/components/confirm-gate-status";
-import {
-  useDeployActions,
-  useServerActions,
-} from "@/features/capabilities/hooks/use-resource-actions";
+import { useServerActions } from "@/features/capabilities/hooks/use-resource-actions";
 import {
   useBoundActionConfirm,
   type ActionConfirmBinding,
@@ -39,57 +37,23 @@ import {
   type ResourceActionId,
 } from "@/features/capabilities/lib/resource-actions";
 
-const ACTION_LABEL: Record<LifecycleAction, keyof typeof en> = {
-  suspend: "services.actionSuspend",
-  resume: "services.actionResume",
-  restart: "services.actionRestart",
+type RowLifecycleAction = Extract<LifecycleAction, "suspend" | "resume">;
+
+const ACTION_LABEL: Record<RowLifecycleAction, keyof typeof en> = {
+  suspend: "projects.rowActionSuspend",
+  resume: "projects.rowActionResume",
 };
 
-// UI "restart" runs restartServer, which opens a deploy under the same
-// authorization as triggerDeploy — gate on the deploy verb.
-function decisionActionFor(action: LifecycleAction): ResourceActionId {
-  return action === "restart" ? "deploy" : action;
-}
-
-function lifecycleActionFor(action: ResourceActionId): LifecycleAction | null {
-  if (action === "deploy") return "restart";
+function rowActionFor(action: ResourceActionId): RowLifecycleAction | null {
   return action === "suspend" || action === "resume" ? action : null;
 }
 
-const CONFIRM: Partial<
-  Record<LifecycleAction, { title: keyof typeof en; body: keyof typeof en }>
-> = {
-  suspend: {
-    title: "services.confirmSuspendTitle",
-    body: "services.confirmSuspendBody",
-  },
-  restart: {
-    title: "services.confirmRestartTitle",
-    body: "services.confirmRestartBody",
-  },
-};
-
-function confirmBodyKey(
-  action: LifecycleAction,
-  service: ServiceView,
-): keyof typeof en {
-  const body = CONFIRM[action]!.body;
-  if (action === "suspend" && isCron(service)) {
-    return "services.suspendCronDescription";
-  }
-  if (action === "suspend" && service.type === "static_site") {
-    return "services.confirmSuspendBodyStatic";
-  }
-  if (
-    body === "services.confirmRestartBody" &&
-    service.type === "static_site"
-  ) {
-    return "services.confirmRestartBodyStatic";
-  }
-  return body === "services.confirmSuspendBody" &&
-    !publiclyRoutable(service.type)
+function suspendConfirmBodyKey(service: ServiceView): keyof typeof en {
+  if (isCron(service)) return "services.suspendCronDescription";
+  if (service.type === "static_site") return "services.confirmSuspendBodyStatic";
+  return !publiclyRoutable(service.type)
     ? "services.confirmSuspendBodyNoUrl"
-    : body;
+    : "services.confirmSuspendBody";
 }
 
 export interface ServiceRowActionsProps {
@@ -101,33 +65,21 @@ export interface ServiceRowActionsProps {
     service: ServiceView,
     confirmation?: string,
   ) => Promise<ProtectedActionResult>;
-  /**
-   * Omit "Restart" from this menu (Render parity, service-detail header
-   * only): the header's `ManualDeployButton` dropdown already carries
-   * "Restart service" grouped with the deploy verbs, Render's own placement
-   * — showing it here too would offer the same action under two different
-   * menus. The services list still gets the full set; only the header opts in.
-   */
-  hideRestart?: boolean;
-  /**
-   * Omit "Suspend" and "Resume" from this menu (service-detail header only):
-   * the settings page surfaces both as a dedicated card so they aren't
-   * offered in two places simultaneously.
-   */
-  hideSuspend?: boolean;
 }
 
+/**
+ * Render's service table row menu (`yxe`, w3/m721): Metrics and Settings,
+ * divider, Move (omitted on Blueprint Resources) and Generate Blueprint,
+ * divider, then Suspend or Resume.
+ */
 export function ServiceRowActions({
   service,
   pending,
   onRun,
-  hideRestart = false,
-  hideSuspend = false,
 }: ServiceRowActionsProps) {
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
   const serverActions = useServerActions(service.id, service.suspended);
-  const deployActions = useDeployActions(service.id);
   const {
     pending: confirmBinding,
     blockedReason,
@@ -172,32 +124,18 @@ export function ServiceRowActions({
     });
   }
 
-  // Render: restart is "Not supported for cron jobs" (w8/040).
-  const noRestart = hideRestart || isCron(service);
-  const actions: LifecycleAction[] = hideSuspend
-    ? noRestart
-      ? []
-      : ["restart"]
-    : service.suspended
-      ? ["resume"]
-      : noRestart
-        ? ["suspend"]
-        : ["suspend", "restart"];
+  const lifecycleAction: RowLifecycleAction = service.suspended
+    ? "resume"
+    : "suspend";
+  const boundAction = confirmBinding ? rowActionFor(confirmBinding.action) : null;
+  const suspendConfirmOpen = !protectedConfirm && boundAction === "suspend";
 
-  const boundAction = confirmBinding
-    ? lifecycleActionFor(confirmBinding.action)
-    : null;
-  const confirmAction =
-    !protectedConfirm && boundAction && CONFIRM[boundAction]
-      ? boundAction
-      : null;
-
-  function reasonFor(action: LifecycleAction): string | undefined {
+  function reasonFor(action: RowLifecycleAction): string | undefined {
     return projectionReason(
-      action === "restart" ? deployActions : serverActions,
+      serverActions,
       currentWorkspaceId,
       service.id,
-      decisionActionFor(action),
+      action,
       t,
     );
   }
@@ -208,14 +146,14 @@ export function ServiceRowActions({
   // new answer ("suspended") says nothing about the call in flight (w4/m578).
   const confirmBlocked =
     blockedReason ??
-    (confirmAction && !busy ? reasonFor(confirmAction) : undefined);
+    (suspendConfirmOpen && !busy ? reasonFor("suspend") : undefined);
 
-  function handleSelect(action: LifecycleAction) {
+  function handleSelect(action: RowLifecycleAction) {
     if (busy || reasonFor(action)) return;
-    if (CONFIRM[action]) {
-      openConfirm(decisionActionFor(action));
+    if (action === "suspend") {
+      openConfirm("suspend");
     } else {
-      void runAction(openConfirm(decisionActionFor(action)));
+      void runAction(openConfirm("resume"));
     }
   }
 
@@ -228,7 +166,7 @@ export function ServiceRowActions({
     binding: ActionConfirmBinding | null,
     confirmation?: string,
   ) {
-    const action = binding ? lifecycleActionFor(binding.action) : null;
+    const action = binding ? rowActionFor(binding.action) : null;
     if (!binding || !action || busy) return;
     setChecking(true);
     try {
@@ -250,6 +188,8 @@ export function ServiceRowActions({
     }
   }
 
+  const lifecycleReason = reasonFor(lifecycleAction);
+
   return (
     <>
       <DropdownMenu>
@@ -264,20 +204,14 @@ export function ServiceRowActions({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {actions.map((action) => {
-            const permissionReason = reasonFor(action);
-            return (
-              <PermissionMenuItem
-                key={action}
-                disabled={busy}
-                permissionReason={permissionReason}
-                variant={action === "suspend" ? "destructive" : "default"}
-                onSelect={() => handleSelect(action)}
-              >
-                {t(ACTION_LABEL[action])}
-              </PermissionMenuItem>
-            );
-          })}
+          <ResourceRowNavItems
+            target={{
+              kind: "service",
+              id: service.id,
+              serviceType: service.type,
+            }}
+            disabled={busy}
+          />
           <MoveToProjectMenu
             kind="service"
             resourceId={service.id}
@@ -285,7 +219,6 @@ export function ServiceRowActions({
             disabled={busy}
             onMoveRequested={handleMoveRequested}
           />
-          <DropdownMenuSeparator />
           <GenerateBlueprintMenuItem
             disabled={busy}
             handed={{
@@ -295,6 +228,16 @@ export function ServiceRowActions({
               source: "table row menu",
             }}
           />
+          <DropdownMenuSeparator />
+          <PermissionMenuItem
+            disabled={busy}
+            permissionReason={lifecycleReason}
+            variant={lifecycleAction === "suspend" ? "destructive" : "default"}
+            onSelect={() => handleSelect(lifecycleAction)}
+          >
+            {lifecycleAction === "suspend" ? <Pause /> : <Play />}
+            {t(ACTION_LABEL[lifecycleAction])}
+          </PermissionMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -312,22 +255,12 @@ export function ServiceRowActions({
       />
 
       <ConfirmDialog
-        open={confirmAction !== null}
+        open={suspendConfirmOpen}
         onOpenChange={(open) => !open && closeConfirm()}
-        title={
-          confirmAction
-            ? t(CONFIRM[confirmAction]!.title, { name: service.name })
-            : ""
-        }
-        description={
-          confirmAction
-            ? t(confirmBodyKey(confirmAction, service), {
-                name: service.name,
-              })
-            : ""
-        }
+        title={t("services.confirmSuspendTitle", { name: service.name })}
+        description={t(suspendConfirmBodyKey(service), { name: service.name })}
         cancelLabel={t("services.confirmCancel")}
-        confirmLabel={confirmAction ? t(ACTION_LABEL[confirmAction]) : ""}
+        confirmLabel={t("projects.rowActionSuspend")}
         pending={busy}
         closeOnConfirm={false}
         confirmDisabled={!!confirmBlocked}

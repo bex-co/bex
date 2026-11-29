@@ -119,9 +119,36 @@ const koProjects: Record<string, TranslationEntry> = {
     message: "새 Key Value",
     description: "New-resource menu item that starts the key value create form",
   },
-  "projects.colName": {
-    message: "이름",
-    description: "Merged resource table column header",
+  "projects.colServiceName": {
+    message: "서비스 이름",
+    description:
+      "Merged resource table primary column header (Render's ServicesTable, w3/m721)",
+  },
+  "projects.blueprintBadge": {
+    message: "Blueprint",
+    description:
+      "Inline badge beside Service Name when the resource is managed by a Blueprint (w3/m721)",
+  },
+  "projects.blueprintManagedTooltip": {
+    message: "Blueprint에서 관리됨",
+    description:
+      "Tooltip for the Blueprint badge beside a Blueprint-managed resource's name (w3/m721)",
+  },
+  "projects.rowActionMetrics": {
+    message: "지표",
+    description: "Resource row menu item linking to the resource's Metrics page (w3/m721)",
+  },
+  "projects.rowActionSettings": {
+    message: "설정",
+    description: "Resource row menu item linking to the resource's Settings page (w3/m721)",
+  },
+  "projects.rowActionSuspend": {
+    message: "일시 중지",
+    description: "Resource row menu item that suspends the resource (w3/m721)",
+  },
+  "projects.rowActionResume": {
+    message: "재개",
+    description: "Resource row menu item that resumes the resource (w3/m721)",
   },
   "projects.colType": {
     message: "유형",
@@ -129,10 +156,6 @@ const koProjects: Record<string, TranslationEntry> = {
   },
   "projects.colStatus": {
     message: "상태",
-    description: "Merged resource table column header",
-  },
-  "projects.colCreated": {
-    message: "생성일",
     description: "Merged resource table column header",
   },
   "projects.colRuntime": {
@@ -399,9 +422,9 @@ const koProjects: Record<string, TranslationEntry> = {
     description: "Toast shown when deleting a project fails",
   },
   "projects.moveToProject": {
-    message: "프로젝트로 이동",
+    message: "이동",
     description:
-      "Row-actions submenu label for assigning a resource to a project",
+      "Row-actions submenu label for assigning a resource to a project (Render's Move)",
   },
   "projects.removeFromProject": {
     message: "프로젝트에서 제거",

@@ -10,12 +10,17 @@ import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 import type { ProtectedActionResult } from "@/features/services/lib/protected-confirmation";
 import i18n from "@/i18n/init";
 
-// Generate Blueprint opens the Create Blueprint page (w3/m681).
+// Generate Blueprint opens the Create Blueprint page (w3/m681), and Metrics /
+// Settings link straight to the service's pages (w3/m721).
 const navigate = vi.hoisted(() => vi.fn());
-vi.mock("@tanstack/react-router", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  useNavigate: () => navigate,
-}));
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const { PlainLink } = await import("@/test/mocks/router-link");
+  return {
+    ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+    Link: PlainLink,
+    useNavigate: () => navigate,
+  };
+});
 
 vi.mock("@/features/projects/hooks/use-move-to-project", () => ({
   useMoveToProject: () => ({
@@ -400,9 +405,6 @@ describe("ServiceRowActions", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "This action is limited to admins.",
     );
-    expect(
-      screen.getByRole("menuitem", { name: "Restart" }),
-    ).not.toHaveAttribute("aria-disabled");
     await user.click(suspend);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(onRun).not.toHaveBeenCalled();
@@ -523,47 +525,44 @@ describe("ServiceRowActions", () => {
     },
   );
 
-  it("gates restart on the deploy verb, not server restart", async () => {
-    serverState = {
-      status: "ready",
-      snapshot: allowedServer,
-      refresh: vi.fn().mockResolvedValue(undefined),
-    };
-    deployState = {
-      status: "ready",
-      snapshot: deniedDeploy,
-      refresh: vi.fn().mockResolvedValue(undefined),
-    };
-    const onRun = vi.fn();
+  it("lists Metrics and Settings first, then Generate Blueprint and Suspend (no Restart)", async () => {
     const user = userEvent.setup();
     render(
-      <ServiceRowActions service={service} pending={null} onRun={onRun} />,
+      <ServiceRowActions service={service} pending={null} onRun={vi.fn()} />,
     );
 
     await user.click(screen.getByRole("button", { name: /^Actions for / }));
-    const restart = screen.getByRole("menuitem", { name: "Restart" });
-    expect(restart).toHaveAttribute("aria-disabled", "true");
-    await user.click(restart);
-    expect(onRun).not.toHaveBeenCalled();
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((el) => el.textContent?.trim())).toEqual([
+      "Metrics",
+      "Settings",
+      "Generate Blueprint",
+      "Suspend",
+    ]);
+    expect(items[0]).toHaveAttribute("href", "/services/app/metrics");
+    expect(items[1]).toHaveAttribute("href", "/services/app/settings");
+    expect(screen.queryByRole("menuitem", { name: "Restart" })).toBeNull();
   });
 
-  it("offers no Restart for a cron job (Render: not supported, w8/040)", async () => {
+  it("links static sites to /static/<id>/metrics and /static/<id>/settings", async () => {
     const user = userEvent.setup();
     render(
       <ServiceRowActions
-        service={{ ...service, type: "cron_job" }}
+        service={{ ...service, id: "srv-docs", type: "static_site" }}
         pending={null}
         onRun={vi.fn()}
       />,
     );
 
     await user.click(screen.getByRole("button", { name: /^Actions for / }));
-    expect(
-      screen.getByRole("menuitem", { name: "Suspend" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("menuitem", { name: "Restart" }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Metrics" })).toHaveAttribute(
+      "href",
+      "/static/srv-docs/metrics",
+    );
+    expect(screen.getByRole("menuitem", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/static/srv-docs/settings",
+    );
   });
 });
 

@@ -77,8 +77,6 @@ export interface EnvironmentSectionProps {
   keyValues: KeyValueView[];
   servicePending: PendingLifecycle | null;
   onRunServiceAction: RunServiceAction;
-  onDatabaseDeleted: (id: string) => void;
-  onKeyValueDeleted: (id: string) => void;
   envGroups?: EnvGroupView[];
   /**
    * The workspace's sandbox groups (w22/m603): those whose `environmentId` is
@@ -116,8 +114,6 @@ export function EnvironmentSection({
   keyValues,
   servicePending,
   onRunServiceAction,
-  onDatabaseDeleted,
-  onKeyValueDeleted,
   envGroups = [],
   sandboxGroups = NO_SANDBOX_GROUPS,
   allEnvironments = [environment],
@@ -251,8 +247,6 @@ export function EnvironmentSection({
   const tableProps = {
     servicePending,
     onRunServiceAction,
-    onDatabaseDeleted,
-    onKeyValueDeleted,
     selectedKeys: selection.selected,
     onSelectedKeysChange: selection.setSelected,
   };
@@ -340,11 +334,7 @@ export function EnvironmentSection({
             {visibleResources.length > 0 ? (
               <>
                 {toolbar}
-                <ResourceTable
-                  rows={visibleResources}
-                  projectMetadata
-                  {...tableProps}
-                />
+                <ResourceTable rows={visibleResources} {...tableProps} />
               </>
             ) : null}
             {createReasonKey === undefined ? (

@@ -256,8 +256,6 @@ function renderSourceStage(server: ReturnType<typeof makeServer>) {
           keyValues={keyValues}
           servicePending={null}
           onRunServiceAction={vi.fn()}
-          onDatabaseDeleted={vi.fn()}
-          onKeyValueDeleted={vi.fn()}
         />
       </>
     );

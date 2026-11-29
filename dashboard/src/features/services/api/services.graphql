@@ -44,6 +44,7 @@ query Services($ownerId: String) {
     repo
     branch
     registryCredentialId
+    blueprintId
   }
 }
 

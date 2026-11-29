@@ -295,18 +295,14 @@ vi.mock("@/features/services/components/service-row-actions", () => ({
   ),
 }));
 vi.mock("@/features/databases/components/database-row-actions", () => ({
-  DatabaseRowActionsWithCapabilities: ({
-    database,
-  }: {
-    database: DatabaseView;
-  }) => <RowMenu name={database.name} />,
+  DatabaseRowActions: ({ database }: { database: DatabaseView }) => (
+    <RowMenu name={database.name} />
+  ),
 }));
 vi.mock("@/features/keyvalue/components/key-value-row-actions", () => ({
-  KeyValueRowActionsWithCapabilities: ({
-    keyValue,
-  }: {
-    keyValue: KeyValueView;
-  }) => <RowMenu name={keyValue.name} />,
+  KeyValueRowActions: ({ keyValue }: { keyValue: KeyValueView }) => (
+    <RowMenu name={keyValue.name} />
+  ),
 }));
 
 function bp(overrides: Partial<BlueprintView> = {}): BlueprintView {
@@ -832,7 +828,8 @@ describe("a Blueprint's Resources (w3/m680)", () => {
     expect(others).toEqual([]);
     expect(resources.columns).toEqual([
       "",
-      "Name",
+      "Type",
+      "Service Name",
       "Status",
       "Runtime",
       "Region",
@@ -905,7 +902,7 @@ describe("a Blueprint's Resources (w3/m680)", () => {
     );
   });
 
-  it("draws its environment groups in the Env Groups table", async () => {
+  it("draws its environment groups in the Env Groups table (omitting unused Secret Files)", async () => {
     blueprintDetailState.blueprint = bp({ resources: managed.slice(5) });
     renderDetailPage();
 
@@ -915,12 +912,11 @@ describe("a Blueprint's Resources (w3/m680)", () => {
       "Env Group Name",
       "Environment",
       "Env Vars",
-      "Secret Files",
       "Updated",
     ]);
     expect(groups.rows).toEqual([
       expect.stringMatching(
-        /^sharedevg-shared · 1 linked serviceshop \/ production20November 2, 2026/,
+        /^sharedevg-shared · 1 linked serviceshop \/ production2November 2, 2026/,
       ),
     ]);
     expect(screen.getByRole("link", { name: "shared" })).toHaveAttribute(
@@ -934,7 +930,7 @@ describe("a Blueprint's Resources (w3/m680)", () => {
     renderDetailPage();
 
     expect((await tables()).map((table) => table.columns[1] ?? "")).toEqual([
-      "Name",
+      "Type",
       "Latest build",
       "Environment",
     ]);
@@ -1148,6 +1144,7 @@ describe("a Blueprint's Resources (w3/m680)", () => {
 
   it("pends in the shape of its three tables, from the Blueprint already read", async () => {
     lists.buildSources = oneProject();
+    lists.envGroups = [{ ...shared, secretFileNames: ["tls.crt"] }];
     blueprintDetailState.blueprint = bp({ resources: managed });
     renderDetailPage();
     await screen.findByRole("link", { name: "shared" });
@@ -1166,6 +1163,7 @@ describe("a Blueprint's Resources (w3/m680)", () => {
 
   it("frames its tables while the workspace's lists load", async () => {
     lists.buildSources = oneProject();
+    lists.envGroups = [{ ...shared, secretFileNames: ["tls.crt"] }];
     blueprintDetailState.blueprint = bp({ resources: managed });
     renderDetailPage();
     await screen.findByRole("link", { name: "shared" });

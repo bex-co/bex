@@ -1,11 +1,16 @@
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ResourceTable } from "../resource-table";
 import type { ResourceRow } from "../../types";
+import {
+  RESOURCE_SORT_STORAGE_KEY,
+  resetUnsavedSortStateForTests,
+} from "../../lib/resource-sort";
 import { formatRelativeAge } from "@/features/services/lib/format";
 import { translator } from "@/test/translator";
+import { memoryStorage } from "@/test/mocks/storage";
 import i18n, { ensureLanguage } from "@/i18n/init";
 
 vi.mock("@tanstack/react-router", async () => {
@@ -23,14 +28,12 @@ vi.mock("@/features/databases/components/database-status-badge", () => ({
 }));
 vi.mock("@/features/databases/components/database-row-actions", () => ({
   DatabaseRowActions: () => <button>database options</button>,
-  DatabaseRowActionsWithCapabilities: () => <button>database options</button>,
 }));
 vi.mock("@/features/keyvalue/components/key-value-status-badge", () => ({
   KeyValueStatusBadge: () => <span>Available</span>,
 }));
 vi.mock("@/features/keyvalue/components/key-value-row-actions", () => ({
   KeyValueRowActions: () => <button>key value options</button>,
-  KeyValueRowActionsWithCapabilities: () => <button>key value options</button>,
 }));
 
 const createdAt = "2020-01-01T00:00:00Z";
@@ -44,7 +47,14 @@ const rows: ResourceRow[] = [
     updatedAt,
     runtime: "Node",
     region: "fsn1",
-    service: { id: "srv-api", name: "API" } as never,
+    blueprintId: "exs-bp1",
+    service: {
+      id: "srv-api",
+      name: "API",
+      type: "web_service",
+      phase: "Running",
+      suspended: false,
+    } as never,
   },
   {
     kind: "database",
@@ -54,17 +64,29 @@ const rows: ResourceRow[] = [
     updatedAt: null,
     runtime: "PostgreSQL 16",
     region: null,
-    database: { id: "dpg-main", name: "Main DB", status: "available" } as never,
+    blueprintId: null,
+    database: {
+      id: "dpg-main",
+      name: "Main DB",
+      status: "available",
+      suspended: "not_suspended",
+    } as never,
   },
   {
     kind: "keyvalue",
     id: "red-cache",
     name: "Cache",
     createdAt,
-    updatedAt,
+    updatedAt: "2026-07-02T00:00:00Z",
     runtime: "Valkey 8.1",
     region: "fsn1",
-    keyValue: { id: "red-cache", name: "Cache", status: "available" } as never,
+    blueprintId: null,
+    keyValue: {
+      id: "red-cache",
+      name: "Cache",
+      status: "available",
+      suspended: false,
+    } as never,
   },
   {
     kind: "envgroup",
@@ -74,6 +96,7 @@ const rows: ResourceRow[] = [
     updatedAt,
     runtime: null,
     region: null,
+    blueprintId: null,
     envGroup: { id: "evg-shared", name: "Shared config" } as never,
   },
 ];
@@ -81,14 +104,26 @@ const rows: ResourceRow[] = [
 const commonProps = {
   servicePending: null,
   onRunServiceAction: vi.fn(),
-  onDatabaseDeleted: vi.fn(),
-  onKeyValueDeleted: vi.fn(),
 };
 
-describe("ResourceTable", () => {
-  it("renders truthful Runtime, Region, and authoritative Updated metadata", () => {
-    render(<ResourceTable rows={rows} projectMetadata {...commonProps} />);
+beforeEach(() => {
+  vi.stubGlobal("localStorage", memoryStorage());
+  resetUnsavedSortStateForTests();
+});
 
+describe("ResourceTable", () => {
+  it("renders Render's unified ServicesTable columns: Type icon, Service Name, Blueprint badge, Status, Runtime pill, Region, Updated", () => {
+    render(<ResourceTable rows={rows} {...commonProps} />);
+
+    expect(
+      screen.getByRole("columnheader", { name: "Type" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Service Name" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Status" }),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("columnheader", { name: "Runtime" }),
     ).toBeInTheDocument();
@@ -98,9 +133,21 @@ describe("ResourceTable", () => {
     expect(
       screen.getByRole("columnheader", { name: "Updated" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Node")).toBeInTheDocument();
+
+    // Runtime is rendered as a pill badge.
+    const nodePill = screen.getByText("Node").closest('[data-slot="badge"]');
+    expect(nodePill).not.toBeNull();
+    expect(nodePill).toHaveClass("rounded-full");
     expect(screen.getByText("PostgreSQL 16")).toBeInTheDocument();
     expect(screen.getByText("Valkey 8.1")).toBeInTheDocument();
+
+    // Blueprint badge appears only beside Blueprint-managed rows and links to the Blueprint.
+    const apiRow = screen.getByRole("row", { name: /API/ });
+    const bpLink = within(apiRow).getByRole("link", { name: "Blueprint" });
+    expect(bpLink).toHaveAttribute("href", "/blueprints/exs-bp1");
+    const dbRow = screen.getByRole("row", { name: /Main DB/ });
+    expect(within(dbRow).queryByRole("link", { name: "Blueprint" })).toBeNull();
+
     expect(screen.getAllByLabelText("Not available").length).toBeGreaterThan(0);
     expect(
       screen.getAllByText(formatRelativeAge(updatedAt, translator("en")))
@@ -114,7 +161,7 @@ describe("ResourceTable", () => {
   // w4/549: an env group has no status, runtime or region, so its dashes say
   // the columns don't apply; a datastore's missing region is still missing.
   it("reads an env group's empty cells as not applicable", () => {
-    render(<ResourceTable rows={rows} projectMetadata {...commonProps} />);
+    render(<ResourceTable rows={rows} {...commonProps} />);
     const group = screen.getByRole("row", { name: /Shared config/ });
     expect(within(group).getAllByLabelText("Not applicable")).toHaveLength(3);
     expect(within(group).queryByLabelText("Not available")).toBeNull();
@@ -123,9 +170,10 @@ describe("ResourceTable", () => {
     expect(within(database).getAllByLabelText("Not available")).toHaveLength(2);
   });
 
-  // w4/047: the Type column must name each service's SPECIFIC kind (matching
-  // the detail header + Render), not collapse every service to "Service".
-  it("renders each service's specific type label, not a generic Service badge", () => {
+  // w4/047 + w3/m721: the leading icon cell names each service's SPECIFIC kind
+  // as its accessible label and tooltip, never collapsing to "Service".
+  it("renders each service's specific type icon label and tooltip", async () => {
+    const user = userEvent.setup();
     const typed: ResourceRow[] = [
       {
         kind: "service",
@@ -164,12 +212,90 @@ describe("ResourceTable", () => {
     ];
     render(<ResourceTable rows={typed} {...commonProps} />);
 
-    // Each specific label appears (desktop column + mobile-stacked = two nodes).
-    expect(screen.getAllByText("Web Service").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Cron Job").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Private Service").length).toBeGreaterThan(0);
-    // The generic collapse must be gone for these typed rows.
-    expect(screen.queryByText("Service")).not.toBeInTheDocument();
+    const webIcon = screen.getByRole("img", { name: "Web Service" });
+    expect(webIcon).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Cron Job" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: "Private Service" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Service" })).toBeNull();
+
+    await user.hover(webIcon);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Web Service");
+  });
+
+  it("sorts every column with aria-sort, remembers the choice in localStorage, and keeps selection stable", async () => {
+    const user = userEvent.setup();
+    function SelectableTable() {
+      const [selected, setSelected] = useState<Set<string>>(() => new Set());
+      return (
+        <>
+          <output aria-label="selection">
+            {[...selected].sort().join(",")}
+          </output>
+          <ResourceTable
+            rows={rows.slice(0, 3)}
+            selectedKeys={selected}
+            onSelectedKeysChange={setSelected}
+            {...commonProps}
+          />
+        </>
+      );
+    }
+
+    const { unmount } = render(<SelectableTable />);
+    const rowOrder = () =>
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => within(r).getAllByRole("link")[0].textContent);
+
+    // Default sort is Updated descending (Cache Jul 2 → API Jul 1 → Main DB null last).
+    expect(screen.getByRole("columnheader", { name: "Updated" })).toHaveAttribute(
+      "aria-sort",
+      "descending",
+    );
+    expect(rowOrder()).toEqual(["Cache", "API", "Main DB"]);
+
+    // Select API before sorting.
+    await user.click(screen.getByRole("checkbox", { name: "Select API" }));
+    expect(screen.getByLabelText("selection")).toHaveTextContent(
+      "service:srv-api",
+    );
+
+    // Click Service Name → ascending, then click again → descending.
+    const nameHeader = screen.getByRole("columnheader", {
+      name: "Service Name",
+    });
+    const nameButton = within(nameHeader).getByRole("button", {
+      name: "Service Name",
+    });
+    await user.click(nameButton);
+    expect(nameHeader).toHaveAttribute("aria-sort", "ascending");
+    expect(rowOrder()).toEqual(["API", "Cache", "Main DB"]);
+
+    await user.click(nameButton);
+    expect(nameHeader).toHaveAttribute("aria-sort", "descending");
+    expect(rowOrder()).toEqual(["Main DB", "Cache", "API"]);
+
+    // Selection remains bound to service:srv-api after re-sorting.
+    expect(
+      screen.getByRole("checkbox", { name: "Select API" }),
+    ).toBeChecked();
+    expect(screen.getByLabelText("selection")).toHaveTextContent(
+      "service:srv-api",
+    );
+
+    // Persisted in localStorage and restored on remount.
+    expect(localStorage.getItem(RESOURCE_SORT_STORAGE_KEY)).toBe(
+      JSON.stringify({ sortKey: "name", sortDirection: "descending" }),
+    );
+    unmount();
+    render(<ResourceTable rows={rows.slice(0, 3)} {...commonProps} />);
+    expect(
+      screen.getByRole("columnheader", { name: "Service Name" }),
+    ).toHaveAttribute("aria-sort", "descending");
+    expect(rowOrder()).toEqual(["Main DB", "Cache", "API"]);
   });
 
   it("selects one row and the full visible set with stable kind:id identity", async () => {
@@ -183,7 +309,6 @@ describe("ResourceTable", () => {
           </output>
           <ResourceTable
             rows={rows.slice(0, 2)}
-            projectMetadata
             selectedKeys={selected}
             onSelectedKeysChange={setSelected}
             {...commonProps}
@@ -210,7 +335,7 @@ describe("ResourceTable", () => {
   it("names a Render region in the dashboard language", async () => {
     const frankfurt: ResourceRow[] = [{ ...rows[0], region: "frankfurt" }];
     const { unmount } = render(
-      <ResourceTable rows={frankfurt} projectMetadata {...commonProps} />,
+      <ResourceTable rows={frankfurt} {...commonProps} />,
     );
     expect(screen.getByText("Frankfurt, Germany")).toBeInTheDocument();
     expect(screen.queryByText("frankfurt")).not.toBeInTheDocument();
@@ -220,9 +345,7 @@ describe("ResourceTable", () => {
 
     await i18n.changeLanguage("ja");
     try {
-      render(
-        <ResourceTable rows={frankfurt} projectMetadata {...commonProps} />,
-      );
+      render(<ResourceTable rows={frankfurt} {...commonProps} />);
       expect(screen.getByText("フランクフルト（ドイツ）")).toBeInTheDocument();
     } finally {
       await i18n.changeLanguage("en");
@@ -230,13 +353,13 @@ describe("ResourceTable", () => {
   });
 
   it("shows a region it does not know verbatim", () => {
-    render(<ResourceTable rows={rows} projectMetadata {...commonProps} />);
+    render(<ResourceTable rows={rows} {...commonProps} />);
     expect(screen.getAllByText("fsn1").length).toBeGreaterThan(0);
   });
 
-  // w22/m603: Render lists an environment's sandbox groups with its services:
-  // Type "Sandbox Group", status Ready, the Default badge on the workspace's
-  // default group, its region, no runtime, and no row Options menu.
+  // w22/m603 + w3/m721: Render lists an environment's sandbox groups with its
+  // services: icon tooltip "Sandbox Group", status Ready, the Default badge on
+  // the workspace's default group, its region, no runtime, and no row Options menu.
   it("renders a sandbox group row as Render lists one", () => {
     const groupRow = (id: string, isDefault: boolean): ResourceRow => ({
       kind: "sandboxgroup",
@@ -251,7 +374,6 @@ describe("ResourceTable", () => {
     render(
       <ResourceTable
         rows={[groupRow("sbg-default", true), groupRow("sbg-other", false)]}
-        projectMetadata
         selectedKeys={new Set()}
         onSelectedKeysChange={vi.fn()}
         {...commonProps}
@@ -262,7 +384,9 @@ describe("ResourceTable", () => {
     expect(
       within(agents).getByRole("link", { name: "agents" }),
     ).toHaveAttribute("href", "/sandbox-groups/sbg-default");
-    expect(within(agents).getByText("Sandbox Group")).toBeInTheDocument();
+    expect(
+      within(agents).getByRole("img", { name: "Sandbox Group" }),
+    ).toBeInTheDocument();
     expect(within(agents).getByText("Default")).toBeInTheDocument();
     expect(within(agents).getByText("Ready")).toBeInTheDocument();
     expect(within(agents).getByText("Oregon, USA")).toBeInTheDocument();
@@ -278,5 +402,77 @@ describe("ResourceTable", () => {
     const batch = screen.getByRole("row", { name: /batch/ });
     expect(within(batch).queryByText("Default")).toBeNull();
     expect(within(batch).getByText("Ready")).toBeInTheDocument();
+  });
+
+  it("omits unused Env Vars and Secret Files columns in envGroupColumns mode", () => {
+    const makeGroupRow = (
+      id: string,
+      envVarKeys: string[],
+      secretFileNames: string[],
+    ): ResourceRow => ({
+      kind: "envgroup",
+      id,
+      name: id,
+      createdAt,
+      updatedAt,
+      runtime: null,
+      region: null,
+      envGroup: {
+        id,
+        name: id,
+        ownerId: "tea-1",
+        environmentId: "evm-1",
+        createdAt,
+        updatedAt,
+        revision: "1",
+        availability: null,
+        serviceLinks: [],
+        envVarKeys,
+        secretFileNames,
+      },
+    });
+
+    const { rerender } = render(
+      <ResourceTable
+        rows={[makeGroupRow("evg-empty", [], [])]}
+        envGroupColumns
+        {...commonProps}
+      />,
+    );
+    expect(
+      screen.getByRole("columnheader", { name: "Env Group Name" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Env Vars" })).toBeNull();
+    expect(
+      screen.queryByRole("columnheader", { name: "Secret Files" }),
+    ).toBeNull();
+
+    rerender(
+      <ResourceTable
+        rows={[makeGroupRow("evg-vars", ["API_KEY"], [])]}
+        envGroupColumns
+        {...commonProps}
+      />,
+    );
+    expect(
+      screen.getByRole("columnheader", { name: "Env Vars" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("columnheader", { name: "Secret Files" }),
+    ).toBeNull();
+
+    rerender(
+      <ResourceTable
+        rows={[makeGroupRow("evg-both", ["API_KEY"], ["cert.pem"])]}
+        envGroupColumns
+        {...commonProps}
+      />,
+    );
+    expect(
+      screen.getByRole("columnheader", { name: "Env Vars" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Secret Files" }),
+    ).toBeInTheDocument();
   });
 });

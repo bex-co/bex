@@ -681,7 +681,13 @@ describe("EnvGroupsPage list layout (w4/m220)", () => {
   });
 
   it("previews the same header copy, action and table columns", async () => {
-    listState.groups = [group({ name: "production-shared" })];
+    listState.groups = [
+      group({
+        name: "production-shared",
+        envVarKeys: ["DATABASE_URL"],
+        secretFileNames: ["tls.crt"],
+      }),
+    ];
     const ready = renderList();
     await screen.findByText("production-shared");
     const readyLabels = screen
@@ -699,5 +705,16 @@ describe("EnvGroupsPage list layout (w4/m220)", () => {
     );
     expect(labels).toEqual(readyLabels);
     expect(container.querySelectorAll("tbody tr")).toHaveLength(3);
+  });
+
+  it("omits Env Vars and Secret Files columns when no listed group has entries (w3/m721)", async () => {
+    listState.groups = [
+      group({ name: "empty-group", envVarKeys: [], secretFileNames: [] }),
+    ];
+    renderList();
+    await screen.findByText("empty-group");
+    expect(
+      screen.getAllByRole("columnheader").map((th) => th.textContent?.trim()),
+    ).toEqual(["Env Group Name", "Environment", "Updated"]);
   });
 });

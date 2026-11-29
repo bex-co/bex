@@ -28,6 +28,7 @@ describe("toDatabaseViews", () => {
         updatedAt: "2026-07-02T00:00:00Z",
         region: "fsn1",
         public: true,
+        blueprintId: null,
       },
       null,
     ]);
@@ -46,6 +47,7 @@ describe("toDatabaseViews", () => {
       region: "fsn1",
       public: true,
       suspended: "not_suspended",
+      blueprintId: null,
     });
   });
 
@@ -69,6 +71,7 @@ describe("toDatabaseViews", () => {
       updatedAt: null,
       region: "",
       public: null,
+      blueprintId: null,
     });
     expect(v.name).toBe("db1");
     expect(v.status).toBe("");

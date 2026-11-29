@@ -42,6 +42,7 @@ function node(overrides: Partial<ServiceNode> = {}): ServiceNode {
     repo: null,
     branch: null,
     registryCredentialId: null,
+    blueprintId: null,
     ...overrides,
   };
 }
@@ -332,6 +333,7 @@ describe("toServiceView", () => {
       dockerfilePath: null,
       dockerContext: null,
       registryCredentialId: null,
+      blueprintId: null,
       buildFilter: null,
       autoDeploy: null,
       autoDeployTrigger: null,
