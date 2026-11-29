@@ -564,9 +564,7 @@ func handleConn(
 		return
 	}
 	if sni == "" {
-		meter.Reject(rejectNoSNI)
-		log.Info("connection refused: no SNI in ClientHello", "source", source.String())
-		refuseNoSNI(conn, reader, clientHello, noSNITLS, log)
+		refuseNoSNI(conn, reader, clientHello, noSNITLS, meter, source, log)
 		return
 	}
 	// Handshake consumed — free its slot and clear the deadline so backend
