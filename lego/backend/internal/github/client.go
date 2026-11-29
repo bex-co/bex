@@ -196,8 +196,9 @@ type APIError struct {
 	RetryAfter int
 }
 
-// newAPIError records a non-2xx response, keeping the rate-limit headers that
-// tell a budget refusal from a permission one.
+// newAPIError records a non-2xx response, keeping the rate-limit headers (and
+// rate-limit body text when headers are absent, w6/185) that tell a budget
+// refusal from a permission one.
 func newAPIError(resp *http.Response, body []byte) *APIError {
 	e := &APIError{Status: resp.StatusCode, Body: string(body)}
 	retryAfter, _ := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After")))
@@ -209,8 +210,17 @@ func newAPIError(resp *http.Response, body []byte) *APIError {
 	}
 	e.RetryAfter = max(retryAfter, 0)
 	e.RateLimited = resp.StatusCode == http.StatusTooManyRequests ||
-		(resp.StatusCode == http.StatusForbidden && (exhausted || retryAfter > 0))
+		(resp.StatusCode == http.StatusForbidden && (exhausted || retryAfter > 0 || rateLimitBody(e.Body)))
 	return e
+}
+
+// rateLimitBody catches GitHub 403 refusals whose rate-limit headers are absent
+// (secondary rate limits, or primary refusals behind stripped headers) so they
+// are never reported as "not authorized" (w6/185).
+func rateLimitBody(body string) bool {
+	lower := strings.ToLower(body)
+	return strings.Contains(lower, "secondary rate limit") ||
+		strings.Contains(lower, "api rate limit exceeded")
 }
 
 func (e *APIError) Error() string {
@@ -1070,13 +1080,17 @@ func (c *Client) GetFileContents(ctx context.Context, token, owner, repo, path, 
 		return FileContents{}, fmt.Errorf("github: get file: read response: %w", err)
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return FileContents{}, fmt.Errorf("github: file %q not found at ref %q: %w", path, ref, &APIError{Status: resp.StatusCode})
-	}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return FileContents{}, fmt.Errorf("github: access denied fetching file %q at ref %q: %w", path, ref, &APIError{Status: resp.StatusCode})
+		return FileContents{}, fmt.Errorf("github: file %q not found at ref %q: %w", path, ref, newAPIError(resp, body))
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		return FileContents{}, fmt.Errorf("github: rate limited fetching file %q at ref %q: %w", path, ref, &APIError{Status: resp.StatusCode})
+		return FileContents{}, fmt.Errorf("github: rate limited fetching file %q at ref %q: %w", path, ref, newAPIError(resp, body))
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		apiErr := newAPIError(resp, body)
+		if apiErr.RateLimited {
+			return FileContents{}, fmt.Errorf("github: rate limited fetching file %q at ref %q: %w", path, ref, apiErr)
+		}
+		return FileContents{}, fmt.Errorf("github: access denied fetching file %q at ref %q: %w", path, ref, apiErr)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return FileContents{}, newAPIError(resp, body)

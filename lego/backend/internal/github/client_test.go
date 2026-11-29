@@ -769,21 +769,24 @@ func TestGetFileContentsClassifiesFailures(t *testing.T) {
 	const upstreamBody = "UPSTREAM-SECRET-BODY"
 	const token = "INSTALLATION-TOKEN-SECRET"
 	for _, tc := range []struct {
-		name    string
-		status  int
-		wantSub string
-		wantAPI bool
+		name            string
+		status          int
+		body            string
+		wantSub         string
+		wantAPI         bool
+		wantRateLimited bool
 	}{
-		{"not found", http.StatusNotFound, "not found", true},
-		{"unauthorized", http.StatusUnauthorized, "access denied", true},
-		{"forbidden", http.StatusForbidden, "access denied", true},
-		{"rate limited", http.StatusTooManyRequests, "rate limited", true},
-		{"server error", http.StatusInternalServerError, "unexpected status 500", true},
+		{"not found", http.StatusNotFound, upstreamBody, "not found", true, false},
+		{"unauthorized", http.StatusUnauthorized, upstreamBody, "access denied", true, false},
+		{"forbidden", http.StatusForbidden, upstreamBody, "access denied", true, false},
+		{"secondary rate limit 403", http.StatusForbidden, `{"message":"You have exceeded a secondary rate limit. ` + upstreamBody + `"}`, "rate limited", true, true},
+		{"rate limited", http.StatusTooManyRequests, upstreamBody, "rate limited", true, true},
+		{"server error", http.StatusInternalServerError, upstreamBody, "unexpected status 500", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(upstreamBody))
+				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
 			_, err := testFileClient(t, srv).GetFileContents(context.Background(), token, "o", "r", "render.yaml", "main")
@@ -796,6 +799,9 @@ func TestGetFileContentsClassifiesFailures(t *testing.T) {
 			var apiErr *APIError
 			if tc.wantAPI && !errors.As(err, &apiErr) {
 				t.Errorf("status %d error %q does not wrap *APIError", tc.status, err)
+			}
+			if apiErr != nil && apiErr.RateLimited != tc.wantRateLimited {
+				t.Errorf("status %d RateLimited = %v, want %v", tc.status, apiErr.RateLimited, tc.wantRateLimited)
 			}
 			if strings.Contains(err.Error(), upstreamBody) {
 				t.Errorf("status %d error leaks the upstream body: %q", tc.status, err)

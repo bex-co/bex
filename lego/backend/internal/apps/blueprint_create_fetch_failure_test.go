@@ -52,6 +52,7 @@ func TestCreateBlueprintAnswersItsFetchFailureReason(t *testing.T) {
 		{"access denied", "", fmt.Errorf("github: denied: %w", &github.APIError{Status: 403}), core.ErrBadRequest, BlueprintFetchAccessDenied, "not authorized"},
 		{"ambiguous filename", "", ErrBlueprintFilenameAmbiguous, core.ErrBadRequest, BlueprintFetchAmbiguousFilename, LegacyBlueprintFilename},
 		{"rate limited", "", fmt.Errorf("github: limited: %w", &github.APIError{Status: 429}), core.ErrUnavailable, BlueprintFetchRateLimited, "rate-limiting"},
+		{"rate limited 403", "", fmt.Errorf("github: limited: %w", &github.APIError{Status: 403, RateLimited: true, RetryAfter: 90}), core.ErrUnavailable, BlueprintFetchRateLimited, "rate-limiting"},
 		{"github unreachable", "", fmt.Errorf("github: boom: %w", &github.APIError{Status: 500}), core.ErrUnavailable, BlueprintFetchUnavailable, "Could not reach GitHub"},
 		// w8/344: a host bex reads no Blueprint from is named, not called a path.
 		{"unsupported host", "", core.NewBadRequestError(github.CodeBlueprintHostUnsupported, "bex reads a Blueprint from a public repository on github.com, gitlab.com or bitbucket.org, as Render does; codeberg.org is not one of them", nil), core.ErrBadRequest, BlueprintFetchRepoNotFound, "codeberg.org is not one"},
@@ -64,6 +65,12 @@ func TestCreateBlueprintAnswersItsFetchFailureReason(t *testing.T) {
 			var coded *core.CodedError
 			if !errors.Is(err, tc.sentinel) || !errors.As(err, &coded) || coded.Code != string(tc.reason) || !strings.Contains(err.Error(), tc.wantIn) {
 				t.Fatalf("CreateBlueprint = %v, want %v coded %q naming %q", err, tc.sentinel, tc.reason, tc.wantIn)
+			}
+			var apiErr *github.APIError
+			if tc.reason == BlueprintFetchRateLimited && errors.As(tc.err, &apiErr) && apiErr.RetryAfter > 0 {
+				if got := coded.Params["retryAfterSeconds"]; got != apiErr.RetryAfter {
+					t.Fatalf("retryAfterSeconds = %v, want %d", got, apiErr.RetryAfter)
+				}
 			}
 		})
 	}
@@ -103,6 +110,7 @@ func TestSyncBlueprintAnswersItsFetchFailureReason(t *testing.T) {
 		{"missing file", fmt.Errorf("github: file not found: %w", &github.APIError{Status: 404}), core.ErrBadRequest, BlueprintFetchFileNotFound, `"render.yaml"`},
 		{"access denied", fmt.Errorf("github: denied: %w", &github.APIError{Status: 403}), core.ErrBadRequest, BlueprintFetchAccessDenied, "not authorized"},
 		{"rate limited", fmt.Errorf("github: limited: %w", &github.APIError{Status: 429}), core.ErrUnavailable, BlueprintFetchRateLimited, "rate-limiting"},
+		{"rate limited 403", fmt.Errorf("github: limited: %w", &github.APIError{Status: 403, RateLimited: true}), core.ErrUnavailable, BlueprintFetchRateLimited, "rate-limiting"},
 		{"github unreachable", fmt.Errorf("github: boom: %w", &github.APIError{Status: 500}), core.ErrUnavailable, BlueprintFetchUnavailable, "Could not reach GitHub"},
 		{"transport failure", errors.New("dial tcp: connection refused"), core.ErrUnavailable, BlueprintFetchUnavailable, "Could not reach GitHub"},
 	} {

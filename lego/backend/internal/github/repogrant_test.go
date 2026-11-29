@@ -124,31 +124,49 @@ func TestRepoGrantedUnionsEveryInstallation(t *testing.T) {
 	}
 }
 
+func offlinePublicGitClient() *http.Client {
+	return &http.Client{Transport: publicGitRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("test: smart-HTTP unavailable")
+	})}
+}
+
 func TestValidateRepoSourceAccess(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		repo           string
 		workspace      string
 		client         fakeClient
+		publicGit      *http.Client
 		wantBadRequest bool
 		wantError      bool
 		wantTokens     []string
 	}{
-		{name: "connected private", repo: "https://github.com/octo/app", workspace: "default", client: fakeClient{token: "installation", repoOK: true}, wantTokens: []string{"installation"}},
-		{name: "unconnected public", repo: "https://github.com/stranger/app", workspace: "default", client: fakeClient{publicRepoOK: true}, wantTokens: []string{""}},
-		{name: "unconnected private or missing", repo: "https://github.com/stranger/app", workspace: "default", wantBadRequest: true, wantTokens: []string{""}},
-		{name: "other workspace connection cannot grant access", repo: "https://github.com/octo/app", workspace: "other", wantBadRequest: true, wantTokens: []string{""}},
-		{name: "connected but ungranted public", repo: "https://github.com/octo/app", workspace: "default", client: fakeClient{token: "installation", publicRepoOK: true}, wantTokens: []string{"installation", ""}},
-		{name: "connected but ungranted private", repo: "https://github.com/octo/app", workspace: "default", client: fakeClient{token: "installation"}, wantBadRequest: true, wantTokens: []string{"installation", ""}},
-		{name: "grant failure is not anonymous fallback", repo: "https://github.com/octo/app", workspace: "default", client: fakeClient{token: "installation", repoErr: &APIError{Status: 503}}, wantError: true, wantTokens: []string{"installation"}},
-		{name: "public lookup failure", repo: "https://github.com/stranger/app", workspace: "default", client: fakeClient{repoErr: &APIError{Status: 503}}, wantError: true, wantTokens: []string{""}},
+		{name: "connected private", repo: "https://github.com/octo/app", workspace: "default", client: fakeClient{token: "installation", repoOK: true}, publicGit: offlinePublicGitClient(), wantTokens: []string{"installation"}},
+		{name: "unconnected public via smart-HTTP skips REST API", repo: "https://github.com/stranger/app", workspace: "default", publicGit: &http.Client{Transport: publicGitRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return gitResponse(http.StatusOK, gitAdvertisement(testCommitA+" HEAD\x00symref=HEAD:refs/heads/main\n")), nil
+		})}},
+		{name: "unconnected missing or private via smart-HTTP skips REST API", repo: "https://github.com/stranger/app", workspace: "default", publicGit: &http.Client{Transport: publicGitRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return gitResponse(http.StatusUnauthorized, "Repository not found."), nil
+		})}, wantBadRequest: true},
+		{name: "connected but ungranted public uses smart-HTTP after grant miss", repo: "https://github.com/octo/app", workspace: "default", client: fakeClient{token: "installation"}, publicGit: &http.Client{Transport: publicGitRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return gitResponse(http.StatusOK, gitAdvertisement(testCommitA+" HEAD\x00symref=HEAD:refs/heads/main\n")), nil
+		})}, wantTokens: []string{"installation"}},
+		{name: "unconnected public fallback when smart-HTTP unavailable", repo: "https://github.com/stranger/app", workspace: "default", client: fakeClient{publicRepoOK: true}, publicGit: offlinePublicGitClient(), wantTokens: []string{""}},
+		{name: "unconnected private or missing fallback", repo: "https://github.com/stranger/app", workspace: "default", publicGit: offlinePublicGitClient(), wantBadRequest: true, wantTokens: []string{""}},
+		{name: "other workspace connection cannot grant access", repo: "https://github.com/octo/app", workspace: "other", publicGit: offlinePublicGitClient(), wantBadRequest: true, wantTokens: []string{""}},
+		{name: "connected but ungranted public fallback", repo: "https://github.com/octo/app", workspace: "default", client: fakeClient{token: "installation", publicRepoOK: true}, publicGit: offlinePublicGitClient(), wantTokens: []string{"installation", ""}},
+		{name: "connected but ungranted private fallback", repo: "https://github.com/octo/app", workspace: "default", client: fakeClient{token: "installation"}, publicGit: offlinePublicGitClient(), wantBadRequest: true, wantTokens: []string{"installation", ""}},
+		{name: "grant failure is not anonymous fallback", repo: "https://github.com/octo/app", workspace: "default", client: fakeClient{token: "installation", repoErr: &APIError{Status: 503}}, publicGit: offlinePublicGitClient(), wantError: true, wantTokens: []string{"installation"}},
+		{name: "public lookup failure after smart-HTTP rate limit", repo: "https://github.com/stranger/app", workspace: "default", client: fakeClient{repoErr: &APIError{Status: 503}}, publicGit: &http.Client{Transport: publicGitRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return gitResponse(http.StatusForbidden, "You have exceeded a secondary rate limit."), nil
+		})}, wantError: true, wantTokens: []string{""}},
 		// Read as public Git (w8/343), never through GitHub: missing there.
-		{name: "other git provider", repo: "https://gitlab.com/octo/app", workspace: "default", wantBadRequest: true},
+		{name: "other git provider", repo: "https://gitlab.com/octo/app", workspace: "default", publicGit: missingPublicGitClient(), wantBadRequest: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
 			st.conns = append(st.conns, store.GitConnection{WorkspaceID: "default", InstallationID: 7, AccountLogin: "octo"})
-			svc := &Service{Base: &core.Base{Namespace: "default"}, Store: st, GitHub: &tc.client, publicGitHTTPClient: missingPublicGitClient()}
+			svc := &Service{Base: &core.Base{Namespace: "default"}, Store: st, GitHub: &tc.client, publicGitHTTPClient: tc.publicGit}
 			_, _, err := svc.DeployTokenSource().ValidateRepo(context.Background(), tc.workspace, tc.repo)
 			if errors.Is(err, core.ErrBadRequest) != tc.wantBadRequest || (err != nil) != (tc.wantBadRequest || tc.wantError) {
 				t.Fatalf("validation error = %v", err)
@@ -162,37 +180,46 @@ func TestValidateRepoSourceAccess(t *testing.T) {
 
 // TestValidateRepoReportsTheRepositoryDefaultBranch is w8/m76's source
 // boundary: the access check's own repository read names the default branch an
-// omitted-branch create builds, through whichever path (installation grant or
-// anonymous public read) answered — one read, never a second lookup.
+// omitted-branch create builds, through whichever path (installation grant,
+// public smart-HTTP, or anonymous REST fallback) answered — one read, never a
+// second lookup.
 func TestValidateRepoReportsTheRepositoryDefaultBranch(t *testing.T) {
+	headClient := func(branch string) *http.Client {
+		return &http.Client{Transport: publicGitRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			if branch == "" {
+				return gitResponse(http.StatusOK, gitAdvertisement(strings.Repeat("0", 40)+" capabilities^{}\x00\n")), nil
+			}
+			return gitResponse(http.StatusOK, gitAdvertisement(testCommitA+" HEAD\x00symref=HEAD:refs/heads/"+branch+"\n")), nil
+		})}
+	}
 	for _, tc := range []struct {
 		name       string
 		repo       string
 		client     fakeClient
+		publicGit  *http.Client
 		want       string
 		wantErr    bool
 		wantTokens []string
 	}{
-		{name: "public master", repo: "https://github.com/expressjs/serve-static", client: fakeClient{publicRepoOK: true, defaultBranch: "master"}, want: "master", wantTokens: []string{""}},
-		{name: "public trunk", repo: "https://github.com/stranger/app", client: fakeClient{publicRepoOK: true, defaultBranch: "trunk"}, want: "trunk", wantTokens: []string{""}},
-		{name: "granted master via installation", repo: "https://github.com/octo/app", client: fakeClient{token: "installation", repoOK: true, defaultBranch: "master"}, want: "master", wantTokens: []string{"installation"}},
-		{name: "granted main", repo: "https://github.com/octo/app", client: fakeClient{token: "installation", repoOK: true, defaultBranch: "main"}, want: "main", wantTokens: []string{"installation"}},
-		{name: "connected but ungranted public falls through to the public read", repo: "https://github.com/octo/app", client: fakeClient{token: "installation", publicRepoOK: true, defaultBranch: "master"}, want: "master", wantTokens: []string{"installation", ""}},
+		{name: "public master via smart-HTTP", repo: "https://github.com/expressjs/serve-static", publicGit: headClient("master"), want: "master"},
+		{name: "public trunk via smart-HTTP", repo: "https://github.com/stranger/app", publicGit: headClient("trunk"), want: "trunk"},
+		{name: "public empty repo via smart-HTTP", repo: "https://github.com/stranger/app", publicGit: headClient(""), want: ""},
+		{name: "public master fallback when smart-HTTP unavailable", repo: "https://github.com/expressjs/serve-static", client: fakeClient{publicRepoOK: true, defaultBranch: "master"}, publicGit: offlinePublicGitClient(), want: "master", wantTokens: []string{""}},
+		{name: "granted master via installation", repo: "https://github.com/octo/app", client: fakeClient{token: "installation", repoOK: true, defaultBranch: "master"}, publicGit: offlinePublicGitClient(), want: "master", wantTokens: []string{"installation"}},
+		{name: "granted main", repo: "https://github.com/octo/app", client: fakeClient{token: "installation", repoOK: true, defaultBranch: "main"}, publicGit: offlinePublicGitClient(), want: "main", wantTokens: []string{"installation"}},
+		{name: "connected but ungranted public falls through to smart-HTTP", repo: "https://github.com/octo/app", client: fakeClient{token: "installation"}, publicGit: headClient("master"), want: "master", wantTokens: []string{"installation"}},
 		// Reported as-is: a source edit with its own branch must not be refused
 		// over a default it never builds; create judges usability.
-		{name: "absent default is reported as absent", repo: "https://github.com/stranger/app", client: fakeClient{publicRepoOK: true, noDefaultBranch: true}, wantTokens: []string{""}},
-		{name: "unusual default is reported verbatim", repo: "https://github.com/stranger/app", client: fakeClient{publicRepoOK: true, defaultBranch: "-x;y"}, want: "-x;y", wantTokens: []string{""}},
-		{name: "public lookup failure", repo: "https://github.com/stranger/app", client: fakeClient{repoErr: &APIError{Status: 503}}, wantErr: true, wantTokens: []string{""}},
+		{name: "absent default is reported as absent", repo: "https://github.com/stranger/app", client: fakeClient{publicRepoOK: true, noDefaultBranch: true}, publicGit: offlinePublicGitClient(), wantTokens: []string{""}},
+		{name: "unusual default is reported verbatim", repo: "https://github.com/stranger/app", client: fakeClient{publicRepoOK: true, defaultBranch: "-x;y"}, publicGit: offlinePublicGitClient(), want: "-x;y", wantTokens: []string{""}},
+		{name: "public lookup failure", repo: "https://github.com/stranger/app", client: fakeClient{repoErr: &APIError{Status: 503}}, publicGit: offlinePublicGitClient(), wantErr: true, wantTokens: []string{""}},
 		// Its own host's HEAD, never GitHub's answer for the same path (w8/343).
-		{name: "other git provider reports its own HEAD", repo: "https://gitlab.com/octo/app", client: fakeClient{publicRepoOK: true, defaultBranch: "master"}, want: "trunk"},
+		{name: "other git provider reports its own HEAD", repo: "https://gitlab.com/octo/app", client: fakeClient{publicRepoOK: true, defaultBranch: "master"}, publicGit: headClient("trunk"), want: "trunk"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
 			st.conns = append(st.conns, store.GitConnection{WorkspaceID: "default", InstallationID: 7, AccountLogin: "octo"})
-			trunk := &http.Client{Transport: publicGitRoundTripFunc(func(*http.Request) (*http.Response, error) {
-				return gitResponse(http.StatusOK, gitAdvertisement(testCommitA+" HEAD\x00symref=HEAD:refs/heads/trunk\n")), nil
-			})}
-			svc := &Service{Base: &core.Base{Namespace: "default"}, Store: st, GitHub: &tc.client, publicGitHTTPClient: trunk}
+			svc := &Service{Base: &core.Base{Namespace: "default"}, Store: st, GitHub: &tc.client, publicGitHTTPClient: tc.publicGit}
 			got, _, err := svc.DeployTokenSource().ValidateRepo(context.Background(), "default", tc.repo)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("ValidateRepo error = %v, wantErr %v", err, tc.wantErr)
@@ -215,9 +242,10 @@ func TestValidateRepoReportsTheRepositoryDefaultBranch(t *testing.T) {
 	})
 }
 
-// TestValidateRepoClassifiesGitHubRefusals is w4/528: a GitHub refusal while
-// checking a repository was an unclassified 500 "internal error". A rate limit
-// or an outage is now a coded 503 (with Retry-After when GitHub gave one), an
+// TestValidateRepoClassifiesGitHubRefusals is w4/528 + w6/185: a GitHub refusal
+// while checking a repository was an unclassified 500 "internal error". A rate
+// limit (including a secondary-limit 403 without rate-limit headers) or an
+// outage is a coded 503 (with Retry-After when GitHub gave one), an
 // installation GitHub no longer authorizes a coded 400, and no upstream text
 // reaches the client.
 func TestValidateRepoClassifiesGitHubRefusals(t *testing.T) {
@@ -230,7 +258,9 @@ func TestValidateRepoClassifiesGitHubRefusals(t *testing.T) {
 		retryAfter string
 	}{
 		{name: "anonymous rate limit", repo: "https://github.com/stranger/app", client: fakeClient{repoErr: &APIError{Status: 403, RateLimited: true, RetryAfter: 120, Body: "API rate limit exceeded for 1.2.3.4"}}, status: 503, code: CodeGitHubRateLimited, retryAfter: "120"},
-		{name: "secondary rate limit", repo: "https://github.com/stranger/app", client: fakeClient{repoErr: &APIError{Status: 429, RateLimited: true}}, status: 503, code: CodeGitHubRateLimited},
+		{name: "secondary rate limit 429", repo: "https://github.com/stranger/app", client: fakeClient{repoErr: &APIError{Status: 429, RateLimited: true}}, status: 503, code: CodeGitHubRateLimited},
+		{name: "secondary rate limit 403 without headers", repo: "https://github.com/stranger/app", client: fakeClient{repoErr: newAPIError(&http.Response{StatusCode: 403, Header: http.Header{}}, []byte(`{"message":"You have exceeded a secondary rate limit."}`))}, status: 503, code: CodeGitHubRateLimited},
+		{name: "installation secondary rate limit 403 without headers", repo: "https://github.com/octo/app", client: fakeClient{token: "installation", repoErr: newAPIError(&http.Response{StatusCode: 403, Header: http.Header{}}, []byte(`{"message":"You have exceeded a secondary rate limit."}`))}, status: 503, code: CodeGitHubRateLimited},
 		{name: "anonymous 403 without budget headers", repo: "https://github.com/stranger/app", client: fakeClient{repoErr: &APIError{Status: 403}}, status: 503, code: CodeGitHubUnavailable},
 		{name: "upstream 502", repo: "https://github.com/stranger/app", client: fakeClient{repoErr: &APIError{Status: 502, Body: "bad gateway"}}, status: 503, code: CodeGitHubUnavailable},
 		{name: "transport error", repo: "https://github.com/stranger/app", client: fakeClient{repoErr: errors.New("dial tcp: i/o timeout")}, status: 503, code: CodeGitHubUnavailable},
@@ -239,13 +269,13 @@ func TestValidateRepoClassifiesGitHubRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
 			st.conns = append(st.conns, store.GitConnection{WorkspaceID: "default", InstallationID: 7, AccountLogin: "octo"})
-			svc := &Service{Base: &core.Base{Namespace: "default"}, Store: st, GitHub: &tc.client}
+			svc := &Service{Base: &core.Base{Namespace: "default"}, Store: st, GitHub: &tc.client, publicGitHTTPClient: offlinePublicGitClient()}
 			_, _, err := svc.DeployTokenSource().ValidateRepo(context.Background(), "default", tc.repo)
 			rec := httptest.NewRecorder()
 			core.WriteErr(rec, err)
 			body := rec.Body.String()
 			if rec.Code != tc.status || !strings.Contains(body, tc.code) || strings.Contains(body, "github:") ||
-				strings.Contains(body, "rate limit exceeded") || strings.Contains(body, "bad gateway") {
+				strings.Contains(body, "rate limit exceeded") || strings.Contains(body, "secondary rate limit") || strings.Contains(body, "bad gateway") {
 				t.Fatalf("WriteErr = %d %s, want %d %s with no upstream text", rec.Code, body, tc.status, tc.code)
 			}
 			if got := rec.Header().Get("Retry-After"); got != tc.retryAfter {
@@ -267,16 +297,19 @@ func TestNewAPIErrorReadsRateLimitHeaders(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		resp    *http.Response
+		body    string
 		limited bool
 		wait    bool
 	}{
-		{"primary limit", resp(403, map[string]string{"X-Ratelimit-Remaining": "0", "X-Ratelimit-Reset": reset}), true, true},
-		{"secondary limit", resp(403, map[string]string{"Retry-After": "60"}), true, true},
-		{"429", resp(429, nil), true, false},
-		{"plain forbidden", resp(403, map[string]string{"X-Ratelimit-Remaining": "42"}), false, false},
-		{"server error", resp(502, nil), false, false},
+		{"primary limit", resp(403, map[string]string{"X-Ratelimit-Remaining": "0", "X-Ratelimit-Reset": reset}), "", true, true},
+		{"secondary limit header", resp(403, map[string]string{"Retry-After": "60"}), "", true, true},
+		{"secondary limit body without headers", resp(403, nil), `{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}`, true, false},
+		{"primary limit body without headers", resp(403, nil), `{"message":"API rate limit exceeded for 1.2.3.4"}`, true, false},
+		{"429", resp(429, nil), "", true, false},
+		{"plain forbidden", resp(403, map[string]string{"X-Ratelimit-Remaining": "42"}), `{"message":"Resource not accessible by integration"}`, false, false},
+		{"server error", resp(502, nil), "", false, false},
 	} {
-		e := newAPIError(tc.resp, nil)
+		e := newAPIError(tc.resp, []byte(tc.body))
 		if e.RateLimited != tc.limited || (e.RetryAfter > 0) != tc.wait {
 			t.Errorf("%s: %+v, want limited=%v wait=%v", tc.name, e, tc.limited, tc.wait)
 		}
@@ -294,7 +327,7 @@ func TestRepositoryIDComesOnlyFromTheInstallation(t *testing.T) {
 	newService := func(client *fakeClient) *Service {
 		st := newFakeStore()
 		st.conns = append(st.conns, store.GitConnection{WorkspaceID: "default", InstallationID: 7, AccountLogin: "octo"})
-		return &Service{Base: &core.Base{Namespace: "default"}, Store: st, GitHub: client}
+		return &Service{Base: &core.Base{Namespace: "default"}, Store: st, GitHub: client, publicGitHTTPClient: offlinePublicGitClient()}
 	}
 	ctx := context.Background()
 
@@ -317,5 +350,33 @@ func TestRepositoryIDComesOnlyFromTheInstallation(t *testing.T) {
 	ungranted := newService(&fakeClient{token: "installation", lookedUp: renamed})
 	if _, ok, err := ungranted.DeployTokenSource().GrantedRepo(ctx, "default", "https://github.com/octo/old-name"); err != nil || ok {
 		t.Errorf("GrantedRepo outside the grant = %v, %v; want not granted", ok, err)
+	}
+}
+
+// TestSecondaryRateLimit403MapsToGitHubRateLimited is w6/185's regression test:
+// a real HTTP 403 carrying GitHub's secondary-rate-limit body and no rate-limit
+// headers flows from *Client.LookupRepo through ValidateRepo into a 503
+// GITHUB_RATE_LIMITED response, never a 400 access-denied or bare unavailable.
+func TestSecondaryRateLimit403MapsToGitHubRateLimited(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}`))
+	}))
+	defer srv.Close()
+
+	client := testFileClient(t, srv)
+	svc := &Service{
+		Base:                &core.Base{Namespace: "default"},
+		Store:               newFakeStore(),
+		GitHub:              client,
+		publicGitHTTPClient: offlinePublicGitClient(),
+	}
+	_, _, err := svc.DeployTokenSource().ValidateRepo(context.Background(), "default", "https://github.com/render-examples/webhook-playground")
+	rec := httptest.NewRecorder()
+	core.WriteErr(rec, err)
+	body := rec.Body.String()
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(body, CodeGitHubRateLimited) || strings.Contains(body, "secondary rate limit") {
+		t.Fatalf("WriteErr = %d %s, want 503 %s with no upstream body", rec.Code, body, CodeGitHubRateLimited)
 	}
 }

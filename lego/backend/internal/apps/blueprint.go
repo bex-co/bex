@@ -394,6 +394,9 @@ func classifyBlueprintFetchError(err error, repo, requestedPath, branch string) 
 	}
 	var apiErr *github.APIError
 	if errors.As(err, &apiErr) {
+		if apiErr.RateLimited {
+			return BlueprintFetchRateLimited, blueprintWordingFor(repo).rateLimited
+		}
 		switch apiErr.Status {
 		case http.StatusNotFound:
 			// The commit resolved (a branch/repo 404 is caught above), so the
@@ -459,7 +462,12 @@ func blueprintFetchFailure(err error, repo, requestedPath, branch string) error 
 // and sync history carry.
 func blueprintCreateFetchError(err error, repo, requestedPath, branch string) error {
 	reason, message := classifyBlueprintFetchError(err, repo, requestedPath, branch)
-	return blueprintFetchRefusal(reason, message, nil)
+	var params map[string]any
+	var apiErr *github.APIError
+	if reason == BlueprintFetchRateLimited && errors.As(err, &apiErr) && apiErr.RetryAfter > 0 {
+		params = map[string]any{"retryAfterSeconds": apiErr.RetryAfter}
+	}
+	return blueprintFetchRefusal(reason, message, params)
 }
 
 // blueprintFetchRefusal is a classified Blueprint read failure as a create

@@ -1229,6 +1229,17 @@ func (t tokenSource) ValidateRepo(ctx context.Context, workspaceID, repoURL stri
 	if granted {
 		return meta.DefaultBranch, meta.ID, nil
 	}
+	// Read public GitHub repositories over Git smart-HTTP first so creates do
+	// not share api.github.com's 60 req/h/IP anonymous REST budget across every
+	// workspace (w6/185). Anonymous LookupRepo stays as the fallback when
+	// smart-HTTP gives no definitive answer (timeout, 5xx, rate limit).
+	head := t.s.lookupPublicGitHead(ctx, githubPublicAdvertisementURL(owner, repo))
+	switch {
+	case head.ok:
+		return head.branch, 0, nil
+	case head.notFound:
+		return "", 0, fmt.Errorf("%w: repository is not accessible through this workspace's GitHub connections or as public Git; connect its owner and grant repository access, or use a public repository", core.ErrBadRequest)
+	}
 	meta, public, err := t.s.GitHub.LookupRepo(ctx, "", owner, repo)
 	if err != nil {
 		return "", 0, classifyRepoCheckError(err, false)
@@ -1655,15 +1666,20 @@ func (s *Service) resolveBlueprintCommit(ctx context.Context, workspaceID, repoU
 	if err != nil {
 		return "", err
 	}
-	sha, err := s.GitHub.GetRepoCommitSHA(ctx, token, owner, repo, branch)
-	if err != nil && token == "" && githubUnreachable(err) {
-		// A public repo's branch also resolves over git transport, which kept
-		// working on 2026-11-08 while the API failed (w8/m150).
-		if info, ok, _ := s.resolvePublicGitCommit(ctx, repoURL, branch); ok && validCommitSHA(info.Hash) {
-			log.Printf("github: blueprint branch %s/%s@%s resolved over git transport after the API failed: %v", owner, repo, branch, err)
-			sha, err = info.Hash, nil
+	if token == "" {
+		// Public GitHub repositories resolve their branch over Git smart-HTTP
+		// first so Blueprint creates do not consume api.github.com's 60 req/h/IP
+		// anonymous REST budget (w6/185). Anonymous GetRepoCommitSHA remains the
+		// fallback for oversized advertisements (non-HEAD branch) or transient
+		// smart-HTTP failures.
+		src := publicBlueprintSource{host: "github.com", advertisement: githubPublicAdvertisementURL(owner, repo)}
+		sha, gitErr := s.resolvePublicBlueprintCommit(ctx, src, branch)
+		if gitErr == nil || errors.Is(gitErr, ErrRepoNotFoundOrNoAccess) || errors.Is(gitErr, ErrBranchNotFound) {
+			return sha, gitErr
 		}
+		log.Printf("github: blueprint branch %s/%s@%s falling back to REST API after git transport failed: %v", owner, repo, branch, gitErr)
 	}
+	sha, err := s.GitHub.GetRepoCommitSHA(ctx, token, owner, repo, branch)
 	if err != nil {
 		return "", classifyBlueprintCommitLookup(err)
 	}
@@ -1688,33 +1704,26 @@ func (s *Service) fetchBlueprintFileAtCommit(ctx context.Context, workspaceID, r
 	if err != nil {
 		return "", err
 	}
+	if token == "" {
+		// Public GitHub Blueprint files read from GitHub's raw CDN at the
+		// pinned commit first (5,000 req/h/IP) instead of consuming
+		// api.github.com's 60 req/h/IP anonymous REST budget (w6/185).
+		// Anonymous GetFileContents stays as the fallback when the raw CDN
+		// cannot answer.
+		contents, rawErr := s.readPublicRawFile(ctx, owner, repo, commitSHA, filePath)
+		var apiErr *APIError
+		if rawErr == nil || errors.Is(rawErr, errFileTooLarge) || (errors.As(rawErr, &apiErr) && apiErr.Status == http.StatusNotFound) {
+			return contents, rawErr
+		}
+		log.Printf("github: blueprint file %s/%s@%s falling back to REST API after raw CDN failed: %v", owner, repo, commitSHA, rawErr)
+	}
 	// GitHub's contents endpoint accepts a commit as the ref parameter, so the
 	// bytes read here are exactly the resolved revision — never a moved tip.
 	fc, err := s.GitHub.GetFileContents(ctx, token, owner, repo, filePath, commitSHA)
-	if err != nil && token == "" && githubUnreachable(err) {
-		// A public repo's file also reads from GitHub's raw CDN at the same
-		// commit (w8/m150); its answer keeps the API's not-found contract.
-		contents, rawErr := s.readPublicRawFile(ctx, owner, repo, commitSHA, filePath)
-		if rawErr == nil || !githubUnreachable(rawErr) {
-			log.Printf("github: blueprint file %s/%s@%s read from the raw CDN after the API failed: %v", owner, repo, commitSHA, err)
-			return contents, rawErr
-		}
-	}
 	if err != nil {
 		return "", err
 	}
 	return fc.Contents, nil
-}
-
-// githubUnreachable reports whether a GitHub read failed for the platform's
-// sake — a 5xx, a timeout, a reset or another transport error — rather than
-// answering for the repository (a 4xx: missing, private, rate limited).
-func githubUnreachable(err error) bool {
-	var apiErr *APIError
-	if errors.As(err, &apiErr) {
-		return apiErr.Status >= 500
-	}
-	return !errors.Is(err, errFileTooLarge) && !errors.Is(err, context.Canceled)
 }
 
 // rawContentBaseURL serves a public repo's files by commit.

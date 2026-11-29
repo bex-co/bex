@@ -124,17 +124,34 @@ func (s *Service) publicGitDefaultBranch(ctx context.Context, repoURL string) (s
 	if !ok {
 		return "", nil
 	}
-	entry := s.memoPublicCommit(ctx, "git-head:"+endpoint, func(ctx context.Context) (cachedPublicCommit, time.Duration) {
-		return s.readPublicGitHead(ctx, endpoint), publicCommitCacheTTL
-	})
+	entry := s.lookupPublicGitHead(ctx, endpoint)
 	if entry.notFound {
 		return "", errNotPublicGit
 	}
 	return entry.branch, nil
 }
 
+// lookupPublicGitHead is the cached, singleflighted HEAD discovery read:
+// ok=true means a public Git repository answered (branch may be "" when empty
+// or detached), notFound=true means the host refused access, and neither means
+// the host gave no definitive answer (timeout, 5xx, rate limit).
+func (s *Service) lookupPublicGitHead(ctx context.Context, endpoint string) cachedPublicCommit {
+	return s.memoPublicCommit(ctx, "git-head:"+endpoint, func(ctx context.Context) (cachedPublicCommit, time.Duration) {
+		return s.readPublicGitHead(ctx, endpoint), publicCommitCacheTTL
+	})
+}
+
+// githubPublicAdvertisementURL builds the anonymous smart-HTTP discovery URL
+// for a public github.com repository so public-repo checks and Blueprint
+// creates do not share api.github.com's 60 req/h/IP anonymous REST budget
+// across every workspace (w6/185).
+func githubPublicAdvertisementURL(owner, repo string) string {
+	return "https://github.com/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/info/refs?service=git-upload-pack"
+}
+
 // readPublicGitHead classifies one advertisement read for
-// publicGitDefaultBranch: notFound, or the HEAD branch when there is one.
+// publicGitDefaultBranch: ok (with the HEAD branch when there is one),
+// notFound, or zero when the host gave no definitive answer.
 func (s *Service) readPublicGitHead(ctx context.Context, endpoint string) cachedPublicCommit {
 	answer, err := s.getPublicGitAdvertisement(ctx, endpoint)
 	switch {
@@ -146,25 +163,31 @@ func (s *Service) readPublicGitHead(ctx context.Context, endpoint string) cached
 	case answer.advertisement():
 		_, target, ok := publicGitHead(answer.body)
 		if !ok {
-			return cachedPublicCommit{} // calls itself Git: never refused
+			return cachedPublicCommit{ok: true} // calls itself Git: never refused
 		}
 		branch, isBranch := strings.CutPrefix(target, "refs/heads/")
 		if !isBranch {
 			branch = "" // HEAD names no branch to build
 		}
-		return cachedPublicCommit{branch: branch}
+		return cachedPublicCommit{ok: true, branch: branch}
+	case answer.status == http.StatusOK && dumbPublicGitRefs(answer.body):
+		return cachedPublicCommit{ok: true} // dumb HTTP refs (cloneable, no HEAD symref)
 	}
-	return cachedPublicCommit{} // dumb HTTP refs (cloneable, no HEAD symref), or no answer
+	return cachedPublicCommit{} // no answer (5xx, 429, rate-limited 403, etc.)
 }
 
 // publicGitRefused reports whether one advertisement read is an answer no
-// clone gets past: a host name that does not exist, 401, 403, 404 or 410, or
-// a 200 that is neither an advertisement nor a dumb-HTTP refs listing. A
-// timeout, a reset, a 5xx or a 429 is no answer, never a refusal.
+// clone gets past: a host name that does not exist, 401, 403 (unless rate
+// limited), 404 or 410, or a 200 that is neither an advertisement nor a
+// dumb-HTTP refs listing. A timeout, a reset, a 5xx or a rate limit is no
+// answer, never a refusal.
 func publicGitRefused(answer publicGitAnswer, err error) bool {
 	if err != nil {
 		var dns *net.DNSError
 		return errors.As(err, &dns) && dns.IsNotFound
+	}
+	if answer.rateLimited {
+		return false
 	}
 	switch answer.status {
 	case http.StatusOK:
@@ -249,9 +272,10 @@ func publicGitRedirect(req *http.Request, via []*http.Request) error {
 // publicGitAnswer is one anonymous advertisement GET: the host's status and
 // media type, and for a 200 at most maxPublicGitAdvertisement+1 body bytes.
 type publicGitAnswer struct {
-	status int
-	media  string
-	body   []byte
+	status      int
+	media       string
+	body        []byte
+	rateLimited bool
 }
 
 // advertisement reports whether the host answered with an upload-pack
@@ -291,8 +315,16 @@ func (s *Service) getPublicGitAdvertisement(ctx context.Context, endpoint string
 	defer func() { _ = response.Body.Close() }()
 	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	answer := publicGitAnswer{status: response.StatusCode, media: media}
-	if response.StatusCode == http.StatusOK {
+	switch response.StatusCode {
+	case http.StatusOK:
 		answer.body, err = io.ReadAll(io.LimitReader(response.Body, maxPublicGitAdvertisement+1))
+	case http.StatusTooManyRequests:
+		answer.rateLimited = true
+	case http.StatusForbidden:
+		errBody, _ := io.ReadAll(io.LimitReader(response.Body, 4<<10))
+		answer.rateLimited = response.Header.Get("X-Ratelimit-Remaining") == "0" ||
+			strings.TrimSpace(response.Header.Get("Retry-After")) != "" ||
+			rateLimitBody(string(errBody))
 	}
 	return answer, err
 }

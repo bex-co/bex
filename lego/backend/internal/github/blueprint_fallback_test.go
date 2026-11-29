@@ -107,60 +107,99 @@ func (n *fallbackNet) client() *http.Client {
 	})}
 }
 
-// w8/m150 t003: when GitHub's API fails for a public repo, the branch resolves
-// over git transport and the file reads from the raw CDN at that commit.
-func TestBlueprintPublicRepoFallsBackWhenTheAPIFails(t *testing.T) {
+// w8/m150 + w6/185: a public GitHub repo resolves its branch over git transport
+// and reads its Blueprint file from GitHub's raw CDN first (spending zero
+// anonymous REST API quota), falling back to the anonymous REST API only when
+// git transport or the raw CDN cannot answer.
+func TestBlueprintPublicRepoUsesSmartHTTPAndRawCDNFirst(t *testing.T) {
 	ctx := context.Background()
-	for _, apiErr := range []error{&APIError{Status: http.StatusBadGateway}, errors.New("http2: stream reset"), context.DeadlineExceeded} {
-		t.Run(apiErr.Error(), func(t *testing.T) {
-			if errors.Is(apiErr, context.DeadlineExceeded) {
-				apiErr = &httptestTimeout{}
-			}
-			net := &fallbackNet{}
-			svc := newBlueprintSourceService(&fakeClient{commitSHAErr: apiErr, fileErr: apiErr})
-			svc.publicGitHTTPClient = net.client()
-			f := svc.BlueprintFileFetcher()
-			sha, err := f.ResolveBlueprintCommit(ctx, "ws-1", "https://github.com/bex-co/bex", "main")
-			if err != nil || sha != testCommitA {
-				t.Fatalf("resolve = %q, %v; want %s over git transport", sha, err, testCommitA)
-			}
-			contents, err := f.FetchBlueprintFileAtCommit(ctx, "ws-1", "https://github.com/bex-co/bex", sha, "examples/render.yaml")
-			if err != nil || contents != "services: []\n" || net.refs.Load() != 1 || net.raw.Load() != 1 {
-				t.Fatalf("fetch = %q, %v (refs %d, raw %d); want the raw CDN's file", contents, err, net.refs.Load(), net.raw.Load())
-			}
-		})
+	net := &fallbackNet{}
+	fc := &fakeClient{commitSHAErr: errors.New("REST API must not be called"), fileErr: errors.New("REST API must not be called")}
+	svc := newBlueprintSourceService(fc)
+	svc.publicGitHTTPClient = net.client()
+	f := svc.BlueprintFileFetcher()
+
+	sha, err := f.ResolveBlueprintCommit(ctx, "ws-1", "https://github.com/bex-co/bex", "main")
+	if err != nil || sha != testCommitA {
+		t.Fatalf("resolve = %q, %v; want %s over git transport", sha, err, testCommitA)
+	}
+	contents, err := f.FetchBlueprintFileAtCommit(ctx, "ws-1", "https://github.com/bex-co/bex", sha, "examples/render.yaml")
+	if err != nil || contents != "services: []\n" || net.refs.Load() != 1 || net.raw.Load() != 1 || fc.resolveCalls != 0 {
+		t.Fatalf("fetch = %q, %v (refs %d, raw %d, api %d); want raw CDN with zero API calls", contents, err, net.refs.Load(), net.raw.Load(), fc.resolveCalls)
 	}
 
-	// A raw 404 answers as the API's not-found does.
-	net := &fallbackNet{rawStatus: http.StatusNotFound}
-	svc := newBlueprintSourceService(&fakeClient{fileErr: &APIError{Status: http.StatusServiceUnavailable}})
-	svc.publicGitHTTPClient = net.client()
-	_, err := svc.BlueprintFileFetcher().FetchBlueprintFileAtCommit(ctx, "ws-1", "https://github.com/bex-co/bex", testCommitA, "examples/render.yaml")
+	// A raw 404 answers as the contents API's not-found does, without hitting the REST API.
+	missingRaw := &fallbackNet{rawStatus: http.StatusNotFound}
+	svcMissing := newBlueprintSourceService(&fakeClient{fileErr: errors.New("REST API must not be called")})
+	svcMissing.publicGitHTTPClient = missingRaw.client()
+	_, err = svcMissing.BlueprintFileFetcher().FetchBlueprintFileAtCommit(ctx, "ws-1", "https://github.com/bex-co/bex", testCommitA, "examples/render.yaml")
 	var notFound *APIError
 	if !errors.As(err, &notFound) || notFound.Status != http.StatusNotFound {
 		t.Fatalf("raw 404 = %v, want the contents API's not-found", err)
 	}
+
+	// When git transport or the raw CDN returns a transient/rate-limit failure,
+	// fall back to the anonymous REST API.
+	for _, status := range []int{http.StatusBadGateway, http.StatusTooManyRequests, http.StatusForbidden} {
+		t.Run(http.StatusText(status)+"_fallback_to_REST", func(t *testing.T) {
+			degraded := &http.Client{Transport: publicGitRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				body := "temporarily unavailable"
+				if status == http.StatusForbidden {
+					body = "You have exceeded a secondary rate limit."
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			api := &fakeClient{commitSHA: testCommitA, fileContents: "from-rest-api\n"}
+			s := newBlueprintSourceService(api)
+			s.publicGitHTTPClient = degraded
+			bf := s.BlueprintFileFetcher()
+			gotSHA, err := bf.ResolveBlueprintCommit(ctx, "ws-1", "https://github.com/bex-co/bex", "main")
+			if err != nil || gotSHA != testCommitA || api.resolveCalls != 1 {
+				t.Fatalf("resolve fallback = %q, %v (api calls %d); want %s via REST fallback", gotSHA, err, api.resolveCalls, testCommitA)
+			}
+			gotFile, err := bf.FetchBlueprintFileAtCommit(ctx, "ws-1", "https://github.com/bex-co/bex", gotSHA, "examples/render.yaml")
+			if err != nil || gotFile != "from-rest-api\n" {
+				t.Fatalf("fetch fallback = %q, %v; want REST fallback contents", gotFile, err)
+			}
+		})
+	}
 }
 
-// The fallback answers only for the platform's failures on anonymous reads:
-// a 404 is the repository's answer, and a connected (private) repo never
-// leaves its installation's API.
+// Repository answers (missing branch, missing repo, missing file) are kept
+// without falling back, and a connected (private) repo never leaves its
+// installation's API.
 func TestBlueprintFallbackKeepsTheRepositorysAnswers(t *testing.T) {
 	ctx := context.Background()
-	net := &fallbackNet{}
-	svc := newBlueprintSourceService(&fakeClient{commitSHAErr: &APIError{Status: http.StatusNotFound, Body: `{"message":"Branch not found"}`}, fileErr: &APIError{Status: http.StatusNotFound}})
+	net := &fallbackNet{rawStatus: http.StatusNotFound}
+	api := &fakeClient{commitSHA: testCommitA, fileContents: "must-not-be-used"}
+	svc := newBlueprintSourceService(api)
 	svc.publicGitHTTPClient = net.client()
 	f := svc.BlueprintFileFetcher()
 	if _, err := f.ResolveBlueprintCommit(ctx, "ws-1", "https://github.com/bex-co/bex", "nope"); !errors.Is(err, ErrBranchNotFound) {
-		t.Errorf("API 404 branch = %v, want ErrBranchNotFound", err)
+		t.Errorf("missing branch = %v, want ErrBranchNotFound", err)
 	}
 	if _, err := f.FetchBlueprintFileAtCommit(ctx, "ws-1", "https://github.com/bex-co/bex", testCommitA, "examples/render.yaml"); err == nil {
-		t.Error("API 404 file: want the not-found error")
+		t.Error("missing file: want the not-found error")
+	}
+	if api.resolveCalls != 0 {
+		t.Errorf("REST API resolveCalls = %d, want 0 for definitive smart-HTTP branch miss", api.resolveCalls)
 	}
 
+	// Private or missing public repo (401 on info/refs) returns ErrRepoNotFoundOrNoAccess without hitting REST.
+	refusedNet := &http.Client{Transport: publicGitRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return gitResponse(http.StatusUnauthorized, "Repository not found."), nil
+	})}
+	refusedAPI := &fakeClient{commitSHA: testCommitA}
+	refusedSvc := newBlueprintSourceService(refusedAPI)
+	refusedSvc.publicGitHTTPClient = refusedNet
+	if _, err := refusedSvc.BlueprintFileFetcher().ResolveBlueprintCommit(ctx, "ws-1", "https://github.com/bex-co/private", "main"); !errors.Is(err, ErrRepoNotFoundOrNoAccess) || refusedAPI.resolveCalls != 0 {
+		t.Errorf("401 info/refs = %v (api calls %d), want ErrRepoNotFoundOrNoAccess with 0 API calls", err, refusedAPI.resolveCalls)
+	}
+
+	connectedNet := &fallbackNet{}
 	connected := newBlueprintSourceService(&fakeClient{token: "installation-token", commitSHAErr: &APIError{Status: http.StatusBadGateway}, fileErr: &APIError{Status: http.StatusBadGateway}})
 	connected.Store.(*fakeStore).conns = []store.GitConnection{{WorkspaceID: "ws-1", AccountLogin: "bex-co", InstallationID: 7}}
-	connected.publicGitHTTPClient = net.client()
+	connected.publicGitHTTPClient = connectedNet.client()
 	cf := connected.BlueprintFileFetcher()
 	if _, err := cf.ResolveBlueprintCommit(ctx, "ws-1", "https://github.com/bex-co/bex", "main"); err == nil {
 		t.Error("connected repo resolve: want the API's error")
@@ -168,14 +207,7 @@ func TestBlueprintFallbackKeepsTheRepositorysAnswers(t *testing.T) {
 	if _, err := cf.FetchBlueprintFileAtCommit(ctx, "ws-1", "https://github.com/bex-co/bex", testCommitA, "examples/render.yaml"); err == nil {
 		t.Error("connected repo fetch: want the API's error")
 	}
-	if net.refs.Load() != 0 || net.raw.Load() != 0 {
-		t.Fatalf("the fallback answered a 404 or a connected repo (refs %d, raw %d)", net.refs.Load(), net.raw.Load())
+	if connectedNet.refs.Load() != 0 || connectedNet.raw.Load() != 0 {
+		t.Fatalf("a connected repo reached anonymous git/raw endpoints (refs %d, raw %d)", connectedNet.refs.Load(), connectedNet.raw.Load())
 	}
 }
-
-// httptestTimeout is a client timeout as net/http reports one.
-type httptestTimeout struct{}
-
-func (*httptestTimeout) Error() string   { return "Client.Timeout exceeded while awaiting headers" }
-func (*httptestTimeout) Timeout() bool   { return true }
-func (*httptestTimeout) Temporary() bool { return true }
