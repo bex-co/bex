@@ -23,6 +23,7 @@ function syncs(from: number, count: number) {
     completedAt: "2026-11-26T10:01:00Z",
     errorMessage: null,
     note: null,
+    failureReason: "",
   }));
 }
 

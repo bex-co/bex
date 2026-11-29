@@ -429,7 +429,7 @@ func TestPGFailAdmittedPreservesStatus(t *testing.T) {
 	now := time.Now().UTC()
 	run := admitRun(t, st, bp, now)
 	msg := "unsupported service type"
-	if err := st.FailAdmittedSync(ctx, bp.ID, tenant.ID, run.ID, run.ExecutionGeneration, now, &msg); err != nil {
+	if err := st.FailAdmittedSync(ctx, bp.ID, tenant.ID, run.ID, run.ExecutionGeneration, now, &msg, ""); err != nil {
 		t.Fatal(err)
 	}
 	var status, active, name string

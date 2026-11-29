@@ -232,7 +232,7 @@ func (s *conformMCPBlueprintStore) CompleteBlueprintSync(_ context.Context, id, 
 	return b, nil
 }
 
-func (s *conformMCPBlueprintStore) FailAdmittedSync(context.Context, string, string, string, int64, time.Time, *string) error {
+func (s *conformMCPBlueprintStore) FailAdmittedSync(context.Context, string, string, string, int64, time.Time, *string, string) error {
 	return nil
 }
 

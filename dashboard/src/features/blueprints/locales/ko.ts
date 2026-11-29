@@ -747,6 +747,17 @@ const koBlueprints: Record<string, TranslationEntry> = {
     description:
       "A Blueprint's Resources page when it manages nothing, Render's words (w3/m680)",
   },
+  "blueprints.resourcesRepoInaccessibleHeading": {
+    message: "bex에서 다음 저장소에 접근할 수 없습니다:",
+    description:
+      "A Blueprint's Resources page when its newest sync failed because the repository is gone or unreadable (Render's 'Render cannot access the following repo:', w3/143)",
+  },
+  "blueprints.resourcesRepoInaccessibleBody": {
+    message:
+      "저장소가 존재하는지 확인하세요. 비공개 저장소라면 Git 공급자를 bex에 연결하세요.",
+    description:
+      "A Blueprint's Resources page when its newest sync failed because the repository is gone or unreadable, below the repository URL (Render's copy, w3/143)",
+  },
   "blueprints.resourcesFileProblems_other": {
     message: "Blueprint 파일과 동기화하는 중에 문제가 발생했습니다:",
     description:

@@ -78,6 +78,10 @@ query BlueprintSyncs(
     completedAt
     errorMessage
     note
+    # Machine-readable BlueprintPreviewReason code when the sync failed reading
+    # its repository (w3/143), so Resources can tell an unreachable repository
+    # from a failed deploy or validation error without parsing prose.
+    failureReason
   }
 }
 
@@ -94,6 +98,7 @@ query BlueprintSync($id: String!, $syncId: String!, $ownerId: String) {
     completedAt
     errorMessage
     note
+    failureReason
     actionsRecorded
     actions {
       operation

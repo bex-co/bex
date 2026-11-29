@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/github"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -522,4 +523,98 @@ func TestFailedSyncRecordsPerActionStatesPG(t *testing.T) {
 	}
 	syncState, states = readActionStates(plan.Blueprint.ID, plan.Sync.ID)
 	assertThreeStates("approved plan", syncState, states)
+}
+
+// w3/143 on real Postgres: a Blueprint sync that fails reading its repository
+// persists failure_reason (PlanBlueprint and failSync alike), exposes it on
+// GraphQL blueprintSyncs (including cursor paging) and blueprintSync, and keeps
+// REST (validated against Render's pinned OpenAPI spec) and MCP free of it.
+func TestBlueprintSyncFailureReasonPG(t *testing.T) {
+	svc, _, _, ctx, wsID := newRecreatePGService(t)
+	schema := blueprintSchema(t, svc)
+	repo := "https://github.com/acme/repo-gone-" + wsID
+
+	svc.GitFetcher = fakeBlueprintFetcher{contents: recreateManifest}
+	created, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{
+		Name: "repo-gone", OwnerID: wsID, Source: RenderBlueprintSource{Repo: repo},
+	})
+	if err != nil || created.Blueprint == nil || created.Sync == nil {
+		t.Fatalf("create = %+v, %v", created, err)
+	}
+	bp := created.Blueprint.ID
+	if _, err := svc.ApproveBlueprint(ctx, bp, wsID, created.Sync.ID, nil); err != nil {
+		t.Fatalf("approve = %v", err)
+	}
+
+	// 1. PlanBlueprint with repo_not_found_or_no_access.
+	svc.GitFetcher = fakeBlueprintFetcher{err: github.ErrRepoNotFoundOrNoAccess}
+	failedPlan, err := svc.PlanBlueprint(ctx, bp, wsID)
+	if err != nil || failedPlan.PlanningOutcome != PlanningFailed || failedPlan.Sync == nil {
+		t.Fatalf("PlanBlueprint = %+v, %v", failedPlan, err)
+	}
+
+	// 2. Direct SyncBlueprint (failSync) with access_denied.
+	svc.GitFetcher = fakeBlueprintFetcher{err: &github.APIError{Status: http.StatusForbidden}}
+	if _, err := svc.SyncBlueprint(ctx, bp, wsID, "", "", nil); err == nil {
+		t.Fatal("SyncBlueprint with 403 succeeded, want error")
+	}
+
+	// GraphQL blueprintSyncs page 1 + cursor page 2 both return failureReason.
+	page1 := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       ctx,
+		RequestString: fmt.Sprintf(`{ blueprintSyncs(id:%q, limit:1) { id state failureReason } }`, bp),
+	})
+	if len(page1.Errors) > 0 {
+		t.Fatalf("page1 errors: %v", page1.Errors)
+	}
+	rows1 := page1.Data.(map[string]any)["blueprintSyncs"].([]any)
+	if len(rows1) != 1 {
+		t.Fatalf("page1 = %v, want 1 row", rows1)
+	}
+	first := rows1[0].(map[string]any)
+	if first["failureReason"] != string(BlueprintFetchAccessDenied) {
+		t.Fatalf("newest failSync failureReason = %v, want %q", first["failureReason"], BlueprintFetchAccessDenied)
+	}
+
+	page2 := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       ctx,
+		RequestString: fmt.Sprintf(`{ blueprintSyncs(id:%q, cursor:%q, limit:1) { id state failureReason } }`, bp, first["id"]),
+	})
+	if len(page2.Errors) > 0 {
+		t.Fatalf("page2 errors: %v", page2.Errors)
+	}
+	rows2 := page2.Data.(map[string]any)["blueprintSyncs"].([]any)
+	if len(rows2) != 1 || rows2[0].(map[string]any)["id"] != failedPlan.Sync.ID ||
+		rows2[0].(map[string]any)["failureReason"] != string(BlueprintFetchRepoNotFound) {
+		t.Fatalf("page2 = %v, want %s with %q", rows2, failedPlan.Sync.ID, BlueprintFetchRepoNotFound)
+	}
+
+	// GraphQL blueprintSync detail returns failureReason too.
+	detailOut := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       ctx,
+		RequestString: fmt.Sprintf(`{ blueprintSync(id:%q, syncId:%q) { id state failureReason } }`, bp, failedPlan.Sync.ID),
+	})
+	if len(detailOut.Errors) > 0 {
+		t.Fatalf("blueprintSync errors: %v", detailOut.Errors)
+	}
+	if detailOut.Data.(map[string]any)["blueprintSync"].(map[string]any)["failureReason"] != string(BlueprintFetchRepoNotFound) {
+		t.Fatalf("blueprintSync = %v, want failureReason %q", detailOut.Data, BlueprintFetchRepoNotFound)
+	}
+
+	// REST (OpenAPI-validated) and MCP omit failureReason.
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/blueprints/"+bp+"/syncs?ownerId="+wsID, nil).WithContext(ctx))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "failureReason") {
+		t.Fatalf("REST syncs = %d %s, must be 200 without failureReason", rec.Code, rec.Body)
+	}
+	session := blueprintMCPSession(t, svc, ctx)
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_blueprint_syncs", Arguments: map[string]any{"id": bp}})
+	if raw, _ := json.Marshal(res.StructuredContent); err != nil || res.IsError || strings.Contains(string(raw), "failureReason") {
+		t.Fatalf("MCP list_blueprint_syncs = %s, %v; must not contain failureReason", raw, err)
+	}
 }

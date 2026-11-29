@@ -18,9 +18,13 @@ package apps
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/graphql-go/graphql"
+
+	"github.com/bex-co/bex/lego/backend/internal/github"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -210,5 +214,139 @@ func TestBlueprintSyncDetailRecordedActionStates(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// w3/143: when planning or syncing a Blueprint fails reading its repository,
+// the recorded error sync keeps classifyBlueprintFetchError's code and exposes
+// it on GraphQL (blueprintSyncs and blueprintSync) so Resources can tell an
+// unreachable repository from a failed deploy or validation error, while REST
+// and MCP keep Render's shape without it.
+func TestBlueprintSyncFailureReason(t *testing.T) {
+	svc, fs, ctx := newOnboardingService(t, onboardingManifest)
+	schema := blueprintSchema(t, svc)
+	repo := "https://github.com/acme/inaccessible-repo"
+
+	// Create and approve a valid Blueprint first so both PlanBlueprint and
+	// SyncBlueprint run against an active Blueprint.
+	created, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{
+		Name:    "repo-access",
+		OwnerID: "tea-a",
+		Source:  RenderBlueprintSource{Repo: repo},
+	})
+	if err != nil || created.Blueprint == nil || created.Sync == nil {
+		t.Fatalf("create = %+v, %v", created, err)
+	}
+	bpID := created.Blueprint.ID
+	secret := "s3cret"
+	manualVars := make([]ManualEnvVar, len(created.Sync.RequiredManualEnvVars))
+	for i, v := range created.Sync.RequiredManualEnvVars {
+		v.Value = &secret
+		manualVars[i] = v
+	}
+	if _, err := svc.ApproveBlueprint(ctx, bpID, "tea-a", created.Sync.ID, manualVars); err != nil {
+		t.Fatalf("approve = %v", err)
+	}
+
+	syncListFromInserted := func() {
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		fs.syncsToReturn = make([]store.BlueprintSync, 0, len(fs.insertedSyncs))
+		for i := len(fs.insertedSyncs) - 1; i >= 0; i-- {
+			fs.syncsToReturn = append(fs.syncsToReturn, fs.insertedSyncs[i])
+		}
+	}
+
+	readGQL := func(syncID string) (listReason, detailReason string) {
+		t.Helper()
+		syncListFromInserted()
+		listOut := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: `{ blueprintSyncs(id: "` + bpID + `", ownerId: "tea-a") { id state failureReason } }`,
+		})
+		if len(listOut.Errors) > 0 {
+			t.Fatalf("blueprintSyncs errors: %v", listOut.Errors)
+		}
+		for _, item := range listOut.Data.(map[string]any)["blueprintSyncs"].([]any) {
+			m := item.(map[string]any)
+			if m["id"] == syncID {
+				listReason, _ = m["failureReason"].(string)
+				break
+			}
+		}
+		detailOut := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: `{ blueprintSync(id: "` + bpID + `", syncId: "` + syncID + `", ownerId: "tea-a") { id state failureReason } }`,
+		})
+		if len(detailOut.Errors) > 0 {
+			t.Fatalf("blueprintSync errors: %v", detailOut.Errors)
+		}
+		detail := detailOut.Data.(map[string]any)["blueprintSync"].(map[string]any)
+		detailReason, _ = detail["failureReason"].(string)
+		return listReason, detailReason
+	}
+
+	for _, tc := range []struct {
+		name       string
+		fetcher    BlueprintFetcher
+		wantReason BlueprintPreviewReason
+	}{
+		{
+			name:       "plan repo not found or no access",
+			fetcher:    fakeBlueprintFetcher{err: github.ErrRepoNotFoundOrNoAccess},
+			wantReason: BlueprintFetchRepoNotFound,
+		},
+		{
+			name:       "plan access denied",
+			fetcher:    fakeBlueprintFetcher{err: &github.APIError{Status: http.StatusForbidden}},
+			wantReason: BlueprintFetchAccessDenied,
+		},
+		{
+			name:       "plan file not found",
+			fetcher:    fakeBlueprintFetcher{err: &github.APIError{Status: http.StatusNotFound}},
+			wantReason: BlueprintFetchFileNotFound,
+		},
+		{
+			name:       "plan validation error keeps empty failureReason",
+			fetcher:    fakeBlueprintFetcher{contents: "services:\n  - type: web\n    name: api\n    runtime: rocket\n"},
+			wantReason: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc.GitFetcher = tc.fetcher
+			res, err := svc.PlanBlueprint(ctx, bpID, "tea-a")
+			if err != nil || res.PlanningOutcome != PlanningFailed || res.Sync == nil {
+				t.Fatalf("PlanBlueprint = %+v, %v; want failed plan sync", res, err)
+			}
+			listReason, detailReason := readGQL(res.Sync.ID)
+			if listReason != string(tc.wantReason) || detailReason != string(tc.wantReason) {
+				t.Fatalf("GraphQL failureReason = (list %q, detail %q), want %q", listReason, detailReason, tc.wantReason)
+			}
+		})
+	}
+
+	// SyncBlueprint (failSync) records the fetch failure reason too, and REST/MCP
+	// never serialize failureReason on the wire.
+	svc.GitFetcher = fakeBlueprintFetcher{err: github.ErrRepoNotFoundOrNoAccess}
+	if _, err := svc.SyncBlueprint(ctx, bpID, "tea-a", "", "", nil); err == nil {
+		t.Fatal("SyncBlueprint with unreachable repo succeeded, want error")
+	}
+	syncListFromInserted()
+	runs, err := svc.ListBlueprintSyncs(ctx, bpID, "tea-a", "", 10)
+	if err != nil || len(runs) == 0 {
+		t.Fatalf("ListBlueprintSyncs = %+v, %v", runs, err)
+	}
+	newest := runs[0]
+	if newest.FailureReason != string(BlueprintFetchRepoNotFound) {
+		t.Fatalf("failSync newest.FailureReason = %q, want %q", newest.FailureReason, BlueprintFetchRepoNotFound)
+	}
+	// REST and MCP JSON must omit failureReason (Render's API has no such field).
+	if raw, err := json.Marshal(renderSyncsWithCursor([]BlueprintSyncView{newest})); err != nil || strings.Contains(string(raw), "failureReason") {
+		t.Fatalf("REST sync JSON leaked failureReason: %s (err=%v)", raw, err)
+	}
+	if raw, err := json.Marshal(newest); err != nil || strings.Contains(string(raw), "failureReason") {
+		t.Fatalf("MCP BlueprintSyncView JSON leaked failureReason: %s (err=%v)", raw, err)
 	}
 }

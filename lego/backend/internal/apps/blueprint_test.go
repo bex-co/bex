@@ -755,7 +755,7 @@ func (f *fakeBlueprintStore) CompleteBlueprintSync(_ context.Context, id, tenant
 	return b, nil
 }
 
-func (f *fakeBlueprintStore) FailAdmittedSync(_ context.Context, id, tenantID, runID string, generation int64, completedAt time.Time, errMsg *string) error {
+func (f *fakeBlueprintStore) FailAdmittedSync(_ context.Context, id, tenantID, runID string, generation int64, completedAt time.Time, errMsg *string, failureReason string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	run, ok := f.syncs[runID]
@@ -765,13 +765,14 @@ func (f *fakeBlueprintStore) FailAdmittedSync(_ context.Context, id, tenantID, r
 	run.State = store.BlueprintSyncStateError
 	run.CompletedAt = &completedAt
 	run.ErrorMessage = errMsg
+	run.FailureReason = failureReason
 	f.syncs[runID] = run
 	if b, ok := f.blueprints[id]; ok && b.TenantID == tenantID &&
 		b.ExecutionGeneration == generation && b.ActiveRunID == runID {
 		b.ActiveRunID = ""
 		f.blueprints[id] = b
 	}
-	f.lastSyncUpdate = store.BlueprintSync{ID: runID, State: store.BlueprintSyncStateError, CompletedAt: &completedAt, ErrorMessage: errMsg}
+	f.lastSyncUpdate = store.BlueprintSync{ID: runID, State: store.BlueprintSyncStateError, CompletedAt: &completedAt, ErrorMessage: errMsg, FailureReason: failureReason}
 	return nil
 }
 

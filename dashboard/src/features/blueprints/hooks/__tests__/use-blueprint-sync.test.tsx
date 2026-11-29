@@ -27,6 +27,7 @@ function sync(state: string, overrides: Record<string, unknown> = {}) {
     completedAt: null,
     errorMessage: null,
     note: null,
+    failureReason: "",
     actionsRecorded: true,
     actions: [
       {

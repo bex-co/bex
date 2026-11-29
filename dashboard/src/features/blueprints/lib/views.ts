@@ -101,6 +101,7 @@ export function toBlueprintSyncView(
     completedAt: row.completedAt ?? null,
     errorMessage: row.errorMessage ?? null,
     note: row.note ?? null,
+    failureReason: row.failureReason ?? "",
   };
 }
 

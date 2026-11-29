@@ -88,6 +88,11 @@ type BlueprintSync struct {
 	// Empty means nothing to report, the same convention
 	// deploys.stall_reason uses.
 	Note string `json:"note,omitempty"`
+	// FailureReason is the machine-readable BlueprintPreviewReason code when
+	// the sync failed reading its repository (migration 0359, w3/143); "" for
+	// every other sync. GraphQL only: Render's REST sync object has no such
+	// field.
+	FailureReason string `json:"-"`
 	// ExecutionGeneration records which admission a run belongs to (w8/m37,
 	// migration 0111) so recovery and completion never settle a run against a
 	// newer generation. Internal; never rendered on API views.
@@ -327,12 +332,12 @@ func (s *PGStore) InsertBlueprintSync(ctx context.Context, run BlueprintSync) (B
 	}
 	var out BlueprintSync
 	err := s.Pool.QueryRow(ctx,
-		`INSERT INTO blueprint_syncs (id, blueprint_id, commit_id, state, started_at, completed_at, error_message, execution_generation, note, commit_message)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-		 RETURNING id, blueprint_id, commit_id, state, started_at, completed_at, created_at, error_message, execution_generation, note, commit_message`,
-		run.ID, run.BlueprintID, run.CommitID, run.State, run.StartedAt, run.CompletedAt, run.ErrorMessage, run.ExecutionGeneration, run.Note, run.CommitMessage,
+		`INSERT INTO blueprint_syncs (id, blueprint_id, commit_id, state, started_at, completed_at, error_message, execution_generation, note, commit_message, failure_reason)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		 RETURNING id, blueprint_id, commit_id, state, started_at, completed_at, created_at, error_message, execution_generation, note, commit_message, failure_reason`,
+		run.ID, run.BlueprintID, run.CommitID, run.State, run.StartedAt, run.CompletedAt, run.ErrorMessage, run.ExecutionGeneration, run.Note, run.CommitMessage, run.FailureReason,
 	).Scan(&out.ID, &out.BlueprintID, &out.CommitID, &out.State,
-		&out.StartedAt, &out.CompletedAt, &out.CreatedAt, &out.ErrorMessage, &out.ExecutionGeneration, &out.Note, &out.CommitMessage)
+		&out.StartedAt, &out.CompletedAt, &out.CreatedAt, &out.ErrorMessage, &out.ExecutionGeneration, &out.Note, &out.CommitMessage, &out.FailureReason)
 	if err != nil {
 		return BlueprintSync{}, classify("blueprint_sync", err)
 	}
@@ -380,14 +385,14 @@ func (s *PGStore) ListBlueprintSyncs(ctx context.Context, blueprintID, cursor st
 	var err error
 	if cursor == "" {
 		rows, err = s.Pool.Query(ctx,
-			`SELECT id, blueprint_id, commit_id, state, started_at, completed_at, created_at, error_message, note, commit_message
+			`SELECT id, blueprint_id, commit_id, state, started_at, completed_at, created_at, error_message, note, commit_message, failure_reason
 			 FROM blueprint_syncs WHERE blueprint_id = $1 AND state <> 'created'
 			 ORDER BY started_at DESC, id DESC LIMIT $2`,
 			blueprintID, limit)
 	} else {
 		// Resume after cursor: find the cursor row's (started_at, id) then page past it.
 		rows, err = s.Pool.Query(ctx,
-			`SELECT bs.id, bs.blueprint_id, bs.commit_id, bs.state, bs.started_at, bs.completed_at, bs.created_at, bs.error_message, bs.note, bs.commit_message
+			`SELECT bs.id, bs.blueprint_id, bs.commit_id, bs.state, bs.started_at, bs.completed_at, bs.created_at, bs.error_message, bs.note, bs.commit_message, bs.failure_reason
 			 FROM blueprint_syncs bs
 			 WHERE bs.blueprint_id = $1 AND bs.state <> 'created'
 			   AND (bs.started_at, bs.id) < (
@@ -404,7 +409,7 @@ func (s *PGStore) ListBlueprintSyncs(ctx context.Context, blueprintID, cursor st
 	for rows.Next() {
 		var r BlueprintSync
 		if err := rows.Scan(&r.ID, &r.BlueprintID, &r.CommitID, &r.State,
-			&r.StartedAt, &r.CompletedAt, &r.CreatedAt, &r.ErrorMessage, &r.Note, &r.CommitMessage); err != nil {
+			&r.StartedAt, &r.CompletedAt, &r.CreatedAt, &r.ErrorMessage, &r.Note, &r.CommitMessage, &r.FailureReason); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

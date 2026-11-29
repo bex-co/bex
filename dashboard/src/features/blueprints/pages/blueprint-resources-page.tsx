@@ -1,6 +1,9 @@
 import { useMemo } from "react";
 import { useApolloClient } from "@apollo/client/react";
+import { Loader2 } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { GithubIcon } from "@/common/components/github-icon";
+import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
 import {
@@ -38,6 +41,8 @@ import { MoveDisabledContext } from "@/features/projects/lib/move-disabled";
 import type { ResourceRow } from "@/features/projects/types";
 import { useServices } from "@/features/services/hooks/use-services";
 import { useServiceLifecycle } from "@/features/services/hooks/use-service-lifecycle";
+import { repoBrowseUrl } from "@/features/services/lib/repo";
+import { useConnectGitAccount } from "@/features/git/hooks/use-connect-git";
 import { useDatabases } from "@/features/databases/hooks/use-databases";
 import { useKeyValues } from "@/features/keyvalue/hooks/use-key-values";
 import { useBuildSourcesList } from "@/features/build-sources/hooks/use-build-sources-list";
@@ -69,9 +74,13 @@ export function BlueprintResourcesPage() {
     return <BlueprintResourcesFrame shape={blueprintResourcesShape(tables)} />;
   }
   if (newest?.state === "error") {
+    if (isRepoInaccessibleReason(newest.failureReason)) {
+      return <BlueprintRepoInaccessible repo={blueprint.repo} />;
+    }
     return (
       <FailedSyncResources
         blueprintId={blueprint.id}
+        repo={blueprint.repo}
         syncId={newest.id}
         tables={tables}
       />
@@ -81,17 +90,20 @@ export function BlueprintResourcesPage() {
 }
 
 /**
- * The page while the newest sync is a failed one: that sync's errors under
+ * The page while the newest sync is a failed one: Render's inaccessible-repo
+ * notice when the repository could not be reached, that sync's errors under
  * Render's sentence when they are the file's (located at a line or a field),
  * else the tables, as a sync that failed after planning (a deploy, a busy
  * Blueprint) leaves the file valid.
  */
 function FailedSyncResources({
   blueprintId,
+  repo,
   syncId,
   tables,
 }: {
   blueprintId: string;
+  repo: string;
   syncId: string;
   tables: BlueprintResourceTables;
 }) {
@@ -99,12 +111,81 @@ function FailedSyncResources({
   if (!sync && loading) {
     return <BlueprintResourcesFrame shape={blueprintResourcesShape(tables)} />;
   }
+  if (isRepoInaccessibleReason(sync?.failureReason)) {
+    return <BlueprintRepoInaccessible repo={repo} />;
+  }
   const errors = sync?.errors ?? [];
   if (errors.some(isFileError))
     return (
       <BlueprintFileProblems errors={errors} commitId={sync?.commitId ?? ""} />
     );
   return <BlueprintResourceTables tables={tables} />;
+}
+
+/**
+ * Whether a sync's machine-readable fetch failure code means the repository is
+ * gone or unreadable (w3/143), matching Render's `AN` notice on Resources.
+ */
+function isRepoInaccessibleReason(
+  reason: string | null | undefined,
+): boolean {
+  return (
+    reason === "repo_not_found_or_no_access" || reason === "access_denied"
+  );
+}
+
+/**
+ * Render's `AN` notice when a Blueprint's repository cannot be accessed
+ * (w3/143): heading, linked repository URL, explanation and bex's GitHub
+ * connect control, in place of the resource tables.
+ */
+function BlueprintRepoInaccessible({ repo }: { repo: string }) {
+  const { t } = useTranslations();
+  const { connect, busy } = useConnectGitAccount({ newTab: true });
+  const href = repoBrowseUrl(repo, null);
+  return (
+    <Card data-testid="blueprint-repo-inaccessible">
+      <CardContent className="space-y-3 text-sm">
+        <p className="font-medium text-destructive">
+          {t("blueprints.resourcesRepoInaccessibleHeading")}
+        </p>
+        {repo ? (
+          <p className="break-all">
+            {href ? (
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                className="underline decoration-muted-foreground/60 underline-offset-2 hover:decoration-foreground"
+              >
+                {repo}
+              </a>
+            ) : (
+              repo
+            )}
+          </p>
+        ) : null}
+        <p className="text-muted-foreground">
+          {t("blueprints.resourcesRepoInaccessibleBody")}
+        </p>
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void connect()}
+          >
+            {busy ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <GithubIcon className="size-4" />
+            )}
+            {t("git.connectButton")}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
 }
 
 /** An error the Blueprint file has: one bex-api placed at a line or a field. */

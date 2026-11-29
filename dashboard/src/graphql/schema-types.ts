@@ -1331,6 +1331,7 @@ export type BlueprintSync = {
   commitMessage: Maybe<Scalars['String']['output']>;
   completedAt: Maybe<Scalars['String']['output']>;
   errorMessage: Maybe<Scalars['String']['output']>;
+  failureReason: Maybe<Scalars['String']['output']>;
   id: Maybe<Scalars['String']['output']>;
   note: Maybe<Scalars['String']['output']>;
   startedAt: Maybe<Scalars['String']['output']>;
@@ -1354,6 +1355,7 @@ export type BlueprintSyncDetail = {
   dashboardUrl: Maybe<Scalars['String']['output']>;
   errorMessage: Maybe<Scalars['String']['output']>;
   errors: Maybe<Array<Maybe<BlueprintNotice>>>;
+  failureReason: Maybe<Scalars['String']['output']>;
   id: Maybe<Scalars['String']['output']>;
   note: Maybe<Scalars['String']['output']>;
   requiredManualEnvVars: Maybe<Array<Maybe<BlueprintManualEnvVar>>>;

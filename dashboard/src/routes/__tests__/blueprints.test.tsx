@@ -128,6 +128,12 @@ vi.mock("@/features/blueprints/hooks/use-blueprint-file-at-commit", () => ({
   useBlueprintFileAtCommit: () => ({ manifest: null, loading: false }),
 }));
 
+// --- GitHub connect action stub (used by BlueprintResourcesPage, w3/143) ---
+const connectGit = vi.fn(async () => undefined);
+vi.mock("@/features/git/hooks/use-connect-git", () => ({
+  useConnectGitAccount: () => ({ connect: connectGit, busy: false }),
+}));
+
 // --- update hook stub ---
 const update = vi.fn(
   async (
@@ -1004,6 +1010,77 @@ describe("a Blueprint's Resources (w3/m680)", () => {
         within(problems).getByText('unknown plan "huge"', { exact: false }),
       ).toBeInTheDocument();
       expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(["repo_not_found_or_no_access", "access_denied"] as const)(
+    "shows Render's inaccessible-repo notice with GitHub connect in place of tables when newest sync failed with %s (w3/143)",
+    async (failureReason) => {
+      connectGit.mockClear();
+      blueprintDetailState.blueprint = bp({
+        repo: "https://github.com/acme/private-app",
+        resources: managed,
+      });
+      blueprintSyncsState.syncs = [
+        run({ id: "exe-unreach", state: "error", failureReason }),
+        run(),
+      ];
+      renderDetailPage();
+
+      const notice = await screen.findByTestId("blueprint-repo-inaccessible");
+      expect(
+        within(notice).getByText("bex cannot access the following repo:"),
+      ).toBeInTheDocument();
+      const repoLink = within(notice).getByRole("link", {
+        name: "https://github.com/acme/private-app",
+      });
+      expect(repoLink).toHaveAttribute(
+        "href",
+        "https://github.com/acme/private-app",
+      );
+      expect(repoLink).toHaveAttribute("target", "_blank");
+      expect(
+        within(notice).getByText(
+          "Please make sure the repository exists, or if this is a private repository, connect your Git provider to bex.",
+        ),
+      ).toBeInTheDocument();
+      const connectBtn = within(notice).getByRole("button", {
+        name: "Connect GitHub account",
+      });
+      await userEvent.setup().click(connectBtn);
+      expect(connectGit).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+      expect(readSync).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["file_not_found", "rate_limited"] as const)(
+    "keeps its tables when the newest sync failed with %s instead of an inaccessible repo",
+    async (failureReason) => {
+      blueprintDetailState.blueprint = bp({ resources: managed.slice(0, 1) });
+      blueprintSyncsState.syncs = [
+        run({ id: "exe-failed", state: "error", failureReason }),
+      ];
+      blueprintSyncState.sync = detail({
+        id: "exe-failed",
+        state: "error",
+        failureReason,
+        errors: [
+          {
+            code: "",
+            error: "temporary fetch error",
+            line: 0,
+            column: 0,
+            path: "",
+          },
+        ],
+      });
+      renderDetailPage();
+
+      expect(await screen.findByRole("link", { name: "api" })).toBeVisible();
+      expect(
+        screen.queryByTestId("blueprint-repo-inaccessible"),
+      ).not.toBeInTheDocument();
     },
   );
 

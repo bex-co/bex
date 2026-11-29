@@ -107,7 +107,7 @@ type BlueprintStore interface {
 	// FailAdmittedSync settles an admitted run in error without projecting
 	// Blueprint status: preflight/stage failures leave current settings and
 	// status untouched while releasing the claim (w8/m37 t005).
-	FailAdmittedSync(ctx context.Context, id, tenantID, runID string, generation int64, completedAt time.Time, errMsg *string) error
+	FailAdmittedSync(ctx context.Context, id, tenantID, runID string, generation int64, completedAt time.Time, errMsg *string, failureReason string) error
 	// ListAbandonedBlueprintSyncs returns stale running runs for the recovery
 	// sweep, oldest first, bounded per tick (w8/m37 t004).
 	ListAbandonedBlueprintSyncs(ctx context.Context, before time.Time, limit int) ([]store.AbandonedBlueprintSync, error)
@@ -557,6 +557,10 @@ type BlueprintSyncView struct {
 	// CommitMessage is the commit's message for bex's GraphQL, which the sync
 	// card shows (w3/m678). REST and MCP keep Render's shape without it.
 	CommitMessage string `json:"-"`
+	// FailureReason is the machine-readable BlueprintPreviewReason code when
+	// the sync failed reading its repository (w3/143); "" for every other
+	// sync. GraphQL only: Render's REST sync object has no such field.
+	FailureReason string `json:"-"`
 }
 
 // BlueprintValidationError is Render's validation-error shape.
@@ -1871,7 +1875,7 @@ func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, br
 // before any run is recorded. No workload mutation happens here; when the
 // store itself is unavailable the source error is returned without promising
 // a history row.
-func (s *Service) failSync(ctx context.Context, b store.Blueprint, commitSHA string, startedAt time.Time, srcErr error) (SyncBlueprintResult, error) {
+func (s *Service) failSync(ctx context.Context, b store.Blueprint, commitSHA string, startedAt time.Time, srcErr error, reason BlueprintPreviewReason) (SyncBlueprintResult, error) {
 	completedAt := s.Now().UTC()
 	_, _ = s.Blueprints.InsertBlueprintSync(ctx, store.BlueprintSync{
 		BlueprintID:   b.ID,
@@ -1881,6 +1885,7 @@ func (s *Service) failSync(ctx context.Context, b store.Blueprint, commitSHA str
 		StartedAt:     startedAt,
 		CompletedAt:   &completedAt,
 		ErrorMessage:  errMsgPtr(srcErr),
+		FailureReason: string(reason),
 	})
 	return SyncBlueprintResult{}, srcErr
 }
@@ -1928,7 +1933,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 	// The public failure stays sanitized through the shared source classifier.
 	failSource := func(commit string, sourceErr error) (SyncBlueprintResult, error) {
 		reason, _ := classifyBlueprintFetchError(sourceErr, src.Repo, src.Path, src.Branch)
-		result, err := s.failSync(ctx, b, commit, now, blueprintFetchFailure(sourceErr, src.Repo, src.Path, src.Branch))
+		result, err := s.failSync(ctx, b, commit, now, blueprintFetchFailure(sourceErr, src.Repo, src.Path, src.Branch), reason)
 		if auto != nil && RetryableBlueprintFetch(reason) {
 			return result, &blueprintAutoSyncRetry{err: err}
 		}
@@ -1967,13 +1972,13 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 			if auto != nil {
 				return SyncBlueprintResult{}, &blueprintAutoSyncRetry{err: ErrBlueprintFetchUnavailable}
 			}
-			return s.failSync(ctx, b, "", now, ErrBlueprintFetchUnavailable)
+			return s.failSync(ctx, b, "", now, ErrBlueprintFetchUnavailable, BlueprintFetchUnavailable)
 		}
 		// Re-validate the stored path before the token-backed fetch (round-6
 		// #14): a legacy row written before UpdateBlueprint enforced the
 		// allowlist must not become an arbitrary private-file read at sync time.
 		if _, pathErr := approvedBlueprintPath(src.Path); pathErr != nil {
-			return s.failSync(ctx, b, "", now, pathErr)
+			return s.failSync(ctx, b, "", now, pathErr, BlueprintFetchInvalidPath)
 		}
 		if reviewed != nil {
 			// Manual sync with reviewed-source pin (w8/m41): never Resolve the
@@ -2038,7 +2043,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 	}
 	if err != nil {
 		if isBlueprintBusy(err) {
-			return s.failSync(ctx, b, commitSHA, now, errBlueprintSyncBusy("another sync is already running for this blueprint; retry after it settles"))
+			return s.failSync(ctx, b, commitSHA, now, errBlueprintSyncBusy("another sync is already running for this blueprint; retry after it settles"), "")
 		}
 		if auto != nil {
 			return SyncBlueprintResult{}, &blueprintAutoSyncRetry{err: err}
@@ -2055,9 +2060,9 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 	// Blueprint status or settings (w8/m37 t005), releasing the claim. The
 	// proximate error is what the caller can act on; a settle-persistence
 	// failure is best-effort (the recovery sweep bounds a leaked claim).
-	settleStage := func(stageErr error) (SyncBlueprintResult, error) {
+	settleStage := func(stageErr error, reason BlueprintPreviewReason) (SyncBlueprintResult, error) {
 		completedAt := s.Now().UTC()
-		_ = s.Blueprints.FailAdmittedSync(ctx, b.ID, tenantID, run.ID, run.ExecutionGeneration, completedAt, errMsgPtr(stageErr))
+		_ = s.Blueprints.FailAdmittedSync(ctx, b.ID, tenantID, run.ID, run.ExecutionGeneration, completedAt, errMsgPtr(stageErr), string(reason))
 		return SyncBlueprintResult{}, stageErr
 	}
 	if auto != nil {
@@ -2069,12 +2074,12 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 			reason, _ := classifyBlueprintFetchError(err, b.Repo, b.Path, b.Branch)
 			failure := blueprintFetchFailure(err, b.Repo, b.Path, b.Branch)
 			if RetryableBlueprintFetch(reason) {
-				return settleStage(&blueprintAutoSyncRetry{err: failure})
+				return settleStage(&blueprintAutoSyncRetry{err: failure}, reason)
 			}
-			return settleStage(failure)
+			return settleStage(failure, reason)
 		}
 		if head != commitSHA {
-			return settleStage(&blueprintAutoSyncRetry{err: errors.New("automatic Blueprint source advanced before apply; retry current branch")})
+			return settleStage(&blueprintAutoSyncRetry{err: errors.New("automatic Blueprint source advanced before apply; retry current branch")}, "")
 		}
 	}
 	if useStored {
@@ -2085,13 +2090,13 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 			if isBlueprintBusy(err) {
 				err = errBlueprintSyncBusy("this sync no longer owns blueprint execution (superseded or disconnected); start a new sync")
 			}
-			return settleStage(err)
+			return settleStage(err, "")
 		}
 		b = staged
 	} else {
 		staged, parsed, actions, err := s.prepareSyncManifest(ctx, b, src.Branch, run, manifest, envVarValues, snap)
 		if err != nil {
-			return settleStage(err)
+			return settleStage(err, "")
 		}
 		b, prepared, planned = staged, parsed, actions
 	}
@@ -2126,7 +2131,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 		if detached, err = s.blueprintDetachments(ctx, b.TenantID, b.ID, *prepared, func() (*blueprintActionResolver, error) {
 			return newBlueprintActionResolver(ctx, s, parsedStack{}, snap)
 		}); err != nil {
-			return settleStage(err)
+			return settleStage(err, "")
 		}
 		baseline = make([]BlueprintResource, 0, len(detached))
 		for _, resource := range detached {
@@ -2884,6 +2889,7 @@ func toBlueprintSyncView(r store.BlueprintSync) BlueprintSyncView {
 		Note:         r.Note,
 		// Render's sync card shows the commit's message (w3/m678).
 		CommitMessage: r.CommitMessage,
+		FailureReason: r.FailureReason,
 	}
 	if r.CompletedAt != nil {
 		s := r.CompletedAt.UTC().Format(time.RFC3339)

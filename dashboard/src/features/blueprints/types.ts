@@ -39,6 +39,9 @@ export interface BlueprintSyncView {
   completedAt: string | null;
   errorMessage: string | null;
   note: string | null;
+  /** Machine-readable BlueprintPreviewReason code when the sync failed reading
+   *  its repository (w3/143); "" otherwise. */
+  failureReason?: string;
 }
 
 /** A sync:false value approving a planned sync needs (w2/m256 t012). */

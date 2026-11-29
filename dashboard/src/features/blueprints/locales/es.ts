@@ -803,6 +803,17 @@ const esBlueprints: Record<string, TranslationEntry> = {
     description:
       "A Blueprint's Resources page when it manages nothing, Render's words (w3/m680)",
   },
+  "blueprints.resourcesRepoInaccessibleHeading": {
+    message: "bex no puede acceder al siguiente repositorio:",
+    description:
+      "A Blueprint's Resources page when its newest sync failed because the repository is gone or unreadable (Render's 'Render cannot access the following repo:', w3/143)",
+  },
+  "blueprints.resourcesRepoInaccessibleBody": {
+    message:
+      "Asegúrate de que el repositorio existe o, si es un repositorio privado, conecta tu proveedor de Git a bex.",
+    description:
+      "A Blueprint's Resources page when its newest sync failed because the repository is gone or unreadable, below the repository URL (Render's copy, w3/143)",
+  },
   "blueprints.resourcesFileProblems_one": {
     message: "Hubo un problema al sincronizar con tu archivo de Blueprint:",
     description:

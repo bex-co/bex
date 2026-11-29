@@ -185,7 +185,7 @@ func (f *blueprintFixtureStore) CompleteBlueprintSync(context.Context, string, s
 	return store.Blueprint{}, fmt.Errorf("blueprintFixtureStore: %w", store.ErrNotFound)
 }
 
-func (f *blueprintFixtureStore) FailAdmittedSync(context.Context, string, string, string, int64, time.Time, *string) error {
+func (f *blueprintFixtureStore) FailAdmittedSync(context.Context, string, string, string, int64, time.Time, *string, string) error {
 	return fmt.Errorf("blueprintFixtureStore: %w", store.ErrNotFound)
 }
 

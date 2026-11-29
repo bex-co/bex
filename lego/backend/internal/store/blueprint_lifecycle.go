@@ -471,12 +471,12 @@ func (s *PGStore) CompleteBlueprintSync(ctx context.Context, id, tenantID, runID
 // so a disconnect or newer admission that already took authority is never
 // overwritten. Zero settled rows (already settled elsewhere) report
 // ErrBlueprintSyncBusy.
-func (s *PGStore) FailAdmittedSync(ctx context.Context, id, tenantID, runID string, generation int64, completedAt time.Time, errMsg *string) error {
+func (s *PGStore) FailAdmittedSync(ctx context.Context, id, tenantID, runID string, generation int64, completedAt time.Time, errMsg *string, failureReason string) error {
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
-			UPDATE blueprint_syncs SET state = 'error', completed_at = $2, error_message = $3
+			UPDATE blueprint_syncs SET state = 'error', completed_at = $2, error_message = $3, failure_reason = $5
 			WHERE id = $1 AND state = 'running' AND execution_generation = $4`,
-			runID, completedAt, errMsg, generation)
+			runID, completedAt, errMsg, generation, failureReason)
 		if err != nil {
 			return err
 		}

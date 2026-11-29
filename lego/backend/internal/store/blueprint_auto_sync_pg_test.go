@@ -311,7 +311,7 @@ func TestPGBlueprintAutoSyncAdmissionAndApplyRecheckPolicyAndSource(t *testing.T
 				t.Fatalf("policy/source completion = %v", err)
 			}
 			message := "source or policy changed"
-			if err := st.FailAdmittedSync(ctx, bp.ID, bp.TenantID, run.ID, run.ExecutionGeneration, time.Now(), &message); err != nil {
+			if err := st.FailAdmittedSync(ctx, bp.ID, bp.TenantID, run.ID, run.ExecutionGeneration, time.Now(), &message, ""); err != nil {
 				t.Fatalf("refused run could not release its own claim: %v", err)
 			}
 			if _, _, err := st.AdmitBlueprintAutoSyncRun(ctx, intent, bp, autoSyncRunPG()); !errors.Is(err, ErrBlueprintSyncBusy) {

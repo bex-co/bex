@@ -1098,6 +1098,9 @@ var blueprintSyncGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// commitMessage is the commit's message, which Render's sync card
 		// shows beside its short id (w3/m678); "" when the host could not say.
 		"commitMessage": gqlutil.StrField(func(r BlueprintSyncView) any { return r.CommitMessage }),
+		// failureReason is the machine-readable BlueprintPreviewReason code
+		// when the sync failed reading its repository (w3/143); "" otherwise.
+		"failureReason": gqlutil.StrField(func(r BlueprintSyncView) any { return r.FailureReason }),
 	},
 })
 

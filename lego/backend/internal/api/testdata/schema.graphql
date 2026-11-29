@@ -1059,6 +1059,7 @@ type BlueprintSync {
   commitMessage: String
   completedAt: String
   errorMessage: String
+  failureReason: String
   id: String
   note: String
   startedAt: String
@@ -1080,6 +1081,7 @@ type BlueprintSyncDetail {
   dashboardUrl: String
   errorMessage: String
   errors: [BlueprintNotice]
+  failureReason: String
   id: String
   note: String
   requiredManualEnvVars: [BlueprintManualEnvVar]

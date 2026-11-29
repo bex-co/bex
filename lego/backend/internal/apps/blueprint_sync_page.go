@@ -335,6 +335,7 @@ type BlueprintSyncDetail struct {
 	CompletedAt   *string
 	ErrorMessage  *string
 	Note          string
+	FailureReason string
 	// ActionsRecorded is false for a sync recorded before every sync kept its
 	// actions (migration 0353), which the page says instead of claiming the
 	// sync changed nothing.
@@ -389,6 +390,7 @@ func (s *Service) blueprintSyncDetail(b store.Blueprint, p store.PlannedBlueprin
 	d := BlueprintSyncDetail{
 		ID: v.ID, CommitID: v.CommitID, CommitMessage: v.CommitMessage, State: v.State,
 		StartedAt: v.StartedAt, CompletedAt: v.CompletedAt, ErrorMessage: v.ErrorMessage, Note: v.Note,
+		FailureReason:         v.FailureReason,
 		ActionsRecorded:       len(p.PlanActions) > 0,
 		Actions:               actions,
 		ActionStates:          make([]BlueprintSyncActionState, len(actions)),
@@ -535,6 +537,7 @@ var blueprintSyncDetailGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"completedAt":   gqlutil.StrField(func(d BlueprintSyncDetail) any { return d.CompletedAt }),
 		"errorMessage":  gqlutil.StrField(func(d BlueprintSyncDetail) any { return d.ErrorMessage }),
 		"note":          gqlutil.StrField(func(d BlueprintSyncDetail) any { return d.Note }),
+		"failureReason": gqlutil.StrField(func(d BlueprintSyncDetail) any { return d.FailureReason }),
 		// actionsRecorded is false for a sync recorded before every sync kept
 		// its actions.
 		"actionsRecorded": gqlutil.BoolField(func(d BlueprintSyncDetail) any { return d.ActionsRecorded }),

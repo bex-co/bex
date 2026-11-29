@@ -290,8 +290,8 @@ func (s *Service) PlanBlueprint(ctx context.Context, bpID, ownerID string) (Blue
 	}
 	contents, commitSHA, _, fetchErr := discoverBlueprintFile(ctx, s.GitFetcher, tenantID, b.Repo, b.Branch, b.Path)
 	if fetchErr != nil {
-		_, message := classifyBlueprintFetchError(fetchErr, b.Repo, b.Path, b.Branch)
-		return s.recordFailedPlan(ctx, plans, b, commitSHA, []BlueprintNotice{{Severity: "error", Message: message}})
+		reason, message := classifyBlueprintFetchError(fetchErr, b.Repo, b.Path, b.Branch)
+		return s.recordFailedPlan(ctx, plans, b, commitSHA, []BlueprintNotice{{Severity: "error", Message: message}}, reason)
 	}
 	return s.planBlueprintSync(ctx, plans, &b, contents, commitSHA)
 }
@@ -319,7 +319,7 @@ func (s *Service) planBlueprintSync(ctx context.Context, plans blueprintPlanStor
 			}
 			notices = append(notices, blueprintNotice("error", message, e))
 		}
-		return s.recordFailedPlan(ctx, plans, *b, commitSHA, notices)
+		return s.recordFailedPlan(ctx, plans, *b, commitSHA, notices, "")
 	}
 	// Only a plan against the workspace's current resources can say what
 	// would change; a structural plan (state unreadable) cannot.
@@ -384,7 +384,7 @@ func blueprintNotice(severity, message string, e BlueprintValidationError) Bluep
 }
 
 // recordFailedPlan persists a planning failure as an error sync.
-func (s *Service) recordFailedPlan(ctx context.Context, plans blueprintPlanStore, b store.Blueprint, commitSHA string, notices []BlueprintNotice) (BlueprintPlanResult, error) {
+func (s *Service) recordFailedPlan(ctx context.Context, plans blueprintPlanStore, b store.Blueprint, commitSHA string, notices []BlueprintNotice, reason BlueprintPreviewReason) (BlueprintPlanResult, error) {
 	messages := make([]string, 0, len(notices))
 	for _, n := range notices {
 		messages = append(messages, n.Message)
@@ -399,7 +399,8 @@ func (s *Service) recordFailedPlan(ctx context.Context, plans blueprintPlanStore
 	failed, err := plans.InsertPlannedBlueprintSync(ctx, store.PlannedBlueprintSync{
 		BlueprintSync: store.BlueprintSync{BlueprintID: b.ID, CommitID: commitSHA, State: store.BlueprintSyncStateError,
 			StartedAt: now, CompletedAt: &now, ErrorMessage: &summary,
-			CommitMessage: s.blueprintCommitMessage(ctx, b.TenantID, b.Repo, commitSHA)},
+			CommitMessage: s.blueprintCommitMessage(ctx, b.TenantID, b.Repo, commitSHA),
+			FailureReason: string(reason)},
 		Path: b.Path, Branch: b.Branch, ErrorNotices: rawNotices,
 	})
 	if err != nil {
