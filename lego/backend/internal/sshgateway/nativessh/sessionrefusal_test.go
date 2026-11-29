@@ -198,7 +198,7 @@ func TestSSHKeyOwnerWithoutSandboxExecutionIsNotToldAboutTheSession(t *testing.T
 	if banner := g.refused(t, closed); banner != "" {
 		t.Fatalf("banner = %q, want the bare refusal for a key whose grant does not cover the sandbox", banner)
 	}
-	grants.Set("key-1", "sandbox_execution:execute")
+	grants.Set("key-1", "sandbox_execution:execute", "agents:read_write")
 	if banner := g.refused(t, closed); !strings.Contains(banner, "is not running") {
 		t.Fatalf("banner = %q, want the session's state once the key's grant covers the sandbox", banner)
 	}

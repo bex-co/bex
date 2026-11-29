@@ -36,9 +36,10 @@ import (
 // the sandbox itself, through the same Resume an editor's start runs.
 
 // ShellKeyAction is what a bex API key's Terminal ticket names: Sandbox
-// execution, the action native SSH holds an agent-session login to
-// (nativessh keyOwnerAction) and every other command run in a sandbox needs.
-// The gateway holds the shell to it for as long as it runs (w9/125).
+// execution, one half of what its mint and every stream hold need — the other
+// is agents.manage, which the mint checks (terminalSandbox) and the gateway
+// holds session-bound shells to (w31/168). Native SSH holds an agent-session
+// login to the same pair (nativessh keyOwnerAction).
 const ShellKeyAction = core.KeySandboxesExec
 
 // What a minted Terminal ticket's sandbox is (ShellSessionView.Sandbox).
@@ -126,12 +127,21 @@ func (s *Service) CreateShellSession(ctx context.Context, sessionID string) (She
 // terminalSandbox is whether the Terminal's shell opens at once or after a
 // start, starting a closed sandbox as the caller. It refuses a session with
 // no sandbox to open, with the resolver's own refusal (errNoSandboxToOpen),
-// the words an SSH login's banner uses (w10/043).
+// the words an SSH login's banner uses (w10/043). A bex API key opens a shell
+// only when its grant also covers agents.manage: the sandbox is
+// credential-capable, so the live and starting paths check it just as the
+// closed path's Resume does (w31/168).
 func (s *Service) terminalSandbox(ctx context.Context, record store.AgentSession) (string, error) {
 	switch {
 	case openableSandbox(record):
+		if err := s.RequireKeyGrant(ctx, core.KeyAgentsManage); err != nil {
+			return "", err
+		}
 		return ShellSandboxUp, nil
 	case liveSandboxPhase(record.Phase):
+		if err := s.RequireKeyGrant(ctx, core.KeyAgentsManage); err != nil {
+			return "", err
+		}
 		return ShellSandboxStarting, nil
 	case !steerable(record.Phase, record.ArchivedAt != nil):
 		return "", errNoSandboxToOpen(record) // canceled, canceling or archived

@@ -127,9 +127,19 @@ func (t ticketTarget) resolve(ctx context.Context) (apps.SSHInstanceTarget, erro
 }
 
 // keyGrant holds a ticket a bex API key minted to the key's current grant
-// (w9/125); a person's ticket names no action and never asks.
+// (w9/125); a person's ticket names no action and never asks. A session
+// ticket is additionally held to agents.manage (w31/168): the Terminal opens
+// a shell in a credential-capable sandbox.
 func (t ticketTarget) keyGrant(ctx context.Context) error {
-	return t.keyGrants.RequireTicket(ctx, t.subject, t.keyAction)
+	if err := t.keyGrants.RequireTicket(ctx, t.subject, t.keyAction); err != nil {
+		return err
+	}
+	if t.session && t.keyAction != "" {
+		if err := t.keyGrants.RequireTicket(ctx, t.subject, string(core.KeyAgentsManage)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // sandboxState reads a refused resolution of an agent session for the

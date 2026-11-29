@@ -413,10 +413,12 @@ func TestTerminalRefusesAtConnect(t *testing.T) {
 	}
 }
 
-// A bex API key's Terminal is held to its grant while it waits.
+// A bex API key's Terminal is held to its grant while it waits: opening needs
+// agents.manage beside Sandbox execution (w31/168), and dropping either ends
+// the wait revoked.
 func TestTerminalWaitEndsWhenTheKeysGrantNarrows(t *testing.T) {
 	grants := &gatewaytest.KeyGrants{}
-	grants.Set("key-1", "sandbox_execution:execute")
+	grants.Set("key-1", "sandbox_execution:execute", "agents:read_write")
 	g := newTerminalGateway(t, func(s *Server) { s.KeyGrants = &sshgateway.KeyGrantGate{Asker: grants.Client(t)} })
 	g.viewers.allow["key-1"] = true
 	id := g.session(agentsessions.PhaseResuming, "")
@@ -426,9 +428,9 @@ func TestTerminalWaitEndsWhenTheKeysGrantNarrows(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	wantControl(t, conn, "starting")
-	grants.Set("key-1")
+	grants.Set("key-1", "sandbox_execution:execute")
 	if got := wantControl(t, conn, "error"); got.Reason != endRevoked {
-		t.Fatalf("end = %+v, want revoked once the grant narrowed", got)
+		t.Fatalf("end = %+v, want revoked once agents.manage narrowed", got)
 	}
 }
 

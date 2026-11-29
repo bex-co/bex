@@ -28,9 +28,11 @@ import (
 
 // w9/125: the SSH gateway holds a stream a bex API key opened to the action
 // its ticket names, and each mint takes that action from its package's
-// constant. Every operation that mints such a ticket must need exactly that
+// constant. Every operation that mints such a ticket must need at least that
 // action, or a key could open a stream under one permission and keep it
-// open under another.
+// open under another. Agent-session shells need agents.manage beside the
+// ticket's action (w31/168): the sandbox is credential-capable, and the
+// gateway holds session-bound streams to both.
 func TestStreamTicketMintsNeedTheActionTheGatewayHoldsThemTo(t *testing.T) {
 	for op, held := range map[string]core.KeyAction{
 		"REST POST /v1/services/{id}/shell-ticket":             apps.ShellKeyAction,
@@ -45,8 +47,17 @@ func TestStreamTicketMintsNeedTheActionTheGatewayHoldsThemTo(t *testing.T) {
 		"REST POST /v1/agent-sessions/{id}/shell-ticket":       agentsessions.ShellKeyAction,
 		"GQL Mutation.createAgentSessionShellSession":          agentsessions.ShellKeyAction,
 	} {
-		if needed := keyPermissionOps[op]; !slices.Equal(needed, []core.KeyAction{held}) {
+		if needed := keyPermissionOps[op]; !slices.Contains(needed, held) {
 			t.Errorf("%s needs %v, but the gateway holds the stream it opens to %q", op, needed, held)
+		}
+	}
+	for _, op := range []string{
+		"REST POST /v1/agent-sessions/{id}/shell-ticket",
+		"GQL Mutation.createAgentSessionShellSession",
+	} {
+		want := []core.KeyAction{core.KeyAgentsManage, core.KeySandboxesExec}
+		if needed := keyPermissionOps[op]; !slices.Equal(needed, want) {
+			t.Errorf("%s needs %v, want exactly %v", op, needed, want)
 		}
 	}
 }

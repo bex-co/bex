@@ -282,6 +282,13 @@ func (s *Service) authorizeExecTarget(ctx context.Context, ownerID, sandboxID, c
 		if err := s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, agentsession.SessionObject(sessionID)); err != nil {
 			return "", osSandbox{}, err
 		}
+		// w31/168: the session's sandbox is credential-capable, and the key
+		// reaches the relation above through its creator ceiling, so a bex
+		// API key additionally needs agents.manage — the grant the dedicated
+		// session surfaces need — or the generic exec becomes their side door.
+		if err := s.RequireKeyGrant(ctx, core.KeyAgentsManage); err != nil {
+			return "", osSandbox{}, err
+		}
 	}
 	if endedLive(raw) {
 		return "", osSandbox{}, sandboxEndedError(s.sandboxView(raw, ws))
