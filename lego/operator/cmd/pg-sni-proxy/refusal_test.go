@@ -651,8 +651,10 @@ func TestNoSNIHoldsHandshakeSlotAndRespectsDeadline(t *testing.T) {
 		if got := rejectedCount(t, edge.registry, sniproxy.ScopeHandshake); got != 1 {
 			t.Fatalf("handshake rejections = %v, want 1", got)
 		}
-		if got := rejectedCount(t, edge.registry, rejectNoSNI); got != 1 {
-			t.Fatalf("no_sni rejections = %v, want 1 (only client 1)", got)
+		// Client 1's handshake is done but its StartupMessage is still unsent:
+		// the refusal is not composed yet, so nothing is counted.
+		if got := rejectedCount(t, edge.registry, rejectNoSNI); got != 0 {
+			t.Fatalf("no_sni rejections = %v, want 0 (client 1 not yet refused)", got)
 		}
 
 		// A client from another /24 still routes to the backend.
@@ -675,6 +677,11 @@ func TestNoSNIHoldsHandshakeSlotAndRespectsDeadline(t *testing.T) {
 			t.Fatalf("client 1 error = %+v", pgErr)
 		}
 		_, _ = io.ReadAll(tls1)
+		// Client 1 drained its StartupMessage and read the FATAL: exactly one
+		// refusal is counted, and the shed client 2 never is.
+		if got := rejectedCount(t, edge.registry, rejectNoSNI); got != 1 {
+			t.Fatalf("no_sni rejections = %v, want 1 (only client 1)", got)
+		}
 
 		// Now the /24's handshake slot is free again.
 		for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -724,6 +731,11 @@ func TestNoSNIHoldsHandshakeSlotAndRespectsDeadline(t *testing.T) {
 		}
 		if elapsed < 150*time.Millisecond || elapsed > 2*time.Second {
 			t.Fatalf("stalled no-SNI closed after %v, want near 250ms deadline", elapsed)
+		}
+		// The stalled handshake never drained a StartupMessage, so no refusal
+		// was composed: like its tls_required sibling, it must count nothing.
+		if got := rejectedCount(t, edge.registry, rejectNoSNI); got != 0 {
+			t.Fatalf("stalled no-SNI no_sni rejections = %v, want 0", got)
 		}
 	})
 }

@@ -200,12 +200,16 @@ func refuseTLSRequired(
 
 // refuseNoSNI completes a TLS handshake for a ClientHello that named no server,
 // reads and drains its StartupMessage within the handshake deadline, and
-// replies with Render's "FATAL: No SNI information found" ErrorResponse.
+// replies with Render's "FATAL: No SNI information found" ErrorResponse. Like
+// refuseTLSRequired, it counts the refusal only once the opening is drained,
+// so a failed handshake or a stalled StartupMessage counts nothing.
 func refuseNoSNI(
 	conn net.Conn,
 	reader io.Reader,
 	clientHello []byte,
 	tlsCfg *tls.Config,
+	meter *sniproxy.ByteMeter,
+	source netip.Addr,
 	log infoLogger,
 ) {
 	if tlsCfg == nil {
@@ -231,6 +235,8 @@ func refuseNoSNI(
 	if err := drainStartupBody(tlsConn, msgLen); err != nil {
 		return
 	}
+	meter.Reject(rejectNoSNI)
+	log.Info("connection refused: no SNI in ClientHello", "source", source.String())
 	if _, err := tlsConn.Write(pgErrorNoSNI); err != nil {
 		return
 	}
