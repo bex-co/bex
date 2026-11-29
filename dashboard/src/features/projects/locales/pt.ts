@@ -130,10 +130,6 @@ const ptProjects: Record<string, TranslationEntry> = {
     message: "Novo",
     description: "Button that opens the new-resource menu",
   },
-  "projects.newService": {
-    message: "Novo serviço",
-    description: "New-resource menu item that starts the service create wizard",
-  },
   "projects.newDatabase": {
     message: "Novo banco de dados",
     description: "New-resource menu item that opens the database create dialog",
@@ -467,16 +463,6 @@ const ptProjects: Record<string, TranslationEntry> = {
       "Faça upgrade para ter ambientes ilimitados e todos os recursos do plano {plan}.",
     description:
       "Body of the environments-per-project paywall; {plan} is the plan name (Render's words, w1/m682)",
-  },
-  "projects.environmentLimitUpgrade": {
-    message: "Fazer upgrade",
-    description:
-      "The environments paywall's button to Render's plan page (w3/m708)",
-  },
-  "projects.environmentLimitLearnMore": {
-    message: "Saiba mais",
-    description:
-      "The environments paywall's link to the projects and environments docs",
   },
 };
 

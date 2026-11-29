@@ -8,7 +8,6 @@ import {
 } from "@tanstack/react-router";
 import { Route as EnvGroupAlias } from "../env-group.$";
 import { Route as EnvGroupsNew } from "../env-groups_.new";
-import { Route as NewEnvGroup } from "../new.env-group";
 import { Route as SandboxGroupAlias } from "../sandbox-group.$";
 import { Route as OrganizationAlias } from "../organization.$";
 import { Route as NewSplat } from "../new.$";
@@ -28,7 +27,6 @@ import { Route as BuildSourceBuilds } from "../build-sources_.$buildSourceId.bui
 const ALIASES: Array<[string, AnyRoute]> = [
   ["/env-group/$", EnvGroupAlias as unknown as AnyRoute],
   ["/env-groups/new", EnvGroupsNew as unknown as AnyRoute],
-  ["/new/env-group", NewEnvGroup as unknown as AnyRoute],
   ["/sandbox-group/$", SandboxGroupAlias as unknown as AnyRoute],
   ["/organization/$", OrganizationAlias as unknown as AnyRoute],
   ["/new/$", NewSplat as unknown as AnyRoute],
@@ -46,6 +44,7 @@ const ALIASES: Array<[string, AnyRoute]> = [
 const LITERALS = [
   "/new/database",
   "/new/redis",
+  "/new/env-group",
   "/new/project",
   "/new/workspace",
   "/web/new",
@@ -99,9 +98,9 @@ describe("Render's resource and create URLs (w3/m705)", () => {
     // Environment groups.
     ["/env-group/evg-x?a=1#b", "/env-groups/evg-x?a=1#b"],
     ["/env-group/evg-x/anything", "/env-groups/evg-x"],
-    ["/env-group/new", "/env-groups?new=env-group"],
-    ["/new/env-group?from=cli", "/env-groups?new=env-group&from=cli"],
-    ["/env-groups/new", "/env-groups?new=env-group"],
+    ["/env-group/new", "/new/env-group"],
+    ["/env-group/new?from=cli", "/new/env-group?from=cli"],
+    ["/env-groups/new", "/new/env-group"],
     // Sandbox groups.
     [`/sandbox-group/${SBG}?a=1#b`, `/sandbox-groups/${SBG}?a=1#b`],
     [`/sandbox-group/${SBG}/sandboxes`, `/sandbox-groups/${SBG}`],

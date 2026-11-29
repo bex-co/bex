@@ -44,11 +44,6 @@ const deEnvironments: Record<string, TranslationEntry> = {
     description:
       "Count of visible services+databases+key-value instances assigned to an environment, next to its name (plural)",
   },
-  "environments.manageButton": {
-    message: "Ressourcen verwalten",
-    description:
-      "Button on an environment card that opens the manage-resources dialog",
-  },
   "environments.moreActions": {
     message: "Weitere Aktionen",
     description:
@@ -819,6 +814,146 @@ const deEnvironments: Record<string, TranslationEntry> = {
       "Nur ein Admin kann eine geschützte Umgebung löschen oder eine mit Netzwerkisolation oder eingehenden IP-Regeln.",
     description:
       "Why a non-Admin cannot delete an environment that is protected, isolated or has inbound IP rules (w1/m683)",
+  },
+  "environments.newMenuTrigger": {
+    message: "Neu",
+    description:
+      "The full-width row under an environment section's resource table that opens Render's New menu (Render's words, w1/m684)",
+  },
+  "environments.newMenuCreateNew": {
+    message: "Neu erstellen",
+    description:
+      "Header over the create items of an environment section's New menu (Render's words, w1/m684)",
+  },
+  "environments.newMenuEnvGroup": {
+    message: "Umgebungsgruppe",
+    description:
+      "An environment section's New menu item that opens the New Environment Group page in that environment (Render's words, w1/m684)",
+  },
+  "environments.serviceLimitTitle": {
+    message: "Mehr Services mit einem Pro-Plan",
+    description:
+      "Title of the paywall an environment's New row opens at the plan's services per workspace (Render's words, w1/m684)",
+  },
+  "environments.serviceLimitBody": {
+    message:
+      "Mach ein Upgrade für unbegrenzte Services und alle Funktionen des Pro-Plans.",
+    description:
+      "Body of the services-per-workspace paywall (Render's words, naming bex's Pro plan, w1/m684)",
+  },
+  "environments.noEnvGroupsBody": {
+    message:
+      "Umgebungsgruppen sind Sammlungen von Umgebungsvariablen und Secret-Dateien, die du mit mehreren Services in {name} teilen kannst.",
+    description:
+      "Under an environment's 'This environment has no env groups.'; {name} is the environment, drawn in bold (Render's words, w1/m684)",
+  },
+  "environments.chooserTitle": {
+    message: "{type} erstellen",
+    description:
+      "Heading of an environment's service-type chooser; {type} is 'Service' or the type under the pointer (Render's words, w1/m684)",
+  },
+  "environments.chooserTypeService": {
+    message: "Service",
+    description:
+      "The chooser heading's {type} before the pointer is on a type (Render's words, w1/m684)",
+  },
+  "environments.chooserDescription": {
+    message: "Wähle den Typ des Service, den du erstellen möchtest",
+    description:
+      "Line under the service-type chooser's heading (Render's words, w1/m684)",
+  },
+  "environments.chooserPageTitle": {
+    message: "Neuen Service hinzufügen",
+    description:
+      "The chooser's document title, before ' / <project> / <environment>' (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.static_site.title": {
+    message: "Static Sites",
+    description:
+      "Title of the chooser's static_site card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.static_site.description": {
+    message:
+      "Statische Inhalte, ausgeliefert über ein globales CDN. Ideal für Frontends, Blogs und Content-Seiten.",
+    description:
+      "Description on the chooser's static_site card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.web_service.title": {
+    message: "Web Services",
+    description:
+      "Title of the chooser's web_service card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.web_service.description": {
+    message:
+      "Dynamische Web-App. Ideal für Full-Stack-Apps, API-Server und mobile Backends.",
+    description:
+      "Description on the chooser's web_service card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.private_service.title": {
+    message: "Private Services",
+    description:
+      "Title of the chooser's private_service card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.private_service.description": {
+    message:
+      "Web-App in einem privaten Netzwerk, nur von deinen anderen bex-Services aus erreichbar.",
+    description:
+      "Description on the chooser's private_service card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.background_worker.title": {
+    message: "Background Workers",
+    description:
+      "Title of the chooser's background_worker card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.background_worker.description": {
+    message:
+      "Langlebige Services, die asynchrone Aufgaben verarbeiten, meist aus einer Job-Warteschlange.",
+    description:
+      "Description on the chooser's background_worker card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.cron_job.title": {
+    message: "Cron Jobs",
+    description:
+      "Title of the chooser's cron_job card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.cron_job.description": {
+    message:
+      "Kurzlebige Aufgaben, die nach einem regelmäßigen Zeitplan laufen.",
+    description:
+      "Description on the chooser's cron_job card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.postgres.title": {
+    message: "Postgres",
+    description:
+      "Title of the chooser's postgres card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.postgres.description": {
+    message:
+      "Relationaler Datenspeicher. Unterstützt Point-in-Time-Recovery, Read-Replicas und Hochverfügbarkeit.",
+    description:
+      "Description on the chooser's postgres card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.keyvalue.title": {
+    message: "Key Value",
+    description:
+      "Title of the chooser's keyvalue card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.keyvalue.description": {
+    message:
+      "Verwalteter Redis®-kompatibler Speicher. Ideal als gemeinsamer Cache, Message Broker oder Job-Warteschlange.",
+    description:
+      "Description on the chooser's keyvalue card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.sandbox-group.title": {
+    message: "Sandbox-Gruppe",
+    description:
+      "Title of the chooser's sandbox-group card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.sandbox-group.description": {
+    message:
+      "Isolierte, kurzlebige Rechenumgebungen zum Ausführen von nicht vertrauenswürdigem Code.",
+    description:
+      "Description on the chooser's sandbox-group card (Render's words, w1/m684)",
   },
 };
 

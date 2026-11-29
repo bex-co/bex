@@ -100,12 +100,12 @@ const BASIC: DatabaseInstanceTypeView = {
   storageMonthlyUsdPerGB: "0.21",
 };
 
-function renderPage() {
+function renderPage(props: React.ComponentProps<typeof NewDatabasePage> = {}) {
   const rootRoute = createRootRoute();
   const newRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/new/database",
-    component: NewDatabasePage,
+    component: () => <NewDatabasePage {...props} />,
   });
   const detailRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -472,6 +472,23 @@ describe("NewDatabasePage", () => {
     await user.click(await screen.findByRole("option", { name: "Production" }));
     await user.click(submitButton());
 
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ environmentId: "env-1" }),
+    );
+  });
+
+  // Render's `/project/<id>/environment/<envId>/new/database` (w1/m684).
+  it("opens with an environment's project and environment chosen", async () => {
+    const user = userEvent.setup();
+    renderPage({ initialProjectId: "prj-1", initialEnvironmentId: "env-1" });
+    expect(
+      await screen.findByRole("combobox", { name: "Project" }),
+    ).toHaveTextContent("Commerce");
+    expect(
+      screen.getByRole("combobox", { name: "Environment" }),
+    ).toHaveTextContent("Production");
+    await user.type(screen.getByLabelText("Name"), "shop-db");
+    await user.click(submitButton());
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ environmentId: "env-1" }),
     );

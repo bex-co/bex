@@ -19,17 +19,26 @@ vi.mock("@tanstack/react-router", () => ({
     children,
     to,
     search,
-    params: _params,
+    params,
     ...rest
   }: React.ComponentProps<"a"> & {
     to: string;
     search?: Record<string, string>;
     params?: Record<string, string>;
-  }) => (
-    <a href={search ? `${to}?${new URLSearchParams(search)}` : to} {...rest}>
-      {children}
-    </a>
-  ),
+  }) => {
+    const path = Object.entries(params ?? {}).reduce(
+      (built, [key, value]) => built.replace(`$${key}`, value),
+      to,
+    );
+    return (
+      <a
+        href={search ? `${path}?${new URLSearchParams(search)}` : path}
+        {...rest}
+      >
+        {children}
+      </a>
+    );
+  },
 }));
 
 // The caller's role (w3/m281): unset, every action is open, as the fallback
@@ -319,9 +328,10 @@ describe("EnvironmentSection", () => {
     expect(
       screen.getByText("Kickstart your environment by creating a new service."),
     ).toBeVisible();
+    // Render's service-type chooser in this environment (w1/m684).
     expect(
       screen.getByRole("link", { name: "Create new service" }),
-    ).toHaveAttribute("href", "/web/new?projectId=prj-1&environmentId=env-1");
+    ).toHaveAttribute("href", "/project/prj-1/environment/env-1/new");
     expect(
       screen.queryByRole("button", { name: "Move existing services" }),
     ).toBeNull();
@@ -380,9 +390,6 @@ describe("EnvironmentSection", () => {
       expect(
         screen.queryByRole("link", { name: "Create new service" }),
       ).toBeNull();
-      expect(
-        screen.getByRole("button", { name: "New Service" }),
-      ).toBeDisabled();
       if (reason) {
         await user.hover(create.parentElement!);
         expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
@@ -823,7 +830,7 @@ describe("EnvironmentSection", () => {
       },
     });
 
-    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(screen.getByRole("button", { name: "New" }));
     await user.click(
       await screen.findByRole("menuitem", { name: "Generate Blueprint" }),
     );
@@ -843,21 +850,22 @@ describe("EnvironmentSection", () => {
     });
   });
 
-  it("offers no Generate Blueprint for an environment without services or datastores", async () => {
+  it("offers no Generate Blueprint for an environment with nothing to export", async () => {
     const user = userEvent.setup();
+    // A sandbox group is a resource, so the New row is there, but no export.
     renderSection({
-      envGroups: [sharedGroup],
-      environment: { ...env, envGroupIds: ["evg-shared"] },
+      sandboxGroups: [
+        { id: "sbg-1", name: "agents", environmentId: env.id },
+      ] as React.ComponentProps<typeof EnvironmentSection>["sandboxGroups"],
     });
-    await user.click(screen.getByRole("button", { name: "More actions" }));
-    await screen.findByRole("menuitem", { name: "All settings" });
+    await user.click(screen.getByRole("button", { name: "New" }));
+    await screen.findByRole("menuitem", { name: "Move existing services" });
     expect(
       screen.queryByRole("menuitem", { name: "Generate Blueprint" }),
     ).toBeNull();
   });
 
-  it("disables the environment's Generate Blueprint with the role's reason", async () => {
-    navigate.mockReset();
+  it("offers a Viewer Generate Blueprint in neither menu, as Render hides the New row", async () => {
     role.current = {
       canManage: false,
       createReason: "capabilities.reasonCanCreate",
@@ -867,13 +875,12 @@ describe("EnvironmentSection", () => {
       services: [apiService],
       environment: { ...env, serviceIds: ["srv-api"] },
     });
+    expect(screen.queryByRole("button", { name: "New" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "More actions" }));
-    const item = await screen.findByRole("menuitem", {
-      name: "Generate Blueprint",
-    });
-    expect(item).toHaveAttribute("aria-disabled", "true");
-    await user.click(item);
-    expect(navigate).not.toHaveBeenCalled();
+    await screen.findByRole("menuitem", { name: "All settings" });
+    expect(
+      screen.queryByRole("menuitem", { name: "Generate Blueprint" }),
+    ).toBeNull();
   });
 
   // Render's ••• menu (w1/m683): the isolation toggle and All settings.
@@ -891,10 +898,7 @@ describe("EnvironmentSection", () => {
     );
     expect(
       screen.getByRole("menuitem", { name: "All settings" }),
-    ).toHaveAttribute(
-      "href",
-      "/project/$projectId/environment/$environmentId/settings",
-    );
+    ).toHaveAttribute("href", "/project/prj-1/environment/env-1/settings");
     // The section's old Rename / Settings / Delete are gone.
     expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
@@ -1027,6 +1031,165 @@ describe("EnvironmentSection", () => {
   });
 });
 
+// Render's New row under the resource table and the menu it opens (w1/m684).
+describe("EnvironmentSection's New menu", () => {
+  const withApi = { ...env, serviceIds: ["srv-api"] };
+  const newRow = () => screen.getByRole("button", { name: /^New/ });
+
+  it("opens Render's menu: every create in this environment, then Move and Generate Blueprint", async () => {
+    const user = userEvent.setup();
+    renderSection({ environment: withApi, services: [apiService] });
+
+    // Full width and 48px: the trigger's own props must not drop the classes.
+    expect(newRow()).toHaveClass("h-12", "w-full", "justify-start");
+    await user.click(newRow());
+    expect(await screen.findByText("Create new")).toBeVisible();
+    expect(
+      screen
+        .getAllByRole("menuitem")
+        .map((item) => [item.textContent, item.getAttribute("href")]),
+    ).toEqual([
+      ["Static Site", "/project/prj-1/environment/env-1/static/new"],
+      ["Web Service", "/project/prj-1/environment/env-1/web/new"],
+      ["Private Service", "/project/prj-1/environment/env-1/pserv/new"],
+      [
+        "Sandbox GroupBeta",
+        "/project/prj-1/environment/env-1/sandbox-group/new",
+      ],
+      ["Background Worker", "/project/prj-1/environment/env-1/worker/new"],
+      ["Cron Job", "/project/prj-1/environment/env-1/cron/new"],
+      ["Postgres", "/project/prj-1/environment/env-1/new/database"],
+      ["Key Value", "/project/prj-1/environment/env-1/new/redis"],
+      ["Env Group", "/project/prj-1/environment/env-1/new/env-group"],
+      ["Move existing services", null],
+      ["Generate Blueprint", null],
+    ]);
+
+    await user.click(
+      screen.getByRole("menuitem", { name: "Move existing services" }),
+    );
+    // Manage resources stands in for Render's Move Services modal (w1/m685).
+    expect(manageOpen).toHaveBeenLastCalledWith(true);
+  });
+
+  it("disables creating and moving with the reason for a Developer in a protected environment", async () => {
+    role.current = { canManage: false };
+    const user = userEvent.setup();
+    renderSection({
+      environment: { ...withApi, protectedStatus: "protected" },
+      services: [apiService],
+    });
+
+    await user.click(newRow());
+    expect(
+      await screen.findByText(
+        "Only an admin can create resources in a protected environment or move them into or out of it.",
+      ),
+    ).toBeVisible();
+    const items = screen.getAllByRole("menuitem");
+    expect(items).toHaveLength(11);
+    // Generate Blueprint changes nothing here: Render gates it on its own.
+    expect(items.at(-1)).toHaveTextContent("Generate Blueprint");
+    expect(items.at(-1)).not.toHaveAttribute("aria-disabled", "true");
+    for (const item of items.slice(0, -1)) {
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      expect(item).not.toHaveAttribute("href");
+      expect(item.querySelector(".lucide-lock-keyhole")).not.toBeNull();
+    }
+  });
+
+  it("is not there for a Viewer, or under an empty environment", () => {
+    role.current = {
+      canManage: false,
+      createReason: "capabilities.reasonCanCreate",
+    };
+    const viewer = renderSection({
+      environment: withApi,
+      services: [apiService],
+    });
+    expect(screen.queryByRole("button", { name: /^New/ })).toBeNull();
+    viewer.unmount();
+
+    role.current = null;
+    renderSection({ services: [apiService] });
+    expect(screen.queryByRole("button", { name: /^New/ })).toBeNull();
+  });
+
+  it("stays under the table while a search hides every row", async () => {
+    const user = userEvent.setup();
+    renderSection({ environment: withApi, services: [apiService] });
+    await user.type(screen.getByRole("searchbox"), "no-such-service");
+    expect(newRow()).toBeVisible();
+  });
+
+  it.each([
+    { plan: "hobby", count: 24, paywall: false },
+    { plan: "hobby", count: 25, paywall: true },
+    { plan: "pro", count: 25, paywall: false },
+  ])(
+    "on $plan with $count services: paywall=$paywall",
+    async ({ plan, count, paywall }) => {
+      workspace.plan = plan;
+      const user = userEvent.setup();
+      renderSection({
+        environment: withApi,
+        services: [
+          apiService,
+          ...Array.from({ length: count - 1 }, (_, index) => ({
+            ...apiService,
+            id: `srv-other-${index}`,
+          })),
+        ],
+      });
+
+      await user.click(newRow());
+      if (paywall) {
+        expect(newRow()).toHaveTextContent("25/25");
+        expect(newRow()).toHaveClass("h-12", "w-full", "justify-start");
+        expect(
+          await screen.findByRole("dialog", {
+            name: "Create more services with a Pro plan",
+          }),
+        ).toHaveTextContent(
+          "Upgrade to create unlimited services and all Pro plan features.",
+        );
+        expect(screen.getByRole("link", { name: "Upgrade" })).toHaveAttribute(
+          "href",
+          "/billing/update-plan?plan=professional",
+        );
+        expect(screen.queryByRole("menu")).toBeNull();
+      } else {
+        expect(
+          await screen.findByRole("menuitem", { name: "Web Service" }),
+        ).toBeVisible();
+      }
+    },
+  );
+
+  it("offers New Environment Group where the environment has no env groups", async () => {
+    const user = userEvent.setup();
+    renderSection({ environment: withApi, services: [apiService] });
+    await user.click(switcherButton(/Env Groups/));
+    expect(
+      screen.getByRole("heading", {
+        name: "This environment has no env groups.",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent ===
+            "Environment groups are collections of environment variables and secret files that you can share across multiple services within staging.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "New Environment Group" }),
+    ).toHaveAttribute("href", "/project/prj-1/environment/env-1/new/env-group");
+    expect(screen.queryByRole("button", { name: /^New$/ })).toBeNull();
+  });
+});
+
 describe("EnvironmentSection header and loading preview (w4/715)", () => {
   function headerRows(container: HTMLElement) {
     const header = container.querySelector<HTMLElement>(
@@ -1080,14 +1243,11 @@ describe("EnvironmentSection header and loading preview (w4/715)", () => {
       "Services",
       "Env Groups",
     ]);
-    // New Service and Manage resources at their ready boxes, then the kebab.
-    expect(pendingHeader.actions.children).toHaveLength(3);
-    for (const index of [0, 1]) {
-      expect(pendingHeader.actions.children[index]).toHaveTextContent(
-        readyHeader.actions.children[index].textContent ?? "",
-      );
-    }
-    expect(pendingHeader.actions.children[2]).toHaveClass("size-8");
+    // Render's ••• menu alone, at its ready box (w1/m684 moved creating to
+    // the New row under the table).
+    expect(readyHeader.actions.children).toHaveLength(1);
+    expect(pendingHeader.actions.children).toHaveLength(1);
+    expect(pendingHeader.actions.children[0]).toHaveClass("size-8");
     // One full-width search box under the header.
     const pendingSearch = pendingHeader.header.nextElementSibling!;
     expect(pendingSearch).toHaveClass("h-9", "w-full");

@@ -88,12 +88,12 @@ const STARTER: KeyValueInstanceTypeView = {
   connectionLimit: 250,
 };
 
-function renderPage() {
+function renderPage(props: React.ComponentProps<typeof NewKeyValuePage> = {}) {
   const rootRoute = createRootRoute();
   const newRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/keyvalue/new",
-    component: NewKeyValuePage,
+    component: () => <NewKeyValuePage {...props} />,
   });
   const detailRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -200,6 +200,25 @@ describe("NewKeyValuePage", () => {
       screen.getByRole("button", { name: "Create Key Value Instance" }),
     );
 
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ environmentId: "env-1" }),
+    );
+  });
+
+  // Render's `/project/<id>/environment/<envId>/new/redis` (w1/m684).
+  it("opens with an environment's project and environment chosen", async () => {
+    const user = userEvent.setup();
+    renderPage({ initialProjectId: "prj-1", initialEnvironmentId: "env-1" });
+    expect(
+      await screen.findByRole("combobox", { name: "Project" }),
+    ).toHaveTextContent("Commerce");
+    expect(
+      screen.getByRole("combobox", { name: "Environment" }),
+    ).toHaveTextContent("Production");
+    await user.type(screen.getByLabelText("Name"), "cache-1");
+    await user.click(
+      screen.getByRole("button", { name: "Create Key Value Instance" }),
+    );
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ environmentId: "env-1" }),
     );

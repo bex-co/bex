@@ -54,6 +54,12 @@ import {
 } from "@/common/components/dashboard-layout/create-type-items";
 import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
 import { Skeleton } from "@/common/components/ui/skeleton";
+import {
+  splitEnvironmentPath,
+  type EnvironmentScope,
+} from "@/features/environments/lib/environment-path";
+import { isEnvironmentCreatePath } from "@/features/environments/lib/environment-create-paths";
+import { environmentCreateLink } from "@/features/environments/lib/environment-create-links";
 
 type DashboardParams = {
   agentSessionId?: string;
@@ -84,22 +90,36 @@ export function DashboardBreadcrumbs() {
   });
   const createType = currentCreateType(pathname);
   if (createType) {
-    return <CreateTypeBreadcrumbs current={createType} />;
+    return (
+      <CreateTypeBreadcrumbs
+        current={createType}
+        scope={splitEnvironmentPath(pathname).scope}
+      />
+    );
   }
   if (params.serviceId) {
     return <ServiceBreadcrumbs serviceId={params.serviceId} />;
   }
   if (params.projectId) {
     // An environment's settings page adds the environment, as Render's
-    // Project › Environment trail does (w1/m683); the project page at an
-    // environment's URL keeps the project alone, as Render's does.
-    const environmentId = onEnvironmentSettings
-      ? params.environmentId
-      : undefined;
+    // Project › Environment trail does (w1/m683), and so do its create pages,
+    // New Environment Group naming itself after it (w1/m684); the project
+    // page at an environment's URL keeps the project alone, as Render's does.
+    const onEnvironmentCreate = isEnvironmentCreatePath(pathname);
+    const environmentId =
+      onEnvironmentSettings || onEnvironmentCreate
+        ? params.environmentId
+        : undefined;
     return (
       <ProjectBreadcrumbs
         projectId={params.projectId}
         environmentId={environmentId}
+        leafKey={
+          onEnvironmentCreate &&
+          splitEnvironmentPath(pathname).path === "/new/env-group"
+            ? "envGroups.newButton"
+            : undefined
+        }
       />
     );
   }
@@ -229,7 +249,15 @@ function ServiceBreadcrumbs({ serviceId }: { serviceId: string }) {
  * page mounted (one layout route) and the form's draft: it replaces the
  * history entry and keeps the Project/Environment context.
  */
-function CreateTypeBreadcrumbs({ current }: { current: CreateTypeItem }) {
+function CreateTypeBreadcrumbs({
+  current,
+  scope,
+}: {
+  current: CreateTypeItem;
+  /** The environment an environment's create URL names (w1/m684): the trail
+   *  starts at its project and environment, and a switch stays in it. */
+  scope: EnvironmentScope | null;
+}) {
   const { t } = useTranslations();
   const CurrentIcon = current.icon;
   return (
@@ -237,11 +265,18 @@ function CreateTypeBreadcrumbs({ current }: { current: CreateTypeItem }) {
       aria-label={t("common.topbarBreadcrumbs")}
       className="flex min-w-0 items-center gap-0.5"
     >
-      <BreadcrumbLink
-        to="/"
-        icon={FolderKanban}
-        label={t("common.navProjects")}
-      />
+      {scope ? (
+        <ProjectTrail
+          projectId={scope.projectId}
+          environmentId={scope.environmentId}
+        />
+      ) : (
+        <BreadcrumbLink
+          to="/"
+          icon={FolderKanban}
+          label={t("common.navProjects")}
+        />
+      )}
       <BreadcrumbSeparator />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -263,31 +298,48 @@ function CreateTypeBreadcrumbs({ current }: { current: CreateTypeItem }) {
             const { icon: Icon } = item;
             const selected = item.id === current.id;
             const keepDraft = item.service && current.service;
+            const content = (
+              <>
+                <Icon />
+                {t(item.labelKey)}
+                {selected ? (
+                  <Check aria-hidden className="ml-auto text-primary" />
+                ) : null}
+              </>
+            );
+            const linkProps = {
+              replace: keepDraft,
+              "aria-current": selected ? ("page" as const) : undefined,
+              className: cn("min-h-9", selected && "font-medium"),
+            };
             return (
               <DropdownMenuItem key={item.id} asChild>
-                <Link
-                  to={item.to}
-                  search={(prev: {
-                    projectId?: string;
-                    environmentId?: string;
-                  }) =>
-                    keepDraft
-                      ? {
-                          projectId: prev.projectId,
-                          environmentId: prev.environmentId,
-                        }
-                      : {}
-                  }
-                  replace={keepDraft}
-                  aria-current={selected ? "page" : undefined}
-                  className={cn("min-h-9", selected && "font-medium")}
-                >
-                  <Icon />
-                  {t(item.labelKey)}
-                  {selected ? (
-                    <Check aria-hidden className="ml-auto text-primary" />
-                  ) : null}
-                </Link>
+                {scope ? (
+                  <Link
+                    {...environmentCreateLink(item.id, scope)}
+                    {...linkProps}
+                  >
+                    {content}
+                  </Link>
+                ) : (
+                  <Link
+                    to={item.to}
+                    search={(prev: {
+                      projectId?: string;
+                      environmentId?: string;
+                    }) =>
+                      keepDraft
+                        ? {
+                            projectId: prev.projectId,
+                            environmentId: prev.environmentId,
+                          }
+                        : {}
+                    }
+                    {...linkProps}
+                  >
+                    {content}
+                  </Link>
+                )}
               </DropdownMenuItem>
             );
           })}
@@ -515,20 +567,47 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
 function ProjectBreadcrumbs({
   projectId,
   environmentId,
+  leafKey,
 }: {
   projectId: string;
   environmentId?: string;
+  /** The page's own name after the environment ("New Environment Group"). */
+  leafKey?: keyof typeof en;
 }) {
   const { t } = useTranslations();
-  const { projects } = useProjects({ poll: false });
-  const { environments } = useEnvironments(environmentId ? projectId : null, {
-    poll: false,
-  });
   return (
     <nav
       aria-label={t("common.topbarBreadcrumbs")}
       className="flex min-w-0 items-center gap-0.5"
     >
+      <ProjectTrail projectId={projectId} environmentId={environmentId} />
+      {leafKey ? (
+        <>
+          <BreadcrumbSeparator />
+          <span className="max-w-56 truncate px-2 text-sm font-medium">
+            {t(leafKey)}
+          </span>
+        </>
+      ) : null}
+    </nav>
+  );
+}
+
+/** A project's crumb with its switcher, then its environment's when one is
+ *  named. */
+function ProjectTrail({
+  projectId,
+  environmentId,
+}: {
+  projectId: string;
+  environmentId?: string;
+}) {
+  const { projects } = useProjects({ poll: false });
+  const { environments } = useEnvironments(environmentId ? projectId : null, {
+    poll: false,
+  });
+  return (
+    <>
       <ProjectMenu currentId={projectId} projects={projects} />
       {environmentId ? (
         // The environment crumb shows from md, as on a service's trail.
@@ -541,7 +620,7 @@ function ProjectBreadcrumbs({
           />
         </div>
       ) : null}
-    </nav>
+    </>
   );
 }
 
@@ -682,7 +761,7 @@ type PageDefinition = {
   icon: LucideIcon;
   /** The section a create page sits under ("Blueprints › New …"). */
   parent?: {
-    to: "/blueprints" | "/build-sources";
+    to: "/blueprints" | "/build-sources" | "/env-groups";
     labelKey: keyof typeof en;
     icon: LucideIcon;
   };
@@ -725,6 +804,17 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path.startsWith("/blueprints"),
     labelKey: "common.navBlueprints",
     icon: Layers,
+  },
+  {
+    // Render's New Environment Group page, under Environment Groups (w1/m684).
+    match: (path) => path === "/new/env-group",
+    labelKey: "envGroups.newButton",
+    icon: Plus,
+    parent: {
+      to: "/env-groups",
+      labelKey: "common.navEnvGroups",
+      icon: Boxes,
+    },
   },
   {
     match: (path) => path.startsWith("/env-groups"),

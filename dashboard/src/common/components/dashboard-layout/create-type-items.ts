@@ -14,6 +14,7 @@ import {
   type ServiceCreatePath,
   type ServiceType,
 } from "@/features/services/lib/create-context";
+import { splitEnvironmentPath } from "@/features/environments/lib/environment-path";
 
 export interface CreateTypeItem {
   id: ServiceType | "postgres" | "keyvalue";
@@ -74,7 +75,9 @@ export const CREATE_TYPE_ITEMS: CreateTypeItem[] = [
   },
 ];
 
-/** The create type a page shows, or null off the create pages. */
+/** The create type a page shows, at its own path or under an environment's
+ *  (w1/m684), or null off the create pages. */
 export function currentCreateType(pathname: string): CreateTypeItem | null {
-  return CREATE_TYPE_ITEMS.find((item) => item.to === pathname) ?? null;
+  const { path } = splitEnvironmentPath(pathname);
+  return CREATE_TYPE_ITEMS.find((item) => item.to === path) ?? null;
 }

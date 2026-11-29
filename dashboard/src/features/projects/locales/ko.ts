@@ -111,10 +111,6 @@ const koProjects: Record<string, TranslationEntry> = {
     message: "새로 만들기",
     description: "Button that opens the new-resource menu",
   },
-  "projects.newService": {
-    message: "새 서비스",
-    description: "New-resource menu item that starts the service create wizard",
-  },
   "projects.newDatabase": {
     message: "새 데이터베이스",
     description: "New-resource menu item that opens the database create dialog",
@@ -448,16 +444,6 @@ const koProjects: Record<string, TranslationEntry> = {
       "업그레이드하면 환경을 무제한으로 만들고 {plan} 플랜의 모든 기능을 사용할 수 있습니다.",
     description:
       "Body of the environments-per-project paywall; {plan} is the plan name (Render's words, w1/m682)",
-  },
-  "projects.environmentLimitUpgrade": {
-    message: "업그레이드",
-    description:
-      "The environments paywall's button to Render's plan page (w3/m708)",
-  },
-  "projects.environmentLimitLearnMore": {
-    message: "자세히 알아보기",
-    description:
-      "The environments paywall's link to the projects and environments docs",
   },
 };
 

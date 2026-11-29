@@ -172,7 +172,6 @@ describe.each([
     { range: "4h", rangeStart: "x", text: "boom" },
     { ...NO_METRICS_RANGE, range: "4h" },
   ],
-  ["/", IndexRoute, { new: "bogus" }, { new: undefined }],
   // w3/m705: the create dialogs Render's URLs open.
   ["/env-groups", EnvGroupsRoute, { new: "env-group" }, { new: "env-group" }],
   ["/env-groups", EnvGroupsRoute, { new: "project" }, { new: undefined }],
@@ -200,10 +199,39 @@ describe.each([
     { build: "" },
     { build: undefined },
   ],
+  [
+    "/",
+    IndexRoute,
+    { new: "bogus", environmentId: "evm-1" },
+    { new: undefined, environmentId: undefined },
+  ],
   // The three create dialogs the overview owns in its URL (w1/m45, w22/m311).
-  ["/", IndexRoute, { new: "database" }, { new: "database" }],
-  ["/", IndexRoute, { new: "project" }, { new: "project" }],
-  ["/", IndexRoute, { new: "sandbox-group" }, { new: "sandbox-group" }],
+  [
+    "/",
+    IndexRoute,
+    { new: "database" },
+    { new: "database", environmentId: undefined },
+  ],
+  [
+    "/",
+    IndexRoute,
+    { new: "project", environmentId: "evm-1" },
+    { new: "project", environmentId: undefined },
+  ],
+  [
+    "/",
+    IndexRoute,
+    { new: "sandbox-group" },
+    { new: "sandbox-group", environmentId: undefined },
+  ],
+  // An environment's sandbox group create URL chooses the dialog's
+  // environment (w1/m684), in its canonical spelling.
+  [
+    "/",
+    IndexRoute,
+    { new: "sandbox-group", environmentId: "env-0123456789abcdefghij" },
+    { new: "sandbox-group", environmentId: "evm-0123456789abcdefghij" },
+  ],
   [
     "/workspace/settings",
     WorkspaceSettingsRoute,

@@ -96,7 +96,8 @@ describe("NewResourceMenu", () => {
       "Project",
       "Blueprint",
       "Build Source",
-      "Sandbox Group",
+      // Render's Beta badge rides on Sandbox Group (w1/m684).
+      "Sandbox GroupBeta",
       "Webhook",
     ]);
     expect(screen.queryByRole("menuitem", { name: "New Service" })).toBeNull();
@@ -133,7 +134,7 @@ describe("NewResourceMenu", () => {
     const { router } = renderMenu();
 
     await user.click(await screen.findByRole("button", { name: /^New/ }));
-    const item = screen.getByRole("menuitem", { name: "Sandbox Group" });
+    const item = screen.getByRole("menuitem", { name: /^Sandbox Group/ });
     expect(item).toHaveAttribute("href", "/?new=sandbox-group");
 
     await user.click(item);

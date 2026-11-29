@@ -1,20 +1,14 @@
-import { useId, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Plus, Settings } from "lucide-react";
-import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/common/components/ui/popover";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
+import { PlanPaywall } from "@/features/workspaces/components/plan-paywall";
 import {
   PROJECT_HEADER_CLASS,
   PROJECT_HEADER_ROW_CLASS,
 } from "@/features/projects/lib/project-header-layout";
-import { UpgradePlanLink } from "@/features/workspaces/components/upgrade-plan-link";
 
 /** bex's page on projects and environments, Render's `/docs/projects`. */
 const PROJECTS_DOCS_URL = "https://bex.co/docs/platform/projects-environments";
@@ -119,45 +113,20 @@ function EnvironmentLimitPaywall({
   label: ReactNode;
 }) {
   const { t } = useTranslations();
-  const titleId = useId();
   const plan = t("workspaces.planProName");
   return (
-    <Popover>
-      <PopoverTrigger asChild>
+    <PlanPaywall
+      trigger={
         <Button variant="outline" size="sm">
           {label}
           <span className="tabular-nums text-muted-foreground">
             {count}/{limit}
           </span>
         </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        aria-labelledby={titleId}
-        className="w-80 space-y-3"
-      >
-        <Badge variant="secondary">{plan}</Badge>
-        <div className="space-y-1">
-          <p id={titleId} className="font-semibold">
-            {t("projects.environmentLimitTitle", { plan })}
-          </p>
-          <p className="text-sm text-muted-foreground">
-            {t("projects.environmentLimitBody", { plan })}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button asChild size="sm">
-            <UpgradePlanLink plan="pro">
-              {t("projects.environmentLimitUpgrade")}
-            </UpgradePlanLink>
-          </Button>
-          <Button asChild variant="outline" size="sm">
-            <a href={PROJECTS_DOCS_URL} target="_blank" rel="noreferrer">
-              {t("projects.environmentLimitLearnMore")}
-            </a>
-          </Button>
-        </div>
-      </PopoverContent>
-    </Popover>
+      }
+      title={t("projects.environmentLimitTitle", { plan })}
+      body={t("projects.environmentLimitBody", { plan })}
+      learnMoreHref={PROJECTS_DOCS_URL}
+    />
   );
 }

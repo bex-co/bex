@@ -39,11 +39,6 @@ const jaEnvironments: Record<string, TranslationEntry> = {
     description:
       "Count of visible services+databases+key-value instances assigned to an environment, next to its name (plural)",
   },
-  "environments.manageButton": {
-    message: "リソースを管理",
-    description:
-      "Button on an environment card that opens the manage-resources dialog",
-  },
   "environments.moreActions": {
     message: "その他の操作",
     description:
@@ -813,6 +808,145 @@ const jaEnvironments: Record<string, TranslationEntry> = {
       "保護された環境、またはネットワークの分離や受信 IP ルールが設定された環境を削除できるのは、管理者のみです。",
     description:
       "Why a non-Admin cannot delete an environment that is protected, isolated or has inbound IP rules (w1/m683)",
+  },
+  "environments.newMenuTrigger": {
+    message: "新規",
+    description:
+      "The full-width row under an environment section's resource table that opens Render's New menu (Render's words, w1/m684)",
+  },
+  "environments.newMenuCreateNew": {
+    message: "新規作成",
+    description:
+      "Header over the create items of an environment section's New menu (Render's words, w1/m684)",
+  },
+  "environments.newMenuEnvGroup": {
+    message: "環境グループ",
+    description:
+      "An environment section's New menu item that opens the New Environment Group page in that environment (Render's words, w1/m684)",
+  },
+  "environments.serviceLimitTitle": {
+    message: "Pro プランでさらにサービスを作成しましょう",
+    description:
+      "Title of the paywall an environment's New row opens at the plan's services per workspace (Render's words, w1/m684)",
+  },
+  "environments.serviceLimitBody": {
+    message:
+      "アップグレードすると、サービスを無制限に作成でき、Pro プランのすべての機能を利用できます。",
+    description:
+      "Body of the services-per-workspace paywall (Render's words, naming bex's Pro plan, w1/m684)",
+  },
+  "environments.noEnvGroupsBody": {
+    message:
+      "環境グループは、{name} 内の複数のサービスで共有できる環境変数とシークレットファイルのまとまりです。",
+    description:
+      "Under an environment's 'This environment has no env groups.'; {name} is the environment, drawn in bold (Render's words, w1/m684)",
+  },
+  "environments.chooserTitle": {
+    message: "新しい {type} を作成",
+    description:
+      "Heading of an environment's service-type chooser; {type} is 'Service' or the type under the pointer (Render's words, w1/m684)",
+  },
+  "environments.chooserTypeService": {
+    message: "サービス",
+    description:
+      "The chooser heading's {type} before the pointer is on a type (Render's words, w1/m684)",
+  },
+  "environments.chooserDescription": {
+    message: "作成するサービスの種類を選択してください",
+    description:
+      "Line under the service-type chooser's heading (Render's words, w1/m684)",
+  },
+  "environments.chooserPageTitle": {
+    message: "新しいサービスを追加",
+    description:
+      "The chooser's document title, before ' / <project> / <environment>' (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.static_site.title": {
+    message: "Static Sites",
+    description:
+      "Title of the chooser's static_site card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.static_site.description": {
+    message:
+      "グローバル CDN から配信される静的コンテンツ。フロントエンド、ブログ、コンテンツサイトに最適です。",
+    description:
+      "Description on the chooser's static_site card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.web_service.title": {
+    message: "Web Services",
+    description:
+      "Title of the chooser's web_service card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.web_service.description": {
+    message:
+      "動的な Web アプリ。フルスタックアプリ、API サーバー、モバイルバックエンドに最適です。",
+    description:
+      "Description on the chooser's web_service card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.private_service.title": {
+    message: "Private Services",
+    description:
+      "Title of the chooser's private_service card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.private_service.description": {
+    message:
+      "プライベートネットワーク上でホストされる Web アプリ。ほかの bex サービスからのみアクセスできます。",
+    description:
+      "Description on the chooser's private_service card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.background_worker.title": {
+    message: "Background Workers",
+    description:
+      "Title of the chooser's background_worker card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.background_worker.description": {
+    message:
+      "非同期タスクを処理する長時間稼働のサービス。通常はジョブキューからタスクを受け取ります。",
+    description:
+      "Description on the chooser's background_worker card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.cron_job.title": {
+    message: "Cron Jobs",
+    description:
+      "Title of the chooser's cron_job card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.cron_job.description": {
+    message: "定期的なスケジュールで実行される短時間のタスク。",
+    description:
+      "Description on the chooser's cron_job card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.postgres.title": {
+    message: "Postgres",
+    description:
+      "Title of the chooser's postgres card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.postgres.description": {
+    message:
+      "リレーショナルなデータストレージ。ポイントインタイムリカバリ、リードレプリカ、高可用性に対応しています。",
+    description:
+      "Description on the chooser's postgres card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.keyvalue.title": {
+    message: "Key Value",
+    description:
+      "Title of the chooser's keyvalue card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.keyvalue.description": {
+    message:
+      "マネージドの Redis® 互換ストレージ。共有キャッシュ、メッセージブローカー、ジョブキューとしての利用に最適です。",
+    description:
+      "Description on the chooser's keyvalue card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.sandbox-group.title": {
+    message: "サンドボックスグループ",
+    description:
+      "Title of the chooser's sandbox-group card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.sandbox-group.description": {
+    message:
+      "信頼できないコードを実行するための、分離された一時的なコンピューティング環境。",
+    description:
+      "Description on the chooser's sandbox-group card (Render's words, w1/m684)",
   },
 };
 

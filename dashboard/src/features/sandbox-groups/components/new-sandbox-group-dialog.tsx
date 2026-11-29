@@ -35,6 +35,9 @@ export interface NewSandboxGroupDialogProps {
    */
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The environment it opens on: Render's sandbox group create URL inside
+   *  an environment chooses it (w1/m684). */
+  initialEnvironmentId?: string;
 }
 
 /**
@@ -57,6 +60,7 @@ export interface NewSandboxGroupDialogProps {
 export function NewSandboxGroupDialog({
   open,
   onOpenChange,
+  initialEnvironmentId,
 }: NewSandboxGroupDialogProps) {
   const { t } = useTranslations();
   const { create, busy, refusal, clearRefusal } = useCreateSandboxGroup();
@@ -64,7 +68,7 @@ export function NewSandboxGroupDialog({
   const index = useWorkspaceEnvironmentIndex(open ? currentWorkspaceId : null);
   const [name, setName] = useState("");
   const [environmentChoice, setEnvironmentChoice] = useState<string | null>(
-    null,
+    initialEnvironmentId ?? null,
   );
   const [created, setCreated] = useState<SandboxGroup | null>(null);
 
@@ -101,6 +105,7 @@ export function NewSandboxGroupDialog({
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
+    if (open) setEnvironmentChoice(initialEnvironmentId ?? null);
     if (!open) {
       setName("");
       setEnvironmentChoice(null);

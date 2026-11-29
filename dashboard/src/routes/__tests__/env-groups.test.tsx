@@ -139,7 +139,7 @@ vi.mock("@/features/services/hooks/use-services", () => ({
   useServices: () => servicesState,
 }));
 
-import { EnvGroupsPage } from "../env-groups";
+import { EnvGroupsPage, Route as EnvGroupsRoute } from "../env-groups";
 import { EnvGroupDetailPage } from "../env-groups_.$groupId";
 
 function group(overrides: Partial<EnvGroupView> = {}): EnvGroupView {
@@ -175,8 +175,13 @@ function renderList(initialEntry = "/env-groups") {
     path: "/env-groups/$groupId",
     component: () => <p>Environment group destination</p>,
   });
+  const newRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/new/env-group",
+    component: () => <p>New group destination</p>,
+  });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([route, detailRoute]),
+    routeTree: rootRoute.addChildren([route, detailRoute, newRoute]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
     context: { client: {} as never, session: null },
   });
@@ -281,44 +286,46 @@ describe("EnvGroupsPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("opens the create dialog from the empty state (ADR075 D1)", async () => {
-    renderList();
-    const buttons = await screen.findAllByRole("button", {
+  // Render's New Environment Group is a page (w1/m684): the header's button
+  // and the empty state's both lead there.
+  it("opens Render's New Environment Group page from the header and the empty state", async () => {
+    const user = userEvent.setup();
+    const { router } = renderList();
+    const links = await screen.findAllByRole("link", {
       name: "New Environment Group",
     });
-    expect(buttons).toHaveLength(2); // header + empty state
-    await userEvent.click(buttons[1]);
-    expect(
-      await screen.findByRole("button", { name: "Create Environment Group" }),
-    ).toBeInTheDocument();
+    expect(links).toHaveLength(2); // header + empty state
+    for (const link of links) {
+      expect(link).toHaveAttribute("href", "/new/env-group");
+    }
+    await user.click(links[1]);
+    expect(await screen.findByText("New group destination")).toBeVisible();
+    expect(router.state.location.pathname).toBe("/new/env-group");
   });
 
-  // w3/m705: the URL owns the dialog, so Render's /new/env-group, which
-  // redirects to ?new=env-group, lands in it; closing it clears the param.
-  it("opens New Environment Group from ?new=env-group and clears it on close", async () => {
-    const user = userEvent.setup();
-    const { router } = renderList("/env-groups?new=env-group");
-    expect(
-      await screen.findByRole("button", { name: "Create Environment Group" }),
-    ).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("button", { name: "Create Environment Group" }),
-      ).not.toBeInTheDocument(),
-    );
-    expect(router.state.location.search).not.toHaveProperty("new");
-
-    await user.click(
-      (
-        await screen.findAllByRole("button", { name: "New Environment Group" })
-      )[0],
-    );
-    await waitFor(() =>
-      expect(router.state.location.search).toMatchObject({ new: "env-group" }),
-    );
-    // replace, not push: opening the dialog stacks no history entry.
-    expect(router.history.length).toBe(1);
+  // The dialog `?new=env-group` opened (w3/m705) is Render's page (w1/m684).
+  it("redirects a saved ?new=env-group link to the page, and only that", () => {
+    const beforeLoad = EnvGroupsRoute.options.beforeLoad as unknown as (ctx: {
+      search: { new?: "env-group" };
+      context: { session: object };
+      location: { href: string };
+    }) => void;
+    const enter = (search: { new?: "env-group" }) =>
+      beforeLoad({
+        search,
+        context: { session: {} },
+        location: { href: "/env-groups" },
+      });
+    expect(() => enter({})).not.toThrow();
+    let thrown: unknown;
+    try {
+      enter({ new: "env-group" });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({
+      options: { to: "/new/env-group", replace: true },
+    });
   });
 
   it("renders distinct empty and error states", async () => {
@@ -376,123 +383,6 @@ describe("EnvGroupsPage", () => {
     expect(
       screen.getByText("Unknown Environment (env-deleted)"),
     ).toBeInTheDocument();
-  });
-
-  it("creates a group and navigates to its detail route", async () => {
-    const user = userEvent.setup();
-    const { router } = renderList();
-
-    await user.click(
-      (
-        await screen.findAllByRole("button", { name: "New Environment Group" })
-      )[0],
-    );
-    await user.type(screen.getByLabelText("Group name"), "Shared production");
-    await user.click(
-      screen.getByRole("button", { name: "Create Environment Group" }),
-    );
-
-    expect(createGroup).toHaveBeenCalledWith({
-      name: "Shared production",
-      envVars: [],
-      secretFiles: [],
-      serviceIds: [],
-      environmentId: null,
-    });
-    expect(
-      await screen.findByText("Environment group destination"),
-    ).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/env-groups/eg-new");
-  });
-
-  it.each([null, "env-qa"])(
-    "creates in list scope %s with only a compatible service offered (workspace offers all, w8/179)",
-    async (environmentId) => {
-      servicesState.services = [
-        service("srv-ws", "workspace-service"),
-        service("srv-qa", "qa-service"),
-      ];
-      scopeState.environments = [{ id: "env-qa", name: "QA" }];
-      scopeState.serviceEnvironmentById = new Map([["srv-qa", "env-qa"]]);
-      const user = userEvent.setup();
-      renderList();
-      await user.click(
-        (
-          await screen.findAllByRole("button", {
-            name: "New Environment Group",
-          })
-        )[0],
-      );
-      // A workspace group links to a service in an Environment too (w8/179).
-      expect(
-        screen.getByRole("checkbox", { name: /qa-service/ }),
-      ).toBeInTheDocument();
-      if (environmentId) {
-        await user.click(screen.getByRole("combobox", { name: "Environment" }));
-        await user.click(screen.getByRole("option", { name: "QA" }));
-        expect(
-          screen.queryByRole("checkbox", { name: /workspace-service/ }),
-        ).not.toBeInTheDocument();
-      }
-      const selectedName = environmentId ? /qa-service/ : /workspace-service/;
-      await user.click(screen.getByRole("checkbox", { name: selectedName }));
-      expect(
-        screen.getByRole("checkbox", { name: selectedName }),
-      ).toBeChecked();
-      await user.type(screen.getByLabelText("Group name"), "list-create");
-      await user.click(
-        screen.getByRole("button", { name: "Create Environment Group" }),
-      );
-      expect(createGroup).toHaveBeenCalledWith(
-        expect.objectContaining({
-          environmentId,
-          serviceIds: [environmentId ? "srv-qa" : "srv-ws"],
-        }),
-      );
-    },
-  );
-
-  it("does not fall back to Workspace when the list scope lookup fails", async () => {
-    scopeState.ready = false;
-    scopeState.error = new Error("unavailable");
-    const user = userEvent.setup();
-    renderList();
-    await user.click(
-      (
-        await screen.findAllByRole("button", { name: "New Environment Group" })
-      )[0],
-    );
-    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load");
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Create Environment Group" }),
-    ).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(scopeState.retry).toHaveBeenCalledOnce();
-    expect(servicesState.refetch).toHaveBeenCalledOnce();
-    expect(createGroup).not.toHaveBeenCalled();
-  });
-
-  it("keeps the create dialog and list route in place when create fails", async () => {
-    createGroup.mockResolvedValueOnce(null);
-    const user = userEvent.setup();
-    const { router } = renderList();
-
-    await user.click(
-      (
-        await screen.findAllByRole("button", { name: "New Environment Group" })
-      )[0],
-    );
-    await user.type(screen.getByLabelText("Group name"), "Shared production");
-    await user.click(
-      screen.getByRole("button", { name: "Create Environment Group" }),
-    );
-
-    await waitFor(() => expect(createGroup).toHaveBeenCalled());
-    expect(router.state.location.pathname).toBe("/env-groups");
-    expect(screen.getByLabelText("Group name")).toHaveValue(
-      "Shared production",
-    );
   });
 });
 

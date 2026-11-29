@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
+import { ReservedText } from "@/common/components/reserved-skeleton";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import type { ComputePlanTier } from "@/common/components/compute-plan-list";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -471,15 +472,48 @@ export function PlanSummary({
 
 /**
  * A create row's pending shape (route skeletons): the label line, its
- * description lines, and the control — an input by default.
+ * description lines, and the control — an input by default. With the row's
+ * own `label` and `description` it is the ready row with its words reserved,
+ * so it wraps as that row will at this width and in this language (w1/m684);
+ * `descriptionLines` only guesses.
  */
 export function CreateFieldSkeleton({
   descriptionLines = 1,
+  label,
+  description,
+  optional,
   children,
 }: {
   descriptionLines?: number;
+  label?: string;
+  description?: string;
+  optional?: boolean;
   children?: ReactNode;
 }) {
+  const control = children ?? (
+    <Skeleton className={cn(CREATE_INPUT_CLASS, "w-full rounded-md")} />
+  );
+  if (label !== undefined) {
+    return (
+      <CreateField
+        label={
+          <span className="relative">
+            <ReservedText>{label}</ReservedText>
+          </span>
+        }
+        optional={optional}
+        description={
+          description === undefined ? undefined : (
+            <span className="relative block">
+              <ReservedText>{description}</ReservedText>
+            </span>
+          )
+        }
+      >
+        {control}
+      </CreateField>
+    );
+  }
   return (
     <div className={CREATE_FIELD_GRID_CLASS}>
       <div className="min-w-0 space-y-1">
@@ -497,11 +531,7 @@ export function CreateFieldSkeleton({
           </div>
         ))}
       </div>
-      <div className="min-w-0 space-y-2">
-        {children ?? (
-          <Skeleton className={cn(CREATE_INPUT_CLASS, "w-full rounded-md")} />
-        )}
-      </div>
+      <div className="min-w-0 space-y-2">{control}</div>
     </div>
   );
 }
@@ -517,9 +547,14 @@ export function ProjectSelectsSkeleton() {
   );
 }
 
-/** A Switch row's control, pending (the Switch's own 32×18 box). */
+/** A Switch row's control, pending: the Switch's own 32×18 box in the 24px
+ *  line the inline Switch sits on, which sets the row's height on a phone. */
 export function SwitchSkeleton() {
-  return <Skeleton className="h-[1.15rem] w-8 rounded-full" />;
+  return (
+    <div className="flex h-6 items-center">
+      <Skeleton className="h-[1.15rem] w-8 rounded-full" />
+    </div>
+  );
 }
 
 /**

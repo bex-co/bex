@@ -141,10 +141,6 @@ const ruProjects: Record<string, TranslationEntry> = {
     message: "Создать",
     description: "Button that opens the new-resource menu",
   },
-  "projects.newService": {
-    message: "Новый сервис",
-    description: "New-resource menu item that starts the service create wizard",
-  },
   "projects.newDatabase": {
     message: "Новая база данных",
     description: "New-resource menu item that opens the database create dialog",
@@ -478,16 +474,6 @@ const ruProjects: Record<string, TranslationEntry> = {
       "Повысьте тариф, чтобы получить неограниченное число окружений и все возможности тарифа {plan}.",
     description:
       "Body of the environments-per-project paywall; {plan} is the plan name (Render's words, w1/m682)",
-  },
-  "projects.environmentLimitUpgrade": {
-    message: "Повысить тариф",
-    description:
-      "The environments paywall's button to Render's plan page (w3/m708)",
-  },
-  "projects.environmentLimitLearnMore": {
-    message: "Подробнее",
-    description:
-      "The environments paywall's link to the projects and environments docs",
   },
 };
 

@@ -111,9 +111,16 @@ const RENDER_CREATE_SLUGS: Readonly<Record<string, string>> = {
  */
 export const RENDER_NEW_LANDING = "/web/new";
 
+/** The create page one of Render's create slugs names, if it is one. */
+export function renderCreateSlugPage(
+  slug: string | undefined,
+): string | undefined {
+  return lookup(RENDER_CREATE_SLUGS, slug);
+}
+
 /** The create page Render's `/<slug>/new` opens (RENDER_CREATE_SLUGS). */
 export function renderCreateSlugLanding(slug: string | undefined): string {
-  return lookup(RENDER_CREATE_SLUGS, slug) ?? RENDER_NEW_LANDING;
+  return renderCreateSlugPage(slug) ?? RENDER_NEW_LANDING;
 }
 
 /** `/new/<page>` names bex serves itself, besides the create slugs; `team`

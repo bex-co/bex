@@ -259,7 +259,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/new` | `new.$` → `/web/new` | partial | w3/m705: New Web Service, whose type switcher lists every type; Render's "Create a new Service" chooser page: `w3/154` |
 | `/new/:param` | `new.$` → the slug's create page | matched | w3/m705: Render's create slug table read case-insensitively (`newPathLanding`), `team` → `/new/workspace`, anything else → `/new`'s landing; on Render a breadcrumb pattern of the New Service page, whose slug route is `/:param/new` |
 | `/new/database` | `/new/database` | matched | `routes/new.database.tsx` (2026-11-22) |
-| `/new/env-group` | `/new/env-group` → `/env-groups?new=env-group`, the list's New Environment Group dialog | partial | w3/m705 (`routes/new.env-group.tsx`); Render's full page: `w1/m684` (t003) |
+| `/new/env-group` | `/new/env-group` | matched | `routes/new.env-group.tsx` (w1/m684) |
 | `/new/project` | `/new/project` | matched | `routes/new.project.tsx` |
 | `/new/redis` | `/new/redis` | matched | `routes/new.redis.tsx` (2026-11-22) |
 | `/new/team` | `new.$` → `/new/workspace` | matched | w3/m705: Render's `NewTeam` page serves `/new/team` and `/new/workspace` |
@@ -300,13 +300,13 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/project/:param/environment/:param` | `/project/$projectId/environment/$environmentId` | matched | the project page with the section outlined (w1/m682) |
 | `/project/:param/environment/:param/*` | `/project/$projectId/environment/$environmentId/…` | matched | w1/m682, w1/m683 |
 | `/project/:param/environment/:param/:param` | `…/environment/$environmentId/$page` → the project page | matched | Render's `:environmentPage` route (w1/m683) |
-| `/project/:param/environment/:param/:param/new` | — | gap | Render's environment create URLs: `w1/m684` |
-| `/project/:param/environment/:param/new` | — | gap | Render's environment create URLs: `w1/m684` |
-| `/project/:param/environment/:param/new/:param` | — | gap | Render's environment create URLs: `w1/m684` |
-| `/project/:param/environment/:param/new/database` | — | gap | Render's environment create URLs: `w1/m684` |
-| `/project/:param/environment/:param/new/env-group` | — | gap | Render's environment create URLs: `w1/m684` |
-| `/project/:param/environment/:param/new/redis` | — | gap | Render's environment create URLs: `w1/m684` |
-| `/project/:param/environment/:param/sandbox-group/new` | — | gap | Render's environment create URLs: `w1/m684` |
+| `/project/:param/environment/:param/:param/new` | `/project/$projectId/environment/$environmentId/$serviceTypeSlug/new` | matched | `routes/project.$projectId_.environment.$environmentId.$serviceTypeSlug.new.tsx` (w1/m684): the five service types; an alias opens its page and any other name the chooser, both in the environment |
+| `/project/:param/environment/:param/new` | `/project/$projectId/environment/$environmentId/new` | matched | `routes/project.$projectId_.environment.$environmentId.new.index.tsx` (w1/m684): the service-type chooser |
+| `/project/:param/environment/:param/new/:param` | `/project/$projectId/environment/$environmentId/new/$serviceTypeSlug` → the type's create page in the environment | matched | `routes/project.$projectId_.environment.$environmentId.new.$serviceTypeSlug.tsx` (w1/m684); on Render a breadcrumb pattern only |
+| `/project/:param/environment/:param/new/database` | `/project/$projectId/environment/$environmentId/new/database` | matched | `routes/project.$projectId_.environment.$environmentId.new.database.tsx` (w1/m684) |
+| `/project/:param/environment/:param/new/env-group` | `/project/$projectId/environment/$environmentId/new/env-group` | matched | `routes/project.$projectId_.environment.$environmentId.new.env-group.tsx` (w1/m684) |
+| `/project/:param/environment/:param/new/redis` | `/project/$projectId/environment/$environmentId/new/redis` | matched | `routes/project.$projectId_.environment.$environmentId.new.redis.tsx` (w1/m684) |
+| `/project/:param/environment/:param/sandbox-group/new` | `/project/$projectId/environment/$environmentId/sandbox-group/new` → `/?new=sandbox-group&environmentId=<envId>`, the create dialog with the environment chosen | partial | w1/m684; Render's New Sandbox Group page: `w3/156` |
 | `/project/:param/environment/:param/select-repo` | — | gap | `w3/148` |
 | `/project/:param/environment/:param/settings` | `/project/$projectId/environment/$environmentId/settings` | matched | w1/m683 |
 | `/project/:param/environment/:param/settings#dedicated-ips` | — | non-goal | DO_NOT_DO: dedicated outbound IPs (ADR018 parity non-goals) |

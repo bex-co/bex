@@ -2559,6 +2559,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
         id: `evg-local${Date.now().toString(36)}`,
         name: variables.name,
         ownerId: variables.ownerId ?? WORKSPACE_DEFAULT,
+        environmentId: variables.environmentId ?? null,
         createdAt: now,
         updatedAt: now,
         serviceLinks: [...(variables.serviceIds ?? [])],
@@ -2572,6 +2573,11 @@ function resolveGraphQL({ operationName, variables = {} }) {
         })),
       };
       ENV_GROUPS.push(group);
+      // A group created in an environment joins it, as bex-api reads
+      // `envGroupIds` from each group's environment (w1/m684).
+      ENVIRONMENTS.find(
+        (environment) => environment.id === variables.environmentId,
+      )?.envGroupIds.push(group.id);
       return { createEnvGroup: group };
     }
     case "LinkEnvGroup": {

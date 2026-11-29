@@ -676,9 +676,11 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     )!;
     // One section: its 28px name line over the switcher row and search.
     expect(environments.querySelector(".h-7 > .h-5")).not.toBeNull();
-    expect(environments).toHaveTextContent("New Service");
-    expect(environments).toHaveTextContent("Manage resources");
     expect(environments).toHaveTextContent("Env Groups (0)");
+    // Render's New row under the table, at its 48px box (w1/m684).
+    expect(
+      environments.querySelector("[data-skeleton-item] .h-12.border-t"),
+    ).not.toBeNull();
   });
 
   it("uses editor-card geometry for the service environment skeleton", () => {

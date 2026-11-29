@@ -38,11 +38,6 @@ const koEnvironments: Record<string, TranslationEntry> = {
     description:
       "Count of visible services+databases+key-value instances assigned to an environment, next to its name (plural)",
   },
-  "environments.manageButton": {
-    message: "리소스 관리",
-    description:
-      "Button on an environment card that opens the manage-resources dialog",
-  },
   "environments.moreActions": {
     message: "추가 작업",
     description:
@@ -803,6 +798,145 @@ const koEnvironments: Record<string, TranslationEntry> = {
       "보호된 환경 또는 네트워크 격리나 인바운드 IP 규칙이 있는 환경은 관리자만 삭제할 수 있습니다.",
     description:
       "Why a non-Admin cannot delete an environment that is protected, isolated or has inbound IP rules (w1/m683)",
+  },
+  "environments.newMenuTrigger": {
+    message: "새로 만들기",
+    description:
+      "The full-width row under an environment section's resource table that opens Render's New menu (Render's words, w1/m684)",
+  },
+  "environments.newMenuCreateNew": {
+    message: "새로 만들기",
+    description:
+      "Header over the create items of an environment section's New menu (Render's words, w1/m684)",
+  },
+  "environments.newMenuEnvGroup": {
+    message: "환경 그룹",
+    description:
+      "An environment section's New menu item that opens the New Environment Group page in that environment (Render's words, w1/m684)",
+  },
+  "environments.serviceLimitTitle": {
+    message: "Pro 플랜으로 더 많은 서비스를 만드세요",
+    description:
+      "Title of the paywall an environment's New row opens at the plan's services per workspace (Render's words, w1/m684)",
+  },
+  "environments.serviceLimitBody": {
+    message:
+      "업그레이드하면 서비스를 무제한으로 만들고 Pro 플랜의 모든 기능을 사용할 수 있습니다.",
+    description:
+      "Body of the services-per-workspace paywall (Render's words, naming bex's Pro plan, w1/m684)",
+  },
+  "environments.noEnvGroupsBody": {
+    message:
+      "환경 그룹은 {name} 안의 여러 서비스에서 함께 쓸 수 있는 환경 변수와 시크릿 파일의 모음입니다.",
+    description:
+      "Under an environment's 'This environment has no env groups.'; {name} is the environment, drawn in bold (Render's words, w1/m684)",
+  },
+  "environments.chooserTitle": {
+    message: "새 {type} 만들기",
+    description:
+      "Heading of an environment's service-type chooser; {type} is 'Service' or the type under the pointer (Render's words, w1/m684)",
+  },
+  "environments.chooserTypeService": {
+    message: "서비스",
+    description:
+      "The chooser heading's {type} before the pointer is on a type (Render's words, w1/m684)",
+  },
+  "environments.chooserDescription": {
+    message: "만들 서비스 유형을 선택하세요",
+    description:
+      "Line under the service-type chooser's heading (Render's words, w1/m684)",
+  },
+  "environments.chooserPageTitle": {
+    message: "새 서비스 추가",
+    description:
+      "The chooser's document title, before ' / <project> / <environment>' (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.static_site.title": {
+    message: "Static Sites",
+    description:
+      "Title of the chooser's static_site card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.static_site.description": {
+    message:
+      "글로벌 CDN으로 제공되는 정적 콘텐츠입니다. 프런트엔드, 블로그, 콘텐츠 사이트에 적합합니다.",
+    description:
+      "Description on the chooser's static_site card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.web_service.title": {
+    message: "Web Services",
+    description:
+      "Title of the chooser's web_service card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.web_service.description": {
+    message:
+      "동적 웹 앱입니다. 풀스택 앱, API 서버, 모바일 백엔드에 적합합니다.",
+    description:
+      "Description on the chooser's web_service card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.private_service.title": {
+    message: "Private Services",
+    description:
+      "Title of the chooser's private_service card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.private_service.description": {
+    message:
+      "사설 네트워크에서 호스팅되는 웹 앱으로, 다른 bex 서비스에서만 접근할 수 있습니다.",
+    description:
+      "Description on the chooser's private_service card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.background_worker.title": {
+    message: "Background Workers",
+    description:
+      "Title of the chooser's background_worker card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.background_worker.description": {
+    message:
+      "비동기 작업을 처리하는 장기 실행 서비스로, 보통 작업 큐에서 작업을 가져옵니다.",
+    description:
+      "Description on the chooser's background_worker card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.cron_job.title": {
+    message: "Cron Jobs",
+    description:
+      "Title of the chooser's cron_job card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.cron_job.description": {
+    message: "주기적인 일정에 따라 실행되는 단기 작업입니다.",
+    description:
+      "Description on the chooser's cron_job card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.postgres.title": {
+    message: "Postgres",
+    description:
+      "Title of the chooser's postgres card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.postgres.description": {
+    message:
+      "관계형 데이터 저장소입니다. 특정 시점 복구, 읽기 복제본, 고가용성을 지원합니다.",
+    description:
+      "Description on the chooser's postgres card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.keyvalue.title": {
+    message: "Key Value",
+    description:
+      "Title of the chooser's keyvalue card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.keyvalue.description": {
+    message:
+      "관리형 Redis® 호환 저장소입니다. 공유 캐시, 메시지 브로커, 작업 큐로 사용하기에 적합합니다.",
+    description:
+      "Description on the chooser's keyvalue card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.sandbox-group.title": {
+    message: "샌드박스 그룹",
+    description:
+      "Title of the chooser's sandbox-group card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.sandbox-group.description": {
+    message:
+      "신뢰할 수 없는 코드를 실행하기 위한 격리된 임시 컴퓨팅 환경입니다.",
+    description:
+      "Description on the chooser's sandbox-group card (Render's words, w1/m684)",
   },
 };
 

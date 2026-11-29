@@ -201,7 +201,7 @@ The topbar names the page **Create Blueprint**. Render's Blueprints list (`IACSo
 
 - **The export is `generateBlueprint`** (GraphQL; REST `POST /v1/blueprints/generate`, MCP `generate_blueprint`, a labeled bex extension, unchanged). It takes services, Postgres, Key Value and environment groups; bex has no workflows.
 - **A selection's environment groups go too.** Render's tables select no environment group; bex's environment section selects them for Move, so the selection bar exports a selected group as `envVarGroups` (a selected service's link to it becomes `fromGroup`), named in the sentence after the datastores. The environment menu exports what Render's does: the services and datastores, not the groups.
-- **The environment's Generate Blueprint is in its ••• menu** until w1/m684 brings Render's New menu, whose t004 moves it there.
+- **The environment's Generate Blueprint is in its New menu,** as Render's is (w1/m684).
 - **Helpful Resources has one link.** Learn about Blueprints opens bex's Blueprint docs (`bex.co/docs/platform/blueprints`), as See the docs does. Learn about Preview Environments is left out: PR previews are a non-goal (`DO_NOT_DO.md`), and bex has no page to send it to.
 - **A refused export reads its reason** in an error callout where the YAML would be, with Download and Copy disabled, where Render's page shows nothing.
 
@@ -258,4 +258,3 @@ Every card and control of bex's former single page (`routes/blueprints.$blueprin
 - **The file's problems are a list with their line and column,** as on a sync's page: Render also draws the file at the branch with the erroring lines marked ([w3/137](../../.pm/w3/137.md) for both pages).
 - **The Create Blueprint page's snippets have no line numbers or expand button,** and their copy control toasts where Render's shows a "Copied!" tooltip ([w3/145](../../.pm/w3/145.md)). The page's own Copy reads Copied! as Render's does.
 - **Helpful Resources has no Preview Environments link,** and a refused export reads its reason where Render's page shows nothing (§ How bex builds it).
-- **The environment's Generate Blueprint is in its ••• menu,** not Render's New menu, until w1/m684.

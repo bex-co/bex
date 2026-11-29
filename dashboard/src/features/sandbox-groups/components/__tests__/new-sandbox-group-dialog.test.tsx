@@ -383,6 +383,44 @@ describe("NewSandboxGroupDialog", () => {
       expect(within(dialog).queryByText("evm-stage")).not.toBeInTheDocument();
     });
 
+    // Render's `…/environment/<envId>/sandbox-group/new` (w1/m684). The
+    // overview keeps the dialog mounted and its URL opens it.
+    it("opens on the environment its URL chooses, and forgets it on a later open without one", async () => {
+      readEnvironments(...SHOP);
+      mutate.mockResolvedValue({ data: { createSandboxGroup: GROUP } });
+      const user = userEvent.setup();
+      const dialogAt = (open: boolean, environmentId?: string) => (
+        <NewSandboxGroupDialog
+          open={open}
+          onOpenChange={onOpenChange}
+          initialEnvironmentId={environmentId}
+        />
+      );
+      const select = () =>
+        screen.getByRole("combobox", { name: "Environment" });
+      const { rerender } = render(dialogAt(false));
+      rerender(dialogAt(true, "evm-stage"));
+      expect(select()).toHaveTextContent("Shop / Staging");
+
+      rerender(dialogAt(false));
+      rerender(dialogAt(true));
+      expect(select()).toHaveTextContent("No environment");
+
+      rerender(dialogAt(false));
+      rerender(dialogAt(true, "evm-prod"));
+      await user.type(screen.getByLabelText("Name"), "ci");
+      await user.click(
+        screen.getByRole("button", { name: "Create Sandbox Group" }),
+      );
+      expect(mutate).toHaveBeenCalledWith({
+        variables: {
+          name: "ci",
+          ownerId: "tea-owner",
+          environmentId: "evm-prod",
+        },
+      });
+    });
+
     it("falls back to the id the server reports when the index lacks the environment", async () => {
       readEnvironments(...SHOP);
       mutate.mockResolvedValue({

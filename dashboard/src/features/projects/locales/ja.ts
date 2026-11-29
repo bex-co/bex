@@ -111,10 +111,6 @@ const jaProjects: Record<string, TranslationEntry> = {
     message: "新規",
     description: "Button that opens the new-resource menu",
   },
-  "projects.newService": {
-    message: "新しいサービス",
-    description: "New-resource menu item that starts the service create wizard",
-  },
   "projects.newDatabase": {
     message: "新しいデータベース",
     description: "New-resource menu item that opens the database create dialog",
@@ -448,16 +444,6 @@ const jaProjects: Record<string, TranslationEntry> = {
       "アップグレードすると、環境を無制限に作成でき、{plan} プランのすべての機能を利用できます。",
     description:
       "Body of the environments-per-project paywall; {plan} is the plan name (Render's words, w1/m682)",
-  },
-  "projects.environmentLimitUpgrade": {
-    message: "アップグレード",
-    description:
-      "The environments paywall's button to Render's plan page (w3/m708)",
-  },
-  "projects.environmentLimitLearnMore": {
-    message: "詳細を見る",
-    description:
-      "The environments paywall's link to the projects and environments docs",
   },
 };
 

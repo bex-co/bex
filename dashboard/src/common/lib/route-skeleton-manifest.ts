@@ -571,6 +571,18 @@ export const ROUTE_SKELETON_MANIFEST = {
       "actions",
     ],
   },
+  "/new/env-group": {
+    kind: "render",
+    owner: "routes/new.env-group.tsx",
+    shape: "env-group-create",
+    regions: [
+      "page-header",
+      "name",
+      "environment-variables",
+      "secret-files",
+      "submit",
+    ],
+  },
   "/new/project": {
     kind: "redirect",
     owner: "routes/new.project.tsx",
@@ -822,6 +834,81 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "redirect",
     owner: "routes/project.$projectId.environment.$environmentId.$page.tsx",
     destination: "/project/$projectId",
+  },
+  "/project/$projectId/environment/$environmentId/new/": {
+    kind: "render",
+    owner:
+      "routes/project.$projectId_.environment.$environmentId.new.index.tsx",
+    shape: "environment-new-service",
+    regions: ["page-header", "type-cards"],
+  },
+  "/project/$projectId/environment/$environmentId/$serviceTypeSlug/new": {
+    kind: "render",
+    owner:
+      "routes/project.$projectId_.environment.$environmentId.$serviceTypeSlug.new.tsx",
+    shape: "service-create",
+    regions: ["page-header", "service-form", "source-picker"],
+  },
+  "/project/$projectId/environment/$environmentId/new/$serviceTypeSlug": {
+    kind: "redirect",
+    owner:
+      "routes/project.$projectId_.environment.$environmentId.new.$serviceTypeSlug.tsx",
+    destination: "the type's create page in the environment, else its chooser",
+  },
+  "/project/$projectId/environment/$environmentId/new/database": {
+    kind: "render",
+    owner:
+      "routes/project.$projectId_.environment.$environmentId.new.database.tsx",
+    shape: "database-create",
+    regions: [
+      "database-form",
+      "page-header",
+      "name",
+      "project-environment",
+      "physical-names",
+      "version",
+      "plan-picker",
+      "storage",
+      "high-availability",
+      "public-access",
+      "actions",
+    ],
+  },
+  "/project/$projectId/environment/$environmentId/new/redis": {
+    kind: "render",
+    owner:
+      "routes/project.$projectId_.environment.$environmentId.new.redis.tsx",
+    shape: "keyvalue-create",
+    regions: [
+      "keyvalue-form",
+      "page-header",
+      "name",
+      "project-environment",
+      "memory-policy",
+      "persistence",
+      "plan-picker",
+      "public-access",
+      "actions",
+    ],
+  },
+  "/project/$projectId/environment/$environmentId/new/env-group": {
+    kind: "render",
+    owner:
+      "routes/project.$projectId_.environment.$environmentId.new.env-group.tsx",
+    shape: "env-group-create",
+    regions: [
+      "page-header",
+      "name",
+      "environment-variables",
+      "secret-files",
+      "submit",
+    ],
+  },
+  "/project/$projectId/environment/$environmentId/sandbox-group/new": {
+    kind: "redirect",
+    owner:
+      "routes/project.$projectId_.environment.$environmentId.sandbox-group.new.tsx",
+    destination: "/?new=sandbox-group&environmentId=<envId>",
   },
   "/services/$serviceId/disk": {
     kind: "render",
@@ -1104,11 +1191,6 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "redirect",
     owner: "routes/env-groups_.new.tsx",
     destination: "/new/env-group",
-  },
-  "/new/env-group": {
-    kind: "redirect",
-    owner: "routes/new.env-group.tsx",
-    destination: "/env-groups?new=env-group",
   },
   "/sandbox-group/$": {
     kind: "redirect",

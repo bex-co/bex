@@ -35,32 +35,6 @@ vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
     refetch: vi.fn(),
   }),
 }));
-const createDialog = vi.hoisted(() => vi.fn());
-vi.mock("@/features/env-groups/components/new-env-group-dialog", () => ({
-  NewEnvGroupDialog: (props: { initialEnvironmentId?: string }) => {
-    createDialog(props.initialEnvironmentId);
-    return <div role="dialog">create env group</div>;
-  },
-}));
-vi.mock("@/features/env-groups/hooks/use-env-group-scope-index", () => ({
-  useEnvGroupScopeIndex: () => ({
-    environments: [],
-    projects: [],
-    serviceEnvironmentById: new Map(),
-    loading: false,
-    ready: true,
-    error: undefined,
-    retry: vi.fn(),
-  }),
-}));
-vi.mock("@/features/services/hooks/use-services", () => ({
-  useServices: () => ({
-    services: [],
-    loading: false,
-    error: undefined,
-    refetch: vi.fn(async () => undefined),
-  }),
-}));
 vi.mock("@/features/projects/components/resource-table", () => ({
   ResourceTable: ({ rows }: { rows: Array<{ name: string }> }) => (
     <table>
@@ -114,7 +88,6 @@ beforeEach(() => {
   update.mockResolvedValue({ ok: true });
   groups.list = [];
   groups.loading = false;
-  createDialog.mockReset();
 });
 
 describe("environment settings sections (w1/m683)", () => {
@@ -271,11 +244,12 @@ describe("EnvironmentEnvGroupsCard (w1/m683)", () => {
     expect(screen.getByText("No environment groups found")).toBeInTheDocument();
   });
 
-  it("opens the create dialog with this environment chosen", async () => {
-    const user = userEvent.setup();
+  it("opens Render's New Environment Group page in this environment (w1/m684)", () => {
     render(<EnvironmentEnvGroupsCard environment={staging} />);
-    await user.click(screen.getByRole("button", { name: "New Env Group" }));
-    expect(createDialog).toHaveBeenCalledWith("evm-staging");
+    expect(screen.getByRole("link", { name: "New Env Group" })).toHaveAttribute(
+      "href",
+      "/project/prj-shop/environment/evm-staging/new/env-group",
+    );
   });
 
   it("disables New Env Group with the reason for a member who may not create here", () => {

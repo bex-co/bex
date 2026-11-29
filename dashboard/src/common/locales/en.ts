@@ -1125,6 +1125,11 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "That dialog's destructive button that leaves the page and drops the edits",
   },
+  "common.betaBadge": {
+    message: "Beta",
+    description:
+      "Badge beside Sandbox Group in the New menus and the service-type chooser (Render's Beta badge, w1/m684)",
+  },
 };
 
 export default enCommon;

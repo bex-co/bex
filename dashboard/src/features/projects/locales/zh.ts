@@ -110,10 +110,6 @@ const zhProjects: Record<string, TranslationEntry> = {
     message: "新建",
     description: "Button that opens the new-resource menu",
   },
-  "projects.newService": {
-    message: "新建服务",
-    description: "New-resource menu item that starts the service create wizard",
-  },
   "projects.newDatabase": {
     message: "新建数据库",
     description: "New-resource menu item that opens the database create dialog",
@@ -445,16 +441,6 @@ const zhProjects: Record<string, TranslationEntry> = {
     message: "升级即可使用无限个环境，以及 {plan} 套餐的全部功能。",
     description:
       "Body of the environments-per-project paywall; {plan} is the plan name (Render's words, w1/m682)",
-  },
-  "projects.environmentLimitUpgrade": {
-    message: "升级",
-    description:
-      "The environments paywall's button to Render's plan page (w3/m708)",
-  },
-  "projects.environmentLimitLearnMore": {
-    message: "了解更多",
-    description:
-      "The environments paywall's link to the projects and environments docs",
   },
 };
 

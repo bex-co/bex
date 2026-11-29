@@ -245,6 +245,18 @@ export function environmentsPerProjectLimit(
 }
 
 /**
+ * A plan's services per workspace (ADR030: 25 on Hobby, suspended ones
+ * included, unlimited from Pro), as `store.LimitsFor`'s `MaxServices` counts
+ * them; `null` when unlimited or while the plan is unknown, since the API
+ * enforces it either way.
+ */
+export function servicesPerWorkspaceLimit(
+  plan: string | null | undefined,
+): number | null {
+  return plan === "hobby" ? 25 : null;
+}
+
+/**
  * Whether a workspace plan may set inbound IP rules on services, static sites,
  * environments and the workspace itself (Render: Scale and Enterprise). An
  * unknown plan (still loading) is treated as allowed; the API enforces the

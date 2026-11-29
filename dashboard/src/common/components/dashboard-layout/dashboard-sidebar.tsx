@@ -12,6 +12,7 @@ import { SidebarNavGroups } from "./sidebar-nav-groups";
 import { NAV_GROUPS, visibleNavGroups } from "./dashboard-nav";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useRouterNavAvailable } from "./use-router-nav-available";
+import { isEnvironmentCreatePath } from "@/features/environments/lib/environment-create-paths";
 
 // Contextual rails are route-scoped; keep them out of the always-mounted chrome
 // chunk until the matching pathname/param is active (vercel bundle-dynamic /
@@ -60,7 +61,9 @@ export function DashboardSidebar() {
     [pathname],
   );
 
-  if (projectId) {
+  // An environment's create pages keep the create pages' own sidebar, as
+  // `/web/new` does (w1/m684).
+  if (projectId && !isEnvironmentCreatePath(pathname)) {
     return (
       <Suspense fallback={<SidebarShell />}>
         <ProjectSidebar projectId={projectId} />

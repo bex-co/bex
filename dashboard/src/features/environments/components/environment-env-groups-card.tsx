@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { Layers, Search } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -13,15 +13,13 @@ import { Input } from "@/common/components/ui/input";
 import { EnvGroupsTableSkeleton } from "@/features/environments/components/environment-settings-skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
-import { NewEnvGroupDialog } from "@/features/env-groups/components/new-env-group-dialog";
 import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
-import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import { NoMatchingResources } from "@/features/environments/components/no-matching-resources";
 import { ResourceTable } from "@/features/projects/components/resource-table";
 import { toEnvGroupRow } from "@/features/projects/hooks/use-grouped-resources";
 import { matchesResourceQuery } from "@/features/projects/lib/resource-filter";
-import { useServices } from "@/features/services/hooks/use-services";
+import { environmentCreateLink } from "@/features/environments/lib/environment-create-links";
 import type { RunServiceAction } from "@/features/services/hooks/use-service-lifecycle";
 
 const noop = () => undefined;
@@ -31,9 +29,9 @@ const noServiceAction: RunServiceAction = async () => ({ status: "error" });
 /**
  * Render's Environment Groups card (w1/m683): the environment's env groups in
  * a searchable table (Render's Env Groups columns without Environment), and
- * New Env Group, which opens the create dialog with this environment chosen
- * until w1/m684 brings Render's create page. A role that cannot create here
- * sees New Env Group disabled with the reason.
+ * New Env Group, which opens Render's New Environment Group page in this
+ * environment (w1/m684). A role that cannot create here sees New Env Group
+ * disabled with the reason.
  */
 export function EnvironmentEnvGroupsCard({
   environment,
@@ -43,10 +41,8 @@ export function EnvironmentEnvGroupsCard({
   createReason?: string;
 }) {
   const { t } = useTranslations();
-  const navigate = useNavigate();
-  const { groups, loading, error, refetch } = useEnvGroups({ poll: false });
+  const { groups, loading, error } = useEnvGroups({ poll: false });
   const [query, setQuery] = useState("");
-  const [creating, setCreating] = useState(false);
 
   const rows = useMemo(() => {
     const members = new Set(environment.envGroupIds);
@@ -62,15 +58,24 @@ export function EnvironmentEnvGroupsCard({
         <CardTitle>{t("environments.envGroupsCardTitle")}</CardTitle>
         <CardAction>
           <PermissionTooltip reason={createReason}>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={createReason !== undefined}
-              onClick={() => setCreating(true)}
-            >
-              <Layers />
-              {t("environments.envGroupsNew")}
-            </Button>
+            {createReason !== undefined ? (
+              <Button variant="outline" size="sm" disabled>
+                <Layers />
+                {t("environments.envGroupsNew")}
+              </Button>
+            ) : (
+              <Button asChild variant="outline" size="sm">
+                <Link
+                  {...environmentCreateLink("env-group", {
+                    projectId: environment.projectId,
+                    environmentId: environment.id,
+                  })}
+                >
+                  <Layers />
+                  {t("environments.envGroupsNew")}
+                </Link>
+              </Button>
+            )}
           </PermissionTooltip>
         </CardAction>
       </CardHeader>
@@ -112,62 +117,6 @@ export function EnvironmentEnvGroupsCard({
           <NoMatchingResources />
         )}
       </CardContent>
-      {creating ? (
-        <EnvGroupCreate
-          environmentId={environment.id}
-          onOpenChange={setCreating}
-          refetch={refetch}
-          onCreated={(groupId) =>
-            void navigate({ to: "/env-groups/$groupId", params: { groupId } })
-          }
-        />
-      ) : null}
     </Card>
-  );
-}
-
-/**
- * The create dialog with its scope index and service list, read only once
- * someone opens it, as the Env Groups page wires it.
- */
-function EnvGroupCreate({
-  environmentId,
-  onOpenChange,
-  refetch,
-  onCreated,
-}: {
-  environmentId: string;
-  onOpenChange: (open: boolean) => void;
-  refetch: () => Promise<unknown>;
-  onCreated: (groupId: string) => void;
-}) {
-  const scope = useEnvGroupScopeIndex();
-  const {
-    services,
-    loading: servicesLoading,
-    error: servicesError,
-    refetch: refetchServices,
-  } = useServices({ poll: false });
-  return (
-    <NewEnvGroupDialog
-      open
-      onOpenChange={onOpenChange}
-      refetch={refetch}
-      services={services}
-      servicesLoading={servicesLoading}
-      servicesError={servicesError}
-      environments={scope.environments}
-      projects={scope.projects}
-      serviceEnvironmentById={scope.serviceEnvironmentById}
-      initialEnvironmentId={environmentId}
-      scopeLoading={scope.loading}
-      scopeReady={scope.ready}
-      scopeError={scope.error}
-      onRetry={() => {
-        scope.retry();
-        void refetchServices().catch(() => undefined);
-      }}
-      onCreated={onCreated}
-    />
   );
 }

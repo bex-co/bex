@@ -52,7 +52,15 @@ import { ProjectEnvironmentSelector } from "@/features/environments/components/p
  * There is no version field, as Render's form has none: a new instance always
  * runs Valkey 8 (w4/743).
  */
-export function NewKeyValuePage() {
+export function NewKeyValuePage({
+  initialProjectId = null,
+  initialEnvironmentId = null,
+}: {
+  /** The project and environment an environment's create URL chooses
+   *  (`/project/<id>/environment/<envId>/…`, w1/m684). */
+  initialProjectId?: string | null;
+  initialEnvironmentId?: string | null;
+} = {}) {
   const { t } = useTranslations();
   const navigate = useNavigate();
   const {
@@ -72,8 +80,10 @@ export function NewKeyValuePage() {
   const [persistenceMode, setPersistenceMode] = useState<string>(
     PERSISTENCE_MODES[0],
   );
-  const [projectId, setProjectId] = useState<string | null>(null);
-  const [environmentId, setEnvironmentId] = useState<string | null>(null);
+  const [projectId, setProjectId] = useState<string | null>(initialProjectId);
+  const [environmentId, setEnvironmentId] = useState<string | null>(
+    initialEnvironmentId,
+  );
 
   const plan = planOverride ?? instanceTypes[0]?.id ?? "";
   const selectedPlan = instanceTypes.find((it) => it.id === plan);

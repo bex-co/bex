@@ -1,4 +1,5 @@
 import { canonicalEnvironmentLinkId } from "@/features/environments/lib/link-id";
+import { splitEnvironmentPath } from "@/features/environments/lib/environment-path";
 
 /** The five bex service types (Render's `web_service`/`private_service`/
  *  `background_worker`/`cron_job`/`static_site`). Single source of truth for the
@@ -29,12 +30,15 @@ export const SERVICE_TYPE_CREATE_PATHS = {
 
 export type ServiceCreatePath = (typeof SERVICE_TYPE_CREATE_PATHS)[ServiceType];
 
-/** The service type a create URL names, or null off those URLs. */
+/** The service type a create URL names, at its own path or under an
+ *  environment's (Render's `/project/<id>/environment/<envId>/web/new`,
+ *  w1/m684), or null off those URLs. */
 export function serviceTypeFromCreatePath(
   pathname: string,
 ): ServiceType | null {
+  const { path: createPath } = splitEnvironmentPath(pathname);
   const entry = Object.entries(SERVICE_TYPE_CREATE_PATHS).find(
-    ([, path]) => path === pathname,
+    ([, path]) => path === createPath,
   );
   return entry ? (entry[0] as ServiceType) : null;
 }

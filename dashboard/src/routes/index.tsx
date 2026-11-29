@@ -56,6 +56,7 @@ import { useWorkspaceMoveTargets } from "@/features/projects/hooks/use-workspace
 import type { ResourceRow } from "@/features/projects/types";
 import { NewProjectDialog } from "@/features/projects/components/new-project-dialog";
 import { NewSandboxGroupDialog } from "@/features/sandbox-groups/components/new-sandbox-group-dialog";
+import { canonicalEnvironmentLinkId } from "@/features/environments/lib/link-id";
 import { ProjectCard } from "@/features/projects/components/project-card";
 import { NewProjectCard } from "@/features/projects/components/new-project-card";
 import {
@@ -139,14 +140,26 @@ export const Route = createFileRoute("/")({
   // (`/new/project`) can alias onto it; `?new=database` is kept only to
   // redirect (above).
   // Optional key, same rationale as workspace.settings' validateSearch.
+  // `environmentId` chooses the New Sandbox Group dialog's environment, as
+  // Render's `/project/<id>/environment/<envId>/sandbox-group/new` does
+  // (w1/m684); it means nothing to any other dialog.
   validateSearch: (
     search: Record<string, unknown>,
-  ): { new?: CreateDialogKind | typeof LEGACY_DATABASE_CREATE } => ({
+  ): {
+    new?: CreateDialogKind | typeof LEGACY_DATABASE_CREATE;
+    environmentId?: string;
+  } => ({
     new:
       search.new === LEGACY_DATABASE_CREATE ||
       search.new === "project" ||
       search.new === "sandbox-group"
         ? search.new
+        : undefined,
+    environmentId:
+      search.new === "sandbox-group" &&
+      typeof search.environmentId === "string" &&
+      search.environmentId
+        ? canonicalEnvironmentLinkId(search.environmentId)
         : undefined,
   }),
   head: ({ match }) => {
@@ -195,7 +208,7 @@ export function HomePage() {
   // The URL owns which create dialog is open (`?new=…`), so Render's New-menu
   // aliases land directly in the dialog; `replace` keeps open/close out of the
   // back-button history.
-  const { new: newParam } = Route.useSearch();
+  const { new: newParam, environmentId: newEnvironmentId } = Route.useSearch();
   const routeNavigate = Route.useNavigate();
   const newProjectOpen = newParam === "project";
   const newSandboxGroupOpen = newParam === "sandbox-group";
@@ -392,6 +405,7 @@ export function HomePage() {
       <NewSandboxGroupDialog
         open={newSandboxGroupOpen}
         onOpenChange={setNewSandboxGroupOpen}
+        initialEnvironmentId={newEnvironmentId}
       />
     </DashboardLayout>
   );

@@ -7,6 +7,7 @@ import {
   Plus,
   Webhook,
 } from "lucide-react";
+import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import {
   DropdownMenu,
@@ -67,6 +68,10 @@ export function NewResourceMenu() {
           <Link to="/" search={{ new: "sandbox-group" }}>
             <Boxes />
             {t("common.createTypeSandboxGroup")}
+            {/* Render's Beta badge on Sandbox Group (w1/m684). */}
+            <Badge variant="secondary" className="ml-auto">
+              {t("common.betaBadge")}
+            </Badge>
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>

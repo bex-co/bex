@@ -1390,6 +1390,16 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Render's plan rule on its plan page (w3/m708): line under planBlockerOtherTitle; {plan} is the plan's name",
   },
+  "workspaces.paywallUpgrade": {
+    message: "アップグレード",
+    description:
+      "A plan paywall's button to the workspace's change-plan dialog (Render's words; environments per project, services per workspace)",
+  },
+  "workspaces.paywallLearnMore": {
+    message: "詳細を見る",
+    description:
+      "A plan paywall's link to the docs on the limit (Render's words)",
+  },
 };
 
 export default jaWorkspaces;

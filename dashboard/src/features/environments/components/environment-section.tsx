@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowRightLeft, LockKeyhole, Plus, Settings2 } from "lucide-react";
+import { ArrowRightLeft, LockKeyhole, Plus } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { UnreadResourcesNotice } from "@/features/environments/components/unread-resources-notice";
@@ -27,6 +27,7 @@ import type { EnvironmentView } from "@/features/environments/hooks/use-environm
 import { ManageResourcesDialog } from "@/features/environments/components/manage-resources-dialog";
 import { EnvironmentMenu } from "@/features/environments/components/environment-menu";
 import { exportableResources } from "@/features/blueprints/lib/blueprint-export";
+import { EnvironmentNewMenu } from "@/features/environments/components/environment-new-menu";
 import { NoMatchingResources } from "@/features/environments/components/no-matching-resources";
 import { EnvironmentSectionHeader } from "@/features/environments/components/environment-section-header";
 import type { ServiceView } from "@/features/services/types";
@@ -56,6 +57,13 @@ import { useProtectedPlacement } from "@/features/environments/hooks/use-protect
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { cn } from "@/common/lib/utils/utils";
+import {
+  PLACEHOLDER_SENTINEL,
+  aroundPlaceholder,
+} from "@/common/lib/i18n-placeholder";
+import { environmentCreateLink } from "@/features/environments/lib/environment-create-links";
+import { useWorkspace } from "@/features/workspaces/context";
+import { servicesPerWorkspaceLimit } from "@/features/workspaces/types";
 
 export interface EnvironmentSectionProps {
   environment: EnvironmentView;
@@ -95,10 +103,10 @@ export interface EnvironmentSectionProps {
  * icon and "Protected environment"), the counted All / Services / Env Groups
  * switcher it remembers, its own search, the table of its services, Postgres,
  * Key Value and sandbox groups, the table of its env groups, and Render's
- * empty state. The right of the switcher row holds Render's ••• menu (w1/m683)
- * after bex's New Service and Manage resources, which stay until w1/m684 and
- * w1/m685 bring Render's New menu and Move Services modal
- * (docs/ADR032-environments.md).
+ * empty state. The right of the switcher row holds Render's ••• menu
+ * (w1/m683), and Render's New row under the resource table opens its New menu
+ * (w1/m684), whose Move existing services opens Manage resources until
+ * w1/m685 brings Render's Move Services modal (docs/ADR032-environments.md).
  */
 export function EnvironmentSection({
   environment,
@@ -211,6 +219,14 @@ export function EnvironmentSection({
   const createReasonKey = capabilities.reasonKey("can_create");
   const placeReason =
     (createReasonKey ? t(createReasonKey) : undefined) ?? placementReason;
+  // Render's New row is there only for a member who may create here; the
+  // plan's services per workspace turn it into Render's paywall.
+  const { currentWorkspace } = useWorkspace();
+  const serviceLimit = servicesPerWorkspaceLimit(currentWorkspace?.plan);
+  const scope = {
+    projectId: environment.projectId,
+    environmentId: environment.id,
+  };
   // Render's empty state offers moving only when the workspace has something
   // to move.
   const workspaceHasResources =
@@ -296,45 +312,10 @@ export function EnvironmentSection({
           />
         }
         actions={
-          <>
-            <PermissionTooltip reason={placeReason}>
-              {placeReason !== undefined ? (
-                <Button variant="outline" size="sm" disabled>
-                  <Plus />
-                  {t("projects.newService")}
-                </Button>
-              ) : (
-                <Button asChild variant="outline" size="sm">
-                  <Link
-                    to="/web/new"
-                    search={{
-                      projectId: environment.projectId,
-                      environmentId: environment.id,
-                    }}
-                  >
-                    <Plus />
-                    {t("projects.newService")}
-                  </Link>
-                </Button>
-              )}
-            </PermissionTooltip>
-            <PermissionTooltip reason={placementReason}>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={placementReason !== undefined}
-                onClick={() => setAssignOpen(true)}
-              >
-                <Settings2 />
-                {t("environments.manageButton")}
-              </Button>
-            </PermissionTooltip>
-            <EnvironmentMenu
-              environment={environment}
-              projectName={projectName}
-              exportResources={environmentExport}
-            />
-          </>
+          <EnvironmentMenu
+            environment={environment}
+            projectName={projectName}
+          />
         }
       />
       <EnvironmentResourceSearch
@@ -353,21 +334,37 @@ export function EnvironmentSection({
               onMove={() => setAssignOpen(true)}
             />
           )
-        ) : visibleResources.length > 0 ? (
+        ) : (
           <div className="space-y-3">
-            {toolbar}
-            <ResourceTable
-              rows={visibleResources}
-              projectMetadata
-              {...tableProps}
-            />
+            {visibleResources.length > 0 ? (
+              <>
+                {toolbar}
+                <ResourceTable
+                  rows={visibleResources}
+                  projectMetadata
+                  {...tableProps}
+                />
+              </>
+            ) : null}
+            {createReasonKey === undefined ? (
+              <EnvironmentNewMenu
+                scope={scope}
+                restrictedReason={placementReason}
+                serviceCount={services.length}
+                serviceLimit={serviceLimit}
+                blueprintExport={{
+                  resources: environmentExport,
+                  projectName,
+                  environmentName: environment.name,
+                }}
+                onMove={() => setAssignOpen(true)}
+              />
+            ) : null}
           </div>
-        ) : null
+        )
       ) : null}
       {filter === "envgroups" && groupRows.length === 0 && !groupsUnknown ? (
-        <p className="py-6 text-center text-sm text-muted-foreground">
-          {t("environments.noEnvGroups")}
-        </p>
+        <NoEnvGroups environment={environment} reason={placeReason} />
       ) : null}
       {showGroups && visibleGroups.length > 0 ? (
         <div className="space-y-3">
@@ -395,7 +392,8 @@ export function EnvironmentSection({
  * Render's empty environment (w1/m682): "<env> is empty", a sentence that
  * offers moving only when the workspace has something to move, and Create new
  * service and Move existing services, disabled with the reason for a role
- * that cannot place a resource here. Move opens Manage resources until
+ * that cannot place a resource here. Create opens Render's service-type
+ * chooser in this environment (w1/m684); Move opens Manage resources until
  * w1/m685 brings Render's Move Services modal.
  */
 function EnvironmentEmptyState({
@@ -434,8 +432,8 @@ function EnvironmentEmptyState({
           ) : (
             <Button asChild size="sm">
               <Link
-                to="/web/new"
-                search={{
+                to="/project/$projectId/environment/$environmentId/new"
+                params={{
                   projectId: environment.projectId,
                   environmentId: environment.id,
                 }}
@@ -460,6 +458,63 @@ function EnvironmentEmptyState({
           </PermissionTooltip>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Render's Env Groups view of an environment with none (w1/m684): "This
+ * environment has no env groups.", what an env group is, within this
+ * environment, and New Environment Group, which opens Render's page in it,
+ * disabled with the reason for a role that cannot create here.
+ */
+function NoEnvGroups({
+  environment,
+  reason,
+}: {
+  environment: EnvironmentView;
+  reason: string | undefined;
+}) {
+  const { t } = useTranslations();
+  const [before, after] = aroundPlaceholder(
+    t("environments.noEnvGroupsBody", { name: PLACEHOLDER_SENTINEL }),
+  );
+  const label = (
+    <>
+      <Plus />
+      {t("envGroups.newButton")}
+    </>
+  );
+  return (
+    <div className="space-y-4 rounded-lg border border-dashed px-6 py-10 text-center">
+      <div className="space-y-1">
+        <h3 className="font-semibold">{t("environments.noEnvGroups")}</h3>
+        <p className="text-sm text-muted-foreground">
+          {before}
+          <strong className="font-medium text-foreground">
+            {environment.name}
+          </strong>
+          {after}
+        </p>
+      </div>
+      <PermissionTooltip reason={reason}>
+        {reason !== undefined ? (
+          <Button variant="outline" size="sm" disabled>
+            {label}
+          </Button>
+        ) : (
+          <Button asChild variant="outline" size="sm">
+            <Link
+              {...environmentCreateLink("env-group", {
+                projectId: environment.projectId,
+                environmentId: environment.id,
+              })}
+            >
+              {label}
+            </Link>
+          </Button>
+        )}
+      </PermissionTooltip>
     </div>
   );
 }

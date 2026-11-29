@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { EnvGroupsTable } from "@/features/env-groups/components/env-groups-table";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, redirect } from "@tanstack/react-router";
 import {
   EnvGroupsContentSkeleton,
   EnvGroupsListPageSkeleton,
@@ -16,17 +16,14 @@ import { prefetchInParallel } from "@/common/lib/prefetch";
 import {
   EnvGroupsDocument,
   EnvGroupScopeIndexDocument,
-  ServicesDocument,
 } from "@/graphql/definitions";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
-import { NewEnvGroupDialog } from "@/features/env-groups/components/new-env-group-dialog";
 import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
-import { useServices } from "@/features/services/hooks/use-services";
 import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
@@ -34,9 +31,14 @@ export const Route = createFileRoute("/env-groups")({
   staticData: { chrome: true },
   component: EnvGroupsPage,
   pendingComponent: EnvGroupsListPageSkeleton,
-  beforeLoad: requireAuth(),
-  // Warm the list + the scope index + services the create dialog needs so
-  // hover-intent navigation skips the post-click skeleton waterfall.
+  beforeLoad: (ctx) => {
+    // The dialog this query opened is Render's page now (w1/m684); the page
+    // signs in the same way.
+    if (ctx.search.new) throw redirect({ to: "/new/env-group", replace: true });
+    requireAuth()(ctx);
+  },
+  // Warm the list + the scope index (the Environment column) so hover-intent
+  // navigation skips the post-click skeleton waterfall.
   loader: ({ context, cause }) => {
     const ownerId = context.workspaceId;
     if (ownerId == null) return;
@@ -51,13 +53,6 @@ export const Route = createFileRoute("/env-groups")({
         }),
       () =>
         context.client.query({
-          query: ServicesDocument,
-          variables: { ownerId },
-          fetchPolicy,
-          errorPolicy: "all",
-        }),
-      () =>
-        context.client.query({
           query: EnvGroupScopeIndexDocument,
           variables: { ownerId },
           fetchPolicy,
@@ -65,9 +60,8 @@ export const Route = createFileRoute("/env-groups")({
         }),
     ]);
   },
-  // `?new=env-group` opens New Environment Group: the URL owns the dialog, so
-  // Render's `/new/env-group` lands in it (w3/m705; the `?new=` idiom of
-  // routes/index.tsx).
+  // `?new=env-group` opened the create dialog (w3/m705); it is read only to
+  // redirect a saved link to the page (above).
   validateSearch: (search: Record<string, unknown>): { new?: "env-group" } => ({
     new: search.new === "env-group" ? "env-group" : undefined,
   }),
@@ -77,26 +71,8 @@ export const Route = createFileRoute("/env-groups")({
 export function EnvGroupsPage() {
   const hydrated = useIsHydrated();
   const { t } = useTranslations();
-  // The header button and the empty state both open the one create dialog,
-  // whose open state the URL owns (`?new=env-group`); `replace` keeps opening
-  // and closing it out of the back-button history.
-  const { new: newParam } = Route.useSearch();
-  const routeNavigate = Route.useNavigate();
-  const createOpen = newParam === "env-group";
-  const setCreateOpen = (open: boolean) =>
-    void routeNavigate({
-      search: open ? { new: "env-group" } : {},
-      replace: true,
-    });
   const { currentWorkspaceId } = useWorkspace();
-  const navigate = useNavigate();
-  const { groups, loading, error, refetch } = useEnvGroups();
-  const {
-    services,
-    loading: servicesLoading,
-    error: servicesError,
-    refetch: refetchServices,
-  } = useServices();
+  const { groups, loading, error } = useEnvGroups();
   const scope = useEnvGroupScopeIndex();
   const [searchState, setSearchState] = useState({
     workspaceId: currentWorkspaceId,
@@ -122,40 +98,10 @@ export function EnvGroupsPage() {
           <PageHeader
             title={t("envGroups.pageTitle")}
             description={t("envGroups.pageDescription")}
-            actions={
-              <Button size="sm" onClick={() => setCreateOpen(true)}>
-                <Plus />
-                {t("envGroups.newButton")}
-              </Button>
-            }
+            actions={<NewEnvGroupButton />}
           />
         }
       >
-        <NewEnvGroupDialog
-          key={currentWorkspaceId}
-          open={createOpen}
-          onOpenChange={setCreateOpen}
-          refetch={refetch}
-          services={services}
-          servicesLoading={servicesLoading}
-          servicesError={servicesError}
-          environments={scope.environments}
-          projects={scope.projects}
-          serviceEnvironmentById={scope.serviceEnvironmentById}
-          scopeLoading={scope.loading}
-          scopeReady={scope.ready}
-          scopeError={scope.error}
-          onRetry={() => {
-            scope.retry();
-            void refetchServices().catch(() => undefined);
-          }}
-          onCreated={(groupId) =>
-            void navigate({
-              to: "/env-groups/$groupId",
-              params: { groupId },
-            })
-          }
-        />
         {errorKind && groups.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-12 text-center">
             <AlertTriangle className="size-8 text-destructive" />
@@ -173,14 +119,7 @@ export function EnvGroupsPage() {
             <p className="max-w-md text-sm text-muted-foreground">
               {t("envGroups.emptyBody")}
             </p>
-            <Button
-              size="sm"
-              className="mt-2"
-              onClick={() => setCreateOpen(true)}
-            >
-              <Plus />
-              {t("envGroups.newButton")}
-            </Button>
+            <NewEnvGroupButton className="mt-2" />
           </div>
         ) : (
           <div className="space-y-4">
@@ -228,5 +167,18 @@ export function EnvGroupsPage() {
         )}
       </PageFrame>
     </DashboardLayout>
+  );
+}
+
+/** Render's New Environment Group, to its page (`/new/env-group`, w1/m684). */
+function NewEnvGroupButton({ className }: { className?: string }) {
+  const { t } = useTranslations();
+  return (
+    <Button asChild size="sm" className={className}>
+      <Link to="/new/env-group">
+        <Plus />
+        {t("envGroups.newButton")}
+      </Link>
+    </Button>
   );
 }

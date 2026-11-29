@@ -64,8 +64,15 @@ Read in full for w1/m683 (2026-11-27) from the same bundle: the menu in the `Pro
 
 ## For w1/m684: the New menu and the environment create URLs
 
-- The menu (`Add services to environment` when unlabelled, `New` on the trailing row) lists the create types under a `Create new` header, then `Env Group` (to `…/environment/<envId>/new/env-group`), `Move existing services` and, when the environment holds resources, `Generate Blueprint` (navigating with `source: "project environment menu"`). Without `moveEnvironmentResources` each item is disabled with a `Protected` icon. At the plan's service limit the menu sits behind the paywall `Create more services with a Pro plan`.
-- Routes in the entry chunk: `/project/:projId/environment/:envId/new`, `…/new/:serviceTypeSlug`, `…/:serviceTypeSlug/new` and `…/new/env-group`.
+Re-read for w1/m684 (2026-11-27) from the same bundle.
+
+- **One trigger.** The `Project` chunk draws the menu once: a full-width, 48px `New` row under the resource table, only while the environment has resources and the caller has `createEnvironmentResource`. `Add services to environment` is the component's default label, which that one call replaces, so **no Render page shows it**. The switcher row holds only the static-IP link and the ••• menu. An empty environment has its empty state instead of the row.
+- **Items**, under one `Create new` header: Static Site, Web Service, Private Service, Workflow, Sandbox Group (Beta), Background Worker, Cron Job, Postgres, Key Value and `Env Group`. The environment menu drops the create list's own dividers; the one divider follows Env Group. Then `Move existing services` and, when the environment holds a service, datastore or workflow, `Generate Blueprint` (navigating with `source: "project environment menu"`).
+- **Gates.** Without `moveEnvironmentResources` the create and move items are disabled with a `Protected` icon; Generate Blueprint follows `createBlueprint`. At the plan's service limit the row is disabled with a `<limit>/<limit>` badge and opens the paywall `Create more services with a Pro plan`, `Upgrade to create unlimited services and all Professional plan features.`, with Upgrade and Learn more.
+- **No env groups.** The Env Groups view's `This environment has no env groups.` has the body `Environment groups are collections of environment variables and secret files that you can share across multiple services within <env>.` and a `New Environment Group` button.
+- **The chooser** (`…/environment/<envId>/new`, `NewResource`), titled `Add new service / <project> / <env>`: `Create a new Service`, whose last word becomes the type under the pointer, `Select the type of service you'd like to create`, and one card per type with its icon, name, description and a link such as `New Static Site`. `/new` is the same page outside an environment.
+- **New Environment Group** (`NewEnvGroup`): Group Name, Environment Variables with one empty row, Secret Files and `Create Environment Group`; no environment or service picker. From an environment it creates the group there and goes to the environment's URL; from `/new/env-group` it creates a workspace group and goes to `/env-groups`. A project or environment it cannot read goes to `/`.
+- **Routes** in the entry chunk, after `/project/:projId/environment/:envId`: `/new`, `/:serviceTypeSlug/new`, `/new/database`, `/new/redis`, `/new/env-group`, `/sandbox-group/new` and `/select-repo`. `/new/:serviceTypeSlug` is only a breadcrumb pattern. An aliased or unknown slug goes to the create page **outside** the environment (`/new/database`, `/new`).
 
 ## For w1/m685: the Move Services modal
 
@@ -77,7 +84,7 @@ Read in full for w1/m683 (2026-11-27) from the same bundle: the menu in the `Pro
 The dashboard's project page draws this page, with these differences:
 
 - **Unassigned.** bex keeps resources that are in a project but in no environment (Render requires an environment). They have a section of their own after the environments, `Unassigned`, while it has rows or a resource list failed to load, so none becomes unreachable. An old `?env=unassigned` link lands on it.
-- **Interim actions.** Until w1/m684, the switcher row's right holds bex's New Service link and Manage resources before Render's ••• menu (w1/m683), instead of Render's trailing New row; Move existing services opens Manage resources until w1/m685.
+- **Move existing services** opens bex's Manage resources until w1/m685, from the New menu and from the empty state.
 - **Selection.** bex's env groups table keeps row selection, so an env group still moves with the section's Move toolbar (w4/564).
 - **Plan.** bex's environment limit is Hobby's two (ADR030); the paywall's Upgrade opens Render's plan page on Pro, `/billing/update-plan?plan=professional&next=<page>` (w3/m708), and Learn more opens bex's projects and environments docs.
 - **Old links.** `?env=<id>` redirects to the environment's URL, and `?q=` and `?kind=` are dropped.
@@ -89,6 +96,17 @@ The section's ••• menu and `/project/<id>/environment/<envId>/settings` ar
 - **Who sees what.** Render's permission levels become bex roles: Permissions, Connections and Networking (and the menu's toggle) show only to an Admin, the one role bex-api lets change them; Name and the delete card follow `can_create`, and deleting a protected, isolated or IP-restricted environment needs an Admin.
 - **Plans.** Isolation is Pro and higher and inbound IP rules Scale and higher (ADR030); an already isolated environment can always turn it off, and below Scale the rules stay listed with Render's reset to allow all. Protection has no plan gate on bex (w1/180).
 - **No Dedicated IPs card**: dedicated IPs are a recorded non-goal.
-- **New Env Group** opens the create dialog with the environment chosen, until w1/m684 brings Render's create page.
 - **Delete.** The dialog adds that the environment's env groups are kept (bex detaches them). bex-api does not refuse deleting a project's last environment; the dashboard does (w1/181).
 - **Other environment pages**: one path segment, as Render's `:environmentPage`; a deeper path gets the not-found page.
+
+## What bex does (w1/m684)
+
+The New row and its menu, the create URLs, the chooser and the New Environment Group page are Render's, as read above, with these differences:
+
+- **Reasons.** A non-Admin in a protected environment reads the reason under the menu's `Create new` header, beside Render's protected icons. A Viewer has no New row, as on Render.
+- **No Workflow** (a non-goal), and Sandbox Group is in every workspace's menu, where Render's is behind its `sandboxes` flag.
+- **Sandbox Group** opens bex's New Sandbox Group dialog on the Overview with the environment chosen (Render's page is w3/156).
+- **Slugs keep the environment.** `…/postgres/new` opens Postgres in the environment and an unknown slug the environment's chooser, where Render leaves the environment for both; `…/new/<type>`, a pattern with no page on Render, opens that type's. An environment the project does not have lands on the project's page.
+- **The chooser is only inside an environment**: `/new` still opens New Web Service (w3/154). Its links read as the create pages' headings (`New Background Worker`, `New Key Value`; Render's `New Worker`, `New Key Value Instance`).
+- **The paywall** counts the workspace's listed services against Hobby's 25 (ADR030), names bex's Pro plan, and its Learn more opens bex's pricing page.
+- **Env groups.** The page keeps bex's Generate, `.env` import and row editors. A service's Environment page keeps its quick-create dialog, which links the new group to that service; the list and the environment settings page use the page. A `?new=env-group` link to the list (w3/m705) redirects to it.

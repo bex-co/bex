@@ -53,7 +53,6 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Settings2,
   Webhook,
 } from "lucide-react";
 import { PushNotificationEvent } from "@/graphql/definitions";
@@ -1875,46 +1874,28 @@ export function ProjectOverviewPageSkeleton() {
 /**
  * An environment section while its environment loads (w4/715, w1/m682): the
  * ready section's own header (`EnvironmentSectionHeader`: the 28px name line,
- * then the three switcher pills with New Service, Manage resources and the
- * kebab at their ready boxes, which wrap under the pills where the ready row
- * does at 390px), the full-width search box, then the selection toolbar and
- * rows. So the toolbar starts at the same y pending and ready, at 1440px and
- * at 390px.
+ * then the three switcher pills with the ••• menu at its ready box), the
+ * full-width search box, then the selection toolbar, the rows and Render's
+ * New row under them (w1/m684). So the toolbar starts at the same y pending
+ * and ready, at 1440px and at 390px.
  */
 export function ProjectEnvironmentSectionSkeleton() {
-  const { t } = useTranslations();
   return (
     <div data-skeleton-item="environment-section" className="space-y-4">
       <EnvironmentSectionHeader
         titleAs="div"
         title={<Skeleton className="h-5 w-32" />}
         switcher={<EnvironmentResourceSwitcherSkeleton />}
-        actions={
-          <>
-            <ReservedButton
-              variant="outline"
-              size="sm"
-              className={TOUCH_TARGET_HEIGHT}
-            >
-              <Plus />
-              {t("projects.newService")}
-            </ReservedButton>
-            <ReservedButton
-              variant="outline"
-              size="sm"
-              className={TOUCH_TARGET_HEIGHT}
-            >
-              <Settings2 />
-              {t("environments.manageButton")}
-            </ReservedButton>
-            <Skeleton className={cn("size-8", TOUCH_TARGET_SIZE)} />
-          </>
-        }
+        actions={<Skeleton className={cn("size-8", TOUCH_TARGET_SIZE)} />}
       />
       <EnvironmentResourceSearchSkeleton />
       <div className="space-y-3">
         <SelectionToolbarSkeleton touch />
         <TableRowsSkeleton rows={3} columns={5} />
+        {/* Render's New row under the table (w1/m684), at its ready box. */}
+        <div className="flex h-12 items-center border-t px-2">
+          <Skeleton className="h-4 w-14" />
+        </div>
       </div>
     </div>
   );
@@ -2222,21 +2203,37 @@ export function KeyValueCreatePageSkeleton() {
     >
       <Region name="keyvalue-form" className="space-y-8">
         <Region name="name">
-          <CreateFieldSkeleton />
+          <CreateFieldSkeleton
+            label={t("keyvalue.fieldName")}
+            description={t("keyvalue.fieldNameDescription")}
+          />
         </Region>
         <Region name="project-environment">
-          <CreateFieldSkeleton>
+          <CreateFieldSkeleton
+            label={t("environments.assignmentTitle")}
+            description={t("environments.assignmentDescription")}
+            optional
+          >
             <ProjectSelectsSkeleton />
           </CreateFieldSkeleton>
         </Region>
         <Region name="memory-policy">
-          <CreateFieldSkeleton />
+          <CreateFieldSkeleton
+            label={t("keyvalue.fieldMaxmemoryPolicy")}
+            description={t("keyvalue.fieldMaxmemoryPolicyHint")}
+          />
         </Region>
         <Region name="persistence">
-          <CreateFieldSkeleton />
+          <CreateFieldSkeleton
+            label={t("keyvalue.fieldPersistenceMode")}
+            description={t("keyvalue.fieldPersistenceModeHint")}
+          />
         </Region>
         <Region name="plan-picker">
-          <CreateFieldSkeleton>
+          <CreateFieldSkeleton
+            label={t("keyvalue.fieldPlan")}
+            description={t("keyvalue.fieldPlanDescription")}
+          >
             <PlanTierSlots
               count={KEY_VALUE_PLAN_SLOTS}
               connections
@@ -2245,7 +2242,10 @@ export function KeyValueCreatePageSkeleton() {
           </CreateFieldSkeleton>
         </Region>
         <Region name="public-access">
-          <CreateFieldSkeleton>
+          <CreateFieldSkeleton
+            label={t("keyvalue.fieldPublic")}
+            description={t("keyvalue.fieldPublicHint")}
+          >
             <SwitchSkeleton />
           </CreateFieldSkeleton>
         </Region>
@@ -2277,22 +2277,43 @@ export function DatabaseCreatePageSkeleton() {
     >
       <Region name="database-form" className="space-y-8">
         <Region name="name">
-          <CreateFieldSkeleton />
+          <CreateFieldSkeleton
+            label={t("databases.fieldName")}
+            description={t("databases.fieldNameDescription")}
+          />
         </Region>
         <Region name="project-environment">
-          <CreateFieldSkeleton>
+          <CreateFieldSkeleton
+            label={t("environments.assignmentTitle")}
+            description={t("environments.assignmentDescription")}
+            optional
+          >
             <ProjectSelectsSkeleton />
           </CreateFieldSkeleton>
         </Region>
         <Region name="physical-names" className="space-y-8">
-          <CreateFieldSkeleton descriptionLines={2} />
-          <CreateFieldSkeleton descriptionLines={2} />
+          <CreateFieldSkeleton
+            label={t("databases.fieldDatabaseName")}
+            description={t("databases.fieldDatabaseNameDescription")}
+            optional
+          />
+          <CreateFieldSkeleton
+            label={t("databases.fieldDatabaseUser")}
+            description={t("databases.fieldDatabaseUserDescription")}
+            optional
+          />
         </Region>
         <Region name="version">
-          <CreateFieldSkeleton descriptionLines={0} />
+          <CreateFieldSkeleton
+            label={t("databases.fieldVersion")}
+            description={t("databases.fieldVersionDescription")}
+          />
         </Region>
         <Region name="plan-picker">
-          <CreateFieldSkeleton descriptionLines={2}>
+          <CreateFieldSkeleton
+            label={t("databases.fieldPlan")}
+            description={t("databases.fieldPlanDescription")}
+          >
             <PlanTierSlots
               count={POSTGRES_PLAN_SLOTS}
               collapsedCount={CREATE_PLAN_ROWS}
@@ -2300,17 +2321,30 @@ export function DatabaseCreatePageSkeleton() {
           </CreateFieldSkeleton>
         </Region>
         <Region name="storage">
-          <CreateFieldSkeleton descriptionLines={2}>
+          <CreateFieldSkeleton
+            label={t("databases.fieldDisk")}
+            description={t("databases.fieldDiskDescription")}
+          >
             <Skeleton className="h-11 w-40 rounded-md sm:h-9" />
           </CreateFieldSkeleton>
         </Region>
         <Region name="high-availability">
-          <CreateFieldSkeleton descriptionLines={2}>
+          <CreateFieldSkeleton
+            label={t("databases.fieldHighAvailability")}
+            description={t("databases.fieldHighAvailabilityHint")}
+          >
             <SwitchSkeleton />
+            {/* The plan decides whether a reason follows: hold its line, as the form does until the catalog loads. */}
+            <span aria-hidden className="flex h-5 items-center">
+              <Skeleton className="h-3.5 w-3/4" />
+            </span>
           </CreateFieldSkeleton>
         </Region>
         <Region name="public-access">
-          <CreateFieldSkeleton descriptionLines={2}>
+          <CreateFieldSkeleton
+            label={t("databases.fieldPublic")}
+            description={t("databases.fieldPublicHint")}
+          >
             <SwitchSkeleton />
           </CreateFieldSkeleton>
         </Region>

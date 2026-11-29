@@ -239,6 +239,8 @@ const ZH_SAME_AS_EN = new Set<string>([
   "usage.billingMode",
   "agentSessions.agent.muse",
   "agentSessions.agent.deepseek",
+  // The service-type chooser's Key Value card (w1/m684).
+  "environments.chooserCard.keyvalue.title",
   // Example commands in input placeholders.
   "services.buildCommandPlaceholder",
   "services.createFieldCommandPlaceholder",
@@ -399,6 +401,13 @@ const SAME_AS_EN = new Set<string>([
   "services.typeCron",
   "services.typeStatic",
   "services.staticTitle",
+  // The chooser's cards name the service types in English, as the type
+  // labels above do (w1/m684).
+  "environments.chooserCard.static_site.title",
+  "environments.chooserCard.web_service.title",
+  "environments.chooserCard.private_service.title",
+  "environments.chooserCard.background_worker.title",
+  "environments.chooserCard.cron_job.title",
   // Feature names.
   "deploys.triggerDeployHook",
   "services.deployHookTitle",

@@ -23,7 +23,7 @@ beforeEach(() => {
   gates.router = false;
 });
 
-function renderAt(pathname: string, defaultOpen = true) {
+function renderAt(pathname: string, defaultOpen = true, href = pathname) {
   const rootRoute = createRootRoute();
   const route = createRoute({
     getParentRoute: () => rootRoute,
@@ -36,7 +36,7 @@ function renderAt(pathname: string, defaultOpen = true) {
   });
   const router = createRouter({
     routeTree: rootRoute.addChildren([route]),
-    history: createMemoryHistory({ initialEntries: [pathname] }),
+    history: createMemoryHistory({ initialEntries: [href] }),
     context: { client: {} as never, session: null },
   });
   return render(<RouterProvider router={router} />);
@@ -66,6 +66,24 @@ describe("DashboardSidebar (w1/m45 — Render's nav grouping)", () => {
     ] as const) {
       expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
     }
+  });
+
+  // An environment's create pages keep the create pages' own sidebar, as
+  // `/web/new` does, not the project's (w1/m684).
+  it.each([
+    "/project/$projectId/environment/$environmentId/new",
+    "/project/$projectId/environment/$environmentId/$serviceTypeSlug/new",
+    "/project/$projectId/environment/$environmentId/new/env-group",
+  ])("keeps the workspace's groups on %s", async (path) => {
+    renderAt(
+      path,
+      true,
+      path
+        .replace("$projectId", "prj-1")
+        .replace("$environmentId", "evm-1")
+        .replace("$serviceTypeSlug", "web"),
+    );
+    expect(await screen.findByText("Integrations")).toBeInTheDocument();
   });
 
   it("groups Webhooks/Notifications under Integrations and Billing/Settings under Workspace", async () => {

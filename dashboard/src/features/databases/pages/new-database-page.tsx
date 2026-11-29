@@ -57,7 +57,15 @@ const VERSION_DEFAULT = "default";
  * endpoint) toggle. The deferred axes (region, Datadog, storage autoscaling at
  * create) are omitted, not faked.
  */
-export function NewDatabasePage() {
+export function NewDatabasePage({
+  initialProjectId = null,
+  initialEnvironmentId = null,
+}: {
+  /** The project and environment an environment's create URL chooses
+   *  (`/project/<id>/environment/<envId>/…`, w1/m684). */
+  initialProjectId?: string | null;
+  initialEnvironmentId?: string | null;
+} = {}) {
   const { t } = useTranslations();
   const navigate = useNavigate();
   const {
@@ -81,8 +89,10 @@ export function NewDatabasePage() {
   // on Render (w4/553); switching this off creates it private.
   const [isPublic, setIsPublic] = useState(true);
   const [highAvailability, setHighAvailability] = useState(false);
-  const [projectId, setProjectId] = useState<string | null>(null);
-  const [environmentId, setEnvironmentId] = useState<string | null>(null);
+  const [projectId, setProjectId] = useState<string | null>(initialProjectId);
+  const [environmentId, setEnvironmentId] = useState<string | null>(
+    initialEnvironmentId,
+  );
   const diskDescriptionId = useId();
   const haDescriptionId = useId();
   const haNoteId = useId();
