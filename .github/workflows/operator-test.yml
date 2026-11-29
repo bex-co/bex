@@ -23,6 +23,7 @@ on:
       - "deploy/native-common/**"
       - "deploy/pg-operand/config.sh"
       - "deploy/pg-operand/matrix.json"
+      - "docs/ADR009-postgresql-management.md"
       - ".github/scripts/native-common-qualify.py"
       - ".github/workflows/native-common-image.yml"
       # Workflows that boot the helper-buildkit pin; the toolchain inventory
@@ -54,6 +55,7 @@ on:
       - "deploy/native-common/**"
       - "deploy/pg-operand/config.sh"
       - "deploy/pg-operand/matrix.json"
+      - "docs/ADR009-postgresql-management.md"
       - ".github/scripts/native-common-qualify.py"
       - ".github/workflows/native-common-image.yml"
       - ".github/workflows/cnb-run-image.yml"

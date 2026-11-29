@@ -664,11 +664,8 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 		}
 	}
 	maps.Copy(pgParams, logDefaults)
-	// Platform TLS floor and suites (ADR009 §3, w6/m723): CNPG v1.30.1 defaults
-	// ssl_min_protocol_version to TLSv1.3, which refuses every TLS 1.2 client.
-	// Projecting TLSv1.2 and Render's ECDHE AEAD suites (plus ECDSA counterparts
-	// for CNPG's private-CA certificate) reloads existing clusters without a
-	// restart; any legacy declared spelling is dropped above.
+	// Platform TLS floor and suites (ADR009 §3, w6/m723): reloadable on existing
+	// clusters; any legacy declared spelling is dropped above.
 	pgParams["ssl_min_protocol_version"] = postgresTLSMinProtocol
 	pgParams["ssl_max_protocol_version"] = postgresTLSMaxProtocol
 	pgParams["ssl_ciphers"] = postgresTLSCiphers

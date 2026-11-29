@@ -1,6 +1,6 @@
 # w6 · m723 — A TLS 1.2 client connects to a bex Postgres, as Render accepts TLS 1.2 or higher
 
-**Worker:** worker6 **Goal:** every external Postgres hostname accepts TLS 1.2 with Render's ECDHE AEAD suites, as Render's docs promise, and still refuses weaker ones. TLS 1.3 is unchanged, and no database restarts. Today production refuses every TLS 1.2 handshake. **Status:** blocked (t001–t003 done in `2b352ab365`; pin must carry `2b352ab365`)
+**Worker:** worker6 **Goal:** every external Postgres hostname accepts TLS 1.2 with Render's ECDHE AEAD suites, as Render's docs promise, and still refuses weaker ones. TLS 1.3 is unchanged, and no database restarts. Today production refuses every TLS 1.2 handshake. **Status:** done (2026-11-29; `2b352ab365`, verified on production pin `16206ec48ba7`)
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | t001 | [Measure the pooled and replica hostnames](done/t001.md) — **DONE** | 30m | — |
 | t002 | [Project the TLS floor and suites on every Cluster, and the suites on every Pooler](done/t002.md) — **DONE** | 1h | t001 |
 | t003 | [Amend ADR009 and ADR018](done/t003.md) — **DONE** | 20m | t002 |
-| t004 | [Production check: TLS 1.2 connects on every hostname, with no restart](t004.md) | 30m | t003 |
-| t005 | [Render parity](t005.md) | 30m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 45m | t005 |
-| t008 | [Closeout](t008.md) | 10m | t006, t007 |
+| t004 | [Production check: TLS 1.2 connects on every hostname, with no restart](done/t004.md) — **DONE** | 30m | t003 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 30m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
+| t008 | [Closeout](done/t008.md) — **DONE** | 10m | t006, t007 |
 
 ## Definition of done
 
@@ -82,3 +82,34 @@ Created disposable pooled `basic-1gb` (10 GB) Postgres `dpg-dc66rqoleehs73a0k1g0
   - `dpg-dc66rqoleehs73a0k1g0-rp-rr1-75fb7dfb89-qhth9`: `startTime=2026-11-29T18:25:43Z`, `restartCount=0`
 - Pre-existing Let's Encrypt RSA-2048 database in `tian-personal` (`tea-da2isimlm39c739m4ofg`, `dpg-dbu98feggh5s73emep10`, `dpg-dbu98feggh5s73emep10.db.bex.co`, `externalCertificate=PubliclyTrusted`):
   - `dpg-dbu98feggh5s73emep10-1`: `startTime=2026-11-27T16:25:19Z`, `restartCount=0`
+
+## Unblock record (2026-11-29)
+
+- **Affected IDs:** `w6/m723` (`t004`–`t008`).
+- **Source:** verified evidence (`git merge-base --is-ancestor 2b352ab365 16206ec48ba7` exited 0; newest pin commit `ac1f17281c` pins platform images to `16206ec48ba7`).
+- **Scope & rationale:** the production-pin gate (`pin must carry 2b352ab365`) cleared. No scope change; render.com/docs/postgresql-creating-connecting § TLS handshake errors remains the parity target.
+- **Remaining gates:** none.
+- **Next steps:** run `t004` production checks on kept disposable fixture `dpg-dc66rqoleehs73a0k1g0` and pre-existing `dpg-dbu98feggh5s73emep10`, delete the disposable fixture (`404`), and complete `t005`–`t008`.
+
+### Production check (2026-11-29, t004, pin `16206ec48ba7`)
+
+Production `bex-controller-manager` ran `ghcr.io/bex-co/bex-operator@sha256:63cd5580875ece68c65d030c99781d1d6c141c57a7563dd3f8e083e4374991be` (pin commit `ac1f17281c`, `16206ec48ba7`, carrying `2b352ab365`). After the Let's Encrypt rate limit cleared at 18:31Z, kept disposable fixture `dpg-dc66rqoleehs73a0k1g0` in `bex-canary` (`tea-daif693dqjvc73e7as3g`) served its Let's Encrypt RSA-2048 certificate (`externalCertificate=PubliclyTrusted`); a second public database in `bex-canary` (`dpg-dc695koukphs739apceg`, `externalCertificate=Pending`) still served CNPG's private-CA ECDSA P-256 certificate and was probed read-only. Probed from outside the cluster with OpenSSL 4.0.3 (`openssl s_client -brief -starttls postgres`):
+
+| hostname kind | certificate key | TLS 1.3 | TLS 1.2, 3 ECDHE-RSA AEAD | TLS 1.2, 3 ECDHE-ECDSA AEAD | TLS 1.2, CBC (`ECDHE-*-AES128-SHA256`) | TLS 1.1 (`@SECLEVEL=0:ALL`) |
+| --- | --- | --- | --- | --- | --- | --- |
+| primary (`dpg-dc66rqoleehs73a0k1g0.db.bex.co`) | Let's Encrypt YR2, RSA-2048 | `TLS_AES_256_GCM_SHA384` | accepted (all 3 suites) | refused: alert 40 | refused: alert 40 (RSA & ECDSA) | refused: alert 70 |
+| `-pool` (`dpg-dc66rqoleehs73a0k1g0-pool.db.bex.co`) | Let's Encrypt YR2, RSA-2048 | `TLS_AES_256_GCM_SHA384` | accepted (all 3 suites) | refused: alert 40 | refused: alert 40 (RSA & ECDSA) | refused: alert 70 |
+| `-ro-rr1` (`dpg-dc66rqoleehs73a0k1g0-ro-rr1.db.bex.co`) | Let's Encrypt YR2, RSA-2048 | `TLS_AES_256_GCM_SHA384` | accepted (all 3 suites) | refused: alert 40 | refused: alert 40 (RSA & ECDSA) | refused: alert 70 |
+| `-rp-rr1` (`dpg-dc66rqoleehs73a0k1g0-rp-rr1.db.bex.co`) | Let's Encrypt YR2, RSA-2048 | `TLS_AES_256_GCM_SHA384` | accepted (all 3 suites) | refused: alert 40 | refused: alert 40 (RSA & ECDSA) | refused: alert 70 |
+| pre-existing (`dpg-dbu98feggh5s73emep10.db.bex.co`, `tian-personal`) | Let's Encrypt YR1, RSA-2048 | all 3 TLS 1.3 suites accepted | accepted (all 3 suites) | refused: alert 40 | refused: alert 40 (RSA & ECDSA) | refused: alert 70 |
+| private-CA fallback (`dpg-dc695koukphs739apceg.db.bex.co`, `bex-canary`) | CNPG private CA, ECDSA P-256 | `TLS_AES_256_GCM_SHA384` | refused: alert 40 | accepted (all 3 suites) | refused: alert 40 (RSA & ECDSA) | refused: alert 70 |
+
+- **`psql 18.6` (`?sslmode=require&ssl_max_protocol_version=TLSv1.2`) on `dpg-dc66rqoleehs73a0k1g0`:**
+  - primary & `-ro-rr1`: `pg_stat_ssl` (`WHERE pid = pg_backend_pid()`) read `t|TLSv1.2|ECDHE-RSA-AES128-GCM-SHA256|128`; `\conninfo` read `TLSv1.2 / ECDHE-RSA-AES128-GCM-SHA256`; `current_setting` read `ssl_min_protocol_version=TLSv1.2`, `ssl_max_protocol_version=TLSv1.3`, and the six-suite `ssl_ciphers`.
+  - `-pool` & `-rp-rr1`: `\conninfo` read `TLSv1.2 / ECDHE-RSA-AES128-GCM-SHA256` on the client→PgBouncer leg (`pg_stat_ssl` showed PgBouncer's upstream TLSv1.3 leg to PostgreSQL); PgBouncer `SHOW CONFIG` on `dpg-dc66rqoleehs73a0k1g0-pooler` read `client_tls_protocols=secure` and `client_tls_ciphers` equal to the six-suite list.
+- **Zero instance restarts (pod start times & `restartCount` after pin `16206ec48ba7` at 20:40Z):**
+  - `dpg-dc66rqoleehs73a0k1g0-1`: `startTime=2026-11-29T18:25:19Z`, `restartCount=0` (unchanged).
+  - `dpg-dc66rqoleehs73a0k1g0-r-532cf67c17-1`: `startTime=2026-11-29T18:26:24Z`, `restartCount=0` (unchanged).
+  - `dpg-dbu98feggh5s73emep10-1` (pre-existing): `startTime=2026-11-27T16:25:19Z`, `restartCount=0` (unchanged).
+  - Poolers rolled once earlier at `19:25:23Z` solely for `app.bex.co/served-certificate` (Let's Encrypt cert issuance), then adopted `client_tls_ciphers` on `16206ec48ba7` via `RELOAD` without rolling (`restartCount=0`).
+- **Cleanup:** deleted disposable fixture `dpg-dc66rqoleehs73a0k1g0` (`DELETE /v1/postgres/dpg-dc66rqoleehs73a0k1g0` → 204; `GET` → 404), revoked the disposable API key (`401`), and logged out the QA Kratos session (`ok logged-out`).
