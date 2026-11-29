@@ -1,6 +1,6 @@
 # w1 · m657 — An Org Owner mints audit-log API keys, and the org Members page shows each member's login methods and 2FA, as on Render
 
-**Worker:** worker1 **Goal:** an Org Owner creates, lists and revokes organization API keys that read the audit logs of the org and of every workspace in it, and nothing else; and the org Members page's **View details** shows a member's workspaces, the login methods they have signed in with and whether 2FA is on, as Render's does. **Status:** blocked (t001–t006 and t008–t010 done, shipped in `3926ec646c`; t007 walked on dev-1 and twice on production: the first walk's fixes `68b0560927` hold on pin `6ba91ca5b72f`, where View details' loading frame matches and the keys section's frame matches but its screen-reader status stretched the document, fixed in `83a2ff4630`; t007's last check waits for a production pin carrying `83a2ff4630`, then t011)
+**Worker:** worker1 **Goal:** an Org Owner creates, lists and revokes organization API keys that read the audit logs of the org and of every workspace in it, and nothing else; and the org Members page's **View details** shows a member's workspaces, the login methods they have signed in with and whether 2FA is on, as Render's does. **Status:** done (2026-11-28; shipped in `3926ec646c`, with fixes `68b0560927` and `83a2ff4630`; walked on dev-1 and on production, the last time on pin `a55c5c8850e2`)
 
 ## Tasks (in order)
 
@@ -12,11 +12,11 @@
 | [t004](done/t004.md) | org Settings → Audit Logs gets Render's **Audit Log API Keys** section — **DONE** | 1h15m | t002 |
 | [t005](done/t005.md) | GraphQL `orgUserAuthStatus`: a member's login methods and 2FA, for Org Owners — **DONE** | 1h | t001 |
 | [t006](done/t006.md) | org Members: **View details** with Workspaces and **Login & Authentication Status** — **DONE** | 1h | t005 |
-| [t007](t007.md) | Verify in a real browser and over the API, on dev-1 and on production | 45m | t003, t004, t006 |
+| [t007](done/t007.md) | Verify in a real browser and over the API, on dev-1 and on production — **DONE** | 45m | t003, t004, t006 |
 | [t008](done/t008.md) | Render parity — **DONE** | 30m | t007 |
 | [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
 | [t010](done/t010.md) | Test coverage — **DONE** | 45m | t008 |
-| [t011](t011.md) | Closeout | 10m | t009, t010 |
+| [t011](done/t011.md) | Closeout — **DONE** | 10m | t009, t010 |
 
 Total: **11 tasks, about 9h10m**.
 
@@ -74,7 +74,7 @@ Verified 2026-11-26 on main `bea7a8664a`.
 
 ## Production walk (t007, 2026-11-26, pin `410850e80281`)
 
-Walked as the QA user on a Scale fixture org (disposable) with a second identity as a Member, then deleted; the record is in [t007](t007.md).
+Walked as the QA user on a Scale fixture org (disposable) with a second identity as a Member, then deleted; the record is in [t007](done/t007.md).
 
 - **DoD 1–4 hold**: minting, listing, using and revoking keys over GraphQL and in the browser, the quota and rate refusals with Render's text, the Member's disabled section, the key's reads and refusals on REST, GraphQL and MCP, the org's end revoking its keys, and View details against each identity's credentials, TOTP included.
 - **Fixed here**: the Audit Log API Keys section and View details each showed a one-line loading text while their own read was in flight, so the card and the dialog grew when the answer landed (DoD 5); both now draw the ready state's frame. A Member was told the org was not found on the key operations; they now get 403 `FORBIDDEN`, as ADR115 D11 says.
@@ -88,9 +88,23 @@ Walked as the QA user on a Scale fixture org (disposable) with a second identity
 
 ## Production check (t007, 2026-11-26, pin `6ba91ca5b72f`)
 
-Checked as the QA user on `bex-canary`'s org with one operation held at a time; the record is in [t007](t007.md).
+Checked as the QA user on `bex-canary`'s org with one operation held at a time; the record is in [t007](done/t007.md).
 
 - **View details** (`orgUserAuthStatus` held): the loading dialog and the ready one have the same box, sections and rows at 1440 and 390, with no sideways scroll.
 - **Audit Log API Keys** (`organizationAPITokens` held): the section, its card and its rows have the same boxes loading and ready at both widths, but the loading status, an `sr-only` span with no positioned ancestor in the page scroller, stretched the document, so the window scrolled 44 px at 1440 and 522 px at 390 into a blank band. The same leak let Workspace Settings scroll the window 6,651 px at 390 and Billing 3,261 px.
 - **Fixed in `83a2ff4630`**: the shared page scroller is `relative`, as the service page's has been since `478637f25d`.
 - **Next:** on a pin carrying `83a2ff4630`, the keys section's loading state leaves the window unscrollable at 1440 and 390, then t011.
+
+## Unblock (2026-11-28)
+
+- **Affects:** t007 (the check left for the next pin), then t011.
+- **Source:** verified evidence. Production's newest pin, `chore(deploy): pin platform images to a55c5c8850e2` (`1fa5985cc2`), carries `83a2ff4630` (`git merge-base --is-ancestor 83a2ff4630 a55c5c8850e2` exits 0), so the gate `pin must carry 83a2ff4630` holds.
+- **Next:** a worker checks, as the QA user on `bex-canary`'s org at 1440 and 390 px with only `organizationAPITokens` held during Workspaces → Settings, that the window cannot scroll while the keys load and that the section's frame matches its ready list. The same walk opens the create-service form at 390 px, where w1/m673's closing walk saw the window scroll. Then t011. No user action.
+
+## Production check and closeout (t007 and t011, 2026-11-28, pin `a55c5c8850e2`)
+
+Checked as the QA user on `bex-canary`'s org, at 1440 and 390 px in all eight languages. The record is in [t007](done/t007.md).
+
+- **DoD 5 holds.** With only `organizationAPITokens` held, the window cannot scroll at either width, and the section's frame matches its ready list. View details' frame (only `orgUserAuthStatus` held) and the Settings route frame match too. The dialog fits at 390 with no sideways scroll.
+- **DoD 1–4 and 7** held on the first production walk (pin `410850e80281`), except that a Member's refusal was fixed in `68b0560927`, which `TestOrgUserAuthStatusE2E` covers against real OpenFGA. **DoD 6:** the four ledger rows in `dashboard-operations.md` read `matched`.
+- **Follow-ups:** [w1/160](../../160.md) and [w1/169](../../169.md) from the earlier tasks. From this walk, [w1/184](../../184.md): the create form's Deploy bar is 22 px taller while the image is checked at 390 px. And [w1/185](../../185.md): the Members frame's own row at 390 px, which is older than this milestone.
