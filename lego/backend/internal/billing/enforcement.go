@@ -30,7 +30,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-const BillingEnforcementAnnotation = "billing.bex.co/enforcement"
+const BillingEnforcementAnnotation = appv1alpha1.AnnotationBillingEnforcement
 
 type EnforcementStore interface {
 	EnsureBillingEnforcement(context.Context, store.BillingEnforcement) (store.BillingEnforcement, error)

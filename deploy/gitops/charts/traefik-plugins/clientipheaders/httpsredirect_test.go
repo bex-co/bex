@@ -244,6 +244,8 @@ func TestFallbackMarksItsPassedThroughAnswer(t *testing.T) {
 		{"the unknown host", &Config{HTTPSRedirect: true, PlatformFallback: true}, "DYNAMIC", ""},
 		{"a web service", &Config{HTTPSRedirect: true}, "", "01234567-89ab-cdef"},
 		{"a static site", &Config{HTTPSRedirect: true, StaticSite: true}, "", "01234567-89ab-cdef"},
+		{"a platform-suspended web service", &Config{HTTPSRedirect: true, DropRndrID: true}, "", ""},
+		{"a suspended static site", &Config{HTTPSRedirect: true, StaticSite: true, DropRndrID: true}, "", ""},
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
 			rec, passed := serveRedirectWith(t, tc.config, httptest.NewRequest(method, "https://nobody.onbex.co/x", nil))
@@ -252,6 +254,42 @@ func TestFallbackMarksItsPassedThroughAnswer(t *testing.T) {
 				h.Get("Cf-Ray") != "0123456789abcdef-FRA" {
 				t.Errorf("%s %s: passed %v, %d %v; want the route's 404 with status %q and Rndr-Id %q", tc.name, method, passed, rec.Code, h, tc.status, tc.rndID)
 			}
+		}
+	}
+}
+
+// w4/755: a suspended static site's plain-HTTP redirect still reads the static
+// site's cached redirect status (MISS/HIT/BYPASS + vary: accept-encoding) and
+// drops Rndr-Id, while a platform-suspended web service's redirect stays DYNAMIC.
+func TestDropRndrIDKeepsHTTPRedirectSemantics(t *testing.T) {
+	staticCfg := &Config{HTTPSRedirect: true, StaticSite: true, DropRndrID: true}
+	for i, tc := range []struct {
+		method, target, status string
+		wantVary               bool
+	}{
+		{http.MethodGet, "/w4-755/page", "MISS", true},
+		{http.MethodHead, "/w4-755/page", "HIT", true},
+		{http.MethodPost, "/w4-755/page", "DYNAMIC", false},
+	} {
+		r := httptest.NewRequest(tc.method, tc.target, nil)
+		r.Host = "suspended-static.onbex.co"
+		rec, passed := serveRedirectWith(t, staticCfg, r)
+		h := rec.Header()
+		if passed || rec.Code/100 != 3 || h.Get("Cf-Cache-Status") != tc.status || len(h.Values("Rndr-Id")) != 0 ||
+			(h.Get("Vary") == "accept-encoding") != tc.wantVary || h.Get("Cf-Ray") != "0123456789abcdef-FRA" {
+			t.Errorf("#%d %s: passed %v, %d %v; want redirect %s vary=%v no Rndr-Id", i, tc.method, passed, rec.Code, h, tc.status, tc.wantVary)
+		}
+	}
+
+	webCfg := &Config{HTTPSRedirect: true, DropRndrID: true}
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+		r := httptest.NewRequest(method, "/w4-755/web", nil)
+		r.Host = "suspended-web.onbex.co"
+		rec, passed := serveRedirectWith(t, webCfg, r)
+		h := rec.Header()
+		if passed || rec.Code/100 != 3 || h.Get("Cf-Cache-Status") != "DYNAMIC" || len(h.Values("Rndr-Id")) != 0 ||
+			len(h.Values("Vary")) != 0 || h.Get("Cf-Ray") != "0123456789abcdef-FRA" {
+			t.Errorf("web %s: passed %v, %d %v; want redirect DYNAMIC no Vary/Rndr-Id", method, passed, rec.Code, h)
 		}
 	}
 }

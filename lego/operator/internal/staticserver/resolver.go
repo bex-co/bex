@@ -96,13 +96,14 @@ func (c *CachedResolver) Refresh(ctx context.Context) error {
 			continue // not yet published — nothing to serve
 		}
 		site := Site{
-			AppID:       app.Name,
-			Incarnation: string(app.UID),
-			Revision:    app.Status.ActiveRevision,
-			Prefix:      staticServePrefix(app),
-			Routes:      app.Spec.Routes,
-			Headers:     app.Spec.Headers,
-			Unavailable: app.Spec.Suspended,
+			AppID:             app.Name,
+			Incarnation:       string(app.UID),
+			Revision:          app.Status.ActiveRevision,
+			Prefix:            staticServePrefix(app),
+			Routes:            app.Spec.Routes,
+			Headers:           app.Spec.Headers,
+			Unavailable:       app.Spec.Suspended,
+			PlatformSuspended: app.PlatformSuspended(),
 			// Render's miss handling for sites created after the cutoff (w8/183).
 			NoSPAFallback: !app.CreationTimestamp.Time.Before(SPAFallbackCutoff),
 		}

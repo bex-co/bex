@@ -108,6 +108,24 @@ func TestGenerationOrDeletionPredicate(t *testing.T) {
 			t.Fatal("unchanged scale marker queued another reconcile")
 		}
 	})
+
+	// w4/755: switching between owner and platform suspension changes only
+	// annotations, which changes whether the route keeps Rndr-Id and originServer.
+	t.Run("admits a platform-suspension annotation flip on a suspended App", func(t *testing.T) {
+		suspended := old.DeepCopy()
+		suspended.Spec.Suspended = true
+		platform := suspended.DeepCopy()
+		platform.Annotations = map[string]string{appv1alpha1.AnnotationBandwidthSuspended: "2026-11"}
+		if !p.Update(event.UpdateEvent{ObjectOld: suspended, ObjectNew: platform}) {
+			t.Fatal("platform-suspension mark was filtered")
+		}
+		if p.Update(event.UpdateEvent{ObjectOld: platform, ObjectNew: platform.DeepCopy()}) {
+			t.Fatal("unchanged platform-suspension mark queued another reconcile")
+		}
+		if !p.Update(event.UpdateEvent{ObjectOld: platform, ObjectNew: suspended}) {
+			t.Fatal("cleared platform-suspension mark was filtered")
+		}
+	})
 }
 
 func TestGenerationDeletionOrFinalizerPredicate(t *testing.T) {

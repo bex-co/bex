@@ -173,15 +173,38 @@ func TestACollapsedFetchReadsMissForEveryWaiter(t *testing.T) {
 	}
 }
 
-// w4/m703: a suspended site's answer reads BYPASS to a GET, as Render's
-// suspended static site did, and DYNAMIC to a POST, whatever a rule says.
+// w4/m703, w4/755: an owner-suspended site's answer reads suspend-by-user and
+// BYPASS to GET/HEAD (DYNAMIC to POST), while a platform-suspended site reads
+// suspend and DYNAMIC for every method, whatever a custom header rule says.
 func TestASuspendedSiteReadsBypass(t *testing.T) {
-	h, _ := newTestHandler(t, Site{Unavailable: true, Headers: []appv1alpha1.StaticHeader{{Path: "/*", Name: "CF-Cache-Status", Value: "HIT"}}}, nil)
-	for _, tc := range []struct{ method, status string }{{http.MethodGet, "BYPASS"}, {http.MethodHead, "BYPASS"}, {http.MethodPost, "DYNAMIC"}} {
-		rec := do(h, tc.method, "/")
-		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Cf-Cache-Status") != tc.status {
-			t.Errorf("%s: %d %q, want 503 %s", tc.method, rec.Code, rec.Header().Get("Cf-Cache-Status"), tc.status)
-		}
+	rules := []appv1alpha1.StaticHeader{
+		{Path: "/*", Name: "CF-Cache-Status", Value: "HIT"},
+		{Path: "/*", Name: "X-Render-Routing", Value: "forged"},
+	}
+	for _, tc := range []struct {
+		name              string
+		platformSuspended bool
+		method            string
+		wantRouting       string
+		wantCache         string
+	}{
+		{"owner GET", false, http.MethodGet, "suspend-by-user", "BYPASS"},
+		{"owner HEAD", false, http.MethodHead, "suspend-by-user", "BYPASS"},
+		{"owner POST", false, http.MethodPost, "suspend-by-user", "DYNAMIC"},
+		{"platform GET", true, http.MethodGet, "suspend", "DYNAMIC"},
+		{"platform HEAD", true, http.MethodHead, "suspend", "DYNAMIC"},
+		{"platform POST", true, http.MethodPost, "suspend", "DYNAMIC"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := newTestHandler(t, Site{Unavailable: true, PlatformSuspended: tc.platformSuspended, Headers: rules}, nil)
+			rec := do(h, tc.method, "/")
+			if rec.Code != http.StatusServiceUnavailable ||
+				rec.Header().Get("Cf-Cache-Status") != tc.wantCache ||
+				rec.Header().Get("X-Render-Routing") != tc.wantRouting {
+				t.Errorf("%s: %d cache=%q routing=%q, want 503 %s %s",
+					tc.method, rec.Code, rec.Header().Get("Cf-Cache-Status"), rec.Header().Get("X-Render-Routing"), tc.wantCache, tc.wantRouting)
+			}
+		})
 	}
 }
 

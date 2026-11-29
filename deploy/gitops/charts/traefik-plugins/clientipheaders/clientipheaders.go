@@ -58,8 +58,10 @@
 // and the unknown-host fallback (w8/357): it redirects plain HTTP to HTTPS
 // with Render's status codes, which Traefik's own redirectScheme cannot send.
 // Its redirects carry Render's cf-cache-status and no Rndr-Id (w4/m703); with
-// staticSite it fronts a static site, whose redirects Render's CDN stores, and
-// with platformFallback it fronts the unknown host's 404, which it marks too.
+// staticSite it fronts a static site, whose redirects Render's CDN stores,
+// with platformFallback it fronts the unknown host's 404, which it marks too,
+// and with dropRndrID it drops Rndr-Id from a suspended service's passed-
+// through HTTPS answer where Render sends none (w4/755).
 //
 // A fourth, configured with staticSite, sits in each static site's route
 // (w8/363): it tells the static server which requests came with no
@@ -146,6 +148,12 @@ type Config struct {
 	// cf-cache-status DYNAMIC and carries no Rndr-Id. Traefik ignores a field
 	// an older plugin does not know.
 	PlatformFallback bool `json:"platformFallback,omitempty"`
+	// DropRndrID, with HTTPSRedirect, drops Rndr-Id from a passed-through
+	// HTTPS answer (w4/755): Render omits rndr-id on a suspended static site's
+	// and a platform-suspended web service's 503. Traefik ignores a field an
+	// older plugin does not know, so the plugin and operator roll out in
+	// either order.
+	DropRndrID bool `json:"dropRndrID,omitempty"`
 }
 
 // defaultColo is Frankfurt, Cloudflare's nearest data center to bex's
@@ -162,7 +170,12 @@ type sanitizer struct {
 
 func New(_ context.Context, next http.Handler, config *Config, _ string) (http.Handler, error) {
 	if config != nil && config.HTTPSRedirect {
-		return &httpsRedirect{next: next, staticSite: config.StaticSite, fallback: config.PlatformFallback}, nil
+		return &httpsRedirect{
+			next:       next,
+			staticSite: config.StaticSite,
+			fallback:   config.PlatformFallback,
+			dropRndrID: config.DropRndrID,
+		}, nil
 	}
 	if config != nil && config.OriginServer {
 		return &originServer{next: next}, nil
@@ -433,6 +446,9 @@ type httpsRedirect struct {
 	// fallback marks the unknown-host fallback's, whose passed-through 404
 	// reads DYNAMIC with no rndr-id, as Render's no-such-service answer does.
 	fallback bool
+	// dropRndrID removes the sanitizer's Rndr-Id on a passed-through HTTPS
+	// answer, without touching Cf-Cache-Status (which the backend sets).
+	dropRndrID bool
 }
 
 func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -447,6 +463,8 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			hdr := w.Header()
 			delete(hdr, "Rndr-Id")
 			hdr["Cf-Cache-Status"] = []string{"DYNAMIC"}
+		} else if h.dropRndrID {
+			delete(w.Header(), "Rndr-Id")
 		}
 		h.next.ServeHTTP(w, r)
 		return

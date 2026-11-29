@@ -411,6 +411,40 @@ func BuildMinutesExhaustedIn(app *App, now time.Time) bool {
 	return app.Annotations[AnnotationBuildMinutesExhausted] == BuildMinutesMonth(now)
 }
 
+// Platform-suspension annotations stamped by bex-api alongside spec.suspended=true.
+// Canonical definitions live here so the operator, activator and static server
+// can distinguish a platform suspension (x-render-routing: suspend) from an
+// owner suspension (x-render-routing: suspend-by-user) without drifting from
+// bex-api's writers (w4/755).
+const (
+	// AnnotationFreeHoursSuspended marks an App suspended because its workspace
+	// spent its monthly Free instance hours (w8/m139); value is "2006-01".
+	AnnotationFreeHoursSuspended = "app.bex.co/free-hours-suspended"
+	// AnnotationBandwidthSuspended marks an App suspended because its workspace
+	// spent its monthly included bandwidth with no payment method (w6/m319);
+	// value is "2006-01".
+	AnnotationBandwidthSuspended = "app.bex.co/bandwidth-suspended"
+	// AnnotationCrashLoopSuspended marks an App suspended because it stayed
+	// crash-looping for a whole window (w2/m253); value is RFC 3339.
+	AnnotationCrashLoopSuspended = "app.bex.co/crashloop-suspended"
+	// AnnotationBillingEnforcement marks a resource suspended by overdue-invoice
+	// dunning enforcement; value is "<workspace>:<transitionVersion>".
+	AnnotationBillingEnforcement = "billing.bex.co/enforcement"
+)
+
+// PlatformSuspended reports whether a is suspended by the platform (a spent
+// monthly allowance, overdue billing enforcement, or a crash loop) rather than
+// by its owner.
+func (a *App) PlatformSuspended() bool {
+	if a == nil || !a.Spec.Suspended {
+		return false
+	}
+	return a.Annotations[AnnotationFreeHoursSuspended] != "" ||
+		a.Annotations[AnnotationBandwidthSuspended] != "" ||
+		a.Annotations[AnnotationCrashLoopSuspended] != "" ||
+		a.Annotations[AnnotationBillingEnforcement] != ""
+}
+
 // Build-progress condition reasons, the PhaseBuilding half of the same
 // contract. The operator writes them, bex-api reads them to decide whether a
 // deploy row is queued or building — which is the difference between "a

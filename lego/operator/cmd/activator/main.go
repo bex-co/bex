@@ -204,8 +204,7 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 		// suspension. Checked after maintenance so an owner who set a
 		// maintenance page still gets that page.
 		if app.Spec.Suspended {
-			setRouting(w, routingSuspend)
-			notserving.WriteSuspended(w, r)
+			notserving.WriteSuspended(w, r, app.PlatformSuspended())
 			return
 		}
 
@@ -303,10 +302,11 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 // from the app's own 404 or 503. Only platform answers carry it; a request the
 // activator proxies to the App never does.
 const (
-	routingHeader   = "X-Render-Routing"
-	routingNoServer = "no-server"
-	routingSuspend  = "suspend"
-	routingWake     = "hibernate-pending-wake"
+	routingHeader        = notserving.RoutingHeader
+	routingNoServer      = "no-server"
+	routingSuspend       = notserving.RoutingSuspend
+	routingSuspendByUser = notserving.RoutingSuspendByUser
+	routingWake          = "hibernate-pending-wake"
 )
 
 func setRouting(w http.ResponseWriter, value string) { w.Header().Set(routingHeader, value) }

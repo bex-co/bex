@@ -194,3 +194,199 @@ func TestAStaticSiteGetsTheStaticSiteRedirect(t *testing.T) {
 		}
 	}
 }
+
+// w4/755: a suspended static site (owner or platform) and a platform-suspended
+// web service drop Rndr-Id on HTTPS via dropRndrID on <app>-https, while an
+// owner-suspended web service and any maintenance-mode service keep Rndr-Id
+// and originServer. Platform-suspended web services also omit originServer so
+// they carry no X-Render-Origin-Server, and resume restores both.
+func TestSuspendedRoutesSelectRndrIDAndOriginServer(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name             string
+		typ              string
+		suspended        bool
+		maintenance      bool
+		annotations      map[string]string
+		wantRedirectSpec map[string]any
+		wantOriginServer bool
+	}{
+		{
+			name:             "running web service",
+			typ:              appv1alpha1.TypeWebService,
+			wantRedirectSpec: httpsRedirectSpec,
+			wantOriginServer: true,
+		},
+		{
+			name:             "owner-suspended web service",
+			typ:              appv1alpha1.TypeWebService,
+			suspended:        true,
+			wantRedirectSpec: httpsRedirectSpec,
+			wantOriginServer: true,
+		},
+		{
+			name:             "free-hours-suspended web service",
+			typ:              appv1alpha1.TypeWebService,
+			suspended:        true,
+			annotations:      map[string]string{appv1alpha1.AnnotationFreeHoursSuspended: "2026-11"},
+			wantRedirectSpec: suspendedWebRedirectSpec,
+			wantOriginServer: false,
+		},
+		{
+			name:             "bandwidth-suspended web service",
+			typ:              appv1alpha1.TypeWebService,
+			suspended:        true,
+			annotations:      map[string]string{appv1alpha1.AnnotationBandwidthSuspended: "2026-11"},
+			wantRedirectSpec: suspendedWebRedirectSpec,
+			wantOriginServer: false,
+		},
+		{
+			name:             "crashloop-suspended web service",
+			typ:              appv1alpha1.TypeWebService,
+			suspended:        true,
+			annotations:      map[string]string{appv1alpha1.AnnotationCrashLoopSuspended: "2026-11-29T00:00:00Z"},
+			wantRedirectSpec: suspendedWebRedirectSpec,
+			wantOriginServer: false,
+		},
+		{
+			name:             "billing-enforcement-suspended web service",
+			typ:              appv1alpha1.TypeWebService,
+			suspended:        true,
+			annotations:      map[string]string{appv1alpha1.AnnotationBillingEnforcement: "tea-1:3"},
+			wantRedirectSpec: suspendedWebRedirectSpec,
+			wantOriginServer: false,
+		},
+		{
+			name:             "platform-suspended web service with maintenance mode",
+			typ:              appv1alpha1.TypeWebService,
+			suspended:        true,
+			maintenance:      true,
+			annotations:      map[string]string{appv1alpha1.AnnotationBandwidthSuspended: "2026-11"},
+			wantRedirectSpec: httpsRedirectSpec,
+			wantOriginServer: true,
+		},
+		{
+			name:             "running static site",
+			typ:              appv1alpha1.TypeStaticSite,
+			wantRedirectSpec: staticSiteRedirectSpec,
+			wantOriginServer: false,
+		},
+		{
+			name:             "owner-suspended static site",
+			typ:              appv1alpha1.TypeStaticSite,
+			suspended:        true,
+			wantRedirectSpec: suspendedStaticSiteRedirectSpec,
+			wantOriginServer: false,
+		},
+		{
+			name:             "platform-suspended static site",
+			typ:              appv1alpha1.TypeStaticSite,
+			suspended:        true,
+			annotations:      map[string]string{appv1alpha1.AnnotationBandwidthSuspended: "2026-11"},
+			wantRedirectSpec: suspendedStaticSiteRedirectSpec,
+			wantOriginServer: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := newIPAllowListScheme()
+			app := appWithAllowList("svc", nil, tc.typ)
+			app.Spec.Suspended = tc.suspended
+			app.Annotations = tc.annotations
+			if tc.maintenance {
+				app.Spec.MaintenanceMode = &appv1alpha1.MaintenanceModeSpec{Enabled: true}
+			}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
+			r := &AppReconciler{
+				Client: cl, Scheme: scheme, Mode: ModeKubernetes,
+				BaseDomain: "onbex.co", ClusterIssuer: "letsencrypt-prod",
+				HTTPSRedirect: true, ActivatorService: "bex-activator", ActivatorPort: 8888,
+				StaticServerService: "bex-static-server", StaticServerPort: 8080,
+			}
+			hosts := []string{"svc.onbex.co"}
+			if tc.typ == appv1alpha1.TypeStaticSite {
+				if reason, err := r.convergeStaticRouting(ctx, app, hosts); err != nil {
+					t.Fatalf("convergeStaticRouting (%s): %v", reason, err)
+				}
+			} else {
+				if reason, err := r.reconcileIngressWithMiddlewares(ctx, app, hosts, "svc", 8080); err != nil {
+					t.Fatalf("reconcileIngressWithMiddlewares (%s): %v", reason, err)
+				}
+			}
+
+			redir := &unstructured.Unstructured{}
+			redir.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
+			if err := cl.Get(ctx, types.NamespacedName{Name: "svc-https", Namespace: "default"}, redir); err != nil {
+				t.Fatalf("get redirect middleware: %v", err)
+			}
+			if spec, _, _ := unstructured.NestedMap(redir.Object, "spec"); !reflect.DeepEqual(spec, tc.wantRedirectSpec) {
+				t.Errorf("redirect spec = %v, want %v", spec, tc.wantRedirectSpec)
+			}
+
+			ing := &networkingv1.Ingress{}
+			if err := cl.Get(ctx, types.NamespacedName{Name: "svc", Namespace: "default"}, ing); err != nil {
+				t.Fatalf("get Ingress: %v", err)
+			}
+			chain := ing.Annotations[traefikRouterMiddlewaresAnnotation]
+			hasOriginInChain := strings.Contains(chain, "default-svc-origin-server@kubernetescrd")
+			if hasOriginInChain != tc.wantOriginServer {
+				t.Errorf("Ingress chain = %q, want origin-server=%v", chain, tc.wantOriginServer)
+			}
+
+			origin := &unstructured.Unstructured{}
+			origin.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
+			err := cl.Get(ctx, types.NamespacedName{Name: "svc-origin-server", Namespace: "default"}, origin)
+			if tc.wantOriginServer && err != nil {
+				t.Errorf("origin-server middleware missing: %v", err)
+			}
+			if !tc.wantOriginServer && !apierrors.IsNotFound(err) {
+				t.Errorf("origin-server middleware err = %v, want NotFound", err)
+			}
+		})
+	}
+}
+
+// w4/755: transitioning a web service between running and platform-suspended
+// removes origin-server cleanly on suspend and restores it on resume.
+func TestPlatformSuspendedWebServiceTransitionRestoresOriginServer(t *testing.T) {
+	ctx := context.Background()
+	scheme := newIPAllowListScheme()
+	app := appWithAllowList("web", nil, appv1alpha1.TypeWebService)
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
+	r := &AppReconciler{
+		Client: cl, Scheme: scheme, Mode: ModeKubernetes,
+		BaseDomain: "onbex.co", ClusterIssuer: "letsencrypt-prod",
+		HTTPSRedirect: true,
+	}
+	hosts := []string{"web.onbex.co"}
+	assertState := func(wantRedirect map[string]any, wantOrigin bool) {
+		t.Helper()
+		if reason, err := r.reconcileIngressWithMiddlewares(ctx, app, hosts, "web", 8080); err != nil {
+			t.Fatalf("reconcile (%s): %v", reason, err)
+		}
+		redir := &unstructured.Unstructured{}
+		redir.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
+		if err := cl.Get(ctx, types.NamespacedName{Name: "web-https", Namespace: "default"}, redir); err != nil {
+			t.Fatal(err)
+		}
+		if spec, _, _ := unstructured.NestedMap(redir.Object, "spec"); !reflect.DeepEqual(spec, wantRedirect) {
+			t.Fatalf("redirect spec = %v, want %v", spec, wantRedirect)
+		}
+		origin := &unstructured.Unstructured{}
+		origin.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
+		err := cl.Get(ctx, types.NamespacedName{Name: "web-origin-server", Namespace: "default"}, origin)
+		if wantOrigin && err != nil {
+			t.Fatalf("origin-server missing: %v", err)
+		}
+		if !wantOrigin && !apierrors.IsNotFound(err) {
+			t.Fatalf("origin-server err = %v, want NotFound", err)
+		}
+	}
+
+	assertState(httpsRedirectSpec, true)
+	app.Spec.Suspended = true
+	app.Annotations = map[string]string{appv1alpha1.AnnotationFreeHoursSuspended: "2026-11"}
+	assertState(suspendedWebRedirectSpec, false)
+	app.Spec.Suspended = false
+	app.Annotations = nil
+	assertState(httpsRedirectSpec, true)
+}

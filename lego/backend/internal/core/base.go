@@ -367,7 +367,7 @@ func Suspenders(suspended bool) []string {
 // ran out in. Such an App reports the "billing" suspender, cannot be resumed
 // by hand while the budget is spent, and resumes when the month ends or the
 // App leaves the free plan.
-const AnnotFreeHoursSuspended = "app.bex.co/free-hours-suspended"
+const AnnotFreeHoursSuspended = appv1alpha1.AnnotationFreeHoursSuspended
 
 // DeployLiftsFreeHoursSuspension reports whether a deploy of a lifts the
 // suspension the monthly Free instance hours alone put on it: it still runs
@@ -388,13 +388,13 @@ func DeployLiftsFreeHoursSuspension(a *appv1alpha1.App) bool {
 // docs/ADR030 §14); its value is the UTC month ("2006-01"). Such an App reports
 // the "billing" suspender, cannot be resumed by hand that month until a
 // payment method is added, and resumes when the month ends or one is.
-const AnnotBandwidthSuspended = "app.bex.co/bandwidth-suspended"
+const AnnotBandwidthSuspended = appv1alpha1.AnnotationBandwidthSuspended
 
 // AnnotCrashLoopSuspended marks an App the platform suspended because it
 // failed to start and become healthy for a whole window (w2/m253, Render's
 // "stuck_crashlooping" suspender); its value is the RFC 3339 suspension time.
 // A manual resume clears it.
-const AnnotCrashLoopSuspended = "app.bex.co/crashloop-suspended"
+const AnnotCrashLoopSuspended = appv1alpha1.AnnotationCrashLoopSuspended
 
 // AnnotCrashLoopObserved records when the crash-loop sweeper first saw an App
 // failing to start at its current spec generation: "<generation>@<RFC 3339>"

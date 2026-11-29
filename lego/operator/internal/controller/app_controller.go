@@ -188,8 +188,14 @@ func (p generationOrDeletionPredicate) Update(e event.UpdateEvent) bool {
 	// the 30 s steady-state requeue.
 	cachePurged := e.ObjectNew != nil && e.ObjectOld != nil &&
 		e.ObjectNew.GetAnnotations()[appv1alpha1.CachePurgedAtAnnotation] != e.ObjectOld.GetAnnotations()[appv1alpha1.CachePurgedAtAnnotation]
+	// Switching between owner and platform suspension changes only annotations,
+	// which changes whether the route keeps Rndr-Id and originServer (w4/755).
+	oldApp, _ := e.ObjectOld.(*appv1alpha1.App)
+	newApp, _ := e.ObjectNew.(*appv1alpha1.App)
+	platformSuspensionChanged := oldApp != nil && newApp != nil &&
+		oldApp.PlatformSuspended() != newApp.PlatformSuspended()
 	return p.generationDeletionOrFinalizerPredicate.Update(e) ||
-		rotationRequested || scaledSelection || isolationChanged || cancelStamped || keptBuildsChanged || cachePurged
+		rotationRequested || scaledSelection || isolationChanged || cancelStamped || keptBuildsChanged || cachePurged || platformSuspensionChanged
 }
 
 // labelApp marks the workloads bex creates for an App. It aliases the
@@ -3723,10 +3729,13 @@ func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app
 	if err != nil {
 		return reasonMiddlewareFailed, err
 	}
-	originServer, err := r.reconcileOwnedMiddleware(ctx, app, app.Name+"-origin-server", originServerSpec,
-		len(hosts) > 0 && app.Spec.Type != appv1alpha1.TypeStaticSite)
-	if err != nil {
-		return reasonMiddlewareFailed, err
+	wantOriginServer := len(hosts) > 0 && app.Spec.Type != appv1alpha1.TypeStaticSite && !platformSuspendedRoute(app)
+	originServer := ""
+	if wantOriginServer {
+		originServer, err = r.reconcileOwnedMiddleware(ctx, app, app.Name+"-origin-server", originServerSpec, true)
+		if err != nil {
+			return reasonMiddlewareFailed, err
+		}
 	}
 	middlewareNames := append(mwNames, compression...)
 	if wsMeter != "" {
@@ -3739,6 +3748,13 @@ func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app
 	}
 	if err := r.reconcileIngress(ctx, app, hosts, svc, port, middlewareNames); err != nil {
 		return "IngressFailed", err
+	}
+	if !wantOriginServer {
+		// Only once the Ingress no longer names it: Traefik disables a router
+		// whose middleware is missing.
+		if err := deleteOwned(ctx, r.Client, app, traefikHTTPMiddlewareGVK, app.Name+"-origin-server"); err != nil {
+			return reasonMiddlewareFailed, err
+		}
 	}
 	return "", nil
 }
@@ -4825,6 +4841,10 @@ func (r *AppReconciler) reconcileOwnedMiddleware(ctx context.Context, app *appv1
 	return name, nil
 }
 
+// clientIPHeadersPluginKey is the Traefik plugin key for bex's edge plugin
+// (deploy/gitops/charts/traefik-plugins/clientipheaders).
+const clientIPHeadersPluginKey = "bexClientIPHeaders"
+
 // originServerSpec is the edge plugin's per-web-service instance (w8/321): it
 // moves the app's Server response header to X-Render-Origin-Server, and names
 // "Render" there when the app sent none, as Render's edge does. Static sites
@@ -4832,7 +4852,7 @@ func (r *AppReconciler) reconcileOwnedMiddleware(ctx context.Context, app *appv1
 // hides Flush from the compiled proxy behind it, so the plugin flushes
 // streams itself (deploy/gitops/charts/traefik-plugins/clientipheaders).
 var originServerSpec = map[string]any{traefikPluginKey: map[string]any{
-	"bexClientIPHeaders": map[string]any{"originServer": true},
+	clientIPHeadersPluginKey: map[string]any{"originServer": true},
 }}
 
 // reconcileIngress applies one networking.k8s.io Ingress fronting the App's
@@ -4854,11 +4874,7 @@ func (r *AppReconciler) reconcileIngress(ctx context.Context, app *appv1alpha1.A
 	}
 	httpsRedirect := len(hosts) > 0 && r.HTTPSRedirect
 	if httpsRedirect {
-		spec := httpsRedirectSpec
-		if app.Spec.Type == appv1alpha1.TypeStaticSite {
-			spec = staticSiteRedirectSpec
-		}
-		if err := upsertOwned(ctx, r.Client, r.Scheme, app, traefikHTTPMiddlewareGVK, httpsRedirectName(app), spec); err != nil {
+		if err := upsertOwned(ctx, r.Client, r.Scheme, app, traefikHTTPMiddlewareGVK, httpsRedirectName(app), httpsRedirectSpecFor(app)); err != nil {
 			return err
 		}
 		middlewareNames = append([]string{httpsRedirectName(app)}, middlewareNames...)
@@ -4956,17 +4972,64 @@ func wildcardIngressName(appName string) string {
 // Its redirects carry Render's cf-cache-status, DYNAMIC, and no rndr-id
 // (w4/m703).
 var httpsRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
-	"bexClientIPHeaders": map[string]any{"httpsRedirect": true},
+	clientIPHeadersPluginKey: map[string]any{"httpsRedirect": true},
 }}
 
-// staticSiteRedirectSpec is a static site's redirect, suspended or not
-// (w4/m703): its 301 reads the cf-cache-status Render's CDN reports for a
-// stored redirect, MISS, then HIT with an Age, and varies by encoding. A
-// plugin from before the staticSite redirect reads it as httpsRedirectSpec,
-// so the plugin and the operator roll out in either order.
-var staticSiteRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
-	"bexClientIPHeaders": map[string]any{"httpsRedirect": true, "staticSite": true},
+// suspendedWebRedirectSpec is a platform-suspended web service's redirect
+// (w4/755): Render omits rndr-id on a platform-suspended service's 503. A
+// plugin from before dropRndrID reads it as httpsRedirectSpec, so the plugin
+// and the operator roll out in either order.
+var suspendedWebRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
+	clientIPHeadersPluginKey: map[string]any{"httpsRedirect": true, "dropRndrID": true},
 }}
+
+// staticSiteRedirectSpec is a running static site's redirect (w4/m703): its
+// 301 reads the cf-cache-status Render's CDN reports for a stored redirect,
+// MISS, then HIT with an Age, and varies by encoding. A plugin from before the
+// staticSite redirect reads it as httpsRedirectSpec, so the plugin and the
+// operator roll out in either order.
+var staticSiteRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
+	clientIPHeadersPluginKey: map[string]any{"httpsRedirect": true, "staticSite": true},
+}}
+
+// suspendedStaticSiteRedirectSpec is a suspended static site's redirect
+// (w4/755): it keeps the static-site 301 cache semantics and drops Rndr-Id on
+// passed-through HTTPS answers, as Render's suspended static sites carry none.
+var suspendedStaticSiteRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
+	clientIPHeadersPluginKey: map[string]any{"httpsRedirect": true, "staticSite": true, "dropRndrID": true},
+}}
+
+// platformSuspendedRoute reports whether app's public route serves a
+// platform-suspended answer (not maintenance mode, which takes precedence).
+func platformSuspendedRoute(app *appv1alpha1.App) bool {
+	return app.PlatformSuspended() && !maintenanceEnabled(app)
+}
+
+// dropsRndrID reports whether app's public HTTPS answers omit Rndr-Id, as
+// Render omits it for every suspended static site and every platform-suspended
+// web service (w4/755). An owner-suspended web service keeps its Rndr-Id, and
+// maintenance mode takes precedence over suspension.
+func dropsRndrID(app *appv1alpha1.App) bool {
+	if !app.Spec.Suspended || maintenanceEnabled(app) {
+		return false
+	}
+	return app.Spec.Type == appv1alpha1.TypeStaticSite || app.PlatformSuspended()
+}
+
+func httpsRedirectSpecFor(app *appv1alpha1.App) map[string]any {
+	static := app.Spec.Type == appv1alpha1.TypeStaticSite
+	drop := dropsRndrID(app)
+	switch {
+	case static && drop:
+		return suspendedStaticSiteRedirectSpec
+	case static:
+		return staticSiteRedirectSpec
+	case drop:
+		return suspendedWebRedirectSpec
+	default:
+		return httpsRedirectSpec
+	}
+}
 
 func httpsRedirectName(app *appv1alpha1.App) string { return app.Name + "-https" }
 
@@ -5444,7 +5507,7 @@ func (r *AppReconciler) reconcileStaticSiteMiddlewares(ctx context.Context, app 
 // (deploy/gitops/charts/traefik-plugins/clientipheaders). It only edits the
 // request, so no compiled middleware after it loses Flush.
 var staticSiteSpec = map[string]any{traefikPluginKey: map[string]any{
-	"bexClientIPHeaders": map[string]any{"staticSite": true},
+	clientIPHeadersPluginKey: map[string]any{"staticSite": true},
 }}
 
 // staticServerPort is the static-server Service port, defaulting to 8080.

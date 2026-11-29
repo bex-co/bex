@@ -25,18 +25,43 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/bex-co/bex/lego/operator/internal/edgecache"
+)
+
+// Render's X-Render-Routing header and its suspension values (captured
+// 2026-11-27, docs/render-artifacts/edge-headers.md, w4/755): suspend-by-user
+// for an owner-requested suspension, suspend for a platform suspension.
+const (
+	RoutingHeader        = "X-Render-Routing"
+	RoutingSuspend       = "suspend"
+	RoutingSuspendByUser = "suspend-by-user"
 )
 
 // WriteSuspended answers a suspended service's public host: 503 plus
-// Retry-After, negotiated three ways — a document for browsers, a machine-
-// readable object for API clients, plain text for everything else (a bare
-// curl, an uptime monitor). It touches nothing: the caller has already decided
-// not to serve or wake the App.
+// Retry-After, Render's X-Render-Routing and Cf-Cache-Status (w4/755),
+// negotiated three ways — a document for browsers, a machine-readable object
+// for API clients, plain text for everything else (a bare curl, an uptime
+// monitor). It touches nothing: the caller has already decided not to serve or
+// wake the App.
+//
+// An owner suspension answers x-render-routing: suspend-by-user and
+// cf-cache-status: BYPASS to GET/HEAD (DYNAMIC otherwise); a platform
+// suspension answers x-render-routing: suspend and cf-cache-status: DYNAMIC
+// for every method.
 //
 // Retry-After is an hour, not the wake path's 5 seconds: a suspended service
 // comes back when a human resumes it, so telling a monitor to retry every five
 // seconds would turn a deliberate suspension into a self-inflicted flood.
-func WriteSuspended(w http.ResponseWriter, r *http.Request) {
+func WriteSuspended(w http.ResponseWriter, r *http.Request, platformSuspended bool) {
+	routing, cacheStatus := RoutingSuspendByUser, "DYNAMIC"
+	if platformSuspended {
+		routing = RoutingSuspend
+	} else if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		cacheStatus = "BYPASS"
+	}
+	w.Header().Set(RoutingHeader, routing)
+	w.Header().Set(edgecache.StatusHeader, cacheStatus)
 	Write(w, r, SuspendedRetryAfter, SuspendedPage, SuspendedJSON, SuspendedText)
 }
 

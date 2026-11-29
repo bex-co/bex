@@ -823,7 +823,7 @@ func TestSuspendedHTMLHeadHasNoBody(t *testing.T) {
 		if accept != "" {
 			req.Header.Set("Accept", accept)
 		}
-		notserving.WriteSuspended(rr, req)
+		notserving.WriteSuspended(rr, req, false)
 		if rr.Code != http.StatusServiceUnavailable || rr.Body.Len() != 0 {
 			t.Fatalf("HEAD (Accept %q) = %d %q", accept, rr.Code, rr.Body.String())
 		}
@@ -1353,6 +1353,11 @@ func TestPlatformResponsesCarryRenderRouting(t *testing.T) {
 	hibernated, hibernatedDep := sleepingApp()
 	hibernated.Status.Phase = appv1alpha1.PhaseHibernated
 	suspended, suspendedDep := suspendedApp()
+	platformSuspended, platformSuspendedDep := suspendedApp()
+	platformSuspended.Name = "billing-suspended"
+	platformSuspended.Spec.Host = "billing-suspended.onbex.co"
+	platformSuspended.Annotations = map[string]string{appv1alpha1.AnnotationBandwidthSuspended: "2026-11"}
+	platformSuspendedDep.Name = platformSuspended.Name
 	for _, tc := range []struct {
 		name string
 		objs []client.Object
@@ -1361,7 +1366,11 @@ func TestPlatformResponsesCarryRenderRouting(t *testing.T) {
 		want string
 	}{
 		{"unknown host", nil, "nobody.onbex.co", "/", routingNoServer},
-		{"suspended", []client.Object{suspended, suspendedDep}, "suspended.onbex.co", "/", routingSuspend},
+		{"owner suspended", []client.Object{suspended, suspendedDep}, "suspended.onbex.co", "/", routingSuspendByUser},
+		{
+			"platform suspended", []client.Object{platformSuspended, platformSuspendedDep},
+			"billing-suspended.onbex.co", "/", routingSuspend,
+		},
 		{"hibernated wake", []client.Object{hibernated, hibernatedDep}, "sleeping.onbex.co", "/", routingWake},
 		{"maintenance", []client.Object{maintenanceApp("")}, "web.onbex.co", "/", routingNoServer},
 		{"first deploy", []client.Object{firstDeployApp()}, "first.onbex.co", "/", routingNoServer},
@@ -1380,6 +1389,80 @@ func TestPlatformResponsesCarryRenderRouting(t *testing.T) {
 				newHandler(cl, cache, logr.Discard()).ServeHTTP(rr, req)
 				if got := rr.Header().Get(routingHeader); got != tc.want {
 					t.Fatalf("%d response %s = %q, want %q", rr.Code, routingHeader, got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// TestSuspendedResponsesCarryRendersHeaders pins w4/755: an owner-suspended
+// web service or static site answers 503 with x-render-routing: suspend-by-user
+// and cf-cache-status: BYPASS to GET/HEAD (DYNAMIC otherwise); any platform
+// suspension (free hours, bandwidth, crash loop, billing enforcement) answers
+// 503 with x-render-routing: suspend and cf-cache-status: DYNAMIC for every
+// method.
+func TestSuspendedResponsesCarryRendersHeaders(t *testing.T) {
+	for _, svcType := range []string{appv1alpha1.TypeWebService, appv1alpha1.TypeStaticSite} {
+		for _, tc := range []struct {
+			name        string
+			annotations map[string]string
+			method      string
+			wantRouting string
+			wantCache   string
+		}{
+			{"owner GET", nil, http.MethodGet, routingSuspendByUser, "BYPASS"},
+			{"owner HEAD", nil, http.MethodHead, routingSuspendByUser, "BYPASS"},
+			{"owner POST", nil, http.MethodPost, routingSuspendByUser, "DYNAMIC"},
+			{"owner PUT", nil, http.MethodPut, routingSuspendByUser, "DYNAMIC"},
+			{
+				"free-hours GET",
+				map[string]string{appv1alpha1.AnnotationFreeHoursSuspended: "2026-11"},
+				http.MethodGet, routingSuspend, "DYNAMIC",
+			},
+			{
+				"bandwidth GET",
+				map[string]string{appv1alpha1.AnnotationBandwidthSuspended: "2026-11"},
+				http.MethodGet, routingSuspend, "DYNAMIC",
+			},
+			{
+				"crashloop HEAD",
+				map[string]string{appv1alpha1.AnnotationCrashLoopSuspended: "2026-11-29T00:00:00Z"},
+				http.MethodHead, routingSuspend, "DYNAMIC",
+			},
+			{
+				"billing-enforcement POST",
+				map[string]string{appv1alpha1.AnnotationBillingEnforcement: "tea-1:2"},
+				http.MethodPost, routingSuspend, "DYNAMIC",
+			},
+		} {
+			t.Run(svcType+" "+tc.name, func(t *testing.T) {
+				app := &appv1alpha1.App{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:        "svc",
+						Namespace:   "tea-a",
+						Annotations: tc.annotations,
+					},
+					Spec: appv1alpha1.AppSpec{
+						Type:      svcType,
+						Host:      "svc.onbex.co",
+						Suspended: true,
+					},
+				}
+				cache, base := primedHostCache(t, app)
+				cl := &countingClient{Client: base}
+				rr := httptest.NewRecorder()
+				newHandler(cl, cache, logr.Discard()).ServeHTTP(rr, httptest.NewRequest(tc.method, "https://svc.onbex.co/", nil))
+				if rr.Code != http.StatusServiceUnavailable {
+					t.Fatalf("status = %d, want 503", rr.Code)
+				}
+				if got := rr.Header().Get(routingHeader); got != tc.wantRouting {
+					t.Errorf("%s = %q, want %q", routingHeader, got, tc.wantRouting)
+				}
+				if got := rr.Header().Get("Cf-Cache-Status"); got != tc.wantCache {
+					t.Errorf("Cf-Cache-Status = %q, want %q", got, tc.wantCache)
+				}
+				if cl.patches.Load() != 0 {
+					t.Errorf("suspended request issued %d patches, want 0", cl.patches.Load())
 				}
 			})
 		}

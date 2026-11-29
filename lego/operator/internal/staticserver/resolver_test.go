@@ -100,10 +100,26 @@ func TestPublishedSiteSuspendResumeWhileNewerBuildHeld(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, path := range []string{"/", "/app.js"} {
-				if rec := do(h, http.MethodGet, path); rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "published") {
-					t.Fatalf("suspended: GET %s => %d %q, want the suspended 503 without content", path, rec.Code, rec.Body)
+				rec := do(h, http.MethodGet, path)
+				if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "published") ||
+					rec.Header().Get("X-Render-Routing") != "suspend-by-user" || rec.Header().Get("Cf-Cache-Status") != "BYPASS" {
+					t.Fatalf("suspended: GET %s => %d routing=%q cache=%q %q, want owner-suspended 503 without content",
+						path, rec.Code, rec.Header().Get("X-Render-Routing"), rec.Header().Get("Cf-Cache-Status"), rec.Body)
 				}
 			}
+			app.Annotations = map[string]string{appv1alpha1.AnnotationBandwidthSuspended: "2026-11"}
+			if err := cl.Update(ctx, app); err != nil {
+				t.Fatal(err)
+			}
+			if err := resolver.Refresh(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if rec := do(h, http.MethodGet, "/"); rec.Code != http.StatusServiceUnavailable ||
+				rec.Header().Get("X-Render-Routing") != "suspend" || rec.Header().Get("Cf-Cache-Status") != "DYNAMIC" {
+				t.Fatalf("platform suspended: GET / => %d routing=%q cache=%q, want 503 suspend DYNAMIC",
+					rec.Code, rec.Header().Get("X-Render-Routing"), rec.Header().Get("Cf-Cache-Status"))
+			}
+			app.Annotations = nil
 			if got := origin.gets[publishedPrefix+"app.js"]; got != 0 {
 				t.Fatalf("suspended origin fetches = %d, want 0", got)
 			}

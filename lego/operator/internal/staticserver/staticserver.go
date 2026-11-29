@@ -150,6 +150,10 @@ type Site struct {
 	// (w4/669), never the unknown-host 404 that says the site is gone
 	// (w4/307). It serves no site bytes.
 	Unavailable bool
+	// PlatformSuspended distinguishes a platform suspension (x-render-routing:
+	// suspend, cf-cache-status: DYNAMIC) from an owner suspension
+	// (suspend-by-user, BYPASS to GET/HEAD) while Unavailable is true (w4/755).
+	PlatformSuspended bool
 	// NoSPAFallback is Render's miss handling (w8/183): a path that matches no
 	// file and no rule answers 404 with the site's own /404.html when it has
 	// one. Unset, a site keeps the implicit single-page-app fallback it was
@@ -1273,11 +1277,12 @@ func serveSiteBusy(w http.ResponseWriter, site Site, requestPath string) {
 }
 
 // serveSiteUnavailable answers a site the snapshot sees suspended with the
-// activator's suspended response (w4/669). It runs after the custom headers so
-// a customer rule cannot make the response cacheable or disable backoff.
+// activator's suspended response (w4/669, w4/755). It runs after the custom
+// headers so a customer rule cannot overwrite X-Render-Routing,
+// CF-Cache-Status, cacheability or backoff.
 func serveSiteUnavailable(w http.ResponseWriter, r *http.Request, site Site, requestPath string) {
 	applyErrorHeaders(w.Header(), site.Headers, requestPath)
-	notserving.WriteSuspended(w, r)
+	notserving.WriteSuspended(w, r, site.PlatformSuspended)
 }
 
 // normalizePath cleans a request path to a rooted, slash-separated form,
