@@ -290,12 +290,13 @@ export function KeyValueNetworkingPreview() {
             <Skeleton className="inline-block h-3.5 w-40 align-middle sm:hidden" />
           </span>
           <div className="flex flex-wrap gap-2">
-            <Input
-              disabled
-              placeholder="203.0.113.0/24"
-              aria-label={t("keyvalue.networkingCIDR")}
-              className="max-w-xs"
-            />
+            <div className="relative w-full max-w-xs">
+              <Input
+                disabled
+                placeholder="203.0.113.0/24"
+                aria-label={t("keyvalue.networkingCIDR")}
+              />
+            </div>
             <Input
               disabled
               aria-label={t("keyvalue.networkingDescriptionLabel")}

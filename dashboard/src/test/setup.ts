@@ -153,9 +153,24 @@ afterEach(() => {
   }
 });
 
+// `IPAllowListEditor`'s "Use my IP address" lookup (w4/759) reads the root
+// session and fetches `https://api.ipify.org` on mount; default to "unknown"
+// so unrelated panel tests need neither a router nor a network stub, and let
+// the editor/consumer tests override per test while the hook's own test
+// unmocks it.
+vi.mock("@/common/hooks/use-viewer-ip-rule", () => ({
+  useViewerIPRule: vi.fn(() => null),
+}));
+afterEach(() => {
+  if (vi.isMockFunction(useViewerIPRule)) {
+    vi.mocked(useViewerIPRule).mockReset();
+  }
+});
+
 import i18n from "@/i18n/init";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useInboundIPLevels } from "@/common/hooks/use-inbound-ip-levels";
+import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
 import zhResources from "@/i18n/resources-zh";
 

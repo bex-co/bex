@@ -239,6 +239,7 @@ describe("the enforced connect-src", () => {
         "wss://ssh.bex.co",
         "https://api.stripe.com",
         "https://cloudflareinsights.com",
+        "https://api.ipify.org",
       ].sort(),
     );
     // The scheme-wide sources are what narrowing removed.

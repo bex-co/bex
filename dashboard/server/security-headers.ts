@@ -29,6 +29,14 @@ const GOOGLE_TAG_MANAGER = "https://*.googletagmanager.com";
 // answers 404 rather than redirecting when there is none.
 export const GRAVATAR_ORIGIN = "https://en.gravatar.com";
 
+// The inbound IP rules editors ask Render's own IPv4-only lookup for the
+// viewer's address so "Use my IP address" fills `<address>/32` (w4/759).
+// dashboard.bex.co and api.bex.co sit behind dual-stack Cloudflare (AAAA
+// records), so a first-party trace or echo sees IPv6 for dual-stack browsers
+// while tenant hosts publish A records only; api.ipify.org publishes A records
+// alone and works on self-hosted installations without Cloudflare.
+export const IPIFY_ORIGIN = "https://api.ipify.org";
+
 /** The first-party URLs the browser connects to besides the Kratos origin. All
  * come from the build env (vite.config.ts); a relative or missing one is the
  * page's own origin or unknown. */
@@ -53,7 +61,8 @@ function originOf(url: string | undefined): string | undefined {
 /** The production connect-src: the page itself, Kratos, bex-api (GraphQL, REST,
  * the attachment upload, the agent stream and the live-log SSE), the Web Shell
  * WebSocket, Stripe.js's API (https://docs.stripe.com/security/guide, read
- * 2026-11-14) and Cloudflare's beacon. The attachments bucket is absent on
+ * 2026-11-14), Cloudflare's beacon and ipify (Render's IPv4-only lookup for
+ * "Use my IP address" in inbound IP rules editors, w4/759). The attachments bucket is absent on
  * purpose: the browser uploads through bex-api, downloads by navigating to the
  * presigned URL and shows thumbnails as images, so the bucket is img-src only.
  * Link is absent too: the account's Payment Element offered cards only when a
@@ -78,6 +87,7 @@ function narrowedConnectSources(
   }
   origins.add("https://api.stripe.com");
   origins.add("https://cloudflareinsights.com");
+  origins.add(IPIFY_ORIGIN);
   if (connect.googleAnalytics) {
     origins.add("https://*.google-analytics.com");
     origins.add("https://*.analytics.google.com");

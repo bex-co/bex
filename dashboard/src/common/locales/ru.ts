@@ -782,6 +782,11 @@ const ruCommon: Record<string, TranslationEntry> = {
     description:
       "How to fix the Cloudflare-proxied allowlist warning: switch the record from proxied (orange cloud) to DNS only (w1/m171)",
   },
+  "common.ipAllowListUseMyIp": {
+    message: "Использовать мой IP-адрес",
+    description:
+      "Inline button inside an inbound IP rules editor's add CIDR field that fills in the viewer's own IPv4 address as /32 (Render's, w4/759)",
+  },
   "common.inboundIpAllowedRanges_one": {
     message: "диапазон IP разрешён извне вашей частной сети.",
     description:

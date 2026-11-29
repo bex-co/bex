@@ -2,8 +2,12 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccessControlPanel } from "@/features/databases/components/access-control-panel";
+import { EnvironmentNetworkingCard } from "@/features/environments/components/environment-networking-card";
 import { KeyValueNetworkingPanel } from "@/features/keyvalue/components/key-value-networking-panel";
 import { ServiceNetworkingPanel } from "@/features/services/components/service-networking-panel";
+import { WorkspaceIPRulesCard } from "@/features/workspaces/components/workspace-ip-rules-card";
+import { useInboundIPLevels } from "@/common/hooks/use-inbound-ip-levels";
+import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 
 const state = vi.hoisted(() => ({
   isPublic: true,
@@ -45,6 +49,22 @@ vi.mock("@/features/keyvalue/hooks/use-key-value-networking", () => ({
 }));
 vi.mock("@/features/services/hooks/use-service-networking", () => ({
   useServiceNetworking: () => ({ saving: false, saveAllowList: state.save }),
+}));
+vi.mock("@/features/environments/hooks/use-update-environment", () => ({
+  useUpdateEnvironment: () => ({ update: vi.fn(), saving: false }),
+}));
+vi.mock("@/features/workspaces/hooks/use-workspace-ip-allow-list", () => ({
+  useWorkspaceIPAllowList: () => ({ entries: state.entries, loading: false }),
+}));
+vi.mock("@/features/workspaces/hooks/use-set-workspace-ip-allow-list", () => ({
+  useSetWorkspaceIPAllowList: () => ({
+    save: state.save,
+    saving: false,
+    refusal: null,
+  }),
+}));
+vi.mock("@/features/workspaces/context", () => ({
+  useWorkspace: () => ({ currentWorkspace: { id: "tea-1", plan: "scale" } }),
 }));
 
 const datastoreConsumers = [
@@ -223,4 +243,93 @@ it("reads a service with no rule as blocked and keeps the unchanged-save guard",
   ).toBeVisible();
   expect(screen.queryByText("Open to all source IPs")).toBeNull();
   expect(screen.getByRole("button", { name: /^Save/ })).toBeDisabled();
+});
+
+// w4/759: every inbound IP rules surface mounts IPAllowListEditor and therefore
+// offers "Use my IP address" in its add row without prefilling Validate IP address.
+describe.each([
+  { name: "web service", panel: serviceConsumer.panel, hasValidate: true },
+  {
+    name: "static site",
+    panel: () => (
+      <ServiceNetworkingPanel
+        serviceId="srv-static"
+        serviceType="static_site"
+        currentAllowList={state.entries}
+      />
+    ),
+    hasValidate: true,
+  },
+  { ...datastoreConsumers[0], hasValidate: true },
+  { ...datastoreConsumers[1], hasValidate: true },
+  {
+    name: "environment",
+    panel: () => (
+      <EnvironmentNetworkingCard
+        environment={{
+          id: "evm-1",
+          projectId: "prj-1",
+          name: "staging",
+          ownerId: "tea-1",
+          serviceIds: [],
+          databaseIds: [],
+          keyValueIds: [],
+          envGroupIds: [],
+          protectedStatus: "unprotected",
+          networkIsolationEnabled: false,
+          ipAllowListEntries: state.entries,
+          ipAllowListProxiedDomains: [],
+          createdAt: "2026-01-01T00:00:00Z",
+        }}
+        belowScale={false}
+      />
+    ),
+    hasValidate: true,
+  },
+  {
+    name: "workspace",
+    panel: () => (
+      <WorkspaceIPRulesCard
+        workspace={{
+          id: "tea-1",
+          name: "Acme",
+          slug: "acme",
+          plan: "scale",
+          role: "admin",
+          createdAt: "2026-01-01T00:00:00Z",
+          requireTwoFactor: false,
+          requireGoogleLogin: false,
+          organization: null,
+          primary: false,
+          privacy: null,
+        }}
+        onChangePlan={() => undefined}
+      />
+    ),
+    hasValidate: false,
+  },
+])("$name Use my IP address (w4/759)", ({ panel, hasValidate }) => {
+  it("fills the add row with <address>/32 and Render's description and leaves Validate IP address empty", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useViewerIPRule).mockReturnValue({
+      address: "198.51.100.9",
+      description: "Ada Lovelace (ada@example.com)",
+    });
+    vi.mocked(useInboundIPLevels).mockReturnValue({
+      state: "ready",
+      workspace: [{ cidrBlock: "0.0.0.0/0", description: "Allow all" }],
+    });
+
+    render(panel());
+    if (hasValidate) {
+      expect(
+        screen.getByRole("textbox", { name: "Validate IP address" }),
+      ).toHaveValue("");
+    }
+    await user.click(screen.getByRole("button", { name: "Use my IP address" }));
+    expect(screen.getByPlaceholderText("203.0.113.0/24")).toHaveValue(
+      "198.51.100.9/32",
+    );
+    expect(screen.getByDisplayValue("Ada Lovelace (ada@example.com)")).toBeInTheDocument();
+  });
 });

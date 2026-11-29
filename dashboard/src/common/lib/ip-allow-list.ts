@@ -187,3 +187,44 @@ export function checkInboundAddress(
   if (refuses(levels.own)) return { state: "refused", level: "own" };
   return { state: "allowed" };
 }
+
+/**
+ * Returns `text` trimmed when it is a canonical dotted-quad IPv4 address, else
+ * null. Used by the inbound IP rules editors' "Use my IP address" lookup
+ * (w4/759): an IPv6 address or an error page is ignored, matching Render.
+ */
+export function parseViewerIPv4(text: string): string | null {
+  const trimmed = text.trim();
+  return parseIPv4Address(trimmed) !== null ? trimmed : null;
+}
+
+/**
+ * Render's default description when "Use my IP address" fills a rule row
+ * (w4/759): `name (email)` when both are present, otherwise the email alone
+ * (or the name if no email is on the session).
+ */
+export function formatViewerIPDescription(traits?: {
+  name?: string | null;
+  email?: string | null;
+}): string {
+  const name = traits?.name?.trim();
+  const email = traits?.email?.trim();
+  if (name && email) return `${name} (${email})`;
+  return email || name || "";
+}
+
+/**
+ * Whether any rule in `entries` already starts with the exact IPv4 `address`
+ * (`203.0.113.4/32`, `203.0.113.4/24`, or `203.0.113.4` mid-edit), without
+ * falsely matching another address that shares a digit prefix (`203.0.113.42/32`).
+ */
+export function ipAllowListHasAddress(
+  entries: ReadonlyArray<IPAllowListEntryDraft>,
+  address: string,
+): boolean {
+  const prefix = `${address}/`;
+  return entries.some((entry) => {
+    const cidr = entry.cidrBlock.trim();
+    return cidr === address || cidr.startsWith(prefix);
+  });
+}

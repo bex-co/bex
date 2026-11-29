@@ -723,6 +723,11 @@ const zhCommon: Record<string, TranslationEntry> = {
     description:
       "How to fix the Cloudflare-proxied allowlist warning: switch the record from proxied (orange cloud) to DNS only (w1/m171)",
   },
+  "common.ipAllowListUseMyIp": {
+    message: "使用我的 IP 地址",
+    description:
+      "Inline button inside an inbound IP rules editor's add CIDR field that fills in the viewer's own IPv4 address as /32 (Render's, w4/759)",
+  },
   "common.inboundIpAllowedRanges_other": {
     message: "个 IP 范围允许从你的私有网络外部访问。",
     description:

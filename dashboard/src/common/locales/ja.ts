@@ -730,6 +730,11 @@ const jaCommon: Record<string, TranslationEntry> = {
     description:
       "How to fix the Cloudflare-proxied allowlist warning: switch the record from proxied (orange cloud) to DNS only (w1/m171)",
   },
+  "common.ipAllowListUseMyIp": {
+    message: "自分の IP アドレスを使用",
+    description:
+      "Inline button inside an inbound IP rules editor's add CIDR field that fills in the viewer's own IPv4 address as /32 (Render's, w4/759)",
+  },
   "common.inboundIpAllowedRanges_other": {
     message:
       "件の IP 範囲がプライベートネットワークの外部から許可されています。",

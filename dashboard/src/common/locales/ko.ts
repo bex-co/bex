@@ -730,6 +730,11 @@ const koCommon: Record<string, TranslationEntry> = {
     description:
       "How to fix the Cloudflare-proxied allowlist warning: switch the record from proxied (orange cloud) to DNS only (w1/m171)",
   },
+  "common.ipAllowListUseMyIp": {
+    message: "내 IP 주소 사용",
+    description:
+      "Inline button inside an inbound IP rules editor's add CIDR field that fills in the viewer's own IPv4 address as /32 (Render's, w4/759)",
+  },
   "common.inboundIpAllowedRanges_other": {
     message: "개의 IP 범위가 프라이빗 네트워크 외부에서 허용됩니다.",
     description:

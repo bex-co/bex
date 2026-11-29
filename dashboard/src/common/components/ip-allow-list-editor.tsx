@@ -9,9 +9,12 @@ import {
 } from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
 import { isValidCIDR } from "@/common/lib/cidr";
+import { useTranslations } from "@/common/hooks/use-translations";
+import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import {
   ALLOW_ALL_ENTRIES,
+  ipAllowListHasAddress,
   isAllowAllRule,
   ipAllowListEntryKey,
   type IPAllowListEntryDraft,
@@ -135,7 +138,11 @@ export function IPAllowListEditor({
    */
   onDraftChange?: (entries: IPAllowListEntryDraft[]) => void;
 }) {
+  const { t } = useTranslations();
   const off = disabledReason != null;
+  const locked = readOnly ?? clearOnly;
+  const viewerIP = useViewerIPRule(!locked);
+  const cidrInputRef = useRef<HTMLInputElement>(null);
   // Keep keys independent of editable values and positions so typing, moving
   // and removing rows preserve the surviving inputs' focus and caret.
   const nextRowID = useRef(entries.length);
@@ -149,6 +156,23 @@ export function IPAllowListEditor({
   const [cidr, setCIDR] = useState("");
   const [description, setDescription] = useState("");
   const [invalid, setInvalid] = useState(false);
+
+  const canUseMyIP =
+    !pendingRows &&
+    !off &&
+    cidr === "" &&
+    viewerIP != null &&
+    !ipAllowListHasAddress(draftEntries, viewerIP.address);
+
+  function fillMyIP() {
+    if (!viewerIP) return;
+    setCIDR(`${viewerIP.address}/32`);
+    if (!description.trim() && viewerIP.description) {
+      setDescription(viewerIP.description);
+    }
+    setInvalid(false);
+    cidrInputRef.current?.focus();
+  }
 
   const dirty =
     ipAllowListEntryKey(draftEntries) !== ipAllowListEntryKey(entries);
@@ -227,7 +251,6 @@ export function IPAllowListEditor({
     </span>
   );
 
-  const locked = readOnly ?? clearOnly;
   if (locked) {
     const clear = readOnly ? null : (
       <PermissionTooltip reason={disabledReason}>
@@ -368,21 +391,35 @@ export function IPAllowListEditor({
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        <Input
-          value={cidr}
-          onChange={(event) => {
-            setCIDR(event.target.value);
-            setInvalid(false);
-          }}
-          onKeyDown={(event) =>
-            event.key === "Enter" && (event.preventDefault(), add())
-          }
-          placeholder="203.0.113.0/24"
-          aria-label={labels.cidr}
-          aria-invalid={invalid}
-          disabled={!!pendingRows || off}
-          className="max-w-xs"
-        />
+        <div className="relative w-full max-w-xs">
+          <Input
+            ref={cidrInputRef}
+            value={cidr}
+            onChange={(event) => {
+              setCIDR(event.target.value);
+              setInvalid(false);
+            }}
+            onKeyDown={(event) =>
+              event.key === "Enter" && (event.preventDefault(), add())
+            }
+            placeholder="203.0.113.0/24"
+            aria-label={labels.cidr}
+            aria-invalid={invalid}
+            disabled={!!pendingRows || off}
+          />
+          {canUseMyIP ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-touch-exempt=""
+              onClick={fillMyIP}
+              className="absolute top-1/2 right-1 h-7 max-w-[calc(100%-0.5rem)] -translate-y-1/2 px-2 text-xs max-lg:h-9 pointer-coarse:h-9 after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']"
+            >
+              <span className="truncate">{t("common.ipAllowListUseMyIp")}</span>
+            </Button>
+          ) : null}
+        </div>
         <Input
           value={description}
           onChange={(event) => setDescription(event.target.value)}

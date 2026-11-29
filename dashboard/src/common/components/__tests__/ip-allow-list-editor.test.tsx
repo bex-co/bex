@@ -1,8 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { IPAllowListEditor } from "@/common/components/ip-allow-list-editor";
+import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import type { IPAllowListEntryDraft } from "@/common/lib/ip-allow-list";
+import { SUPPORTED_LANGUAGES } from "@/i18n/config";
+import i18n, { ensureLanguage } from "@/i18n/init";
 
 const labels = {
   hint: "Only these CIDRs may reach the endpoint.",
@@ -554,4 +557,244 @@ describe("IPAllowListEditor row identity", () => {
     ).toBe(description);
     expect(description.selectionStart).toBe("corp abc".length);
   });
+});
+
+// w4/759: Render's "Use my IP address" shortcut inside the add row's CIDR
+// field fills `<address>/32` and the signed-in user's `name (email)` (or
+// `email` alone) whenever the viewer's IPv4 is known and not already listed.
+describe("IPAllowListEditor Use my IP address (w4/759)", () => {
+  const VIEWER = {
+    address: "203.0.113.4",
+    description: "Ada Lovelace (ada@example.com)",
+  };
+
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it("shows on an empty add row (even with 0.0.0.0/0 present), fills <ip>/32 and description, hides once listed, and returns if removed", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useViewerIPRule).mockReturnValue(VIEWER);
+    render(
+      <IPAllowListEditor
+        entries={[{ cidrBlock: "0.0.0.0/0", description: "everywhere" }]}
+        labels={{ ...labels, cancel: "Cancel" }}
+        saving={false}
+        onSave={vi.fn(async () => true)}
+      />,
+    );
+
+    const useMyIP = screen.getByRole("button", { name: "Use my IP address" });
+    expect(useMyIP).toBeEnabled();
+
+    await user.click(useMyIP);
+
+    const cidrInput = screen.getByRole("textbox", { name: "New CIDR block" });
+    const descInput = screen.getByRole("textbox", {
+      name: "New rule description",
+    });
+    expect(cidrInput).toHaveValue("203.0.113.4/32");
+    expect(cidrInput).toHaveFocus();
+    expect(descInput).toHaveValue("Ada Lovelace (ada@example.com)");
+    expect(
+      screen.queryByRole("button", { name: "Use my IP address" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+
+    // Adding the rule empties the add row again, yet the button stays hidden
+    // because the draft now contains a rule starting with the viewer's IP.
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(cidrInput).toHaveValue("");
+    expect(
+      screen.queryByRole("button", { name: "Use my IP address" }),
+    ).not.toBeInTheDocument();
+
+    // Removing that rule makes the shortcut reappear.
+    await user.click(
+      screen.getByRole("button", { name: "Remove 203.0.113.4/32" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Use my IP address" }),
+    ).toBeInTheDocument();
+  });
+
+  it("fills the email alone when the viewer has no display name", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useViewerIPRule).mockReturnValue({
+      address: "198.51.100.7",
+      description: "ada@example.com",
+    });
+    render(
+      <IPAllowListEditor
+        entries={[]}
+        labels={labels}
+        saving={false}
+        onSave={vi.fn(async () => true)}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Use my IP address" }));
+    expect(screen.getByRole("textbox", { name: "New CIDR block" })).toHaveValue(
+      "198.51.100.7/32",
+    );
+    expect(
+      screen.getByRole("textbox", { name: "New rule description" }),
+    ).toHaveValue("ada@example.com");
+  });
+
+  it("hides when a rule already starts with the viewer's IP, without confusing digit prefixes", () => {
+    vi.mocked(useViewerIPRule).mockReturnValue(VIEWER);
+    const { rerender } = render(
+      <IPAllowListEditor
+        entries={[{ cidrBlock: "203.0.113.4/24", description: "office" }]}
+        labels={labels}
+        saving={false}
+        onSave={vi.fn(async () => true)}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Use my IP address" }),
+    ).not.toBeInTheDocument();
+
+    // 203.0.113.42/32 shares the string prefix "203.0.113.4" with 203.0.113.4,
+    // but is a different address, so the shortcut must stay available.
+    rerender(
+      <IPAllowListEditor
+        key="prefix-distinct"
+        entries={[{ cidrBlock: "203.0.113.42/32", description: "other" }]}
+        labels={labels}
+        saving={false}
+        onSave={vi.fn(async () => true)}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Use my IP address" }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides while typing in the add row and returns when cleared", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useViewerIPRule).mockReturnValue(VIEWER);
+    render(
+      <IPAllowListEditor
+        entries={[]}
+        labels={labels}
+        saving={false}
+        onSave={vi.fn(async () => true)}
+      />,
+    );
+
+    const cidrInput = screen.getByRole("textbox", { name: "New CIDR block" });
+    await user.type(cidrInput, "10.");
+    expect(
+      screen.queryByRole("button", { name: "Use my IP address" }),
+    ).not.toBeInTheDocument();
+
+    await user.clear(cidrInput);
+    expect(
+      screen.getByRole("button", { name: "Use my IP address" }),
+    ).toBeInTheDocument();
+  });
+
+  it("stays hidden when the viewer IP is unknown, or while pending, disabled, clearOnly, or readOnly", () => {
+    vi.mocked(useViewerIPRule).mockReturnValue(null);
+    const { rerender } = render(
+      <IPAllowListEditor
+        entries={[]}
+        labels={labels}
+        saving={false}
+        onSave={vi.fn(async () => true)}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Use my IP address" }),
+    ).not.toBeInTheDocument();
+
+    vi.mocked(useViewerIPRule).mockReturnValue(VIEWER);
+    rerender(
+      <IPAllowListEditor
+        entries={[]}
+        labels={labels}
+        saving={false}
+        pendingRows={2}
+        onSave={vi.fn(async () => true)}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Use my IP address" }),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <IPAllowListEditor
+        entries={[]}
+        labels={labels}
+        saving={false}
+        disabledReason="Admin only"
+        onSave={vi.fn(async () => true)}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Use my IP address" }),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <IPAllowListEditor
+        entries={[{ cidrBlock: "10.0.0.0/8", description: "corp" }]}
+        labels={labels}
+        saving={false}
+        clearOnly={{ hint: "Needs Scale.", clearAll: "Clear all" }}
+        onSave={vi.fn(async () => true)}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Use my IP address" }),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <IPAllowListEditor
+        entries={[{ cidrBlock: "10.0.0.0/8", description: "corp" }]}
+        labels={labels}
+        saving={false}
+        readOnly={{ hint: "Read only" }}
+        onSave={vi.fn(async () => true)}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Use my IP address" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each(SUPPORTED_LANGUAGES)(
+    "renders the translated button and fills the add row in locale %s",
+    async (lang) => {
+      await ensureLanguage(lang);
+      await i18n.changeLanguage(lang);
+      const user = userEvent.setup();
+      vi.mocked(useViewerIPRule).mockReturnValue(VIEWER);
+
+      render(
+        <IPAllowListEditor
+          entries={[]}
+          labels={labels}
+          saving={false}
+          onSave={vi.fn(async () => true)}
+        />,
+      );
+
+      const expectedLabel = i18n.t("common.ipAllowListUseMyIp");
+      const button = screen.getByRole("button", { name: expectedLabel });
+      await user.click(button);
+
+      expect(
+        screen.getByRole("textbox", { name: "New CIDR block" }),
+      ).toHaveValue("203.0.113.4/32");
+      expect(
+        screen.getByRole("textbox", { name: "New rule description" }),
+      ).toHaveValue(VIEWER.description);
+      expect(
+        screen.queryByRole("button", { name: expectedLabel }),
+      ).not.toBeInTheDocument();
+    },
+  );
 });
