@@ -158,9 +158,13 @@ var restCreateRules = map[string]wireRule{
 	"serviceDetails.routes[].type":        to("Routes"),
 	"serviceDetails.routes[].source":      to("Routes"),
 	"serviceDetails.routes[].destination": to("Routes"),
-	"serviceDetails.headers[].path":       to("Headers"),
-	"serviceDetails.headers[].name":       to("Headers"),
-	"serviceDetails.headers[].value":      to("Headers"),
+	// Priority reorders multi-route lists, which a one-element probe cannot
+	// permute; refusing a negative value proves the field is decoded and
+	// checked, while ordering is covered by TestRESTCreateStaticSiteRoutePriority (w4/751).
+	"serviceDetails.routes[].priority": refused(0, -1),
+	"serviceDetails.headers[].path":    to("Headers"),
+	"serviceDetails.headers[].name":    to("Headers"),
+	"serviceDetails.headers[].value":   to("Headers"),
 	"serviceDetails.autoscaling": to("Autoscaling").given(
 		map[string]any{"enabled": true, "min": 1, "max": 3, "criteria": map[string]any{"cpu": map[string]any{"enabled": true, "percentage": 70}, "memory": map[string]any{"enabled": false, "percentage": 0}}},
 		map[string]any{"enabled": true, "min": 2, "max": 3, "criteria": map[string]any{"cpu": map[string]any{"enabled": true, "percentage": 70}, "memory": map[string]any{"enabled": false, "percentage": 0}}},
@@ -183,11 +187,13 @@ var restCreateRules = map[string]wireRule{
 	"routes[].type":                             to("Routes"),
 	"routes[].source":                           to("Routes"),
 	"routes[].destination":                      to("Routes"),
-	"headers[].path":                            to("Headers"),
-	"headers[].name":                            to("Headers"),
-	"headers[].value":                           to("Headers"),
-	"renderSubdomainPolicy":                     to("SubdomainPolicy"),
-	"dryRun":                                    to("DryRun"),
+	// See serviceDetails.routes[].priority above (w4/751).
+	"routes[].priority":     refused(0, -1),
+	"headers[].path":        to("Headers"),
+	"headers[].name":        to("Headers"),
+	"headers[].value":       to("Headers"),
+	"renderSubdomainPolicy": to("SubdomainPolicy"),
+	"dryRun":                to("DryRun"),
 	// Render's Terraform provider sends the whole registryCredential response
 	// object on a Docker or image cron create (w9/m472 t003): its id binds the
 	// credential, and the fields describing that credential are not inputs.
@@ -351,9 +357,11 @@ var mcpCreateRules = map[string]wireRule{
 	"routes[].type":                    to("Routes"),
 	"routes[].source":                  to("Routes"),
 	"routes[].destination":             to("Routes"),
-	"headers[].path":                   to("Headers"),
-	"headers[].name":                   to("Headers"),
-	"headers[].value":                  to("Headers"),
+	// Ordering is covered by TestMCPCreateStaticSiteRoutePriority (w4/751).
+	"routes[].priority": refused(0, -1),
+	"headers[].path":    to("Headers"),
+	"headers[].name":    to("Headers"),
+	"headers[].value":   to("Headers"),
 }
 
 // createTransport is one create transport's wire-to-request step.

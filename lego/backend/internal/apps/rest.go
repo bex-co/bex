@@ -230,10 +230,10 @@ type createServiceRequest struct {
 	// PreDeployCommand is Render's Pre-Deploy Command (w1/m33); a top-level
 	// convenience mirroring serviceDetails.preDeployCommand (top level wins).
 	PreDeployCommand string `json:"preDeployCommand"`
-	// Routes/Headers are a static_site's edge rules at create time (Render sets
-	// these via separate endpoints; bex also accepts them in the create body).
-	Routes  []StaticRouteView  `json:"routes"`
-	Headers []StaticHeaderView `json:"headers"`
+	// Routes/Headers are a static_site's edge rules at create time (mirroring
+	// serviceDetails.routes/headers; top level wins).
+	Routes  []staticRoutePostReq `json:"routes"`
+	Headers []StaticHeaderView   `json:"headers"`
 	// RenderSubdomainPolicy is Render's renderSubdomainPolicy field: "enabled"
 	// (default) or "disabled". Cannot be "disabled" without at least one custom
 	// domain in Domains.
@@ -313,9 +313,9 @@ type serviceDetailsReq struct {
 	// bex also takes routes/headers at the top level (top level wins).
 	// Autoscaling stays raw so it is one whole policy, not seven independent
 	// leaves: no single leaf means anything without the others.
-	Routes      []StaticRouteView  `json:"routes"`
-	Headers     []StaticHeaderView `json:"headers"`
-	Autoscaling json.RawMessage    `json:"autoscaling"`
+	Routes      []staticRoutePostReq `json:"routes"`
+	Headers     []StaticHeaderView   `json:"headers"`
+	Autoscaling json.RawMessage      `json:"autoscaling"`
 	// PullRequestPreviewsEnabled is refused by name like previews (PR previews
 	// are a recorded non-goal).
 	PullRequestPreviewsEnabled json.RawMessage `json:"pullRequestPreviewsEnabled"`
@@ -329,6 +329,34 @@ type serviceDiskReq struct {
 	Name      string `json:"name"`
 	MountPath string `json:"mountPath"`
 	SizeGB    int32  `json:"sizeGB"`
+}
+
+// staticRoutePostReq is Render's `routePost` schema: a redirect/rewrite rule
+// plus its optional 0-based priority ("Defaults to last in the priority list",
+// w4/751). Used on POST /v1/services and POST /v1/services/{id}/routes; bulk
+// PUT /v1/services/{id}/routes keeps []StaticRouteView (Render's `routePut`,
+// which carries no priority). Fields are declared directly rather than
+// embedding StaticRouteView so jsonWireLeaves sees flat JSON paths.
+type staticRoutePostReq struct {
+	Type        string `json:"type"`
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
+	Priority    *int   `json:"priority"`
+}
+
+func (r staticRoutePostReq) view() StaticRouteView {
+	return StaticRouteView{Type: r.Type, Source: r.Source, Destination: r.Destination}
+}
+
+func orderRESTCreateRoutes(in []staticRoutePostReq) ([]StaticRouteView, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	items := make([]prioritizedRoute, len(in))
+	for i, r := range in {
+		items[i] = prioritizedRoute{route: r.view(), priority: r.Priority}
+	}
+	return orderCreateRoutes(items)
 }
 
 // decodeMaintenanceMode preserves Render's required-key semantics: when the
@@ -628,7 +656,7 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 	var maxShutdownDelaySeconds *int32
 	var maintenanceMode *MaintenanceModeView
 	var disk *ServiceDiskView
-	routes, headers := r.Routes, r.Headers
+	rawRoutes, headers := r.Routes, r.Headers
 	var autoscaling *SetAutoscalingRequest
 	imagePath := ""
 	if r.Image != nil {
@@ -691,8 +719,8 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 		publishPath = preferTopLevel(publishPath, r.ServiceDetails.PublishPath)
 		preDeploy = preferTopLevel(preDeploy, r.ServiceDetails.PreDeployCommand)
 		subdomainPolicy = preferTopLevel(subdomainPolicy, r.ServiceDetails.RenderSubdomainPolicy)
-		if len(routes) == 0 {
-			routes = r.ServiceDetails.Routes
+		if len(rawRoutes) == 0 {
+			rawRoutes = r.ServiceDetails.Routes
 		}
 		if len(headers) == 0 {
 			headers = r.ServiceDetails.Headers
@@ -716,6 +744,10 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 			// mount-path denylist cannot drift between the two ways in.
 			disk = &ServiceDiskView{Name: d.Name, MountPath: d.MountPath, SizeGB: d.SizeGB}
 		}
+	}
+	routes, err := orderRESTCreateRoutes(rawRoutes)
+	if err != nil {
+		return CreateRequest{}, err
 	}
 	var imageRegistryCredentialID json.RawMessage
 	if r.Image != nil {
@@ -1561,14 +1593,11 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 	// asymmetries: add-headers and patch-route wrap the rule in "headers",
 	// add-route answers the bare route.
 	addRoute := core.HandleJSON(http.StatusCreated, func(r *http.Request) (any, error) {
-		body, err := core.DecodeBody[struct {
-			StaticRouteView
-			Priority *int `json:"priority"`
-		}](r)
+		body, err := core.DecodeBody[staticRoutePostReq](r)
 		if err != nil {
 			return nil, err
 		}
-		app, at, err := s.AddRoute(r.Context(), r.PathValue("id"), body.StaticRouteView, body.Priority)
+		app, at, err := s.AddRoute(r.Context(), r.PathValue("id"), body.view(), body.Priority)
 		if err != nil {
 			return nil, err
 		}

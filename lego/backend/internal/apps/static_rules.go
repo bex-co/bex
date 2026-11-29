@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -24,6 +25,47 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
+
+// prioritizedRoute is one create-time redirect/rewrite rule carrying Render's
+// optional 0-based priority (routePost.priority, w4/751).
+type prioritizedRoute struct {
+	route    StaticRouteView
+	priority *int
+}
+
+// orderCreateRoutes validates each route's priority (>= 0) and orders the list
+// by ascending priority: routes with a priority come first, ties keep their
+// array order, and routes without a priority keep their array order after
+// those with one ("Defaults to last in the priority list", Render's routePost
+// contract, w4/751).
+func orderCreateRoutes(in []prioritizedRoute) ([]StaticRouteView, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	for i, r := range in {
+		if r.priority != nil && *r.priority < 0 {
+			return nil, fmt.Errorf("%w: routes[%d].priority must be 0 or more", core.ErrBadRequest, i)
+		}
+	}
+	ordered := slices.Clone(in)
+	slices.SortStableFunc(ordered, func(a, b prioritizedRoute) int {
+		switch {
+		case a.priority == nil && b.priority == nil:
+			return 0
+		case a.priority == nil:
+			return 1
+		case b.priority == nil:
+			return -1
+		default:
+			return cmp.Compare(*a.priority, *b.priority)
+		}
+	})
+	out := make([]StaticRouteView, len(ordered))
+	for i, r := range ordered {
+		out[i] = r.route
+	}
+	return out, nil
+}
 
 // static_rules.go is Render's single-rule static-site edge operations
 // (add-headers, delete-header, add-route, patch-route, delete-route, w8/137)

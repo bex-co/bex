@@ -588,6 +588,16 @@ type staticRouteArg struct {
 	Destination string `json:"destination" jsonschema:"target path or http(s) URL, e.g. /new, /index.html or /new-*: each * takes the string the source's * captured, and :name the source's segment"`
 }
 
+// createStaticRouteArg is create_static_site's route input: Render's routePost
+// shape (type/source/destination plus optional 0-based priority, w4/751).
+// set_routes keeps staticRouteArg (no priority, matching bulk PUT).
+type createStaticRouteArg struct {
+	Type        string `json:"type" jsonschema:"redirect (301 to destination) or rewrite (serve destination's content with 200)"`
+	Source      string `json:"source" jsonschema:"request path pattern to match, e.g. /old, /app/* or /blog*: * matches any string, / included, from its position, and a whole :name segment matches one segment"`
+	Destination string `json:"destination" jsonschema:"target path or http(s) URL, e.g. /new, /index.html or /new-*: each * takes the string the source's * captured, and :name the source's segment"`
+	Priority    *int   `json:"priority,omitempty" jsonschema:"optional 0-based rule priority (lower runs first; omitted rules keep their array order after prioritized ones)"`
+}
+
 type staticHeaderArg struct {
 	Path  string `json:"path" jsonschema:"request path pattern the header applies to, e.g. /* or /assets/*"`
 	Name  string `json:"name" jsonschema:"response header name, e.g. X-Frame-Options"`
@@ -613,7 +623,7 @@ type createStaticSiteArgs struct {
 	SecretFiles        []secretFileInput       `json:"secretFiles,omitempty" jsonschema:"secret files available to the static-site build from first boot"`
 	AutoDeploy         string                  `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes for a repo)"`
 	Domains            []string                `json:"domains,omitempty" jsonschema:"custom domains to serve the site at, in addition to the platform hostname"`
-	Routes             []staticRouteArg        `json:"routes,omitempty" jsonschema:"ordered redirect/rewrite rules (first match wins), e.g. an SPA fallback rewrite of /* to /index.html"`
+	Routes             []createStaticRouteArg  `json:"routes,omitempty" jsonschema:"redirect/rewrite rules (first match wins; ordered by optional 0-based priority, then array order), e.g. an SPA fallback rewrite of /* to /index.html"`
 	Headers            []staticHeaderArg       `json:"headers,omitempty" jsonschema:"custom response-header rules scoped by request path"`
 	IPAllowList        []string                `json:"ipAllowList,omitempty" jsonschema:"legacy CIDR allowlist; use ipAllowListEntries to preserve descriptions"`
 	IPAllowListEntries []core.IPAllowListEntry `json:"ipAllowListEntries,omitempty" jsonschema:"description-preserving allowlist entries as {cidrBlock, description}"`
@@ -629,12 +639,17 @@ func (a createStaticSiteArgs) createRequest(ctx context.Context) (CreateRequest,
 	if err != nil {
 		return CreateRequest{}, err
 	}
+	routes, err := orderMCPCreateRoutes(a.Routes)
+	if err != nil {
+		return CreateRequest{}, err
+	}
 	req := a.toCreateRequest()
 	env, err := toEnvVars(a.EnvVars)
 	if err != nil {
 		return CreateRequest{}, err
 	}
 	req.Env = env
+	req.Routes = routes
 	req.OwnerID = core.NamedWorkspace(ctx)
 	req.IPAllowList = allowList
 	return req, nil
@@ -658,7 +673,6 @@ func (a createStaticSiteArgs) toCreateRequest() CreateRequest {
 		SecretFiles:   toSecretFiles(a.SecretFiles),
 		AutoDeploy:    parseYesNo(a.AutoDeploy),
 		Hosts:         a.Domains,
-		Routes:        routeArgViews(a.Routes),
 		Headers:       headerArgViews(a.Headers),
 		DryRun:        a.DryRun,
 	}
@@ -697,6 +711,20 @@ func routeArgViews(in []staticRouteArg) []StaticRouteView {
 		out[i] = StaticRouteView{Type: r.Type, Source: r.Source, Destination: r.Destination}
 	}
 	return out
+}
+
+func orderMCPCreateRoutes(in []createStaticRouteArg) ([]StaticRouteView, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	items := make([]prioritizedRoute, len(in))
+	for i, r := range in {
+		items[i] = prioritizedRoute{
+			route:    StaticRouteView{Type: r.Type, Source: r.Source, Destination: r.Destination},
+			priority: r.Priority,
+		}
+	}
+	return orderCreateRoutes(items)
 }
 
 func headerArgViews(in []staticHeaderArg) []StaticHeaderView {

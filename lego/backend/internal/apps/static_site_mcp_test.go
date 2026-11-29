@@ -17,7 +17,12 @@ limitations under the License.
 package apps
 
 import (
+	"context"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // TestMCPCreateStaticSiteAutoDeployBuildCommand covers w2/m91: Render's
@@ -124,5 +129,84 @@ func TestMCPCreateStaticSiteDefaultPublishPath(t *testing.T) {
 				t.Errorf("spec.PublishPath = %q, want %q", a.Spec.PublishPath, tc.wantPublish)
 			}
 		})
+	}
+}
+
+// TestMCPCreateStaticSiteRoutePriority covers w4/751: MCP create_static_site
+// orders routes by optional 0-based priority (ties and omitted priorities keep
+// array order, omitted after prioritized) and refuses negative priorities.
+func TestMCPCreateStaticSiteRoutePriority(t *testing.T) {
+	svc, cl := newService(nil)
+	call, cleanup := appsMCPClient(t, svc)
+	defer cleanup()
+
+	got := call("create_static_site", map[string]any{
+		"name":         "site-prio-mcp",
+		"repo":         "https://github.com/acme/site",
+		"publishPath":  "dist",
+		"buildCommand": "npm run build",
+		"routes": []map[string]any{
+			{"type": "redirect", "source": "/u1", "destination": "/x"},
+			{"type": "redirect", "source": "/t1", "destination": "/x", "priority": 1},
+			{"type": "rewrite", "source": "/first", "destination": "/a", "priority": 0},
+			{"type": "redirect", "source": "/u2", "destination": "/x"},
+			{"type": "redirect", "source": "/t2", "destination": "/x", "priority": 1},
+		},
+	})
+	crName, _ := got["immutableName"].(string)
+	if crName == "" {
+		crName = "site-prio-mcp"
+	}
+	a := getApp(t, cl, crName)
+	sources := make([]string, len(a.Spec.Routes))
+	for i, r := range a.Spec.Routes {
+		sources[i] = r.Source
+	}
+	want := []string{"/first", "/t1", "/t2", "/u1", "/u2"}
+	if !slices.Equal(sources, want) {
+		t.Fatalf("spec.Routes sources = %v, want %v", sources, want)
+	}
+
+	// Negative priority is refused without creating an App.
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(srv)
+	ctx := context.Background()
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "create_static_site",
+		Arguments: map[string]any{
+			"name":         "site-neg-prio",
+			"repo":         "https://github.com/acme/site",
+			"publishPath":  "dist",
+			"buildCommand": "npm run build",
+			"routes": []map[string]any{
+				{"type": "redirect", "source": "/bad", "destination": "/x", "priority": -1},
+			},
+		},
+	})
+	if err == nil && (res == nil || !res.IsError) {
+		t.Fatalf("negative priority succeeded, want error")
+	}
+	var msg string
+	if err != nil {
+		msg = err.Error()
+	} else if len(res.Content) > 0 {
+		if tc, ok := res.Content[0].(*mcp.TextContent); ok {
+			msg = tc.Text
+		}
+	}
+	if !strings.Contains(msg, "priority must be 0 or more") {
+		t.Fatalf("negative priority error = %q, want priority must be 0 or more", msg)
+	}
+	if n := countApps(t, cl); n != 1 {
+		t.Fatalf("expected only 1 created app, got %d", n)
 	}
 }

@@ -23,6 +23,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // staticRulesREST is a static_site behind the REST mux.
@@ -130,4 +132,164 @@ func TestStaticHeaderSingleRuleOperations(t *testing.T) {
 	if rec := do(http.MethodDelete, "/headers/hdr-nope", ""); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "header not found") {
 		t.Fatalf("unknown header = %d %s, want a named 404", rec.Code, rec.Body.String())
 	}
+}
+
+// TestRESTCreateStaticSiteRoutePriority covers w4/751: POST /v1/services for a
+// static site honors routePost.priority (0-based; ties and omitted priorities
+// keep array order, with omitted priorities placed after prioritized ones),
+// rejects negative priorities, and leaves bulk PUT /routes unchanged.
+func TestRESTCreateStaticSiteRoutePriority(t *testing.T) {
+	postStrict := func(t *testing.T, body string) (*httptest.ResponseRecorder, http.Handler) {
+		t.Helper()
+		svc, _ := newService(nil)
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		h := validated(t, mux)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(core.WithStrictJSONDecoding(t.Context()), http.MethodPost, "/v1/services", strings.NewReader(body))
+		h.ServeHTTP(rec, req)
+		return rec, h
+	}
+
+	createdID := func(t *testing.T, rec *httptest.ResponseRecorder) string {
+		t.Helper()
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("POST /v1/services = %d %s, want 201", rec.Code, rec.Body.String())
+		}
+		var created struct {
+			Service struct {
+				ID string `json:"id"`
+			} `json:"service"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+			t.Fatal(err)
+		}
+		return created.Service.ID
+	}
+
+	readRoutes := func(t *testing.T, h http.Handler, id string) []renderRoute {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/"+id+"/routes", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /routes = %d %s, want 200", rec.Code, rec.Body.String())
+		}
+		var rows []routeWithCursor
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		out := make([]renderRoute, len(rows))
+		for i, row := range rows {
+			out[i] = row.Route
+		}
+		return out
+	}
+
+	t.Run("serviceDetails routes reversed priority", func(t *testing.T) {
+		body := `{
+			"type": "static_site",
+			"name": "prio-pair",
+			"repo": "https://github.com/acme/site",
+			"serviceDetails": {
+				"publishPath": "dist",
+				"routes": [
+					{"type": "redirect", "source": "/second", "destination": "/b", "priority": 1},
+					{"type": "rewrite", "source": "/first", "destination": "/a", "priority": 0}
+				]
+			}
+		}`
+		rec, h := postStrict(t, body)
+		id := createdID(t, rec)
+		got := readRoutes(t, h, id)
+		if len(got) != 2 || got[0].Source != "/first" || got[0].Priority != 0 || got[1].Source != "/second" || got[1].Priority != 1 {
+			t.Fatalf("routes = %+v, want [/first@0, /second@1]", got)
+		}
+
+		// Bulk PUT takes routePut (no priority): strict decoding refuses priority.
+		putRec := httptest.NewRecorder()
+		putReq := httptest.NewRequestWithContext(
+			core.WithStrictJSONDecoding(t.Context()),
+			http.MethodPut,
+			"/v1/services/"+id+"/routes",
+			strings.NewReader(`[{"type":"redirect","source":"/a","destination":"/b","priority":0}]`),
+		)
+		h.ServeHTTP(putRec, putReq)
+		if putRec.Code != http.StatusBadRequest {
+			t.Fatalf("PUT /routes with priority = %d %s, want 400", putRec.Code, putRec.Body.String())
+		}
+	})
+
+	t.Run("mixed prioritized, ties, sparse and omitted", func(t *testing.T) {
+		body := `{
+			"type": "static_site",
+			"name": "prio-mixed",
+			"repo": "https://github.com/acme/site",
+			"serviceDetails": {
+				"publishPath": "dist",
+				"routes": [
+					{"type": "redirect", "source": "/u1", "destination": "/x"},
+					{"type": "redirect", "source": "/t1", "destination": "/x", "priority": 1},
+					{"type": "rewrite", "source": "/p0", "destination": "/index.html", "priority": 0},
+					{"type": "redirect", "source": "/u2", "destination": "/x"},
+					{"type": "redirect", "source": "/t2", "destination": "/x", "priority": 1},
+					{"type": "redirect", "source": "/p10", "destination": "/x", "priority": 10}
+				]
+			}
+		}`
+		rec, h := postStrict(t, body)
+		routes := readRoutes(t, h, createdID(t, rec))
+		sources := make([]string, len(routes))
+		for i, r := range routes {
+			sources[i] = r.Source
+			if r.Priority != i {
+				t.Errorf("route[%d].Priority = %d, want %d", i, r.Priority, i)
+			}
+		}
+		want := []string{"/p0", "/t1", "/t2", "/p10", "/u1", "/u2"}
+		if !slices.Equal(sources, want) {
+			t.Fatalf("route sources = %v, want %v", sources, want)
+		}
+	})
+
+	t.Run("top-level routes honor priority", func(t *testing.T) {
+		body := `{
+			"type": "static_site",
+			"name": "prio-top",
+			"repo": "https://github.com/acme/site",
+			"publishPath": "dist",
+			"routes": [
+				{"type": "redirect", "source": "/later", "destination": "/b", "priority": 2},
+				{"type": "redirect", "source": "/unprio", "destination": "/c"},
+				{"type": "rewrite", "source": "/first", "destination": "/a", "priority": 0}
+			]
+		}`
+		rec, h := postStrict(t, body)
+		routes := readRoutes(t, h, createdID(t, rec))
+		sources := make([]string, len(routes))
+		for i, r := range routes {
+			sources[i] = r.Source
+		}
+		want := []string{"/first", "/later", "/unprio"}
+		if !slices.Equal(sources, want) {
+			t.Fatalf("route sources = %v, want %v", sources, want)
+		}
+	})
+
+	t.Run("negative priority refused", func(t *testing.T) {
+		body := `{
+			"type": "static_site",
+			"name": "prio-neg",
+			"repo": "https://github.com/acme/site",
+			"serviceDetails": {
+				"publishPath": "dist",
+				"routes": [
+					{"type": "redirect", "source": "/bad", "destination": "/x", "priority": -1}
+				]
+			}
+		}`
+		rec, _ := postStrict(t, body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "priority must be 0 or more") {
+			t.Fatalf("negative priority = %d %s, want 400 naming priority", rec.Code, rec.Body.String())
+		}
+	})
 }
