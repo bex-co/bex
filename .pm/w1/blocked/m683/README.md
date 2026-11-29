@@ -1,6 +1,6 @@
 # w1 · m683 — An environment's settings are Render's page at `/project/<id>/environment/<envId>/settings`, opened from the section's ••• menu
 
-**Worker:** worker1 **Goal:** each environment has Render's settings page and ••• menu, and bex's settings dialog is retired. **Status:** todo (t001–t007 and t009–t011 done, t008's local walk passed; next: t008 step 3 on production, then t012)
+**Worker:** worker1 **Goal:** each environment has Render's settings page and ••• menu, and bex's settings dialog is retired. **Status:** blocked (pin must carry `65f594d2ac`: t008 § Next on production as the QA user, then t012; t001–t007 and t009–t011 done; DoD 1–2 held on pin `a55c5c8850e2`)
 
 ## Tasks (in order)
 
@@ -33,7 +33,7 @@ Total: **12 tasks, about 8h45m**.
 
 - **Source:** `/pm-brainstorm one aspect of render parity to w3` (2026-11-26), filed to w1 by `/pm` the same day after re-reading Render's dashboard bundle. Render's public dashboard bundle, read 2026-11-26 without sign-in (entry `index-D5V4ZgbE.js`; chunk hashes change with every Render deploy, so find the code by the strings quoted here): `index` holds the settings page's cards ("Environment name is required", "Name is already used by another environment in this project", "For staging and development", "Best for production", "Restrict connections", "Yes, remove restrictions", `sudo delete environment`, "projects require at least one environment"); the `Project` chunk holds the ••• menu ("Block cross-environment connections", "All settings"). render.com/docs/projects documents "••• → All settings".
 - **bex today (checked 2026-11-26):** settings are a dialog (`environment-settings-dialog.tsx`); `/project/<id>/environment/<envId>/settings` answers NotFound; nothing refuses deleting the last environment.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** the path Render's docs describe works on bex, and a Render URL to an environment's settings opens the same page.
 - **Why now:** w1/m682 adds the section this menu sits on; the dialog's controls (protection, isolation, IP rules) already exist and only change place and words, so the gap is the page and the menu.
 - **Render parity task:** included (t009): dashboard UI, and possibly a coded last-environment refusal on REST/GraphQL/MCP.
@@ -69,3 +69,7 @@ DoD 5 did not hold. The frame drew one fixed environment, although the project's
 - With three inbound IP rules, the frame drew two (102 and 174 px).
 
 The 0.5 px difference with one env group is gone too. The frame now draws the environment from the cached list, and shares the page's role and plan decisions ([t008](t008.md#the-fix-2026-11-29)). Locally it matches in all eight locales at both widths. Production checks it again once a pin carries the fix.
+
+## Parked (2026-11-29)
+
+**Gate:** pin must carry `65f594d2ac`. Nothing is needed from the user. Then a worker runs [t008 § Next](t008.md#next-once-the-pin-carries-the-fix) and t012.
