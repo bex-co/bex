@@ -114,7 +114,20 @@ const (
 	// storage accumulation and prevents inadvertent restore from a deleted tenant's data).
 	dbFinalizer                = "app.bex.co/db-finalizer"
 	annotDBBackupPurgeComplete = "app.bex.co/backup-purge-complete"
+	// Render's external Postgres TLS contract (render.com/docs/postgresql-creating-connecting
+	// § TLS handshake errors, w6/m723): accept TLS 1.2 or higher with Render's three
+	// ECDHE-RSA AEAD suites, plus their ECDHE-ECDSA counterparts so a database still
+	// serving CNPG's private-CA ECDSA P-256 certificate admits the same TLS 1.2 clients.
+	// TLS 1.3 keeps OpenSSL's three AEAD suites unchanged. Both parameters reload
+	// without restarting PostgreSQL, and client_tls_ciphers reloads PgBouncer.
+	postgresTLSMinProtocol = "TLSv1.2"
+	postgresTLSMaxProtocol = "TLSv1.3"
+	postgresTLSCiphers     = "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES256-GCM-SHA384"
 )
+
+func postgresTLSParameter(name string) bool {
+	return name == "ssl_min_protocol_version" || name == "ssl_max_protocol_version" || name == "ssl_ciphers"
+}
 
 // BackupStore is the non-secret object-store contract shared by the GitOps
 // Barman Cloud ObjectStore, logical exports, and finalizer purge jobs. The
@@ -645,12 +658,20 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	pgParams := map[string]any{"pg_stat_statements.track": "all"}
 	for k, v := range p.parameters {
 		name := strings.ToLower(strings.TrimSpace(k))
-		if name != "shared_preload_libraries" && name != "max_connections" && !managedExtensionParameter(name) && !logicalReplicationParameter(p, name) {
+		if name != "shared_preload_libraries" && name != "max_connections" && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !logicalReplicationParameter(p, name) {
 			pgParams[k] = v
 			delete(logDefaults, name)
 		}
 	}
 	maps.Copy(pgParams, logDefaults)
+	// Platform TLS floor and suites (ADR009 §3, w6/m723): CNPG v1.30.1 defaults
+	// ssl_min_protocol_version to TLSv1.3, which refuses every TLS 1.2 client.
+	// Projecting TLSv1.2 and Render's ECDHE AEAD suites (plus ECDSA counterparts
+	// for CNPG's private-CA certificate) reloads existing clusters without a
+	// restart; any legacy declared spelling is dropped above.
+	pgParams["ssl_min_protocol_version"] = postgresTLSMinProtocol
+	pgParams["ssl_max_protocol_version"] = postgresTLSMaxProtocol
+	pgParams["ssl_ciphers"] = postgresTLSCiphers
 	// max_connections is the plan's connection limit, Render's figure for the
 	// plan (tiers maxConnections, w6/134). It is the platform's: a legacy
 	// declared value of any spelling is dropped above, because PgBouncer's
@@ -781,7 +802,10 @@ func poolerSpec(clusterName string, plan tiers.PostgresTier) map[string]any {
 }
 
 // pgbouncerParameters are Render's managed PgBouncer settings
-// (render.com/docs/postgresql-connection-pooling, read 2026-11-17, w6/m458):
+// (render.com/docs/postgresql-connection-pooling, read 2026-11-17, w6/m458)
+// plus the TLS 1.2 cipher suites matching PostgreSQL (w6/m723; CNPG v1.30.1
+// does not admit client_tls_protocols, so the floor stays PgBouncer's default
+// "secure", which accepts TLS 1.2 and TLS 1.3 and refuses TLS 1.0/1.1):
 // 30,000 clients on few server connections, a pool of the plan's
 // max_connections minus the 10 Render reserves, an idle client closed after a
 // day, and a failed server login retried after 2 s. Every one is reloadable:
@@ -795,6 +819,7 @@ func pgbouncerParameters(plan tiers.PostgresTier) map[string]any {
 		"max_db_connections":  pool,
 		"client_idle_timeout": "86400",
 		"server_login_retry":  "2",
+		"client_tls_ciphers":  postgresTLSCiphers,
 	}
 }
 

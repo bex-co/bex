@@ -1,14 +1,14 @@
 # w6 · m723 — A TLS 1.2 client connects to a bex Postgres, as Render accepts TLS 1.2 or higher
 
-**Worker:** worker6 **Goal:** every external Postgres hostname accepts TLS 1.2 with Render's ECDHE AEAD suites, as Render's docs promise, and still refuses weaker ones. TLS 1.3 is unchanged, and no database restarts. Today production refuses every TLS 1.2 handshake. **Status:** todo
+**Worker:** worker6 **Goal:** every external Postgres hostname accepts TLS 1.2 with Render's ECDHE AEAD suites, as Render's docs promise, and still refuses weaker ones. TLS 1.3 is unchanged, and no database restarts. Today production refuses every TLS 1.2 handshake. **Status:** todo (t001–t003 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Measure the pooled and replica hostnames](t001.md) | 30m | — |
-| t002 | [Project the TLS floor and suites on every Cluster, and the suites on every Pooler](t002.md) | 1h | t001 |
-| t003 | [Amend ADR009 and ADR018](t003.md) | 20m | t002 |
+| t001 | [Measure the pooled and replica hostnames](done/t001.md) — **DONE** | 30m | — |
+| t002 | [Project the TLS floor and suites on every Cluster, and the suites on every Pooler](done/t002.md) — **DONE** | 1h | t001 |
+| t003 | [Amend ADR009 and ADR018](done/t003.md) — **DONE** | 20m | t002 |
 | t004 | [Production check: TLS 1.2 connects on every hostname, with no restart](t004.md) | 30m | t003 |
 | t005 | [Render parity](t005.md) | 30m | t004 |
 | t006 | [Simplify](t006.md) | 20m | t005 |
@@ -55,3 +55,30 @@ The probe ran `openssl s_client -brief -starttls postgres` (OpenSSL 4.0.3) from 
 | CNPG private CA, ECDSA P-256 (the `bex-canary` database) | `TLS_AES_256_GCM_SHA384` | refused: alert 70 | refused: alert 70 | refused: alert 70 |
 
 `kubectl get poolers.postgresql.cnpg.io -A` read none, so no `-pool` hostname could be measured.
+
+### Pooled and replica measurement (2026-11-29, t001)
+
+Created disposable pooled `basic-1gb` (10 GB) Postgres `dpg-dc66rqoleehs73a0k1g0` with one read replica (`rr1`, cluster `dpg-dc66rqoleehs73a0k1g0-r-532cf67c17`) in `bex-canary` (`tea-daif693dqjvc73e7as3g`). Let's Encrypt returned 429 (`bex.co` 50/168 h limit, retry after 2026-11-29T18:31:37Z), so all four hostnames served CNPG's private-CA ECDSA P-256 certificate. Probed with OpenSSL 4.0.3 (`openssl s_client -brief -starttls postgres`) from outside the cluster:
+
+| hostname kind | certificate key | TLS 1.3 | TLS 1.2, 3 ECDHE-RSA AEAD | TLS 1.2, 3 ECDHE-ECDSA AEAD | TLS 1.2, CBC (`ECDHE-*-AES128-SHA256`) | TLS 1.1 (`@SECLEVEL=0:ALL`) |
+| --- | --- | --- | --- | --- | --- | --- |
+| primary (`dpg-dc66rqoleehs73a0k1g0.db.bex.co`) | CNPG private CA, ECDSA P-256 | `TLS_AES_256_GCM_SHA384` | refused: alert 70 (`protocol version`) | refused: alert 70 | refused: alert 70 | refused: alert 70 |
+| `-pool` (`dpg-dc66rqoleehs73a0k1g0-pool.db.bex.co`) | CNPG private CA, ECDSA P-256 | `TLS_AES_256_GCM_SHA384` | refused: alert 40 (`handshake failure`, RSA vs ECDSA cert) | accepted (all 3 suites) | RSA alert 40; **ECDSA CBC accepted** (`ECDHE-ECDSA-AES128-SHA256`) | refused: alert 70 |
+| `-ro-rr1` (`dpg-dc66rqoleehs73a0k1g0-ro-rr1.db.bex.co`) | CNPG private CA, ECDSA P-256 | `TLS_AES_256_GCM_SHA384` | refused: alert 70 | refused: alert 70 | refused: alert 70 | — |
+| `-rp-rr1` (`dpg-dc66rqoleehs73a0k1g0-rp-rr1.db.bex.co`) | CNPG private CA, ECDSA P-256 | `TLS_AES_256_GCM_SHA384` | refused: alert 40 | accepted (all 3 suites) | RSA alert 40; **ECDSA CBC accepted** (`ECDHE-ECDSA-AES128-SHA256`) | — |
+
+**PgBouncer `SHOW CONFIG` TLS rows on `dpg-dc66rqoleehs73a0k1g0-pooler`:**
+
+- `client_tls_protocols = secure` (default `secure`, changeable: yes) — **PgBouncer accepts TLS 1.2 by default** (TLS 1.2 and TLS 1.3; refuses TLS 1.0/1.1 with alert 70). No CNPG follow-up is needed for `client_tls_protocols`.
+- `client_tls_ciphers = default` (default `default`, changeable: yes) — currently admits CBC suites (`ECDHE-ECDSA-AES128-SHA256`), which t002 tightens to the six ECDHE AEAD suites.
+- `client_tls13_ciphers = ""` (empty = OpenSSL default TLS 1.3 suites), `client_tls_sslmode = prefer`.
+
+**Fixture kept for t004 (pre-change pod start times & `restartCount`):**
+
+- `bex-canary` (`tea-daif693dqjvc73e7as3g`, disposable fixture `dpg-dc66rqoleehs73a0k1g0`):
+  - `dpg-dc66rqoleehs73a0k1g0-1`: `startTime=2026-11-29T18:25:19Z`, `restartCount=0`
+  - `dpg-dc66rqoleehs73a0k1g0-pooler-84b868854b-6hvn4`: `startTime=2026-11-29T18:24:45Z`, `restartCount=0`
+  - `dpg-dc66rqoleehs73a0k1g0-r-532cf67c17-1`: `startTime=2026-11-29T18:26:24Z`, `restartCount=0`
+  - `dpg-dc66rqoleehs73a0k1g0-rp-rr1-75fb7dfb89-qhth9`: `startTime=2026-11-29T18:25:43Z`, `restartCount=0`
+- Pre-existing Let's Encrypt RSA-2048 database in `tian-personal` (`tea-da2isimlm39c739m4ofg`, `dpg-dbu98feggh5s73emep10`, `dpg-dbu98feggh5s73emep10.db.bex.co`, `externalCertificate=PubliclyTrusted`):
+  - `dpg-dbu98feggh5s73emep10-1`: `startTime=2026-11-27T16:25:19Z`, `restartCount=0`

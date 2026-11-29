@@ -44,6 +44,7 @@ func TestEveryPlansPoolerRunsRendersPgBouncerSettings(t *testing.T) {
 			"max_db_connections":  pool,
 			"client_idle_timeout": "86400",
 			"server_login_retry":  "2",
+			"client_tls_ciphers":  postgresTLSCiphers,
 		}
 		// The primary's pooler and each replica's own (w6/m467).
 		for _, cluster := range []string{"db", appv1alpha1.ReadReplicaClusterName("db", "a")} {
