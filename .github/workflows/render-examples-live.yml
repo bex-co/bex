@@ -50,7 +50,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       BEX_API_URL: ${{ vars.BEX_API_URL || 'https://api.bex.co' }}
-      BEX_OWNER_ID: ${{ vars.BEX_CANARY_WORKSPACE_ID }}
+      BEX_OAUTH_ISSUER: ${{ vars.BEX_OAUTH_ISSUER || 'https://oauth.bex.co' }}
+      BEX_CANARY_WORKSPACE_ID: ${{ vars.BEX_CANARY_WORKSPACE_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,7 +76,7 @@ jobs:
         run: |
           missing=""
           [ -n "${BEX_CANARY_API_KEY:-}" ] || missing="$missing BEX_CANARY_API_KEY(secret)"
-          [ -n "${BEX_OWNER_ID:-}" ] || missing="$missing BEX_CANARY_WORKSPACE_ID(var)"
+          [ -n "${BEX_CANARY_WORKSPACE_ID:-}" ] || missing="$missing BEX_CANARY_WORKSPACE_ID(var)"
           if [ -n "$missing" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::notice::render-examples-live skipped — not configured yet:$missing. Create the bex-canary workspace, mint the scoped key, run scripts/gh-secrets.sh, and set the repository variable (docs/ADR088 §6)."
@@ -85,7 +86,7 @@ jobs:
       - name: Deploy weekly render-examples set and reconcile issues
         if: steps.fixture.outputs.configured == 'true'
         env:
-          BEX_API_TOKEN: ${{ secrets.BEX_CANARY_API_KEY }}
+          BEX_CANARY_API_KEY: ${{ secrets.BEX_CANARY_API_KEY }}
           DISPATCH_TEMPLATES: ${{ inputs.templates }}
           INCLUDE_CHANGED: ${{ inputs.include_changed }}
           CHECKS_OVERRIDE: ${{ inputs.checks_override }}

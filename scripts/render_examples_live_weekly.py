@@ -43,6 +43,7 @@ import yaml
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_LIST_FILE = REPO_ROOT / "scripts" / "render-examples-live-weekly.txt"
 LIVE_SCRIPT = REPO_ROOT / "scripts" / "render-examples-live.sh"
+CANARY_API_LIB = REPO_ROOT / "scripts" / "lib" / "canary-api.sh"
 
 ISSUE_LABEL = "render-examples-live"
 ISSUE_COLOR = "B60205"
@@ -624,12 +625,51 @@ def _real_gh_api(endpoint: str) -> tuple[int, str, str]:
     return proc.returncode, proc.stdout, proc.stderr
 
 
+def _exchange_canary_token(verify_workspace: bool = False) -> str:
+    """Exchange BEX_CANARY_API_KEY via scripts/lib/canary-api.sh for a fresh bearer token.
+
+    A bex API key is a Hydra client_credentials pair (<key-id>:<key-secret>),
+    so calling scripts/render-examples-live.sh directly with it fails 401.
+    Exchanging before each template also keeps a long weekly run from outliving
+    the token's TTL.
+    """
+    if os.environ.get("BEX_API_TOKEN"):
+        return os.environ["BEX_API_TOKEN"]
+    if not os.environ.get("BEX_CANARY_API_KEY"):
+        raise RuntimeError("set BEX_CANARY_API_KEY or BEX_API_TOKEN")
+    snippet = (
+        'set -euo pipefail\n'
+        '. "$1"\n'
+        'd="$(mktemp -d)"\n'
+        'trap \'rm -rf -- "$d"\' EXIT\n'
+        'canary_login "$d"\n'
+        + ('canary_assert_workspace >&2\n' if verify_workspace else "")
+        + 'canary_bearer\n'
+    )
+    proc = subprocess.run(
+        ["bash", "-c", snippet, "_", str(CANARY_API_LIB)],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"canary auth failed: {proc.stderr.strip()}")
+    if verify_workspace and proc.stderr.strip():
+        print(proc.stderr.strip(), flush=True)
+    token = proc.stdout.strip()
+    if not token:
+        raise RuntimeError("canary auth returned an empty bearer token")
+    return token
+
+
 def _real_run_template(
     template: str,
     timeout_minutes: int,
     checks_override: str,
 ) -> tuple[int, str]:
     env = os.environ.copy()
+    env["BEX_API_TOKEN"] = _exchange_canary_token(verify_workspace=False)
+    if not env.get("BEX_OWNER_ID") and env.get("BEX_CANARY_WORKSPACE_ID"):
+        env["BEX_OWNER_ID"] = env["BEX_CANARY_WORKSPACE_ID"]
     if checks_override:
         env["RENDER_EXAMPLES_LIVE_CHECKS"] = checks_override
     else:
@@ -753,6 +793,9 @@ def main(argv: list[str] | None = None) -> int:
     summary_env = os.environ.get("GITHUB_STEP_SUMMARY", "")
     summary_path = pathlib.Path(summary_env) if summary_env else None
     retry_delay = float(os.environ.get("GH_RETRY_DELAY", "10"))
+
+    if not args.dry_run and not os.environ.get("BEX_API_TOKEN"):
+        _exchange_canary_token(verify_workspace=True)
 
     return execute_weekly_run(
         list_file=args.list_file,
