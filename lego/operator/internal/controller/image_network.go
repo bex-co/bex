@@ -303,22 +303,12 @@ func (r *AppReconciler) resolveImageNetworkWithUser(ctx context.Context, app *ap
 	} else if credentials, external, err := r.externalImageCredentials(ctx, app, image); err != nil {
 		return "", 0, "", false, err
 	} else if external {
-		host, repo, repoPath, reference, ok := parseExternalImageReference(image)
-		if !ok {
-			return "", 0, "", false, fmt.Errorf("image port discovery cannot parse image %q", image)
-		}
-		authorization, err := r.externalImageAuthHeader(ctx, credentials, host)
+		var pinned string
+		metadata, pinned, err = r.readVerifiedExternalImage(ctx, app, credentials, image)
 		if err != nil {
 			return "", 0, "", false, err
 		}
-		metadata, err = r.readExternalImageConfig(ctx, app.Namespace, host, repo, reference, authorization)
-		if err != nil {
-			return "", 0, "", false, err
-		}
-		if metadata.CompressedBytes > appv1alpha1.MaxImageCompressedBytes {
-			return "", 0, "", false, newImageTooLargeError(image, metadata.CompressedBytes)
-		}
-		prefix = repoPath
+		prefix, _, _ = strings.Cut(pinned, "@")
 	} else {
 		return "", 0, "", false, fmt.Errorf("image port discovery requires this service's built image repository")
 	}
@@ -348,6 +338,88 @@ func (r *AppReconciler) resolveImageNetworkWithUser(ctx context.Context, app *ap
 	// Future reconciles reuse exactly the manifest whose metadata was verified.
 	app.Status.ArtifactImage = image
 	return image, int(primary), metadata.User, true, nil
+}
+
+// readVerifiedExternalImage reads an external prebuilt image's hosting-platform
+// manifest and config through the gated path, using holder's registry
+// credential for its host, and refuses an image over Render's 10 GB compressed
+// limit (appv1alpha1.MaxImageCompressedBytes, w4/734, w4/754).
+func (r *AppReconciler) readVerifiedExternalImage(ctx context.Context, app, holder *appv1alpha1.App, image string) (registry.ImageConfig, string, error) {
+	host, repo, repoPath, reference, ok := parseExternalImageReference(image)
+	if !ok {
+		return registry.ImageConfig{}, "", fmt.Errorf("image metadata read cannot parse image %q", image)
+	}
+	authorization, err := r.externalImageAuthHeader(ctx, holder, host)
+	if err != nil {
+		return registry.ImageConfig{}, "", err
+	}
+	metadata, err := r.readExternalImageConfig(ctx, app.Namespace, host, repo, reference, authorization)
+	if err != nil {
+		return registry.ImageConfig{}, "", err
+	}
+	if metadata.CompressedBytes > appv1alpha1.MaxImageCompressedBytes {
+		return registry.ImageConfig{}, "", newImageTooLargeError(image, metadata.CompressedBytes)
+	}
+	return metadata, repoPath + "@" + metadata.Digest, nil
+}
+
+// checksExternalImage reports whether a service that does not run image port
+// discovery (a background worker, a cron job, or a configured-port web or
+// private service) must read image's platform manifest before dispatch
+// (w4/754). Tests that construct AppReconciler without HTTPClient stay offline;
+// cmd/manager/main.go always wires boundedhttp.Shared.
+func (r *AppReconciler) checksExternalImage(app *appv1alpha1.App, image string) bool {
+	if r.HTTPClient == nil || image == "" || app.Spec.Type == appv1alpha1.TypeStaticSite {
+		return false
+	}
+	if _, _, platform := r.platformRepoReference(image); platform {
+		return false
+	}
+	return app.Spec.Image != "" ||
+		(app.Spec.BuildSource != nil && app.Spec.BuildSource.Image != "" && image == app.Spec.BuildSource.Image)
+}
+
+// reusableVerifiedImage reports whether cached, the App's last verified
+// prebuilt external image, answers image for its current release without a
+// registry read, mirroring reusableImageNetwork (w4/754): a tag is resolved
+// once per release, never on every reconcile.
+func reusableVerifiedImage(app *appv1alpha1.App, cached *appv1alpha1.VerifiedImageStatus, image string) bool {
+	if cached == nil || cached.Image == "" {
+		return false
+	}
+	return cached.Image == image || cached.Source == image && cached.Revision == releaseRevision(app)
+}
+
+// resolveExternalImage verifies a prebuilt external image for a service that
+// does not run image port discovery (a background worker, a cron job, or a
+// configured-port web or private service, w4/754), refusing an image over
+// Render's 10 GB compressed limit before any pod or CronJob template names it,
+// and pinning the release to the verified digest. A release already serving
+// image (from before this check existed) is left untouched.
+func (r *AppReconciler) resolveExternalImage(ctx context.Context, app *appv1alpha1.App, image string) (string, string, bool, error) {
+	if cached := app.Status.VerifiedImage; reusableVerifiedImage(app, cached, image) {
+		cached.Revision = releaseRevision(app)
+		return cached.Image, "", false, nil
+	}
+	if app.Status.ActiveRevision == releaseRevision(app) && app.Status.Image == image {
+		return image, "", false, nil
+	}
+	credentials, external, err := r.externalImageCredentials(ctx, app, image)
+	if err != nil {
+		return "", "", false, err
+	}
+	if !external {
+		return image, "", false, nil
+	}
+	metadata, pinned, err := r.readVerifiedExternalImage(ctx, app, credentials, image)
+	if err != nil {
+		return "", "", false, err
+	}
+	app.Status.VerifiedImage = &appv1alpha1.VerifiedImageStatus{
+		Image: pinned, Source: image, Revision: releaseRevision(app),
+	}
+	app.Status.ArtifactImage = pinned
+	return pinned, metadata.User, true, nil
 }
 
 // privateServiceProjection is the selector and ports of both stable serving

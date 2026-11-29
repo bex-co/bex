@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -227,5 +228,82 @@ func TestImageRefusalFailsUnderImagePullFailed(t *testing.T) {
 			!strings.Contains(c.Message, "was not found in its registry") {
 			t.Errorf("served=%v: %s = %+v, want False/%s naming the missing image", served, condition, c, appv1alpha1.ReasonImagePullFailed)
 		}
+	}
+}
+
+// w4/754: checksExternalImage, reusableVerifiedImage, servesSavedImage and
+// releaseImageSource cover prebuilt workers, cron jobs and configured-port
+// services without touching platform builds or offline test reconcilers.
+func TestVerifiedExternalImageHelpers(t *testing.T) {
+	r := &AppReconciler{Registry: "zot.bex-registry.svc:5000", HTTPClient: &http.Client{}}
+	const (
+		tag    = "docker.io/acme/worker:v1"
+		digest = "docker.io/acme/worker@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		built  = "zot.bex-registry.svc:5000/tea-a/worker:gen-1"
+	)
+
+	for _, tc := range []struct {
+		name  string
+		rec   *AppReconciler
+		app   *appv1alpha1.App
+		image string
+		want  bool
+	}{
+		{"nil HTTPClient skips check", &AppReconciler{Registry: r.Registry}, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeBackgroundWorker, Image: tag}}, tag, false},
+		{"worker with external image", r, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeBackgroundWorker, Image: tag}}, tag, true},
+		{"cron with external image", r, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeCronJob, Image: tag}}, tag, true},
+		{"configured-port web with external image", r, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: tag, Port: 8080}}, tag, true},
+		{"static site skipped", r, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Image: tag}}, tag, false},
+		{"platform build image skipped", r, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeBackgroundWorker, Image: tag}}, built, false},
+		{"repo-only app skipped", r, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeBackgroundWorker, Repo: "https://github.com/acme/repo"}}, tag, false},
+		{"linked external build source", r, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeBackgroundWorker, BuildSource: &appv1alpha1.BuildSourceLink{Name: "src", Image: tag}}}, tag, true},
+		{"linked platform build source skipped", r, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeBackgroundWorker, BuildSource: &appv1alpha1.BuildSourceLink{Name: "src", Image: built}}}, built, false},
+	} {
+		if got := tc.rec.checksExternalImage(tc.app, tc.image); got != tc.want {
+			t.Errorf("%s: checksExternalImage = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Generation: 2},
+		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeBackgroundWorker, Image: tag},
+		Status: appv1alpha1.AppStatus{
+			ReleaseGeneration: 2,
+			VerifiedImage:     &appv1alpha1.VerifiedImageStatus{Image: digest, Source: tag, Revision: "rev-2"},
+		},
+	}
+	if reusableVerifiedImage(app, nil, tag) {
+		t.Error("nil cache should not be reusable")
+	}
+	if !reusableVerifiedImage(app, app.Status.VerifiedImage, tag) {
+		t.Error("same tag on same revision should reuse cache")
+	}
+	if !reusableVerifiedImage(app, app.Status.VerifiedImage, digest) {
+		t.Error("same verified digest should reuse cache")
+	}
+	nextRev := app.DeepCopy()
+	nextRev.Status.ReleaseGeneration = 3
+	if reusableVerifiedImage(nextRev, nextRev.Status.VerifiedImage, tag) {
+		t.Error("same tag on a new release must re-read the manifest")
+	}
+	if !reusableVerifiedImage(nextRev, nextRev.Status.VerifiedImage, digest) {
+		t.Error("immutable verified digest on a new release can reuse cache")
+	}
+
+	if !servesSavedImage(app, digest, "") {
+		t.Error("verified digest of saved tag should satisfy servesSavedImage")
+	}
+	override := app.DeepCopy()
+	override.Status.VerifiedImage.Source = "docker.io/acme/worker:canary"
+	if servesSavedImage(override, digest, "") {
+		t.Error("verified digest of an override tag must not satisfy servesSavedImage")
+	}
+	if !servesSavedImage(override, digest, tag) {
+		t.Error("recordedSource matching spec.image should satisfy servesSavedImage on rollback")
+	}
+	if got := r.releaseImageSource(context.Background(), app, corev1.PodTemplateSpec{
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: appContainerName, Image: digest}}},
+	}); got != tag {
+		t.Errorf("releaseImageSource = %q, want %q", got, tag)
 	}
 }

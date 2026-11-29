@@ -933,6 +933,9 @@ func (r *AppReconciler) releaseImageSource(ctx context.Context, app *appv1alpha1
 			return network.Source
 		}
 	}
+	if verified := app.Status.VerifiedImage; verified != nil && verified.Image == image && verified.Source != "" && verified.Source != image {
+		return verified.Source
+	}
 	ref := app.ActiveReleaseConfig()
 	if ref == nil || ref.SourceGeneration <= 0 {
 		return ""

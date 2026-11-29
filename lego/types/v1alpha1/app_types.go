@@ -2236,6 +2236,14 @@ type AppStatus struct {
 	// +optional
 	ImageNetwork *ImageNetworkStatus `json:"imageNetwork,omitempty"`
 
+	// VerifiedImage caches the prebuilt external image resolved and verified
+	// before dispatch for a service that does not run image port discovery
+	// (background worker, cron job, or configured-port web/private service,
+	// w4/754), so one release reads its manifest once and pulls the exact
+	// digest whose compressed size was checked.
+	// +optional
+	VerifiedImage *VerifiedImageStatus `json:"verifiedImage,omitempty"`
+
 	// EnvPort is the port a service's own PORT environment variable selected
 	// (Render lets a service set PORT; w5/m149):
 	// the operator serves, routes and probes on it instead of spec.port. Zero

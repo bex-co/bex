@@ -2547,6 +2547,30 @@ spec:
                 items:
                   type: string
                 type: array
+              verifiedImage:
+                description: |-
+                  VerifiedImage caches the prebuilt external image resolved and verified
+                  before dispatch for a service that does not run image port discovery
+                  (background worker, cron job, or configured-port web/private service,
+                  w4/754), so one release reads its manifest once and pulls the exact
+                  digest whose compressed size was checked.
+                properties:
+                  image:
+                    description: Image is the digest-pinned reference the release
+                      dispatches.
+                    type: string
+                  revision:
+                    description: Revision is the release revision this verification
+                      belongs to.
+                    type: string
+                  source:
+                    description: Source is the requested reference Image was resolved
+                      from (such as a tag).
+                    type: string
+                required:
+                - image
+                - revision
+                type: object
             type: object
         required:
         - spec

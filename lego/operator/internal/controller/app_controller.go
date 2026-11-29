@@ -538,8 +538,9 @@ type AppReconciler struct {
 	// "app-<name>" htpasswd user scoped to its image repository, replacing the
 	// shared bex-puller credential. Nil => shared RegistryPullSecret path (w7/m8).
 	PerAppRegistry *registry.Creds
-	// HTTPClient is the bounded shared client used for registry finalization.
-	// Tests may inject a deterministic transport.
+	// HTTPClient is the bounded shared client used for registry reads and
+	// finalization (cmd/manager/main.go wires boundedhttp.Shared). When nil in
+	// tests, non-image-port services skip the external manifest check (w4/754).
 	HTTPClient *http.Client
 	// ImageCheckInterval is how often the app-image-check controller asks the
 	// registry whether a running image service's image is still served
@@ -877,15 +878,19 @@ func (r *AppReconciler) resolveImageMetadataBeforeDispatch(
 ) (string, int, ctrl.Result, bool, error) {
 	var resolvedConfigUser string
 	var hasResolvedConfigUser bool
-	if app.Spec.HasImagePorts() {
-		if imageReadFailureRecorded(app) {
-			if held, res, err := r.holdPendingArtifact(ctx, app, ctrl.Result{}); held {
-				return "", 0, res, true, err
-			}
+	if imageReadFailureRecorded(app) {
+		if held, res, err := r.holdPendingArtifact(ctx, app, ctrl.Result{}); held {
+			return "", 0, res, true, err
 		}
+	}
+	if app.Spec.HasImagePorts() || r.checksExternalImage(app, image) {
 		requested := image
 		var err error
-		image, port, resolvedConfigUser, hasResolvedConfigUser, err = r.resolveImageNetworkWithUser(ctx, app, image)
+		if app.Spec.HasImagePorts() {
+			image, port, resolvedConfigUser, hasResolvedConfigUser, err = r.resolveImageNetworkWithUser(ctx, app, image)
+		} else {
+			image, resolvedConfigUser, hasResolvedConfigUser, err = r.resolveExternalImage(ctx, app, image)
+		}
 		if registryWaitExpired(app, err, r.registryReads().now()) {
 			err = registryUnreachableError(app, requested, err)
 		}
@@ -8317,7 +8322,7 @@ func (r *AppReconciler) holdServingRelease(ctx context.Context, app *appv1alpha1
 		return false, ctrl.Result{}, nil
 	}
 	if app.Spec.Type == appv1alpha1.TypeCronJob {
-		return r.holdPendingCronArtifact(ctx, app, buildHalt)
+		return r.holdPendingCronArtifact(ctx, app, buildHalt, open)
 	}
 	if app.Spec.Type == appv1alpha1.TypeStaticSite {
 		return r.holdPendingStaticArtifact(ctx, app, buildHalt)
@@ -8415,7 +8420,7 @@ func staticReleaseFinishing(app *appv1alpha1.App) bool {
 // holdPendingCronArtifact keeps operational controls and run history converging
 // while the next image is unavailable. A missing prior CronJob is not recreated
 // from the pending spec: that would execute configuration that never deployed.
-func (r *AppReconciler) holdPendingCronArtifact(ctx context.Context, app *appv1alpha1.App, buildHalt ctrl.Result) (bool, ctrl.Result, error) {
+func (r *AppReconciler) holdPendingCronArtifact(ctx context.Context, app *appv1alpha1.App, buildHalt ctrl.Result, open bool) (bool, ctrl.Result, error) {
 	if !releaseHasServed(app) {
 		return false, ctrl.Result{}, nil
 	}
@@ -8428,12 +8433,17 @@ func (r *AppReconciler) holdPendingCronArtifact(ctx context.Context, app *appv1a
 		return true, res, err
 	}
 	res.RequeueAfter = soonerRequeue(res.RequeueAfter, buildHalt.RequeueAfter)
-	if app.Status.Phase == appv1alpha1.PhaseBuilding {
-		// Building pins the in-flight artifact identity. Suspending its schedule
-		// must not replace that phase or acknowledge a successful release.
+	if open || app.Status.Phase == appv1alpha1.PhaseBuilding {
+		// Building or a registry wait (Deploying) pins the in-flight release.
+		// Suspending its schedule must not replace that phase or acknowledge a
+		// successful release.
 		return true, res, updateStatusIfChanged(ctx, r.Client, app)
 	}
-	r.settlePriorRelease(ctx, app, "the latest build has no image yet", app.Spec.Suspended)
+	failed := "the latest build has no image yet"
+	if imageReadFailureRecorded(app) {
+		failed = imageReadFailed
+	}
+	r.settlePriorRelease(ctx, app, failed, app.Spec.Suspended)
 	return true, res, nil
 }
 

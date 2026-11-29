@@ -47,6 +47,7 @@ import (
 	"github.com/bex-co/bex/lego/operator/internal/build"
 	"github.com/bex-co/bex/lego/operator/internal/controller"
 	"github.com/bex-co/bex/lego/operator/internal/hostingdomain"
+	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
 	"github.com/bex-co/bex/lego/operator/internal/listeners"
 	"github.com/bex-co/bex/lego/operator/internal/portscan"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
@@ -540,6 +541,8 @@ func setupAppReconciler(
 		RenderV1UserNamespaces: controller.ParseWorkspaceSet(os.Getenv("BEX_RENDER_V1_USER_NAMESPACES")),
 		// w4/m671: how often a running image service's image is checked.
 		ImageCheckInterval: imageCheckInterval(),
+		// w4/754: bounded registry client for image metadata and size checks.
+		HTTPClient: boundedhttp.Shared,
 	}
 	// Build-namespace pull credential for build-plane Jobs (the static-site publish
 	// Job) that pull the just-built tenant image from Zot. The per-App/shared tenant

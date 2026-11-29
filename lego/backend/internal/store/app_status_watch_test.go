@@ -259,6 +259,7 @@ func TestStatusFingerprintNamesEveryStatusField(t *testing.T) {
 	ignored := map[string]string{
 		"ObservedGeneration":         "a spec write moves it; the conditions' own generation carries the verdict",
 		"ImageNetwork":               "port discovery; read by service views, not recorded",
+		"VerifiedImage":              "operator bookkeeping; the verification's verdict arrives through the phase and conditions",
 		"ServingNetwork":             "port discovery; read by service views, not recorded",
 		"PriorServingNetwork":        "port discovery; read by service views, not recorded",
 		"EnvPort":                    "port discovery; read by service views, not recorded",

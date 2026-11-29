@@ -81,9 +81,24 @@ func IsReservedImagePort(port int32) bool {
 // Docker image's compressed size cannot exceed 10 GB",
 // render.com/docs/deploying-an-image § Image size): the sum of the hosting
 // platform manifest's compressed layer sizes, in decimal bytes. bex-api's
-// check before create (w1/m673) and the operator's refusal at deploy (w4/734)
-// both apply it.
+// check before create (w1/m673) and the operator's refusal at deploy (w4/734,
+// w4/754) both apply it.
 const MaxImageCompressedBytes int64 = 10_000_000_000
+
+// VerifiedImageStatus caches the prebuilt external image resolved and verified
+// before dispatch for a service that does not run image port discovery
+// (background worker, cron job, or configured-port web/private service,
+// w4/754), so one release reads its manifest once and pulls the exact digest
+// whose compressed size was checked.
+type VerifiedImageStatus struct {
+	// Image is the digest-pinned reference the release dispatches.
+	Image string `json:"image"`
+	// Source is the requested reference Image was resolved from (such as a tag).
+	// +optional
+	Source string `json:"source,omitempty"`
+	// Revision is the release revision this verification belongs to.
+	Revision string `json:"revision"`
+}
 
 // ImageNetworkStatus binds a private port set to an immutable image and release.
 type ImageNetworkStatus struct {

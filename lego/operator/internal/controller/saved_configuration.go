@@ -362,13 +362,16 @@ func servesSavedImage(app *appv1alpha1.App, served, recordedSource string) bool 
 	if served == app.Spec.Image {
 		return true
 	}
-	if !app.Spec.HasImagePorts() {
-		return false
-	}
 	// A rollback or Restart serves a release's digest as written; its record
 	// keeps the tag that digest was resolved from (w4/531).
 	if recordedSource != "" && recordedSource == app.Spec.Image {
 		return true
+	}
+	if verified := app.Status.VerifiedImage; verified != nil && verified.Image == served && verified.Source == app.Spec.Image {
+		return true
+	}
+	if !app.Spec.HasImagePorts() {
+		return false
 	}
 	// The candidate network counts too: a first release is recorded as the
 	// active revision once its pods are Ready (w4/405), a few seconds before
