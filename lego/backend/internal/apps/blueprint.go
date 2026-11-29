@@ -1686,8 +1686,16 @@ func (s *Service) BlueprintNameExists(ctx context.Context, ownerID, name, bluepr
 	}
 	tenantID := s.resolveTenantID(ctx)
 	if blueprintID != "" {
-		if _, err := s.Blueprints.GetBlueprint(ctx, blueprintID, tenantID); err != nil {
+		b, err := s.Blueprints.GetBlueprint(ctx, blueprintID, tenantID)
+		if err != nil {
 			return false, store.MapError(err)
+		}
+		// A Blueprint awaiting its first approval is renamed freely at save
+		// time: UpdateBlueprint skips the taken-name check for status created
+		// and approval refuses instead, so the live check reports free for it
+		// too rather than blocking a rename the save accepts (w3/140).
+		if b.Status == store.BlueprintStatusCreated {
+			return false, nil
 		}
 	}
 	trimmed := strings.TrimSpace(name)

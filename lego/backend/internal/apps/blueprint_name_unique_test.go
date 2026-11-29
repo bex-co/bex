@@ -224,6 +224,12 @@ func TestBlueprintNameExists(t *testing.T) {
 		{"other Blueprint's name resolved without ownerId", "bpB", "", a.ID, true},
 		{"free name", "bpC", connOwner, b.ID, false},
 		{"blank name", "   ", connOwner, b.ID, false},
+		// A Blueprint awaiting its first approval is renamed freely at save
+		// time: UpdateBlueprint skips the taken-name check for status created
+		// and approval refuses instead, so the live check must not report
+		// taken for it either.
+		{"created Blueprint asking about a taken name is free until approval", "bpA", connOwner, "blp-unapproved", false},
+		{"created Blueprint asking about a taken name in another case is free", "BPA", connOwner, "blp-unapproved", false},
 		{"unapproved created Blueprint does not take name", "pending-bp", connOwner, b.ID, false},
 		{"disconnected Blueprint does not take name", "gone-bp", connOwner, b.ID, false},
 		{"other workspace's Blueprint does not take name", "other-ws-bp", connOwner, b.ID, false},
