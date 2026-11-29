@@ -257,6 +257,7 @@ import {
 } from "@/features/services/components/compute-plan-frames";
 import {
   AutoscalingLoadingCard,
+  DiskScalingNoticeSkeleton,
   ManualScalingSkeleton,
   ScalingRecentMetricsSkeleton,
 } from "@/features/services/components/scaling-frames";
@@ -4219,10 +4220,13 @@ export function ServiceCronPlanSkeleton({
 export function ServiceComputeSkeleton({
   serviceType = null,
   currentPlan,
+  hasDisk = false,
 }: {
   serviceType?: string | null;
   /** Undefined while unknown. */
   currentPlan?: string | null;
+  /** True when the loaded service has a persistent disk (w4/753). */
+  hasDisk?: boolean;
 }) {
   const { currentWorkspace } = useWorkspace();
   const scalable =
@@ -4237,17 +4241,25 @@ export function ServiceComputeSkeleton({
       </Region>
       {scalable ? (
         <>
-          {/* The scaling cards' own loading frames, which hold the ready
-              cards' geometry in the autoscaling-off state (w4/688). */}
-          <Region name="autoscaling">
-            <AutoscalingLoadingCard
-              plan={currentPlan}
-              workspacePlan={currentWorkspace?.plan}
-            />
-          </Region>
-          <Region name="manual-scaling">
-            <ManualScalingSkeleton plan={currentPlan} />
-          </Region>
+          {hasDisk ? (
+            <Region name="scaling-disk-notice">
+              <DiskScalingNoticeSkeleton />
+            </Region>
+          ) : (
+            <>
+              {/* The scaling cards' own loading frames, which hold the ready
+                  cards' geometry in the autoscaling-off state (w4/688). */}
+              <Region name="autoscaling">
+                <AutoscalingLoadingCard
+                  plan={currentPlan}
+                  workspacePlan={currentWorkspace?.plan}
+                />
+              </Region>
+              <Region name="manual-scaling">
+                <ManualScalingSkeleton plan={currentPlan} />
+              </Region>
+            </>
+          )}
           <Region name="recent-metrics">
             <ScalingRecentMetricsSkeleton />
           </Region>

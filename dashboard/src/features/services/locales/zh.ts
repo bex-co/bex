@@ -827,6 +827,16 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "实例",
     description: "Scaling page: manual instance-count slider label",
   },
+  "services.scalingDiskUnsupported": {
+    message: "挂载磁盘的服务器不支持扩缩容。",
+    description:
+      "Compute page notice replacing Autoscaling and Manual Scaling on a disk-backed service, Render's copy (w4/753)",
+  },
+  "services.scalingDiskChangeSettings": {
+    message: "更改磁盘设置",
+    description:
+      "Link after scalingDiskUnsupported to the service's Disk page, Render's copy (w4/753)",
+  },
   "services.scalingMetricsTitle": {
     message: "近期指标",
     description: "Scaling page: recent-metrics section title (w7/m43)",

@@ -852,6 +852,16 @@ const koServices: Record<string, TranslationEntry> = {
     message: "인스턴스",
     description: "Scaling page: manual instance-count slider label",
   },
+  "services.scalingDiskUnsupported": {
+    message: "디스크가 연결된 서버에서는 확장이 지원되지 않습니다.",
+    description:
+      "Compute page notice replacing Autoscaling and Manual Scaling on a disk-backed service, Render's copy (w4/753)",
+  },
+  "services.scalingDiskChangeSettings": {
+    message: "디스크 설정 변경",
+    description:
+      "Link after scalingDiskUnsupported to the service's Disk page, Render's copy (w4/753)",
+  },
   "services.scalingMetricsTitle": {
     message: "최근 메트릭",
     description: "Scaling page: recent-metrics section title (w7/m43)",

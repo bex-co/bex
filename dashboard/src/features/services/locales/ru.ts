@@ -857,6 +857,16 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Инстансы",
     description: "Scaling page: manual instance-count slider label",
   },
+  "services.scalingDiskUnsupported": {
+    message: "Масштабирование не поддерживается для серверов с дисками.",
+    description:
+      "Compute page notice replacing Autoscaling and Manual Scaling on a disk-backed service, Render's copy (w4/753)",
+  },
+  "services.scalingDiskChangeSettings": {
+    message: "Изменить настройки диска",
+    description:
+      "Link after scalingDiskUnsupported to the service's Disk page, Render's copy (w4/753)",
+  },
   "services.scalingMetricsTitle": {
     message: "Недавние метрики",
     description: "Scaling page: recent-metrics section title (w7/m43)",

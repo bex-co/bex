@@ -33,6 +33,7 @@ import {
   KeyValuePlanSkeleton,
   NotificationsPageSkeleton,
   ProjectOverviewPageSkeleton,
+  ServiceComputeSkeleton,
   ServiceEnvironmentSkeleton,
   ServiceCreatePageSkeleton,
   ServiceLogsSkeleton,
@@ -880,6 +881,29 @@ describe("service compute pending frame (w6/m483)", () => {
       ).not.toBeNull(),
     );
     expect(regions(container)).toEqual([]);
+  });
+
+  // w4/753: a disk-backed service's Compute page replaces Autoscaling and
+  // Manual Scaling with Render's notice, so its pending frame previews that
+  // exact structure with no live link before the route resolves.
+  it("previews the disk notice instead of scaling cards when hasDisk is true", () => {
+    const { container } = render(
+      <ServiceComputeSkeleton
+        serviceType="web_service"
+        currentPlan="starter"
+        hasDisk
+      />,
+    );
+    expect(regions(container)).toEqual([
+      "compute-plan",
+      "scaling-disk-notice",
+      "recent-metrics",
+    ]);
+    expect(container).toHaveTextContent(
+      "Scaling is not supported for servers with disks.",
+    );
+    expect(container).toHaveTextContent("Change disk settings");
+    expect(container.querySelector("a, button")).toBeNull();
   });
 });
 

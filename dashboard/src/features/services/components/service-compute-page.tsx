@@ -1,14 +1,19 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { useLocation } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { ComputePlanSection } from "@/features/services/components/compute-plan-section";
 import { AutoscalingSection } from "@/features/services/components/autoscaling-section";
 import { ManualScalingSection } from "@/features/services/components/manual-scaling-section";
-import { ManualScalingSkeleton } from "@/features/services/components/scaling-frames";
+import {
+  DISK_SCALING_LINK_CLASS,
+  DiskScalingNoticeFrame,
+  ManualScalingSkeleton,
+} from "@/features/services/components/scaling-frames";
 import { ScalingRecentMetrics } from "@/features/services/components/scaling-recent-metrics";
 import { useAutoscaling } from "@/features/services/hooks/use-autoscaling";
 import { useCachedServiceType } from "@/features/services/hooks/use-cached-service-type";
 import { useServer } from "@/features/services/hooks/use-server";
 import { useWorkspace } from "@/features/workspaces/context";
+import { useTranslations } from "@/common/hooks/use-translations";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import { supportsScaling } from "@/features/services/lib/service-type";
 import { hasServed, runsInstances } from "@/features/services/lib/status";
@@ -38,13 +43,16 @@ function CachedServiceComputeSkeleton({ serviceId }: { serviceId: string }) {
  * the file Route's param context.
  */
 export function ServiceComputePage({ serviceId }: { serviceId: string }) {
+  const { t } = useTranslations();
   const { service, loading } = useServer(serviceId, { poll: false });
   const scalable = service != null && supportsScaling(service);
+  const hasDisk = Boolean(service?.hasDisk);
   // One hook instance for the page: the card renders from it and the manual
   // card's exclusion gate reads it, so `saving`/`enabled` can never disagree.
-  // It starts with the service read and stops once the type rules scaling out.
+  // It starts with the service read and stops once the type or an attached
+  // disk rules scaling out.
   const autoscaling = useAutoscaling(serviceId, {
-    skip: service != null && !scalable,
+    skip: service != null && (!scalable || hasDisk),
   });
   const { currentWorkspace } = useWorkspace();
 
@@ -62,26 +70,48 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
       />
       {scalable ? (
         <>
-          <AutoscalingSection
-            autoscaling={autoscaling}
-            instances={service.replicas ?? 1}
-            plan={service.plan}
-            workspacePlan={currentWorkspace?.plan}
-          />
-          <ManualScalingSlot>
-            {/* Reserve the manual card's slot at its own geometry while
-                autoscaling state resolves, so nothing shifts when it settles
-                (w9/m63 t003, w4/688). */}
-            {autoscaling.loading ? (
-              <ManualScalingSkeleton plan={service.plan} />
-            ) : !autoscaling.enabled || service.plan === "free" ? (
-              <ManualScalingSection
-                serviceId={serviceId}
-                replicas={service.replicas ?? 1}
-                plan={service.plan}
+          {hasDisk ? (
+            // Render replaces both scaling cards with an informative notice on
+            // a disk-backed service (docs/render-artifacts/manual-scaling.md,
+            // w4/753): the API refuses both autoscaling and >1 instance.
+            <ManualScalingSlot>
+              <DiskScalingNoticeFrame
+                testId="scaling-disk-notice"
+                link={
+                  <Link
+                    to="/services/$serviceId/disk"
+                    params={{ serviceId }}
+                    className={DISK_SCALING_LINK_CLASS}
+                  >
+                    {t("services.scalingDiskChangeSettings")}
+                  </Link>
+                }
               />
-            ) : null}
-          </ManualScalingSlot>
+            </ManualScalingSlot>
+          ) : (
+            <>
+              <AutoscalingSection
+                autoscaling={autoscaling}
+                instances={service.replicas ?? 1}
+                plan={service.plan}
+                workspacePlan={currentWorkspace?.plan}
+              />
+              <ManualScalingSlot>
+                {/* Reserve the manual card's slot at its own geometry while
+                    autoscaling state resolves, so nothing shifts when it
+                    settles (w9/m63 t003, w4/688). */}
+                {autoscaling.loading ? (
+                  <ManualScalingSkeleton plan={service.plan} />
+                ) : !autoscaling.enabled || service.plan === "free" ? (
+                  <ManualScalingSection
+                    serviceId={serviceId}
+                    replicas={service.replicas ?? 1}
+                    plan={service.plan}
+                  />
+                ) : null}
+              </ManualScalingSlot>
+            </>
+          )}
           {/* Service metrics: left out for a role that may not view
               them (w9/m621). */}
           <ActivityGate fallback={null}>

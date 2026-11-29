@@ -837,3 +837,65 @@ describe("ServiceComputePage Compute section (w6/m483)", () => {
     expect(container.querySelector("#manual-scaling")).toBeNull();
   });
 });
+
+// w4/753: Render's Compute/Scaling page for a disk-backed service replaces
+// Autoscaling and Manual Scaling with a single informative notice and a link
+// to disk settings, keeping Compute and Recent Metrics.
+describe("ServiceComputePage disk-backed service (w4/753)", () => {
+  it.each(["web_service", "private_service", "background_worker"] as const)(
+    "shows Render's notice and disk link with no scaling controls on a disk-backed %s",
+    async (type) => {
+      serverState.service = svc({
+        id: "srv-disk",
+        type,
+        plan: "starter",
+        replicas: 1,
+        hasDisk: true,
+      });
+      autoscalingCalls.length = 0;
+      renderCompute("srv-disk");
+
+      const notice = await screen.findByTestId("scaling-disk-notice");
+      expect(notice).toHaveAttribute("role", "note");
+      expect(
+        within(notice).getByText(
+          "Scaling is not supported for servers with disks.",
+        ),
+      ).toBeInTheDocument();
+      const link = within(notice).getByRole("link", {
+        name: "Change disk settings",
+      });
+      expect(link).toHaveAttribute("href", "/services/srv-disk/disk");
+      // The notice anchors #manual-scaling so /scaling bookmarks land on it.
+      expect(notice.closest("#manual-scaling")).not.toBeNull();
+
+      // Compute and Recent Metrics stay; Autoscaling and Manual Scaling do not.
+      expect(
+        screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+      ).toEqual(["Compute", "Recent Metrics"]);
+      expect(screen.queryByText("Autoscaling")).not.toBeInTheDocument();
+      expect(screen.queryByText("Manual Scaling")).not.toBeInTheDocument();
+      expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+      expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+      expect(autoscalingCalls.at(-1)).toEqual({ skip: true });
+    },
+  );
+
+  it("still hides Recent Metrics for a Billing member on a disk-backed service", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(billingCapabilities());
+    serverState.service = svc({
+      type: "web_service",
+      plan: "starter",
+      replicas: 1,
+      hasDisk: true,
+    });
+    renderCompute();
+
+    expect(await screen.findByTestId("scaling-disk-notice")).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+    ).toEqual(["Compute"]);
+    expect(metricReads).not.toHaveBeenCalled();
+  });
+});

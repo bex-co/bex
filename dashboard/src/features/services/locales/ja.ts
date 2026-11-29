@@ -857,6 +857,16 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "インスタンス",
     description: "Scaling page: manual instance-count slider label",
   },
+  "services.scalingDiskUnsupported": {
+    message: "ディスクが接続されたサーバーではスケーリングはサポートされていません。",
+    description:
+      "Compute page notice replacing Autoscaling and Manual Scaling on a disk-backed service, Render's copy (w4/753)",
+  },
+  "services.scalingDiskChangeSettings": {
+    message: "ディスク設定を変更",
+    description:
+      "Link after scalingDiskUnsupported to the service's Disk page, Render's copy (w4/753)",
+  },
   "services.scalingMetricsTitle": {
     message: "最近のメトリクス",
     description: "Scaling page: recent-metrics section title (w7/m43)",

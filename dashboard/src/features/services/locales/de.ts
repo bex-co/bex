@@ -861,6 +861,16 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Instanzen",
     description: "Scaling page: manual instance-count slider label",
   },
+  "services.scalingDiskUnsupported": {
+    message: "Skalierung wird für Server mit Disks nicht unterstützt.",
+    description:
+      "Compute page notice replacing Autoscaling and Manual Scaling on a disk-backed service, Render's copy (w4/753)",
+  },
+  "services.scalingDiskChangeSettings": {
+    message: "Disk-Einstellungen ändern",
+    description:
+      "Link after scalingDiskUnsupported to the service's Disk page, Render's copy (w4/753)",
+  },
   "services.scalingMetricsTitle": {
     message: "Aktuelle Metriken",
     description: "Scaling page: recent-metrics section title (w7/m43)",

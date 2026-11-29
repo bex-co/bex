@@ -858,6 +858,16 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Instâncias",
     description: "Scaling page: manual instance-count slider label",
   },
+  "services.scalingDiskUnsupported": {
+    message: "O escalonamento não é compatível com servidores com discos.",
+    description:
+      "Compute page notice replacing Autoscaling and Manual Scaling on a disk-backed service, Render's copy (w4/753)",
+  },
+  "services.scalingDiskChangeSettings": {
+    message: "Alterar configurações do disco",
+    description:
+      "Link after scalingDiskUnsupported to the service's Disk page, Render's copy (w4/753)",
+  },
   "services.scalingMetricsTitle": {
     message: "Métricas recentes",
     description: "Scaling page: recent-metrics section title (w7/m43)",

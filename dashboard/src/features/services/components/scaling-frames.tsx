@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
+import { Info } from "lucide-react";
 import { PlanBillingLink } from "@/common/components/plan-billing-link";
+import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import {
   Card,
   CardContent,
@@ -142,6 +144,50 @@ export function ManualScalingSkeleton({ plan }: { plan?: string | null }) {
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+export const DISK_SCALING_LINK_CLASS =
+  "font-medium underline underline-offset-4";
+
+/**
+ * Render's Compute-page notice for a service with an attached persistent disk
+ * (docs/render-artifacts/manual-scaling.md, w4/753): replaces Autoscaling and
+ * Manual Scaling with an informative notice and a Change disk settings link.
+ */
+export function DiskScalingNoticeFrame({
+  link,
+  role = "note",
+  testId,
+}: {
+  link: ReactNode;
+  role?: "note" | "none";
+  testId?: string;
+}) {
+  const { t } = useTranslations();
+  return (
+    <Alert role={role} data-testid={testId}>
+      <Info aria-hidden />
+      <AlertDescription className="text-foreground">
+        <p>{t("services.scalingDiskUnsupported")}</p>
+        {link}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** Non-interactive pending frame of DiskScalingNoticeFrame (same geometry). */
+export function DiskScalingNoticeSkeleton() {
+  const { t } = useTranslations();
+  return (
+    <DiskScalingNoticeFrame
+      role="none"
+      link={
+        <span className={DISK_SCALING_LINK_CLASS}>
+          {t("services.scalingDiskChangeSettings")}
+        </span>
+      }
+    />
   );
 }
 
