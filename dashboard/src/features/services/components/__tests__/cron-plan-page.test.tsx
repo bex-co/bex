@@ -53,7 +53,10 @@ vi.mock("@/features/services/hooks/use-instance-types", () => ({
   }),
 }));
 
-const updatePlan = vi.fn<() => Promise<{ deployId: string | null } | null>>();
+const updatePlan =
+  vi.fn<
+    () => Promise<{ ok: true; deployId: string | null } | { ok: false; error?: string }>
+  >();
 vi.mock("@/features/services/hooks/use-update-plan", () => ({
   useUpdatePlan: () => ({ updatePlan, busy: false }),
 }));
@@ -101,14 +104,16 @@ async function changeToStandard() {
   await user.click(await screen.findByRole("radio", { name: /Standard/ }));
   await user.click(screen.getByRole("button", { name: "Save" }));
   const dialog = await screen.findByRole("alertdialog");
-  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await user.click(
+    within(dialog).getByRole("button", { name: "Update compute" }),
+  );
 }
 
 beforeEach(() => {
   serverState.service = cronJob();
   serverState.loading = false;
   updatePlan.mockReset();
-  updatePlan.mockResolvedValue({ deployId: "dep-9" });
+  updatePlan.mockResolvedValue({ ok: true, deployId: "dep-9" });
 });
 
 describe("a cron job's plan page (w3/105)", () => {
@@ -153,7 +158,7 @@ describe("a cron job's plan page (w3/105)", () => {
   });
 
   it("returns to Settings after a change that started no deploy", async () => {
-    updatePlan.mockResolvedValue({ deployId: null });
+    updatePlan.mockResolvedValue({ ok: true, deployId: null });
     renderPlanPage();
 
     await changeToStandard();
@@ -161,14 +166,17 @@ describe("a cron job's plan page (w3/105)", () => {
     expect(await screen.findByText("settings page")).toBeInTheDocument();
   });
 
-  it("keeps the cards open when the change is refused", async () => {
-    updatePlan.mockResolvedValue(null);
+  it("keeps the review open with the server's refusal on the plan page", async () => {
+    updatePlan.mockResolvedValue({ ok: false, error: "Plan unavailable." });
     const router = renderPlanPage();
 
     await changeToStandard();
 
     expect(updatePlan).toHaveBeenCalled();
-    expect(screen.getByRole("radiogroup")).toBeInTheDocument();
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "Plan unavailable.",
+    );
     expect(router.state.location.pathname).toBe("/services/srv-1/plan");
   });
 

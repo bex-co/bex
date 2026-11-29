@@ -18,8 +18,10 @@ export interface ComputePlanSectionProps {
   currentPlan: string | null;
   /** The service's type — a paid-only type is never offered Free. */
   serviceType: string | null;
-  /** A release has gone live; false means nothing keeps serving (w4/548). */
-  live?: boolean;
+  /** Current manual instance count; > 1 without autoscaling adds Additional instances to the review (w3/132). */
+  instances?: number;
+  /** Autoscaling is on; Render's review shows the Compute plan line alone. */
+  autoscalingEnabled?: boolean;
 }
 
 /**
@@ -34,7 +36,8 @@ export function ComputePlanSection({
   serviceId,
   currentPlan,
   serviceType,
-  live = true,
+  instances = 1,
+  autoscalingEnabled = false,
 }: ComputePlanSectionProps) {
   const [editing, setEditing] = useState(false);
   const noticeId = useId();
@@ -51,7 +54,8 @@ export function ComputePlanSection({
           serviceId={serviceId}
           currentPlan={currentPlan}
           serviceType={serviceType}
-          live={live}
+          instances={instances}
+          autoscalingEnabled={autoscalingEnabled}
           onDone={() => setEditing(false)}
           describedBy={hasNotice ? noticeId : undefined}
         />

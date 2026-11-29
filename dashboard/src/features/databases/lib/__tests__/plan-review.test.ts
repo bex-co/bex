@@ -1,10 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import {
-  centsToUsd,
-  databaseReviewPricing,
-  usdToCents,
-} from "@/features/databases/lib/plan-review";
+import { centsToUsd, usdToCents } from "@/common/lib/plan-list";
+import { databaseReviewPricing } from "@/features/databases/lib/plan-review";
 
 // The prices come from bex's own sheet, as bex-api serves them to the plan
 // catalogue (`monthlyUsd`, `storageMonthlyUsdPerGB`): one pricing month of a

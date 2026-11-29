@@ -1774,14 +1774,25 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       'Compute section footer button: confirm the plan change ("Select a new compute plan and click Save", render.com/docs/compute-plans)',
   },
-  "services.planPickerConfirmTitle": {
-    message: "コンピュートプランを {name} に変更しますか？",
-    description: "Plan-change confirm dialog title",
+  "services.reviewComputeLead": {
+    message: "コンピュートの選択内容を確認してください。",
+    description:
+      "Service and cron job plan review: the lead of a compute plan change's review (Render's copy, w3/132)",
   },
-  "services.planPickerConfirmBody": {
-    message:
-      "サービスはダウンタイムなしでリサイズされ、ローリング更新されます。処理中のリクエストは、古いインスタンスが置き換えられる前に完了します。",
-    description: "Plan-change confirm dialog body",
+  "services.reviewAdditionalInstances": {
+    message: "追加インスタンス",
+    description:
+      "Service plan review: label of the line item pricing every fixed instance beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewInstanceCount_other": {
+    message: "{count} 個のインスタンス",
+    description:
+      "Service plan review: the Additional instances line's figure, the count of instances beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewUpdateCompute": {
+    message: "コンピュートを更新",
+    description:
+      "Service and cron job plan review: the button that applies a compute plan change (Render's copy, w3/132)",
   },
   "services.instanceTypePausedReason": {
     message:
@@ -1789,34 +1800,11 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "A paused compute plan's tooltip and screen-reader reason, composed in the dashboard's language from the tier and the largest still offered; matches bex-api's English unavailableReason (w4/552)",
   },
-  "services.planPickerConfirmBodyCron": {
-    message:
-      "変更後に開始される実行では、新しいコンピュートプランが使用されます。",
-    description:
-      "Plan-change confirm body for a cron job, which serves no requests: its next run takes the new size (w4/548)",
-  },
-  "services.planPickerConfirmBodyNeverLive": {
-    message:
-      "サービスは新しいコンピュートプランで実行されます。まだ何も配信されておらず、デプロイが成功すると公開されます。",
-    description:
-      "Plan-change confirm body for a service that has never gone live (w4/548)",
-  },
-  "services.planPickerConfirmRunPrice": {
-    message:
-      "このコンピュートプランは、実行時間 1 分あたり ${price} で、実行中は秒単位で課金されます。Cron Job 1 件あたりの最低料金は月額 ${minimum} です。",
-    description:
-      "Plan-change confirm for a cron job: the new compute plan's run-time rate (w4/546); minimum is the cron job minimum in USD without the currency symbol (w9/m448)",
-  },
   "services.createFieldPlanCronHint": {
     message:
       "Cron Job は、実行中は秒単位で課金されます。Cron Job 1 件あたりの最低料金は月額 ${minimum} です。",
     description:
       "Under the create form's compute plans for a cron job, which are priced per minute of run time (w4/546); minimum is the cron job minimum in USD without the currency symbol (w9/m448)",
-  },
-  "services.planPickerConfirmPrice": {
-    message: "このコンピュートプランは月額 ${price} です。",
-    description:
-      "Plan-change confirm: the new compute plan's monthly price, from the API's price sheet (w4/400)",
   },
   "services.planPickerSuccess": {
     message: "コンピュートプランを {name} に更新しました",

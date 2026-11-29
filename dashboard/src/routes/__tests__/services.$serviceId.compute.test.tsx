@@ -95,7 +95,9 @@ vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
 }));
 
 const updatePlan = vi.fn(
-  async (): Promise<{ deployId: string | null } | null> => ({ deployId: null }),
+  async (): Promise<
+    { ok: true; deployId: string | null } | { ok: false; error?: string }
+  > => ({ ok: true, deployId: null }),
 );
 vi.mock("@/features/services/hooks/use-update-plan", () => ({
   useUpdatePlan: () => ({ updatePlan, busy: false }),
@@ -214,7 +216,7 @@ beforeEach(() => {
   scaleService.mockClear();
   scaleService.mockResolvedValue(true);
   updatePlan.mockClear();
-  updatePlan.mockResolvedValue({ deployId: null });
+  updatePlan.mockResolvedValue({ ok: true, deployId: null });
   metricsState.clear();
   metricReads.mockClear();
 });
@@ -785,18 +787,21 @@ describe("ServiceComputePage Compute section (w6/m483)", () => {
     expect(updatePlan).not.toHaveBeenCalled();
   });
 
-  it("saves a picked plan after confirming, then closes the cards", async () => {
-    serverState.service = svc({ plan: "starter" });
+  it("reviews Compute plan and Additional instances for a multi-instance service, then closes on confirm", async () => {
+    serverState.service = svc({ plan: "starter", replicas: 2 });
     renderCompute();
 
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.click(screen.getByRole("radio", { name: /1c-2g Standard/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(
-      within(dialog).getByText("Change compute plan to 1c-2g (Standard)?"),
-    ).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(dialog).toHaveAccessibleName("Apply changes?");
+    expect(dialog).toHaveTextContent("Additional instances");
+    expect(dialog).toHaveTextContent("1 instance");
+    expect(dialog).toHaveTextContent("Total$35.00/month");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Update compute" }),
+    );
 
     await waitFor(() =>
       expect(updatePlan).toHaveBeenCalledWith(
@@ -808,8 +813,21 @@ describe("ServiceComputePage Compute section (w6/m483)", () => {
     await waitFor(() => expect(screen.queryByRole("radiogroup")).toBeNull());
   });
 
-  it("keeps the cards open when the change is refused", async () => {
-    updatePlan.mockResolvedValueOnce(null);
+  it("omits Additional instances from the compute review while autoscaling is enabled", async () => {
+    serverState.service = svc({ plan: "starter", replicas: 3 });
+    autoscalingState.enabled = true;
+    renderCompute();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("radio", { name: /1c-2g Standard/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).not.toHaveTextContent("Additional instances");
+    expect(dialog).toHaveTextContent("Total$17.50/month");
+  });
+
+  it("keeps the review open with the server's error when the change is refused", async () => {
+    updatePlan.mockResolvedValueOnce({ ok: false, error: "Plan refused." });
     serverState.service = svc({ plan: "starter" });
     renderCompute();
 
@@ -817,10 +835,15 @@ describe("ServiceComputePage Compute section (w6/m483)", () => {
     fireEvent.click(screen.getByRole("radio", { name: /1c-2g Standard/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     const dialog = await screen.findByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Update compute" }),
+    );
 
     await waitFor(() => expect(updatePlan).toHaveBeenCalled());
-    expect(screen.getByRole("radiogroup")).toBeInTheDocument();
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "Plan refused.",
+    );
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
 
   it("anchors the Manual Scaling section where the old Scaling URL lands", async () => {

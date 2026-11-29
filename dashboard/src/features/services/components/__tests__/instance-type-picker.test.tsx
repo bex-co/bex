@@ -66,7 +66,7 @@ const PRO: InstanceTypeView = {
 async function renderPicker(
   currentPlan: string | null,
   serviceType: string | null = "web_service",
-  neverLive = false,
+  options: { instances?: number; autoscalingEnabled?: boolean } = {},
 ) {
   const rootRoute = createRootRoute();
   const pickerRoute = createRoute({
@@ -77,7 +77,8 @@ async function renderPicker(
         serviceId="app"
         currentPlan={currentPlan}
         serviceType={serviceType}
-        live={!neverLive}
+        instances={options.instances}
+        autoscalingEnabled={options.autoscalingEnabled}
       />
     ),
   });
@@ -91,12 +92,18 @@ async function renderPicker(
   return view;
 }
 
+function reviewLines(dialog: HTMLElement) {
+  return [...dialog.querySelectorAll('[data-slot="review-line"]')].map((row) =>
+    [...row.children].map((cell) => cell.textContent),
+  );
+}
+
 beforeEach(() => {
   instanceTypesState.instanceTypes = [FREE, STANDARD, PRO];
   instanceTypesState.loading = false;
   instanceTypesState.error = undefined;
   updatePlan.mockReset();
-  updatePlan.mockResolvedValue({ deployId: null });
+  updatePlan.mockResolvedValue({ ok: true, deployId: null });
 });
 
 describe("InstanceTypePicker", () => {
@@ -243,7 +250,7 @@ describe("InstanceTypePicker", () => {
     },
   );
 
-  it("shows each card's catalog price and repeats it in the confirmation (w4/400)", async () => {
+  it("shows each card's catalog price and opens Render's compute plan review (w4/400, w3/132)", async () => {
     const user = userEvent.setup();
     await renderPicker("standard");
 
@@ -254,14 +261,82 @@ describe("InstanceTypePicker", () => {
     await user.click(screen.getByRole("radio", { name: /Pro\b/ }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveAccessibleName("Apply changes?");
+    expect(dialog).toHaveTextContent("Review your compute selection.");
+    expect(reviewLines(dialog)).toEqual([
+      ["Compute plan", "2 CPU4 GB RAM", "$59.50/month"],
+    ]);
+    expect(dialog).toHaveTextContent("Total$59.50/month");
     expect(
-      within(dialog).getByText(/This compute plan costs \$59\.50\/month\./),
+      within(dialog).getByRole("button", { name: "Update compute" }),
     ).toBeInTheDocument();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
   });
 
-  // w4/546: a cron job is billed per second only while a run executes, so
-  // its cards and the confirmation price run time, never the always-on month.
-  it("prices a cron job's instance types per minute of run time", async () => {
+  // w3/132: a service running multiple fixed instances lists Additional
+  // instances and multiplies Total by every running instance.
+  it.each([
+    [2, "1 instance", "$59.50/month", "$119.00/month"],
+    [3, "2 instances", "$119.00/month", "$178.50/month"],
+  ])(
+    "reviews Compute plan, Additional instances and the full Total for %i fixed instances",
+    async (instances, extraLabel, extraPrice, total) => {
+      const user = userEvent.setup();
+      await renderPicker("standard", "web_service", { instances });
+
+      await user.click(await screen.findByRole("radio", { name: /Pro\b/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(reviewLines(dialog)).toEqual([
+        ["Compute plan", "2 CPU4 GB RAM", "$59.50/month"],
+        ["Additional instances", extraLabel, extraPrice],
+      ]);
+      expect(dialog).toHaveTextContent(`Total${total}`);
+    },
+  );
+
+  // w3/132: autoscaled services and Free plans show the Compute plan line alone.
+  it("shows only the Compute plan line when autoscaling is enabled", async () => {
+    const user = userEvent.setup();
+    await renderPicker("standard", "web_service", {
+      instances: 3,
+      autoscalingEnabled: true,
+    });
+
+    await user.click(await screen.findByRole("radio", { name: /Pro\b/ }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(reviewLines(dialog)).toEqual([
+      ["Compute plan", "2 CPU4 GB RAM", "$59.50/month"],
+    ]);
+    expect(dialog).toHaveTextContent("Total$59.50/month");
+  });
+
+  it("shows only the Compute plan line for a Free service or a change to Free", async () => {
+    const user = userEvent.setup();
+    const view = await renderPicker("free", "web_service", { instances: 1 });
+    await user.click(await screen.findByRole("radio", { name: /Pro\b/ }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    let dialog = await screen.findByRole("alertdialog");
+    expect(reviewLines(dialog)).toEqual([
+      ["Compute plan", "2 CPU4 GB RAM", "$59.50/month"],
+    ]);
+    expect(dialog).toHaveTextContent("Total$59.50/month");
+    view.unmount();
+
+    await renderPicker("standard", "web_service", { instances: 3 });
+    await user.click(await screen.findByRole("radio", { name: /^Free/ }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    dialog = await screen.findByRole("alertdialog");
+    expect(reviewLines(dialog)).toEqual([
+      ["Compute plan", "0.1 CPU512 MB RAM", "$0.00/month"],
+    ]);
+    expect(dialog).toHaveTextContent("Total$0.00/month");
+  });
+
+  // w4/546, w3/132: a cron job is billed per second only while a run executes,
+  // so its cards and review price per minute with the Compute plan line alone.
+  it("prices a cron job's instance types and review per minute", async () => {
     instanceTypesState.instanceTypes = [
       { ...STANDARD, usdPerMinute: "0.00041" },
       { ...PRO, usdPerMinute: "0.0014" },
@@ -276,10 +351,14 @@ describe("InstanceTypePicker", () => {
     await user.click(screen.getByRole("radio", { name: /Pro\b/ }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveAccessibleName("Apply changes?");
+    expect(dialog).toHaveTextContent("Review your compute selection.");
+    expect(reviewLines(dialog)).toEqual([
+      ["Compute plan", "2 CPU4 GB RAM", "$0.0014/min"],
+    ]);
+    expect(dialog).toHaveTextContent("Total$0.0014/min");
     expect(
-      within(dialog).getByText(
-        /costs \$0\.0014 per minute of run time, billed per second while a run executes\. The minimum charge is \$0\.70 a month per cron job\./,
-      ),
+      within(dialog).getByRole("button", { name: "Update compute" }),
     ).toBeInTheDocument();
   });
 
@@ -298,56 +377,41 @@ describe("InstanceTypePicker", () => {
     expect(screen.queryByText(/minimum charge/)).not.toBeInTheDocument();
   });
 
-  // w4/548: the resize confirmation promises a rolling replacement only when
-  // a release is live; a never-live service has nothing serving, and a cron
-  // job serves no requests at all.
-  it.each([
-    [
-      "a live service",
-      "web_service",
-      false,
-      "resizes and rolls with no downtime",
-    ],
-    [
-      "a never-live service",
-      "web_service",
-      true,
-      "Nothing is serving yet — it goes live when a deploy succeeds.",
-    ],
-    [
-      "a cron job",
-      "cron_job",
-      false,
-      "Runs that start after the change use the new compute plan.",
-    ],
-    // A cron job serves nothing either way, so its own copy wins.
-    [
-      "a never-run cron job",
-      "cron_job",
-      true,
-      "Runs that start after the change use the new compute plan.",
-    ],
-  ])(
-    "confirms a resize truthfully for %s",
-    async (_, type, neverLive, want) => {
-      const user = userEvent.setup();
-      await renderPicker("standard", type, neverLive);
-      await user.click(await screen.findByRole("radio", { name: /Pro\b/ }));
-      await user.click(screen.getByRole("button", { name: "Save" }));
-      const dialog = await screen.findByRole("alertdialog");
-      expect(dialog).toHaveTextContent(want);
-      if (neverLive) {
-        expect(dialog).not.toHaveTextContent("in-flight requests");
-      }
-    },
-  );
-
-  it("renders no price when the catalog omits one (w4/400)", async () => {
-    instanceTypesState.instanceTypes = [{ ...PRO, monthlyUsd: "" }];
-    await renderPicker("standard");
+  it("renders no price when the catalog omits one, and shows em dashes in the review (w4/400)", async () => {
+    instanceTypesState.instanceTypes = [STANDARD, { ...PRO, monthlyUsd: "" }];
+    const user = userEvent.setup();
+    await renderPicker("standard", "web_service", { instances: 2 });
     const card = await screen.findByRole("radio", { name: /Pro\b/ });
     expect(card).not.toHaveTextContent("$");
     expect(card).not.toHaveTextContent("undefined");
+
+    await user.click(card);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(reviewLines(dialog)).toEqual([
+      ["Compute plan", "2 CPU4 GB RAM", "—"],
+      ["Additional instances", "1 instance", "—"],
+    ]);
+    expect(dialog).toHaveTextContent("Total—");
+  });
+
+  it("returns to the picker with the choice kept from Edit compute plan", async () => {
+    const user = userEvent.setup();
+    await renderPicker("standard");
+
+    await user.click(await screen.findByRole("radio", { name: /Pro\b/ }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Edit compute plan" }),
+    );
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Pro\b/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(updatePlan).not.toHaveBeenCalled();
   });
 
   it("confirms and fires updateServicePlan with the picked Render-spelled id, then closes the cards on success", async () => {
@@ -358,11 +422,9 @@ describe("InstanceTypePicker", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(
-      within(dialog).getByText("Change compute plan to 2c-4g (Pro)?"),
-    ).toBeInTheDocument();
-
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Update compute" }),
+    );
 
     expect(updatePlan).toHaveBeenCalledWith("app", "pro", "2c-4g (Pro)");
     expect(
@@ -371,19 +433,38 @@ describe("InstanceTypePicker", () => {
     expect(screen.queryByRole("radiogroup")).toBeNull();
   });
 
-  it("keeps the cards open when the mutation fails", async () => {
-    updatePlan.mockResolvedValue(null);
+  it("keeps the review open with the server's refusal when the mutation fails", async () => {
+    updatePlan.mockResolvedValue({
+      ok: false,
+      error: "Free plan allows at most 1 instance.",
+    });
     const user = userEvent.setup();
-    await renderPicker("standard");
+    await renderPicker("standard", "web_service", { instances: 2 });
 
     await user.click(await screen.findByRole("radio", { name: /Pro\b/ }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     const dialog = await screen.findByRole("alertdialog");
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Update compute" }),
+    );
 
     expect(updatePlan).toHaveBeenCalled();
-    expect(screen.getByRole("radiogroup")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "Free plan allows at most 1 instance.",
+    );
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+
+    // Dismissing returns to the picker with the choice kept, and reopening
+    // clears the stale error.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Pro\b/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const reopened = await screen.findByRole("alertdialog");
+    expect(within(reopened).queryByRole("alert")).toBeNull();
   });
 
   // w2/m250: a paused tier stays listed, disabled with bex-api's reason, and

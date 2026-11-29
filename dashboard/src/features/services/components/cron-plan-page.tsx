@@ -4,7 +4,6 @@ import { ComputePlanSectionFrame } from "@/features/services/components/compute-
 import { InstanceTypePicker } from "@/features/services/components/instance-type-picker";
 import { useServer } from "@/features/services/hooks/use-server";
 import { legacyFreeNotice } from "@/features/services/lib/instance-type";
-import { hasServed } from "@/features/services/lib/status";
 import { ServiceCronPlanSkeleton } from "@/common/components/route-skeletons";
 
 /**
@@ -45,7 +44,6 @@ export function CronPlanPage({ serviceId }: { serviceId: string }) {
         serviceId={serviceId}
         currentPlan={currentPlan}
         serviceType={serviceType}
-        live={service == null || hasServed(service)}
         onDone={toSettings}
         onSaved={(deployId) => {
           if (!deployId) return toSettings();

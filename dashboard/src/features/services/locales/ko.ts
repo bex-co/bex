@@ -1765,14 +1765,25 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       'Compute section footer button: confirm the plan change ("Select a new compute plan and click Save", render.com/docs/compute-plans)',
   },
-  "services.planPickerConfirmTitle": {
-    message: "컴퓨팅 플랜을 변경하시겠습니까? 새 플랜: {name}",
-    description: "Plan-change confirm dialog title",
+  "services.reviewComputeLead": {
+    message: "컴퓨팅 선택 사항을 검토하세요.",
+    description:
+      "Service and cron job plan review: the lead of a compute plan change's review (Render's copy, w3/132)",
   },
-  "services.planPickerConfirmBody": {
-    message:
-      "서비스 크기가 조정되고 다운타임 없이 롤아웃됩니다. 진행 중인 요청은 이전 인스턴스가 교체되기 전에 완료됩니다.",
-    description: "Plan-change confirm dialog body",
+  "services.reviewAdditionalInstances": {
+    message: "추가 인스턴스",
+    description:
+      "Service plan review: label of the line item pricing every fixed instance beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewInstanceCount_other": {
+    message: "인스턴스 {count}개",
+    description:
+      "Service plan review: the Additional instances line's figure, the count of instances beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewUpdateCompute": {
+    message: "컴퓨팅 업데이트",
+    description:
+      "Service and cron job plan review: the button that applies a compute plan change (Render's copy, w3/132)",
   },
   "services.instanceTypePausedReason": {
     message:
@@ -1780,33 +1791,11 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "A paused compute plan's tooltip and screen-reader reason, composed in the dashboard's language from the tier and the largest still offered; matches bex-api's English unavailableReason (w4/552)",
   },
-  "services.planPickerConfirmBodyCron": {
-    message: "변경 이후에 시작되는 실행부터 새 컴퓨팅 플랜이 사용됩니다.",
-    description:
-      "Plan-change confirm body for a cron job, which serves no requests: its next run takes the new size (w4/548)",
-  },
-  "services.planPickerConfirmBodyNeverLive": {
-    message:
-      "서비스가 새 컴퓨팅 플랜으로 실행됩니다. 아직 서비스 중인 것이 없으며, 배포가 성공하면 라이브가 됩니다.",
-    description:
-      "Plan-change confirm body for a service that has never gone live (w4/548)",
-  },
-  "services.planPickerConfirmRunPrice": {
-    message:
-      "이 컴퓨팅 플랜은 실행 시간 1분당 ${price}이며, 실행되는 동안 초 단위로 청구됩니다. Cron Job당 최소 요금은 월 ${minimum}입니다.",
-    description:
-      "Plan-change confirm for a cron job: the new compute plan's run-time rate (w4/546); minimum is the cron job minimum in USD without the currency symbol (w9/m448)",
-  },
   "services.createFieldPlanCronHint": {
     message:
       "Cron Job은 실행되는 동안 초 단위로 청구됩니다. Cron Job당 최소 요금은 월 ${minimum}입니다.",
     description:
       "Under the create form's compute plans for a cron job, which are priced per minute of run time (w4/546); minimum is the cron job minimum in USD without the currency symbol (w9/m448)",
-  },
-  "services.planPickerConfirmPrice": {
-    message: "이 컴퓨팅 플랜은 월 ${price}입니다.",
-    description:
-      "Plan-change confirm: the new compute plan's monthly price, from the API's price sheet (w4/400)",
   },
   "services.planPickerSuccess": {
     message: "컴퓨팅 플랜을 업데이트했습니다: {name}",

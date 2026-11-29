@@ -1781,14 +1781,35 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       'Compute section footer button: confirm the plan change ("Select a new compute plan and click Save", render.com/docs/compute-plans)',
   },
-  "services.planPickerConfirmTitle": {
-    message: "Alterar o plano de computação para {name}?",
-    description: "Plan-change confirm dialog title",
+  "services.reviewComputeLead": {
+    message: "Revise sua seleção de computação.",
+    description:
+      "Service and cron job plan review: the lead of a compute plan change's review (Render's copy, w3/132)",
   },
-  "services.planPickerConfirmBody": {
-    message:
-      "O serviço é redimensionado e atualizado sem tempo de inatividade — as requisições em andamento terminam antes de as instâncias antigas serem substituídas.",
-    description: "Plan-change confirm dialog body",
+  "services.reviewAdditionalInstances": {
+    message: "Instâncias adicionais",
+    description:
+      "Service plan review: label of the line item pricing every fixed instance beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewInstanceCount_one": {
+    message: "{count} instância",
+    description:
+      "Service plan review: the Additional instances line's figure, the count of instances beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewInstanceCount_many": {
+    message: "{count} de instâncias",
+    description:
+      "Service plan review: the Additional instances line's figure, the count of instances beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewInstanceCount_other": {
+    message: "{count} instâncias",
+    description:
+      "Service plan review: the Additional instances line's figure, the count of instances beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewUpdateCompute": {
+    message: "Atualizar computação",
+    description:
+      "Service and cron job plan review: the button that applies a compute plan change (Render's copy, w3/132)",
   },
   "services.instanceTypePausedReason": {
     message:
@@ -1796,34 +1817,11 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "A paused compute plan's tooltip and screen-reader reason, composed in the dashboard's language from the tier and the largest still offered; matches bex-api's English unavailableReason (w4/552)",
   },
-  "services.planPickerConfirmBodyCron": {
-    message:
-      "As execuções iniciadas após a alteração usam o novo plano de computação.",
-    description:
-      "Plan-change confirm body for a cron job, which serves no requests: its next run takes the new size (w4/548)",
-  },
-  "services.planPickerConfirmBodyNeverLive": {
-    message:
-      "O serviço é executado no novo plano de computação. Nada está sendo servido ainda — ele entra no ar quando um deploy for bem-sucedido.",
-    description:
-      "Plan-change confirm body for a service that has never gone live (w4/548)",
-  },
-  "services.planPickerConfirmRunPrice": {
-    message:
-      "Este plano de computação custa ${price} por minuto de execução, cobrado por segundo enquanto uma execução está em andamento. A cobrança mínima é de ${minimum} por mês por Cron Job.",
-    description:
-      "Plan-change confirm for a cron job: the new compute plan's run-time rate (w4/546); minimum is the cron job minimum in USD without the currency symbol (w9/m448)",
-  },
   "services.createFieldPlanCronHint": {
     message:
       "Um Cron Job é cobrado por segundo enquanto uma execução está em andamento. A cobrança mínima é de ${minimum} por mês por Cron Job.",
     description:
       "Under the create form's compute plans for a cron job, which are priced per minute of run time (w4/546); minimum is the cron job minimum in USD without the currency symbol (w9/m448)",
-  },
-  "services.planPickerConfirmPrice": {
-    message: "Este plano de computação custa ${price}/mês.",
-    description:
-      "Plan-change confirm: the new compute plan's monthly price, from the API's price sheet (w4/400)",
   },
   "services.planPickerSuccess": {
     message: "Plano de computação atualizado para {name}",

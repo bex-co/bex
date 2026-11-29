@@ -1,12 +1,21 @@
 import { RadioDot } from "@/common/components/radio-dot";
 import { useState } from "react";
 import { Button } from "@/common/components/ui/button";
-import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import {
+  ReviewChangesDialog,
+  type ReviewLineItem,
+} from "@/common/components/review-changes-dialog";
+import { useComputePlanFigures } from "@/common/hooks/use-compute-plan-figures";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   useCardRadioGroup,
   type CardRadioProps,
 } from "@/common/hooks/use-card-radio-group";
+import {
+  centsToUsd,
+  planPriceLabel,
+  usdToCents,
+} from "@/common/lib/plan-list";
 import {
   useInstanceTypes,
   type InstanceTypeView,
@@ -29,7 +38,6 @@ import {
 import { ComputePlanName } from "@/common/components/compute-plan-name";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { Badge } from "@/common/components/ui/badge";
-import { CRON_MINIMUM_USD } from "@/common/lib/cron-minimum";
 
 export interface InstanceTypePickerProps {
   serviceId: string;
@@ -37,8 +45,10 @@ export interface InstanceTypePickerProps {
   currentPlan: string | null;
   /** The service's type — a paid-only type (background_worker, private_service, cron_job) is never offered Free. */
   serviceType: string | null;
-  /** A release has gone live; false means nothing keeps serving (w4/548). */
-  live?: boolean;
+  /** Current manual instance count; > 1 without autoscaling adds Additional instances to the review (w3/132). */
+  instances?: number;
+  /** Autoscaling is on; Render's review shows the Compute plan line alone. */
+  autoscalingEnabled?: boolean;
   /** Leaves edit mode: Cancel, or a change the server accepted. */
   onDone: () => void;
   /** Takes a change the server accepted, with the deploy it opened, instead
@@ -54,23 +64,27 @@ export interface InstanceTypePickerProps {
  * card per tier — Free visually separated from the paid ladder (and absent
  * entirely for a paid-only service type) — the current plan pre-selected,
  * Save disabled until the selection changes. Cards show the plan ID beside
- * the legacy name and the catalog monthly price, and the confirmation repeats
- * the price. The custom-instance contact link is omitted (no bex equivalent).
+ * the legacy name and the catalog monthly price, and Save opens Render's
+ * plan review (w3/132). The custom-instance contact link is omitted (no bex
+ * equivalent).
  */
 export function InstanceTypePicker({
   serviceId,
   currentPlan,
   serviceType,
-  live = true,
+  instances = 1,
+  autoscalingEnabled = false,
   onDone,
   onSaved,
   describedBy,
 }: InstanceTypePickerProps) {
   const { t } = useTranslations();
+  const figures = useComputePlanFigures();
   const { instanceTypes, loading, error } = useInstanceTypes();
   const { updatePlan, busy } = useUpdatePlan();
   const [selected, setSelected] = useState<string | null>(currentPlan);
-  const [confirming, setConfirming] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const offered = offeredInstanceTypes(serviceType, instanceTypes);
   // A cron job is billed per second only while a run executes (w4/546).
   const runTimePricing = serviceType !== null && isCronType(serviceType);
@@ -111,17 +125,82 @@ export function InstanceTypePicker({
     selectedType?.available === true;
 
   async function handleConfirm() {
-    setConfirming(false);
     if (!selectedType?.available) return;
-    const saved = await updatePlan(
+    setReviewError(null);
+    const result = await updatePlan(
       serviceId,
       selectedType.id,
       computePlanLabel(selectedType),
     );
-    if (!saved) return;
-    if (onSaved) onSaved(saved.deployId);
-    else onDone();
+    if (result.ok) {
+      setReviewing(false);
+      if (onSaved) onSaved(result.deployId);
+      else onDone();
+    } else {
+      setReviewError(result.error ?? null);
+    }
   }
+
+  // Render's review (w3/132, docs/render-artifacts/postgres-dashboard.md § Plan
+  // review): Compute plan, plus Additional instances when the service runs more
+  // than one fixed paid instance (neither autoscaled, nor Free, nor a cron job).
+  const review = selectedType
+    ? (() => {
+        if (runTimePricing) {
+          const price = planPriceLabel(selectedType, true, t) ?? "—";
+          return {
+            lines: [
+              {
+                id: "compute-plan",
+                label: t("services.planPickerTitle"),
+                values: figures(selectedType),
+                price,
+                onEdit: () => setReviewing(false),
+                editLabel: t("common.reviewEditComputePlan"),
+              },
+            ] satisfies ReviewLineItem[],
+            total: price,
+          };
+        }
+        const formatMonthly = (cents: number | null) =>
+          cents == null
+            ? "—"
+            : t("common.pricePerMonth", { price: centsToUsd(cents) });
+        const planCents = usdToCents(selectedType.monthlyUsd);
+        const extraInstances =
+          !autoscalingEnabled && selectedType.id !== "free" && instances > 1
+            ? instances - 1
+            : 0;
+        const lines: ReviewLineItem[] = [
+          {
+            id: "compute-plan",
+            label: t("services.planPickerTitle"),
+            values: figures(selectedType),
+            price: formatMonthly(planCents),
+            onEdit: () => setReviewing(false),
+            editLabel: t("common.reviewEditComputePlan"),
+          },
+        ];
+        if (extraInstances > 0) {
+          lines.push({
+            id: "additional-instances",
+            label: t("services.reviewAdditionalInstances"),
+            values: [
+              t("services.reviewInstanceCount", { count: extraInstances }),
+            ],
+            price: formatMonthly(
+              planCents == null ? null : planCents * extraInstances,
+            ),
+          });
+        }
+        return {
+          lines,
+          total: formatMonthly(
+            planCents == null ? null : planCents * (1 + extraInstances),
+          ),
+        };
+      })()
+    : null;
 
   return (
     <div className="space-y-6">
@@ -178,49 +257,30 @@ export function InstanceTypePicker({
         <Button variant="outline" onClick={onDone}>
           {t("services.planPickerCancel")}
         </Button>
-        <Button disabled={!canSave || busy} onClick={() => setConfirming(true)}>
+        <Button
+          disabled={!canSave || busy}
+          onClick={() => {
+            setReviewError(null);
+            setReviewing(true);
+          }}
+        >
           {t("services.planPickerSave")}
         </Button>
       </div>
 
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        title={
-          selectedType
-            ? t("services.planPickerConfirmTitle", {
-                name: computePlanLabel(selectedType),
-              })
-            : ""
-        }
-        description={[
-          // A cron job serves no requests; its next run takes the new size.
-          t(
-            runTimePricing
-              ? "services.planPickerConfirmBodyCron"
-              : live
-                ? "services.planPickerConfirmBody"
-                : "services.planPickerConfirmBodyNeverLive",
-          ),
-          runTimePricing
-            ? selectedType?.usdPerMinute &&
-              t("services.planPickerConfirmRunPrice", {
-                price: selectedType.usdPerMinute,
-                minimum: CRON_MINIMUM_USD,
-              })
-            : selectedType?.monthlyUsd &&
-              t("services.planPickerConfirmPrice", {
-                price: selectedType.monthlyUsd,
-              }),
-        ]
-          .filter(Boolean)
-          .join(" ")}
-        cancelLabel={t("services.planPickerCancel")}
-        confirmLabel={t("services.planPickerSave")}
-        // Changing plan is the primary action here, not a destructive one.
-        destructive={false}
-        onConfirm={() => void handleConfirm()}
-      />
+      {review ? (
+        <ReviewChangesDialog
+          open={reviewing}
+          description={t("services.reviewComputeLead")}
+          lineItems={review.lines}
+          total={review.total}
+          confirmLabel={t("services.reviewUpdateCompute")}
+          pending={busy}
+          error={reviewError}
+          onConfirm={() => void handleConfirm()}
+          onClose={() => setReviewing(false)}
+        />
+      ) : null}
     </div>
   );
 }

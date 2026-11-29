@@ -1773,14 +1773,40 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       'Compute section footer button: confirm the plan change ("Select a new compute plan and click Save", render.com/docs/compute-plans)',
   },
-  "services.planPickerConfirmTitle": {
-    message: "Изменить тариф вычислений на {name}?",
-    description: "Plan-change confirm dialog title",
+  "services.reviewComputeLead": {
+    message: "Проверьте выбранные параметры вычислений.",
+    description:
+      "Service and cron job plan review: the lead of a compute plan change's review (Render's copy, w3/132)",
   },
-  "services.planPickerConfirmBody": {
-    message:
-      "Размер сервиса изменится, а выкатка пройдёт без простоя — текущие запросы завершатся до замены старых инстансов.",
-    description: "Plan-change confirm dialog body",
+  "services.reviewAdditionalInstances": {
+    message: "Дополнительные инстансы",
+    description:
+      "Service plan review: label of the line item pricing every fixed instance beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewInstanceCount_one": {
+    message: "{count} инстанс",
+    description:
+      "Service plan review: the Additional instances line's figure, the count of instances beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewInstanceCount_few": {
+    message: "{count} инстанса",
+    description:
+      "Service plan review: the Additional instances line's figure, the count of instances beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewInstanceCount_many": {
+    message: "{count} инстансов",
+    description:
+      "Service plan review: the Additional instances line's figure, the count of instances beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewInstanceCount_other": {
+    message: "{count} инстанса",
+    description:
+      "Service plan review: the Additional instances line's figure, the count of instances beyond the first (Render's copy, w3/132)",
+  },
+  "services.reviewUpdateCompute": {
+    message: "Обновить вычисления",
+    description:
+      "Service and cron job plan review: the button that applies a compute plan change (Render's copy, w3/132)",
   },
   "services.instanceTypePausedReason": {
     message:
@@ -1788,34 +1814,11 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "A paused compute plan's tooltip and screen-reader reason, composed in the dashboard's language from the tier and the largest still offered; matches bex-api's English unavailableReason (w4/552)",
   },
-  "services.planPickerConfirmBodyCron": {
-    message:
-      "Запуски, начавшиеся после изменения, используют новый тариф вычислений.",
-    description:
-      "Plan-change confirm body for a cron job, which serves no requests: its next run takes the new size (w4/548)",
-  },
-  "services.planPickerConfirmBodyNeverLive": {
-    message:
-      "Сервис работает на новом тарифе вычислений. Пока ничего не обслуживается — он запустится, когда деплой завершится успешно.",
-    description:
-      "Plan-change confirm body for a service that has never gone live (w4/548)",
-  },
-  "services.planPickerConfirmRunPrice": {
-    message:
-      "Этот тариф вычислений стоит ${price} за минуту работы, оплата посекундная на время выполнения запуска. Минимальная плата — ${minimum} в месяц за каждый Cron Job.",
-    description:
-      "Plan-change confirm for a cron job: the new compute plan's run-time rate (w4/546); minimum is the cron job minimum in USD without the currency symbol (w9/m448)",
-  },
   "services.createFieldPlanCronHint": {
     message:
       "Cron Job оплачивается посекундно на время выполнения запуска. Минимальная плата — ${minimum} в месяц за каждый Cron Job.",
     description:
       "Under the create form's compute plans for a cron job, which are priced per minute of run time (w4/546); minimum is the cron job minimum in USD without the currency symbol (w9/m448)",
-  },
-  "services.planPickerConfirmPrice": {
-    message: "Этот тариф вычислений стоит ${price} в месяц.",
-    description:
-      "Plan-change confirm: the new compute plan's monthly price, from the API's price sheet (w4/400)",
   },
   "services.planPickerSuccess": {
     message: "Тариф вычислений изменён на {name}",

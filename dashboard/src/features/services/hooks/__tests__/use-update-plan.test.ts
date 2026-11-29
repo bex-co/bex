@@ -17,7 +17,7 @@ vi.mock("sonner", () => ({
 
 import {
   useUpdatePlan,
-  type SavedPlan,
+  type UpdatePlanOutcome,
 } from "@/features/services/hooks/use-update-plan";
 
 beforeEach(() => {
@@ -32,12 +32,12 @@ describe("useUpdatePlan", () => {
     mockUseMutation.mockReturnValue([mutate]);
 
     const { result } = renderHook(() => useUpdatePlan());
-    let saved: SavedPlan | null | undefined;
+    let outcome: UpdatePlanOutcome | undefined;
     await act(async () => {
-      saved = await result.current.updatePlan("app", "pro_plus", "Pro Plus");
+      outcome = await result.current.updatePlan("app", "pro_plus", "Pro Plus");
     });
 
-    expect(saved).toEqual({ deployId: null });
+    expect(outcome).toEqual({ ok: true, deployId: null });
     expect(mutate).toHaveBeenCalledWith({
       variables: { id: "app", plan: "pro_plus" },
     });
@@ -61,28 +61,29 @@ describe("useUpdatePlan", () => {
     mockUseMutation.mockReturnValue([mutate]);
 
     const { result } = renderHook(() => useUpdatePlan());
-    let saved: SavedPlan | null | undefined;
+    let outcome: UpdatePlanOutcome | undefined;
     await act(async () => {
-      saved = await result.current.updatePlan("app", "pro_plus", "Pro Plus");
+      outcome = await result.current.updatePlan("app", "pro_plus", "Pro Plus");
     });
 
-    expect(saved).toEqual({ deployId: "dep-1" });
+    expect(outcome).toEqual({ ok: true, deployId: "dep-1" });
   });
 
-  it("surfaces a mutation failure as an error toast and resolves null", async () => {
+  it("returns the mutation failure for the review dialog without toasting", async () => {
     const mutate = vi.fn().mockRejectedValue(new Error("forbidden"));
     mockUseMutation.mockReturnValue([mutate]);
 
     const { result } = renderHook(() => useUpdatePlan());
-    let saved: SavedPlan | null | undefined;
+    let outcome: UpdatePlanOutcome | undefined;
     await act(async () => {
-      saved = await result.current.updatePlan("app", "pro_plus", "Pro Plus");
+      outcome = await result.current.updatePlan("app", "pro_plus", "Pro Plus");
     });
 
-    expect(saved).toBeNull();
-    expect(toastError).toHaveBeenCalledWith(
-      "Couldn't update the compute plan. Please try again.",
-    );
+    expect(outcome).toEqual({
+      ok: false,
+      error: "Couldn't update the compute plan. Please try again.",
+    });
+    expect(toastError).not.toHaveBeenCalled();
     expect(toastSuccess).not.toHaveBeenCalled();
   });
 
@@ -99,7 +100,7 @@ describe("useUpdatePlan", () => {
     const { result } = renderHook(() => useUpdatePlan());
     expect(result.current.busy).toBe(false);
 
-    let pending!: Promise<SavedPlan | null>;
+    let pending!: Promise<UpdatePlanOutcome>;
     act(() => {
       pending = result.current.updatePlan("app", "pro_plus", "Pro Plus");
     });

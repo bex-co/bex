@@ -58,3 +58,22 @@ export function planPriceLabel(
     ? t("common.pricePerMonth", { price: plan.monthlyUsd })
     : undefined;
 }
+
+/** An API decimal in `scale`ths of a dollar; null for "" or junk. */
+export function parseUsd(
+  usd: string | undefined,
+  scale: number,
+): number | null {
+  if (usd == null || !/^\d+(\.\d+)?$/.test(usd.trim())) return null;
+  return Math.round(Number(usd) * scale);
+}
+
+/** Whole cents from an API decimal ("19.00" → 1900); null for "" or junk. */
+export function usdToCents(usd: string | undefined): number | null {
+  return parseUsd(usd, 100);
+}
+
+/** An API decimal with two places, the shape bex-api prices in ("945" → "9.45"). */
+export function centsToUsd(cents: number): string {
+  return (cents / 100).toFixed(2);
+}

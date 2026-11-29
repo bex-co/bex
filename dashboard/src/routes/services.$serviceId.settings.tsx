@@ -199,7 +199,6 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             serviceId={serviceId}
             currentPlan={service.plan ?? null}
             serviceType={service.type}
-            live={hasServed(service)}
           />
         );
       case "deploy":

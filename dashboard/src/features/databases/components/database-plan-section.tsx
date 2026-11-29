@@ -23,6 +23,7 @@ import {
   type ReviewLineItem,
 } from "@/common/components/review-changes-dialog";
 import { useComputePlanFigures } from "@/common/hooks/use-compute-plan-figures";
+import { centsToUsd, usdToCents } from "@/common/lib/plan-list";
 import { ComputePlanList } from "@/common/components/compute-plan-list";
 import {
   PlanTierSlots,
@@ -42,11 +43,7 @@ import {
   storageGrowProblem,
 } from "@/features/databases/lib/storage";
 import { highAvailabilityRequested } from "@/features/databases/lib/status";
-import {
-  centsToUsd,
-  databaseReviewPricing,
-  usdToCents,
-} from "@/features/databases/lib/plan-review";
+import { databaseReviewPricing } from "@/features/databases/lib/plan-review";
 import type {
   DatabaseDetailView,
   DatabaseInstanceTypeView,

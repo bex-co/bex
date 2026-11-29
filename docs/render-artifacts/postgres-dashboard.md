@@ -133,7 +133,7 @@ Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D
 
 ### What bex does (w3/m674)
 
-- `ReviewChangesDialog` (`dashboard/src/common/components/review-changes-dialog.tsx`) draws Render's component on the dashboard's `ConfirmDialog`. A Postgres plan change, a Postgres storage change and a Key Value plan change open it in place of the old confirm and the old direct Save. A failed change shows its error in the dialog and keeps it open.
+- `ReviewChangesDialog` (`dashboard/src/common/components/review-changes-dialog.tsx`) draws Render's component on the dashboard's `ConfirmDialog`. A Postgres plan change, a Postgres storage change, a Key Value plan change, and a service or cron job compute plan change (w3/132) open it in place of the old confirm and the old direct Save. A service running multiple fixed paid instances lists **Additional instances** and multiplies Total by every running instance, while an autoscaled or Free service lists Compute plan alone; a cron job lists Compute plan alone priced per minute, and neither shows a warning. A failed change shows its error in the dialog and keeps it open.
 - Every price comes from bex-api's price sheet through the plan catalogue: `monthlyUsd` for Compute plan, and `storageMonthlyUsdPerGB`, added to GraphQL's `DatabaseInstanceType` for this, for Storage ($0.21, ADR030; "0.00" for Free's included storage). An HA standby is priced like the primary because it meters like one (ADR030), and each read replica's instance and volume meter like the primary's (ADR009), which is Render's arithmetic at bex's prices. `dashboard/src/features/databases/lib/plan-review.ts` computes the lines in whole cents, so they add up to the total they show.
 - A compute change's Storage line is the size the change leaves: the larger of the database's storage and the new plan's floor (`EffectiveStorageGB`), so moving from a 5 GB plan to a 10 GB one prices 10 GB. Like every other bex storage estimate, it prices the provisioned size while bex meters used bytes (ADR030).
 - Render's copy, buttons, warnings and Edit targets, in all eight languages. Cancel on the storage review returns to the size field with the size kept, as Render's does.
@@ -142,7 +142,6 @@ Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D
 
 - Render's prices print as `$55 / month`; bex's as `$55.00/month`, as its plan cards do.
 - Render shows the plan picker read-only until Edit; bex's picker is always open, with its own Cancel and Save.
-- Services' and cron jobs' compute changes still confirm without the review ([w3/132](../../.pm/w3/132.md)).
 
 ## Header (w3/m675)
 

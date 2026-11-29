@@ -7,20 +7,22 @@ import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { usePaymentRequiredGate } from "@/features/usage/context/payment-required-context";
 import { isPaymentOnboardingCancelled } from "@/features/usage/context/payment-required-error";
 
-/** A plan change the server accepted. */
-export interface SavedPlan {
-  /** The deploy the change opened (w3/105); null when it opened none. */
-  deployId: string | null;
-}
+/**
+ * Outcome of `updateServicePlan` (w3/132): `ok` with the deploy it opened
+ * (`null` when it opened none; a success toast says so), otherwise `error` is
+ * the message the plan review shows in place, absent when the user closed the
+ * payment-method step themselves.
+ */
+export type UpdatePlanOutcome =
+  | { ok: true; deployId: string | null }
+  | { ok: false; error?: string };
 
 export interface UseUpdatePlanResult {
-  /** Fires updateServicePlan; resolves the saved change, or null on failure
-   *  (toasted either way). */
   updatePlan: (
     id: string,
     plan: string,
     displayName: string,
-  ) => Promise<SavedPlan | null>;
+  ) => Promise<UpdatePlanOutcome>;
   busy: boolean;
 }
 
@@ -37,7 +39,11 @@ export function useUpdatePlan(): UseUpdatePlanResult {
   const paymentGate = usePaymentRequiredGate();
 
   const updatePlan = useCallback(
-    async (id: string, plan: string, displayName: string) => {
+    async (
+      id: string,
+      plan: string,
+      displayName: string,
+    ): Promise<UpdatePlanOutcome> => {
       setBusy(true);
       try {
         const result = await paymentGate.run(() =>
@@ -45,12 +51,15 @@ export function useUpdatePlan(): UseUpdatePlanResult {
         );
         toast.success(t("services.planPickerSuccess", { name: displayName }));
         return {
+          ok: true,
           deployId: result?.data?.updateServicePlan?.latestDeployId ?? null,
         };
       } catch (error) {
-        if (isPaymentOnboardingCancelled(error)) return null;
-        toast.error(mutationErrorMessage(error, t("services.planPickerError")));
-        return null;
+        if (isPaymentOnboardingCancelled(error)) return { ok: false };
+        return {
+          ok: false,
+          error: mutationErrorMessage(error, t("services.planPickerError")),
+        };
       } finally {
         setBusy(false);
       }

@@ -16,7 +16,7 @@ import { useWorkspace } from "@/features/workspaces/context";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import { supportsScaling } from "@/features/services/lib/service-type";
-import { hasServed, runsInstances } from "@/features/services/lib/status";
+import { runsInstances } from "@/features/services/lib/status";
 import { MANUAL_SCALING_ANCHOR } from "@/features/services/lib/compute-page";
 import { ServiceComputeSkeleton } from "@/common/components/route-skeletons";
 
@@ -66,7 +66,8 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
         serviceId={serviceId}
         currentPlan={service?.plan ?? null}
         serviceType={service?.type ?? null}
-        live={service == null || hasServed(service)}
+        instances={service?.replicas ?? 1}
+        autoscalingEnabled={autoscaling.enabled}
       />
       {scalable ? (
         <>

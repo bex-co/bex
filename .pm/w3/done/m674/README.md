@@ -73,7 +73,7 @@ bex-api and the dashboard ran from this tree on dev-3 (`scripts/dev-env.sh 3 up`
 - **Key Value data loss follows Persistence Off, not Free (DoD 3).** bex's Free tier has a disk and persistence on by default (ADR021, w6/m127), so leaving Free deletes nothing unless Persistence is Off. The warning adds bex's sentence whenever the restart empties the store, whatever the plan, and confirm waits for the `sudo` phrase every bex confirmation that deletes data asks for (dashboard AGENTS.md § Destructive confirmations).
 - **The review is the dashboard's ConfirmDialog** (an alert dialog), so focus return, Escape and the phrase behave as in every other confirmation; a pending change holds Cancel, Escape and the Edits.
 - **Prices print as `$52.50/month`,** as bex's plan cards do; Render prints `$55 / month`, with cents only when the amount has them.
-- **t006:** REST, GraphQL and MCP plan and storage updates are unchanged, and their suites pass unmodified; the follow-up for services' and cron jobs' compute changes is [w3/132](../../132.md); ADR018's Postgres and Key Value rows say what bex does.
+- **t006:** REST, GraphQL and MCP plan and storage updates are unchanged, and their suites pass unmodified; the follow-up for services' and cron jobs' compute changes is [w3/132](../132.md); ADR018's Postgres and Key Value rows say what bex does.
 
 ## Production walk (2026-11-27, t005 step 2)
 
