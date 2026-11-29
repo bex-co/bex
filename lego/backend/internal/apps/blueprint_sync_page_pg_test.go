@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,11 +30,13 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // commitMessages is a Git host that knows each commit's message.
@@ -378,4 +381,145 @@ func TestBlueprintSyncLinksOpenTheSyncOnEverySurfacePG(t *testing.T) {
 	}
 	check("MCP plan_blueprint", asSync(call("plan_blueprint")["sync"]))
 	check("MCP approve_blueprint", asSync(call("approve_blueprint")))
+}
+
+// failAppCreateClient fails Create for one named App so a real-Postgres sync
+// test can fail deterministically at the second planned action.
+type failAppCreateClient struct {
+	client.Client
+	tenantID string
+	failName string
+	err      error
+}
+
+func (c *failAppCreateClient) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
+	if app, ok := obj.(*appv1alpha1.App); ok && (app.Name == c.failName || app.Name == core.CRName(c.tenantID, c.failName)) {
+		return c.err
+	}
+	return c.Client.Create(ctx, obj, opts...)
+}
+
+// w3/136 on real Postgres: when deployParsedStack fails at its second planned
+// action, action_states records success for the first, error with the reason
+// for the second, and created (not applied) for the third — on both a direct
+// sync and an approved plan — and GraphQL blueprintSync returns them as
+// actionStates { state message }.
+func TestFailedSyncRecordsPerActionStatesPG(t *testing.T) {
+	svc, st, _, ctx, wsID := newRecreatePGService(t)
+	schema := blueprintSchema(t, svc)
+	const failReason = "service quota reached for workspace"
+	threeServiceManifest := func(prefix string) string {
+		return fmt.Sprintf(`services:
+  - type: web
+    name: %s-first
+    runtime: image
+    image:
+      url: docker.io/library/nginx:1.27
+  - type: web
+    name: %s-second
+    runtime: image
+    image:
+      url: docker.io/library/nginx:1.27
+  - type: web
+    name: %s-third
+    runtime: image
+    image:
+      url: docker.io/library/nginx:1.27
+`, prefix, prefix, prefix)
+	}
+	readActionStates := func(bpID, syncID string) (string, []map[string]any) {
+		t.Helper()
+		out := graphql.Do(graphql.Params{
+			Schema:  schema,
+			Context: ctx,
+			RequestString: fmt.Sprintf(`{ blueprintSync(id:%q, syncId:%q) {
+				state actions { operation kind name } actionStates { state message }
+			} }`, bpID, syncID),
+		})
+		if len(out.Errors) > 0 {
+			t.Fatalf("blueprintSync errors: %v", out.Errors)
+		}
+		got := out.Data.(map[string]any)["blueprintSync"].(map[string]any)
+		rawStates := got["actionStates"].([]any)
+		states := make([]map[string]any, len(rawStates))
+		for i, s := range rawStates {
+			states[i] = s.(map[string]any)
+		}
+		return got["state"].(string), states
+	}
+	assertThreeStates := func(label string, syncState string, states []map[string]any) {
+		t.Helper()
+		if syncState != store.BlueprintSyncStateError {
+			t.Fatalf("%s: sync state = %q, want error", label, syncState)
+		}
+		if len(states) != 3 {
+			t.Fatalf("%s: got %d actionStates (%v), want 3", label, len(states), states)
+		}
+		if states[0]["state"] != store.BlueprintSyncStateSuccess || states[0]["message"] != "" {
+			t.Errorf("%s: actionStates[0] = %v, want success with empty message", label, states[0])
+		}
+		if states[1]["state"] != store.BlueprintSyncStateError || !strings.Contains(fmt.Sprint(states[1]["message"]), failReason) {
+			t.Errorf("%s: actionStates[1] = %v, want error containing %q", label, states[1], failReason)
+		}
+		if states[2]["state"] != store.BlueprintSyncStateCreated || states[2]["message"] != "" {
+			t.Errorf("%s: actionStates[2] = %v, want created (not applied) with empty message", label, states[2])
+		}
+	}
+
+	// 1. Direct sync (runSync via SyncBlueprint) failing at its second action.
+	repo := "https://github.com/acme/action-states-" + wsID
+	baseClient := svc.Client
+	svc.GitFetcher = fakeBlueprintFetcher{contents: manifestNaming("seed")}
+	created, err := svc.CreateBlueprint(ctx, wsID, CreateBlueprintRequest{Repo: repo, Branch: "main"})
+	if err != nil {
+		t.Fatalf("seed create: %v", err)
+	}
+	svc.Client = &failAppCreateClient{Client: baseClient, tenantID: wsID, failName: "dir-second", err: errors.New(failReason)}
+	svc.GitFetcher = fakeBlueprintFetcher{contents: threeServiceManifest("dir")}
+	if _, err := svc.SyncBlueprint(ctx, created.ID, wsID, "", "", nil); err == nil || !strings.Contains(err.Error(), failReason) {
+		t.Fatalf("direct sync err = %v, want %q", err, failReason)
+	}
+	runs, err := st.ListBlueprintSyncs(ctx, ids.BlueprintStorageID(created.ID), "", 1)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("list syncs = %+v, %v", runs, err)
+	}
+	// The manual sync also planned a detach for "seed" as action 4.
+	syncState, states := readActionStates(created.ID, runs[0].ID)
+	if len(states) != 4 {
+		t.Fatalf("direct sync: got %d actionStates (%v), want 4 (3 creates + 1 detach)", len(states), states)
+	}
+	assertThreeStates("direct sync", syncState, states[:3])
+	if states[3]["state"] != store.BlueprintSyncStateCreated || states[3]["message"] != "" {
+		t.Errorf("direct sync: detach actionStates[3] = %v, want created (not applied)", states[3])
+	}
+
+	// Verify the first service actually exists while the third was never created.
+	var appsList appv1alpha1.AppList
+	if err := baseClient.List(ctx, &appsList); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for i := range appsList.Items {
+		names = append(names, appsList.Items[i].Name)
+	}
+	if !slices.Contains(names, core.CRName(wsID, "dir-first")) || slices.Contains(names, core.CRName(wsID, "dir-third")) {
+		t.Errorf("workspace apps = %v, want %s present and %s absent", names, core.CRName(wsID, "dir-first"), core.CRName(wsID, "dir-third"))
+	}
+
+	// 2. Approved planned sync failing at its second action keeps actionStates
+	// parallel to the approved plan's stored plan_actions.
+	svc.Client = baseClient
+	svc.GitFetcher = fakeBlueprintFetcher{contents: threeServiceManifest("pln")}
+	plan, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{
+		Name: "planned-fail", OwnerID: wsID, Source: RenderBlueprintSource{Repo: repo + "-planned"},
+	})
+	if err != nil || plan.Sync == nil {
+		t.Fatalf("planned create = %+v, %v", plan, err)
+	}
+	svc.Client = &failAppCreateClient{Client: baseClient, tenantID: wsID, failName: "pln-second", err: errors.New(failReason)}
+	if _, err := svc.ApproveBlueprint(ctx, plan.Blueprint.ID, wsID, plan.Sync.ID, nil); err == nil || !strings.Contains(err.Error(), failReason) {
+		t.Fatalf("approve err = %v, want %q", err, failReason)
+	}
+	syncState, states = readActionStates(plan.Blueprint.ID, plan.Sync.ID)
+	assertThreeStates("approved plan", syncState, states)
 }

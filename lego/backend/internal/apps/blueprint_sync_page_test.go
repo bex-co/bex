@@ -112,3 +112,103 @@ func TestBlueprintSyncDetailStatesAndErrors(t *testing.T) {
 		}
 	}
 }
+
+// w3/136: when action_states are recorded parallel to plan_actions,
+// blueprintSyncDetail returns each action's own state and failure reason,
+// normalizing any leftover "running" entry on a settled sync so a crashed
+// apply never leaves a permanent spinner.
+func TestBlueprintSyncDetailRecordedActionStates(t *testing.T) {
+	svc := &Service{}
+	b := store.Blueprint{ID: "blp-x"}
+	actions := json.RawMessage(`[
+		{"operation":"create","kind":"service","name":"api"},
+		{"operation":"create","kind":"service","name":"worker"},
+		{"operation":"create","kind":"service","name":"cron"}
+	]`)
+	syncErr := "creating service worker: quota exceeded"
+	for _, tc := range []struct {
+		name     string
+		state    string
+		errMsg   *string
+		recorded json.RawMessage
+		want     []BlueprintSyncActionState
+	}{
+		{
+			name:   "failed at second action",
+			state:  store.BlueprintSyncStateError,
+			errMsg: &syncErr,
+			recorded: json.RawMessage(`[
+				{"state":"success"},
+				{"state":"error","message":"quota exceeded"},
+				{"state":"created"}
+			]`),
+			want: []BlueprintSyncActionState{
+				{State: "success"},
+				{State: "error", Message: "quota exceeded"},
+				{State: "created"},
+			},
+		},
+		{
+			name:  "running shows live progress",
+			state: store.BlueprintSyncStateRunning,
+			recorded: json.RawMessage(`[
+				{"state":"success"},
+				{"state":"running"},
+				{"state":"created"}
+			]`),
+			want: []BlueprintSyncActionState{
+				{State: "success"},
+				{State: "running"},
+				{State: "created"},
+			},
+		},
+		{
+			name:   "crashed mid-action normalizes running to error",
+			state:  store.BlueprintSyncStateError,
+			errMsg: &syncErr,
+			recorded: json.RawMessage(`[
+				{"state":"success"},
+				{"state":"running"},
+				{"state":"created"}
+			]`),
+			want: []BlueprintSyncActionState{
+				{State: "success"},
+				{State: "error", Message: syncErr},
+				{State: "created"},
+			},
+		},
+		{
+			name:  "succeeded normalizes all to success",
+			state: store.BlueprintSyncStateSuccess,
+			recorded: json.RawMessage(`[
+				{"state":"success"},
+				{"state":"running"},
+				{"state":"created"}
+			]`),
+			want: []BlueprintSyncActionState{
+				{State: "success"},
+				{State: "success"},
+				{State: "success"},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := svc.blueprintSyncDetail(b, store.PlannedBlueprintSync{
+				BlueprintSync: store.BlueprintSync{ID: "bsr-1", State: tc.state, ErrorMessage: tc.errMsg},
+				PlanActions:   actions,
+				ActionStates:  tc.recorded,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(d.ActionStates) != len(tc.want) {
+				t.Fatalf("got %+v, want %+v", d.ActionStates, tc.want)
+			}
+			for i := range tc.want {
+				if d.ActionStates[i] != tc.want[i] {
+					t.Errorf("actionStates[%d] = %+v, want %+v", i, d.ActionStates[i], tc.want[i])
+				}
+			}
+		})
+	}
+}

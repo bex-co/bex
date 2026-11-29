@@ -48,11 +48,13 @@ export interface BlueprintManualEnvVar {
   key: string;
 }
 
-/** One action a sync planned, with its state: created, running, success, or
- *  "" when bex cannot say (a failed sync's actions, w3/m678). */
+/** One action a sync planned, with its state (created, running, success,
+ *  error, or "" for a failed sync recorded before per-action outcomes were
+ *  stored) and failure reason when it errored (w3/m678, w3/136). */
 export interface BlueprintSyncAction {
   action: BlueprintPlanAction;
   state: string;
+  message?: string;
 }
 
 /** One sync as its own page draws it, Render's iacExecution (w3/m678). */

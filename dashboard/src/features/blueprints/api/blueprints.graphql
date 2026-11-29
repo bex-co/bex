@@ -94,6 +94,7 @@ query BlueprintSync($id: String!, $syncId: String!, $ownerId: String) {
     }
     actionStates {
       state
+      message
     }
     errors {
       severity

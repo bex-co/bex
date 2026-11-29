@@ -1060,6 +1060,7 @@ type BlueprintSync {
 }
 
 type BlueprintSyncActionState {
+  message: String
   state: String
 }
 

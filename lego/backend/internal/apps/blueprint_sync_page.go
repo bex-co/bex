@@ -80,11 +80,244 @@ func (s *Service) blueprintSyncDashboardURL(blueprintID, syncID string) string {
 	return s.Metadata.BlueprintSyncDashboardURL(ids.BlueprintPublicID(blueprintID), ids.BlueprintSyncPublicID(syncID))
 }
 
-// BlueprintSyncActionState is one planned action's state, Render's
-// actionStates entry. State is "" when bex cannot say: it records a failed
-// sync's error, not which of its actions met it.
+// blueprintSyncActionStateRecorder is the store seam an applying sync records
+// each planned action's outcome through; *store.PGStore satisfies it.
+type blueprintSyncActionStateRecorder interface {
+	RecordBlueprintSyncActionStates(ctx context.Context, runID string, states json.RawMessage) error
+}
+
+type blueprintSyncActionTrackerKey struct{}
+
+// withBlueprintSyncActionTracker attaches tracker to ctx for deployParsedStack
+// and its apply helpers.
+func withBlueprintSyncActionTracker(ctx context.Context, tracker *blueprintSyncActionTracker) context.Context {
+	if tracker == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, blueprintSyncActionTrackerKey{}, tracker)
+}
+
+func blueprintSyncActionTrackerFrom(ctx context.Context) *blueprintSyncActionTracker {
+	tracker, _ := ctx.Value(blueprintSyncActionTrackerKey{}).(*blueprintSyncActionTracker)
+	return tracker
+}
+
+// blueprintSyncActionTracker records each planned action's state as
+// deployParsedStack applies it (w3/136): initially "created" (planned),
+// "running" while applying, "success" once applied, or "error" with the
+// failure reason when applying it fails, leaving unreached actions "created".
+type blueprintSyncActionTracker struct {
+	recorder blueprintSyncActionStateRecorder
+	runID    string
+	actions  []BlueprintPlanAction
+	states   []BlueprintSyncActionState
+	flushed  bool
+}
+
+func (s *Service) newBlueprintSyncActionTracker(runID string, actions []BlueprintPlanAction) *blueprintSyncActionTracker {
+	if runID == "" || len(actions) == 0 {
+		return nil
+	}
+	recorder, ok := s.Blueprints.(blueprintSyncActionStateRecorder)
+	if !ok {
+		return nil
+	}
+	states := make([]BlueprintSyncActionState, len(actions))
+	for i := range states {
+		states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateCreated}
+	}
+	return &blueprintSyncActionTracker{
+		recorder: recorder,
+		runID:    runID,
+		actions:  actions,
+		states:   states,
+	}
+}
+
+func (t *blueprintSyncActionTracker) indexOf(kind BlueprintResourceKind, name string) int {
+	if t == nil {
+		return -1
+	}
+	for i, a := range t.actions {
+		if a.Operation == BlueprintPlanDetach {
+			continue
+		}
+		if a.Kind == kind && a.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+func (t *blueprintSyncActionTracker) indexOfEnvironment(pointer, name string) int {
+	if t == nil {
+		return -1
+	}
+	if pointer != "" {
+		for i, a := range t.actions {
+			if a.Kind == BlueprintResourceEnvironment && a.SourcePath == pointer {
+				return i
+			}
+		}
+	}
+	return t.indexOf(BlueprintResourceEnvironment, name)
+}
+
+func (t *blueprintSyncActionTracker) envGroupMoveOnly(name string) bool {
+	i := t.indexOf(BlueprintResourceEnvVarGroup, name)
+	if i < 0 {
+		return false
+	}
+	a := t.actions[i]
+	return a.Operation == BlueprintPlanUpdate && len(a.ChangedFields) == 1 && a.ChangedFields[0].Path == "environment"
+}
+
+func (t *blueprintSyncActionTracker) flush(ctx context.Context) {
+	if t == nil {
+		return
+	}
+	raw, err := json.Marshal(t.states)
+	if err == nil {
+		err = t.recorder.RecordBlueprintSyncActionStates(context.WithoutCancel(ctx), t.runID, raw)
+	}
+	if err != nil {
+		log.Printf("blueprint sync %s: recording action states failed: %v", t.runID, err)
+		return
+	}
+	t.flushed = true
+}
+
+func (t *blueprintSyncActionTracker) start(ctx context.Context, kind BlueprintResourceKind, name string) {
+	i := t.indexOf(kind, name)
+	if i < 0 {
+		return
+	}
+	t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateRunning}
+	t.flush(ctx)
+}
+
+func (t *blueprintSyncActionTracker) succeed(ctx context.Context, kind BlueprintResourceKind, name string) {
+	i := t.indexOf(kind, name)
+	if i < 0 {
+		return
+	}
+	t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateSuccess}
+	t.flush(ctx)
+}
+
+func (t *blueprintSyncActionTracker) fail(ctx context.Context, kind BlueprintResourceKind, name string, err error) {
+	if err == nil {
+		return
+	}
+	i := t.indexOf(kind, name)
+	if i < 0 {
+		return
+	}
+	t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateError, Message: err.Error()}
+	t.flush(ctx)
+}
+
+func (t *blueprintSyncActionTracker) startEnvironments(ctx context.Context) {
+	if t == nil {
+		return
+	}
+	changed := false
+	for i, a := range t.actions {
+		if a.Kind == BlueprintResourceEnvironment {
+			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateRunning}
+			changed = true
+		}
+	}
+	if changed {
+		t.flush(ctx)
+	}
+}
+
+func (t *blueprintSyncActionTracker) succeedEnvironments(ctx context.Context) {
+	if t == nil {
+		return
+	}
+	changed := false
+	for i, a := range t.actions {
+		if a.Kind == BlueprintResourceEnvironment {
+			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateSuccess}
+			changed = true
+		}
+	}
+	if changed {
+		t.flush(ctx)
+	}
+}
+
+func (t *blueprintSyncActionTracker) failEnvironment(ctx context.Context, pointer, name string, err error) {
+	if t == nil || err == nil {
+		return
+	}
+	// Groupings apply in one transaction: any other environment rolls back to
+	// planned ("created") while the one that failed carries the reason.
+	failedIdx := t.indexOfEnvironment(pointer, name)
+	changed := false
+	for i, a := range t.actions {
+		if a.Kind != BlueprintResourceEnvironment {
+			continue
+		}
+		if i == failedIdx {
+			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateError, Message: err.Error()}
+		} else {
+			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateCreated}
+		}
+		changed = true
+	}
+	if changed {
+		t.flush(ctx)
+	}
+}
+
+func (t *blueprintSyncActionTracker) resetEnvironments(ctx context.Context) {
+	if t == nil {
+		return
+	}
+	changed := false
+	for i, a := range t.actions {
+		if a.Kind == BlueprintResourceEnvironment && t.states[i].State == store.BlueprintSyncStateRunning {
+			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateCreated}
+			changed = true
+		}
+	}
+	if changed {
+		t.flush(ctx)
+	}
+}
+
+func (t *blueprintSyncActionTracker) finish(ctx context.Context, applyErr error) {
+	if t == nil {
+		return
+	}
+	if applyErr == nil {
+		for i := range t.states {
+			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateSuccess}
+		}
+		t.flush(ctx)
+		return
+	}
+	dirty := false
+	for i := range t.states {
+		if t.states[i].State == store.BlueprintSyncStateRunning {
+			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateError, Message: applyErr.Error()}
+			dirty = true
+		}
+	}
+	if dirty || !t.flushed {
+		t.flush(ctx)
+	}
+}
+
+// BlueprintSyncActionState is one planned action's state and optional failure
+// reason, Render's actionStates entry (w3/136). State is "" only for a failed
+// sync recorded before per-action outcomes were stored (migration 0357).
 type BlueprintSyncActionState struct {
-	State string
+	State   string `json:"state"`
+	Message string `json:"message,omitempty"`
 }
 
 // BlueprintSyncDetail is one sync as its page draws it, Render's
@@ -162,9 +395,19 @@ func (s *Service) blueprintSyncDetail(b store.Blueprint, p store.PlannedBlueprin
 		RequiredManualEnvVars: required,
 		DashboardURL:          s.blueprintSyncDashboardURL(b.ID, p.ID),
 	}
-	state := blueprintSyncActionState(p.State)
-	for i := range d.ActionStates {
-		d.ActionStates[i] = state
+	var recorded []BlueprintSyncActionState
+	if len(p.ActionStates) > 0 {
+		if err := json.Unmarshal(p.ActionStates, &recorded); err != nil {
+			return BlueprintSyncDetail{}, fmt.Errorf("read sync %s's action states: %w", d.ID, err)
+		}
+	}
+	if len(recorded) == len(actions) && len(actions) > 0 {
+		d.ActionStates = normalizeBlueprintSyncActionStates(recorded, p.State, p.ErrorMessage)
+	} else {
+		state := blueprintSyncActionState(p.State)
+		for i := range d.ActionStates {
+			d.ActionStates[i] = state
+		}
 	}
 	errs, err := blueprintSyncErrors(p)
 	if err != nil {
@@ -172,6 +415,29 @@ func (s *Service) blueprintSyncDetail(b store.Blueprint, p store.PlannedBlueprin
 	}
 	d.Errors = errs
 	return d, nil
+}
+
+// normalizeBlueprintSyncActionStates keeps a settled sync's stored per-action
+// states consistent with its terminal state (e.g., if a process died mid-action
+// leaving an entry "running" before recovery marked the sync "error").
+func normalizeBlueprintSyncActionStates(recorded []BlueprintSyncActionState, syncState string, syncErr *string) []BlueprintSyncActionState {
+	out := slices.Clone(recorded)
+	switch syncState {
+	case store.BlueprintSyncStateSuccess:
+		for i := range out {
+			out[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateSuccess}
+		}
+	case store.BlueprintSyncStateError:
+		for i := range out {
+			if out[i].State == store.BlueprintSyncStateRunning {
+				out[i].State = store.BlueprintSyncStateError
+				if out[i].Message == "" && syncErr != nil {
+					out[i].Message = *syncErr
+				}
+			}
+		}
+	}
+	return out
 }
 
 // blueprintSyncActionState is each planned action's state for a sync in
@@ -251,7 +517,8 @@ func withWaitingPlan(views []BlueprintSyncView, waiting BlueprintSyncView, limit
 var blueprintSyncActionStateGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "BlueprintSyncActionState",
 	Fields: graphql.Fields{
-		"state": gqlutil.StrField(func(a BlueprintSyncActionState) any { return a.State }),
+		"state":   gqlutil.StrField(func(a BlueprintSyncActionState) any { return a.State }),
+		"message": gqlutil.StrField(func(a BlueprintSyncActionState) any { return a.Message }),
 	},
 })
 

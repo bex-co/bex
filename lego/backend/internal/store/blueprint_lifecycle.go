@@ -668,3 +668,11 @@ func (s *PGStore) RecordBlueprintSyncPlan(ctx context.Context, runID string, act
 		runID, nullJSON(actions))
 	return err
 }
+
+// RecordBlueprintSyncActionStates stores the per-action outcome array (parallel
+// to plan_actions, JSON the apps layer owns) of an applying sync run (w3/136).
+func (s *PGStore) RecordBlueprintSyncActionStates(ctx context.Context, runID string, states json.RawMessage) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE blueprint_syncs SET action_states = $2 WHERE id = $1`,
+		runID, nullJSON(states))
+	return err
+}

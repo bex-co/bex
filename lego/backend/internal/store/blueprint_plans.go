@@ -55,6 +55,10 @@ type PlannedBlueprintSync struct {
 	// failed plan. Every sync that plans records them (w3/m678); a row from
 	// before migration 0353 that was not a planned sync has none.
 	PlanActions json.RawMessage
+	// ActionStates is the per-action outcome array parallel to PlanActions
+	// (JSON the apps layer owns), null before apply starts or for a row from
+	// before migration 0357 (w3/136).
+	ActionStates json.RawMessage
 	// ErrorNotices are a failed plan's notices (JSON the apps layer owns), null
 	// for every other sync (migration 0353).
 	ErrorNotices json.RawMessage
@@ -252,10 +256,10 @@ func (s *PGStore) scanPlannedSync(ctx context.Context, where string, args ...any
 	var path, branch *string
 	err := s.Pool.QueryRow(ctx, `
 		SELECT id, blueprint_id, commit_id, state, started_at, completed_at, created_at, error_message,
-		       plan_path, plan_branch, required_manual_env_vars, plan_actions, note, commit_message, error_notices
+		       plan_path, plan_branch, required_manual_env_vars, plan_actions, action_states, note, commit_message, error_notices
 		FROM blueprint_syncs `+where, args...,
 	).Scan(&p.ID, &p.BlueprintID, &p.CommitID, &p.State, &p.StartedAt, &p.CompletedAt, &p.CreatedAt, &p.ErrorMessage,
-		&path, &branch, &p.RequiredManualEnvVars, &p.PlanActions, &p.Note, &p.CommitMessage, &p.ErrorNotices)
+		&path, &branch, &p.RequiredManualEnvVars, &p.PlanActions, &p.ActionStates, &p.Note, &p.CommitMessage, &p.ErrorNotices)
 	if err != nil {
 		return PlannedBlueprintSync{}, classify("blueprint_sync", err)
 	}

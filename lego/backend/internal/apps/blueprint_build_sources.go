@@ -311,24 +311,31 @@ func (s *Service) applyStackBuildSources(ctx context.Context, st parsedStack, as
 	if err != nil {
 		return nil, err
 	}
+	tracker := blueprintSyncActionTrackerFrom(ctx)
 	carriers := maps.Clone(existing)
 	for _, b := range st.buildSources {
 		if err := requireDeployAuthority(ctx, s); err != nil {
 			return nil, err
 		}
+		tracker.start(ctx, BlueprintResourceBuildSource, b.name)
 		projectID, err := buildSourceProjectID(b.project, st.groupings, assignments)
 		if err != nil {
+			tracker.fail(ctx, BlueprintResourceBuildSource, b.name, err)
 			return nil, err
 		}
 		// Datastore references become the carrier's secret-ref env, which
 		// its build mounts; nothing else in a build source refers forward.
 		if _, err := resolveServiceRefs(&b.svc, dbRefs, kvCRNames, func(string) *appv1alpha1.App { return nil }, s.BaseDomain); err != nil {
+			tracker.fail(ctx, BlueprintResourceBuildSource, b.name, err)
 			return nil, err
 		}
 		carrier, err := s.applyStackBuildSource(ctx, b, projectID, existing[b.name], moving, groupLinks)
 		if err != nil {
-			return nil, fmt.Errorf("build source %q: %w", b.name, err)
+			err = fmt.Errorf("build source %q: %w", b.name, err)
+			tracker.fail(ctx, BlueprintResourceBuildSource, b.name, err)
+			return nil, err
 		}
+		tracker.succeed(ctx, BlueprintResourceBuildSource, b.name)
 		carriers[b.name] = carrier
 		res.BuildSources = append(res.BuildSources, StackBuildSourceView{ID: core.AppPublicID(carrier), Name: b.name})
 	}
@@ -361,7 +368,7 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 		verbCtx, ref := stackServiceTarget(core.WithBuildSources(ctx), carrier)
 		for _, g := range b.svc.groupLinks {
 			if moving[g] {
-				*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, group: g, service: b.name, ref: ref})
+				*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, kind: BlueprintResourceBuildSource, group: g, service: b.name, ref: ref})
 			}
 		}
 		return carrier, s.seedBuildSourceEnv(ctx, b, carrier)
@@ -388,7 +395,7 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 	verbCtx, ref := stackServiceTarget(ctx, current)
 	for _, g := range b.svc.groupLinks {
 		if moving[g] {
-			*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, group: g, service: b.name, ref: ref})
+			*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, kind: BlueprintResourceBuildSource, group: g, service: b.name, ref: ref})
 			continue
 		}
 		if err := s.EnvGroups.LinkEnvGroup(verbCtx, g, ref); err != nil {

@@ -241,7 +241,7 @@ Every card and control of bex's former single page (`routes/blueprints.$blueprin
 
 - **Each page's title names the page first** (`Syncs ・ <name> ・ Blueprint ・ bex Dashboard`; a sync's page `Sync ・ <name> ・ Blueprint`), as bex's Postgres and Key Value pages do, where Render's is `<name> ・ Blueprint` on every page.
 - **Every page opens with a heading.** Render's Resources has none; bex's Resources opens with "Resources", as each bex resource page names its page, so a phone with the sidebar in its drawer still says which page is open.
-- **A failed sync's actions show no state of their own,** and a sync's page polls (every 3 seconds while it applies, every 25 while it waits) where Render subscribes. bex records a sync's state and error, not each action's result.
+- **A sync's page polls instead of subscribing, and errored actions show their reason as text** (every 3 seconds while a sync applies, every 25 while it waits; Render subscribes, and turns "deploy failed" into a Failed deploy link). Each action records its own state and failure reason as `deployParsedStack` applies it (w3/136, migration 0357); only failed syncs recorded before migration 0357 still show no state on their actions.
 - **An action names its resource's kind** ("Create Service **api**") where Render names the service's type ("Create web service **api**") and links a resource that exists; bex adds **Stop managing** for a resource the file dropped, which Render's plan has no row for.
 - **The errors are a list with their line and column.** Render also draws the Blueprint file at the sync's commit with the erroring lines marked.
 - **Syncs loads older syncs with Load more**, as bex's deploy history does, where Render's list scrolls on.

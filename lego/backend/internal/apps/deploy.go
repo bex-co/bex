@@ -163,6 +163,9 @@ type DeployRequest struct {
 	// resourceSuffix is the create_new suffix of the Blueprint the manifest
 	// belongs to (w2/m261); empty for adopt and for direct deploys.
 	resourceSuffix string
+	// plannedActions is the admitted sync's stored plan_actions slice, so
+	// deployParsedStack records action_states parallel to it (w3/136).
+	plannedActions []BlueprintPlanAction
 	// Confirm, when set, arms a direct-deploy-override on an EXISTING member
 	// service of a protectedStatus=protected Environment (w6/m19,
 	// apps/protection.go's requireUnprotected) — the phrase
@@ -972,6 +975,11 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 		// deploy page's "Synced from" (w1/m659).
 		ctx = store.WithBlueprintSync(ctx, req.BlueprintID, req.BlueprintRunID)
 	}
+	tracker := s.newBlueprintSyncActionTracker(req.BlueprintRunID, req.plannedActions)
+	ctx = withBlueprintSyncActionTracker(ctx, tracker)
+	defer func() {
+		tracker.finish(ctx, err)
+	}()
 	// One index of the platform's host claims serves the preflight and every
 	// service the apply writes, each of which records its claims in it.
 	ctx = withHostClaimScope(ctx)
@@ -1167,10 +1175,11 @@ type envGroupMove struct {
 // end state. A move the apply refuses still refuses — the held links never
 // run — so the plan keeps refusing exactly what the apply refuses.
 type deferredGroupLink struct {
-	ctx     context.Context // the linked service's workspace-scoped verb ctx
-	group   string          // env group name, as LinkEnvGroup reads it
-	service string          // manifest name, for errors
-	ref     string          // LinkEnvGroup target
+	ctx     context.Context       // the linked service's workspace-scoped verb ctx
+	kind    BlueprintResourceKind // BlueprintResourceService or BlueprintResourceBuildSource
+	group   string                // env group name, as LinkEnvGroup reads it
+	service string                // manifest name, for errors
+	ref     string                // LinkEnvGroup target
 }
 
 // movingGroupNames is the set of groups a sync moves, whose new links wait
@@ -1206,7 +1215,9 @@ func (s *Service) applyDeferredGroupLinks(deferred []deferredGroupLink) error {
 			return err
 		}
 		if err := s.EnvGroups.LinkEnvGroup(d.ctx, d.group, d.ref); err != nil {
-			return fmt.Errorf("linking env group %q to %q: %w", d.group, d.service, err)
+			err = fmt.Errorf("linking env group %q to %q: %w", d.group, d.service, err)
+			blueprintSyncActionTrackerFrom(d.ctx).fail(d.ctx, d.kind, d.service, err)
+			return err
 		}
 	}
 	return nil
@@ -1224,18 +1235,26 @@ func (s *Service) applyStackEnvGroups(ctx context.Context, envGroups []parsedEnv
 	if len(envGroups) == 0 {
 		return nil, nil, nil // nothing declared — and the EnvGroups seam may not be wired
 	}
+	tracker := blueprintSyncActionTrackerFrom(ctx)
 	for _, g := range envGroups {
 		if err := requireDeployAuthority(ctx, s); err != nil {
 			return rolls, moves, err
 		}
+		moveOnly := tracker.envGroupMoveOnly(g.name)
+		if !moveOnly {
+			tracker.start(ctx, BlueprintResourceEnvVarGroup, g.name)
+		}
 		if renamed, ok := renames[g.name]; ok {
 			if err := s.renameBlueprintEnvGroupBack(ctx, g.name, renamed); err != nil {
+				tracker.fail(ctx, BlueprintResourceEnvVarGroup, g.name, err)
 				return rolls, moves, err
 			}
 		}
 		roll, err := s.EnvGroups.ApplyEnvGroup(ctx, g.name, g.literals, g.generates)
 		if err != nil {
-			return rolls, moves, fmt.Errorf("env group %q: %w", g.name, err)
+			err = fmt.Errorf("env group %q: %w", g.name, err)
+			tracker.fail(ctx, BlueprintResourceEnvVarGroup, g.name, err)
+			return rolls, moves, err
 		}
 		if roll != nil {
 			rolls = append(rolls, roll)
@@ -1244,6 +1263,9 @@ func (s *Service) applyStackEnvGroups(ctx context.Context, envGroups []parsedEnv
 			if assignment := assignments[g.grouping]; assignment.ID != "" {
 				moves = append(moves, envGroupMove{name: g.name, environmentID: assignment.ID})
 			}
+		}
+		if !moveOnly {
+			tracker.succeed(ctx, BlueprintResourceEnvVarGroup, g.name)
 		}
 	}
 	// One identity read after the loop: ApplyEnvGroup mints an id for a group it
@@ -1266,13 +1288,20 @@ func (s *Service) applyStackEnvGroups(ctx context.Context, envGroups []parsedEnv
 // sync leaves elsewhere still refuses the move, as it must — the plan named
 // it, the services did not follow, and the error tells which to move next.
 func (s *Service) applyStackEnvGroupMoves(ctx context.Context, moves []envGroupMove) error {
+	tracker := blueprintSyncActionTrackerFrom(ctx)
 	for _, m := range moves {
 		if err := requireDeployAuthority(ctx, s); err != nil {
 			return err
 		}
-		if err := s.EnvGroups.SetGroupEnvironment(ctx, m.name, m.environmentID); err != nil {
-			return fmt.Errorf("assigning env group %q to environment: %w", m.name, err)
+		if tracker.envGroupMoveOnly(m.name) {
+			tracker.start(ctx, BlueprintResourceEnvVarGroup, m.name)
 		}
+		if err := s.EnvGroups.SetGroupEnvironment(ctx, m.name, m.environmentID); err != nil {
+			err = fmt.Errorf("assigning env group %q to environment: %w", m.name, err)
+			tracker.fail(ctx, BlueprintResourceEnvVarGroup, m.name, err)
+			return err
+		}
+		tracker.succeed(ctx, BlueprintResourceEnvVarGroup, m.name)
 	}
 	return nil
 }
@@ -1318,15 +1347,19 @@ func (s *Service) applyStackKeyValues(ctx context.Context, declared []parsedKeyV
 			}
 		}
 	}()
+	tracker := blueprintSyncActionTrackerFrom(ctx)
 	for _, i := range order {
 		if err := requireDeployAuthority(ctx, s); err != nil {
 			return err
 		}
 		kv := declared[i]
+		tracker.start(ctx, BlueprintResourceKeyValue, kv.name)
 		v, err := s.applyKeyValue(ctx, kv, assignments[kv.grouping], keyValues.Items)
 		if err != nil {
+			tracker.fail(ctx, BlueprintResourceKeyValue, kv.name, err)
 			return err
 		}
+		tracker.succeed(ctx, BlueprintResourceKeyValue, kv.name)
 		applied[i] = &v
 		kvCRNames[kv.name] = v.ID // CR name = Secret name (kv.Status.SecretName = kv.Name)
 	}
@@ -1357,15 +1390,19 @@ func (s *Service) applyStackDatabases(ctx context.Context, declared []parsedData
 			}
 		}
 	}()
+	tracker := blueprintSyncActionTrackerFrom(ctx)
 	for _, i := range order {
 		if err := requireDeployAuthority(ctx, s); err != nil {
 			return err
 		}
 		db := declared[i]
+		tracker.start(ctx, BlueprintResourcePostgres, db.name)
 		v, err := s.applyDatabase(ctx, db, assignments[db.grouping], databases.Items)
 		if err != nil {
+			tracker.fail(ctx, BlueprintResourcePostgres, db.name, err)
 			return err
 		}
+		tracker.succeed(ctx, BlueprintResourcePostgres, db.name)
 		applied[i] = &v
 		dbRefs[db.name] = v.ref
 	}
@@ -1400,18 +1437,23 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 	if err != nil {
 		return nil, err
 	}
+	tracker := blueprintSyncActionTrackerFrom(ctx)
 	views := make(map[string]AppView, len(st.services))
 	for _, svc := range referencedFirst(st.services, appsByName) {
 		if err := requireDeployAuthority(ctx, s); err != nil {
 			return nil, err
 		}
+		tracker.start(ctx, BlueprintResourceService, svc.req.Name)
 		// deployParsedStack resolves every link before this pass, so an
 		// unresolved one here would create a service with no source.
 		if svc.req.blueprintBuildSource != "" && svc.req.BuildSourceID == "" {
-			return nil, fmt.Errorf("blueprint apply: service %q: buildSource %q is unresolved", svc.req.Name, svc.req.blueprintBuildSource)
+			err := fmt.Errorf("blueprint apply: service %q: buildSource %q is unresolved", svc.req.Name, svc.req.blueprintBuildSource)
+			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
+			return nil, err
 		}
 		laterRefs, err := resolveServiceRefs(&svc, dbRefs, kvCRNames, lookupTarget, s.BaseDomain)
 		if err != nil {
+			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 			return nil, err
 		}
 		provisional := resolveProvisionalRefs(&svc, laterRefs, st, s.BaseDomain)
@@ -1427,6 +1469,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		seededAtCreate := created && s.CreateSecrets != nil
 		v, app, err := s.applyStackService(ctx, svc.req, svc.fields, appsByName)
 		if err != nil {
+			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 			return nil, err
 		}
 		verbCtx, ref := stackServiceTarget(ctx, app)
@@ -1456,7 +1499,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 			if !moving[g] {
 				continue
 			}
-			*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, group: g, service: svc.req.Name, ref: ref})
+			*groupLinks = append(*groupLinks, deferredGroupLink{ctx: verbCtx, kind: BlueprintResourceService, group: g, service: svc.req.Name, ref: ref})
 		}
 		if !created {
 			for _, g := range svc.groupLinks {
@@ -1467,7 +1510,9 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 					return nil, err
 				}
 				if err := s.EnvGroups.LinkEnvGroup(verbCtx, g, ref); err != nil {
-					return nil, fmt.Errorf("linking env group %q to %q: %w", g, svc.req.Name, err)
+					err = fmt.Errorf("linking env group %q to %q: %w", g, svc.req.Name, err)
+					tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
+					return nil, err
 				}
 			}
 		}
@@ -1478,9 +1523,12 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 				return nil, err
 			}
 			if err := s.EnvSeeder.SeedEnvVars(verbCtx, ref, svc.seedLiterals, svc.seedGenerates); err != nil {
-				return nil, fmt.Errorf("seeding env for %q: %w", svc.req.Name, err)
+				err = fmt.Errorf("seeding env for %q: %w", svc.req.Name, err)
+				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
+				return nil, err
 			}
 		}
+		tracker.succeed(ctx, BlueprintResourceService, svc.req.Name)
 		views[svc.req.Name] = v
 	}
 	for _, svc := range st.services {
@@ -1509,7 +1557,9 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		}
 		to := targets[svc.req.Name]
 		if err := s.EnvCopier.CopyEnvVars(to.ctx, to.ref, copies); err != nil {
-			return nil, fmt.Errorf("copying generated values into %q: %w", svc.req.Name, err)
+			err = fmt.Errorf("copying generated values into %q: %w", svc.req.Name, err)
+			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
+			return nil, err
 		}
 	}
 	return deferred, nil
@@ -1556,6 +1606,7 @@ func referencedFirst(services []parsedService, existing map[string]*appv1alpha1.
 // what its created siblings resolve to is left alone, so its first deploy is
 // its only one (w8/316).
 func (s *Service) patchDeferredStackServices(ctx context.Context, deferred []deferredService, lookupTarget func(string) *appv1alpha1.App) error {
+	tracker := blueprintSyncActionTrackerFrom(ctx)
 	for _, d := range deferred {
 		if err := requireDeployAuthority(ctx, s); err != nil {
 			return err
@@ -1564,7 +1615,9 @@ func (s *Service) patchDeferredStackServices(ctx context.Context, deferred []def
 		for _, ref := range d.refs {
 			target := lookupTarget(ref.target)
 			if target == nil { // unreachable: deployParsedStack refused unknown targets before any write
-				return fmt.Errorf("blueprint apply: service %q: fromService target %q has no address after the create pass", d.req.Name, ref.target)
+				err := fmt.Errorf("blueprint apply: service %q: fromService target %q has no address after the create pass", d.req.Name, ref.target)
+				tracker.fail(ctx, BlueprintResourceService, d.req.Name, err)
+				return err
 			}
 			value, written := d.provisional[ref.key]
 			env, ok := ref.env(target, s.BaseDomain)
@@ -1584,6 +1637,7 @@ func (s *Service) patchDeferredStackServices(ctx context.Context, deferred []def
 		// The first pass recorded its setting changes, if any.
 		d.req.referencePass = true
 		if _, _, err := s.applyStackService(ctx, d.req, d.fields, map[string]*appv1alpha1.App{d.req.Name: d.app}); err != nil {
+			tracker.fail(ctx, BlueprintResourceService, d.req.Name, err)
 			return err
 		}
 	}
@@ -2186,7 +2240,10 @@ func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parse
 	}
 	var out map[string]core.EnvironmentAssignment
 	var audits []groupingAuditEntry
+	var failed *parsedGrouping
 	var err error
+	tracker := blueprintSyncActionTrackerFrom(ctx)
+	tracker.startEnvironments(ctx)
 	if s.BlueprintGroupsTx != nil {
 		// The transaction's callback is a closure, which names no verb: hand it the
 		// verb this apply records under (SyncBlueprint, ApproveBlueprint, the auto-sync
@@ -2198,13 +2255,18 @@ func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parse
 		// from this sync instead of persisting a partial set (w8/m20 t001).
 		err = s.BlueprintGroupsTx.RunGroupingTx(ctx, func(groups store.GroupingStore) error {
 			var applyErr error
-			out, audits, applyErr = s.applyBlueprintGroupingsWith(ctx, groups, tenantID, groupings)
+			out, audits, failed, applyErr = s.applyBlueprintGroupingsWith(ctx, groups, tenantID, groupings)
 			return applyErr
 		})
 	} else {
-		out, audits, err = s.applyBlueprintGroupingsWith(ctx, s.BlueprintGroups, tenantID, groupings)
+		out, audits, failed, err = s.applyBlueprintGroupingsWith(ctx, s.BlueprintGroups, tenantID, groupings)
 	}
 	if err != nil {
+		if failed != nil {
+			tracker.failEnvironment(ctx, failed.pointer, failed.environmentName, err)
+		} else {
+			tracker.resetEnvironments(ctx)
+		}
 		return nil, err
 	}
 	s.emitGroupingAudits(ctx, tenantID, audits)
@@ -2215,6 +2277,7 @@ func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parse
 			return nil, err
 		}
 	}
+	tracker.succeedEnvironments(ctx)
 	return out, nil
 }
 
@@ -2266,16 +2329,16 @@ func (s *Service) blueprintGroupingQuota(projects, environments int) error {
 	return nil
 }
 
-func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups BlueprintGroupingStore, tenantID string, groupings []parsedGrouping) (map[string]core.EnvironmentAssignment, []groupingAuditEntry, error) {
+func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups BlueprintGroupingStore, tenantID string, groupings []parsedGrouping) (map[string]core.EnvironmentAssignment, []groupingAuditEntry, *parsedGrouping, error) {
 	out := make(map[string]core.EnvironmentAssignment, len(groupings))
 	var audits []groupingAuditEntry
 	projectCount, environmentCount, err := groups.CountWorkspaceGroupings(ctx, tenantID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("counting Blueprint groupings: %w", err)
+		return nil, nil, nil, fmt.Errorf("counting Blueprint groupings: %w", err)
 	}
 	projects, err := groups.ListProjects(ctx, tenantID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("listing Blueprint projects: %w", err)
+		return nil, nil, nil, fmt.Errorf("listing Blueprint projects: %w", err)
 	}
 	byName := make(map[string]store.Project, len(projects))
 	for _, project := range projects {
@@ -2285,15 +2348,19 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 	// same project share the memoized slice, extended in place after each
 	// CreateEnvironment so a later grouping still sees the new row.
 	environmentsByProject := map[string][]store.Environment{}
-	for _, grouping := range groupings {
+	for i := range groupings {
+		grouping := groupings[i]
+		fail := func(err error) (map[string]core.EnvironmentAssignment, []groupingAuditEntry, *parsedGrouping, error) {
+			return nil, nil, &groupings[i], err
+		}
 		project, exists := byName[grouping.projectName]
 		if !exists {
 			if err := s.blueprintGroupingQuota(projectCount+1, environmentCount); err != nil {
-				return nil, nil, err
+				return fail(err)
 			}
 			project, err = groups.CreateProject(ctx, tenantID, grouping.projectName)
 			if err != nil {
-				return nil, nil, fmt.Errorf("creating Blueprint project %q: %w", grouping.projectName, err)
+				return fail(fmt.Errorf("creating Blueprint project %q: %w", grouping.projectName, err))
 			}
 			projectCount++
 			byName[grouping.projectName] = project
@@ -2303,7 +2370,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 		if !listed {
 			environments, err = groups.ListEnvironments(ctx, project.ID)
 			if err != nil {
-				return nil, nil, fmt.Errorf("listing Blueprint environments for project %q: %w", grouping.projectName, err)
+				return fail(fmt.Errorf("listing Blueprint environments for project %q: %w", grouping.projectName, err))
 			}
 			environmentsByProject[project.ID] = environments
 		}
@@ -2317,14 +2384,14 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 		created := false
 		if environment.ID == "" {
 			if err := s.blueprintGroupingQuota(projectCount, environmentCount+1); err != nil {
-				return nil, nil, err
+				return fail(err)
 			}
 			if err := s.RequireEnvironmentCapacity(ctx, tenantID, len(environmentsByProject[project.ID])); err != nil {
-				return nil, nil, fmt.Errorf("creating Blueprint environment %q: %w", grouping.environmentName, err)
+				return fail(fmt.Errorf("creating Blueprint environment %q: %w", grouping.environmentName, err))
 			}
 			environment, err = groups.CreateEnvironment(ctx, project.ID, tenantID, grouping.environmentName)
 			if err != nil {
-				return nil, nil, fmt.Errorf("creating Blueprint environment %q: %w", grouping.environmentName, err)
+				return fail(fmt.Errorf("creating Blueprint environment %q: %w", grouping.environmentName, err))
 			}
 			environmentCount++
 			created = true
@@ -2343,7 +2410,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 		// so it lists every change this applies (w9/095).
 		desired := grouping.controls(environment)
 		if err := s.RequireNetworkIsolation(ctx, tenantID, desired.isolated, environment.NetworkIsolationEnabled); err != nil {
-			return nil, nil, fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err)
+			return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
 		}
 		aclChanged := len(desired.changed(environment)) > 0
 		// The protected-environment ACL is an admin-classified control
@@ -2358,7 +2425,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 		// authority already held, and there is no prior control to downgrade.
 		if aclChanged && !created {
 			if err := s.AuthorizeOn(ctx, core.RelCanManage, core.WorkspaceObject(tenantID)); err != nil {
-				return nil, nil, err
+				return fail(err)
 			}
 		}
 		// Render's Blueprint schema declares protection/isolation but no
@@ -2370,7 +2437,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 		// it entirely, so idempotent syncs stop churning rows.
 		if created || aclChanged {
 			if err := groups.SetEnvironmentACL(ctx, environment.ID, desired.protectedStatus, desired.isolated, environment.IPAllowList); err != nil {
-				return nil, nil, fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err)
+				return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
 			}
 			isolationMoved := environment.NetworkIsolationEnabled != desired.isolated
 			environment.ProtectedStatus = desired.protectedStatus
@@ -2390,7 +2457,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 			IPAllowList:             environment.IPAllowList,
 		}
 	}
-	return out, audits, nil
+	return out, audits, nil, nil
 }
 
 // preflightBlueprintEnv validates the blueprint's env-groups + env-vars needs

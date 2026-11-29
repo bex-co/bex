@@ -177,9 +177,10 @@ type ReviewedBlueprintSource struct {
 	// since (w32/074; an empty Branch is a plan recorded before migration 0321,
 	// applied with the Blueprint's), and the manual env var values approval
 	// supplied are seeded once by the apply.
-	PlannedRunID string
-	Branch       string
-	EnvVarValues map[string]string
+	PlannedRunID   string
+	Branch         string
+	EnvVarValues   map[string]string
+	plannedActions []BlueprintPlanAction
 }
 
 // optionalReviewedBlueprintSource builds the pin from adapter fields; nil when
@@ -1551,6 +1552,7 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 	prepareReq.BlueprintID = b.ID
 	prepareReq.BlueprintGeneration = b.ExecutionGeneration
 	prepareReq.BlueprintRunID = run.ID
+	prepareReq.plannedActions = plan.Actions
 	// The apply reads the workspace again: admission serializes this
 	// Blueprint's applies, and one admitted before it may have created a
 	// resource since the plan read them.
@@ -2068,9 +2070,15 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 			baseline = append(baseline, resource.BlueprintResource)
 			planned = append(planned, blueprintDetachAction(resource))
 		}
-		// An approved plan already carries the actions it was approved with.
+		// An approved plan already carries the actions it was approved with,
+		// so action_states stays parallel to that stored plan (w3/136).
 		if reviewed == nil || reviewed.PlannedRunID == "" {
 			s.recordBlueprintSyncPlan(ctx, run.ID, planned)
+			deployReq.plannedActions = planned
+		} else if len(reviewed.plannedActions) > 0 {
+			deployReq.plannedActions = reviewed.plannedActions
+		} else {
+			deployReq.plannedActions = planned
 		}
 		stack, applyErr = s.deployParsedStack(ctx, deployReq, *prepared, snap)
 	}

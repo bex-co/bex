@@ -1333,6 +1333,7 @@ export type BlueprintSync = {
 
 export type BlueprintSyncActionState = {
   __typename: 'BlueprintSyncActionState';
+  message: Maybe<Scalars['String']['output']>;
   state: Maybe<Scalars['String']['output']>;
 };
 

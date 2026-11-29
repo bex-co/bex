@@ -51,8 +51,8 @@ function sync(state: string, overrides: Record<string, unknown> = {}) {
       },
     ],
     actionStates: [
-      { __typename: "BlueprintSyncActionState", state },
-      { __typename: "BlueprintSyncActionState", state },
+      { __typename: "BlueprintSyncActionState", state, message: "" },
+      { __typename: "BlueprintSyncActionState", state, message: "" },
     ],
     errors: [],
     requiredManualEnvVars:
@@ -221,6 +221,84 @@ describe("useBlueprintSync", () => {
     expect(result.current.approveError).toBe(
       "Couldn't approve this sync. Try again.",
     );
+  });
+
+  it("reads each action's own state and failure reason on a failed sync", async () => {
+    const link = new MockLink([
+      {
+        request: syncQuery,
+        result: {
+          data: {
+            blueprintSync: sync("error", {
+              errorMessage: "service quota reached",
+              actions: [
+                {
+                  __typename: "BlueprintPlanAction",
+                  operation: "create",
+                  kind: "service",
+                  name: "api",
+                  sourcePath: "#/services/0",
+                  resourceId: null,
+                  changedFields: [],
+                  message: null,
+                },
+                {
+                  __typename: "BlueprintPlanAction",
+                  operation: "create",
+                  kind: "service",
+                  name: "worker",
+                  sourcePath: "#/services/1",
+                  resourceId: null,
+                  changedFields: [],
+                  message: null,
+                },
+                {
+                  __typename: "BlueprintPlanAction",
+                  operation: "create",
+                  kind: "service",
+                  name: "cron",
+                  sourcePath: "#/services/2",
+                  resourceId: null,
+                  changedFields: [],
+                  message: null,
+                },
+              ],
+              actionStates: [
+                {
+                  __typename: "BlueprintSyncActionState",
+                  state: "success",
+                  message: "",
+                },
+                {
+                  __typename: "BlueprintSyncActionState",
+                  state: "error",
+                  message: "service quota reached",
+                },
+                {
+                  __typename: "BlueprintSyncActionState",
+                  state: "created",
+                  message: "",
+                },
+              ],
+            }),
+          },
+        },
+      },
+    ]);
+    const { result } = render(link, () => useBlueprintSync(ID, SYNC));
+
+    await waitFor(() => expect(result.current.sync?.state).toBe("error"));
+    expect(
+      result.current.sync?.actions.map((a) => ({
+        name: a.action.name,
+        state: a.state,
+        message: a.message,
+      })),
+    ).toEqual([
+      { name: "api", state: "success", message: "" },
+      { name: "worker", state: "error", message: "service quota reached" },
+      { name: "cron", state: "created", message: "" },
+    ]);
   });
 
   it("reads a sync that is not this Blueprint's as none", async () => {

@@ -1413,6 +1413,59 @@ describe("a sync's page (w3/m678)", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows each action's own icon and failure reason on a failed sync", async () => {
+    blueprintDetailState.blueprint = bp();
+    const baseAction = detail().actions[0].action;
+    blueprintSyncState.sync = detail({
+      state: "error",
+      errorMessage: "service quota reached",
+      actions: [
+        {
+          action: { ...baseAction, name: "api", sourcePath: "#/services/0" },
+          state: "success",
+          message: "",
+        },
+        {
+          action: { ...baseAction, name: "worker", sourcePath: "#/services/1" },
+          state: "error",
+          message: "service quota reached",
+        },
+        {
+          action: { ...baseAction, name: "cron", sourcePath: "#/services/2" },
+          state: "created",
+          message: "",
+        },
+      ],
+      errors: [
+        {
+          code: "",
+          error: "service quota reached",
+          path: "",
+          line: 0,
+          column: 0,
+        },
+      ],
+    });
+    renderDetailPage(PAGE);
+
+    const list = await screen.findByRole("list", { name: "Planned changes" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    expect(within(rows[0]).getByRole("img", { name: "Success" })).toBeVisible();
+    expect(rows[0]).toHaveTextContent("api");
+    expect(rows[0]).not.toHaveTextContent("service quota reached");
+
+    expect(within(rows[1]).getByRole("img", { name: "Error" })).toBeVisible();
+    expect(rows[1]).toHaveTextContent("worker");
+    expect(rows[1]).toHaveTextContent("service quota reached");
+
+    expect(
+      within(rows[2]).getByRole("img", { name: "Awaiting approval" }),
+    ).toBeVisible();
+    expect(rows[2]).toHaveTextContent("cron");
+    expect(rows[2]).not.toHaveTextContent("service quota reached");
+  });
+
   it("reads Resources already up to date for a plan that changes nothing", async () => {
     blueprintDetailState.blueprint = bp();
     blueprintSyncState.sync = detail({

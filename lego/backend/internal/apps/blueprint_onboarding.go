@@ -618,8 +618,12 @@ func (s *Service) ApproveBlueprint(ctx context.Context, bpID, ownerID, planned s
 	if err != nil {
 		return ApprovedSync{}, err
 	}
+	approvedActions, _, err := plannedSyncRecord(latest)
+	if err != nil {
+		return ApprovedSync{}, err
+	}
 	if _, err := s.runSync(ctx, b, "", "", &ReviewedBlueprintSource{
-		Repo: b.Repo, Path: latest.Path, Branch: latest.Branch, CommitID: latest.CommitID, PlannedRunID: latest.ID, EnvVarValues: values,
+		Repo: b.Repo, Path: latest.Path, Branch: latest.Branch, CommitID: latest.CommitID, PlannedRunID: latest.ID, EnvVarValues: values, plannedActions: approvedActions,
 	}, nil); err != nil {
 		return ApprovedSync{}, err
 	}

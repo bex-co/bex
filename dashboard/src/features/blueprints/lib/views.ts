@@ -117,7 +117,13 @@ export function toBlueprintSyncDetailView(
     actionsRecorded: row.actionsRecorded ?? false,
     actions: (row.actions ?? []).flatMap((action, i) =>
       action
-        ? [{ action: toPlanAction(action), state: states[i]?.state ?? "" }]
+        ? [
+            {
+              action: toPlanAction(action),
+              state: states[i]?.state ?? "",
+              message: states[i]?.message ?? "",
+            },
+          ]
         : [],
     ),
     errors: (row.errors ?? []).filter(nonNull).map((e) => ({

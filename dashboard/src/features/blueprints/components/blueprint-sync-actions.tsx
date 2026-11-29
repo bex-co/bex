@@ -38,7 +38,7 @@ const ACTION_STATE_ICON: Record<
 };
 const UNKNOWN_STATE = { Icon: CircleHelp, tone: "text-muted-foreground" };
 
-function ActionRow({ action, state }: BlueprintSyncAction) {
+function ActionRow({ action, state, message }: BlueprintSyncAction) {
   const { t } = useTranslations();
   const { Icon, tone } = ACTION_STATE_ICON[state] ?? UNKNOWN_STATE;
   const kindKey = blueprintKindLabel(action.kind);
@@ -52,6 +52,12 @@ function ActionRow({ action, state }: BlueprintSyncAction) {
   const fields = (action.changedFields ?? [])
     .map((field) => field.path)
     .filter(Boolean);
+  const errorReason =
+    state === "error" && message
+      ? message
+      : action.operation === "error" && action.message
+        ? action.message
+        : null;
   return (
     <li className="flex items-start gap-3 text-sm leading-5">
       <Icon
@@ -79,10 +85,8 @@ function ActionRow({ action, state }: BlueprintSyncAction) {
             {t("blueprints.syncActionDetachNote")}
           </p>
         ) : null}
-        {action.operation === "error" && action.message ? (
-          <p className="break-words text-xs text-destructive">
-            {action.message}
-          </p>
+        {errorReason ? (
+          <p className="break-words text-xs text-destructive">{errorReason}</p>
         ) : null}
       </div>
     </li>
