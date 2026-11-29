@@ -235,8 +235,11 @@ func TestAResumeOpensAServiceResumedDeployE2E(t *testing.T) {
 	}
 	before = len(deploys(web))
 	rec := rest(asAdmin, http.MethodPost, "/v1/services/"+web+"/resume", "")
-	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"suspended":"not_suspended"`) {
-		t.Fatalf("resume with a deploy in flight = %d %s, want 202 and resumed", rec.Code, rec.Body)
+	if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
+		t.Fatalf("resume with a deploy in flight = %d %q, want 202 with an empty body", rec.Code, rec.Body)
+	}
+	if got := rest(asAdmin, http.MethodGet, "/v1/services/"+web, ""); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"suspended":"not_suspended"`) {
+		t.Fatalf("GET after resume with a deploy in flight = %d %s, want 200 and resumed", got.Code, got.Body)
 	}
 	if rows := deploys(web); len(rows) != before || rows[0].ID != inFlight.ID {
 		t.Errorf("a resume with %s in flight opened another deploy: %d rows, newest %s", inFlight.ID, len(rows), rows[0].ID)
