@@ -114,6 +114,21 @@ vi.mock("@/features/organizations/hooks/use-organizations", () => ({
   useOrganizations: vi.fn(() => ({ organizations: [] })),
 }));
 
+// The shell, the create forms and their frames read whether the workspace's
+// next resource is its first (w1/m686) through Apollo's useQuery, so every test
+// that renders one would otherwise need an ApolloProvider. Default to "not the
+// first", an existing workspace's answer; tests of a first resource override
+// per file with vi.mocked(useFirstResource).mockReturnValue, which the reset
+// below undoes after each test, and the hook's own test unmocks it.
+vi.mock("@/features/projects/hooks/use-first-resource", () => ({
+  useFirstResource: vi.fn(() => false),
+}));
+afterEach(() => {
+  if (vi.isMockFunction(useFirstResource)) {
+    vi.mocked(useFirstResource).mockReset();
+  }
+});
+
 // The signed-in shell binds the account's theme (w3/m531) through Apollo's
 // useQuery, so every test that renders the root shell would otherwise need an
 // ApolloProvider. Default to "no account bound"; the hook's own test unmocks
@@ -169,6 +184,7 @@ afterEach(() => {
 
 import i18n from "@/i18n/init";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import { useInboundIPLevels } from "@/common/hooks/use-inbound-ip-levels";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";

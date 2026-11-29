@@ -455,6 +455,10 @@ type Base struct {
 	Audit AuditSink
 	// ProductActivity records successful product effects, never authorization decisions.
 	ProductActivity func(context.Context, ProductActivity) error
+	// MarkFirstServiceCreated records, for good, that a workspace has created a
+	// service, a Postgres or a Key Value (w1/m686, RecordServiceCreated). nil
+	// records nothing, the store-off degrade.
+	MarkFirstServiceCreated func(ctx context.Context, workspaceID string) error
 	// Billing gates only explicitly billable feature mutations. Reads and
 	// payment/Portal recovery remain available while enforcement is active.
 	Billing BillingMutationGate

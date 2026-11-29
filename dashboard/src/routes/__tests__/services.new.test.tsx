@@ -10,6 +10,8 @@ import {
 } from "vitest";
 import { within, act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
+import { ApolloProvider } from "@apollo/client/react";
 import i18n from "@/i18n/init";
 import {
   HeadContent,
@@ -36,6 +38,13 @@ import type { RepoView } from "@/features/services/hooks/use-repos";
 import type { RegistryCredentialView } from "@/features/registry-credentials/types";
 import type { UseCreateServiceResult } from "@/features/services/hooks/use-create-service";
 import type { EnvGroupView } from "@/features/env-groups/types";
+
+// The form tells Apollo's cache about its create (useFirstProject); its reads
+// are mocked below.
+const client = new ApolloClient({
+  link: ApolloLink.empty(),
+  cache: new InMemoryCache(),
+});
 
 beforeAll(() => {
   if (!Element.prototype.hasPointerCapture) {
@@ -361,7 +370,14 @@ function renderPage(initialEntry = "/") {
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
     context: { client: {} as never, session: null },
   });
-  return { ...render(<RouterProvider router={router} />), router };
+  return {
+    ...render(
+      <ApolloProvider client={client}>
+        <RouterProvider router={router} />
+      </ApolloProvider>,
+    ),
+    router,
+  };
 }
 
 /** Like renderPage, but with the real route's head() resolver and a root that
@@ -393,7 +409,14 @@ function renderPageWithHead(initialEntry = "/") {
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
     context: { client: {} as never, session: null },
   });
-  return { ...render(<RouterProvider router={router} />), router };
+  return {
+    ...render(
+      <ApolloProvider client={client}>
+        <RouterProvider router={router} />
+      </ApolloProvider>,
+    ),
+    router,
+  };
 }
 
 /** The breadcrumb type switcher's move (dashboard-breadcrumbs.tsx) between

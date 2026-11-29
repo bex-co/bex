@@ -3,25 +3,37 @@ import { titleLoaderFetchPolicy } from "@/common/lib/document-head";
 import { prefetchInParallel } from "@/common/lib/prefetch";
 import type { RouterContext } from "@/common/types/router-context";
 import {
+  FirstServiceCreationCompletedDocument,
   GitConnectionsDocument,
   ProjectsDocument,
 } from "@/graphql/definitions";
 
 /**
  * A create page's loader: warms what its form reads on mount — the plan
- * catalog, the workspace's projects (the Project row) and, for a page with a
- * source picker, the Git connection — so a hover on the New menu or the type
- * switcher preloads them and the page opens complete instead of drawing its
- * plan and source skeletons (prefetch.ts). The repository list is left to the
- * page: bex-api refuses it to a viewer and records the denial, and the loader
- * cannot tell the role.
+ * catalog, the workspace's projects (the Project row), whether this is its
+ * first resource, for a form that may then have no such row (w1/m686), and,
+ * for a page with a source picker, the Git connection — so a hover on the New
+ * menu or the type switcher preloads them and the page opens complete instead
+ * of drawing its plan and source skeletons (prefetch.ts). The repository list
+ * is left to the page: bex-api refuses it to a viewer and records the denial,
+ * and the loader cannot tell the role.
  */
 export function prefetchCreatePage(
   {
     context,
     cause,
   }: { context: RouterContext; cause: "preload" | "enter" | "stay" },
-  { catalog, git = false }: { catalog?: DocumentNode; git?: boolean },
+  {
+    catalog,
+    git = false,
+    firstResource = false,
+  }: {
+    catalog?: DocumentNode;
+    git?: boolean;
+    /** The form may be the workspace's first resource's: no environment is
+     *  chosen by its URL. */
+    firstResource?: boolean;
+  },
 ): Promise<void> {
   const ownerId = context.workspaceId;
   const fetchPolicy = titleLoaderFetchPolicy(cause);
@@ -39,6 +51,9 @@ export function prefetchCreatePage(
       ? []
       : [
           query(ProjectsDocument, { ownerId }),
+          ...(firstResource
+            ? [query(FirstServiceCreationCompletedDocument, { ownerId })]
+            : []),
           ...(git ? [query(GitConnectionsDocument, { ownerId })] : []),
         ]),
   ]);

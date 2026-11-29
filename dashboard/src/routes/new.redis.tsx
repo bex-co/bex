@@ -15,6 +15,9 @@ export const Route = createFileRoute("/new/redis")({
   pendingComponent: KeyValueCreatePageSkeleton,
   beforeLoad: requireAuth(),
   loader: (args) =>
-    prefetchCreatePage(args, { catalog: KeyValueInstanceTypesDocument }),
+    prefetchCreatePage(args, {
+      catalog: KeyValueInstanceTypesDocument,
+      firstResource: true,
+    }),
   head: ({ match }) => translatedTitleHead("keyvalue.createTitle", match),
 });

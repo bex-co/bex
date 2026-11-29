@@ -1115,6 +1115,7 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 	// starts recording the instant the store is wired — no extra plumbing.
 	base.Audit = st
 	base.ProductActivity = st.RecordProductActivity
+	base.MarkFirstServiceCreated = st.MarkFirstServiceCreated
 	base.Billing = st
 	// The plan, with the log floor an upgrade kept in the same read (w9/m389).
 	base.Plans = st

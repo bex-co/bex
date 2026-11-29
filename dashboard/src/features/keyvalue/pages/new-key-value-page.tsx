@@ -35,6 +35,7 @@ import {
   ComputePlanList,
 } from "@/common/components/compute-plan-list";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
+import { useFirstProject } from "@/features/projects/hooks/use-first-project";
 
 // The persistence modes and maxmemory (eviction) policies live in the
 // feature's shared lib so the create page and the detail-page editors agree.
@@ -69,7 +70,12 @@ export function NewKeyValuePage({
     retry: retryCatalog,
     retrying: catalogRetrying,
   } = useKeyValueInstanceTypes();
-  const { create, busy, capLimit, capLimitUpgrade } = useCreateKeyValue();
+  const {
+    create,
+    busy: creating,
+    capLimit,
+    capLimitUpgrade,
+  } = useCreateKeyValue();
 
   const [name, setName] = useState("");
   const [planOverride, setPlanOverride] = useState<string | null>(null);
@@ -84,6 +90,15 @@ export function NewKeyValuePage({
   const [environmentId, setEnvironmentId] = useState<string | null>(
     initialEnvironmentId,
   );
+  const firstProject = useFirstProject({
+    projectId,
+    environmentId,
+    onPlaced: (placement) => {
+      setProjectId(placement.projectId);
+      setEnvironmentId(placement.environmentId);
+    },
+  });
+  const busy = creating || firstProject.busy;
 
   const plan = planOverride ?? instanceTypes[0]?.id ?? "";
   const selectedPlan = instanceTypes.find((it) => it.id === plan);
@@ -95,14 +110,16 @@ export function NewKeyValuePage({
 
   async function handleSubmit() {
     if (!canSubmit) return;
-    const id = await create({
-      name: name.trim(),
-      plan,
-      public: isPublic,
-      maxmemoryPolicy,
-      persistenceMode,
-      environmentId: environmentId ?? undefined,
-    });
+    const id = await firstProject.create((environmentId) =>
+      create({
+        name: name.trim(),
+        plan,
+        public: isPublic,
+        maxmemoryPolicy,
+        persistenceMode,
+        environmentId,
+      }),
+    );
     if (id) {
       void navigate({
         to: "/keyvalue/$keyValueId",
@@ -153,12 +170,14 @@ export function NewKeyValuePage({
             error={showNameError ? t("keyvalue.fieldNameError") : undefined}
           />
 
-          <ProjectEnvironmentSelector
-            projectId={projectId}
-            environmentId={environmentId}
-            onProjectChange={setProjectId}
-            onEnvironmentChange={setEnvironmentId}
-          />
+          {firstProject.hidden ? null : (
+            <ProjectEnvironmentSelector
+              projectId={projectId}
+              environmentId={environmentId}
+              onProjectChange={setProjectId}
+              onEnvironmentChange={setEnvironmentId}
+            />
+          )}
 
           <CreateSelectField
             id="kv-maxmemory"

@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import { SidebarProvider } from "@/common/components/ui/sidebar.tsx";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useOrganizations } from "@/features/organizations/hooks/use-organizations";
+import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import { DashboardSidebar } from "./dashboard-sidebar";
 import { DashboardHeader } from "./dashboard-header";
 
@@ -34,6 +35,16 @@ function OrganizationsPrefetch() {
 }
 
 /**
+ * Reads whether the workspace's next resource is its first (cache-first), and
+ * watches for that first resource, so the create pages' pending frames leave
+ * out their Project row exactly when their forms do (w1/m686).
+ */
+function FirstResourcePrefetch() {
+  useFirstResource({ poll: true });
+  return null;
+}
+
+/**
  * Dashboard layout — the ONE contextual sidebar + Render-style topbar wrapping
  * every authenticated page. The topbar supplies hierarchy, global search,
  * create, help, and account navigation regardless of the active route.
@@ -57,6 +68,7 @@ export function DashboardLayout({ children }: { children?: React.ReactNode }) {
   return (
     <InShellContext.Provider value={true}>
       <OrganizationsPrefetch />
+      <FirstResourcePrefetch />
       <SidebarProvider>
         {/* WCAG 2.4.1 bypass block (w4/460): the first Tab stop, visible on
             focus, jumps past the sidebar and header to the page content. */}

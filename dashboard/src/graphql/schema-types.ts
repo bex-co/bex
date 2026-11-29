@@ -4960,6 +4960,8 @@ export type Query = {
   envVars: Maybe<Array<Maybe<EnvVarWithCursor>>>;
   environment: Maybe<Environment>;
   environments: Maybe<Array<Maybe<Environment>>>;
+  /** Whether the workspace has ever created a service, a Postgres or a Key Value, deleted ones included (w1/m686). */
+  firstServiceCreationCompleted: Scalars['Boolean']['output'];
   generateBlueprint: Maybe<GeneratedBlueprint>;
   gitClaimSelection: Maybe<GitClaimSelection>;
   gitConnection: Maybe<GitConnection>;
@@ -5559,6 +5561,11 @@ export type QueryEnvironmentsArgs = {
   cursor?: InputMaybe<Scalars['String']['input']>;
   limit?: InputMaybe<Scalars['Int']['input']>;
   projectId: Scalars['String']['input'];
+};
+
+
+export type QueryFirstServiceCreationCompletedArgs = {
+  ownerId: Scalars['String']['input'];
 };
 
 

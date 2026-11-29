@@ -428,6 +428,7 @@ Grouped by product area, then sorted by name.
 | `environmentIpAllowList` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (environment inbound IP rules); [protected-environments.md](protected-environments.md) |
 | `environmentResourceBlueprints` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (grouping) |
 | `environmentResources` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (grouping) |
+| `firstServiceCreationCompleted` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (grouping); [project-environments.md](project-environments.md) § For w1/m686. It was `n/a` (w1/m645), read as a growth experiment. No flag gates it, and the create forms use it to decide where a new workspace's first resource goes (w1/m686) |
 | `minimalEnvironment` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (grouping) |
 | `minimalEnvironmentEnvGroups` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (grouping) |
 | `minimalEnvironmentResources` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (grouping) |
@@ -869,7 +870,6 @@ Grouped by product area, then sorted by name.
 | `cannyToken` | query | n/a | Render's own support and feedback vendors (Intercom, Canny, surveys) |
 | `documentDownloadURL` | mutation | gap | Render's Compliance and Documents page: the SOC 3 report and the GDPR DPA for every workspace, and under NDA the SOC 2 Type 2 report, ISO 27001 certificate and security policy for Pro and higher. `w4/746` waits on the user's decision (ADR018 § Identity, workspaces & account: Compliance and Documents page) |
 | `documents` | query | gap | Render's Compliance and Documents page: the SOC 3 report and the GDPR DPA for every workspace, and under NDA the SOC 2 Type 2 report, ISO 27001 certificate and security policy for Pro and higher. `w4/746` waits on the user's decision (ADR018 § Identity, workspaces & account: Compliance and Documents page) |
-| `firstServiceCreationCompleted` | query | n/a | Render's first-service onboarding experiment: whether to auto-create a project; growth UI, no contract |
 | `ownerFeatureFlags` | query | n/a | Render's feature-flag plumbing; the flags themselves are rows in the Flag table |
 | `ownerForIntercom` | query | n/a | Render's own support and feedback vendors (Intercom, Canny, surveys) |
 | `ownerSettingsJSON` | query | n/a | Render's dashboard UI state kept server-side (dismissed banners, collapsed panels); no contract beyond the page itself |

@@ -2819,6 +2819,7 @@ type Query {
   envVars(cursor: String, limit: Int, serviceId: String!): [EnvVarWithCursor]
   environment(id: String!): Environment
   environments(cursor: String, limit: Int, projectId: String!): [Environment]
+  firstServiceCreationCompleted(ownerId: String!): Boolean!
   generateBlueprint(envGroupIds: [String], keyValueIds: [String], ownerId: String, postgresIds: [String], serviceIds: [String]): GeneratedBlueprint
   gitClaimSelection(id: String!, ownerId: String): GitClaimSelection
   gitConnection(ownerId: String): GitConnection

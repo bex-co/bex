@@ -1467,6 +1467,7 @@ func (b *Base) RecordSecretsViewed(ctx context.Context, verb, workspaceID, targe
 // WithDeferredAllowedWriteAudit so failed validation/writes never emit.
 func (b *Base) RecordDatabaseEffect(ctx context.Context, d *appv1alpha1.Database, effect DatabaseAuditEffect) {
 	if effect == DatabaseCreated {
+		b.RecordServiceCreated(ctx, d.Labels[LabelTenant])
 		b.ObserveProductActivity(ctx, ProductActivity{WorkspaceID: d.Labels[LabelTenant], ResourceID: d.Name, ResourceType: "postgres", EventType: "created"})
 	}
 	ev, ok := b.databaseEffectEvent(ctx, d, effect)
@@ -1606,6 +1607,7 @@ func (b *Base) databaseAuditEvent(ctx context.Context, d *appv1alpha1.Database, 
 // so it is deliberately absent from eventvocab.DatastoreAuditTypes.
 func (b *Base) RecordKeyValueEffect(ctx context.Context, kv *appv1alpha1.KeyValue, effect KeyValueAuditEffect) {
 	if effect == KeyValueCreated {
+		b.RecordServiceCreated(ctx, kv.Labels[LabelTenant])
 		b.ObserveProductActivity(ctx, ProductActivity{WorkspaceID: kv.Labels[LabelTenant], ResourceID: kv.Name, ResourceType: "keyvalue", EventType: "created"})
 	}
 	ev, ok := b.keyValueEffectEvent(ctx, kv, effect)

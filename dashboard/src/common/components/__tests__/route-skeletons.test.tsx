@@ -8,7 +8,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ComponentType } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { en } from "@/i18n";
 import {
@@ -46,6 +46,11 @@ import {
   WebhookSettingsSkeleton,
   WorkspaceSettingsPageSkeleton,
 } from "@/common/components/route-skeletons";
+import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
+import { Route as EnvironmentDatabaseRoute } from "@/routes/project.$projectId_.environment.$environmentId.new.database";
+import { Route as EnvironmentKeyValueRoute } from "@/routes/project.$projectId_.environment.$environmentId.new.redis";
+import { Route as DatabaseCreateRoute } from "@/routes/new.database";
+import { Route as KeyValueCreateRoute } from "@/routes/new.redis";
 
 // The Settings frame's Team row reads the root route's session (w7/095), and
 // several frames here render without a router.
@@ -644,6 +649,35 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
         footer!.querySelector('[data-skeleton-region="actions"] button'),
       ).toBeDisabled();
       unmount();
+    },
+  );
+
+  // w1/m686: a frame has the Project row exactly where its form does, which
+  // reads the same rule: not for a workspace's first resource, unless the URL
+  // names the environment. Every other row stays, in the same order.
+  it.each<[string, { options: { pendingComponent?: unknown } }, boolean]>([
+    ["/new/database", DatabaseCreateRoute, false],
+    ["/new/redis", KeyValueCreateRoute, false],
+    ["…/environment/$id/new/database", EnvironmentDatabaseRoute, true],
+    ["…/environment/$id/new/redis", EnvironmentKeyValueRoute, true],
+  ])(
+    "draws the Project row on %s only where the form has one",
+    (_path, route, keepsRow) => {
+      const Pending = route.options.pendingComponent as ComponentType;
+      const regionsWhen = (first: boolean) => {
+        vi.mocked(useFirstResource).mockReturnValue(first);
+        const { container, unmount } = render(<Pending />);
+        const found = regions(container);
+        unmount();
+        return found;
+      };
+      const later = regionsWhen(false);
+      expect(later).toContain("project-environment");
+      expect(regionsWhen(true)).toEqual(
+        keepsRow
+          ? later
+          : later.filter((name) => name !== "project-environment"),
+      );
     },
   );
 

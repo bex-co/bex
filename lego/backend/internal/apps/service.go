@@ -3389,6 +3389,10 @@ func (s *Service) materializeNewAppLocked(ctx context.Context, req CreateRequest
 	a.Status.EnvPort = provisionalEnvPort(a, seed)
 	v := s.view(a)
 	v.LatestDeployID = firstDeployID
+	// A build source is not a service (w2/m254).
+	if req.buildSource == nil {
+		s.RecordServiceCreated(ctx, tenantID)
+	}
 	s.ObserveProductActivity(ctx, core.ProductActivity{WorkspaceID: tenantID, ResourceID: a.Labels[core.LabelAppID], ResourceType: effectiveType(a.Spec.Type), EventType: "created"})
 	return v, nil
 }

@@ -9,6 +9,8 @@ import {
 } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
+import { ApolloProvider } from "@apollo/client/react";
 import {
   RouterProvider,
   createRouter,
@@ -20,6 +22,13 @@ import { NewKeyValuePage } from "@/features/keyvalue/pages/new-key-value-page";
 import type { KeyValueInstanceTypeView } from "@/features/keyvalue/types";
 import { CREATE_PLAN_ROWS } from "@/common/components/compute-plan-list";
 import { KEY_VALUE_PLAN_SLOTS } from "@/common/components/datastore-plan-preview";
+
+// The form tells Apollo's cache about its create (useFirstProject); its reads
+// are mocked below.
+const client = new ApolloClient({
+  link: ApolloLink.empty(),
+  cache: new InMemoryCache(),
+});
 
 beforeAll(() => {
   if (!Element.prototype.hasPointerCapture) {
@@ -105,7 +114,14 @@ function renderPage(props: React.ComponentProps<typeof NewKeyValuePage> = {}) {
     history: createMemoryHistory({ initialEntries: ["/keyvalue/new"] }),
     context: { client: {} as never, session: null },
   });
-  return { ...render(<RouterProvider router={router} />), router };
+  return {
+    ...render(
+      <ApolloProvider client={client}>
+        <RouterProvider router={router} />
+      </ApolloProvider>,
+    ),
+    router,
+  };
 }
 
 beforeEach(() => {

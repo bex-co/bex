@@ -24,7 +24,11 @@ export const Route = createFileRoute("/_serviceCreate")({
   pendingComponent: ServiceCreatePageSkeleton,
   beforeLoad: requireAuth(),
   loader: (args) =>
-    prefetchCreatePage(args, { catalog: InstanceTypesDocument, git: true }),
+    prefetchCreatePage(args, {
+      catalog: InstanceTypesDocument,
+      git: true,
+      firstResource: true,
+    }),
   validateSearch: parseNewServiceSearch,
 });
 

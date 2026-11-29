@@ -39,6 +39,13 @@ mutation CreateProject(
   }
 }
 
+# Render's query (w1/m686): whether the workspace has ever created a service, a
+# Postgres or a Key Value. The create forms put the first one of a workspace
+# with no project in "My project" / "Production" (use-first-project.ts).
+query FirstServiceCreationCompleted($ownerId: String!) {
+  firstServiceCreationCompleted(ownerId: $ownerId)
+}
+
 mutation RenameProject($id: String!, $name: String!) {
   renameProject(id: $id, name: $name) {
     ...ProjectFields

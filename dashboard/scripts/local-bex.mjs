@@ -1482,6 +1482,56 @@ const ENVIRONMENTS = [
   },
 ];
 
+/** A new environment as the real store makes it: unprotected, seeded allow-all. */
+function addEnvironment(projectId, name) {
+  const project = PROJECTS.find((p) => p.id === projectId);
+  const created = {
+    __typename: "Environment",
+    id: `env-local${Date.now().toString(36)}${ENVIRONMENTS.length}`,
+    projectId,
+    name,
+    ownerId: project?.ownerId ?? WORKSPACE_DEFAULT,
+    createdAt: new Date().toISOString(),
+    serviceIds: [],
+    databaseIds: [],
+    keyValueIds: [],
+    envGroupIds: [],
+    protectedStatus: "unprotected",
+    networkIsolationEnabled: false,
+    ipAllowList: ["0.0.0.0/0", "::/0"],
+    ipAllowListEntries: seededWorkspaceIPAllowList(),
+    ipAllowListProxiedDomains: [],
+  };
+  ENVIRONMENTS.push(created);
+  return created;
+}
+
+// The workspaces that ever created a service, a database or a Key Value
+// (w1/m686), deletes included. The second one starts with none, so its first
+// create makes "My project" / "Production".
+const CREATED_IN = new Set([WORKSPACE_DEFAULT]);
+
+/**
+ * What every create does besides its own row: it is the workspace's, joins the
+ * named environment and its project, and marks its workspace as having
+ * created one.
+ */
+function placeCreated(resource, { ownerId, environmentId }, field) {
+  resource.ownerId = ownerId ?? WORKSPACE_DEFAULT;
+  CREATED_IN.add(resource.ownerId);
+  const current = ENVIRONMENTS.find((e) => e.id === environmentId);
+  const environment =
+    current &&
+    setEnvironmentMembers({
+      environmentId,
+      environmentField: field,
+      projectField: field,
+      ids: [...current[field], resource.id],
+    });
+  resource.environmentId = environment?.id ?? null;
+  resource.projectId = environment?.projectId ?? null;
+}
+
 const ENV_GROUPS = [
   {
     __typename: "EnvGroup",
@@ -2007,7 +2057,6 @@ function resolveGraphQL({ operationName, variables = {} }) {
         idleTTLSeconds: 0,
         lastSuccessfulRunAt: null,
         renderSubdomainPolicy: null,
-        ownerId: WORKSPACE_DEFAULT,
         repo: variables.repo ?? null,
         branch: variables.branch ?? null,
         rootDir: variables.rootDir ?? null,
@@ -2025,22 +2074,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
         image: variables.image ?? null,
       };
       SERVICES.push(svc);
-      if (variables.environmentId) {
-        const current = ENVIRONMENTS.find(
-          (environment) => environment.id === variables.environmentId,
-        );
-        const environment = setEnvironmentMembers({
-          environmentId: variables.environmentId,
-          environmentField: "serviceIds",
-          projectField: "serviceIds",
-          ids: [...(current?.serviceIds ?? []), svc.id],
-        });
-        svc.environmentId = environment?.id ?? null;
-        svc.projectId = environment?.projectId ?? null;
-      } else {
-        svc.environmentId = null;
-        svc.projectId = null;
-      }
+      placeCreated(svc, variables, "serviceIds");
       DEPLOY_HOOKS.set(
         svc.id,
         `http://localhost:${PORT}/v1/deploy-hooks/dhk-local-${svc.id}-1`,
@@ -2965,6 +2999,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
         externalHost: variables.public ? `${variables.name}.db.bex.co` : "",
       });
       DATABASES.push(created);
+      placeCreated(created, variables, "databaseIds");
       // Simulate async provisioning: flip to available shortly after.
       setTimeout(() => {
         created.status = "available";
@@ -3109,6 +3144,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
         externalHost: variables.public ? `${variables.name}.kv.bex.co` : "",
       });
       KEY_VALUES.push(created);
+      placeCreated(created, variables, "keyValueIds");
       // Simulate async provisioning: flip to available shortly after.
       setTimeout(() => {
         created.status = "available";
@@ -3181,7 +3217,22 @@ function resolveGraphQL({ operationName, variables = {} }) {
         },
       };
     }
+    case "FirstServiceCreationCompleted":
+      return {
+        firstServiceCreationCompleted: CREATED_IN.has(variables.ownerId),
+      };
+    // A project name is unique in its workspace, and the project's first
+    // environments are made with it, as bex-api does.
     case "CreateProject": {
+      const taken = byOwner(PROJECTS, variables.ownerId).some(
+        (p) => p.name === variables.name,
+      );
+      if (taken) {
+        throw codedError(
+          `conflict: a project named "${variables.name}" already exists in this workspace`,
+          { code: "CONFLICT" },
+        );
+      }
       const created = {
         __typename: "Project",
         id: `prj-local${Date.now().toString(36)}`,
@@ -3193,6 +3244,9 @@ function resolveGraphQL({ operationName, variables = {} }) {
         keyValueIds: [],
       };
       PROJECTS.push(created);
+      for (const { name } of variables.environments ?? []) {
+        addEnvironment(created.id, name);
+      }
       return { createProject: created };
     }
     case "RenameProject": {
@@ -3270,28 +3324,10 @@ function resolveGraphQL({ operationName, variables = {} }) {
       return {
         environment: ENVIRONMENTS.find((e) => e.id === variables.id) ?? null,
       };
-    case "CreateEnvironment": {
-      const project = PROJECTS.find((p) => p.id === variables.projectId);
-      const created = {
-        __typename: "Environment",
-        id: `env-local${Date.now().toString(36)}`,
-        projectId: variables.projectId,
-        name: variables.name,
-        ownerId: project?.ownerId ?? WORKSPACE_DEFAULT,
-        createdAt: new Date().toISOString(),
-        serviceIds: [],
-        databaseIds: [],
-        keyValueIds: [],
-        envGroupIds: [],
-        protectedStatus: "unprotected",
-        networkIsolationEnabled: false,
-        ipAllowList: ["0.0.0.0/0", "::/0"],
-        ipAllowListEntries: seededWorkspaceIPAllowList(),
-        ipAllowListProxiedDomains: [],
+    case "CreateEnvironment":
+      return {
+        createEnvironment: addEnvironment(variables.projectId, variables.name),
       };
-      ENVIRONMENTS.push(created);
-      return { createEnvironment: created };
-    }
     case "RenameEnvironment": {
       const e = ENVIRONMENTS.find((env) => env.id === variables.id);
       if (!e) return { renameEnvironment: null };

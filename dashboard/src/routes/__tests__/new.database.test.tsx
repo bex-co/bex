@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
+import { ApolloProvider } from "@apollo/client/react";
 import i18n from "@/i18n/init";
 import {
   RouterProvider,
@@ -12,6 +14,13 @@ import {
 import { NewDatabasePage } from "@/features/databases/pages/new-database-page";
 import type { DatabaseInstanceTypeView } from "@/features/databases/types";
 import type { UseCreateDatabaseResult } from "@/features/databases/hooks/use-create-database";
+
+// The form tells Apollo's cache about its create (useFirstProject); its reads
+// are mocked below.
+const client = new ApolloClient({
+  link: ApolloLink.empty(),
+  cache: new InMemoryCache(),
+});
 
 beforeAll(() => {
   if (!Element.prototype.hasPointerCapture) {
@@ -132,7 +141,14 @@ function renderPage(props: React.ComponentProps<typeof NewDatabasePage> = {}) {
     history: createMemoryHistory({ initialEntries: ["/new/database"] }),
     context: { client: {} as never, session: null },
   });
-  return { ...render(<RouterProvider router={router} />), router };
+  return {
+    ...render(
+      <ApolloProvider client={client}>
+        <RouterProvider router={router} />
+      </ApolloProvider>,
+    ),
+    router,
+  };
 }
 
 const submitButton = () =>

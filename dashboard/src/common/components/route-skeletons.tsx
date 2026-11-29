@@ -262,6 +262,7 @@ import {
 import { isNativeRuntime } from "@/features/services/lib/runtime";
 import { useServiceBase } from "@/features/services/lib/service-base";
 import { useServer } from "@/features/services/hooks/use-server";
+import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import {
   deriveServiceType,
   isCronType,
@@ -2175,7 +2176,36 @@ export function ProjectMetricsViewPageSkeleton() {
   );
 }
 
-export function KeyValueCreatePageSkeleton() {
+/** A datastore create page's frame, at `/new/…` or an environment's URL. */
+interface DatastoreCreateFrameProps {
+  /** The URL names the environment, so the form opens with it chosen. */
+  environmentChosen?: boolean;
+}
+
+/**
+ * A datastore form's Project row, left out where the form leaves it out: for a
+ * workspace's first resource (w1/m686), unless its environment is chosen.
+ */
+function ProjectRowSkeleton({ environmentChosen }: DatastoreCreateFrameProps) {
+  const { t } = useTranslations();
+  const first = useFirstResource();
+  if (first && !environmentChosen) return null;
+  return (
+    <Region name="project-environment">
+      <CreateFieldSkeleton
+        label={t("environments.assignmentTitle")}
+        description={t("environments.assignmentDescription")}
+        optional
+      >
+        <ProjectSelectsSkeleton />
+      </CreateFieldSkeleton>
+    </Region>
+  );
+}
+
+export function KeyValueCreatePageSkeleton({
+  environmentChosen,
+}: DatastoreCreateFrameProps) {
   const { t } = useTranslations();
   return (
     <PageFrame
@@ -2203,15 +2233,7 @@ export function KeyValueCreatePageSkeleton() {
             description={t("keyvalue.fieldNameDescription")}
           />
         </Region>
-        <Region name="project-environment">
-          <CreateFieldSkeleton
-            label={t("environments.assignmentTitle")}
-            description={t("environments.assignmentDescription")}
-            optional
-          >
-            <ProjectSelectsSkeleton />
-          </CreateFieldSkeleton>
-        </Region>
+        <ProjectRowSkeleton environmentChosen={environmentChosen} />
         <Region name="memory-policy">
           <CreateFieldSkeleton
             label={t("keyvalue.fieldMaxmemoryPolicy")}
@@ -2249,7 +2271,9 @@ export function KeyValueCreatePageSkeleton() {
   );
 }
 
-export function DatabaseCreatePageSkeleton() {
+export function DatabaseCreatePageSkeleton({
+  environmentChosen,
+}: DatastoreCreateFrameProps) {
   const { t } = useTranslations();
   return (
     <PageFrame
@@ -2277,15 +2301,7 @@ export function DatabaseCreatePageSkeleton() {
             description={t("databases.fieldNameDescription")}
           />
         </Region>
-        <Region name="project-environment">
-          <CreateFieldSkeleton
-            label={t("environments.assignmentTitle")}
-            description={t("environments.assignmentDescription")}
-            optional
-          >
-            <ProjectSelectsSkeleton />
-          </CreateFieldSkeleton>
-        </Region>
+        <ProjectRowSkeleton environmentChosen={environmentChosen} />
         <Region name="physical-names" className="space-y-8">
           <CreateFieldSkeleton
             label={t("databases.fieldDatabaseName")}

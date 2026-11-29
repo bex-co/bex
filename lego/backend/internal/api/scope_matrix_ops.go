@@ -363,6 +363,7 @@ var classifiedOps = map[string]string{
 	"GQL Query.envVars":                                                     core.OpClassSensitive,
 	"GQL Query.environment":                                                 core.OpClassRead,
 	"GQL Query.environments":                                                core.OpClassRead,
+	"GQL Query.firstServiceCreationCompleted":                               core.OpClassRead,
 	"GQL Query.generateBlueprint":                                           core.OpClassSensitive,
 	"GQL Query.gitClaimSelection":                                           core.OpClassRead,
 	"GQL Query.gitConnection":                                               core.OpClassRead,

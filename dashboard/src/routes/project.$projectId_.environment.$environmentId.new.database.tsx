@@ -15,7 +15,7 @@ export const Route = createFileRoute(
 )({
   staticData: { chrome: true },
   component: EnvironmentDatabaseCreatePage,
-  pendingComponent: DatabaseCreatePageSkeleton,
+  pendingComponent: EnvironmentDatabaseCreateSkeleton,
   beforeLoad: requireAuth(),
   loader: (args) =>
     Promise.all([
@@ -33,4 +33,8 @@ function EnvironmentDatabaseCreatePage() {
       initialEnvironmentId={canonicalEnvironmentLinkId(environmentId)}
     />
   );
+}
+
+function EnvironmentDatabaseCreateSkeleton() {
+  return <DatabaseCreatePageSkeleton environmentChosen />;
 }

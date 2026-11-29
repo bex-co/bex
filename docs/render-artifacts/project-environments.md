@@ -92,6 +92,17 @@ Re-read for w1/m685 (2026-11-29) from the same entry chunk: the modal and its pi
 - **An error** shows `An error occurred.` with `Error: <message>`, and the selection stays. The message is `Couldn't move service. Please try again in a bit. Sorry!` (`services` for several), or, when the server answers `cannot move service out of environment with linked env groups`, `Cannot move service with linked environment groups. Consider creating a new service instead.`
 - **Where Render moves things out.** The action bar's Move (entry chunk) offers, on a `/project/…` page, the workspace's name above the projects, which ungroups the selection: `Moved <…> out of <project>.` An env group moves from its own page: Manage, then `Move group`, to another environment or to the workspace.
 
+## For w1/m686: a workspace's first resource
+
+Re-read for w1/m686 (2026-11-29) from the same bundle: the hook in the entry chunk (`My project`, `Production`, `autoGenerateProject`), its callers, and the query in `owner-*.js`. On that day Render served the same entry chunk, with the query in it. No feature flag is read on the way, and render.com/docs does not describe the behavior.
+
+- **The query** is `firstServiceCreationCompleted($ownerId: String!)`, a Boolean. The bundle does not say what Render's server counts. All the forms below share one answer, so a first Postgres or Key Value must count too.
+- **When it applies.** The answer is exactly `false`, the projects have loaded, and there are none. The form reads both when it opens, and does not read them again before it submits.
+- **Who uses it.** One form serves web, static and private services and workers (`NewServiceSourceCode`). Cron jobs, Workflows, Postgres and Key Value have their own. A Postgres recovery uses the Postgres form.
+- **The fields.** The service, cron job, Postgres and Key Value forms leave out their Project and Environment fields while the answer is `false` and no project is known. While the projects load, the fields are left out too.
+- **The submit.** After the plan's paywall and the payment check, and only when no environment is chosen, the form creates the project `My project` with one environment, `Production`. It puts both in its own fields, reads the projects again and creates the resource in that environment. Once made, the project is reused for as long as the form is open, so a retry makes no second one.
+- **Failures.** The project and the resource are created in one `try`, so when the project is refused, the resource is not created. When the resource is refused, the project stays. A reloaded form then shows its fields, because the workspace has a project.
+
 ## What bex does (w1/m682)
 
 The dashboard's project page draws this page, with these differences:
@@ -136,3 +147,16 @@ The Move Services modal is Render's, as read above, from both entries, and the M
 - **Search** has fuzzysort's two main rules: a name that contains the text, and one that has its letters in order, each next to the last or at the start of a word. It keeps no score, so a match deep in a long name is listed here and not on Render.
 - **No Workflow** (a non-goal), and the modal cannot be closed while it moves.
 - **The toolbar's Move** stays bex's picker of the project's other environments, with the workspace above them. Render's goes through its projects, and can create a project or an environment.
+
+## What bex does (w1/m686)
+
+The seven create forms follow the rule above. Their Postgres and Key Value loading frames follow it too: they leave the Project row out when the form does. An environment's create URL keeps its row and its choice. REST, MCP, the CLI and Blueprints create resources as before. The differences:
+
+- **What counts.** A service of any type, a Postgres or a Key Value, from any surface (a Blueprint included), once its create has succeeded, and after it is deleted. A build source, sandbox group, bucket, env group or project does not count. The record is `tenants.first_service_created` (migration 0358). Any member can read it, over GraphQL only, as on Render.
+- **Existing workspaces answer true.** Nothing durable records what a workspace created and then deleted, so every workspace from before the migration answers true, including one that never created anything. Their forms are unchanged.
+- **A missing record is repaired.** A create never fails because its record did not. When the record is false, the read also checks what the workspace holds, and saves true if it finds a resource. A read that fails is an error, never false, and the form then shows its row.
+- **The form checks again when it submits.** If the workspace has gained a resource or a project since the form opened, it makes nothing. If `My project` with `Production` is there by then, the resource goes into it. Otherwise it is created outside any project, as with the row's default. It reads the record before the projects, so it also sees a project that another form made, with its resource, between the two reads. Render uses what the form read when it opened.
+- **Two first creates at the same moment make one project.** Project names are unique in a bex workspace, so one `createProject` is refused as a conflict. That form finds the other's `My project` / `Production` and creates its resource there. Render's forms do nothing about this, and the bundle does not show what its server does with the second name.
+- **After a refusal.** The row comes back once the resource is refused, with `My project` / `Production` chosen. Render fills its fields before it creates the resource, so they can appear while that request runs. If the project was made but its environment could not be read, the next submit finds and uses that project.
+- **No Workflow** (a non-goal). A Postgres recovery is never a first resource, because its source database is in the same workspace.
+- **A refusal for payment can leave the project behind.** bex-api decides this on the resource's own create, after the project is made, where Render checks first. Closing the payment dialog leaves an empty `My project` ([w1/192](../../.pm/w1/192.md)).

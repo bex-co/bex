@@ -45,6 +45,7 @@ import {
   describeCron,
 } from "@/features/services/lib/cron";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
+import { useFirstProject } from "@/features/projects/hooks/use-first-project";
 import { RegistryCredentialSelect } from "@/features/services/components/registry-credential-select";
 import { PathList } from "@/features/services/components/build-deploy-section";
 import { useNewServiceForm } from "@/features/services/hooks/use-new-service-form";
@@ -107,7 +108,7 @@ export function NewServicePage({
   const navigate = useNavigate();
   const {
     create,
-    busy,
+    busy: creating,
     capLimit,
     nameConflict,
     clearNameConflict,
@@ -127,6 +128,12 @@ export function NewServicePage({
     catalog,
     envGroups,
   } = useNewServiceForm({ ...search, type: serviceType });
+  const firstProject = useFirstProject({
+    projectId: form.projectId,
+    environmentId: form.environmentId,
+    onPlaced: set,
+  });
+  const busy = creating || firstProject.busy;
 
   // The breadcrumb's type switcher moves between the five create paths, which
   // share one layout route: the page stays mounted and the draft survives the
@@ -250,7 +257,14 @@ export function NewServicePage({
 
   async function handleSubmit() {
     if (!canSubmit) return;
-    const result = await create(buildCreateServiceInput(form));
+    const result = await firstProject.create((environmentId) =>
+      create(
+        buildCreateServiceInput({
+          ...form,
+          environmentId: environmentId ?? null,
+        }),
+      ),
+    );
     if (!result) return;
     void (result.deployId
       ? navigate({
@@ -434,12 +448,16 @@ export function NewServicePage({
                 ) : null}
               </CreateField>
 
-              <ProjectEnvironmentSelector
-                projectId={form.projectId}
-                environmentId={form.environmentId}
-                onProjectChange={(projectId) => set({ projectId })}
-                onEnvironmentChange={(environmentId) => set({ environmentId })}
-              />
+              {firstProject.hidden ? null : (
+                <ProjectEnvironmentSelector
+                  projectId={form.projectId}
+                  environmentId={form.environmentId}
+                  onProjectChange={(projectId) => set({ projectId })}
+                  onEnvironmentChange={(environmentId) =>
+                    set({ environmentId })
+                  }
+                />
+              )}
 
               {shape.isBuildableGit ? (
                 <CreateSelectField

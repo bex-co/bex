@@ -675,6 +675,54 @@ describe("environments", () => {
   });
 });
 
+// w1/m686: the second workspace has created nothing, so the create forms put
+// its first resource in "My project" / "Production".
+describe("a workspace's first resource", () => {
+  const ownerId = "tea-localsecond000000002";
+  const completed = async (id) =>
+    (await graphql("FirstServiceCreationCompleted", "query", { ownerId: id }))
+      .data.firstServiceCreationCompleted;
+  const createProject = () =>
+    graphql("CreateProject", "mutation", {
+      ownerId,
+      name: "My project",
+      environments: [{ name: "Production" }],
+    });
+
+  it("is made in a project's environment, once, and stays made after a delete", async () => {
+    expect(await completed("tea-localdefault00000001")).toBe(true);
+    expect(await completed(ownerId)).toBe(false);
+
+    const project = (await createProject()).data.createProject;
+    expect((await createProject()).errors[0].extensions.code).toBe("CONFLICT");
+    expect(await completed(ownerId)).toBe(false);
+    const projects = await graphql("Projects", "query", { ownerId });
+    expect(projects.data.projects.map((p) => p.name)).toEqual(["My project"]);
+    const { environments } = (
+      await graphql("Environments", "query", { projectId: project.id })
+    ).data;
+    expect(environments.map((e) => e.name)).toEqual(["Production"]);
+
+    const database = (
+      await graphql("CreateDatabase", "mutation", {
+        name: "first",
+        ownerId,
+        environmentId: environments[0].id,
+      })
+    ).data.createDatabase;
+    expect(database).toMatchObject({
+      ownerId,
+      environmentId: environments[0].id,
+      projectId: project.id,
+    });
+    expect(await completed(ownerId)).toBe(true);
+
+    await graphql("DeleteDatabase", "mutation", { id: database.id });
+    await graphql("DeleteProject", "mutation", { id: project.id });
+    expect(await completed(ownerId)).toBe(true);
+  });
+});
+
 // w1/m683: the environment settings page saves through Render's
 // updateEnvironment patch, field by field, and a name another environment of
 // the project holds is refused as bex-api refuses it.

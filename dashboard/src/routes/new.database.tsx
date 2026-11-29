@@ -18,6 +18,9 @@ export const Route = createFileRoute("/new/database")({
   pendingComponent: DatabaseCreatePageSkeleton,
   beforeLoad: requireAuth(),
   loader: (args) =>
-    prefetchCreatePage(args, { catalog: DatabaseInstanceTypesDocument }),
+    prefetchCreatePage(args, {
+      catalog: DatabaseInstanceTypesDocument,
+      firstResource: true,
+    }),
   head: ({ match }) => translatedTitleHead("databases.createTitle", match),
 });

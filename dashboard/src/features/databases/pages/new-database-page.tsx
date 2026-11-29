@@ -40,6 +40,7 @@ import {
 } from "@/features/databases/lib/identifiers";
 import { planStorageFixed } from "@/features/databases/lib/storage";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
+import { useFirstProject } from "@/features/projects/hooks/use-first-project";
 
 // PostgreSQL major versions bex offers. Keep in sync with the Database CRD's
 // authoritative enum (lego/types/v1alpha1/database_types.go, spec.version
@@ -74,7 +75,12 @@ export function NewDatabasePage({
     retry: retryCatalog,
     retrying: catalogRetrying,
   } = useDatabaseInstanceTypes();
-  const { create, busy, capLimit, capLimitUpgrade } = useCreateDatabase();
+  const {
+    create,
+    busy: creating,
+    capLimit,
+    capLimitUpgrade,
+  } = useCreateDatabase();
 
   const [name, setName] = useState("");
   const [databaseName, setDatabaseName] = useState("");
@@ -93,6 +99,15 @@ export function NewDatabasePage({
   const [environmentId, setEnvironmentId] = useState<string | null>(
     initialEnvironmentId,
   );
+  const firstProject = useFirstProject({
+    projectId,
+    environmentId,
+    onPlaced: (placement) => {
+      setProjectId(placement.projectId);
+      setEnvironmentId(placement.environmentId);
+    },
+  });
+  const busy = creating || firstProject.busy;
   const diskDescriptionId = useId();
   const haDescriptionId = useId();
   const haNoteId = useId();
@@ -145,17 +160,19 @@ export function NewDatabasePage({
 
   async function handleSubmit() {
     if (!canSubmit) return;
-    const id = await create({
-      name: name.trim(),
-      databaseName,
-      databaseUser,
-      plan,
-      version: version === VERSION_DEFAULT ? "" : version,
-      diskSizeGB: diskFixed ? 0 : Number(diskSizeGB) || 0,
-      public: isPublic,
-      highAvailability: enableHighAvailability,
-      environmentId: environmentId ?? undefined,
-    });
+    const id = await firstProject.create((environmentId) =>
+      create({
+        name: name.trim(),
+        databaseName,
+        databaseUser,
+        plan,
+        version: version === VERSION_DEFAULT ? "" : version,
+        diskSizeGB: diskFixed ? 0 : Number(diskSizeGB) || 0,
+        public: isPublic,
+        highAvailability: enableHighAvailability,
+        environmentId,
+      }),
+    );
     if (id) {
       void navigate({
         to: "/databases/$databaseId",
@@ -208,12 +225,14 @@ export function NewDatabasePage({
             error={showNameError ? t("databases.fieldNameError") : undefined}
           />
 
-          <ProjectEnvironmentSelector
-            projectId={projectId}
-            environmentId={environmentId}
-            onProjectChange={setProjectId}
-            onEnvironmentChange={setEnvironmentId}
-          />
+          {firstProject.hidden ? null : (
+            <ProjectEnvironmentSelector
+              projectId={projectId}
+              environmentId={environmentId}
+              onProjectChange={setProjectId}
+              onEnvironmentChange={setEnvironmentId}
+            />
+          )}
 
           <CreateTextField
             id="db-database-name"

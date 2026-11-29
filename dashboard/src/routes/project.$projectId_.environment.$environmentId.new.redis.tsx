@@ -15,7 +15,7 @@ export const Route = createFileRoute(
 )({
   staticData: { chrome: true },
   component: EnvironmentKeyValueCreatePage,
-  pendingComponent: KeyValueCreatePageSkeleton,
+  pendingComponent: EnvironmentKeyValueCreateSkeleton,
   beforeLoad: requireAuth(),
   loader: (args) =>
     Promise.all([
@@ -33,4 +33,8 @@ function EnvironmentKeyValueCreatePage() {
       initialEnvironmentId={canonicalEnvironmentLinkId(environmentId)}
     />
   );
+}
+
+function EnvironmentKeyValueCreateSkeleton() {
+  return <KeyValueCreatePageSkeleton environmentChosen />;
 }

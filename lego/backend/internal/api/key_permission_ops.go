@@ -399,6 +399,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Query.envVars":                                                     {core.KeyServicesEnv},
 	"GQL Query.environment":                                                 {core.KeyProjectsView},
 	"GQL Query.environments":                                                {core.KeyProjectsView},
+	"GQL Query.firstServiceCreationCompleted":                               {core.KeyWorkspaceSettings},
 	"GQL Query.generateBlueprint":                                           {core.KeyBlueprintsView, core.KeyServicesEnv},
 	"GQL Query.gitClaimSelection":                                           {core.KeyGitManage},
 	"GQL Query.gitConnection":                                               {core.KeyGitView},
