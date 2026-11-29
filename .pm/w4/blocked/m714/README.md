@@ -1,6 +1,6 @@
 # w4 · m714 — Managed Postgres, Key Value and registry image volumes are encrypted at rest, as Render's are
 
-**Worker:** worker4 **Goal:** every Postgres instance (primary, HA standby, read replica), every persistent Key Value instance and the registry that holds every service's OCI images keep their data on a LUKS-encrypted volume with its own passphrase, new ones from the start and existing ones after a migration, and ADR018 says so, as Render promises AES-256 at rest for all three. **Status:** blocked (t001–t003 done: new Postgres and Key Value volumes claim `BEX_DATASTORE_STORAGE_CLASS`, production's `hcloud-volumes-luks`, each with its own passphrase; moving the volumes made before that, and the registry's, waits for the user's sign-off, see Parked below)
+**Worker:** worker4 **Goal:** every Postgres instance (primary, HA standby, read replica), every persistent Key Value instance and the registry that holds every service's OCI images keep their data on a LUKS-encrypted volume with its own passphrase, new ones from the start and existing ones after a migration, and ADR018 says so, as Render promises AES-256 at rest for all three. **Status:** blocked (t001–t003 done and verified live on production pin `a55c5c8850e2` in t008 step 1: new Postgres primary/standby/read-replica and paid Key Value volumes claim `hcloud-volumes-luks` with distinct `<pvc>-luks` Secrets and active LUKS1 `aes-xts-plain64` 512-bit mappings; moving the pre-pin volumes and the registry waits for the user's sign-off, see below)
 
 ## Tasks (in order)
 
@@ -75,3 +75,15 @@ Total: **11 tasks, about 8h50m**.
   - The registry: a push freeze and a Zot restart.
 
   The pin part of the gate (`pin must carry`) has the next worker check new volumes on production first (t008 step 1): a disposable HA Postgres with a read replica and a paid Key Value in `bex-canary`, each claim on `hcloud-volumes-luks` with its Secret, and a `crypt` mapping on the node. That worker then parks the item again on the user's part alone.
+
+## Unblock + live check + re-park 2026-11-29 (`/loopx w4`)
+
+- **Affected:** `w4/m714`, `w4/m714/t008` (step 1).
+- **Source:** verified evidence. Production runs pin `a55c5c8850e2` (`1fa5985cc2`, operator `sha256:3e342854ab28899701859edfa31b44e22eabe00c2df10fbdeacc09d6cf44dd9e`, `BEX_DATASTORE_STORAGE_CLASS=hcloud-volumes-luks`), and `git merge-base --is-ancestor 050aa6bdb2 a55c5c8850e2` holds. The pin gate cleared.
+- **t008 step 1 passed on production (`bex-canary`, disposable):** created a disposable HA Postgres with a read replica (`w4-m714-pg-luks` / `dpg-dc5r2tm2v89s739cbo3g`, `enableHighAvailability: true`, replica `w4-m714-pg-luks-r1`) and a disposable paid Key Value (`w4-m714-kv-luks` / `red-dc5r2tq15rps73a1f71g`, `starter`). All four PVCs bound on `hcloud-volumes-luks` (primary, HA standby, read replica, Key Value), each had its own distinct 32-byte `<pvc>-luks` Secret, and `cryptsetup status` on each pod's node confirmed an active `LUKS1` `aes-xts-plain64` `512 [bits]` device-mapper crypt volume backing each mount. Read/write verified across primary → standby + read replica and on Key Value. Both resources were deleted (`204`, then `404`), and all four PVCs, `<pvc>-luks` Secrets, and PVs were removed cleanly. Full evidence in [t008](t008.md).
+- **Pre-pin plain `hcloud-volumes` inventory on production (counted 2026-11-29):**
+  - **Postgres:** 5 PVCs (4 in `bex`, 1 in `tian-personal`; **0 in customer workspaces**).
+  - **Key Value:** 3 PVCs (2 in `bex`, 1 in `bex-canary`; **0 in customer workspaces**).
+  - **Registry (`bex-registry`):** 1 PVC (`zot-pvc-zot-0`, `100Gi`).
+- **Remaining gate (the user, `/unblock w4`):** sign off on migrating those 9 pre-pin volumes (5 first-party Postgres PVCs via one CNPG switchover each in t005; 3 first-party Key Value PVCs via snapshot + StatefulSet recreate + restore in t006; and the `bex-registry` Zot PVC via push freeze + copy + swap in t004), or decide to record pre-pin volumes / registry as a signed-off divergence in ADR018.
+- **Next steps once the user decides:** if migrating, build t005 and t006, run t004/t005/t006 on first-party volumes (and registry), verify zero datastore/registry PVCs left on `hcloud-volumes` (t008 steps 2–3), flip ADR018 rows to ✅ (t007), and close with t009–t011. If recording as a divergence, update ADR018/docs (t007), verify t008 against the signed-off scope, and close with t009–t011.
