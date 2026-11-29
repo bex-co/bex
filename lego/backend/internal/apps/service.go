@@ -613,11 +613,14 @@ type AppView struct {
 	Builder   string `json:"builder,omitempty"`
 	Replicas  int32  `json:"replicas"`
 	Suspended bool   `json:"suspended"`
-	// BillingSuspended: the suspension is a spent monthly allowance — the
-	// workspace's Free instance hours (w8/m139) or, without a payment method,
-	// its included outbound bandwidth (w6/m319) — reported as the "billing"
-	// suspender.
-	BillingSuspended bool `json:"-"`
+	// BillingSuspension names the spent monthly allowance that suspended the
+	// service, which REST and MCP report as the "billing" suspender:
+	// BillingSuspensionFreeHours for the workspace's Free instance hours
+	// (w8/m139), BillingSuspensionBandwidth for its included outbound
+	// bandwidth without a payment method (w6/m319); "" for neither. GraphQL
+	// exposes it as billingSuspension, so the dashboard can show Render's own
+	// banner for each (w3/125).
+	BillingSuspension string `json:"-"`
 	// CrashLoopSuspended: the platform suspended the service after it failed
 	// to start and become healthy for a whole window (w2/m253).
 	CrashLoopSuspended bool `json:"-"`
@@ -1320,7 +1323,7 @@ func view(a *appv1alpha1.App) AppView {
 		Builder:              builder,
 		Replicas:             a.Spec.Replicas,
 		Suspended:            a.Spec.Suspended,
-		BillingSuspended:     a.Annotations[core.AnnotFreeHoursSuspended] != "" || a.Annotations[core.AnnotBandwidthSuspended] != "",
+		BillingSuspension:    billingSuspension(a),
 		CrashLoopSuspended:   a.Annotations[core.AnnotCrashLoopSuspended] != "",
 		Schedule:             a.Spec.Schedule,
 		Command:              cronCommand(a.Spec),

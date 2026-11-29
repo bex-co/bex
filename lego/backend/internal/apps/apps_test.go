@@ -385,6 +385,73 @@ func TestSuspendersPresentOnAllThreeSurfaces(t *testing.T) {
 	}
 }
 
+// w3/125: GraphQL's billingSuspension says which allowance a "billing"
+// suspension is for, in Render's dashboard words, so the dashboard can show
+// Render's banner for each; REST and MCP keep Render's suspenders enum, where
+// both causes read "billing".
+func TestBillingSuspensionNamesTheAllowance(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		suspended   bool
+		annotations map[string]string
+		suspenders  string
+		want        any
+	}{
+		{name: "free-hours", suspended: true, annotations: map[string]string{core.AnnotFreeHoursSuspended: "2026-11"},
+			suspenders: "billing", want: BillingSuspensionFreeHours},
+		{name: "bandwidth", suspended: true, annotations: map[string]string{core.AnnotBandwidthSuspended: "2026-11"},
+			suspenders: "billing", want: BillingSuspensionBandwidth},
+		// Render's banner checks Monthly Quota Exceeded first.
+		{name: "both", suspended: true, annotations: map[string]string{core.AnnotFreeHoursSuspended: "2026-11", core.AnnotBandwidthSuspended: "2026-11"},
+			suspenders: "billing", want: BillingSuspensionBandwidth},
+		{name: "crash-loop", suspended: true, annotations: map[string]string{core.AnnotCrashLoopSuspended: "2026-11-03T12:00:00Z"},
+			suspenders: "stuck_crashlooping", want: nil},
+		{name: "user", suspended: true, suspenders: "user", want: nil},
+		{name: "running", suspended: false, annotations: map[string]string{core.AnnotFreeHoursSuspended: "2026-11"},
+			suspenders: "", want: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := sampleApp("web")
+			app.Spec.Suspended = tc.suspended
+			app.Annotations = tc.annotations
+			svc, _ := newService(nil, app)
+			ctx := context.Background()
+
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+			})
+			if err != nil {
+				t.Fatalf("schema: %v", err)
+			}
+			res := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
+				RequestString: `{ service(id: "web") { suspenders billingSuspension } }`})
+			if len(res.Errors) > 0 {
+				t.Fatalf("gql: %v", res.Errors)
+			}
+			got := res.Data.(map[string]any)["service"].(map[string]any)
+			if got["billingSuspension"] != tc.want {
+				t.Errorf("GraphQL billingSuspension = %v, want %v", got["billingSuspension"], tc.want)
+			}
+			var gqlSuspenders []string
+			for _, s := range got["suspenders"].([]any) {
+				gqlSuspenders = append(gqlSuspenders, s.(string))
+			}
+			if strings.Join(gqlSuspenders, ",") != tc.suspenders {
+				t.Errorf("GraphQL suspenders = %v, want %q", gqlSuspenders, tc.suspenders)
+			}
+
+			// REST and MCP project the same view: Render's enum only.
+			v, err := svc.Get(ctx, "web")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rest := strings.Join(toRenderService(v).Suspenders, ","); rest != tc.suspenders {
+				t.Errorf("REST/MCP suspenders = %q, want %q", rest, tc.suspenders)
+			}
+		})
+	}
+}
+
 // --- Workspace-scoped List/Get/Create (w1/m9) ---
 
 // fakeWorkspace is a map-backed core.WorkspaceResolver: identities not in the

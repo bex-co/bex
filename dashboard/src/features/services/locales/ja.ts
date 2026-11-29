@@ -567,7 +567,7 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.suspendedNoticeByPlatform": {
     message: "bex により一時停止中",
     description:
-      "Title of the notice under a suspended service's header when the platform suspended it for spent Free instance hours or bandwidth (the billing suspender; Render's \"Suspended by Render\", w3/107)",
+      "Title of the notice under a suspended service's header when the platform suspended it for billing and the answer names no allowance (Render's \"Suspended by Render\", w3/107, w3/125)",
   },
   "services.suspendedNoticeCrashLoop": {
     message: "繰り返しクラッシュしたため、このサービスは一時停止されました",
@@ -583,6 +583,49 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "サービスを再開",
     description:
       "The notice's inline action that resumes a suspended service (Render's \"Resume service\", w3/m555, w3/107)",
+  },
+  "services.suspendedNoticeCrashLoopBody": {
+    message:
+      "24 時間のうちにサービスで複数回の障害が報告されたため、利用料金の請求を止めるためにサービスを自動的に一時停止しました。サービスのログを確認して問題を診断してください。解決したら、サービスを再開し、手動デプロイで{link}を実行できます。ご不明な点はサポートにお問い合わせください。",
+    description:
+      "Message of the notice under a crash-looped service's header ({link} = services.deployMenuClearCache, a link to bex's build-cache docs; Render's Stuck Crashlooping banner, w3/125)",
+  },
+  "services.suspendedNoticeViewLogs": {
+    message: "サービスのログを表示",
+    description:
+      "A crash-looped service's notice action that opens its Logs (Render's \"View Service Logs\", w3/125)",
+  },
+  "services.suspendedNoticeResumeType": {
+    message: "{type} を再開",
+    description:
+      "A crash-looped service's notice action that resumes it ({type} = the service-type badge label, e.g. Web Service; Render's \"Resume <type>\", w3/125)",
+  },
+  "services.suspendedNoticeFreeUsage": {
+    message: "無料利用枠の上限に達しました",
+    description:
+      "Title of the notice under a service's header when spent Free instance hours suspended it (Render's Free Tier Usage Exceeded banner, w3/125)",
+  },
+  "services.suspendedNoticeFreeUsageBody": {
+    message:
+      "次の請求期間までサービスは一時停止されます。すぐに再開するには、コンピュートプランをアップグレードしてください。",
+    description:
+      "Message of the notice for a service spent Free instance hours suspended (Render's text, w3/125)",
+  },
+  "services.suspendedNoticeUpgradePlan": {
+    message: "コンピュートプランをアップグレード",
+    description:
+      "The free-usage notice's action that opens the service's compute plan (Render's \"Upgrade compute plan\", w3/125)",
+  },
+  "services.suspendedNoticeBandwidth": {
+    message: "bex によりサービスが一時停止されました",
+    description:
+      "Title of the notice under a service's header when its workspace used its included bandwidth without a payment method (Render's \"Service suspended by Render\", Monthly Quota Exceeded, w3/125)",
+  },
+  "services.suspendedNoticeBandwidthBody": {
+    message:
+      "Hobby ワークスペースの帯域幅をすべて使用したため、サービスは一時停止されています",
+    description:
+      "Message of the bandwidth notice (Render's text, which names the Hobby plan, w3/125)",
   },
   "services.headerCopyServiceId": {
     message: "サービス ID をコピー",

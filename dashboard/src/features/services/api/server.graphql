@@ -29,6 +29,9 @@ query Server($id: String!) {
     # instance hours, or included bandwidth without a payment method) or
     # "stuck_crashlooping" (w2/m253).
     suspenders
+    # Which allowance a "billing" suspension is for, in Render's dashboard
+    # words: "free_tier_usage_exceeded" or "monthly_quota_exceeded" (w3/125).
+    billingSuspension
     dashboardUrl
     # region is the platform placement projected from BEX_REGION (w1/m53); shown
     # read-only in the Settings → General card, hidden when the install sets none.

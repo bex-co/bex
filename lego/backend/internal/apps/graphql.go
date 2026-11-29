@@ -330,10 +330,17 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// bandwidth without a payment method) or ["stuck_crashlooping"]
 		// (w2/m253) while suspended, and [] otherwise.
 		"suspenders": gqlutil.StrsField(func(a AppView) any {
-			return core.SuspendersFor(a.Suspended, a.BillingSuspended, a.CrashLoopSuspended)
+			return core.SuspendersFor(a.Suspended, a.BillingSuspension != "", a.CrashLoopSuspended)
 		}),
-		"dashboardUrl": gqlutil.StrField(func(a AppView) any { return a.DashboardURL }),
-		"url":          gqlutil.StrField(func(a AppView) any { return a.URL }),
+		// billingSuspension says which allowance a "billing" suspender is for,
+		// in Render's dashboard words: "free_tier_usage_exceeded" (spent Free
+		// instance hours) or "monthly_quota_exceeded" (included bandwidth
+		// without a payment method), null otherwise. The dashboard shows
+		// Render's banner for each (w3/125); REST and MCP keep Render's
+		// suspenders enum, which has only "billing".
+		"billingSuspension": gqlutil.OptionalStrField(func(a AppView) any { return a.BillingSuspension }),
+		"dashboardUrl":      gqlutil.StrField(func(a AppView) any { return a.DashboardURL }),
+		"url":               gqlutil.StrField(func(a AppView) any { return a.URL }),
 		// internalAddress is the private-network "<slug>:<port>" for web/private
 		// services (empty otherwise) — the dashboard's Service Address / Connect
 		// data source; a bex extension (docs/ADR041-service-addresses.md D4).

@@ -402,6 +402,7 @@ const SERVICE_DEFAULTS = {
   displayName: null,
   suspended: null,
   suspenders: [],
+  billingSuspension: null,
   sshAddress: null,
   schedule: null,
   command: null,

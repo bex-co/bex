@@ -52,8 +52,8 @@ import { RequiresSshKey } from "@/features/ssh-keys/components/requires-ssh-key"
 import { SLOT } from "@/common/lib/translation-slot";
 import { CronTriggerRunButton } from "@/features/services/components/cron-header-actions";
 import {
-  SUSPENDED_NOTICE_CLASS,
   ServiceSuspendedNotice,
+  ServiceSuspendedNoticeSkeleton,
 } from "@/features/services/components/service-suspended-notice";
 import type { ProtectedActionResult } from "@/features/services/lib/protected-confirmation";
 import { ManualDeployButton } from "@/features/services/components/manual-deploy-button";
@@ -1148,8 +1148,9 @@ const GIT_SOURCE: CachedServiceSource = {
  *
  * A cron job's frame is its own (w3/m555): one action, Trigger Run, and its
  * two "Runs …" items in the URL's place. A suspended service of any type has
- * no action and its notice under the facts, its words laid out invisibly so
- * it wraps where the ready notice does (w3/107).
+ * no action and its notice under the facts, the one for who suspended it,
+ * its words and actions laid out invisibly so it wraps where the ready notice
+ * does (w3/107, w3/125).
  */
 export function ServiceDetailHeaderSkeleton({
   source,
@@ -1165,6 +1166,7 @@ export function ServiceDetailHeaderSkeleton({
     registryCredential,
     cron,
     suspendedNotice,
+    type,
     id,
     repo,
     branch,
@@ -1357,24 +1359,7 @@ export function ServiceDetailHeaderSkeleton({
           <Skeleton className="h-4 w-16" />
         </div>
         {suspendedNotice ? (
-          <div
-            data-skeleton-item="suspended-notice"
-            className={SUSPENDED_NOTICE_CLASS}
-          >
-            <Skeleton className="size-4 shrink-0 rounded-full" />
-            <span className="relative font-medium">
-              <ReservedText>{t(suspendedNotice)}</ReservedText>
-            </span>{" "}
-            <span className="relative">
-              <ReservedText>{t("services.suspendedNoticeBody")}</ReservedText>
-            </span>{" "}
-            <span
-              data-touch-spacer=""
-              className="relative inline-flex h-8 items-center"
-            >
-              <ReservedText>{t("services.suspendedNoticeResume")}</ReservedText>
-            </span>
-          </div>
+          <ServiceSuspendedNoticeSkeleton kind={suspendedNotice} type={type} />
         ) : null}
       </div>
     </div>

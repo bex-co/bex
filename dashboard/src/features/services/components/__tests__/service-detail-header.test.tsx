@@ -1207,16 +1207,12 @@ describe("ServiceDetailHeader", () => {
 
   // w3/107: Render's banner titles a suspension by who made it (`Lr`), and
   // an owner's by the current workspace's plan (w3/m643): "Suspended by you"
-  // on Hobby, "Manually suspended" on every other plan.
+  // on Hobby, "Manually suspended" on every other plan. A billing suspension
+  // whose allowance the answer does not name is Render's platform fallback.
   it.each([
     ["hobby", { manuallySuspended: true }, "Suspended by you"],
     ["pro", { manuallySuspended: true }, "Manually suspended"],
     ["scale", { manuallySuspended: true }, "Manually suspended"],
-    [
-      "hobby",
-      { crashLoopSuspended: true },
-      "This service has been suspended in response to repeated crashes",
-    ],
     ["hobby", { billingSuspended: true }, "Suspended by bex"],
     ["hobby", {}, "Suspended"],
   ])(
@@ -1239,6 +1235,100 @@ describe("ServiceDetailHeader", () => {
       );
     },
   );
+
+  // w3/125: Render's `Lr` replaces the not-billed line and Resume service
+  // with its own message and actions for a crash loop ("Stuck
+  // Crashlooping"), spent Free instance hours ("Free Tier Usage Exceeded")
+  // and the Hobby bandwidth ("Monthly Quota Exceeded").
+  it("gives a crash-looped service Render's message, View Service Logs and Resume", async () => {
+    const user = userEvent.setup();
+    const onRun = vi.fn().mockResolvedValue({ status: "success" });
+    permissionQuery.mockResolvedValue({
+      data: {
+        serverActions: [
+          {
+            action: "resume",
+            outcome: "allowed",
+            reason: null,
+            precondition: null,
+          },
+        ],
+      },
+    });
+    const service = svc({
+      type: "background_worker",
+      url: null,
+      suspended: true,
+      crashLoopSuspended: true,
+    });
+    renderHeader(service, { onRun });
+
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent(
+      "This service has been suspended in response to repeated crashes" +
+        "After your service reported multiple failures over a 24-hour period, we automatically suspended it to pause billing for its usage. Consult your service's logs for help diagnosing the issue. After resolving, you can resume the service and use Manual Deploy to Clear build cache & deploy. If you have any questions, please contact support." +
+        "View Service LogsResume Background Worker",
+    );
+    expect(notice).not.toHaveTextContent("You are not billed");
+    expect(
+      within(notice).getByRole("link", { name: "Clear build cache & deploy" }),
+    ).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/how-deploys-work#build-cache",
+    );
+    expect(
+      within(notice).getByRole("link", { name: "View Service Logs" }),
+    ).toHaveAttribute("href", "/services/app/logs");
+    expect(
+      within(notice).queryByRole("button", { name: "Resume service" }),
+    ).toBeNull();
+
+    await user.click(
+      within(notice).getByRole("button", { name: "Resume Background Worker" }),
+    );
+    await waitFor(() => expect(onRun).toHaveBeenCalledWith("resume", service));
+  });
+
+  it("gives a service spent Free hours suspended Render's free usage banner", async () => {
+    renderHeader(
+      svc({
+        plan: "free",
+        suspended: true,
+        billingSuspended: true,
+        billingSuspension: "free_tier_usage_exceeded",
+      }),
+      { onRun: vi.fn() },
+    );
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent(
+      "Free usage limit reached" +
+        "Your service is now suspended until the next billing period. To resume the service immediately, upgrade its compute plan." +
+        "Upgrade compute plan",
+    );
+    expect(
+      within(notice).getByRole("link", { name: "Upgrade compute plan" }),
+    ).toHaveAttribute("href", "/services/app/compute");
+    // Render offers no Resume: the month's hours are spent.
+    expect(within(notice).queryByRole("button")).toBeNull();
+  });
+
+  it("gives a service the bandwidth suspended Render's bandwidth banner", async () => {
+    renderHeader(
+      svc({
+        suspended: true,
+        billingSuspended: true,
+        billingSuspension: "monthly_quota_exceeded",
+      }),
+      { onRun: vi.fn() },
+    );
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent(
+      "Service suspended by bex" +
+        "Service is suspended because you've used all of the bandwidth in the Hobby workspace",
+    );
+    expect(within(notice).queryByRole("button")).toBeNull();
+    expect(within(notice).queryByRole("link")).toBeNull();
+  });
 
   // w3/107: Render's Server page passes its header actions only while the
   // service runs (`state === "Running"`), the same rule as a cron job's, and
@@ -1993,7 +2083,9 @@ describe("ServiceDetailHeaderSkeleton for a cron job", () => {
 // w3/107: a suspended service of any type has no header action and Render's
 // notice under its facts; its frame reserves no action slot and the notice in
 // the ready one's words, the title for who suspended it included, so it wraps
-// where the ready notice does.
+// where the ready notice does. w3/125: Render's crash-loop, free-usage and
+// bandwidth banners stack their own message and actions, which the frame
+// reserves the same way.
 describe("ServiceDetailHeaderSkeleton for a suspended service", () => {
   const actionSlots = (container: Element) =>
     container.querySelectorAll(
@@ -2010,7 +2102,7 @@ describe("ServiceDetailHeaderSkeleton for a suspended service", () => {
     "reserves a suspended %s's notice and no action",
     async (type, cron, overrides) => {
       renderHeader(
-        svc({ type, ...overrides, suspended: true, crashLoopSuspended: true }),
+        svc({ type, ...overrides, suspended: true, manuallySuspended: true }),
         { onRun: vi.fn() },
       );
       const ready = await screen.findByRole("status");
@@ -2021,7 +2113,8 @@ describe("ServiceDetailHeaderSkeleton for a suspended service", () => {
             repository: true,
             registryCredential: false,
             cron,
-            suspendedNotice: "services.suspendedNoticeCrashLoop",
+            suspendedNotice: "byYou",
+            type,
           }}
         />,
       );
@@ -2033,6 +2126,76 @@ describe("ServiceDetailHeaderSkeleton for a suspended service", () => {
       expect(notice).toHaveClass(...ready.classList);
       // The resume link's slot grows with the touch rule, as the ready one does.
       expect(notice.lastElementChild).toHaveAttribute("data-touch-spacer");
+    },
+  );
+
+  it.each([
+    [
+      "crashLoop",
+      "web_service",
+      { crashLoopSuspended: true },
+      ["View Service Logs", "Resume Web Service"],
+    ],
+    [
+      "crashLoop",
+      "private_service",
+      { crashLoopSuspended: true, url: null },
+      ["View Service Logs", "Resume Private Service"],
+    ],
+    [
+      "freeUsage",
+      "web_service",
+      {
+        plan: "free",
+        billingSuspended: true,
+        billingSuspension: "free_tier_usage_exceeded",
+      },
+      ["Upgrade compute plan"],
+    ],
+    [
+      "bandwidth",
+      "static_site",
+      {
+        plan: null,
+        billingSuspended: true,
+        billingSuspension: "monthly_quota_exceeded",
+      },
+      [],
+    ],
+  ] as const)(
+    "reserves Render's %s banner on a %s, its actions included",
+    async (kind, type, by, actions) => {
+      renderHeader(svc({ type, ...by, suspended: true }), { onRun: vi.fn() });
+      const ready = await screen.findByRole("status");
+      expect(ready).toHaveAttribute("data-suspended-notice", kind);
+
+      const { container } = render(
+        <ServiceDetailHeaderSkeleton
+          source={{
+            repository: true,
+            registryCredential: false,
+            cron: false,
+            suspendedNotice: kind,
+            type,
+          }}
+        />,
+      );
+      expect(actionSlots(container)).toBe(0);
+      const notice = container.querySelector(
+        '[data-skeleton-item="suspended-notice"]',
+      )!;
+      expect(notice).toHaveTextContent(ready.textContent!);
+      expect(notice).toHaveClass(...ready.classList);
+      // Title, message and the actions' row in the ready one's boxes.
+      const [readyText, frameText] = [ready, notice].map(
+        (box) => box.lastElementChild!,
+      );
+      expect(frameText.children).toHaveLength(readyText.children.length);
+      for (const [i, child] of [...readyText.children].entries()) {
+        expect(frameText.children[i]).toHaveClass(...child.classList);
+      }
+      const slots = notice.querySelectorAll("[data-touch-spacer]");
+      expect([...slots].map((slot) => slot.textContent)).toEqual(actions);
     },
   );
 });

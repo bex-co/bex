@@ -3368,6 +3368,7 @@ type Service {
   autoDeploy: Boolean
   autoDeployTrigger: String
   autoscaling: Autoscaling
+  billingSuspension: String
   blueprintId: String
   branch: String
   buildCommand: String

@@ -5,8 +5,8 @@ import { isCronType } from "@/features/services/lib/service-type";
 import {
   isSuspended,
   rawRunsInstances,
-  suspendedNoticeTitleKeyFor,
-  type SuspendedNoticeTitleKey,
+  suspendedNoticeKindFor,
+  type SuspendedNoticeKind,
 } from "@/features/services/lib/status";
 import {
   shellAccess,
@@ -92,9 +92,11 @@ export interface CachedServiceSource {
   /** A cron job: its header's action is Trigger Run and its facts are the
    *  two "Runs …" lines (w3/m555). */
   cron: boolean;
-  /** While it is suspended, the title of the notice its header then has in
-   *  place of any action (w3/107); null while it runs. */
-  suspendedNotice: SuspendedNoticeTitleKey | null;
+  /** While it is suspended, which notice its header then has in place of
+   *  any action (w3/107, w3/125); null while it runs. */
+  suspendedNotice: SuspendedNoticeKind | null;
+  /** Its wire type, which a crash-looped service's Resume names (w3/125). */
+  type?: string | null;
   /** The words of the row's items, where the cache has them: the service's
    *  id, its repository and branch, its live URL. The frame lays them out
    *  invisibly, so the row wraps where the ready one does (w3/112); an item
@@ -122,8 +124,13 @@ export function useCachedServiceSource(
     registryCredential: Boolean(service.registryCredentialId),
     cron: service.type != null && isCronType(service.type),
     suspendedNotice: isSuspended(service.suspended ?? null)
-      ? suspendedNoticeTitleKeyFor(service.suspenders, currentWorkspace?.plan)
+      ? suspendedNoticeKindFor(
+          service.suspenders,
+          service.billingSuspension,
+          currentWorkspace?.plan,
+        )
       : null,
+    type: service.type ?? null,
     id: service.id ?? null,
     repo: service.repo || null,
     branch: service.branch ?? null,

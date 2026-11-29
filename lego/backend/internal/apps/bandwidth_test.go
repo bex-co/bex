@@ -42,7 +42,7 @@ func TestBandwidthSuspensionRules(t *testing.T) {
 		t.Fatalf("suspend: %v", err)
 	}
 	v, err := svc.Get(ctx, "web")
-	if err != nil || !v.Suspended || strings.Join(core.SuspendersFor(v.Suspended, v.BillingSuspended, false), ",") != "billing" {
+	if err != nil || !v.Suspended || strings.Join(core.SuspendersFor(v.Suspended, v.BillingSuspension != "", false), ",") != "billing" {
 		t.Fatalf("view = %+v err=%v, want suspended by billing", v, err)
 	}
 	var coded *core.CodedError

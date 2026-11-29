@@ -21,9 +21,11 @@ query Services($ownerId: String) {
     displayName
     type
     suspended
-    # Who suspended it, which titles the header's suspension notice, so a
-    # service page's loading frame reserves the notice it will draw (w3/107).
+    # Who suspended it, and for a billing suspension which allowance, which
+    # pick the header's suspension notice, so a service page's loading frame
+    # reserves the notice it will draw (w3/107, w3/125).
     suspenders
+    billingSuspension
     dashboardUrl
     url
     createdAt
@@ -45,13 +47,15 @@ query Services($ownerId: String) {
   }
 }
 
-# `suspenders` keeps the header's suspension notice titled for who suspended
-# it from the moment the answer lands (w3/107).
+# `suspenders` and `billingSuspension` keep the header's suspension notice
+# the one for who suspended it from the moment the answer lands (w3/107,
+# w3/125).
 mutation SuspendService($id: String!, $confirm: String) {
   suspendService(id: $id, confirm: $confirm) {
     id
     suspended
     suspenders
+    billingSuspension
     phase
   }
 }
@@ -63,6 +67,7 @@ mutation ResumeService($id: String!) {
     id
     suspended
     suspenders
+    billingSuspension
     phase
     latestDeployId
   }

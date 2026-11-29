@@ -24,6 +24,7 @@ function service(undeployedChanges: boolean): ServerQuery["server"] {
     type: "web_service",
     suspended: "not_suspended",
     suspenders: [],
+    billingSuspension: null,
     dashboardUrl: null,
     region: null,
     url: null,

@@ -161,6 +161,7 @@ describe("useCachedServiceSource (w3/094)", () => {
       registryCredential: false,
       cron: false,
       suspendedNotice: null,
+      type: "web_service",
       id: "srv-img",
       repo: null,
       branch: null,
@@ -171,6 +172,7 @@ describe("useCachedServiceSource (w3/094)", () => {
       registryCredential: false,
       cron: false,
       suspendedNotice: null,
+      type: "web_service",
       id: "srv-git",
       repo: "https://github.com/acme/app",
       branch: null,
@@ -178,9 +180,10 @@ describe("useCachedServiceSource (w3/094)", () => {
     });
   });
 
-  // w3/m555: a cron job's header frame has its own action and facts. w3/107:
-  // a suspended service's of any type has none and the notice, titled for
-  // who suspended it, which the list now says too.
+  // w3/m555: a cron job's header frame has its own action and facts. w3/107,
+  // w3/125: a suspended service's of any type has none and the notice for
+  // who suspended it, and for a billing suspension which allowance ran out,
+  // which the list now says too.
   it("says which services are cron jobs and which are suspended, by whom", () => {
     const read = setup(
       (cache) =>
@@ -213,6 +216,22 @@ describe("useCachedServiceSource (w3/094)", () => {
             suspended: "suspended",
             suspenders: ["billing"],
           },
+          {
+            id: "srv-free",
+            type: "web_service",
+            repo: "",
+            suspended: "suspended",
+            suspenders: ["billing"],
+            billingSuspension: "free_tier_usage_exceeded",
+          },
+          {
+            id: "srv-bandwidth",
+            type: "background_worker",
+            repo: "",
+            suspended: "suspended",
+            suspenders: ["billing"],
+            billingSuspension: "monthly_quota_exceeded",
+          },
         ]),
       useCachedServiceSource,
     );
@@ -222,22 +241,27 @@ describe("useCachedServiceSource (w3/094)", () => {
     });
     expect(read("srv-off")).toMatchObject({
       cron: true,
-      suspendedNotice: "services.suspendedNoticeManual",
+      suspendedNotice: "manual",
     });
     expect(read("srv-crash")).toMatchObject({
       cron: false,
-      suspendedNotice: "services.suspendedNoticeCrashLoop",
+      suspendedNotice: "crashLoop",
+      type: "web_service",
     });
     expect(read("srv-billing")).toMatchObject({
-      suspendedNotice: "services.suspendedNoticeByPlatform",
+      suspendedNotice: "byPlatform",
+    });
+    expect(read("srv-free")).toMatchObject({ suspendedNotice: "freeUsage" });
+    expect(read("srv-bandwidth")).toMatchObject({
+      suspendedNotice: "bandwidth",
     });
   });
 
   // w3/m643: the frame's title is the ready notice's, which names the
   // current workspace's plan for an owner's suspension.
   it.each([
-    ["hobby", "services.suspendedNoticeByYou"],
-    ["pro", "services.suspendedNoticeManual"],
+    ["hobby", "byYou"],
+    ["pro", "manual"],
   ])("titles an owner's suspension on %s as %s", (plan, key) => {
     const read = setup(
       (cache) =>
@@ -274,6 +298,7 @@ describe("useCachedServiceSource (w3/094)", () => {
       registryCredential: true,
       cron: false,
       suspendedNotice: null,
+      type: "web_service",
       id: "srv-img",
       repo: null,
       branch: null,
@@ -301,6 +326,7 @@ describe("useCachedServiceSource (w3/094)", () => {
       registryCredential: true,
       cron: false,
       suspendedNotice: null,
+      type: null,
       id: "srv-a",
       repo: "https://github.com/acme/app",
       branch: null,

@@ -7,8 +7,8 @@ import {
   isSleeping,
   isConvergingPhase,
   runsInstances,
-  suspendedNoticeTitleKey,
-  suspendedNoticeTitleKeyFor,
+  suspendedNoticeKind,
+  suspendedNoticeKindFor,
 } from "@/features/services/lib/status";
 import type { ServicesQuery, ServerQuery } from "@/graphql/definitions";
 import type { ServiceView } from "@/features/services/types";
@@ -27,6 +27,7 @@ function node(overrides: Partial<ServiceNode> = {}): ServiceNode {
     type: "web_service",
     suspended: "not_suspended",
     suspenders: [],
+    billingSuspension: null,
     dashboardUrl: "https://app.onbex.co",
     url: "https://app.onbex.co",
     createdAt: "2026-01-01T00:00:00Z",
@@ -112,6 +113,7 @@ function server(overrides: Partial<ServerNode> = {}): ServerNode {
     type: "web_service",
     suspended: "not_suspended",
     suspenders: [],
+    billingSuspension: null,
     dashboardUrl: null,
     region: null,
     url: null,
@@ -179,61 +181,98 @@ function server(overrides: Partial<ServerNode> = {}): ServerNode {
   };
 }
 
-// w3/107: Render's suspension banner (`Lr`) titles a suspension by who made
-// it, checking the platform's suspensions before the owner's.
-describe("suspendedNoticeTitleKey", () => {
+// w3/107, w3/125: Render's suspension banner (`Lr`) is chosen by who made
+// the suspension, checking the platform's suspensions before the owner's,
+// and for a billing one by which allowance ran out: the bandwidth (Monthly
+// Quota Exceeded) before the Free instance hours (Free Tier Usage Exceeded).
+describe("suspendedNoticeKind", () => {
   it.each([
-    [["user"], "services.suspendedNoticeManual"],
-    [["stuck_crashlooping"], "services.suspendedNoticeCrashLoop"],
-    [["billing"], "services.suspendedNoticeByPlatform"],
-    [["billing", "user"], "services.suspendedNoticeByPlatform"],
-    [["stuck_crashlooping", "user"], "services.suspendedNoticeCrashLoop"],
-    [["admin"], "services.suspendedNoticeTitle"],
-    [[], "services.suspendedNoticeTitle"],
-    [null, "services.suspendedNoticeTitle"],
-    [undefined, "services.suspendedNoticeTitle"],
-  ] as const)("titles suspenders %j %s on Pro", (suspenders, key) => {
-    expect(suspendedNoticeTitleKeyFor(suspenders, "pro")).toBe(key);
-  });
+    [["user"], null, "manual"],
+    [["stuck_crashlooping"], null, "crashLoop"],
+    [["billing"], "free_tier_usage_exceeded", "freeUsage"],
+    [["billing"], "monthly_quota_exceeded", "bandwidth"],
+    [["billing"], null, "byPlatform"],
+    [["billing"], "something_new", "byPlatform"],
+    [["billing", "user"], "free_tier_usage_exceeded", "freeUsage"],
+    [["billing", "stuck_crashlooping"], "monthly_quota_exceeded", "bandwidth"],
+    [["stuck_crashlooping", "user"], null, "crashLoop"],
+    // An allowance names a billing suspension only.
+    [["user"], "free_tier_usage_exceeded", "manual"],
+    [["stuck_crashlooping"], "monthly_quota_exceeded", "crashLoop"],
+    [["admin"], null, "unknown"],
+    [[], null, "unknown"],
+    [null, null, "unknown"],
+    [undefined, undefined, "unknown"],
+  ] as const)(
+    "picks suspenders %j for %s as %s on Pro",
+    (suspenders, billingSuspension, kind) => {
+      expect(suspendedNoticeKindFor(suspenders, billingSuspension, "pro")).toBe(
+        kind,
+      );
+    },
+  );
 
   // w3/m643: Render's owner suspension reads "Suspended by you" in a Hobby
   // (TIER1) workspace and "Manually suspended" on every other plan; the
-  // platform's titles do not depend on the plan.
+  // platform's banners do not depend on the plan.
   it.each([
-    ["hobby", "services.suspendedNoticeByYou"],
-    ["pro", "services.suspendedNoticeManual"],
-    ["scale", "services.suspendedNoticeManual"],
-    ["enterprise", "services.suspendedNoticeManual"],
-    [null, "services.suspendedNoticeManual"],
-    [undefined, "services.suspendedNoticeManual"],
-  ] as const)("titles an owner's suspension on %s %s", (plan, key) => {
-    expect(suspendedNoticeTitleKeyFor(["user"], plan)).toBe(key);
+    ["hobby", "byYou"],
+    ["pro", "manual"],
+    ["scale", "manual"],
+    ["enterprise", "manual"],
+    [null, "manual"],
+    [undefined, "manual"],
+  ] as const)("picks an owner's suspension on %s as %s", (plan, kind) => {
+    expect(suspendedNoticeKindFor(["user"], null, plan)).toBe(kind);
   });
 
   it.each([
-    [["billing", "user"], "services.suspendedNoticeByPlatform"],
-    [["stuck_crashlooping", "user"], "services.suspendedNoticeCrashLoop"],
-    [["admin"], "services.suspendedNoticeTitle"],
-  ] as const)("titles suspenders %j %s on Hobby", (suspenders, key) => {
-    expect(suspendedNoticeTitleKeyFor(suspenders, "hobby")).toBe(key);
-  });
+    [["billing", "user"], "free_tier_usage_exceeded", "freeUsage"],
+    [["billing"], "monthly_quota_exceeded", "bandwidth"],
+    [["stuck_crashlooping", "user"], null, "crashLoop"],
+    [["admin"], null, "unknown"],
+  ] as const)(
+    "picks suspenders %j for %s as %s on Hobby",
+    (suspenders, billingSuspension, kind) => {
+      expect(
+        suspendedNoticeKindFor(suspenders, billingSuspension, "hobby"),
+      ).toBe(kind);
+    },
+  );
 
-  it("titles a service view the same way", () => {
-    expect(suspendedNoticeTitleKey({ manuallySuspended: true }, "pro")).toBe(
-      "services.suspendedNoticeManual",
+  it("picks a service view's the same way", () => {
+    expect(suspendedNoticeKind({ manuallySuspended: true }, "pro")).toBe(
+      "manual",
     );
-    expect(suspendedNoticeTitleKey({ manuallySuspended: true }, "hobby")).toBe(
-      "services.suspendedNoticeByYou",
+    expect(suspendedNoticeKind({ manuallySuspended: true }, "hobby")).toBe(
+      "byYou",
     );
     expect(
-      suspendedNoticeTitleKey(
-        { manuallySuspended: true, billingSuspended: true },
+      suspendedNoticeKind(
+        {
+          manuallySuspended: true,
+          billingSuspended: true,
+          billingSuspension: "free_tier_usage_exceeded",
+        },
         "hobby",
       ),
-    ).toBe("services.suspendedNoticeByPlatform");
-    expect(suspendedNoticeTitleKey({}, "hobby")).toBe(
-      "services.suspendedNoticeTitle",
+    ).toBe("freeUsage");
+    expect(suspendedNoticeKind({ billingSuspended: true }, "hobby")).toBe(
+      "byPlatform",
     );
+    expect(suspendedNoticeKind({}, "hobby")).toBe("unknown");
+  });
+
+  it("reads the allowance off the wire service", () => {
+    const view = toServiceView(
+      node({
+        suspended: "suspended",
+        suspenders: ["billing"],
+        billingSuspension: "monthly_quota_exceeded",
+      }),
+    );
+    expect(view.billingSuspension).toBe("monthly_quota_exceeded");
+    expect(suspendedNoticeKind(view, "hobby")).toBe("bandwidth");
   });
 });
 
@@ -262,6 +301,7 @@ describe("toServiceView", () => {
       crashLoopSuspended: false,
       manuallySuspended: false,
       billingSuspended: false,
+      billingSuspension: null,
       phase: "Hibernated",
       url: "https://app.onbex.co",
       internalAddress: null,

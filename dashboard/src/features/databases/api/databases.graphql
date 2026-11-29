@@ -617,6 +617,7 @@ query PostgresAdminApps($databaseId: String!) {
       type
       suspended
       suspenders
+      billingSuspension
       dashboardUrl
       url
       createdAt

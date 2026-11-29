@@ -565,7 +565,7 @@ const koServices: Record<string, TranslationEntry> = {
   "services.suspendedNoticeByPlatform": {
     message: "bex에서 일시 중지함",
     description:
-      "Title of the notice under a suspended service's header when the platform suspended it for spent Free instance hours or bandwidth (the billing suspender; Render's \"Suspended by Render\", w3/107)",
+      "Title of the notice under a suspended service's header when the platform suspended it for billing and the answer names no allowance (Render's \"Suspended by Render\", w3/107, w3/125)",
   },
   "services.suspendedNoticeCrashLoop": {
     message: "반복된 충돌로 인해 이 서비스가 일시 중지되었습니다",
@@ -581,6 +581,49 @@ const koServices: Record<string, TranslationEntry> = {
     message: "서비스 재개",
     description:
       "The notice's inline action that resumes a suspended service (Render's \"Resume service\", w3/m555, w3/107)",
+  },
+  "services.suspendedNoticeCrashLoopBody": {
+    message:
+      "24시간 동안 서비스에서 여러 번 실패가 보고되어 사용량 요금 청구를 멈추기 위해 서비스를 자동으로 일시 중지했습니다. 서비스 로그를 확인해 문제를 진단하세요. 문제를 해결한 뒤 서비스를 재개하고 수동 배포에서 {link}을(를) 사용할 수 있습니다. 궁금한 점이 있으면 지원팀에 문의하세요.",
+    description:
+      "Message of the notice under a crash-looped service's header ({link} = services.deployMenuClearCache, a link to bex's build-cache docs; Render's Stuck Crashlooping banner, w3/125)",
+  },
+  "services.suspendedNoticeViewLogs": {
+    message: "서비스 로그 보기",
+    description:
+      "A crash-looped service's notice action that opens its Logs (Render's \"View Service Logs\", w3/125)",
+  },
+  "services.suspendedNoticeResumeType": {
+    message: "{type} 재개",
+    description:
+      "A crash-looped service's notice action that resumes it ({type} = the service-type badge label, e.g. Web Service; Render's \"Resume <type>\", w3/125)",
+  },
+  "services.suspendedNoticeFreeUsage": {
+    message: "무료 사용 한도에 도달했습니다",
+    description:
+      "Title of the notice under a service's header when spent Free instance hours suspended it (Render's Free Tier Usage Exceeded banner, w3/125)",
+  },
+  "services.suspendedNoticeFreeUsageBody": {
+    message:
+      "다음 결제 주기까지 서비스가 일시 중지됩니다. 서비스를 바로 재개하려면 컴퓨팅 플랜을 업그레이드하세요.",
+    description:
+      "Message of the notice for a service spent Free instance hours suspended (Render's text, w3/125)",
+  },
+  "services.suspendedNoticeUpgradePlan": {
+    message: "컴퓨팅 플랜 업그레이드",
+    description:
+      "The free-usage notice's action that opens the service's compute plan (Render's \"Upgrade compute plan\", w3/125)",
+  },
+  "services.suspendedNoticeBandwidth": {
+    message: "bex에서 서비스를 일시 중지함",
+    description:
+      "Title of the notice under a service's header when its workspace used its included bandwidth without a payment method (Render's \"Service suspended by Render\", Monthly Quota Exceeded, w3/125)",
+  },
+  "services.suspendedNoticeBandwidthBody": {
+    message:
+      "Hobby 워크스페이스의 대역폭을 모두 사용하여 서비스가 일시 중지되었습니다",
+    description:
+      "Message of the bandwidth notice (Render's text, which names the Hobby plan, w3/125)",
   },
   "services.headerCopyServiceId": {
     message: "서비스 ID 복사",

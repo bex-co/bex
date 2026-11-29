@@ -34,6 +34,32 @@ func FreeHoursMonth(t time.Time) string { return t.UTC().Format("2006-01") }
 // instance hours suspended.
 const FreeHoursErrorCode = "FREE_INSTANCE_HOURS_EXHAUSTED"
 
+// The allowances a "billing" suspension can be for, in the words Render's
+// dashboard names its banners' suspensions with (`suspension_type`, w3/125):
+// spent Free instance hours are its Free Tier Usage Exceeded ("Free usage
+// limit reached"), included bandwidth used without a payment method its
+// Monthly Quota Exceeded ("Service suspended by Render").
+const (
+	BillingSuspensionFreeHours = "free_tier_usage_exceeded"
+	BillingSuspensionBandwidth = "monthly_quota_exceeded"
+)
+
+// billingSuspension is the allowance that suspended a, or "" when a is running
+// or was suspended for another reason. The bandwidth comes first, as Render's
+// banner checks Monthly Quota Exceeded before Free Tier Usage Exceeded.
+func billingSuspension(a *appv1alpha1.App) string {
+	if !a.Spec.Suspended {
+		return ""
+	}
+	switch {
+	case a.Annotations[core.AnnotBandwidthSuspended] != "":
+		return BillingSuspensionBandwidth
+	case a.Annotations[core.AnnotFreeHoursSuspended] != "":
+		return BillingSuspensionFreeHours
+	}
+	return ""
+}
+
 // suspendForBilling suspends a for a spent monthly allowance, recording month
 // under annotation (core.AnnotFreeHoursSuspended or
 // core.AnnotBandwidthSuspended). It is an internal worker verb: no caller

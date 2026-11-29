@@ -143,6 +143,7 @@ const link = new ApolloLink(
               type: "cron_job",
               suspended: "not_suspended",
               suspenders: [],
+              billingSuspension: null,
               dashboardUrl: "",
               region: "fsn1",
               url: "",

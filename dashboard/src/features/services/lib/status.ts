@@ -29,62 +29,84 @@ export function isSuspended(suspended: string | null): boolean {
 type Suspenders = readonly (string | null)[] | null | undefined;
 
 /** Who suspended it, from Render's `suspenders`: bex reports "user",
- *  "billing" or "stuck_crashlooping" (`core.SuspendersFor`). */
+ *  "billing" or "stuck_crashlooping" (`core.SuspendersFor`), and for
+ *  "billing" which allowance in `billingSuspension` (w3/125). */
 function suspendedBy(
   suspenders: Suspenders,
+  billingSuspension: string | null | undefined,
 ): Pick<
   ServiceView,
-  "manuallySuspended" | "billingSuspended" | "crashLoopSuspended"
+  | "manuallySuspended"
+  | "billingSuspended"
+  | "billingSuspension"
+  | "crashLoopSuspended"
 > {
   const by = suspenders ?? [];
   return {
     manuallySuspended: by.includes("user"),
     billingSuspended: by.includes("billing"),
+    billingSuspension: billingSuspension ?? null,
     crashLoopSuspended: by.includes("stuck_crashlooping"),
   };
 }
 
-/** A suspended service's notice title, one per suspender (w3/107). */
-export type SuspendedNoticeTitleKey =
-  | "services.suspendedNoticeByPlatform"
-  | "services.suspendedNoticeCrashLoop"
-  | "services.suspendedNoticeByYou"
-  | "services.suspendedNoticeManual"
-  | "services.suspendedNoticeTitle";
-
 /**
- * Render's title for the notice under a suspended service's header, by who
- * suspended it, checked in the order Render's banner checks them (`Lr`,
- * w3/107). bex's "billing" (spent Free instance hours, or included bandwidth
- * with no payment method) is one of the suspensions Render titles "Suspended
- * by Render"; its crash-loop suspension has Render's own title; an owner's is
- * "Suspended by you" in a Hobby workspace and "Manually suspended" on every
- * other plan, by the current workspace's plan (Render's `tier === TIER1`,
- * TIER1 being Hobby, w3/m643); anything else is "Suspended".
+ * Which of Render's banners a suspended service's header shows, by who
+ * suspended it (w3/107, w3/125):
+ *
+ * - `bandwidth`: included bandwidth used without a payment method, Render's
+ *   Monthly Quota Exceeded ("Service suspended by Render" and the Hobby
+ *   bandwidth, no action);
+ * - `freeUsage`: spent Free instance hours, its Free Tier Usage Exceeded
+ *   ("Free usage limit reached" and Upgrade compute plan);
+ * - `byPlatform`: a billing suspension whose allowance the answer does not
+ *   name, its platform fallback "Suspended by Render";
+ * - `crashLoop`: its Stuck Crashlooping (the logs message, View Service Logs
+ *   and Resume);
+ * - `byYou` / `manual`: its owner's, "Suspended by you" in a Hobby workspace
+ *   (Render's `tier === TIER1`, w3/m643) and "Manually suspended" on every
+ *   other plan;
+ * - `unknown`: no suspender known, Render's "Suspended".
+ *
+ * The suspenders are checked in the order Render's `Lr` checks them.
  */
-export function suspendedNoticeTitleKey(
+export type SuspendedNoticeKind =
+  | "bandwidth"
+  | "freeUsage"
+  | "byPlatform"
+  | "crashLoop"
+  | "byYou"
+  | "manual"
+  | "unknown";
+
+export function suspendedNoticeKind(
   s: Pick<
     ServiceView,
-    "manuallySuspended" | "billingSuspended" | "crashLoopSuspended"
+    | "manuallySuspended"
+    | "billingSuspended"
+    | "billingSuspension"
+    | "crashLoopSuspended"
   >,
   plan: string | null | undefined,
-): SuspendedNoticeTitleKey {
-  if (s.billingSuspended) return "services.suspendedNoticeByPlatform";
-  if (s.crashLoopSuspended) return "services.suspendedNoticeCrashLoop";
-  if (s.manuallySuspended) {
-    return plan === "hobby"
-      ? "services.suspendedNoticeByYou"
-      : "services.suspendedNoticeManual";
+): SuspendedNoticeKind {
+  if (s.billingSuspended) {
+    if (s.billingSuspension === "monthly_quota_exceeded") return "bandwidth";
+    if (s.billingSuspension === "free_tier_usage_exceeded") return "freeUsage";
+    return "byPlatform";
   }
-  return "services.suspendedNoticeTitle";
+  if (s.crashLoopSuspended) return "crashLoop";
+  if (s.manuallySuspended) return plan === "hobby" ? "byYou" : "manual";
+  return "unknown";
 }
 
-/** The notice's title from a cached read's raw `suspenders`. */
-export function suspendedNoticeTitleKeyFor(
+/** The notice's kind from a cached read's raw `suspenders` and
+ *  `billingSuspension`. */
+export function suspendedNoticeKindFor(
   suspenders: Suspenders,
+  billingSuspension: string | null | undefined,
   plan: string | null | undefined,
-): SuspendedNoticeTitleKey {
-  return suspendedNoticeTitleKey(suspendedBy(suspenders), plan);
+): SuspendedNoticeKind {
+  return suspendedNoticeKind(suspendedBy(suspenders, billingSuspension), plan);
 }
 
 /**
@@ -103,7 +125,7 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
     displayName,
     type: s.type ?? "web_service",
     suspended: isSuspended(s.suspended),
-    ...suspendedBy(s.suspenders),
+    ...suspendedBy(s.suspenders, s.billingSuspension),
     phase: s.phase ?? "",
     url: s.url ?? null,
     internalAddress: "internalAddress" in s ? s.internalAddress || null : null,

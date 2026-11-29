@@ -6931,6 +6931,7 @@ export type Service = {
   autoDeploy: Maybe<Scalars['Boolean']['output']>;
   autoDeployTrigger: Maybe<Scalars['String']['output']>;
   autoscaling: Maybe<Autoscaling>;
+  billingSuspension: Maybe<Scalars['String']['output']>;
   blueprintId: Maybe<Scalars['String']['output']>;
   branch: Maybe<Scalars['String']['output']>;
   buildCommand: Maybe<Scalars['String']['output']>;
