@@ -366,8 +366,8 @@ func (a *App) ServicePort() int32 {
 
 // ResolvedServicePort is ServicePort once the service has settled it. ok is
 // false only while an image-port service that names no port of its own waits
-// for its image to be read, when ServicePort answers Render's default and a
-// Blueprint reference to the port is omitted (ADR089 D4).
+// for its image to be read, when ServicePort answers Render's default and
+// SavedPort leaves the Settings port blank (w9/104).
 func (a *App) ResolvedServicePort() (port int32, ok bool) {
 	if !a.Spec.HasImagePorts() {
 		return a.ServingPort(), true

@@ -783,11 +783,50 @@ func (ref hostRef) carriesPort() bool {
 	return ref.property != serviceRefPropertyHost && !strings.HasPrefix(ref.property, platformEnvRefProperty)
 }
 
-// env materializes the reference from target's slug and serving port, or from
+// serviceRefPort is the port a Blueprint fromService port/hostport reference
+// resolves to for target (w6/188, ADR089 § Port slice decisions item 4):
+//   - for a configured (non-image-port) service: target.ServingPort();
+//   - for an image-port service: the promoted ServingNetwork.PrimaryPort once
+//     served, else an explicitly configured port (PORT env or configured mode),
+//     else Render's default 10000 (matching Render's create response, w9/104,
+//     and InternalAddress).
+//
+// An unpromoted first-deploy ImageNetwork candidate is never propagated before
+// promotion: a service like render-examples/redis (FROM redis:6-alpine EXPOSE
+// 6379, listening on redis.conf port 10000) or RabbitMQ (EXPOSE 4369 before
+// HTTP selection finds 15672) would otherwise flap consumers onto an unserved
+// declared port.
+func serviceRefPort(target *appv1alpha1.App) int32 {
+	if !target.Spec.HasImagePorts() {
+		if target.Status.EnvPort == 0 && target.Status.ActiveRevision == "" {
+			if port := provisionalEnvPort(target, createSeed{}); port > 0 {
+				return port
+			}
+		}
+		return target.ServingPort()
+	}
+	if target.Status.ServingNetwork != nil {
+		return target.Status.ServingNetwork.PrimaryPort
+	}
+	if port, ok := target.ConfiguredImagePort(); ok && port > 0 {
+		return port
+	}
+	// Before the operator reconciles a newly created App and stamps
+	// Status.EnvPort, a literal PORT on Spec.Env already names the port it
+	// will select (as materializeNewApp reports via provisionalEnvPort).
+	if port := provisionalEnvPort(target, createSeed{}); port > 0 {
+		return port
+	}
+	return appv1alpha1.DefaultPort
+}
+
+// env materializes the reference from target's slug and serviceRefPort, or from
 // a platform variable (a static site's host is its RENDER_EXTERNAL_HOSTNAME).
-// ok is false when the value does not exist yet: a port-carrying reference
-// whose target port is unknown, or a platform variable the target lacks. The
-// variable is then omitted, never written with a guessed 3000 (ADR089 D4).
+// ok is false only for a platform variable the target lacks (such as a git
+// variable on an image service). A port or hostport reference always resolves
+// (using Render's default 10000 before an image-port target serves its first
+// release, w6/188, w9/104), so a consumer's first deploy never gets an empty
+// value.
 func (ref hostRef) env(target *appv1alpha1.App, baseDomain string) (appv1alpha1.EnvVar, bool) {
 	name, platform := strings.CutPrefix(ref.property, platformEnvRefProperty)
 	if !platform && takesStaticHost(target.Spec.Type, ref.property) {
@@ -797,13 +836,8 @@ func (ref hostRef) env(target *appv1alpha1.App, baseDomain string) (appv1alpha1.
 		value, ok := renderenv.Value(target, name, baseDomain)
 		return appv1alpha1.EnvVar{Name: ref.key, Value: value}, ok
 	}
-	// A pending target's ServicePort is Render's default, which its image may
-	// still replace.
 	slug := target.Spec.PlatformSubdomain(target.Name)
-	port, resolved := target.ResolvedServicePort()
-	if ref.carriesPort() && !resolved {
-		return appv1alpha1.EnvVar{}, false
-	}
+	port := serviceRefPort(target)
 	value := slug
 	switch ref.property {
 	case serviceRefPropertyHostPort:
@@ -1644,16 +1678,15 @@ func (s *Service) patchDeferredStackServices(ctx context.Context, deferred []def
 	return nil
 }
 
-// resolveProvisionalRefs writes each forward host ref (a sibling this apply
-// has not created yet) onto svc's env from provisionalTarget, so a reference
-// cycle's back edge reaches the first deploy, and returns the values written
-// by env key. Two wait for the post-create pass: a port, which a created
-// image or Docker service learns only at runtime (never guessed, ADR089 D4),
-// and RENDER_SERVICE_ID, the id the sibling's create mints.
+// resolveProvisionalRefs writes each forward host/port/hostport ref (a sibling
+// this apply has not created yet) onto svc's env from provisionalTarget, so a
+// reference cycle's back edge reaches the first deploy without an extra
+// redeploy (w8/316, w6/188). Only RENDER_SERVICE_ID waits for the post-create
+// pass, because the sibling's create mints its id.
 func resolveProvisionalRefs(svc *parsedService, refs []hostRef, st parsedStack, baseDomain string) map[string]string {
 	var written map[string]string
 	for _, ref := range refs {
-		if ref.carriesPort() || ref.property == platformEnvRefProperty+renderenv.ServiceID {
+		if ref.property == platformEnvRefProperty+renderenv.ServiceID {
 			continue
 		}
 		sibling, ok := parsedBlueprintService(st, ref.target)
@@ -1676,17 +1709,21 @@ func resolveProvisionalRefs(svc *parsedService, refs []hostRef, st parsedStack, 
 }
 
 // provisionalTarget is the App a sibling this apply has not created yet will
-// be, as far as a host reference reads it: its desired spec under the slug its
-// create mints first, the bare name (store.CreateApp). Any other slug (a
-// suffix minted because a service holds or ever held the name, or a store-less
-// create's CR name) makes the post-create pass correct the value.
+// be, as far as a host/port/hostport reference reads it: its desired spec under
+// the slug its create mints first, the bare name (store.CreateApp), with any
+// literal PORT env var recorded in Status.EnvPort as materializeNewApp does.
+// Any other slug (a suffix minted because a service holds or ever held the
+// name, or a store-less create's CR name) makes the post-create pass correct
+// the value.
 func provisionalTarget(svc parsedService) (*appv1alpha1.App, bool) {
 	spec, err := specFromCreate(svc.req)
 	if err != nil {
 		return nil, false
 	}
 	spec.Subdomain = svc.req.Name
-	return &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: svc.req.Name}, Spec: spec}, true
+	a := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: svc.req.Name}, Spec: spec}
+	a.Status.EnvPort = provisionalEnvPort(a, createSeed{env: svc.seedLiterals})
+	return a, true
 }
 
 // resolveServiceRefs is one stack service's reference-resolution prelude: the
@@ -1715,8 +1752,10 @@ func resolveServiceRefs(svc *parsedService, dbRefs map[string]databaseRef, kvCRN
 			laterRefs = append(laterRefs, ref) // forward ref — sibling not created yet
 			continue
 		}
-		// A known target whose port is not (yet) known leaves the variable
-		// out; serviceRefsAnnotation records it for the propagator.
+		// Resolve against the target's promoted serving port, or Render's
+		// default 10000 before first promotion (w6/188); serviceRefsAnnotation
+		// records port-carrying refs so ServiceRefPropagator updates them if
+		// the target later promotes a different port.
 		if env, ok := ref.env(target, baseDomain); ok {
 			svc.req.Env = append(svc.req.Env, env)
 		}

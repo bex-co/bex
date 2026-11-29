@@ -202,39 +202,67 @@ services:
 	}
 }
 
-// w8/316, ADR089 D4: a port back edge is never guessed. A Docker or image
-// sibling learns its port only at runtime, so its created App has none yet; the
-// variable stays out of the first write and the reference pass leaves it to the
-// propagator, without a redeploy.
-func TestAPortBackEdgeIsNeverGuessed(t *testing.T) {
-	const manifest = `
+// w8/316, w6/188: a port back edge in a mutual reference cycle resolves from
+// the sibling's predicted slug and port (explicit PORT if declared, else
+// Render's default 10000) in the first write, so the consumer's first deploy
+// never reads an empty hostport and opens no extra redeploy unless the slug
+// gets suffixed.
+func TestAPortBackEdgeResolvesInTheFirstWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		aEnv      string
+		suffixed  bool
+		want      string
+		redeploys int
+	}{
+		{
+			name: "default 10000",
+			want: "a:10000",
+		},
+		{
+			name: "explicit PORT on sibling",
+			aEnv: "\n      - {key: PORT, value: '8080'}",
+			want: "a:8080",
+		},
+		{
+			name:      "suffixed sibling slug takes the reference pass",
+			suffixed:  true,
+			want:      "a-x7k2:10000",
+			redeploys: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest := fmt.Sprintf(`
 services:
   - name: a
     type: web
     runtime: docker
     repo: https://github.com/o/r
     envVars:
-      - {key: B_HOST, fromService: {name: b, type: pserv, property: host}}
+      - {key: B_HOST, fromService: {name: b, type: pserv, property: host}}%s
   - name: b
     type: pserv
     runtime: docker
     repo: https://github.com/o/r
     envVars:
       - {key: A_HOSTPORT, fromService: {name: a, type: web, property: hostport}}
-`
-	rec := &recordingStore{}
-	svc, _ := connectionService(t)
-	svc.Store = rec
-	if _, err := svc.DeployStack(ownershipCtx(), DeployRequest{Manifest: manifest}); err != nil {
-		t.Fatalf("DeployStack: %v", err)
-	}
-	if len(rec.deployCalls) != 0 {
-		t.Fatalf("redeploys = %+v, want none", rec.deployCalls)
-	}
-	for _, e := range getTenantApp(t, svc.Client, connOwner, "b").Spec.Env {
-		if e.Name == "A_HOSTPORT" {
-			t.Fatalf("b carries a guessed A_HOSTPORT = %q", e.Value)
-		}
+`, tc.aEnv)
+			rec := &recordingStore{}
+			svc, _ := connectionService(t)
+			svc.Store = rec
+			if tc.suffixed {
+				svc.Store = suffixingStore{recordingStore: rec, name: "a"}
+			}
+			if _, err := svc.DeployStack(ownershipCtx(), DeployRequest{Manifest: manifest}); err != nil {
+				t.Fatalf("DeployStack: %v", err)
+			}
+			if len(rec.deployCalls) != tc.redeploys {
+				t.Fatalf("redeploys = %+v, want %d", rec.deployCalls, tc.redeploys)
+			}
+			if got := findEnv(t, getTenantApp(t, svc.Client, connOwner, "b").Spec.Env, "A_HOSTPORT").Value; got != tc.want {
+				t.Fatalf("b's A_HOSTPORT = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

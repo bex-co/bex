@@ -148,44 +148,127 @@ services:
 	}
 }
 
-// A Git-built Docker private service learns its port from its image after the
-// first build, so a first apply has nothing true to write: the port-carrying
-// variables are omitted — never 3000 — and recorded for the propagator. A
-// second, unchanged sync writes nothing at all.
-func TestBlueprintPortReferencesToAnImagePortTargetNeverGuess(t *testing.T) {
+// w6/188: a Docker or prebuilt-image private service learns its final port only
+// after its first build and promotion, so a first apply resolves hostport and
+// port to Render's default 10000 (matching InternalAddress and Render's create
+// response, w9/104) — never empty — or to the target's explicit PORT env var
+// when declared. Both port-carrying references are recorded for the propagator.
+// A second, unchanged sync writes nothing at all.
+func TestBlueprintPortReferencesToAnImagePortTargetDefaultToRenderPort(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		pserv    string
+		wantPort string
+	}{
+		{
+			name:     "docker without PORT defaults to 10000",
+			pserv:    "    runtime: docker\n    repo: https://github.com/example/api\n",
+			wantPort: "10000",
+		},
+		{
+			name:     "prebuilt image without PORT defaults to 10000",
+			pserv:    "    runtime: image\n    image: {url: 'redis:6-alpine'}\n",
+			wantPort: "10000",
+		},
+		{
+			name:     "docker with explicit PORT resolves to PORT",
+			pserv:    "    runtime: docker\n    repo: https://github.com/example/api\n    envVars:\n      - {key: PORT, value: '6379'}\n",
+			wantPort: "6379",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			service, client := newService(nil)
+			manifest := serviceRefsManifest(tc.pserv)
+			if _, err := service.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+				t.Fatal(err)
+			}
+			api := getApp(t, client, "api")
+			if api.Spec.PortMode != appv1alpha1.PortModeImageV1 {
+				t.Fatalf("target is not an image-port service: mode=%q", api.Spec.PortMode)
+			}
+			slug := api.Spec.PlatformSubdomain(api.Name)
+			web := getApp(t, client, "web")
+			for key, want := range map[string]string{
+				"API_HOST":     slug,
+				"API_HOSTPORT": slug + ":" + tc.wantPort,
+				"API_PORT":     tc.wantPort,
+			} {
+				got, ok := envValue(web, key)
+				if !ok || got != want {
+					t.Fatalf("first apply %s = %q (present=%v), want %q", key, got, ok, want)
+				}
+			}
+			if raw := web.Annotations[serviceRefsAnnotation]; !strings.Contains(raw, `"key":"API_HOSTPORT"`) || !strings.Contains(raw, `"key":"API_PORT"`) || strings.Contains(raw, "API_HOST\"") {
+				t.Fatalf("recorded refs = %s, want the two port-carrying references only", raw)
+			}
+			before := web.ResourceVersion
+			if _, err := service.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+				t.Fatal(err)
+			}
+			if after := getApp(t, client, "web"); after.ResourceVersion != before {
+				t.Fatalf("an unchanged sync rewrote the consumer: %s -> %s", before, after.ResourceVersion)
+			}
+			// A propagator tick before the operator reconciles the target's
+			// Status.EnvPort or promotes ServingNetwork must also be a no-op.
+			if err := (&ServiceRefPropagator{Svc: service}).tick(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if after := getApp(t, client, "web"); after.ResourceVersion != before {
+				t.Fatalf("pre-reconcile propagator tick rewrote the consumer: %s -> %s", before, after.ResourceVersion)
+			}
+		})
+	}
+}
+
+// w6/188: render-examples/redash wires a web service and workers to a Docker
+// private service's hostport declared later in the same Blueprint. Every
+// consumer's first deploy gets <slug>:10000 (never empty), with zero
+// corrective redeploys, and an unchanged re-plan reports no changes.
+func TestRedashShapeFirstSyncNeverLeavesHostportEmpty(t *testing.T) {
+	const manifest = `
+services:
+  - name: redash
+    type: web
+    runtime: docker
+    repo: https://github.com/render-examples/redash
+    envVars:
+      - key: REDIS_HOSTPORT
+        fromService: {type: pserv, name: redash-redis, property: hostport}
+  - name: redash-worker
+    type: worker
+    runtime: docker
+    repo: https://github.com/render-examples/redash
+    envVars:
+      - key: REDIS_HOSTPORT
+        fromService: {type: pserv, name: redash-redis, property: hostport}
+  - name: redash-redis
+    type: pserv
+    runtime: docker
+    repo: https://github.com/render-examples/redis
+`
 	ctx := context.Background()
-	service, client := newService(nil)
-	manifest := serviceRefsManifest("    runtime: docker\n    repo: https://github.com/example/api\n")
+	st := &recordingStore{}
+	service, client := newService(st)
 	if _, err := service.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
 		t.Fatal(err)
 	}
-	api := getApp(t, client, "api")
-	if _, resolved := api.ResolvedServicePort(); api.Spec.PortMode != appv1alpha1.PortModeImageV1 || resolved {
-		t.Fatalf("target is not a pending image-port service: mode=%q resolved=%v", api.Spec.PortMode, resolved)
+	if len(st.deployCalls) != 0 {
+		t.Fatalf("first apply opened corrective redeploys: %+v", st.deployCalls)
 	}
-	web := getApp(t, client, "web")
-	if got, _ := envValue(web, "API_HOST"); got != api.Spec.PlatformSubdomain(api.Name) {
-		t.Fatalf("API_HOST = %q, want the slug", got)
-	}
-	for _, key := range []string{"API_HOSTPORT", "API_PORT"} {
-		if got, ok := envValue(web, key); ok {
-			t.Fatalf("%s = %q was written before the target's port was known", key, got)
+	redis := getApp(t, client, "redash-redis")
+	want := redis.Spec.PlatformSubdomain(redis.Name) + ":10000"
+	for _, name := range []string{"redash", "redash-worker"} {
+		got, ok := envValue(getApp(t, client, name), "REDIS_HOSTPORT")
+		if !ok || got != want {
+			t.Fatalf("%s REDIS_HOSTPORT = %q (present=%v), want %q", name, got, ok, want)
 		}
 	}
-	for _, e := range web.Spec.Env {
-		if strings.Contains(e.Value, "3000") {
-			t.Fatalf("a guessed 3000 reached %s", e.Name)
+	for _, name := range []string{"redash", "redash-worker"} {
+		action := planAction(t, planActionsForTest(ctx, t, service, manifest), name)
+		if action.Operation != BlueprintPlanNoop {
+			t.Fatalf("re-plan of %s = %+v, want noop", name, action)
 		}
-	}
-	if raw := web.Annotations[serviceRefsAnnotation]; !strings.Contains(raw, `"key":"API_HOSTPORT"`) || !strings.Contains(raw, `"key":"API_PORT"`) || strings.Contains(raw, "API_HOST\"") {
-		t.Fatalf("recorded refs = %s, want the two port-carrying references only", raw)
-	}
-	before := web.ResourceVersion
-	if _, err := service.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
-		t.Fatal(err)
-	}
-	if after := getApp(t, client, "web"); after.ResourceVersion != before {
-		t.Fatalf("an unchanged sync rewrote the consumer: %s -> %s", before, after.ResourceVersion)
 	}
 }
 
@@ -241,21 +324,54 @@ func imageTarget(name string) *appv1alpha1.App {
 	return a
 }
 
-// A pending image-port target writes nothing; its first discovered network
-// fills both variables in one patch that opens one config_change deploy.
-func TestServiceRefPropagatorWaitsForDiscoveryThenWritesOnce(t *testing.T) {
+// w6/188: a consumer starts with Render's default 10000 on first apply. While
+// the target is pending or only has an unpromoted first-deploy ImageNetwork
+// candidate (e.g. FROM redis:6-alpine EXPOSE 6379 before unbound-primary
+// detection finds redis.conf's port 10000), the propagator writes nothing. Once
+// ServingNetwork is promoted, a port matching 10000 opens no deploy and a
+// different serving port updates both variables in one config_change deploy.
+func TestServiceRefPropagatorWaitsForPromotionThenWritesOnce(t *testing.T) {
 	ctx := context.Background()
 	target := imageTarget("api")
-	p, cl, st := propagatorFixture(t, target)
+	p, cl, st := propagatorFixture(t, target,
+		appv1alpha1.EnvVar{Name: "API_HOSTPORT", Value: "api:10000"},
+		appv1alpha1.EnvVar{Name: "API_PORT", Value: "10000"})
 	if err := p.tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if web := getApp(t, cl, "web"); len(web.Spec.Env) != 0 || len(st.deployCalls) != 0 {
-		t.Fatalf("pending target wrote %+v / %d deploys", web.Spec.Env, len(st.deployCalls))
+	if len(st.deployCalls) != 0 {
+		t.Fatalf("pending target opened %d deploys", len(st.deployCalls))
 	}
-	discovered := getApp(t, cl, "api")
-	discovered.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "i", Revision: "r1", PrimaryPort: 8123, Ports: []int32{8123, 9000}}
-	if err := cl.Update(ctx, discovered); err != nil {
+	// Unpromoted EXPOSE candidate must not flap the consumer off 10000.
+	candidate := getApp(t, cl, "api")
+	candidate.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "i", Revision: "r1", PrimaryPort: 6379, Ports: []int32{6379}}
+	if err := cl.Update(ctx, candidate); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if hp, _ := envValue(getApp(t, cl, "web"), "API_HOSTPORT"); hp != "api:10000" || len(st.deployCalls) != 0 {
+		t.Fatalf("unpromoted candidate rewrote consumer: API_HOSTPORT=%q deploys=%d", hp, len(st.deployCalls))
+	}
+	// Promoting on 10000 (the redash-redis case) opens zero deploys.
+	servedDefault := getApp(t, cl, "api")
+	servedDefault.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "i", Revision: "r1", PrimaryPort: 10000, Ports: []int32{6379, 10000}}
+	servedDefault.Status.ServingNetwork = servedDefault.Status.ImageNetwork.DeepCopy()
+	if err := cl.Update(ctx, servedDefault); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if hp, _ := envValue(getApp(t, cl, "web"), "API_HOSTPORT"); hp != "api:10000" || len(st.deployCalls) != 0 {
+		t.Fatalf("promoting on default 10000 rewrote consumer: API_HOSTPORT=%q deploys=%d", hp, len(st.deployCalls))
+	}
+	// Promoting on a non-default port (e.g. ClickHouse 8123) updates once.
+	promoted := getApp(t, cl, "api")
+	promoted.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "i2", Revision: "r2", PrimaryPort: 8123, Ports: []int32{8123, 9000}}
+	promoted.Status.ServingNetwork = promoted.Status.ImageNetwork.DeepCopy()
+	if err := cl.Update(ctx, promoted); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // a second tick finds nothing to do

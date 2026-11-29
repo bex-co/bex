@@ -62,8 +62,9 @@ type serviceRefRecord struct {
 	Property string `json:"property"`
 }
 
-// env is the variable the record resolves to against target, and whether the
-// target's port is known yet.
+// env is the variable the record resolves to against target (using target's
+// promoted serving port, configured port, or Render's default 10000 while
+// unpromoted, w6/188).
 func (r serviceRefRecord) env(target *appv1alpha1.App) (appv1alpha1.EnvVar, bool) {
 	// Recorded references carry a port; platform copies never are recorded.
 	return hostRef{key: r.Key, property: r.Property}.env(target, "")

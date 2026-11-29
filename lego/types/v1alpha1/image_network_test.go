@@ -73,8 +73,8 @@ func TestOpenPortsFollowTheServingNetwork(t *testing.T) {
 }
 
 // ResolvedServicePort is false only while an image that chooses the port is
-// unread: ServicePort's 10000 then is Render's default, which the image may
-// replace, so a Blueprint reference waits for it (ADR089 D4, w9/104).
+// unread: ServicePort's 10000 then is Render's default, while SavedPort keeps
+// the Settings port blank until the image is read (w9/104).
 func TestResolvedServicePort(t *testing.T) {
 	private := func(mode string, port int32) App {
 		return App{Spec: AppSpec{Type: TypePrivateService, PortMode: mode, Port: port}}
