@@ -32,15 +32,15 @@ export function BlueprintSidebar({ blueprintId }: { blueprintId: string }) {
     canonicalBlueprintLinkId(blueprintId),
     { poll: false },
   );
-  // An id the caller can't see gets no nav — the layout redirects it home,
-  // and a sidebar of dead links would contradict it.
+  // An id the caller can't see gets no nav — the layout renders its not-found
+  // state, and a sidebar of dead links would contradict it. While the read
+  // loads, draw a skeleton title matching the header frame instead of the raw
+  // exs- id (w3/139).
   const showNav = loading || blueprint !== null;
+  const name = blueprint?.name ?? (loading ? null : blueprintId);
 
   return (
-    <ResourceSidebar
-      name={blueprint?.name ?? blueprintId}
-      back={BACK_TO_BLUEPRINTS}
-    >
+    <ResourceSidebar name={name} back={BACK_TO_BLUEPRINTS}>
       {showNav ? (
         <SidebarNavGroups
           groups={[...BLUEPRINT_NAV_GROUPS]}

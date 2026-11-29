@@ -7,6 +7,7 @@ import {
   SidebarContent,
   SidebarHeader,
 } from "@/common/components/ui/sidebar.tsx";
+import { Skeleton } from "@/common/components/ui/skeleton";
 import type { en } from "@/i18n";
 import { SidebarBrand } from "./sidebar-brand";
 
@@ -33,7 +34,9 @@ export function ResourceSidebar({
   back = BACK_TO_DASHBOARD,
   children,
 }: {
-  name: string;
+  /** The resource's title, or null while its read loads (draws a 20px skeleton
+   *  line matching `<p className="text-sm">` so the nav below does not shift). */
+  name: string | null;
   back?: ResourceSidebarBack;
   children: ReactNode;
 }) {
@@ -52,7 +55,17 @@ export function ResourceSidebar({
             <ChevronLeft className="size-3.5" />
             {t(back.labelKey)}
           </Link>
-          <p className="truncate text-sm font-semibold">{name}</p>
+          {name !== null ? (
+            <p className="truncate text-sm font-semibold">{name}</p>
+          ) : (
+            <div
+              aria-hidden="true"
+              data-skeleton-region="resource-sidebar-title"
+              className="flex h-5 items-center"
+            >
+              <Skeleton className="h-4 w-32 max-w-full" />
+            </div>
+          )}
         </div>
         {children}
       </SidebarContent>

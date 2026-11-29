@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -7,7 +8,10 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { SidebarProvider } from "@/common/components/ui/sidebar.tsx";
+import {
+  SidebarProvider,
+  SidebarTrigger,
+} from "@/common/components/ui/sidebar.tsx";
 import { DashboardSidebar } from "../dashboard-sidebar";
 import type { UseBlueprintResult } from "@/features/blueprints/hooks/use-blueprint";
 import type { BlueprintView } from "@/features/blueprints/types";
@@ -34,6 +38,10 @@ vi.mock("@/features/blueprints/hooks/use-blueprint", () => ({
     return blueprintState;
   },
 }));
+const viewport = vi.hoisted(() => ({ mobile: false }));
+vi.mock("@/common/hooks/use-mobile", () => ({
+  useIsMobile: () => viewport.mobile,
+}));
 vi.mock(
   "@/common/components/dashboard-layout/use-router-nav-available",
   () => ({
@@ -45,6 +53,7 @@ function renderAt(pathname: string) {
   const rootRoute = createRootRoute();
   const sidebar = () => (
     <SidebarProvider>
+      <SidebarTrigger />
       <DashboardSidebar />
     </SidebarProvider>
   );
@@ -77,6 +86,7 @@ const activeNames = () =>
     .map((link) => link.textContent);
 
 beforeEach(() => {
+  viewport.mobile = false;
   blueprintState.blueprint = {
     id: "exs-1",
     name: "platform",
@@ -142,10 +152,10 @@ describe("BlueprintSidebar (w3/m677, Render's Blueprint sidebar)", () => {
     ).toBe(true);
   });
 
-  it("draws every entry while the Blueprint loads, so nothing shifts", async () => {
+  it("draws every entry and a skeleton title (never the exs- id) while the Blueprint loads (w3/139)", async () => {
     blueprintState.blueprint = null;
     blueprintState.loading = true;
-    renderAt("/blueprints/exs-1/settings");
+    const { container } = renderAt("/blueprints/exs-1/settings");
 
     await screen.findByRole("link", { name: "Resources" });
     expect(linkNames()).toEqual([
@@ -154,18 +164,48 @@ describe("BlueprintSidebar (w3/m677, Render's Blueprint sidebar)", () => {
       "Syncs",
       "Settings",
     ]);
-    // The name waits for the read; the id stands in.
-    expect(screen.getByText("exs-1")).toBeInTheDocument();
+    // The header frame draws skeleton bars while the read is held; the sidebar
+    // title draws a matching 20px skeleton line rather than the raw exs- id.
+    expect(screen.queryByText("exs-1")).toBeNull();
+    const titleSlot = container.querySelector(
+      '[data-skeleton-region="resource-sidebar-title"]',
+    );
+    expect(titleSlot).toBeInTheDocument();
+    expect(titleSlot?.querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
   });
 
-  it("hides the Blueprint's nav (not the back link) for a Blueprint the caller can't see", async () => {
+  it("draws the skeleton title (never the exs- id) in the mobile drawer while loading (w3/139)", async () => {
+    viewport.mobile = true;
     blueprintState.blueprint = null;
-    renderAt("/blueprints/exs-1/syncs");
+    blueprintState.loading = true;
+    const user = userEvent.setup();
+    renderAt("/blueprints/exs-1/resources");
+
+    await user.click(
+      await screen.findByRole("button", { name: /toggle sidebar/i }),
+    );
+    const drawer = await screen.findByRole("dialog");
+    expect(within(drawer).getByRole("link", { name: "Resources" })).toBeInTheDocument();
+    expect(within(drawer).queryByText("exs-1")).toBeNull();
+    const titleSlot = drawer.querySelector(
+      '[data-skeleton-region="resource-sidebar-title"]',
+    );
+    expect(titleSlot).toBeInTheDocument();
+    expect(titleSlot?.querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
+  });
+
+  it("hides the Blueprint's nav (not the back link) and stops showing the skeleton for a Blueprint the caller can't see", async () => {
+    blueprintState.blueprint = null;
+    const { container } = renderAt("/blueprints/exs-1/syncs");
 
     expect(
       await screen.findByRole("link", { name: "Blueprints" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Resources" })).toBeNull();
+    expect(
+      container.querySelector('[data-skeleton-region="resource-sidebar-title"]'),
+    ).toBeNull();
+    expect(screen.getByText("exs-1")).toBeInTheDocument();
   });
 
   // As on Render, no entry depends on a permission.

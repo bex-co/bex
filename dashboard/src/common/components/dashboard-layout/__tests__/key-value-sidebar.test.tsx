@@ -130,25 +130,35 @@ describe("KeyValueSidebar (w3/m649, Render's Key Value sidebar)", () => {
     expect(activeNames()).toEqual([]);
   });
 
-  it("draws every entry while the instance loads, so nothing shifts", async () => {
+  it("draws every entry and a skeleton title (never the red- id) while the instance loads (w3/139)", async () => {
     keyValueState.keyValue = null;
     keyValueState.loading = true;
-    renderAt("/keyvalue/red-1/info");
+    const { container } = renderAt("/keyvalue/red-1/info");
 
     await screen.findByRole("link", { name: "Info" });
     expect(linkNames()).toEqual(["Dashboard", "Info", "Logs", "Metrics"]);
-    // The name waits for the read; the id stands in.
-    expect(screen.getByText("red-1")).toBeInTheDocument();
+    // The header frame draws skeleton bars while the read is held; the sidebar
+    // title draws a matching 20px skeleton line rather than the raw red- id.
+    expect(screen.queryByText("red-1")).toBeNull();
+    const titleSlot = container.querySelector(
+      '[data-skeleton-region="resource-sidebar-title"]',
+    );
+    expect(titleSlot).toBeInTheDocument();
+    expect(titleSlot?.querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
   });
 
-  it("hides the instance nav (not the back link) for an instance the caller can't see", async () => {
+  it("hides the instance nav (not the back link) and stops showing the skeleton for an instance the caller can't see", async () => {
     keyValueState.keyValue = null;
-    renderAt("/keyvalue/red-1/info");
+    const { container } = renderAt("/keyvalue/red-1/info");
 
     expect(
       await screen.findByRole("link", { name: "Dashboard" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Info" })).toBeNull();
+    expect(
+      container.querySelector('[data-skeleton-region="resource-sidebar-title"]'),
+    ).toBeNull();
+    expect(screen.getByText("red-1")).toBeInTheDocument();
   });
 
   it("leaves the create page on the workspace sidebar", async () => {

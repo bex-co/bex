@@ -17,10 +17,13 @@ import { SidebarNavGroups } from "./sidebar-nav-groups";
 export function SandboxGroupSidebar({ sandboxGroupId }: { sandboxGroupId: string }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { group, loading } = useSandboxGroup(sandboxGroupId);
-  // An id the caller can't see gets no nav: the layout redirects it home.
+  // An id the caller can't see gets no nav — the layout renders its
+  // not-found state. While the read loads, draw a skeleton title matching the
+  // header frame instead of the raw sbg- id (w3/139).
   const showNav = loading || group !== null;
+  const name = group?.name ?? (loading ? null : sandboxGroupId);
   return (
-    <ResourceSidebar name={group?.name ?? sandboxGroupId}>
+    <ResourceSidebar name={name}>
       {showNav ? (
         <SidebarNavGroups
           groups={[...SANDBOX_GROUP_NAV_GROUPS]}

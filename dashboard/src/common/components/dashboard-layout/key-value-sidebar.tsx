@@ -23,13 +23,16 @@ import { SidebarNavGroups } from "./sidebar-nav-groups";
 export function KeyValueSidebar({ keyValueId }: { keyValueId: string }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { keyValue, loading } = useKeyValue(keyValueId, { poll: false });
-  // An id the caller can't see gets no nav — the layout redirects it home,
-  // and a sidebar of dead links would contradict it.
+  // An id the caller can't see gets no nav — the layout renders its
+  // not-found state, and a sidebar of dead links would contradict it. While
+  // the read loads, draw a skeleton title matching the header frame instead of
+  // the raw red- id (w3/139).
   const showNav = loading || keyValue !== null;
+  const name = keyValue?.name ?? (loading ? null : keyValueId);
   const { denied } = useCapabilities();
 
   return (
-    <ResourceSidebar name={keyValue?.name ?? keyValueId}>
+    <ResourceSidebar name={name}>
       {showNav ? (
         <SidebarNavGroups
           groups={keyValueNavGroups({

@@ -147,10 +147,10 @@ describe("DatabaseSidebar (w3/m641, Render's Postgres sidebar)", () => {
     expect(activeNames()).toEqual([open]);
   });
 
-  it("draws every entry while the database loads, so nothing shifts", async () => {
+  it("draws every entry and a skeleton title (never the dpg- id) while the database loads (w3/139)", async () => {
     databaseState.database = null;
     databaseState.loading = true;
-    renderAt("/databases/dpg-1/info");
+    const { container } = renderAt("/databases/dpg-1/info");
 
     await screen.findByRole("link", { name: "Info" });
     expect(linkNames()).toEqual([
@@ -162,18 +162,28 @@ describe("DatabaseSidebar (w3/m641, Render's Postgres sidebar)", () => {
       "Apps",
       "Recovery",
     ]);
-    // The name waits for the read; the id stands in.
-    expect(screen.getByText("dpg-1")).toBeInTheDocument();
+    // The header frame draws skeleton bars while the read is held; the sidebar
+    // title draws a matching 20px skeleton line rather than the raw dpg- id.
+    expect(screen.queryByText("dpg-1")).toBeNull();
+    const titleSlot = container.querySelector(
+      '[data-skeleton-region="resource-sidebar-title"]',
+    );
+    expect(titleSlot).toBeInTheDocument();
+    expect(titleSlot?.querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
   });
 
-  it("hides the database nav (not the back link) for a database the caller can't see", async () => {
+  it("hides the database nav (not the back link) and stops showing the skeleton for a database the caller can't see", async () => {
     databaseState.database = null;
-    renderAt("/databases/dpg-1/info");
+    const { container } = renderAt("/databases/dpg-1/info");
 
     expect(
       await screen.findByRole("link", { name: "Dashboard" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Info" })).toBeNull();
+    expect(
+      container.querySelector('[data-skeleton-region="resource-sidebar-title"]'),
+    ).toBeNull();
+    expect(screen.getByText("dpg-1")).toBeInTheDocument();
   });
 });
 

@@ -24,12 +24,15 @@ export function DatabaseSidebar({ databaseId }: { databaseId: string }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { database, loading } = useDatabase(databaseId, { poll: false });
   // An id the caller can't see gets no nav — the layout renders its
-  // not-found state, and a sidebar of dead links would contradict it.
+  // not-found state, and a sidebar of dead links would contradict it. While
+  // the read loads, draw a skeleton title matching the header frame instead of
+  // the raw dpg- id (w3/139).
   const showNav = loading || database !== null;
+  const name = database?.name ?? (loading ? null : databaseId);
   const { denied } = useCapabilities();
 
   return (
-    <ResourceSidebar name={database?.name ?? databaseId}>
+    <ResourceSidebar name={name}>
       {showNav ? (
         <SidebarNavGroups
           groups={databaseNavGroups({
