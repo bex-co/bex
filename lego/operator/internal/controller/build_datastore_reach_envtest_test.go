@@ -24,6 +24,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -427,3 +428,105 @@ func mergeLabels(base, extra map[string]string) map[string]string {
 	maps.Copy(out, extra)
 	return out
 }
+
+// w6/184 end to end through the real API server: a Blueprint sync creates an
+// image web service, a Postgres Database, and a KeyValue together (umami). The
+// service holds off creating its Deployment while either datastore is still
+// creating, reports ReasonDatastorePending, and rolls out once both are Ready.
+var _ = Describe("Image service waits for creating linked datastores (w6/184)", func() {
+	ctx := context.Background()
+	const (
+		name   = "srv-w6184-umami"
+		dbName = "dpg-w6184-umami"
+		kvName = "red-w6184-umami"
+		ws     = "tea-w6184w6184w6184w6184"
+	)
+	nn := types.NamespacedName{Name: name, Namespace: ws}
+
+	It("does not create the Deployment until both Postgres and KeyValue are Ready", func() {
+		_ = k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ws}})
+		db := &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Name: dbName, Namespace: ws, Labels: map[string]string{labelWorkspace: ws}},
+			Spec:       appv1alpha1.DatabaseSpec{Name: "umami-db", Plan: "basic-256mb"},
+		}
+		kv := &appv1alpha1.KeyValue{
+			ObjectMeta: metav1.ObjectMeta{Name: kvName, Namespace: ws, Labels: map[string]string{labelWorkspace: ws}},
+			Spec:       appv1alpha1.KeyValueSpec{Name: "umami-cache", Plan: "starter"},
+		}
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: name, Namespace: ws, Labels: map[string]string{labelWorkspace: ws},
+				Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"},
+			},
+			Spec: appv1alpha1.AppSpec{
+				Image: "ghcr.io/umami-software/umami:3",
+				Type:  appv1alpha1.TypeWebService,
+				Port:  3000,
+				Env: []appv1alpha1.EnvVar{
+					{Name: "DATABASE_URL", ValueFrom: &appv1alpha1.EnvVarSource{
+						SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: appv1alpha1.ApplicationSecretName(dbName), Key: "uri"}}},
+					{Name: "REDIS_URL", ValueFrom: &appv1alpha1.EnvVarSource{
+						SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: kvName, Key: "uri"}}},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, db)).To(Succeed())
+		Expect(k8sClient.Create(ctx, kv)).To(Succeed())
+		Expect(k8sClient.Create(ctx, app)).To(Succeed())
+		r := &AppReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes}
+		DeferCleanup(func() {
+			a := &appv1alpha1.App{}
+			if k8sClient.Get(ctx, nn, a) == nil {
+				_ = k8sClient.Delete(ctx, a)
+				for range 3 {
+					_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+				}
+			}
+			_ = k8sClient.Delete(ctx, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ws}})
+			_ = k8sClient.Delete(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ws}})
+			_ = k8sClient.Delete(ctx, db)
+			_ = k8sClient.Delete(ctx, kv)
+		})
+
+		reconcileN := func(n int) {
+			GinkgoHelper()
+			for range n {
+				_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+				Expect(err).NotTo(HaveOccurred())
+			}
+		}
+		depKey := client.ObjectKey{Namespace: ws, Name: name}
+
+		By("holding the image service while the Database is still creating")
+		reconcileN(3)
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, depKey, &appsv1.Deployment{}))).To(BeTrue())
+		held := &appv1alpha1.App{}
+		Expect(k8sClient.Get(ctx, nn, held)).To(Succeed())
+		Expect(held.Status.Phase).To(Equal(appv1alpha1.PhaseDeploying))
+		ready := meta.FindStatusCondition(held.Status.Conditions, appv1alpha1.ConditionReady)
+		Expect(ready).NotTo(BeNil())
+		Expect(ready.Reason).To(Equal(appv1alpha1.ReasonDatastorePending))
+		Expect(ready.Message).To(Equal("Waiting for linked database " + dbName + " to become available"))
+
+		By("still holding once Postgres is Ready while KeyValue is creating")
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(db), db)).To(Succeed())
+		db.Status.Phase = appv1alpha1.DBPhaseReady
+		db.Status.Provisioned = true
+		Expect(k8sClient.Status().Update(ctx, db)).To(Succeed())
+		reconcileN(2)
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, depKey, &appsv1.Deployment{}))).To(BeTrue())
+		Expect(k8sClient.Get(ctx, nn, held)).To(Succeed())
+		ready = meta.FindStatusCondition(held.Status.Conditions, appv1alpha1.ConditionReady)
+		Expect(ready).NotTo(BeNil())
+		Expect(ready.Reason).To(Equal(appv1alpha1.ReasonDatastorePending))
+		Expect(ready.Message).To(Equal("Waiting for linked Key Value " + kvName + " to become available"))
+
+		By("creating the Deployment once KeyValue is Ready too")
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(kv), kv)).To(Succeed())
+		kv.Status.Phase = appv1alpha1.KVPhaseReady
+		kv.Status.CredentialRevision = "rev-1"
+		Expect(k8sClient.Status().Update(ctx, kv)).To(Succeed())
+		reconcileN(2)
+		Expect(k8sClient.Get(ctx, depKey, &appsv1.Deployment{})).To(Succeed())
+	})
+})

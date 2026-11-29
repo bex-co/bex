@@ -313,7 +313,7 @@ func appBuildWait(app *appv1alpha1.App) buildWait {
 			continue
 		}
 		switch c.Reason {
-		case appv1alpha1.ReasonBuildQueued, appv1alpha1.ReasonRegistryCredsPending:
+		case appv1alpha1.ReasonBuildQueued, appv1alpha1.ReasonRegistryCredsPending, appv1alpha1.ReasonDatastorePending:
 			return buildWait{Reason: c.Reason, Message: c.Message}
 		}
 		return buildWait{}
@@ -336,6 +336,7 @@ func appBuildWait(app *appv1alpha1.App) buildWait {
 const (
 	waitLineNeutral          = "==> Waiting for platform build capacity"
 	waitLineRegistryCreds    = "==> Preparing registry credentials"
+	waitLineDatastore        = "==> Waiting for a linked datastore to become available"
 	workspaceCapMessageStart = "workspace has "
 	workspaceCapMessageEnd   = " concurrent builds active; waiting for a slot"
 )
@@ -346,13 +347,70 @@ func waitLine(w buildWait) string {
 	switch w.Reason {
 	case appv1alpha1.ReasonRegistryCredsPending:
 		return waitLineRegistryCreds
+	case appv1alpha1.ReasonDatastorePending:
+		if line, ok := datastoreWaitLine(w.Message); ok {
+			return line
+		}
+		return waitLineDatastore
 	case appv1alpha1.ReasonBuildQueued:
 		if counts, ok := workspaceCapCounts(w.Message); ok {
 			return "==> Waiting for a build slot: this workspace has " + counts + " builds running"
 		}
+		if line, ok := buildDatastoreWaitLine(w.Message); ok {
+			return line
+		}
 		return waitLineNeutral
 	}
 	return ""
+}
+
+// datastoreWaitLine recognizes the operator's allow-listed datastore wait
+// sentences for a runtime release (w6/184), validating the datastore id so
+// free-form operator text can never reach a tenant.
+func datastoreWaitLine(message string) (string, bool) {
+	code, params, ok := appv1alpha1.ParseDeployReason(message)
+	if !ok {
+		return "", false
+	}
+	switch code {
+	case appv1alpha1.DeployReasonWaitingDatabase, appv1alpha1.DeployReasonWaitingKeyValue:
+		if len(params) == 1 && isDatastoreID(params[0].Value) {
+			return "==> " + appv1alpha1.FormatDeployReason(code, params...), true
+		}
+	}
+	return "", false
+}
+
+// buildDatastoreWaitLine recognizes the operator's allow-listed datastore wait
+// sentences for a queued build (w8/m129, w6/184).
+func buildDatastoreWaitLine(message string) (string, bool) {
+	parts, remainder := appv1alpha1.ParseDeployReasonParts(message)
+	if len(parts) != 1 || remainder != "" {
+		return "", false
+	}
+	switch parts[0].Code {
+	case appv1alpha1.DeployReasonQueuedDatabase, appv1alpha1.DeployReasonQueuedKeyValue:
+		if len(parts[0].Params) == 1 && isDatastoreID(parts[0].Params[0].Value) {
+			return "==> " + parts[0].Text, true
+		}
+	case appv1alpha1.DeployReasonQueuedDatastore:
+		return "==> " + parts[0].Text, true
+	}
+	return "", false
+}
+
+// isDatastoreID restricts allow-listed datastore wait parameters to a single
+// Kubernetes resource identifier (lowercase ASCII alphanumeric and hyphens).
+func isDatastoreID(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // workspaceCapCounts recognizes the per-workspace concurrency-cap message and

@@ -998,11 +998,29 @@ const koDeploys: Record<string, TranslationEntry> = {
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_database, w5/m356): what the build waited on; params are the sentence's values",
   },
+  "deploys.reason.queued_key_value": {
+    message:
+      "빌드하기 전에 연결된 Key Value {keyvalue}을(를) 사용할 수 있을 때까지 기다리는 중입니다",
+    description:
+      "A never-started build's cause by its code (bex-api DeployReason part queued_key_value, w6/184): what the build waited on; params are the sentence's values",
+  },
   "deploys.reason.queued_datastore": {
     message:
       "빌드하기 전에 연결된 데이터 저장소의 연결 정보를 기다리는 중입니다",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_datastore, w5/m356): what the build waited on",
+  },
+  "deploys.reason.waiting_database": {
+    message:
+      "연결된 데이터베이스 {database}을(를) 사용할 수 있을 때까지 기다리는 중입니다",
+    description:
+      "A queued deploy's wait reason by its code (bex-api DeployReason waiting_database, w6/184): waiting for a linked Postgres database to finish provisioning before starting the release; params are the sentence's values",
+  },
+  "deploys.reason.waiting_key_value": {
+    message:
+      "연결된 Key Value {keyvalue}을(를) 사용할 수 있을 때까지 기다리는 중입니다",
+    description:
+      "A queued deploy's wait reason by its code (bex-api DeployReason waiting_key_value, w6/184): waiting for a linked Key Value store to finish provisioning before starting the release; params are the sentence's values",
   },
   "deploys.reason.queued_build_credential": {
     message:

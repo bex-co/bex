@@ -2072,6 +2072,12 @@ func observedDeployStatus(open Deploy, app *appv1alpha1.App, timedOut bool) stri
 		}
 	case appv1alpha1.PhaseDeploying:
 		if conditionCurrent {
+			if reason == appv1alpha1.ReasonDatastorePending {
+				if timedOut {
+					return DeployUpdateFailed
+				}
+				return DeployQueued
+			}
 			// The operator stamps Deploying when it dispatches a first release,
 			// a pass before it creates the pre-deploy Job and records the step
 			// Running. Until the step has passed, the release is in its
@@ -2414,7 +2420,12 @@ func supersededDeployStatus(open Deploy, app *appv1alpha1.App, timedOut bool) (s
 // be in, once no live evidence has moved it before the gate timeout.
 func timedOutDeployStatus(open Deploy) string {
 	switch open.Status {
-	case DeployQueued, DeployBuildInProgress:
+	case DeployQueued:
+		if open.Image != "" {
+			return DeployUpdateFailed
+		}
+		return DeployBuildFailed
+	case DeployBuildInProgress:
 		return DeployBuildFailed
 	case DeployPreDeployInProgress:
 		return DeployPreDeployFailed
@@ -2678,7 +2689,8 @@ func stallDiagnosis(reason string) bool {
 	case "HealthCheckFailing", appv1alpha1.ReasonHTTPPortDiscovery, "CrashLoopBackOff", "ImagePullBackOff",
 		"CreateContainerConfigError", "RolloutBlockedByQuota", appv1alpha1.ReasonUnschedulable,
 		appv1alpha1.ReasonContainerCreating, appv1alpha1.ReasonServedReleaseCannotStart,
-		appv1alpha1.ReasonImageRegistryRateLimited, appv1alpha1.ReasonImageRegistryUnavailable:
+		appv1alpha1.ReasonImageRegistryRateLimited, appv1alpha1.ReasonImageRegistryUnavailable,
+		appv1alpha1.ReasonDatastorePending:
 		return true
 	}
 	return false
@@ -2738,7 +2750,8 @@ func concreteContainerFailure(reason string) bool {
 // corresponding deploy row carries the actionable failure reason.
 func preRuntimeFailure(reason string) bool {
 	switch reason {
-	case "ProtectedSecretReference", "PerAppRegistryCredsFailed", "RegistryPullSecretFailed":
+	case "ProtectedSecretReference", "PerAppRegistryCredsFailed", "RegistryPullSecretFailed",
+		appv1alpha1.ReasonDatastorePending:
 		return true
 	}
 	return false

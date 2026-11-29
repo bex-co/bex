@@ -61,8 +61,12 @@ type buildEnvRef struct{ env, secret, key string }
 // buildEnvRefs lists the App's Secret-sourced variables in spec order, so a
 // later duplicate wins as it does in a Kubernetes container's env.
 func buildEnvRefs(app *appv1alpha1.App) []buildEnvRef {
+	return envRefs(app.Spec.Env)
+}
+
+func envRefs(env []appv1alpha1.EnvVar) []buildEnvRef {
 	var out []buildEnvRef
-	for _, e := range app.Spec.Env {
+	for _, e := range env {
 		if e.Name == "" || e.Name == portEnvName || e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil {
 			continue
 		}
@@ -104,30 +108,121 @@ func (r *AppReconciler) readBuildEnvRefs(ctx context.Context, app *appv1alpha1.A
 	return out, nil
 }
 
-// buildDatabasePending names a linked Postgres that is still being created, so
-// the build waits for it instead of running `migrate` against a server that is
-// not accepting connections yet. A fromDatabase Secret is "<db>-app",
-// "<db>-default-app" (w5/m265) or "<db>-pooler-app"; a Secret that names no
-// Database (a Key Value, a hand-written reference) never holds the build.
-func (r *AppReconciler) buildDatabasePending(ctx context.Context, app *appv1alpha1.App, refs []buildEnvRef) (string, error) {
+type pendingDatastoreKind int
+
+const (
+	pendingDatastoreNone pendingDatastoreKind = iota
+	pendingDatastoreDatabase
+	pendingDatastoreKeyValue
+)
+
+// pendingDatastore identifies a linked Database or KeyValue that is still
+// completing its initial creation.
+type pendingDatastore struct {
+	kind pendingDatastoreKind
+	name string
+}
+
+func (p pendingDatastore) buildWaitMessage() string {
+	switch p.kind {
+	case pendingDatastoreDatabase:
+		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedDatabase,
+			appv1alpha1.DeployReasonParam{Name: "database", Value: p.name})
+	case pendingDatastoreKeyValue:
+		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedKeyValue,
+			appv1alpha1.DeployReasonParam{Name: "keyvalue", Value: p.name})
+	default:
+		return ""
+	}
+}
+
+func (p pendingDatastore) deployWaitMessage() string {
+	switch p.kind {
+	case pendingDatastoreDatabase:
+		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonWaitingDatabase,
+			appv1alpha1.DeployReasonParam{Name: "database", Value: p.name})
+	case pendingDatastoreKeyValue:
+		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonWaitingKeyValue,
+			appv1alpha1.DeployReasonParam{Name: "keyvalue", Value: p.name})
+	default:
+		return ""
+	}
+}
+
+// databaseCreating reports a Database still in its initial creation (never
+// Ready yet). An already-provisioned database undergoing a restart or upgrade,
+// a suspended database, or a failed database never holds a deploy.
+func databaseCreating(db *appv1alpha1.Database) bool {
+	if db.Spec.Suspended || db.Status.Provisioned {
+		return false
+	}
+	switch db.Status.Phase {
+	case "", appv1alpha1.DBPhasePending, appv1alpha1.DBPhaseProvisioning:
+		return true
+	}
+	return false
+}
+
+// keyValueCreating reports a KeyValue still in its initial creation (never
+// Ready yet; CredentialRevision is stamped on first Ready).
+func keyValueCreating(kv *appv1alpha1.KeyValue) bool {
+	if kv.Spec.Suspended || kv.Status.CredentialRevision != "" {
+		return false
+	}
+	switch kv.Status.Phase {
+	case "", appv1alpha1.KVPhasePending, appv1alpha1.KVPhaseProvisioning:
+		return true
+	}
+	return false
+}
+
+// datastorePending names a linked Postgres Database or KeyValue in namespace
+// that is still being created, so a build (w8/m129) or runtime release
+// (w6/184) waits for it instead of failing migrations or startup connections
+// against a datastore that is not accepting connections yet. A fromDatabase
+// Secret is "<db>-app", "<db>-default-app" (w5/m265) or "<db>-pooler-app"; a
+// Key Value fromService Secret is "<kv>". A Secret that names no creating
+// Database or KeyValue never holds the deploy.
+func (r *AppReconciler) datastorePending(ctx context.Context, namespace string, refs []buildEnvRef) (pendingDatastore, error) {
+	seen := make(map[string]struct{}, len(refs))
 	for _, ref := range refs {
-		name, ok := appv1alpha1.DatabaseIDFromSecretName(ref.secret)
-		if !ok {
+		if _, dup := seen[ref.secret]; dup {
 			continue
 		}
-		var db appv1alpha1.Database
-		if err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, &db); err != nil {
-			if apierrors.IsNotFound(err) {
+		seen[ref.secret] = struct{}{}
+		if name, ok := appv1alpha1.DatabaseIDFromSecretName(ref.secret); ok {
+			var db appv1alpha1.Database
+			err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &db)
+			if err == nil {
+				if databaseCreating(&db) {
+					return pendingDatastore{kind: pendingDatastoreDatabase, name: name}, nil
+				}
 				continue
 			}
-			return "", err
+			if !apierrors.IsNotFound(err) {
+				return pendingDatastore{}, err
+			}
 		}
-		switch db.Status.Phase {
-		case "", appv1alpha1.DBPhasePending, appv1alpha1.DBPhaseProvisioning:
-			return name, nil
+		var kv appv1alpha1.KeyValue
+		err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: ref.secret}, &kv)
+		if err == nil {
+			if keyValueCreating(&kv) {
+				return pendingDatastore{kind: pendingDatastoreKeyValue, name: ref.secret}, nil
+			}
+			continue
+		}
+		if !apierrors.IsNotFound(err) {
+			return pendingDatastore{}, err
 		}
 	}
-	return "", nil
+	return pendingDatastore{}, nil
+}
+
+// buildDatabasePending names a linked Postgres or KeyValue that is still being
+// created (kept as a narrow entry point for existing unit tests).
+func (r *AppReconciler) buildDatabasePending(ctx context.Context, app *appv1alpha1.App, refs []buildEnvRef) (string, error) {
+	pending, err := r.datastorePending(ctx, app.Namespace, refs)
+	return pending.name, err
 }
 
 // buildReachPorts are the datastore ports a build may open: Postgres (and its

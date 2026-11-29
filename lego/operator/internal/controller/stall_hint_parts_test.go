@@ -201,6 +201,11 @@ func TestStallHintsAndQueuedCausesAreTemplated(t *testing.T) {
 			want:  "Waiting for linked database dpg-abc to become available before building",
 			codes: []string{appv1alpha1.DeployReasonQueuedDatabase},
 		},
+		"a linked key value": {
+			got:   appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedKeyValue, appv1alpha1.DeployReasonParam{Name: "keyvalue", Value: "red-abc"}),
+			want:  "Waiting for linked Key Value red-abc to become available before building",
+			codes: []string{appv1alpha1.DeployReasonQueuedKeyValue},
+		},
 		"a linked datastore": {
 			got:   appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedDatastore),
 			want:  "Waiting for a linked datastore's connection details before building",

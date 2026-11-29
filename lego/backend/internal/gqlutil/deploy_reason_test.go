@@ -183,6 +183,7 @@ func TestDeployReasonsRoundTrip(t *testing.T) {
 		{Name: "detail", Value: "0/7 nodes are available: 7 Insufficient cpu"},
 		{Name: "hint", Value: " No open port was detected on the instance."},
 		{Name: "host", Value: "ghcr.io"}, {Name: "image", Value: "ghcr.io/acme/web:v1"},
+		{Name: "keyvalue", Value: "red-d1a2b3c4d5e6f7g8h9i0"},
 		{Name: "kind", Value: "readiness"}, {Name: "limit", Value: "3"}, {Name: "memory", Value: "512Mi"}, {Name: "minutes", Value: "10"},
 		{Name: "noun", Value: "workspace"}, {Name: "path", Value: "/healthz"},
 		{Name: "port", Value: "8080"}, {Name: "ports", Value: "80, 9000, 9009"}, {Name: "previous", Value: "3000"},

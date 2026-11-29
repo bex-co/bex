@@ -134,6 +134,14 @@ func TestQueuedWaitCopyNeverLeaksAnotherTenantsActivity(t *testing.T) {
 		{"empty message", appv1alpha1.ReasonBuildQueued, "", waitLineNeutral},
 		{"registry credentials", appv1alpha1.ReasonRegistryCredsPending, "Waiting for the registry to accept this app's build credential",
 			waitLineRegistryCreds},
+		{"queued database before build", appv1alpha1.ReasonBuildQueued, "Waiting for linked database dpg-umami to become available before building",
+			"==> Waiting for linked database dpg-umami to become available before building"},
+		{"queued key value before build", appv1alpha1.ReasonBuildQueued, "Waiting for linked Key Value red-umami to become available before building",
+			"==> Waiting for linked Key Value red-umami to become available before building"},
+		{"queued datastore secret before build", appv1alpha1.ReasonBuildQueued, "Waiting for a linked datastore's connection details before building",
+			"==> Waiting for a linked datastore's connection details before building"},
+		{"forged database id before build", appv1alpha1.ReasonBuildQueued, "Waiting for linked database ../secret to become available before building",
+			waitLineNeutral},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := queuedWaitService(t, waitingApp("web", tc.reason, tc.message))
@@ -478,5 +486,66 @@ func TestOpenDeployIsNotAccusedOfSkippingItsBuild(t *testing.T) {
 	want := []string{"==> Build queued", "==> Building from https://github.com/x/y.git@abc1234"}
 	if got := buildNarration(t, svc, "web"); !slices.Equal(got, want) {
 		t.Fatalf("in-flight narration = %v, want %v", got, want)
+	}
+}
+
+// w6/184: an image service queued while a linked Database or Key Value finishes
+// provisioning narrates what it waited for in its deploy log, and falls back to
+// a neutral line if the operator writes an unrecognised message.
+func TestQueuedImageDeployNarratesDatastoreWait(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message string
+		want    string
+	}{
+		{
+			name:    "linked database",
+			message: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonWaitingDatabase, appv1alpha1.DeployReasonParam{Name: "database", Value: "dpg-umami"}),
+			want:    "==> Waiting for linked database dpg-umami to become available",
+		},
+		{
+			name:    "linked key value",
+			message: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonWaitingKeyValue, appv1alpha1.DeployReasonParam{Name: "keyvalue", Value: "red-umami"}),
+			want:    "==> Waiting for linked Key Value red-umami to become available",
+		},
+		{
+			name:    "forged message falls back to neutral datastore line",
+			message: "Waiting for linked database tea-other/secret to become available",
+			want:    waitLineDatastore,
+		},
+		{
+			name:    "free-form operator message falls back to neutral datastore line",
+			message: "node-3 is busy",
+			want:    waitLineDatastore,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := sampleApp("umami")
+			app.Spec.Image = "ghcr.io/umami-software/umami:3"
+			app.Status.Phase = appv1alpha1.PhaseDeploying
+			app.Status.Conditions = []metav1.Condition{{
+				Type:               appv1alpha1.ConditionReady,
+				Status:             metav1.ConditionFalse,
+				Reason:             appv1alpha1.ReasonDatastorePending,
+				Message:            tc.message,
+				ObservedGeneration: app.Generation,
+				LastTransitionTime: metav1.NewTime(time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)),
+			}}
+			svc := newService(nil, app)
+			svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
+			svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
+				return []DeployProgress{{
+					ID:        "dep-umami-1",
+					Status:    "queued",
+					Image:     app.Spec.Image,
+					CreatedAt: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC),
+				}}, nil
+			}
+			got := buildNarration(t, svc, "umami")
+			want := []string{"==> Deploy queued", tc.want}
+			if !slices.Equal(got, want) {
+				t.Fatalf("narration = %v, want %v", got, want)
+			}
+		})
 	}
 }

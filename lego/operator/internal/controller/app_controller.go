@@ -1996,12 +1996,12 @@ func (r *AppReconciler) prepareSourceBuildEnv(ctx context.Context, app *appv1alp
 		// datastore credentials and no build reach either.
 		return projected, buildInputs{}, "", r.reconcileBuildReach(ctx, app, buildNs, false)
 	}
-	db, err := r.buildDatabasePending(ctx, app, buildEnvRefs(app))
+	pending, err := r.datastorePending(ctx, app.Namespace, buildEnvRefs(app))
 	if err != nil {
-		return nil, buildInputs{}, "", fmt.Errorf("checking linked databases: %w", err)
+		return nil, buildInputs{}, "", fmt.Errorf("checking linked datastores: %w", err)
 	}
-	if db != "" {
-		return nil, buildInputs{}, appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedDatabase, appv1alpha1.DeployReasonParam{Name: "database", Value: db}), nil
+	if pending.kind != pendingDatastoreNone {
+		return nil, buildInputs{}, pending.buildWaitMessage(), nil
 	}
 	// Native builds and Dockerfile builds (including "auto", which builds the
 	// repo's Dockerfile) both receive the merged env and secret files: a
@@ -3080,8 +3080,8 @@ func (r *AppReconciler) reconcileKubernetes(ctx context.Context, app *appv1alpha
 
 func (r *AppReconciler) reconcileKubernetesRuntime(ctx context.Context, app *appv1alpha1.App, image string, port int) (ctrl.Result, error) {
 	r.routeFirstDeploy(ctx, app)
-	if res, halted := r.deployRegistryGate(ctx, app, image); halted {
-		return res, nil
+	if res, halted, err := r.deployPreDispatchGates(ctx, app, image); halted {
+		return res, err
 	}
 
 	if err := r.convergeSharedChildren(ctx, app, port); err != nil {
@@ -3326,6 +3326,19 @@ func (r *AppReconciler) planReplicas(ctx context.Context, app *appv1alpha1.App, 
 	}, ctrl.Result{}, false, nil
 }
 
+// deployPreDispatchGates runs the gates that must pass before a release creates
+// or rolls any workload: pull-credential activation on the internal registry
+// and initial provisioning of any linked Database or KeyValue (w6/184).
+func (r *AppReconciler) deployPreDispatchGates(ctx context.Context, app *appv1alpha1.App, image string) (ctrl.Result, bool, error) {
+	if res, halted := r.deployRegistryGate(ctx, app, image); halted {
+		return res, true, nil
+	}
+	if res, halted, err := r.deployDatastoreGate(ctx, app); halted || err != nil {
+		return res, true, err
+	}
+	return ctrl.Result{}, false, nil
+}
+
 // deployRegistryGate holds a rollout until zot accepts this App's pull
 // credential (w9/m43): a credential write activates only once zot hot-reloads
 // the projected Secrets (see registry/verify.go), so before rolling any workload (Deployment, CronJob,
@@ -3338,6 +3351,43 @@ func (r *AppReconciler) deployRegistryGate(ctx context.Context, app *appv1alpha1
 	return r.awaitRegistryCredActive(ctx, app, appv1alpha1.PhaseDeploying,
 		"registry credential probe failed; requeueing",
 		appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedPullCred))
+}
+
+// deployDatastoreWaitRequeue paces a release waiting for a creating linked
+// Postgres Database or KeyValue (w6/184). Reads hit the local informer cache.
+const deployDatastoreWaitRequeue = 5 * time.Second
+
+// deployDatastoreGate holds a release before pre-deploy and workload dispatch
+// while a linked Postgres Database or KeyValue created alongside it is still
+// provisioning (w6/184). Source builds wait before building
+// (prepareSourceBuildEnv), but prebuilt image services skip the build plane
+// and would otherwise start pods and fail startup migrations while the
+// datastore is still creating.
+func (r *AppReconciler) deployDatastoreGate(ctx context.Context, app *appv1alpha1.App) (ctrl.Result, bool, error) {
+	if app.Spec.Suspended || app.Spec.Type == appv1alpha1.TypeStaticSite {
+		return ctrl.Result{}, false, nil
+	}
+	if releaseHasServed(app) && !newerReleaseUnserved(app) {
+		return ctrl.Result{}, false, nil
+	}
+	if failedFirstRelease(app) || failedRolloutOverServed(app) || preDeployFailedFor(app, releaseGeneration(app)) {
+		return ctrl.Result{}, false, nil
+	}
+	pending, err := r.datastorePending(ctx, app.Namespace, envRefs(releaseRuntimeSpec(app).Env))
+	if err != nil {
+		return ctrl.Result{}, false, fmt.Errorf("checking linked datastores: %w", err)
+	}
+	if pending.kind == pendingDatastoreNone {
+		return ctrl.Result{}, false, nil
+	}
+	r.setPhaseWith(ctx, app, appv1alpha1.PhaseDeploying, appv1alpha1.ReasonDatastorePending, pending.deployWaitMessage(), false)
+	wait := ctrl.Result{RequeueAfter: deployDatastoreWaitRequeue}
+	if releaseHasServed(app) {
+		if held, res, holdErr := r.holdServingRelease(ctx, app, wait, true); held {
+			return res, true, holdErr
+		}
+	}
+	return wait, true, nil
 }
 
 // rolloutPending reports whether something is actually rolling out. A settled

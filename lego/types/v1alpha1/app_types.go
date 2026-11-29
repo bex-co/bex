@@ -512,6 +512,11 @@ const (
 	// deploy's stall reason, so the wait is never silent (w4/m243 t013).
 	ReasonImageRegistryRateLimited = "ImageRegistryRateLimited"
 	ReasonImageRegistryUnavailable = "ImageRegistryUnavailable"
+	// ReasonDatastorePending holds a deploy before pre-deploy and workload
+	// dispatch while a linked Database or KeyValue created alongside it is
+	// still provisioning (w6/184). bex-api projects it as queued and narrates
+	// what the deploy waited for in its deploy log.
+	ReasonDatastorePending = "DatastorePending"
 	// ReasonImagePullFailed names a deploy the registry refused before any pod
 	// was dispatched: the image or tag does not exist (404), or it will not be
 	// served without a valid credential (401/403). Render reports each as an

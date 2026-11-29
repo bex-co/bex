@@ -1021,11 +1021,27 @@ const deDeploys: Record<string, TranslationEntry> = {
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_database, w5/m356): what the build waited on; params are the sentence's values",
   },
+  "deploys.reason.queued_key_value": {
+    message:
+      "Warten, bis der verknüpfte Key Value {keyvalue} verfügbar ist, bevor der Build startet",
+    description:
+      "A never-started build's cause by its code (bex-api DeployReason part queued_key_value, w6/184): what the build waited on; params are the sentence's values",
+  },
   "deploys.reason.queued_datastore": {
     message:
       "Warten auf die Verbindungsdetails eines verknüpften Datastores, bevor der Build startet",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_datastore, w5/m356): what the build waited on",
+  },
+  "deploys.reason.waiting_database": {
+    message: "Warten, bis die verknüpfte Datenbank {database} verfügbar ist",
+    description:
+      "A queued deploy's wait reason by its code (bex-api DeployReason waiting_database, w6/184): waiting for a linked Postgres database to finish provisioning before starting the release; params are the sentence's values",
+  },
+  "deploys.reason.waiting_key_value": {
+    message: "Warten, bis der verknüpfte Key Value {keyvalue} verfügbar ist",
+    description:
+      "A queued deploy's wait reason by its code (bex-api DeployReason waiting_key_value, w6/184): waiting for a linked Key Value store to finish provisioning before starting the release; params are the sentence's values",
   },
   "deploys.reason.queued_build_credential": {
     message:

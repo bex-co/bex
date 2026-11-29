@@ -1005,10 +1005,28 @@ const jaDeploys: Record<string, TranslationEntry> = {
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_database, w5/m356): what the build waited on; params are the sentence's values",
   },
+  "deploys.reason.queued_key_value": {
+    message:
+      "ビルド前に、リンクされた Key Value {keyvalue} が利用可能になるのを待機しています",
+    description:
+      "A never-started build's cause by its code (bex-api DeployReason part queued_key_value, w6/184): what the build waited on; params are the sentence's values",
+  },
   "deploys.reason.queued_datastore": {
     message: "ビルド前に、リンクされたデータストアの接続情報を待機しています",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_datastore, w5/m356): what the build waited on",
+  },
+  "deploys.reason.waiting_database": {
+    message:
+      "リンクされたデータベース {database} が利用可能になるのを待機しています",
+    description:
+      "A queued deploy's wait reason by its code (bex-api DeployReason waiting_database, w6/184): waiting for a linked Postgres database to finish provisioning before starting the release; params are the sentence's values",
+  },
+  "deploys.reason.waiting_key_value": {
+    message:
+      "リンクされた Key Value {keyvalue} が利用可能になるのを待機しています",
+    description:
+      "A queued deploy's wait reason by its code (bex-api DeployReason waiting_key_value, w6/184): waiting for a linked Key Value store to finish provisioning before starting the release; params are the sentence's values",
   },
   "deploys.reason.queued_build_credential": {
     message:
