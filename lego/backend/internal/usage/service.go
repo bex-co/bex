@@ -2035,8 +2035,10 @@ func includedUsage(rows []store.UsageSummaryRow, kind string, included pricing.I
 	return IncludedUsage{Used: float64(total) / per, Included: float64(included[kind]) / per}
 }
 
-// freeInstanceHours sums the Free service instance-seconds in rows against the
-// allowance, the same measure the freehours sweeper enforces.
+// freeInstanceHours sums the Free service run-seconds in rows against the
+// allowance, the same measure the freehours sweeper enforces: a free cron job
+// meters into cron_instance_seconds from pricing.Default.CronBilledFrom
+// (w4/m715), so both run-time kinds count, once each.
 func (s *Service) freeInstanceHours(rows []store.UsageSummaryRow) FreeInstanceHours {
 	included := s.FreeInstanceHours
 	if included <= 0 {
@@ -2044,7 +2046,8 @@ func (s *Service) freeInstanceHours(rows []store.UsageSummaryRow) FreeInstanceHo
 	}
 	var seconds int64
 	for _, r := range rows {
-		if r.Kind == store.UsageKindInstanceSeconds && r.Tier == "free" && store.NormalizeResourceKind(r.ResourceKind) == store.ResourceKindService {
+		if (r.Kind == store.UsageKindInstanceSeconds || r.Kind == store.UsageKindCronInstanceSeconds) &&
+			r.Tier == "free" && store.NormalizeResourceKind(r.ResourceKind) == store.ResourceKindService {
 			seconds += r.Total
 		}
 	}
