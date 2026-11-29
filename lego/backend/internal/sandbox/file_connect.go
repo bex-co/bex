@@ -146,6 +146,11 @@ func (s *Service) authorizeFileTarget(ctx context.Context, verb string, req File
 		if err := s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, agentsession.SessionObject(session)); err != nil {
 			return "", osSandbox{}, err
 		}
+		// w31/168: as in authorizeExecTarget, a bex API key moving files in
+		// or out of a session-bound sandbox additionally needs agents.manage.
+		if err := s.RequireKeyGrant(ctx, core.KeyAgentsManage); err != nil {
+			return "", osSandbox{}, err
+		}
 	}
 	// A file transfer is activity and wakes a suspended sandbox, as on Render.
 	if endedLive(raw) {

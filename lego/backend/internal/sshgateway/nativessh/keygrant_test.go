@@ -122,6 +122,9 @@ func TestNativeSSHKeyOwnedSessionSurvivesAWideningAndAnUnrelatedChange(t *testin
 
 // The action follows the target: a key that may run jobs on services but not
 // commands in sandboxes reaches a service and not an agent session's sandbox.
+// An agent session's sandbox additionally needs agents.manage (w31/168): a
+// Sandbox-execution-only key is refused there, as a key without either grant
+// is. Dropping agents.manage ends the admitted connection's channels.
 func TestNativeSSHKeyOwnerIsRefusedATargetItsGrantDoesNotCover(t *testing.T) {
 	clientSigner := signer(t)
 	grants := &gatewaytest.KeyGrants{}
@@ -133,13 +136,18 @@ func TestNativeSSHKeyOwnerIsRefusedATargetItsGrantDoesNotCover(t *testing.T) {
 		t.Fatal("a key without Sandbox execution reached an agent session's sandbox")
 	}
 	grants.Set("key-1", "services:read_write", "sandbox_execution:execute")
+	if client, err := dialGateway(addr, "ags-abcdeabcdeabcdeabcde", clientSigner); err == nil {
+		client.Close()
+		t.Fatal("a key without agents.manage reached an agent session's sandbox")
+	}
+	grants.Set("key-1", "services:read_write", "sandbox_execution:execute", "agents:read_write")
 	client, err := dialGateway(addr, "ags-abcdeabcdeabcdeabcde", clientSigner)
 	if err != nil {
-		t.Fatalf("a key with Sandbox execution was refused: %v", err)
+		t.Fatalf("a key with Sandbox execution and agents.manage was refused: %v", err)
 	}
 	defer client.Close()
 	// A channel opened after a narrowing is refused before it runs.
-	grants.Set("key-1", "services:read_write")
+	grants.Set("key-1", "services:read_write", "sandbox_execution:execute")
 	if _, err := client.NewSession(); err == nil {
 		t.Fatal("a channel opened after the narrowing was accepted")
 	}

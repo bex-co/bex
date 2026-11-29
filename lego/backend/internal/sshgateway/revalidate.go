@@ -87,5 +87,17 @@ func (r *ExecRevalidator) RevalidateExec(ctx context.Context, claims sandboxexec
 			return err
 		}
 	}
-	return r.KeyGrants.RequireTicket(ctx, claims.Subject, claims.KeyAction)
+	if err := r.KeyGrants.RequireTicket(ctx, claims.Subject, claims.KeyAction); err != nil {
+		return err
+	}
+	// w31/168: a session-bound stream a key opened is held to agents.manage
+	// beside its ticket's action (Sandbox execution or files): narrowing the
+	// key to drop the agents grant ends it on the next tick. A person's
+	// ticket names no action and never asks.
+	if claims.AgentSessionID != "" && claims.KeyAction != "" {
+		if err := r.KeyGrants.RequireTicket(ctx, claims.Subject, string(core.KeyAgentsManage)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

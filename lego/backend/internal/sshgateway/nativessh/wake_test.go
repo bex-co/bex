@@ -488,9 +488,10 @@ func TestSSHWakeStartsNothingForWhatItMayNotWake(t *testing.T) {
 	if calls := append(g.waker.requests(), keyed.waker.requests()...); len(calls) != 0 {
 		t.Fatalf("wake requests = %+v, want none", calls)
 	}
-	// Once its grant covers the sandbox, the key's owner is asked about:
-	// bex-api holds it to its grant for starting the session.
-	grants.Set("key-1", "sandbox_execution:execute")
+	// Once its grant covers the sandbox and the session (agents.manage beside
+	// Sandbox execution, w31/168), the key's owner is asked about: bex-api
+	// holds it to its grant for starting the session.
+	grants.Set("key-1", "sandbox_execution:execute", "agents:read_write")
 	keyed.login(t, closed)
 	if calls := keyed.waker.requests(); len(calls) != 1 || calls[0].Subject != "key-1" {
 		t.Fatalf("wake requests = %+v, want one as the key", calls)

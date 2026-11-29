@@ -1011,6 +1011,17 @@ func (s *Server) reassert(ctx context.Context, subject, fingerprint, connUser st
 			}
 			return apps.SSHInstanceTarget{}, &reauthFailure{cause: causeKeyGrantCheck, err: err}
 		}
+		// w31/168: a key-owned connection to an agent session's sandbox is
+		// held to agents.manage beside its ticket action, so narrowing the
+		// key to drop the agents grant ends it on the next reauthorization.
+		if sshgateway.AgentSessionUsername(connUser) {
+			if err := s.KeyGrants.RequireTicket(lookupCtx, subject, string(core.KeyAgentsManage)); err != nil {
+				if errors.Is(err, core.ErrForbidden) {
+					return apps.SSHInstanceTarget{}, &reauthFailure{cause: causeKeyGrantDenied, definite: true, err: err}
+				}
+				return apps.SSHInstanceTarget{}, &reauthFailure{cause: causeKeyGrantCheck, err: err}
+			}
+		}
 	}
 	return target, nil
 }
@@ -1031,9 +1042,11 @@ func (s *Server) rereadKey(ctx context.Context, subject, fingerprint string) (st
 // keyOwnerAction asks, at authentication, whether the key's owner is a bex
 // API key whose grant covers a shell on the target (w9/125): Services Read &
 // write's one-off jobs on a service, as its shell ticket needs, and Sandbox
-// execution on an agent session's sandbox, as every other command run in it
-// needs. It returns the action a key owner's connection is held to, "" for a
-// person or when no gate is wired.
+// execution beside agents.manage on an agent session's sandbox — the pair
+// session wake needs, since the sandbox is credential-capable (w31/168). It
+// returns the ticket action a key owner's connection is held to (the session
+// pair is re-checked on every reauthorization), "" for a person or when no
+// gate is wired.
 func (s *Server) keyOwnerAction(ctx context.Context, subject, connUser string) (string, error) {
 	if s.KeyGrants == nil {
 		return "", nil
@@ -1041,6 +1054,9 @@ func (s *Server) keyOwnerAction(ctx context.Context, subject, connUser string) (
 	action := string(apps.ShellKeyAction)
 	if sshgateway.AgentSessionUsername(connUser) {
 		action = string(core.KeySandboxesExec)
+		if managed, err := s.KeyGrants.RequireSubject(ctx, subject, string(core.KeyAgentsManage)); err != nil || !managed {
+			return "", err
+		}
 	}
 	key, err := s.KeyGrants.RequireSubject(ctx, subject, action)
 	if err != nil || !key {
