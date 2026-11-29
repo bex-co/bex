@@ -349,7 +349,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/r/:param/logs` | `r.$` → `/keyvalue/$keyValueId/logs` | matched | w5/m39 alias; w3/m649 |
 | `/r/:param/metrics` | `r.$` → `/keyvalue/$keyValueId/metrics` | matched | w5/m39 alias; w3/m649 |
 | `/r/:param/metrics/:param` | `r.$` → `/keyvalue/$keyValueId/metrics?range=…` | matched | w5/m39 alias; w3/m649; on the window Render's period table maps the period to (w3/m707) |
-| `/r/:param/plan` | `r.$` → Info's plan card | partial | Render's full-page plan chooser: `w3/127` |
+| `/r/:param/plan` | `r.$` → `/keyvalue/$keyValueId/plan` | matched | full-page plan chooser with no sidebar entry or page heading, Cancel and confirmed change returning to `/keyvalue/$keyValueId` (`w3/127`) |
 | `/register` | `/register` → `/auth/sign-up` | matched | w1/m45; query and hash kept |
 | `/register-next` | — | n/a | Render's second variant of its sign-in pages (`auth_variant: next`), an experiment beside the classic path's row |
 | `/register/bitbucket` | — | non-goal | DO_NOT_DO: Bitbucket git-provider integration |

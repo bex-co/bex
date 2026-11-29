@@ -4981,6 +4981,20 @@ export function KeyValueInfoSkeleton() {
   );
 }
 
+/**
+ * A Key Value instance's full-page plan chooser, Render's `/r/<id>/plan`
+ * (w3/127): the plan card alone, matching KeyValuePlanPage.
+ */
+export function KeyValuePlanSkeleton() {
+  return (
+    <PendingFrame route="keyvalue-plan">
+      <Region name="plan">
+        <DatastorePlanPreview kind="keyvalue" />
+      </Region>
+    </PendingFrame>
+  );
+}
+
 type ServiceRouteSkeletonKind =
   | "cron-runs"
   | "deploy-detail"

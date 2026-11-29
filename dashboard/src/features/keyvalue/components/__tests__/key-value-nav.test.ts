@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SidebarNavGroup } from "@/common/components/dashboard-layout/sidebar-nav-groups";
 import {
   isKeyValueNavItemActive,
+  isKeyValuePlanPage,
   keyValueNavGroups,
   keyValuePageLabelKey,
 } from "../key-value-nav";
@@ -82,5 +83,16 @@ describe("the open Key Value page (w3/m649)", () => {
     expect(open("/keyvalue/red-1/logs")).toEqual(["keyvalue.navLogs"]);
     expect(open("/keyvalue/red-1/metrics")).toEqual(["keyvalue.navMetrics"]);
     expect(open("/keyvalue/red-1/plan")).toEqual([]);
+  });
+
+  it("recognizes the standalone /plan page (w3/127)", () => {
+    expect(isKeyValuePlanPage("/keyvalue/red-1/plan", "red-1")).toBe(true);
+    expect(isKeyValuePlanPage("/keyvalue/red-1/plan/", "red-1")).toBe(true);
+    expect(isKeyValuePlanPage("/keyvalue/red-1", "red-1")).toBe(false);
+    expect(isKeyValuePlanPage("/keyvalue/red-1/info", "red-1")).toBe(false);
+    expect(isKeyValuePlanPage("/keyvalue/red-2/plan", "red-1")).toBe(false);
+    expect(isKeyValuePlanPage("/keyvalue/red-1/plan/extra", "red-1")).toBe(
+      false,
+    );
   });
 });

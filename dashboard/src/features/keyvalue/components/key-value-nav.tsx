@@ -11,8 +11,8 @@ import { ChartNoAxesCombined, Info, ScrollText } from "lucide-react";
 
 // A Key Value instance's pages, as Render's sidebar lists them (w3/m649,
 // docs/render-artifacts/key-value.md § Pages): Info, then **Monitor** (Logs,
-// Metrics). Render's `/plan` is a sub-page with no entry; bex's plan picker
-// is a card on Info, and `/plan` lands there.
+// Metrics). Render's `/plan` is a full-page plan chooser with no sidebar entry
+// and no page heading (w3/127).
 //
 // One source of truth: the Key Value sidebar
 // (common/components/dashboard-layout/key-value-sidebar.tsx) draws these
@@ -89,4 +89,12 @@ export function keyValuePageLabelKey(
   keyValueId: string,
 ): SidebarNavItem["labelKey"] | null {
   return NAV.labelKey(pathname, keyValueId);
+}
+
+/** Whether `pathname` is the instance's full-page `/plan` chooser (w3/127). */
+export function isKeyValuePlanPage(
+  pathname: string,
+  keyValueId: string,
+): boolean {
+  return NAV.isOn(pathname, keyValueId, ["/plan"]);
 }

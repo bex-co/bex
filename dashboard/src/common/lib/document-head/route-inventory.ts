@@ -136,6 +136,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "build-sources_.$buildSourceId.index.tsx",
     "build-sources_.$buildSourceId.services.tsx",
     "build-sources_.$buildSourceId.settings.tsx",
+    "keyvalue.$keyValueId.plan.tsx",
     "project.$projectId._overview.environment.$environmentId.tsx",
     "project.$projectId._overview.index.tsx",
     "project.$projectId._overview.tsx",

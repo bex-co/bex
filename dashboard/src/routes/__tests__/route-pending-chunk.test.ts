@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AccountSettingsPageSkeleton,
+  KeyValuePlanSkeleton,
   WorkspaceSettingsPageSkeleton,
 } from "@/common/components/route-skeletons";
 import { DeployHistorySkeleton } from "@/features/deploys/components/deploy-history-skeleton";
@@ -28,6 +29,7 @@ import { Route as DeploysRoute } from "../services.$serviceId.deploys.index";
 import { Route as DatabaseRoute } from "../databases.$databaseId";
 import { Route as WebhookRoute } from "../webhook.$webhookId";
 import { Route as ServiceRoute } from "../services.$serviceId";
+import { Route as KeyValuePlanRoute } from "../keyvalue.$keyValueId.plan";
 import { Route as OrganizationWorkspacesRoute } from "../org.$orgId.workspaces";
 import { Route as OrganizationMembersRoute } from "../org.$orgId.members";
 import { Route as OrganizationSettingsRoute } from "../org.$orgId.settings";
@@ -75,6 +77,7 @@ describe("route pending components and code splitting (w3/066)", () => {
       WorkspaceSettingsPageSkeleton,
     ],
     ["/settings", AccountSettingsRoute, AccountSettingsPageSkeleton],
+    ["/keyvalue/$keyValueId/plan", KeyValuePlanRoute, KeyValuePlanSkeleton],
     ["/services/$serviceId/deploys/", DeploysRoute, DeployHistorySkeleton],
     // w7/m464: the org pages' skeletons live in a skeleton-only module.
     [

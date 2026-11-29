@@ -32,11 +32,18 @@ import { isPlanDowngrade } from "@/features/keyvalue/lib/plan-downgrade";
 export interface KeyValuePlanSectionProps {
   keyValue: KeyValueView;
   onChanged: () => void;
+  /**
+   * Standalone `/plan` page exit (w3/127): Cancel leaves the chooser instead of
+   * resetting the selection in place, and stays enabled whenever no save is in
+   * flight.
+   */
+  onCancel?: () => void;
 }
 
 export function KeyValuePlanSection({
   keyValue,
   onChanged,
+  onCancel,
 }: KeyValuePlanSectionProps) {
   const { t } = useTranslations();
   const { denied: createDenied, reason: createReason } =
@@ -129,8 +136,8 @@ export function KeyValuePlanSection({
         <div className="flex justify-end gap-2 border-t pt-4">
           <Button
             variant="outline"
-            onClick={() => setSelected(currentPlan)}
-            disabled={!canSave || busy || createDenied}
+            onClick={() => (onCancel ? onCancel() : setSelected(currentPlan))}
+            disabled={onCancel ? busy : !canSave || busy || createDenied}
           >
             {t("keyvalue.planPickerCancel")}
           </Button>

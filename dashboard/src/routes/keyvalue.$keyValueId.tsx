@@ -10,6 +10,7 @@ import {
   DatastoreLogsSkeleton,
   DatastoreMetricsSkeleton,
   KeyValueInfoSkeleton,
+  KeyValuePlanSkeleton,
 } from "@/common/components/route-skeletons";
 import {
   ResourceStatePage,
@@ -28,7 +29,10 @@ import {
   KeyValuePlanBadge,
 } from "@/features/keyvalue/components/key-value-header";
 import { DatastoreHeaderActionsSkeleton } from "@/common/components/datastore-connect-menu";
-import { keyValuePageLabelKey } from "@/features/keyvalue/components/key-value-nav";
+import {
+  isKeyValuePlanPage,
+  keyValuePageLabelKey,
+} from "@/features/keyvalue/components/key-value-nav";
 import { KeyValueDetailProvider } from "@/features/keyvalue/lib/key-value-detail";
 import { KEY_VALUE_HASH_ALIASES } from "@/features/keyvalue/lib/key-value-pages";
 import { KeyValueDocument } from "@/graphql/definitions";
@@ -194,7 +198,10 @@ function KeyValueDetailLayout({
                 <Outlet />
               </KeyValueDetailProvider>
             ) : (
-              <KeyValuePageSkeleton labelKey={pageLabelKey} />
+              <KeyValuePageSkeleton
+                labelKey={pageLabelKey}
+                planPage={isKeyValuePlanPage(pathname, keyValueId)}
+              />
             )}
           </div>
         </PageScroll>
@@ -209,9 +216,15 @@ function KeyValueDetailLayout({
  */
 function KeyValuePageSkeleton({
   labelKey,
+  planPage,
 }: {
   labelKey: ReturnType<typeof keyValuePageLabelKey>;
+  /** The full-page `/plan` chooser, which has no sidebar entry (w3/127). */
+  planPage: boolean;
 }) {
+  if (planPage) {
+    return <KeyValuePlanSkeleton />;
+  }
   switch (labelKey) {
     case "keyvalue.navLogs":
       return <DatastoreLogsSkeleton />;

@@ -6,6 +6,7 @@ import { Route as IndexRoute } from "../keyvalue.$keyValueId.index";
 import { Route as InfoRoute } from "../keyvalue.$keyValueId.info";
 import { Route as LogsRoute } from "../keyvalue.$keyValueId.logs";
 import { Route as MetricsRoute } from "../keyvalue.$keyValueId.metrics";
+import { Route as PlanRoute } from "../keyvalue.$keyValueId.plan";
 import {
   datastoreHeaderGeometry as headerGeometry,
   renderDatastorePendingFrame,
@@ -113,6 +114,7 @@ const ROUTES = {
   "/info": InfoRoute,
   "/logs": LogsRoute,
   "/metrics": MetricsRoute,
+  "/plan": PlanRoute,
 };
 
 // Render's Info: General (Maxmemory Policy and Persistence Mode are its
@@ -159,6 +161,27 @@ describe("a Key Value instance's pages (w3/m649)", () => {
     expect(screen.queryByRole("navigation")).toBeNull();
   });
 
+  it("/keyvalue/red-main/plan opens the plan chooser with no page heading (w3/127)", async () => {
+    await renderKeyValuePages(ROUTES, "/keyvalue/red-main/plan");
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "sessions-cache" }),
+    ).toBeVisible();
+    await waitFor(() => expect(cards()).toEqual(["plan"]));
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+  });
+
+  it("draws the plan chooser's own pending frame while the layout loads /plan (w3/127)", async () => {
+    await renderDatastorePendingFrame("keyValue", "/keyvalue/red-main/plan");
+
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-route-skeleton="keyvalue-plan"]'),
+      ).not.toBeNull(),
+    );
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+  });
+
   it.each([
     ["metadata", "metadata"],
     ["networking", "networking"],
@@ -194,7 +217,7 @@ describe("a Key Value instance's pages (w3/m649)", () => {
 // badge opening Info's plan card (Render's `/info#compute`), View docs and
 // Connect (docs/render-artifacts/key-value.md § Header).
 describe("a Key Value instance's header (w3/m675)", () => {
-  it.each(["", "/info", "/logs", "/metrics"])(
+  it.each(["", "/info", "/logs", "/metrics", "/plan"])(
     "/keyvalue/red-main%s carries Render's header",
     async (page) => {
       catalog.current = [{ id: "starter", name: "Starter" }];

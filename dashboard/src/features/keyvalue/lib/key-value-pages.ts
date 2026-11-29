@@ -26,19 +26,16 @@ export interface KeyValueSubpathLanding {
 
 /**
  * Render's sub-paths that bex has no page for, sent where their control is
- * (docs/render-artifacts/key-value.md § Pages): `/plan`, Render's full-page
- * plan chooser, lands on Info's plan card, bex's plan picker;
- * `/metrics/<period>` is Render's other Metrics route, on the window its
- * period table maps the period to (w3/m707). Anything else lands on Info, as
- * Render's `*` route shows Info.
+ * (docs/render-artifacts/key-value.md § Pages): `/metrics/<period>` is
+ * Render's other Metrics route, on the window its period table maps the period
+ * to (w3/m707). `/plan` is a page of its own since w3/127. Anything else lands
+ * on Info, as Render's `*` route shows Info.
  */
 export function keyValueSubpathLanding(
   splat: string | undefined,
 ): KeyValueSubpathLanding {
   const [first, period] = splatParts(splat);
   switch (first) {
-    case "plan":
-      return { page: null, hash: "plan" };
     case "metrics":
       return { page: "/metrics", search: metricsPeriodSearch(period) };
     default:

@@ -4,9 +4,9 @@ import { keyValuePageRoute } from "@/features/keyvalue/components/key-value-nav"
 
 /**
  * Every sub-path of a Key Value instance with no page of its own (w3/m649):
- * Render's `/plan` and `/metrics/<period>` arrive here through the `/r/<id>/…`
- * alias, and land where their control is, query and hash kept
- * (keyValueSubpathLanding). Anything else lands on Info, as Render's `*` route
+ * Render's `/metrics/<period>` arrives here through the `/r/<id>/…` alias and
+ * lands on Metrics with its range (keyValueSubpathLanding). `/plan` is a page
+ * of its own since w3/127. Anything else lands on Info, as Render's `*` route
  * shows Info.
  */
 export const Route = createFileRoute("/keyvalue/$keyValueId/$")({

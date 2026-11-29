@@ -30,6 +30,7 @@ import {
   EnvGroupsListPageSkeleton,
   KeyValueCreatePageSkeleton,
   KeyValueInfoSkeleton,
+  KeyValuePlanSkeleton,
   NotificationsPageSkeleton,
   ProjectOverviewPageSkeleton,
   ServiceEnvironmentSkeleton,
@@ -254,6 +255,12 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
         "networking",
         "danger-zone",
       ],
+    ],
+    // A Key Value instance's standalone plan chooser (w3/127).
+    [
+      <KeyValuePlanSkeleton key="keyvalue-plan" />,
+      "keyvalue-plan",
+      ["plan"],
     ],
     // A Blueprint's pages (w3/m677), as the manifest lists them.
     [

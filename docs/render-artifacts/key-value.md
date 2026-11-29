@@ -97,12 +97,11 @@ Every card of bex's former single Key Value page goes to Info, in the order of i
 
 - A Key Value instance's pages swap the workspace nav for this sidebar: the back link (Dashboard), the name, Info / Monitor: Logs, Metrics. A Viewer or a Billing member (denied `can_view_logs`) gets no Logs, a Billing member (denied `can_view_activity`) no Metrics, and an emptied group goes. Unlike Render's, the loading sidebar draws all three entries, so nothing shifts once the instance resolves.
 - `/keyvalue/<id>` and `/keyvalue/<id>/info` show Info; `/logs` and `/metrics` show their pages, each with its sidebar label as its heading and a document title led by it ("Logs ・ sessions-cache ・ Key Value ・ bex Dashboard"). Render's `/r/<id>/<page>` reaches them through the `/r/` alias, query and hash kept, and bex-api's `dashboardUrl` (`/r/<id>`) opens Info.
-- `/plan` lands on Info's plan card (`/keyvalue/<id>#plan`), `#compute` scrolls to that card, `/metrics/<period>` lands on `/metrics`, and any other sub-path on Info.
+- `/plan` (and Render's `/r/<id>/plan`) opens the full-page plan chooser (`KeyValuePlanPage`, [w3/127](../../.pm/w3/done/127.md)) under the Key Value layout, with no sidebar entry open and no page heading (`"/plan": null` on Render), whose Cancel and whose confirmed plan change both return to `/keyvalue/<id>`. Info's own plan card stays, `#compute` still scrolls to it, `/metrics/<period>` lands on `/metrics`, and any other sub-path on Info.
 - The old single page's links land on their page: `?tab=logs` on `/logs` and `?tab=metrics` on `/metrics`, with their range and filter keys; each section anchor stays on Info, its card scrolled into view.
 
 ### Still apart
 
-- Render's `/plan` is a full-page plan chooser; bex's plan picker is the plan card on Info, where `/plan` lands ([w3/127](../../.pm/w3/127.md)).
 - Render's Logs and Metrics pages hide the resource header; bex keeps it ([w3/128](../../.pm/w3/128.md)), where a Postgres database's Logs and Metrics have none since [w3/117](../../.pm/w3/done/117.md).
 - Render folds Maxmemory Policy and Persistence Mode into General; bex keeps them as cards of their own beside it.
 - Render's document title has no page name; bex's names the page first, as its service tabs do.

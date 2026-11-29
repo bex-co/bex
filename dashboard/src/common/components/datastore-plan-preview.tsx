@@ -49,15 +49,15 @@ export function PlanTierSlots({
             <span className={`flex h-6 items-center ${row.name}`}>
               <Skeleton className="h-4 w-24" />
             </span>
-            <span className={`h-5 items-center ${row.specLine}`}>
-              <span className={`flex items-center ${row.cpu}`}>
+            <span className={`min-h-5 items-center ${row.specLine}`}>
+              <span className={`flex h-5 items-center ${row.cpu}`}>
                 <Skeleton className="h-3.5 w-12" />
               </span>
-              <span className={`flex items-center ${row.ram}`}>
+              <span className={`flex h-5 items-center ${row.ram}`}>
                 <Skeleton className="h-3.5 w-16" />
               </span>
               {connections ? (
-                <span className={`flex items-center ${row.conn}`}>
+                <span className={`flex h-5 items-center ${row.conn}`}>
                   <Skeleton className="h-3.5 w-24" />
                 </span>
               ) : null}

@@ -124,6 +124,12 @@ describe("KeyValueSidebar (w3/m649, Render's Key Value sidebar)", () => {
     expect(activeNames()).toEqual([open]);
   });
 
+  it("leaves no sidebar entry open on /plan (w3/127)", async () => {
+    renderAt("/keyvalue/red-1/plan");
+    await screen.findByRole("link", { name: "Info" });
+    expect(activeNames()).toEqual([]);
+  });
+
   it("draws every entry while the instance loads, so nothing shifts", async () => {
     keyValueState.keyValue = null;
     keyValueState.loading = true;

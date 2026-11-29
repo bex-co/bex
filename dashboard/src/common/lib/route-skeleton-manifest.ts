@@ -542,6 +542,13 @@ export const ROUTE_SKELETON_MANIFEST = {
     shape: "keyvalue-metrics",
     regions: ["datastore-metrics"],
   },
+  // Render's full-page plan chooser, `/r/<id>/plan` (w3/127).
+  "/keyvalue/$keyValueId/plan": {
+    kind: "render",
+    owner: "routes/keyvalue.$keyValueId.plan.tsx",
+    shape: "keyvalue-plan",
+    regions: ["plan"],
+  },
   // Render's sub-paths with no page of their own land where their control is.
   "/keyvalue/$keyValueId/$": {
     kind: "redirect",

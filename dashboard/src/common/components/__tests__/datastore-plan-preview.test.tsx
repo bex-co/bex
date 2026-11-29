@@ -5,7 +5,11 @@ import {
   KEY_VALUE_PLAN_SLOTS,
   POSTGRES_PLAN_SLOTS,
 } from "../datastore-plan-preview";
-import { DatabasePlanSkeleton, KeyValueInfoSkeleton } from "../route-skeletons";
+import {
+  DatabasePlanSkeleton,
+  KeyValueInfoSkeleton,
+  KeyValuePlanSkeleton,
+} from "../route-skeletons";
 import {
   COMPUTE_PLAN_LIST_CLASS,
   COMPUTE_PLAN_ROW_CLASS,
@@ -65,6 +69,14 @@ describe("datastore plan preview", () => {
       9,
       3,
     ],
+    [
+      "Key Value /plan",
+      KeyValuePlanSkeleton,
+      "Compute plan",
+      ["Cancel", "Save"],
+      9,
+      3,
+    ],
   ] as const) {
     it(`${name} detail skeleton previews the ready plan card`, () => {
       const { container } = render(<Skeleton />);
@@ -83,9 +95,14 @@ describe("datastore plan preview", () => {
         const [, body] = Array.from(row.children);
         const [nameLine, specLine] = Array.from(body.children);
         expect(nameLine.className).toContain("h-6"); // 24px name line
-        expect(specLine.className).toContain("h-5"); // 20px specs line
+        // min-h-5 lets wrapped narrow specs (390 px Key Value) grow to two
+        // 20 px lines instead of clipping at 20 px (w3/127).
+        expect(specLine.className).toContain("min-h-5");
         // CPU and RAM; on Key Value the connection limit too.
         expect(specLine.children).toHaveLength(specs);
+        for (const spec of Array.from(specLine.children)) {
+          expect(spec.className).toContain("h-5");
+        }
       }
       const buttons = within(region).getAllByRole("button", { hidden: true });
       expect(buttons.map((b) => b.textContent)).toEqual(buttonLabels);
