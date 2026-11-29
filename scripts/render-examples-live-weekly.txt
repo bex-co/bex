@@ -1,0 +1,36 @@
+# Weekly production live set for .github/workflows/render-examples-live.yml (w6/m663).
+#
+# Rules:
+#   - Fixed set below: passing templates from docs/render-artifacts/render-examples-live.md,
+#     free plans first, covering every service kind (web, static, private, worker, cron,
+#     Postgres, Key Value), every runtime (node, python, go, static, docker, image),
+#     persistent disks, and pre-deploy commands.
+#   - Changed templates: unarchived github.com/render-examples repositories with a commit
+#     touching render.yaml or render.yml in the last `changed_window_days` days, excluding
+#     templates already in the fixed set, templates that ask for service-level `sync: false`
+#     values, and DO_NOT_DO non-goals (`type: workflow`, enabled previews). Newest push
+#     first (name tie-break), capped at `changed_cap` per run.
+#   - Budget: 8 fixed + at most 3 changed = at most 11 Blueprint creates per run (< 12).
+
+changed_window_days=7
+changed_cap=3
+
+# Free web services (Node, Python, Go)
+express-hello-world
+fastapi
+go-web-server
+
+# Static site
+vuepress
+
+# Docker web (free) + Postgres (free — exercises the single free-Postgres slot)
+postgrest
+
+# Background worker + Key Value
+ioredis
+
+# Prebuilt image private service + persistent disk (1 GB) + >4096-byte dockerCommand (w6/183)
+pg_pinecone_render
+
+# Web + cron job + pre-deploy command + paid Postgres (basic-256mb)
+webhook-playground

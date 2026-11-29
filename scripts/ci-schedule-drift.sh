@@ -98,6 +98,7 @@ build-toolchain-freshness.yml 216
 cli-release-staleness.yml 216
 deploy-canary.yml 216
 isolation-matrix.yml 216
+render-examples-live.yml 216
 render-schema-drift.yml 216
 # w21/m499. Weekly; no history yet, so the weekly workflows' window.
 s3-contract.yml 216

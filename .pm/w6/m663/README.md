@@ -1,12 +1,12 @@
 # w6 · m663 — Render templates that run on bex keep running: a weekly production run of the passing set, plus every template changed that week
 
-**Worker:** worker6 **Goal:** a scheduled GitHub Actions workflow deploys a fixed set of templates every week, on production in `bex-canary`. The set is templates that went live in w6/m644 and w6/m653, plus each no-value template whose `render.yaml` changed in the last 7 days, capped per run. The workflow opens or updates one issue per failing template and closes it on the next pass. **Status:** todo
+**Worker:** worker6 **Goal:** a scheduled GitHub Actions workflow deploys a fixed set of templates every week, on production in `bex-canary`. The set is templates that went live in w6/m644 and w6/m653, plus each no-value template whose `render.yaml` changed in the last 7 days, capped per run. The workflow opens or updates one issue per failing template and closes it on the next pass. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Choose the weekly set and the rule for changed templates](t001.md) | 30m | — |
+| t001 | [Choose the weekly set and the rule for changed templates](done/t001.md) — **DONE** | 30m | — |
 | t002 | [Add the weekly workflow](t002.md) | 1h30m | t001 |
 | t003 | [One issue per failing template, closed when it passes](t003.md) | 45m | t002 |
 | t004 | [First dispatched run on production, recorded in ADR049](t004.md) | 45m | t003 |

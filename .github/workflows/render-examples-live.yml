@@ -1,0 +1,97 @@
+name: Render examples live (weekly)
+
+# w6/m663. Deploy a fixed weekly set of passing render-examples Blueprints plus
+# any no-value render-examples templates whose render.yaml changed in the last
+# 7 days on production in bex-canary, keeping one open GitHub issue per failing
+# template (`render-examples-live: <template> fails`) and closing it on the next
+# passing run.
+#
+# Shares deploy-canary.yml's concurrency group (`deploy-canary`) so the two
+# never write to bex-canary at once.
+
+on:
+  workflow_dispatch:
+    inputs:
+      templates:
+        description: Optional comma/space-separated render-examples repos to run instead of the weekly set
+        required: false
+        default: ""
+        type: string
+      include_changed:
+        description: Include no-value templates whose render.yaml changed in the last 7 days (when templates is empty)
+        required: false
+        default: true
+        type: boolean
+      checks_override:
+        description: Optional RENDER_EXAMPLES_LIVE_CHECKS override (only for a single dispatched template)
+        required: false
+        default: ""
+        type: string
+  schedule:
+    # Monday 07:13 UTC — ~3h after deploy-canary (Monday 04:23 UTC) and ~1h
+    # after render-schema-drift (Monday 06:17 UTC).
+    - cron: "13 7 * * 1"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  # Shares deploy-canary's group so two writers never collide in bex-canary.
+  group: deploy-canary
+  cancel-in-progress: false
+
+jobs:
+  render-examples-live:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    # Main-only and reviewer-free, so the schedule never waits for a human.
+    environment: production-observe
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BEX_API_URL: ${{ vars.BEX_API_URL || 'https://api.bex.co' }}
+      BEX_OWNER_ID: ${{ vars.BEX_CANARY_WORKSPACE_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - name: Ensure gh CLI
+        run: |
+          command -v gh >/dev/null && exit 0
+          v=2.100.0
+          curl -fsSL -o "$RUNNER_TEMP/gh.tgz" "https://github.com/cli/cli/releases/download/v${v}/gh_${v}_linux_arm64.tar.gz"
+          echo "ea4e7a581a32ccad6cc7923cb1576ac5859ba4b9a16ab22eb8f8a96e78e2e961  $RUNNER_TEMP/gh.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gh.tgz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gh_${v}_linux_arm64/bin" >> "$GITHUB_PATH"
+      - name: Check whether the canary workspace is configured
+        id: fixture
+        env:
+          BEX_CANARY_API_KEY: ${{ secrets.BEX_CANARY_API_KEY }}
+        run: |
+          missing=""
+          [ -n "${BEX_CANARY_API_KEY:-}" ] || missing="$missing BEX_CANARY_API_KEY(secret)"
+          [ -n "${BEX_OWNER_ID:-}" ] || missing="$missing BEX_CANARY_WORKSPACE_ID(var)"
+          if [ -n "$missing" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::render-examples-live skipped — not configured yet:$missing. Create the bex-canary workspace, mint the scoped key, run scripts/gh-secrets.sh, and set the repository variable (docs/ADR088 §6)."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Deploy weekly render-examples set and reconcile issues
+        if: steps.fixture.outputs.configured == 'true'
+        env:
+          BEX_API_TOKEN: ${{ secrets.BEX_CANARY_API_KEY }}
+          DISPATCH_TEMPLATES: ${{ inputs.templates }}
+          INCLUDE_CHANGED: ${{ inputs.include_changed }}
+          CHECKS_OVERRIDE: ${{ inputs.checks_override }}
+        run: |
+          python3 -B scripts/render_examples_live_weekly.py \
+            --list-file scripts/render-examples-live-weekly.txt \
+            --templates "${DISPATCH_TEMPLATES:-}" \
+            --include-changed "${INCLUDE_CHANGED:-true}" \
+            --checks-override "${CHECKS_OVERRIDE:-}"

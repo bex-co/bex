@@ -403,6 +403,10 @@ jobs:
       # w6/m653: the peer that checks a private service, and its deletion.
       - name: Render examples live run unit tests
         run: bash scripts/render-examples-live.test.sh
+      # w6/m663: weekly render-examples selection + cap, skip classification,
+      # and per-template issue open/comment/close decisions (offline).
+      - name: Render examples weekly live runner unit tests
+        run: python3 -B -m unittest scripts/test_render_examples_live_weekly.py -v
       - name: Verified CI download fallback unit tests
         run: bash scripts/ci-fetch-verified.test.sh
       - name: dev-N harness derivation + isolation unit tests
