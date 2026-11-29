@@ -1,6 +1,6 @@
 # w1 · m682 — A project's page stacks every environment as its own section, as Render's does
 
-**Worker:** worker1 **Goal:** `/project/<id>` draws each environment as Render's section (name, protection, counted switcher, search, tables, empty state), serves Render's `/project/<id>/environment/<envId>` URL, and carries Render's header. **Status:** blocked (pin must carry `d0c247c8c8`: t009's DoD 5 check on production, then t013; t001–t008 and t010–t012 done, and DoD 1–4 walked on production pin `a55c5c8850e2`)
+**Worker:** worker1 **Goal:** `/project/<id>` draws each environment as Render's section (name, protection, counted switcher, search, tables, empty state), serves Render's `/project/<id>/environment/<envId>` URL, and carries Render's header. **Status:** done (DoD 1–4 walked on production pin `a55c5c8850e2`, DoD 5 on `2b53f15d5bfa`)
 
 ## Tasks (in order)
 
@@ -14,11 +14,11 @@
 | [t006](done/t006.md) | `/project/<id>/environment/<envId>` scrolls to and outlines its section; old `?env=` links land there — **DONE** | 1h | t005 |
 | [t007](done/t007.md) | Project Settings opens the Name card in edit mode for `?edit=name` — **DONE** | 20m | — |
 | [t008](done/t008.md) | The project page's pending frame matches the stacked page at 1440 and 390 px — **DONE** | 45m | t005 |
-| [t009](t009.md) | Walk the project page on dev-1 and on production | 45m | t006, t007, t008 |
+| [t009](done/t009.md) | Walk the project page on dev-1 and on production — **DONE** | 45m | t006, t007, t008 |
 | [t010](done/t010.md) | Render parity — **DONE** | 20m | t009 |
 | [t011](done/t011.md) | Simplify — **DONE** | 15m | t010 |
 | [t012](done/t012.md) | Test coverage — **DONE** | 45m | t010 |
-| [t013](t013.md) | Closeout | 10m | t011, t012 |
+| [t013](done/t013.md) | Closeout — **DONE** | 10m | t011, t012 |
 
 Total: **13 tasks, about 9h50m**.
 
@@ -48,7 +48,8 @@ Total: **13 tasks, about 9h50m**.
   - DoD 3: the name link opened Project Settings with the Name field focused and `?edit=name` cleared; the stub's Hobby workspace at two environments showed `Add environment 2/2`, which opened `Get more environments with Pro`.
   - DoD 5: the pending frame (Project read held) against the ready page: the header rule, the first section's h2 and its switcher row at the same y at 1440 and 390 px; the search box sits 24 px lower on a protected environment, whose `Protected environment` line the frame cannot know.
   - DoD 4 (a Developer in a protected environment) by component tests, since the stub has no second role.
-- **Production, 2026-11-29, pin `a55c5c8850e2`:** DoD 1–4 held at 1440 and 390 px (the paywall and the Developer simulated in the browser). DoD 5 did not: at 390 px in four languages, the table landed 52 px below its frame ([t009](t009.md#production-walk-2026-11-29-pin-a55c5c8850e2)).
+- **Production, 2026-11-29, pin `a55c5c8850e2`:** DoD 1–4 held at 1440 and 390 px (the paywall and the Developer simulated in the browser). DoD 5 did not: at 390 px in four languages, the table landed 52 px below its frame ([t009](done/t009.md#production-walk-2026-11-29-pin-a55c5c8850e2)).
+- **Production, 2026-11-29, pin `2b53f15d5bfa`:** DoD 5 held in all eight locales at 1440 and 390 px ([t009](done/t009.md#production-check-of-dod-5-2026-11-29-pin-2b53f15d5bfa)). Across 64 runs the only difference was the protected line's 24 px, and nothing moved after the finished section was drawn. In 8 more with Production unprotected (English and Spanish, 390 px), nothing differed.
 
 ## Unblock (2026-11-29)
 
@@ -59,12 +60,27 @@ Total: **13 tasks, about 9h50m**.
 
 ## Production walk and the loading frame (2026-11-29)
 
-t009 ran on pin `a55c5c8850e2` as the QA user in `bex-canary`, on a project (disposable) that it then deleted with everything in it ([t009](t009.md#production-walk-2026-11-29-pin-a55c5c8850e2)). DoD 1–4 held at 1440 and 390 px.
+t009 ran on pin `a55c5c8850e2` as the QA user in `bex-canary`, on a project (disposable) that it then deleted with everything in it ([t009](done/t009.md#production-walk-2026-11-29-pin-a55c5c8850e2)). DoD 1–4 held at 1440 and 390 px.
 
 DoD 5 did not hold. At 390 px in Spanish, Portuguese, Russian and German, the selection toolbar wraps its Move button and its frame, drawn at English widths, did not. The table landed 52 px below its frame. When the first environment is protected, its `Protected environment` line adds 24 px in every locale at both widths. The frame cannot know about that line.
 
-The fix draws the toolbar's frame with its own translated words. With w1/m684 in this tree, the frame also wrapped the ••• menu where the finished English page at 390 px did not. The switcher's equal-width digits and an 8 px gap fix that ([t009](t009.md#the-fix-2026-11-29)). Locally, the frame now matches in all eight locales at both widths, apart from the 24 px line. Production checks it again once a pin carries the fix.
+The fix draws the toolbar's frame with its own translated words. With w1/m684 in this tree, the frame also wrapped the ••• menu where the finished English page at 390 px did not. The switcher's equal-width digits and an 8 px gap fix that ([t009](done/t009.md#the-fix-2026-11-29)). Locally, the frame now matches in all eight locales at both widths, apart from the 24 px line. Production checks it again once a pin carries the fix.
 
 ## Parked (2026-11-29)
 
-**Gate:** pin must carry `d0c247c8c8`. Nothing is needed from the user. Then a worker runs [t009 § Next](t009.md#next-once-the-pin-carries-the-fix) and t013.
+**Gate:** pin must carry `d0c247c8c8`. Nothing is needed from the user. Then a worker runs [t009 § Next](done/t009.md#next-once-the-pin-carries-the-fix) and t013.
+
+## Unblock (2026-11-29, pin `2b53f15d5bfa`)
+
+- **Affects:** t009 (the DoD 5 check), then t013.
+- **Source:** verified evidence.
+  - **The pin carries the fix.** Production's newest pin, `chore(deploy): pin platform images to 2b53f15d5bfa` (`48571bdd9c`), carries `d0c247c8c8` (`git merge-base --is-ancestor d0c247c8c8 2b53f15d5bfa` exits 0). So the gate `pin must carry d0c247c8c8` holds.
+  - **Its `deploy.yml` run (46268628409) finished at 14:18:38Z, and it failed.** The failing step was the wait for the Postgres proxy (`bex-pg-sni-proxy`): after 300 s, one of its three nodes still had no ready pod of the new version. The steps that rolled bex-api and the dashboard succeeded, and this page does not use the proxy.
+  - **Production serves this pin's dashboard.** A finished rollout does not show which image Argo CD chose, so the served files were compared with the pinned image (`bex-dashboard@sha256:55fc90e9…`). All 11 asset files on the live sign-in page are in it. Eight of those are not in the previous pin's image (`sha256:1c287022…`), and none are only there.
+- **Also on this pin:** w1/m683's fix (`65f594d2ac`), w1/m684 (`fb80cde92b`) and w1/m685 (`e2cd0ab5b2`). So each section's switcher row has only the ••• menu. m685's local walk found the project page's frames unchanged ([w1/m685](../../blocked/m685/README.md#walks-t004)). w1/m686 (`928c9bd2fc`) is not on it. No decision was needed and none was made.
+- **Remaining gates:** none. No user action is needed.
+- **Next:** [t009 § Next](done/t009.md#next-once-the-pin-carries-the-fix) as the QA user in `bex-canary`. Then the project and everything in it is deleted, the session is logged out, and t013 runs.
+
+## Closed (2026-11-29)
+
+DoD 1–4 held on pin `a55c5c8850e2` (the paywall and the Developer were simulated), and DoD 5 on `2b53f15d5bfa`. Later commits changed some of the code behind DoD 1–4. Their diffs were read, and those checks were not walked again ([t009](done/t009.md#production-check-of-dod-5-2026-11-29-pin-2b53f15d5bfa)). Open follow-ups are w1/176, w1/177 and [w1/194](../../194.md) (counts of 10 or more at 390 px, seen only in a simulation).
