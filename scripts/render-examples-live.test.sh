@@ -31,6 +31,8 @@ while i < len(args):
         write_code = True; i += 1
     elif a == "--data":
         data = args[i + 1]; i += 1
+        if data.startswith("@"):
+            data = open(data[1:]).read()
     elif a in ("-H", "--max-time"):
         i += 1
     elif a == "-K":
@@ -43,6 +45,9 @@ state, scenario = os.environ["STATE"], os.environ["SCENARIO"]
 token = os.environ.get("BEX_API_TOKEN", "")
 if token and token in " ".join(args):
     sys.exit("the API key reached curl's argv")
+for secret in filter(None, os.environ.get("SECRET_VALUES", "").split(",")):
+    if secret in " ".join(args):
+        sys.exit("a given value reached curl's argv")
 cfg = sys.stdin.read() if config else ""
 if url.startswith("https://api.test/") and f"Bearer {token}" not in cfg:
     sys.exit("an API request carried no key on stdin")
@@ -90,11 +95,17 @@ elif path == "/v1/blueprints" and method == "POST":
                            "notices": [{"severity": "error", "message": "startCommand: Too long"}], "sync": None}
     else:
         op = "update" if scenario == "adopt" else "create"
+        asked = []
+        if scenario.startswith("values"):
+            # Two sync: false keys on the web service, as Render's form asks for them.
+            asked = [{"serviceType": "web", "serviceName": "web", "key": "API_KEY"},
+                     {"serviceType": "web", "serviceName": "web", "key": "MODE"}]
         code, body = 201, {"blueprint": {"id": "exs-1"}, "planningOutcome": "planned", "notices": [],
-                           "sync": {"id": "exe-1", "requiredManualEnvVars": [],
+                           "sync": {"id": "exe-1", "requiredManualEnvVars": asked,
                                     "rawPlan": {"actions": [{"operation": op, "kind": "service", "name": "web"}]}}}
 elif path == "/v1/blueprints/exs-1/approve":
     open(os.path.join(state, "approved"), "w").close()
+    open(os.path.join(state, "approve-body"), "w").write(data or "")
     code, body = 200, {"id": "exe-1", "state": "success"}
 elif path == "/v1/blueprints/exs-1":
     if not gone("exs-1"):
@@ -104,7 +115,7 @@ elif path.endswith("/deploys"):
     status = "live"
     if scenario == "build-failed":
         status = "build_failed"
-    elif scenario == "deploy-failed":
+    elif scenario in ("deploy-failed", "values-leak"):
         status = "update_failed"
     elif scenario == "timeout":
         status = "build_in_progress"
@@ -138,7 +149,8 @@ elif path == "/v1/logs":
     if "type=build" in url:
         code, body = 200, {"logs": [{"message": "npm ERR! missing script: build"}, {"message": "==> Cloning"}]}
     else:
-        logs = {"worker": ["worker ready."], "deploy-failed": ["== Sinatra has ended his set (crowd applauds)"]}
+        logs = {"worker": ["worker ready."], "deploy-failed": ["== Sinatra has ended his set (crowd applauds)"],
+                "values-leak": ["Error: the provider refused key bex-test-value-0001 (401)"]}
         code, body = 200, {"logs": [{"message": m} for m in logs.get(scenario, [])]}
 elif url == "https://web.test/":
     code, body = (500, "oops") if scenario == "check-failed" else (200, "<h1>Hello from Render!</h1>")
@@ -168,7 +180,7 @@ run() {
   out="$(PATH="$tmp/bin:$PATH" STATE="$tmp/state" SCENARIO="$scenario" BEX_API_URL=https://api.test \
     BEX_API_TOKEN=bex_test_secret BEX_OWNER_ID="${OWNER-tea-test}" RENDER_EXAMPLES_LIVE_POLL_SECONDS=0 \
     RENDER_EXAMPLES_LIVE_CLEANUP_SECONDS=2 RENDER_EXAMPLES_LIVE_TIMEOUT_SECONDS="${TIMEOUT:-30}" \
-    RENDER_EXAMPLES_LIVE_CHECK_SECONDS=1 RENDER_EXAMPLES_LIVE_CHECKS="${CHECKS:-}" \
+    RENDER_EXAMPLES_LIVE_CHECK_SECONDS=1 RENDER_EXAMPLES_LIVE_CHECKS="${CHECKS:-}" SECRET_VALUES="${SECRET_VALUES:-}" \
     bash "$tmp/live.sh" "$@" "$repo" 2>&1)"
   rc=$?
   set -e
@@ -337,6 +349,78 @@ if [ -e "$tmp/state/peer-body" ]; then
   echo "FAIL: a peer was created for an unusable path" >&2
   fails=$((fails + 1))
 fi
+
+# --- values the plan asks for (w6/m654) -------------------------------------
+# approved_with <label> <jq filter>: the approval's body satisfies the filter.
+approved_with() {
+  if [ -e "$tmp/state/approve-body" ] && jq -e "$2" "$tmp/state/approve-body" >/dev/null; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1 — approval body: $(cat "$tmp/state/approve-body" 2>/dev/null || echo none)" >&2
+    fails=$((fails + 1))
+  fi
+}
+# no_value_in_output <label> <value>...: no given value reached the output.
+no_value_in_output() {
+  local label="$1" v
+  shift
+  for v; do
+    if printf '%s' "$out" | grep -qF -- "$v"; then
+      echo "FAIL: $label — the value $v is in the output: $out" >&2
+      fails=$((fails + 1))
+      return
+    fi
+  done
+  echo "ok: $label"
+}
+values_file="$tmp/values.txt"
+printf '%s\n' '# the README suggests demo' '' 'web:MODE=demo=1:x' 'web:NOT_ASKED=bex-test-value-0003' 'web:API_KEY=bex-test-value-old' >"$values_file"
+export SECRET_VALUES=bex-test-value-0001,bex-test-value-0003,bex-test-value-old
+
+run values fixture-v --values "$values_file" --value web:API_KEY=bex-test-value-0001
+expect "every asked-for value answered approves and goes live" 0 \
+  "fixture-v live - 1 resource(s) up with 2 asked-for value(s) given, and every check passed" \
+  "POST https://api.test/v1/blueprints/exs-1/approve"
+approved_with "the approval carries each asked-for value, the later --value winning, and the plan's sync id" \
+  '.syncId == "exe-1" and (.manualEnvVars | sort_by(.key)) == [
+     {serviceType: "web", serviceName: "web", key: "API_KEY", value: "bex-test-value-0001"},
+     {serviceType: "web", serviceName: "web", key: "MODE", value: "demo=1:x"}]'
+approved_with "a value the plan does not ask for is not sent" '[.. | strings | select(test("NOT_ASKED|bex-test-value-0003"))] | length == 0'
+no_value_in_output "a live run prints no value" bex-test-value-0001 bex-test-value-0003 demo=1:x
+
+run values fixture-v --value web:API_KEY=bex-test-value-0001
+expect "a key with no value stops at plan, naming it" 1 \
+  "fixture-v failed plan the plan asks for values (sync: false) that were not given: web:MODE" \
+  "DELETE https://api.test/v1/blueprints/exs-1"
+if [ -e "$tmp/state/approved" ]; then
+  echo "FAIL: a plan with an unanswered value was approved" >&2
+  fails=$((fails + 1))
+fi
+no_value_in_output "a run stopped at plan prints no value" bex-test-value-0001
+
+run values fixture-v
+expect "no values at all names every asked-for key" 1 \
+  "fixture-v failed plan the plan asks for values (sync: false) that were not given: web:API_KEY, web:MODE"
+
+run values-leak fixture-v --values "$values_file" --value web:API_KEY=bex-test-value-0001
+expect "an app log line that repeats a value is masked" 1 \
+  "fixture-v failed deploy web (update_failed): Error: the provider refused key [value] (401)"
+no_value_in_output "a failed run prints no value, even from the app's own log" bex-test-value-0001 bex-test-value-0003 demo=1:x
+
+run values fixture-v --value 'web-bex-test-value-0001'
+expect "a malformed --value is a usage error that does not repeat it" 2 "error: a --value is not <service>:<KEY>=<value>"
+no_value_in_output "a malformed --value is not echoed" web-bex-test-value-0001
+printf '%s\n' 'web:MODE=demo' 'bex-test-value-0003' >"$tmp/bad-values.txt"
+run values fixture-v --values "$tmp/bad-values.txt"
+expect "a malformed line names its line number, not its text" 2 "error: line 2 of $tmp/bad-values.txt is not"
+no_value_in_output "a malformed line is not echoed" bex-test-value-0003
+if printf '%s' "$calls" | grep -q 'POST https://api.test/v1/blueprints'; then
+  echo "FAIL: a run with a malformed value created a Blueprint" >&2
+  fails=$((fails + 1))
+fi
+run values fixture-v --values "$tmp/no-such-file"
+expect "an unreadable --values file is a usage error" 2 "error: cannot read --values $tmp/no-such-file"
+unset SECRET_VALUES
 
 run stuck fixture-a
 expect "a resource that never goes away is reported" 3 "fixture-a live - " "cleanup: LEFT srv-web"

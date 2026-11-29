@@ -4,7 +4,8 @@
 # result line, and delete everything the run created (w6/m644).
 #
 #   BEX_API_URL=https://api.bex.co BEX_API_TOKEN=<API key> \
-#     bash scripts/render-examples-live.sh [--keep] [--timeout MINUTES] <repo>
+#     bash scripts/render-examples-live.sh [--keep] [--timeout MINUTES] \
+#       [--values FILE] [--value <service>:<KEY>=<value>]... <repo>
 #
 # <repo> is a github.com/render-examples repository name (or its URL). The
 # Blueprint is created from the repository, as Render's Deploy to Render button
@@ -12,6 +13,17 @@
 # named render-examples-live-<repo>. BEX_OWNER_ID picks the workspace when the
 # key can reach more than one. Results and the template list live in
 # docs/render-artifacts/render-examples-live.md.
+#
+# A template's `sync: false` variables are asked for as Render's Deploy to
+# Render form asks for them (w6/m654): the plan lists them in
+# requiredManualEnvVars, and the approval answers each one in manualEnvVars.
+# --value gives one, named by the service the file declares it on; --values
+# reads lines of the same form from FILE (blank and # lines skipped), which
+# keeps a real secret out of argv. A later value for the same service and key
+# wins. A value the plan does not ask for is not sent, and a run that leaves
+# one unanswered stops at stage plan naming it, before anything is approved.
+# No value is ever printed: every value of four or more characters is masked
+# as [value] in the output, even in an app's own log line.
 #
 # Output is one line, `<repo> <outcome> <stage> <detail>`:
 #   outcome  live | failed | timeout
@@ -38,12 +50,18 @@ usage() {
 keep=0
 timeout_min="${RENDER_EXAMPLES_LIVE_TIMEOUT_MIN:-60}"
 repo=""
+value_sources=() # "value <spec>" and "values <file>", in the order given
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep) keep=1 ;;
     --timeout)
       [ $# -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]*$ ]] || usage
       timeout_min="$2"
+      shift
+      ;;
+    --value | --values)
+      [ $# -ge 2 ] || usage
+      value_sources+=("${1#--} $2")
       shift
       ;;
     -h | --help) usage ;;
@@ -72,7 +90,7 @@ name="render-examples-live-$repo"
 # --- API helpers -----------------------------------------------------------
 # api METHOD PATH [BODY]: the answer's body goes to $tmp/body and its HTTP code
 # to $status (000 when the request failed). The key reaches curl on stdin, never
-# in argv.
+# in argv. A BODY of @FILE is read from FILE, which keeps values out of argv.
 status=000
 api() {
   local args=(--silent --show-error --max-time 60 -X "$1" -o "$tmp/body" -w '%{http_code}' -K -)
@@ -86,10 +104,21 @@ body() { jq -r "$@" "$tmp/body" 2>/dev/null; }
 error_text() { body '.message // .error // empty' | head -n1 | grep . || head -c 200 "$tmp/body"; }
 q() { jq -rn --arg v "$1" '$v|@uri'; }
 
+has_values=0
+mask_values() {
+  # Every given value of four or more characters becomes [value], longest first.
+  if [ "$has_values" = 1 ]; then
+    jq -Rr --slurpfile v "$tmp/values.json" \
+      'reduce ([$v[0][].value | select(length >= 4)] | unique | sort_by(-length) | .[]) as $x (.; split($x) | join("[value]"))'
+  else
+    cat
+  fi
+}
+
 redact() {
-  # One line, no ANSI escapes, ids and tenant hostnames hashed.
+  # One line, no ANSI escapes, no given value, ids and tenant hostnames hashed.
   local line
-  line="$(printf '%s' "$1" | sed $'s/\x1b\\[[0-9;]*[A-Za-z]//g' | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-240)"
+  line="$(printf '%s' "$1" | mask_values | sed $'s/\x1b\\[[0-9;]*[A-Za-z]//g' | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-240)"
   if [ -f "$here/lib/public_log.py" ]; then
     printf '%s\n' "$line" | python3 "$here/lib/public_log.py" 2>/dev/null || printf '%s\n' "$line"
   else
@@ -201,20 +230,52 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
+# --- the values the plan may ask for ---------------------------------------
+# Each value is written to $tmp/values.json as {service, key, value}. printf is
+# a builtin, so a value never reaches any command's argv, and an error names
+# where the bad entry is, never what it holds.
+usage_err() {
+  outcome=usage
+  echo "error: $*" >&2
+  exit 2
+}
+add_value() {
+  # add_value SPEC WHERE
+  local left
+  [[ "$1" == *=* ]] || usage_err "$2 is not <service>:<KEY>=<value>"
+  left="${1%%=*}"
+  [[ "$left" == ?*:* && "${left##*:}" =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]] || usage_err "$2 is not <service>:<KEY>=<value>"
+  printf '%s\0%s\0%s\0' "${left%:*}" "${left##*:}" "${1#*=}" >>"$tmp/values.raw"
+}
+for source in "${value_sources[@]-}"; do
+  case "$source" in
+    "value "*) add_value "${source#value }" "a --value" ;;
+    "values "*)
+      file="${source#values }"
+      [ -f "$file" ] && [ -r "$file" ] || usage_err "cannot read --values $file"
+      n=0
+      while IFS= read -r spec || [ -n "$spec" ]; do
+        n=$((n + 1))
+        spec="${spec%$'\r'}"
+        [[ "$spec" =~ ^[[:space:]]*(#|$) ]] || add_value "$spec" "line $n of $file"
+      done <"$file"
+      ;;
+  esac
+done
+if [ -s "$tmp/values.raw" ]; then
+  jq -Rs 'split("\u0000") | [range(0; length - 1; 3) as $i | {service: .[$i], key: .[$i + 1], value: .[$i + 2]}]' \
+    "$tmp/values.raw" >"$tmp/values.json"
+  has_values=1
+else
+  echo '[]' >"$tmp/values.json"
+fi
+
 # --- the workspace ---------------------------------------------------------
 owner="${BEX_OWNER_ID:-}"
 if [ -z "$owner" ]; then
   api GET "/v1/owners?limit=100"
-  if [ "$status" != 200 ]; then
-    outcome=usage
-    echo "error: GET /v1/owners answered $status: $(error_text)" >&2
-    exit 2
-  fi
-  if [ "$(body 'length')" != 1 ]; then
-    outcome=usage
-    echo "error: the key reaches $(body 'length') workspaces; set BEX_OWNER_ID" >&2
-    exit 2
-  fi
+  [ "$status" = 200 ] || usage_err "GET /v1/owners answered $status: $(error_text)"
+  [ "$(body 'length')" = 1 ] || usage_err "the key reaches $(body 'length') workspaces; set BEX_OWNER_ID"
   owner="$(body '.[0].owner.id')"
 fi
 
@@ -359,6 +420,41 @@ checks_for() {
       printf '%s\n' 'http wrappedforlinkedin / Wrapped for LinkedIn' 'http wrappedforlinkedin /deep/link Wrapped for LinkedIn' \
         'http wrapped-for-linkedin-screenshots /healthz ok'
       ;;
+    # --- templates that ask for values (w6/m654) ---------------------------
+    goatcounter) printf '%s\n' 'http goatcounter /status uptime' 'log goatcounter Serving site...' ;;
+    openclaw-render) printf '%s\n' 'http openclaw / OpenClaw on Render' 'http openclaw /health "gateway":true' ;;
+    strapi-postgres-cloudinary) printf '%s\n' 'http strapi /_health' 'http strapi /admin Strapi Admin' ;;
+    webhook-receiver)
+      printf '%s\n' 'http webhook-receiver / Render Webhook Receiver is listening!' 'log webhook-receiver Example app listening on port'
+      ;;
+    webhook-discord-bot) echo 'log webhook-discord-bot Example app listening on port' ;;
+    datadog-agent) echo 'peer datadog-agent 8126/info endpoints' ;;
+    pgadmin) printf '%s\n' 'http pgAdmin /misc/ping PING' 'http pgAdmin /login pgAdmin 4' ;;
+    scalekit-render) printf '%s\n' 'http render-pr-summarizer /health {"status":"ok"}' 'http render-pr-summarizer / GitHub PR Summarizer' ;;
+    flue) printf '%s\n' 'http flue-agents /health "status":"ok"' 'http flue-agents /agents translate' ;;
+    gpt-researcher) printf '%s\n' 'http gpt-researcher / GPT Researcher' 'log gpt-researcher GPT Researcher API ready' ;;
+    blog-thumbnails-workflows)
+      printf '%s\n' 'http blog-thumb-frontend / Blog Thumbnail Generator' 'http blog-thumb-api-ts /health "status":"ok"' \
+        'http minio-server /minio/health/live'
+      ;;
+    movie-context-provider)
+      printf '%s\n' 'http movie-mcp-server /health "database":"connected"' 'http movie-mcp-widget /harness.html Widget Harness'
+      ;;
+    mastodon) echo 'http mastodon-web /health OK' ;;
+    gha-runner) echo 'log gha-runner Listening for Jobs' ;;
+    full-stack-fastapi-template)
+      printf '%s\n' 'http fastapi-backend /api/v1/utils/health-check/ true' 'http fastapi-frontend / Full Stack FastAPI Project'
+      ;;
+    create-context-graph)
+      printf '%s\n' 'peer ccg-demo-neo4j 7474/ neo4j_version' 'http ccg-demo-backend /health "neo4j":true' \
+        'http ccg-demo-frontend / Healthcare Context Graph' 'cron ccg-demo-seed'
+      ;;
+    tailscale) echo 'log render-subnet-router Tailscale is up at IP' ;;
+    together-render-chat-python)
+      printf '%s\n' 'http together-chat-python /health "ok":true' 'http together-chat-python / Together chat API'
+      ;;
+    cronjob-scaler) echo 'cron cron-scaler-9am-weekdays' ;;
+    descope-render) echo 'http descope-render /health "status":"ok"' ;;
   esac
 }
 
@@ -381,12 +477,25 @@ if [ "$(body '.planningOutcome')" != planned ] || [ -z "$sync_id" ]; then
 fi
 not_create="$(body '[.sync.rawPlan.actions[]? | select(.operation != "create") | "\(.operation) \(.kind) \(.name)"] | join(", ")')"
 [ -z "$not_create" ] || fail plan "the plan would change existing resources, so it was not approved: $not_create"
-manual="$(body '[.sync.requiredManualEnvVars[]? | .key] | join(", ")')"
-[ -z "$manual" ] || fail plan "the plan asks for values (sync: false): $manual"
+# The approval answers every requiredManualEnvVars entry from the values given,
+# and sends nothing else; the last value given for a service and key wins.
+# shellcheck disable=SC2016 # $v and $s are jq's variables
+jq -c --slurpfile v "$tmp/values.json" --arg s "$sync_id" '
+  (reduce $v[0][] as $x ({}; .[$x.service + "\u0000" + $x.key] = $x.value)) as $given
+  | [.sync.requiredManualEnvVars[]? | . + {value: $given[.serviceName + "\u0000" + .key]}] as $asked
+  | {missing: [$asked[] | select(.value == null) | "\(.serviceName):\(.key)"],
+     approve: {syncId: $s, manualEnvVars: [$asked[] | select(.value != null) | {serviceType, serviceName, key, value}]}}' \
+  "$tmp/body" >"$tmp/answers.json"
+missing="$(jq -r '.missing | join(", ")' "$tmp/answers.json")"
+[ -z "$missing" ] || fail plan "the plan asks for values (sync: false) that were not given: $missing"
+jq -c '.approve' "$tmp/answers.json" >"$tmp/approve.json"
+answered="$(jq '.approve.manualEnvVars | length' "$tmp/answers.json")"
+rm -f "$tmp/answers.json"
 
 # --- 2. approve the plan ---------------------------------------------------
 stage=apply
-api POST "/v1/blueprints/$bp_id/approve?ownerId=$owner" "$(jq -nc --arg s "$sync_id" '{syncId: $s}')"
+api POST "/v1/blueprints/$bp_id/approve?ownerId=$owner" "@$tmp/approve.json"
+rm -f "$tmp/approve.json"
 apply_status="$status"
 apply_error="$(error_text)"
 apply_state="$(body '.state // empty')"
@@ -671,4 +780,6 @@ while IFS= read -r check; do
   esac
 done <<<"$checks"
 
-result live - "${#resources[@]} resource(s) up and every check passed"
+given=""
+[ "$answered" = 0 ] || given=" with $answered asked-for value(s) given,"
+result live - "${#resources[@]} resource(s) up$given and every check passed"
