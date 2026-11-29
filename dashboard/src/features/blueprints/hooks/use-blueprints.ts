@@ -11,6 +11,15 @@ import {
 import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
+export interface UseBlueprintsOptions {
+  /**
+   * Poll for out-of-band changes (default `true`). Pass `false` on a secondary
+   * consumer (like the topbar breadcrumb) mounted outside the list page so it
+   * reads Apollo's cache without spinning up a background poll timer.
+   */
+  poll?: boolean;
+}
+
 export interface UseBlueprintsResult {
   blueprints: BlueprintView[];
   loading: boolean;
@@ -18,7 +27,9 @@ export interface UseBlueprintsResult {
   refetch: () => Promise<unknown>;
 }
 
-export function useBlueprints(): UseBlueprintsResult {
+export function useBlueprints({
+  poll = true,
+}: UseBlueprintsOptions = {}): UseBlueprintsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
   const { data, loading, error, refetch } = useQuery(BlueprintsDocument, {
@@ -28,7 +39,7 @@ export function useBlueprints(): UseBlueprintsResult {
     // the poll below and the loader's network-only fetch on every entry.
     fetchPolicy: PRIMED_FETCH_POLICY,
     errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
+    pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
     skipPollAttempt: skipPollWhenHidden,
   });
 

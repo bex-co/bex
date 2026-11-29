@@ -322,6 +322,15 @@ const koCommon: Record<string, TranslationEntry> = {
     message: "서비스 전환",
     description: "Heading in a service breadcrumb dropdown",
   },
+  "common.topbarSwitchBlueprint": {
+    message: "Blueprint 전환",
+    description: "Heading in a Blueprint breadcrumb dropdown",
+  },
+  "common.topbarBlueprintSwitcher": {
+    message: "{name}: Blueprint 전환",
+    description:
+      "Accessible name of the breadcrumb menu that switches to another Blueprint ({name} = the open Blueprint's name)",
+  },
   "common.topbarAllResources": {
     message: "모든 리소스",
     description: "Service breadcrumb menu link back to workspace resources",

@@ -327,6 +327,15 @@ const enCommon: Record<string, TranslationEntry> = {
     message: "Switch service",
     description: "Heading in a service breadcrumb dropdown",
   },
+  "common.topbarSwitchBlueprint": {
+    message: "Switch Blueprint",
+    description: "Heading in a Blueprint breadcrumb dropdown",
+  },
+  "common.topbarBlueprintSwitcher": {
+    message: "{name}: switch Blueprint",
+    description:
+      "Accessible name of the breadcrumb menu that switches to another Blueprint ({name} = the open Blueprint's name)",
+  },
   "common.topbarAllResources": {
     message: "All resources",
     description: "Service breadcrumb menu link back to workspace resources",

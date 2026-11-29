@@ -46,6 +46,7 @@ import { useKeyValue } from "@/features/keyvalue/hooks/use-key-value";
 import { useEnvGroup } from "@/features/env-groups/hooks/use-env-groups";
 import { useBuildSource } from "@/features/build-sources/hooks/use-build-source";
 import { useBlueprint } from "@/features/blueprints/hooks/use-blueprint";
+import { useBlueprints } from "@/features/blueprints/hooks/use-blueprints";
 import { canonicalBlueprintLinkId } from "@/features/blueprints/lib/link-id";
 import {
   CREATE_TYPE_ITEMS,
@@ -532,16 +533,31 @@ function BuildSourceBreadcrumbs({ id }: { id: string }) {
 }
 
 /**
- * Blueprints › name on a Blueprint's pages, as Render's breadcrumb reads
- * (w3/m677): the name, read with the layout's own query and id, not the raw
- * id; Render's menu of the other Blueprints is not offered, as no bex
- * resource crumb offers one.
+ * Blueprints › name ▾ on a Blueprint's pages, as Render's breadcrumb reads
+ * (w3/m677, w3/135): the name opens a menu of the workspace's Blueprints
+ * (read from `useBlueprints`, cache-first and with no second poll), the open
+ * one checked and each entry opening its Resources page.
  */
 function BlueprintBreadcrumbs({ id }: { id: string }) {
   const { t } = useTranslations();
-  const { blueprint } = useBlueprint(canonicalBlueprintLinkId(id), {
+  const requestedId = canonicalBlueprintLinkId(id);
+  const { blueprint, loading } = useBlueprint(requestedId, {
     poll: false,
   });
+  const { blueprints } = useBlueprints({ poll: false });
+  const currentId = blueprint
+    ? canonicalBlueprintLinkId(blueprint.id)
+    : requestedId;
+  const current =
+    blueprint ??
+    blueprints.find((item) => canonicalBlueprintLinkId(item.id) === currentId) ??
+    null;
+  const items =
+    current &&
+    !blueprints.some((item) => canonicalBlueprintLinkId(item.id) === currentId)
+      ? [current, ...blueprints]
+      : blueprints;
+
   return (
     <nav
       aria-label={t("common.topbarBreadcrumbs")}
@@ -552,14 +568,63 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
         icon={Layers}
         label={t("common.navBlueprints")}
       />
-      <BreadcrumbSeparator />
-      <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
-        {blueprint ? (
-          <span className="max-w-48 truncate">{blueprint.name}</span>
-        ) : (
-          <Skeleton className="h-4 w-24" />
-        )}
-      </span>
+      {current ? (
+        <>
+          <BreadcrumbSeparator />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="min-w-0 max-w-48 shrink gap-1 px-2 font-medium"
+                aria-label={t("common.topbarBlueprintSwitcher", {
+                  name: current.name,
+                })}
+              >
+                <span className="truncate">{current.name}</span>
+                <ChevronDown aria-hidden="true" className="shrink-0" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-64">
+              <DropdownMenuLabel>
+                {t("common.topbarSwitchBlueprint")}
+              </DropdownMenuLabel>
+              {items.map((item) => {
+                const selected =
+                  canonicalBlueprintLinkId(item.id) === currentId;
+                return (
+                  <DropdownMenuItem key={item.id} asChild>
+                    <Link
+                      to="/blueprints/$blueprintId"
+                      params={{ blueprintId: item.id }}
+                      aria-current={selected ? "page" : undefined}
+                      className={cn("min-w-0", selected && "font-medium")}
+                    >
+                      <Layers aria-hidden="true" />
+                      <span className="truncate">
+                        {selected ? current.name : item.name}
+                      </span>
+                      {selected ? (
+                        <Check
+                          aria-hidden="true"
+                          className="ml-auto text-primary"
+                        />
+                      ) : null}
+                    </Link>
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
+      ) : loading ? (
+        <>
+          <BreadcrumbSeparator />
+          <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
+            <Skeleton className="h-4 w-24" />
+          </span>
+        </>
+      ) : null}
     </nav>
   );
 }

@@ -322,6 +322,15 @@ const jaCommon: Record<string, TranslationEntry> = {
     message: "サービスを切り替え",
     description: "Heading in a service breadcrumb dropdown",
   },
+  "common.topbarSwitchBlueprint": {
+    message: "Blueprint を切り替え",
+    description: "Heading in a Blueprint breadcrumb dropdown",
+  },
+  "common.topbarBlueprintSwitcher": {
+    message: "{name}：Blueprint を切り替え",
+    description:
+      "Accessible name of the breadcrumb menu that switches to another Blueprint ({name} = the open Blueprint's name)",
+  },
   "common.topbarAllResources": {
     message: "すべてのリソース",
     description: "Service breadcrumb menu link back to workspace resources",

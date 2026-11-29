@@ -321,6 +321,15 @@ const zhCommon: Record<string, TranslationEntry> = {
     message: "切换服务",
     description: "Heading in a service breadcrumb dropdown",
   },
+  "common.topbarSwitchBlueprint": {
+    message: "切换蓝图",
+    description: "Heading in a Blueprint breadcrumb dropdown",
+  },
+  "common.topbarBlueprintSwitcher": {
+    message: "{name}：切换蓝图",
+    description:
+      "Accessible name of the breadcrumb menu that switches to another Blueprint ({name} = the open Blueprint's name)",
+  },
   "common.topbarAllResources": {
     message: "所有资源",
     description: "Service breadcrumb menu link back to workspace resources",
