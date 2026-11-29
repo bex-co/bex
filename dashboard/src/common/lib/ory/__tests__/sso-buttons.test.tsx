@@ -133,6 +133,7 @@ function logoOf(element: HTMLElement): string | null | undefined {
 afterEach(async () => {
   // Unmount first: a mounted tree would re-render on the language change.
   cleanup();
+  vi.restoreAllMocks();
   await i18n.changeLanguage("en");
 });
 
@@ -531,6 +532,13 @@ describe("login and sign-up put the providers below the e-mail form, as on Rende
   });
 
   it("a method choice keeps Ory's rule above the methods and puts the providers after them", () => {
+    // A refresh login renders Ory's logout footer hook, which fetches Kratos's
+    // createBrowserLogoutFlow endpoint; stub fetch (restored in afterEach after
+    // unmount) so the test never hits localhost:4433 and leaks an unhandled
+    // ECONNREFUSED rejection in Vitest.
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(null, { status: 401 }),
+    );
     const { container } = renderLogin(loginFlow(["github"], true));
 
     const order = cardOrder(container);
