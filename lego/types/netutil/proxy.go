@@ -18,6 +18,7 @@ package netutil
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -36,6 +37,13 @@ const (
 	ProxyErrorBlockedAddress = "blocked-address"
 	ProxyErrorDisallowedPort = "disallowed-port"
 )
+
+// ErrDisallowedPort is the error a guarded proxy transport returns when the
+// egress proxy refuses the CONNECT target's port. Like ErrBlockedAddress it
+// is definitive: the proxy repeats the refusal on every retry, so callers
+// must classify it as a refusal, never as a transient failure. Its text is
+// part of the transport contract; match it with errors.Is.
+var ErrDisallowedPort = errors.New("destination port is not allowed by the egress proxy")
 
 // ParseHTTPProxyURL validates a configured cluster-internal HTTP CONNECT proxy
 // URL (such as BEX_IMAGE_REGISTRY_PROXY_URL). An empty string returns (nil, nil)
@@ -97,13 +105,24 @@ func ValidateExternalProxyTarget(req *http.Request) error {
 }
 
 // ProxyConnectError translates a proxy CONNECT refusal header into
-// ErrBlockedAddress so callers classify DNS-resolved private/metadata targets
-// identically whether or not the egress proxy is configured.
+// ErrBlockedAddress (or ErrDisallowedPort) so callers classify DNS-resolved
+// private/metadata targets — and ports the egress proxy does not serve —
+// identically whether or not the egress proxy is configured. A refusal the
+// proxy repeats on every retry must never surface as a bare transport error:
+// without the header translation the RoundTrip fails with an untyped
+// "Forbidden" that callers misread as a transient upstream failure.
 func ProxyConnectError(res *http.Response) error {
-	if res != nil && res.StatusCode == http.StatusForbidden && res.Header.Get(ProxyErrorHeader) == ProxyErrorBlockedAddress {
-		return ErrBlockedAddress
+	if res == nil || res.StatusCode != http.StatusForbidden {
+		return nil
 	}
-	return nil
+	switch res.Header.Get(ProxyErrorHeader) {
+	case ProxyErrorBlockedAddress:
+		return ErrBlockedAddress
+	case ProxyErrorDisallowedPort:
+		return ErrDisallowedPort
+	default:
+		return nil
+	}
 }
 
 // NewGuardedProxyTransport returns an http.RoundTripper that routes external

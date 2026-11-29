@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/operator/internal/registry"
+	"github.com/bex-co/bex/lego/types/netutil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -111,6 +112,7 @@ func TestImageRefusalNamesTheImageAndTheFix(t *testing.T) {
 		{"refused access", &registry.RefusedError{Status: 401}, []string{image, "refused access", "registry credential for docker.io"}, "returned status"},
 		{"forbidden on another host", &registry.RefusedError{Status: 403}, []string{"registry credential for ghcr.io"}, ""},
 		{"other refusal", &registry.RefusedError{Status: 400}, []string{image, "HTTP 400"}, ""},
+		{"refused registry port", netutil.ErrDisallowedPort, []string{image, "egress proxy does not allow", "TCP 443"}, "HTTP 0"},
 	} {
 		ref := image
 		if tc.name == "forbidden on another host" {
@@ -193,6 +195,7 @@ func TestImageRefusalFailsUnderImagePullFailed(t *testing.T) {
 		{"refused credential", fmt.Errorf("wrapped: %w", &registry.RefusedError{Status: http.StatusUnauthorized}), appv1alpha1.ReasonImagePullFailed},
 		{"forbidden", &registry.RefusedError{Status: http.StatusForbidden}, appv1alpha1.ReasonImagePullFailed},
 		{"other refusal", &registry.RefusedError{Status: http.StatusBadRequest}, appv1alpha1.ReasonImagePullFailed},
+		{"refused registry port (no registry status)", &registry.RefusedError{}, appv1alpha1.ReasonImagePullFailed},
 		{"image over 10 GB (w4/734)", newImageTooLargeError("docker.io/acme/big:v1", 10_000_000_001), appv1alpha1.ReasonImagePullFailed},
 		{"unparseable image", errors.New("image port discovery cannot parse image"), "ImageMetadataUnavailable"},
 	} {

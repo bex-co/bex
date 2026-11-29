@@ -124,3 +124,61 @@ func TestNewGuardedProxyTransportPropagatesBlockedAddress(t *testing.T) {
 		t.Fatalf("RoundTrip error = %v, want ErrBlockedAddress", err)
 	}
 }
+
+func TestProxyConnectErrorTranslatesDefinitiveRefusals(t *testing.T) {
+	res := func(status int, header string) *http.Response {
+		res := &http.Response{StatusCode: status, Header: http.Header{}}
+		if header != "" {
+			res.Header.Set(ProxyErrorHeader, header)
+		}
+		return res
+	}
+	for _, tc := range []struct {
+		name string
+		res  *http.Response
+		want error
+	}{
+		{"blocked address", res(http.StatusForbidden, ProxyErrorBlockedAddress), ErrBlockedAddress},
+		{"disallowed port", res(http.StatusForbidden, ProxyErrorDisallowedPort), ErrDisallowedPort},
+		{"forbidden without header", res(http.StatusForbidden, ""), nil},
+		{"forbidden with unknown header", res(http.StatusForbidden, "other"), nil},
+		{"bad gateway", res(http.StatusBadGateway, ProxyErrorDisallowedPort), nil},
+		{"ok", res(http.StatusOK, ""), nil},
+		{"nil response", nil, nil},
+	} {
+		if got := ProxyConnectError(tc.res); !errors.Is(got, tc.want) {
+			t.Errorf("%s: ProxyConnectError = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if got, want := ProxyConnectError(res(http.StatusForbidden, ProxyErrorDisallowedPort)), ErrBlockedAddress; errors.Is(got, want) {
+		t.Errorf("disallowed port translated to %v, refusals must stay distinguishable", got)
+	}
+}
+
+func TestNewGuardedProxyTransportPropagatesDisallowedPort(t *testing.T) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			t.Errorf("unexpected method %s", r.Method)
+		}
+		w.Header().Set(ProxyErrorHeader, ProxyErrorDisallowedPort)
+		http.Error(w, "target port is not allowed", http.StatusForbidden)
+	}))
+	defer proxy.Close()
+
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := NewGuardedProxyTransport(nil, proxyURL, 2*time.Second)
+	req, _ := http.NewRequest(http.MethodGet, "https://registry.example.test:8443/v2/", nil)
+	resp, err := tr.RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if !errors.Is(err, ErrDisallowedPort) {
+		t.Fatalf("RoundTrip error = %v, want ErrDisallowedPort", err)
+	}
+	if errors.Is(err, ErrBlockedAddress) {
+		t.Fatalf("RoundTrip error = %v, a port refusal must not read as a blocked address", err)
+	}
+}

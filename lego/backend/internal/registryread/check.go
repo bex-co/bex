@@ -279,6 +279,9 @@ func classify(err error, withCredential bool, timeout time.Duration) Verdict {
 	if errors.Is(err, netutil.ErrBlockedAddress) {
 		return Refused(FailureInvalidInputURL, "the registry host resolves to a private or reserved address")
 	}
+	if errors.Is(err, netutil.ErrDisallowedPort) {
+		return Refused(FailureInvalidInputURL, "the registry port is not allowed by the egress proxy: external registries must serve HTTPS on TCP 443")
+	}
 	var dns *net.DNSError
 	if errors.As(err, &dns) && dns.IsNotFound {
 		return Refused(FailureDoesNotExist, fmt.Sprintf("the registry host %s does not exist", dns.Name))

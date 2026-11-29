@@ -39,6 +39,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/predeploy"
 	"github.com/bex-co/bex/lego/operator/internal/registry"
+	"github.com/bex-co/bex/lego/types/netutil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -946,6 +947,12 @@ func imageReadFailureRecorded(app *appv1alpha1.App) bool {
 // error is returned unchanged. credentialed says the read carried the
 // service's selected registry credential (predeploy.RegistryRefusal).
 func imageRefusalError(image string, err error, credentialed bool) error {
+	if errors.Is(err, netutil.ErrDisallowedPort) {
+		// The proxy (not the registry) refused the read: no registry status
+		// exists, so the status-templated refusal would read "HTTP 0". Name
+		// the port policy instead, which is the user's fix.
+		return fmt.Errorf("the image %s names a registry port the egress proxy does not allow: external registries must serve HTTPS on TCP 443", image)
+	}
 	var refused *registry.RefusedError
 	if !errors.As(err, &refused) {
 		return err
