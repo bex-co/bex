@@ -24,9 +24,11 @@ import {
 export function useFirstResource({
   poll = false,
 }: {
-  /** Notice a first resource made elsewhere (a Blueprint, the CLI, a
-   *  teammate). The shell's copy polls for all of them, and only until there
-   *  is one. */
+  /** Notice a first resource or project made elsewhere (a Blueprint, the CLI,
+   *  a teammate). The shell's copy polls the record and the projects for one,
+   *  and only until there is one: the record never flips for a bare project,
+   *  so polling it alone would leave the row out past a project made
+   *  elsewhere, and poll forever. */
   poll?: boolean;
 } = {}): boolean {
   const { currentWorkspaceId } = useWorkspace();
@@ -41,14 +43,26 @@ export function useFirstResource({
     },
   );
   const neverCreated = data?.firstServiceCreationCompleted === false;
-  const projects = useQuery(ProjectsDocument, {
+  const {
+    data: projectsData,
+    error: projectsError,
+    startPolling: startPollingProjects,
+    stopPolling: stopPollingProjects,
+  } = useQuery(ProjectsDocument, {
     variables: { ownerId },
     skip: !neverCreated,
     fetchPolicy: PRIMED_FETCH_POLICY,
+    skipPollAttempt: skipPollWhenHidden,
   });
   const first =
-    neverCreated && !projects.error && !projects.data?.projects?.length;
+    neverCreated && !projectsError && !projectsData?.projects?.length;
   // With a project, no new answer could change `first`.
   useConvergingPoll(startPolling, stopPolling, false, poll && first);
+  useConvergingPoll(
+    startPollingProjects,
+    stopPollingProjects,
+    false,
+    poll && first,
+  );
   return first;
 }
