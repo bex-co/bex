@@ -33,6 +33,7 @@ import (
 	"time"
 
 	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
+	"github.com/bex-co/bex/lego/types/netutil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -317,6 +318,12 @@ func fetchStreamOnce(ctx context.Context, client *http.Client, method, target, a
 			// redirect is the registry's definitive answer.
 			return resp, true, &RefusedError{Status: resp.StatusCode, err: hop.Err}
 		}
+		if errors.Is(err, netutil.ErrDisallowedPort) {
+			// The egress proxy refuses this port on every retry, so the read
+			// is refused, not transient: a deploy waits on a transient read
+			// for its whole rollout budget, while a refused read fails fast.
+			return nil, redirected, &RefusedError{err: err}
+		}
 		return nil, redirected, &TransientError{err: err}
 	}
 	return resp, redirected, nil
@@ -364,6 +371,11 @@ func bearerToken(ctx context.Context, client *http.Client, challenge, basic stri
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, netutil.ErrDisallowedPort) {
+			// A token realm on a port the egress proxy refuses is refused on
+			// every retry, like the registry read itself.
+			return "", &RefusedError{err: err}
+		}
 		return "", &TransientError{err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
