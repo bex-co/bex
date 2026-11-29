@@ -1,6 +1,6 @@
 # w1 · m658 — A sandbox group's page lists its sandboxes, snapshots and custom images, with each sandbox's details and events, as on Render
 
-**Worker:** worker1 **Goal:** bex's sandbox group page becomes Render's: a Sandboxes list (the group's index) with live status, search, a time range, the group's run summary and terminate; a sandbox details drawer with its events, snapshots and details; a Snapshots page with snapshot details and delete; and a Custom images page with each image's versions. **Status:** blocked (pin must carry `72a9d9d839`, then DoD 6's two locale fixes checked on production in all eight locales at 1440 and 390 px, and t013; t001–t008 and t010–t012 done; t009 walked DoD 1–5 on production pin `410850e80281` and fixed the frames in `a07bbe305e`, then checked them on pin `6ba91ca5b72f`, where English held and Russian, Spanish and Portuguese failed at 390, fixed in `72a9d9d839`)
+**Worker:** worker1 **Goal:** bex's sandbox group page becomes Render's: a Sandboxes list (the group's index) with live status, search, a time range, the group's run summary and terminate; a sandbox details drawer with its events, snapshots and details; a Snapshots page with snapshot details and delete; and a Custom images page with each image's versions. **Status:** done (2026-11-29; shipped in `945a49fbcc`–`7b1b5f12e9`, with fixes `a07bbe305e` and `72a9d9d839`; walked on dev-1 and on production: DoD 1–5 on pin `410850e80281`, DoD 6 in the last check on pin `a55c5c8850e2`)
 
 ## Tasks (in order)
 
@@ -14,11 +14,11 @@
 | [t006](done/t006.md) | The group's Snapshots page: list, snapshot drawer, Delete snapshot — **DONE** | 1h15m | t004 |
 | [t007](done/t007.md) | The group's Custom images page: images by name, each with its versions and sandboxes — **DONE** | 1h30m | t004 |
 | [t008](done/t008.md) | Links to a sandbox or a snapshot by id resolve to its group's drawer — **DONE** | 30m | t005, t006 |
-| [t009](t009.md) | Verify in a real browser and over the API, on dev-1 and on production | 1h | t005, t006, t007, t008 |
+| [t009](done/t009.md) | Verify in a real browser and over the API, on dev-1 and on production — **DONE** | 1h | t005, t006, t007, t008 |
 | [t010](done/t010.md) | Render parity — **DONE** | 30m | t009 |
 | [t011](done/t011.md) | Simplify — **DONE** | 15m | t010 |
 | [t012](done/t012.md) | Test coverage — **DONE** | 45m | t010 |
-| [t013](t013.md) | Closeout | 10m | t011, t012 |
+| [t013](done/t013.md) | Closeout — **DONE** | 10m | t011, t012 |
 
 Total: **13 tasks, about 13h15m**.
 
@@ -79,11 +79,11 @@ Verified 2026-11-26 on main `33f407ff55`.
 
 ## Production walk (2026-11-26)
 
-t009 step 3 ran on pin `410850e80281` as the QA user in `bex-canary`, in a group `qa-20261126-m658-g` (disposable) it deleted afterwards ([t009](t009.md#production-walk-2026-11-26-pin-410850e80281)). DoD 1–5 held. DoD 6 did not: nothing scrolled sideways at 390, but the layout's header, the Sandboxes skeleton's summary and rows, the sandbox and image drawers' skeletons, the Events, Snapshots and Sandboxes tabs' one-line "Loading" texts and the credentials panel's header were shorter than what replaced them, and a sandbox ended from its drawer showed its Terminated event only after a reload. The fix draws each frame as the ready markup's line boxes and reads the events again when the status changes; on dev-1 each frame now matches its ready state at 1440 and 390 px. Production checks the frames again once a pin carries the fix (`a07bbe305e`), then t013 closes. Follow-up: [w1/170](../../170.md).
+t009 step 3 ran on pin `410850e80281` as the QA user in `bex-canary`, in a group `qa-20261126-m658-g` (disposable) it deleted afterwards ([t009](done/t009.md#production-walk-2026-11-26-pin-410850e80281)). DoD 1–5 held. DoD 6 did not: nothing scrolled sideways at 390, but the layout's header, the Sandboxes skeleton's summary and rows, the sandbox and image drawers' skeletons, the Events, Snapshots and Sandboxes tabs' one-line "Loading" texts and the credentials panel's header were shorter than what replaced them, and a sandbox ended from its drawer showed its Terminated event only after a reload. The fix draws each frame as the ready markup's line boxes and reads the events again when the status changes; on dev-1 each frame now matches its ready state at 1440 and 390 px. Production checks the frames again once a pin carries the fix (`a07bbe305e`), then t013 closes. Follow-up: [w1/170](../../170.md).
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w1/152](../../done/152.md) on 2026-11-26 by `/loopx w1`; the note was filed from w1/m645's dashboard ledger ([done/m645](../../done/m645/README.md)). Its own estimate said "more than an hour: promote to a milestone".
+- **Source:** promoted from [w1/152](../152.md) on 2026-11-26 by `/loopx w1`; the note was filed from w1/m645's dashboard ledger ([done/m645](../m645/README.md)). Its own estimate said "more than an hour: promote to a milestone".
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). bex already shows sandbox groups in every workspace ([ADR104](../../../../docs/ADR104-sandbox-render-parity.md)) and serves everything these pages read on REST, GraphQL and MCP, but a user who creates a group in the dashboard lands on a page that shows none of its sandboxes, snapshots or images.
 - **Expected outcome:** a user sees and manages a group's sandboxes, snapshots and imported images in the dashboard, as on Render, without the CLI.
 - **Why now:** the ledger just made the gap checkable, sandbox snapshots (w32/m285), images (w2/m358) and suspend (w4/m596) are shipped and verified, and Render's 2026-11-25 custom images announcement widened the surface.
@@ -103,7 +103,7 @@ t009 step 3 ran on pin `410850e80281` as the QA user in `bex-canary`, in a group
 
 ## Production check (2026-11-26, pin `6ba91ca5b72f`)
 
-t009's frames ran again on pin `6ba91ca5b72f` as the QA user in `bex-canary`, in a group `qa-20261126-m658-f` (disposable) that the check deleted afterwards ([t009](t009.md#production-check-2026-11-26-pin-6ba91ca5b72f)).
+t009's frames ran again on pin `6ba91ca5b72f` as the QA user in `bex-canary`, in a group `qa-20261126-m658-f` (disposable) that the check deleted afterwards ([t009](done/t009.md#production-check-2026-11-26-pin-6ba91ca5b72f)).
 
 - **English held.** At 1440 and 390 every frame the park listed matched its ready state, except where the data decides (row counts, an event's kind, the credentials body, a suspended sandbox's Timeout). The window could not scroll in any held frame or ready state.
 - **Terminate sandbox** showed its Terminated event in the drawer without a reload.
@@ -113,3 +113,18 @@ t009's frames ran again on pin `6ba91ca5b72f` as the QA user in `bex-canary`, in
 ## Parked (2026-11-26, second)
 
 **Gate:** pin must carry `72a9d9d839`. Nothing is needed from the user. Then a worker signs in as the QA user, makes a disposable group in `bex-canary` with a sandbox that has a snapshot, and checks two surfaces in all eight locales (`?lang=`) at 1440 and 390 px. The Sandboxes page must not scroll sideways, loading or ready, where Russian scrolled 49 px. The sandbox drawer's Snapshots tab row must match its loading frame, with GraphQL `SandboxSnapshotsForGroup` held, where Spanish and Portuguese grew 24 px. The worker then deletes the group, signs out and runs t013. Every other frame t009 lists already matched on pin `6ba91ca5b72f`. The fix changed nothing else, so re-checking those frames in English is enough.
+
+## Unblock (2026-11-28, third)
+
+- **Affects:** t009 (DoD 6's two locale fixes on production, left from the check on pin `6ba91ca5b72f`), then t013.
+- **Source:** verified evidence. Production's newest pin, `chore(deploy): pin platform images to a55c5c8850e2` (`1fa5985cc2`), carries `72a9d9d839` (`git merge-base --is-ancestor 72a9d9d839 a55c5c8850e2` exits 0), so the gate `pin must carry 72a9d9d839` holds. No decision was needed and none was made.
+- **Next:** as the QA user in a new disposable group of `bex-canary` with a sandbox that has a snapshot, in all eight locales at 1440 and 390 px: the Sandboxes page must not scroll sideways, loading or ready, and neither may the window; the sandbox drawer's Snapshots tab row must match its loading frame with `SandboxSnapshotsForGroup` held. The other frames t009 lists are checked again in English. Then the group is deleted, the session signed out, and t013 runs.
+
+## Production check and closeout (2026-11-28 to 29, pin `a55c5c8850e2`)
+
+t009's last check ran as the QA user in `bex-canary`, in a group `qa-20261128-m658-c` (disposable) that it deleted afterwards ([t009](done/t009.md#production-check-2026-11-28-to-29-pin-a55c5c8850e2)).
+
+- **Both fixes hold** in all eight locales at 1440 and 390 px. The Sandboxes page does not scroll sideways in its loading frames, ready or paused, and neither does the window. The drawer's snapshot row is 66 px loading and ready. Putting the old styles back on the Russian page brought back the 49 px scroll, so the check can see the bug.
+- **English again:** every other frame t009 lists matches its ready state at both widths.
+- **The definition of done holds.** DoD 1–5 were walked on production pin `410850e80281`, where a terminated sandbox's Terminated event appeared only after a reload; since `a07bbe305e` it appears without one, on this pin too. DoD 6 holds on this pin. DoD 7's rows are in `dashboard-operations.md`, `sandbox-groups.md`, ADR104 and `docs/ADR018/render-operation-omissions.md`. DoD 8 is t009's dev-1 and production walks.
+- **Follow-up:** [w1/186](../../186.md), the Russian Running label cut mid-letter at 390 px, found in this check. It does not make the page scroll or move anything when data loads.
