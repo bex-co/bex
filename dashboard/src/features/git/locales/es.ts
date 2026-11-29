@@ -90,6 +90,12 @@ const esGit: Record<string, TranslationEntry> = {
       "Esta solicitud de conexión caducó. Selecciona Conectar cuenta de GitHub para intentarlo de nuevo.",
     description: "Callback error shown when the signed state has expired",
   },
+  "git.callbackErrorExpiredInstalled": {
+    message:
+      "GitHub instaló la app, pero esta solicitud de conexión caducó antes de poder vincularla. Selecciona Conectar cuenta de GitHub y elige esa cuenta para terminar de conectar.",
+    description:
+      "Callback error shown when the signed state expired after GitHub already installed the App (w3/126): the installation waits in the account chooser, so the user does not need to reinstall",
+  },
   "git.callbackErrorInvalid": {
     message:
       "No se pudo verificar esta solicitud de conexión. Selecciona Conectar cuenta de GitHub para intentarlo de nuevo.",

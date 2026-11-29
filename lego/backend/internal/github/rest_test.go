@@ -228,7 +228,9 @@ func TestRESTCallbackStateFailuresRedirectToDashboard(t *testing.T) {
 	}{
 		{name: "missing", path: "/v1/git/callback?installation_id=42", code: "missing_state"},
 		{name: "invalid", path: "/v1/git/callback?installation_id=42&state=not-a-token", code: "invalid_state"},
-		{name: "expired", path: "/v1/git/callback?installation_id=42&state=" + url.QueryEscape(expired), code: "expired_state"},
+		{name: "expired_no_install", path: "/v1/git/callback?state=" + url.QueryEscape(expired), code: "expired_state"},
+		{name: "expired_malformed_install", path: "/v1/git/callback?installation_id=bogus&state=" + url.QueryEscape(expired), code: "expired_state"},
+		{name: "expired_installed", path: "/v1/git/callback?installation_id=42&state=" + url.QueryEscape(expired), code: "expired_state_installed"},
 		{name: "github", path: "/v1/git/callback?error=access_denied", code: "github_error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -269,7 +271,8 @@ func TestRESTCallbackStateFailuresReturnClearJSONWithoutDashboard(t *testing.T) 
 	}{
 		{name: "missing", path: "/v1/git/callback?installation_id=42", code: "missing_state"},
 		{name: "invalid", path: "/v1/git/callback?installation_id=42&state=not-a-token", code: "invalid_state"},
-		{name: "expired", path: "/v1/git/callback?installation_id=42&state=" + url.QueryEscape(expired), code: "expired_state"},
+		{name: "expired_no_install", path: "/v1/git/callback?state=" + url.QueryEscape(expired), code: "expired_state"},
+		{name: "expired_installed", path: "/v1/git/callback?installation_id=42&state=" + url.QueryEscape(expired), code: "expired_state_installed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := do(t, mux(svc), "GET", tc.path)

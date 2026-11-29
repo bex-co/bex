@@ -90,6 +90,12 @@ const jaGit: Record<string, TranslationEntry> = {
       "この接続リクエストは期限切れです。「GitHub アカウントを接続」を選択して、もう一度お試しください。",
     description: "Callback error shown when the signed state has expired",
   },
+  "git.callbackErrorExpiredInstalled": {
+    message:
+      "GitHub にアプリはインストールされましたが、関連付けが完了する前にこの接続リクエストの期限が切れました。「GitHub アカウントを接続」を選択し、そのアカウントを選んで接続を完了してください。",
+    description:
+      "Callback error shown when the signed state expired after GitHub already installed the App (w3/126): the installation waits in the account chooser, so the user does not need to reinstall",
+  },
   "git.callbackErrorInvalid": {
     message:
       "この接続リクエストを確認できませんでした。「GitHub アカウントを接続」を選択して、もう一度お試しください。",

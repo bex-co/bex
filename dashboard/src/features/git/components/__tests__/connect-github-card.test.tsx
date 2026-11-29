@@ -117,6 +117,26 @@ describe("ConnectGithubCard callback failures", () => {
     expect(install).not.toHaveBeenCalled();
   });
 
+  it("tells a user whose state expired after install that the account waits in the chooser", async () => {
+    const user = userEvent.setup();
+    render(<ConnectGithubCard callbackError="expired_state_installed" />);
+
+    const alert = screen.getByRole("alert");
+    expect(
+      within(alert).getByText("GitHub connection wasn't completed"),
+    ).toBeInTheDocument();
+    expect(
+      within(alert).getByText(
+        "GitHub installed the app, but this connection request expired before it could be linked. Select Connect GitHub account and choose that account to finish connecting.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(
+      within(alert).getByRole("button", { name: "Connect GitHub account" }),
+    );
+    expect(connectAccount).toHaveBeenCalledTimes(1);
+    expect(install).not.toHaveBeenCalled();
+  });
+
   it("does not reflect an unknown callback value", () => {
     render(<ConnectGithubCard callbackError="attacker-controlled-text" />);
 

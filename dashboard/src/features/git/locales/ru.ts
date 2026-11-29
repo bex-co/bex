@@ -90,6 +90,12 @@ const ruGit: Record<string, TranslationEntry> = {
       "Срок действия этого запроса на подключение истёк. Нажмите «Подключить аккаунт GitHub», чтобы повторить попытку.",
     description: "Callback error shown when the signed state has expired",
   },
+  "git.callbackErrorExpiredInstalled": {
+    message:
+      "GitHub установил приложение, но срок действия этого запроса на подключение истёк до завершения привязки. Нажмите «Подключить аккаунт GitHub» и выберите этот аккаунт, чтобы завершить подключение.",
+    description:
+      "Callback error shown when the signed state expired after GitHub already installed the App (w3/126): the installation waits in the account chooser, so the user does not need to reinstall",
+  },
   "git.callbackErrorInvalid": {
     message:
       "Не удалось проверить этот запрос на подключение. Нажмите «Подключить аккаунт GitHub», чтобы повторить попытку.",

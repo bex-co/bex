@@ -90,6 +90,12 @@ const koGit: Record<string, TranslationEntry> = {
       "이 연결 요청이 만료되었습니다. GitHub 계정 연결을 선택하여 다시 시도하세요.",
     description: "Callback error shown when the signed state has expired",
   },
+  "git.callbackErrorExpiredInstalled": {
+    message:
+      "GitHub에 앱이 설치되었지만 연결을 마치기 전에 이 연결 요청이 만료되었습니다. GitHub 계정 연결을 선택한 다음 해당 계정을 골라 연결을 완료하세요.",
+    description:
+      "Callback error shown when the signed state expired after GitHub already installed the App (w3/126): the installation waits in the account chooser, so the user does not need to reinstall",
+  },
   "git.callbackErrorInvalid": {
     message:
       "이 연결 요청을 확인할 수 없습니다. GitHub 계정 연결을 선택하여 다시 시도하세요.",

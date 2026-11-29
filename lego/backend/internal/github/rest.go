@@ -122,7 +122,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		}
 
 		if stateToken == "" {
-			s.writeCallbackFailure(w, r, callbackStateErrorCode(errConnectStateMissing), errConnectStateMissing)
+			s.writeCallbackFailure(w, r, callbackStateErrorCode(errConnectStateMissing, ""), errConnectStateMissing)
 			return
 		}
 		nonce, err := s.verifyConnectState(stateToken)
@@ -131,7 +131,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 				core.WriteErr(w, err)
 				return
 			}
-			s.writeCallbackFailure(w, r, callbackStateErrorCode(err), err)
+			s.writeCallbackFailure(w, r, callbackStateErrorCode(err, r.URL.Query().Get("installation_id")), err)
 			return
 		}
 
@@ -270,11 +270,19 @@ func (s *Service) finishSetupRedirect(w http.ResponseWriter, r *http.Request, se
 	s.writeCallbackFailure(w, r, "invalid_installation", fmt.Errorf("%w: GitHub's setup redirect named no installation", core.ErrBadRequest))
 }
 
-func callbackStateErrorCode(err error) string {
+func callbackStateErrorCode(err error, installationID string) string {
 	switch {
 	case errors.Is(err, errConnectStateMissing):
 		return "missing_state"
 	case errors.Is(err, errConnectStateExpired):
+		// When GitHub already created an installation before the connect state
+		// timed out (e.g. a slow 2FA sudo-mode confirmation), the callback still
+		// refuses to bind — the expired state is the workspace's authorization
+		// proof — but uses a distinct code so the dashboard tells the user the
+		// account is waiting in the chooser rather than to reinstall (w3/126).
+		if id, parseErr := optionalInstallationID(installationID); parseErr == nil && id > 0 {
+			return "expired_state_installed"
+		}
 		return "expired_state"
 	default:
 		return "invalid_state"
@@ -305,7 +313,7 @@ func (s *Service) writeCallbackFailure(w http.ResponseWriter, r *http.Request, c
 		redirectCallback(w, r, location)
 		return
 	}
-	if code == "missing_state" || code == "invalid_state" || code == "expired_state" || code == "github_error" {
+	if code == "missing_state" || code == "invalid_state" || code == "expired_state" || code == "expired_state_installed" || code == "github_error" {
 		// The one error dialect (w9/m38), plus a `code` superset the dashboard's
 		// callback page keys on to render a fixed, non-sensitive reason.
 		core.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "message": err.Error(), "id": "bad_request", "code": code})

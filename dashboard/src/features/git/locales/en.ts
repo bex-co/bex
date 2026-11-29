@@ -90,6 +90,12 @@ const enGit: Record<string, TranslationEntry> = {
       "This connection request expired. Select Connect GitHub account to try again.",
     description: "Callback error shown when the signed state has expired",
   },
+  "git.callbackErrorExpiredInstalled": {
+    message:
+      "GitHub installed the app, but this connection request expired before it could be linked. Select Connect GitHub account and choose that account to finish connecting.",
+    description:
+      "Callback error shown when the signed state expired after GitHub already installed the App (w3/126): the installation waits in the account chooser, so the user does not need to reinstall",
+  },
   "git.callbackErrorInvalid": {
     message:
       "This connection request couldn't be verified. Select Connect GitHub account to try again.",

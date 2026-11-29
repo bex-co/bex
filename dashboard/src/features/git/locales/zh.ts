@@ -89,6 +89,12 @@ const zhGit: Record<string, TranslationEntry> = {
     message: "此连接请求已过期。请选择“连接 GitHub 账户”重试。",
     description: "Callback error shown when the signed state has expired",
   },
+  "git.callbackErrorExpiredInstalled": {
+    message:
+      "GitHub 已安装该应用，但此连接请求在关联完成前已过期。请选择“连接 GitHub 账户”并选择该账户以完成连接。",
+    description:
+      "Callback error shown when the signed state expired after GitHub already installed the App (w3/126): the installation waits in the account chooser, so the user does not need to reinstall",
+  },
   "git.callbackErrorInvalid": {
     message: "无法验证此连接请求。请选择“连接 GitHub 账户”重试。",
     description: "Callback error shown when signed state is invalid",

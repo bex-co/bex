@@ -90,6 +90,12 @@ const deGit: Record<string, TranslationEntry> = {
       "Diese Verbindungsanfrage ist abgelaufen. Wähle „GitHub-Account verbinden“, um es erneut zu versuchen.",
     description: "Callback error shown when the signed state has expired",
   },
+  "git.callbackErrorExpiredInstalled": {
+    message:
+      "GitHub hat die App installiert, aber diese Verbindungsanfrage ist abgelaufen, bevor sie verknüpft werden konnte. Wähle „GitHub-Account verbinden“ und dann diesen Account, um die Verbindung abzuschließen.",
+    description:
+      "Callback error shown when the signed state expired after GitHub already installed the App (w3/126): the installation waits in the account chooser, so the user does not need to reinstall",
+  },
   "git.callbackErrorInvalid": {
     message:
       "Diese Verbindungsanfrage konnte nicht verifiziert werden. Wähle „GitHub-Account verbinden“, um es erneut zu versuchen.",

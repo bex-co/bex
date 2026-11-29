@@ -61,6 +61,8 @@ function callbackErrorMessage(t: (k: string) => string, code: string): string {
       return t("git.callbackErrorInstallRequested");
     case "expired_state":
       return t("git.callbackErrorExpired");
+    case "expired_state_installed":
+      return t("git.callbackErrorExpiredInstalled");
     case "missing_state":
       return t("git.callbackErrorMissing");
     case "invalid_state":

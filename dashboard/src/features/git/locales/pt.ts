@@ -90,6 +90,12 @@ const ptGit: Record<string, TranslationEntry> = {
       "Esta solicitação de conexão expirou. Selecione Conectar conta do GitHub para tentar novamente.",
     description: "Callback error shown when the signed state has expired",
   },
+  "git.callbackErrorExpiredInstalled": {
+    message:
+      "O GitHub instalou o app, mas esta solicitação de conexão expirou antes que pudesse ser vinculada. Selecione Conectar conta do GitHub e escolha essa conta para concluir a conexão.",
+    description:
+      "Callback error shown when the signed state expired after GitHub already installed the App (w3/126): the installation waits in the account chooser, so the user does not need to reinstall",
+  },
   "git.callbackErrorInvalid": {
     message:
       "Não foi possível verificar esta solicitação de conexão. Selecione Conectar conta do GitHub para tentar novamente.",
