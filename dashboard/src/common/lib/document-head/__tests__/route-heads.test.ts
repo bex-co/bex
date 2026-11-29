@@ -26,6 +26,9 @@ import { Route as NewServiceRoute } from "@/routes/_serviceCreate.web.new";
 import { Route as NewCronJobRoute } from "@/routes/_serviceCreate.cron.new";
 import { Route as SettingsRoute } from "@/routes/settings";
 import { Route as BillingRoute } from "@/routes/billing";
+import { Route as InvoiceViewRoute } from "@/routes/i.$invoiceId.view.$";
+import { Route as UsageViewRoute } from "@/routes/usage_.$invoiceId.view.$";
+import { Route as PendingInvoiceViewRoute } from "@/routes/pending-invoice.$month.$year.view.$";
 import { Route as WebhookRoute } from "@/routes/webhook.$webhookId";
 import { Route as WebhooksRoute } from "@/routes/webhooks";
 import { Route as NewWebhookRoute } from "@/routes/webhooks_.new";
@@ -212,6 +215,15 @@ const staticRouteCases: Array<
   ],
   ["account settings", SettingsRoute, { search: {} }, "Settings", "设置"],
   ["billing", BillingRoute, { search: {} }, "Billing", "账单"],
+  ["invoice view", InvoiceViewRoute, { search: {} }, "Invoice", "账单"],
+  ["usage view", UsageViewRoute, { search: {} }, "Usage", "用量"],
+  [
+    "pending invoice view",
+    PendingInvoiceViewRoute,
+    { search: {} },
+    "Pending invoice",
+    "待出账单",
+  ],
   ["webhooks", WebhooksRoute, { search: {} }, "Webhooks", "Webhooks"],
   [
     "new webhook",

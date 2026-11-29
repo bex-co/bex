@@ -1037,6 +1037,103 @@ const deUsage: Record<string, TranslationEntry> = {
     description:
       "Link text inside usage.pipelineMinutesExceeded, to the pipeline minutes docs (Render's text, w3/108)",
   },
+  "usage.invoicePageTitle": {
+    message: "Rechnung",
+    description: "Document title and breadcrumb label for /i/<id>/view",
+  },
+  "usage.usagePageTitle": {
+    message: "Nutzung",
+    description: "Document title and breadcrumb label for /usage/<id>/view",
+  },
+  "usage.pendingInvoicePageTitle": {
+    message: "Ausstehende Rechnung",
+    description:
+      "Document title and breadcrumb label for /pending-invoice/<month>/<year>/view",
+  },
+  "usage.invoiceForPeriodTitle": {
+    message: "Rechnung für {period}",
+    description:
+      "Page heading on /i/<id>/view and /pending-invoice/<month>/<year>/view; {period} is the formatted month and year",
+  },
+  "usage.usageForPeriodTitle": {
+    message: "Nutzung für {period}",
+    description:
+      "Page heading on /usage/<id>/view; {period} is the formatted month and year",
+  },
+  "usage.invoiceDownloadButton": {
+    message: "Herunterladen",
+    description: "Download dropdown trigger on the invoice and usage view pages",
+  },
+  "usage.invoiceDownloadCsv": {
+    message: "Als CSV herunterladen",
+    description: "Download dropdown action exporting the period charges as CSV",
+  },
+  "usage.invoiceDownloadPdfMenu": {
+    message: "Als PDF herunterladen",
+    description: "Download dropdown action opening Stripe's invoice PDF",
+  },
+  "usage.unpaidInvoiceBannerTitle": {
+    message: "Unbezahlte Rechnung",
+    description: "Critical alert heading when viewing an unpaid invoice",
+  },
+  "usage.unpaidInvoiceBannerBody": {
+    message: "Deine Rechnung für {period} ist überfällig.",
+    description:
+      "Critical alert message when viewing an unpaid invoice; {period} is the formatted month and year",
+  },
+  "usage.unpaidInvoicePayAction": {
+    message: "Rechnung bezahlen",
+    description:
+      "External link inside the unpaid invoice alert opening Stripe's hosted invoice page",
+  },
+  "usage.noInvoiceForPeriod": {
+    message: "Keine Rechnung für {period}.",
+    description:
+      "Empty state on an invoice or pending-invoice page when the period has no charges; {period} is the formatted month and year",
+  },
+  "usage.noUsageForPeriod": {
+    message: "Keine Nutzung für {period}.",
+    description:
+      "Empty state on a usage page when the period has no charges; {period} is the formatted month and year",
+  },
+  "usage.invoiceHistoryAction": {
+    message: "Rechnungsverlauf",
+    description:
+      "Action button on the not-found view for a missing invoice or pending invoice, linking to /billing#invoice-history",
+  },
+  "usage.pendingInvoiceEntity": {
+    message: "ausstehende Rechnung",
+    description:
+      "Entity label inserted into '<id> doesn’t exist.' when a pending-invoice URL is invalid or unavailable",
+  },
+  "usage.invoiceSubtotal": {
+    message: "Zwischensumme",
+    description: "Gross pre-credit subtotal row on a finalized invoice page",
+  },
+  "usage.invoiceCreditsApplied": {
+    message: "Angewendete Guthaben",
+    description:
+      "Credit deduction row on a finalized invoice page, linking to /billing#credit-balance",
+  },
+  "usage.invoiceTotal": {
+    message: "Gesamt",
+    description: "Final amount-due row on a finalized invoice page",
+  },
+  "usage.invoiceBreakdownMonthTotal": {
+    message: "Gemessene Aufschlüsselung ({period})",
+    description:
+      "Disclosure row showing the calendar-month metered sum when it differs from Stripe's rated invoice total; {period} is the formatted month and year",
+  },
+  "usage.invoiceSummaryDescription": {
+    message: "Abgeschlossene Rechnung vom {start} bis {end}.",
+    description:
+      "Subtitle on a finalized invoice page naming the ISO start and end dates of Stripe's billing period",
+  },
+  "usage.invoiceSummaryDescriptionNoRange": {
+    message: "Übersicht der abgeschlossenen Rechnung.",
+    description:
+      "Fallback subtitle on a finalized invoice page when billing period dates are unavailable",
+  },
 };
 
 export default deUsage;

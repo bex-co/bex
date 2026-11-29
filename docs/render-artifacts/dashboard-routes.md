@@ -240,9 +240,9 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/github/login-exists` | — | n/a | an error page of Render's own GitHub sign-in and connect callbacks; bex's are `/auth/error` and its GitHub App flow (ADR026) |
 | `/gitlab/exists` | — | non-goal | DO_NOT_DO: GitLab git-provider integration |
 | `/gitlab/login-exists` | — | non-goal | DO_NOT_DO: GitLab git-provider integration |
-| `/i/*` | — | gap | Render's invoice, usage and upcoming-invoice pages: `w3/149` |
-| `/i/:param/view` | — | gap | Render's invoice, usage and upcoming-invoice pages: `w3/149` |
-| `/i/:param/view/*` | — | gap | Render's invoice, usage and upcoming-invoice pages: `w3/149` |
+| `/i/*` | `i.$invoiceId.view.$` (Billing nav selects on `/i/*`) | matched | w3/149: Render's Billing sidebar pattern (`nav-active.ts`); `/i/<id>/view/*` opens the finalized invoice view, any other sub-path falls through to the home fallback as Render's `*` route does |
+| `/i/:param/view` | `/i/$invoiceId/view/$` | matched | `routes/i.$invoiceId.view.$.tsx` (`InvoiceViewPage`, w3/149): finalized invoice detail ("Invoice for <Month Year>"), overdue Pay Invoice banner, CSV/PDF download dropdown, and `PageNotFound` → `/billing#invoice-history` when missing |
+| `/i/:param/view/*` | `/i/$invoiceId/view/$` | matched | `routes/i.$invoiceId.view.$.tsx` (w3/149): serves any sub-path beneath `/i/<id>/view`, as Render's `/i/:id/view/*` does |
 | `/integrations/*` | — | non-goal | DO_NOT_DO: external log and metric drains |
 | `/invites` | — | n/a | Render's referral program (Invite a friend): growth marketing, not a product surface |
 | `/jules` | `/jules` → `/settings#api-keys` | matched | `routes/jules.tsx` sends `/jules` to the API Keys card, as Render sends it to `/u/settings#api-keys` (w3/146) |
@@ -284,9 +284,9 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/password-reset-next` | — | n/a | Render's second variant of its sign-in pages (`auth_variant: next`), an experiment beside the classic path's row |
 | `/password-reset/confirm` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
 | `/password-reset/confirm-next` | — | n/a | Render's second variant of its sign-in pages (`auth_variant: next`), an experiment beside the classic path's row |
-| `/pending-invoice/*` | — | gap | Render's invoice, usage and upcoming-invoice pages: `w3/149` |
-| `/pending-invoice/:param/:param/view` | — | gap | Render's invoice, usage and upcoming-invoice pages: `w3/149` |
-| `/pending-invoice/:param/:param/view/*` | — | gap | Render's invoice, usage and upcoming-invoice pages: `w3/149` |
+| `/pending-invoice/*` | `pending-invoice.$month.$year.view.$` (Billing nav selects on `/pending-invoice/*`) | matched | w3/149: Render's Billing sidebar pattern (`nav-active.ts`); `/pending-invoice/<month>/<year>/view/*` opens the upcoming invoice view, any other sub-path falls through to the home fallback as Render's `*` route does |
+| `/pending-invoice/:param/:param/view` | `/pending-invoice/$month/$year/view/$` | matched | `routes/pending-invoice.$month.$year.view.$.tsx` (`InvoiceViewPage`, w3/149): upcoming/unbilled invoice detail ("Invoice for <Month Year>") with CSV download, and `PageNotFound` → `/billing#invoice-history` for invalid or future periods |
+| `/pending-invoice/:param/:param/view/*` | `/pending-invoice/$month/$year/view/$` | matched | `routes/pending-invoice.$month.$year.view.$.tsx` (w3/149): serves any sub-path beneath `/pending-invoice/<month>/<year>/view`, as Render's `/pending-invoice/:month/:year/view/*` does |
 | `/private-link/:param` | — | gap | Render's private links have no disposition yet: `w7/071` |
 | `/private-link/:param/*` | — | gap | Render's private links have no disposition yet: `w7/071` |
 | `/private-link/:param/environments` | — | gap | Render's private links have no disposition yet: `w7/071` |
@@ -427,9 +427,9 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/u/settings#build-pipeline` | `u.$` → `/workspace/settings#build-pipeline` | matched | `routes/u.$.tsx` and `settings-page/index.tsx` (w3/147): bex keeps Build Pipeline in Workspace Settings, so the anchor lands on `/workspace/settings#build-pipeline` |
 | `/u/settings#cli-tokens` | `u.$` → `/settings#cli-tokens` | matched | w1/m45; the hash is kept |
 | `/u/settings/*` | `u.$` → `/settings` | matched | w1/m45 |
-| `/usage/*` | — | gap | Render's invoice, usage and upcoming-invoice pages: `w3/149` |
-| `/usage/:param/view` | — | gap | Render's invoice, usage and upcoming-invoice pages: `w3/149` |
-| `/usage/:param/view/*` | — | gap | Render's invoice, usage and upcoming-invoice pages: `w3/149` |
+| `/usage/*` | `/usage` → `/billing`; `usage_.$invoiceId.view.$` (Billing nav selects on `/usage/*`) | matched | w3/149: bare `/usage` keeps its redirect shim to `/billing` (`routes/usage.tsx`), `/usage/<id>/view/*` opens the month's usage detail, and Billing stays selected in `nav-active.ts` |
+| `/usage/:param/view` | `/usage/$invoiceId/view/$` | matched | `routes/usage_.$invoiceId.view.$.tsx` (`InvoiceViewPage`, w3/149): finalized month usage detail ("Usage for <Month Year>"), linked from each row of `InvoiceHistoryCard` on `/billing`, with overdue banner, CSV/PDF download dropdown, and `PageNotFound` → `/billing#invoice-history` when missing |
+| `/usage/:param/view/*` | `/usage/$invoiceId/view/$` | matched | `routes/usage_.$invoiceId.view.$.tsx` (w3/149): serves any sub-path beneath `/usage/<id>/view`, as Render's `/usage/:id/view/*` does |
 | `/verify-email` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
 | `/verify-email-next` | — | n/a | Render's second variant of its sign-in pages (`auth_variant: next`), an experiment beside the classic path's row |
 | `/verify-otp` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |

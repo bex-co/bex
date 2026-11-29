@@ -1039,6 +1039,103 @@ const ptUsage: Record<string, TranslationEntry> = {
     description:
       "Link text inside usage.pipelineMinutesExceeded, to the pipeline minutes docs (Render's text, w3/108)",
   },
+  "usage.invoicePageTitle": {
+    message: "Fatura",
+    description: "Document title and breadcrumb label for /i/<id>/view",
+  },
+  "usage.usagePageTitle": {
+    message: "Uso",
+    description: "Document title and breadcrumb label for /usage/<id>/view",
+  },
+  "usage.pendingInvoicePageTitle": {
+    message: "Fatura pendente",
+    description:
+      "Document title and breadcrumb label for /pending-invoice/<month>/<year>/view",
+  },
+  "usage.invoiceForPeriodTitle": {
+    message: "Fatura de {period}",
+    description:
+      "Page heading on /i/<id>/view and /pending-invoice/<month>/<year>/view; {period} is the formatted month and year",
+  },
+  "usage.usageForPeriodTitle": {
+    message: "Uso de {period}",
+    description:
+      "Page heading on /usage/<id>/view; {period} is the formatted month and year",
+  },
+  "usage.invoiceDownloadButton": {
+    message: "Baixar",
+    description: "Download dropdown trigger on the invoice and usage view pages",
+  },
+  "usage.invoiceDownloadCsv": {
+    message: "Baixar como CSV",
+    description: "Download dropdown action exporting the period charges as CSV",
+  },
+  "usage.invoiceDownloadPdfMenu": {
+    message: "Baixar como PDF",
+    description: "Download dropdown action opening Stripe's invoice PDF",
+  },
+  "usage.unpaidInvoiceBannerTitle": {
+    message: "Fatura em aberto",
+    description: "Critical alert heading when viewing an unpaid invoice",
+  },
+  "usage.unpaidInvoiceBannerBody": {
+    message: "Sua fatura de {period} está vencida.",
+    description:
+      "Critical alert message when viewing an unpaid invoice; {period} is the formatted month and year",
+  },
+  "usage.unpaidInvoicePayAction": {
+    message: "Pagar fatura",
+    description:
+      "External link inside the unpaid invoice alert opening Stripe's hosted invoice page",
+  },
+  "usage.noInvoiceForPeriod": {
+    message: "Nenhuma fatura para {period}.",
+    description:
+      "Empty state on an invoice or pending-invoice page when the period has no charges; {period} is the formatted month and year",
+  },
+  "usage.noUsageForPeriod": {
+    message: "Nenhum uso para {period}.",
+    description:
+      "Empty state on a usage page when the period has no charges; {period} is the formatted month and year",
+  },
+  "usage.invoiceHistoryAction": {
+    message: "Histórico de faturas",
+    description:
+      "Action button on the not-found view for a missing invoice or pending invoice, linking to /billing#invoice-history",
+  },
+  "usage.pendingInvoiceEntity": {
+    message: "fatura pendente",
+    description:
+      "Entity label inserted into '<id> doesn’t exist.' when a pending-invoice URL is invalid or unavailable",
+  },
+  "usage.invoiceSubtotal": {
+    message: "Subtotal",
+    description: "Gross pre-credit subtotal row on a finalized invoice page",
+  },
+  "usage.invoiceCreditsApplied": {
+    message: "Créditos aplicados",
+    description:
+      "Credit deduction row on a finalized invoice page, linking to /billing#credit-balance",
+  },
+  "usage.invoiceTotal": {
+    message: "Total",
+    description: "Final amount-due row on a finalized invoice page",
+  },
+  "usage.invoiceBreakdownMonthTotal": {
+    message: "Detalhamento medido ({period})",
+    description:
+      "Disclosure row showing the calendar-month metered sum when it differs from Stripe's rated invoice total; {period} is the formatted month and year",
+  },
+  "usage.invoiceSummaryDescription": {
+    message: "Fatura fechada de {start} a {end}.",
+    description:
+      "Subtitle on a finalized invoice page naming the ISO start and end dates of Stripe's billing period",
+  },
+  "usage.invoiceSummaryDescriptionNoRange": {
+    message: "Resumo da fatura fechada.",
+    description:
+      "Fallback subtitle on a finalized invoice page when billing period dates are unavailable",
+  },
 };
 
 export default ptUsage;

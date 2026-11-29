@@ -70,7 +70,25 @@ vi.mock("@/common/hooks/use-scroll-to-hashed-card", () => ({
   useScrollToHashedCard: () => {},
 }));
 
-// DashboardLayout brings in the router and sidebar — stub it to a wrapper.
+// DashboardLayout brings in the router and sidebar — stub it to a wrapper, and
+// stub Link so InvoiceHistoryCard's `/usage/<id>/view` row links render without
+// a router provider here (billing-summary-cards.test.tsx exercises the real Link).
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({
+    children,
+    to,
+    className,
+  }: {
+    children?: React.ReactNode;
+    to?: string;
+    className?: string;
+  }) => (
+    <a href={to} className={className}>
+      {children}
+    </a>
+  ),
+}));
+
 vi.mock("@/common/components/dashboard-layout", () => ({
   DashboardLayout: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="dashboard-layout">{children}</div>

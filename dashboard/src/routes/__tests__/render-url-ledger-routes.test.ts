@@ -141,6 +141,20 @@ describe("Render's dashboard URLs bex serves (dashboard-routes.md)", () => {
       "/project/$projectId_/sandbox-group/new",
     ],
     ["/d/dpg-x/recovery/new/database", "/d/$"],
+    // w3/149: Render's invoice, usage and upcoming-invoice view URLs (and bare /usage shim).
+    ["/usage", "/usage"],
+    ["/i/in_123/view", "/i/$invoiceId/view/$"],
+    ["/i/in_123/view/extra", "/i/$invoiceId/view/$"],
+    ["/usage/in_123/view", "/usage_/$invoiceId/view/$"],
+    ["/usage/in_123/view/extra", "/usage_/$invoiceId/view/$"],
+    [
+      "/pending-invoice/November/2026/view",
+      "/pending-invoice/$month/$year/view/$",
+    ],
+    [
+      "/pending-invoice/November/2026/view/extra",
+      "/pending-invoice/$month/$year/view/$",
+    ],
   ])("answers %s with %s", (path, routeId) => {
     const [, , found] = router.getMatchedRoutes(path);
     expect(found?.id).toBe(routeId);

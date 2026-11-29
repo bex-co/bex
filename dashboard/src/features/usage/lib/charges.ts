@@ -13,7 +13,32 @@
 // limitations under the License.
 
 import { formatMinorUnits } from "@/common/lib/format";
-import type { ResourceEstimate } from "../hooks/use-usage";
+import { CRON_MINIMUM_USD } from "@/common/lib/cron-minimum";
+import type { ChargeLine, ResourceEstimate } from "../hooks/use-usage";
+
+/** Agent-model lines carry the model id as their tier, and are priced at the
+ * provider's cost plus a markup rather than a per-unit rate (ADR091). */
+export const isAgentModelChargeLine = (kind: string) =>
+  kind.startsWith("agent_model_");
+
+/** The rate column. A zero rate is "Included" only for plan-priced meters: an
+ * agent-model token line is a usage breakdown that ADR091's cost line bills,
+ * never a plan allowance, so it shows no rate instead of claiming one. */
+export function chargeRate(
+  charge: ChargeLine,
+  t: (key: string, params?: Record<string, string>) => string,
+): string {
+  if (charge.kind === "agent_model_cost_microusd") {
+    return t("usage.chargeAgentModelRate");
+  }
+  if (charge.kind === "cron_minimum_microusd") {
+    return t("usage.chargeCronMinimumRate", { minimum: CRON_MINIMUM_USD });
+  }
+  if (isAgentModelChargeLine(charge.kind)) return "—";
+  return charge.rateUsd === "0"
+    ? t("usage.chargeFree")
+    : `$${charge.rateUsd}/${charge.unit}`;
+}
 
 /** The arithmetic behind the billing page's charge tree, kept out of the view. */
 

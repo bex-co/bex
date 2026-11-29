@@ -8,6 +8,7 @@ export interface ResourceStateLink {
   label: string;
   to: string;
   params?: Record<string, string>;
+  hash?: string;
 }
 
 /** Render's Return home: the dashboard's home page. */

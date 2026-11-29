@@ -1027,6 +1027,103 @@ const jaUsage: Record<string, TranslationEntry> = {
     description:
       "Link text inside usage.pipelineMinutesExceeded, to the pipeline minutes docs (Render's text, w3/108)",
   },
+  "usage.invoicePageTitle": {
+    message: "請求書",
+    description: "Document title and breadcrumb label for /i/<id>/view",
+  },
+  "usage.usagePageTitle": {
+    message: "使用量",
+    description: "Document title and breadcrumb label for /usage/<id>/view",
+  },
+  "usage.pendingInvoicePageTitle": {
+    message: "未確定の請求書",
+    description:
+      "Document title and breadcrumb label for /pending-invoice/<month>/<year>/view",
+  },
+  "usage.invoiceForPeriodTitle": {
+    message: "{period} の請求書",
+    description:
+      "Page heading on /i/<id>/view and /pending-invoice/<month>/<year>/view; {period} is the formatted month and year",
+  },
+  "usage.usageForPeriodTitle": {
+    message: "{period} の使用量",
+    description:
+      "Page heading on /usage/<id>/view; {period} is the formatted month and year",
+  },
+  "usage.invoiceDownloadButton": {
+    message: "ダウンロード",
+    description: "Download dropdown trigger on the invoice and usage view pages",
+  },
+  "usage.invoiceDownloadCsv": {
+    message: "CSV でダウンロード",
+    description: "Download dropdown action exporting the period charges as CSV",
+  },
+  "usage.invoiceDownloadPdfMenu": {
+    message: "PDF でダウンロード",
+    description: "Download dropdown action opening Stripe's invoice PDF",
+  },
+  "usage.unpaidInvoiceBannerTitle": {
+    message: "未払いの請求書",
+    description: "Critical alert heading when viewing an unpaid invoice",
+  },
+  "usage.unpaidInvoiceBannerBody": {
+    message: "{period} の請求書が期限を過ぎています。",
+    description:
+      "Critical alert message when viewing an unpaid invoice; {period} is the formatted month and year",
+  },
+  "usage.unpaidInvoicePayAction": {
+    message: "請求書を支払う",
+    description:
+      "External link inside the unpaid invoice alert opening Stripe's hosted invoice page",
+  },
+  "usage.noInvoiceForPeriod": {
+    message: "{period} の請求書はありません。",
+    description:
+      "Empty state on an invoice or pending-invoice page when the period has no charges; {period} is the formatted month and year",
+  },
+  "usage.noUsageForPeriod": {
+    message: "{period} の使用量はありません。",
+    description:
+      "Empty state on a usage page when the period has no charges; {period} is the formatted month and year",
+  },
+  "usage.invoiceHistoryAction": {
+    message: "請求履歴",
+    description:
+      "Action button on the not-found view for a missing invoice or pending invoice, linking to /billing#invoice-history",
+  },
+  "usage.pendingInvoiceEntity": {
+    message: "未確定の請求書",
+    description:
+      "Entity label inserted into '<id> doesn’t exist.' when a pending-invoice URL is invalid or unavailable",
+  },
+  "usage.invoiceSubtotal": {
+    message: "小計",
+    description: "Gross pre-credit subtotal row on a finalized invoice page",
+  },
+  "usage.invoiceCreditsApplied": {
+    message: "適用クレジット",
+    description:
+      "Credit deduction row on a finalized invoice page, linking to /billing#credit-balance",
+  },
+  "usage.invoiceTotal": {
+    message: "合計",
+    description: "Final amount-due row on a finalized invoice page",
+  },
+  "usage.invoiceBreakdownMonthTotal": {
+    message: "従量内訳（{period}）",
+    description:
+      "Disclosure row showing the calendar-month metered sum when it differs from Stripe's rated invoice total; {period} is the formatted month and year",
+  },
+  "usage.invoiceSummaryDescription": {
+    message: "{start} から {end} までの確定済み請求書です。",
+    description:
+      "Subtitle on a finalized invoice page naming the ISO start and end dates of Stripe's billing period",
+  },
+  "usage.invoiceSummaryDescriptionNoRange": {
+    message: "確定済み請求書の概要です。",
+    description:
+      "Fallback subtitle on a finalized invoice page when billing period dates are unavailable",
+  },
 };
 
 export default jaUsage;

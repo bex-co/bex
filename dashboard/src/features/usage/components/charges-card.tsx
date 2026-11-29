@@ -35,15 +35,16 @@ import {
 import { periodMonthLabel } from "@/features/usage/lib/period";
 import {
   billingWindow,
+  chargeRate,
   currentPeriod,
   groupByCategory,
+  isAgentModelChargeLine,
   money,
   projectMonthEnd,
   projectPeriodEnd,
   usd,
   type ChargeCategory,
 } from "@/features/usage/lib/charges";
-import { CRON_MINIMUM_USD } from "@/common/lib/cron-minimum";
 import type {
   ChargeLine,
   Coverage,
@@ -59,10 +60,6 @@ import type {
  * "what am I paying for" and "how much did it consume" are one question.
  */
 
-/** Agent-model lines carry the model id as their tier, and are priced at the
- * provider's cost plus a markup rather than a per-unit rate (ADR091). */
-const isAgentModelCharge = (kind: string) => kind.startsWith("agent_model_");
-
 /**
  * A billing-switch instant from the API (RFC 3339), or null when it is empty
  * or unreadable. Formatted in UTC by the caller, so SSR and the client agree.
@@ -71,25 +68,6 @@ function parseInstant(value: string | undefined): Date | null {
   if (!value) return null;
   const at = new Date(value);
   return Number.isNaN(at.getTime()) ? null : at;
-}
-
-/** The rate column. A zero rate is "Included" only for plan-priced meters: an
- * agent-model token line is a usage breakdown that ADR091's cost line bills,
- * never a plan allowance, so it shows no rate instead of claiming one. */
-function chargeRate(
-  charge: ChargeLine,
-  t: (key: string, params?: Record<string, string>) => string,
-): string {
-  if (charge.kind === "agent_model_cost_microusd") {
-    return t("usage.chargeAgentModelRate");
-  }
-  if (charge.kind === "cron_minimum_microusd") {
-    return t("usage.chargeCronMinimumRate", { minimum: CRON_MINIMUM_USD });
-  }
-  if (isAgentModelCharge(charge.kind)) return "—";
-  return charge.rateUsd === "0"
-    ? t("usage.chargeFree")
-    : `$${charge.rateUsd}/${charge.unit}`;
 }
 
 function ChargeRow({ charge }: { charge: ChargeLine }) {
@@ -103,7 +81,7 @@ function ChargeRow({ charge }: { charge: ChargeLine }) {
         {labelKey ? t(labelKey) : charge.kind}
         {charge.tier && (
           <span
-            className={`ml-2 text-xs text-muted-foreground${isAgentModelCharge(charge.kind) ? "" : " capitalize"}`}
+            className={`ml-2 text-xs text-muted-foreground${isAgentModelChargeLine(charge.kind) ? "" : " capitalize"}`}
           >
             {charge.tier}
           </span>
@@ -215,7 +193,7 @@ function ResourceRow({
   );
 }
 
-function CategoryRow({
+export function CategoryRow({
   category,
   expandAll,
 }: {
@@ -294,7 +272,7 @@ function CategoryRow({
  * concrete to disclose — a `through` bound or named degraded sources — so an
  * indeterminate "unknown" read with nothing to show stays silent.
  */
-function CoverageCaveat({ coverage }: { coverage: Coverage }) {
+export function CoverageCaveat({ coverage }: { coverage: Coverage }) {
   const { t } = useTranslations();
   const parts = [t("usage.coveragePartialLead")];
   if (coverage.through) {

@@ -53,6 +53,10 @@ import { Route as BuildSourceBuildDetailRoute } from "../build-sources_.$buildSo
 import { Route as BuildSourceServicesRoute } from "../build-sources_.$buildSourceId.services";
 import { Route as BuildSourceEnvironmentRoute } from "../build-sources_.$buildSourceId.environment";
 import { Route as BuildSourceSettingsRoute } from "../build-sources_.$buildSourceId.settings";
+import { InvoiceViewPageSkeleton } from "@/features/usage/components/invoice-view-skeleton";
+import { Route as InvoiceViewRoute } from "../i.$invoiceId.view.$";
+import { Route as UsageViewRoute } from "../usage_.$invoiceId.view.$";
+import { Route as PendingInvoiceViewRoute } from "../pending-invoice.$month.$year.view.$";
 
 /**
  * Where a route's `pendingComponent` lands when the router plugin code-splits
@@ -162,6 +166,14 @@ describe("route pending components and code splitting (w3/066)", () => {
       "/build-sources/$buildSourceId/settings",
       BuildSourceSettingsRoute,
       BuildSourceSettingsTabSkeleton,
+    ],
+    // w3/149: invoice, usage and pending-invoice skeletons live in a skeleton-only module.
+    ["/i/$invoiceId/view/$", InvoiceViewRoute, InvoiceViewPageSkeleton],
+    ["/usage/$invoiceId/view/$", UsageViewRoute, InvoiceViewPageSkeleton],
+    [
+      "/pending-invoice/$month/$year/view/$",
+      PendingInvoiceViewRoute,
+      InvoiceViewPageSkeleton,
     ],
   ] as const)(
     "%s keeps its skeleton out of the page's lazy chunk",

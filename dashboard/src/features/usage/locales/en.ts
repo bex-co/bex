@@ -1021,6 +1021,103 @@ const enUsage: Record<string, TranslationEntry> = {
     description:
       "Link text inside usage.pipelineMinutesExceeded, to the pipeline minutes docs (Render's text, w3/108)",
   },
+  "usage.invoicePageTitle": {
+    message: "Invoice",
+    description: "Document title and breadcrumb label for /i/<id>/view",
+  },
+  "usage.usagePageTitle": {
+    message: "Usage",
+    description: "Document title and breadcrumb label for /usage/<id>/view",
+  },
+  "usage.pendingInvoicePageTitle": {
+    message: "Pending invoice",
+    description:
+      "Document title and breadcrumb label for /pending-invoice/<month>/<year>/view",
+  },
+  "usage.invoiceForPeriodTitle": {
+    message: "Invoice for {period}",
+    description:
+      "Page heading on /i/<id>/view and /pending-invoice/<month>/<year>/view; {period} is the formatted month and year",
+  },
+  "usage.usageForPeriodTitle": {
+    message: "Usage for {period}",
+    description:
+      "Page heading on /usage/<id>/view; {period} is the formatted month and year",
+  },
+  "usage.invoiceDownloadButton": {
+    message: "Download",
+    description: "Download dropdown trigger on the invoice and usage view pages",
+  },
+  "usage.invoiceDownloadCsv": {
+    message: "Download as CSV",
+    description: "Download dropdown action exporting the period charges as CSV",
+  },
+  "usage.invoiceDownloadPdfMenu": {
+    message: "Download as PDF",
+    description: "Download dropdown action opening Stripe's invoice PDF",
+  },
+  "usage.unpaidInvoiceBannerTitle": {
+    message: "Unpaid Invoice",
+    description: "Critical alert heading when viewing an unpaid invoice",
+  },
+  "usage.unpaidInvoiceBannerBody": {
+    message: "Your invoice for {period} is overdue.",
+    description:
+      "Critical alert message when viewing an unpaid invoice; {period} is the formatted month and year",
+  },
+  "usage.unpaidInvoicePayAction": {
+    message: "Pay Invoice",
+    description:
+      "External link inside the unpaid invoice alert opening Stripe's hosted invoice page",
+  },
+  "usage.noInvoiceForPeriod": {
+    message: "No invoice for {period}.",
+    description:
+      "Empty state on an invoice or pending-invoice page when the period has no charges; {period} is the formatted month and year",
+  },
+  "usage.noUsageForPeriod": {
+    message: "No usage for {period}.",
+    description:
+      "Empty state on a usage page when the period has no charges; {period} is the formatted month and year",
+  },
+  "usage.invoiceHistoryAction": {
+    message: "Invoice History",
+    description:
+      "Action button on the not-found view for a missing invoice or pending invoice, linking to /billing#invoice-history",
+  },
+  "usage.pendingInvoiceEntity": {
+    message: "pending invoice",
+    description:
+      "Entity label inserted into '<id> doesn’t exist.' when a pending-invoice URL is invalid or unavailable",
+  },
+  "usage.invoiceSubtotal": {
+    message: "Subtotal",
+    description: "Gross pre-credit subtotal row on a finalized invoice page",
+  },
+  "usage.invoiceCreditsApplied": {
+    message: "Credits applied",
+    description:
+      "Credit deduction row on a finalized invoice page, linking to /billing#credit-balance",
+  },
+  "usage.invoiceTotal": {
+    message: "Total",
+    description: "Final amount-due row on a finalized invoice page",
+  },
+  "usage.invoiceBreakdownMonthTotal": {
+    message: "Metered breakdown ({period})",
+    description:
+      "Disclosure row showing the calendar-month metered sum when it differs from Stripe's rated invoice total; {period} is the formatted month and year",
+  },
+  "usage.invoiceSummaryDescription": {
+    message: "Finalized invoice from {start} to {end}.",
+    description:
+      "Subtitle on a finalized invoice page naming the ISO start and end dates of Stripe's billing period",
+  },
+  "usage.invoiceSummaryDescriptionNoRange": {
+    message: "Finalized invoice summary.",
+    description:
+      "Fallback subtitle on a finalized invoice page when billing period dates are unavailable",
+  },
 };
 
 export default enUsage;

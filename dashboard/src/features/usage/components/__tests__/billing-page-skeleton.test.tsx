@@ -306,7 +306,7 @@ function invoiceTable(root: Element) {
 }
 
 describe("BillingPageSkeleton's invoice history (w6/m625)", () => {
-  it("previews three ready invoice rows, each with its row menu", () => {
+  it("previews three ready invoice rows, each with its row menu", async () => {
     const invoice = {
       kind: "cycle",
       status: "PAID",
@@ -318,19 +318,36 @@ describe("BillingPageSkeleton's invoice history (w6/m625)", () => {
       hostedInvoiceUrl: "https://invoice.stripe.com/i/acct_1/test",
       invoicePdfUrl: "https://pay.stripe.com/invoice/acct_1/test/pdf",
     };
-    const ready = render(
-      <InvoiceHistoryCard
-        billing={{
-          currentCost: null,
-          credits: null,
-          invoices: ["2026-10", "2026-09", "2026-08"].map((month) => ({
-            ...invoice,
-            id: `in_${month}`,
-            periodStart: `${month}-01T00:00:00Z`,
-          })),
-        }}
-      />,
-    );
+    const rootRoute = createRootRoute();
+    const billingRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/billing",
+      component: () => (
+        <InvoiceHistoryCard
+          billing={{
+            currentCost: null,
+            credits: null,
+            invoices: ["2026-10", "2026-09", "2026-08"].map((month) => ({
+              ...invoice,
+              id: `in_${month}`,
+              periodStart: `${month}-01T00:00:00Z`,
+            })),
+          }}
+        />
+      ),
+    });
+    const usageViewRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/usage/$invoiceId/view/$",
+      component: () => null,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([billingRoute, usageViewRoute]),
+      history: createMemoryHistory({ initialEntries: ["/billing"] }),
+      context: { client: {} as never, session: null },
+    });
+    await router.load();
+    const ready = render(<RouterProvider router={router} />);
     const pending = invoiceTable(skeletonRegion("invoice-history"));
     expect(pending.rows).toHaveLength(3);
     expect(pending).toEqual(invoiceTable(ready.container));

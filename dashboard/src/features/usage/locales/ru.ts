@@ -1041,6 +1041,103 @@ const ruUsage: Record<string, TranslationEntry> = {
     description:
       "Link text inside usage.pipelineMinutesExceeded, to the pipeline minutes docs (Render's text, w3/108)",
   },
+  "usage.invoicePageTitle": {
+    message: "Счёт",
+    description: "Document title and breadcrumb label for /i/<id>/view",
+  },
+  "usage.usagePageTitle": {
+    message: "Использование",
+    description: "Document title and breadcrumb label for /usage/<id>/view",
+  },
+  "usage.pendingInvoicePageTitle": {
+    message: "Ожидающий счёт",
+    description:
+      "Document title and breadcrumb label for /pending-invoice/<month>/<year>/view",
+  },
+  "usage.invoiceForPeriodTitle": {
+    message: "Счёт за {period}",
+    description:
+      "Page heading on /i/<id>/view and /pending-invoice/<month>/<year>/view; {period} is the formatted month and year",
+  },
+  "usage.usageForPeriodTitle": {
+    message: "Использование за {period}",
+    description:
+      "Page heading on /usage/<id>/view; {period} is the formatted month and year",
+  },
+  "usage.invoiceDownloadButton": {
+    message: "Скачать",
+    description: "Download dropdown trigger on the invoice and usage view pages",
+  },
+  "usage.invoiceDownloadCsv": {
+    message: "Скачать CSV",
+    description: "Download dropdown action exporting the period charges as CSV",
+  },
+  "usage.invoiceDownloadPdfMenu": {
+    message: "Скачать PDF",
+    description: "Download dropdown action opening Stripe's invoice PDF",
+  },
+  "usage.unpaidInvoiceBannerTitle": {
+    message: "Неоплаченный счёт",
+    description: "Critical alert heading when viewing an unpaid invoice",
+  },
+  "usage.unpaidInvoiceBannerBody": {
+    message: "Ваш счёт за {period} просрочен.",
+    description:
+      "Critical alert message when viewing an unpaid invoice; {period} is the formatted month and year",
+  },
+  "usage.unpaidInvoicePayAction": {
+    message: "Оплатить счёт",
+    description:
+      "External link inside the unpaid invoice alert opening Stripe's hosted invoice page",
+  },
+  "usage.noInvoiceForPeriod": {
+    message: "Счёт за {period} отсутствует.",
+    description:
+      "Empty state on an invoice or pending-invoice page when the period has no charges; {period} is the formatted month and year",
+  },
+  "usage.noUsageForPeriod": {
+    message: "Использование за {period} отсутствует.",
+    description:
+      "Empty state on a usage page when the period has no charges; {period} is the formatted month and year",
+  },
+  "usage.invoiceHistoryAction": {
+    message: "История счетов",
+    description:
+      "Action button on the not-found view for a missing invoice or pending invoice, linking to /billing#invoice-history",
+  },
+  "usage.pendingInvoiceEntity": {
+    message: "ожидающий счёт",
+    description:
+      "Entity label inserted into '<id> doesn’t exist.' when a pending-invoice URL is invalid or unavailable",
+  },
+  "usage.invoiceSubtotal": {
+    message: "Подытог",
+    description: "Gross pre-credit subtotal row on a finalized invoice page",
+  },
+  "usage.invoiceCreditsApplied": {
+    message: "Применённые кредиты",
+    description:
+      "Credit deduction row on a finalized invoice page, linking to /billing#credit-balance",
+  },
+  "usage.invoiceTotal": {
+    message: "Итого",
+    description: "Final amount-due row on a finalized invoice page",
+  },
+  "usage.invoiceBreakdownMonthTotal": {
+    message: "Учтённая детализация ({period})",
+    description:
+      "Disclosure row showing the calendar-month metered sum when it differs from Stripe's rated invoice total; {period} is the formatted month and year",
+  },
+  "usage.invoiceSummaryDescription": {
+    message: "Сформированный счёт с {start} по {end}.",
+    description:
+      "Subtitle on a finalized invoice page naming the ISO start and end dates of Stripe's billing period",
+  },
+  "usage.invoiceSummaryDescriptionNoRange": {
+    message: "Сводка по сформированному счёту.",
+    description:
+      "Fallback subtitle on a finalized invoice page when billing period dates are unavailable",
+  },
 };
 
 export default ruUsage;

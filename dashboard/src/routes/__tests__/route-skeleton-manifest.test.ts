@@ -25,7 +25,9 @@ describe("route skeleton manifest (w5/m79)", () => {
     const classified = Object.keys(ROUTE_SKELETON_MANIFEST).sort();
 
     expect(classified).toEqual(generated);
-    // 184: + Render's `/select-repo`, `/project/<id>/environment/<env>/select-repo`,
+    // 187: + Render's invoice, usage and pending-invoice view pages
+    // (`/i/<id>/view/*`, `/usage/<id>/view/*`, `/pending-invoice/<m>/<y>/view/*`, w3/149).
+    // 184 before them: + Render's `/select-repo`, `/project/<id>/environment/<env>/select-repo`,
     // and project-scoped create URLs without an environment (w3/148).
     // 178 before them: + `/services/` (home page) and `/jules` (→ `/settings#api-keys`);
     // `/$` now renders the home page too (w3/146).
@@ -58,7 +60,7 @@ describe("route skeleton manifest (w5/m79)", () => {
     // 116 before them: + /build-sources/$buildSourceId detail layout, Builds index,
     // Build Detail, Services, Environment, and Settings routes (w2/m614).
     // 110 before them: + /build-sources and /build-sources/new (w2/m613).
-    expect(classified).toHaveLength(184);
+    expect(classified).toHaveLength(187);
   });
 
   it("points every classification at a real route owner", () => {

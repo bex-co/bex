@@ -42,6 +42,18 @@ describe("isNavItemActive", () => {
       },
     );
 
+    // Render's Billing navigation selects on `/i/*`, `/usage/*`, and
+    // `/pending-invoice/*` (w3/149).
+    it.each([
+      "/billing",
+      "/billing/update-plan",
+      "/i/in_123/view",
+      "/usage/in_123/view",
+      "/pending-invoice/November/2026/view",
+    ])("keeps Billing active on %s", (pathname) => {
+      expect(isNavItemActive(pathname, "/billing")).toBe(true);
+    });
+
     it("doesn't match an unrelated path", () => {
       expect(isNavItemActive("/", "/usage")).toBe(false);
       expect(isNavItemActive("/usagex", "/usage")).toBe(false);

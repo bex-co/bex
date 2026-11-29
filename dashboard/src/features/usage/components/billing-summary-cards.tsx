@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { Link } from "@tanstack/react-router";
 import {
   CreditCard,
   Download,
@@ -38,6 +39,10 @@ import { formatDateISO } from "@/common/lib/format";
 import { safeHttpHref } from "@/common/lib/external-url";
 import { periodLabel } from "@/features/usage/lib/period";
 import { money, usd } from "@/features/usage/lib/charges";
+import {
+  INVOICE_STATUS_KEYS,
+  isInvoiceUnpaid,
+} from "@/features/usage/lib/invoice-view";
 import type {
   Billing,
   BillingCredits,
@@ -118,14 +123,6 @@ function isAgentModelCharge(inv: { kind?: string | null }): boolean {
   return inv.kind === "agent_model_charge";
 }
 
-/** The label key of each Stripe status a finalized invoice can carry. */
-const INVOICE_STATUS_KEYS = {
-  OPEN: "usage.invoiceStatusOpen",
-  PAID: "usage.invoiceStatusPaid",
-  VOID: "usage.invoiceStatusVoid",
-  UNCOLLECTIBLE: "usage.invoiceStatusUncollectible",
-} as const;
-
 /**
  * The invoice's links the row menu offers: Download PDF wherever Stripe gave
  * a PDF, and Pay Now, Stripe's hosted invoice page, while the invoice still
@@ -136,10 +133,9 @@ function invoiceLinks(inv: BillingInvoice): {
   pdf: string | undefined;
   pay: string | undefined;
 } {
-  const owes = inv.status === "OPEN" || inv.status === "UNCOLLECTIBLE";
   return {
     pdf: safeHttpHref(inv.invoicePdfUrl),
-    pay: owes ? safeHttpHref(inv.hostedInvoiceUrl) : undefined,
+    pay: isInvoiceUnpaid(inv) ? safeHttpHref(inv.hostedInvoiceUrl) : undefined,
   };
 }
 
@@ -237,7 +233,13 @@ export function InvoiceHistoryCard({ billing }: { billing: Billing | null }) {
               return (
                 <tr key={inv.id} className="border-b last:border-b-0">
                   <td className="py-2.5 font-medium">
-                    {period || "—"}
+                    <Link
+                      to="/usage/$invoiceId/view/$"
+                      params={{ invoiceId: inv.id, _splat: "" }}
+                      className="hover:underline"
+                    >
+                      {period || "—"}
+                    </Link>
                     {isAgentModelCharge(inv) ? (
                       <Badge variant="outline" className="ml-2 font-normal">
                         {t("usage.invoiceKindAgentModelCharge")}

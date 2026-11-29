@@ -5,6 +5,10 @@ import { currentCreateType } from "@/common/components/dashboard-layout/create-t
 // create routes — so it stays highlighted while browsing any of them, not
 // just on the exact "/" path.
 const PROJECTS_PREFIXES = ["/project/", "/services", "/databases", "/keyvalue"];
+// Render's Billing navigation selects on `/billing/*`, `/i/*`, `/usage/*`,
+// and `/pending-invoice/*` (w3/149).
+const BILLING_PREFIXES = ["/i/", "/usage/", "/pending-invoice/"];
+
 export function isNavItemActive(pathname: string, to: string): boolean {
   if (to === "/") {
     return (
@@ -20,6 +24,11 @@ export function isNavItemActive(pathname: string, to: string): boolean {
     // Render's singular create URLs sit under Blueprints: the create page
     // and the Create Blueprint page Generate Blueprint opens (w3/m681).
     (to === "/blueprints" &&
-      (pathname === "/blueprint/new" || pathname === "/blueprint/generate"))
+      (pathname === "/blueprint/new" || pathname === "/blueprint/generate")) ||
+    (to === "/billing" &&
+      (pathname === "/i" ||
+        pathname === "/usage" ||
+        pathname === "/pending-invoice" ||
+        BILLING_PREFIXES.some((p) => pathname.startsWith(p))))
   );
 }

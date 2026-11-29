@@ -811,6 +811,24 @@ export const ROUTE_SKELETON_MANIFEST = {
     destination:
       "/billing/update-plan-confirm, or /billing/update-plan with no plan",
   },
+  "/i/$invoiceId/view/$": {
+    kind: "render",
+    owner: "routes/i.$invoiceId.view.$.tsx",
+    shape: "invoice-view",
+    regions: ["page-header", "charges"],
+  },
+  "/usage/$invoiceId/view/$": {
+    kind: "render",
+    owner: "routes/usage_.$invoiceId.view.$.tsx",
+    shape: "invoice-view",
+    regions: ["page-header", "charges"],
+  },
+  "/pending-invoice/$month/$year/view/$": {
+    kind: "render",
+    owner: "routes/pending-invoice.$month.$year.view.$.tsx",
+    shape: "invoice-view",
+    regions: ["page-header", "charges"],
+  },
   "/project/$projectId/observability/logs/application": {
     kind: "render",
     owner: "routes/project.$projectId.observability.logs.application.tsx",

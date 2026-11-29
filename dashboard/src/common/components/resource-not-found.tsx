@@ -128,7 +128,7 @@ function ResourceStateFrame({
               asChild
               variant={index === 0 ? "default" : "outline"}
             >
-              <Link to={link.to} params={link.params}>
+              <Link to={link.to} params={link.params} hash={link.hash}>
                 {link.label}
               </Link>
             </Button>

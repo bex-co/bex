@@ -824,9 +824,9 @@ type PageDefinition = {
   match: (pathname: string) => boolean;
   labelKey: keyof typeof en;
   icon: LucideIcon;
-  /** The section a create page sits under ("Blueprints › New …"). */
+  /** The section a create or detail page sits under ("Blueprints › New …", "Billing › Invoice"). */
   parent?: {
-    to: "/blueprints" | "/build-sources" | "/env-groups";
+    to: "/billing" | "/blueprints" | "/build-sources" | "/env-groups";
     labelKey: keyof typeof en;
     icon: LucideIcon;
   };
@@ -935,6 +935,36 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path.startsWith("/notifications"),
     labelKey: "common.navNotifications",
     icon: Bell,
+  },
+  {
+    match: (path) => path.startsWith("/i/"),
+    labelKey: "usage.invoicePageTitle",
+    icon: CreditCard,
+    parent: {
+      to: "/billing",
+      labelKey: "common.navUsage",
+      icon: CreditCard,
+    },
+  },
+  {
+    match: (path) => path.startsWith("/usage/"),
+    labelKey: "usage.usagePageTitle",
+    icon: CreditCard,
+    parent: {
+      to: "/billing",
+      labelKey: "common.navUsage",
+      icon: CreditCard,
+    },
+  },
+  {
+    match: (path) => path.startsWith("/pending-invoice/"),
+    labelKey: "usage.pendingInvoicePageTitle",
+    icon: CreditCard,
+    parent: {
+      to: "/billing",
+      labelKey: "common.navUsage",
+      icon: CreditCard,
+    },
   },
   {
     match: (path) => path.startsWith("/billing"),

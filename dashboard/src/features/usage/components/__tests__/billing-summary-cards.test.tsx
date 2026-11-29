@@ -15,12 +15,41 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import {
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import i18n from "@/i18n/init";
 import {
   CreditBalanceCard,
   InvoiceHistoryCard,
 } from "@/features/usage/components/billing-summary-cards";
 import type { Billing, BillingInvoice } from "@/features/usage/hooks/use-usage";
+
+async function renderInRouter(ui: ReactNode) {
+  const rootRoute = createRootRoute();
+  const billingRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/billing",
+    component: () => ui,
+  });
+  const usageViewRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/usage/$invoiceId/view/$",
+    component: () => null,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([billingRoute, usageViewRoute]),
+    history: createMemoryHistory({ initialEntries: ["/billing"] }),
+    context: { client: {} as never, session: null },
+  });
+  await router.load();
+  return render(<RouterProvider router={router} />);
+}
 
 // The live w6/m98 shape: a $1,000 grant absorbed the whole $74.78 period, so
 // Stripe's invoice collects nothing while the charge itself is real.
@@ -95,7 +124,7 @@ describe("CreditBalanceCard", () => {
 // w21/024: every amount goes through the locale-aware money helper, so a value
 // of 1,000 or more is grouped and the messages carry no literal `$` of their own.
 describe("grouped money amounts", () => {
-  it("groups the balance, the applied/due line, the expiry note and an invoice", () => {
+  it("groups the balance, the applied/due line, the expiry note and an invoice", async () => {
     const base = creditedPeriod();
     const big = creditedPeriod({
       currentCost: {
@@ -131,7 +160,7 @@ describe("grouped money amounts", () => {
         },
       ],
     });
-    const { container } = render(
+    const { container } = await renderInRouter(
       <>
         <CreditBalanceCard billing={big} />
         <InvoiceHistoryCard billing={big} />
@@ -150,8 +179,8 @@ describe("grouped money amounts", () => {
 });
 
 describe("InvoiceHistoryCard", () => {
-  it("shows what a credited invoice collected, not its gross charge", () => {
-    render(
+  it("shows what a credited invoice collected and links each row to /usage/<id>/view", async () => {
+    await renderInRouter(
       <InvoiceHistoryCard
         billing={creditedPeriod({
           invoices: [
@@ -175,9 +204,13 @@ describe("InvoiceHistoryCard", () => {
 
     expect(screen.getByText("$0.00")).toBeInTheDocument();
     expect(screen.queryByText("$74.78")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "July 2026" })).toHaveAttribute(
+      "href",
+      "/usage/in_1/view",
+    );
   });
 
-  it("labels an agent model charge and says the month's invoice deducts it", () => {
+  it("labels an agent model charge and says the month's invoice deducts it", async () => {
     const row = {
       creditsAppliedUsd: "0.00",
       currency: "USD",
@@ -185,7 +218,7 @@ describe("InvoiceHistoryCard", () => {
       hostedInvoiceUrl: null,
       invoicePdfUrl: null,
     };
-    render(
+    await renderInRouter(
       <InvoiceHistoryCard
         billing={creditedPeriod({
           invoices: [
@@ -218,8 +251,8 @@ describe("InvoiceHistoryCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("adds no charge note when the history has only cycle invoices", () => {
-    render(
+  it("adds no charge note when the history has only cycle invoices", async () => {
+    await renderInRouter(
       <InvoiceHistoryCard
         billing={creditedPeriod({
           invoices: [
@@ -271,7 +304,7 @@ describe("InvoiceHistoryCard row menu (w6/m625)", () => {
   }
 
   function renderInvoices(invoices: BillingInvoice[]) {
-    return render(
+    return renderInRouter(
       <InvoiceHistoryCard billing={creditedPeriod({ invoices })} />,
     );
   }
@@ -294,7 +327,7 @@ describe("InvoiceHistoryCard row menu (w6/m625)", () => {
   });
 
   it("offers a paid invoice its PDF only", async () => {
-    renderInvoices([invoice({ status: "PAID" })]);
+    await renderInvoices([invoice({ status: "PAID" })]);
     const items = await menuItems("October 2026");
     expect(items.map((item) => item.textContent)).toEqual(["Download PDF"]);
     expect(items[0]).toHaveAttribute("href", PDF);
@@ -305,7 +338,7 @@ describe("InvoiceHistoryCard row menu (w6/m625)", () => {
   it.each(["OPEN", "UNCOLLECTIBLE"])(
     "offers an %s invoice Pay Now on Stripe's hosted page, then its PDF",
     async (status) => {
-      renderInvoices([invoice({ status })]);
+      await renderInvoices([invoice({ status })]);
       const items = await menuItems("October 2026");
       expect(items.map((item) => item.textContent)).toEqual([
         "Pay Now",
@@ -318,27 +351,27 @@ describe("InvoiceHistoryCard row menu (w6/m625)", () => {
   );
 
   it("offers no Pay Now on a void invoice, which owes nothing", async () => {
-    renderInvoices([invoice({ status: "VOID" })]);
+    await renderInvoices([invoice({ status: "VOID" })]);
     const items = await menuItems("October 2026");
     expect(items.map((item) => item.textContent)).toEqual(["Download PDF"]);
   });
 
   it("offers Pay Now alone when Stripe gave an open invoice no PDF", async () => {
-    renderInvoices([invoice({ status: "OPEN", invoicePdfUrl: null })]);
+    await renderInvoices([invoice({ status: "OPEN", invoicePdfUrl: null })]);
     const items = await menuItems("October 2026");
     expect(items.map((item) => item.textContent)).toEqual(["Pay Now"]);
   });
 
-  it("draws no menu for an invoice Stripe gave no link", () => {
-    renderInvoices([
+  it("draws no menu for an invoice Stripe gave no link", async () => {
+    await renderInvoices([
       invoice({ status: "OPEN", hostedInvoiceUrl: null, invoicePdfUrl: null }),
     ]);
     expect(screen.getByText("$40.00")).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("refuses a link that is not http(s)", () => {
-    renderInvoices([
+  it("refuses a link that is not http(s)", async () => {
+    await renderInvoices([
       invoice({
         status: "OPEN",
         hostedInvoiceUrl: "javascript:alert(1)",
@@ -349,7 +382,7 @@ describe("InvoiceHistoryCard row menu (w6/m625)", () => {
   });
 
   it("gives each row its own menu", async () => {
-    renderInvoices([
+    await renderInvoices([
       invoice({
         id: "in_open",
         status: "OPEN",
@@ -366,7 +399,7 @@ describe("InvoiceHistoryCard row menu (w6/m625)", () => {
   });
 
   it("translates each status instead of showing Stripe's word", async () => {
-    renderInvoices([
+    await renderInvoices([
       invoice({ id: "a", status: "OPEN" }),
       invoice({ id: "b", status: "PAID" }),
       invoice({ id: "c", status: "VOID" }),
