@@ -40,3 +40,21 @@ func TestFreeInstanceHoursCountsFreeServiceSecondsOnly(t *testing.T) {
 		t.Fatalf("override ignored: %+v", got)
 	}
 }
+
+// A free cron job meters into cron_instance_seconds from
+// pricing.Default.CronBilledFrom, not instance_seconds (w4/m715). Both kinds
+// count once toward the Free-instance-hours budget — exactly the measure the
+// freehours sweeper enforces via FreeInstanceSecondsByWorkspace — while paid
+// cron run time and non-service rows do not.
+func TestFreeInstanceHoursCountsCronSecondsAcrossCutover(t *testing.T) {
+	rows := []store.UsageSummaryRow{
+		{ServiceID: "crn-a", Kind: store.UsageKindInstanceSeconds, Tier: "free", ResourceKind: store.ResourceKindService, Total: 3600},
+		{ServiceID: "crn-a", Kind: store.UsageKindCronInstanceSeconds, Tier: "free", ResourceKind: store.ResourceKindService, Total: 3600},
+		{ServiceID: "crn-b", Kind: store.UsageKindCronInstanceSeconds, Tier: "standard", ResourceKind: store.ResourceKindService, Total: 99999},
+		{ServiceID: "pg-a", Kind: store.UsageKindCronInstanceSeconds, Tier: "free", ResourceKind: store.ResourceKindPostgres, Total: 99999},
+	}
+	got := (&Service{}).freeInstanceHours(rows)
+	if got.Used != 2 || got.Included != 750 {
+		t.Fatalf("free hours = %+v, want 2 of 750", got)
+	}
+}

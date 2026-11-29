@@ -926,21 +926,24 @@ func (s *PGStore) CompactUsage(ctx context.Context, before time.Time) (UsageComp
 	return res, err
 }
 
-// FreeInstanceSecondsByWorkspace is the month-to-date instance-seconds every
+// FreeInstanceSecondsByWorkspace is the month-to-date run-seconds every
 // workspace's Free services have run since monthStart (w8/m139): the input to
 // the 750 Free-instance-hours budget. Only service meter rows of tier free
-// count; datastores and paid tiers do not. Hibernated time is absent because
-// the meter measures running pods.
+// count; datastores and paid tiers do not. A free cron job meters into
+// cron_instance_seconds from pricing.yaml cronJob.billedFrom (w4/m715), so
+// both run-time kinds count, once each — a window writes one or the other,
+// never both. Hibernated time is absent because the meter measures running
+// pods.
 func (s *PGStore) FreeInstanceSecondsByWorkspace(ctx context.Context, monthStart, now time.Time) (map[string]int64, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT workspace_id, SUM(quantity)
 		FROM (
 			SELECT workspace_id, quantity FROM usage_hourly
-			WHERE kind = 'instance_seconds' AND tier = 'free' AND resource_kind = 'service'
+			WHERE kind IN ('instance_seconds', 'cron_instance_seconds') AND tier = 'free' AND resource_kind = 'service'
 			  AND window_start >= $1 AND window_start < $2
 			UNION ALL
 			SELECT workspace_id, quantity FROM usage_monthly
-			WHERE kind = 'instance_seconds' AND tier = 'free' AND resource_kind = 'service'
+			WHERE kind IN ('instance_seconds', 'cron_instance_seconds') AND tier = 'free' AND resource_kind = 'service'
 			  AND month = ($1::timestamptz AT TIME ZONE 'UTC')::date
 		) u
 		GROUP BY workspace_id`, monthStart, now)
