@@ -141,8 +141,8 @@ The `umami`, `django`, `celery`, `minio` and `wordpress` failures were rerun wit
 | 16 | `redwoodjs` | failed, Render too | deploy | `redwoodjs-api` exits with `Unknown binaryTarget debian-openssl-3.0.x`: Redwood 0.33's Prisma (the repository's last commit is from 2021-06-10) predates OpenSSL 3, and Render's native runtimes run Debian 12 with OpenSSL 3 ([native-runtimes](https://render.com/docs/native-runtimes)). |
 | 17 | `vuepress` | live | — | — |
 | 18 | `postgrest` | live | — | — |
-| 19 | `minio` | failed, bex | deploy | [w6/186](../../.pm/w6/186.md): the Chainguard image runs as user `65532` and cannot create `/data/.minio.sys` on its disk; the template's PR #21 ran the same file on a Render Starter service with a 10 GB disk |
-| 20 | `wordpress` | failed, bex | deploy | [w6/186](../../.pm/w6/186.md): the image runs as `www-data`, and its entrypoint's `tar` into the disk at `/var/www/html` fails with `Cannot mkdir: Permission denied`; `mysql-wordpress` (from `render-examples/mysql`) went live |
+| 19 | `minio` | failed, bex | deploy | [w6/186](../../.pm/w6/done/186.md): the Chainguard image runs as user `65532` and cannot create `/data/.minio.sys` on its disk; the template's PR #21 ran the same file on a Render Starter service with a 10 GB disk |
+| 20 | `wordpress` | failed, bex | deploy | [w6/186](../../.pm/w6/done/186.md): the image runs as `www-data`, and its entrypoint's `tar` into the disk at `/var/www/html` fails with `Cannot mkdir: Permission denied`; `mysql-wordpress` (from `render-examples/mysql`) went live |
 
 **Seen across templates:** creating a Blueprint from a public repository reads GitHub anonymously, on a 60-an-hour budget that every workspace shares. After about 25 creates in 35 minutes, every create answered `503` for the next 20 minutes ([w6/185](../../.pm/w6/185.md)). One create at that moment answered `400` "bex's GitHub app is not authorized to read this repository" for a public repository that the next create read.
 
@@ -165,7 +165,7 @@ Run between 09:17 and 13:48 UTC on pin `9b91284a4a2e`. **34 of the 49 went live 
 | 23 | `astro-ssr` | live | — | — |
 | 24 | `blitzjs` | failed, Render too | build | On bex the build stops at `blitz: command not found` (exit 127): bex does not put `node_modules/.bin` on `PATH`, which Render's `deploy-blitz` guide relies on ([w6/187](../../.pm/w6/187.md), to confirm against Render). With the binary on `PATH`, the same build on `node:24.22.1-bookworm` (Render's default Node on Debian 12) stops at `blitz prisma generate` with `Unknown binaryTarget debian-openssl-3.0.x`: Prisma 2.27 predates OpenSSL 3, as with `redwoodjs` (row 16). |
 | 25 | `crawl4ai-url-to-markdown` | live | — | the README's `POST /crawl` of `https://example.com` answered "Example Domain" |
-| 26 | `elasticsearch` | failed, bex | deploy | [w6/186](../../.pm/w6/186.md): the image runs as `1000:0` and cannot write its disk: `AccessDeniedException[/usr/share/elasticsearch/data/nodes]` |
+| 26 | `elasticsearch` | failed, bex | deploy | [w6/186](../../.pm/w6/done/186.md): the image runs as `1000:0` and cannot write its disk: `AccessDeniedException[/usr/share/elasticsearch/data/nodes]` |
 | 27 | `elysiajs-hello-world` | live | — | — |
 | 28 | `fastapi-uv` | live | — | — |
 | 29 | `fastify-hello-world` | live | — | — |
@@ -188,11 +188,11 @@ Run between 09:17 and 13:48 UTC on pin `9b91284a4a2e`. **34 of the 49 went live 
 | 46 | `patient-api` | live | — | its Docker build ran `prisma migrate dev` against the database |
 | 47 | `pocketbase` | live | — | the app log showed the README's first-run `/_/#/pbinstall/` link |
 | 48 | `postgresql-missing-trigger-index` | live | — | the database reached `available` |
-| 49 | `prometheus` | failed, bex | deploy | [w6/186](../../.pm/w6/186.md): the image runs as `nobody` and cannot create `/var/data/prometheus` on its disk (`Failed to create directory for logging active queries`) |
+| 49 | `prometheus` | failed, bex | deploy | [w6/186](../../.pm/w6/done/186.md): the image runs as `nobody` and cannot create `/var/data/prometheus` on its disk (`Failed to create directory for logging active queries`) |
 | 50 | `python-memray-profiling` | live | — | — |
 | 51 | `python-poetry` | live | — | — |
 | 52 | `questdb` | failed, Render too | check | The service names no plan, so it runs on Starter (512 MB), Render's default for a Blueprint service. There `questdb/questdb:latest` (10.2.0) exits 55 at boot with `OutOfMemoryError: Java heap space`, also locally under `docker run -m 512m`. The deploy went live on its open port 9003 before the first crash, and the edge then answered `503`. |
-| 53 | `rabbitmq` | failed, bex | deploy | [w6/186](../../.pm/w6/186.md): the image runs as `rabbitmq` and cannot write its disk at `/var/lib/rabbitmq/mnesia` ("Ra could not create its data directory") |
+| 53 | `rabbitmq` | failed, bex | deploy | [w6/186](../../.pm/w6/done/186.md): the image runs as `rabbitmq` and cannot write its disk at `/var/lib/rabbitmq/mnesia` ("Ra could not create its data directory") |
 | 54 | `rails-6` | live | — | — |
 | 55 | `redash` | live | — | the peer's `PING` to `redash-redis:10000` read `PONG`. The readers' first deploys ran with an empty `REDIS_HOSTPORT` until the port was detected ([w6/188](../../.pm/w6/188.md)). The web service and workers still need the README's `render-redash create_db` step. |
 | 56 | `redis` | live | — | the peer's `PING` to port 10000 read `PONG` |
@@ -205,7 +205,7 @@ Run between 09:17 and 13:48 UTC on pin `9b91284a4a2e`. **34 of the 49 went live 
 | 63 | `sveltekit-static` | live | — | — |
 | 64 | `sveltekit` | live | — | — |
 | 65 | `tanstack-start` | live | — | — |
-| 66 | `temporal` | failed, bex | deploy | [w6/189](../../.pm/w6/189.md): `temporal-worker` started before `temporal-frontend`'s auto-setup had created the schema (`relation "schema_version" does not exist`). Render orders it with a `fromService` variable whose comment says "The worker service needs to wait for the history service to be up first". `temporal-elasticsearch` then failed on its disk too ([w6/186](../../.pm/w6/186.md)), while `temporal-ui`, `temporal-history` and `temporal-matching` went live. |
+| 66 | `temporal` | failed, bex | deploy | [w6/189](../../.pm/w6/189.md): `temporal-worker` started before `temporal-frontend`'s auto-setup had created the schema (`relation "schema_version" does not exist`). Render orders it with a `fromService` variable whose comment says "The worker service needs to wait for the history service to be up first". `temporal-elasticsearch` then failed on its disk too ([w6/186](../../.pm/w6/done/186.md)), while `temporal-ui`, `temporal-history` and `temporal-matching` went live. |
 | 67 | `vibe-code-demo-apps` | live | — | all 11 static sites, each in its own project |
 | 68 | `wikijs` | live | — | — |
 | 69 | `wrapped-for-linkedin` | live | — | — |
