@@ -71,7 +71,7 @@ Render's `/metrics/:period` predates its `?t=` window. Its `xSe` replaces the pe
 
 ### Render's deep-link queries
 
-Render keeps a page's filters in its URL, under short keys (its `log-filters`, `src` and `serviceEventsPicker` chunks), and its own cards link them. bex reads them on entry; its own keys win when a link carries both, and Render's leave the URL at the page's first write (w7/m42, w3/m707).
+Render keeps a page's filters in its URL, under short keys (its `log-filters`, `src` and `serviceEventsPicker` chunks), and its own cards link them. bex reads them on entry; its own keys win when a link carries both, and Render's leave the URL at the page's first write (w7/m42, w3/m707) — except Events' `et`, which bex keeps synced in the URL as the filter changes (w3/160).
 
 | Page | Render key | Value | bex |
 | --- | --- | --- | --- |
@@ -82,7 +82,7 @@ Render keeps a page's filters in its URL, under short keys (its `log-filters`, `
 | Logs | `m`, `c`, `p` | full-screen mode, and View in context's line id and time | not read: bex's View in context writes its own `contextLine` |
 | Metrics | `t` | a preset, or `<startMs>,<endMs>` | `range`, or the custom window, on every Metrics page (w3/m707) |
 | Metrics | `i`, `u`, `a`, `r`, `l`, `s`, `h`, `p`, `m` | instances, unit, aggregations, status codes, hosts, paths, selected metrics | not read: w3/161 |
-| Events | `et` | comma-separated GraphQL type names, `DeployEnded,ServerFailed` | the filter opens showing those types (`eventTypesHiddenBy`; Render's `ExtraInstancesChanged` is bex's `instance_count_changed`); bex does not write it back: w3/160 |
+| Events | `et` | comma-separated GraphQL type names, `DeployEnded,ServerFailed` | the filter reads and writes `et` (`eventTypesHiddenBy` / `eventTypesQueryFor`; Render's `ExtraInstancesChanged` is bex's `instance_count_changed`, types absent from Render's GraphQL `ServiceEvent` union keep bex's snake_case name, and choosing every type or none removes the key: w3/m707, w3/160) |
 
 Render's own links into them: an Instance failed event's Debug menu links `…/logs?l=[["INSTANCE","<instance id>"]]&r=<an hour before>~<a minute after>`, `…/metrics?i=<slug>-<suffix>&t=<startMs>,<endMs>` and `…/shell/<suffix>` (bex has no such menu: w3/162); a cron run links `…/logs?r=<its window>`, and Run now opens `…/logs?r=live`; Metrics' Open in logs carries its window into Logs' `r`. Postgres and Key Value Logs take bex's keys only: w3/163.
 

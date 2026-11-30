@@ -10,6 +10,7 @@ import {
   type AnyRouter,
 } from "@tanstack/react-router";
 import { ServiceEventsPage } from "../services.$serviceId.events";
+import { parseEventsSearch } from "@/features/events/service-event-catalog";
 import { formatDateTime } from "@/common/lib/format";
 import i18n from "@/i18n/init";
 import type { UseServerResult } from "@/features/services/hooks/use-server";
@@ -1733,13 +1734,22 @@ describe("ServiceEventsPage — a deploy's trigger is named the way the Deploys 
   });
 });
 
-// w3/m707: Render's Events page keeps the types it shows in its URL
-// (`?et=DeployEnded`), so a link opens the filter on them.
-describe("ServiceEventsPage — Render's ?et= opens the filter on its types (w3/m707)", () => {
+// w3/m707, w3/160: Render's Events page keeps the types it shows in its URL
+// (`?et=DeployEnded,ServerFailed`), so a link opens the filter on them,
+// changes keep `?et=` updated in Render's spelling (bex's snake_case where
+// Render has none), every type selected removes it, and a reload restores it.
+describe("ServiceEventsPage — Render's ?et= syncs with the filter (w3/m707, w3/160)", () => {
   const feed = {
     data: {
       serviceEvents: [
         deployEvent(),
+        {
+          id: "evt-scale",
+          type: "instance_count_changed",
+          timestamp: "2026-07-14T14:15:00Z",
+          cursor: "cursor-scale",
+          details: { instanceCountFrom: 1, instanceCountTo: 2 },
+        },
         {
           id: "evt-domain",
           type: "custom_domain_added",
@@ -1753,58 +1763,147 @@ describe("ServiceEventsPage — Render's ?et= opens the filter on its types (w3/
     refetch: vi.fn(),
   };
 
-  function renderFiltered(eventTypes: string) {
+  function renderAt(
+    initialEntry = "/services/app/events",
+    path: "/services/$serviceId/events" | "/static/$serviceId/events" =
+      "/services/$serviceId/events",
+  ) {
     const rootRoute = createRootRoute();
     const eventsRoute = createRoute({
       getParentRoute: () => rootRoute,
-      path: "/services/$serviceId/events",
-      component: () => (
-        <ServiceEventsPage serviceId="app" eventTypes={eventTypes} />
-      ),
+      path,
+      validateSearch: parseEventsSearch,
+      component: function EventsRouteWrapper() {
+        const { serviceId } = eventsRoute.useParams();
+        const { et } = eventsRoute.useSearch();
+        return <ServiceEventsPage serviceId={serviceId} eventTypes={et} />;
+      },
     });
     const router = createRouter({
       routeTree: rootRoute.addChildren([eventsRoute]),
       history: createMemoryHistory({
-        initialEntries: [
-          `/services/app/events?et=${encodeURIComponent(eventTypes)}`,
-        ],
+        initialEntries: [initialEntry],
       }),
       context: { client: {} as never, session: null },
     });
-    render(<RouterProvider router={router} />);
-    return router;
+    const view = render(<RouterProvider router={router} />);
+    return { router, ...view };
   }
 
   it("shows only the types the link names", async () => {
     mockUseQuery.mockReturnValue(feed);
-    renderFiltered("DeployEnded");
+    renderAt("/services/app/events?et=DeployEnded");
 
-    expect(await screen.findByText("Showing 1 of 2")).toBeInTheDocument();
+    expect(await screen.findByText("Showing 1 of 3")).toBeInTheDocument();
     expect(screen.queryByText("Custom domain added")).not.toBeInTheDocument();
   });
 
   it("shows everything for a link naming no type bex has", async () => {
     mockUseQuery.mockReturnValue(feed);
-    renderFiltered("MaintenanceStarted,InitialDeployHookEnded");
+    renderAt(
+      "/services/app/events?et=MaintenanceStarted,InitialDeployHookEnded",
+    );
 
-    expect(await screen.findByText("2 events")).toBeInTheDocument();
+    expect(await screen.findByText("3 events")).toBeInTheDocument();
     expect(screen.getByText("Custom domain added")).toBeInTheDocument();
   });
 
-  it("drops a link's et from the URL at the first change", async () => {
+  it("writes Render's spelling and bex snake_case on filter changes, restores on reload, and removes et when all are selected", async () => {
     mockUseQuery.mockReturnValue(feed);
-    const router = renderFiltered("DeployEnded");
-    expect(router.state.location.search).toEqual({ et: "DeployEnded" });
+    const first = renderAt("/services/app/events");
+    expect(await screen.findByText("3 events")).toBeInTheDocument();
+    expect(first.router.state.location.search).toEqual({});
 
     const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Filter events" }));
+    // Clear all, then pick a Render-aliased type and a bex-only type.
+    await user.click(screen.getByRole("checkbox", { name: "All events" }));
+    expect(screen.getByText("No event types selected")).toBeInTheDocument();
+    expect(first.router.state.location.search).toEqual({});
+
     await user.click(
-      await screen.findByRole("button", { name: /^(Filter events|Event types)/ }),
+      screen.getByRole("checkbox", { name: "Instance count changed" }),
     );
-    await user.click(screen.getByRole("checkbox", { name: "Configuration" }));
+    await user.click(
+      screen.getByRole("checkbox", { name: "Custom domain added" }),
+    );
+    await user.keyboard("{Escape}");
 
     await vi.waitFor(() =>
-      expect(router.state.location.search).not.toHaveProperty("et"),
+      expect(first.router.state.location.search).toEqual({
+        et: "ExtraInstancesChanged,custom_domain_added",
+      }),
     );
-    expect(router.state.location.pathname).toBe("/services/app/events");
+    expect(screen.getByText("Showing 2 of 3")).toBeInTheDocument();
+    expect(screen.getByText("Instance count changed")).toBeInTheDocument();
+    expect(screen.getByText("Custom domain added")).toBeInTheDocument();
+    expect(screen.queryByText("Deploy ended")).not.toBeInTheDocument();
+
+    // Reload at the exact URL the filter wrote and verify the filter restores.
+    const savedHref = first.router.state.location.href;
+    first.unmount();
+
+    const reloaded = renderAt(savedHref);
+    expect(await screen.findByText("Showing 2 of 3")).toBeInTheDocument();
+    expect(screen.getByText("Instance count changed")).toBeInTheDocument();
+    expect(screen.getByText("Custom domain added")).toBeInTheDocument();
+    expect(screen.queryByText("Deploy ended")).not.toBeInTheDocument();
+
+    // Re-selecting every type removes `et` from the URL.
+    await user.click(screen.getByRole("button", { name: "Event types: 2" }));
+    await user.click(screen.getByRole("checkbox", { name: "All events" }));
+    await user.keyboard("{Escape}");
+
+    await vi.waitFor(() =>
+      expect(reloaded.router.state.location.search).toEqual({}),
+    );
+    expect(screen.getByText("3 events")).toBeInTheDocument();
+    expect(reloaded.router.state.location.pathname).toBe(
+      "/services/app/events",
+    );
+  });
+
+  it("keeps ?et= in sync on static-site events and clears et on Show all events", async () => {
+    mockUseQuery.mockReturnValue(feed);
+    const { router } = renderAt(
+      "/static/site-1/events?et=ServerFailed",
+      "/static/$serviceId/events",
+    );
+
+    expect(await screen.findByText("Showing 0 of 3")).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({ et: "ServerFailed" });
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Show all events" }));
+
+    await vi.waitFor(() => expect(router.state.location.search).toEqual({}));
+    expect(screen.getByText("3 events")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/static/site-1/events");
+  });
+
+  it("keeps the zero-selected state when unchecking All events from a filtered URL", async () => {
+    mockUseQuery.mockReturnValue(feed);
+    const { router } = renderAt("/services/app/events?et=DeployEnded");
+    expect(await screen.findByText("Showing 1 of 3")).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Event types: 1" }));
+    await user.click(screen.getByRole("checkbox", { name: "Deploy ended" }));
+    await user.keyboard("{Escape}");
+
+    await vi.waitFor(() => expect(router.state.location.search).toEqual({}));
+    expect(screen.getByText("No event types selected")).toBeInTheDocument();
+
+    // Navigating to a new `?et=` while mounted re-seeds the filter.
+    await act(() =>
+      router.navigate({
+        to: "/services/$serviceId/events",
+        params: { serviceId: "app" },
+        search: { et: "ExtraInstancesChanged" },
+      }),
+    );
+    expect(await screen.findByText("Showing 1 of 3")).toBeInTheDocument();
+    expect(screen.getByText("Instance count changed")).toBeInTheDocument();
+    expect(screen.queryByText("Deploy ended")).not.toBeInTheDocument();
   });
 });

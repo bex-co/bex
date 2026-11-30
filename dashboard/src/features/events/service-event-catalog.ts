@@ -255,17 +255,67 @@ export function serviceEventHasExplicitLabel(type: string): boolean {
 /** Every catalogued type, for membership checks. */
 export const CATALOG_TYPES: ReadonlySet<string> = new Set(SERVICE_EVENT_TYPES);
 
-// Render's names bex spells otherwise; every other Render name is bex's type
-// in PascalCase (DeployEnded is deploy_ended, MaintenanceModeURIUpdated is
-// maintenance_mode_uri_updated).
-const RENDER_EVENT_TYPE_NAMES: Readonly<Record<string, string>> = {
-  ExtraInstancesChanged: "instance_count_changed",
+// Render's GraphQL ServiceEvent union names for the types its Events page
+// writes into `?et=` (from Render's `ServiceEvent` possibleTypes and
+// `serviceEventsPicker`, verified 2026-11-29). Types absent from Render's
+// GraphQL union keep bex's snake_case wire type in `?et=` (w3/160).
+const RENDER_EVENT_TYPE_BY_BEX: Readonly<Record<string, string>> = {
+  artifact_fetch_failed: "ArtifactFetchFailed",
+  artifact_source_changed: "ArtifactSourceChanged",
+  autoscaling_config_changed: "AutoscalingConfigChanged",
+  autoscaling_ended: "AutoscalingEnded",
+  autoscaling_started: "AutoscalingStarted",
+  branch_deleted: "BranchDeleted",
+  build_ended: "BuildEnded",
+  build_started: "BuildStarted",
+  commit_ignored: "CommitIgnored",
+  cron_job_run_ended: "CronJobRunEnded",
+  cron_job_run_started: "CronJobRunStarted",
+  deploy_ended: "DeployEnded",
+  deploy_started: "DeployStarted",
+  disk_snapshot_restored: "DiskSnapshotRestored",
+  edge_cache_disabled: "EdgeCacheDisabled",
+  edge_cache_enabled: "EdgeCacheEnabled",
+  edge_cache_purged: "EdgeCachePurged",
+  image_pull_failed: "ImagePullFailed",
+  instance_count_changed: "ExtraInstancesChanged",
+  maintenance_mode_enabled: "MaintenanceModeEnabled",
+  maintenance_mode_uri_updated: "MaintenanceModeURIUpdated",
+  pipeline_minutes_exhausted: "PipelineMinutesExhausted",
+  plan_changed: "PlanChanged",
+  pre_deploy_ended: "PreDeployEnded",
+  pre_deploy_started: "PreDeployStarted",
+  server_available: "ServerAvailable",
+  server_failed: "ServerFailed",
+  server_hardware_failure: "ServerHardwareFailure",
+  server_restarted: "ServerRestarted",
+  service_disk_usage_high: "ServiceDiskUsageHigh",
+  service_disk_usage_recovered: "ServiceDiskUsageRecovered",
+  service_resumed: "ServiceResumed",
+  service_suspended: "ServiceSuspended",
+  suspender_added: "SuspenderAdded",
+  suspender_removed: "SuspenderRemoved",
 };
+
+const BEX_EVENT_TYPE_BY_RENDER: Readonly<Record<string, string>> =
+  Object.fromEntries(
+    Object.entries(RENDER_EVENT_TYPE_BY_BEX).map(([bex, render]) => [
+      render,
+      bex,
+    ]),
+  );
+
+/** A bex wire type in Render's `?et=` spelling, or its snake_case where Render has none. */
+export function renderEventType(type: string): string {
+  return Object.hasOwn(RENDER_EVENT_TYPE_BY_BEX, type)
+    ? RENDER_EVENT_TYPE_BY_BEX[type]
+    : type;
+}
 
 /** A Render event type name (or bex's own) as bex's wire type. */
 function bexEventType(name: string): string {
-  if (Object.hasOwn(RENDER_EVENT_TYPE_NAMES, name)) {
-    return RENDER_EVENT_TYPE_NAMES[name];
+  if (Object.hasOwn(BEX_EVENT_TYPE_BY_RENDER, name)) {
+    return BEX_EVENT_TYPE_BY_RENDER[name];
   }
   return name
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
@@ -293,10 +343,32 @@ export function eventTypesHiddenBy(value: string | undefined): Set<string> {
     : new Set(SERVICE_EVENT_TYPES.filter((type) => !shown.has(type)));
 }
 
-/** The Events tab's search (w3/m707): Render's `et`, the event types a link
- *  opens the filter on (eventTypesHiddenBy). */
+/**
+ * Render's `?et=` value for the Events filter's hidden set (w3/160): the
+ * shown catalogued types in Render's GraphQL spelling (bex's snake_case
+ * where Render has no name), comma-separated. Choosing every type or none
+ * removes the key (`undefined`), matching Render's `serviceEventsPicker`.
+ */
+export function eventTypesQueryFor(
+  hidden: ReadonlySet<string>,
+): string | undefined {
+  if (hidden.size === 0) return undefined;
+  const shown = SERVICE_EVENT_TYPES.filter((type) => !hidden.has(type));
+  if (shown.length === 0 || shown.length === SERVICE_EVENT_TYPES.length) {
+    return undefined;
+  }
+  return shown.map(renderEventType).join(",");
+}
+
+/** The Events tab's search (w3/m707, w3/160): Render's `et`, the event types
+ *  shown by the filter (`eventTypesHiddenBy` / `eventTypesQueryFor`). */
 export function parseEventsSearch(search: Record<string, unknown>): {
   et?: string;
 } {
-  return { et: typeof search.et === "string" ? search.et : undefined };
+  return {
+    et:
+      typeof search.et === "string" && search.et.trim() !== ""
+        ? search.et
+        : undefined,
+  };
 }

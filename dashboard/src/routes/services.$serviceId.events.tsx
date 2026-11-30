@@ -90,6 +90,7 @@ import { ServiceEventFilter } from "@/features/events/components/service-event-f
 import {
   CATALOG_TYPES,
   eventTypesHiddenBy,
+  eventTypesQueryFor,
   parseEventsSearch,
   SERVICE_EVENT_TYPES,
   serviceEventLabelKey,
@@ -196,20 +197,34 @@ function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
   // Hidden, not selected (w6/m122): seeding from the catalog made the feed render
   // `events ∩ catalog`, so any type the backend emits that the catalog omits was
   // invisible AND — the option list being catalog-derived too — unselectable. An
-  // empty exclusion set shows whatever the API returned. A Render link's `et`
-  // opens it on the types it names (w3/m707).
+  // empty exclusion set shows whatever the API returned. Render's `?et=` seeds
+  // the filter and stays synced in the URL as it changes (w3/m707, w3/160).
   const [hiddenTypes, setHiddenTypes] = useState<Set<string>>(() =>
     eventTypesHiddenBy(eventTypes),
   );
-  // The filter is the page's own state after that, so a link's `et` leaves
-  // the URL at the first change.
+  const [prevRoute, setPrevRoute] = useState({ serviceId, eventTypes });
+  if (
+    prevRoute.serviceId !== serviceId ||
+    prevRoute.eventTypes !== eventTypes
+  ) {
+    setPrevRoute({ serviceId, eventTypes });
+    // Re-seed on a service change or an external URL change; skip our own
+    // writes so zero-selected (which deletes `et`, matching Render) stays put.
+    if (
+      prevRoute.serviceId !== serviceId ||
+      eventTypesQueryFor(hiddenTypes) !== eventTypes
+    ) {
+      setHiddenTypes(eventTypesHiddenBy(eventTypes));
+    }
+  }
   const navigate = useNavigate();
   const changeHiddenTypes = (next: Set<string>) => {
     setHiddenTypes(next);
-    if (eventTypes === undefined) return;
+    const nextEt = eventTypesQueryFor(next);
+    if (nextEt === eventTypes) return;
     void navigate({
       to: ".",
-      search: (prev: Record<string, unknown>) => ({ ...prev, et: undefined }),
+      search: (prev: Record<string, unknown>) => ({ ...prev, et: nextEt }),
       replace: true,
     });
   };

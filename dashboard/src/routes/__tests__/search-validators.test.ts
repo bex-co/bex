@@ -393,6 +393,12 @@ describe.each([
   [
     "/services/$serviceId/events",
     ServiceEventsRoute,
+    { et: "   " },
+    { et: undefined },
+  ],
+  [
+    "/services/$serviceId/events",
+    ServiceEventsRoute,
     { et: 7 },
     { et: undefined },
   ],
