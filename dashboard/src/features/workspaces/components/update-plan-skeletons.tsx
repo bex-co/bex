@@ -22,8 +22,8 @@ import {
   downgradeConfirmationPhrase,
   isDowngrade,
   planFromSearch,
-  removesOrganization,
 } from "@/features/workspaces/lib/update-plan";
+import { PlanChangeEffectsSkeleton } from "@/features/workspaces/components/plan-change-effects";
 import { PlanComparisonCard } from "@/features/workspaces/components/plan-comparison-card";
 import type { WorkspacePlanId } from "@/features/workspaces/types";
 
@@ -182,13 +182,11 @@ export function UpdatePlanConfirmBodySkeleton({
   current = null,
   plan = null,
   name = null,
-  removesOrganization = false,
 }: {
   downgrade: boolean;
   current?: string | null;
   plan?: WorkspacePlanId | null;
   name?: string | null;
-  removesOrganization?: boolean;
 }) {
   const { t } = useTranslations();
   const phrase = downgradeConfirmationPhrase(name ?? "");
@@ -213,32 +211,12 @@ export function UpdatePlanConfirmBodySkeleton({
           <SectionHeadingSkeleton
             title={t("workspaces.updatePlanConfirmDowngradeTitle")}
           />
-          {removesOrganization ? (
-            <div className="space-y-2 text-sm">
-              <p className="relative">
-                <ReservedText>
-                  {t("workspaces.updatePlanConfirmChangesIncluding")}
-                </ReservedText>
-              </p>
-              <ul className="list-disc space-y-1 pl-5">
-                <li className="relative">
-                  <ReservedText>
-                    {t("workspaces.updatePlanRemovesOrganization")}{" "}
-                    {t("workspaces.updatePlanRemovesOrganizationDetail")}
-                  </ReservedText>
-                </li>
-              </ul>
-            </div>
-          ) : null}
+          <PlanChangeEffectsSkeleton />
           <div className="space-y-2">
             <p className="text-muted-foreground relative text-sm">
               <ReservedText>
                 <SudoPrompt
-                  promptKey={
-                    removesOrganization
-                      ? "workspaces.updatePlanConfirmTypeAfterList"
-                      : "workspaces.updatePlanConfirmType"
-                  }
+                  promptKey="workspaces.updatePlanConfirmTypeAfterList"
                   phrase={phrase}
                 />
               </ReservedText>
@@ -338,11 +316,6 @@ export function UpdatePlanConfirmPageSkeleton() {
         current={currentWorkspace?.plan ?? null}
         plan={plan}
         name={currentWorkspace?.name ?? null}
-        removesOrganization={
-          !!currentWorkspace &&
-          !!plan &&
-          removesOrganization(currentWorkspace, plan)
-        }
       />
     </PendingFrame>
   );

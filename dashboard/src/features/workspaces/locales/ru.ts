@@ -1354,6 +1354,254 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Render's plan confirmation, /billing/update-plan-confirm (w3/m708): rest of the org removal line after updatePlanRemovesOrganization",
   },
+  "workspaces.planEffectItemsAndMore_one": {
+    message: "{items} и ещё {count}",
+    description:
+      "Downgrade confirmation effects list (w3/165): names up to 3 affected resources plus 1 more, Render's warning builder format",
+  },
+  "workspaces.planEffectItemsAndMore_few": {
+    message: "{items} и ещё {count}",
+    description:
+      "Downgrade confirmation effects list (w3/165): names up to 3 affected resources plus {count} more, Render's warning builder format",
+  },
+  "workspaces.planEffectItemsAndMore_many": {
+    message: "{items} и ещё {count}",
+    description:
+      "Downgrade confirmation effects list (w3/165): names up to 3 affected resources plus {count} more, Render's warning builder format",
+  },
+  "workspaces.planEffectItemsAndMore_other": {
+    message: "{items} и ещё {count}",
+    description:
+      "Downgrade confirmation effects list (w3/165): names up to 3 affected resources plus {count} more, Render's warning builder format",
+  },
+  "workspaces.planEffectOrgLoginEnforcementLead": {
+    message: "Требования к входу на уровне организации будут сняты.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when dissolving an org that enforces 2FA or Google login",
+  },
+  "workspaces.planEffectOrgLoginEnforcementDetail": {
+    message:
+      "Участники смогут использовать другие способы входа согласно настройкам рабочего пространства.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectOrgLoginEnforcementLead",
+  },
+  "workspaces.planEffectPitrRetentionLead": {
+    message:
+      "Срок хранения для восстановления на момент времени сократится с {from} дн. до {to} дн.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead in Render's words when PITR window narrows from {from} to {to} days",
+  },
+  "workspaces.planEffectPitrRetentionDetail": {
+    message:
+      "Платные базы данных Postgres можно будет восстановить только в пределах последних {to} дн.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead when no paid Postgres databases are present yet",
+  },
+  "workspaces.planEffectPitrRetentionAffectedDetail_one": {
+    message: "Затронет {count} базу данных ({list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead naming 1 paid Postgres database",
+  },
+  "workspaces.planEffectPitrRetentionAffectedDetail_few": {
+    message: "Затронет {count} базы данных ({list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead naming {count} paid Postgres databases",
+  },
+  "workspaces.planEffectPitrRetentionAffectedDetail_many": {
+    message: "Затронет {count} баз данных ({list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead naming {count} paid Postgres databases",
+  },
+  "workspaces.planEffectPitrRetentionAffectedDetail_other": {
+    message: "Затронет {count} баз данных ({list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead naming {count} paid Postgres databases",
+  },
+  "workspaces.planEffectLogsMetricsRetentionLead": {
+    message:
+      "Срок хранения логов и метрик сократится с {from} дн. до {to} дн.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when log and metrics retention narrows from {from} to {to} days",
+  },
+  "workspaces.planEffectLogsMetricsRetentionDetail": {
+    message: "Логи и метрики старше {to} дн. станут недоступны.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectLogsMetricsRetentionLead",
+  },
+  "workspaces.planEffectKeptBuildsLead": {
+    message:
+      "Количество сохраняемых сборок для мгновенного отката сократится с {from} до {to}.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when kept builds per service narrows from {from} to {to}",
+  },
+  "workspaces.planEffectKeptBuildsDetail": {
+    message:
+      "Более старые сборки сверх последних {to} для каждого сервиса будут удалены.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
+  },
+  "workspaces.planEffectAutoscalingActiveLead": {
+    message: "Автомасштабирование нельзя изменять на тарифе Hobby",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when services already have autoscaling enabled",
+  },
+  "workspaces.planEffectAutoscalingActiveDetail_one": {
+    message:
+      "для {count} активного сервиса ({list}). Существующее автомасштабирование продолжит работать и его можно отключить, но нельзя изменить или включить для других сервисов.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for 1 service",
+  },
+  "workspaces.planEffectAutoscalingActiveDetail_few": {
+    message:
+      "для {count} активных сервисов ({list}). Существующее автомасштабирование продолжит работать и его можно отключить, но нельзя изменить или включить для других сервисов.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
+  },
+  "workspaces.planEffectAutoscalingActiveDetail_many": {
+    message:
+      "для {count} активных сервисов ({list}). Существующее автомасштабирование продолжит работать и его можно отключить, но нельзя изменить или включить для других сервисов.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
+  },
+  "workspaces.planEffectAutoscalingActiveDetail_other": {
+    message:
+      "для {count} активных сервисов ({list}). Существующее автомасштабирование продолжит работать и его можно отключить, но нельзя изменить или включить для других сервисов.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
+  },
+  "workspaces.planEffectAutoscalingUnavailableLead": {
+    message: "Автомасштабирование станет недоступно.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when autoscaling is gated below Pro and no service uses it",
+  },
+  "workspaces.planEffectAutoscalingUnavailableDetail": {
+    message: "В дальнейшем вы сможете настраивать число инстансов вручную.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingUnavailableLead (Render's wording)",
+  },
+  "workspaces.planEffectWebhooksExistingLead": {
+    message: "Добавление новых вебхуков станет недоступно.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby with existing webhooks",
+  },
+  "workspaces.planEffectWebhooksExistingDetail": {
+    message:
+      "Существующие вебхуки ({list}) продолжат доставку, но добавлять новые будет нельзя.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksExistingLead",
+  },
+  "workspaces.planEffectWebhooksUnavailableLead": {
+    message: "Вебхуки станут недоступны.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby with no existing webhooks",
+  },
+  "workspaces.planEffectWebhooksUnavailableDetail": {
+    message: "На тарифе Hobby нельзя добавлять адреса вебхуков.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksUnavailableLead",
+  },
+  "workspaces.planEffectWebhooksLimitLead": {
+    message: "Лимит адресов вебхуков сократится с {from} до {to}.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when webhook destination cap narrows from {from} to {to}",
+  },
+  "workspaces.planEffectWebhooksLimitExistingDetail": {
+    message:
+      "Существующие вебхуки ({list}) продолжат доставку, но добавить ещё один можно будет только когда их останется меньше {to}.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when existing webhooks exceed {to}",
+  },
+  "workspaces.planEffectWebhooksLimitOneDetail": {
+    message: "Вы сможете настроить до {to} адреса вебхука.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when cap is 1",
+  },
+  "workspaces.planEffectWebhooksLimitManyDetail": {
+    message: "Вы сможете настроить до {to} адресов вебхуков.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when cap is more than 1",
+  },
+  "workspaces.planEffectRequestLogsLead": {
+    message: "Логи HTTP-запросов и метрики задержки станут недоступны.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when request logs and latency metrics are gated below Pro",
+  },
+  "workspaces.planEffectRequestLogsDetail": {
+    message:
+      "Тариф Hobby включает только базовые логи приложений и метрики ресурсов.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectRequestLogsLead",
+  },
+  "workspaces.planEffectAuditLogsLead": {
+    message: "Журнал аудита рабочего пространства станет недоступен.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when audit logs are gated below Pro",
+  },
+  "workspaces.planEffectAuditLogsDetail": {
+    message:
+      "При последующем повышении тарифа история аудита начнётся заново с даты перехода.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAuditLogsLead",
+  },
+  "workspaces.planEffectManagedOidcLead": {
+    message: "Токены управляемого OIDC перестанут монтироваться",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when services currently mount Managed OIDC tokens",
+  },
+  "workspaces.planEffectManagedOidcDetail_one": {
+    message: "при следующем деплое для {count} сервиса ({list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectManagedOidcLead for 1 service",
+  },
+  "workspaces.planEffectManagedOidcDetail_few": {
+    message: "при следующем деплое для {count} сервисов ({list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectManagedOidcLead for {count} services",
+  },
+  "workspaces.planEffectManagedOidcDetail_many": {
+    message: "при следующем деплое для {count} сервисов ({list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectManagedOidcLead for {count} services",
+  },
+  "workspaces.planEffectManagedOidcDetail_other": {
+    message: "при следующем деплое для {count} сервисов ({list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectManagedOidcLead for {count} services",
+  },
+  "workspaces.planEffectBillingEmailLead": {
+    message: "Пользовательский email для счетов будет сброшен.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby clears a custom billing email",
+  },
+  "workspaces.planEffectBillingEmailDetail": {
+    message:
+      "Счета и платёжные уведомления будут отправляться на email аккаунта владельца рабочего пространства.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectBillingEmailLead",
+  },
+  "workspaces.planEffectCustomDomainsLead": {
+    message: "Пользовательские домены сверх {to} будут тарифицироваться.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when workspace has more custom domains than target plan includes",
+  },
+  "workspaces.planEffectCustomDomainsDetail": {
+    message:
+      "Сейчас в этом рабочем пространстве {from} пользовательских доменов; домены сверх включённых {to} оплачиваются по {price}/домен в месяц.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
+  },
+  "workspaces.planEffectAgentIdleTimeoutLead": {
+    message:
+      "Пользовательский таймаут простоя сессий агентов станет недоступен.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when downgrading below Enterprise drops custom agent idle timeouts",
+  },
+  "workspaces.planEffectAgentIdleTimeoutDetail": {
+    message:
+      "Новые сессии агентов будут использовать стандартный таймаут простоя 5 минут.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAgentIdleTimeoutLead",
+  },
   "workspaces.planUpdated": {
     message: "Теперь ваше рабочее пространство на тарифе {plan}.",
     description:

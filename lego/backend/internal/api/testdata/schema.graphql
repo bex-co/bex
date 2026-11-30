@@ -2942,6 +2942,7 @@ type Query {
   workspaceMembers(workspaceId: String!): [WorkspaceMember]
   workspaceNonCompliantMembers(requirement: LoginRequirement!, workspaceId: String!): [NonCompliantMember!]!
   workspacePlanChangeBlockers(id: String!, plan: String!): [WorkspacePlanChangeBlocker!]!
+  workspacePlanChangeEffects(id: String!, plan: String!): [WorkspacePlanChangeEffect!]!
   workspaceSeatUsage(workspaceId: String!): WorkspaceSeatUsage
   workspaces: [Workspace]
 }
@@ -3882,6 +3883,13 @@ type WorkspacePlanChangeBlocker {
   items: [String!]!
   kind: String!
   limit: Int
+}
+
+type WorkspacePlanChangeEffect {
+  from: Int
+  items: [String!]!
+  kind: String!
+  to: Int
 }
 
 type WorkspaceSeatUsage {

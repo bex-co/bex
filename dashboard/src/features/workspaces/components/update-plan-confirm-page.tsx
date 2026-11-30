@@ -15,7 +15,15 @@ import {
   useUpdatePlanPage,
 } from "@/features/workspaces/hooks/use-update-plan-page";
 import { PlanChangeBlockers } from "@/features/workspaces/components/plan-change-blockers";
+import {
+  PlanChangeEffects,
+  PlanChangeEffectsSkeleton,
+} from "@/features/workspaces/components/plan-change-effects";
 import { PlanComparisonCard } from "@/features/workspaces/components/plan-comparison-card";
+import {
+  usePlanChangeEffects,
+  type PlanChangeEffect,
+} from "@/features/workspaces/hooks/use-plan-change-effects";
 import {
   UpdatePlanConfirmBodySkeleton,
   UpdatePlanConfirmTitle,
@@ -63,6 +71,14 @@ export function UpdatePlanConfirmPage({
   const [typed, setTyped] = useState("");
   const planName = usePlanName(plan);
 
+  const downgrade = currentWorkspace
+    ? isDowngrade(currentWorkspace.plan, plan)
+    : false;
+  const effectsQuery = usePlanChangeEffects(
+    currentWorkspace?.id,
+    downgrade && (capabilities.loading || capabilities.canManage) ? plan : null,
+  );
+
   const back = () =>
     void navigate({
       to: "/billing/update-plan",
@@ -83,9 +99,13 @@ export function UpdatePlanConfirmPage({
     );
   }
 
-  const downgrade = isDowngrade(currentWorkspace.plan, plan);
   const phrase = downgradeConfirmationPhrase(currentWorkspace.name);
   const endsOrganization = removesOrganization(currentWorkspace, plan);
+  const listedEffects: PlanChangeEffect[] =
+    effectsQuery.failed && endsOrganization
+      ? [{ kind: "organization_removed", items: [], from: null, to: null }]
+      : effectsQuery.effects;
+  const hasEffectsList = effectsQuery.loading || listedEffects.length > 0;
   const canConfirm =
     !change.busy &&
     (capabilities.loading || capabilities.canManage) &&
@@ -124,23 +144,15 @@ export function UpdatePlanConfirmPage({
             id="update-plan-confirm-downgrade"
             title={t("workspaces.updatePlanConfirmDowngradeTitle")}
           >
-            {endsOrganization ? (
-              <div className="space-y-2 text-sm">
-                <p>{t("workspaces.updatePlanConfirmChangesIncluding")}</p>
-                <ul className="list-disc space-y-1 pl-5">
-                  <li>
-                    <span className="font-semibold">
-                      {t("workspaces.updatePlanRemovesOrganization")}
-                    </span>{" "}
-                    {t("workspaces.updatePlanRemovesOrganizationDetail")}
-                  </li>
-                </ul>
-              </div>
-            ) : null}
+            {effectsQuery.loading ? (
+              <PlanChangeEffectsSkeleton />
+            ) : (
+              <PlanChangeEffects effects={listedEffects} />
+            )}
             <SudoCommandField
               id="sudo-command"
               promptKey={
-                endsOrganization
+                hasEffectsList
                   ? "workspaces.updatePlanConfirmTypeAfterList"
                   : "workspaces.updatePlanConfirmType"
               }

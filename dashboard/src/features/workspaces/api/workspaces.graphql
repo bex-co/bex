@@ -166,6 +166,17 @@ query WorkspacePlanChangeBlockers($id: String!, $plan: String!) {
   }
 }
 
+# What moving the workspace to a lower plan changes for it (w3/165): the
+# downgrade confirmation's list before the typed sudo phrase.
+query WorkspacePlanChangeEffects($id: String!, $plan: String!) {
+  workspacePlanChangeEffects(id: $id, plan: $plan) {
+    kind
+    items
+    from
+    to
+  }
+}
+
 mutation DeleteWorkspace($id: String!, $confirmation: String!) {
   deleteWorkspace(id: $id, confirmation: $confirmation)
 }

@@ -1745,6 +1745,7 @@ var readVerbs = map[string]bool{
 	"sshkeys.List":                       true,
 	"workspaces.WorkspaceCreationPolicy": true,
 	"workspaces.PlanChangeBlockers":      true, // w3/m708: the plan page's blockers
+	"workspaces.PlanChangeEffects":       true, // w3/165: the downgrade confirmation's effects
 	"github.GetClaimSelection":           true,
 	"github.ListRepos":                   true,
 	"github.ListBranches":                true,

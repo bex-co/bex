@@ -374,6 +374,9 @@ func (s *Service) workspaceGraphQLQuery() graphql.Fields {
 		// workspacePlanChangeBlockers is the plan page's Plan selection errors
 		// (w3/m708).
 		"workspacePlanChangeBlockers": s.planChangeBlockersField(),
+		// workspacePlanChangeEffects is the downgrade confirmation's list of
+		// what the plan change does to this workspace (w3/165).
+		"workspacePlanChangeEffects": s.planChangeEffectsField(),
 		// firstServiceCreationCompleted is Render's query: whether the
 		// workspace has ever created a service, a Postgres or a Key Value. The
 		// create forms read it to tell a first resource (w1/m686).

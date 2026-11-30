@@ -163,6 +163,14 @@ func PlanIncludes(plan string, feature PlanFeature) bool {
 	return slices.Contains(planLadder, plan) && PlanAllows(plan, feature)
 }
 
+// PlanDowngrade reports whether moving from from to to steps down the workspace
+// plan ladder. Unknown plans return false.
+func PlanDowngrade(from, to string) bool {
+	fromIdx := slices.Index(planLadder, from)
+	toIdx := slices.Index(planLadder, to)
+	return fromIdx >= 0 && toIdx >= 0 && toIdx < fromIdx
+}
+
 // PlanFeatureMessage is the one refusal sentence for a feature the workspace
 // plan does not include.
 func PlanFeatureMessage(plan string, feature PlanFeature) string {

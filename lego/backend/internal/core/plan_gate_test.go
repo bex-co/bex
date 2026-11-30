@@ -161,6 +161,23 @@ func TestPlanFeatureTable(t *testing.T) {
 			t.Errorf("WebhookDestinationLimit(%q) = %d, want %d", plan, got, want)
 		}
 	}
+	for _, tc := range []struct {
+		from, to string
+		want     bool
+	}{
+		{"pro", "hobby", true},
+		{"scale", "pro", true},
+		{"scale", "hobby", true},
+		{"enterprise", "scale", true},
+		{"hobby", "pro", false},
+		{"pro", "pro", false},
+		{"unknown", "hobby", false},
+		{"pro", "unknown", false},
+	} {
+		if got := PlanDowngrade(tc.from, tc.to); got != tc.want {
+			t.Errorf("PlanDowngrade(%q, %q) = %v, want %v", tc.from, tc.to, got, tc.want)
+		}
+	}
 }
 
 func TestRequireNetworkIsolationAndEnvironmentCapacity(t *testing.T) {

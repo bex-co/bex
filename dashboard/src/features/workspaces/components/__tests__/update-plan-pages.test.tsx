@@ -14,6 +14,7 @@ import type { HistoryState } from "@tanstack/history";
 import { codedGraphQLError, uncodedGraphQLError } from "@/test/mocks/apollo";
 import type { WorkspaceView } from "@/features/workspaces/types";
 import type { PlanChangeBlocker } from "@/features/workspaces/hooks/use-plan-change-blockers";
+import type { PlanChangeEffect } from "@/features/workspaces/hooks/use-plan-change-effects";
 
 // Render's plan pages (w3/m708, docs/render-artifacts/workspace-plan-change.md)
 // under a real router: what each section draws, what holds Select plan and
@@ -118,6 +119,23 @@ vi.mock("@/features/workspaces/hooks/use-plan-change-blockers", () => ({
   },
 }));
 
+const effectState = vi.hoisted(() => ({
+  value: [] as PlanChangeEffect[],
+  loading: false,
+  failed: false,
+  asked: [] as (string | null)[],
+}));
+vi.mock("@/features/workspaces/hooks/use-plan-change-effects", () => ({
+  usePlanChangeEffects: (_id: string | undefined, plan: string | null) => {
+    effectState.asked.push(plan);
+    return {
+      effects: plan ? effectState.value : [],
+      loading: plan ? effectState.loading : false,
+      failed: plan ? effectState.failed : false,
+    };
+  },
+}));
+
 const mutate = vi.fn();
 vi.mock("@apollo/client/react", () => ({
   useMutation: () => [mutate],
@@ -187,6 +205,10 @@ beforeEach(() => {
   readiness.value = { paymentMethodRequired: true, paymentMethodReady: true };
   blockerState.value = [];
   blockerState.asked = [];
+  effectState.value = [];
+  effectState.loading = false;
+  effectState.failed = false;
+  effectState.asked = [];
   mutate.mockReset();
   mutate.mockResolvedValue({ data: {} });
   refetch.mockReset();
@@ -537,7 +559,52 @@ describe("/billing/update-plan-confirm", () => {
     ).toBeInTheDocument();
   });
 
-  it("lists the organization's removal before an org primary goes below Scale", async () => {
+  it("lists bex-api's Pro to Hobby effects above the typed phrase", async () => {
+    effectState.value = [
+      { kind: "pitr_retention", items: [], from: 7, to: 3 },
+      { kind: "logs_metrics_retention", items: [], from: 14, to: 7 },
+      { kind: "kept_builds", items: [], from: 15, to: 5 },
+      { kind: "autoscaling", items: ["api"], from: null, to: null },
+      { kind: "webhooks", items: [], from: 1, to: 0 },
+      { kind: "request_logs_and_metrics", items: [], from: null, to: null },
+      { kind: "audit_logs", items: [], from: null, to: null },
+    ];
+    await renderAt("/billing/update-plan-confirm?plan=hobby");
+
+    const downgrade = (
+      await screen.findByRole("heading", { name: "Confirm downgrade" })
+    ).closest("section")!;
+    expect(effectState.asked).toContain("hobby");
+    expect(downgrade).toHaveTextContent(
+      "To initiate the changes to your plan, including:",
+    );
+    const items = within(downgrade).getAllByRole("listitem");
+    expect(items).toHaveLength(7);
+    expect(items[0]).toHaveTextContent(
+      "Retention period for point-in-time recovery will be reduced from 7 days to 3 days.",
+    );
+    expect(items[1]).toHaveTextContent(
+      "Log and metrics retention will be reduced from 14 days to 7 days.",
+    );
+    expect(items[2]).toHaveTextContent(
+      "Retained builds for instant rollback will be reduced from 15 to 5.",
+    );
+    expect(items[3]).toHaveTextContent(
+      "Autoscaling cannot be changed on Hobby for 1 active service (api).",
+    );
+    expect(items[4]).toHaveTextContent("Webhooks will be unavailable.");
+    expect(items[5]).toHaveTextContent(
+      "HTTP request logs and response latency metrics will be unavailable.",
+    );
+    expect(items[6]).toHaveTextContent(
+      "Workspace audit logs will be unavailable.",
+    );
+    expect(downgrade).toHaveTextContent(
+      "Type sudo downgrade workspace Tian Pan's Workspace in the text box and click the confirm button.",
+    );
+  });
+
+  it("lists bex-api's Scale to Pro effects before an org primary goes below Scale", async () => {
     workspaceState.current = {
       ...workspace,
       plan: "scale",
@@ -550,19 +617,54 @@ describe("/billing/update-plan-confirm", () => {
       },
       primary: true,
     };
+    effectState.value = [
+      { kind: "organization_removed", items: [], from: null, to: null },
+      { kind: "logs_metrics_retention", items: [], from: 30, to: 14 },
+      { kind: "kept_builds", items: [], from: 30, to: 15 },
+      { kind: "webhooks", items: [], from: 100, to: 1 },
+    ];
     await renderAt("/billing/update-plan-confirm?plan=professional");
 
     const downgrade = (
       await screen.findByRole("heading", { name: "Confirm downgrade" })
     ).closest("section")!;
+    expect(effectState.asked).toContain("pro");
     expect(downgrade).toHaveTextContent(
       "To initiate the changes to your plan, including:",
     );
-    expect(within(downgrade).getByRole("listitem")).toHaveTextContent(
-      "The organization will be removed.",
-    );
+    const items = within(downgrade).getAllByRole("listitem");
+    expect(items.map((el) => el.textContent)).toEqual([
+      "The organization will be removed. Its org-level features end, and this workspace continues as a standalone workspace.",
+      "Log and metrics retention will be reduced from 30 days to 14 days. Logs and metrics older than 14 days will no longer be available.",
+      "Retained builds for instant rollback will be reduced from 30 to 15. Older builds beyond the 15 most recent per service will be pruned.",
+      "Webhook destination limit will be reduced from 100 to 1. You will be able to configure up to 1 webhook destination.",
+    ]);
     expect(downgrade).toHaveTextContent(
       "Type sudo downgrade workspace Acme in the text box and click the confirm button.",
+    );
+  });
+
+  it("falls back to the organization removal warning if the effects read fails on an org primary", async () => {
+    workspaceState.current = {
+      ...workspace,
+      plan: "scale",
+      organization: {
+        id: "org-1",
+        name: "Org",
+        primaryWorkspaceId: "tea-1",
+        requireTwoFactor: false,
+        requireGoogleLogin: false,
+      },
+      primary: true,
+    };
+    effectState.failed = true;
+    await renderAt("/billing/update-plan-confirm?plan=professional");
+
+    const downgrade = (
+      await screen.findByRole("heading", { name: "Confirm downgrade" })
+    ).closest("section")!;
+    expect(within(downgrade).getByRole("listitem")).toHaveTextContent(
+      "The organization will be removed.",
     );
   });
 

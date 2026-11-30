@@ -1244,6 +1244,213 @@ const enWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Render's plan confirmation, /billing/update-plan-confirm (w3/m708): rest of the org removal line after updatePlanRemovesOrganization",
   },
+  "workspaces.planEffectItemsAndMore_one": {
+    message: "{items}, and {count} other",
+    description:
+      "Downgrade confirmation effects list (w3/165): names up to 3 affected resources plus 1 more, Render's warning builder format",
+  },
+  "workspaces.planEffectItemsAndMore_other": {
+    message: "{items}, and {count} others",
+    description:
+      "Downgrade confirmation effects list (w3/165): names up to 3 affected resources plus {count} more, Render's warning builder format",
+  },
+  "workspaces.planEffectOrgLoginEnforcementLead": {
+    message: "Org-level login enforcement will be removed.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when dissolving an org that enforces 2FA or Google login",
+  },
+  "workspaces.planEffectOrgLoginEnforcementDetail": {
+    message:
+      "Team members will be able to use other sign-in methods based on workspace login enforcement settings.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectOrgLoginEnforcementLead",
+  },
+  "workspaces.planEffectPitrRetentionLead": {
+    message:
+      "Retention period for point-in-time recovery will be reduced from {from} days to {to} days.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead in Render's words when PITR window narrows from {from} to {to} days",
+  },
+  "workspaces.planEffectPitrRetentionDetail": {
+    message:
+      "Paid Postgres databases will only be recoverable within the past {to} days.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead when no paid Postgres databases are present yet",
+  },
+  "workspaces.planEffectPitrRetentionAffectedDetail_one": {
+    message: "Affects {count} database ({list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead naming 1 paid Postgres database",
+  },
+  "workspaces.planEffectPitrRetentionAffectedDetail_other": {
+    message: "Affects {count} databases ({list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead naming {count} paid Postgres databases",
+  },
+  "workspaces.planEffectLogsMetricsRetentionLead": {
+    message:
+      "Log and metrics retention will be reduced from {from} days to {to} days.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when log and metrics retention narrows from {from} to {to} days",
+  },
+  "workspaces.planEffectLogsMetricsRetentionDetail": {
+    message:
+      "Logs and metrics older than {to} days will no longer be available.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectLogsMetricsRetentionLead",
+  },
+  "workspaces.planEffectKeptBuildsLead": {
+    message:
+      "Retained builds for instant rollback will be reduced from {from} to {to}.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when kept builds per service narrows from {from} to {to}",
+  },
+  "workspaces.planEffectKeptBuildsDetail": {
+    message:
+      "Older builds beyond the {to} most recent per service will be pruned.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
+  },
+  "workspaces.planEffectAutoscalingActiveLead": {
+    message: "Autoscaling cannot be changed on Hobby",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when services already have autoscaling enabled",
+  },
+  "workspaces.planEffectAutoscalingActiveDetail_one": {
+    message:
+      "for {count} active service ({list}). Existing autoscaling keeps running and can be turned off, but cannot be modified or enabled on other services.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for 1 service",
+  },
+  "workspaces.planEffectAutoscalingActiveDetail_other": {
+    message:
+      "for {count} active services ({list}). Existing autoscaling keeps running and can be turned off, but cannot be modified or enabled on other services.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
+  },
+  "workspaces.planEffectAutoscalingUnavailableLead": {
+    message: "Autoscaling will be unavailable.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when autoscaling is gated below Pro and no service uses it",
+  },
+  "workspaces.planEffectAutoscalingUnavailableDetail": {
+    message:
+      "Going forward you can configure the number of instances manually.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingUnavailableLead (Render's wording)",
+  },
+  "workspaces.planEffectWebhooksExistingLead": {
+    message: "New webhooks will be unavailable.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby with existing webhooks",
+  },
+  "workspaces.planEffectWebhooksExistingDetail": {
+    message:
+      "Existing webhooks ({list}) keep delivering, but you will not be able to add new ones.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksExistingLead",
+  },
+  "workspaces.planEffectWebhooksUnavailableLead": {
+    message: "Webhooks will be unavailable.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby with no existing webhooks",
+  },
+  "workspaces.planEffectWebhooksUnavailableDetail": {
+    message: "You will not be able to add webhook destinations on Hobby.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksUnavailableLead",
+  },
+  "workspaces.planEffectWebhooksLimitLead": {
+    message: "Webhook destination limit will be reduced from {from} to {to}.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when webhook destination cap narrows from {from} to {to}",
+  },
+  "workspaces.planEffectWebhooksLimitExistingDetail": {
+    message:
+      "Existing webhooks ({list}) keep delivering, but you will not be able to add another until you have fewer than {to}.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when existing webhooks exceed {to}",
+  },
+  "workspaces.planEffectWebhooksLimitOneDetail": {
+    message: "You will be able to configure up to {to} webhook destination.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when cap is 1",
+  },
+  "workspaces.planEffectWebhooksLimitManyDetail": {
+    message: "You will be able to configure up to {to} webhook destinations.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when cap is more than 1",
+  },
+  "workspaces.planEffectRequestLogsLead": {
+    message: "HTTP request logs and response latency metrics will be unavailable.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when request logs and latency metrics are gated below Pro",
+  },
+  "workspaces.planEffectRequestLogsDetail": {
+    message:
+      "Hobby workspaces include basic application logs and resource metrics only.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectRequestLogsLead",
+  },
+  "workspaces.planEffectAuditLogsLead": {
+    message: "Workspace audit logs will be unavailable.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when audit logs are gated below Pro",
+  },
+  "workspaces.planEffectAuditLogsDetail": {
+    message:
+      "Upgrading later starts a new audit log history from the upgrade date.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAuditLogsLead",
+  },
+  "workspaces.planEffectManagedOidcLead": {
+    message: "Managed OIDC tokens will stop being mounted",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when services currently mount Managed OIDC tokens",
+  },
+  "workspaces.planEffectManagedOidcDetail_one": {
+    message: "on the next deploy for {count} service ({list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectManagedOidcLead for 1 service",
+  },
+  "workspaces.planEffectManagedOidcDetail_other": {
+    message: "on the next deploy for {count} services ({list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectManagedOidcLead for {count} services",
+  },
+  "workspaces.planEffectBillingEmailLead": {
+    message: "Custom billing email will be reset.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby clears a custom billing email",
+  },
+  "workspaces.planEffectBillingEmailDetail": {
+    message:
+      "Invoices and billing notices will go to the workspace owner’s account email.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectBillingEmailLead",
+  },
+  "workspaces.planEffectCustomDomainsLead": {
+    message: "Custom domains above {to} will be metered.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when workspace has more custom domains than target plan includes",
+  },
+  "workspaces.planEffectCustomDomainsDetail": {
+    message:
+      "This workspace currently has {from} custom domains; domains beyond the {to} included are billed at {price}/domain per month.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
+  },
+  "workspaces.planEffectAgentIdleTimeoutLead": {
+    message: "Custom agent session idle timeouts will be unavailable.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when downgrading below Enterprise drops custom agent idle timeouts",
+  },
+  "workspaces.planEffectAgentIdleTimeoutDetail": {
+    message:
+      "New agent sessions will use the 5-minute default idle timeout.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAgentIdleTimeoutLead",
+  },
   "workspaces.planUpdated": {
     message: "Your workspace is now on the {plan} plan.",
     description:

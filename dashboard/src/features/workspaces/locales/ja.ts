@@ -1210,6 +1210,191 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Render's plan confirmation, /billing/update-plan-confirm (w3/m708): rest of the org removal line after updatePlanRemovesOrganization",
   },
+  "workspaces.planEffectItemsAndMore_other": {
+    message: "{items}、ほか {count} 件",
+    description:
+      "Downgrade confirmation effects list (w3/165): names up to 3 affected resources plus {count} more, Render's warning builder format",
+  },
+  "workspaces.planEffectOrgLoginEnforcementLead": {
+    message: "組織レベルのログイン強制設定が削除されます。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when dissolving an org that enforces 2FA or Google login",
+  },
+  "workspaces.planEffectOrgLoginEnforcementDetail": {
+    message:
+      "チームメンバーはワークスペースのログイン強制設定に基づき、他のサインイン方法を利用できるようになります。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectOrgLoginEnforcementLead",
+  },
+  "workspaces.planEffectPitrRetentionLead": {
+    message:
+      "ポイントインタイムリカバリの保持期間が {from} 日間から {to} 日間に短縮されます。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead in Render's words when PITR window narrows from {from} to {to} days",
+  },
+  "workspaces.planEffectPitrRetentionDetail": {
+    message:
+      "有料の Postgres データベースは過去 {to} 日間のみ復元可能になります。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead when no paid Postgres databases are present yet",
+  },
+  "workspaces.planEffectPitrRetentionAffectedDetail_other": {
+    message: "{count} 件のデータベース（{list}）に影響します。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead naming {count} paid Postgres databases",
+  },
+  "workspaces.planEffectLogsMetricsRetentionLead": {
+    message:
+      "ログとメトリクスの保持期間が {from} 日間から {to} 日間に短縮されます。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when log and metrics retention narrows from {from} to {to} days",
+  },
+  "workspaces.planEffectLogsMetricsRetentionDetail": {
+    message: "{to} 日より古いログとメトリクスは利用できなくなります。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectLogsMetricsRetentionLead",
+  },
+  "workspaces.planEffectKeptBuildsLead": {
+    message:
+      "即時ロールバック用に保持されるビルド数が {from} 件から {to} 件に減ります。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when kept builds per service narrows from {from} to {to}",
+  },
+  "workspaces.planEffectKeptBuildsDetail": {
+    message:
+      "各サービスで直近 {to} 件を超える古いビルドは削除されます。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
+  },
+  "workspaces.planEffectAutoscalingActiveLead": {
+    message: "Hobby プランではオートスケーリングを変更できません",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when services already have autoscaling enabled",
+  },
+  "workspaces.planEffectAutoscalingActiveDetail_other": {
+    message:
+      "（稼働中の {count} サービス: {list}）。既存のオートスケーリングは継続し無効化もできますが、変更や他サービスでの有効化はできません。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
+  },
+  "workspaces.planEffectAutoscalingUnavailableLead": {
+    message: "オートスケーリングは利用できなくなります。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when autoscaling is gated below Pro and no service uses it",
+  },
+  "workspaces.planEffectAutoscalingUnavailableDetail": {
+    message: "今後はインスタンス数を手動で設定できます。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingUnavailableLead (Render's wording)",
+  },
+  "workspaces.planEffectWebhooksExistingLead": {
+    message: "新しい Webhook は追加できなくなります。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby with existing webhooks",
+  },
+  "workspaces.planEffectWebhooksExistingDetail": {
+    message:
+      "既存の Webhook（{list}）は引き続き配信されますが、新しく追加することはできません。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksExistingLead",
+  },
+  "workspaces.planEffectWebhooksUnavailableLead": {
+    message: "Webhook は利用できなくなります。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby with no existing webhooks",
+  },
+  "workspaces.planEffectWebhooksUnavailableDetail": {
+    message: "Hobby ワークスペースでは Webhook 送信先を追加できません。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksUnavailableLead",
+  },
+  "workspaces.planEffectWebhooksLimitLead": {
+    message: "Webhook 送信先の上限が {from} 件から {to} 件に減ります。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when webhook destination cap narrows from {from} to {to}",
+  },
+  "workspaces.planEffectWebhooksLimitExistingDetail": {
+    message:
+      "既存の Webhook（{list}）は引き続き配信されますが、{to} 件未満になるまで新規追加できません。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when existing webhooks exceed {to}",
+  },
+  "workspaces.planEffectWebhooksLimitOneDetail": {
+    message: "最大 {to} 件の Webhook 送信先を設定できます。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when cap is 1",
+  },
+  "workspaces.planEffectWebhooksLimitManyDetail": {
+    message: "最大 {to} 件の Webhook 送信先を設定できます。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when cap is more than 1",
+  },
+  "workspaces.planEffectRequestLogsLead": {
+    message:
+      "HTTP リクエストログとレスポンス遅延メトリクスは利用できなくなります。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when request logs and latency metrics are gated below Pro",
+  },
+  "workspaces.planEffectRequestLogsDetail": {
+    message:
+      "Hobby ワークスペースには基本的なアプリケーションログとリソースメトリクスのみが含まれます。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectRequestLogsLead",
+  },
+  "workspaces.planEffectAuditLogsLead": {
+    message: "ワークスペース監査ログは利用できなくなります。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when audit logs are gated below Pro",
+  },
+  "workspaces.planEffectAuditLogsDetail": {
+    message:
+      "後でアップグレードすると、そのアップグレード日から新しい監査ログ履歴が開始されます。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAuditLogsLead",
+  },
+  "workspaces.planEffectManagedOidcLead": {
+    message: "マネージド OIDC トークンのマウントが停止します",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when services currently mount Managed OIDC tokens",
+  },
+  "workspaces.planEffectManagedOidcDetail_other": {
+    message: "（{count} サービスの次回デプロイ時: {list}）。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectManagedOidcLead for {count} services",
+  },
+  "workspaces.planEffectBillingEmailLead": {
+    message: "カスタム請求先メールアドレスがリセットされます。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby clears a custom billing email",
+  },
+  "workspaces.planEffectBillingEmailDetail": {
+    message:
+      "請求書および請求通知はワークスペース所有者のアカウントメールに送信されます。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectBillingEmailLead",
+  },
+  "workspaces.planEffectCustomDomainsLead": {
+    message: "{to} 件を超えるカスタムドメインは従量課金になります。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when workspace has more custom domains than target plan includes",
+  },
+  "workspaces.planEffectCustomDomainsDetail": {
+    message:
+      "このワークスペースには現在 {from} 件のカスタムドメインがあります。含まれる {to} 件を超えるドメインは月額 {price}/ドメインで課金されます。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
+  },
+  "workspaces.planEffectAgentIdleTimeoutLead": {
+    message: "カスタムのエージェントセッションアイドルタイムアウトは利用できなくなります。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when downgrading below Enterprise drops custom agent idle timeouts",
+  },
+  "workspaces.planEffectAgentIdleTimeoutDetail": {
+    message:
+      "新しいエージェントセッションでは既定の 5 分のアイドルタイムアウトが使用されます。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAgentIdleTimeoutLead",
+  },
   "workspaces.planUpdated": {
     message: "ワークスペースは {plan} プランになりました。",
     description:

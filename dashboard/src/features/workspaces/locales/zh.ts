@@ -1172,6 +1172,179 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Render's plan confirmation, /billing/update-plan-confirm (w3/m708): rest of the org removal line after updatePlanRemovesOrganization",
   },
+  "workspaces.planEffectItemsAndMore_other": {
+    message: "{items} 以及另外 {count} 项",
+    description:
+      "Downgrade confirmation effects list (w3/165): names up to 3 affected resources plus {count} more, Render's warning builder format",
+  },
+  "workspaces.planEffectOrgLoginEnforcementLead": {
+    message: "组织级登录强制要求将被移除。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when dissolving an org that enforces 2FA or Google login",
+  },
+  "workspaces.planEffectOrgLoginEnforcementDetail": {
+    message: "团队成员将可根据工作区的登录强制设置使用其他登录方式。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectOrgLoginEnforcementLead",
+  },
+  "workspaces.planEffectPitrRetentionLead": {
+    message: "时间点恢复（PITR）保留期将从 {from} 天缩短为 {to} 天。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead in Render's words when PITR window narrows from {from} to {to} days",
+  },
+  "workspaces.planEffectPitrRetentionDetail": {
+    message: "付费 Postgres 数据库将只能恢复到最近 {to} 天内的时间点。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead when no paid Postgres databases are present yet",
+  },
+  "workspaces.planEffectPitrRetentionAffectedDetail_other": {
+    message: "影响 {count} 个数据库（{list}）。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead naming {count} paid Postgres databases",
+  },
+  "workspaces.planEffectLogsMetricsRetentionLead": {
+    message: "日志和指标保留期将从 {from} 天缩短为 {to} 天。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when log and metrics retention narrows from {from} to {to} days",
+  },
+  "workspaces.planEffectLogsMetricsRetentionDetail": {
+    message: "超过 {to} 天的日志和指标将不再可用。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectLogsMetricsRetentionLead",
+  },
+  "workspaces.planEffectKeptBuildsLead": {
+    message: "用于即时回滚的保留构建数将从 {from} 个减少到 {to} 个。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when kept builds per service narrows from {from} to {to}",
+  },
+  "workspaces.planEffectKeptBuildsDetail": {
+    message: "每个服务超出最近 {to} 次构建的较早构建将被清理。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
+  },
+  "workspaces.planEffectAutoscalingActiveLead": {
+    message: "在 Hobby 套餐下无法修改自动扩缩容",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when services already have autoscaling enabled",
+  },
+  "workspaces.planEffectAutoscalingActiveDetail_other": {
+    message:
+      "涉及 {count} 个活跃服务（{list}）。现有的自动扩缩容策略会继续运行且可以关闭，但不能修改，也无法为其他服务启用。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
+  },
+  "workspaces.planEffectAutoscalingUnavailableLead": {
+    message: "自动扩缩容将不可用。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when autoscaling is gated below Pro and no service uses it",
+  },
+  "workspaces.planEffectAutoscalingUnavailableDetail": {
+    message: "今后你可以手动配置实例数量。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingUnavailableLead (Render's wording)",
+  },
+  "workspaces.planEffectWebhooksExistingLead": {
+    message: "将无法添加新的 Webhook。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby with existing webhooks",
+  },
+  "workspaces.planEffectWebhooksExistingDetail": {
+    message: "现有的 Webhook（{list}）会继续投递，但你将无法添加新的 Webhook。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksExistingLead",
+  },
+  "workspaces.planEffectWebhooksUnavailableLead": {
+    message: "Webhook 将不可用。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby with no existing webhooks",
+  },
+  "workspaces.planEffectWebhooksUnavailableDetail": {
+    message: "Hobby 工作区不支持添加 Webhook 目标。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksUnavailableLead",
+  },
+  "workspaces.planEffectWebhooksLimitLead": {
+    message: "Webhook 目标数量上限将从 {from} 降至 {to}。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when webhook destination cap narrows from {from} to {to}",
+  },
+  "workspaces.planEffectWebhooksLimitExistingDetail": {
+    message:
+      "现有的 Webhook（{list}）会继续投递，但在数量少于 {to} 之前你将无法再添加新的。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when existing webhooks exceed {to}",
+  },
+  "workspaces.planEffectWebhooksLimitOneDetail": {
+    message: "你最多可配置 {to} 个 Webhook 目标。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when cap is 1",
+  },
+  "workspaces.planEffectWebhooksLimitManyDetail": {
+    message: "你最多可配置 {to} 个 Webhook 目标。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when cap is more than 1",
+  },
+  "workspaces.planEffectRequestLogsLead": {
+    message: "HTTP 请求日志和响应延迟指标将不可用。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when request logs and latency metrics are gated below Pro",
+  },
+  "workspaces.planEffectRequestLogsDetail": {
+    message: "Hobby 工作区仅包含基础应用日志和资源指标。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectRequestLogsLead",
+  },
+  "workspaces.planEffectAuditLogsLead": {
+    message: "工作区审计日志将不可用。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when audit logs are gated below Pro",
+  },
+  "workspaces.planEffectAuditLogsDetail": {
+    message: "之后重新升级时，审计日志历史将从升级日期起重新开始记录。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAuditLogsLead",
+  },
+  "workspaces.planEffectManagedOidcLead": {
+    message: "托管 OIDC 令牌将停止挂载",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when services currently mount Managed OIDC tokens",
+  },
+  "workspaces.planEffectManagedOidcDetail_other": {
+    message: "在 {count} 个服务（{list}）的下次部署时生效。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectManagedOidcLead for {count} services",
+  },
+  "workspaces.planEffectBillingEmailLead": {
+    message: "自定义账单邮箱将被重置。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby clears a custom billing email",
+  },
+  "workspaces.planEffectBillingEmailDetail": {
+    message: "发票和账单通知将发送至工作区所有者的账户邮箱。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectBillingEmailLead",
+  },
+  "workspaces.planEffectCustomDomainsLead": {
+    message: "超过 {to} 个自定义域名将按量计费。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when workspace has more custom domains than target plan includes",
+  },
+  "workspaces.planEffectCustomDomainsDetail": {
+    message:
+      "此工作区当前有 {from} 个自定义域名；超出所含 {to} 个的部分将按每个域名每月 {price} 计费。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
+  },
+  "workspaces.planEffectAgentIdleTimeoutLead": {
+    message: "自定义 Agent 会话空闲超时将不可用。",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when downgrading below Enterprise drops custom agent idle timeouts",
+  },
+  "workspaces.planEffectAgentIdleTimeoutDetail": {
+    message: "新的 Agent 会话将使用默认的 5 分钟空闲超时。",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAgentIdleTimeoutLead",
+  },
   "workspaces.planUpdated": {
     message: "你的工作区现已切换到 {plan} 套餐。",
     description:

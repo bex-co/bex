@@ -1192,6 +1192,189 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Render's plan confirmation, /billing/update-plan-confirm (w3/m708): rest of the org removal line after updatePlanRemovesOrganization",
   },
+  "workspaces.planEffectItemsAndMore_other": {
+    message: "{items} 외 {count}개",
+    description:
+      "Downgrade confirmation effects list (w3/165): names up to 3 affected resources plus {count} more, Render's warning builder format",
+  },
+  "workspaces.planEffectOrgLoginEnforcementLead": {
+    message: "조직 수준의 로그인 강제 설정이 제거됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when dissolving an org that enforces 2FA or Google login",
+  },
+  "workspaces.planEffectOrgLoginEnforcementDetail": {
+    message:
+      "팀원은 워크스페이스의 로그인 강제 설정에 따라 다른 로그인 방식을 사용할 수 있습니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectOrgLoginEnforcementLead",
+  },
+  "workspaces.planEffectPitrRetentionLead": {
+    message:
+      "특정 시점 복구(PITR) 보존 기간이 {from}일에서 {to}일로 줄어듭니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead in Render's words when PITR window narrows from {from} to {to} days",
+  },
+  "workspaces.planEffectPitrRetentionDetail": {
+    message:
+      "유료 Postgres 데이터베이스는 최근 {to}일 이내로만 복구할 수 있습니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead when no paid Postgres databases are present yet",
+  },
+  "workspaces.planEffectPitrRetentionAffectedDetail_other": {
+    message: "데이터베이스 {count}개({list})에 영향을 줍니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead naming {count} paid Postgres databases",
+  },
+  "workspaces.planEffectLogsMetricsRetentionLead": {
+    message: "로그 및 지표 보존 기간이 {from}일에서 {to}일로 줄어듭니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when log and metrics retention narrows from {from} to {to} days",
+  },
+  "workspaces.planEffectLogsMetricsRetentionDetail": {
+    message: "{to}일이 지난 로그와 지표는 더 이상 확인할 수 없습니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectLogsMetricsRetentionLead",
+  },
+  "workspaces.planEffectKeptBuildsLead": {
+    message:
+      "즉시 롤백용으로 보존되는 빌드 수가 {from}개에서 {to}개로 줄어듭니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when kept builds per service narrows from {from} to {to}",
+  },
+  "workspaces.planEffectKeptBuildsDetail": {
+    message:
+      "서비스당 최근 {to}개를 초과하는 오래된 빌드는 정리됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
+  },
+  "workspaces.planEffectAutoscalingActiveLead": {
+    message: "Hobby 플랜에서는 오토스케일링을 변경할 수 없습니다",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when services already have autoscaling enabled",
+  },
+  "workspaces.planEffectAutoscalingActiveDetail_other": {
+    message:
+      "(활성 서비스 {count}개: {list}). 기존 오토스케일링은 계속 실행되며 끌 수 있지만, 수정하거나 다른 서비스에 켤 수 없습니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
+  },
+  "workspaces.planEffectAutoscalingUnavailableLead": {
+    message: "오토스케일링을 사용할 수 없게 됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when autoscaling is gated below Pro and no service uses it",
+  },
+  "workspaces.planEffectAutoscalingUnavailableDetail": {
+    message: "앞으로는 인스턴스 수를 수동으로 설정할 수 있습니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingUnavailableLead (Render's wording)",
+  },
+  "workspaces.planEffectWebhooksExistingLead": {
+    message: "새 웹훅을 추가할 수 없게 됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby with existing webhooks",
+  },
+  "workspaces.planEffectWebhooksExistingDetail": {
+    message:
+      "기존 웹훅({list})은 계속 전송되지만 새로 추가할 수는 없습니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksExistingLead",
+  },
+  "workspaces.planEffectWebhooksUnavailableLead": {
+    message: "웹훅을 사용할 수 없게 됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby with no existing webhooks",
+  },
+  "workspaces.planEffectWebhooksUnavailableDetail": {
+    message: "Hobby 워크스페이스에서는 웹훅 대상을 추가할 수 없습니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksUnavailableLead",
+  },
+  "workspaces.planEffectWebhooksLimitLead": {
+    message: "웹훅 대상 한도가 {from}개에서 {to}개로 줄어듭니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when webhook destination cap narrows from {from} to {to}",
+  },
+  "workspaces.planEffectWebhooksLimitExistingDetail": {
+    message:
+      "기존 웹훅({list})은 계속 전송되지만 {to}개 미만이 될 때까지 추가할 수 없습니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when existing webhooks exceed {to}",
+  },
+  "workspaces.planEffectWebhooksLimitOneDetail": {
+    message: "최대 {to}개의 웹훅 대상을 구성할 수 있습니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when cap is 1",
+  },
+  "workspaces.planEffectWebhooksLimitManyDetail": {
+    message: "최대 {to}개의 웹훅 대상을 구성할 수 있습니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when cap is more than 1",
+  },
+  "workspaces.planEffectRequestLogsLead": {
+    message: "HTTP 요청 로그와 응답 지연 시간 지표를 사용할 수 없게 됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when request logs and latency metrics are gated below Pro",
+  },
+  "workspaces.planEffectRequestLogsDetail": {
+    message:
+      "Hobby 워크스페이스에는 기본 애플리케이션 로그와 리소스 지표만 포함됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectRequestLogsLead",
+  },
+  "workspaces.planEffectAuditLogsLead": {
+    message: "워크스페이스 감사 로그를 사용할 수 없게 됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when audit logs are gated below Pro",
+  },
+  "workspaces.planEffectAuditLogsDetail": {
+    message:
+      "나중에 다시 업그레이드하면 업그레이드 날짜부터 새 감사 로그 기록이 시작됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAuditLogsLead",
+  },
+  "workspaces.planEffectManagedOidcLead": {
+    message: "관리형 OIDC 토큰 마운트가 중지됩니다",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when services currently mount Managed OIDC tokens",
+  },
+  "workspaces.planEffectManagedOidcDetail_other": {
+    message: "({count}개 서비스의 다음 배포 시: {list}).",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectManagedOidcLead for {count} services",
+  },
+  "workspaces.planEffectBillingEmailLead": {
+    message: "사용자 지정 청구 이메일이 초기화됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby clears a custom billing email",
+  },
+  "workspaces.planEffectBillingEmailDetail": {
+    message:
+      "청구서와 결제 알림은 워크스페이스 소유자의 계정 이메일로 전송됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectBillingEmailLead",
+  },
+  "workspaces.planEffectCustomDomainsLead": {
+    message: "{to}개를 초과하는 사용자 지정 도메인에는 요금이 부과됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when workspace has more custom domains than target plan includes",
+  },
+  "workspaces.planEffectCustomDomainsDetail": {
+    message:
+      "이 워크스페이스에는 현재 사용자 지정 도메인 {from}개가 있으며, 포함된 {to}개를 초과하는 도메인은 월 도메인당 {price}가 청구됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
+  },
+  "workspaces.planEffectAgentIdleTimeoutLead": {
+    message: "사용자 지정 에이전트 세션 유휴 시간 제한을 사용할 수 없게 됩니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): bold lead when downgrading below Enterprise drops custom agent idle timeouts",
+  },
+  "workspaces.planEffectAgentIdleTimeoutDetail": {
+    message:
+      "새 에이전트 세션은 기본 5분 유휴 시간 제한을 사용합니다.",
+    description:
+      "Downgrade confirmation effect (w3/165): detail after planEffectAgentIdleTimeoutLead",
+  },
   "workspaces.planUpdated": {
     message: "이제 워크스페이스가 {plan} 플랜을 사용합니다.",
     description:

@@ -5336,6 +5336,8 @@ export type Query = {
   workspaceNonCompliantMembers: Array<NonCompliantMember>;
   /** What would keep changeWorkspacePlan from moving the workspace to plan, by its own checks; empty when nothing would (admin only). */
   workspacePlanChangeBlockers: Array<WorkspacePlanChangeBlocker>;
+  /** What moving the workspace to plan changes for it (empty on an upgrade or the same plan; admin only). */
+  workspacePlanChangeEffects: Array<WorkspacePlanChangeEffect>;
   workspaceSeatUsage: Maybe<WorkspaceSeatUsage>;
   workspaces: Maybe<Array<Maybe<Workspace>>>;
 };
@@ -6473,6 +6475,12 @@ export type QueryWorkspacePlanChangeBlockersArgs = {
 };
 
 
+export type QueryWorkspacePlanChangeEffectsArgs = {
+  id: Scalars['String']['input'];
+  plan: Scalars['String']['input'];
+};
+
+
 export type QueryWorkspaceSeatUsageArgs = {
   workspaceId: Scalars['String']['input'];
 };
@@ -7507,6 +7515,15 @@ export type WorkspacePlanChangeBlocker = {
   items: Array<Scalars['String']['output']>;
   kind: Scalars['String']['output'];
   limit: Maybe<Scalars['Int']['output']>;
+};
+
+/** One effect moving a workspace to a lower plan applies (w3/165): listed on the downgrade confirmation before the typed phrase. */
+export type WorkspacePlanChangeEffect = {
+  __typename: 'WorkspacePlanChangeEffect';
+  from: Maybe<Scalars['Int']['output']>;
+  items: Array<Scalars['String']['output']>;
+  kind: Scalars['String']['output'];
+  to: Maybe<Scalars['Int']['output']>;
 };
 
 export type WorkspaceSeatUsage = {
