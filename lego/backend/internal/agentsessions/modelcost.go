@@ -119,11 +119,11 @@ func (s *Service) ModelCost(ctx context.Context, sessionID string) (ModelCost, e
 	return out, nil
 }
 
-// microUSDString is micro-USD in the usage read's USD format, rounded
-// half-up to the cent in integers first (a float 1.555 would round down).
+// microUSDString is micro-USD in the usage read's USD format: the estimate
+// line's own rounding (pricing.MicroUSDLineCents), so a session's cost prints
+// the same cents the Usage and Billing pages show for the same spend.
 func microUSDString(micro int64) string {
-	cents := (micro + 5_000) / 10_000
-	return pricing.FormatUSD(float64(cents) / 100)
+	return pricing.FormatUSD(float64(pricing.MicroUSDLineCents(micro)) / 100)
 }
 
 // sessionModelSource is the model route a session was created on, from its

@@ -792,10 +792,21 @@ func (s *Sheet) resourceEstimates(rows []store.UsageSummaryRow, covered map[cove
 			if lk.unbilled {
 				rate = 0
 			}
-			cost := rate * float64(qty)
-			// One rounding site feeds the resource figure, the meter
-			// entry, and the total, so all three always agree.
-			c := int64(math.Round(cost * 100))
+			var c int64
+			var costUSD string
+			if rate > 0 && (lk.kind == store.UsageKindAgentModelCostMicroUSD || lk.kind == store.UsageKindCronMinimumMicroUSD) {
+				// Integer micro-USD meters round exact half-away-from-zero in
+				// integers so float (1.0/1e6)*qty*100 cannot drift 1 ULP below
+				// half-cent boundaries like $0.035.
+				c = MicroUSDLineCents(qty)
+				costUSD = FormatUSD(float64(c) / 100)
+			} else {
+				cost := rate * float64(qty)
+				// One rounding site feeds the resource figure, the meter
+				// entry, and the total, so all three always agree.
+				c = int64(math.Round(cost * 100))
+				costUSD = FormatUSD(cost)
+			}
 			resCents += c
 			meterCents[meterKey{lk.kind, lk.tier, rk.resourceKind}] += c
 			unit := unitFor(lk.kind)
@@ -805,7 +816,7 @@ func (s *Sheet) resourceEstimates(rows []store.UsageSummaryRow, covered map[cove
 				Unit:     unit.label,
 				RateUSD:  formatRate(rate * unit.per),
 				Quantity: formatQuantity(float64(qty) / unit.per),
-				CostUSD:  FormatUSD(cost),
+				CostUSD:  costUSD,
 				Unbilled: lk.unbilled,
 			}
 			if free := covered[coveredKey{rk.serviceID, rk.resourceKind, lk.kind}]; free > 0 {
@@ -994,6 +1005,20 @@ func (s *Sheet) rateFor(kind, tier, resourceKind string) float64 {
 		}
 	}
 	return 0
+}
+
+// MicroUSDLineCents rounds integer micro-USD to whole cents half away from
+// zero in exact integer arithmetic (1 cent = 10,000 micro-USD). Using float
+// (1.0/microUSDPerUSD)*float64(micro)*100 drifts 1 ULP below half-cent
+// boundaries like $0.035 (35,000 micro-USD → 3.4999999999999996 → $0.03).
+// Estimate's *_microusd lines and agent session ModelCost share this one
+// rounding site so exact half-cent totals round half-up and print identical
+// cents on every surface.
+func MicroUSDLineCents(micro int64) int64 {
+	if micro < 0 {
+		return -((-micro + 5_000) / 10_000)
+	}
+	return (micro + 5_000) / 10_000
 }
 
 // FormatUSD renders a USD amount rounded half away from zero to the cent

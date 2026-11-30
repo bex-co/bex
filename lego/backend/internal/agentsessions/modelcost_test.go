@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -31,6 +32,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -139,5 +141,84 @@ func TestSessionModelSource(t *testing.T) {
 	}
 	if got := microUSDString(1_555_000); got != "1.56" {
 		t.Errorf("microUSDString(1555000) = %s, want 1.56 (half-up)", got)
+	}
+}
+
+// A session's cost prints the same cents the usage read shows for the same
+// spend, rounded exact half-away-from-zero in integer micro-USD: previously
+// EstimateIncluding used float (1.0/1e6)*qty*100, which drifted 1 ULP below
+// half-cent boundaries ($0.035 read "0.04" on the session and "0.03" on Usage
+// and Billing). Both surfaces now share pricing.MicroUSDLineCents. Named
+// regressions plus a fixed-seed sweep and an exhaustive sub-dime range,
+// against the real Estimate verb.
+func TestModelCostAgreesWithTheUsageLine(t *testing.T) {
+	costLine := func(micro int64) string {
+		t.Helper()
+		rows := []store.UsageSummaryRow{
+			{ServiceID: "ags-x", Kind: store.UsageKindAgentModelInputTokens, ResourceKind: store.ResourceKindAgentSession, Total: 1_000_000},
+			{ServiceID: "ags-x", Kind: store.UsageKindAgentModelCostMicroUSD, Tier: "m/a", ResourceKind: store.ResourceKindAgentSession, Total: micro},
+		}
+		for _, r := range pricing.Default.Estimate(rows).Resources {
+			for _, c := range r.Charges {
+				if c.Kind == store.UsageKindAgentModelCostMicroUSD {
+					return c.CostUSD
+				}
+			}
+		}
+		t.Fatalf("no agent-model cost line for %d micro-USD", micro)
+		return ""
+	}
+	if got := microUSDString(0); got != "0.00" {
+		t.Fatalf("microUSDString(0) = %s, want 0.00", got)
+	}
+	rng := rand.New(rand.NewSource(20261130))
+	halves, randoms := 512, 2048
+	var subCent, halfCent, wholeCent, multiDollar int64
+	check := func(micro int64) {
+		t.Helper()
+		switch {
+		case micro > 0 && micro < 10_000:
+			subCent++
+		case micro%10_000 == 5_000:
+			halfCent++
+		case micro%10_000 == 0:
+			wholeCent++
+		}
+		if micro >= 100_000_000 {
+			multiDollar++
+		}
+		if got, want := microUSDString(micro), costLine(micro); got != want {
+			t.Fatalf("microUSDString(%d) = %s, usage line = %s", micro, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		micro int64
+		want  string
+	}{
+		{35_000, "0.04"},
+		{145_000, "0.15"},
+		{1_555_000, "1.56"},
+		{3_730_000, "3.73"},
+	} {
+		check(tc.micro)
+		if got := microUSDString(tc.micro); got != tc.want {
+			t.Fatalf("microUSDString(%d) = %s, want %s (exact half-up)", tc.micro, got, tc.want)
+		}
+	}
+	for micro := int64(1); micro < 200_000; micro++ {
+		check(micro)
+	}
+	for i := 0; i < halves; i++ {
+		check(rng.Int63n(1_000_000)*10_000 + 5_000)
+	}
+	for i := 0; i < randoms; i++ {
+		check(rng.Int63n(10_000_000_000_000))
+	}
+	for i := int64(0); i < 64; i++ {
+		check(100_000_000 + i*10_000 + 5_000)
+	}
+	if subCent == 0 || halfCent == 0 || wholeCent == 0 || multiDollar == 0 {
+		t.Fatalf("coverage = sub-cent %d half-cent %d whole-cent %d multi-dollar %d, want every class hit",
+			subCent, halfCent, wholeCent, multiDollar)
 	}
 }
