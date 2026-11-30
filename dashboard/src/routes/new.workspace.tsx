@@ -28,7 +28,7 @@ import { useWorkspaceCreationBilling } from "@/features/workspaces/hooks/use-wor
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { PlanPicker } from "@/features/workspaces/components/plan-picker";
 import { CreateWorkspacePaymentPanel } from "@/features/workspaces/components/create-workspace-payment-panel";
-import { type WorkspacePlanId } from "@/features/workspaces/types";
+import { type SelectableWorkspacePlanId } from "@/features/workspaces/types";
 
 export const Route = createFileRoute("/new/workspace")({
   staticData: { chrome: true },
@@ -66,7 +66,8 @@ export function NewWorkspacePage() {
   // the slug is edited by hand (w3/m246).
   const [draftDisplayName, setDraftDisplayName] = useState("");
   const [draftSlug, setDraftSlug] = useState<string | null>(null);
-  const [selectedPlan, setSelectedPlan] = useState<WorkspacePlanId>("hobby");
+  const [selectedPlan, setSelectedPlan] =
+    useState<SelectableWorkspacePlanId>("hobby");
   const [draftBillingEmail, setDraftBillingEmail] = useState(accountEmail);
   const [confirmedAttemptId, setConfirmedAttemptId] = useState<string | null>(
     null,

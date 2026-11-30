@@ -16,6 +16,7 @@ import { serverRendered } from "@/test/hydration";
 const prepare = vi.fn();
 const finalize = vi.fn();
 const cancel = vi.fn();
+const observedPlans: string[] = [];
 const creationState = {
   policy: {
     mode: "off",
@@ -25,15 +26,18 @@ const creationState = {
   attempt: null as WorkspaceCreationAttempt | null,
 };
 vi.mock("@/features/workspaces/hooks/use-workspace-creation-billing", () => ({
-  useWorkspaceCreationBilling: () => ({
-    ...creationState,
-    policyLoading: false,
-    prepare,
-    finalize,
-    cancel,
-    busy: false,
-    error: null,
-  }),
+  useWorkspaceCreationBilling: (plan: string) => {
+    observedPlans.push(plan);
+    return {
+      ...creationState,
+      policyLoading: false,
+      prepare,
+      finalize,
+      cancel,
+      busy: false,
+      error: null,
+    };
+  },
 }));
 
 const toastError = vi.fn();
@@ -87,6 +91,7 @@ function renderPage() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  observedPlans.length = 0;
   creationState.policy = {
     mode: "off",
     paymentRequired: false,
@@ -268,6 +273,30 @@ describe("NewWorkspacePage", () => {
     expect(screen.getByLabelText("Billing Email")).not.toHaveAttribute(
       "readonly",
     );
+  });
+
+  // w3/166: Render's TeamPlanPicker renders Enterprise as Get in touch on New
+  // Workspace too, never a selectable plan.
+  it("draws Enterprise as Get in touch and cannot select or submit it", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByRole("heading", { level: 1, name: "Create a workspace" });
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    expect(
+      screen.queryByRole("radio", { name: /Enterprise/ }),
+    ).not.toBeInTheDocument();
+    const contact = screen.getByRole("link", { name: "Get in touch" });
+    expect(contact).toHaveAttribute("href", "mailto:hello@bex.co");
+
+    await user.type(screen.getByLabelText("Name"), "acme");
+    await user.click(screen.getByRole("radio", { name: /Scale/ }));
+    await user.keyboard("{ArrowRight}");
+    await user.click(screen.getByRole("button", { name: "Create Workspace" }));
+
+    await waitFor(() => expect(prepare).toHaveBeenCalled());
+    expect(observedPlans).not.toContain("enterprise");
+    expect(observedPlans.at(-1)).toBe("hobby");
   });
 });
 

@@ -40,7 +40,7 @@ The captures are local QA artifacts and intentionally remain outside source cont
 | Failure/retry | Form remains recoverable | Opaque resumable attempt; idempotent finalize; bounded cleanup | Match with explicit server guarantees |
 | Plan prices | `$0` / `$25` / `$499` / contact | `$0` / `$17.50` / `$349.30` / Custom terms | Deliberate ADR030 difference |
 | Name | Freeform | Freeform name + a derived, editable DNS-label slug (bex extension) | Match since w3/m246 (2026-10-30); the slug is an extra field, not a divergence in the name |
-| Enterprise | Contact sales | Self-serve selectable | Known deliberate divergence (`.pm/w9/050.md`) |
+| Enterprise | Contact sales ("Get in touch") | Get in touch (`mailto:hello@bex.co`), not selectable (w3/166) | Match (bex's contact address) |
 | Licensed monthly workspace SKU | Render plan charge | No licensed monthly SKU; usage-meter contract only | Deliberate current billing model |
 | REST / MCP create | None | None | Match |
 

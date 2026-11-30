@@ -4,14 +4,21 @@ import userEvent from "@testing-library/user-event";
 import { PlanPicker } from "@/features/workspaces/components/plan-picker";
 
 describe("PlanPicker", () => {
-  it("renders the bex capability lineup — Hobby, Pro, Scale, Enterprise", () => {
+  it("renders Hobby, Pro, and Scale as radios and Enterprise as Get in touch on New Workspace", () => {
     render(<PlanPicker selected="hobby" onSelect={vi.fn()} />);
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
     expect(screen.getByRole("radio", { name: /Hobby/ })).toBeChecked();
     expect(screen.getByRole("radio", { name: /Pro/ })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Scale/ })).toBeInTheDocument();
     expect(
-      screen.getByRole("radio", { name: /Enterprise/ }),
-    ).toBeInTheDocument();
+      screen.queryByRole("radio", { name: /Enterprise/ }),
+    ).not.toBeInTheDocument();
+    const enterprise = screen.getByTestId("plan-card-enterprise");
+    expect(enterprise).toHaveTextContent("Enterprise");
+    expect(
+      within(enterprise).getByRole("link", { name: "Get in touch" }),
+    ).toHaveAttribute("href", "mailto:hello@bex.co");
+    expect(screen.queryByText("Current plan")).not.toBeInTheDocument();
   });
 
   it("shows workspace fees at 30% off Render plus separate usage billing", () => {
@@ -46,7 +53,7 @@ describe("PlanPicker", () => {
     expect(screen.getByRole("radio", { name: /Scale/ })).toHaveTextContent(
       "$349.30/mo per organization",
     );
-    expect(screen.getByRole("radio", { name: /Enterprise/ })).toHaveTextContent(
+    expect(screen.getByTestId("plan-card-enterprise")).toHaveTextContent(
       "Custom terms per organization",
     );
     for (const plan of [/Hobby/, /Pro/]) {
@@ -62,13 +69,21 @@ describe("PlanPicker", () => {
   it("keeps each plan name whole and lets a long price wrap under it", () => {
     render(<PlanPicker selected="hobby" onSelect={vi.fn()} />);
 
-    for (const [name, price] of [
-      ["Hobby", "$0/mo"],
-      ["Pro", "$17.50/mo"],
-      ["Scale", "$349.30/mo per organization"],
-      ["Enterprise", "Custom terms per organization"],
-    ]) {
-      const card = screen.getByRole("radio", { name: new RegExp(name) });
+    const cards: [string, string, HTMLElement][] = [
+      ["Hobby", "$0/mo", screen.getByRole("radio", { name: /Hobby/ })],
+      ["Pro", "$17.50/mo", screen.getByRole("radio", { name: /Pro/ })],
+      [
+        "Scale",
+        "$349.30/mo per organization",
+        screen.getByRole("radio", { name: /Scale/ }),
+      ],
+      [
+        "Enterprise",
+        "Custom terms per organization",
+        screen.getByTestId("plan-card-enterprise"),
+      ],
+    ];
+    for (const [name, price, card] of cards) {
       const nameEl = within(card).getByText(name, { exact: true });
       expect(nameEl).toHaveClass("shrink-0", "whitespace-nowrap");
       const header = nameEl.parentElement;
@@ -86,8 +101,9 @@ describe("PlanPicker", () => {
     expect(onSelect).toHaveBeenCalledWith("pro");
   });
 
-  // w4/m207: the arrows move focus and the draft plan; Tab leaves the group.
-  it("moves between plans with the arrow keys and keeps one Tab stop", async () => {
+  // w4/m207 + w3/166: arrows cycle only the three selectable radios and wrap
+  // past Enterprise; Tab leaves the radio group for Enterprise's contact link.
+  it("moves between selectable plans with the arrow keys and keeps one Tab stop", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
     const { rerender } = render(
@@ -110,6 +126,26 @@ describe("PlanPicker", () => {
         <PlanPicker selected="pro" onSelect={onSelect} />
         <button type="button">after</button>
       </>,
+    );
+    await user.keyboard("{ArrowRight}");
+    expect(onSelect).toHaveBeenLastCalledWith("scale");
+    rerender(
+      <>
+        <PlanPicker selected="scale" onSelect={onSelect} />
+        <button type="button">after</button>
+      </>,
+    );
+    await user.keyboard("{ArrowRight}");
+    expect(onSelect).toHaveBeenLastCalledWith("hobby");
+    rerender(
+      <>
+        <PlanPicker selected="hobby" onSelect={onSelect} />
+        <button type="button">after</button>
+      </>,
+    );
+    await user.tab();
+    expect(document.activeElement).toBe(
+      screen.getByRole("link", { name: "Get in touch" }),
     );
     await user.tab();
     expect(document.activeElement).toBe(
@@ -145,18 +181,29 @@ describe("PlanPicker on the plan page", () => {
     );
   });
 
-  it("draws Enterprise as Get in touch, never a plan to select", () => {
-    render(<PlanPicker current="hobby" selected="hobby" onSelect={vi.fn()} />);
-    expect(
-      screen.queryByRole("radio", { name: /Enterprise/ }),
-    ).not.toBeInTheDocument();
-    const card = screen.getByTestId("plan-card-enterprise");
-    expect(card).toHaveTextContent("Custom terms per organization");
-    expect(screen.getByRole("link", { name: "Get in touch" })).toHaveAttribute(
-      "href",
-      "mailto:hello@bex.co",
-    );
-    expect(screen.getAllByRole("radio")).toHaveLength(3);
+  it("draws Enterprise as Get in touch on both New Workspace and the plan page (w3/166)", () => {
+    for (const props of [
+      { selected: "hobby" as const },
+      { current: "hobby", selected: "hobby" as const },
+      { current: "enterprise", selected: "enterprise" as const },
+    ]) {
+      const { unmount } = render(<PlanPicker {...props} onSelect={vi.fn()} />);
+      expect(
+        screen.queryByRole("radio", { name: /Enterprise/ }),
+      ).not.toBeInTheDocument();
+      const card = screen.getByTestId("plan-card-enterprise");
+      expect(card).toHaveTextContent("Custom terms per organization");
+      expect(
+        within(card).getByRole("link", { name: "Get in touch" }),
+      ).toHaveAttribute("href", "mailto:hello@bex.co");
+      expect(screen.getAllByRole("radio")).toHaveLength(3);
+      if (props.current === "enterprise") {
+        expect(card).toHaveTextContent("Current plan");
+      } else {
+        expect(card).not.toHaveTextContent("Current plan");
+      }
+      unmount();
+    }
   });
 
   it("leaves the current plan out of the arrow keys", async () => {
@@ -169,12 +216,5 @@ describe("PlanPicker on the plan page", () => {
     );
     await user.keyboard("{ArrowRight}");
     expect(onSelect).toHaveBeenLastCalledWith("scale");
-  });
-
-  it("keeps New Workspace's four selectable plans", () => {
-    render(<PlanPicker selected="hobby" onSelect={vi.fn()} />);
-    expect(screen.getAllByRole("radio")).toHaveLength(4);
-    expect(screen.queryByText("Current plan")).not.toBeInTheDocument();
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });

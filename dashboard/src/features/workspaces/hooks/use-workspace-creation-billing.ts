@@ -19,7 +19,7 @@ import {
 import { paymentMethodRejectionKey } from "@/features/usage/lib/payment-method-rejection";
 import {
   toWorkspacePrivacy,
-  type WorkspacePlanId,
+  type SelectableWorkspacePlanId,
   type WorkspaceView,
 } from "@/features/workspaces/types";
 
@@ -34,7 +34,7 @@ type WorkspaceCreationState =
 export interface WorkspaceCreationAttempt {
   id: string;
   name: string;
-  plan: WorkspacePlanId;
+  plan: SelectableWorkspacePlanId;
   billingEmail: string;
   paymentRequired: boolean;
   state: WorkspaceCreationState;
@@ -48,7 +48,7 @@ function toAttempt(
   if (
     !value?.id ||
     !value.plan ||
-    !["hobby", "pro", "scale", "enterprise"].includes(value.plan) ||
+    !["hobby", "pro", "scale"].includes(value.plan) ||
     !value.state ||
     ![
       "prepared",
@@ -64,7 +64,7 @@ function toAttempt(
   return {
     id: value.id,
     name: value.name ?? "",
-    plan: value.plan as WorkspacePlanId,
+    plan: value.plan as SelectableWorkspacePlanId,
     billingEmail: value.billingEmail ?? "",
     paymentRequired: value.paymentRequired ?? false,
     state: value.state as WorkspaceCreationState,
@@ -74,7 +74,7 @@ function toAttempt(
 }
 
 export function useWorkspaceCreationBilling(
-  plan: WorkspacePlanId,
+  plan: SelectableWorkspacePlanId,
   resumeAttemptId?: string,
 ) {
   const { t } = useTranslations();

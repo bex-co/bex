@@ -154,6 +154,9 @@ export const WORKSPACE_PLAN_IDS = [
 ] as const;
 export type WorkspacePlanId = (typeof WORKSPACE_PLAN_IDS)[number];
 
+/** Plans a user can select in the dashboard (Enterprise is Get in touch). */
+export type SelectableWorkspacePlanId = Exclude<WorkspacePlanId, "enterprise">;
+
 export interface WorkspacePlanCatalogEntry {
   id: WorkspacePlanId;
   nameKey: string;

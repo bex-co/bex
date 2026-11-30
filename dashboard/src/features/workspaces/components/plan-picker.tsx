@@ -7,6 +7,7 @@ import { useCardRadioGroup } from "@/common/hooks/use-card-radio-group";
 import { cn } from "@/common/lib/utils/utils.ts";
 import {
   WORKSPACE_PLAN_CATALOG,
+  type SelectableWorkspacePlanId,
   type WorkspacePlanCatalogEntry,
   type WorkspacePlanId,
 } from "@/features/workspaces/types";
@@ -17,13 +18,13 @@ const ENTERPRISE_CONTACT_HREF = "mailto:hello@bex.co";
 
 export interface PlanPickerProps {
   selected: WorkspacePlanId;
-  onSelect: (plan: WorkspacePlanId) => void;
+  onSelect: (plan: SelectableWorkspacePlanId) => void;
   disabled?: boolean;
   /**
    * The workspace's plan, on Change plan (w3/m708): Render's TeamPlanPicker
    * for an existing workspace. Its card says Current plan and cannot be
-   * chosen again, a chosen other card says New plan, and Enterprise is Get in
-   * touch rather than a plan to select. Unset on New Workspace.
+   * chosen again, and a chosen other card says New plan. Unset on New
+   * Workspace. Enterprise is Get in touch on both pages (w3/166).
    */
   current?: string;
 }
@@ -45,9 +46,15 @@ export function PlanPicker({
   const { t } = useTranslations();
   const usageNoteId = useId();
   const updating = current !== undefined;
-  const contactOnly = (plan: WorkspacePlanCatalogEntry) =>
-    updating && plan.id === "enterprise";
-  const radios = WORKSPACE_PLAN_CATALOG.filter((plan) => !contactOnly(plan));
+  const radios = WORKSPACE_PLAN_CATALOG.filter(
+    (
+      plan,
+    ): plan is WorkspacePlanCatalogEntry & { id: SelectableWorkspacePlanId } =>
+      plan.id !== "enterprise",
+  );
+  const contactCards = WORKSPACE_PLAN_CATALOG.filter(
+    (plan) => plan.id === "enterprise",
+  );
   const selectable = radios
     .map((plan) => plan.id)
     .filter((id) => id !== current);
@@ -105,39 +112,38 @@ export function PlanPicker({
 
   return (
     <div className="space-y-3">
-      {updating ? (
-        // Enterprise sits in the cards' grid but outside the radio group: it
-        // is a contact link, not a plan to select.
-        <div className="grid grid-cols-1 gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
-          <div {...group} className="contents">
-            {cards}
-          </div>
-          {WORKSPACE_PLAN_CATALOG.filter(contactOnly).map((plan) => (
-            <div
-              key={plan.id}
-              className={cn(CARD_CLASS, "border-border")}
-              data-testid={`plan-card-${plan.id}`}
-            >
-              <PlanCardBody
-                plan={plan}
-                badge={
-                  plan.id === current ? t("workspaces.planCurrentBadge") : null
-                }
-              />
-              <Button asChild variant="outline" size="sm" className="mt-auto">
-                <a href={ENTERPRISE_CONTACT_HREF}>
-                  {t("workspaces.planContact")}
-                  <Mail aria-hidden="true" />
-                </a>
-              </Button>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div {...group} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      {/* Enterprise sits in the cards' grid but outside the radio group: it is
+          a contact link, not a plan to select (w3/m708, w3/166). */}
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-4",
+          updating ? "@xl:grid-cols-2 @4xl:grid-cols-4" : "sm:grid-cols-2",
+        )}
+      >
+        <div {...group} className="contents">
           {cards}
         </div>
-      )}
+        {contactCards.map((plan) => (
+          <div
+            key={plan.id}
+            className={cn(CARD_CLASS, "border-border")}
+            data-testid={`plan-card-${plan.id}`}
+          >
+            <PlanCardBody
+              plan={plan}
+              badge={
+                plan.id === current ? t("workspaces.planCurrentBadge") : null
+              }
+            />
+            <Button asChild variant="outline" size="sm" className="mt-auto">
+              <a href={ENTERPRISE_CONTACT_HREF}>
+                {t("workspaces.planContact")}
+                <Mail aria-hidden="true" />
+              </a>
+            </Button>
+          </div>
+        ))}
+      </div>
       <p id={usageNoteId} className="text-muted-foreground text-xs">
         {t("workspaces.planUsageBillingNote")}
       </p>

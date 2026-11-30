@@ -8,7 +8,7 @@ import {
   RenameWorkspaceDocument,
   WorkspaceCreationAttemptDocument,
 } from "@/graphql/definitions";
-import type { WorkspacePlanId } from "@/features/workspaces/types";
+import type { SelectableWorkspacePlanId } from "@/features/workspaces/types";
 
 const mockUseQuery = vi.fn();
 const mockUseMutation = vi.fn();
@@ -234,7 +234,7 @@ describe("useWorkspaceCreationBilling", () => {
 
   it("drops the previous plan's error as soon as the plan changes", async () => {
     prepareMutation.mockRejectedValue(uncodedGraphQLError("card declined"));
-    let plan: WorkspacePlanId = "pro";
+    let plan: SelectableWorkspacePlanId = "pro";
     const committed: (string | null)[] = [];
     const { result, rerender } = renderHook(() => {
       const value = useWorkspaceCreationBilling(plan);
@@ -287,5 +287,39 @@ describe("useWorkspaceCreationBilling", () => {
     };
     const refused = renderHook(() => useWorkspaceCreationBilling("pro"));
     expect(refused.result.current.error).toBe("Workspace creation is paused");
+  });
+
+  // w3/166: New Workspace cannot select or submit Enterprise, even if a
+  // resumed attempt carried it.
+  it("ignores a resumed Enterprise attempt so prepare cannot send enterprise", async () => {
+    resumeRead = {
+      data: { workspaceCreationAttempt: attemptRow({ plan: "enterprise" }) },
+      loading: false,
+    };
+    prepareMutation.mockResolvedValue({
+      data: {
+        prepareWorkspaceCreation: attemptRow({
+          plan: "hobby",
+          paymentRequired: false,
+        }),
+      },
+    });
+    const { result } = renderHook(() =>
+      useWorkspaceCreationBilling("hobby", "wca-ent"),
+    );
+    expect(result.current.attempt).toBeNull();
+
+    await act(async () => {
+      await result.current.prepare("acme", "user@acme.test", false);
+    });
+    expect(prepareMutation).toHaveBeenCalledWith({
+      variables: {
+        name: "acme",
+        plan: "hobby",
+        billingEmail: "user@acme.test",
+        attemptId: undefined,
+        collectPaymentMethod: false,
+      },
+    });
   });
 });
