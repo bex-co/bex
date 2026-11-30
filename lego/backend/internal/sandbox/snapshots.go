@@ -32,6 +32,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -397,6 +398,22 @@ func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req Crea
 			return Snapshot{}, endedErr
 		}
 		return Snapshot{}, sandboxEndedError(box)
+	}
+	// An agent-session sandbox is a credential-capable pod, and its snapshot
+	// is a cloneable copy of its whole filesystem: a create from that
+	// snapshot starts a fresh pod with the session's files and none of its
+	// binding. The capture must not become the weaker side door around the
+	// exec and file-transfer gates, so a sandbox carrying the session binding
+	// additionally requires that stronger relation, fresh, and a bex API key
+	// additionally needs agents.manage — the grant the dedicated session
+	// surfaces need.
+	if sessionID := raw.Metadata[metadataAgentSession]; sessionID != "" {
+		if err := s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, agentsession.SessionObject(sessionID)); err != nil {
+			return Snapshot{}, err
+		}
+		if err := s.RequireKeyGrant(ctx, core.KeyAgentsManage); err != nil {
+			return Snapshot{}, err
+		}
 	}
 	if status := mapOpenSandboxStatus(raw.Status.State); status != StatusRunning {
 		return Snapshot{}, snapshotSourceNotRunning(canonicalID(raw), status)

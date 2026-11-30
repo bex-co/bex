@@ -18,6 +18,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -26,8 +27,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxexec"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w31/168: the generic sandbox exec and file-transfer verbs must not become
@@ -159,5 +162,187 @@ func TestFileAgentSessionSandboxAllowsKeyWithAgentsManage(t *testing.T) {
 	f.svc.Client = agentSessionSandboxClient(t, "key-1")
 	if _, err := f.svc.ConnectFile(keyCtx("key-1"), FileConnectRequest{OwnerID: "tea-a", SandboxID: "os-agent", Operation: "download", Path: "/workspace/out.txt"}, f.api.URL); err != nil {
 		t.Fatalf("file transfer with agents.manage: %v", err)
+	}
+}
+
+// Snapshot capture of a session-bound sandbox copies its whole root
+// filesystem into a cloneable image: a create from that snapshot starts a
+// fresh pod with the session's files and none of its binding
+// (inheritFromSnapshot carries plan and policy only), so capture is the same
+// side door as exec and file transfer. A snapshots-only key is refused before
+// anything is recorded or captured.
+
+func snapshotsOnlyGrants() staticAPIKeyGrants {
+	return staticAPIKeyGrants{"key-1": {Grants: []core.KeyGrantEntry{
+		{Permission: "sandboxes", Level: core.KeyLevelReadWrite},
+	}}}
+}
+
+func snapshotsAndAgentsGrants() staticAPIKeyGrants {
+	return staticAPIKeyGrants{"key-1": {Grants: []core.KeyGrantEntry{
+		{Permission: "sandboxes", Level: core.KeyLevelReadWrite},
+		{Permission: "agents", Level: core.KeyLevelReadWrite},
+	}}}
+}
+
+// errSnapshotStoreReached marks a test reaching the snapshot store write: the
+// session gate passed and the verb is past every check this run added.
+var errSnapshotStoreReached = errors.New("snapshot store reached")
+
+// stubSnapshotStore refuses the store write the capture needs; every other
+// method is unreached filler.
+type stubSnapshotStore struct{ created atomic.Int32 }
+
+func (s *stubSnapshotStore) CreateSandboxSnapshot(context.Context, store.NewSandboxSnapshot, store.SandboxSnapshotLimits, time.Time) (store.SandboxSnapshot, error) {
+	s.created.Add(1)
+	return store.SandboxSnapshot{}, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) SandboxSnapshot(context.Context, string, string, string, time.Time) (store.SandboxSnapshot, error) {
+	return store.SandboxSnapshot{}, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) SandboxSnapshots(context.Context, string, string, string, []string, time.Time) ([]store.SandboxSnapshot, error) {
+	return nil, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) NewestAvailableSandboxSnapshot(context.Context, string, string, string, time.Time) (store.SandboxSnapshot, error) {
+	return store.SandboxSnapshot{}, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) SetSandboxSnapshotRuntimeID(context.Context, string, string) (bool, error) {
+	return false, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) TakeSandboxSnapshotCaptureAttempt(context.Context, string, int) (int, error) {
+	return 0, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) ClaimCreatingSandboxSnapshots(context.Context, time.Time, time.Duration, int) ([]store.SandboxSnapshot, error) {
+	return nil, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) ReleaseSandboxSnapshotClaim(context.Context, string) error {
+	return errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) MarkSandboxSnapshotAvailable(context.Context, string, string, int64, time.Time) (bool, error) {
+	return false, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) FailSandboxSnapshot(context.Context, string, string) (bool, error) {
+	return false, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) ClearSandboxSnapshotRuntimeID(context.Context, string) error {
+	return errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) UseSandboxSnapshot(context.Context, string, time.Time) error {
+	return errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) DeleteSandboxSnapshot(context.Context, string, string, string, time.Time) (store.SandboxSnapshot, store.SandboxSnapshotDeletion, error) {
+	return store.SandboxSnapshot{}, 0, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) EndGroupSandboxSnapshots(context.Context, string, string, string, time.Time) ([]store.SandboxSnapshot, error) {
+	return nil, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) ReapableSandboxSnapshots(context.Context, time.Time, int) ([]store.SandboxSnapshot, error) {
+	return nil, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) MarkSandboxSnapshotReaped(context.Context, string, time.Time) error {
+	return errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) StaleCreatingSandboxSnapshots(context.Context, time.Time, string) ([]store.SandboxSnapshot, error) {
+	return nil, errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) StartSandboxStorage(context.Context, string, string, string, string, time.Time) error {
+	return errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) SetSandboxStorageBytes(context.Context, string, string, time.Time, int64) error {
+	return errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) EndSandboxStorage(context.Context, string, string, time.Time) error {
+	return errSnapshotStoreReached
+}
+
+// runningAgentSessionSandboxClient serves the session-bound sandbox as
+// running (snapshotable) and trips captured on the capture POST the fix must
+// never let through.
+func runningAgentSessionSandboxClient(t *testing.T, owner string, captured *atomic.Bool) *Client {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			captured.Store(true)
+			http.Error(w, "capture must never start", http.StatusInternalServerError)
+			return
+		}
+		if r.Method != http.MethodGet || r.URL.Path != "/sandboxes/os-agent" {
+			http.NotFound(w, r)
+			return
+		}
+		raw := osSandbox{
+			ID: "os-agent",
+			Metadata: map[string]string{
+				metadataOwner:             owner,
+				metadataWorkspace:         "tea-a",
+				metadataRegime:            metadataSandboxRegime,
+				metadataNetworkPolicy:     string(NetworkPolicyDenyAll),
+				agentsession.LabelSession: "ags-one",
+			},
+		}
+		raw.Status.State = string(StatusRunning)
+		_ = json.NewEncoder(w).Encode(raw)
+	}))
+	t.Cleanup(upstream.Close)
+	return NewClient(upstream.URL)
+}
+
+func snapshotTestService(grants staticAPIKeyGrants, client *Client, snapshotsSt *stubSnapshotStore) *Service {
+	return &Service{
+		Base:      &core.Base{Namespace: "default", Workspace: fakeWorkspace{"key-1": "tea-a"}, Authz: adminChecker{}, KeyGrants: grants},
+		Client:    client,
+		Snapshots: &Snapshots{Store: snapshotsSt},
+		Images:    &Images{},
+		Groups:    &fakeGroupStore{},
+	}
+}
+
+// A snapshots-only key capturing a session-bound sandbox is refused for
+// agents.manage before anything is recorded or captured.
+func TestSnapshotAgentSessionSandboxRefusesKeyWithoutAgentsManage(t *testing.T) {
+	var captured atomic.Bool
+	snapshotsSt := &stubSnapshotStore{}
+	svc := snapshotTestService(snapshotsOnlyGrants(), runningAgentSessionSandboxClient(t, "key-1", &captured), snapshotsSt)
+	_, err := svc.CreateSnapshot(keyCtx("key-1"), "os-agent", CreateSnapshotRequest{Kind: store.SandboxSnapshotFilesystem})
+	deniedForAgentsManage(t, err)
+	if snapshotsSt.created.Load() != 0 {
+		t.Fatal("refused snapshot reached the snapshot store")
+	}
+	if captured.Load() {
+		t.Fatal("refused snapshot reached the substrate capture")
+	}
+}
+
+// The same key with agents read_write passes the session gate: the verb
+// reaches the store write (the stub's refusal, not a grant denial).
+func TestSnapshotAgentSessionSandboxAllowsKeyWithAgentsManage(t *testing.T) {
+	var captured atomic.Bool
+	snapshotsSt := &stubSnapshotStore{}
+	svc := snapshotTestService(snapshotsAndAgentsGrants(), runningAgentSessionSandboxClient(t, "key-1", &captured), snapshotsSt)
+	_, err := svc.CreateSnapshot(keyCtx("key-1"), "os-agent", CreateSnapshotRequest{Kind: store.SandboxSnapshotFilesystem})
+	if !errors.Is(err, errSnapshotStoreReached) {
+		t.Fatalf("snapshot with agents.manage = %v, want the store write past the session gate", err)
+	}
+	if captured.Load() {
+		t.Fatal("allowed snapshot captured before its store write")
 	}
 }
