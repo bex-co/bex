@@ -198,17 +198,10 @@ describe("Render's resource and create URLs (w3/m705)", () => {
     // Render's `/jules` shortcut lands on the API Keys card (w3/146).
     ["/jules", "/settings#api-keys"],
     ["/jules?from=docs", "/settings?from=docs#api-keys"],
-    // `/resource/<id>` by the id's prefix.
-    [
-      "/resource/srv-dddddddddddddddddddd/logs?l=1#t",
-      "/services/srv-dddddddddddddddddddd/logs?l=1#t",
-    ],
-    [
-      "/resource/dpg-dddddddddddddddddddd",
-      "/databases/dpg-dddddddddddddddddddd",
-    ],
-    [`/resource/${SBG}/settings`, `/sandbox-groups/${SBG}/settings`],
+    // `/resource/<id>` unknown prefix / short id go home in beforeLoad
+    // (known prefixes read the id in loader; see resource-alias.test.tsx).
     ["/resource/prj-dddddddddddddddddddd", "/"],
+    ["/resource/srv-short", "/"],
     ["/resource/nonsense", "/"],
     // Render's build source Builds page and a build in it.
     ["/build-sources/bds-x/builds?a=1", "/build-sources/bds-x?a=1"],

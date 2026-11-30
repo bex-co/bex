@@ -314,52 +314,114 @@ const RENDER_ID_LENGTH = 24;
 /** The id prefixes Render's `/resource/<id>` redirector reads (its `strings`
  *  chunk), with bex's own `blp-` for a Blueprint linked before `exs-`
  *  (w2/m269). Each names the alias segment whose route serves it. */
-const RESOURCE_SEGMENTS: Readonly<Record<string, RenderAliasSegment>> = {
+const RESOURCE_SEGMENTS = {
   srv: "web",
   crn: "web",
   dpg: "d",
   red: "r",
   exs: "blueprint",
   blp: "blueprint",
-};
+} as const satisfies Readonly<Record<string, RenderAliasSegment>>;
+
+type ResourceSegmentPrefix = keyof typeof RESOURCE_SEGMENTS;
+
+/** Known prefixes `/resource/<id>` resolves via GraphQL before redirecting
+ *  (w3/159, matching Render's `ResourceRedirector`). */
+export type ResourceRedirectPrefix =
+  | ResourceSegmentPrefix
+  | "whk"
+  | "evg"
+  | "sbg"
+  | "sbx"
+  | "snp";
+
+export type ResourceRedirectTarget =
+  | {
+      outcome: "lookup";
+      prefix: ResourceRedirectPrefix;
+      id: string;
+      rest: string[];
+      path: string;
+    }
+  | { outcome: "home" }
+  | { outcome: "not-found" };
 
 /** Render's workflow ids: the redirector reads them, bex has none
  *  (DO_NOT_DO: Workflows & tasks). */
 const WORKFLOW_PREFIXES = new Set(["wfl", "tsk", "trn", "flw", "frn"]);
 
 /**
- * Render's `/resource/<id>[/<sub-path>]` (w3/m705; its `ResourceRedirector`):
- * the page of the resource the id names, read from its prefix, with the
- * sub-path kept, but for a sandbox or a snapshot, whose link by id opens its
- * drawer as it opens (`/sandboxes/<sbx-id>`, `/sandbox-snapshots/<snp-id>`
- * find the group). As on Render, an id of no known kind, a short one, and a
- * project's go home. A workflow id names nothing bex has.
+ * Classify Render's `/resource/<id>[/<sub-path>]` (w3/m705, w3/159; its
+ * `ResourceRedirector`):
+ * - a known bex prefix with a full-length id yields `{ outcome: "lookup", … }`
+ *   so the route reads the id before redirecting (or draws "`<Label>` not
+ *   found" / Access denied at `/resource/<id>`).
+ * - a workflow id names nothing bex has (`not-found`).
+ * - a project's id, an unknown prefix, and a short/malformed id go `home`,
+ *   as on Render.
  */
-export function resourceAliasPath([id = "", ...rest]: string[]):
-  string | undefined {
-  const prefix = id.slice(0, id.indexOf("-"));
+export function resourceRedirectTarget([id = "", ...rest]: string[]):
+  ResourceRedirectTarget {
+  const dash = id.indexOf("-");
+  const prefix = dash > 0 ? id.slice(0, dash) : "";
   const sub = rest.join("/");
   if (id.length >= RENDER_ID_LENGTH) {
     // Render matches a prefix case-sensitively (`startsWith("srv-")`).
     if (Object.hasOwn(RESOURCE_SEGMENTS, prefix)) {
-      const segment = RESOURCE_SEGMENTS[prefix];
-      return aliasPath(segment, sub ? `${id}/${sub}` : id);
+      const key = prefix as ResourceSegmentPrefix;
+      return {
+        outcome: "lookup",
+        prefix: key,
+        id,
+        rest,
+        path: aliasPath(RESOURCE_SEGMENTS[key], sub ? `${id}/${sub}` : id),
+      };
     }
     switch (prefix) {
       case "whk":
-        return sub ? `/webhook/${id}/${sub}` : `/webhook/${id}`;
+        return {
+          outcome: "lookup",
+          prefix,
+          id,
+          rest,
+          path: sub ? `/webhook/${id}/${sub}` : `/webhook/${id}`,
+        };
       case "evg":
-        return envGroupAliasPath([id]);
+        return {
+          outcome: "lookup",
+          prefix,
+          id,
+          rest,
+          path: envGroupAliasPath([id])!,
+        };
       case "sbg":
-        return sandboxGroupAliasPath([id, ...rest]);
+        return {
+          outcome: "lookup",
+          prefix,
+          id,
+          rest,
+          path: sandboxGroupAliasPath([id, ...rest])!,
+        };
       case "sbx":
-        return `/sandboxes/${id}`;
+        return {
+          outcome: "lookup",
+          prefix,
+          id,
+          rest,
+          path: `/sandboxes/${id}`,
+        };
       case "snp":
-        return `/sandbox-snapshots/${id}`;
+        return {
+          outcome: "lookup",
+          prefix,
+          id,
+          rest,
+          path: `/sandbox-snapshots/${id}`,
+        };
     }
-    if (WORKFLOW_PREFIXES.has(prefix)) return undefined;
+    if (WORKFLOW_PREFIXES.has(prefix)) return { outcome: "not-found" };
   }
-  return "/";
+  return { outcome: "home" };
 }
 
 /**

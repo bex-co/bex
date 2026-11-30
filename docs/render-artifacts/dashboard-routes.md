@@ -360,8 +360,8 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/register/gitlab-next` | — | non-goal | DO_NOT_DO: GitLab git-provider integration |
 | `/register/google` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
 | `/register/google-next` | — | n/a | Render's second variant of its sign-in pages (`auth_variant: next`), an experiment beside the classic path's row |
-| `/resource/:param` | `resource.$` → the page of the id's kind | matched | w3/m705 (`resourceAliasPath`): the kind read from the id's prefix, as Render's `ResourceRedirector` reads it; a `prj-` id, an unknown prefix and a short id go home, as on Render |
-| `/resource/:param/*` | `resource.$` → the page of the id's kind, sub-path kept | matched | w3/m705; a sandbox's or a snapshot's opens its drawer as it opens |
+| `/resource/:param` | `resource.$` → the page of the id's kind | matched | w3/m705, w3/159 (`resourceRedirectTarget`): resolves a known-prefix id before redirecting (drawing "`<Label>` not found" or Access denied + join hint at `/resource/<id>` for a dead or refused id); a `prj-` id, an unknown prefix, a short id, and other errors go home, as on Render |
+| `/resource/:param/*` | `resource.$` → the page of the id's kind, sub-path kept | matched | w3/m705, w3/159; a sandbox's or a snapshot's opens its group drawer directly |
 | `/sandbox-group/:param` | `sandbox-group.$` → `/sandbox-groups/$sandboxGroupId` | matched | w3/m705 (`sandboxGroupAliasPath`); query and hash kept |
 | `/sandbox-group/:param/*` | `sandbox-group.$` → `/sandbox-groups/$sandboxGroupId` | matched | w3/m705: a sub-path bex has no page for lands on Sandboxes |
 | `/sandbox-group/:param/builds/*` | `sandbox-group.$` → `/sandbox-groups/$sandboxGroupId/images` | matched | w3/m705: Render's Custom images |

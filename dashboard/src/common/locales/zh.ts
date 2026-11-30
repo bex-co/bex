@@ -569,6 +569,46 @@ const zhCommon: Record<string, TranslationEntry> = {
     description:
       "Title of a build page whose build id leads nowhere under a live build source (w3/m706)",
   },
+  "common.databaseNotFoundTitle": {
+    message: "未找到数据库",
+    description:
+      "Title of /resource/<dpg-id> whose database id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.keyValueNotFoundTitle": {
+    message: "未找到 Key Value 实例",
+    description:
+      "Title of /resource/<red-id> whose Key Value id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.envGroupNotFoundTitle": {
+    message: "未找到环境组",
+    description:
+      "Title of /resource/<evg-id> whose environment group id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.sandboxNotFoundTitle": {
+    message: "未找到沙箱",
+    description:
+      "Title of /resource/<sbx-id> whose sandbox id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.sandboxSnapshotNotFoundTitle": {
+    message: "未找到沙箱快照",
+    description:
+      "Title of /resource/<snp-id> whose sandbox snapshot id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.blueprintNotFoundTitle": {
+    message: "未找到蓝图",
+    description:
+      "Title of /resource/<exs-id> whose Blueprint id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.webhookNotFoundTitle": {
+    message: "未找到 Webhook",
+    description:
+      "Title of /resource/<whk-id> whose webhook id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.resourceNotFoundTitle": {
+    message: "未找到资源",
+    description:
+      "Fallback title of /resource/<id> when no type-specific label applies (Render's ResourceRedirector, w3/159)",
+  },
   "common.resourceNotFoundBody": {
     message: "找不到 {id}。它可能已被删除，或链接不正确。",
     description:

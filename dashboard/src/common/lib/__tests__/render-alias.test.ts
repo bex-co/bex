@@ -8,7 +8,7 @@ import {
   redirectPreservingSuffix,
   redirectRenderAlias,
   renderCreateSlugLanding,
-  resourceAliasPath,
+  resourceRedirectTarget,
   sandboxGroupAliasPath,
 } from "../render-alias";
 
@@ -301,8 +301,8 @@ describe("organizationAliasPath", () => {
   });
 });
 
-// Render's ResourceRedirector (bundle read 2026-11-27, w3/m705).
-describe("resourceAliasPath", () => {
+// Render's ResourceRedirector (bundle read 2026-11-27, w3/m705, w3/159).
+describe("resourceRedirectTarget", () => {
   it.each([
     ["srv", "/services"],
     ["crn", "/services"],
@@ -311,42 +311,76 @@ describe("resourceAliasPath", () => {
     ["exs", "/blueprints"],
     ["blp", "/blueprints"],
     ["whk", "/webhook"],
-  ])("opens a %s- id's page with its sub-path", (prefix, base) => {
+  ])("classifies a %s- id for lookup with its sub-path", (prefix, base) => {
     const id = idOf(prefix);
-    expect(resourceAliasPath([id])).toBe(`${base}/${id}`);
-    expect(resourceAliasPath([id, "settings"])).toBe(`${base}/${id}/settings`);
+    expect(resourceRedirectTarget([id])).toEqual({
+      outcome: "lookup",
+      prefix,
+      id,
+      rest: [],
+      path: `${base}/${id}`,
+    });
+    expect(resourceRedirectTarget([id, "settings"])).toEqual({
+      outcome: "lookup",
+      prefix,
+      id,
+      rest: ["settings"],
+      path: `${base}/${id}/settings`,
+    });
   });
 
-  it("opens an environment group, a sandbox group, a sandbox and a snapshot", () => {
+  it("classifies an environment group, a sandbox group, a sandbox and a snapshot", () => {
     const evg = idOf("evg");
     const sbg = idOf("sbg");
-    expect(resourceAliasPath([evg, "anything"])).toBe(`/env-groups/${evg}`);
-    expect(resourceAliasPath([sbg, "settings"])).toBe(
-      `/sandbox-groups/${sbg}/settings`,
-    );
-    expect(resourceAliasPath([idOf("sbx"), "events"])).toBe(
-      `/sandboxes/${idOf("sbx")}`,
-    );
-    expect(resourceAliasPath([idOf("snp")])).toBe(
-      `/sandbox-snapshots/${idOf("snp")}`,
-    );
+    const sbx = idOf("sbx");
+    const snp = idOf("snp");
+    expect(resourceRedirectTarget([evg, "anything"])).toEqual({
+      outcome: "lookup",
+      prefix: "evg",
+      id: evg,
+      rest: ["anything"],
+      path: `/env-groups/${evg}`,
+    });
+    expect(resourceRedirectTarget([sbg, "settings"])).toEqual({
+      outcome: "lookup",
+      prefix: "sbg",
+      id: sbg,
+      rest: ["settings"],
+      path: `/sandbox-groups/${sbg}/settings`,
+    });
+    expect(resourceRedirectTarget([sbx, "events"])).toEqual({
+      outcome: "lookup",
+      prefix: "sbx",
+      id: sbx,
+      rest: ["events"],
+      path: `/sandboxes/${sbx}`,
+    });
+    expect(resourceRedirectTarget([snp])).toEqual({
+      outcome: "lookup",
+      prefix: "snp",
+      id: snp,
+      rest: [],
+      path: `/sandbox-snapshots/${snp}`,
+    });
   });
 
   it("sends a project's id home, as Render's redirector does", () => {
-    expect(resourceAliasPath([idOf("prj")])).toBe("/");
+    expect(resourceRedirectTarget([idOf("prj")])).toEqual({ outcome: "home" });
   });
 
   it("sends an unknown prefix, a short id and no id home", () => {
-    expect(resourceAliasPath([idOf("dep")])).toBe("/");
-    expect(resourceAliasPath([idOf("SRV")])).toBe("/");
-    expect(resourceAliasPath(["srv-short"])).toBe("/");
-    expect(resourceAliasPath(["nonsense"])).toBe("/");
-    expect(resourceAliasPath([])).toBe("/");
+    expect(resourceRedirectTarget([idOf("dep")])).toEqual({ outcome: "home" });
+    expect(resourceRedirectTarget([idOf("SRV")])).toEqual({ outcome: "home" });
+    expect(resourceRedirectTarget(["srv-short"])).toEqual({ outcome: "home" });
+    expect(resourceRedirectTarget(["nonsense"])).toEqual({ outcome: "home" });
+    expect(resourceRedirectTarget([])).toEqual({ outcome: "home" });
   });
 
   it("finds nothing for a workflow id, which bex never mints", () => {
     for (const prefix of ["wfl", "tsk", "trn", "flw", "frn"]) {
-      expect(resourceAliasPath([idOf(prefix)])).toBeUndefined();
+      expect(resourceRedirectTarget([idOf(prefix)])).toEqual({
+        outcome: "not-found",
+      });
     }
   });
 });

@@ -572,6 +572,46 @@ const koCommon: Record<string, TranslationEntry> = {
     description:
       "Title of a build page whose build id leads nowhere under a live build source (w3/m706)",
   },
+  "common.databaseNotFoundTitle": {
+    message: "데이터베이스를 찾을 수 없습니다",
+    description:
+      "Title of /resource/<dpg-id> whose database id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.keyValueNotFoundTitle": {
+    message: "Key Value 인스턴스를 찾을 수 없습니다",
+    description:
+      "Title of /resource/<red-id> whose Key Value id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.envGroupNotFoundTitle": {
+    message: "환경 그룹을 찾을 수 없습니다",
+    description:
+      "Title of /resource/<evg-id> whose environment group id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.sandboxNotFoundTitle": {
+    message: "샌드박스를 찾을 수 없습니다",
+    description:
+      "Title of /resource/<sbx-id> whose sandbox id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.sandboxSnapshotNotFoundTitle": {
+    message: "샌드박스 스냅샷을 찾을 수 없습니다",
+    description:
+      "Title of /resource/<snp-id> whose sandbox snapshot id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.blueprintNotFoundTitle": {
+    message: "Blueprint를 찾을 수 없습니다",
+    description:
+      "Title of /resource/<exs-id> whose Blueprint id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.webhookNotFoundTitle": {
+    message: "웹훅을 찾을 수 없습니다",
+    description:
+      "Title of /resource/<whk-id> whose webhook id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.resourceNotFoundTitle": {
+    message: "리소스를 찾을 수 없습니다",
+    description:
+      "Fallback title of /resource/<id> when no type-specific label applies (Render's ResourceRedirector, w3/159)",
+  },
   "common.resourceNotFoundBody": {
     message:
       "{id}을(를) 찾을 수 없습니다. 삭제되었거나 링크가 잘못되었을 수 있습니다.",

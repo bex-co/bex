@@ -578,6 +578,46 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Title of a build page whose build id leads nowhere under a live build source (w3/m706)",
   },
+  "common.databaseNotFoundTitle": {
+    message: "Database not found",
+    description:
+      "Title of /resource/<dpg-id> whose database id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.keyValueNotFoundTitle": {
+    message: "Key Value instance not found",
+    description:
+      "Title of /resource/<red-id> whose Key Value id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.envGroupNotFoundTitle": {
+    message: "Environment group not found",
+    description:
+      "Title of /resource/<evg-id> whose environment group id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.sandboxNotFoundTitle": {
+    message: "Sandbox not found",
+    description:
+      "Title of /resource/<sbx-id> whose sandbox id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.sandboxSnapshotNotFoundTitle": {
+    message: "Sandbox snapshot not found",
+    description:
+      "Title of /resource/<snp-id> whose sandbox snapshot id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.blueprintNotFoundTitle": {
+    message: "Blueprint not found",
+    description:
+      "Title of /resource/<exs-id> whose Blueprint id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.webhookNotFoundTitle": {
+    message: "Webhook not found",
+    description:
+      "Title of /resource/<whk-id> whose webhook id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.resourceNotFoundTitle": {
+    message: "Resource not found",
+    description:
+      "Fallback title of /resource/<id> when no type-specific label applies (Render's ResourceRedirector, w3/159)",
+  },
   "common.resourceNotFoundBody": {
     message:
       "We couldn’t find {id}. It may have been deleted, or the link may be incorrect.",

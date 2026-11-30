@@ -120,6 +120,21 @@ describe("ResourceNotFound", () => {
     expect(screen.getByRole("heading")).toHaveTextContent("Deploy not found");
     rerender(<ResourceNotFound kind="build" id="bld-1" links={[]} />);
     expect(screen.getByRole("heading")).toHaveTextContent("Build not found");
+    for (const [kind, heading] of [
+      ["database", "Database not found"],
+      ["keyValue", "Key Value instance not found"],
+      ["envGroup", "Environment group not found"],
+      ["sandbox", "Sandbox not found"],
+      ["sandboxSnapshot", "Sandbox snapshot not found"],
+      ["blueprint", "Blueprint not found"],
+      ["webhook", "Webhook not found"],
+      ["resource", "Resource not found"],
+    ] as const) {
+      rerender(
+        <ResourceNotFound kind={kind} id="res-1" name="ignored" links={[]} />,
+      );
+      expect(screen.getByRole("heading")).toHaveTextContent(heading);
+    }
   });
 
   it("draws Render's deploy body naming the parent", () => {

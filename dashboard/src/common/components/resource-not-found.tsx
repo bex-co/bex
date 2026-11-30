@@ -156,22 +156,48 @@ function ResourceStateFrame({
   );
 }
 
-/** The resources whose pages draw Render's `ResourceNotFound`. */
+/** The resources whose pages (or `/resource/<id>`, w3/159) draw Render's `ResourceNotFound`. */
 export type MissingResourceKind =
-  "service" | "cronJob" | "sandboxGroup" | "deploy" | "build";
+  | "service"
+  | "cronJob"
+  | "database"
+  | "keyValue"
+  | "envGroup"
+  | "sandboxGroup"
+  | "sandbox"
+  | "sandboxSnapshot"
+  | "blueprint"
+  | "webhook"
+  | "deploy"
+  | "build"
+  | "resource";
 
 /** Each kind's title, whole per language ("Service deleted", "Build not
- *  found"), so a gendered language agrees with its noun. A deploy or build
- *  has no deleted variant: Render always draws it as not found. */
+ *  found"), so a gendered language agrees with its noun. Kinds without a
+ *  deleted variant always draw as not found. */
 const MISSING_TITLE_KEYS = {
   service: ["common.serviceNotFoundTitle", "common.serviceDeletedTitle"],
   cronJob: ["common.cronJobNotFoundTitle", "common.cronJobDeletedTitle"],
+  database: ["common.databaseNotFoundTitle", "common.databaseNotFoundTitle"],
+  keyValue: ["common.keyValueNotFoundTitle", "common.keyValueNotFoundTitle"],
+  envGroup: ["common.envGroupNotFoundTitle", "common.envGroupNotFoundTitle"],
   sandboxGroup: [
     "common.sandboxGroupNotFoundTitle",
     "common.sandboxGroupDeletedTitle",
   ],
+  sandbox: ["common.sandboxNotFoundTitle", "common.sandboxNotFoundTitle"],
+  sandboxSnapshot: [
+    "common.sandboxSnapshotNotFoundTitle",
+    "common.sandboxSnapshotNotFoundTitle",
+  ],
+  blueprint: [
+    "common.blueprintNotFoundTitle",
+    "common.blueprintNotFoundTitle",
+  ],
+  webhook: ["common.webhookNotFoundTitle", "common.webhookNotFoundTitle"],
   deploy: ["common.deployNotFoundTitle", "common.deployNotFoundTitle"],
   build: ["common.buildNotFoundTitle", "common.buildNotFoundTitle"],
+  resource: ["common.resourceNotFoundTitle", "common.resourceNotFoundTitle"],
 } as const;
 
 export interface ResourceNotFoundProps {

@@ -1291,9 +1291,10 @@ export const ROUTE_SKELETON_MANIFEST = {
     destination: "/workspace/settings#build-pipeline",
   },
   "/resource/$": {
-    kind: "redirect",
+    kind: "delegate",
     owner: "routes/resource.$.tsx",
-    destination: "canonical route for the id's prefix",
+    to: "/",
+    reason: "data-dependent redirect",
   },
   "/build-sources/$buildSourceId/builds/": {
     kind: "redirect",

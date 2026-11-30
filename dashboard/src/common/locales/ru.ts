@@ -589,6 +589,46 @@ const ruCommon: Record<string, TranslationEntry> = {
     description:
       "Title of a build page whose build id leads nowhere under a live build source (w3/m706)",
   },
+  "common.databaseNotFoundTitle": {
+    message: "База данных не найдена",
+    description:
+      "Title of /resource/<dpg-id> whose database id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.keyValueNotFoundTitle": {
+    message: "Экземпляр Key Value не найден",
+    description:
+      "Title of /resource/<red-id> whose Key Value id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.envGroupNotFoundTitle": {
+    message: "Группа окружения не найдена",
+    description:
+      "Title of /resource/<evg-id> whose environment group id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.sandboxNotFoundTitle": {
+    message: "Песочница не найдена",
+    description:
+      "Title of /resource/<sbx-id> whose sandbox id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.sandboxSnapshotNotFoundTitle": {
+    message: "Снимок песочницы не найден",
+    description:
+      "Title of /resource/<snp-id> whose sandbox snapshot id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.blueprintNotFoundTitle": {
+    message: "Blueprint не найден",
+    description:
+      "Title of /resource/<exs-id> whose Blueprint id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.webhookNotFoundTitle": {
+    message: "Вебхук не найден",
+    description:
+      "Title of /resource/<whk-id> whose webhook id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.resourceNotFoundTitle": {
+    message: "Ресурс не найден",
+    description:
+      "Fallback title of /resource/<id> when no type-specific label applies (Render's ResourceRedirector, w3/159)",
+  },
   "common.resourceNotFoundBody": {
     message:
       "Не удалось найти {id}. Возможно, он был удалён или ссылка неверна.",

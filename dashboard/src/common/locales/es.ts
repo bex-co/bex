@@ -583,6 +583,46 @@ const esCommon: Record<string, TranslationEntry> = {
     description:
       "Title of a build page whose build id leads nowhere under a live build source (w3/m706)",
   },
+  "common.databaseNotFoundTitle": {
+    message: "Base de datos no encontrada",
+    description:
+      "Title of /resource/<dpg-id> whose database id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.keyValueNotFoundTitle": {
+    message: "Instancia de Key Value no encontrada",
+    description:
+      "Title of /resource/<red-id> whose Key Value id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.envGroupNotFoundTitle": {
+    message: "Grupo de entorno no encontrado",
+    description:
+      "Title of /resource/<evg-id> whose environment group id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.sandboxNotFoundTitle": {
+    message: "Sandbox no encontrado",
+    description:
+      "Title of /resource/<sbx-id> whose sandbox id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.sandboxSnapshotNotFoundTitle": {
+    message: "Snapshot de sandbox no encontrado",
+    description:
+      "Title of /resource/<snp-id> whose sandbox snapshot id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.blueprintNotFoundTitle": {
+    message: "Blueprint no encontrado",
+    description:
+      "Title of /resource/<exs-id> whose Blueprint id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.webhookNotFoundTitle": {
+    message: "Webhook no encontrado",
+    description:
+      "Title of /resource/<whk-id> whose webhook id leads nowhere (Render's ResourceRedirector, w3/159)",
+  },
+  "common.resourceNotFoundTitle": {
+    message: "Recurso no encontrado",
+    description:
+      "Fallback title of /resource/<id> when no type-specific label applies (Render's ResourceRedirector, w3/159)",
+  },
   "common.resourceNotFoundBody": {
     message:
       "No pudimos encontrar {id}. Puede que se haya eliminado o que el enlace sea incorrecto.",
