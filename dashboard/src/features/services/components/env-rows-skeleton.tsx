@@ -1,4 +1,9 @@
 import { Skeleton } from "@/common/components/ui/skeleton";
+import {
+  TOUCH_TARGET_HEIGHT,
+  TOUCH_TARGET_SIZE,
+} from "@/common/lib/touch-target";
+import { cn } from "@/common/lib/utils/utils";
 
 /**
  * The environment lists' geometry, read from the page's width rather than the
@@ -64,8 +69,14 @@ export function EnvListHead({ name, value }: { name: string; value: string }) {
   );
 }
 
-/** Read rows while a list loads, at the controls' touch height below `lg`. */
-export function EnvRowsSkeleton({ rows = 2 }: { rows?: number }) {
+/** Read rows while a list loads; `touch` matches controls inside a touch region. */
+export function EnvRowsSkeleton({
+  rows = 2,
+  touch = true,
+}: {
+  rows?: number;
+  touch?: boolean;
+}) {
   return (
     <div className={ENV_LIST_CLASS} aria-hidden="true">
       <div data-env-head="" className={ENV_LIST_HEAD_CLASS}>
@@ -77,8 +88,8 @@ export function EnvRowsSkeleton({ rows = 2 }: { rows?: number }) {
           <Skeleton className={`h-5 w-32 ${ENV_ROW_NAME_CLASS}`} />
           <Skeleton className="h-9 w-full" />
           <div className={ENV_ROW_ACTIONS_CLASS}>
-            <Skeleton className="h-8 w-20 max-lg:h-11 pointer-coarse:h-11" />
-            <Skeleton className="size-8 max-lg:size-11 pointer-coarse:size-11" />
+            <Skeleton className={cn("h-8 w-20", touch && TOUCH_TARGET_HEIGHT)} />
+            <Skeleton className={cn("size-8", touch && TOUCH_TARGET_SIZE)} />
           </div>
         </div>
       ))}

@@ -43,9 +43,11 @@ import {
 import { useParams, useRouterState } from "@tanstack/react-router";
 import {
   Bell,
+  ChevronDown,
   Copy,
   Download,
   ExternalLink,
+  FilePlus2,
   KeyRound,
   Pencil,
   Plus,
@@ -107,7 +109,6 @@ import {
   CardSkeleton,
   FieldRowSkeleton,
   FieldRowsSkeleton,
-  MetadataListSkeleton,
 } from "@/common/components/detail-skeletons";
 import {
   SECTIONED_BODY_CLASS,
@@ -177,6 +178,7 @@ import {
 import { useOpenDocked } from "@/features/logs/hooks/use-open-docked";
 import {
   ENV_CARD_ACTION_CLASS,
+  ENV_CARD_DESCRIPTION_CLASS,
   ENV_CARD_HEADER_CLASS,
   EnvRowsSkeleton,
 } from "@/features/services/components/env-rows-skeleton";
@@ -1718,17 +1720,139 @@ function EnvGroupsTableRowsSkeleton({ rows }: { rows: number }) {
   );
 }
 
+const ENV_GROUP_METADATA_LABELS = [
+  "envGroups.ownerLabel",
+  "envGroups.environmentLabel",
+  "envGroups.createdAtLabel",
+  "envGroups.updatedAtLabel",
+] as const;
+
 export function EnvGroupDetailContentSkeleton() {
+  const { t } = useTranslations();
   return (
     <PendingFrame route="env-group-detail" className="space-y-6">
+      {/* Ready Group Metadata: one row of four fields at `sm+`, stacked below. */}
       <Region name="metadata">
-        <MetadataListSkeleton rows={5} />
+        <Card>
+          <CardHeader>
+            <CardTitle className="relative w-fit">
+              <ReservedText>{t("envGroups.metadataTitle")}</ReservedText>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <dl className="grid gap-3 text-sm sm:grid-cols-4">
+              {ENV_GROUP_METADATA_LABELS.map((labelKey) => (
+                <div key={labelKey} className="min-w-0">
+                  <dt className="text-muted-foreground relative w-fit max-w-full text-xs font-medium">
+                    <ReservedText>{t(labelKey)}</ReservedText>
+                  </dt>
+                  <dd className="flex h-4 items-center font-mono text-xs">
+                    <Skeleton className="h-3 w-24 max-w-full" />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </CardContent>
+        </Card>
       </Region>
+
+      {/* Ready Environment Variables card: Export + Edit actions and one row. */}
       <Region name="environment-editor">
-        <TableCardSkeleton rows={3} columns={3} description />
+        <Card>
+          <CardHeader className={ENV_CARD_HEADER_CLASS}>
+            <div>
+              <CardTitle className="relative w-fit max-w-full">
+                <ReservedText>{t("envGroups.varsTitle")}</ReservedText>
+              </CardTitle>
+              <CardDescription
+                className={cn(ENV_CARD_DESCRIPTION_CLASS, "relative w-fit")}
+              >
+                <ReservedText>{t("envGroups.varsDescription")}</ReservedText>
+              </CardDescription>
+            </div>
+            <CardAction className={ENV_CARD_ACTION_CLASS}>
+              <div className="flex flex-wrap gap-2 @2xl/page:justify-end">
+                <ReservedButton variant="outline" size="sm">
+                  <Download />
+                  {t("services.envExport")}
+                  <ChevronDown />
+                </ReservedButton>
+                <ReservedButton variant="outline" size="sm">
+                  <Pencil />
+                  {t("services.environmentEdit")}
+                </ReservedButton>
+              </div>
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            <EnvRowsSkeleton rows={1} touch={false} />
+          </CardContent>
+        </Card>
       </Region>
+
+      {/* Ready Secret Files card: empty-state footprint (common case, 244 px at
+          1440 / 296 px at 390, matching two file rows within 6 px at 1440). */}
+      <Region name="secret-files">
+        <Card>
+          <CardHeader className={ENV_CARD_HEADER_CLASS}>
+            <div>
+              <CardTitle className="relative w-fit max-w-full">
+                <ReservedText>{t("envGroups.filesTitle")}</ReservedText>
+              </CardTitle>
+              <CardDescription
+                className={cn(ENV_CARD_DESCRIPTION_CLASS, "relative w-fit")}
+              >
+                <ReservedText>{t("envGroups.filesDescription")}</ReservedText>
+              </CardDescription>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="py-6 text-center">
+              <p className="relative mx-auto w-fit max-w-full font-medium">
+                <ReservedText>{t("envGroups.filesEmptyTitle")}</ReservedText>
+              </p>
+              <p className="text-muted-foreground relative mx-auto mt-1 w-fit max-w-full text-sm text-pretty max-md:text-base">
+                <ReservedText>{t("envGroups.filesEmptyBody")}</ReservedText>
+              </p>
+              <div className="mt-3 flex justify-center">
+                <ReservedButton variant="outline" size="sm">
+                  <FilePlus2 /> {t("services.secretFileAdd")}
+                </ReservedButton>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      </Region>
+
+      {/* Ready Linked Services card: description, picker + Link Service, box. */}
       <Region name="linked-services">
-        <TableCardSkeleton rows={3} columns={3} description />
+        <Card>
+          <CardHeader>
+            <CardTitle className="relative w-fit max-w-full">
+              <ReservedText>{t("envGroups.servicesTitle")}</ReservedText>
+            </CardTitle>
+            <CardDescription className="relative">
+              <ReservedText>{t("envGroups.servicesDescription")}</ReservedText>
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="relative inline-flex h-9 min-w-56 items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm whitespace-nowrap">
+                <ReservedText>{t("envGroups.selectService")}</ReservedText>
+                <ChevronDown className="invisible size-4 shrink-0" />
+              </span>
+              <ReservedButton variant="default" size="sm">
+                {t("envGroups.linkButton")}
+              </ReservedButton>
+            </div>
+            <div className="flex items-center gap-3 rounded-md border border-dashed p-4 text-sm">
+              <Skeleton className="size-5 shrink-0" />
+              <span className="relative min-w-0">
+                <ReservedText>{t("envGroups.noLinkedServices")}</ReservedText>
+              </span>
+            </div>
+          </CardContent>
+        </Card>
       </Region>
     </PendingFrame>
   );

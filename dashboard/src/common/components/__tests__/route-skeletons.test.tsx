@@ -175,7 +175,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     [
       <EnvGroupDetailContentSkeleton key="env-group-detail" />,
       "env-group-detail",
-      ["metadata", "environment-editor", "linked-services"],
+      ["metadata", "environment-editor", "secret-files", "linked-services"],
     ],
     [
       <DatastoreLogsSkeleton key="datastore-logs" />,
@@ -1876,4 +1876,60 @@ describe("unified resource-table pending frames (w3/m721)", () => {
       }
     },
   );
+});
+
+describe("EnvGroupDetailContentSkeleton (w3/168)", () => {
+  it("draws metadata (4 cols), variables, secret files, and linked services in order", () => {
+    const { container } = render(<EnvGroupDetailContentSkeleton />);
+    const frame = container.querySelector<HTMLElement>(
+      '[data-route-skeleton="env-group-detail"]',
+    )!;
+    expect(regions(frame)).toEqual([
+      "metadata",
+      "environment-editor",
+      "secret-files",
+      "linked-services",
+    ]);
+
+    // Group Metadata: one four-column definition list, matching EnvGroupMetadata.
+    const metadata = frame.querySelector<HTMLElement>(
+      '[data-skeleton-region="metadata"]',
+    )!;
+    const dl = metadata.querySelector("dl");
+    expect(dl).not.toBeNull();
+    expect(dl!.className).toContain("sm:grid-cols-4");
+    const terms = [...dl!.querySelectorAll("dt span.invisible")].map(
+      (node) => node.textContent,
+    );
+    expect(terms).toEqual(["Owner", "Environment", "Created", "Updated"]);
+    expect(dl!.querySelectorAll("dd")).toHaveLength(4);
+
+    // Environment Variables: Export + Edit actions and one non-touch read row.
+    const envEditor = frame.querySelector<HTMLElement>(
+      '[data-skeleton-region="environment-editor"]',
+    )!;
+    expect(envEditor.textContent).toContain("Environment Variables");
+    expect(envEditor.textContent).toContain("Export");
+    expect(envEditor.textContent).toContain("Edit");
+    const envActionBars = [
+      ...envEditor.querySelectorAll('[data-slot="card-content"] [data-slot="skeleton"]'),
+    ];
+    expect(
+      envActionBars.some((node) => node.className.includes("max-lg:h-11")),
+    ).toBe(false);
+
+    // Secret Files: sits between variables and linked services.
+    const secretFiles = frame.querySelector<HTMLElement>(
+      '[data-skeleton-region="secret-files"]',
+    )!;
+    expect(secretFiles.textContent).toContain("Secret Files");
+    expect(secretFiles.textContent).toContain("Add secret file");
+
+    // Linked Services: picker + Link Service button and the empty-state box.
+    const linked = frame.querySelector<HTMLElement>(
+      '[data-skeleton-region="linked-services"]',
+    )!;
+    expect(linked.textContent).toContain("Linked Services");
+    expect(linked.textContent).toContain("Link Service");
+  });
 });

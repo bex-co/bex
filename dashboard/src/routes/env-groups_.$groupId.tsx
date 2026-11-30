@@ -6,7 +6,7 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
-import { ArrowLeft, AlertTriangle } from "lucide-react";
+import { ArrowLeft, AlertTriangle, ChevronDown } from "lucide-react";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { EnvGroupDetailContentSkeleton } from "@/common/components/route-skeletons";
@@ -22,6 +22,10 @@ import {
 import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Button } from "@/common/components/ui/button";
+import {
+  ReservedButton,
+  ReservedText,
+} from "@/common/components/reserved-skeleton";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { EnvGroupActions } from "@/features/env-groups/components/env-group-actions";
 import { EnvGroupEditors } from "@/features/env-groups/components/env-group-editors";
@@ -183,9 +187,9 @@ export function EnvGroupDetailPage() {
     <DashboardLayout>
       <div
         data-skeleton-region={!group ? "page-header" : undefined}
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-4 sm:px-6"
+        className="flex items-center justify-between gap-3 border-b px-4 py-4 sm:px-6"
       >
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <Button variant="ghost" size="icon" asChild>
             <Link to="/env-groups" aria-label={t("envGroups.backToList")}>
               <ArrowLeft />
@@ -200,12 +204,15 @@ export function EnvGroupDetailPage() {
                 </p>
               </>
             ) : (
-              <div
-                data-skeleton-region="resource-title"
-                className="space-y-1.5"
-              >
-                <Skeleton className="h-6 w-48" />
-                <Skeleton className="h-3 w-32" />
+              <div data-skeleton-region="resource-title" className="min-w-0">
+                {/* Reserve the h1's 28px line box and the id's 16px line box
+                    so the header stays the same height across the swap (w3/168). */}
+                <div className="flex h-7 items-center">
+                  <Skeleton className="h-5 w-48 max-w-full" />
+                </div>
+                <p className="relative truncate font-mono text-xs">
+                  <ReservedText>{groupId}</ReservedText>
+                </p>
               </div>
             )}
           </div>
@@ -231,8 +238,10 @@ export function EnvGroupDetailPage() {
             }
           />
         ) : (
-          <div data-skeleton-region="resource-actions">
-            <Skeleton className="h-9 w-24" />
+          <div data-skeleton-region="resource-actions" className="shrink-0">
+            <ReservedButton variant="outline" size="sm">
+              {t("envGroups.manageButton")} <ChevronDown />
+            </ReservedButton>
           </div>
         )}
       </div>

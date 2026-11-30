@@ -205,34 +205,6 @@ export function CardSkeleton({
 }
 
 /**
- * Mirrors `MetadataList` (common/components/metadata-list.tsx): a titled card of
- * `rows` label/value pairs in a two-column grid — the "Details" panel shape shared
- * by every resource detail page.
- */
-export function MetadataListSkeleton({ rows = 8 }: { rows?: number }) {
-  return (
-    <Card>
-      <CardHeader>
-        <Skeleton className="h-5 w-32" />
-      </CardHeader>
-      <CardContent>
-        <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
-          {Array.from({ length: rows }).map((_, i) => (
-            <div
-              key={i}
-              className="flex justify-between gap-4 border-b pb-2 last:border-0 sm:last:border-b"
-            >
-              <Skeleton className="h-4 w-24" />
-              <Skeleton className="h-4 w-16" />
-            </div>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-/**
  * A stack of `rows` form-field placeholders (a label line above a full-width
  * input). For the settings General card and other edit-in-place forms.
  */

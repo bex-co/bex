@@ -1,12 +1,24 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EnvGroupMetadata } from "@/features/env-groups/components/env-group-metadata";
 import type { EnvGroupView } from "@/features/env-groups/types";
 
-vi.mock("@/features/workspaces/context/hooks", async () => {
-  const { mockWorkspaceContext } = await import("@/test/mocks/workspace");
-  return mockWorkspaceContext("tea-known");
-});
+const workspaceState = {
+  workspaces: [{ id: "tea-known", name: "Test" }],
+  loading: false,
+};
+
+vi.mock("@/features/workspaces/context/hooks", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceId: "tea-known",
+    workspaces: workspaceState.workspaces,
+    currentWorkspace: workspaceState.workspaces[0] ?? null,
+    setCurrentWorkspaceId: () => undefined,
+    loading: workspaceState.loading,
+    error: undefined,
+    refetch: async () => undefined,
+  }),
+}));
 
 const group = (ownerId: string) =>
   ({
@@ -17,7 +29,14 @@ const group = (ownerId: string) =>
     updatedAt: null,
   }) as unknown as EnvGroupView;
 
+beforeEach(() => {
+  workspaceState.workspaces = [{ id: "tea-known", name: "Test" }];
+  workspaceState.loading = false;
+});
+
 // w4/514: the Owner row showed the raw `tea-…` id instead of the workspace name.
+// w3/168: while the workspace list is still loading, hold a placeholder instead
+// of flashing the raw `tea-…` id before the name arrives.
 describe("EnvGroupMetadata owner", () => {
   it("names the owning workspace and keeps its id in the tooltip", () => {
     render(<EnvGroupMetadata group={group("tea-known")} />);
@@ -26,7 +45,31 @@ describe("EnvGroupMetadata owner", () => {
     expect(screen.queryByText("tea-known")).not.toBeInTheDocument();
   });
 
-  it("falls back to the id when the workspace is not in the viewer's list", () => {
+  it("shows a placeholder instead of the raw id while workspaces are still loading", () => {
+    workspaceState.workspaces = [];
+    workspaceState.loading = true;
+    const { container, rerender } = render(
+      <EnvGroupMetadata group={group("tea-known")} />,
+    );
+    expect(screen.queryByText("tea-known")).not.toBeInTheDocument();
+    const pendingValue = container.querySelector(
+      'dd[data-lookup-status="loading"]',
+    );
+    expect(pendingValue).not.toBeNull();
+    expect(
+      pendingValue!.querySelector('[data-slot="skeleton"]'),
+    ).not.toBeNull();
+
+    workspaceState.workspaces = [{ id: "tea-known", name: "Test" }];
+    workspaceState.loading = false;
+    rerender(<EnvGroupMetadata group={group("tea-known")} />);
+    expect(screen.getByText("Test")).toBeInTheDocument();
+    expect(
+      container.querySelector('dd[data-lookup-status="loading"]'),
+    ).toBeNull();
+  });
+
+  it("falls back to the id once workspaces finish loading without a match", () => {
     render(<EnvGroupMetadata group={group("tea-other")} />);
     expect(screen.getByText("tea-other")).toBeInTheDocument();
   });

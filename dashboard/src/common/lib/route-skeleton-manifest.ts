@@ -502,6 +502,7 @@ export const ROUTE_SKELETON_MANIFEST = {
       "page-header",
       "metadata",
       "environment-editor",
+      "secret-files",
       "linked-services",
     ],
   },
