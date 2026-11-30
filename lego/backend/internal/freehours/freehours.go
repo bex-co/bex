@@ -33,6 +33,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // DefaultBudgetHours is Render's allowance per workspace per month
@@ -52,6 +53,9 @@ const (
 type Store interface {
 	FreeInstanceSecondsByWorkspace(ctx context.Context, monthStart, now time.Time) (map[string]int64, error)
 	ClaimFreeHoursNotice(ctx context.Context, workspaceID string, month time.Time, stage string) (bool, error)
+	// ListDeploys reads an app's deploy history, newest first, so the sweep
+	// can hold a suspension off while the deploy that lifts it is live.
+	ListDeploys(ctx context.Context, appID string, filter store.DeployFilter) ([]store.Deploy, error)
 }
 
 // Notifier mails a workspace's owners about its Free instance hours.
@@ -168,5 +172,43 @@ func (w *Sweeper) reconcileApp(ctx context.Context, a *appv1alpha1.App, month st
 	if !exhausted[a.Labels[core.LabelTenant]] {
 		return nil
 	}
+	// A paid plan saved for the next deploy applies with the deploy that runs
+	// it (w6/m609): the trigger lifts the suspension when that deploy opens,
+	// minutes before the operator rolls the paid template. Until the deploy
+	// settles the service still runs Free, and suspending it now would undo
+	// the lift and park the rollout, so hold the suspension off while the
+	// lifting deploy is live. A saved plan with no live deploy still
+	// suspends, as does a service whose lifting deploy already settled
+	// without moving it off Free.
+	if lifting, err := w.liftingDeployLive(ctx, a); err != nil {
+		return err
+	} else if lifting {
+		return nil
+	}
 	return w.Apps.Suspend(ctx, a, month)
+}
+
+// liftingDeployLive reports whether app has a paid plan saved that its
+// instances do not run yet while one of its deploys is still live: the
+// trigger's lift is in flight and the sweep must not re-suspend the service
+// before the paid template rolls. A hand-applied app keeps no deploy rows
+// and never reads as lifting.
+func (w *Sweeper) liftingDeployLive(ctx context.Context, a *appv1alpha1.App) (bool, error) {
+	if !core.PaidPlan(a.Spec.Tier) || core.PaidPlan(a.RunningTier()) {
+		return false, nil
+	}
+	id := a.Labels[store.LabelAppID]
+	if id == "" {
+		return false, nil
+	}
+	rows, err := w.Store.ListDeploys(ctx, id, store.DeployFilter{Limit: 1})
+	if err != nil {
+		return false, err
+	}
+	for _, d := range rows {
+		if d.FinishedAt == nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }
