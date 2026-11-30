@@ -68,13 +68,17 @@ const NO_SERVICE_METRICS_SEARCH = {
   m: undefined,
 };
 // The datastore Logs tab's own keys (w4/228, w5/m139): range + text +
-// instance + level, and View in context's marked line (w3/m528).
+// instance + level, View in context's marked line (w3/m528), and Render's
+// inbound-only `r`, `l`, `q` tombstones (w3/163).
 const NO_DATASTORE_LOG_FILTERS = {
   ...NO_RANGE,
   text: undefined,
   instance: undefined,
   level: undefined,
   contextLine: undefined,
+  r: undefined,
+  l: undefined,
+  q: undefined,
 };
 const NO_LOG_FILTERS = {
   t: undefined,
@@ -545,6 +549,114 @@ describe.each([
     KeyValueLogsRoute,
     { contextLine: true },
     NO_DATASTORE_LOG_FILTERS,
+  ],
+  // Render's log link on Postgres and Key Value Logs (w3/163): `l` (LEVEL,
+  // INSTANCE; service-only labels dropped), `q` and `r` (custom window,
+  // preset, live), with bex's own keys winning and Render's tombstoned.
+  [
+    "/databases/$databaseId/logs",
+    DatabaseLogsRoute,
+    {
+      l: [
+        ["INSTANCE", "dpg-main-0"],
+        ["LEVEL", "error"],
+        ["METHOD", "GET"],
+        ["STATUS_CODE", 500],
+      ],
+      q: "checkpoint",
+      r: "2026-11-27@09:00:00~2026-11-27@10:01:00",
+    },
+    {
+      ...NO_DATASTORE_LOG_FILTERS,
+      range: "custom",
+      rangeStart: "2026-11-27T09:00:00.000Z",
+      rangeEnd: "2026-11-27T10:01:00.000Z",
+      instance: "dpg-main-0",
+      level: "error",
+      text: "checkpoint",
+    },
+  ],
+  [
+    "/databases/$databaseId/logs",
+    DatabaseLogsRoute,
+    {
+      range: "4h",
+      r: "2026-11-27@09:00:00~2026-11-27@10:01:00",
+      text: "mine",
+      q: "theirs",
+      instance: "dpg-mine",
+      level: "warn",
+      l: [
+        ["INSTANCE", "dpg-theirs"],
+        ["LEVEL", "error"],
+      ],
+    },
+    {
+      ...NO_DATASTORE_LOG_FILTERS,
+      range: "4h",
+      text: "mine",
+      instance: "dpg-mine",
+      level: "warn",
+    },
+  ],
+  [
+    "/keyvalue/$keyValueId/logs",
+    KeyValueLogsRoute,
+    {
+      l: JSON.stringify([
+        ["LEVEL", "warning"],
+        ["INSTANCE", "red-cache-1"],
+        ["HOST", "api.example.com"],
+        ["PATH", "/health"],
+      ]),
+      q: 404,
+      r: "2026-11-27@09:00:00~2026-11-27@10:01:00",
+    },
+    {
+      ...NO_DATASTORE_LOG_FILTERS,
+      range: "custom",
+      rangeStart: "2026-11-27T09:00:00.000Z",
+      rangeEnd: "2026-11-27T10:01:00.000Z",
+      instance: "red-cache-1",
+      level: "warning",
+      text: "404",
+    },
+  ],
+  [
+    "/keyvalue/$keyValueId/logs",
+    KeyValueLogsRoute,
+    {
+      r: "live",
+      l: "[[",
+      q: "",
+    },
+    {
+      ...NO_DATASTORE_LOG_FILTERS,
+      range: "live",
+    },
+  ],
+  [
+    "/keyvalue/$keyValueId/logs",
+    KeyValueLogsRoute,
+    {
+      range: "7d",
+      r: "live",
+      text: "mine",
+      q: "theirs",
+      instance: "red-mine",
+      level: "info",
+      l: [
+        ["INSTANCE", "red-theirs"],
+        ["LEVEL", "warning"],
+      ],
+    },
+    {
+      ...NO_DATASTORE_LOG_FILTERS,
+      range: "7d",
+      text: "mine",
+      instance: "red-mine",
+      level: "info",
+    },
   ],
   [
     "/project/$projectId/observability/logs/application",

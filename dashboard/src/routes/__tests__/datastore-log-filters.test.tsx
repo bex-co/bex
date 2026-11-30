@@ -23,6 +23,17 @@ import { setupVirtualGeometry } from "@/test/virtual-geometry";
 const queries = vi.hoisted(
   () => [] as { resource: string; text: string; instance: string }[],
 );
+const historyCalls = vi.hoisted(
+  () =>
+    [] as {
+      resource: string;
+      text: string;
+      instance: string;
+      level: string;
+      startTime: string;
+      endTime: string;
+    }[],
+);
 const labels = vi.hoisted(() => ({ values: [] as string[] }));
 
 // The datastore lifecycle gate reads its projection through Apollo (w4/m578).
@@ -57,9 +68,18 @@ vi.mock("@/features/capabilities/hooks/use-lifecycle-gate", async () => {
 vi.mock("@/features/logs/hooks/use-log-history", () => ({
   useLogHistory: (
     resource: string,
-    filters: { text: string; instance: string },
+    filters: { text: string; instance: string; level: string },
+    win: { startTime: string; endTime: string },
   ) => {
     queries.push({ resource, text: filters.text, instance: filters.instance });
+    historyCalls.push({
+      resource,
+      text: filters.text,
+      instance: filters.instance,
+      level: filters.level,
+      startTime: win.startTime,
+      endTime: win.endTime,
+    });
     return {
       lines: [],
       loading: false,
@@ -167,6 +187,7 @@ const searchBox = () => screen.findByRole("textbox");
 
 beforeEach(() => {
   queries.length = 0;
+  historyCalls.length = 0;
   labels.values = [];
 });
 
@@ -339,5 +360,79 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
     expect(screen.getByRole("textbox")).toHaveValue("first");
     expect(router.state.location.search).toMatchObject({ text: "first" });
     expect(queries.some((q) => q.text === "typed")).toBe(false);
+  });
+
+  // w3/163: Render-shaped log links carry `l` (LEVEL, INSTANCE), `q` (search
+  // text) and `r` (custom window, preset, or live); bex's own keys win and
+  // Render's keys leave the URL on the first write.
+  it("reads Render's l, q and custom r on entry and clears them on the first write (w3/163)", async () => {
+    const l = encodeURIComponent(
+      JSON.stringify([
+        ["LEVEL", "warning"],
+        ["INSTANCE", mount.instance],
+        ["METHOD", "GET"],
+      ]),
+    );
+    const href = `${mount.logs}l=${l}&q=checkpoint&r=2026-11-27@09:00:00~2026-11-27@10:01:00`;
+    const router = await renderAt(mount, href);
+
+    expect(await searchBox()).toHaveValue("checkpoint");
+    expect(instancePicker()).toHaveTextContent(mount.instance);
+    expect(
+      screen.getByRole("combobox", { name: "Level" }),
+    ).toHaveTextContent("warning");
+    expect(historyCalls[0]).toEqual({
+      resource: mount.resource,
+      text: "checkpoint",
+      instance: mount.instance,
+      level: "warning",
+      startTime: "2026-11-27T09:00:00.000Z",
+      endTime: "2026-11-27T10:01:00.000Z",
+    });
+    // No navigation rewrite on mount.
+    expect(router.history.length).toBe(1);
+
+    // First write replaces Render's keys with bex's canonical ones.
+    fireEvent.change(await searchBox(), { target: { value: "vacuum" } });
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({
+        text: "vacuum",
+      }),
+    );
+    const params = new URLSearchParams(router.state.location.searchStr);
+    expect(params.has("l")).toBe(false);
+    expect(params.has("q")).toBe(false);
+    expect(params.has("r")).toBe(false);
+    expect(router.state.location.search).toMatchObject({
+      range: "custom",
+      rangeStart: "2026-11-27T09:00:00.000Z",
+      rangeEnd: "2026-11-27T10:01:00.000Z",
+      text: "vacuum",
+      instance: mount.instance,
+      level: "warning",
+    });
+  });
+
+  it("lets bex's own keys win over Render's l, q and r (w3/163)", async () => {
+    const l = encodeURIComponent(
+      JSON.stringify([
+        ["LEVEL", "warning"],
+        ["INSTANCE", "other-instance"],
+      ]),
+    );
+    const href = `${mount.logs}range=7d&r=2026-11-27@09:00:00~2026-11-27@10:01:00&text=mine&q=theirs&instance=${mount.instance}&level=info&l=${l}`;
+    await renderAt(mount, href);
+
+    expect(await searchBox()).toHaveValue("mine");
+    expect(instancePicker()).toHaveTextContent(mount.instance);
+    expect(
+      screen.getByRole("combobox", { name: "Level" }),
+    ).toHaveTextContent("info");
+    expect(historyCalls[0]).toMatchObject({
+      resource: mount.resource,
+      text: "mine",
+      instance: mount.instance,
+      level: "info",
+    });
   });
 });

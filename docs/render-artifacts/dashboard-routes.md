@@ -76,16 +76,16 @@ Render keeps a page's filters in its URL, under short keys (its `log-filters`, `
 | Page | Render key | Value | bex |
 | --- | --- | --- | --- |
 | Logs | `t` | `all`, `app`, `request` | `type` (w7/m42) |
-| Logs | `q` | the search text | `text` (w3/m707) |
-| Logs | `l` | JSON `[[label, value], …]`, labels `INSTANCE`, `LEVEL`, `METHOD`, `STATUS_CODE`, `HOST`, `PATH` | `instance`, `level`, `method`, `statusCode`, `host`, `path`: each label's first value; another label is dropped (w3/m707) |
-| Logs | `r` | `live`, a preset, or `YYYY-MM-DD@HH:mm:ss~YYYY-MM-DD@HH:mm:ss` in UTC | `range`: Live tail (w3/m537), a preset (w7/m42), or the custom window (w3/m707) |
+| Logs | `q` | the search text | `text` on service, Postgres and Key Value Logs (w3/m707, w3/163) |
+| Logs | `l` | JSON `[[label, value], …]`, labels `INSTANCE`, `LEVEL`, `METHOD`, `STATUS_CODE`, `HOST`, `PATH` | `instance`, `level`, `method`, `statusCode`, `host`, `path` on service Logs (w3/m707), and `instance`, `level` on Postgres and Key Value Logs (w3/163): each label's first value; another label is dropped |
+| Logs | `r` | `live`, a preset, or `YYYY-MM-DD@HH:mm:ss~YYYY-MM-DD@HH:mm:ss` in UTC | `range`: Live tail (w3/m537), a preset (w7/m42), or the custom window on service, Postgres and Key Value Logs (w3/m707, w3/163) |
 | Logs | `m`, `c`, `p` | full-screen mode, and View in context's line id and time | not read: bex's View in context writes its own `contextLine` |
 | Metrics | `t` | a preset, or `<startMs>,<endMs>` | `range`, or the custom window, on every Metrics page (w3/m707) |
 | Metrics | `i`, `u`, `a`, `r`, `l`, `s`, `h`, `p` | instances (`<slug>-<suffix>`), unit (`total`), app aggregation (`min`/`max`/`avg`), request group by (`status_code`/`method`/`host`), response percentile (`all`/`p50`/`p75`/`p99`), status codes, hosts, paths | service and static-site Metrics read and write each non-default key back in Render's spelling (`parseServiceMetricsSearch`, w3/161); `i` maps `<slug>-<suffix>` onto `<serviceId>-<suffix>` and writes `<slug>-<suffix>` back; `s`, `h` and `p` take the first valid entry (single-value controls); invalid or default values are ignored/omitted |
 | Metrics | `ares`, `rres`, `m` | app/request resolution overrides, selected metrics | ignored and cleared on write: bex has no UI controls for them (w3/161) |
 | Events | `et` | comma-separated GraphQL type names, `DeployEnded,ServerFailed` | the filter reads and writes `et` (`eventTypesHiddenBy` / `eventTypesQueryFor`; Render's `ExtraInstancesChanged` is bex's `instance_count_changed`, types absent from Render's GraphQL `ServiceEvent` union keep bex's snake_case name, and choosing every type or none removes the key: w3/m707, w3/160) |
 
-Render's own links into them: an Instance failed event's Debug menu links `…/logs?l=[["INSTANCE","<instance id>"]]&r=<an hour before>~<a minute after>`, `…/metrics?i=<slug>-<suffix>&t=<startMs>,<endMs>` and `…/shell/<suffix>` (bex's Debug menu links the same instance and windows, disabling SSH when the instance is no longer running: w3/162); a cron run links `…/logs?r=<its window>`, and Run now opens `…/logs?r=live`; Metrics' Open in logs carries its window into Logs' `r`. Postgres and Key Value Logs take bex's keys only: w3/163.
+Render's own links into them: an Instance failed event's Debug menu links `…/logs?l=[["INSTANCE","<instance id>"]]&r=<an hour before>~<a minute after>`, `…/metrics?i=<slug>-<suffix>&t=<startMs>,<endMs>` and `…/shell/<suffix>` (bex's Debug menu links the same instance and windows, disabling SSH when the instance is no longer running: w3/162); a cron run links `…/logs?r=<its window>`, and Run now opens `…/logs?r=live`; Metrics' Open in logs carries its window into Logs' `r`. Postgres and Key Value Logs read `l` (`LEVEL`, `INSTANCE`), `q` and `r` (presets, `live`, and custom windows) the same way, with bex's keys winning and Render's leaving the URL at the first write (w3/163).
 
 ## Decision (w5/m39)
 

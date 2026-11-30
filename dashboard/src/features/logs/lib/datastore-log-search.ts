@@ -7,7 +7,13 @@ import {
   type LogRange,
   type LogRangeSearch,
 } from "./log-range";
-import { logContextSearch, searchHref, str } from "./log-search";
+import {
+  logContextSearch,
+  renderLogLabels,
+  renderLogRange,
+  searchHref,
+  str,
+} from "./log-search";
 
 // The datastore Logs tab's URL state (Postgres + Key Value, w4/228): the shared
 // range keys (w6/065), Live tail among them as `range=live` (w3/m537), plus the viewer's own filters — text, instance and, since
@@ -27,23 +33,50 @@ export interface DatastoreLogSearch extends LogRangeSearch {
   level?: string;
   /** The line a View in context link marks (w3/m528): its key. */
   contextLine?: string;
+  /**
+   * Consumed-alias tombstones (w3/163): the router carries raw query params it
+   * doesn't know about into every outbound write (`{...location.search,
+   * ...validated}`), so Render's `r` (timeRange), `l` (labels) and `q` (search
+   * text) would linger in the URL unless the validated result explicitly
+   * overrides them with `undefined`. They leave the URL at the first write.
+   */
+  r?: undefined;
+  l?: undefined;
+  q?: undefined;
 }
 
 /**
  * Validates the datastore Logs keys off a raw URL search. Every owned key comes
  * back, undefined when absent or rejected, and a numeric-looking text that the
  * router JSON-parsed into a number (`?text=404`) is accepted back as a string.
+ *
+ * Render's log URL keys (`r` preset/live/custom window, `l` `LEVEL`/`INSTANCE`
+ * label filters, `q` search text) are accepted as inbound-only aliases
+ * (w3/163): bex's own keys win when both are present, service-only labels in
+ * `l` are dropped, and the tombstones clear Render's keys at the first write.
  */
 export function parseDatastoreLogSearch(
   search: Record<string, unknown>,
 ): DatastoreLogSearch {
-  return {
+  const out: DatastoreLogSearch = {
     ...parseLogRangeSearch(search),
-    text: str(search.text),
-    instance: str(search.instance),
-    level: str(search.level),
-    contextLine: str(search.contextLine),
+    text: undefined,
+    instance: undefined,
+    level: undefined,
+    contextLine: undefined,
+    r: undefined,
+    l: undefined,
+    q: undefined,
   };
+  if (!out.range && search.range !== "custom") {
+    Object.assign(out, renderLogRange(search.r));
+  }
+  const labels = renderLogLabels(search.l);
+  out.text = str(search.text) ?? str(search.q);
+  out.instance = str(search.instance) ?? labels.instance;
+  out.level = str(search.level) ?? labels.level;
+  out.contextLine = str(search.contextLine);
+  return out;
 }
 
 /**

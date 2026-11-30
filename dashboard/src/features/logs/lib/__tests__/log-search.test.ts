@@ -11,7 +11,11 @@ import {
   serviceLogContextHref,
 } from "../log-search";
 import { parseRangeSearch } from "@/features/metrics/lib/range";
-import { datastoreLogContextHref } from "../datastore-log-search";
+import {
+  datastoreLogContextHref,
+  datastoreLogSearchProps,
+  parseDatastoreLogSearch,
+} from "../datastore-log-search";
 import { projectLogContextHref } from "../project-log-search";
 import { SavedSearchType } from "@/graphql/definitions";
 import { EMPTY_LOG_FILTERS, type LogFilters, type LogLine } from "../../types";
@@ -342,6 +346,116 @@ describe("Render's log link: labels, search text and a custom window (w3/m707)",
     expect(Object.keys(CLEARED_LOG_SEARCH)).toEqual(
       expect.arrayContaining(["t", "r", "l", "q"]),
     );
+  });
+});
+
+describe("Render's log link on Postgres and Key Value Logs (w3/163)", () => {
+  const window = "2026-11-27@09:00:00~2026-11-27@10:01:00";
+
+  it("reads LEVEL, INSTANCE, q and a custom r window, dropping service-only labels", () => {
+    const search = parseDatastoreLogSearch({
+      l: [
+        ["INSTANCE", "dpg-main-0"],
+        ["INSTANCE", "dpg-main-1"],
+        ["LEVEL", "error"],
+        ["METHOD", "GET"],
+        ["STATUS_CODE", 500],
+        ["HOST", "api.example.com"],
+        ["PATH", "/health"],
+      ],
+      q: "checkpoint",
+      r: window,
+    });
+    expect(search).toStrictEqual({
+      range: "custom",
+      rangeStart: "2026-11-27T09:00:00.000Z",
+      rangeEnd: "2026-11-27T10:01:00.000Z",
+      text: "checkpoint",
+      instance: "dpg-main-0",
+      level: "error",
+      contextLine: undefined,
+      r: undefined,
+      l: undefined,
+      q: undefined,
+    });
+    const props = datastoreLogSearchProps(search, () => undefined);
+    expect(props.filters).toEqual({
+      text: "checkpoint",
+      instance: "dpg-main-0",
+      level: "error",
+    });
+    expect(props.range).toMatchObject({
+      id: "custom",
+      startTime: "2026-11-27T09:00:00.000Z",
+      endTime: "2026-11-27T10:01:00.000Z",
+    });
+  });
+
+  it("reads r=live, Render presets and JSON-encoded l", () => {
+    expect(parseDatastoreLogSearch({ r: "live" }).range).toBe("live");
+    expect(parseDatastoreLogSearch({ r: "6h" }).range).toBe("4h");
+    expect(
+      datastoreLogSearchProps(
+        parseDatastoreLogSearch({ r: "15m" }),
+        () => undefined,
+      ).range.id,
+    ).toBe("1h");
+    expect(
+      parseDatastoreLogSearch({
+        l: JSON.stringify([
+          ["LEVEL", "warning"],
+          ["INSTANCE", "red-cache-1"],
+        ]),
+      }),
+    ).toMatchObject({ level: "warning", instance: "red-cache-1" });
+  });
+
+  it("lets bex's keys win, including a malformed range=custom", () => {
+    expect(
+      parseDatastoreLogSearch({
+        range: "4h",
+        r: window,
+        text: "mine",
+        q: "theirs",
+        instance: "dpg-mine",
+        level: "info",
+        l: [
+          ["INSTANCE", "dpg-theirs"],
+          ["LEVEL", "error"],
+        ],
+      }),
+    ).toMatchObject({
+      range: "4h",
+      rangeStart: undefined,
+      rangeEnd: undefined,
+      text: "mine",
+      instance: "dpg-mine",
+      level: "info",
+    });
+    // An explicit malformed range=custom is not overridden by r.
+    expect(parseDatastoreLogSearch({ range: "custom", r: "4h" })).toMatchObject(
+      {
+        range: undefined,
+        rangeStart: undefined,
+        rangeEnd: undefined,
+      },
+    );
+  });
+
+  it("ignores malformed l and r values and falls back to the default range", () => {
+    for (const r of [
+      "2026-11-27@11:00:00~2026-11-27@10:00:00",
+      "2026-02-30@10:00:00~2026-03-01@10:00:00",
+      "45m",
+    ]) {
+      const search = parseDatastoreLogSearch({ r, l: "[[" });
+      expect(search.range).toBeUndefined();
+      expect(search.instance).toBeUndefined();
+      expect(search.level).toBeUndefined();
+      expect(datastoreLogSearchProps(search, () => undefined).range.id).toBe(
+        "1h",
+      );
+    }
   });
 });
 

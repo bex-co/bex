@@ -83,6 +83,11 @@ describe("free-text search links keep their digits (w4/289)", () => {
     });
   });
 
+  it("preserves exact numeric digits through Render's q alias on datastore Logs (w3/163)", async () => {
+    const { read } = searchSeenBy(parseDatastoreLogSearch, `/page?q=${EXACT}`);
+    expect((await read()).text).toBe(EXACT);
+  });
+
   it("keeps a quoted link, as the page itself writes it, unchanged", async () => {
     const { read, router } = searchSeenBy(
       parseLogSearch,

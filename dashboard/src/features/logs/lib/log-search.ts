@@ -161,7 +161,7 @@ const RENDER_LOG_INSTANT = /^(\d{4}-\d{2}-\d{2})@(\d{2}:\d{2}:\d{2})$/;
 
 /** A Render `r` as the range keys: Live tail or a preset (parseLogRangeAlias),
  *  or a custom window; anything else names none. */
-function renderLogRange(value: unknown): LogRangeSearch {
+export function renderLogRange(value: unknown): LogRangeSearch {
   const range = parseLogRangeAlias(value);
   if (range || typeof value !== "string") return { range };
   const [start, end, ...rest] = value.split("~").map(renderLogInstant);
@@ -189,7 +189,7 @@ function renderLogInstant(text: string): string | undefined {
  * label bex filters by. The router hands the JSON over parsed; an unknown
  * label, a second value and malformed JSON are dropped.
  */
-function renderLogLabels(
+export function renderLogLabels(
   value: unknown,
 ): Partial<Record<StructuredFilterKey, string>> {
   const out: Partial<Record<StructuredFilterKey, string>> = {};
