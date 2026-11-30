@@ -1152,6 +1152,124 @@ describe("NewBlueprintPage", () => {
     );
   });
 
+  // w6/196: sync:false inputs reveal on focus/hover, mask on blur, toggle
+  // via explicit button for touch/keyboard, and offer Generate while empty.
+  it("reveals sync:false inputs on focus/hover, toggles via keyboard/click, and supports Generate", async () => {
+    reposState.repos = [repo()];
+    const preview = validPreview();
+    preview.validation!.plan = {
+      mode: "current_state",
+      services: ["fastapi-backend"],
+      databases: [],
+      keyValue: [],
+      envGroups: [],
+      syncFalseVars: ["FRONTEND_HOST", "SECRET_KEY"],
+      requiredManualEnvVars: [
+        {
+          serviceType: "web",
+          serviceName: "fastapi-backend",
+          key: "FRONTEND_HOST",
+        },
+        {
+          serviceType: "web",
+          serviceName: "fastapi-backend",
+          key: "SECRET_KEY",
+        },
+      ],
+      totalActions: 1,
+      actions: [
+        {
+          operation: "create",
+          kind: "service",
+          name: "fastapi-backend",
+          sourcePath: "services[0]",
+          resourceId: null,
+          changedFields: [],
+          message: null,
+        },
+      ],
+    };
+    previewState.preview = preview;
+    const user = userEvent.setup();
+    const router = renderPage();
+
+    await user.click(await screen.findByText("acme/hello-go"));
+
+    const hostInput = (await screen.findByLabelText(
+      "FRONTEND_HOST",
+    )) as HTMLInputElement;
+    const secretInput = screen.getByLabelText("SECRET_KEY") as HTMLInputElement;
+
+    expect(hostInput).toHaveAttribute("type", "password");
+    await user.type(hostInput, "https://app.example.com");
+    expect(hostInput).toHaveAttribute("type", "text");
+    expect(
+      screen.queryByRole("button", {
+        name: "Generate value for FRONTEND_HOST",
+      }),
+    ).not.toBeInTheDocument();
+
+    // Blur masks again, and Tab moves focus straight onto the Show toggle.
+    await user.tab();
+    expect(hostInput).toHaveAttribute("type", "password");
+    const showHost = screen.getByRole("button", { name: "Show FRONTEND_HOST" });
+    expect(showHost).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(hostInput).toHaveAttribute("type", "text");
+    await user.click(
+      screen.getByRole("button", { name: "Hide FRONTEND_HOST" }),
+    );
+    expect(hostInput).toHaveAttribute("type", "password");
+
+    // Hovering reveals and unhovering masks.
+    await user.hover(hostInput);
+    expect(hostInput).toHaveAttribute("type", "text");
+    await user.unhover(hostInput);
+    expect(hostInput).toHaveAttribute("type", "password");
+
+    // Clicking Generate fills a random value and hides Generate.
+    await user.click(
+      screen.getByRole("button", { name: "Generate value for SECRET_KEY" }),
+    );
+    const generated = secretInput.value;
+    expect(generated.length).toBeGreaterThanOrEqual(32);
+    expect(
+      screen.queryByRole("button", { name: "Generate value for SECRET_KEY" }),
+    ).not.toBeInTheDocument();
+
+    // Values remain in component memory only, never in URL or router state.
+    expect(router.state.location.href).not.toContain("app.example.com");
+    expect(router.state.location.href).not.toContain(generated);
+    expect(JSON.stringify(router.state.location.state)).not.toContain(
+      "app.example.com",
+    );
+    expect(JSON.stringify(router.state.location.state)).not.toContain(
+      generated,
+    );
+
+    await user.click(screen.getByRole("button", { name: /deploy blueprint/i }));
+    expect(create).toHaveBeenCalledWith(
+      "https://github.com/acme/hello-go.git",
+      "main",
+      "render.yaml",
+      "hello-go",
+      undefined,
+      [
+        {
+          serviceName: "fastapi-backend",
+          key: "FRONTEND_HOST",
+          value: "https://app.example.com",
+        },
+        {
+          serviceName: "fastapi-backend",
+          key: "SECRET_KEY",
+          value: generated,
+        },
+      ],
+      undefined,
+    );
+  });
+
   it("renders the Estimated pricing panel from the preview payload", async () => {
     reposState.repos = [repo()];
     const preview = validPreview();

@@ -36,6 +36,7 @@ import {
 import { useCreateBlueprint } from "@/features/blueprints/hooks/use-create-blueprint";
 import { useBlueprintPreview } from "@/features/blueprints/hooks/use-blueprint-preview";
 import { BlueprintPlanSummary } from "@/features/blueprints/components/blueprint-plan-summary";
+import { BlueprintSecretInput } from "@/features/blueprints/components/blueprint-secret-input";
 import { BlueprintErrorList } from "@/features/blueprints/components/blueprint-error-list";
 import { BlueprintConfirmationDialog } from "@/features/blueprints/components/blueprint-confirmation-dialog";
 import { blueprintKindLabel } from "@/features/blueprints/lib/kind-labels";
@@ -237,7 +238,8 @@ export function NewBlueprintPage() {
   );
   // Rolling-deploy fallback when an older bex-api returns only flat syncFalseVars.
   const legacyPromptKeys = useMemo(
-    () => (hasPerServicePrompts ? [] : (plan?.syncFalseVars ?? []).filter(Boolean)),
+    () =>
+      hasPerServicePrompts ? [] : (plan?.syncFalseVars ?? []).filter(Boolean),
     [hasPerServicePrompts, plan?.syncFalseVars],
   );
   const promptsByService = useMemo(() => {
@@ -294,16 +296,14 @@ export function NewBlueprintPage() {
               >
                 {entry.key}
               </Label>
-              <Input
+              <BlueprintSecretInput
                 id={inputId}
-                type="password"
-                autoComplete="off"
-                className="min-w-0"
+                fieldLabel={entry.key}
                 value={envVarValues[stateKey] ?? ""}
-                onChange={(e) =>
+                onChange={(value) =>
                   setEnvVarValues((values) => ({
                     ...values,
-                    [stateKey]: e.target.value,
+                    [stateKey]: value,
                   }))
                 }
               />
@@ -750,16 +750,20 @@ export function NewBlueprintPage() {
                     </div>
                     {legacyPromptKeys.map((key) => (
                       <div key={key} className="space-y-1">
-                        <Label htmlFor={`bp-secret-${key}`}>{key}</Label>
-                        <Input
+                        <Label
+                          htmlFor={`bp-secret-${key}`}
+                          className="break-all font-mono text-xs font-medium"
+                        >
+                          {key}
+                        </Label>
+                        <BlueprintSecretInput
                           id={`bp-secret-${key}`}
-                          type="password"
-                          autoComplete="off"
+                          fieldLabel={key}
                           value={envVarValues[key] ?? ""}
-                          onChange={(e) =>
+                          onChange={(value) =>
                             setEnvVarValues((values) => ({
                               ...values,
-                              [key]: e.target.value,
+                              [key]: value,
                             }))
                           }
                         />

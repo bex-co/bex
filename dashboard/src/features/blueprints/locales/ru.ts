@@ -482,6 +482,26 @@ const ruBlueprints: Record<string, TranslationEntry> = {
     description:
       "Warning below the sync:false inputs when at least one is blank",
   },
+  "blueprints.promptGenerate": {
+    message: "Сгенерировать",
+    description:
+      "Button beside an empty sync:false input to populate a random secret value (w6/196)",
+  },
+  "blueprints.promptGenerateFor": {
+    message: "Сгенерировать значение для {key}",
+    description:
+      "Accessible name of the Generate button beside an empty sync:false input; includes the visible Generate text (w6/196)",
+  },
+  "blueprints.promptShowValue": {
+    message: "Показать {key}",
+    description:
+      "Accessible name of the toggle button that reveals a masked sync:false input value (w6/196)",
+  },
+  "blueprints.promptHideValue": {
+    message: "Скрыть {key}",
+    description:
+      "Accessible name of the toggle button that masks a revealed sync:false input value (w6/196)",
+  },
   "blueprints.pricingTitle": {
     message: "Ориентировочная стоимость",
     description: "Review section — estimated-pricing panel heading",

@@ -448,6 +448,26 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "Warning below the sync:false inputs when at least one is blank",
   },
+  "blueprints.promptGenerate": {
+    message: "Generate",
+    description:
+      "Button beside an empty sync:false input to populate a random secret value (w6/196)",
+  },
+  "blueprints.promptGenerateFor": {
+    message: "Generate value for {key}",
+    description:
+      "Accessible name of the Generate button beside an empty sync:false input; includes the visible Generate text (w6/196)",
+  },
+  "blueprints.promptShowValue": {
+    message: "Show {key}",
+    description:
+      "Accessible name of the toggle button that reveals a masked sync:false input value (w6/196)",
+  },
+  "blueprints.promptHideValue": {
+    message: "Hide {key}",
+    description:
+      "Accessible name of the toggle button that masks a revealed sync:false input value (w6/196)",
+  },
   // --- Estimated pricing (Render's Blueprint pricing panel, w8/m18) ---
   "blueprints.pricingTitle": {
     message: "Estimated pricing",

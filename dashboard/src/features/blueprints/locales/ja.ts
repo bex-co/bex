@@ -421,6 +421,26 @@ const jaBlueprints: Record<string, TranslationEntry> = {
     description:
       "Warning below the sync:false inputs when at least one is blank",
   },
+  "blueprints.promptGenerate": {
+    message: "生成",
+    description:
+      "Button beside an empty sync:false input to populate a random secret value (w6/196)",
+  },
+  "blueprints.promptGenerateFor": {
+    message: "{key} の値を生成",
+    description:
+      "Accessible name of the Generate button beside an empty sync:false input; includes the visible Generate text (w6/196)",
+  },
+  "blueprints.promptShowValue": {
+    message: "{key}を表示",
+    description:
+      "Accessible name of the toggle button that reveals a masked sync:false input value (w6/196)",
+  },
+  "blueprints.promptHideValue": {
+    message: "{key}を隠す",
+    description:
+      "Accessible name of the toggle button that masks a revealed sync:false input value (w6/196)",
+  },
   "blueprints.pricingTitle": {
     message: "料金の見積もり",
     description: "Review section — estimated-pricing panel heading",

@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link, Navigate, useRouterState } from "@tanstack/react-router";
 import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
-import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
 import { BlueprintSyncPageSkeleton } from "@/common/components/route-skeletons";
@@ -12,6 +11,7 @@ import { isNotFoundError } from "@/common/lib/graphql-error";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { BlueprintErrorFile } from "@/features/blueprints/components/blueprint-error-file";
+import { BlueprintSecretInput } from "@/features/blueprints/components/blueprint-secret-input";
 import { BlueprintSyncCard } from "@/features/blueprints/components/blueprint-sync-card";
 import { BlueprintSyncActions } from "@/features/blueprints/components/blueprint-sync-actions";
 import { changingSyncActions } from "@/features/blueprints/lib/sync-state";
@@ -65,22 +65,22 @@ function ApproveSync({
           {required.map((v) => {
             const key = manualEnvVarKey(v);
             const id = `manual-env-${key}`;
+            const label = t("blueprints.plannedManualEnvVarLabel", {
+              service: v.serviceName,
+              key: v.key,
+            });
             return (
               <div key={key} className="space-y-1">
-                <Label htmlFor={id}>
-                  {t("blueprints.plannedManualEnvVarLabel", {
-                    service: v.serviceName,
-                    key: v.key,
-                  })}
+                <Label htmlFor={id} className="break-all">
+                  {label}
                 </Label>
-                <Input
+                <BlueprintSecretInput
                   id={id}
-                  type="password"
-                  autoComplete="off"
+                  fieldLabel={label}
                   required
                   value={values[key] ?? ""}
-                  onChange={(e) =>
-                    setValues((prev) => ({ ...prev, [key]: e.target.value }))
+                  onChange={(value) =>
+                    setValues((prev) => ({ ...prev, [key]: value }))
                   }
                 />
               </div>
