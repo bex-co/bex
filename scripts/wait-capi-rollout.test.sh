@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Self-test for wait-capi-rollout.sh's retry of a worker Machine whose Hetzner
-# server was refused (stock-out), with kubectl stubbed on PATH. No cluster.
+# Self-test for wait-capi-rollout.sh's retry of a Machine (worker or control
+# plane) whose Hetzner server was refused (stock-out), with kubectl stubbed on
+# PATH. No cluster.
 #
-# The fleet is a healthy control plane plus one MachineDeployment (bex-platform,
-# 3 replicas) with a fourth, surge Machine that never got a server. Deleting that
-# Machine heals the fleet, as it does in production.
+# Exercises both a MachineDeployment surge (bex-platform, 3 replicas + refused
+# plat-d) and a KubeadmControlPlane surge (bex-control-plane, 3 replicas +
+# refused cp-d). Deleting the refused Machine heals the fleet, as it does in
+# production.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -25,40 +27,60 @@ machine() { # name, phase, node (omitted: no Node yet)
   printf '{"metadata":{"name":"%s"},"spec":{"version":"v1.34.9"},"status":{"phase":"%s"%s}}' "$1" "$2" "$node_ref"
 }
 
-cat > "$state/kcp.json" <<'JSON'
+cat > "$state/kcp.healed.json" <<'JSON'
 {"spec":{"version":"v1.34.9","replicas":3},"status":{"readyReplicas":3,
  "conditions":[{"type":"Available","status":"True"},{"type":"RollingOut","status":"False"}]}}
+JSON
+cat > "$state/kcp.stalled.json" <<'JSON'
+{"spec":{"version":"v1.34.9","replicas":3},"status":{"readyReplicas":3,
+ "conditions":[{"type":"Available","status":"True"},{"type":"RollingOut","status":"True"}]}}
 JSON
 echo '{"items":[{"metadata":{"name":"bex-platform"}}]}' > "$state/mds.json"
 echo '{"spec":{"replicas":3,"template":{"spec":{"version":"v1.34.9"}}},"status":{"readyReplicas":3,"availableReplicas":3}}' \
   > "$state/md.json"
-printf '{"items":[%s,%s,%s]}' "$(machine cp-a Running cp-a)" "$(machine cp-b Running cp-b)" "$(machine cp-c Running cp-c)" \
-  > "$state/cp-machines.json"
-healed=$(printf '%s,%s,%s' "$(machine plat-a Running plat-a)" "$(machine plat-b Running plat-b)" "$(machine plat-c Running plat-c)")
-printf '{"items":[%s]}' "$healed" > "$state/md-machines.healed.json"
-printf '{"items":[%s,%s]}' "$healed" "$(machine plat-d Provisioning)" > "$state/md-machines.stalled.json"
+cp_healed=$(printf '%s,%s,%s' "$(machine cp-a Running cp-a)" "$(machine cp-b Running cp-b)" "$(machine cp-c Running cp-c)")
+printf '{"items":[%s]}' "$cp_healed" > "$state/cp-machines.healed.json"
+printf '{"items":[%s,%s]}' "$cp_healed" "$(machine cp-d Provisioning)" > "$state/cp-machines.stalled.json"
+md_healed=$(printf '%s,%s,%s' "$(machine plat-a Running plat-a)" "$(machine plat-b Running plat-b)" "$(machine plat-c Running plat-c)")
+printf '{"items":[%s]}' "$md_healed" > "$state/md-machines.healed.json"
+printf '{"items":[%s,%s]}' "$md_healed" "$(machine plat-d Provisioning)" > "$state/md-machines.stalled.json"
 echo '{"items":[]}' > "$state/hcms.healed.json"
 
-# hcloudmachines: plat-d has no server; $1 = its creation time, $2 = providerID.
+# hcloudmachines: $1 = Machine name, $2 = its creation time, $3 = providerID.
 # CAPH rewrites the failure condition's lastTransitionTime minutes after the
 # failure, so it is always fresh here: the age must come from the creation time.
 stall() {
+  local name="$1" created="$2" provider_id="$3"
   cat > "$state/hcms.stalled.json" <<JSON
 {"items":[
  {"metadata":{"name":"plat-a","creationTimestamp":"$(iso_ago 86400)"},"spec":{"providerID":"hcloud://1"},
   "status":{"conditions":[{"type":"Ready","status":"True"}]}},
- {"metadata":{"name":"plat-d","creationTimestamp":"$1","ownerReferences":[{"kind":"Machine","name":"plat-d"}]},
-  "spec":{"providerID":"$2"},
+ {"metadata":{"name":"$name","creationTimestamp":"$created","ownerReferences":[{"kind":"Machine","name":"$name"}]},
+  "spec":{"providerID":"$provider_id"},
   "status":{"conditions":[{"type":"Ready","status":"False","reason":"ServerCreateFailedIrrecoverableError",
    "message":"failed to create HCloud server in fsn1 (type cx33): error during placement (resource_unavailable, abc)",
    "lastTransitionTime":"$(iso_ago 1)"}]}}]}
 JSON
 }
-owned_by() { # kind of the Machine plat-d's owner
-  echo "{\"metadata\":{\"ownerReferences\":[{\"kind\":\"$1\",\"name\":\"x\"}]}}" > "$state/machine-plat-d.json"
+machine_obj() { # name, owner_kind (empty = no owner), extra_meta_json, extra_spec_json, extra_status_json
+  local name="$1" kind="$2" extra_meta="${3:-}" extra_spec="${4:-}" extra_status="${5:-}"
+  local owners="[]"
+  [ -z "$kind" ] || owners="[{\"kind\":\"$kind\",\"name\":\"x\"}]"
+  cat > "$state/machine-$name.json" <<JSON
+{"metadata":{"name":"$name","ownerReferences":$owners${extra_meta:+,$extra_meta}},"spec":{${extra_spec}},"status":{${extra_status}}}
+JSON
 }
-reset() {
+reset_worker() {
+  cp "$state/kcp.healed.json" "$state/kcp.json"
+  cp "$state/cp-machines.healed.json" "$state/cp-machines.json"
   cp "$state/md-machines.stalled.json" "$state/md-machines.json"
+  cp "$state/hcms.stalled.json" "$state/hcms.json"
+  rm -f "$state/deleted" "$state/kubectl.log"
+}
+reset_cp() {
+  cp "$state/kcp.stalled.json" "$state/kcp.json"
+  cp "$state/cp-machines.stalled.json" "$state/cp-machines.json"
+  cp "$state/md-machines.healed.json" "$state/md-machines.json"
   cp "$state/hcms.stalled.json" "$state/hcms.json"
   rm -f "$state/deleted" "$state/kubectl.log"
 }
@@ -81,6 +103,8 @@ case "$*" in
   "get node "*"-o jsonpath={.status.nodeInfo.kubeletVersion}") printf 'v1.34.9' ;;
   "delete machine "*" -n bex-capi --wait=false")
     echo "$3" >> "$STATE/deleted"
+    cp "$STATE/kcp.healed.json" "$STATE/kcp.json"
+    cp "$STATE/cp-machines.healed.json" "$STATE/cp-machines.json"
     cp "$STATE/md-machines.healed.json" "$STATE/md-machines.json"
     cp "$STATE/hcms.healed.json" "$STATE/hcms.json"
     ;;
@@ -96,32 +120,68 @@ run() {
 }
 fail() { echo "FAIL: $*"; cat "$work/stdout" "$work/stderr"; exit 1; }
 
-# A surge that Hetzner refused a server for, created long enough ago: its
+# A worker surge that Hetzner refused a server for, created long enough ago: its
 # MachineSet-owned Machine is deleted once and the fleet converges.
-stall "$(iso_ago 900)" ""; owned_by MachineSet; reset
-run env TIMEOUT_SECONDS=30 SERVER_CREATE_RETRY_SECONDS=300 || fail "a retried stock-out should converge"
+stall plat-d "$(iso_ago 900)" ""; machine_obj plat-d MachineSet; reset_worker
+run env TIMEOUT_SECONDS=30 SERVER_CREATE_RETRY_SECONDS=300 || fail "a retried worker stock-out should converge"
 [ "$(cat "$state/deleted")" = plat-d ] || fail "want exactly plat-d deleted, got: $(cat "$state/deleted")"
 grep -q "resource_unavailable" "$work/stdout" || fail "the Hetzner error is not printed"
+grep -q "so its MachineSet retries" "$work/stdout" || fail "MachineSet owner is not logged"
 grep -q "CAPI fleet converged" "$work/stdout" || fail "no convergence report"
+
+# A control-plane surge that Hetzner refused a server for, created long enough
+# ago: its KubeadmControlPlane-owned Machine is deleted once so KCP surges
+# again, and the fleet converges (w6/191).
+stall cp-d "$(iso_ago 900)" ""; machine_obj cp-d KubeadmControlPlane; reset_cp
+run env TIMEOUT_SECONDS=30 SERVER_CREATE_RETRY_SECONDS=300 || fail "a retried control-plane stock-out should converge"
+[ "$(cat "$state/deleted")" = cp-d ] || fail "want exactly cp-d deleted, got: $(cat "$state/deleted")"
+grep -q "resource_unavailable" "$work/stdout" || fail "the Hetzner error is not printed for CP"
+grep -q "so its KubeadmControlPlane retries" "$work/stdout" || fail "KubeadmControlPlane owner is not logged"
+grep -q "CAPI fleet converged" "$work/stdout" || fail "no convergence report for CP"
 
 # A Machine younger than the retry interval is left alone (the attempts are paced),
 # so the gate times out with the stall visible in its diagnostics.
-stall "$(iso_ago 5)" ""; owned_by MachineSet; reset
-if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a young stall must not converge"; fi
-[ ! -e "$state/deleted" ] || fail "a young failure was deleted"
+stall plat-d "$(iso_ago 5)" ""; machine_obj plat-d MachineSet; reset_worker
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a young worker stall must not converge"; fi
+[ ! -e "$state/deleted" ] || fail "a young worker failure was deleted"
 grep -q "timed out after 3s" "$work/stderr" || fail "no timeout message"
 grep -q "hcloudmachines" "$state/kubectl.log" || fail "diagnostics omit hcloudmachines"
 
-# A Machine that carries a providerID has a server: never deleted, however old.
-stall "$(iso_ago 900)" "hcloud://9"; owned_by MachineSet; reset
-if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a Machine with a server must not converge here"; fi
-[ ! -e "$state/deleted" ] || fail "a Machine with a server was deleted"
+stall cp-d "$(iso_ago 5)" ""; machine_obj cp-d KubeadmControlPlane; reset_cp
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a young CP stall must not converge"; fi
+[ ! -e "$state/deleted" ] || fail "a young CP failure was deleted"
 
-# A control-plane Machine goes through KCP remediation: reported once, not deleted.
-stall "$(iso_ago 900)" ""; owned_by KubeadmControlPlane; reset
-if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a stalled control plane must not converge"; fi
-[ ! -e "$state/deleted" ] || fail "a KCP-owned Machine was deleted"
-[ "$(grep -c 'not a MachineSet' "$work/stderr")" = 1 ] || fail "the KCP-owned warning must print exactly once"
+# A Machine whose HCloudMachine carries a providerID has a server: never deleted,
+# however old, whether worker or control plane.
+stall plat-d "$(iso_ago 900)" "hcloud://9"; machine_obj plat-d MachineSet; reset_worker
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a worker Machine with a server must not converge here"; fi
+[ ! -e "$state/deleted" ] || fail "a worker Machine with a server was deleted"
+
+stall cp-d "$(iso_ago 900)" "hcloud://10"; machine_obj cp-d KubeadmControlPlane; reset_cp
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a CP Machine with a server must not converge here"; fi
+[ ! -e "$state/deleted" ] || fail "a CP Machine with a server was deleted"
+
+# Defense in depth: even if the HCloudMachine read had an empty providerID, a
+# Machine that already carries spec.providerID, status.nodeRef, or a
+# deletionTimestamp is never deleted.
+stall cp-d "$(iso_ago 900)" ""; machine_obj cp-d KubeadmControlPlane "" '"providerID":"hcloud://11"' ""; reset_cp
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a CP Machine with spec.providerID must not converge here"; fi
+[ ! -e "$state/deleted" ] || fail "a CP Machine with spec.providerID was deleted"
+
+stall cp-d "$(iso_ago 900)" ""; machine_obj cp-d KubeadmControlPlane "" "" '"nodeRef":{"name":"cp-d"}'; reset_cp
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "a CP Machine with nodeRef must not converge here"; fi
+[ ! -e "$state/deleted" ] || fail "a CP Machine with nodeRef was deleted"
+
+stall cp-d "$(iso_ago 900)" ""; machine_obj cp-d KubeadmControlPlane '"deletionTimestamp":"2026-11-26T14:16:57Z"' "" ""; reset_cp
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "an already-deleting CP Machine must not converge here"; fi
+[ ! -e "$state/deleted" ] || fail "an already-deleting CP Machine was deleted again"
+
+# A Machine owned by neither MachineSet nor KubeadmControlPlane is reported once
+# and never deleted.
+stall plat-d "$(iso_ago 900)" ""; machine_obj plat-d Cluster; reset_worker
+if run env TIMEOUT_SECONDS=3 SERVER_CREATE_RETRY_SECONDS=300; then fail "an unrecognized-owner Machine must not converge"; fi
+[ ! -e "$state/deleted" ] || fail "an unrecognized-owner Machine was deleted"
+[ "$(grep -c 'not a MachineSet or KubeadmControlPlane' "$work/stderr")" = 1 ] || fail "the unrecognized-owner warning must print exactly once"
 
 # A bad interval is refused before any kubectl call.
 if run env SERVER_CREATE_RETRY_SECONDS=0; then fail "a zero retry interval must be refused"; fi

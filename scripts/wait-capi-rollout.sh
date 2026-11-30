@@ -4,9 +4,9 @@
 # staged at different minors; this checks each owner against its own desired
 # version instead of requiring the whole fleet to change at once.
 #
-# While it waits, it also retries a worker Machine that Hetzner refused a server
-# for (see replace_failed_server_creates): without that, a stock-out wedges a
-# rollout surge for good.
+# While it waits, it also retries a Machine (worker or control-plane) that
+# Hetzner refused a server for (see replace_failed_server_creates): without
+# that, a stock-out wedges a rollout surge for good.
 set -euo pipefail
 
 CLUSTER_NAME="${CLUSTER_NAME:-bex}"
@@ -46,47 +46,59 @@ kubectl_get() {
 
 # CAPH never retries a Machine whose Hetzner server was refused
 # (resource_unavailable, a stock-out): its HCloudMachine settles on
-# ServerCreateFailedIrrecoverableError, and the pools' MachineHealthCheck
-# remediation skips it because there is no server to reboot. The surge Machine
-# then holds a MachineDeployment's rollout open until someone deletes it, which
-# is what CAPH's own message asks for; the 2026-11-12 platform roll sat on one
-# for four days. Deleting a Machine that has no server cannot lose a node or
-# release capacity (one that carries a providerID is never touched), so retry it
-# here once the HCloudMachine is SERVER_CREATE_RETRY_SECONDS old. A retry is a new
-# object, which paces the attempts; the condition's own lastTransitionTime cannot
-# serve, because CAPH rewrites it minutes after the failure (9 to 20, observed).
-# Only MachineSet-owned Machines are replaced: a control-plane Machine goes
-# through KubeadmControlPlane remediation (w6/098), so it is reported, once.
+# ServerCreateFailedIrrecoverableError, and MachineHealthCheck's
+# HCloudRemediation only sets RemediationSkipped=True (no OwnerRemediated)
+# because there is no server to reboot. The surge Machine then holds a
+# MachineDeployment or KubeadmControlPlane rollout open until someone deletes
+# it, which is what CAPH's own message asks for (the 2026-11-12 platform roll
+# sat on one for four days; the 2026-11-26 control-plane roll sat on
+# bex-control-plane-dzcs5 past its 8m MHC timeout, w6/191, correcting w6/098).
+# Deleting a Machine that has no server (empty providerID and no nodeRef) cannot
+# lose a node, release capacity, or touch etcd (a server-less CP Machine never
+# booted or joined, so KCP's kcp-cleanup pre-terminate hook has nothing to
+# remove). Retry MachineSet- and KubeadmControlPlane-owned Machines here once
+# the HCloudMachine is SERVER_CREATE_RETRY_SECONDS old. A retry is a new object,
+# which paces the attempts; the condition's own lastTransitionTime cannot serve,
+# because CAPH rewrites it minutes after the failure (9 to 20, observed).
+# A Machine with any other owner is still reported, once, and left alone.
 warned=" "
 replace_failed_server_creates() {
-  local hcms stalled name message owners
+  local hcms stalled name message machine_json skip owners owner_kind
   hcms=$(kubectl_get hcloudmachines -n "$CAPI_NAMESPACE" -o json) || return 0
   stalled=$(jq -r --argjson now "$(date +%s)" --argjson after "$SERVER_CREATE_RETRY_SECONDS" '.items[] |
     ([.status.conditions[]? | select(.reason == "ServerCreateFailedIrrecoverableError")][0]) as $failed |
-    select($failed != null and (.spec.providerID // "") == "" and
+    select($failed != null and (.spec.providerID // "") == "" and (.metadata.deletionTimestamp // "") == "" and
       ($now - (.metadata.creationTimestamp | fromdateiso8601)) >= $after) |
     [([.metadata.ownerReferences[]? | select(.kind == "Machine") | .name][0] // .metadata.name),
      ($failed.message | .[0:240])] | @tsv' <<<"$hcms")
 
   while IFS=$'\t' read -r name message; do
     [ -n "$name" ] || continue
-    owners=$(kubectl_get machine "$name" -n "$CAPI_NAMESPACE" -o json |
-      jq -r '[.metadata.ownerReferences[]? | .kind] | join(",")') || continue
+    machine_json=$(kubectl_get machine "$name" -n "$CAPI_NAMESPACE" -o json) || continue
+    IFS='|' read -r skip owners < <(
+      jq -r '[
+        (if ((.metadata.deletionTimestamp // "") != "" or (.spec.providerID // "") != "" or (.status.nodeRef.name // "") != "") then "skip" else "ok" end),
+        ([.metadata.ownerReferences[]? | .kind] | join(","))
+      ] | join("|")' <<<"$machine_json"
+    )
+    [ "$skip" = "ok" ] || continue
+    owner_kind=""
     case ",$owners," in
-      *,MachineSet,*) ;;
+      *,MachineSet,*) owner_kind="MachineSet" ;;
+      *,KubeadmControlPlane,*) owner_kind="KubeadmControlPlane" ;;
       *)
         case "$warned" in
           *" $name "*) ;;
           *)
             warned="${warned}${name} "
-            echo "warning: Machine $name has no Hetzner server ($message) and is owned by [${owners:-nothing}], not a MachineSet; replace it by hand" >&2
+            echo "warning: Machine $name has no Hetzner server ($message) and is owned by [${owners:-nothing}], not a MachineSet or KubeadmControlPlane; replace it by hand" >&2
             ;;
         esac
         continue
         ;;
     esac
     echo "Hetzner refused a server for Machine $name: $message"
-    echo "deleting Machine $name so its MachineSet retries the creation"
+    echo "deleting Machine $name so its $owner_kind retries the creation"
     kubectl --request-timeout="$KUBECTL_REQUEST_TIMEOUT" delete machine "$name" -n "$CAPI_NAMESPACE" --wait=false \
       || echo "warning: could not delete Machine $name" >&2
   done <<<"$stalled"
