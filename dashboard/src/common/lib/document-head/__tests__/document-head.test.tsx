@@ -1,7 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { act, render, waitFor } from "@testing-library/react";
 import {
-  HeadContent,
   Outlet,
   RouterProvider,
   createMemoryHistory,
@@ -14,9 +13,11 @@ import i18n from "@/i18n/init";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import {
   DASHBOARD_NAME,
+  DashboardHeadContent,
   formatDashboardTitle,
   globalMetadata,
   loadRouteResource,
+  needsPendingDocumentTitle,
   normalizeDashboardOrigin,
   routeResourceTitle,
   titleHead,
@@ -25,7 +26,7 @@ import {
 } from "@/common/lib/document-head";
 import ErrorPage from "@/common/root-route/error-page";
 import NotFoundPage from "@/common/root-route/not-found-page";
-import PendingRouteTitle from "@/common/lib/document-head/pending-route-title";
+import RoutePending from "@/common/root-route/route-pending";
 
 function ready<T>(resource: T) {
   return { state: "ready", resource } as const;
@@ -48,7 +49,7 @@ async function renderSsrHead(title: string, language: "en" | "zh" = "en") {
     return (
       <html lang={language}>
         <head>
-          <HeadContent />
+          <DashboardHeadContent />
         </head>
         <body>
           <Outlet />
@@ -83,7 +84,7 @@ async function renderFallbackSsr(path: "/boom" | "/missing") {
     return (
       <html lang="en">
         <head>
-          <HeadContent />
+          <DashboardHeadContent />
         </head>
         <body>
           <Outlet />
@@ -194,7 +195,7 @@ describe("dashboard title contract", () => {
     function ClientDocument() {
       return (
         <>
-          <HeadContent />
+          <DashboardHeadContent />
           <Outlet />
         </>
       );
@@ -267,7 +268,7 @@ describe("dashboard title contract", () => {
     function ClientDocument() {
       return (
         <>
-          <HeadContent />
+          <DashboardHeadContent />
           <Outlet />
         </>
       );
@@ -302,7 +303,7 @@ describe("dashboard title contract", () => {
       routeTree: rootRoute.addChildren([settingsRoute, slowRoute]),
       history: createMemoryHistory({ initialEntries: ["/settings"] }),
       context: {},
-      defaultPendingComponent: PendingRouteTitle,
+      defaultPendingComponent: RoutePending,
       defaultPendingMs: 0,
       defaultPendingMinMs: 0,
     });
@@ -312,20 +313,231 @@ describe("dashboard title contract", () => {
       expect(document.title).toBe("Settings ・ bex Dashboard"),
     );
 
+    const observedTitles: string[] = [];
+    const observer = new MutationObserver(() => {
+      observedTitles.push(document.title);
+    });
+    observer.observe(document.head, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+
     act(() => {
       navigation = router.navigate({ to: "/billing" });
     });
     await waitFor(() =>
       expect(document.title).toBe("Loading… ・ bex Dashboard"),
     );
+    expect(document.head.querySelectorAll("title")).toHaveLength(1);
 
     await act(async () => {
       resolveLoader(ready({ name: "orders" }));
       await navigation;
     });
+    observer.disconnect();
     await waitFor(() =>
       expect(document.title).toBe("orders ・ Database ・ bex Dashboard"),
     );
+    expect(observedTitles).not.toContain("");
+  });
+
+  it("never leaves document.title empty when navigating to routes with custom pending skeletons (w3/174)", async () => {
+    let resolveOverview!: () => void;
+    let resolveService!: (
+      value: ReturnType<typeof ready<{ name: string }>>,
+    ) => void;
+    let resolveTab!: () => void;
+    function ClientDocument() {
+      return (
+        <>
+          <DashboardHeadContent />
+          <Outlet />
+        </>
+      );
+    }
+    const rootRoute = createRootRoute({
+      component: ClientDocument,
+      head: () => globalMetadata("https://selfhost.test", "en"),
+    });
+    const webhooksRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/webhooks",
+      component: () => <div>webhooks</div>,
+      pendingComponent: () => <div>webhooks skeleton</div>,
+      head: () => translatedTitleHead("webhooks.title"),
+    });
+    const overviewRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/",
+      component: () => <div>overview</div>,
+      pendingComponent: () => <div>overview skeleton</div>,
+      loader: () =>
+        new Promise<void>((resolve) => {
+          resolveOverview = resolve;
+        }),
+      head: () => translatedTitleHead("projects.overviewTitle"),
+    });
+    const serviceRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/services/$serviceId",
+      component: () => <Outlet />,
+      pendingComponent: () => <div>service detail skeleton</div>,
+      pendingMs: 0,
+      loader: () =>
+        new Promise<ReturnType<typeof ready<{ name: string }>>>((resolve) => {
+          resolveService = resolve;
+        }),
+      head: ({ loaderData }) =>
+        titleHead(
+          routeResourceTitle(loaderData, (resource) => [
+            resource.name,
+            "Web Service",
+          ]),
+        ),
+    });
+    const serviceLogsRoute = createRoute({
+      getParentRoute: () => serviceRoute,
+      path: "/logs",
+      component: () => <div>logs</div>,
+      pendingComponent: () => <div>logs skeleton</div>,
+      loader: () =>
+        new Promise<void>((resolve) => {
+          resolveTab = resolve;
+        }),
+      head: () => titleHead("Logs ・ api ・ Web Service ・ bex Dashboard"),
+    });
+    const serviceDeploysRoute = createRoute({
+      getParentRoute: () => serviceRoute,
+      path: "/deploys",
+      component: () => <div>deploys</div>,
+      head: () => titleHead("Events ・ api ・ Web Service ・ bex Dashboard"),
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([
+        webhooksRoute,
+        overviewRoute,
+        serviceRoute.addChildren([serviceDeploysRoute, serviceLogsRoute]),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/webhooks"] }),
+      context: {},
+      defaultPendingComponent: RoutePending,
+      defaultPendingMs: 0,
+      defaultPendingMinMs: 0,
+    });
+
+    render(<RouterProvider router={router} />);
+    await waitFor(() =>
+      expect(document.title).toBe("Webhooks ・ bex Dashboard"),
+    );
+
+    const observedTitles: string[] = [];
+    const observer = new MutationObserver(() => {
+      observedTitles.push(document.title);
+    });
+    observer.observe(document.head, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+
+    // 1. Live route -> live route with custom pendingComponent (/webhooks -> /)
+    let nav!: Promise<void>;
+    act(() => {
+      nav = router.navigate({ to: "/" });
+    });
+    await waitFor(() =>
+      expect(document.title).toBe("Loading… ・ bex Dashboard"),
+    );
+    expect(document.head.querySelectorAll("title")).toHaveLength(1);
+
+    await act(async () => {
+      resolveOverview();
+      await nav;
+    });
+    await waitFor(() =>
+      expect(document.title).toBe("Overview ・ bex Dashboard"),
+    );
+
+    // 2. Live route -> detail route with pendingMs: 0 + custom pendingComponent
+    act(() => {
+      nav = router.navigate({
+        to: "/services/$serviceId/deploys",
+        params: { serviceId: "srv-1" },
+      });
+    });
+    await waitFor(() =>
+      expect(document.title).toBe("Loading… ・ bex Dashboard"),
+    );
+    expect(document.head.querySelectorAll("title")).toHaveLength(1);
+
+    await act(async () => {
+      resolveService(ready({ name: "api" }));
+      await nav;
+    });
+    await waitFor(() =>
+      expect(document.title).toBe(
+        "Events ・ api ・ Web Service ・ bex Dashboard",
+      ),
+    );
+
+    // 3. Nested child navigation keeps the retained parent's title without
+    // flashing "Loading…" or "".
+    act(() => {
+      nav = router.navigate({
+        to: "/services/$serviceId/logs",
+        params: { serviceId: "srv-1" },
+      });
+    });
+    await waitFor(() =>
+      expect(document.title).toBe("api ・ Web Service ・ bex Dashboard"),
+    );
+    expect(document.head.querySelectorAll("title")).toHaveLength(1);
+
+    await act(async () => {
+      resolveTab();
+      await nav;
+    });
+    observer.disconnect();
+    await waitFor(() =>
+      expect(document.title).toBe(
+        "Logs ・ api ・ Web Service ・ bex Dashboard",
+      ),
+    );
+    expect(observedTitles).not.toContain("");
+  });
+
+  it("needsPendingDocumentTitle matches active-prefix pending, titled, error, and not-found states", () => {
+    expect(
+      needsPendingDocumentTitle([
+        { status: "success", meta: [{ charSet: "utf-8" }] },
+        { status: "pending" },
+      ]),
+    ).toBe(true);
+    expect(
+      needsPendingDocumentTitle([
+        { status: "success", meta: [{ charSet: "utf-8" }] },
+        { status: "success", meta: [{ title: "api ・ Web Service" }] },
+        { status: "pending" },
+      ]),
+    ).toBe(false);
+    expect(
+      needsPendingDocumentTitle([
+        { status: "success", _notFound: true, meta: [{ charSet: "utf-8" }] },
+      ]),
+    ).toBe(false);
+    expect(
+      needsPendingDocumentTitle([
+        { status: "success", meta: [{ charSet: "utf-8" }] },
+        { status: "error", meta: [] },
+      ]),
+    ).toBe(false);
+    expect(
+      needsPendingDocumentTitle([
+        { status: "success", meta: [{ charSet: "utf-8" }] },
+        { status: "notFound", meta: [] },
+      ]),
+    ).toBe(false);
   });
 });
 

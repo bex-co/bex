@@ -9,6 +9,7 @@ import {
 } from "@/common/lib/graphql-error";
 
 export { DashboardDocumentTitle } from "./document-title";
+export { DashboardHeadContent } from "./head-content";
 export { getDashboardOrigin } from "./origin";
 export { DASHBOARD_NAME, TITLE_SEPARATOR } from "./constants";
 
@@ -26,6 +27,60 @@ export interface DashboardHead {
 
 export interface DashboardHeadMatch {
   status?: string;
+}
+
+export interface PendingTitleMatch {
+  status?: string;
+  meta?: unknown;
+  _notFound?: unknown;
+  _assetEnd?: number;
+}
+
+function hasMatchTitle(match: PendingTitleMatch): boolean {
+  if (!Array.isArray(match.meta)) return false;
+  return match.meta.some(
+    (tag) =>
+      typeof tag === "object" &&
+      tag !== null &&
+      "title" in tag &&
+      Boolean((tag as { title?: unknown }).title),
+  );
+}
+
+/**
+ * True when the presented match prefix has entered a pending state and no
+ * ancestor match in that prefix supplies a document `<title>`.
+ *
+ * `HeadContent` derives `<title>` strictly from the active prefix's `meta`
+ * (matching TanStack Router's `_getAssetMatches` cutoff). When a client
+ * navigation enters pending state (`offerPending`), the incoming match has
+ * `status: "pending"` and no `meta` yet (its `head()` runs only after loaders
+ * finish), so `HeadContent` removes the outgoing `<title>` before the
+ * destination commits. Routes with a custom `pendingComponent` (every skeleton
+ * and detail layout) never mount `RoutePending`, leaving `document.title === ""`
+ * until the destination lands (w3/174). Rendering the pending title centrally
+ * alongside `HeadContent` closes that gap for every route, while leaving
+ * settled, nested-with-parent-title, error, and not-found matches untouched.
+ */
+export function needsPendingDocumentTitle(
+  matches: readonly PendingTitleMatch[],
+): boolean {
+  let end = matches.length;
+  let hasPending = false;
+  for (let index = 0; index < end; index++) {
+    const match = matches[index];
+    if (hasMatchTitle(match)) return false;
+    if (match._assetEnd !== undefined) {
+      end = Math.min(end, Math.max(index + 1, match._assetEnd));
+      if (match.status === "pending") hasPending = true;
+      continue;
+    }
+    if (match.status !== "success" || match._notFound) {
+      if (match.status === "pending") hasPending = true;
+      break;
+    }
+  }
+  return hasPending;
 }
 
 export type RouteResource<T> =
