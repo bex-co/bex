@@ -43,7 +43,7 @@ import {
   PROJECT_VIEW_TYPES,
 } from "@/features/logs/lib/project-log-views";
 import { freeViewName } from "@/features/logs/lib/view-filters";
-import { useProjects } from "@/features/projects/hooks/use-projects";
+import { useProject } from "@/features/projects/hooks/use-project";
 import { useSavedSearches } from "@/features/projects/hooks/use-saved-searches";
 import { SavedSearchType } from "@/graphql/definitions";
 import { SidebarBrand } from "./sidebar-brand";
@@ -74,9 +74,14 @@ export interface ProjectSidebarProps {
 export function ProjectSidebar({ projectId }: ProjectSidebarProps) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { t } = useTranslations();
-  const { projects } = useProjects();
-  const projectName =
-    projects.find((p) => p.id === projectId)?.name ?? projectId;
+  const { project, loading } = useProject(projectId);
+  // An id the caller can't see gets no nav — the route renders its not-found
+  // or access-denied state, and a sidebar of dead links would contradict it
+  // (w3/172, matching DatabaseSidebar / ServiceSidebar). While the read loads,
+  // keep the nav and draw a skeleton title matching ResourceSidebar so a live
+  // project never flashes empty or its raw prj- id.
+  const showNav = loading || project !== null;
+  const projectName = project?.name ?? (loading ? null : projectId);
   const settingsPath = `/project/${projectId}/settings`;
   const onSettings =
     pathname === settingsPath || pathname.startsWith(`${settingsPath}/`);
@@ -94,6 +99,75 @@ export function ProjectSidebar({ projectId }: ProjectSidebarProps) {
       return params?.environmentId;
     },
   });
+
+  return (
+    <Sidebar collapsible="icon">
+      <SidebarHeader>
+        <SidebarBrand />
+      </SidebarHeader>
+      <SidebarContent>
+        <div className="flex flex-col gap-2 px-2 pt-2 pb-1 group-data-[collapsible=icon]:hidden">
+          {showNav && settingsEnvironmentId ? (
+            <Link
+              to="/project/$projectId/environment/$environmentId"
+              params={{ projectId, environmentId: settingsEnvironmentId }}
+              className="relative flex items-center gap-1 text-xs font-medium text-muted-foreground after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] hover:text-foreground"
+            >
+              <ChevronLeft className="size-3.5" />
+              {t("common.navBackToEnvironment")}
+            </Link>
+          ) : showNav && (onSettings || onObservability) ? (
+            <Link
+              to="/project/$projectId"
+              params={{ projectId }}
+              className="relative flex items-center gap-1 text-xs font-medium text-muted-foreground after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] hover:text-foreground"
+            >
+              <ChevronLeft className="size-3.5" />
+              {t("common.navBackToProject")}
+            </Link>
+          ) : (
+            <Link
+              to="/"
+              className="relative flex items-center gap-1 text-xs font-medium text-muted-foreground after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] hover:text-foreground"
+            >
+              <ChevronLeft className="size-3.5" />
+              {t("common.navBackToDashboard")}
+            </Link>
+          )}
+          {projectName !== null ? (
+            <p className="truncate text-sm font-semibold">{projectName}</p>
+          ) : (
+            <div
+              aria-hidden="true"
+              data-skeleton-region="resource-sidebar-title"
+              className="flex h-5 items-center"
+            >
+              <Skeleton className="h-4 w-32 max-w-full" />
+            </div>
+          )}
+        </div>
+        {showNav ? (
+          <ProjectSidebarNav
+            projectId={projectId}
+            onSettings={onSettings}
+            onObservability={onObservability}
+          />
+        ) : null}
+      </SidebarContent>
+    </Sidebar>
+  );
+}
+
+function ProjectSidebarNav({
+  projectId,
+  onSettings,
+  onObservability,
+}: {
+  projectId: string;
+  onSettings: boolean;
+  onObservability: boolean;
+}) {
+  const { t } = useTranslations();
   const savedSearchId = useRouterState({
     select: (s): string | undefined => {
       const id = (s.location.search as Record<string, unknown>).savedSearchId;
@@ -112,125 +186,87 @@ export function ProjectSidebar({ projectId }: ProjectSidebarProps) {
   );
 
   return (
-    <Sidebar collapsible="icon">
-      <SidebarHeader>
-        <SidebarBrand />
-      </SidebarHeader>
-      <SidebarContent>
-        <div className="flex flex-col gap-2 px-2 pt-2 pb-1 group-data-[collapsible=icon]:hidden">
-          {settingsEnvironmentId ? (
-            <Link
-              to="/project/$projectId/environment/$environmentId"
-              params={{ projectId, environmentId: settingsEnvironmentId }}
-              className="relative flex items-center gap-1 text-xs font-medium text-muted-foreground after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] hover:text-foreground"
-            >
-              <ChevronLeft className="size-3.5" />
-              {t("common.navBackToEnvironment")}
-            </Link>
-          ) : onSettings || onObservability ? (
-            <Link
-              to="/project/$projectId"
-              params={{ projectId }}
-              className="relative flex items-center gap-1 text-xs font-medium text-muted-foreground after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] hover:text-foreground"
-            >
-              <ChevronLeft className="size-3.5" />
-              {t("common.navBackToProject")}
-            </Link>
-          ) : (
-            <Link
-              to="/"
-              className="relative flex items-center gap-1 text-xs font-medium text-muted-foreground after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] hover:text-foreground"
-            >
-              <ChevronLeft className="size-3.5" />
-              {t("common.navBackToDashboard")}
-            </Link>
-          )}
-          <p className="truncate text-sm font-semibold">{projectName}</p>
-        </div>
-        <SidebarGroup>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={!onSettings && !onObservability}
-                  tooltip={t("common.navProjectOverview")}
-                >
-                  <Link to="/project/$projectId" params={{ projectId }}>
-                    <FolderKanban />
-                    <span>{t("common.navProjectOverview")}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-        <SidebarGroup>
-          <SidebarGroupLabel>
-            {t("common.navObservabilityGroup")}
-          </SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {viewsLoading
-                ? // Render's three default views, reserved while the list
-                  // loads (fixed widths: the menu skeleton's random one
-                  // differs between the server and the client).
-                  ["w-28", "w-24", "w-26"].map((width) => (
-                    <SidebarMenuItem key={width}>
-                      <div
-                        data-sidebar="menu-skeleton"
-                        className="flex h-8 items-center gap-2 rounded-md px-2"
-                      >
-                        <Skeleton className="size-4 rounded-md" />
-                        <Skeleton className={`h-4 ${width}`} />
-                      </div>
-                    </SidebarMenuItem>
-                  ))
-                : shownViews.map((view) => (
-                    <SidebarMenuItem key={view.id}>
-                      <SidebarMenuButton
-                        asChild
-                        isActive={onObservability && savedSearchId === view.id}
-                        tooltip={view.name}
-                      >
-                        <ProjectViewLink projectId={projectId} view={view}>
-                          <ViewTypeIcon type={view.type} />
-                          <span>{view.name}</span>
-                        </ProjectViewLink>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  ))}
-              <NewViewItem
-                projectId={projectId}
-                takenNames={views.map((view) => view.name)}
-              />
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-        <SidebarGroup>
-          <SidebarGroupLabel>{t("common.navManageGroup")}</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={onSettings}
-                  tooltip={t("common.navSettings")}
-                >
-                  <Link
-                    to="/project/$projectId/settings"
-                    params={{ projectId }}
-                  >
-                    <Settings />
-                    <span>{t("common.navSettings")}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      </SidebarContent>
-    </Sidebar>
+    <>
+      <SidebarGroup>
+        <SidebarGroupContent>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                asChild
+                isActive={!onSettings && !onObservability}
+                tooltip={t("common.navProjectOverview")}
+              >
+                <Link to="/project/$projectId" params={{ projectId }}>
+                  <FolderKanban />
+                  <span>{t("common.navProjectOverview")}</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
+      <SidebarGroup>
+        <SidebarGroupLabel>
+          {t("common.navObservabilityGroup")}
+        </SidebarGroupLabel>
+        <SidebarGroupContent>
+          <SidebarMenu>
+            {viewsLoading
+              ? // Render's three default views, reserved while the list
+                // loads (fixed widths: the menu skeleton's random one
+                // differs between the server and the client).
+                ["w-28", "w-24", "w-26"].map((width) => (
+                  <SidebarMenuItem key={width}>
+                    <div
+                      data-sidebar="menu-skeleton"
+                      className="flex h-8 items-center gap-2 rounded-md px-2"
+                    >
+                      <Skeleton className="size-4 rounded-md" />
+                      <Skeleton className={`h-4 ${width}`} />
+                    </div>
+                  </SidebarMenuItem>
+                ))
+              : shownViews.map((view) => (
+                  <SidebarMenuItem key={view.id}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={onObservability && savedSearchId === view.id}
+                      tooltip={view.name}
+                    >
+                      <ProjectViewLink projectId={projectId} view={view}>
+                        <ViewTypeIcon type={view.type} />
+                        <span>{view.name}</span>
+                      </ProjectViewLink>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+            <NewViewItem
+              projectId={projectId}
+              takenNames={views.map((view) => view.name)}
+            />
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
+      <SidebarGroup>
+        <SidebarGroupLabel>{t("common.navManageGroup")}</SidebarGroupLabel>
+        <SidebarGroupContent>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                asChild
+                isActive={onSettings}
+                tooltip={t("common.navSettings")}
+              >
+                <Link to="/project/$projectId/settings" params={{ projectId }}>
+                  <Settings />
+                  <span>{t("common.navSettings")}</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
+    </>
   );
 }
 

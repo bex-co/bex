@@ -40,8 +40,23 @@ const databaseState = vi.hoisted(() => ({
   loading: false,
 }));
 
-const projectsState = vi.hoisted(() => ({
-  projects: [{ id: "prj-1", name: "Core Platform" }],
+const projectState = vi.hoisted(() => ({
+  project: {
+    id: "prj-1",
+    name: "Core Platform",
+    ownerId: "tea-1",
+    serviceIds: [],
+    databaseIds: [],
+    keyValueIds: [],
+  } as {
+    id: string;
+    name: string;
+    ownerId: string;
+    serviceIds: string[];
+    databaseIds: string[];
+    keyValueIds: string[];
+  } | null,
+  loading: false,
 }));
 
 vi.mock("@/features/services/hooks/use-server", () => ({
@@ -63,10 +78,11 @@ vi.mock("@/features/databases/hooks/use-database", () => ({
   }),
 }));
 
-vi.mock("@/features/projects/hooks/use-projects", () => ({
-  useProjects: () => ({
-    projects: projectsState.projects,
-    loading: false,
+vi.mock("@/features/projects/hooks/use-project", () => ({
+  useProject: () => ({
+    project: projectState.project,
+    loading: projectState.loading,
+    error: undefined,
   }),
 }));
 
@@ -93,7 +109,15 @@ beforeEach(() => {
     name: "orders-db",
   } as DatabaseDetailView;
   databaseState.loading = false;
-  projectsState.projects = [{ id: "prj-1", name: "Core Platform" }];
+  projectState.project = {
+    id: "prj-1",
+    name: "Core Platform",
+    ownerId: "tea-1",
+    serviceIds: [],
+    databaseIds: [],
+    keyValueIds: [],
+  };
+  projectState.loading = false;
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
 });
 

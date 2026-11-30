@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-router";
 import { SidebarProvider } from "@/common/components/ui/sidebar.tsx";
 import { ProjectSidebar } from "../project-sidebar";
-import type { ProjectView } from "@/features/projects/hooks/use-projects";
+import type { UseProjectResult } from "@/features/projects/hooks/use-project";
 import type { SavedSearch } from "@/features/projects/hooks/use-saved-searches";
 import { SavedSearchType } from "@/graphql/definitions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -21,19 +21,17 @@ import {
   viewerCapabilities,
 } from "@/test/mocks/capabilities";
 
-const projectsState: {
-  projects: ProjectView[];
-  loading: boolean;
-  error: Error | undefined;
-  refetch: () => Promise<unknown>;
-} = {
-  projects: [],
+const projectState: UseProjectResult = {
+  project: null,
   loading: false,
   error: undefined,
-  refetch: vi.fn(async () => undefined),
 };
-vi.mock("@/features/projects/hooks/use-projects", () => ({
-  useProjects: () => projectsState,
+const projectReads = vi.fn();
+vi.mock("@/features/projects/hooks/use-project", () => ({
+  useProject: (projectId: string) => {
+    projectReads(projectId);
+    return projectState;
+  },
 }));
 
 // The project's observability views (w3/m505): Render's three defaults.
@@ -136,6 +134,7 @@ function renderAt(pathname: string) {
 
 beforeEach(() => {
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
+  projectReads.mockClear();
   savedSearchesSpy.mockClear();
   savedSearchesState.loading = false;
   savedSearchesState.views = [
@@ -143,16 +142,16 @@ beforeEach(() => {
     view("svs-req", "Request Logs", SavedSearchType.RequestLogs),
     view("svs-metrics", "Service Metrics", SavedSearchType.Metrics),
   ];
-  projectsState.projects = [
-    {
-      id: "prj-1",
-      name: "storefront",
-      ownerId: "tea-1",
-      serviceIds: [],
-      databaseIds: [],
-      keyValueIds: [],
-    },
-  ];
+  projectState.project = {
+    id: "prj-1",
+    name: "storefront",
+    ownerId: "tea-1",
+    serviceIds: [],
+    databaseIds: [],
+    keyValueIds: [],
+  };
+  projectState.loading = false;
+  projectState.error = undefined;
 });
 
 describe("ProjectSidebar", () => {
@@ -376,4 +375,71 @@ describe("ProjectSidebar", () => {
     await user.click(button);
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
+
+  // w3/172: a dead or inaccessible project's sidebar drops its nav and + New
+  // View so it does not contradict the Page not found / Access denied body,
+  // while keeping the nav up while a live project loads.
+  it("keeps the nav and draws a title skeleton while the project loads (w3/172)", async () => {
+    projectState.project = null;
+    projectState.loading = true;
+    const { container } = renderAt("/project/prj-1");
+
+    expect(
+      await screen.findByRole("link", { name: "Overview" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Observability")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New View" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByText("prj-1")).toBeNull();
+    const titleSlot = container.querySelector(
+      '[data-skeleton-region="resource-sidebar-title"]',
+    );
+    expect(titleSlot).toBeInTheDocument();
+    expect(
+      titleSlot?.querySelector('[data-slot="skeleton"]'),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["a dead project on Overview", "/project/prj-1", undefined],
+    ["a dead project on Settings", "/project/prj-1/settings", undefined],
+    [
+      "a dead project on an Observability view",
+      "/project/prj-1/observability/logs/application",
+      undefined,
+    ],
+    [
+      "a project the caller cannot see",
+      "/project/prj-1",
+      new Error("forbidden"),
+    ],
+  ])(
+    "shows only the Dashboard back link and the id with no nav for %s (w3/172)",
+    async (_label, pathname, error) => {
+      projectState.project = null;
+      projectState.loading = false;
+      projectState.error = error;
+      const { container } = renderAt(pathname);
+
+      const backLink = await screen.findByRole("link", { name: /Dashboard/ });
+      expect(backLink).toHaveAttribute("href", "/");
+      expect(screen.getByText("prj-1")).toBeInTheDocument();
+      expect(
+        container.querySelector(
+          '[data-skeleton-region="resource-sidebar-title"]',
+        ),
+      ).toBeNull();
+      expect(screen.queryByRole("link", { name: "Overview" })).toBeNull();
+      expect(screen.queryByText("Observability")).toBeNull();
+      expect(screen.queryByRole("button", { name: "New View" })).toBeNull();
+      expect(screen.queryByText("Manage")).toBeNull();
+      expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+      const content = container.querySelector(
+        '[data-slot="sidebar-content"]',
+      ) as HTMLElement;
+      expect(within(content).getAllByRole("link")).toHaveLength(1);
+      expect(projectReads).toHaveBeenCalledWith("prj-1");
+      expect(savedSearchesSpy).not.toHaveBeenCalled();
+    },
+  );
 });
