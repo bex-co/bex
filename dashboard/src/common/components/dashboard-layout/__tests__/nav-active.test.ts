@@ -5,6 +5,8 @@ describe("isNavItemActive", () => {
   describe('the "Projects" item (to: "/")', () => {
     it.each([
       "/",
+      "/new",
+      "/new/",
       "/project/prj-1",
       "/services/eden-cms-v2",
       "/services/new",

@@ -105,11 +105,10 @@ const RENDER_CREATE_SLUGS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Where Render's `/new` chooser ("Create a new Service") lands. bex has no
- * chooser page of its own yet (w3/154), so it opens the Web Service create
- * page, whose type switcher lists every type.
+ * Where Render's `/new` chooser ("Create a new Service") and unknown create
+ * slugs land (`routes/new.index.tsx`, w3/154).
  */
-export const RENDER_NEW_LANDING = "/web/new";
+export const RENDER_NEW_LANDING = "/new";
 
 /** The create page one of Render's create slugs names, if it is one. */
 export function renderCreateSlugPage(
@@ -127,7 +126,7 @@ export function renderCreateSlugLanding(slug: string | undefined): string {
  * Where Render's `/select-repo` repository picker lands (w3/148): bex's
  * repository choice lives on each create form, so `?type=` opens the matching
  * create page (`?type=blueprint` → `/blueprint/new`, `?type=web` → `/web/new`,
- * …), and an absent or unknown type opens `RENDER_NEW_LANDING` (`/web/new`).
+ * …), and an absent or unknown type opens `RENDER_NEW_LANDING` (`/new`).
  */
 export function selectRepoLanding(type: string | undefined): string {
   return renderCreateSlugLanding(type);
@@ -147,9 +146,9 @@ const PROJECT_SCOPED_CREATE_PAGES = new Set<string>([
 /**
  * Where Render's project-scoped create URL `/project/<id>/<slug>/new` lands
  * (w3/148): the slug's create page with `?projectId=<id>` when that form
- * chooses a project (the five service types, Postgres and Key Value, and any
- * unknown slug on `/web/new`), or the page as-is when it has no project
- * picker (`/blueprint/new`, `/new/env-group`).
+ * chooses a project (the five service types, Postgres and Key Value), or the
+ * page as-is when it has no project picker (`/blueprint/new`, `/new/env-group`,
+ * and any unknown slug on `/new`, matching Render's `Ez` loader).
  */
 export function projectCreatePath(slug: string, projectId: string): string {
   const page = renderCreateSlugLanding(slug);

@@ -130,7 +130,7 @@ The New row and its menu, the create URLs, the chooser and the New Environment G
 - **No Workflow** (a non-goal), and Sandbox Group is in every workspace's menu, where Render's is behind its `sandboxes` flag.
 - **Sandbox Group** opens bex's New Sandbox Group dialog on the Overview with the environment chosen (Render's page is w3/156).
 - **Slugs keep the environment.** `…/postgres/new` opens Postgres in the environment and an unknown slug the environment's chooser, where Render leaves the environment for both; `…/new/<type>`, a pattern with no page on Render, opens that type's ([w1/183](../../.pm/w1/183.md)). An environment the project does not have lands on the project's page.
-- **The chooser is only inside an environment**: `/new` still opens New Web Service (w3/154). Its links read as the create pages' headings (`New Background Worker`, `New Key Value`; Render's `New Worker`, `New Key Value Instance`; w1/183).
+- **The chooser** serves both `/new` (`routes/new.index.tsx`, w3/154) and `/project/<id>/environment/<envId>/new`. Its links read as the create pages' headings (`New Background Worker`, `New Key Value`; Render's `New Worker`, `New Key Value Instance`; w1/183).
 - **The paywall** counts the workspace's listed services against Hobby's 25 (ADR030), names bex's Pro plan, and its Learn more opens bex's pricing page.
 - **Env groups.** The page keeps bex's Generate, `.env` import and row editors. A service's Environment page keeps its quick-create dialog, which links the new group to that service; the list and the environment settings page use the page. A `?new=env-group` link to the list (w3/m705) redirects to it.
 

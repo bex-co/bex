@@ -13,6 +13,9 @@ export function isNavItemActive(pathname: string, to: string): boolean {
   if (to === "/") {
     return (
       pathname === "/" ||
+      // Render's `/new` service-type chooser (w3/154).
+      pathname === "/new" ||
+      pathname === "/new/" ||
       // The create pages the Overview's New menu opens, at Render's URLs.
       currentCreateType(pathname) !== null ||
       PROJECTS_PREFIXES.some((p) => pathname.startsWith(p))

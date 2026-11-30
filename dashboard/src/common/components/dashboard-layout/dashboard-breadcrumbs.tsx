@@ -839,6 +839,12 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     icon: FolderKanban,
   },
   {
+    // Render's `/new` service-type chooser (w3/154): initial breadcrumb "New Service".
+    match: (path) => path === "/new" || path === "/new/",
+    labelKey: "services.createTitle",
+    icon: Plus,
+  },
+  {
     match: (path) => path.startsWith("/new/workspace"),
     labelKey: "workspaces.newTitle",
     icon: Plus,

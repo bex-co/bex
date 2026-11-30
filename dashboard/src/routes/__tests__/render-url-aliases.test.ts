@@ -70,6 +70,7 @@ const ALIASES: Array<[string, AnyRoute]> = [
 ];
 
 const LITERALS = [
+  "/new/",
   "/new/database",
   "/new/redis",
   "/new/env-group",
@@ -159,20 +160,20 @@ describe("Render's resource and create URLs (w3/m705)", () => {
       "/organization/org-x/new/workspace",
       "/org/org-x/workspaces?new=workspace",
     ],
-    // Create: Render's `/new`, its slug table on `/<slug>/new`, and
-    // `/new/<slug>` read through the same table.
-    ["/new", "/web/new"],
+    // Create: Render's `/new` chooser, its slug table on `/<slug>/new`, and
+    // `/new/<slug>` read through the same table (w3/m705, w3/154).
+    ["/new", "/new"],
     ["/new/WEB?x=1", "/web/new?x=1"],
     ["/new/postgresql", "/new/database"],
     ["/new/kv", "/new/redis"],
     ["/new/blueprints", "/blueprint/new"],
     ["/new/team", "/new/workspace"],
-    ["/new/nope", "/web/new"],
+    ["/new/nope", "/new"],
     ["/new/database", "/new/database"],
     ["/postgres/new?x=1#h", "/new/database?x=1#h"],
     ["/background-worker/new", "/worker/new"],
     ["/kv/new", "/new/redis"],
-    ["/blueprints-nope/new", "/web/new"],
+    ["/blueprints-nope/new", "/new"],
     ["/web/new", "/web/new"],
     // Render's older team scheme opens what /w/ opens.
     ["/t/tea-x/settings?a=1#b", "/w/tea-x/settings?a=1#b"],
@@ -211,8 +212,8 @@ describe("Render's resource and create URLs (w3/m705)", () => {
       "/build-sources/bds-x/builds?build=bld-y",
       "/build-sources/bds-x/builds/bld-y",
     ],
-    // Render's repository picker and project-scoped create URLs (w3/148).
-    ["/select-repo", "/web/new"],
+    // Render's repository picker and project-scoped create URLs (w3/148, w3/154).
+    ["/select-repo", "/new"],
     [
       "/select-repo?type=blueprint&repo=https%3A%2F%2Fgithub.com%2Fa%2Fb",
       "/blueprint/new?type=blueprint&repo=https%3A%2F%2Fgithub.com%2Fa%2Fb",
@@ -221,7 +222,7 @@ describe("Render's resource and create URLs (w3/m705)", () => {
     ["/select-repo?type=static", "/static/new?type=static"],
     ["/select-repo?type=cron", "/cron/new?type=cron"],
     ["/select-repo?type=pserv", "/pserv/new?type=pserv"],
-    ["/select-repo?type=workflow&ref=1", "/web/new?type=workflow&ref=1"],
+    ["/select-repo?type=workflow&ref=1", "/new?type=workflow&ref=1"],
     [
       "/project/prj-1/environment/evm-2/select-repo?type=web&ref=docs#h",
       "/project/prj-1/environment/evm-2/web/new?type=web&ref=docs#h",
@@ -251,7 +252,7 @@ describe("Render's resource and create URLs (w3/m705)", () => {
     ["/project/prj-1/kv/new", "/new/redis?projectId=prj-1"],
     ["/project/prj-1/blueprint/new?ref=1", "/blueprint/new?ref=1"],
     ["/project/prj-1/env-group/new", "/new/env-group"],
-    ["/project/prj-1/bogus/new?ref=1", "/web/new?projectId=prj-1&ref=1"],
+    ["/project/prj-1/bogus/new?ref=1", "/new?ref=1"],
     [
       "/project/prj-1/new/database?ref=docs#h",
       "/new/database?projectId=prj-1&ref=docs#h",

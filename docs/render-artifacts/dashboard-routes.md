@@ -256,7 +256,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/login/sso-next` | — | non-goal | DO_NOT_DO: SSO / SAML (ADR018 § Identity, workspaces & account: SSO / SAML · SCIM (—)) |
 | `/network-access` | `network-access.$` → `/workspace/settings#inbound-ip-rules` | partial | w3/m705: Render's page holds one panel, Inbound IP Restrictions, which is bex's Inbound IP Rules card; a page of its own under a Networking group: `w3/155` |
 | `/networking/*` | — | gap | Render's private links have no disposition yet: `w7/071` |
-| `/new` | `new.$` → `/web/new` | partial | w3/m705: New Web Service, whose type switcher lists every type; Render's "Create a new Service" chooser page: `w3/154` |
+| `/new` | `/new` | matched | `routes/new.index.tsx` (`ServiceChooserPage`, w3/154): Render's "Create a new Service" chooser (`NewResource` → `yz` in Render's bundle), listing the seven `CREATE_TYPE_ITEMS` plus Sandbox Group (Beta), each opening its create page |
 | `/new/:param` | `new.$` → the slug's create page | matched | w3/m705: Render's create slug table read case-insensitively (`newPathLanding`), `team` → `/new/workspace`, anything else → `/new`'s landing; on Render a breadcrumb pattern of the New Service page, whose slug route is `/:param/new` |
 | `/new/database` | `/new/database` | matched | `routes/new.database.tsx` (2026-11-22) |
 | `/new/env-group` | `/new/env-group` | matched | `routes/new.env-group.tsx` (w1/m684) |
@@ -373,7 +373,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/sandbox-group/:param/snapshots/:param` | `sandbox-group.$` → `…/snapshots?snapshot=<snp-id>` | matched | w3/m705: the snapshot's drawer |
 | `/sandbox-group/new` | `sandbox-group.$` → `/?new=sandbox-group`, the create dialog | partial | w3/m705: the dialog bex's New menu opens; Render's New Sandbox Group page: `w3/156` |
 | `/select-plan` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
-| `/select-repo` | `select-repo` → the `?type=` create page (or `/web/new`) | matched | `selectRepoLanding` (w3/148): bex's repository picker lives on each create form, so `?type=blueprint` opens `/blueprint/new`, a service type opens its create page and an absent or unknown type opens `/web/new`, query and hash kept |
+| `/select-repo` | `select-repo` → the `?type=` create page (or `/new`) | matched | `selectRepoLanding` (w3/148, w3/154): bex's repository picker lives on each create form, so `?type=blueprint` opens `/blueprint/new`, a service type opens its create page and an absent or unknown type opens `/new`, query and hash kept |
 | `/services` | `/services` → bex's home page | matched | `routes/services.index.tsx` draws the overview (`HomePage`) with the URL kept, as Render's `/services` route does (w3/146) |
 | `/settings` | `/settings` | matched | w1/m45 |
 | `/settings/spend-limit` | `settings_.spend-limit` → `/workspace/settings#build-pipeline` | matched | w3/m705: Render's `AccountSpendLimitRedirect` sends a team's owner to its workspace settings' `#build-pipeline` |

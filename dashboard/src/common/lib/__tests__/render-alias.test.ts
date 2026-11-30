@@ -223,6 +223,10 @@ describe("newPathLanding", () => {
     expect(newPathLanding("WEB")).toBe("/web/new");
   });
 
+  it("lands /new on Render's service-type chooser (w3/154)", () => {
+    expect(RENDER_NEW_LANDING).toBe("/new");
+  });
+
   it("sends /new and an unknown slug to the /new landing", () => {
     expect(newPathLanding(undefined)).toBe(RENDER_NEW_LANDING);
     expect(newPathLanding("nope")).toBe(RENDER_NEW_LANDING);

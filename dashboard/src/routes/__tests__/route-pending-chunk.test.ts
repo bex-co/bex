@@ -54,9 +54,12 @@ import { Route as BuildSourceServicesRoute } from "../build-sources_.$buildSourc
 import { Route as BuildSourceEnvironmentRoute } from "../build-sources_.$buildSourceId.environment";
 import { Route as BuildSourceSettingsRoute } from "../build-sources_.$buildSourceId.settings";
 import { InvoiceViewPageSkeleton } from "@/features/usage/components/invoice-view-skeleton";
+import { ServiceChooserPageSkeleton } from "@/features/environments/components/service-chooser-skeleton";
 import { Route as InvoiceViewRoute } from "../i.$invoiceId.view.$";
 import { Route as UsageViewRoute } from "../usage_.$invoiceId.view.$";
 import { Route as PendingInvoiceViewRoute } from "../pending-invoice.$month.$year.view.$";
+import { Route as NewIndexRoute } from "../new.index";
+import { Route as EnvNewIndexRoute } from "../project.$projectId_.environment.$environmentId.new.index";
 
 /**
  * Where a route's `pendingComponent` lands when the router plugin code-splits
@@ -174,6 +177,13 @@ describe("route pending components and code splitting (w3/066)", () => {
       "/pending-invoice/$month/$year/view/$",
       PendingInvoiceViewRoute,
       InvoiceViewPageSkeleton,
+    ],
+    // w3/154, w1/m684: the service-type chooser's skeleton lives in a skeleton-only module.
+    ["/new/", NewIndexRoute, ServiceChooserPageSkeleton],
+    [
+      "/project/$projectId/environment/$environmentId/new/",
+      EnvNewIndexRoute,
+      ServiceChooserPageSkeleton,
     ],
   ] as const)(
     "%s keeps its skeleton out of the page's lazy chunk",

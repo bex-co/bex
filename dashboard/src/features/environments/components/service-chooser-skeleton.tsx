@@ -12,17 +12,18 @@ import {
 import { cn } from "@/common/lib/utils/utils";
 
 /**
- * The service-type chooser while its environment loads (w1/m684): the ready
- * page's heading, and each card at its ready box, its own words reserved so
- * it wraps as it will in this language. It lives apart from the page, which
- * stays in its lazy chunk (w3/066).
+ * The service-type chooser while its route loads (`/new` in w3/154, and
+ * `/project/<id>/environment/<envId>/new` in w1/m684): the ready page's
+ * heading, and each card at its ready box, its own words reserved so it wraps
+ * as it will in this language. It lives apart from the page, which stays in
+ * its lazy chunk (w3/066).
  */
 export function ServiceChooserPageSkeleton() {
   const { t } = useTranslations();
   return (
     <PageFrame
       width="wide"
-      pending="environment-new-service"
+      pending="service-chooser"
       header={
         <PageHeader
           title={t("environments.chooserTitle", {

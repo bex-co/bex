@@ -17,6 +17,7 @@ import { Route as ServicesIndexRoute } from "@/routes/services.index";
 import { Route as SplatRoute } from "@/routes/$";
 import { Route as NewKeyValueRoute } from "@/routes/new.redis";
 import { Route as NewDatabaseRoute } from "@/routes/new.database";
+import { Route as NewServiceChooserRoute } from "@/routes/new.index";
 import { Route as NewWorkspaceRoute } from "@/routes/new.workspace";
 import { Route as NotificationsRoute } from "@/routes/notifications";
 import { Route as ProjectRoute } from "@/routes/project.$projectId";
@@ -168,6 +169,13 @@ const staticRouteCases: Array<
     { search: { new: "sandbox-group" } },
     "New Sandbox Group",
     "新建沙箱组",
+  ],
+  [
+    "service-type chooser (/new)",
+    NewServiceChooserRoute,
+    { search: {} },
+    "Add new service",
+    "添加新服务",
   ],
   [
     "new Postgres",

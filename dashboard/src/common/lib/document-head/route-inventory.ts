@@ -78,6 +78,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "keyvalue.$keyValueId.metrics.tsx",
     "new.database.tsx",
     "new.env-group.tsx",
+    "new.index.tsx",
     "new.redis.tsx",
     "new.workspace.tsx",
     "notifications.tsx",

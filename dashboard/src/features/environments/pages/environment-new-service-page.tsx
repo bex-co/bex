@@ -9,26 +9,27 @@ import {
   PLACEHOLDER_SENTINEL,
   aroundPlaceholder,
 } from "@/common/lib/i18n-placeholder";
-import { environmentCreateLink } from "@/features/environments/lib/environment-create-links";
 import {
   CHOOSER_CARDS,
   CHOOSER_CLASS,
+  chooserCardLink,
 } from "@/features/environments/lib/service-chooser";
 import type { EnvironmentScope } from "@/features/environments/lib/environment-path";
 
 /**
- * Render's service-type chooser inside an environment,
- * `/project/<id>/environment/<envId>/new` (w1/m684), where an empty
- * environment's Create new service leads: "Create a new Service" over a card
- * per type, each with Render's description and a link to its create page in
- * this environment. The heading names the type the pointer is on.
+ * Render's service-type chooser (`NewResource` in Render's bundle), shared by
+ * `/new` (w3/154) and `/project/<id>/environment/<envId>/new` (w1/m684):
+ * "Create a new Service" over a card per type, each with Render's description
+ * and a link to its create page (in the environment when `scope` is set, else
+ * workspace-wide). The heading names the type under the pointer or focus.
  */
-export function EnvironmentNewServicePage() {
+export function ServiceChooserPage({
+  scope = null,
+}: {
+  scope?: EnvironmentScope | null;
+}) {
   const { t } = useTranslations();
-  const scope = useParams({
-    from: "/project/$projectId_/environment/$environmentId/new/",
-  }) satisfies EnvironmentScope;
-  const [hovered, setHovered] = useState<string | null>(null);
+  const [highlighted, setHighlighted] = useState<string | null>(null);
   const [before, after] = aroundPlaceholder(
     t("environments.chooserTitle", { type: PLACEHOLDER_SENTINEL }),
   );
@@ -41,8 +42,8 @@ export function EnvironmentNewServicePage() {
           title={
             <>
               {before}
-              {hovered ? (
-                <span className="text-primary">{hovered}</span>
+              {highlighted ? (
+                <span className="text-primary">{highlighted}</span>
               ) : (
                 <span className="text-muted-foreground underline decoration-dashed underline-offset-4">
                   {t("environments.chooserTypeService")}
@@ -55,12 +56,21 @@ export function EnvironmentNewServicePage() {
         />
       }
     >
-      <ul className={CHOOSER_CLASS.grid} onMouseLeave={() => setHovered(null)}>
+      <ul
+        className={CHOOSER_CLASS.grid}
+        onMouseLeave={() => setHighlighted(null)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setHighlighted(null);
+          }
+        }}
+      >
         {CHOOSER_CARDS.map(({ kind, icon: Icon, typeKey, buttonKey, beta }) => (
           <li
             key={kind}
             className="flex"
-            onMouseEnter={() => setHovered(t(typeKey))}
+            onMouseEnter={() => setHighlighted(t(typeKey))}
+            onFocus={() => setHighlighted(t(typeKey))}
           >
             <div className={CHOOSER_CLASS.card}>
               <div className="space-y-3">
@@ -78,7 +88,7 @@ export function EnvironmentNewServicePage() {
                 </p>
               </div>
               <Link
-                {...environmentCreateLink(kind, scope)}
+                {...chooserCardLink(kind, scope)}
                 className={cn(
                   CHOOSER_CLASS.link,
                   "text-primary hover:underline",
@@ -93,4 +103,17 @@ export function EnvironmentNewServicePage() {
       </ul>
     </PageFrame>
   );
+}
+
+/** Workspace-wide `/new` service-type chooser (w3/154). */
+export function NewServiceChooserPage() {
+  return <ServiceChooserPage scope={null} />;
+}
+
+/** Environment-scoped `/project/<id>/environment/<envId>/new` chooser (w1/m684). */
+export function EnvironmentNewServicePage() {
+  const scope = useParams({
+    from: "/project/$projectId_/environment/$environmentId/new/",
+  }) satisfies EnvironmentScope;
+  return <ServiceChooserPage scope={scope} />;
 }

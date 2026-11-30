@@ -880,7 +880,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner:
       "routes/project.$projectId_.environment.$environmentId.new.index.tsx",
-    shape: "environment-new-service",
+    shape: "service-chooser",
     regions: ["page-header", "type-cards"],
   },
   "/project/$projectId/environment/$environmentId/$serviceTypeSlug/new": {
@@ -1245,6 +1245,12 @@ export const ROUTE_SKELETON_MANIFEST = {
     owner: "routes/organization.$.tsx",
     to: "/w/$",
     reason: "data-dependent redirect",
+  },
+  "/new/": {
+    kind: "render",
+    owner: "routes/new.index.tsx",
+    shape: "service-chooser",
+    regions: ["page-header", "type-cards"],
   },
   "/new/$": {
     kind: "redirect",

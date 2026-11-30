@@ -97,7 +97,7 @@ describe("Render's dashboard URLs bex serves (dashboard-routes.md)", () => {
     ["/env-group/evg-x", "/env-group/$"],
     ["/env-groups/new", "/env-groups_/new"],
     ["/env-groups/evg-x", "/env-groups_/$groupId"],
-    ["/new", "/new/$"],
+    ["/new", "/new/"],
     ["/new/web", "/new/$"],
     ["/new/database", "/new/database"],
     ["/new/env-group", "/new/env-group"],
