@@ -2,9 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { Route, ServiceMetricsPage } from "../services.$serviceId.metrics";
 import {
-  CLEARED_RANGE_SEARCH,
-  type RangeSearch,
-} from "@/features/metrics/lib/range";
+  CLEARED_SERVICE_METRICS_SEARCH,
+  type ServiceMetricsSearch,
+} from "@/features/metrics/lib/metrics-search";
 import type { ServiceView } from "@/features/services/types";
 import type { UseServerResult } from "@/features/services/hooks/use-server";
 import { useServiceEvents } from "@/features/events/hooks/use-service-events";
@@ -115,7 +115,7 @@ describe("ServiceMetricsPage per role (w9/m621)", () => {
 describe("metrics range search contract (w6/065)", () => {
   const validate = Route.options.validateSearch as (
     search: Record<string, unknown>,
-  ) => RangeSearch;
+  ) => ServiceMetricsSearch;
 
   it("round-trips a picked preset and a valid custom window through the URL", () => {
     expect(validate({ range: "30d" })).toEqual({ range: "30d" });
@@ -133,14 +133,17 @@ describe("metrics range search contract (w6/065)", () => {
   });
 
   it("rejects malformed values so the 12h default still applies", () => {
-    // Render's `t` comes back too, as a tombstone (w3/m707).
-    const cleared = { ...CLEARED_RANGE_SEARCH, t: undefined };
-    expect(validate({})).toStrictEqual(cleared);
-    expect(validate({ range: "6h" })).toStrictEqual(cleared); // retired id
-    expect(validate({ range: "custom" })).toStrictEqual(cleared); // no bounds
-    // The Logs page's `r` Render alias is deliberately not honored here:
-    // Render's Metrics names its window `t`.
-    expect(validate({ r: "1h" })).toStrictEqual(cleared);
+    expect(validate({})).toStrictEqual(CLEARED_SERVICE_METRICS_SEARCH);
+    expect(validate({ range: "6h" })).toStrictEqual(
+      CLEARED_SERVICE_METRICS_SEARCH,
+    ); // retired id
+    expect(validate({ range: "custom" })).toStrictEqual(
+      CLEARED_SERVICE_METRICS_SEARCH,
+    ); // no bounds
+    // The Logs page's `r` Render range alias is deliberately not honored as a
+    // time range here: Render's Metrics uses `t` for time and `r` for request
+    // aggregation (`status_code`, `method`, `host`).
+    expect(validate({ r: "1h" })).toStrictEqual(CLEARED_SERVICE_METRICS_SEARCH);
   });
 });
 

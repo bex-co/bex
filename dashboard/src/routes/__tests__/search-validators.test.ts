@@ -34,6 +34,7 @@ import { Route as SandboxGroupImagesRoute } from "../sandbox-groups_.$sandboxGro
 import { Route as SandboxGroupSnapshotsRoute } from "../sandbox-groups_.$sandboxGroupId.snapshots";
 import { Route as SettingsRoute } from "../settings";
 import { Route as StaticDeployRoute } from "../static.$serviceId.deploys.$deployId";
+import { Route as StaticMetricsRoute } from "../static.$serviceId.metrics";
 import { Route as WorkspaceSettingsRoute } from "../workspace.settings";
 
 // The router builds a match's search as {...raw, ...validated}, so a validator
@@ -49,8 +50,23 @@ const NO_RANGE = {
   rangeStart: undefined,
   rangeEnd: undefined,
 };
-// A Metrics page's keys: the range, and Render's `t` as a tombstone (w3/m707).
+// A datastore Metrics page's keys: the range, and Render's `t` as a tombstone (w3/m707).
 const NO_METRICS_RANGE = { ...NO_RANGE, t: undefined };
+// A service/static Metrics page's keys: range + Render's short filter keys (w3/161).
+const NO_SERVICE_METRICS_SEARCH = {
+  ...NO_METRICS_RANGE,
+  i: undefined,
+  u: undefined,
+  a: undefined,
+  r: undefined,
+  l: undefined,
+  s: undefined,
+  h: undefined,
+  p: undefined,
+  ares: undefined,
+  rres: undefined,
+  m: undefined,
+};
 // The datastore Logs tab's own keys (w4/228, w5/m139): range + text +
 // instance + level, and View in context's marked line (w3/m528).
 const NO_DATASTORE_LOG_FILTERS = {
@@ -328,7 +344,7 @@ describe.each([
     "/services/$serviceId/metrics",
     ServiceMetricsRoute,
     { range: "1h", rangeStart: "2026-10-01T00:00:00Z" },
-    { ...NO_METRICS_RANGE, range: "1h" },
+    { ...NO_SERVICE_METRICS_SEARCH, range: "1h" },
   ],
   // Render's Metrics `t` (w3/m707): a preset, or the `<startMs>,<endMs>`
   // window its Instance failed card links; bex's own range wins.
@@ -336,14 +352,14 @@ describe.each([
     "/services/$serviceId/metrics",
     ServiceMetricsRoute,
     { t: "7d" },
-    { ...NO_METRICS_RANGE, range: "7d" },
+    { ...NO_SERVICE_METRICS_SEARCH, range: "7d" },
   ],
   [
     "/services/$serviceId/metrics",
     ServiceMetricsRoute,
     { t: "1764237600000,1764241200000" },
     {
-      ...NO_METRICS_RANGE,
+      ...NO_SERVICE_METRICS_SEARCH,
       range: "custom",
       rangeStart: "2025-11-27T10:00:00.000Z",
       rangeEnd: "2025-11-27T11:00:00.000Z",
@@ -353,13 +369,75 @@ describe.each([
     "/services/$serviceId/metrics",
     ServiceMetricsRoute,
     { range: "4h", t: "7d" },
-    { ...NO_METRICS_RANGE, range: "4h" },
+    { ...NO_SERVICE_METRICS_SEARCH, range: "4h" },
   ],
   [
     "/services/$serviceId/metrics",
     ServiceMetricsRoute,
     { t: "forever" },
-    NO_METRICS_RANGE,
+    NO_SERVICE_METRICS_SEARCH,
+  ],
+  // Render's Metrics filter keys beyond its window (w3/161): i, u, a, r, l, s, h, p
+  // plus tombstoned ares, rres, m; numeric s (TanStack Router JSON-parses ?s=404).
+  [
+    "/services/$serviceId/metrics",
+    ServiceMetricsRoute,
+    {
+      i: "my-app-abcde",
+      u: "TOTAL",
+      a: "AVG",
+      r: "STATUS_CODE",
+      l: "P99",
+      s: 404,
+      h: "API.Example.com",
+      p: "/health",
+      ares: 60,
+      rres: 60,
+      m: "cpu",
+    },
+    {
+      ...NO_SERVICE_METRICS_SEARCH,
+      i: "my-app-abcde",
+      u: "total",
+      a: "avg",
+      r: "status_code",
+      l: "p99",
+      s: "404",
+      h: "api.example.com",
+      p: "/health",
+    },
+  ],
+  [
+    "/services/$serviceId/metrics",
+    ServiceMetricsRoute,
+    {
+      i: "my-app-",
+      u: "bogus",
+      a: "sum",
+      r: "1h",
+      l: "p95",
+      s: "999",
+      h: " ",
+      p: "/*".repeat(9),
+      ares: "60",
+      rres: "60",
+      m: "cpu",
+    },
+    NO_SERVICE_METRICS_SEARCH,
+  ],
+  [
+    "/static/$serviceId/metrics",
+    StaticMetricsRoute,
+    { t: "24h", r: "host", l: "all", s: "5xx", h: "cdn.example.com", p: "/" },
+    {
+      ...NO_SERVICE_METRICS_SEARCH,
+      range: "24h",
+      r: "host",
+      l: "all",
+      s: "5xx",
+      h: "cdn.example.com",
+      p: "/",
+    },
   ],
   // Render's log link (w3/m707): its label filters, search text and a
   // custom window, each read into bex's keys.

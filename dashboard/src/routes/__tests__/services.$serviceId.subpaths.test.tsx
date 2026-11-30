@@ -141,9 +141,28 @@ describe("a service's Render sub-page links (w3/m707)", () => {
     });
   });
 
-  it("opens Render's Metrics t and Events et", async () => {
+  it("opens Render's Metrics t, filter keys, and Events et", async () => {
     expect((await land("/web/srv-a/metrics?t=1h")).search).toMatchObject({
       range: "1h",
+    });
+    expect(
+      (
+        await land(
+          "/web/srv-a/metrics?i=my-app-lqtnn&t=1764237600000,1764241200000&u=total&a=avg&r=status_code&l=p99&s=5xx&h=api.example.com&p=/health",
+        )
+      ).search,
+    ).toMatchObject({
+      range: "custom",
+      rangeStart: "2025-11-27T10:00:00.000Z",
+      rangeEnd: "2025-11-27T11:00:00.000Z",
+      i: "my-app-lqtnn",
+      u: "total",
+      a: "avg",
+      r: "status_code",
+      l: "p99",
+      s: "5xx",
+      h: "api.example.com",
+      p: "/health",
     });
     expect(
       (await land("/web/srv-a/events?et=DeployEnded")).search,

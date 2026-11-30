@@ -44,6 +44,7 @@ import {
   summarizeLimits,
   type LimitSummary,
 } from "@/features/metrics/lib/limit-summary";
+import type { AppAggregateMethod } from "@/features/metrics/lib/metrics-search";
 import { utilizationEmptyReason } from "@/features/metrics/lib/utilization";
 import { MANUAL_SCALING_ANCHOR } from "@/features/services/lib/compute-page";
 
@@ -61,6 +62,15 @@ interface ApplicationMetricsCardProps {
   /** The service's Shell can open (`Boolean(service.sshAddress)`), so Memory
    *  and CPU instance charts offer SSH into instance (w4/717). */
   shellEligible?: boolean;
+  /** Controlled Percentage/Total mode (URL `u`, w3/161); defaults to local state. */
+  percentage?: boolean;
+  onPercentageChange?: (percentage: boolean) => void;
+  /** Controlled replica aggregation (URL `a`, w3/161); defaults to local state. */
+  aggregateMethod?: AppAggregateMethod;
+  onAggregateMethodChange?: (method: AppAggregateMethod) => void;
+  /** Controlled instance filter (URL `i`, w3/161); defaults to local state. */
+  selectedInstances?: string[];
+  onSelectedInstancesChange?: (instances: string[]) => void;
 }
 
 /**
@@ -96,14 +106,29 @@ export function ApplicationMetricsCard({
   runsInstances,
   scalable,
   shellEligible = false,
+  percentage: percentageProp,
+  onPercentageChange,
+  aggregateMethod: aggregateMethodProp,
+  onAggregateMethodChange,
+  selectedInstances: selectedInstancesProp,
+  onSelectedInstancesChange,
 }: ApplicationMetricsCardProps) {
   const { t } = useTranslations();
-  const [percentage, setPercentage] = useState(true); // Render defaults to Percentage
+  const [localPercentage, setLocalPercentage] = useState(true); // Render defaults to Percentage
   // Raw = per-instance series; MIN/MAX/AVG are backend replica aggregates (w5/m89).
-  const [aggregateMethod, setAggregateMethod] = useState<
-    "" | "MIN" | "MAX" | "AVG"
-  >("");
-  const [selectedInstances, setSelectedInstances] = useState<string[]>([]);
+  const [localAggregateMethod, setLocalAggregateMethod] =
+    useState<AppAggregateMethod>("");
+  const [localSelectedInstances, setLocalSelectedInstances] = useState<
+    string[]
+  >([]);
+
+  const percentage = percentageProp ?? localPercentage;
+  const setPercentage = onPercentageChange ?? setLocalPercentage;
+  const aggregateMethod = aggregateMethodProp ?? localAggregateMethod;
+  const setAggregateMethod = onAggregateMethodChange ?? setLocalAggregateMethod;
+  const selectedInstances = selectedInstancesProp ?? localSelectedInstances;
+  const setSelectedInstances =
+    onSelectedInstancesChange ?? setLocalSelectedInstances;
 
   const liveInstances = useMetricsFilterValues(resource, "INSTANCE");
   // Running instances for SSH into instance (w4/717), sharing the Logs tab's
@@ -193,13 +218,16 @@ export function ApplicationMetricsCard({
   const hasSelection = selectedInstances.length > 0;
   const canFilterInstance = instanceChoices.length > 1 || hasSelection;
 
-  const toggleChartInstance = useCallback((instanceId: string) => {
-    setSelectedInstances((cur) =>
-      cur.includes(instanceId)
-        ? cur.filter((id) => id !== instanceId)
-        : [...cur, instanceId],
-    );
-  }, []);
+  const toggleChartInstance = useCallback(
+    (instanceId: string) => {
+      setSelectedInstances(
+        selectedInstances.includes(instanceId)
+          ? selectedInstances.filter((id) => id !== instanceId)
+          : [...selectedInstances, instanceId],
+      );
+    },
+    [selectedInstances, setSelectedInstances],
+  );
 
   // Per-instance chart action menu on Memory and CPU (w4/717, matching
   // Render's `metrics-*.js` `actionsData` on Memory and CPU only).
@@ -347,7 +375,7 @@ export function ApplicationMetricsCard({
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
-        {unavailableInstances.length > 0 ? (
+        {!inventoryRead.loading && unavailableInstances.length > 0 ? (
           <p className="text-xs text-muted-foreground">
             {t("metrics.instancesUnavailable", {
               count: unavailableInstances.length,

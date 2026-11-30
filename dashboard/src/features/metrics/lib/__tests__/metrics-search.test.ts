@@ -1,0 +1,261 @@
+import { describe, expect, it } from "vitest";
+import {
+  CLEARED_SERVICE_METRICS_SEARCH,
+  appAggregateFromSearch,
+  appAggregateToParam,
+  groupByFromSearch,
+  groupByToParam,
+  instanceIdFromParam,
+  instanceParamFor,
+  instancesFromSearch,
+  instancesToParam,
+  mergeServiceMetricsSearch,
+  parseHostParam,
+  parsePathParam,
+  parseServiceMetricsSearch,
+  parseStatusCodeParam,
+  percentageFromSearch,
+  percentileFromSearch,
+  percentileToParam,
+  unitToParam,
+} from "../metrics-search";
+
+describe("parseServiceMetricsSearch (w3/161)", () => {
+  it("returns every owned key undefined for an empty search", () => {
+    expect(parseServiceMetricsSearch({})).toStrictEqual(
+      CLEARED_SERVICE_METRICS_SEARCH,
+    );
+  });
+
+  it("parses Render's full Metrics query string case-insensitively", () => {
+    expect(
+      parseServiceMetricsSearch({
+        t: "1764237600000,1764241200000",
+        i: "my-app-eimng9h5knv8qai2t7b3,my-app-0123456789abcdefghij",
+        u: "TOTAL",
+        a: "AVG",
+        r: "STATUS_CODE",
+        l: "P99",
+        s: "5XX",
+        h: "API.Example.com",
+        p: "/API/v1/*",
+        ares: "60",
+        rres: "60",
+        m: "cpu,memory",
+      }),
+    ).toStrictEqual({
+      range: "custom",
+      rangeStart: "2025-11-27T10:00:00.000Z",
+      rangeEnd: "2025-11-27T11:00:00.000Z",
+      t: undefined,
+      i: "my-app-eimng9h5knv8qai2t7b3,my-app-0123456789abcdefghij",
+      u: "total",
+      a: "avg",
+      r: "status_code",
+      l: "p99",
+      s: "5xx",
+      h: "api.example.com",
+      p: "/API/v1/*",
+      ares: undefined,
+      rres: undefined,
+      m: undefined,
+    });
+  });
+
+  it("treats Render's explicit default values as undefined (omitted)", () => {
+    expect(
+      parseServiceMetricsSearch({
+        u: "PERCENTAGE",
+        a: "NONE",
+        r: "INSTANCE",
+        l: "P90",
+      }),
+    ).toStrictEqual(CLEARED_SERVICE_METRICS_SEARCH);
+  });
+
+  it("accepts a numeric status code parsed by TanStack Router (?s=404)", () => {
+    expect(parseServiceMetricsSearch({ s: 404 })).toStrictEqual({
+      ...CLEARED_SERVICE_METRICS_SEARCH,
+      s: "404",
+    });
+  });
+
+  it("accepts every supported value for a, r, l, and s", () => {
+    for (const a of ["min", "max", "avg"] as const) {
+      expect(parseServiceMetricsSearch({ a }).a).toBe(a);
+    }
+    for (const r of ["status_code", "method", "host"] as const) {
+      expect(parseServiceMetricsSearch({ r }).r).toBe(r);
+    }
+    for (const l of ["all", "p50", "p75", "p99"] as const) {
+      expect(parseServiceMetricsSearch({ l }).l).toBe(l);
+    }
+    for (const s of ["1xx", "2xx", "3xx", "4xx", "5xx", "200", "502"]) {
+      expect(parseServiceMetricsSearch({ s }).s).toBe(s);
+    }
+  });
+
+  it("takes the first valid entry from comma-separated s, h, and p", () => {
+    expect(parseStatusCodeParam("bogus, 4XX, 500")).toBe("4xx");
+    expect(parseHostParam(" , API.Example.com , other.example.com")).toBe(
+      "api.example.com",
+    );
+    expect(parsePathParam(" , /Health , /metrics")).toBe("/Health");
+  });
+
+  it("ignores malformed or unhonourable values without error", () => {
+    expect(
+      parseServiceMetricsSearch({
+        i: " , - , my-app- , ",
+        u: "bytes",
+        a: "sum",
+        r: "1h", // Logs range token, not a Metrics request aggregation
+        l: "p95",
+        s: "999",
+        h: "a".repeat(513),
+        p: "/*".repeat(9), // > 8 wildcards (backend limit)
+        ares: 60,
+        rres: 60,
+        m: "cpu",
+      }),
+    ).toStrictEqual(CLEARED_SERVICE_METRICS_SEARCH);
+
+    expect(
+      parseServiceMetricsSearch({
+        i: true,
+        u: ["total"],
+        a: 1,
+        r: false,
+        l: 99,
+        s: "6xx",
+        h: {},
+        p: "a".repeat(513),
+      }),
+    ).toStrictEqual(CLEARED_SERVICE_METRICS_SEARCH);
+  });
+
+  it("deduplicates and caps i tokens at 32 entries", () => {
+    const many = Array.from({ length: 40 }, (_, idx) => `my-app-inst${idx}`);
+    const parsed = parseServiceMetricsSearch({
+      i: ["my-app-inst0", ...many].join(","),
+    });
+    expect(parsed.i?.split(",")).toHaveLength(32);
+    expect(parsed.i?.split(",")[0]).toBe("my-app-inst0");
+    expect(parsed.i?.split(",")[31]).toBe("my-app-inst31");
+  });
+});
+
+describe("instance id mapping (i param ↔ bex instance ids)", () => {
+  const serviceId = "srv-dc53fer7laqs73bafj10";
+  const suffix = "eimng9h5knv8qai2t7b3";
+  const fullId = `${serviceId}-${suffix}`;
+
+  it("maps Render's <slug>-<suffix>, bex's <serviceId>-<suffix>, and bare <suffix>", () => {
+    expect(instanceIdFromParam(serviceId, `my-cool-app-${suffix}`)).toBe(
+      fullId,
+    );
+    expect(instanceIdFromParam(serviceId, fullId)).toBe(fullId);
+    expect(instanceIdFromParam(serviceId, suffix)).toBe(fullId);
+    // Multi-hyphen legacy id already prefixed with serviceId stays intact.
+    expect(instanceIdFromParam("srv-1", "srv-1-web-7d9f5c-abcde")).toBe(
+      "srv-1-web-7d9f5c-abcde",
+    );
+    // Empty or trailing-hyphen tokens are ignored.
+    expect(instanceIdFromParam(serviceId, "")).toBeNull();
+    expect(instanceIdFromParam(serviceId, "-")).toBeNull();
+    expect(instanceIdFromParam(serviceId, "my-app-")).toBeNull();
+    expect(instanceIdFromParam(serviceId, `${serviceId}-`)).toBeNull();
+  });
+
+  it("deduplicates slug and serviceId forms referring to the same instance", () => {
+    expect(
+      instancesFromSearch(`my-app-${suffix},${fullId},my-app-other`, serviceId),
+    ).toEqual([fullId, `${serviceId}-other`]);
+  });
+
+  it("writes <slug>-<suffix> when slug is known and falls back to full id otherwise", () => {
+    expect(instanceParamFor(fullId, serviceId, "my-cool-app")).toBe(
+      `my-cool-app-${suffix}`,
+    );
+    expect(instanceParamFor(fullId, serviceId, null)).toBe(fullId);
+    // Multi-hyphen suffix keeps the full id so reload round-trips losslessly.
+    expect(instanceParamFor("srv-1-pod-a", "srv-1", "my-app")).toBe(
+      "srv-1-pod-a",
+    );
+    expect(
+      instancesToParam([fullId, `${serviceId}-second`], serviceId, "my-app"),
+    ).toBe(`my-app-${suffix},my-app-second`);
+    expect(instancesToParam([], serviceId, "my-app")).toBeUndefined();
+  });
+
+  it("round-trips through instancesToParam → instancesFromSearch", () => {
+    const ids = [fullId, `${serviceId}-second`];
+    const encoded = instancesToParam(ids, serviceId, "my-cool-app");
+    expect(encoded).toBe(`my-cool-app-${suffix},my-cool-app-second`);
+    expect(instancesFromSearch(encoded, serviceId)).toEqual(ids);
+  });
+});
+
+describe("state ↔ URL param conversions and mergeServiceMetricsSearch", () => {
+  it("maps u, a, r, l bidirectionally and omits defaults", () => {
+    expect(percentageFromSearch(undefined)).toBe(true);
+    expect(percentageFromSearch("total")).toBe(false);
+    expect(unitToParam(true)).toBeUndefined();
+    expect(unitToParam(false)).toBe("total");
+
+    expect(appAggregateFromSearch(undefined)).toBe("");
+    expect(appAggregateFromSearch("min")).toBe("MIN");
+    expect(appAggregateFromSearch("max")).toBe("MAX");
+    expect(appAggregateFromSearch("avg")).toBe("AVG");
+    expect(appAggregateToParam("")).toBeUndefined();
+    expect(appAggregateToParam("MIN")).toBe("min");
+    expect(appAggregateToParam("MAX")).toBe("max");
+    expect(appAggregateToParam("AVG")).toBe("avg");
+
+    expect(groupByFromSearch(undefined)).toBeUndefined();
+    expect(groupByFromSearch("status_code")).toBe("status");
+    expect(groupByFromSearch("method")).toBe("method");
+    expect(groupByFromSearch("host")).toBe("host");
+    expect(groupByToParam(undefined)).toBeUndefined();
+    expect(groupByToParam("status")).toBe("status_code");
+    expect(groupByToParam("method")).toBe("method");
+    expect(groupByToParam("host")).toBe("host");
+
+    expect(percentileFromSearch(undefined)).toBe("0.9");
+    expect(percentileFromSearch("all")).toBe("all");
+    expect(percentileFromSearch("p50")).toBe("0.5");
+    expect(percentileFromSearch("p75")).toBe("0.75");
+    expect(percentileFromSearch("p99")).toBe("0.99");
+    expect(percentileToParam("0.9")).toBeUndefined();
+    expect(percentileToParam("all")).toBe("all");
+    expect(percentileToParam("0.5")).toBe("p50");
+    expect(percentileToParam("0.75")).toBe("p75");
+    expect(percentileToParam("0.99")).toBe("p99");
+  });
+
+  it("preserves sibling keys on partial update and keeps tombstones cleared", () => {
+    const start = parseServiceMetricsSearch({
+      t: "4h",
+      u: "total",
+      s: "5xx",
+      ares: "60",
+    });
+    const next = mergeServiceMetricsSearch(start, { a: "avg" });
+    expect(next).toStrictEqual({
+      ...CLEARED_SERVICE_METRICS_SEARCH,
+      range: "4h",
+      u: "total",
+      a: "avg",
+      s: "5xx",
+    });
+    const cleared = mergeServiceMetricsSearch(next, {
+      u: undefined,
+      s: undefined,
+    });
+    expect(cleared).toStrictEqual({
+      ...CLEARED_SERVICE_METRICS_SEARCH,
+      range: "4h",
+      a: "avg",
+    });
+  });
+});

@@ -1,12 +1,12 @@
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
+import { useCallback } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { ServiceMetricsPage } from "./services.$serviceId.metrics";
 import {
-  DEFAULT_RANGE_PRESET,
-  parseMetricsRangeSearch,
-  rangeFromSearch,
-  rangeToSearch,
-} from "@/features/metrics/lib/range";
+  mergeServiceMetricsSearch,
+  parseServiceMetricsSearch,
+  type ServiceMetricsSearch,
+} from "@/features/metrics/lib/metrics-search";
 import { ServiceMetricsSkeleton } from "@/common/components/route-skeletons";
 
 /** Static-site Metrics tab — the shared page under the /static base (w5/m57). */
@@ -14,8 +14,8 @@ export const Route = createFileRoute("/static/$serviceId/metrics")({
   head: serviceTabHead("services.navMetrics", "/static/$serviceId"),
   component: RouteComponent,
   pendingComponent: StaticMetricsPending,
-  // Same URL-persisted range as services.$serviceId.metrics (w6/065).
-  validateSearch: parseMetricsRangeSearch,
+  // Same URL-persisted range + Render filter keys as services.$serviceId.metrics (w6/065, w3/161).
+  validateSearch: parseServiceMetricsSearch,
 });
 
 function StaticMetricsPending() {
@@ -26,16 +26,20 @@ function RouteComponent() {
   const { serviceId } = Route.useParams();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const onSearchChange = useCallback(
+    (patch: Partial<ServiceMetricsSearch>) => {
+      void navigate({
+        search: (prev) => mergeServiceMetricsSearch(prev, patch),
+        replace: true,
+      });
+    },
+    [navigate],
+  );
   return (
     <ServiceMetricsPage
       serviceId={serviceId}
-      range={rangeFromSearch(search, DEFAULT_RANGE_PRESET)}
-      onRangeChange={(range) =>
-        // Functional form, deliberately: its return is committed verbatim, so
-        // rangeToSearch's explicit undefineds actually clear stale custom
-        // bounds (the w7/m42 lesson from the Logs route).
-        void navigate({ search: () => rangeToSearch(range), replace: true })
-      }
+      search={search}
+      onSearchChange={onSearchChange}
     />
   );
 }

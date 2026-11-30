@@ -37,6 +37,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/context";
 import { proFeaturesPlan } from "@/features/workspaces/types";
 import { formatMegabytes } from "@/features/metrics/lib/format";
+import type { MetricsRequestGroupBy } from "@/features/metrics/lib/metrics-search";
 import type { ChartEventMarker } from "@/features/metrics/lib/chart-events";
 
 interface NetworkMetricsCardProps {
@@ -52,9 +53,23 @@ interface NetworkMetricsCardProps {
    * (w4/613).
    */
   servesRequests?: boolean;
+  /** Controlled Total Requests Group by (URL `r`, w3/161); defaults to local state. */
+  groupBy?: MetricsRequestGroupBy;
+  onGroupByChange?: (groupBy: MetricsRequestGroupBy) => void;
+  /** Controlled Response Times Percentile (URL `l`, w3/161); defaults to local state. */
+  percentile?: string;
+  onPercentileChange?: (percentile: string) => void;
+  /** Controlled Status Code filter (URL `s`, w3/161); defaults to local state. */
+  statusCode?: string;
+  onStatusCodeChange?: (statusCode: string) => void;
+  /** Controlled Host filter (URL `h`, w3/161); defaults to local state. */
+  host?: string;
+  onHostChange?: (host: string) => void;
+  /** Controlled Path filter (URL `p`, w3/161); defaults to local state. */
+  path?: string;
+  onPathChange?: (path: string) => void;
 }
 
-type GroupBy = "status" | "method" | "host" | undefined;
 const GROUP_BY_ALL = "all";
 
 // Render's Percentile options on Response Times (captured live 2026-07-17,
@@ -108,17 +123,36 @@ export function NetworkMetricsCard({
   window,
   markers,
   servesRequests = true,
+  groupBy: groupByProp,
+  onGroupByChange,
+  percentile: percentileProp,
+  onPercentileChange,
+  statusCode: statusCodeProp,
+  onStatusCodeChange,
+  host: hostProp,
+  onHostChange,
+  path: pathProp,
+  onPathChange,
 }: NetworkMetricsCardProps) {
   const { t } = useTranslations();
   // Render puts Group by on the Total Requests chart itself (not the page
-  // toolbar), so its state lives here with the chart.
-  const [groupBy, setGroupBy] = useState<GroupBy>(undefined);
+  // toolbar), so its state lives here with the chart (or synced to URL `r`).
+  const [localGroupBy, setLocalGroupBy] =
+    useState<MetricsRequestGroupBy>(undefined);
+  const groupBy = onGroupByChange
+    ? groupByProp
+    : (groupByProp ?? localGroupBy);
+  const setGroupBy = onGroupByChange ?? setLocalGroupBy;
   // Percentile pick as a string so the "All" overlay sentinel shares the state.
-  const [percentile, setPercentile] = useState<string>(
+  const [localPercentile, setLocalPercentile] = useState<string>(
     String(DEFAULT_QUANTILE),
   );
+  const percentile = percentileProp ?? localPercentile;
+  const setPercentile = onPercentileChange ?? setLocalPercentile;
   const isAllPercentiles = percentile === PERCENTILE_ALL;
-  const [statusCode, setStatusCode] = useState(""); // "" = all
+  const [localStatusCode, setLocalStatusCode] = useState(""); // "" = all
+  const statusCode = statusCodeProp ?? localStatusCode;
+  const setStatusCode = onStatusCodeChange ?? setLocalStatusCode;
   // This card is mounted for every App, so it owns refreshing the shared
   // discovery query (w4/m224); the Application card observes it.
   const discoveredStatusCodes = useMetricsFilterValues(
@@ -130,12 +164,25 @@ export function NetworkMetricsCard({
   );
   // Host: a dropdown discovered from the App's request-log hosts. Path: free
   // text (not discoverable) committed on Enter/blur, cleared with the × button.
-  const [host, setHost] = useState(""); // "" = all
+  const [localHost, setLocalHost] = useState(""); // "" = all
+  const host = hostProp ?? localHost;
+  const setHost = onHostChange ?? setLocalHost;
   const discoveredHosts = useLogLabelValues(resource, "host", {
     skip: !servesRequests,
   });
-  const [pathInput, setPathInput] = useState("");
-  const [path, setPath] = useState(""); // committed value driving the query
+  const [localPath, setLocalPath] = useState(""); // committed value driving the query
+  const path = pathProp ?? localPath;
+  const setPath = onPathChange ?? setLocalPath;
+  const [pathInput, setPathInput] = useState(path);
+  const [syncedPath, setSyncedPath] = useState(path);
+  if (syncedPath !== path) {
+    setSyncedPath(path);
+    setPathInput(path);
+  }
+  const commitPath = (raw: string) => {
+    const trimmed = raw.trim();
+    if (trimmed !== path) setPath(trimmed);
+  };
   const queryOpts = {
     ...window,
     statusCode: statusCode || undefined,
@@ -170,14 +217,18 @@ export function NetworkMetricsCard({
   });
   const monthToDate = useMonthToDateBandwidth(resource);
 
-  // An exact code stays selectable while chosen, even when a later discovery
-  // answer omits it, so a refresh never silently changes the request filter.
+  // An exact code or host stays selectable while chosen (including from a
+  // deep link before discovery loads), even when a later discovery answer
+  // omits it, so a refresh never silently changes the request filter.
   const statusCodeOptions = [
     ...STATUS_CODE_CLASSES,
     ...[...new Set([...discoveredStatusCodes, statusCode])]
       .filter((c) => c !== "" && !STATUS_CODE_CLASSES.includes(c))
       .sort(),
   ];
+  const hostOptions = [...new Set([...discoveredHosts, host])]
+    .filter((h) => h !== "")
+    .sort();
 
   const requestSeries = useMemo<BarSeriesInput[]>(
     () =>
@@ -285,7 +336,7 @@ export function NetworkMetricsCard({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={HOST_ALL}>{t("metrics.hostAll")}</SelectItem>
-                {discoveredHosts.map((h) => (
+                {hostOptions.map((h) => (
                   <SelectItem key={h} value={h}>
                     {h}
                   </SelectItem>
@@ -297,9 +348,9 @@ export function NetworkMetricsCard({
                 value={pathInput}
                 onChange={(e) => setPathInput(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") setPath(pathInput.trim());
+                  if (e.key === "Enter") commitPath(pathInput);
                 }}
-                onBlur={() => setPath(pathInput.trim())}
+                onBlur={() => commitPath(pathInput)}
                 placeholder={t("metrics.pathPlaceholder")}
                 aria-label={t("metrics.path")}
                 className="h-8 w-40 pr-7 max-sm:w-full"
@@ -345,7 +396,9 @@ export function NetworkMetricsCard({
                     value={groupBy ?? GROUP_BY_ALL}
                     onValueChange={(v) =>
                       setGroupBy(
-                        v === GROUP_BY_ALL ? undefined : (v as GroupBy),
+                        v === GROUP_BY_ALL
+                          ? undefined
+                          : (v as MetricsRequestGroupBy),
                       )
                     }
                   >

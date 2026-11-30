@@ -1,5 +1,5 @@
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { createFileRoute, getRouteApi } from "@tanstack/react-router";
 import { ApplicationMetricsCard } from "@/features/metrics/components/application-metrics-card";
 import { NetworkMetricsCard } from "@/features/metrics/components/network-metrics-card";
@@ -7,11 +7,28 @@ import { MetricsFilters } from "@/features/metrics/components/metrics-filters";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
 import {
   DEFAULT_RANGE_PRESET,
-  parseMetricsRangeSearch,
   rangeFromSearch,
   rangeToSearch,
-  type RangeSelection,
 } from "@/features/metrics/lib/range";
+import {
+  CLEARED_SERVICE_METRICS_SEARCH,
+  appAggregateFromSearch,
+  appAggregateToParam,
+  groupByFromSearch,
+  groupByToParam,
+  instancesFromSearch,
+  instancesToParam,
+  mergeServiceMetricsSearch,
+  parseHostParam,
+  parsePathParam,
+  parseServiceMetricsSearch,
+  parseStatusCodeParam,
+  percentageFromSearch,
+  percentileFromSearch,
+  percentileToParam,
+  unitToParam,
+  type ServiceMetricsSearch,
+} from "@/features/metrics/lib/metrics-search";
 import { toChartEventMarkers } from "@/features/metrics/lib/chart-events";
 import { EventTimeline } from "@/features/events/components/event-timeline";
 import type { EventTimelineFilter } from "@/features/events/lib/timeline";
@@ -36,11 +53,11 @@ export const Route = createFileRoute("/services/$serviceId/metrics")({
   head: serviceTabHead("services.navMetrics", "/services/$serviceId"),
   component: RouteComponent,
   pendingComponent: ServiceMetricsPending,
-  // The time range persists to the URL in the Logs page's param shape
-  // (`range`, `rangeStart`/`rangeEnd` — w6/065) so a picked window survives a
-  // reload and can be linked to a teammate. No `r` alias here: that is a
-  // Logs-specific Render-compatibility shim.
-  validateSearch: parseMetricsRangeSearch,
+  // Persists the time range (`range`, `rangeStart`/`rangeEnd` — w6/065) plus
+  // Render's short Metrics keys (`i`, `u`, `a`, `r`, `l`, `s`, `h`, `p`, and
+  // inbound `t` — w3/m707, w3/161) so deep links and reloads open the same
+  // chart state.
+  validateSearch: parseServiceMetricsSearch,
 });
 
 // The frame takes the page's shape from the service the parent loaded: a cron
@@ -64,16 +81,23 @@ function RouteComponent() {
   const { serviceId } = Route.useParams();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const onSearchChange = useCallback(
+    (patch: Partial<ServiceMetricsSearch>) => {
+      // Functional form, deliberately: its return is committed verbatim, so
+      // explicit undefineds actually clear stale custom bounds and cleared
+      // filter keys (w7/m42, w3/161).
+      void navigate({
+        search: (prev) => mergeServiceMetricsSearch(prev, patch),
+        replace: true,
+      });
+    },
+    [navigate],
+  );
   return (
     <ServiceMetricsPage
       serviceId={serviceId}
-      range={rangeFromSearch(search, DEFAULT_RANGE_PRESET)}
-      onRangeChange={(range) =>
-        // Functional form, deliberately: its return is committed verbatim, so
-        // rangeToSearch's explicit undefineds actually clear stale custom
-        // bounds (the w7/m42 lesson from the Logs route).
-        void navigate({ search: () => rangeToSearch(range), replace: true })
-      }
+      search={search}
+      onSearchChange={onSearchChange}
     />
   );
 }
@@ -83,12 +107,11 @@ function RouteComponent() {
 // renders only the tab's own toolbar + charts into the shared `<Outlet/>`.
 // Render's scoping (captured live 2026-07-17, w5/m42): the page level owns
 // only time + the event-timeline controls; Percentage/Total, Status Code, and
-// Percentile live on the cards they alter. Exported taking `serviceId` as a
-// prop (the ServiceScalingPage pattern) so a routing test can mount it without
-// the file Route's param context. `range`/`onRangeChange` are the URL-persisted
-// selection threaded from the route above (w6/065; static.$serviceId.metrics
-// threads the same pair); a host that doesn't persist (unit tests) falls back
-// to local state.
+// Percentile live on the cards they alter, synced with the route's URL search
+// (w3/161). Exported taking `serviceId` as a prop (the ServiceScalingPage
+// pattern) so a routing test can mount it without the file Route's param
+// context; a host that doesn't persist `search` (unit tests) falls back to
+// local state.
 // Behind the role's service-activity gate (w9/m621): no chart, filter or
 // event marker reads for a member who may not view metrics.
 export function ServiceMetricsPage(props: ServiceMetricsPageProps) {
@@ -101,19 +124,34 @@ export function ServiceMetricsPage(props: ServiceMetricsPageProps) {
 
 interface ServiceMetricsPageProps {
   serviceId: string;
-  range?: RangeSelection;
-  onRangeChange?: (range: RangeSelection) => void;
+  search?: ServiceMetricsSearch;
+  onSearchChange?: (patch: Partial<ServiceMetricsSearch>) => void;
 }
 
 function ServiceMetrics({
   serviceId,
-  range: rangeProp,
-  onRangeChange,
+  search: searchProp,
+  onSearchChange,
 }: ServiceMetricsPageProps) {
-  const [localRange, setLocalRange] =
-    useState<RangeSelection>(DEFAULT_RANGE_PRESET);
-  const range = rangeProp ?? localRange;
-  const setRange = onRangeChange ?? setLocalRange;
+  const [localSearch, setLocalSearch] = useState<ServiceMetricsSearch>(
+    CLEARED_SERVICE_METRICS_SEARCH,
+  );
+  const search = searchProp ?? localSearch;
+  const updateSearch = useCallback(
+    (patch: Partial<ServiceMetricsSearch>) => {
+      if (onSearchChange) {
+        onSearchChange(patch);
+      } else {
+        setLocalSearch((prev) => mergeServiceMetricsSearch(prev, patch));
+      }
+    },
+    [onSearchChange],
+  );
+  const range = rangeFromSearch(search, DEFAULT_RANGE_PRESET);
+  const setRange = useCallback(
+    (next: typeof range) => updateSearch(rangeToSearch(next)),
+    [updateSearch],
+  );
   // ONE live window for the whole page (a single tick timer; both cards'
   // x-axes stay in sync). pollIntervalMs: 0 — the window's own tick already
   // forces a refetch by changing startTime/endTime; Apollo's poll timer would
@@ -148,6 +186,8 @@ function ServiceMetrics({
       service={service}
       range={range}
       onRangeChange={setRange}
+      search={search}
+      onSearchChange={updateSearch}
       window={window}
     />
   );
@@ -158,13 +198,17 @@ function ServiceMetricsCharts({
   service,
   range,
   onRangeChange,
+  search,
+  onSearchChange,
   window,
 }: {
   serviceId: string;
   /** Null until the service loads. */
   service: ServiceView | null;
-  range: RangeSelection;
-  onRangeChange: (range: RangeSelection) => void;
+  range: ReturnType<typeof rangeFromSearch>;
+  onRangeChange: (range: ReturnType<typeof rangeFromSearch>) => void;
+  search: ServiceMetricsSearch;
+  onSearchChange: (patch: Partial<ServiceMetricsSearch>) => void;
   window: ReturnType<typeof useLiveRange> & { pollIntervalMs: number };
 }) {
   // Render hides the timeline until its toolbar toggle reveals it.
@@ -183,6 +227,18 @@ function ServiceMetricsCharts({
   const markers = useMemo(
     () => toChartEventMarkers(events, window.startTime, window.endTime),
     [events, window.startTime, window.endTime],
+  );
+  const selectedInstances = useMemo(
+    () => instancesFromSearch(search.i, serviceId),
+    [search.i, serviceId],
+  );
+  const serviceSlug = service?.slug;
+  const handleInstancesChange = useCallback(
+    (instances: string[]) =>
+      onSearchChange({
+        i: instancesToParam(instances, serviceId, serviceSlug),
+      }),
+    [onSearchChange, serviceId, serviceSlug],
   );
 
   // A static_site has no pods — it serves from the object store via the shared
@@ -232,6 +288,16 @@ function ServiceMetricsCharts({
           runsInstances={runsInstances(service)}
           scalable={supportsScaling(service)}
           shellEligible={shellEligible}
+          percentage={percentageFromSearch(search.u)}
+          onPercentageChange={(percentage) =>
+            onSearchChange({ u: unitToParam(percentage) })
+          }
+          aggregateMethod={appAggregateFromSearch(search.a)}
+          onAggregateMethodChange={(method) =>
+            onSearchChange({ a: appAggregateToParam(method) })
+          }
+          selectedInstances={selectedInstances}
+          onSelectedInstancesChange={handleInstancesChange}
         />
       )}
       <NetworkMetricsCard
@@ -242,6 +308,22 @@ function ServiceMetricsCharts({
         // Request views only for a type that can receive public requests
         // (w4/613). The layout mounts this tab once the service is loaded.
         servesRequests={service == null || publiclyRoutable(service.type)}
+        groupBy={groupByFromSearch(search.r)}
+        onGroupByChange={(groupBy) =>
+          onSearchChange({ r: groupByToParam(groupBy) })
+        }
+        percentile={percentileFromSearch(search.l)}
+        onPercentileChange={(percentile) =>
+          onSearchChange({ l: percentileToParam(percentile) })
+        }
+        statusCode={search.s ?? ""}
+        onStatusCodeChange={(statusCode) =>
+          onSearchChange({ s: parseStatusCodeParam(statusCode) })
+        }
+        host={search.h ?? ""}
+        onHostChange={(host) => onSearchChange({ h: parseHostParam(host) })}
+        path={search.p ?? ""}
+        onPathChange={(path) => onSearchChange({ p: parsePathParam(path) })}
       />
     </>
   );
