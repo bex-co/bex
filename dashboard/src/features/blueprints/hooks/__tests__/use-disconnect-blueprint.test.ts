@@ -34,8 +34,37 @@ describe("useDisconnectBlueprint", () => {
     });
 
     expect(refusal).toBeNull();
-    expect(mutate).toHaveBeenCalledWith({ variables: { id: "blp-1" } });
+    expect(mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variables: { id: "blp-1" },
+        update: expect.any(Function),
+      }),
+    );
     expect(toastSuccess).toHaveBeenCalledWith("Blueprint disconnected");
+
+    const { update } = mutate.mock.calls[0][0] as {
+      update: (cache: {
+        identify: (obj: { __typename: string; id: string }) => string;
+        evict: (opts: { id: string; fieldName?: string }) => void;
+        gc: () => void;
+      }) => void;
+    };
+    const cache = {
+      identify: vi.fn().mockReturnValue("Blueprint:blp-1"),
+      evict: vi.fn(),
+      gc: vi.fn(),
+    };
+    update(cache);
+    expect(cache.identify).toHaveBeenCalledWith({
+      __typename: "Blueprint",
+      id: "blp-1",
+    });
+    expect(cache.evict).toHaveBeenCalledWith({ id: "Blueprint:blp-1" });
+    expect(cache.evict).toHaveBeenCalledWith({
+      id: "ROOT_QUERY",
+      fieldName: "blueprints",
+    });
+    expect(cache.gc).toHaveBeenCalled();
   });
 
   // Render's Disconnect Blueprint modal shows the refusal in place (w3/m679).

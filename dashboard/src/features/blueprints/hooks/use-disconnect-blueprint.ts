@@ -25,7 +25,21 @@ export function useDisconnectBlueprint(): UseDisconnectBlueprintResult {
     async (id: string): Promise<string | null> => {
       setBusy(true);
       try {
-        await trackOwnDelete(() => mutate({ variables: { id } }));
+        await trackOwnDelete(() =>
+          mutate({
+            variables: { id },
+            // /blueprints is the parent route of every /blueprints/<id>/* page,
+            // so returning to it is a cache-first `stay` (w3/153). Evict the
+            // disconnected Blueprint and ROOT_QUERY's blueprints list so
+            // /blueprints reads the current list from bex-api.
+            update(cache) {
+              const cacheId = cache.identify({ __typename: "Blueprint", id });
+              if (cacheId) cache.evict({ id: cacheId });
+              cache.evict({ id: "ROOT_QUERY", fieldName: "blueprints" });
+              cache.gc();
+            },
+          }),
+        );
         toast.success(t("blueprints.disconnectSuccess"));
         return null;
       } catch (err) {
