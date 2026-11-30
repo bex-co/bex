@@ -1035,9 +1035,11 @@ type FileContents struct {
 // applying a silently truncated prefix as the whole file (w8/m36 t001).
 const maxBlueprintFileBytes = 1 << 20
 
-// errFileTooLarge classifies an over-limit manifest for callers that refuse
+// ErrFileTooLarge classifies an over-limit manifest for callers that refuse
 // partial content without raising the accepted Blueprint size limit.
-var errFileTooLarge = errors.New("github: file exceeds the 1 MiB blueprint limit")
+// Exported so the Blueprint fetch classifier can tell a deterministic size
+// refusal (never retryable) from a transient outage.
+var ErrFileTooLarge = errors.New("github: file exceeds the 1 MiB blueprint limit")
 
 // validCommitSHA is the GitHub client's local name for core.ValidCommitSHA.
 func validCommitSHA(sha string) bool { return core.ValidCommitSHA(sha) }
@@ -1096,7 +1098,7 @@ func (c *Client) GetFileContents(ctx context.Context, token, owner, repo, path, 
 		return FileContents{}, newAPIError(resp, body)
 	}
 	if len(body) > maxBlueprintFileBytes {
-		return FileContents{}, fmt.Errorf("%w: file %q at ref %q", errFileTooLarge, path, ref)
+		return FileContents{}, fmt.Errorf("%w: file %q at ref %q", ErrFileTooLarge, path, ref)
 	}
 	return FileContents{Contents: string(body)}, nil
 }

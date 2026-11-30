@@ -191,7 +191,7 @@ func (s *Service) readPublicBlueprintFile(ctx context.Context, src publicBluepri
 	case status != http.StatusOK:
 		return "", fmt.Errorf("github: %s raw file answered status %d", src.host, status)
 	case len(body) > maxBlueprintFileBytes:
-		return "", fmt.Errorf("%w: file %q at ref %q", errFileTooLarge, filePath, commitSHA)
+		return "", fmt.Errorf("%w: file %q at ref %q", ErrFileTooLarge, filePath, commitSHA)
 	}
 	return string(body), nil
 }
