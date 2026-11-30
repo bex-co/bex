@@ -88,10 +88,12 @@ func blueprintDetachAction(resource blueprintDetachment) BlueprintPlanAction {
 }
 
 type blueprintActionResolver struct {
-	services  map[string]*appv1alpha1.App
-	databases map[string]*appv1alpha1.Database
-	keyValues map[string]*appv1alpha1.KeyValue
-	envGroups map[string]string
+	services        map[string]*appv1alpha1.App
+	databases       map[string]*appv1alpha1.Database
+	keyValues       map[string]*appv1alpha1.KeyValue
+	envGroups       map[string]string
+	envGroupsLive   map[string]string
+	envGroupsLoaded bool
 	// envGroupRenames are the declared groups this Blueprint applied that
 	// were renamed outside the file since: each resolves to its claimed group,
 	// which the sync renames back (w8/382).
@@ -130,7 +132,9 @@ func newBlueprintActionResolver(ctx context.Context, s *Service, parsed parsedSt
 		if err != nil {
 			return nil, err
 		}
-		resolver.envGroups = groups
+		resolver.envGroups = maps.Clone(groups)
+		resolver.envGroupsLive = groups
+		resolver.envGroupsLoaded = true
 	}
 	tenantID, scoped := s.Tenant(ctx)
 	services, err := snap.services(ctx)
@@ -203,6 +207,27 @@ func (r *blueprintActionResolver) followRenamedEnvGroups(ctx context.Context, bl
 	}
 	r.envGroupRenames = renames
 	return nil
+}
+
+// liveEnvGroups returns the acting workspace's current env groups as live
+// name → id, untouched by followRenamedEnvGroups' declared-name aliases.
+func (r *blueprintActionResolver) liveEnvGroups(ctx context.Context) (map[string]string, error) {
+	if r.envGroupsLoaded {
+		return r.envGroupsLive, nil
+	}
+	if len(r.envGroups) > 0 {
+		return r.envGroups, nil
+	}
+	if r.service == nil || r.service.EnvGroups == nil {
+		return nil, nil
+	}
+	groups, err := r.service.EnvGroups.GroupIDsByName(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r.envGroupsLive = groups
+	r.envGroupsLoaded = true
+	return groups, nil
 }
 
 // liveEnvGroupName is the name the group declared as name has now.

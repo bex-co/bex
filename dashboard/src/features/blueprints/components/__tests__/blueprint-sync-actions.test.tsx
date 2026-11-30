@@ -271,6 +271,15 @@ describe("BlueprintSyncActions (w3/m719)", () => {
             },
             "success",
           ),
+          makeAction(
+            {
+              operation: "detach",
+              kind: "env_var_group",
+              name: "shared-cfg",
+              resourceId: "evg-old",
+            },
+            "success",
+          ),
         ]}
       />,
     );
@@ -291,7 +300,12 @@ describe("BlueprintSyncActions (w3/m719)", () => {
       "Update environment acme / prod to isolated",
       "Update environment acme / prod to protected",
       "Stop managing background worker old-workerIt keeps running and may incur charges.",
+      "Stop managing environment group shared-cfgIt keeps running and may incur charges.",
     ]);
+    expect(screen.getByRole("link", { name: "shared-cfg" })).toHaveAttribute(
+      "href",
+      "/env-groups/evg-old",
+    );
   });
 
   it("renders pre-t002 legacy sync actions without serviceType or field values cleanly", () => {

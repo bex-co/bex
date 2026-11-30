@@ -61,6 +61,63 @@ func TestBlueprintDetachCandidatesAreOwnedSurvivingResources(t *testing.T) {
 	}
 }
 
+func TestBlueprintDetachCandidatesIncludeOwnedSurvivingEnvGroups(t *testing.T) {
+	svc, fs := connectionService(t)
+	bp := connectA(t, svc)
+	otherBP := ids.New(ids.Blueprint)
+	ctx := ownershipCtx()
+	// Clear the service claim from connectA so this test isolates env-group claims.
+	if err := fs.ReleaseBlueprintResourceClaim(ctx, connOwner, store.BlueprintClaimService, "static-site", bp.ID); err != nil {
+		t.Fatal(err)
+	}
+	sharedID := ids.New(ids.EnvGroup)
+	renamedDroppedID := ids.New(ids.EnvGroup)
+	renamedKeptID := ids.New(ids.EnvGroup)
+	deletedID := ids.New(ids.EnvGroup)
+	replacedOldID := ids.New(ids.EnvGroup)
+	replacedNewID := ids.New(ids.EnvGroup)
+	otherID := ids.New(ids.EnvGroup)
+
+	if err := fs.RecordBlueprintEnvGroupClaims(ctx, connOwner, bp.ID, map[string]string{
+		"shared":      sharedID,
+		"old-dropped": renamedDroppedID,
+		"old-kept":    renamedKeptID,
+		"gone":        deletedID,
+		"replaced":    replacedOldID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.RecordBlueprintEnvGroupClaims(ctx, connOwner, otherBP, map[string]string{"other": otherID}); err != nil {
+		t.Fatal(err)
+	}
+
+	resolver := &blueprintActionResolver{
+		envGroups: map[string]string{
+			"shared":          sharedID,
+			"renamed-outside": renamedDroppedID,
+			"adopted-live":    renamedKeptID,
+			"replaced":        replacedNewID,
+			"other":           otherID,
+		},
+	}
+	st := parsedStack{
+		envGroups: []parsedEnvGroup{{name: "adopted-live"}},
+	}
+	got, err := svc.blueprintDetachments(ctx, connOwner, bp.ID, st, func() (*blueprintActionResolver, error) { return resolver, nil })
+	want := []blueprintDetachment{
+		{BlueprintResource{ID: renamedDroppedID, Name: "renamed-outside", Type: "environment_group"}, BlueprintResourceEnvVarGroup},
+		{BlueprintResource{ID: sharedID, Name: "shared", Type: "environment_group"}, BlueprintResourceEnvVarGroup},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("detached = %+v, %v; want %+v", got, err, want)
+	}
+	// Planning must never drop the Blueprint's env-group claims.
+	claims, err := fs.BlueprintEnvGroupClaims(ctx, connOwner, bp.ID)
+	if err != nil || claims["shared"] != sharedID {
+		t.Fatalf("planning modified env-group claims: %+v, %v", claims, err)
+	}
+}
+
 func TestBlueprintFailedSyncDoesNotReportCompletedDetach(t *testing.T) {
 	for _, failure := range []string{"apply", "completion"} {
 		t.Run(failure, func(t *testing.T) {

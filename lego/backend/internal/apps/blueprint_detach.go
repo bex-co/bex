@@ -47,17 +47,25 @@ func (s *Service) blueprintDetachments(ctx context.Context, tenantID, blueprintI
 	}
 	declared := blueprintDeclaredClaims(st)
 	var resolver *blueprintActionResolver
+	ensureResolver := func() (*blueprintActionResolver, error) {
+		if resolver == nil {
+			var rerr error
+			if resolver, rerr = resolve(); rerr != nil {
+				return nil, rerr
+			}
+		}
+		return resolver, nil
+	}
 	for _, claim := range claims {
 		if declared[claim.Key()] {
 			continue
 		}
-		if resolver == nil {
-			if resolver, err = resolve(); err != nil {
-				return nil, err
-			}
+		res, err := ensureResolver()
+		if err != nil {
+			return nil, err
 		}
 		kind := blueprintClaimResourceKind(claim.Kind)
-		current, exists, err := resolver.ResolveBlueprintResource(ctx, kind, claim.Name)
+		current, exists, err := res.ResolveBlueprintResource(ctx, kind, claim.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -67,17 +75,92 @@ func (s *Service) blueprintDetachments(ctx context.Context, tenantID, blueprintI
 		resourceType := string(kind)
 		name := claim.Name
 		if kind == BlueprintResourceService {
-			app := resolver.services[claim.Name]
+			app := res.services[claim.Name]
 			resourceType = effectiveType(app.Spec.Type)
 			name = core.DisplayedAppName(app)
 		}
 		out = append(out, blueprintDetachment{BlueprintResource: BlueprintResource{ID: current.ID, Name: name, Type: resourceType}, kind: kind})
 	}
+	envGroups, err := s.blueprintEnvGroupDetachments(ctx, tenantID, blueprintID, st, ensureResolver)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, envGroups...)
 	slices.SortFunc(out, func(a, b blueprintDetachment) int {
 		if c := strings.Compare(a.Type, b.Type); c != 0 {
 			return c
 		}
-		return strings.Compare(a.Name, b.Name)
+		if c := strings.Compare(a.Name, b.Name); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
 	})
+	return out, nil
+}
+
+// blueprintEnvGroupDetachments finds claimed environment groups the manifest
+// no longer declares (w3/152). Claims live in blueprint_env_group_claims by
+// declared name → id (w8/382); a group renamed outside the file and now
+// declared under its live name stays managed and is not detached, and a
+// deleted group is skipped so missing resources are not advertised.
+func (s *Service) blueprintEnvGroupDetachments(ctx context.Context, tenantID, blueprintID string, st parsedStack, ensureResolver func() (*blueprintActionResolver, error)) ([]blueprintDetachment, error) {
+	claims, err := s.Blueprints.BlueprintEnvGroupClaims(ctx, tenantID, blueprintID)
+	if err != nil {
+		return nil, fmt.Errorf("listing Blueprint env group detach candidates: %w", err)
+	}
+	if len(claims) == 0 {
+		return nil, nil
+	}
+	declaredNames := make(map[string]bool, len(st.envGroups))
+	for _, g := range st.envGroups {
+		declaredNames[g.name] = true
+	}
+	var candidateIDs []string
+	seen := map[string]bool{}
+	for declaredName, groupID := range claims {
+		if declaredNames[declaredName] || groupID == "" || seen[groupID] {
+			continue
+		}
+		seen[groupID] = true
+		candidateIDs = append(candidateIDs, groupID)
+	}
+	if len(candidateIDs) == 0 {
+		return nil, nil
+	}
+	res, err := ensureResolver()
+	if err != nil {
+		return nil, err
+	}
+	liveByName, err := res.liveEnvGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	liveNameByID := make(map[string]string, len(liveByName))
+	for liveName, groupID := range liveByName {
+		liveNameByID[groupID] = liveName
+	}
+	declaredIDs := make(map[string]bool, len(st.envGroups))
+	for _, g := range st.envGroups {
+		if groupID, ok := liveByName[g.name]; ok {
+			declaredIDs[groupID] = true
+		}
+		if groupID, ok := claims[g.name]; ok {
+			declaredIDs[groupID] = true
+		}
+	}
+	var out []blueprintDetachment
+	for _, groupID := range candidateIDs {
+		if declaredIDs[groupID] {
+			continue
+		}
+		liveName, exists := liveNameByID[groupID]
+		if !exists {
+			continue
+		}
+		out = append(out, blueprintDetachment{
+			BlueprintResource: BlueprintResource{ID: groupID, Name: liveName, Type: "environment_group"},
+			kind:              BlueprintResourceEnvVarGroup,
+		})
+	}
 	return out, nil
 }

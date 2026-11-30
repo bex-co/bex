@@ -472,3 +472,41 @@ func TestASyncAfterAServiceRenameKeepsTheService(t *testing.T) {
 		t.Fatalf("%d services after the rename (err %v), want 1", len(apps.Items), err)
 	}
 }
+
+// w3/152: dropping a managed environment group from the file plans a detach
+// action (naming its live name if renamed outside the file), approving records
+// the detachment in the sync note and drops the claim without deleting the
+// group, and re-planning returns no_changes.
+func TestASyncDetachesADroppedEnvGroup(t *testing.T) {
+	svc, groups, ctx, bpID := renamedGroupBlueprint(t)
+	original := onlyGroup(t, groups, ctx)
+	if _, err := groups.RenameEnvGroup(ctx, original.ID, "renamed-outside"); err != nil {
+		t.Fatal(err)
+	}
+	svc.GitFetcher = fakeBlueprintFetcher{contents: envGroupDetachReplacedManifest}
+
+	plan, err := svc.PlanBlueprint(ctx, bpID, "tea-a")
+	if err != nil || plan.PlanningOutcome != PlanningPlanned || plan.Sync == nil {
+		t.Fatalf("plan = %+v, %v; want planned", plan, err)
+	}
+	action, ok := findDetachEnvGroupAction(plan.Sync.Actions, "renamed-outside")
+	if !ok || action.ResourceID != original.ID {
+		t.Fatalf("planned actions = %+v, want detach env_var_group renamed-outside (%s)", plan.Sync.Actions, original.ID)
+	}
+	if _, err := svc.ApproveBlueprint(ctx, bpID, "tea-a", plan.Sync.ID, nil); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	detail, err := svc.GetBlueprintSync(ctx, bpID, "tea-a", plan.Sync.ID)
+	if err != nil {
+		t.Fatalf("GetBlueprintSync: %v", err)
+	}
+	if !strings.Contains(detail.Note, `environment_group "renamed-outside" (`+original.ID+`)`) {
+		t.Fatalf("sync note = %q, want detached env group %s", detail.Note, original.ID)
+	}
+	if got := onlyGroup(t, groups, ctx); got.ID != original.ID || got.Name != "renamed-outside" {
+		t.Fatalf("surviving group = %+v, want %s=renamed-outside", got, original.ID)
+	}
+	if again, err := svc.PlanBlueprint(ctx, bpID, "tea-a"); err != nil || again.PlanningOutcome != PlanningNoChanges {
+		t.Fatalf("re-plan = %+v, %v; want no_changes", again, err)
+	}
+}
