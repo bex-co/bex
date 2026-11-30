@@ -376,6 +376,10 @@ func classifyBlueprintFetchError(err error, repo, requestedPath, branch string) 
 		return BlueprintFetchBranchNotFound, fmt.Sprintf("Branch %q does not exist in this repository.", branch)
 	case errors.Is(err, github.ErrRepoNotFoundOrNoAccess):
 		return BlueprintFetchRepoNotFound, blueprintWordingFor(repo).repoNotFound
+	case errors.Is(err, github.ErrFileTooLarge):
+		return BlueprintFetchFileTooLarge, fmt.Sprintf(
+			"Blueprint file %q is larger than the 1 MiB Blueprint size limit. Shrink it below the limit and try again.",
+			displayPath)
 	}
 	// A repository on a host bex reads no Blueprint from (w8/344): its
 	// message names the host from the caller's own URL.
@@ -665,6 +669,11 @@ type BlueprintPreviewReason string
 const (
 	// BlueprintFetchFileNotFound: the repo and branch resolved; the file did not.
 	BlueprintFetchFileNotFound BlueprintPreviewReason = "file_not_found"
+	// BlueprintFetchFileTooLarge: the file exceeds the 1 MiB Git read limit.
+	// A deterministic refusal, never an outage: retrying the same request
+	// cannot succeed, so it is not retryable and answers 400, like the
+	// pasted-manifest BLUEPRINT_YAML_TOO_LARGE validation.
+	BlueprintFetchFileTooLarge BlueprintPreviewReason = "file_too_large"
 	// BlueprintFetchBranchNotFound: the repo resolved; the branch did not.
 	BlueprintFetchBranchNotFound BlueprintPreviewReason = "branch_not_found"
 	// BlueprintFetchRepoNotFound: missing repo and invisible-private repo are

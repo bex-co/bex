@@ -140,6 +140,15 @@ const zhBlueprints: Record<string, TranslationEntry> = {
       "分支 {branch} 上不存在 {path}。请检查路径，或将该文件提交到该分支。",
     description: "Preview failure body for file_not_found",
   },
+  "blueprints.previewFileTooLargeTitle": {
+    message: "Blueprint 文件过大",
+    description: "Preview failure title for file_too_large",
+  },
+  "blueprints.previewFileTooLargeBody": {
+    message:
+      "{path} 超过 1 MiB 的 Blueprint 大小上限。请将其缩小到上限以下，然后重试。",
+    description: "Preview failure body for file_too_large",
+  },
   "blueprints.previewBranchNotFoundTitle": {
     message: "未找到分支",
     description: "Preview failure title for branch_not_found",

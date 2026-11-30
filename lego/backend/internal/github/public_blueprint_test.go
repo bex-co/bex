@@ -180,8 +180,8 @@ func TestBlueprintOnAnotherHostClassifiesItsAnswers(t *testing.T) {
 	if err := read(signIn); !errors.Is(err, ErrRepoNotFoundOrNoAccess) {
 		t.Errorf("raw redirect = %v, want ErrRepoNotFoundOrNoAccess", err)
 	}
-	if err := read(func() *http.Response { return rawFile(http.StatusOK, strings.Repeat("x", maxBlueprintFileBytes+1)) }); !errors.Is(err, errFileTooLarge) {
-		t.Errorf("oversized raw file = %v, want errFileTooLarge", err)
+	if err := read(func() *http.Response { return rawFile(http.StatusOK, strings.Repeat("x", maxBlueprintFileBytes+1)) }); !errors.Is(err, ErrFileTooLarge) {
+		t.Errorf("oversized raw file = %v, want ErrFileTooLarge", err)
 	}
 	if err := read(func() *http.Response { return rawFile(http.StatusServiceUnavailable, "") }); err == nil || errors.Is(err, ErrRepoNotFoundOrNoAccess) {
 		t.Errorf("raw 503 = %v, want an unavailable error", err)

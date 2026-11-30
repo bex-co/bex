@@ -76,6 +76,63 @@ func TestCreateBlueprintAnswersItsFetchFailureReason(t *testing.T) {
 	}
 }
 
+// A Blueprint file larger than the 1 MiB Git read limit is a deterministic
+// refusal, not an outage: the create answers 400 (never 503), the sync
+// records a failure no retry can clear, and the dashboard offers no Retry.
+func TestTooLargeBlueprintFileIsNotRetryable(t *testing.T) {
+	tooLarge := func() error {
+		return fmt.Errorf("github: file %q at ref %q: %w", "render.yaml", "abc123", github.ErrFileTooLarge)
+	}
+	t.Run("create", func(t *testing.T) {
+		svc := newBlueprintService(newFakeBlueprintStore(), fakeWorkspace{"user-a": "tea-a"})
+		svc.GitFetcher = fakeBlueprintFetcher{err: tooLarge()}
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "oauth2"})
+		_, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/a/app", Branch: "main"})
+		var coded *core.CodedError
+		if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != string(BlueprintFetchFileTooLarge) || !strings.Contains(err.Error(), "1 MiB") {
+			t.Fatalf("CreateBlueprint = %v, want 400 coded file_too_large naming the 1 MiB limit", err)
+		}
+		if RetryableBlueprintFetch(BlueprintPreviewReason(coded.Code)) {
+			t.Fatalf("file_too_large must not be retryable")
+		}
+	})
+	t.Run("sync", func(t *testing.T) {
+		fs := newFakeBlueprintStore(store.Blueprint{
+			ID: "blp-1", TenantID: "tea-a", Repo: "https://github.com/a/app",
+			Branch: "main", Path: CanonicalBlueprintFilename, Manifest: stackManifest,
+			Status: "active", Name: "app",
+		})
+		svc := newBlueprintService(fs, fakeWorkspace{"user-a": "tea-a"})
+		svc.GitFetcher = fakeBlueprintFetcher{err: tooLarge()}
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "oauth2"})
+		_, err := svc.SyncBlueprint(ctx, "blp-1", "tea-a", "", "", nil)
+		var coded *core.CodedError
+		if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != string(BlueprintFetchFileTooLarge) {
+			t.Fatalf("SyncBlueprint = %v, want 400 coded file_too_large", err)
+		}
+		if len(fs.insertedSyncs) != 1 || fs.insertedSyncs[0].ErrorMessage == nil ||
+			!strings.HasPrefix(*fs.insertedSyncs[0].ErrorMessage, string(BlueprintFetchFileTooLarge)+": ") {
+			t.Fatalf("sync history = %+v, want one failed run recording file_too_large first", fs.insertedSyncs)
+		}
+	})
+	t.Run("preview", func(t *testing.T) {
+		svc := &Service{
+			Base:       &core.Base{Client: fakeClient(), Namespace: "default"},
+			GitFetcher: fakeBlueprintFetcher{err: tooLarge()},
+		}
+		p, err := svc.PreviewBlueprint(context.Background(), "", "https://github.com/a/app", "main", "", "")
+		if err != nil {
+			t.Fatalf("PreviewBlueprint: want a soft result, got %v", err)
+		}
+		if p.Reason != BlueprintFetchFileTooLarge {
+			t.Fatalf("reason = %q, want file_too_large", p.Reason)
+		}
+		if RetryableBlueprintFetch(p.Reason) {
+			t.Fatalf("file_too_large must not be offered a retry")
+		}
+	})
+}
+
 // The REST create answers that reason on the wire, never `internal error`.
 func TestCreateBlueprintRESTFetchFailureIsNotA500(t *testing.T) {
 	svc := newBlueprintService(newFakeBlueprintStore(), fakeWorkspace{"user-a": "tea-a"})

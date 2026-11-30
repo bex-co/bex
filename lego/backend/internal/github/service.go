@@ -1712,7 +1712,7 @@ func (s *Service) fetchBlueprintFileAtCommit(ctx context.Context, workspaceID, r
 		// cannot answer.
 		contents, rawErr := s.readPublicRawFile(ctx, owner, repo, commitSHA, filePath)
 		var apiErr *APIError
-		if rawErr == nil || errors.Is(rawErr, errFileTooLarge) || (errors.As(rawErr, &apiErr) && apiErr.Status == http.StatusNotFound) {
+		if rawErr == nil || errors.Is(rawErr, ErrFileTooLarge) || (errors.As(rawErr, &apiErr) && apiErr.Status == http.StatusNotFound) {
 			return contents, rawErr
 		}
 		log.Printf("github: blueprint file %s/%s@%s falling back to REST API after raw CDN failed: %v", owner, repo, commitSHA, rawErr)
@@ -1743,7 +1743,7 @@ func (s *Service) readPublicRawFile(ctx context.Context, owner, repo, commitSHA,
 	case status != http.StatusOK:
 		return "", &APIError{Status: status}
 	case len(body) > maxBlueprintFileBytes:
-		return "", fmt.Errorf("%w: file %q at ref %q", errFileTooLarge, filePath, commitSHA)
+		return "", fmt.Errorf("%w: file %q at ref %q", ErrFileTooLarge, filePath, commitSHA)
 	}
 	return string(body), nil
 }

@@ -141,6 +141,15 @@ const deBlueprints: Record<string, TranslationEntry> = {
       "{path} existiert auf dem Branch {branch} nicht. Prüfe den Pfad oder committe die Datei auf diesen Branch.",
     description: "Preview failure body for file_not_found",
   },
+  "blueprints.previewFileTooLargeTitle": {
+    message: "Blueprint-Datei zu groß",
+    description: "Preview failure title for file_too_large",
+  },
+  "blueprints.previewFileTooLargeBody": {
+    message:
+      "{path} ist größer als das Blueprint-Limit von 1 MiB. Verkleinere die Datei unter das Limit und versuche es erneut.",
+    description: "Preview failure body for file_too_large",
+  },
   "blueprints.previewBranchNotFoundTitle": {
     message: "Branch nicht gefunden",
     description: "Preview failure title for branch_not_found",

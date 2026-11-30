@@ -143,6 +143,15 @@ const enBlueprints: Record<string, TranslationEntry> = {
       "{path} does not exist on branch {branch}. Check the path, or commit the file to that branch.",
     description: "Preview failure body for file_not_found",
   },
+  "blueprints.previewFileTooLargeTitle": {
+    message: "Blueprint file too large",
+    description: "Preview failure title for file_too_large",
+  },
+  "blueprints.previewFileTooLargeBody": {
+    message:
+      "{path} is larger than the 1 MiB Blueprint size limit. Shrink it below the limit and try again.",
+    description: "Preview failure body for file_too_large",
+  },
   "blueprints.previewBranchNotFoundTitle": {
     message: "Branch not found",
     description: "Preview failure title for branch_not_found",

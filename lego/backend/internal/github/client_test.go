@@ -721,8 +721,8 @@ func TestGetFileContentsEnforcesSizeBound(t *testing.T) {
 			defer srv.Close()
 			fc, err := testFileClient(t, srv).GetFileContents(context.Background(), "", "o", "r", "render.yaml", "main")
 			if tc.wantErr {
-				if !errors.Is(err, errFileTooLarge) {
-					t.Fatalf("over-limit file: want errFileTooLarge, got %v", err)
+				if !errors.Is(err, ErrFileTooLarge) {
+					t.Fatalf("over-limit file: want ErrFileTooLarge, got %v", err)
 				}
 				return
 			}

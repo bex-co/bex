@@ -459,6 +459,13 @@ export function NewBlueprintPage() {
             branch,
           }),
         };
+      case "file_too_large":
+        return {
+          title: t("blueprints.previewFileTooLargeTitle"),
+          body: t("blueprints.previewFileTooLargeBody", {
+            path: displayPath,
+          }),
+        };
       default:
         // No reason: an older bex-api during a rolling deploy. Keep the
         // pre-m97 generic panel rather than inventing a cause.

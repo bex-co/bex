@@ -178,6 +178,7 @@ export type BlueprintPreviewReason =
   | "rate_limited"
   | "invalid_path"
   | "ambiguous_filename"
+  | "file_too_large"
   | "unavailable";
 
 /**

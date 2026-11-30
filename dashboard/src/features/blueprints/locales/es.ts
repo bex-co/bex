@@ -140,6 +140,15 @@ const esBlueprints: Record<string, TranslationEntry> = {
       "{path} no existe en la rama {branch}. Comprueba la ruta o haz commit del archivo en esa rama.",
     description: "Preview failure body for file_not_found",
   },
+  "blueprints.previewFileTooLargeTitle": {
+    message: "Archivo Blueprint demasiado grande",
+    description: "Preview failure title for file_too_large",
+  },
+  "blueprints.previewFileTooLargeBody": {
+    message:
+      "{path} supera el límite de 1 MiB para Blueprints. Reduce su tamaño por debajo del límite e inténtalo de nuevo.",
+    description: "Preview failure body for file_too_large",
+  },
   "blueprints.previewBranchNotFoundTitle": {
     message: "Rama no encontrada",
     description: "Preview failure title for branch_not_found",

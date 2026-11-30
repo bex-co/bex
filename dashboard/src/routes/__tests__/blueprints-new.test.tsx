@@ -348,6 +348,12 @@ describe("NewBlueprintPage", () => {
       title: "Blueprint file not found",
       bodyMatch: /does not exist on branch main/,
     },
+    {
+      reason: "file_too_large" as const,
+      retryable: false,
+      title: "Blueprint file too large",
+      bodyMatch: /1 MiB Blueprint size limit/,
+    },
   ])(
     "renders its own title and body for $reason, with Retry only when retryable",
     async ({ reason, retryable, title, bodyMatch }) => {

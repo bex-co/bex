@@ -140,6 +140,15 @@ const jaBlueprints: Record<string, TranslationEntry> = {
       "{path} はブランチ {branch} に存在しません。パスを確認するか、そのブランチにファイルをコミットしてください。",
     description: "Preview failure body for file_not_found",
   },
+  "blueprints.previewFileTooLargeTitle": {
+    message: "Blueprintファイルが大きすぎます",
+    description: "Preview failure title for file_too_large",
+  },
+  "blueprints.previewFileTooLargeBody": {
+    message:
+      "{path} は Blueprint のサイズ上限である 1 MiB を超えています。上限未満まで小さくしてから、もう一度お試しください。",
+    description: "Preview failure body for file_too_large",
+  },
   "blueprints.previewBranchNotFoundTitle": {
     message: "ブランチが見つかりません",
     description: "Preview failure title for branch_not_found",
