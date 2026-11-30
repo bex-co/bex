@@ -90,10 +90,11 @@ describe("KeyValueSidebar (w3/m649, Render's Key Value sidebar)", () => {
   it("draws the back link, the name, then Info / Monitor: Logs, Metrics", async () => {
     renderAt("/keyvalue/red-1/logs");
 
-    expect(
-      await screen.findByRole("link", { name: "Dashboard" }),
-    ).toHaveAttribute("href", "/");
-    expect(screen.getByText("sessions-cache")).toBeInTheDocument();
+    expect(await screen.findByText("sessions-cache")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
+      "href",
+      "/",
+    );
     expect(screen.getByText("Monitor")).toBeInTheDocument();
     for (const [name, href, iconClass] of [
       ["Info", "/keyvalue/red-1/info", "lucide-info"],

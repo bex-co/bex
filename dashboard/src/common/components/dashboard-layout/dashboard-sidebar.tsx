@@ -12,7 +12,13 @@ import { SidebarNavGroups } from "./sidebar-nav-groups";
 import { NAV_GROUPS, visibleNavGroups } from "./dashboard-nav";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useRouterNavAvailable } from "./use-router-nav-available";
-import { isEnvironmentCreatePath } from "@/features/environments/lib/environment-create-paths";
+import { ResourceSidebar } from "./resource-sidebar";
+import {
+  BACK_TO_BLUEPRINTS,
+  CONTEXTUAL_RAILS,
+  contextualRailKind,
+  type ContextualRailKind,
+} from "./contextual-rails";
 
 // Contextual rails are route-scoped; keep them out of the always-mounted chrome
 // chunk until the matching pathname/param is active (vercel bundle-dynamic /
@@ -22,37 +28,16 @@ const AgentSessionsNavSection = lazy(() =>
     default: m.AgentSessionsNavSection,
   })),
 );
-const ProjectSidebar = lazy(() =>
-  import("./project-sidebar").then((m) => ({ default: m.ProjectSidebar })),
-);
-const ServiceSidebar = lazy(() =>
-  import("./service-sidebar").then((m) => ({ default: m.ServiceSidebar })),
-);
-const DatabaseSidebar = lazy(() =>
-  import("./database-sidebar").then((m) => ({ default: m.DatabaseSidebar })),
-);
-const KeyValueSidebar = lazy(() =>
-  import("./key-value-sidebar").then((m) => ({ default: m.KeyValueSidebar })),
-);
-const BlueprintSidebar = lazy(() =>
-  import("./blueprint-sidebar").then((m) => ({ default: m.BlueprintSidebar })),
-);
-const SandboxGroupSidebar = lazy(() =>
-  import("./sandbox-group-sidebar").then((m) => ({
-    default: m.SandboxGroupSidebar,
-  })),
-);
+const ProjectSidebar = CONTEXTUAL_RAILS.project.Component;
+const ServiceSidebar = CONTEXTUAL_RAILS.service.Component;
+const DatabaseSidebar = CONTEXTUAL_RAILS.database.Component;
+const KeyValueSidebar = CONTEXTUAL_RAILS.keyValue.Component;
+const BlueprintSidebar = CONTEXTUAL_RAILS.blueprint.Component;
+const SandboxGroupSidebar = CONTEXTUAL_RAILS.sandboxGroup.Component;
 
 export function DashboardSidebar() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const {
-    projectId,
-    serviceId,
-    databaseId,
-    keyValueId,
-    blueprintId,
-    sandboxGroupId,
-  } = useParams({
+  const params = useParams({
     strict: false,
   });
   const agentsEnabled = useAgentsFeatureEnabled();
@@ -61,47 +46,46 @@ export function DashboardSidebar() {
     [pathname],
   );
 
-  // An environment's create pages keep the create pages' own sidebar, as
-  // `/web/new` does (w1/m684).
-  if (projectId && !isEnvironmentCreatePath(pathname)) {
+  const rail = contextualRailKind(pathname, params);
+  if (rail === "project" && params.projectId) {
     return (
-      <Suspense fallback={<SidebarShell />}>
-        <ProjectSidebar projectId={projectId} />
+      <Suspense fallback={<ContextualSidebarFallback kind={rail} />}>
+        <ProjectSidebar projectId={params.projectId} />
       </Suspense>
     );
   }
-  if (serviceId) {
+  if (rail === "service" && params.serviceId) {
     return (
-      <Suspense fallback={<SidebarShell />}>
-        <ServiceSidebar serviceId={serviceId} />
+      <Suspense fallback={<ContextualSidebarFallback kind={rail} />}>
+        <ServiceSidebar serviceId={params.serviceId} />
       </Suspense>
     );
   }
-  if (databaseId) {
+  if (rail === "database" && params.databaseId) {
     return (
-      <Suspense fallback={<SidebarShell />}>
-        <DatabaseSidebar databaseId={databaseId} />
+      <Suspense fallback={<ContextualSidebarFallback kind={rail} />}>
+        <DatabaseSidebar databaseId={params.databaseId} />
       </Suspense>
     );
   }
-  if (keyValueId) {
+  if (rail === "keyValue" && params.keyValueId) {
     return (
-      <Suspense fallback={<SidebarShell />}>
-        <KeyValueSidebar keyValueId={keyValueId} />
+      <Suspense fallback={<ContextualSidebarFallback kind={rail} />}>
+        <KeyValueSidebar keyValueId={params.keyValueId} />
       </Suspense>
     );
   }
-  if (blueprintId) {
+  if (rail === "blueprint" && params.blueprintId) {
     return (
-      <Suspense fallback={<SidebarShell />}>
-        <BlueprintSidebar blueprintId={blueprintId} />
+      <Suspense fallback={<ContextualSidebarFallback kind={rail} />}>
+        <BlueprintSidebar blueprintId={params.blueprintId} />
       </Suspense>
     );
   }
-  if (sandboxGroupId) {
+  if (rail === "sandboxGroup" && params.sandboxGroupId) {
     return (
-      <Suspense fallback={<SidebarShell />}>
-        <SandboxGroupSidebar sandboxGroupId={sandboxGroupId} />
+      <Suspense fallback={<ContextualSidebarFallback kind={rail} />}>
+        <SandboxGroupSidebar sandboxGroupId={params.sandboxGroupId} />
       </Suspense>
     );
   }
@@ -133,15 +117,20 @@ export function DashboardSidebar() {
   );
 }
 
-/** Minimal chrome while a contextual rail chunk loads. */
-function SidebarShell() {
+/**
+ * Fallback while a contextual rail chunk is still loading (e.g. a direct mount
+ * outside the router's preload/hydration path, or a retry after a chunk error):
+ * keeps the resource rail's back link and title slot instead of an empty rail
+ * (w3/170).
+ */
+function ContextualSidebarFallback({ kind }: { kind: ContextualRailKind }) {
   return (
-    <Sidebar collapsible="icon">
-      <SidebarHeader>
-        <SidebarBrand />
-      </SidebarHeader>
-      <SidebarContent className="gap-0" />
-    </Sidebar>
+    <ResourceSidebar
+      name={null}
+      back={kind === "blueprint" ? BACK_TO_BLUEPRINTS : undefined}
+    >
+      {null}
+    </ResourceSidebar>
   );
 }
 

@@ -9,6 +9,7 @@ import RoutePending from "@/common/root-route/route-pending";
 import { parseSearchWithExactText } from "@/common/lib/search-params/exact-text";
 import { installPreloadErrorReload } from "@/common/lib/preload-error-reload";
 import { installRouterTelemetry } from "@/common/lib/telemetry-router";
+import { preloadContextualRailForMatches } from "@/common/components/dashboard-layout/contextual-rails";
 
 export type { RouterContext } from "@/common/types/router-context";
 
@@ -58,14 +59,13 @@ export function getRouter() {
       // before mounting billing or an unrelated workspace. A document redirect
       // keeps the new route's SSR markup consistent; ordinary hydration stays
       // untouched. Later client navigations use the root beforeLoad redirect.
+      const matches = router.matchRoutes(window.location.pathname);
       const invitation = pendingInvitationDestination({
         authenticated: true,
-        eligible: router
-          .matchRoutes(window.location.pathname)
-          .some(
-            (match) =>
-              match.staticData?.chrome || match.routeId === "/setup/payment",
-          ),
+        eligible: matches.some(
+          (match) =>
+            match.staticData?.chrome || match.routeId === "/setup/payment",
+        ),
         preload: false,
       });
       if (invitation) {
@@ -73,6 +73,13 @@ export function getRouter() {
         // Stop hydration of the old document while the new one loads.
         await new Promise<void>(() => {});
       }
+      // Resolve the matched contextual rail before React hydrates so the
+      // server-rendered sidebar stays mounted instead of flashing its Suspense
+      // fallback while the rail's chunk downloads (w3/170).
+      await preloadContextualRailForMatches(
+        window.location.pathname,
+        matches,
+      ).catch(() => {});
     },
     Wrap(props) {
       return <ApolloProvider client={client}>{props.children}</ApolloProvider>;

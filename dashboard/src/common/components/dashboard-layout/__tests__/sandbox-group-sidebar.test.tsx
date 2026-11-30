@@ -82,10 +82,11 @@ describe("SandboxGroupSidebar (w1/m658, w3/139)", () => {
   it("draws the Dashboard back link, the name, then Sandboxes / Snapshots / Custom images / Settings", async () => {
     renderAt("/sandbox-groups/sbg-1/snapshots");
 
-    expect(
-      await screen.findByRole("link", { name: "Dashboard" }),
-    ).toHaveAttribute("href", "/");
-    expect(screen.getByText("default-sandboxes")).toBeInTheDocument();
+    expect(await screen.findByText("default-sandboxes")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
+      "href",
+      "/",
+    );
     expect(linkNames()).toEqual([
       "Dashboard",
       "Sandboxes",

@@ -12,6 +12,7 @@ import { getDashboardOrigin, globalMetadata } from "@/common/lib/document-head";
 import { pendingInvitationDestination } from "@/features/invites/redirect-pending-invitation";
 import { getPersistedWorkspaceId } from "@/features/workspaces/lib/selection";
 import { hasVerifiedSession } from "@/features/onboarding/lib/email-verification";
+import { preloadContextualRailForMatches } from "@/common/components/dashboard-layout/contextual-rails";
 
 import appCss from "../style.css?inline";
 
@@ -20,9 +21,16 @@ export const Route = createRootRouteWithContext<RouterContext>()({
   errorComponent: ErrorPage,
   shellComponent: ShellComponent,
   component: RootComponent,
-  beforeLoad: async ({ matches, preload }) => {
+  beforeLoad: async ({ matches, location, preload }) => {
     const language = detectLanguage();
     const sessionPromise = fetchSession();
+    // Resolve the target contextual rail before a child route's pendingMs: 0
+    // switches matches onto the destination params, so the outgoing sidebar
+    // holds until the destination rail can render synchronously (w3/170).
+    const railPromise = preloadContextualRailForMatches(
+      location.pathname,
+      matches,
+    ).catch(() => {});
     const dashboardOrigin = getDashboardOrigin();
     // Applied before this route's component renders (both on the server and
     // on the client's initial hydration pass) so the first render on each
@@ -44,6 +52,7 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     // other answer (a live session that owes a second factor), and `requireAuth`
     // needs it to redirect to the step-up (w4/m17).
     const { session, aal2Required } = await sessionPromise;
+    await railPromise;
     const verified = hasVerifiedSession(session);
     const invitation = pendingInvitationDestination({
       // A pending invitation is reviewed after verification (ADR075

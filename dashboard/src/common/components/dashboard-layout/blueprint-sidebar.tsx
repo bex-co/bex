@@ -5,14 +5,9 @@ import {
 } from "@/features/blueprints/components/blueprint-nav";
 import { useBlueprint } from "@/features/blueprints/hooks/use-blueprint";
 import { canonicalBlueprintLinkId } from "@/features/blueprints/lib/link-id";
-import { ResourceSidebar, type ResourceSidebarBack } from "./resource-sidebar";
+import { BACK_TO_BLUEPRINTS } from "./contextual-rails";
+import { ResourceSidebar } from "./resource-sidebar";
 import { SidebarNavGroups } from "./sidebar-nav-groups";
-
-// Render's back link from a Blueprint goes to the Blueprints list.
-const BACK_TO_BLUEPRINTS: ResourceSidebarBack = {
-  to: "/blueprints",
-  labelKey: "common.navBlueprints",
-};
 
 /**
  * Render parity (w3/m677): a Blueprint's pages swap the workspace nav for a

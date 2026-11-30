@@ -100,10 +100,11 @@ describe("BlueprintSidebar (w3/m677, Render's Blueprint sidebar)", () => {
   it("draws the Blueprints back link, the name, then Resources / Syncs / Settings", async () => {
     renderAt("/blueprints/exs-1/syncs");
 
-    expect(
-      await screen.findByRole("link", { name: "Blueprints" }),
-    ).toHaveAttribute("href", "/blueprints");
-    expect(screen.getByText("platform")).toBeInTheDocument();
+    expect(await screen.findByText("platform")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Blueprints" })).toHaveAttribute(
+      "href",
+      "/blueprints",
+    );
     for (const [name, href, iconClass] of [
       ["Resources", "/blueprints/exs-1/resources", "lucide-boxes"],
       ["Syncs", "/blueprints/exs-1/syncs", "lucide-refresh-ccw"],

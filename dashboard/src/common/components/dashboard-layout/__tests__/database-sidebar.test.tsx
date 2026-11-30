@@ -96,10 +96,11 @@ describe("DatabaseSidebar (w3/m641, Render's Postgres sidebar)", () => {
   it("draws the back link, the name, then Info / Monitor: Logs, Metrics / Manage: Plan, Apps, Recovery", async () => {
     renderAt("/databases/dpg-1/plan");
 
-    expect(
-      await screen.findByRole("link", { name: "Dashboard" }),
-    ).toHaveAttribute("href", "/");
-    expect(screen.getByText("orders-db")).toBeInTheDocument();
+    expect(await screen.findByText("orders-db")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
+      "href",
+      "/",
+    );
     expect(screen.getByText("Monitor")).toBeInTheDocument();
     expect(screen.getByText("Manage")).toBeInTheDocument();
     for (const [name, href, iconClass] of [
