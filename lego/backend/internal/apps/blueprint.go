@@ -2690,7 +2690,7 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 			if resourceID == "" {
 				resourceID = a.Name
 			}
-			resources = append(resources, BlueprintResource{ID: resourceID, Name: resource.Name, Type: effectiveType(a.Spec.Type)})
+			resources = append(resources, BlueprintResource{ID: resourceID, Name: core.DisplayedAppName(a), Type: effectiveType(a.Spec.Type)})
 		case BlueprintResourcePostgres:
 			d, ok := dbByName[resource.Name]
 			if !ok {

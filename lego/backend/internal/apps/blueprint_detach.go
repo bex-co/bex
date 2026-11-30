@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // blueprintDetachment is a resource a sync stops managing, with the manifest
@@ -63,10 +65,13 @@ func (s *Service) blueprintDetachments(ctx context.Context, tenantID, blueprintI
 			continue
 		}
 		resourceType := string(kind)
+		name := claim.Name
 		if kind == BlueprintResourceService {
-			resourceType = effectiveType(resolver.services[claim.Name].Spec.Type)
+			app := resolver.services[claim.Name]
+			resourceType = effectiveType(app.Spec.Type)
+			name = core.DisplayedAppName(app)
 		}
-		out = append(out, blueprintDetachment{BlueprintResource: BlueprintResource{ID: current.ID, Name: claim.Name, Type: resourceType}, kind: kind})
+		out = append(out, blueprintDetachment{BlueprintResource: BlueprintResource{ID: current.ID, Name: name, Type: resourceType}, kind: kind})
 	}
 	slices.SortFunc(out, func(a, b blueprintDetachment) int {
 		if c := strings.Compare(a.Type, b.Type); c != 0 {

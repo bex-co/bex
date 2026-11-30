@@ -18,11 +18,20 @@ package apps
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -263,5 +272,244 @@ func TestBlueprintRefusesAnOverlongServiceNameWithTheLabelRule(t *testing.T) {
 	validation, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
 	if err != nil || validation.Valid || len(validation.Errors) != 1 || !strings.Contains(validation.Errors[0].Error, "at most 100") {
 		t.Fatalf("validation = %+v, %v; want the label rule's refusal", validation, err)
+	}
+}
+
+// w6/190: a Blueprint lists every managed service by its displayed name —
+// matching GET /v1/services/{id} — rather than its normalized or shortened
+// resource slug, across REST, GraphQL and MCP (and after a rename or
+// create_new suffixing).
+func TestBlueprintResourcesReportServiceDisplayNamesAcrossSurfaces(t *testing.T) {
+	const longName = "wrapped-for-linkedin-screenshots"
+	const mixedName = "pgAdmin"
+	const plainName = "web"
+	manifest := `services:
+  - name: ` + longName + `
+    type: web
+    runtime: image
+    image: {url: nginx:alpine}
+  - name: ` + mixedName + `
+    type: web
+    runtime: image
+    image: {url: dpage/pgadmin4}
+  - name: ` + plainName + `
+    type: web
+    runtime: image
+    image: {url: nginx:alpine}
+`
+	svc, _, ctx := newOnboardingService(t, manifest)
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rest := func(method, path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(method, path, nil).WithContext(ctx))
+		return rec
+	}
+	schema := blueprintSchema(t, svc)
+	server := mcp.NewServer(&mcp.Implementation{Name: "w6-190", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "w6-190", Version: "0"}, nil).Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	assertResources := func(t *testing.T, bpID string, want []string) map[string]string {
+		t.Helper()
+		wantSorted := slices.Clone(want)
+		slices.Sort(wantSorted)
+		checkNames := func(surface string, got []BlueprintResource) map[string]string {
+			t.Helper()
+			names := make([]string, 0, len(got))
+			byName := make(map[string]string, len(got))
+			for i, r := range got {
+				if r.ID == "" {
+					t.Errorf("%s resources[%d].id is empty", surface, i)
+				}
+				names = append(names, r.Name)
+				byName[r.Name] = r.ID
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, wantSorted) {
+				t.Fatalf("%s resource names = %q, want %q", surface, names, wantSorted)
+			}
+			return byName
+		}
+
+		// REST GET /v1/blueprints/{id}
+		rec := rest(http.MethodGet, "/v1/blueprints/"+bpID+"?ownerId=tea-a")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("REST GET blueprint = %d %s", rec.Code, rec.Body)
+		}
+		var restDetail struct {
+			Resources []BlueprintResource `json:"resources"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &restDetail); err != nil {
+			t.Fatalf("decode REST blueprint: %v", err)
+		}
+		byName := checkNames("REST", restDetail.Resources)
+
+		// GraphQL blueprint(id) { resources { id name type } }
+		out := graphql.Do(graphql.Params{
+			Schema:  schema,
+			Context: ctx,
+			RequestString: fmt.Sprintf(
+				`{ blueprint(id:%q, ownerId:"tea-a") { resources { id name type } } }`,
+				bpID,
+			),
+		})
+		if len(out.Errors) > 0 {
+			t.Fatalf("GraphQL blueprint: %v", out.Errors)
+		}
+		rawGQL, err := json.Marshal(out.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gqlResp struct {
+			Blueprint struct {
+				Resources []BlueprintResource `json:"resources"`
+			} `json:"blueprint"`
+		}
+		if err := json.Unmarshal(rawGQL, &gqlResp); err != nil {
+			t.Fatalf("decode GraphQL blueprint: %v", err)
+		}
+		checkNames("GraphQL", gqlResp.Blueprint.Resources)
+
+		// MCP get_blueprint
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "get_blueprint",
+			Arguments: map[string]any{"blueprintId": bpID},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("MCP get_blueprint = %+v, %v", res, err)
+		}
+		rawMCP, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mcpDetail struct {
+			Resources []BlueprintResource `json:"resources"`
+		}
+		if err := json.Unmarshal(rawMCP, &mcpDetail); err != nil {
+			t.Fatalf("decode MCP get_blueprint: %v", err)
+		}
+		checkNames("MCP", mcpDetail.Resources)
+
+		// Every listed service agrees with GET /v1/services/{id}.
+		for _, r := range restDetail.Resources {
+			svcRec := rest(http.MethodGet, "/v1/services/"+r.ID)
+			if svcRec.Code != http.StatusOK {
+				t.Fatalf("REST GET service %s = %d %s", r.ID, svcRec.Code, svcRec.Body)
+			}
+			var svcBody struct {
+				Name string `json:"name"`
+			}
+			if err := json.Unmarshal(svcRec.Body.Bytes(), &svcBody); err != nil {
+				t.Fatalf("decode REST service %s: %v", r.ID, err)
+			}
+			if svcBody.Name != r.Name {
+				t.Errorf("service %s GET name = %q, blueprint resource name = %q", r.ID, svcBody.Name, r.Name)
+			}
+		}
+		return byName
+	}
+
+	// 1. One-step CreateBlueprint returns full display names immediately, and
+	// REST / GraphQL / MCP agree with GET /v1/services/{id}.
+	bp, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{
+		Repo:   "https://github.com/a/app",
+		Branch: "main",
+		Name:   "long-names",
+	})
+	if err != nil {
+		t.Fatalf("CreateBlueprint: %v", err)
+	}
+	wantInitial := []string{mixedName, plainName, longName}
+	gotCreateNames := make([]string, len(bp.Resources))
+	for i, r := range bp.Resources {
+		gotCreateNames[i] = r.Name
+	}
+	slices.Sort(gotCreateNames)
+	wantCreateSorted := slices.Clone(wantInitial)
+	slices.Sort(wantCreateSorted)
+	if !slices.Equal(gotCreateNames, wantCreateSorted) {
+		t.Fatalf("CreateBlueprint resource names = %q, want %q", gotCreateNames, wantCreateSorted)
+	}
+	byName := assertResources(t, bp.ID, wantInitial)
+
+	// 2. Renaming a managed service updates the name listed in blueprint.resources.
+	if _, err := svc.SetDisplayName(ctx, byName[plainName], "Renamed Web Service"); err != nil {
+		t.Fatalf("SetDisplayName: %v", err)
+	}
+	assertResources(t, bp.ID, []string{longName, mixedName, "Renamed Web Service"})
+
+	// 3. A create_new Blueprint whose suffixed names exceed 30 characters also
+	// lists the full suffixed names across every surface.
+	bpCopy, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{
+		Repo:              "https://github.com/a/app",
+		Branch:            "main",
+		Name:              "long-names-copy",
+		ExistingResources: store.BlueprintExistingCreateNew,
+		ResourceSuffix:    "ab12",
+	})
+	if err != nil {
+		t.Fatalf("CreateBlueprint(create_new): %v", err)
+	}
+	assertResources(t, bpCopy.ID, []string{longName + "-ab12", mixedName + "-ab12", plainName + "-ab12"})
+}
+
+// w6/190: detaching a service with a long or free-form name reports its
+// displayed name rather than its shortened resource slug.
+func TestBlueprintDetachmentsReportServiceDisplayName(t *testing.T) {
+	const longName = "wrapped-for-linkedin-screenshots"
+	initial := `services:
+  - name: ` + longName + `
+    type: web
+    runtime: image
+    image: {url: nginx:alpine}
+  - name: keeper
+    type: web
+    runtime: image
+    image: {url: nginx:alpine}
+`
+	reduced := `services:
+  - name: keeper
+    type: web
+    runtime: image
+    image: {url: nginx:alpine}
+`
+	svc, fs, ctx := newOnboardingService(t, initial)
+	bp, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{
+		Repo:   "https://github.com/a/app",
+		Branch: "main",
+		Name:   "detach-long",
+	})
+	if err != nil {
+		t.Fatalf("CreateBlueprint: %v", err)
+	}
+	svc.GitFetcher = fakeBlueprintFetcher{contents: reduced, sha: testCommitSHA}
+	res, err := svc.SyncBlueprint(ctx, bp.ID, "tea-a", "", "", nil)
+	if err != nil {
+		t.Fatalf("SyncBlueprint: %v", err)
+	}
+	if len(res.DetachedResources) != 1 || res.DetachedResources[0].Name != longName {
+		t.Fatalf("DetachedResources = %+v, want one item named %q", res.DetachedResources, longName)
+	}
+	var sawNote bool
+	for _, run := range fs.syncs {
+		if strings.Contains(run.Note, fmt.Sprintf("web_service %q", longName)) {
+			sawNote = true
+		}
+		if strings.Contains(run.Note, fmt.Sprintf("%q", blueprintResourceSlug(longName))) {
+			t.Errorf("sync note leaked shortened slug: %q", run.Note)
+		}
+	}
+	if !sawNote {
+		t.Errorf("sync note did not record detached service display name %q", longName)
 	}
 }
