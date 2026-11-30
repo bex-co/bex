@@ -85,7 +85,7 @@ Render keeps a page's filters in its URL, under short keys (its `log-filters`, `
 | Metrics | `ares`, `rres`, `m` | app/request resolution overrides, selected metrics | ignored and cleared on write: bex has no UI controls for them (w3/161) |
 | Events | `et` | comma-separated GraphQL type names, `DeployEnded,ServerFailed` | the filter reads and writes `et` (`eventTypesHiddenBy` / `eventTypesQueryFor`; Render's `ExtraInstancesChanged` is bex's `instance_count_changed`, types absent from Render's GraphQL `ServiceEvent` union keep bex's snake_case name, and choosing every type or none removes the key: w3/m707, w3/160) |
 
-Render's own links into them: an Instance failed event's Debug menu links `…/logs?l=[["INSTANCE","<instance id>"]]&r=<an hour before>~<a minute after>`, `…/metrics?i=<slug>-<suffix>&t=<startMs>,<endMs>` and `…/shell/<suffix>` (bex has no such menu: w3/162); a cron run links `…/logs?r=<its window>`, and Run now opens `…/logs?r=live`; Metrics' Open in logs carries its window into Logs' `r`. Postgres and Key Value Logs take bex's keys only: w3/163.
+Render's own links into them: an Instance failed event's Debug menu links `…/logs?l=[["INSTANCE","<instance id>"]]&r=<an hour before>~<a minute after>`, `…/metrics?i=<slug>-<suffix>&t=<startMs>,<endMs>` and `…/shell/<suffix>` (bex's Debug menu links the same instance and windows, disabling SSH when the instance is no longer running: w3/162); a cron run links `…/logs?r=<its window>`, and Run now opens `…/logs?r=live`; Metrics' Open in logs carries its window into Logs' `r`. Postgres and Key Value Logs take bex's keys only: w3/163.
 
 ## Decision (w5/m39)
 

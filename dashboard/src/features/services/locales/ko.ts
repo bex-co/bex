@@ -5803,6 +5803,21 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Accessible name of a deploy row's Cancel control, naming the deploy (w4/m141)",
   },
+  "services.eventsDebug": {
+    message: "디버그",
+    description:
+      "Dropdown trigger on an Instance failed event row opening Logs, Metrics and SSH for that instance (w3/162)",
+  },
+  "services.eventsDebugAria": {
+    message: "인스턴스 {instance} 디버그",
+    description:
+      "Accessible name of an Instance failed row's Debug dropdown trigger, naming the instance (w3/162)",
+  },
+  "services.eventsDebugSsh": {
+    message: "SSH",
+    description:
+      "SSH shell menu item inside an Instance failed event's Debug dropdown (w3/162)",
+  },
   "services.eventsConfirmProceed": {
     message: "계속",
     description: "Confirm dialog proceed button",

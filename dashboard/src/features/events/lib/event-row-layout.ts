@@ -30,8 +30,8 @@ export const EVENT_TIME_CELL =
 export const EVENT_BODY_CELL =
   "col-start-2 row-start-3 mt-1 space-y-0.5 text-xs leading-5 text-muted-foreground @2xl/page:col-start-3 @2xl/page:row-start-2";
 
-/** A deploy row's Cancel or Rollback: under the details on a phone, beside
- *  them from the wide layout up. */
+/** Row actions (deploy Cancel/Rollback or an Instance failed Debug menu):
+ *  under the details on a phone, beside them from the wide layout up. */
 export const EVENT_ACTIONS_CELL =
   "col-start-2 row-start-4 mt-3 @2xl/page:col-start-4 @2xl/page:row-span-2 @2xl/page:row-start-1 @2xl/page:mt-0 @2xl/page:self-center";
 

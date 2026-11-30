@@ -31,6 +31,8 @@ import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useServer } from "@/features/services/hooks/use-server";
+import { useServiceInstances } from "@/features/services/hooks/use-service-instances";
+import { isStaticSite } from "@/features/services/lib/service-type";
 import { useBuildSources } from "@/features/services/hooks/use-build-sources";
 import { useInstanceTypes } from "@/features/services/hooks/use-instance-types";
 import { useProjects } from "@/features/projects/hooks/use-projects";
@@ -87,6 +89,8 @@ import {
   type ServiceEventView,
 } from "@/features/events/hooks/use-service-events";
 import { ServiceEventFilter } from "@/features/events/components/service-event-filter";
+import { InstanceDebugMenu } from "@/features/events/components/instance-debug-menu";
+import { debuggableFailedInstance } from "@/features/events/lib/instance-debug-links";
 import {
   CATALOG_TYPES,
   eventTypesHiddenBy,
@@ -254,6 +258,26 @@ function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
   const visibleEvents = events.filter(
     (event) => !hiddenTypes.has(event.type ?? ""),
   );
+  // Running instances for Instance failed rows' Debug -> SSH item (w3/162).
+  // Skipped on feeds with no visible per-instance failure or on static sites.
+  const isStatic = service != null && isStaticSite(service);
+  const hasInstanceFailure =
+    !isStatic &&
+    visibleEvents.some(
+      (event) =>
+        debuggableFailedInstance(
+          event.type,
+          event.details?.instanceId,
+          serviceId,
+        ) !== null,
+    );
+  const { instances: runningInstances } = useServiceInstances(serviceId, {
+    skip: !hasInstanceFailure,
+  });
+  const runningInstanceSet = useMemo(
+    () => new Set(runningInstances.map((instance) => instance.id)),
+    [runningInstances],
+  );
   // Types the feed carries that this build's catalog has no entry for. They
   // already render (the filter is fail-open and serviceEventLabelKey falls back
   // to the generic label); listing them here also makes them de-selectable. A
@@ -404,6 +428,13 @@ function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
                     (rollbackOffered &&
                       status === "deactivated" &&
                       !goneBuilds.has(deployId)));
+                const failedInstance = isStatic
+                  ? null
+                  : debuggableFailedInstance(
+                      event.type,
+                      details?.instanceId,
+                      serviceId,
+                    );
 
                 return (
                   <EventRow
@@ -426,6 +457,14 @@ function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
                             details?.trigger?.firstBuild ? "create" : undefined
                           }
                           onChanged={() => void refetch()}
+                        />
+                      ) : failedInstance ? (
+                        <InstanceDebugMenu
+                          serviceId={serviceId}
+                          serviceSlug={service?.slug}
+                          instanceId={failedInstance}
+                          timestamp={event.timestamp}
+                          runningInstances={runningInstanceSet}
                         />
                       ) : null
                     }
@@ -543,7 +582,7 @@ function EventRow({
   /** The deploy's status this row shows, worked out across the feed. */
   status: string;
   serviceId: string;
-  /** A deploy row's Cancel or Rollback. */
+  /** A deploy row's Cancel/Rollback, or an Instance failed row's Debug menu. */
   actions: ReactNode;
 }) {
   const { t } = useTranslations();

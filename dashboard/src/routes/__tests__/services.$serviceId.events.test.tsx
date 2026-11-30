@@ -17,7 +17,13 @@ import type { UseServerResult } from "@/features/services/hooks/use-server";
 import {
   DeployBuildAvailabilityDocument,
   ServiceEventsDocument,
+  ServiceInstancesDocument,
 } from "@/graphql/definitions";
+import { parseLogSearch } from "@/features/logs/lib/log-search";
+import {
+  instancesFromSearch,
+  parseServiceMetricsSearch,
+} from "@/features/metrics/lib/metrics-search";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   ACTIVITY_REASON,
@@ -1905,5 +1911,195 @@ describe("ServiceEventsPage — Render's ?et= syncs with the filter (w3/m707, w3
     expect(await screen.findByText("Showing 1 of 3")).toBeInTheDocument();
     expect(screen.getByText("Instance count changed")).toBeInTheDocument();
     expect(screen.queryByText("Deploy ended")).not.toBeInTheDocument();
+  });
+});
+
+// w3/162: Render's ServerFailed row offers a Debug dropdown linking Logs
+// ([-1h, +1m]), Metrics ([-1h, +15m], i=<slug>-<suffix>) and SSH for that
+// instance, disabling SSH with Render's tooltip when the instance is gone.
+describe("Instance failed Debug menu (w3/162)", () => {
+  function queryParamsFromHref(href: string): Record<string, string> {
+    const url = new URL(href, "https://dashboard.bex.co");
+    return Object.fromEntries(url.searchParams.entries());
+  }
+
+  function mockFeedWithInstances(
+    serviceEvents: unknown[],
+    runningIds: string[],
+  ) {
+    mockUseQuery.mockImplementation((doc: unknown) => {
+      if (doc === ServiceEventsDocument) {
+        return {
+          data: { serviceEvents },
+          loading: false,
+          refetch: vi.fn(),
+        };
+      }
+      if (doc === ServiceInstancesDocument) {
+        return {
+          data: {
+            serviceInstances: runningIds.map((id) => ({
+              id,
+              createdAt: "2026-11-27T14:00:00Z",
+            })),
+          },
+          loading: false,
+          refetch: vi.fn(),
+        };
+      }
+      return { data: undefined, loading: false, refetch: vi.fn() };
+    });
+  }
+
+  it("opens Logs, Metrics and SSH over Render's windows when the instance is still running", async () => {
+    const serviceId = "srv-web";
+    const instanceId = "srv-web-abc12";
+    serverState.service = {
+      id: serviceId,
+      slug: "my-api",
+      type: "web_service",
+    } as NonNullable<UseServerResult["service"]>;
+    mockFeedWithInstances(
+      [
+        {
+          id: "evt-fail-1",
+          type: "server_failed",
+          timestamp: "2026-11-27T15:30:00.000Z",
+          cursor: "c-fail-1",
+          details: {
+            instanceId,
+            reasonCode: "oom_killed",
+            memoryLimit: "512Mi",
+          },
+        },
+      ],
+      [instanceId],
+    );
+
+    renderEvents(serviceId);
+
+    const user = userEvent.setup();
+    const trigger = await screen.findByRole("button", {
+      name: `Debug instance ${instanceId}`,
+    });
+    expect(trigger).toHaveTextContent("Debug");
+
+    await user.click(trigger);
+
+    const logsLink = await screen.findByRole("menuitem", { name: "Logs" });
+    expect(logsLink).toHaveAttribute("href");
+    const logsHref = logsLink.getAttribute("href") ?? "";
+    expect(logsHref.startsWith(`/services/${serviceId}/logs?`)).toBe(true);
+    const parsedLogs = parseLogSearch(queryParamsFromHref(logsHref));
+    expect(parsedLogs.instance).toBe(instanceId);
+    expect(parsedLogs.range).toBe("custom");
+    expect(parsedLogs.rangeStart).toBe("2026-11-27T14:30:00.000Z");
+    expect(parsedLogs.rangeEnd).toBe("2026-11-27T15:31:00.000Z");
+
+    const metricsLink = screen.getByRole("menuitem", { name: "Metrics" });
+    const metricsHref = metricsLink.getAttribute("href") ?? "";
+    expect(metricsHref.startsWith(`/services/${serviceId}/metrics?`)).toBe(
+      true,
+    );
+    const parsedMetrics = parseServiceMetricsSearch(
+      queryParamsFromHref(metricsHref),
+    );
+    expect(parsedMetrics.i).toBe("my-api-abc12");
+    expect(instancesFromSearch(parsedMetrics.i, serviceId)).toEqual([
+      instanceId,
+    ]);
+    expect(parsedMetrics.range).toBe("custom");
+    expect(parsedMetrics.rangeStart).toBe("2026-11-27T14:30:00.000Z");
+    expect(parsedMetrics.rangeEnd).toBe("2026-11-27T15:45:00.000Z");
+
+    const sshLink = screen.getByRole("menuitem", { name: "SSH" });
+    expect(sshLink).not.toHaveAttribute("aria-disabled", "true");
+    const sshHref = sshLink.getAttribute("href") ?? "";
+    expect(sshHref.startsWith(`/services/${serviceId}/shell?`)).toBe(true);
+    expect(queryParamsFromHref(sshHref)).toEqual({ instance: instanceId });
+  });
+
+  it("disables SSH with Render's tooltip when the failed instance is no longer running", async () => {
+    const serviceId = "srv-web";
+    const instanceId = "srv-web-gone1";
+    serverState.service = {
+      id: serviceId,
+      slug: "my-api",
+      type: "web_service",
+    } as NonNullable<UseServerResult["service"]>;
+    mockFeedWithInstances(
+      [
+        {
+          id: "evt-fail-gone",
+          type: "server_failed",
+          timestamp: "2026-11-27T15:30:00.000Z",
+          cursor: "c-fail-gone",
+          details: { instanceId, reasonCode: "non_zero_exit", exitCode: 1 },
+        },
+      ],
+      ["srv-web-other"],
+    );
+
+    renderEvents(serviceId);
+
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", {
+        name: `Debug instance ${instanceId}`,
+      }),
+    );
+
+    const sshItem = await screen.findByRole("menuitem", { name: "SSH" });
+    expect(sshItem).toHaveAttribute("aria-disabled", "true");
+    expect(sshItem).not.toHaveAttribute("href");
+    expect(sshItem).toHaveAccessibleDescription(
+      "You can only SSH into running instances. This one is not available.",
+    );
+    expect(screen.getByRole("menuitem", { name: "Logs" })).toHaveAttribute(
+      "href",
+    );
+    expect(screen.getByRole("menuitem", { name: "Metrics" })).toHaveAttribute(
+      "href",
+    );
+  });
+
+  it("omits the Debug menu for whole-service failures and skips reading serviceInstances", async () => {
+    const serviceId = "srv-web";
+    serverState.service = {
+      id: serviceId,
+      slug: "my-api",
+      type: "web_service",
+    } as NonNullable<UseServerResult["service"]>;
+    mockFeedWithInstances(
+      [
+        {
+          id: "evt-fail-no-id",
+          type: "server_failed",
+          timestamp: "2026-11-27T15:30:00.000Z",
+          cursor: "c-fail-no-id",
+          details: { instanceId: "", reasonCode: "readiness_failed" },
+        },
+        {
+          id: "evt-fail-service-id",
+          type: "server_failed",
+          timestamp: "2026-11-27T15:31:00.000Z",
+          cursor: "c-fail-service-id",
+          details: { instanceId: serviceId, reasonCode: "readiness_failed" },
+        },
+      ],
+      [],
+    );
+
+    renderEvents(serviceId);
+
+    expect(await screen.findByText("2 events")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /debug/i }),
+    ).not.toBeInTheDocument();
+
+    const instanceCalls = mockUseQuery.mock.calls.filter(
+      ([doc]) => doc === ServiceInstancesDocument,
+    );
+    expect(instanceCalls.every(([, opts]) => (opts as { skip?: boolean })?.skip)).toBe(true);
   });
 });
