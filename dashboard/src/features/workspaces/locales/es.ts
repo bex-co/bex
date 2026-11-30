@@ -1338,6 +1338,26 @@ const esWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectOrgLoginEnforcementLead",
   },
+  "workspaces.planEffectLoginEnforcementLead": {
+    message: "La exigencia de inicio de sesión del espacio de trabajo se desactivará.",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): bold lead when a downgrade below Pro disables the workspace's own 2FA or Google login enforcement",
+  },
+  "workspaces.planEffectLoginEnforcementDetail": {
+    message: "Los miembros podrán iniciar sesión sin {list}.",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): detail after planEffectLoginEnforcementLead, naming each disabled requirement",
+  },
+  "workspaces.planEffectLoginEnforcementTwoFactor": {
+    message: "autenticación de dos factores",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): name of the 2FA requirement inside planEffectLoginEnforcementDetail",
+  },
+  "workspaces.planEffectLoginEnforcementGoogleLogin": {
+    message: "inicio de sesión con Google",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): name of the Google login requirement inside planEffectLoginEnforcementDetail",
+  },
   "workspaces.planEffectPitrRetentionLead": {
     message:
       "El periodo de retención de la recuperación puntual se reducirá de {from} días a {to} días.",

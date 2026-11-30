@@ -81,6 +81,46 @@ describe("PlanChangeEffects", () => {
     ]);
   });
 
+  it("names each workspace login requirement the downgrade turns off", () => {
+    const { rerender } = render(
+      <PlanChangeEffects
+        effects={[
+          {
+            kind: "login_enforcement",
+            items: ["two-factor", "google"],
+            from: null,
+            to: null,
+          },
+        ]}
+      />,
+    );
+    expect(
+      within(screen.getByTestId("plan-change-effects")).getByRole("listitem")
+        .textContent,
+    ).toBe(
+      "Workspace login enforcement will be turned off. Members will be able to sign in without two-factor authentication, Google login.",
+    );
+
+    rerender(
+      <PlanChangeEffects
+        effects={[
+          {
+            kind: "login_enforcement",
+            items: ["google"],
+            from: null,
+            to: null,
+          },
+        ]}
+      />,
+    );
+    expect(
+      within(screen.getByTestId("plan-change-effects")).getByRole("listitem")
+        .textContent,
+    ).toBe(
+      "Workspace login enforcement will be turned off. Members will be able to sign in without Google login.",
+    );
+  });
+
   it("uses Render's fallback copy when a plan-gated feature has no active resources", () => {
     const { rerender } = render(
       <PlanChangeEffects

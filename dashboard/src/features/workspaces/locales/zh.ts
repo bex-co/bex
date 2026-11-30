@@ -1187,6 +1187,26 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectOrgLoginEnforcementLead",
   },
+  "workspaces.planEffectLoginEnforcementLead": {
+    message: "工作区的登录强制要求将被关闭。",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): bold lead when a downgrade below Pro disables the workspace's own 2FA or Google login enforcement",
+  },
+  "workspaces.planEffectLoginEnforcementDetail": {
+    message: "成员无需 {list} 即可登录。",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): detail after planEffectLoginEnforcementLead, naming each disabled requirement",
+  },
+  "workspaces.planEffectLoginEnforcementTwoFactor": {
+    message: "两步验证",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): name of the 2FA requirement inside planEffectLoginEnforcementDetail",
+  },
+  "workspaces.planEffectLoginEnforcementGoogleLogin": {
+    message: "Google 登录",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): name of the Google login requirement inside planEffectLoginEnforcementDetail",
+  },
   "workspaces.planEffectPitrRetentionLead": {
     message: "时间点恢复（PITR）保留期将从 {from} 天缩短为 {to} 天。",
     description:

@@ -1226,6 +1226,26 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectOrgLoginEnforcementLead",
   },
+  "workspaces.planEffectLoginEnforcementLead": {
+    message: "ワークスペースのログイン強制設定が無効になります。",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): bold lead when a downgrade below Pro disables the workspace's own 2FA or Google login enforcement",
+  },
+  "workspaces.planEffectLoginEnforcementDetail": {
+    message: "メンバーは{list}なしでサインインできるようになります。",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): detail after planEffectLoginEnforcementLead, naming each disabled requirement",
+  },
+  "workspaces.planEffectLoginEnforcementTwoFactor": {
+    message: "二要素認証",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): name of the 2FA requirement inside planEffectLoginEnforcementDetail",
+  },
+  "workspaces.planEffectLoginEnforcementGoogleLogin": {
+    message: "Google ログイン",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): name of the Google login requirement inside planEffectLoginEnforcementDetail",
+  },
   "workspaces.planEffectPitrRetentionLead": {
     message:
       "ポイントインタイムリカバリの保持期間が {from} 日間から {to} 日間に短縮されます。",

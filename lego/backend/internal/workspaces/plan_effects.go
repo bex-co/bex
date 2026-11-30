@@ -43,6 +43,7 @@ import (
 const (
 	EffectOrganizationRemoved          = "organization_removed"
 	EffectOrganizationLoginEnforcement = "organization_login_enforcement"
+	EffectLoginEnforcement             = "login_enforcement"
 	EffectPITRRetention                = "pitr_retention"
 	EffectLogsMetricsRetention         = "logs_metrics_retention"
 	EffectKeptBuilds                   = "kept_builds"
@@ -72,6 +73,16 @@ type PlanChangeEffect struct {
 	From int `json:"from,omitempty"`
 	To   int `json:"to,omitempty"`
 }
+
+// LoginEnforcementItemTwoFactor and LoginEnforcementItemGoogleLogin are the
+// stable identifiers a login_enforcement effect carries in Items for each
+// workspace login requirement the downgrade disables (w3/165 follow-up): the
+// dashboard maps them to the caller's language. They name the requirement,
+// not a resource, and sort two-factor first.
+const (
+	LoginEnforcementItemTwoFactor   = "two-factor"
+	LoginEnforcementItemGoogleLogin = "google"
+)
 
 // planEffectWebhookStore reads a workspace's webhook endpoints (*store.PGStore).
 type planEffectWebhookStore interface {
@@ -122,6 +133,25 @@ func (s *Service) PlanChangeEffects(ctx context.Context, id, plan string) ([]Pla
 				Items: []string{},
 			})
 		}
+	}
+
+	// A downgrade below Pro disables the workspace's own login enforcement
+	// (Render lists "2FA and Google login enforcement disabled"): the plan
+	// write clears the flags, so the confirmation names each requirement it
+	// drops. An org primary's own flags are judged the same way — the org
+	// row's enforcement is the organization_login_enforcement effect above.
+	var droppedLogin []string
+	if !core.PlanAllows(plan, core.FeatureTwoFactorEnforcement) && t.RequireTwoFactor {
+		droppedLogin = append(droppedLogin, LoginEnforcementItemTwoFactor)
+	}
+	if !core.PlanAllows(plan, core.FeatureGoogleLoginEnforcement) && t.RequireGoogleLogin {
+		droppedLogin = append(droppedLogin, LoginEnforcementItemGoogleLogin)
+	}
+	if len(droppedLogin) > 0 {
+		effects = append(effects, PlanChangeEffect{
+			Kind:  EffectLoginEnforcement,
+			Items: droppedLogin,
+		})
 	}
 
 	const day = 24 * time.Hour

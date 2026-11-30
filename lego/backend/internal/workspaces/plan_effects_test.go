@@ -221,6 +221,71 @@ func TestPlanChangeEffects(t *testing.T) {
 			},
 		},
 		{
+			name: "Pro to Hobby with workspace login enforcement lists it as disabled",
+			from: store.PlanPro, to: store.PlanHobby,
+			setup: func(st *fakeEffectsStore, id string) []runtime.Object {
+				t := st.tenants[id]
+				t.RequireTwoFactor = true
+				t.RequireGoogleLogin = true
+				st.tenants[id] = t
+				return nil
+			},
+			want: []PlanChangeEffect{
+				{Kind: EffectLoginEnforcement, Items: []string{"two-factor", "google"}},
+				{Kind: EffectPITRRetention, Items: []string{}, From: 7, To: 3},
+				{Kind: EffectLogsMetricsRetention, Items: []string{}, From: 14, To: 7},
+				{Kind: EffectKeptBuilds, Items: []string{}, From: 15, To: 5},
+				{Kind: EffectAutoscaling, Items: []string{}},
+				{Kind: EffectWebhooks, Items: []string{}, From: 1, To: 0},
+				{Kind: EffectRequestLogsAndMetrics, Items: []string{}},
+				{Kind: EffectAuditLogs, Items: []string{}},
+			},
+		},
+		{
+			name: "Pro to Hobby with only two-factor enforcement names only it",
+			from: store.PlanPro, to: store.PlanHobby,
+			setup: func(st *fakeEffectsStore, id string) []runtime.Object {
+				t := st.tenants[id]
+				t.RequireTwoFactor = true
+				st.tenants[id] = t
+				return nil
+			},
+			want: []PlanChangeEffect{
+				{Kind: EffectLoginEnforcement, Items: []string{"two-factor"}},
+				{Kind: EffectPITRRetention, Items: []string{}, From: 7, To: 3},
+				{Kind: EffectLogsMetricsRetention, Items: []string{}, From: 14, To: 7},
+				{Kind: EffectKeptBuilds, Items: []string{}, From: 15, To: 5},
+				{Kind: EffectAutoscaling, Items: []string{}},
+				{Kind: EffectWebhooks, Items: []string{}, From: 1, To: 0},
+				{Kind: EffectRequestLogsAndMetrics, Items: []string{}},
+				{Kind: EffectAuditLogs, Items: []string{}},
+			},
+		},
+		{
+			name: "Scale to Pro with workspace login enforcement keeps it and lists nothing",
+			from: store.PlanScale, to: store.PlanPro,
+			setup: func(st *fakeEffectsStore, id string) []runtime.Object {
+				t := st.tenants[id]
+				t.OrganizationID = "org-1"
+				t.RequireTwoFactor = true
+				t.RequireGoogleLogin = true
+				st.tenants[id] = t
+				st.orgs["org-1"] = store.Organization{
+					ID:                 "org-1",
+					Name:               "Acme Org",
+					PrimaryWorkspaceID: id,
+					Plan:               store.PlanScale,
+				}
+				return nil
+			},
+			want: []PlanChangeEffect{
+				{Kind: EffectOrganizationRemoved, Items: []string{}},
+				{Kind: EffectLogsMetricsRetention, Items: []string{}, From: 30, To: 14},
+				{Kind: EffectKeptBuilds, Items: []string{}, From: 30, To: 15},
+				{Kind: EffectWebhooks, Items: []string{}, From: 100, To: 1},
+			},
+		},
+		{
 			name: "Enterprise to Scale keeps org and retention but drops Enterprise-only agent idle timeout",
 			from: store.PlanEnterprise, to: store.PlanScale,
 			setup: func(st *fakeEffectsStore, id string) []runtime.Object {
