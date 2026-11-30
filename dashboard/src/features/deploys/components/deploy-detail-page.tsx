@@ -11,7 +11,11 @@ import {
 import { useResourceNotFoundLinks } from "@/common/hooks/use-resource-state-links";
 import { useHydrated } from "@/common/hooks/use-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { isForbiddenError, relayableReason } from "@/common/lib/graphql-error";
+import {
+  isForbiddenError,
+  joinHintWorkspaceId,
+  relayableReason,
+} from "@/common/lib/graphql-error";
 import { isUnauthenticatedError } from "@/common/apollo/auth-error-link";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
 import { useServiceBase } from "@/features/services/lib/service-base";
@@ -131,7 +135,12 @@ function DeployDetail({
     );
   }
   if (hydrated && error && !deploy && isForbiddenError(error)) {
-    return <AccessDenied id={deployId} />;
+    return (
+      <AccessDenied
+        id={deployId}
+        joinHintWorkspaceId={joinHintWorkspaceId(error)}
+      />
+    );
   }
 
   // A Live deploy keeps refreshing (w4/262), so a failed refresh must not

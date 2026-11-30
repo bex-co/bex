@@ -22,7 +22,11 @@ import {
 } from "@/common/components/resource-not-found";
 import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
 import { useScrollToHashedCard } from "@/common/hooks/use-scroll-to-hashed-card";
-import { resourceReadState } from "@/common/lib/resource-read-state";
+import {
+  resourceJoinHint,
+  resourceReadState,
+  routeJoinHint,
+} from "@/common/lib/resource-read-state";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useDatabase } from "@/features/databases/hooks/use-database";
 import type { DatabaseDetailView } from "@/features/databases/types";
@@ -101,7 +105,12 @@ function RouteComponent() {
   // A roll-window loader failure re-runs once (w1/m52) so the title recovers.
   const loaderData = Route.useLoaderData();
   useLoaderErrorRetry(loaderData, Route.useParams().databaseId);
-  return <DatabaseDetailLayout routeState={loaderData?.state} />;
+  return (
+    <DatabaseDetailLayout
+      routeState={loaderData?.state}
+      routeJoinHintWorkspaceId={routeJoinHint(loaderData)}
+    />
+  );
 }
 
 /**
@@ -119,6 +128,7 @@ function RouteComponent() {
 function DatabaseDetailLayout({
   routePending = false,
   routeState,
+  routeJoinHintWorkspaceId,
 }: {
   /**
    * Rendered as the route's pendingComponent while its title loader runs:
@@ -128,6 +138,8 @@ function DatabaseDetailLayout({
   /** The route loader's verdict, which alone can tell a refused read from a
    *  missing one (`resourceReadState`). */
   routeState?: RouteResource<unknown>["state"];
+  /** The org workspace id carried by a refused loader read (w3/158). */
+  routeJoinHintWorkspaceId?: string | null;
 }) {
   const { databaseId } = Route.useParams();
   const { t } = useTranslations();
@@ -157,7 +169,14 @@ function DatabaseDetailLayout({
   if (readState) {
     return (
       <ResourceStatePage>
-        <ResourceStateView state={readState} id={databaseId} />
+        <ResourceStateView
+          state={readState}
+          id={databaseId}
+          joinHintWorkspaceId={resourceJoinHint(
+            error,
+            routeJoinHintWorkspaceId,
+          )}
+        />
       </ResourceStatePage>
     );
   }

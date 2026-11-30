@@ -648,6 +648,29 @@ const ruCommon: Record<string, TranslationEntry> = {
     message: "У вас нет доступа к этому ресурсу.",
     description: "Body of a refused page that names no id (w3/m706)",
   },
+  "common.accessDeniedJoinPublic": {
+    message:
+      "Он принадлежит {workspace} — рабочему пространству в {organization}, к которому вы можете присоединиться.",
+    description:
+      "Second paragraph on Access denied when the refused resource belongs to a public workspace in one of the caller's organizations (w3/158)",
+  },
+  "common.accessDeniedJoinPrivate": {
+    message:
+      "Он принадлежит {workspace} — приватному рабочему пространству в {organization}. Попросите администратора о приглашении.",
+    description:
+      "Second paragraph on Access denied when the refused resource belongs to an invite-only workspace in one of the caller's organizations (w3/158)",
+  },
+  "common.accessDeniedJoinWorkspace": {
+    message: "Присоединиться к рабочему пространству",
+    description:
+      "Primary button on Access denied that joins the public org workspace holding the refused resource (w3/158)",
+  },
+  "common.accessDeniedJoinError": {
+    message:
+      "Не удалось добавить вас в это рабочее пространство. Попробовать снова?",
+    description:
+      "Error toast when Join workspace from Access denied fails (w3/158)",
+  },
   "common.resourceLoadFailedTitle": {
     message: "Произошла ошибка",
     description: "Title of a resource page whose read failed (w3/m706)",

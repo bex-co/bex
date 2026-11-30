@@ -632,6 +632,28 @@ const koCommon: Record<string, TranslationEntry> = {
     message: "이 리소스에 대한 접근 권한이 없습니다.",
     description: "Body of a refused page that names no id (w3/m706)",
   },
+  "common.accessDeniedJoinPublic": {
+    message:
+      "참여할 수 있는 {organization}의 워크스페이스 {workspace}에 속해 있습니다.",
+    description:
+      "Second paragraph on Access denied when the refused resource belongs to a public workspace in one of the caller's organizations (w3/158)",
+  },
+  "common.accessDeniedJoinPrivate": {
+    message:
+      "{organization}의 비공개 워크스페이스 {workspace}에 속해 있습니다. 관리자에게 초대를 요청하세요.",
+    description:
+      "Second paragraph on Access denied when the refused resource belongs to an invite-only workspace in one of the caller's organizations (w3/158)",
+  },
+  "common.accessDeniedJoinWorkspace": {
+    message: "워크스페이스 참여",
+    description:
+      "Primary button on Access denied that joins the public org workspace holding the refused resource (w3/158)",
+  },
+  "common.accessDeniedJoinError": {
+    message: "이 워크스페이스에 추가할 수 없었습니다. 다시 시도하시겠습니까?",
+    description:
+      "Error toast when Join workspace from Access denied fails (w3/158)",
+  },
   "common.resourceLoadFailedTitle": {
     message: "오류가 발생했습니다",
     description: "Title of a resource page whose read failed (w3/m706)",

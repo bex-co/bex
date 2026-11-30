@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { ServerError } from "@apollo/client/errors";
-import { resourceNotFound, resourceReadState } from "../resource-read-state";
+import {
+  resourceJoinHint,
+  resourceNotFound,
+  resourceReadState,
+} from "../resource-read-state";
+import { routeResourceFailure } from "@/common/lib/document-head";
 import {
   resetOwnDeletesForTests,
   trackOwnDelete,
@@ -134,5 +139,24 @@ describe("resourceReadState (w3/m706)", () => {
       }),
     ).rejects.toThrow("refused");
     expect(resourceReadState(null, false, notFoundErr)).toBe("not-found");
+  });
+});
+
+// w3/158: route loaders keep joinHintWorkspaceId across Apollo's errorless null cache.
+describe("resourceJoinHint (w3/158)", () => {
+  it("preserves extensions.joinHint.workspaceId in routeResourceFailure and reads it back", () => {
+    const hinted = codedGraphQLError("FORBIDDEN", {
+      joinHint: { workspaceId: "tea-org-pub" },
+    });
+    const verdict = routeResourceFailure(hinted);
+    expect(verdict).toEqual({
+      state: "forbidden",
+      joinHintWorkspaceId: "tea-org-pub",
+    });
+    expect(resourceJoinHint(undefined, verdict)).toBe("tea-org-pub");
+    expect(resourceJoinHint(hinted, { state: "forbidden" })).toBe(
+      "tea-org-pub",
+    );
+    expect(resourceJoinHint(forbidden, { state: "forbidden" })).toBeNull();
   });
 });

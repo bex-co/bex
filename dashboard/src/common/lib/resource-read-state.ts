@@ -1,4 +1,8 @@
-import { isNotFoundError, isForbiddenError } from "@/common/lib/graphql-error";
+import {
+  isNotFoundError,
+  isForbiddenError,
+  joinHintWorkspaceId,
+} from "@/common/lib/graphql-error";
 import { isUnauthenticatedError } from "@/common/apollo/auth-error-link";
 import { ownDeleteActive } from "@/common/lib/own-delete";
 import type { RouteResource } from "@/common/lib/document-head";
@@ -57,4 +61,33 @@ export function resourceReadState(
   if (isUnauthenticatedError(error)) return "unauthenticated";
   if (isForbiddenError(error)) return "forbidden";
   return "error";
+}
+
+/**
+ * The join-hint workspace id carried by a refused route loader verdict, or
+ * null when the loader saw no join hint (w3/158).
+ */
+export function routeJoinHint(
+  routeResource?: RouteResource<unknown>,
+): string | null {
+  return routeResource?.state === "forbidden"
+    ? (routeResource.joinHintWorkspaceId ?? null)
+    : null;
+}
+
+/**
+ * The join-hint workspace id for a refused resource read: from the live query
+ * error when present, else from the route loader's dehydrated verdict (Apollo
+ * caches a refused read's null without its error, w3/158).
+ */
+export function resourceJoinHint(
+  error: Error | undefined,
+  routeResourceOrHint?: RouteResource<unknown> | string | null,
+): string | null {
+  const fromError = joinHintWorkspaceId(error);
+  if (fromError) return fromError;
+  if (typeof routeResourceOrHint === "string") {
+    return routeResourceOrHint || null;
+  }
+  return routeJoinHint(routeResourceOrHint ?? undefined);
 }

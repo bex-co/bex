@@ -290,6 +290,55 @@ var _ interface {
 	Extensions() map[string]any
 } = (*CodedError)(nil)
 
+// joinHintError attaches Render's GraphQL-only joinHint.workspaceId to a
+// refused by-id read of a resource in an org workspace whose org the caller
+// belongs to (w3/158). Unwrapping yields the plain ErrForbidden so REST
+// WriteErr (which keeps Render's bare 403 body), MCP MCPError, errors.Is, and
+// IsRoleRefusal all see plain ErrForbidden untouched; only GraphQL reads
+// Extensions() or JoinHintWorkspaceID.
+type joinHintError struct {
+	err         error
+	workspaceID string
+}
+
+func (e *joinHintError) Error() string { return e.err.Error() }
+func (e *joinHintError) Unwrap() error { return e.err }
+
+func (e *joinHintError) Extensions() map[string]any {
+	var ext map[string]any
+	var coded *CodedError
+	if errors.As(e.err, &coded) {
+		ext = coded.Extensions()
+	} else {
+		ext = map[string]any{"code": "FORBIDDEN"}
+	}
+	ext["joinHint"] = map[string]any{"workspaceId": e.workspaceID}
+	return ext
+}
+
+// WithJoinHint wraps a refused read error with the org workspace id that
+// GraphQL exposes as extensions.joinHint.workspaceId (w3/158). Empty
+// workspaceID or nil err returns err unchanged.
+func WithJoinHint(err error, workspaceID string) error {
+	if err == nil || workspaceID == "" {
+		return err
+	}
+	if JoinHintWorkspaceID(err) != "" {
+		return err
+	}
+	return &joinHintError{err: err, workspaceID: workspaceID}
+}
+
+// JoinHintWorkspaceID returns the org workspace id attached to err by
+// WithJoinHint, or "" when none is attached.
+func JoinHintWorkspaceID(err error) string {
+	var hint *joinHintError
+	if errors.As(err, &hint) {
+		return hint.workspaceID
+	}
+	return ""
+}
+
 // MCPError prefixes a *CodedError's stable Code onto the message an MCP tool
 // returns. MCP has no structured error envelope like REST's JSON body or
 // GraphQL's extensions, so the code has to travel in the text or an agent

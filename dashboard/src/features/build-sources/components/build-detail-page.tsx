@@ -35,7 +35,10 @@ import {
 } from "@/common/components/ui/card";
 import { useHydrated } from "@/common/hooks/use-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { isForbiddenError } from "@/common/lib/graphql-error";
+import {
+  isForbiddenError,
+  joinHintWorkspaceId,
+} from "@/common/lib/graphql-error";
 import { resourceNotFound } from "@/common/lib/resource-read-state";
 import { CommitSha } from "@/features/deploys/components/commit-sha";
 import type { EventSourceFactory } from "@/features/logs/hooks/use-live-logs";
@@ -127,7 +130,12 @@ export function BuildDetailPage({
   }
 
   if (hydrated && error && !build && isForbiddenError(error)) {
-    return <AccessDenied id={buildId} />;
+    return (
+      <AccessDenied
+        id={buildId}
+        joinHintWorkspaceId={joinHintWorkspaceId(error)}
+      />
+    );
   }
 
   if (error && !build && !notFound) {

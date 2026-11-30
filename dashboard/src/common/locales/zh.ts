@@ -627,6 +627,26 @@ const zhCommon: Record<string, TranslationEntry> = {
     message: "你无权访问此资源。",
     description: "Body of a refused page that names no id (w3/m706)",
   },
+  "common.accessDeniedJoinPublic": {
+    message: "它属于 {organization} 中你可以加入的工作区 {workspace}。",
+    description:
+      "Second paragraph on Access denied when the refused resource belongs to a public workspace in one of the caller's organizations (w3/158)",
+  },
+  "common.accessDeniedJoinPrivate": {
+    message: "它属于 {organization} 中的私有工作区 {workspace}。请向管理员请求邀请。",
+    description:
+      "Second paragraph on Access denied when the refused resource belongs to an invite-only workspace in one of the caller's organizations (w3/158)",
+  },
+  "common.accessDeniedJoinWorkspace": {
+    message: "加入工作区",
+    description:
+      "Primary button on Access denied that joins the public org workspace holding the refused resource (w3/158)",
+  },
+  "common.accessDeniedJoinError": {
+    message: "无法将你添加到此工作区。请重试？",
+    description:
+      "Error toast when Join workspace from Access denied fails (w3/158)",
+  },
   "common.resourceLoadFailedTitle": {
     message: "发生错误",
     description: "Title of a resource page whose read failed (w3/m706)",

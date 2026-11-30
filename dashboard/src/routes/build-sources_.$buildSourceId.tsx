@@ -8,6 +8,7 @@ import {
   translatedText,
 } from "@/common/lib/document-head";
 import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
+import { routeJoinHint } from "@/common/lib/resource-read-state";
 import { BuildSourceDocument } from "@/graphql/definitions";
 import { BuildSourceLayout } from "@/features/build-sources/components/build-source-layout";
 import { BuildSourceDetailRouteSkeleton } from "@/features/build-sources/components/build-source-skeletons";
@@ -43,6 +44,13 @@ export const Route = createFileRoute("/build-sources_/$buildSourceId")({
 
 function BuildSourceDetailLayoutRoute() {
   const { buildSourceId } = Route.useParams();
-  useLoaderErrorRetry(Route.useLoaderData(), buildSourceId);
-  return <BuildSourceLayout buildSourceId={buildSourceId} />;
+  const loaderData = Route.useLoaderData();
+  useLoaderErrorRetry(loaderData, buildSourceId);
+  return (
+    <BuildSourceLayout
+      buildSourceId={buildSourceId}
+      routeState={loaderData?.state}
+      routeJoinHintWorkspaceId={routeJoinHint(loaderData)}
+    />
+  );
 }

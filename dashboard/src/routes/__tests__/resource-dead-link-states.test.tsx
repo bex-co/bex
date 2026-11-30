@@ -10,6 +10,10 @@ import {
   type RouteComponent,
 } from "@tanstack/react-router";
 import { codedGraphQLError } from "@/test/mocks/apollo";
+import {
+  organization,
+  scriptedClient,
+} from "@/features/organizations/__tests__/org-fixtures";
 
 // w3/m706: every resource page keeps a dead link's URL and draws Render's
 // state in place — never a redirect home and never a toast (w9/m55's). Each
@@ -19,6 +23,7 @@ import { codedGraphQLError } from "@/test/mocks/apollo";
 const read = vi.hoisted(() => ({
   error: undefined as Error | undefined,
   routeState: "not-found" as string,
+  routeJoinHintWorkspaceId: undefined as string | undefined,
 }));
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock("sonner", () => ({
@@ -161,7 +166,13 @@ async function renderPage(page: PageCase) {
     getParentRoute: () => rootRoute,
     path: page.path.replace("sandbox-groups_", "sandbox-groups"),
     component: page.component,
-    loader: () => ({ state: read.routeState }),
+    loader: () =>
+      read.routeJoinHintWorkspaceId
+        ? {
+            state: read.routeState,
+            joinHintWorkspaceId: read.routeJoinHintWorkspaceId,
+          }
+        : { state: read.routeState },
   });
   const childRoute = createRoute({
     getParentRoute: () => detailRoute,
@@ -190,6 +201,7 @@ function stateRegion() {
 beforeEach(() => {
   read.error = undefined;
   read.routeState = "not-found";
+  read.routeJoinHintWorkspaceId = undefined;
   missingGroup.name = null;
   missingGroup.projectId = null;
   toastError.mockReset();
@@ -240,6 +252,62 @@ describe.each(PAGES)("$name dead link (w3/m706)", (page) => {
     expect(
       await screen.findByRole("heading", { name: "Access denied" }),
     ).toBeInTheDocument();
+  });
+
+  // w3/158: the route loader preserves extensions.joinHint.workspaceId even
+  // when Apollo caches the refused read's null without its error.
+  it("forwards a route loader's joinHintWorkspaceId to Access denied", async () => {
+    read.routeState = "forbidden";
+    read.routeJoinHintWorkspaceId = "tea-web";
+    const script = scriptedClient({
+      Organizations: () => ({ organizations: [organization("MEMBER")] }),
+    });
+    const rootRoute = createRootRoute();
+    const homeRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/",
+      component: () => <div>home page</div>,
+    });
+    const listRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/webhooks",
+      component: () => <div>webhooks page</div>,
+    });
+    const detailRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: page.path.replace("sandbox-groups_", "sandbox-groups"),
+      component: page.component,
+      loader: () => ({
+        state: "forbidden" as const,
+        joinHintWorkspaceId: "tea-web",
+      }),
+    });
+    const childRoute = createRoute({
+      getParentRoute: () => detailRoute,
+      path: "$",
+      component: () => <div>child page</div>,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([
+        homeRoute,
+        listRoute,
+        detailRoute.addChildren([childRoute]),
+      ]),
+      history: createMemoryHistory({ initialEntries: [page.url] }),
+    });
+    render(<RouterProvider router={router} />, { wrapper: script.wrapper });
+    await router.load();
+
+    expect(
+      await screen.findByRole("button", { name: "Join workspace" }),
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getByRole("heading", { name: "Access denied" })
+        .closest("[data-resource-state]"),
+    ).toHaveTextContent(
+      "It belongs to acme-web, a workspace in Acme that you can join.",
+    );
   });
 
   it("draws An error occurred for any other failure", async () => {

@@ -7,6 +7,7 @@ import {
 } from "@/features/services/lib/service-type";
 import { ServiceDetailLayout } from "@/features/services/components/service-detail-layout";
 import { loadServiceDetail } from "@/features/services/lib/service-detail-loader";
+import { routeJoinHint } from "@/common/lib/resource-read-state";
 import {
   routeResourceTitle,
   titleHead,
@@ -80,6 +81,7 @@ function RouteComponent() {
       serviceId={serviceId}
       base="/services"
       routeState={loaderData?.state}
+      routeJoinHintWorkspaceId={routeJoinHint(loaderData)}
     />
   );
 }

@@ -39,6 +39,22 @@ export function isForbiddenError(err: unknown): boolean {
   return hasGraphQLErrorCode(err, "FORBIDDEN");
 }
 
+/**
+ * The org workspace id bex-api attaches to a refused by-id read when the
+ * resource belongs to a workspace in one of the caller's organizations
+ * (`extensions.joinHint.workspaceId`, w3/158), or null for any other error.
+ */
+export function joinHintWorkspaceId(err: unknown): string | null {
+  const ext = graphQLErrorExtensions(err, "FORBIDDEN");
+  if (!ext) return null;
+  const hint = ext["joinHint"];
+  if (!hint || typeof hint !== "object") return null;
+  const workspaceId = (hint as Record<string, unknown>)["workspaceId"];
+  return typeof workspaceId === "string" && workspaceId.length > 0
+    ? workspaceId
+    : null;
+}
+
 /** How a read that depends on a backing store bex-api may lack failed. */
 export type RefusalKind = "unavailable" | "forbidden" | "generic";
 

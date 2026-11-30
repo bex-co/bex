@@ -13,7 +13,11 @@ import {
   ResourceStateView,
 } from "@/common/components/resource-not-found";
 import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
-import { resourceReadState } from "@/common/lib/resource-read-state";
+import {
+  resourceJoinHint,
+  resourceReadState,
+  routeJoinHint,
+} from "@/common/lib/resource-read-state";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   Alert,
@@ -101,7 +105,12 @@ function RouteComponent() {
   // A roll-window loader failure re-runs once (w1/m52) so the title recovers.
   const loaderData = Route.useLoaderData();
   useLoaderErrorRetry(loaderData, Route.useParams().blueprintId);
-  return <BlueprintDetailLayout routeState={loaderData?.state} />;
+  return (
+    <BlueprintDetailLayout
+      routeState={loaderData?.state}
+      routeJoinHintWorkspaceId={routeJoinHint(loaderData)}
+    />
+  );
 }
 
 /**
@@ -117,6 +126,7 @@ function RouteComponent() {
 function BlueprintDetailLayout({
   routePending = false,
   routeState,
+  routeJoinHintWorkspaceId,
 }: {
   /**
    * Rendered as the route's pendingComponent while its title loader runs:
@@ -126,6 +136,8 @@ function BlueprintDetailLayout({
   /** The route loader's verdict, which alone can tell a refused read from a
    *  missing one (`resourceReadState`). */
   routeState?: RouteResource<unknown>["state"];
+  /** The org workspace id carried by a refused loader read (w3/158). */
+  routeJoinHintWorkspaceId?: string | null;
 }) {
   const { blueprintId: linkId } = Route.useParams();
   // A bookmarked /blueprints/blp-… still opens: the pages address the
@@ -165,7 +177,14 @@ function BlueprintDetailLayout({
   if (readState) {
     return (
       <ResourceStatePage>
-        <ResourceStateView state={readState} id={linkId} />
+        <ResourceStateView
+          state={readState}
+          id={linkId}
+          joinHintWorkspaceId={resourceJoinHint(
+            error,
+            routeJoinHintWorkspaceId,
+          )}
+        />
       </ResourceStatePage>
     );
   }

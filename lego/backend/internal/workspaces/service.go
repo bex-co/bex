@@ -816,7 +816,7 @@ var errWorkspaceNotFound = core.NotFound("workspace")
 // resolves the caller's own, whose refusal stays a 403.
 func (s *Service) authorizeWorkspaceRead(ctx context.Context, ownerID string) (string, error) {
 	resolved, err := s.AuthorizeWorkspace(ctx, core.RelCanView, ownerID)
-	if ownerID != "" && err == core.ErrForbidden {
+	if ownerID != "" && core.IsRoleRefusal(err) {
 		return resolved, errWorkspaceNotFound
 	}
 	return resolved, err

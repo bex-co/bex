@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import i18n, { switchLanguage } from "@/i18n/init";
 import { PlainLink } from "@/test/mocks/router-link";
+import {
+  organization,
+  scriptedClient,
+} from "@/features/organizations/__tests__/org-fixtures";
 import {
   AccessDenied,
   NotFoundForParentBody,
@@ -11,6 +16,10 @@ import {
   ResourceNotFound,
 } from "../resource-not-found";
 import { useResourceNotFoundLinks } from "@/common/hooks/use-resource-state-links";
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
@@ -278,5 +287,132 @@ describe("every locale", () => {
     expect(
       screen.getByRole("heading").closest("[data-resource-state]"),
     ).toHaveTextContent("orders-api（srv-gone）は削除されました。");
+  });
+});
+
+// w3/158: Render's Error403 joinHint — public org workspace offers Join
+// workspace (reloading on success, toasting Render's error on failure), private
+// org workspace shows the invite-only wording with Return home, and a workspace
+// outside the caller's organizations keeps the bare Access denied.
+describe("AccessDenied joinHint (w3/158)", () => {
+  beforeEach(() => {
+    vi.mocked(toast.error).mockReset();
+  });
+
+  it("public org workspace: shows Render's paragraph and Join workspace, reloads on join", async () => {
+    const onJoined = vi.fn();
+    const script = scriptedClient({
+      Organizations: () => ({ organizations: [organization("MEMBER")] }),
+      JoinWorkspace: ({ workspaceId }) => ({
+        joinWorkspace: {
+          __typename: "JoinedWorkspace",
+          workspaceId,
+          role: "DEVELOPER",
+          joined: true,
+        },
+      }),
+    });
+    const user = userEvent.setup();
+    render(
+      <AccessDenied
+        id="srv-pub"
+        joinHintWorkspaceId="tea-web"
+        onJoined={onJoined}
+      />,
+      { wrapper: script.wrapper },
+    );
+
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("heading", { name: "Access denied" })
+          .closest("[data-resource-state]"),
+      ).toHaveTextContent(
+        "It belongs to acme-web, a workspace in Acme that you can join.",
+      ),
+    );
+    const joinBtn = screen.getByRole("button", { name: "Join workspace" });
+    expect(screen.queryByRole("link", { name: "Return home" })).toBeNull();
+
+    await user.click(joinBtn);
+    await waitFor(() => expect(onJoined).toHaveBeenCalledTimes(1));
+    expect(
+      script.sent.find((op) => op.name === "JoinWorkspace")?.variables,
+    ).toEqual({ workspaceId: "tea-web" });
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("public org workspace: toasts Render's error and does not reload when join fails", async () => {
+    const onJoined = vi.fn();
+    const script = scriptedClient({
+      Organizations: () => ({ organizations: [organization("MEMBER")] }),
+    });
+    const user = userEvent.setup();
+    render(
+      <AccessDenied
+        id="srv-pub"
+        joinHintWorkspaceId="tea-web"
+        onJoined={onJoined}
+      />,
+      { wrapper: script.wrapper },
+    );
+
+    const joinBtn = await screen.findByRole("button", {
+      name: "Join workspace",
+    });
+    await user.click(joinBtn);
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "We weren’t able to add you to this workspace. Try again?",
+      ),
+    );
+    expect(onJoined).not.toHaveBeenCalled();
+  });
+
+  it("private org workspace: shows the invite-only wording with Return home", async () => {
+    const script = scriptedClient({
+      Organizations: () => ({ organizations: [organization("MEMBER")] }),
+    });
+    render(<AccessDenied id="dpg-priv" joinHintWorkspaceId="tea-ml" />, {
+      wrapper: script.wrapper,
+    });
+
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("heading", { name: "Access denied" })
+          .closest("[data-resource-state]"),
+      ).toHaveTextContent(
+        "It belongs to acme-ml, a private workspace in Acme. Ask an admin for an invite.",
+      ),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Join workspace" }),
+    ).toBeNull();
+    expect(buttons()).toEqual([["Return home", "/"]]);
+  });
+
+  it("workspace outside the caller's organizations keeps the bare Access denied", async () => {
+    const script = scriptedClient({
+      Organizations: () => ({ organizations: [organization("MEMBER")] }),
+    });
+    render(<AccessDenied id="srv-other" joinHintWorkspaceId="tea-stranger" />, {
+      wrapper: script.wrapper,
+    });
+
+    await waitFor(() =>
+      expect(
+        script.sent.some((op) => op.name === "Organizations"),
+      ).toBe(true),
+    );
+    const state = screen
+      .getByRole("heading", { name: "Access denied" })
+      .closest("[data-resource-state]");
+    expect(state).toHaveTextContent("You don’t have access to srv-other.");
+    expect(state).not.toHaveTextContent(/It belongs to/);
+    expect(
+      screen.queryByRole("button", { name: "Join workspace" }),
+    ).toBeNull();
+    expect(buttons()).toEqual([["Return home", "/"]]);
   });
 });

@@ -140,7 +140,7 @@ function WorkspaceAliasPage() {
   if (!loading && !isMember) {
     return (
       <ResourceStatePage>
-        <AccessDenied id={teaId} />
+        <AccessDenied id={teaId} joinHintWorkspaceId={teaId} />
       </ResourceStatePage>
     );
   }

@@ -208,6 +208,27 @@ func (s *PGStore) ListOrganizationWorkspaces(ctx context.Context, orgID string) 
 	return listOrganizationWorkspaces(ctx, s.Pool, orgID)
 }
 
+// CanSeeOrgWorkspace reports whether subject belongs to workspaceID's
+// organization as an Owner or Member (not a Guest, who cannot see other org
+// workspaces) and is not already a member of workspaceID. Used to attach
+// Render's GraphQL-only joinHint on refused by-id reads (w3/158).
+func (s *PGStore) CanSeeOrgWorkspace(ctx context.Context, subject, workspaceID string) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1
+		FROM tenants t
+		JOIN organization_members om ON om.organization_id = t.organization_id
+		WHERE t.id = $1
+		  AND om.subject = $2
+		  AND om.role <> 'guest'
+		  AND NOT EXISTS (
+			SELECT 1 FROM tenant_members tm
+			WHERE tm.tenant_id = t.id AND tm.subject = $2 AND tm.kind = 'user'
+		  )
+	)`, workspaceID, subject).Scan(&ok)
+	return ok, err
+}
+
 func listOrganizationWorkspaces(ctx context.Context, q interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }, orgID string) ([]Tenant, error) {

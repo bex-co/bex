@@ -11,7 +11,11 @@ import {
 } from "@/common/components/resource-not-found";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
-import { resourceReadState } from "@/common/lib/resource-read-state";
+import {
+  resourceJoinHint,
+  resourceReadState,
+} from "@/common/lib/resource-read-state";
+import type { RouteResource } from "@/common/lib/document-head";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { regionLabel } from "@/common/lib/region-label";
 import { cn } from "@/common/lib/utils/utils";
@@ -27,6 +31,8 @@ import { useBuildSource } from "@/features/build-sources/hooks/use-build-source"
 
 export interface BuildSourceLayoutProps {
   buildSourceId: string;
+  routeState?: RouteResource<unknown>["state"];
+  routeJoinHintWorkspaceId?: string | null;
 }
 
 /**
@@ -35,7 +41,11 @@ export interface BuildSourceLayoutProps {
  * primary Trigger Build CTA (git sources only, `can_create`-gated), and
  * tab navigation (`Builds`, `Services`, `Environment` [git only], `Settings`).
  */
-export function BuildSourceLayout({ buildSourceId }: BuildSourceLayoutProps) {
+export function BuildSourceLayout({
+  buildSourceId,
+  routeState,
+  routeJoinHintWorkspaceId,
+}: BuildSourceLayoutProps) {
   const { t } = useTranslations();
   const {
     buildSource: loaded,
@@ -59,12 +69,17 @@ export function BuildSourceLayout({ buildSourceId }: BuildSourceLayoutProps) {
   // other failure draws "An error occurred" (w3/m706).
   const readState = adopting
     ? null
-    : resourceReadState(loaded, loading, error);
+    : resourceReadState(loaded, loading, error, routeState);
   if (readState) {
     return (
       <ResourceStatePage>
         {readState === "forbidden" ? (
-          <AccessDenied />
+          <AccessDenied
+            joinHintWorkspaceId={resourceJoinHint(
+              error,
+              routeJoinHintWorkspaceId,
+            )}
+          />
         ) : (
           <ResourceStateView state={readState} id={buildSourceId} />
         )}

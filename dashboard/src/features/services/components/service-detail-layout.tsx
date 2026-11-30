@@ -8,7 +8,10 @@ import {
 } from "@/common/components/resource-not-found";
 import { useResourceNotFoundLinks } from "@/common/hooks/use-resource-state-links";
 import { useMissingServiceContext } from "@/common/hooks/use-missing-resource-context";
-import { resourceReadState } from "@/common/lib/resource-read-state";
+import {
+  resourceJoinHint,
+  resourceReadState,
+} from "@/common/lib/resource-read-state";
 import type { RouteResource } from "@/common/lib/document-head";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { isCronType } from "@/features/services/lib/service-type";
@@ -55,12 +58,15 @@ export function ServiceDetailLayout({
   base = "/services",
   routePending = false,
   routeState,
+  routeJoinHintWorkspaceId,
 }: {
   serviceId: string;
   base?: ServiceBase;
   /** The route loader's verdict on the service, which alone can tell a
    *  refused read from a missing one (`resourceReadState`). */
   routeState?: RouteResource<unknown>["state"];
+  /** The org workspace id carried by a refused loader read (w3/158). */
+  routeJoinHintWorkspaceId?: string | null;
   /**
    * Rendered as the parent route's pendingComponent while its title loader
    * runs. The pending frame shows the same chrome with the tab skeleton and
@@ -115,6 +121,10 @@ export function ServiceDetailLayout({
           state={state}
           id={serviceId}
           notFound={<ServiceNotFound serviceId={serviceId} />}
+          joinHintWorkspaceId={resourceJoinHint(
+            error,
+            routeJoinHintWorkspaceId,
+          )}
         />
       </ResourceStatePage>
     );

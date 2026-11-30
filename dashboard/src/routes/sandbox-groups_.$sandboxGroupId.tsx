@@ -17,7 +17,11 @@ import { Skeleton } from "@/common/components/ui/skeleton";
 import { CopyButton } from "@/common/components/copy-button";
 import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
 import { useMissingSandboxGroupContext } from "@/common/hooks/use-missing-resource-context";
-import { resourceReadState } from "@/common/lib/resource-read-state";
+import {
+  resourceJoinHint,
+  resourceReadState,
+  routeJoinHint,
+} from "@/common/lib/resource-read-state";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   loadRouteResource,
@@ -84,7 +88,12 @@ function PendingRouteComponent() {
 function RouteComponent() {
   const loaderData = Route.useLoaderData();
   useLoaderErrorRetry(loaderData, Route.useParams().sandboxGroupId);
-  return <SandboxGroupLayout routeState={loaderData?.state} />;
+  return (
+    <SandboxGroupLayout
+      routeState={loaderData?.state}
+      routeJoinHintWorkspaceId={routeJoinHint(loaderData)}
+    />
+  );
 }
 
 /**
@@ -97,11 +106,14 @@ function RouteComponent() {
 function SandboxGroupLayout({
   routePending = false,
   routeState,
+  routeJoinHintWorkspaceId,
 }: {
   routePending?: boolean;
   /** The route loader's verdict, which alone can tell a refused read from a
    *  missing one (`resourceReadState`). */
   routeState?: RouteResource<unknown>["state"];
+  /** The org workspace id carried by a refused loader read (w3/158). */
+  routeJoinHintWorkspaceId?: string | null;
 }) {
   const { sandboxGroupId } = Route.useParams();
   const { t } = useTranslations();
@@ -127,6 +139,10 @@ function SandboxGroupLayout({
           state={readState}
           id={sandboxGroupId}
           notFound={<SandboxGroupNotFound groupId={sandboxGroupId} />}
+          joinHintWorkspaceId={resourceJoinHint(
+            error,
+            routeJoinHintWorkspaceId,
+          )}
         />
       </ResourceStatePage>
     );

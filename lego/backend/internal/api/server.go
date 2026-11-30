@@ -986,6 +986,11 @@ func NewServer(base *core.Base, d Deps) *Server {
 			}
 			return ids, nil
 		}
+		if orgVis, ok := d.WorkspaceStore.(interface {
+			CanSeeOrgWorkspace(ctx context.Context, subject, workspaceID string) (bool, error)
+		}); ok {
+			base.CanSeeOrgWorkspace = orgVis.CanSeeOrgWorkspace
+		}
 	}
 	workspaceSvc := &workspaces.Service{
 		Base:                  base,
@@ -2413,6 +2418,14 @@ func sanitizeGraphQLErrors(errs []gqlerrors.FormattedError, mutation bool) []gql
 			var coded *core.CodedError
 			if _, has := errs[i].Extensions["code"]; !has && errors.As(resolverErr, &coded) {
 				errs[i].Extensions = coded.Extensions()
+			}
+			if wsID := core.JoinHintWorkspaceID(resolverErr); wsID != "" {
+				if errs[i].Extensions == nil {
+					errs[i].Extensions = map[string]any{}
+				}
+				if _, has := errs[i].Extensions["joinHint"]; !has {
+					errs[i].Extensions["joinHint"] = map[string]any{"workspaceId": wsID}
+				}
 			}
 			continue
 		}

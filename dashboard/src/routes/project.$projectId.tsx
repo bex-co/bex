@@ -8,6 +8,7 @@ import {
   ResourceStateView,
 } from "@/common/components/resource-not-found";
 import { ownDeleteActive } from "@/common/lib/own-delete";
+import { routeJoinHint } from "@/common/lib/resource-read-state";
 import {
   loadRouteResource,
   routeResourceTitle,
@@ -84,7 +85,11 @@ function RouteComponent() {
   if (state) {
     return (
       <ResourceStatePage>
-        <ResourceStateView state={state} id={projectId} />
+        <ResourceStateView
+          state={state}
+          id={projectId}
+          joinHintWorkspaceId={routeJoinHint(projectResult)}
+        />
       </ResourceStatePage>
     );
   }

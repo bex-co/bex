@@ -632,6 +632,28 @@ const jaCommon: Record<string, TranslationEntry> = {
     message: "このリソースへのアクセス権がありません。",
     description: "Body of a refused page that names no id (w3/m706)",
   },
+  "common.accessDeniedJoinPublic": {
+    message:
+      "これは {organization} の参加可能なワークスペース {workspace} に属しています。",
+    description:
+      "Second paragraph on Access denied when the refused resource belongs to a public workspace in one of the caller's organizations (w3/158)",
+  },
+  "common.accessDeniedJoinPrivate": {
+    message:
+      "これは {organization} のプライベートワークスペース {workspace} に属しています。管理者に招待を依頼してください。",
+    description:
+      "Second paragraph on Access denied when the refused resource belongs to an invite-only workspace in one of the caller's organizations (w3/158)",
+  },
+  "common.accessDeniedJoinWorkspace": {
+    message: "ワークスペースに参加",
+    description:
+      "Primary button on Access denied that joins the public org workspace holding the refused resource (w3/158)",
+  },
+  "common.accessDeniedJoinError": {
+    message: "このワークスペースに追加できませんでした。もう一度お試しください。",
+    description:
+      "Error toast when Join workspace from Access denied fails (w3/158)",
+  },
   "common.resourceLoadFailedTitle": {
     message: "エラーが発生しました",
     description: "Title of a resource page whose read failed (w3/m706)",

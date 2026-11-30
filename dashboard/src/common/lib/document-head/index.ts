@@ -2,7 +2,11 @@ import type { TOptions } from "i18next";
 import { getActiveI18n } from "@/i18n/request-scope";
 import { LANGUAGE_TAGS, type SupportedLanguage } from "@/i18n/config";
 import { isUnauthenticatedError } from "@/common/apollo/auth-error-link";
-import { isForbiddenError, isNotFoundError } from "@/common/lib/graphql-error";
+import {
+  isForbiddenError,
+  isNotFoundError,
+  joinHintWorkspaceId,
+} from "@/common/lib/graphql-error";
 
 export { DashboardDocumentTitle } from "./document-title";
 export { getDashboardOrigin } from "./origin";
@@ -27,7 +31,7 @@ export interface DashboardHeadMatch {
 export type RouteResource<T> =
   | { state: "ready"; resource: T }
   | { state: "not-found" }
-  | { state: "forbidden" }
+  | { state: "forbidden"; joinHintWorkspaceId?: string }
   | { state: "unauthenticated" }
   | { state: "error" };
 
@@ -181,7 +185,12 @@ export function routeResourceFailure(
   if (error && isUnauthenticatedError(error))
     return { state: "unauthenticated" };
   if (!error || isNotFound(error)) return { state: "not-found" };
-  if (isForbiddenError(error)) return { state: "forbidden" };
+  if (isForbiddenError(error)) {
+    const workspaceId = joinHintWorkspaceId(error);
+    return workspaceId
+      ? { state: "forbidden", joinHintWorkspaceId: workspaceId }
+      : { state: "forbidden" };
+  }
   return { state: "error" };
 }
 

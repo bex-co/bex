@@ -450,6 +450,11 @@ type Base struct {
 	// labels before listing CRs. Membership remains subject to the verb's authz.
 	// Nil keeps compatibility for store-off and standalone resolver adapters.
 	MemberWorkspaceIDs func(context.Context, Identity) ([]string, error)
+	// CanSeeOrgWorkspace reports whether subject belongs to workspaceID's
+	// organization as an Owner or Member (not a Guest) and is not already a
+	// member of workspaceID. Feeds Render's GraphQL-only extensions.joinHint on
+	// refused reads (w3/158); nil disables hints (store-off mode).
+	CanSeeOrgWorkspace func(ctx context.Context, subject, workspaceID string) (bool, error)
 	// Audit records write-verb authorization decisions (w4/m10); nil => audit.go's
 	// NoopAuditSink, the store-off degrade every other store-backed feature uses.
 	Audit AuditSink
@@ -1020,7 +1025,37 @@ func (b *Base) authorizeAndRecord(ctx context.Context, relation, object, target,
 	case recordDenial && auditsDenial(relation):
 		b.emit(ctx, verb, relation, object, target, err)
 	}
+	if recordDenial {
+		err = b.withJoinHint(ctx, relation, object, err)
+	}
 	return err
+}
+
+// withJoinHint attaches Render's GraphQL-only joinHint.workspaceId when a
+// read against an org workspace is refused with plain ErrForbidden and the
+// caller is an Owner or Member of that workspace's organization (w3/158).
+// A failed lookup logs and leaves the plain ErrForbidden untouched.
+func (b *Base) withJoinHint(ctx context.Context, relation, object string, err error) error {
+	if err == nil || b == nil || b.CanSeeOrgWorkspace == nil || !readRelations[relation] || !IsRoleRefusal(err) {
+		return err
+	}
+	wsID, ok := strings.CutPrefix(object, WorkspaceObjectPrefix)
+	if !ok || wsID == "" || wsID == DefaultTenant {
+		return err
+	}
+	id, ok := IdentityFrom(ctx)
+	if !ok || id.Subject == "" {
+		return err
+	}
+	visible, checkErr := b.CanSeeOrgWorkspace(ctx, id.Subject, wsID)
+	if checkErr != nil {
+		log.Printf("core: join hint check for %s on %s: %v", id.Subject, wsID, checkErr)
+		return err
+	}
+	if !visible {
+		return err
+	}
+	return WithJoinHint(err, wsID)
 }
 
 // checkCapability is the OAuth half of every authorization path. A denial is

@@ -15,7 +15,10 @@ import {
   ResourceStatePage,
   ResourceStateView,
 } from "@/common/components/resource-not-found";
-import { resourceReadState } from "@/common/lib/resource-read-state";
+import {
+  resourceJoinHint,
+  resourceReadState,
+} from "@/common/lib/resource-read-state";
 import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Button } from "@/common/components/ui/button";
@@ -167,7 +170,11 @@ export function EnvGroupDetailPage() {
   if (state && errorKind !== "unavailable") {
     return (
       <ResourceStatePage>
-        <ResourceStateView state={state} id={groupId} />
+        <ResourceStateView
+          state={state}
+          id={groupId}
+          joinHintWorkspaceId={resourceJoinHint(error, loaderData)}
+        />
       </ResourceStatePage>
     );
   }

@@ -1,6 +1,8 @@
-import { useEffect, type ReactNode } from "react";
+import { useContext, useEffect, type ReactNode } from "react";
+import { getApolloContext, useMutation, useQuery } from "@apollo/client/react";
 import { Link } from "@tanstack/react-router";
 import { Check, Copy } from "lucide-react";
+import { toast } from "sonner";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageScroll } from "@/common/components/page-frame";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
@@ -12,8 +14,13 @@ import {
 } from "@/common/hooks/use-resource-state-links";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatDashboardTitle } from "@/common/lib/document-head";
+import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import type { ResourceReadState } from "@/common/lib/resource-read-state";
+import {
+  JoinWorkspaceDocument,
+  OrganizationsDocument,
+} from "@/graphql/definitions";
 
 /**
  * The states a resource page draws in place of itself when its id leads
@@ -103,11 +110,15 @@ function ResourceIdSnippet({ id }: { id: string }) {
 function ResourceStateFrame({
   title,
   body,
+  secondaryBody,
+  primaryAction,
   links,
   testId,
 }: {
   title: string;
   body: ReactNode;
+  secondaryBody?: ReactNode;
+  primaryAction?: ReactNode;
   links: ResourceStateLink[];
   testId: string;
 }) {
@@ -120,13 +131,19 @@ function ResourceStateFrame({
           {body ? (
             <p className="text-muted-foreground text-sm leading-6">{body}</p>
           ) : null}
+          {secondaryBody ? (
+            <p className="text-muted-foreground text-sm leading-6">
+              {secondaryBody}
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-4">
+          {primaryAction}
           {links.map((link, index) => (
             <Button
               key={`${link.to}:${link.label}`}
               asChild
-              variant={index === 0 ? "default" : "outline"}
+              variant={!primaryAction && index === 0 ? "default" : "outline"}
             >
               <Link to={link.to} params={link.params} hash={link.hash}>
                 {link.label}
@@ -263,19 +280,37 @@ export function PageNotFound({
 
 /**
  * Render's `Error403`: "Access denied", "You don’t have access to <id>." (or
- * "…to this resource." without an id), and one button. bex-api sends no join
- * hint, so Render's "It belongs to <workspace>…" paragraph and its Join
- * workspace button have nothing to draw from (w3/158).
+ * "…to this resource." without an id), and one button. When bex-api sends a
+ * `joinHint.workspaceId` for a resource in one of the caller's organizations,
+ * looks that workspace up among the caller's organizations and adds Render's
+ * second paragraph + Join workspace (for a public workspace) or invite-only
+ * wording (for a private one) (w3/158).
  */
 export function AccessDenied({
   id,
   action,
+  joinHintWorkspaceId,
+  onJoined,
 }: {
   id?: string;
   action?: ResourceStateLink;
+  joinHintWorkspaceId?: string | null;
+  /** Override for post-join reload; defaults to `window.location.reload()`. */
+  onJoined?: () => void;
 }) {
   const { t } = useTranslations();
   const home = useReturnHomeLink();
+  const apollo = useContext(getApolloContext());
+  if (joinHintWorkspaceId && apollo.client) {
+    return (
+      <AccessDeniedWithJoinHint
+        id={id}
+        action={action}
+        workspaceId={joinHintWorkspaceId}
+        onJoined={onJoined}
+      />
+    );
+  }
   return (
     <ResourceStateFrame
       testId="access-denied"
@@ -288,6 +323,119 @@ export function AccessDenied({
           : t("common.accessDeniedBodyNoId")
       }
       links={[action ?? home]}
+    />
+  );
+}
+
+/**
+ * Resolves `extensions.joinHint.workspaceId` against the caller's organizations
+ * (Render's `joinHintLookup` in `Error403`, w3/158). Mounted only when a join
+ * hint is present and Apollo is wired so bare AccessDenied renders stay free of
+ * extra queries.
+ */
+function AccessDeniedWithJoinHint({
+  id,
+  action,
+  workspaceId,
+  onJoined,
+}: {
+  id?: string;
+  action?: ResourceStateLink;
+  workspaceId: string;
+  onJoined?: () => void;
+}) {
+  const { t } = useTranslations();
+  const home = useReturnHomeLink();
+  const { data } = useQuery(OrganizationsDocument, {
+    fetchPolicy: "cache-first",
+    errorPolicy: "all",
+  });
+  const [joinWorkspace, { loading: joining }] = useMutation(
+    JoinWorkspaceDocument,
+    { errorPolicy: "none" },
+  );
+
+  let match: {
+    workspaceName: string;
+    organizationName: string;
+    isPublic: boolean;
+  } | null = null;
+  for (const org of data?.organizations ?? []) {
+    if (!org || org.viewerRole === "GUEST") continue;
+    const ws = org.workspaces.find(
+      (candidate) => candidate.id === workspaceId && !candidate.viewerIsMember,
+    );
+    if (ws) {
+      match = {
+        workspaceName: ws.name,
+        organizationName: org.name,
+        isPublic: ws.privacy === "public",
+      };
+      break;
+    }
+  }
+
+  const handleJoin = async () => {
+    try {
+      await joinWorkspace({ variables: { workspaceId } });
+      if (onJoined) {
+        onJoined();
+      } else {
+        window.location.reload();
+      }
+    } catch (err) {
+      toast.error(mutationErrorMessage(err, t("common.accessDeniedJoinError")));
+    }
+  };
+
+  const secondaryBody = match
+    ? withNodes(
+        {
+          workspace: (
+            <span className="text-foreground font-medium">
+              {match.workspaceName}
+            </span>
+          ),
+          organization: (
+            <span className="text-foreground font-medium">
+              {match.organizationName}
+            </span>
+          ),
+        },
+        (params) =>
+          t(
+            match.isPublic
+              ? "common.accessDeniedJoinPublic"
+              : "common.accessDeniedJoinPrivate",
+            params,
+          ),
+      )
+    : null;
+
+  return (
+    <ResourceStateFrame
+      testId="access-denied"
+      title={t("common.accessDeniedTitle")}
+      body={
+        id
+          ? withNodes({ id: <ResourceIdSnippet id={id} /> }, (params) =>
+              t("common.accessDeniedBody", params),
+            )
+          : t("common.accessDeniedBodyNoId")
+      }
+      secondaryBody={secondaryBody}
+      primaryAction={
+        match?.isPublic ? (
+          <Button
+            type="button"
+            disabled={joining}
+            onClick={() => void handleJoin()}
+          >
+            {t("common.accessDeniedJoinWorkspace")}
+          </Button>
+        ) : undefined
+      }
+      links={match?.isPublic ? [] : [action ?? home]}
     />
   );
 }
@@ -323,17 +471,25 @@ export function ResourceStateView({
   id,
   notFound,
   action,
+  joinHintWorkspaceId,
 }: {
   state: ResourceReadState;
   id: string;
   notFound?: ReactNode;
   action?: ResourceStateLink;
+  joinHintWorkspaceId?: string | null;
 }) {
   switch (state) {
     case "not-found":
       return notFound ?? <PageNotFound id={id} action={action} />;
     case "forbidden":
-      return <AccessDenied id={id} action={action} />;
+      return (
+        <AccessDenied
+          id={id}
+          action={action}
+          joinHintWorkspaceId={joinHintWorkspaceId}
+        />
+      );
     case "unauthenticated":
       return <ResourceLoadError variant="unauthenticated" />;
     case "error":

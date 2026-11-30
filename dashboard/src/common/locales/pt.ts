@@ -642,6 +642,29 @@ const ptCommon: Record<string, TranslationEntry> = {
     message: "Você não tem acesso a este recurso.",
     description: "Body of a refused page that names no id (w3/m706)",
   },
+  "common.accessDeniedJoinPublic": {
+    message:
+      "Ele pertence a {workspace}, um espaço de trabalho em {organization} ao qual você pode ingressar.",
+    description:
+      "Second paragraph on Access denied when the refused resource belongs to a public workspace in one of the caller's organizations (w3/158)",
+  },
+  "common.accessDeniedJoinPrivate": {
+    message:
+      "Ele pertence a {workspace}, um espaço de trabalho privado em {organization}. Peça um convite a um administrador.",
+    description:
+      "Second paragraph on Access denied when the refused resource belongs to an invite-only workspace in one of the caller's organizations (w3/158)",
+  },
+  "common.accessDeniedJoinWorkspace": {
+    message: "Ingressar no espaço de trabalho",
+    description:
+      "Primary button on Access denied that joins the public org workspace holding the refused resource (w3/158)",
+  },
+  "common.accessDeniedJoinError": {
+    message:
+      "Não foi possível adicionar você a este espaço de trabalho. Tentar novamente?",
+    description:
+      "Error toast when Join workspace from Access denied fails (w3/158)",
+  },
   "common.resourceLoadFailedTitle": {
     message: "Ocorreu um erro",
     description: "Title of a resource page whose read failed (w3/m706)",

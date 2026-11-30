@@ -14,7 +14,10 @@ import {
   ResourceStatePage,
   ResourceStateView,
 } from "@/common/components/resource-not-found";
-import { resourceReadState } from "@/common/lib/resource-read-state";
+import {
+  resourceJoinHint,
+  resourceReadState,
+} from "@/common/lib/resource-read-state";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
 import { WebhookDetailContext } from "@/features/webhooks/components/webhook-detail-context";
@@ -124,6 +127,7 @@ function WebhookDetailShell() {
           state={readState}
           id={webhookId}
           action={{ label: t("common.goToWebhooks"), to: "/webhooks" }}
+          joinHintWorkspaceId={resourceJoinHint(detail.error, loaderData)}
         />
       </ResourceStatePage>
     );

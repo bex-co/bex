@@ -7,6 +7,7 @@ import {
   isForbiddenError,
   isNameConflictError,
   isThrottledError,
+  joinHintWorkspaceId,
   mutationErrorMessage,
   paymentMethodRejected,
   planLimitExtensions,
@@ -105,6 +106,36 @@ describe("isForbiddenError", () => {
       isForbiddenError(codedGraphQLError("CONFLICT", {}, "forbidden")),
     ).toBe(false);
     expect(isForbiddenError(undefined)).toBe(false);
+  });
+});
+
+// w3/158: Render's GraphQL extensions.joinHint.workspaceId on refused reads.
+describe("joinHintWorkspaceId", () => {
+  it("extracts workspaceId from a FORBIDDEN error's joinHint extension", () => {
+    expect(
+      joinHintWorkspaceId(
+        codedGraphQLError("FORBIDDEN", {
+          joinHint: { workspaceId: "tea-org-pub" },
+        }),
+      ),
+    ).toBe("tea-org-pub");
+  });
+
+  it("returns null for a bare FORBIDDEN, another code, or malformed hint", () => {
+    expect(joinHintWorkspaceId(codedGraphQLError("FORBIDDEN"))).toBeNull();
+    expect(
+      joinHintWorkspaceId(
+        codedGraphQLError("FORBIDDEN", { joinHint: { workspaceId: "" } }),
+      ),
+    ).toBeNull();
+    expect(
+      joinHintWorkspaceId(
+        codedGraphQLError("NOT_FOUND", {
+          joinHint: { workspaceId: "tea-org-pub" },
+        }),
+      ),
+    ).toBeNull();
+    expect(joinHintWorkspaceId(new Error("forbidden"))).toBeNull();
   });
 });
 

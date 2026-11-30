@@ -138,6 +138,16 @@ func TestSanitizeGraphQLErrorsNamesATimedOutWriteAsOutcomeUnknown(t *testing.T) 
 	if coded[0].Extensions["code"] != "ENV_GROUP_NAME_EXISTS" {
 		t.Fatalf("coded refusal in a mutation = %v, want its own code", coded[0].Extensions)
 	}
+	// w3/158: a wrapped join-hinted FORBIDDEN refusal keeps both its code and
+	// extensions.joinHint.workspaceId even when a resolver wraps it with fmt.Errorf.
+	hinted := fmt.Errorf("read service: %w", core.WithJoinHint(core.ErrForbidden, "tea-org-pub"))
+	hintOut := sanitizeGraphQLErrors([]gqlerrors.FormattedError{
+		gqlerrors.FormatError(gqlerrors.NewError(hinted.Error(), nil, "", nil, nil, hinted)),
+	}, false)
+	hint, _ := hintOut[0].Extensions["joinHint"].(map[string]any)
+	if hintOut[0].Extensions["code"] != "FORBIDDEN" || hint["workspaceId"] != "tea-org-pub" {
+		t.Fatalf("wrapped joinHint extensions = %#v, want code=FORBIDDEN + joinHint.workspaceId=tea-org-pub", hintOut[0].Extensions)
+	}
 }
 
 // TestOperationSelectionErrorsAreRequestErrors is w4/484, against the real
