@@ -307,6 +307,45 @@ export function organizationAliasPath([id, page, sub]: string[]):
   return `${base}/workspaces`;
 }
 
+export type WorkspaceAliasLanding = "/" | "/billing" | "/workspace/settings";
+
+/**
+ * The bex landing for each Render workspace sub-page under `/w/<tea-id>/…`
+ * (`routes/w.$.tsx`, w3/169). Billing (including Render's plan pages under
+ * `/billing/…`) lands on `/billing`, the bare workspace root is the overview,
+ * and settings or any unknown sub-page falls back to `/workspace/settings`.
+ */
+export function workspaceAliasLanding(
+  sub: string | undefined,
+): WorkspaceAliasLanding {
+  if (sub === undefined) return "/";
+  if (sub === "billing") return "/billing";
+  return "/workspace/settings";
+}
+
+/**
+ * The canonical page path a workspace or organization alias opens while
+ * `WorkspaceAliasSkeleton` is on screen (`routes/organization.$.tsx`,
+ * `routes/w.$.tsx`, w3/169), so the topbar breadcrumb titles the frame as the
+ * destination page does instead of falling back to `common.appName`.
+ */
+export function workspaceAliasLandingPath(
+  pathname: string,
+): WorkspaceAliasLanding | undefined {
+  if (pathname.startsWith("/organization/")) {
+    const [orgId, page] = splatParts(pathname.slice("/organization/".length));
+    return orgId && page === "billing" ? "/billing" : undefined;
+  }
+  if (pathname === "/w" || pathname.startsWith("/w/")) {
+    const parts = splatParts(pathname.slice("/w".length));
+    if (parts.length === 0 || parts[0] === "settings") {
+      return "/workspace/settings";
+    }
+    return workspaceAliasLanding(parts[1]);
+  }
+  return undefined;
+}
+
 /** Render ids are a prefix, a hyphen and 20 characters; Render's redirector
  *  sends a shorter one home. */
 const RENDER_ID_LENGTH = 24;

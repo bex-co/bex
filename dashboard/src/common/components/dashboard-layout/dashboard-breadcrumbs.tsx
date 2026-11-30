@@ -61,6 +61,7 @@ import {
 } from "@/features/environments/lib/environment-path";
 import { isEnvironmentCreatePath } from "@/features/environments/lib/environment-create-paths";
 import { environmentCreateLink } from "@/features/environments/lib/environment-create-links";
+import { workspaceAliasLandingPath } from "@/common/lib/render-alias";
 
 type DashboardParams = {
   agentSessionId?: string;
@@ -1050,8 +1051,9 @@ function PageBreadcrumb({
   params: DashboardParams;
 }) {
   const { t } = useTranslations();
+  const effectivePathname = workspaceAliasLandingPath(pathname) ?? pathname;
   const definition: Omit<PageDefinition, "match"> = PAGE_DEFINITIONS.find(
-    (page) => page.match(pathname),
+    (page) => page.match(effectivePathname),
   ) ?? { labelKey: "common.appName", icon: Globe2 };
   const detailId = DETAIL_ID_PARAMS.map((key) => params[key]).find(Boolean);
   const Icon = definition.icon;

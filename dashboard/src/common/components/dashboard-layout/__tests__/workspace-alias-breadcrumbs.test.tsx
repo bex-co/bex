@@ -1,0 +1,99 @@
+import { render, screen } from "@testing-library/react";
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from "@tanstack/react-router";
+import { describe, expect, it } from "vitest";
+import { DashboardBreadcrumbs } from "../dashboard-breadcrumbs";
+
+// w3/169: every frame `WorkspaceAliasSkeleton` draws (`/organization/<id>/billing`,
+// `/w/<id>`, `/w/<id>/billing`, `/w/<id>/…`) must title the topbar with the
+// same label and icon as the page it opens, never falling back to "bex" with
+// the globe icon.
+async function renderBreadcrumb(pathname: string) {
+  const root = createRootRoute({ component: () => <Outlet /> });
+  const routes = [
+    "/",
+    "/billing",
+    "/billing/update-plan",
+    "/billing/update-plan-confirm",
+    "/billing/update-plan-preview",
+    "/workspace/settings",
+    "/webhooks",
+    "/organization/$orgId/new/workspace",
+    "/organization/$",
+    "/w/$",
+  ].map((path) =>
+    createRoute({
+      getParentRoute: () => root,
+      path,
+      component: DashboardBreadcrumbs,
+    }),
+  );
+  const router = createRouter({
+    routeTree: root.addChildren(routes),
+    history: createMemoryHistory({ initialEntries: [pathname] }),
+    context: {} as never,
+  });
+  await router.load();
+  const view = render(<RouterProvider router={router} />);
+  const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
+  const text = nav.textContent?.trim() ?? "";
+  const iconClass = nav.querySelector("svg")?.getAttribute("class") ?? "";
+  view.unmount();
+  return { text, iconClass };
+}
+
+describe("workspace and organization alias breadcrumbs (w3/169)", () => {
+  it.each([
+    ["/organization/org-acme/billing", "/billing", "Billing"],
+    ["/organization/org-acme/billing/", "/billing", "Billing"],
+    ["/w/tea-canary", "/", "Projects"],
+    ["/w/tea-canary/", "/", "Projects"],
+    ["/w/tea-canary/billing", "/billing", "Billing"],
+    ["/w/tea-canary/billing/update-plan", "/billing/update-plan", "Billing"],
+    [
+      "/w/tea-canary/billing/update-plan-confirm",
+      "/billing/update-plan-confirm",
+      "Billing",
+    ],
+    [
+      "/w/tea-canary/billing/update-plan-preview",
+      "/billing/update-plan-preview",
+      "Billing",
+    ],
+    ["/w/tea-canary/billing/invoices", "/billing", "Billing"],
+    ["/w/tea-canary/settings", "/workspace/settings", "Workspace Settings"],
+    [
+      "/w/tea-canary/settings/team",
+      "/workspace/settings",
+      "Workspace Settings",
+    ],
+    ["/w/tea-canary/members", "/workspace/settings", "Workspace Settings"],
+    ["/w/settings", "/workspace/settings", "Workspace Settings"],
+    ["/w", "/workspace/settings", "Workspace Settings"],
+  ])(
+    "matches %s to %s (%s)",
+    async (aliasPath, destinationPath, expectedLabel) => {
+      const alias = await renderBreadcrumb(aliasPath);
+      const destination = await renderBreadcrumb(destinationPath);
+      expect(alias.text).toBe(expectedLabel);
+      expect(alias.iconClass).not.toBe("");
+      expect(alias).toEqual(destination);
+    },
+  );
+
+  it("keeps neighboring organization and /w* routes on their own breadcrumbs", async () => {
+    const newWorkspace = await renderBreadcrumb(
+      "/organization/org-acme/new/workspace",
+    );
+    expect(newWorkspace.text).toBe("New Workspace");
+
+    const webhooks = await renderBreadcrumb("/webhooks");
+    expect(webhooks.text).toBe("Webhooks");
+  });
+});

@@ -9,6 +9,7 @@ import {
   preserveSuffix,
   redirectPreservingSuffix,
   splatParts,
+  workspaceAliasLanding,
 } from "@/common/lib/render-alias";
 import { WorkspaceAliasSkeleton } from "@/common/components/route-skeletons";
 import {
@@ -54,18 +55,6 @@ export const Route = createFileRoute("/w/$")({
   component: WorkspaceAliasPage,
 });
 
-/** The bex landing for each Render workspace sub-page. Billing lands on bex's
- *  own /billing page (renamed from /usage in w5/m70; the usage API keeps its
- *  ADR023 name); the bare workspace root is the overview; unknown sub-pages
- *  fall back to settings — the workspace-scoped page that exists. */
-function landingFor(
-  sub: string | undefined,
-): "/" | "/billing" | "/workspace/settings" {
-  if (sub === undefined) return "/";
-  if (sub === "billing") return "/billing";
-  return "/workspace/settings";
-}
-
 /** Render's plan pages under a workspace's billing (w3/m708). */
 const PLAN_PAGES = {
   "update-plan": "/billing/update-plan",
@@ -94,6 +83,7 @@ function WorkspaceAliasPage() {
   const [teaId, sub, page] = splatParts(_splat);
   const isMember = workspaces.some((w) => w.id === teaId);
   const planPage = planPageFor(sub, page);
+  const landing = workspaceAliasLanding(sub);
   const search = useRouterState({ select: (s) => s.location.search });
   const href = useRouterState({ select: (s) => s.location.href });
   const hash = useRouterState({ select: (s) => s.location.hash });
@@ -117,14 +107,14 @@ function WorkspaceAliasPage() {
     // `/w/<tea-id>/settings#team-members` and `/w/<tea-id>/billing#free-usage`
     // reach their section after the workspace switch.
     void navigate({
-      href: preserveSuffix(landingFor(sub), href),
+      href: preserveSuffix(landing, href),
       replace: true,
     });
   }, [
     loading,
     isMember,
     teaId,
-    sub,
+    landing,
     planPage,
     search,
     href,
@@ -148,7 +138,11 @@ function WorkspaceAliasPage() {
   // Preserve the exact destination geometry throughout: while membership
   // resolves and while a member selection lands.
   const destination =
-    sub === "billing" ? "billing" : sub === undefined ? "overview" : "settings";
+    landing === "/billing"
+      ? "billing"
+      : landing === "/"
+        ? "overview"
+        : "settings";
   return (
     <WorkspaceAliasSkeleton
       destination={destination}
