@@ -94,8 +94,11 @@ export interface BlueprintPreviewPlan {
   databases: string[] | null;
   keyValue: string[] | null;
   envGroups: string[] | null;
-  /** sync:false env var prompt keys ("service/KEY") awaiting first-create values. */
+  /** sync:false env var prompt keys awaiting first-create values (legacy flat list). */
   syncFalseVars: string[] | null;
+  /** Per-service sync:false prompts awaiting first-create values (w6/195).
+   *  Null when the server predates this field (rolling deploy fallback). */
+  requiredManualEnvVars?: BlueprintManualEnvVar[] | null;
   totalActions: number | null;
   actions: BlueprintPlanAction[] | null;
 }
@@ -110,6 +113,8 @@ export interface BlueprintPlanAction {
   operation: string;
   kind: string;
   name: string;
+  /** Declared render.yaml name when it differs from the normalized slug (w6/195). */
+  displayName?: string | null;
   sourcePath: string;
   resourceId: string | null;
   serviceType?: string | null;

@@ -218,11 +218,17 @@ query BlueprintPreview(
         keyValue
         envGroups
         syncFalseVars
+        requiredManualEnvVars {
+          serviceType
+          serviceName
+          key
+        }
         totalActions
         actions {
           operation
           kind
           name
+          displayName
           sourcePath
           resourceId
           serviceType

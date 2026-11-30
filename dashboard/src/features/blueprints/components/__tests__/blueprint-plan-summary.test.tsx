@@ -292,4 +292,37 @@ describe("BlueprintPlanSummary operations", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Services:")).toBeInTheDocument();
   });
+
+  // w6/195: declared display names show on action rows, and per-service
+  // prompts nest directly inside their service's Create row.
+  it("shows action displayName and nests per-action prompts inside each create row", () => {
+    render(
+      <BlueprintPlanSummary
+        plan={{
+          ...plan,
+          totalActions: 2,
+          actions: [
+            action("create", "pgadmin", { displayName: "pgAdmin" }),
+            action("create", "worker"),
+          ],
+        }}
+        pricing={null}
+        promptIntro={<p>Enter secret values below</p>}
+        promptFooter={<p>Blank values deploy as unset</p>}
+        renderActionPrompts={(a) =>
+          a.name === "pgadmin" ? (
+            <div data-testid="pgadmin-prompts">PGADMIN_DEFAULT_PASSWORD</div>
+          ) : null
+        }
+      />,
+    );
+    expect(screen.getByText("Enter secret values below")).toBeInTheDocument();
+    expect(screen.getByText("Blank values deploy as unset")).toBeInTheDocument();
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("pgAdmin");
+    expect(rows[0]).toHaveTextContent("PGADMIN_DEFAULT_PASSWORD");
+    expect(rows[1]).toHaveTextContent("worker");
+    expect(rows[1]).not.toHaveTextContent("PGADMIN_DEFAULT_PASSWORD");
+  });
 });

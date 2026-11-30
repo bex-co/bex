@@ -889,3 +889,304 @@ func TestBlueprintApproveAcceptsPreFixPlanWithSlugManualEnvVars(t *testing.T) {
 		t.Errorf("seeded[%s (%q)] = %v, want API_TOKEN=%q", lID, longSlug, seeded[lID], token)
 	}
 }
+
+// w6/195: blueprintPreview exposes per-service requiredManualEnvVars (using
+// declared render.yaml service names, only for created services in state-aware
+// mode, while keeping syncFalseVars additive), and GraphQL createBlueprint
+// accepts service-qualified envVarValues so services sharing a sync:false key
+// receive distinct values.
+func TestBlueprintPreviewAndCreatePerServiceManualEnvVars(t *testing.T) {
+	const manifest = `services:
+  - name: ccg-demo-neo4j
+    type: pserv
+    runtime: image
+    image: {url: neo4j:5}
+    envVars:
+      - {key: NEO4J_AUTH, sync: false}
+  - name: ccg-demo-backend
+    type: web
+    runtime: image
+    image: {url: nginx:alpine}
+    envVars:
+      - {key: NEO4J_PASSWORD, sync: false}
+      - {key: ANTHROPIC_API_KEY, sync: false}
+  - name: ccg-demo-seed
+    type: worker
+    runtime: image
+    image: {url: busybox:latest}
+    envVars:
+      - {key: NEO4J_PASSWORD, sync: false}
+      - {key: ANTHROPIC_API_KEY, sync: false}
+`
+	t.Run("multi-service shared keys preview and distinct create", func(t *testing.T) {
+		svc, _, ctx := newOnboardingService(t, manifest)
+		seeder := svc.EnvSeeder.(*fakeSeeder)
+		schema := blueprintSchema(t, svc)
+
+		previewQuery := `query {
+			blueprintPreview(repo: "https://github.com/a/app", branch: "main", ownerId: "tea-a") {
+				found
+				validation {
+					valid
+					plan {
+						mode
+						syncFalseVars
+						requiredManualEnvVars { serviceType serviceName key }
+						actions { operation kind name displayName }
+					}
+				}
+			}
+		}`
+		res := graphql.Do(graphql.Params{Schema: schema, RequestString: previewQuery, Context: ctx})
+		if len(res.Errors) > 0 {
+			t.Fatalf("graphql blueprintPreview errors: %v", res.Errors)
+		}
+		plan := res.Data.(map[string]any)["blueprintPreview"].(map[string]any)["validation"].(map[string]any)["plan"].(map[string]any)
+		rawReq, _ := json.Marshal(plan["requiredManualEnvVars"])
+		var gotReq []ManualEnvVar
+		if err := json.Unmarshal(rawReq, &gotReq); err != nil {
+			t.Fatal(err)
+		}
+		wantReq := []ManualEnvVar{
+			{ServiceType: "pserv", ServiceName: "ccg-demo-neo4j", Key: "NEO4J_AUTH"},
+			{ServiceType: "web", ServiceName: "ccg-demo-backend", Key: "NEO4J_PASSWORD"},
+			{ServiceType: "web", ServiceName: "ccg-demo-backend", Key: "ANTHROPIC_API_KEY"},
+			{ServiceType: "worker", ServiceName: "ccg-demo-seed", Key: "NEO4J_PASSWORD"},
+			{ServiceType: "worker", ServiceName: "ccg-demo-seed", Key: "ANTHROPIC_API_KEY"},
+		}
+		if !slices.Equal(gotReq, wantReq) {
+			t.Fatalf("requiredManualEnvVars = %+v, want %+v", gotReq, wantReq)
+		}
+		rawFlat, _ := json.Marshal(plan["syncFalseVars"])
+		var gotFlat []string
+		if err := json.Unmarshal(rawFlat, &gotFlat); err != nil {
+			t.Fatal(err)
+		}
+		if wantFlat := []string{"NEO4J_PASSWORD", "ANTHROPIC_API_KEY", "NEO4J_AUTH"}; !slices.Equal(gotFlat, wantFlat) {
+			t.Fatalf("syncFalseVars = %v, want %v (backward compatibility)", gotFlat, wantFlat)
+		}
+
+		// Create with distinct values per service for the shared keys.
+		createRes := graphql.Do(graphql.Params{
+			Schema: schema,
+			RequestString: `mutation($values: [BlueprintEnvVarValueInput]) {
+				createBlueprint(
+					repo: "https://github.com/a/app",
+					branch: "main",
+					name: "ccg",
+					ownerId: "tea-a",
+					envVarValues: $values
+				) { id name }
+			}`,
+			VariableValues: map[string]any{
+				"values": []any{
+					map[string]any{"serviceName": "ccg-demo-neo4j", "key": "NEO4J_AUTH", "value": "neo4j/auth-val"},
+					map[string]any{"serviceName": "ccg-demo-backend", "key": "NEO4J_PASSWORD", "value": "backend-pw"},
+					map[string]any{"serviceName": "ccg-demo-backend", "key": "ANTHROPIC_API_KEY", "value": "backend-key"},
+					map[string]any{"serviceName": "ccg-demo-seed", "key": "NEO4J_PASSWORD", "value": "seed-pw"},
+					map[string]any{"serviceName": "ccg-demo-seed", "key": "ANTHROPIC_API_KEY", "value": "seed-key"},
+				},
+			},
+			Context: ctx,
+		})
+		if len(createRes.Errors) > 0 {
+			t.Fatalf("graphql createBlueprint errors: %v", createRes.Errors)
+		}
+		seeded := map[string]map[string]string{}
+		for _, call := range seeder.seeds {
+			if seeded[call.service] == nil {
+				seeded[call.service] = map[string]string{}
+			}
+			for k, v := range call.literals {
+				seeded[call.service][k] = v
+			}
+		}
+		neoID := core.AppPublicID(getTenantApp(t, svc.Client, "tea-a", "ccg-demo-neo4j"))
+		backendID := core.AppPublicID(getTenantApp(t, svc.Client, "tea-a", "ccg-demo-backend"))
+		seedID := core.AppPublicID(getTenantApp(t, svc.Client, "tea-a", "ccg-demo-seed"))
+		if seeded[neoID]["NEO4J_AUTH"] != "neo4j/auth-val" {
+			t.Errorf("neo4j seeded = %v, want NEO4J_AUTH=neo4j/auth-val", seeded[neoID])
+		}
+		if seeded[backendID]["NEO4J_PASSWORD"] != "backend-pw" || seeded[backendID]["ANTHROPIC_API_KEY"] != "backend-key" {
+			t.Errorf("backend seeded = %v, want backend-pw / backend-key", seeded[backendID])
+		}
+		if seeded[seedID]["NEO4J_PASSWORD"] != "seed-pw" || seeded[seedID]["ANTHROPIC_API_KEY"] != "seed-key" {
+			t.Errorf("seed seeded = %v, want seed-pw / seed-key", seeded[seedID])
+		}
+
+		// Re-preview for that Blueprint after create: existing services need no new manual env vars.
+		bpID := createRes.Data.(map[string]any)["createBlueprint"].(map[string]any)["id"].(string)
+		repreview := graphql.Do(graphql.Params{
+			Schema: schema,
+			RequestString: `query($id: String) {
+				blueprintPreview(repo: "https://github.com/a/app", branch: "main", ownerId: "tea-a", blueprintId: $id) {
+					validation {
+						valid
+						plan { requiredManualEnvVars { serviceType serviceName key } }
+					}
+				}
+			}`,
+			VariableValues: map[string]any{"id": bpID},
+			Context:        ctx,
+		})
+		if len(repreview.Errors) > 0 {
+			t.Fatalf("re-preview errors: %v", repreview.Errors)
+		}
+		replan := repreview.Data.(map[string]any)["blueprintPreview"].(map[string]any)["validation"].(map[string]any)["plan"].(map[string]any)
+		rawAfter, _ := json.Marshal(replan["requiredManualEnvVars"])
+		var gotAfter []ManualEnvVar
+		if err := json.Unmarshal(rawAfter, &gotAfter); err != nil {
+			t.Fatal(err)
+		}
+		if len(gotAfter) != 0 {
+			t.Errorf("re-preview requiredManualEnvVars for existing services = %+v, want empty", gotAfter)
+		}
+	})
+
+	t.Run("declared display names and create_new suffix", func(t *testing.T) {
+		const namedManifest = `services:
+  - name: pgAdmin
+    type: web
+    runtime: image
+    image: {url: dpage/pgadmin4}
+    envVars:
+      - {key: SHARED_SECRET, sync: false}
+  - name: wrapped-for-linkedin-screenshots
+    type: web
+    runtime: image
+    image: {url: nginx:alpine}
+    envVars:
+      - {key: SHARED_SECRET, sync: false}
+`
+		svc, _, ctx := newOnboardingService(t, namedManifest)
+		seeder := svc.EnvSeeder.(*fakeSeeder)
+		schema := blueprintSchema(t, svc)
+
+		res := graphql.Do(graphql.Params{
+			Schema: schema,
+			RequestString: `query {
+				blueprintPreview(repo: "https://github.com/a/app", branch: "main", ownerId: "tea-a", existingResources: "create_new") {
+					resourceSuffix
+					validation {
+						valid
+						plan {
+							requiredManualEnvVars { serviceType serviceName key }
+							actions { operation kind name displayName }
+						}
+					}
+				}
+			}`,
+			Context: ctx,
+		})
+		if len(res.Errors) > 0 {
+			t.Fatalf("preview errors: %v", res.Errors)
+		}
+		preview := res.Data.(map[string]any)["blueprintPreview"].(map[string]any)
+		suffix := preview["resourceSuffix"].(string)
+		if suffix == "" {
+			t.Fatal("expected non-empty resourceSuffix")
+		}
+		plan := preview["validation"].(map[string]any)["plan"].(map[string]any)
+		rawReq, _ := json.Marshal(plan["requiredManualEnvVars"])
+		var gotReq []ManualEnvVar
+		if err := json.Unmarshal(rawReq, &gotReq); err != nil {
+			t.Fatal(err)
+		}
+		wantPG := "pgAdmin-" + suffix
+		wantLong := "wrapped-for-linkedin-screenshots-" + suffix
+		wantReq := []ManualEnvVar{
+			{ServiceType: "web", ServiceName: wantPG, Key: "SHARED_SECRET"},
+			{ServiceType: "web", ServiceName: wantLong, Key: "SHARED_SECRET"},
+		}
+		if !slices.Equal(gotReq, wantReq) {
+			t.Fatalf("create_new requiredManualEnvVars = %+v, want %+v", gotReq, wantReq)
+		}
+		rawActions, _ := json.Marshal(plan["actions"])
+		var gotActions []BlueprintPlanAction
+		if err := json.Unmarshal(rawActions, &gotActions); err != nil {
+			t.Fatal(err)
+		}
+		displayNames := map[string]string{}
+		for _, a := range gotActions {
+			displayNames[a.Name] = a.DisplayName
+		}
+		if displayNames[blueprintResourceSlug(wantPG)] != wantPG || displayNames[blueprintResourceSlug(wantLong)] != wantLong {
+			t.Fatalf("action displayNames = %+v, want %q and %q", displayNames, wantPG, wantLong)
+		}
+
+		createRes := graphql.Do(graphql.Params{
+			Schema: schema,
+			RequestString: `mutation($suffix: String, $values: [BlueprintEnvVarValueInput]) {
+				createBlueprint(
+					repo: "https://github.com/a/app",
+					branch: "main",
+					name: "named-bp",
+					ownerId: "tea-a",
+					existingResources: "create_new",
+					resourceSuffix: $suffix,
+					envVarValues: $values
+				) { id }
+			}`,
+			VariableValues: map[string]any{
+				"suffix": suffix,
+				"values": []any{
+					map[string]any{"serviceName": wantPG, "key": "SHARED_SECRET", "value": "pg-secret"},
+					map[string]any{"serviceName": wantLong, "key": "SHARED_SECRET", "value": "long-secret"},
+				},
+			},
+			Context: ctx,
+		})
+		if len(createRes.Errors) > 0 {
+			t.Fatalf("createBlueprint(create_new) errors: %v", createRes.Errors)
+		}
+		seeded := map[string]map[string]string{}
+		for _, call := range seeder.seeds {
+			seeded[call.service] = call.literals
+		}
+		pgID := core.AppPublicID(getTenantApp(t, svc.Client, "tea-a", blueprintResourceSlug(wantPG)))
+		longID := core.AppPublicID(getTenantApp(t, svc.Client, "tea-a", blueprintResourceSlug(wantLong)))
+		if seeded[pgID]["SHARED_SECRET"] != "pg-secret" || seeded[longID]["SHARED_SECRET"] != "long-secret" {
+			t.Fatalf("seeded pg=%v long=%v, want distinct pg-secret / long-secret", seeded[pgID], seeded[longID])
+		}
+	})
+
+	t.Run("duplicate per-service key refused and legacy bare key stays supported", func(t *testing.T) {
+		if _, err := blueprintEnvVarValues([]any{
+			map[string]any{"serviceName": "ccg-demo-backend", "key": "NEO4J_PASSWORD", "value": "a"},
+			map[string]any{"serviceName": "ccg-demo-backend", "key": "NEO4J_PASSWORD", "value": "b"},
+		}); !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("duplicate per-service key err = %v, want ErrBadRequest", err)
+		}
+		vals, err := blueprintEnvVarValues([]any{
+			map[string]any{"key": "NEO4J_PASSWORD", "value": "shared"},
+		})
+		if err != nil || vals["NEO4J_PASSWORD"] != "shared" {
+			t.Fatalf("legacy bare key = %v, %v; want NEO4J_PASSWORD=shared", vals, err)
+		}
+
+		// Unknown serviceName is refused before creating anything.
+		svc, _, ctx := newOnboardingService(t, manifest)
+		schema := blueprintSchema(t, svc)
+		badRes := graphql.Do(graphql.Params{
+			Schema: schema,
+			RequestString: `mutation($values: [BlueprintEnvVarValueInput]) {
+				createBlueprint(
+					repo: "https://github.com/a/app",
+					branch: "main",
+					name: "bad-svc",
+					ownerId: "tea-a",
+					envVarValues: $values
+				) { id }
+			}`,
+			VariableValues: map[string]any{
+				"values": []any{
+					map[string]any{"serviceName": "no-such-service", "key": "NEO4J_PASSWORD", "value": "x"},
+				},
+			},
+			Context: ctx,
+		})
+		if len(badRes.Errors) == 0 || !strings.Contains(badRes.Errors[0].Message, "no-such-service/NEO4J_PASSWORD") {
+			t.Fatalf("unknown serviceName errors = %v, want refusal naming no-such-service/NEO4J_PASSWORD", badRes.Errors)
+		}
+	})
+}

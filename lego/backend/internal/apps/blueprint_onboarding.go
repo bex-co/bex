@@ -427,15 +427,29 @@ func requiredManualEnvVars(b store.Blueprint, manifest string, actions []Bluepri
 	if err != nil {
 		return nil, err
 	}
-	created := map[string]bool{}
-	for _, a := range actions {
-		if a.Kind == BlueprintResourceService && a.Operation == BlueprintPlanCreate {
-			created[a.Name] = true
+	return requiredManualEnvVarsFromStack(parsed, actions), nil
+}
+
+// requiredManualEnvVarsFromStack lists the sync:false values without a manifest
+// value on services in parsed. When actions is non-nil (state-aware plan), only
+// services the plan creates are included (an existing service keeps the value
+// it already has); when actions is nil (structural validation), every service
+// in parsed is included. Each entry names the service as the Blueprint declares
+// it (including any create_new suffix), not its normalized resource slug
+// (w6/193, w6/195).
+func requiredManualEnvVarsFromStack(parsed parsedStack, actions []BlueprintPlanAction) []ManualEnvVar {
+	var created map[string]bool
+	if actions != nil {
+		created = make(map[string]bool, len(actions))
+		for _, a := range actions {
+			if a.Kind == BlueprintResourceService && a.Operation == BlueprintPlanCreate {
+				created[a.Name] = true
+			}
 		}
 	}
 	out := []ManualEnvVar{}
 	for _, svc := range parsed.services {
-		if !created[svc.req.Name] {
+		if created != nil && !created[svc.req.Name] {
 			continue
 		}
 		serviceName := cmp.Or(svc.displayName, svc.req.Name)
@@ -443,7 +457,7 @@ func requiredManualEnvVars(b store.Blueprint, manifest string, actions []Bluepri
 			out = append(out, ManualEnvVar{ServiceType: manualEnvVarServiceType(svc.req.Type), ServiceName: serviceName, Key: key})
 		}
 	}
-	return out, nil
+	return out
 }
 
 // manualEnvVarServiceType is Render's manualEnvVarTargetType for a service type.

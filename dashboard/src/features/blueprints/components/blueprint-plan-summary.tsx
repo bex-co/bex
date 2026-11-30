@@ -60,9 +60,11 @@ const OPERATION_VARIANT: Record<
 function PlanActionRow({
   action,
   operation,
+  prompts,
 }: {
   action: BlueprintPlanAction;
   operation: ListedOperation;
+  prompts?: ReactNode;
 }) {
   const { t } = useTranslations();
   const kind = blueprintKindLabel(action.kind);
@@ -75,7 +77,9 @@ function PlanActionRow({
         <Badge variant={OPERATION_VARIANT[operation]} className="text-xs">
           {t(OPERATION_LABEL[operation])}
         </Badge>
-        <span className="text-sm font-medium">{action.name}</span>
+        <span className="text-sm font-medium">
+          {action.displayName || action.name}
+        </span>
         {kind && (
           <span className="text-xs text-muted-foreground">{t(kind)}</span>
         )}
@@ -93,6 +97,7 @@ function PlanActionRow({
       {operation === "error" && action.message && (
         <p className="break-words text-xs text-destructive">{action.message}</p>
       )}
+      {prompts}
     </li>
   );
 }
@@ -133,10 +138,19 @@ export function BlueprintPlanSummary({
   plan,
   pricing,
   note,
+  renderActionPrompts,
+  promptIntro,
+  promptFooter,
 }: {
   plan: BlueprintPreviewPlan | null | undefined;
   pricing: BlueprintEstimatedPricing | null | undefined;
   note?: ReactNode;
+  /** Optional per-action sync:false prompts rendered inline under each row (w6/195). */
+  renderActionPrompts?: (action: BlueprintPlanAction) => ReactNode;
+  /** Helper copy shown under the headline when inline prompts are present. */
+  promptIntro?: ReactNode;
+  /** Warning or summary shown beneath the action list when inline prompts are present. */
+  promptFooter?: ReactNode;
 }) {
   const { t } = useTranslations();
   const actions = plan?.actions ?? null;
@@ -165,6 +179,7 @@ export function BlueprintPlanSummary({
         <p className="text-sm font-medium">
           {planHeadline(t, changes, environments)}
         </p>
+        {promptIntro}
         {actions ? (
           <ul className="space-y-2">
             {listed.map(({ action, operation }) => (
@@ -172,6 +187,7 @@ export function BlueprintPlanSummary({
                 key={`${action.kind}:${action.name}:${action.sourcePath}`}
                 action={action}
                 operation={operation}
+                prompts={renderActionPrompts?.(action)}
               />
             ))}
           </ul>
@@ -195,6 +211,7 @@ export function BlueprintPlanSummary({
             />
           </>
         )}
+        {promptFooter}
         {note}
       </div>
       {detached.length > 0 && (

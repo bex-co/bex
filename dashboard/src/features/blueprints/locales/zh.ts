@@ -399,6 +399,11 @@ const zhBlueprints: Record<string, TranslationEntry> = {
     description:
       "Review section — heading for the sync:false env var prompt inputs",
   },
+  "blueprints.promptServiceGroup": {
+    message: "{service} 机密值",
+    description:
+      "Accessible fieldset label grouping one service's sync:false env var inputs under its create row",
+  },
   "blueprints.promptHint": {
     message:
       "此蓝图声明了 sync: false 的环境变量——其值只存于 bex，不入仓库。现在填写；仅在首次创建时写入，后续同步不会覆盖。",

@@ -466,6 +466,11 @@ const ruBlueprints: Record<string, TranslationEntry> = {
     description:
       "Review section — heading for the sync:false env var prompt inputs",
   },
+  "blueprints.promptServiceGroup": {
+    message: "Значения секретов для {service}",
+    description:
+      "Accessible fieldset label grouping one service's sync:false env var inputs under its create row",
+  },
   "blueprints.promptHint": {
     message:
       "Этот Blueprint объявляет переменные окружения с sync: false — их значения хранятся только в bex, а не в репозитории. Задайте их сейчас; они записываются один раз, и последующие синхронизации их не перезаписывают.",

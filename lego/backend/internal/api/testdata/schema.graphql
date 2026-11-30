@@ -946,6 +946,7 @@ type BlueprintApprovedSync {
 
 input BlueprintEnvVarValueInput {
   key: String!
+  serviceName: String
   value: String!
 }
 
@@ -979,6 +980,7 @@ type BlueprintNotice {
 type BlueprintPlanAction {
   buildSource: String
   changedFields: [BlueprintPlanFieldChange]
+  displayName: String
   kind: String
   message: String
   name: String
@@ -1111,6 +1113,7 @@ type BlueprintValidationPlan {
   envGroups: [String]
   keyValue: [String]
   mode: String
+  requiredManualEnvVars: [BlueprintManualEnvVar]
   services: [String]
   syncFalseVars: [String]
   totalActions: Int

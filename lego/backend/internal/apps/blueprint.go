@@ -580,14 +580,15 @@ type BlueprintValidationError struct {
 // otherwise it reports create/update/noop actions and, with an explicit
 // blueprint scope, detach actions for claims the new manifest drops.
 type BlueprintValidationPlan struct {
-	Mode          string                `json:"mode"`
-	Services      []string              `json:"services,omitempty"`
-	Databases     []string              `json:"databases,omitempty"`
-	KeyValue      []string              `json:"keyValue,omitempty"`
-	EnvGroups     []string              `json:"envGroups,omitempty"`
-	SyncFalseVars []string              `json:"syncFalseVars,omitempty"`
-	TotalActions  int                   `json:"totalActions"`
-	Actions       []BlueprintPlanAction `json:"actions,omitempty"`
+	Mode                  string                `json:"mode"`
+	Services              []string              `json:"services,omitempty"`
+	Databases             []string              `json:"databases,omitempty"`
+	KeyValue              []string              `json:"keyValue,omitempty"`
+	EnvGroups             []string              `json:"envGroups,omitempty"`
+	SyncFalseVars         []string              `json:"syncFalseVars,omitempty"`
+	RequiredManualEnvVars []ManualEnvVar        `json:"requiredManualEnvVars,omitempty"`
+	TotalActions          int                   `json:"totalActions"`
+	Actions               []BlueprintPlanAction `json:"actions,omitempty"`
 }
 
 // BlueprintValidation is the result of a dry-run validate.
@@ -958,6 +959,7 @@ func (s *Service) blueprintValidationWithSuffix(ctx context.Context, repo, branc
 			plan.Mode = "current_state"
 			plan.Actions = actionPlan.Actions
 			plan.TotalActions = len(actionPlan.Actions)
+			plan.RequiredManualEnvVars = requiredManualEnvVarsFromStack(st, actionPlan.Actions)
 		}
 		// Priced as the apply leaves it: an existing resource whose entry
 		// omits plan on the plan it keeps (w33/006).
@@ -2752,6 +2754,7 @@ func blueprintValidationPlanFromIR(ir BlueprintIR, st parsedStack) BlueprintVali
 		plan.EnvGroups = append(plan.EnvGroups, group.name)
 	}
 	plan.SyncFalseVars = syncFalseVarsFromBlueprintIR(ir)
+	plan.RequiredManualEnvVars = requiredManualEnvVarsFromStack(st, nil)
 	plan.TotalActions = len(plan.Services) + len(plan.Databases) + len(plan.KeyValue) + len(plan.EnvGroups)
 	return plan
 }

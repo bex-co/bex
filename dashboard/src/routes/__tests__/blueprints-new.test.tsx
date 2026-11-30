@@ -880,6 +880,278 @@ describe("NewBlueprintPage", () => {
     );
   });
 
+  // w6/195: per-service requiredManualEnvVars nest directly under each
+  // service's Create plan row and submit service-qualified envVarValues so
+  // shared keys across services keep distinct values.
+  it("nests per-service sync:false inputs under each create row and submits distinct values for shared keys", async () => {
+    reposState.repos = [repo()];
+    const preview = validPreview();
+    preview.validation!.plan = {
+      mode: "current_state",
+      services: [
+        "ccg-demo-neo4j",
+        "ccg-demo-backend",
+        "ccg-demo-seed",
+        "ccg-demo-frontend",
+      ],
+      databases: [],
+      keyValue: [],
+      envGroups: [],
+      syncFalseVars: ["NEO4J_PASSWORD", "ANTHROPIC_API_KEY", "NEO4J_AUTH"],
+      requiredManualEnvVars: [
+        {
+          serviceType: "pserv",
+          serviceName: "ccg-demo-neo4j",
+          key: "NEO4J_AUTH",
+        },
+        {
+          serviceType: "web",
+          serviceName: "ccg-demo-backend",
+          key: "NEO4J_PASSWORD",
+        },
+        {
+          serviceType: "web",
+          serviceName: "ccg-demo-backend",
+          key: "ANTHROPIC_API_KEY",
+        },
+        {
+          serviceType: "worker",
+          serviceName: "ccg-demo-seed",
+          key: "NEO4J_PASSWORD",
+        },
+        {
+          serviceType: "worker",
+          serviceName: "ccg-demo-seed",
+          key: "ANTHROPIC_API_KEY",
+        },
+      ],
+      totalActions: 4,
+      actions: [
+        {
+          operation: "create",
+          kind: "service",
+          name: "ccg-demo-neo4j",
+          sourcePath: "services[0]",
+          resourceId: null,
+          changedFields: [],
+          message: null,
+        },
+        {
+          operation: "create",
+          kind: "service",
+          name: "ccg-demo-backend",
+          sourcePath: "services[1]",
+          resourceId: null,
+          changedFields: [],
+          message: null,
+        },
+        {
+          operation: "create",
+          kind: "service",
+          name: "ccg-demo-seed",
+          sourcePath: "services[2]",
+          resourceId: null,
+          changedFields: [],
+          message: null,
+        },
+        {
+          operation: "create",
+          kind: "service",
+          name: "ccg-demo-frontend",
+          sourcePath: "services[3]",
+          resourceId: null,
+          changedFields: [],
+          message: null,
+        },
+      ],
+    };
+    previewState.preview = preview;
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByText("acme/hello-go"));
+
+    // All 4 services appear as plan rows, with each service's prompts nested
+    // inside its own Create row rather than collapsed into a separate flat list.
+    const rows = await screen.findAllByRole("listitem");
+    const rowFor = (serviceName: string) => {
+      const match = rows.find((row) => row.textContent?.includes(serviceName));
+      expect(match, `row for ${serviceName}`).toBeDefined();
+      return match!;
+    };
+
+    const neoRow = rowFor("ccg-demo-neo4j");
+    const backendRow = rowFor("ccg-demo-backend");
+    const seedRow = rowFor("ccg-demo-seed");
+    const frontendRow = rowFor("ccg-demo-frontend");
+
+    expect(within(frontendRow).queryAllByRole("group")).toHaveLength(0);
+
+    const neoAuth = within(neoRow).getByLabelText("NEO4J_AUTH");
+    const backendPw = within(backendRow).getByLabelText("NEO4J_PASSWORD");
+    const backendKey = within(backendRow).getByLabelText("ANTHROPIC_API_KEY");
+    const seedPw = within(seedRow).getByLabelText("NEO4J_PASSWORD");
+    const seedKey = within(seedRow).getByLabelText("ANTHROPIC_API_KEY");
+
+    // Distinct inputs with distinct HTML IDs for the shared keys.
+    expect(backendPw).not.toBe(seedPw);
+    expect(backendPw.id).not.toBe(seedPw.id);
+    expect(backendKey).not.toBe(seedKey);
+    expect(backendKey.id).not.toBe(seedKey.id);
+
+    await user.type(neoAuth, "neo4j/auth");
+    await user.type(backendPw, "backend-pw");
+    await user.type(backendKey, "backend-anthropic");
+    await user.type(seedPw, "seed-pw");
+    // Leave seed's ANTHROPIC_API_KEY blank to verify warning + omission.
+    expect(
+      screen.getByText(/blank values deploy as unset/i),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /deploy blueprint/i }));
+    expect(create).toHaveBeenCalledWith(
+      "https://github.com/acme/hello-go.git",
+      "main",
+      "render.yaml",
+      "hello-go",
+      undefined,
+      [
+        {
+          serviceName: "ccg-demo-neo4j",
+          key: "NEO4J_AUTH",
+          value: "neo4j/auth",
+        },
+        {
+          serviceName: "ccg-demo-backend",
+          key: "NEO4J_PASSWORD",
+          value: "backend-pw",
+        },
+        {
+          serviceName: "ccg-demo-backend",
+          key: "ANTHROPIC_API_KEY",
+          value: "backend-anthropic",
+        },
+        {
+          serviceName: "ccg-demo-seed",
+          key: "NEO4J_PASSWORD",
+          value: "seed-pw",
+        },
+      ],
+      undefined,
+    );
+  });
+
+  it("matches mixed-case displayName create rows to requiredManualEnvVars and falls back when actions are absent", async () => {
+    reposState.repos = [repo()];
+    const preview = validPreview();
+    preview.validation!.plan = {
+      mode: "current_state",
+      services: ["pgadmin"],
+      databases: [],
+      keyValue: [],
+      envGroups: [],
+      syncFalseVars: ["PGADMIN_DEFAULT_PASSWORD"],
+      requiredManualEnvVars: [
+        {
+          serviceType: "web",
+          serviceName: "pgAdmin",
+          key: "PGADMIN_DEFAULT_PASSWORD",
+        },
+      ],
+      totalActions: 1,
+      actions: [
+        {
+          operation: "create",
+          kind: "service",
+          name: "pgadmin",
+          displayName: "pgAdmin",
+          sourcePath: "services[0]",
+          resourceId: null,
+          changedFields: [],
+          message: null,
+        },
+      ],
+    };
+    previewState.preview = preview;
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByText("acme/hello-go"));
+
+    const rows = await screen.findAllByRole("listitem");
+    const pgRow = rows.find((r) => r.textContent?.includes("pgAdmin"));
+    expect(pgRow).toBeDefined();
+    await user.type(
+      within(pgRow!).getByLabelText("PGADMIN_DEFAULT_PASSWORD"),
+      "pg-secret",
+    );
+    expect(
+      screen.queryByText(/blank values deploy as unset/i),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /deploy blueprint/i }));
+    expect(create).toHaveBeenCalledWith(
+      "https://github.com/acme/hello-go.git",
+      "main",
+      "render.yaml",
+      "hello-go",
+      undefined,
+      [
+        {
+          serviceName: "pgAdmin",
+          key: "PGADMIN_DEFAULT_PASSWORD",
+          value: "pg-secret",
+        },
+      ],
+      undefined,
+    );
+  });
+
+  it("groups requiredManualEnvVars by service when a structural preview omits actions", async () => {
+    reposState.repos = [repo()];
+    const preview = validPreview();
+    preview.validation!.plan = {
+      mode: "structural",
+      services: ["svc-a", "svc-b"],
+      databases: [],
+      keyValue: [],
+      envGroups: [],
+      syncFalseVars: ["TOKEN"],
+      requiredManualEnvVars: [
+        { serviceType: "web", serviceName: "svc-a", key: "TOKEN" },
+        { serviceType: "worker", serviceName: "svc-b", key: "TOKEN" },
+      ],
+      totalActions: 2,
+      actions: null,
+    };
+    previewState.preview = preview;
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByText("acme/hello-go"));
+
+    const groupA = await screen.findByRole("group", {
+      name: "svc-a secret values",
+    });
+    const groupB = screen.getByRole("group", { name: "svc-b secret values" });
+    await user.type(within(groupA).getByLabelText("TOKEN"), "val-a");
+    await user.type(within(groupB).getByLabelText("TOKEN"), "val-b");
+
+    await user.click(screen.getByRole("button", { name: /deploy blueprint/i }));
+    expect(create).toHaveBeenCalledWith(
+      "https://github.com/acme/hello-go.git",
+      "main",
+      "render.yaml",
+      "hello-go",
+      undefined,
+      [
+        { serviceName: "svc-a", key: "TOKEN", value: "val-a" },
+        { serviceName: "svc-b", key: "TOKEN", value: "val-b" },
+      ],
+      undefined,
+    );
+  });
+
   it("renders the Estimated pricing panel from the preview payload", async () => {
     reposState.repos = [repo()];
     const preview = validPreview();

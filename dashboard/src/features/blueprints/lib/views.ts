@@ -186,26 +186,37 @@ function toPreviewPlan(plan: PlanData) {
     keyValue: strings(plan.keyValue),
     envGroups: strings(plan.envGroups),
     syncFalseVars: strings(plan.syncFalseVars),
+    requiredManualEnvVars: plan.requiredManualEnvVars
+      ? plan.requiredManualEnvVars.filter(nonNull).map((v) => ({
+          serviceType: v.serviceType ?? "",
+          serviceName: v.serviceName ?? "",
+          key: v.key ?? "",
+        }))
+      : null,
     totalActions: plan.totalActions,
     actions: plan.actions ? toPlanActions(plan.actions) : null,
   };
 }
 
 type PlanActionData = NonNullable<PlanData["actions"]>[number];
+type PlanActionLike = Omit<NonNullable<PlanActionData>, "displayName"> & {
+  displayName?: string | null;
+};
 
 /** toPlanActions maps GraphQL BlueprintPlanAction rows (preview and planned
  *  sync alike) to the dashboard's plan action shape. */
 export function toPlanActions(
-  actions: ReadonlyArray<PlanActionData> | null | undefined,
+  actions: ReadonlyArray<PlanActionLike | null> | null | undefined,
 ): BlueprintPlanAction[] {
   return (actions ?? []).filter(nonNull).map(toPlanAction);
 }
 
-function toPlanAction(a: NonNullable<PlanActionData>): BlueprintPlanAction {
+function toPlanAction(a: PlanActionLike): BlueprintPlanAction {
   return {
     operation: a.operation ?? "",
     kind: a.kind ?? "",
     name: a.name ?? "",
+    displayName: a.displayName || null,
     sourcePath: a.sourcePath ?? "",
     resourceId: a.resourceId,
     serviceType: a.serviceType || null,

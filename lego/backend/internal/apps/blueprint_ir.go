@@ -117,6 +117,7 @@ type BlueprintPlanAction struct {
 	Operation     BlueprintPlanOperation `json:"operation"`
 	Kind          BlueprintResourceKind  `json:"kind"`
 	Name          string                 `json:"name"`
+	DisplayName   string                 `json:"displayName,omitempty"`
 	SourcePath    string                 `json:"sourcePath"`
 	ResourceID    string                 `json:"resourceId,omitempty"`
 	ServiceType   string                 `json:"serviceType,omitempty"`

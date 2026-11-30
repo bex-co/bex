@@ -405,6 +405,11 @@ const jaBlueprints: Record<string, TranslationEntry> = {
     description:
       "Review section — heading for the sync:false env var prompt inputs",
   },
+  "blueprints.promptServiceGroup": {
+    message: "{service} のシークレットの値",
+    description:
+      "Accessible fieldset label grouping one service's sync:false env var inputs under its create row",
+  },
   "blueprints.promptHint": {
     message:
       "この Blueprint は、sync: false の環境変数を宣言しています。その値は bex にのみ保存され、リポジトリには保存されません。今すぐ設定してください。値は 1 回だけ設定され、以降の同期で上書きされることはありません。",

@@ -432,6 +432,11 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "Review section — heading for the sync:false env var prompt inputs",
   },
+  "blueprints.promptServiceGroup": {
+    message: "{service} secret values",
+    description:
+      "Accessible fieldset label grouping one service's sync:false env var inputs under its create row",
+  },
   "blueprints.promptHint": {
     message:
       "This Blueprint declares environment variables with sync: false — their values live only in bex, never in the repo. Set them now; they are seeded once and later syncs never overwrite them.",

@@ -1206,6 +1206,7 @@ export type BlueprintApprovedSync = {
 
 export type BlueprintEnvVarValueInput = {
   key: Scalars['String']['input'];
+  serviceName?: InputMaybe<Scalars['String']['input']>;
   value: Scalars['String']['input'];
 };
 
@@ -1243,6 +1244,7 @@ export type BlueprintPlanAction = {
   __typename: 'BlueprintPlanAction';
   buildSource: Maybe<Scalars['String']['output']>;
   changedFields: Maybe<Array<Maybe<BlueprintPlanFieldChange>>>;
+  displayName: Maybe<Scalars['String']['output']>;
   kind: Maybe<Scalars['String']['output']>;
   message: Maybe<Scalars['String']['output']>;
   name: Maybe<Scalars['String']['output']>;
@@ -1388,6 +1390,7 @@ export type BlueprintValidationPlan = {
   envGroups: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   keyValue: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   mode: Maybe<Scalars['String']['output']>;
+  requiredManualEnvVars: Maybe<Array<Maybe<BlueprintManualEnvVar>>>;
   services: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   syncFalseVars: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   totalActions: Maybe<Scalars['Int']['output']>;

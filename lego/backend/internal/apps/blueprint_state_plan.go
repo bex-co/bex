@@ -354,6 +354,7 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 					}
 				}
 				svcType := effectiveType(svc.req.Type)
+				action.DisplayName = svc.displayName
 				action.ServiceType = svcType
 				action.Plan = effectiveBlueprintServicePlan(svcType, svc.req.Plan)
 				action.BuildSource = svc.req.blueprintBuildSource
@@ -382,6 +383,7 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 		if err != nil {
 			return BlueprintPlanAction{}, err
 		}
+		action.DisplayName = svc.displayName
 		action.ServiceType = effectiveType(want.Type)
 		want.BuildSource = desiredBuildSourceLink(svc, r.links)
 		// The sync refuses a paid-tier feature the workspace plan does not

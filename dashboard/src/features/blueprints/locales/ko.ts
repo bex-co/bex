@@ -405,6 +405,11 @@ const koBlueprints: Record<string, TranslationEntry> = {
     description:
       "Review section — heading for the sync:false env var prompt inputs",
   },
+  "blueprints.promptServiceGroup": {
+    message: "{service} 시크릿 값",
+    description:
+      "Accessible fieldset label grouping one service's sync:false env var inputs under its create row",
+  },
   "blueprints.promptHint": {
     message:
       "이 Blueprint는 sync: false로 환경 변수를 선언합니다. 해당 값은 저장소가 아닌 bex에만 저장됩니다. 지금 설정하세요. 값은 한 번만 입력되며 이후 동기화에서 덮어쓰지 않습니다.",

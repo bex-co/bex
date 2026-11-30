@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/graphql-go/graphql"
 
@@ -153,8 +154,9 @@ var maintenanceModeInputType = graphql.NewInputObject(graphql.InputObjectConfig{
 var blueprintEnvVarValueInputType = graphql.NewInputObject(graphql.InputObjectConfig{
 	Name: "BlueprintEnvVarValueInput",
 	Fields: graphql.InputObjectConfigFieldMap{
-		"key":   &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
-		"value": &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
+		"serviceName": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		"key":         &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
+		"value":       &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
 	},
 })
 
@@ -173,8 +175,12 @@ func gqlMaintenanceModeInput(args map[string]any, key string) *MaintenanceModeVi
 
 // blueprintEnvVarValues decodes GraphQL's list representation into the neutral
 // request map used by REST and MCP. A list is necessary because GraphQL has no
-// input-map type. Duplicate prompt keys are rejected rather than making a
-// secret's winner depend on input ordering.
+// input-map type. Entries carrying serviceName are qualified via
+// BlueprintEnvVarValueKey(blueprintResourceSlug(serviceName), key) so two
+// services sharing a sync:false key receive distinct values (w6/195); entries
+// without serviceName stay bare keys for backward compatibility. Duplicate
+// entries for the same target key are rejected rather than making a secret's
+// winner depend on input ordering.
 func blueprintEnvVarValues(raw any) (map[string]string, error) {
 	entries, ok := raw.([]any)
 	if !ok || len(entries) == 0 {
@@ -186,15 +192,23 @@ func blueprintEnvVarValues(raw any) (map[string]string, error) {
 		if !ok {
 			return nil, fmt.Errorf("%w: envVarValues entries must contain key and value", core.ErrBadRequest)
 		}
+		serviceName := strings.TrimSpace(gqlutil.Str(entry, "serviceName"))
 		key, _ := entry["key"].(string)
 		value, _ := entry["value"].(string)
 		if key == "" {
 			return nil, fmt.Errorf("%w: envVarValues key is required", core.ErrBadRequest)
 		}
-		if _, duplicate := values[key]; duplicate {
+		mapKey := key
+		if serviceName != "" {
+			mapKey = BlueprintEnvVarValueKey(blueprintResourceSlug(serviceName), key)
+		}
+		if _, duplicate := values[mapKey]; duplicate {
+			if serviceName != "" {
+				return nil, fmt.Errorf("%w: envVarValues contains duplicate key %q for service %q", core.ErrBadRequest, key, serviceName)
+			}
 			return nil, fmt.Errorf("%w: envVarValues contains duplicate key %q", core.ErrBadRequest, key)
 		}
-		values[key] = value
+		values[mapKey] = value
 	}
 	return values, nil
 }
@@ -1141,14 +1155,15 @@ var blueprintValidationErrorGQLType = graphql.NewObject(graphql.ObjectConfig{
 var blueprintValidationPlanGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "BlueprintValidationPlan",
 	Fields: graphql.Fields{
-		"mode":          gqlutil.StrField(func(p BlueprintValidationPlan) any { return p.Mode }),
-		"services":      gqlutil.StrsField(func(p BlueprintValidationPlan) any { return p.Services }),
-		"databases":     gqlutil.StrsField(func(p BlueprintValidationPlan) any { return p.Databases }),
-		"keyValue":      gqlutil.StrsField(func(p BlueprintValidationPlan) any { return p.KeyValue }),
-		"envGroups":     gqlutil.StrsField(func(p BlueprintValidationPlan) any { return p.EnvGroups }),
-		"syncFalseVars": gqlutil.StrsField(func(p BlueprintValidationPlan) any { return p.SyncFalseVars }),
-		"totalActions":  gqlutil.IntField(func(p BlueprintValidationPlan) any { return p.TotalActions }),
-		"actions":       gqlutil.Typed(graphql.NewList(blueprintPlanActionGQLType), func(p BlueprintValidationPlan) any { return p.Actions }),
+		"mode":                  gqlutil.StrField(func(p BlueprintValidationPlan) any { return p.Mode }),
+		"services":              gqlutil.StrsField(func(p BlueprintValidationPlan) any { return p.Services }),
+		"databases":             gqlutil.StrsField(func(p BlueprintValidationPlan) any { return p.Databases }),
+		"keyValue":              gqlutil.StrsField(func(p BlueprintValidationPlan) any { return p.KeyValue }),
+		"envGroups":             gqlutil.StrsField(func(p BlueprintValidationPlan) any { return p.EnvGroups }),
+		"syncFalseVars":         gqlutil.StrsField(func(p BlueprintValidationPlan) any { return p.SyncFalseVars }),
+		"requiredManualEnvVars": gqlutil.Typed(graphql.NewList(manualEnvVarGQLType), func(p BlueprintValidationPlan) any { return p.RequiredManualEnvVars }),
+		"totalActions":          gqlutil.IntField(func(p BlueprintValidationPlan) any { return p.TotalActions }),
+		"actions":               gqlutil.Typed(graphql.NewList(blueprintPlanActionGQLType), func(p BlueprintValidationPlan) any { return p.Actions }),
 	},
 })
 
@@ -1167,6 +1182,7 @@ var blueprintPlanActionGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"operation":     gqlutil.StrField(func(a BlueprintPlanAction) any { return a.Operation }),
 		"kind":          gqlutil.StrField(func(a BlueprintPlanAction) any { return a.Kind }),
 		"name":          gqlutil.StrField(func(a BlueprintPlanAction) any { return a.Name }),
+		"displayName":   gqlutil.StrField(func(a BlueprintPlanAction) any { return a.DisplayName }),
 		"sourcePath":    gqlutil.StrField(func(a BlueprintPlanAction) any { return a.SourcePath }),
 		"resourceId":    gqlutil.StrField(func(a BlueprintPlanAction) any { return a.ResourceID }),
 		"serviceType":   gqlutil.StrField(func(a BlueprintPlanAction) any { return a.ServiceType }),
