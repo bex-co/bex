@@ -2139,7 +2139,11 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 	if applyErr == nil {
 		var detached []blueprintDetachment
 		if detached, err = s.blueprintDetachments(ctx, b.TenantID, b.ID, *prepared, func() (*blueprintActionResolver, error) {
-			return newBlueprintActionResolver(ctx, s, parsedStack{}, snap)
+			// The apply resolves through the same manifest the plan did: an
+			// empty parsed stack leaves buildSources unloaded, so a dropped
+			// build source the plan names never resolves here and vanishes
+			// from the sync's note and detachedResources.
+			return newBlueprintActionResolver(ctx, s, *prepared, snap)
 		}); err != nil {
 			return settleStage(err, "")
 		}

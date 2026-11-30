@@ -175,6 +175,83 @@ func TestBlueprintRepeatedSyncDoesNotRepeatDetachNotice(t *testing.T) {
 	}
 }
 
+// A dropped build source is a plan-vs-apply agreement case: the plan names
+// its detach, and the sync records that same detach in its note and
+// detachedResources while ending management (the carrier survives, w4/119).
+const detachBuildSourceManifest = `buildSources:
+  - name: mono
+    git:
+      repo: https://github.com/acme/mono
+      branch: main
+      runtime: node
+      buildCommand: npm ci && npm run build
+services:
+  - name: site
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+`
+
+const detachBuildSourceReplacementManifest = `buildSources:
+  - name: other
+    git:
+      repo: https://github.com/acme/other
+      branch: main
+      runtime: node
+      buildCommand: npm ci && npm run build
+services:
+  - name: site
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+`
+
+func TestBlueprintDroppedBuildSourceDetachIsRecordedOnSync(t *testing.T) {
+	svc, fs := connectionService(t)
+	bp := connectA(t, svc)
+	ctx := ownershipCtx()
+	if _, err := svc.SyncBlueprint(ctx, bp.ID, connOwner, detachBuildSourceManifest, "", nil); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+	if owner, _ := fs.GetBlueprintResourceOwner(ctx, connOwner, store.BlueprintClaimBuildSource, "mono"); owner != bp.ID {
+		t.Fatalf("build source not claimed by %s: %q", bp.ID, owner)
+	}
+	validation, err := svc.ValidateBlueprint(ctx, connOwner, detachBuildSourceReplacementManifest, bp.ID)
+	if err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	planned := false
+	if validation.Plan != nil {
+		for _, action := range validation.Plan.Actions {
+			if action.Operation == BlueprintPlanDetach && action.Kind == BlueprintResourceBuildSource && action.Name == "mono" {
+				planned = true
+			}
+		}
+	}
+	if !planned {
+		t.Fatalf("plan omitted the dropped build source detach: %+v", validation.Plan)
+	}
+	result, err := svc.SyncBlueprint(ctx, bp.ID, connOwner, detachBuildSourceReplacementManifest, "", nil)
+	if err != nil {
+		t.Fatalf("second sync: %v", err)
+	}
+	recorded := false
+	for _, resource := range result.DetachedResources {
+		if resource.Name == "mono" && resource.Type == string(BlueprintResourceBuildSource) {
+			recorded = true
+		}
+	}
+	if !recorded {
+		t.Fatalf("sync omitted the planned build source detach: %+v", result.DetachedResources)
+	}
+	if owner, _ := fs.GetBlueprintResourceOwner(ctx, connOwner, store.BlueprintClaimBuildSource, "mono"); owner == bp.ID {
+		t.Fatal("sync kept managing the dropped build source")
+	}
+	if note := fs.syncs[fs.lastSyncUpdate.ID].Note; !strings.Contains(note, "mono") {
+		t.Fatalf("sync history omitted the planned build source detach: %q", note)
+	}
+}
+
 func TestBlueprintLegacyInvalidManifestCompletesAsError(t *testing.T) {
 	svc, fs := connectionService(t)
 	bp := connectA(t, svc)
