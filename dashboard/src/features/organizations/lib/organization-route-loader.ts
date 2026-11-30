@@ -4,6 +4,7 @@ import {
   OrganizationMembersDocument,
 } from "@/graphql/definitions";
 import { titleLoaderFetchPolicy } from "@/common/lib/document-head";
+import { isNotFoundError } from "@/common/lib/graphql-error";
 import { prefetchInParallel } from "@/common/lib/prefetch";
 import type { RouterContext } from "@/common/types/router-context";
 import { readCachedOrganization } from "@/features/organizations/hooks/use-cached-organization";
@@ -34,13 +35,40 @@ export function loadOrganizationRoute(
 ): Promise<void> {
   const fetchPolicy = titleLoaderFetchPolicy(cause);
   const reads: Array<() => Promise<unknown>> = [
-    () =>
-      client.query({
-        query: OrganizationDocument,
-        variables: { id: orgId },
-        fetchPolicy,
-        errorPolicy: "all",
-      }),
+    async () => {
+      try {
+        await client.query({
+          query: OrganizationDocument,
+          variables: { id: orgId },
+          fetchPolicy,
+          errorPolicy: "none",
+        });
+      } catch (err) {
+        if (isNotFoundError(err)) {
+          // Cache `{ organization: null }` only for a definitive
+          // ORGANIZATION_NOT_FOUND so `useOrganization` (cache-first) draws
+          // "Organization not found" on SSR and client navigations with no
+          // second read, while server/transport errors stay out of the cache
+          // and draw the read-failure card (w3/167).
+          client.writeQuery({
+            query: OrganizationDocument,
+            variables: { id: orgId },
+            data: { organization: null },
+          });
+        } else if (
+          client.readQuery({
+            query: OrganizationDocument,
+            variables: { id: orgId },
+          })?.organization === null
+        ) {
+          client.cache.evict({
+            id: "ROOT_QUERY",
+            fieldName: "organization",
+            args: { id: orgId },
+          });
+        }
+      }
+    },
   ];
   if (section === "members") {
     const variables = { organizationId: orgId };

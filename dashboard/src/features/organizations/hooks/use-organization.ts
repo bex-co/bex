@@ -34,7 +34,7 @@ export function useOrganization(organizationId: string): UseOrganizationResult {
   const { data, loading, error } = useQuery(OrganizationDocument, {
     variables: { id: organizationId },
     fetchPolicy: PRIMED_FETCH_POLICY,
-    errorPolicy: "all",
+    errorPolicy: "none",
   });
   const raw = data?.organization;
   const organization = useMemo(() => (raw ? toOrganization(raw) : null), [raw]);
@@ -48,7 +48,14 @@ export function useOrganization(organizationId: string): UseOrganizationResult {
     organization,
     role: toOrganizationRole(organization?.viewerRole),
     loading: !settled,
-    notFound: settled && !organization && isNotFoundError(error),
+    // `loadOrganizationRoute` writes `{ organization: null }` only on a
+    // definitive ORGANIZATION_NOT_FOUND (never on INTERNAL/transport errors),
+    // so an errorless cached null means not found on SSR and client nav alike
+    // without a second network request (w3/167).
+    notFound:
+      settled &&
+      !organization &&
+      (isNotFoundError(error) || (!error && data?.organization === null)),
     workspaceName,
   };
 }
