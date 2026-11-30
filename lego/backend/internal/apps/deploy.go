@@ -1502,7 +1502,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		svc.req.initialEnvGroups = withoutMovingGroups(svc.groupLinks, moving)
 		created := appsByName[svc.req.Name] == nil
 		svc.req.initialSeedEnv = firstEnv[svc.req.Name]
-		svc.req.waitForServices = waitForServiceCRNames(acyclicDeps[svc.req.Name], created, appsByName, lookupTarget)
+		svc.req.waitForServices = waitForServiceCRNames(acyclicDeps[svc.req.Name], lookupTarget)
 		seededAtCreate := created && s.CreateSecrets != nil
 		v, app, err := s.applyStackService(ctx, svc.req, svc.fields, appsByName)
 		if err != nil {
@@ -1694,20 +1694,19 @@ func acyclicServiceDeps(services []parsedService) map[string][]string {
 }
 
 // waitForServiceCRNames resolves a service's acyclic same-sync dependencies to
-// their App CR names. New services wait for every declared sibling they
-// reference (the operator skips any that have already served); existing
-// services only record newly created siblings so unchanged re-syncs stay
-// no-ops.
-func waitForServiceCRNames(deps []string, created bool, existing map[string]*appv1alpha1.App, lookupTarget func(string) *appv1alpha1.App) []string {
+// their App CR names. Every declared dependency is recorded on every
+// spec-changing sync so the annotation tracks the current manifest: adding a
+// dependency keeps the earlier ones still being waited on, and the caller
+// clears the annotation once none remain (w6/189). The operator skips any
+// that have already served. Unchanged re-syncs stay no-ops because the caller
+// only writes the annotation when the spec changed.
+func waitForServiceCRNames(deps []string, lookupTarget func(string) *appv1alpha1.App) []string {
 	if len(deps) == 0 {
 		return nil
 	}
 	var out []string
 	seen := make(map[string]struct{}, len(deps))
 	for _, dep := range deps {
-		if !created && existing[dep] != nil {
-			continue
-		}
 		target := lookupTarget(dep)
 		if target == nil || target.Name == "" {
 			continue
@@ -4659,8 +4658,13 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 		// final already holds desired applied over existing (the change probe
 		// above), so adopt it instead of running a second apply pass.
 		existing.Spec = final.Spec
+		// The annotation tracks the current manifest: a re-sync that drops
+		// every fromService reference clears the wait rather than stalling
+		// the next release on an unreferenced service (w6/189).
 		if len(req.waitForServices) > 0 {
 			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, appv1alpha1.AnnotationWaitForServices, strings.Join(req.waitForServices, ","))
+		} else {
+			delete(existing.Annotations, appv1alpha1.AnnotationWaitForServices)
 		}
 		// A sync that moves the service off a prebuilt image declares its own
 		// commands, so it forgets the ones kept for a switch back (w32/056).

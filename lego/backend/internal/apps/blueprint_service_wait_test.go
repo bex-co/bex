@@ -205,3 +205,88 @@ services:
 		t.Errorf("updated frontend wait-for-services = %q, want %q", got, es.Name)
 	}
 }
+
+func consumerManifest(refs, extra string) string {
+	return `
+services:
+  - name: consumer
+    type: worker
+    runtime: image
+    image: {url: "consumer:1"}
+    envVars:
+` + refs + `  - name: backend
+    type: pserv
+    runtime: image
+    image: {url: "backend:1"}
+` + extra
+}
+
+const consumerCacheService = `  - name: cache
+    type: pserv
+    runtime: image
+    image: {url: "cache:1"}
+`
+
+// w6/189 follow-up: the wait-for annotation tracks the CURRENT manifest on
+// every spec-changing sync. Adding a second dependency keeps the still-creating
+// first one (overwrite-with-new-only would drop it and let the consumer
+// deploy early), and replacing a reference with a literal drops it (write-only
+// would leave a stale entry that stalls the consumer on an unreferenced
+// service).
+func TestBlueprintServiceWaitTracksCurrentManifest(t *testing.T) {
+	backendRef := "      - {key: BACKEND_HOST, fromService: {name: backend, type: pserv, property: host}}\n"
+	cacheRef := "      - {key: CACHE_HOST, fromService: {name: cache, type: pserv, property: host}}\n"
+	svc, _ := connectionService(t)
+	if _, err := svc.DeployStack(ownershipCtx(), DeployRequest{Manifest: consumerManifest(backendRef, "")}); err != nil {
+		t.Fatalf("initial DeployStack: %v", err)
+	}
+	backend := getTenantApp(t, svc.Client, connOwner, "backend")
+	consumer := getTenantApp(t, svc.Client, connOwner, "consumer")
+	if got := consumer.Annotations[appv1alpha1.AnnotationWaitForServices]; got != backend.Name {
+		t.Fatalf("after first sync wait-for-services = %q, want %q", got, backend.Name)
+	}
+
+	// A second sync that adds a brand-new cache service and a dependency on it
+	// keeps the still-creating backend entry.
+	if _, err := svc.DeployStack(ownershipCtx(), DeployRequest{Manifest: consumerManifest(backendRef+cacheRef, consumerCacheService)}); err != nil {
+		t.Fatalf("re-sync adding cache: %v", err)
+	}
+	cache := getTenantApp(t, svc.Client, connOwner, "cache")
+	wantBoth := strings.Join([]string{backend.Name, cache.Name}, ",")
+	consumer = getTenantApp(t, svc.Client, connOwner, "consumer")
+	if got := consumer.Annotations[appv1alpha1.AnnotationWaitForServices]; got != wantBoth {
+		t.Fatalf("after adding cache wait-for-services = %q, want %q", got, wantBoth)
+	}
+
+	// An unchanged re-sync preserves the in-flight wait.
+	if _, err := svc.DeployStack(ownershipCtx(), DeployRequest{Manifest: consumerManifest(backendRef+cacheRef, consumerCacheService)}); err != nil {
+		t.Fatalf("unchanged re-sync: %v", err)
+	}
+	consumer = getTenantApp(t, svc.Client, connOwner, "consumer")
+	if got := consumer.Annotations[appv1alpha1.AnnotationWaitForServices]; got != wantBoth {
+		t.Fatalf("after unchanged re-sync wait-for-services = %q, want %q", got, wantBoth)
+	}
+
+	// Replacing the backend reference with a literal drops it, keeping only
+	// cache. (An explicit envVars block only upserts, so dropping the key
+	// would leave the spec — and the wait — untouched.)
+	backendLiteral := "      - {key: BACKEND_HOST, value: \"http://localhost:9000\"}\n"
+	if _, err := svc.DeployStack(ownershipCtx(), DeployRequest{Manifest: consumerManifest(backendLiteral+cacheRef, consumerCacheService)}); err != nil {
+		t.Fatalf("re-sync replacing backend ref with literal: %v", err)
+	}
+	consumer = getTenantApp(t, svc.Client, connOwner, "consumer")
+	if got := consumer.Annotations[appv1alpha1.AnnotationWaitForServices]; got != cache.Name {
+		t.Fatalf("after replacing backend ref wait-for-services = %q, want %q", got, cache.Name)
+	}
+
+	// Replacing the last reference with a literal clears the annotation
+	// entirely.
+	cacheLiteral := "      - {key: CACHE_HOST, value: \"http://localhost:9001\"}\n"
+	if _, err := svc.DeployStack(ownershipCtx(), DeployRequest{Manifest: consumerManifest(backendLiteral+cacheLiteral, consumerCacheService)}); err != nil {
+		t.Fatalf("re-sync replacing last ref with literal: %v", err)
+	}
+	consumer = getTenantApp(t, svc.Client, connOwner, "consumer")
+	if got := consumer.Annotations[appv1alpha1.AnnotationWaitForServices]; got != "" {
+		t.Fatalf("after removing last ref wait-for-services = %q, want empty", got)
+	}
+}
