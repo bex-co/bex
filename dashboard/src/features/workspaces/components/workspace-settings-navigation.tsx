@@ -6,7 +6,6 @@ import {
   Layers,
   Lock,
   LogIn,
-  Network,
   ScrollText,
   Settings2,
   ShieldCheck,
@@ -65,11 +64,6 @@ export function WorkspaceSettingsNavigation({
       href: "#overlapping-deploy-policy",
       label: t("workspaces.overlappingDeployPolicyTitle"),
       icon: Layers,
-    },
-    {
-      href: "#inbound-ip-rules",
-      label: t("workspaces.ipRulesTitle"),
-      icon: Network,
     },
     {
       href: "#two-factor",

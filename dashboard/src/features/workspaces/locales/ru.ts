@@ -357,6 +357,22 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     message: "Общие",
     description: "Title of the general card on the workspace settings page",
   },
+  "workspaces.networkAccessTitle": {
+    message: "Сетевой доступ",
+    description:
+      "Title and document title of the Network Access page (/network-access, Render's NetworkAccess, w3/155)",
+  },
+  "workspaces.networkAccessDescription": {
+    message:
+      "Управляйте сетевым доступом к вашей инфраструктуре, размещённой на bex.",
+    description:
+      "Subtitle of the Network Access page (/network-access, Render's NetworkAccess, w3/155)",
+  },
+  "workspaces.networkAccessReadDocs": {
+    message: "Документация",
+    description:
+      "Documentation link label in the Network Access page header (/network-access, Render's NetworkAccess, w3/155)",
+  },
   "workspaces.ipRulesTitle": {
     message: "Правила входящих IP",
     description:

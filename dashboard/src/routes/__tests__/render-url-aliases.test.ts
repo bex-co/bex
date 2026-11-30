@@ -14,7 +14,6 @@ import { Route as NewSplat } from "../new.$";
 import { Route as SlugNew } from "../$serviceTypeSlug.new";
 import { Route as TeamAlias } from "../t.$";
 import { Route as UserAlias } from "../u.$";
-import { Route as NetworkAccess } from "../network-access.$";
 import { Route as SpendLimit } from "../settings_.spend-limit";
 import { Route as Jules } from "../jules";
 import { Route as ResourceAlias } from "../resource.$";
@@ -41,7 +40,6 @@ const ALIASES: Array<[string, AnyRoute]> = [
   ["/$serviceTypeSlug/new", SlugNew as unknown as AnyRoute],
   ["/t/$", TeamAlias as unknown as AnyRoute],
   ["/u/$", UserAlias as unknown as AnyRoute],
-  ["/network-access/$", NetworkAccess as unknown as AnyRoute],
   ["/settings/spend-limit", SpendLimit as unknown as AnyRoute],
   ["/jules", Jules as unknown as AnyRoute],
   ["/resource/$", ResourceAlias as unknown as AnyRoute],
@@ -189,7 +187,6 @@ describe("Render's resource and create URLs (w3/m705)", () => {
       "/workspace/settings?from=docs#build-pipeline",
     ],
     // Workspace pages bex keeps as cards.
-    ["/network-access?a=1", "/workspace/settings?a=1#inbound-ip-rules"],
     ["/settings/spend-limit", "/workspace/settings#build-pipeline"],
     // Render's `/jules` shortcut lands on the API Keys card (w3/146).
     ["/jules", "/settings#api-keys"],

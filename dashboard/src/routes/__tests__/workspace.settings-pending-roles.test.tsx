@@ -223,12 +223,6 @@ const ROLE_LINES: Record<string, string[]> = {
   "overlapping-deploy-policy": [
     "Only workspace Admins can change this policy.",
   ],
-  "inbound-ip-rules": [
-    "Add source",
-    "Only workspace Admins can change these rules.",
-    "Inbound IP rules are available on Scale and Enterprise plans.",
-    "Change plan",
-  ],
   team: ["Invite"],
   notifications: ["Only workspace admins can change these defaults."],
   agents: [
@@ -384,7 +378,6 @@ describe("Workspace Settings pending frame by role (w7/094)", () => {
       ]),
     );
     expect(shapes["overlapping-deploy-policy"].lines).toEqual([]);
-    expect(shapes["inbound-ip-rules"].lines).toEqual(["Add source"]);
     expect(shapes.team).toEqual({ lines: ["Invite"], removeControl: true });
     expect(shapes.notifications.lines).toEqual([]);
     expect(shapes.agents.lines).toEqual(ROLE_LINES.agents.slice(1));

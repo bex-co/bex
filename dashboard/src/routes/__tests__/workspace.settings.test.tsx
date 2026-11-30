@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { render, renderHook, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -44,25 +43,6 @@ vi.mock("@/common/components/dashboard-layout", () => ({
 
 vi.mock("@/features/workspaces/components/workspace-details-card", () => ({
   WorkspaceDetailsCard: () => <div>Workspace details card</div>,
-}));
-
-// Inbound IP Rules (w9/m388): the card's own behavior is pinned in its test;
-// here only its placement and the change-plan wiring.
-vi.mock("@/features/workspaces/components/workspace-ip-rules-card", () => ({
-  WorkspaceIPRulesCard: ({
-    workspace,
-    onChangePlan,
-  }: {
-    workspace: WorkspaceView;
-    onChangePlan: () => void;
-  }) => (
-    <div>
-      Inbound IP rules card {workspace.id}
-      <button type="button" onClick={onChangePlan}>
-        Upgrade from IP rules
-      </button>
-    </div>
-  ),
 }));
 
 // Two-factor authentication (w22/m402) and Google login (w7/m465): both cards
@@ -255,8 +235,17 @@ async function renderPage(
     path: "/billing/update-plan",
     component: () => <p>Change plan page</p>,
   });
+  const networkAccessRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/network-access",
+    component: () => <p>Network access page</p>,
+  });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([settingsRoute, planRoute]),
+    routeTree: rootRoute.addChildren([
+      settingsRoute,
+      planRoute,
+      networkAccessRoute,
+    ]),
     history: createMemoryHistory({
       initialEntries: [initialEntry],
     }),
@@ -462,25 +451,55 @@ describe("WorkspaceSettingsPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  // w9/m388: Render's workspace-level inbound IP rules sit in Workspace
-  // Settings for every member (Admins edit, others read), after General and
-  // Build Pipeline and before Team.
-  it("renders Inbound IP Rules between Build Pipeline and Team, with its link", async () => {
+  // w3/155: Workspace Inbound IP Rules moved to `/network-access`; Workspace
+  // Settings no longer renders the card or its rail link, and old
+  // `#inbound-ip-rules` links land on `/network-access`.
+  it("omits Inbound IP Rules from Workspace Settings and redirects #inbound-ip-rules to /network-access", async () => {
     await renderPage();
 
-    const card = screen.getByText(/Inbound IP rules card tea-primary/);
-    expect(card.closest("section")).toHaveAttribute("id", "inbound-ip-rules");
-    const pipeline = screen.getByText("Build pipeline card");
-    const team = screen.getByText("Team panel");
+    expect(document.getElementById("inbound-ip-rules")).toBeNull();
     expect(
-      pipeline.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      card.compareDocumentPosition(team) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("link", { name: "Inbound IP Rules" }),
-    ).toHaveAttribute("href", "#inbound-ip-rules");
+      screen.queryByRole("link", { name: "Inbound IP Rules" }),
+    ).not.toBeInTheDocument();
+
+    // beforeLoad redirect for client-side navigations carrying the hash.
+    const beforeLoad = Route.options.beforeLoad as unknown as (args: {
+      context: { session: unknown };
+      location: { href: string; hash: string };
+      search: { plan?: "change" };
+    }) => void;
+    let thrown: unknown;
+    try {
+      beforeLoad({
+        context: { session: { id: "s" } },
+        location: {
+          href: "/workspace/settings#inbound-ip-rules",
+          hash: "inbound-ip-rules",
+        },
+        search: {},
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({
+      options: {
+        to: "/network-access",
+        replace: true,
+      },
+    });
+  });
+
+  // Full SSR load: the fragment never reaches SSR `beforeLoad`, so the page
+  // redirects client-side when hydrated with `#inbound-ip-rules` (w3/155).
+  it("redirects client-side when hydrated at /workspace/settings#inbound-ip-rules", async () => {
+    const { router } = await renderPage(
+      Route.options.component,
+      "/workspace/settings#inbound-ip-rules",
+    );
+
+    expect(await screen.findByText("Network access page")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/network-access");
+    expect(router.history.length).toBe(1);
   });
 
   it("renders Overlapping Deploy Policy after Build Pipeline, as on Render, with its link (w4/653)", async () => {
@@ -492,33 +511,16 @@ describe("WorkspaceSettingsPage", () => {
       "overlapping-deploy-policy",
     );
     const pipeline = screen.getByText("Build pipeline card");
-    const ipRules = screen.getByText(/Inbound IP rules card tea-primary/);
+    const team = screen.getByText("Team panel");
     expect(
       pipeline.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      card.compareDocumentPosition(ipRules) & Node.DOCUMENT_POSITION_FOLLOWING,
+      card.compareDocumentPosition(team) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
       screen.getByRole("link", { name: "Overlapping Deploy Policy" }),
     ).toHaveAttribute("href", "#overlapping-deploy-policy");
-  });
-
-  // w3/m708: Render's plan page on Scale, the plan with workspace rules,
-  // coming back to this card.
-  it("opens Render's plan page on Scale from the Inbound IP Rules upgrade prompt", async () => {
-    const user = userEvent.setup();
-    const { router } = await renderPage();
-
-    await user.click(
-      screen.getByRole("button", { name: "Upgrade from IP rules" }),
-    );
-
-    expect(await screen.findByText("Change plan page")).toBeInTheDocument();
-    expect(router.state.location.search).toEqual({
-      plan: "organization",
-      next: "/workspace/settings#inbound-ip-rules",
-    });
   });
 
   // The dialog `?plan=change` opened is gone: a link still carrying it lands
@@ -526,14 +528,14 @@ describe("WorkspaceSettingsPage", () => {
   it("sends an old ?plan=change link to Render's plan page", () => {
     const beforeLoad = Route.options.beforeLoad as unknown as (args: {
       context: { session: unknown };
-      location: { href: string };
+      location: { href: string; hash: string };
       search: { plan?: "change" };
     }) => void;
     let thrown: unknown;
     try {
       beforeLoad({
         context: { session: { id: "s" } },
-        location: { href: "/workspace/settings?plan=change" },
+        location: { href: "/workspace/settings?plan=change", hash: "" },
         search: { plan: "change" },
       });
     } catch (error) {
@@ -548,13 +550,13 @@ describe("WorkspaceSettingsPage", () => {
     expect(() =>
       beforeLoad({
         context: { session: { id: "s" } },
-        location: { href: "/workspace/settings" },
+        location: { href: "/workspace/settings", hash: "" },
         search: {},
       }),
     ).not.toThrow();
   });
 
-  it("keeps an Inbound IP Rules skeleton region in the loading branch", async () => {
+  it("omits Inbound IP Rules from the Workspace Settings loading branch", async () => {
     workspaceState.currentWorkspace = null;
     workspaceState.loading = true;
     const { container } = await renderPage();
@@ -568,15 +570,10 @@ describe("WorkspaceSettingsPage", () => {
           name ?? "",
         ),
       );
-    expect(regions).toEqual([
-      "general",
-      "build-pipeline",
-      "inbound-ip-rules",
-      "team",
-    ]);
+    expect(regions).toEqual(["general", "build-pipeline", "team"]);
     expect(
-      screen.getByTestId("workspace-ip-rules-skeleton"),
-    ).toBeInTheDocument();
+      screen.queryByTestId("workspace-ip-rules-skeleton"),
+    ).not.toBeInTheDocument();
   });
 
   it("hides Audit Logs when the audit log answers forbidden", async () => {

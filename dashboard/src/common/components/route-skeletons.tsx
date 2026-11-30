@@ -195,7 +195,6 @@ import {
   TeamPanelSkeleton,
 } from "@/features/team/components/team-panel-skeleton";
 import { BuildPipelineCardSkeleton } from "@/features/usage/components/build-pipeline-card-skeleton";
-import { WorkspaceIPRulesCardSkeleton } from "@/features/workspaces/components/workspace-ip-rules-card-skeleton";
 import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels";
 import { WorkspaceLoginRequirementCardSkeleton } from "@/features/workspaces/components/workspace-login-requirement-card-skeleton";
 import { WorkspacePrivacyCardSkeleton } from "@/features/workspaces/components/workspace-privacy-card-skeleton";
@@ -2450,13 +2449,6 @@ export function WorkspaceSettingsSkeletonSections({
       {/* Overlapping Deploy Policy (w4/653): every member reads it. */}
       <Region name="overlapping-deploy-policy">
         <OverlappingDeployPolicyCardSkeleton canManage={canManage} />
-      </Region>
-      {/* Inbound IP Rules (w9/m388): every member reads them. */}
-      <Region name="inbound-ip-rules">
-        <WorkspaceIPRulesCardSkeleton
-          belowScale={sections.belowScale}
-          canManage={canManage}
-        />
       </Region>
       {/* Two-factor authentication (w22/m402) and Google login (w7/m465):
           every member sees both cards. */}

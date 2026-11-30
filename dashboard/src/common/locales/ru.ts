@@ -369,6 +369,16 @@ const ruCommon: Record<string, TranslationEntry> = {
     description:
       "Sidebar nav section label (webhooks, notifications) — Render's grouping",
   },
+  "common.navNetworkingGroup": {
+    message: "Сеть",
+    description:
+      "Sidebar nav section label (network access) — Render's grouping (w3/155)",
+  },
+  "common.navNetworkAccess": {
+    message: "Сетевой доступ",
+    description:
+      "Sidebar nav link to the workspace Network Access page (/network-access, w3/155)",
+  },
   "common.navWorkspaceGroup": {
     message: "Рабочее пространство",
     description:

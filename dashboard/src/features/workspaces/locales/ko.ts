@@ -352,6 +352,21 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     message: "일반",
     description: "Title of the general card on the workspace settings page",
   },
+  "workspaces.networkAccessTitle": {
+    message: "네트워크 액세스",
+    description:
+      "Title and document title of the Network Access page (/network-access, Render's NetworkAccess, w3/155)",
+  },
+  "workspaces.networkAccessDescription": {
+    message: "bex에서 호스팅되는 인프라의 네트워크 액세스를 관리합니다.",
+    description:
+      "Subtitle of the Network Access page (/network-access, Render's NetworkAccess, w3/155)",
+  },
+  "workspaces.networkAccessReadDocs": {
+    message: "문서 보기",
+    description:
+      "Documentation link label in the Network Access page header (/network-access, Render's NetworkAccess, w3/155)",
+  },
   "workspaces.ipRulesTitle": {
     message: "인바운드 IP 규칙",
     description:

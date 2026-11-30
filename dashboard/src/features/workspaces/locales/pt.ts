@@ -358,6 +358,22 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     message: "Geral",
     description: "Title of the general card on the workspace settings page",
   },
+  "workspaces.networkAccessTitle": {
+    message: "Acesso à rede",
+    description:
+      "Title and document title of the Network Access page (/network-access, Render's NetworkAccess, w3/155)",
+  },
+  "workspaces.networkAccessDescription": {
+    message:
+      "Gerencie o acesso à rede para sua infraestrutura hospedada no bex.",
+    description:
+      "Subtitle of the Network Access page (/network-access, Render's NetworkAccess, w3/155)",
+  },
+  "workspaces.networkAccessReadDocs": {
+    message: "Ler a documentação",
+    description:
+      "Documentation link label in the Network Access page header (/network-access, Render's NetworkAccess, w3/155)",
+  },
   "workspaces.ipRulesTitle": {
     message: "Regras de IP de entrada",
     description:

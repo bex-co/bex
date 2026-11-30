@@ -348,6 +348,21 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     message: "常规",
     description: "Title of the general card on the workspace settings page",
   },
+  "workspaces.networkAccessTitle": {
+    message: "网络访问",
+    description:
+      "Title and document title of the Network Access page (/network-access, Render's NetworkAccess, w3/155)",
+  },
+  "workspaces.networkAccessDescription": {
+    message: "管理托管在 bex 上的基础设施的网络访问。",
+    description:
+      "Subtitle of the Network Access page (/network-access, Render's NetworkAccess, w3/155)",
+  },
+  "workspaces.networkAccessReadDocs": {
+    message: "阅读文档",
+    description:
+      "Documentation link label in the Network Access page header (/network-access, Render's NetworkAccess, w3/155)",
+  },
   "workspaces.ipRulesTitle": {
     message: "入站 IP 规则",
     description:

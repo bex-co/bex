@@ -350,30 +350,18 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     unmount();
   });
 
-  // w9/m388: the Inbound IP Rules region sits where the ready section does
-  // (after Build Pipeline, before Team) and holds the card's own skeleton: its
-  // static header, the seeded allow-all pair's two rule rows and the add row.
-  it("draws the Settings Inbound IP Rules card in its loaded place and shape", () => {
+  // w3/155: Workspace Settings no longer holds Inbound IP Rules (moved to
+  // `/network-access`), so its skeleton omits that region between Build
+  // Pipeline and Team.
+  it("omits Inbound IP Rules from Workspace Settings' skeleton", () => {
     const { container, unmount } = render(<WorkspaceSettingsPageSkeleton />);
     const order = regions(container).filter((name) =>
       ["build-pipeline", "inbound-ip-rules", "team"].includes(name),
     );
-    expect(order).toEqual(["build-pipeline", "inbound-ip-rules", "team"]);
-    const region = container.querySelector(
-      '[data-skeleton-region="inbound-ip-rules"]',
-    )!;
-    const card = region.querySelector(
-      '[data-testid="workspace-ip-rules-skeleton"]',
-    )!;
-    expect(card.querySelector("[data-slot=card-title]")).toHaveTextContent(
-      "Inbound IP Rules",
-    );
+    expect(order).toEqual(["build-pipeline", "team"]);
     expect(
-      card.querySelector('[data-skeleton-region="ip-rule-rows"]')?.children,
-    ).toHaveLength(2);
-    expect(
-      card.querySelector('[data-skeleton-region="ip-rule-actions"]')?.children,
-    ).toHaveLength(5);
+      container.querySelector('[data-skeleton-region="inbound-ip-rules"]'),
+    ).toBeNull();
     unmount();
   });
 
@@ -594,11 +582,12 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     // The test setup grants every capability, so the pending rail adds Build
     // Pipeline (billing managers', w6/m309) and Audit Logs (reserved until the
     // role loads) to the every-member sections (w3/m305), Google login
-    // (w7/m465) among them.
+    // (w7/m465) among them; Inbound IP Rules moved to `/network-access`
+    // (w3/155), leaving 11 rail links.
     [
       <WorkspaceSettingsPageSkeleton key="workspace" />,
       "workspace-settings",
-      12,
+      11,
     ],
     [<AccountSettingsPageSkeleton key="account" />, "account-settings", 6],
     // Billing email joined the Billing page's rail in w6/m627, billing info

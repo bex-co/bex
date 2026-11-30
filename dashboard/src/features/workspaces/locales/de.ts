@@ -358,6 +358,22 @@ const deWorkspaces: Record<string, TranslationEntry> = {
     message: "Allgemein",
     description: "Title of the general card on the workspace settings page",
   },
+  "workspaces.networkAccessTitle": {
+    message: "Netzwerkzugriff",
+    description:
+      "Title and document title of the Network Access page (/network-access, Render's NetworkAccess, w3/155)",
+  },
+  "workspaces.networkAccessDescription": {
+    message:
+      "Verwalten Sie den Netzwerkzugriff für Ihre auf bex gehostete Infrastruktur.",
+    description:
+      "Subtitle of the Network Access page (/network-access, Render's NetworkAccess, w3/155)",
+  },
+  "workspaces.networkAccessReadDocs": {
+    message: "Dokumentation lesen",
+    description:
+      "Documentation link label in the Network Access page header (/network-access, Render's NetworkAccess, w3/155)",
+  },
   "workspaces.ipRulesTitle": {
     message: "Eingehende IP-Regeln",
     description:

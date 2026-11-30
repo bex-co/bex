@@ -55,11 +55,13 @@ import { Route as BuildSourceEnvironmentRoute } from "../build-sources_.$buildSo
 import { Route as BuildSourceSettingsRoute } from "../build-sources_.$buildSourceId.settings";
 import { InvoiceViewPageSkeleton } from "@/features/usage/components/invoice-view-skeleton";
 import { ServiceChooserPageSkeleton } from "@/features/environments/components/service-chooser-skeleton";
+import { NetworkAccessPageSkeleton } from "@/features/workspaces/components/network-access-skeleton";
 import { Route as InvoiceViewRoute } from "../i.$invoiceId.view.$";
 import { Route as UsageViewRoute } from "../usage_.$invoiceId.view.$";
 import { Route as PendingInvoiceViewRoute } from "../pending-invoice.$month.$year.view.$";
 import { Route as NewIndexRoute } from "../new.index";
 import { Route as EnvNewIndexRoute } from "../project.$projectId_.environment.$environmentId.new.index";
+import { Route as NetworkAccessRoute } from "../network-access";
 
 /**
  * Where a route's `pendingComponent` lands when the router plugin code-splits
@@ -185,6 +187,8 @@ describe("route pending components and code splitting (w3/066)", () => {
       EnvNewIndexRoute,
       ServiceChooserPageSkeleton,
     ],
+    // w3/155: Network Access's skeleton lives in a skeleton-only module.
+    ["/network-access", NetworkAccessRoute, NetworkAccessPageSkeleton],
   ] as const)(
     "%s keeps its skeleton out of the page's lazy chunk",
     (_path, route, skeleton) => {

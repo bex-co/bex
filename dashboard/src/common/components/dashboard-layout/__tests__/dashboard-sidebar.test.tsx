@@ -42,17 +42,17 @@ function renderAt(pathname: string, defaultOpen = true, href = pathname) {
   return render(<RouterProvider router={router} />);
 }
 
-// Render's global sidebar grouping (w1/m45, live capture 2026-07-16 —
+// Render's global sidebar grouping (w1/m45, updated w3/155 —
 // docs/render-artifacts/dashboard-routes.md § Sidebar navigation): an
-// unlabeled top trio, then Integrations and Workspace groups. Render's
-// Networking group is omitted (both entries are non-goals).
-describe("DashboardSidebar (w1/m45 — Render's nav grouping)", () => {
-  it("renders the three groups with their entries", async () => {
+// unlabeled top section, then Integrations, Networking (Network Access) and
+// Workspace groups.
+describe("DashboardSidebar (w1/m45, w3/155 — Render's nav grouping)", () => {
+  it("renders the four groups with their entries", async () => {
     renderAt("/");
 
     expect(await screen.findByText("Integrations")).toBeInTheDocument();
+    expect(screen.getByText("Networking")).toBeInTheDocument();
     expect(screen.getByText("Workspace")).toBeInTheDocument();
-    expect(screen.queryByText("Networking")).not.toBeInTheDocument();
 
     for (const [name, href] of [
       ["Projects", "/"],
@@ -61,6 +61,7 @@ describe("DashboardSidebar (w1/m45 — Render's nav grouping)", () => {
       ["Build Sources", "/build-sources"],
       ["Webhooks", "/webhooks"],
       ["Notifications", "/notifications"],
+      ["Network Access", "/network-access"],
       ["Billing", "/billing"],
       ["Settings", "/workspace/settings"],
     ] as const) {
@@ -86,7 +87,7 @@ describe("DashboardSidebar (w1/m45 — Render's nav grouping)", () => {
     expect(await screen.findByText("Integrations")).toBeInTheDocument();
   });
 
-  it("groups Webhooks/Notifications under Integrations and Billing/Settings under Workspace", async () => {
+  it("groups Webhooks/Notifications under Integrations, Network Access under Networking, and Billing/Settings under Workspace", async () => {
     renderAt("/");
 
     const integrations = (await screen.findByText("Integrations")).closest(
@@ -95,18 +96,34 @@ describe("DashboardSidebar (w1/m45 — Render's nav grouping)", () => {
     expect(within(integrations).getByText("Webhooks")).toBeInTheDocument();
     expect(within(integrations).getByText("Notifications")).toBeInTheDocument();
 
+    const networking = screen
+      .getByText("Networking")
+      .closest('[data-slot="sidebar-group"]') as HTMLElement;
+    expect(within(networking).getByText("Network Access")).toBeInTheDocument();
+
     const workspace = screen
       .getByText("Workspace")
       .closest('[data-slot="sidebar-group"]') as HTMLElement;
     expect(within(workspace).getByText("Billing")).toBeInTheDocument();
     expect(within(workspace).getByText("Settings")).toBeInTheDocument();
+    // Networking sits between Integrations and Workspace, matching Render.
+    expect(
+      integrations.compareDocumentPosition(networking) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      networking.compareDocumentPosition(workspace) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("keeps collapsed group labels from intercepting the preceding icon links", async () => {
     renderAt("/", false);
 
-    const labels = await screen.findAllByText(/^(Integrations|Workspace)$/);
-    expect(labels).toHaveLength(2);
+    const labels = await screen.findAllByText(
+      /^(Integrations|Networking|Workspace)$/,
+    );
+    expect(labels).toHaveLength(3);
     for (const label of labels) {
       expect(label).toHaveClass(
         "group-data-[collapsible=icon]:pointer-events-none",

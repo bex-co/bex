@@ -353,6 +353,16 @@ const koCommon: Record<string, TranslationEntry> = {
     description:
       "Sidebar nav section label (webhooks, notifications) — Render's grouping",
   },
+  "common.navNetworkingGroup": {
+    message: "네트워킹",
+    description:
+      "Sidebar nav section label (network access) — Render's grouping (w3/155)",
+  },
+  "common.navNetworkAccess": {
+    message: "네트워크 액세스",
+    description:
+      "Sidebar nav link to the workspace Network Access page (/network-access, w3/155)",
+  },
   "common.navWorkspaceGroup": {
     message: "워크스페이스",
     description:

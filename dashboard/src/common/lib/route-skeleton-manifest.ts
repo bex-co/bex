@@ -750,7 +750,6 @@ export const ROUTE_SKELETON_MANIFEST = {
     regions: [
       "page-header",
       "general",
-      "inbound-ip-rules",
       "team",
       "danger-zone",
       "section-navigation",
@@ -1267,10 +1266,11 @@ export const ROUTE_SKELETON_MANIFEST = {
     owner: "routes/t.$.tsx",
     destination: "/w/$",
   },
-  "/network-access/$": {
-    kind: "redirect",
-    owner: "routes/network-access.$.tsx",
-    destination: "/workspace/settings#inbound-ip-rules",
+  "/network-access": {
+    kind: "render",
+    owner: "routes/network-access.tsx",
+    shape: "network-access",
+    regions: ["page-header", "inbound-ip-rules"],
   },
   "/settings/spend-limit": {
     kind: "redirect",

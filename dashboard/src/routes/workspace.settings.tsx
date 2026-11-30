@@ -1,4 +1,10 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { useEffect } from "react";
+import {
+  createFileRoute,
+  redirect,
+  useLocation,
+  useNavigate,
+} from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { translatedTitleHead } from "@/common/lib/document-head";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
@@ -6,7 +12,6 @@ import { useScrollToHashedCard } from "@/common/hooks/use-scroll-to-hashed-card"
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { WorkspaceDetailsCard } from "@/features/workspaces/components/workspace-details-card";
-import { WorkspaceIPRulesCard } from "@/features/workspaces/components/workspace-ip-rules-card";
 import { WorkspaceLoginRequirementCard } from "@/features/workspaces/components/workspace-login-requirement-card";
 import { WorkspacePrivacyCard } from "@/features/workspaces/components/workspace-privacy-card";
 import { BuildPipelineCard } from "@/features/usage/components/build-pipeline-card";
@@ -57,6 +62,15 @@ export const Route = createFileRoute("/workspace/settings")({
         replace: true,
       });
     }
+    // Workspace inbound IP rules moved to Render's `/network-access` page
+    // (w3/155); client navigations to the old `#inbound-ip-rules` anchor land
+    // there directly (full SSR loads repeat the redirect client-side below).
+    if (args.location.hash === "inbound-ip-rules") {
+      throw redirect({
+        to: "/network-access",
+        replace: true,
+      });
+    }
   },
   // Typed optional (`plan?:`) so a navigation to this route (the switcher's
   // included) needn't pass `search`; the value always carries the key.
@@ -91,7 +105,7 @@ const WORKSPACE_SETTINGS_HASH_ALIASES: Readonly<Record<string, string>> = {
 function WorkspaceSettingsPage() {
   const { t } = useTranslations();
   const { currentWorkspace, loading, workspaces } = useWorkspace();
-  const navigate = Route.useNavigate();
+  const navigate = useNavigate();
   const hasMultipleWorkspaces = workspaces.length > 1;
   const audit = useAuditLog();
   const capabilities = useCapabilities();
@@ -114,9 +128,20 @@ function WorkspaceSettingsPage() {
   // While the workspace loads, the rail lists the sections the skeleton draws.
   const pending = !currentWorkspace && loading;
   const skeleton = useWorkspaceSettingsSkeletonSections();
+  const hash = useLocation({ select: (location) => location.hash });
+  // On a full SSR load the fragment never reaches `beforeLoad`, so a link to
+  // the old `#inbound-ip-rules` card redirects here on hydration (w3/155).
+  const movedToNetworkAccess = hash === "inbound-ip-rules";
+  useEffect(() => {
+    if (!movedToNetworkAccess) return;
+    void navigate({
+      to: "/network-access",
+      replace: true,
+    });
+  }, [movedToNetworkAccess, navigate]);
   useScrollToHashedCard(
     "/workspace/settings",
-    Boolean(currentWorkspace),
+    Boolean(currentWorkspace) && !movedToNetworkAccess,
     WORKSPACE_SETTINGS_HASH_ALIASES,
   );
 
@@ -186,18 +211,6 @@ function WorkspaceSettingsPage() {
               className={SECTION_NAVIGATION_TARGET_CLASS}
             >
               <OverlappingDeployPolicyCard workspaceId={currentWorkspace.id} />
-            </section>
-            {/* Workspace Settings → Inbound IP Rules (w9/m388): Render's
-                    workspace-level rules (Scale and Enterprise), every member
-                    reads them and Admins edit them. */}
-            <section
-              id="inbound-ip-rules"
-              className={SECTION_NAVIGATION_TARGET_CLASS}
-            >
-              <WorkspaceIPRulesCard
-                workspace={currentWorkspace}
-                onChangePlan={() => changePlanTo("scale", "inbound-ip-rules")}
-              />
             </section>
             {/* Render's "Enforce 2FA & Google login" (w22/m402, w7/m465):
                     every member reads both settings and Admins change them. */}

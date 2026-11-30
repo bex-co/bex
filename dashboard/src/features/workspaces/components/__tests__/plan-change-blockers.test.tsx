@@ -163,7 +163,7 @@ describe("PlanChangeBlockers", () => {
     expect(notice.lines[2]).toMatch(/production/);
     expect(notice.link).toEqual([
       "Update inbound IP rules",
-      "/workspace/settings#inbound-ip-rules",
+      "/network-access",
     ]);
   });
 

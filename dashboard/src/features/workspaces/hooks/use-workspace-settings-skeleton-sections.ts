@@ -12,7 +12,6 @@ import {
   workspaceShape,
 } from "@/features/workspaces/lib/selection";
 import {
-  inboundIpRulesPlan,
   proFeaturesPlan,
   type OrganizationPlanOwner,
   type WorkspaceView,
@@ -30,9 +29,6 @@ export interface WorkspaceSettingsPendingSections {
   /** The workspace is known to be below Pro, so the 2FA and Google login
    *  cards carry their plan notice (w7/070, w7/m465). */
   belowPro: boolean;
-  /** The workspace is known to be below Scale, so Inbound IP Rules is the
-   *  read-only view with its plan notice, not the editor (w7/094). */
-  belowScale: boolean;
   /** Whether the caller manages the selected workspace (`can_manage`), as
    *  the ready cards read it, or null while capabilities are checking. A
    *  non-admin's cards draw the Admin-only notes in place of the Admin's
@@ -124,7 +120,6 @@ export function useWorkspaceSettingsSkeletonSections(): WorkspaceSettingsPending
     planOwner: shape?.planOwner ?? null,
     workspaceName: currentWorkspace?.name,
     belowPro: shape != null && !proFeaturesPlan(shape.plan),
-    belowScale: shape != null && !inboundIpRulesPlan(shape.plan),
     canManage,
     billingDenied: capabilities.denied("can_view_billing"),
     organization: shape?.organization ?? null,

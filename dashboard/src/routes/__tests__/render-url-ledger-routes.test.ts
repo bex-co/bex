@@ -121,7 +121,7 @@ describe("Render's dashboard URLs bex serves (dashboard-routes.md)", () => {
     ["/keyvalue/new", "/keyvalue/new"],
     ["/settings", "/settings"],
     ["/settings/spend-limit", "/settings_/spend-limit"],
-    ["/network-access", "/network-access/$"],
+    ["/network-access", "/network-access"],
     ["/t/tea-x/settings", "/t/$"],
     ["/organization/org-x/billing", "/organization/$"],
     ["/sandbox-group/new", "/sandbox-group/$"],

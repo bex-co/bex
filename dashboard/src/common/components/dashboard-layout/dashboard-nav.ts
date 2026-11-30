@@ -10,6 +10,7 @@ import {
   Network,
   Package,
   Settings,
+  Shield,
   Webhook,
 } from "lucide-react";
 import type { SidebarNavGroup, SidebarNavItem } from "./sidebar-nav-groups";
@@ -24,14 +25,12 @@ import type { SidebarNavGroup, SidebarNavItem } from "./sidebar-nav-groups";
 // user, not the workspace, and hang off the header's user menu instead —
 // Render's own split.
 //
-// Grouping mirrors Render's live sidebar (2026-07-16 capture,
-// docs/render-artifacts/dashboard-routes.md § Sidebar navigation): an
-// unlabeled top group (Projects/Blueprints/Environment Groups), then
-// **Integrations** (Webhooks, Notifications — Render also lists
-// Observability, a drains non-goal) and **Workspace** (Usage standing in for
-// Render's Billing — ADR023 — plus Settings). Render's Networking group
-// (Private Links, Dedicated IPs) is omitted entirely: both entries are
-// DO_NOT_DO non-goals, and an empty group is worse than none.
+// Grouping mirrors Render's live sidebar (docs/render-artifacts/dashboard-routes.md
+// § Sidebar navigation): an unlabeled top group (Projects/Blueprints/Environment
+// Groups/...), then **Integrations** (Webhooks, Notifications — Render also lists
+// Observability, a drains non-goal), **Networking** (Network Access — w3/155;
+// Private Links waits on w7/071, Dedicated IPs is a DO_NOT_DO non-goal), and
+// **Workspace** (Billing — ADR023 — plus Settings).
 export const NAV_GROUPS: SidebarNavGroup[] = [
   {
     items: [
@@ -54,6 +53,16 @@ export const NAV_GROUPS: SidebarNavGroup[] = [
     items: [
       { labelKey: "common.navWebhooks", to: "/webhooks", icon: Webhook },
       { labelKey: "common.navNotifications", to: "/notifications", icon: Bell },
+    ],
+  },
+  {
+    labelKey: "common.navNetworkingGroup",
+    items: [
+      {
+        labelKey: "common.navNetworkAccess",
+        to: "/network-access",
+        icon: Shield,
+      },
     ],
   },
   {

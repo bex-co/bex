@@ -212,7 +212,7 @@ function blockerCopy(
         message: t("workspaces.planBlockerIpRules"),
         action: {
           label: t("workspaces.planBlockerUpdateIpRules"),
-          href: "/workspace/settings#inbound-ip-rules",
+          href: "/network-access",
         },
       };
     default:
