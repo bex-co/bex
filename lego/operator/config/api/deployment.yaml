@@ -94,7 +94,7 @@ spec:
             # ADR047 D1/D3: the separate `agent` sandbox template. deploy.yml
             # builds and publishes this image from lego/agent-image/.
             - name: BEX_AGENT_SESSION_IMAGE
-              value: ghcr.io/bex-co/bex-agent-sandbox@sha256:343299e2ccb10e125464fbe9ff348e5a2199e8cba17d7f12eeab90fd0f920282
+              value: ghcr.io/bex-co/bex-agent-sandbox@sha256:c7dfa3d87c7d6c5311f183f7fe5f86ef7c1a6ddffa4083eeaea88cb6a8859682
             # ADR062 / security round 10: mandatory credential-injecting model
             # proxy. Agent-session sandboxes receive only a session placeholder;
             # the reusable workspace key stays on the gateway→vendor hop.
