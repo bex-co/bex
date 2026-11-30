@@ -140,6 +140,15 @@ const ruBlueprints: Record<string, TranslationEntry> = {
       "{path} не существует в ветке {branch}. Проверьте путь или закоммитьте файл в эту ветку.",
     description: "Preview failure body for file_not_found",
   },
+  "blueprints.previewFileTooLargeTitle": {
+    message: "Файл Blueprint слишком большой",
+    description: "Preview failure title for file_too_large",
+  },
+  "blueprints.previewFileTooLargeBody": {
+    message:
+      "{path} превышает лимит размера Blueprint в 1 МиБ. Уменьшите файл ниже лимита и попробуйте снова.",
+    description: "Preview failure body for file_too_large",
+  },
   "blueprints.previewBranchNotFoundTitle": {
     message: "Ветка не найдена",
     description: "Preview failure title for branch_not_found",

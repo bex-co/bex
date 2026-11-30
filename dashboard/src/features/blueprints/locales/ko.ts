@@ -141,6 +141,15 @@ const koBlueprints: Record<string, TranslationEntry> = {
       "{branch} 브랜치에 {path} 파일이 없습니다. 경로를 확인하거나 해당 브랜치에 파일을 커밋하세요.",
     description: "Preview failure body for file_not_found",
   },
+  "blueprints.previewFileTooLargeTitle": {
+    message: "Blueprint 파일이 너무 큼",
+    description: "Preview failure title for file_too_large",
+  },
+  "blueprints.previewFileTooLargeBody": {
+    message:
+      "{path} 파일이 Blueprint 크기 제한인 1 MiB를 초과합니다. 제한 이하로 줄인 후 다시 시도하세요.",
+    description: "Preview failure body for file_too_large",
+  },
   "blueprints.previewBranchNotFoundTitle": {
     message: "브랜치를 찾을 수 없습니다",
     description: "Preview failure title for branch_not_found",

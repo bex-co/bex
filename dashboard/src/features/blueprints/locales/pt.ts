@@ -140,6 +140,15 @@ const ptBlueprints: Record<string, TranslationEntry> = {
       "{path} não existe na branch {branch}. Verifique o caminho ou faça commit do arquivo nessa branch.",
     description: "Preview failure body for file_not_found",
   },
+  "blueprints.previewFileTooLargeTitle": {
+    message: "Arquivo Blueprint grande demais",
+    description: "Preview failure title for file_too_large",
+  },
+  "blueprints.previewFileTooLargeBody": {
+    message:
+      "{path} excede o limite de 1 MiB para Blueprints. Reduza-o para abaixo do limite e tente novamente.",
+    description: "Preview failure body for file_too_large",
+  },
   "blueprints.previewBranchNotFoundTitle": {
     message: "Branch não encontrada",
     description: "Preview failure title for branch_not_found",
