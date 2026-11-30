@@ -1325,4 +1325,92 @@ describe("deploy link prefill", () => {
     await screen.findByRole("heading", { level: 1, name: /blueprint/i });
     expect(screen.queryByLabelText("Repository URL")).not.toBeInTheDocument();
   });
+
+  // w6/194: while resolving the default branch of a Deploy-to-bex link or a
+  // pasted Public Git URL, show the reviewing state instead of asking for a
+  // repository or branch.
+  it("shows the reviewing state while resolving the default branch of a deploy link", async () => {
+    realPreview.on = true;
+    previewQuery.mockReturnValue({
+      data: undefined,
+      loading: true,
+      error: undefined,
+      refetch: vi.fn(),
+    });
+    renderPage(
+      "/blueprints/new?repo=https://github.com/render-examples/express-hello-world",
+    );
+
+    expect(
+      await screen.findByText("Fetching render.yaml from your repository…"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Reviewing the Blueprint file…"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /deploy blueprint/i }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByText(/select a repository and branch/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Enter a branch to continue."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the reviewing state while resolving the default branch of a pasted Public Git URL", async () => {
+    realPreview.on = true;
+    previewQuery.mockReturnValue({
+      data: undefined,
+      loading: true,
+      error: undefined,
+      refetch: vi.fn(),
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("tab", { name: /public git/i }));
+    await user.type(
+      screen.getByLabelText("Repository URL"),
+      "https://github.com/render-examples/express-hello-world",
+    );
+
+    expect(
+      screen.getByText("Fetching render.yaml from your repository…"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Reviewing the Blueprint file…"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/select a repository and branch/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Enter a branch to continue."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the empty-branch prompt when the user manually clears Branch after resolution", async () => {
+    previewState.preview = { ...validPreview(), branch: "main" };
+    const user = userEvent.setup();
+    renderPage(
+      "/blueprints/new?repo=https://github.com/render-examples/express-hello-world",
+    );
+
+    const branch = await screen.findByRole("combobox", { name: /branch/i });
+    await waitFor(() => expect(branch).toHaveValue("main"));
+    expect(
+      screen.getByRole("button", { name: /deploy blueprint/i }),
+    ).toBeEnabled();
+
+    await user.clear(branch);
+
+    expect(branch).toHaveValue("");
+    expect(screen.getByText("Enter a branch to continue.")).toBeInTheDocument();
+    expect(
+      screen.getByText(/select a repository and branch/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /deploy blueprint/i }),
+    ).toBeDisabled();
+  });
 });

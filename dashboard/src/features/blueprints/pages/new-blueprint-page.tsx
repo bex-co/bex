@@ -202,10 +202,10 @@ export function NewBlueprintPage() {
     ? t("blueprints.createBlockedSource")
     : isInvalidLabel(name) || nameTaken
       ? t("common.createBlockedFields")
-      : branch.trim() === ""
-        ? t("blueprints.createBlockedBranch")
-        : previewLoading
-          ? t("blueprints.createBlockedReviewing")
+      : previewLoading
+        ? t("blueprints.createBlockedReviewing")
+        : branch.trim() === ""
+          ? t("blueprints.createBlockedBranch")
           : previewBlocks
             ? t("blueprints.createBlockedReview")
             : null;
@@ -494,10 +494,10 @@ export function NewBlueprintPage() {
 
           {/* Pre-create review (Render's "Review Blueprint configurations") */}
           <CreateSection title={t("blueprints.previewTitle")}>
-            {/* A review with no branch reads the default branch; one that
-              failed says why, a host bex reads no Blueprint from among
-              them, rather than asking for a branch (w8/346). */}
-            {!sourceValid || (!branch.trim() && !failed) ? (
+            {/* A review with no branch reads the default branch (w6/194): show
+              its loading state while resolving it, and a failure's cause if it
+              failed (w8/346), rather than asking for a branch. */}
+            {!sourceValid || (!previewLoading && !branch.trim() && !failed) ? (
               <p className="text-sm text-muted-foreground">
                 {t("blueprints.previewSelectSource")}
               </p>
