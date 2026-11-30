@@ -225,7 +225,7 @@ Besides the gates in the table above, two limits follow the plan since w7/m429: 
 | Rate at Render × 0.70 | all 4 (Sandboxes) | `pricing.yaml` `sandboxUsage` ($0.084 per CPU-hour, $0.0133 per GiB-hour, §17) |
 | Open gap | `2c-8g`, `2c-16g`, `8c-16g`, `12c-24g` (compute and cron) | w6/blocked/m332 (cx53 capacity) |
 | Open gap | `4c-32g`, `8c-64g`, `12c-48g`, `12c-96g` (compute and cron) | w6/blocked/114 (dedicated-vCPU limit) |
-| Open gap | the 18 plans from `2c-8g` to `128c-1024g` (Postgres) | w6/192 |
+| Open gap | the 18 plans from `2c-8g` to `128c-1024g` (Postgres) | w6/blocked/192 (node capacity) |
 | Non-goal | all 6 (Workflows) | DO_NOT_DO: Workflows & tasks; ADR018 Workflows & tasks |
 | Commercial | Enterprise (plans); the migration-services and support questions (FAQ) | priced by contract, no catalog fee; support |
 | Rule | the other 8 FAQ questions | per question in `price_table_test.go`: the plan fee waiver is §19 (bex charges no plan fee yet), proration is per second, the $1 card check has no counterpart (a setup-mode SetupIntent saves the card with no charge, ADR040) |
