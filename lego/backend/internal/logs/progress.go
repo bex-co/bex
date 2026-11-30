@@ -1359,18 +1359,41 @@ func rowStoryEnd(d DeployProgress, pc progressContext) time.Time {
 	return storyEnd(d, pc.hook)
 }
 
-func rowProgressLines(d DeployProgress, pc progressContext, firstRow bool) []LogEntry {
+// rowProgress splits d's platform lines into the story so far and the IDs of
+// the lines it earned by closing (the first-exit verdict pair, the verdict at
+// its close, and the primary URL block after it). Only the verdict pair can
+// predate the close: judging it by its backdated display instant against a
+// tail's lower bound would swallow the failure verdict that closingLines
+// deliberately omits, while a full read shows it. Hook lines keep their own
+// instants: they are a pod's history, not the close's news.
+func rowProgress(d DeployProgress, pc progressContext, firstRow bool) (lines []LogEntry, closingEarned map[string]bool) {
 	rowPC := pc
 	if !firstRow {
 		// The App's `Ready` condition describes the CURRENT wait, which can
 		// only belong to the newest row; an older row must never borrow it.
 		rowPC.wait = buildWait{}
 	}
-	lines := progressLines(d, rowPC)
+	story := progressLines(d, rowPC)
+	lines = story
 	if !pc.isBuildSource() {
 		lines = append(lines, hookLines(d, pc.hook)...)
 	}
-	return lines
+	if d.FinishedAt.IsZero() {
+		return lines, nil
+	}
+	base := map[string]bool{}
+	for _, e := range buildProgressLines(d, rowPC, false, false) {
+		base[logID(e)] = true
+	}
+	for _, e := range story {
+		if id := logID(e); !base[id] {
+			if closingEarned == nil {
+				closingEarned = map[string]bool{}
+			}
+			closingEarned[id] = true
+		}
+	}
+	return lines, closingEarned
 }
 
 func matchesDeployFilter(q LogQuery, deployID, buildID string) bool {
@@ -1399,8 +1422,9 @@ func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource s
 		if !q.keepPod(buildID) || !matchesDeployFilter(q, d.ID, buildID) {
 			continue
 		}
-		for _, e := range rowProgressLines(d, pc, i == 0) {
-			if q.keep(e) {
+		rowLines, earned := rowProgress(d, pc, i == 0)
+		for _, e := range rowLines {
+			if q.keepProgressLine(d, e, earned[logID(e)]) {
 				merged = append(merged, e)
 			}
 		}
@@ -1446,7 +1470,9 @@ func (s *Service) progressInstanceValues(ctx context.Context, q LogQuery, resour
 		if !q.keepPod(buildID) || !matchesDeployFilter(q, d.ID, buildID) {
 			continue
 		}
-		if slices.ContainsFunc(rowProgressLines(d, pc, i == 0), window.keep) {
+		rowLines, earned := rowProgress(d, pc, i == 0)
+		keepRow := func(e LogEntry) bool { return window.keepProgressLine(d, e, earned[logID(e)]) }
+		if slices.ContainsFunc(rowLines, keepRow) {
 			out = append(out, buildID)
 		}
 	}
@@ -1728,7 +1754,27 @@ func (f *progressFollower) awaitPreDeployClose(ctx context.Context, deployID str
 func (f *progressFollower) emitRow(d DeployProgress, holdClosing bool, emit func(LogEntry) error) error {
 	holdPreDeploy := f.needsPreDeploy(d)
 	hold := holdClosing && !d.FinishedAt.IsZero()
-	for _, e := range buildProgressLines(d, f.pc, !holdClosing && !holdPreDeploy, holdPreDeploy) {
+	includeClosing := !holdClosing && !holdPreDeploy
+	lines := buildProgressLines(d, f.pc, includeClosing, holdPreDeploy)
+	// Lines the finished row earned by closing are its close's news: judge
+	// them by the close below, so a tail that attached after run 1 exited
+	// still shows the failure verdict closingLines omits.
+	var earned map[string]bool
+	if includeClosing && !d.FinishedAt.IsZero() {
+		base := map[string]bool{}
+		for _, e := range buildProgressLines(d, f.pc, false, holdPreDeploy) {
+			base[logID(e)] = true
+		}
+		for _, e := range lines {
+			if id := logID(e); !base[id] {
+				if earned == nil {
+					earned = map[string]bool{}
+				}
+				earned[id] = true
+			}
+		}
+	}
+	for _, e := range lines {
 		if hold {
 			if at, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil && !at.Before(d.FinishedAt) {
 				continue
@@ -1737,7 +1783,7 @@ func (f *progressFollower) emitRow(d DeployProgress, holdClosing bool, emit func
 		// logID is the adapters' stable line identity — reusing it here keeps
 		// the follower's dedupe in lockstep with what clients see.
 		key := logID(e)
-		if f.emitted[key] || !f.q.keep(e) {
+		if f.emitted[key] || !f.q.keepProgressLine(d, e, earned[key]) {
 			continue
 		}
 		f.emitted[key] = true

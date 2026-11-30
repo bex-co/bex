@@ -638,3 +638,87 @@ func TestFirstExitVerdictReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 		t.Fatalf("MCP verdict %+v != REST %+v", mcpVerdict, restVerdict)
 	}
 }
+
+// A first-exit verdict is the close's news: run 1 can exit long before a
+// crashlooping deploy settles, and a tail that attached after the exit (the
+// live tail opens at attach; a resume keeps its cursor) still shows the pair.
+// closingLines carries nothing for a first-exit deploy, so judging the pair by
+// its backdated display instant against the tail's lower bound swallows the
+// failure verdict while a full read shows it.
+func TestFirstExitVerdictReachesSinceBoundedFollow(t *testing.T) {
+	web := progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeWebService}
+	run1Exit := firstAppStart.Add(4 * time.Second)
+	closedAt := firstAppStart.Add(20 * time.Minute)
+	firstCode := int32(1)
+	d := nativeRollout("update_failed")
+	d.FinishedAt = closedAt
+	d.AppStartedAt = []time.Time{firstAppStart}
+	d.FirstExitAt, d.FirstExitCode = run1Exit, &firstCode
+
+	verdictAt := run1Exit.Add(time.Second - time.Nanosecond)
+	mid := verdictAt.Add(time.Minute)
+	late := closedAt.Add(time.Minute)
+
+	msgs := func(entries []LogEntry) []string {
+		out := make([]string, 0, len(entries))
+		for _, e := range entries {
+			out = append(out, e.Message)
+		}
+		return out
+	}
+	countOf := func(entries []string, want string) int {
+		n := 0
+		for _, e := range entries {
+			if e == want {
+				n++
+			}
+		}
+		return n
+	}
+	follow := func(since time.Time, polls int) []LogEntry {
+		f := &progressFollower{q: LogQuery{Since: since}, pc: web, emitted: map[string]bool{}}
+		var got []LogEntry
+		emit := func(e LogEntry) error { got = append(got, e); return nil }
+		for i := 0; i < polls; i++ {
+			if err := f.emitRow(d, false, emit); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return got
+	}
+	pair := []string{rendersExited1, rendersTroubleshoot}
+
+	if got := msgs(progressLines(d, web)); !slices.Contains(got, pair[0]) || !slices.Contains(got, pair[1]) {
+		t.Fatalf("full read misses the verdict pair: %q", got)
+	}
+	// A tail from the start shows the pair exactly once across polls.
+	if got := msgs(follow(time.Time{}, 2)); countOf(got, pair[0]) != 1 || countOf(got, pair[1]) != 1 {
+		t.Fatalf("unbounded follow shows the pair %d/%d times, want once each: %q",
+			countOf(got, pair[0]), countOf(got, pair[1]), got)
+	}
+	// A tail that attached after run 1 exited still shows the pair.
+	if got := msgs(follow(mid, 1)); !slices.Contains(got, pair[0]) || !slices.Contains(got, pair[1]) {
+		t.Fatalf("since-bounded follow misses the verdict pair: %q", got)
+	}
+	// A tail that starts after the close shows nothing: the close itself
+	// predates its window.
+	if got := follow(late, 1); len(got) != 0 {
+		t.Fatalf("post-close follow shows %d lines, want none: %q", len(got), msgs(got))
+	}
+	// Control: a legacy row without a first exit keeps its verdict at the
+	// close, which a since-bounded tail shows.
+	legacy := nativeRollout("update_failed")
+	legacy.FinishedAt = closedAt
+	legacy.AppStartedAt = []time.Time{firstAppStart}
+	lastCode := int32(2)
+	legacy.ExitCode = &lastCode
+	f := &progressFollower{q: LogQuery{Since: mid}, pc: web, emitted: map[string]bool{}}
+	var got []LogEntry
+	if err := f.emitRow(legacy, false, func(e LogEntry) error { got = append(got, e); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	want := renderlog.PlatformFailure.Line("Exited with status 2")
+	if !slices.Contains(msgs(got), want) || !slices.Contains(msgs(got), rendersTroubleshoot) {
+		t.Fatalf("legacy follow misses the closing verdict: %q", msgs(got))
+	}
+}

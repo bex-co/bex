@@ -981,23 +981,65 @@ func (q LogQuery) matchesText(message string) bool {
 // keep reports whether an entry satisfies the search/time/level filters. Assumes
 // normalized() has run.
 func (q LogQuery) keep(e LogEntry) bool {
+	return q.keepFilters(e) && q.keepInstant(e.Timestamp, time.Time{})
+}
+
+// keepFilters reports whether an entry satisfies the search/level filters,
+// without any time window.
+func (q LogQuery) keepFilters(e LogEntry) bool {
 	if q.levelFilter != nil && q.levelFilter.MatchString(e.Labels[LabelLevel]) == q.negates(LabelLevel) {
 		return false
 	}
 	if !q.matchesText(e.Message) {
 		return false
 	}
-	if from := q.readFrom(); !from.IsZero() || !q.End.IsZero() {
-		if t, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil {
-			if !from.IsZero() && t.Before(from) {
-				return false
-			}
-			if !q.End.IsZero() && t.After(q.End) {
-				return false
-			}
-		}
+	return true
+}
+
+// keepInstant applies q's time window to a line stamped ts. The lower bound is
+// judged at at when set: a finished row's closing-earned lines are its close's
+// news even when their display instant (run 1's exit, long before a
+// crashlooping deploy settled) predates the tail. The upper bound always uses
+// the line's own instant, and an unparseable timestamp passes, as in keep.
+func (q LogQuery) keepInstant(ts string, at time.Time) bool {
+	from, end := q.readFrom(), q.End
+	if from.IsZero() && end.IsZero() {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return true
+	}
+	lower := t
+	if !at.IsZero() {
+		lower = at
+	}
+	if !from.IsZero() && lower.Before(from) {
+		return false
+	}
+	if !end.IsZero() && t.After(end) {
+		return false
 	}
 	return true
+}
+
+// keepProgressLine reports whether a deploy row's platform line belongs in q's
+// window: the query's filters, except that a finished row's closing-earned
+// lines (the first-exit verdict pair, which closingLines suppresses in favor
+// of the timeline) are judged by the close for the lower bound, so a tail
+// that attached after run 1 exited still shows the failure a full read shows.
+// Pure relaxation: any line keep accepts still passes.
+func (q LogQuery) keepProgressLine(d DeployProgress, e LogEntry, closingEarned bool) bool {
+	if !q.keepFilters(e) {
+		return false
+	}
+	if q.keepInstant(e.Timestamp, time.Time{}) {
+		return true
+	}
+	if !closingEarned || d.FinishedAt.IsZero() {
+		return false
+	}
+	return q.keepInstant(e.Timestamp, d.FinishedAt)
 }
 
 // Logs returns recent log lines for an App, aggregated across its pods and
