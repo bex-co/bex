@@ -788,7 +788,14 @@ func existingHostTargetError(service string, ref hostRef, target *appv1alpha1.Ap
 		return err
 	}
 	if takesStaticHost(target.Spec.Type, ref.property) {
-		return nil // its public hostname, not a private address
+		// Its public hostname, not a private address — but only while the
+		// App keeps a platform host. A static site with
+		// renderSubdomainPolicy disabled resolves to nothing at apply, so
+		// the reference is refused here rather than dropped silently there.
+		if !target.Spec.Expose || target.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled {
+			return serviceRefNoPlatformHost(service, ref.key, ref.property, ref.target)
+		}
+		return nil
 	}
 	if !target.Spec.InternallyAddressable() {
 		return serviceRefUnaddressable(service, ref.key, serviceRefPropertyHost, ref.target)

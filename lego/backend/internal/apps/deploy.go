@@ -779,6 +779,38 @@ func platformVarForType(name, appType string) bool {
 	return ok
 }
 
+// platformHostForPlannedService reports whether a declared sibling of appType
+// with the planned subdomain policy keeps a platform hostname
+// (<slug>.<baseDomain>). It is the plan-time half of the Static gate the
+// apply resolves through (renderenv.Value on the real App): a sibling with
+// renderSubdomainPolicy disabled has no RENDER_EXTERNAL_HOSTNAME for a
+// consumer to copy and no host for a static-site host reference to resolve,
+// so the reference is refused here rather than dropped silently at apply.
+// Expose is type-derived for planned services (specFromCreate), the same
+// derivation the apply's target carries.
+func platformHostForPlannedService(appType, subdomainPolicy string) bool {
+	probe := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{
+		Type:            appType,
+		Expose:          appv1alpha1.TypePubliclyRoutable(appType),
+		SubdomainPolicy: subdomainPolicy,
+		Repo:            "https://example.invalid/o/r",
+	}}
+	_, ok := renderenv.Value(probe, renderenv.ExternalHostname, "example.invalid")
+	return ok
+}
+
+// noPlatformHostReason is why a fromService reference to a target's platform
+// hostname cannot resolve: the target keeps no platform hostname.
+const noPlatformHostReason = "has no platform hostname (its renderSubdomainPolicy is disabled)"
+
+// serviceRefNoPlatformHost refuses a fromService host reference to a target
+// that keeps no platform hostname: the apply would resolve the reference to
+// nothing and drop the consumer's variable without an error.
+func serviceRefNoPlatformHost(service, key, property, target string) error {
+	return fmt.Errorf("%w: service %q: envVars[%q] fromService %s references %q which %s",
+		core.ErrBadRequest, service, key, property, target, noPlatformHostReason)
+}
+
 // carriesPort reports whether the reference's value includes the target's port.
 func (ref hostRef) carriesPort() bool {
 	return ref.property != serviceRefPropertyHost && !strings.HasPrefix(ref.property, platformEnvRefProperty)
@@ -2988,6 +3020,7 @@ func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSour
 		idx.serviceKnownEnv[req.Name], idx.serviceGenerated[req.Name] = knownServiceEnv(se, st.envGroups)
 		idx.servicePrompts[req.Name] = promptOnly(se)
 		idx.serviceTypes[req.Name] = req.Type
+		idx.servicePlatformHosts[req.Name] = platformHostForPlannedService(req.Type, req.SubdomainPolicy)
 		if req.Type == appv1alpha1.TypeWebService || req.Type == appv1alpha1.TypePrivateService {
 			idx.addressableServices[req.Name] = true
 			if tier, err := resolveTierForType(effectiveType(req.Type), req.Plan); err == nil && !core.PaidPlan(tier) {
@@ -3122,6 +3155,12 @@ type stackIndex struct {
 	// serviceTypes: name -> the App type each declared service resolved to, so
 	// a fromService reference's own type can be checked against it (w8/096).
 	serviceTypes map[string]string
+	// servicePlatformHosts: name -> the declared service keeps a platform
+	// hostname, so a fromService reference to its RENDER_EXTERNAL_HOSTNAME
+	// (or a static site's host property) resolves at apply. A sibling with
+	// renderSubdomainPolicy disabled keeps none; the reference is refused at
+	// plan rather than dropped silently at apply.
+	servicePlatformHosts map[string]bool
 }
 
 // serviceRefTypes are the fromService.type values that name each App type:
@@ -3137,14 +3176,15 @@ var serviceRefTypes = map[string][]string{
 
 func newStackIndex(serviceCount, databaseCount int) *stackIndex {
 	return &stackIndex{
-		databaseNames:       make(map[string]bool, databaseCount),
-		databasePoolers:     make(map[string]bool, databaseCount),
-		addressableServices: make(map[string]bool, serviceCount),
-		freeServices:        make(map[string]bool, serviceCount),
-		serviceKnownEnv:     make(map[string]map[string]knownValue, serviceCount),
-		serviceGenerated:    make(map[string]map[string]bool, serviceCount),
-		servicePrompts:      make(map[string]map[string]bool, serviceCount),
-		serviceTypes:        make(map[string]string, serviceCount),
+		databaseNames:        make(map[string]bool, databaseCount),
+		databasePoolers:      make(map[string]bool, databaseCount),
+		addressableServices:  make(map[string]bool, serviceCount),
+		freeServices:         make(map[string]bool, serviceCount),
+		serviceKnownEnv:      make(map[string]map[string]knownValue, serviceCount),
+		serviceGenerated:     make(map[string]map[string]bool, serviceCount),
+		servicePrompts:       make(map[string]map[string]bool, serviceCount),
+		serviceTypes:         make(map[string]string, serviceCount),
+		servicePlatformHosts: make(map[string]bool, serviceCount),
 	}
 }
 
@@ -3219,6 +3259,12 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 			}
 			return serviceRefUnaddressable(svc.req.Name, r.Key, ref.Property, ref.Name)
 		}
+		// A static site's host is its platform hostname, which a sibling
+		// with renderSubdomainPolicy disabled does not keep: the apply
+		// would resolve the reference to nothing and drop the variable.
+		if declaredService && takesStaticHost(idx.serviceTypes[ref.Name], ref.Property) && !idx.servicePlatformHosts[ref.Name] {
+			return serviceRefNoPlatformHost(svc.req.Name, r.Key, ref.Property, ref.Name)
+		}
 		freePrivateRef := declaredService && ref.Name != svc.req.Name && idx.freeServices[ref.Name] && refersToPrivateAddress(ref.Property)
 		if freePrivateRef {
 			return serviceRefFreePlan(svc.req.Name, r.Key, ref.Property, ref.Name)
@@ -3242,6 +3288,13 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 			}
 			if !platformVarForType(ref.EnvVarKey, idx.serviceTypes[ref.Name]) {
 				return envRefError(svc.req.Name, r.Key, fmt.Errorf("copies %s's %s, which a %s does not have", ref.Name, ref.EnvVarKey, idx.serviceTypes[ref.Name]))
+			}
+			// The hostname variables resolve at apply to the sibling's
+			// platform hostname, which a sibling with renderSubdomainPolicy
+			// disabled does not keep: refuse here rather than drop the
+			// consumer's variable silently at apply.
+			if (ref.EnvVarKey == renderenv.ExternalHostname || ref.EnvVarKey == renderenv.ExternalURL) && !idx.servicePlatformHosts[ref.Name] {
+				return envRefError(svc.req.Name, r.Key, fmt.Errorf("copies %s's %s, which %s", ref.Name, ref.EnvVarKey, noPlatformHostReason))
 			}
 			svc.hostRefs = append(svc.hostRefs, hostRef{
 				key: r.Key, target: ref.Name, property: platformEnvRefProperty + ref.EnvVarKey,

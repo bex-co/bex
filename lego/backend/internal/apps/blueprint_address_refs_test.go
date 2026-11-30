@@ -146,14 +146,16 @@ services:
 		}
 	})
 	// A site with its platform subdomain disabled has no public hostname of
-	// its own: the variable is left out, and the service is still written.
+	// its own: the apply refuses the reference instead of deploying a
+	// consumer whose declared variable is silently left out. (This harness
+	// validates unscoped, so workspace resolution is left to the apply by
+	// design; the scoped validate/apply agreement is pinned beside the
+	// sibling policy checks.)
 	t.Run("no platform host", func(t *testing.T) {
-		svc, cl := newBaseDomainService("onbex.test", "", existing(appv1alpha1.SubdomainPolicyDisabled))
-		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
-			t.Fatalf("DeployStack: %v", err)
-		}
-		if env := getApp(t, cl, "caller").Spec.Env; hasEnv(env, "UPSTREAM") {
-			t.Errorf("caller env = %+v, want UPSTREAM left out", env)
+		svc, _ := newBaseDomainService("onbex.test", "", existing(appv1alpha1.SubdomainPolicyDisabled))
+		const refused = `fromService host references "widget" which has no platform hostname`
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), refused) {
+			t.Fatalf("DeployStack = %v, want the platform-host 400", err)
 		}
 	})
 }

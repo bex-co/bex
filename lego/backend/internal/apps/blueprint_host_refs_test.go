@@ -349,7 +349,9 @@ func existingHostService(t *testing.T) *Service {
 	for name, appType := range existingHostTargets {
 		apps = append(apps, &appv1alpha1.App{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Labels: map[string]string{core.LabelTenant: connOwner, core.LabelServiceName: name}},
-			Spec:       appv1alpha1.AppSpec{Type: appType, Tier: "starter", Image: "nginx:1.27", Port: 3000, Subdomain: name + "-slug"},
+			// Expose is type-derived on every real App (specFromCreate), so
+			// the fixture carries it too.
+			Spec: appv1alpha1.AppSpec{Type: appType, Tier: "starter", Image: "nginx:1.27", Port: 3000, Subdomain: name + "-slug", Expose: appv1alpha1.TypePubliclyRoutable(appType)},
 		})
 	}
 	return workspaceValidator(t, apps...)
