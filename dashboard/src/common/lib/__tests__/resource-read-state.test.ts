@@ -66,7 +66,27 @@ describe("resourceNotFound (w6/m44)", () => {
 describe("resourceReadState (w3/m706)", () => {
   it("draws nothing while loading or once it has the resource", () => {
     expect(resourceReadState(null, true, notFoundErr)).toBeNull();
+    expect(resourceReadState(null, true, undefined, "ready")).toBeNull();
     expect(resourceReadState({ id: "srv-1" }, false, outage)).toBeNull();
+  });
+
+  // w3/171: on SSR (or while a cache-and-network hook revalidates after the
+  // route loader), a settled non-ready loader verdict stands directly instead
+  // of painting a skeleton first.
+  it("honors a settled non-ready loader state while loading", () => {
+    expect(resourceReadState(null, true, undefined, "not-found")).toBe(
+      "not-found",
+    );
+    expect(resourceReadState(null, true, undefined, "forbidden")).toBe(
+      "forbidden",
+    );
+    expect(resourceReadState(null, true, undefined, "unauthenticated")).toBe(
+      "unauthenticated",
+    );
+    expect(resourceReadState(null, true, undefined, "error")).toBe("error");
+    expect(
+      resourceReadState({ id: "srv-1" }, true, undefined, "not-found"),
+    ).toBeNull();
   });
 
   it("a dead id, coded or errorless, is not found", () => {

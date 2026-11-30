@@ -5,6 +5,15 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
+import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
+import {
+  RESOURCE_STATE_TITLE_OPTIONS,
+  routeResourceFailure,
+  routeResourceTitle,
+  titleHead,
+  translatedText,
+  type RouteResource,
+} from "@/common/lib/document-head";
 import {
   preserveSuffix,
   redirectPreservingSuffix,
@@ -14,8 +23,14 @@ import {
 import { WorkspaceAliasSkeleton } from "@/common/components/route-skeletons";
 import {
   AccessDenied,
+  ResourceLoadFailed,
   ResourceStatePage,
 } from "@/common/components/resource-not-found";
+import { ResourceLoadError } from "@/common/components/resource-load-error";
+import {
+  OrganizationsDocument,
+  WorkspacesDocument,
+} from "@/graphql/definitions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
   UpdatePlanConfirmPageSkeleton,
@@ -38,6 +53,10 @@ import {
  * switcher's own list (which only ever contains memberships): a foreign or
  * unknown id keeps its URL and draws Access denied with the id (w3/m706),
  * never a silent fallback to the caller's own workspace.
+ *
+ * The loader checks membership on the server (w3/171), so a foreign workspace
+ * URL renders Access denied and its `<title>` directly on SSR instead of
+ * painting the destination skeleton first.
  */
 export const Route = createFileRoute("/w/$")({
   staticData: { chrome: true },
@@ -51,6 +70,60 @@ export const Route = createFileRoute("/w/$")({
     if (parts.length === 0 || parts[0] === "settings") {
       redirectPreservingSuffix("/workspace/settings", args.location);
     }
+  },
+  loader: async ({
+    context,
+    params,
+  }): Promise<RouteResource<{ id: string }>> => {
+    const [teaId] = splatParts(params._splat);
+    if (!teaId) return { state: "not-found" };
+    try {
+      const result = await context.client.query({
+        query: WorkspacesDocument,
+        fetchPolicy: "cache-first",
+        errorPolicy: "all",
+      });
+      if (result.data?.workspaces && !result.error) {
+        if (result.data.workspaces.some((w) => w?.id === teaId)) {
+          return { state: "ready", resource: { id: teaId } };
+        }
+        // Best-effort warm of the caller's organizations so AccessDenied can
+        // draw Render's org join prompt on the first SSR frame too.
+        await context.client
+          .query({
+            query: OrganizationsDocument,
+            fetchPolicy: "cache-first",
+            errorPolicy: "all",
+          })
+          .catch(() => undefined);
+        return { state: "forbidden", joinHintWorkspaceId: teaId };
+      }
+      return result.error
+        ? routeResourceFailure(result.error)
+        : { state: "error" };
+    } catch (error) {
+      return routeResourceFailure(error);
+    }
+  },
+  head: ({ loaderData, params, match }) => {
+    const [, sub, page] = splatParts(params._splat);
+    const planPage = planPageFor(sub, page);
+    const landing = workspaceAliasLanding(sub);
+    const readyKey = planPage
+      ? "workspaces.updatePlanPageTitle"
+      : landing === "/billing"
+        ? "usage.pageTitle"
+        : landing === "/"
+          ? "projects.overviewTitle"
+          : "workspaces.switcherSettings";
+    return titleHead(
+      routeResourceTitle(
+        loaderData,
+        () => [translatedText(readyKey)],
+        RESOURCE_STATE_TITLE_OPTIONS,
+      ),
+      match,
+    );
   },
   component: WorkspaceAliasPage,
 });
@@ -76,11 +149,13 @@ function planPageFor(
 
 function WorkspaceAliasPage() {
   const { _splat } = Route.useParams();
+  const loaderData = Route.useLoaderData();
   const navigate = useNavigate();
   const { workspaces, loading, currentWorkspaceId, setCurrentWorkspaceId } =
     useWorkspace();
 
   const [teaId, sub, page] = splatParts(_splat);
+  useLoaderErrorRetry(loaderData, teaId ?? "");
   const isMember = workspaces.some((w) => w.id === teaId);
   const planPage = planPageFor(sub, page);
   const landing = workspaceAliasLanding(sub);
@@ -126,13 +201,31 @@ function WorkspaceAliasPage() {
 
   // A foreign or unknown workspace id draws Access denied in place, as
   // Render's pages do for a workspace the caller is not in (w3/m706) — still
-  // never a silent fallback to the caller's own workspace.
-  if (!loading && !isMember) {
-    return (
-      <ResourceStatePage>
-        <AccessDenied id={teaId} joinHintWorkspaceId={teaId} />
-      </ResourceStatePage>
-    );
+  // never a silent fallback to the caller's own workspace. When the route
+  // loader already settled membership on the server (w3/171), draw the state
+  // directly on SSR instead of painting the destination skeleton first.
+  if (!isMember) {
+    if (loaderData?.state === "unauthenticated") {
+      return (
+        <ResourceStatePage>
+          <ResourceLoadError variant="unauthenticated" />
+        </ResourceStatePage>
+      );
+    }
+    if (loaderData?.state === "error" && teaId) {
+      return (
+        <ResourceStatePage>
+          <ResourceLoadFailed id={teaId} />
+        </ResourceStatePage>
+      );
+    }
+    if (loaderData?.state === "forbidden" || (!loading && !isMember)) {
+      return (
+        <ResourceStatePage>
+          <AccessDenied id={teaId} joinHintWorkspaceId={teaId} />
+        </ResourceStatePage>
+      );
+    }
   }
 
   // Preserve the exact destination geometry throughout: while membership

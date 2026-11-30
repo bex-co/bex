@@ -1,4 +1,7 @@
-import { resourcePageHead } from "@/common/lib/document-head";
+import {
+  RESOURCE_STATE_TITLE_OPTIONS,
+  resourcePageHead,
+} from "@/common/lib/document-head";
 
 /**
  * Document title for one of a Postgres database's pages (w3/m641): "Recovery
@@ -9,5 +12,6 @@ export function databasePageHead(labelKey: string) {
     "/databases/$databaseId",
     "databases.resourceType",
     labelKey,
+    RESOURCE_STATE_TITLE_OPTIONS,
   );
 }

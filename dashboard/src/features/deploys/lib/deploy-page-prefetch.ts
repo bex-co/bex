@@ -1,13 +1,18 @@
 import {
   AutoscalingConfigDocument,
   DeployDocument,
+  type DeployQuery,
   DeploysDocument,
   RollbackComparisonDocument,
   ServerDocument,
   WorkspaceOverlappingDeployPolicyDocument,
 } from "@/graphql/definitions";
 import { prefetchInParallel } from "@/common/lib/prefetch";
-import { titleLoaderFetchPolicy } from "@/common/lib/document-head";
+import {
+  loadRouteResource,
+  titleLoaderFetchPolicy,
+  type RouteResource,
+} from "@/common/lib/document-head";
 import type { RouterContext } from "@/common/types/router-context";
 import {
   deriveServiceType,
@@ -35,19 +40,24 @@ export async function prefetchDeployPage(
   client: RouterContext["client"],
   serviceId: string,
   deployId: string,
-): Promise<void> {
-  const [deploy, server] = await Promise.all([
-    client
-      .query({
-        query: DeployDocument,
-        variables: { serviceId, deployId },
-        fetchPolicy: "cache-first",
-        errorPolicy: "all",
-      })
-      .then(
-        (result) => result.data?.deploy ?? null,
-        () => null,
-      ),
+): Promise<RouteResource<{ id: string }>> {
+  let deploy: NonNullable<DeployQuery["deploy"]> | null = null;
+  const [deployResult, server] = await Promise.all([
+    loadRouteResource(
+      () =>
+        client.query({
+          query: DeployDocument,
+          variables: { serviceId, deployId },
+          fetchPolicy: "cache-first",
+          errorPolicy: "all",
+        }),
+      (data) => {
+        const id = data?.deploy?.id;
+        if (!id) return null;
+        deploy = data.deploy ?? null;
+        return { id };
+      },
+    ),
     // The service layout's loader reads it too; the Notices read the
     // workspace it belongs to.
     client
@@ -62,9 +72,10 @@ export async function prefetchDeployPage(
         () => null,
       ),
   ]);
-  if (!deploy) return;
+  if (!deploy) return deployResult;
+  const readyDeploy: NonNullable<DeployQuery["deploy"]> = deploy;
   const ownerId = server?.ownerId ?? null;
-  const reads = noticeReads(deploy);
+  const reads = noticeReads(readyDeploy);
   const thunks: Array<() => Promise<unknown>> = [];
   // An autoscaled service's Scaling fact stands on its autoscaling, not on its
   // instance count: read here, the page mounts with the fact in place rather
@@ -73,7 +84,7 @@ export async function prefetchDeployPage(
   if (
     server &&
     supportsScalingType(deriveServiceType(server.type ?? "")) &&
-    scalingShows(deploy.status ?? "", false)
+    scalingShows(readyDeploy.status ?? "", false)
   ) {
     thunks.push(() =>
       client.query({
@@ -105,6 +116,7 @@ export async function prefetchDeployPage(
     );
   }
   await prefetchInParallel(thunks);
+  return deployResult;
 }
 
 /**
@@ -121,15 +133,17 @@ export async function prefetchRollbackPage(
   serviceId: string,
   deployId: string,
   cause: "preload" | "enter" | "stay" = "enter",
-): Promise<void> {
-  await prefetchInParallel([
-    () => prefetchDeployPage(client, serviceId, deployId),
-    () =>
-      client.query({
+): Promise<RouteResource<{ id: string }>> {
+  const [deployResult] = await Promise.all([
+    prefetchDeployPage(client, serviceId, deployId),
+    client
+      .query({
         query: RollbackComparisonDocument,
         variables: { serviceId, deployId },
         fetchPolicy: titleLoaderFetchPolicy(cause),
         errorPolicy: "all",
-      }),
+      })
+      .catch(() => undefined),
   ]);
+  return deployResult;
 }

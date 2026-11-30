@@ -88,12 +88,26 @@ export function translatedTitleHead(
   return titleHead(translatedTitle(key, options), matchOrMatches);
 }
 
+export interface StateTitleOptions {
+  /** Override for `state: "not-found"` (default: `common.notFoundTitle`, "Page not found"). */
+  notFoundKey?: string;
+  /** Override for `state: "error"` (default: `common.errorTitle`, "Something went wrong"). */
+  errorKey?: string;
+}
+
+/** State-title options for routes that draw `ResourceStateView`, whose load-error
+ *  heading is "An error occurred" (`ResourceLoadFailed`, w3/171). */
+export const RESOURCE_STATE_TITLE_OPTIONS: StateTitleOptions = {
+  errorKey: "common.resourceLoadFailedTitle",
+};
+
 export function stateTitle(
   resource: RouteResource<unknown> | undefined,
+  options?: StateTitleOptions,
 ): string {
   if (!resource) return translatedTitle("common.loading");
   if (resource.state === "not-found") {
-    return translatedTitle("common.notFoundTitle");
+    return translatedTitle(options?.notFoundKey ?? "common.notFoundTitle");
   }
   if (resource.state === "forbidden") {
     return translatedTitle("common.accessDeniedTitle");
@@ -101,20 +115,23 @@ export function stateTitle(
   if (resource.state === "unauthenticated") {
     return translatedTitle("common.sessionExpiredTitle");
   }
-  if (resource.state === "error") return translatedTitle("common.errorTitle");
+  if (resource.state === "error") {
+    return translatedTitle(options?.errorKey ?? "common.errorTitle");
+  }
   return formatDashboardTitle();
 }
 
 export function routeResourceTitle<T>(
   result: RouteResource<T> | undefined,
   parts: (resource: T) => Array<string | null | undefined>,
+  options?: StateTitleOptions,
 ): string {
   return result?.state === "ready"
     ? formatDashboardTitle(...parts(result.resource))
-    : stateTitle(result);
+    : stateTitle(result, options);
 }
 
-interface ResourcePageHeadMatch extends DashboardHeadMatch {
+export interface ResourcePageHeadMatch extends DashboardHeadMatch {
   routeId: string;
   loaderData?: unknown;
 }
@@ -132,6 +149,7 @@ export function resourcePageHead(
   layoutRouteId: string,
   typeKey: string,
   labelKey: string,
+  options?: StateTitleOptions,
 ) {
   return ({ matches }: { matches: readonly ResourcePageHeadMatch[] }) => {
     const layout = matches.find((match) => match.routeId === layoutRouteId);
@@ -143,9 +161,35 @@ export function resourcePageHead(
           resource.name,
           translatedText(typeKey),
         ],
+        options,
       ),
       matches,
     );
+  };
+}
+
+/**
+ * Document title override for a child resource route (deploy, rollback, build)
+ * whose parent layout owns the ready title (w3/171): defers to the parent when
+ * the parent itself is not ready (the layout draws the parent's state) or when
+ * the child is ready; otherwise titles the tab to match the child's state.
+ */
+export function childResourceStateHead(
+  layoutRouteId: string,
+  options?: StateTitleOptions,
+) {
+  return ({
+    loaderData,
+    matches,
+  }: {
+    loaderData?: RouteResource<unknown>;
+    matches: readonly ResourcePageHeadMatch[];
+  }): DashboardHead => {
+    const parent = matches.find((match) => match.routeId === layoutRouteId)
+      ?.loaderData as RouteResource<unknown> | undefined;
+    if (parent && parent.state !== "ready") return { meta: [] };
+    if (!loaderData || loaderData.state === "ready") return { meta: [] };
+    return titleHead(stateTitle(loaderData, options), matches);
   };
 }
 

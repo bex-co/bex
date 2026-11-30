@@ -35,6 +35,7 @@ import { SandboxGroupDocument } from "@/graphql/definitions";
 import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt-resource-workspace";
 import { useSandboxGroup } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 import { sandboxGroupPageLabelKey } from "@/features/sandbox-group-pages/lib/nav";
+import { SANDBOX_GROUP_STATE_TITLE_OPTIONS } from "@/features/sandbox-group-pages/lib/page-head";
 import { SandboxGroupDetailProvider } from "@/features/sandbox-group-pages/lib/group-detail";
 import {
   ImagesPageSkeleton,
@@ -73,10 +74,11 @@ export const Route = createFileRoute("/sandbox-groups_/$sandboxGroupId")({
   // Each page leads this with its own name (sandboxGroupPageHead).
   head: ({ loaderData, match }) =>
     titleHead(
-      routeResourceTitle(loaderData, (group) => [
-        group.name,
-        translatedText("sandboxGroups.resourceType"),
-      ]),
+      routeResourceTitle(
+        loaderData,
+        (group) => [group.name, translatedText("sandboxGroups.resourceType")],
+        SANDBOX_GROUP_STATE_TITLE_OPTIONS,
+      ),
       match,
     ),
 });

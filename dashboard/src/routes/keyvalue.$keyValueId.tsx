@@ -42,6 +42,7 @@ import { KEY_VALUE_HASH_ALIASES } from "@/features/keyvalue/lib/key-value-pages"
 import { KeyValueDocument } from "@/graphql/definitions";
 import {
   loadRouteResource,
+  RESOURCE_STATE_TITLE_OPTIONS,
   type RouteResource,
   routeResourceTitle,
   titleHead,
@@ -80,10 +81,11 @@ export const Route = createFileRoute("/keyvalue/$keyValueId")({
   // Each page leads this with its own name (keyValuePageHead).
   head: ({ loaderData, match }) =>
     titleHead(
-      routeResourceTitle(loaderData, (keyValue) => [
-        keyValue.name,
-        translatedText("keyvalue.resourceType"),
-      ]),
+      routeResourceTitle(
+        loaderData,
+        (keyValue) => [keyValue.name, translatedText("keyvalue.resourceType")],
+        RESOURCE_STATE_TITLE_OPTIONS,
+      ),
       match,
     ),
 });

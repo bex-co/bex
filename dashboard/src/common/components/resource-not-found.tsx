@@ -16,7 +16,12 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { formatDashboardTitle } from "@/common/lib/document-head";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { withNodes } from "@/common/lib/i18n-placeholder";
-import type { ResourceReadState } from "@/common/lib/resource-read-state";
+import {
+  MISSING_TITLE_KEYS,
+  type MissingResourceKind,
+  type ResourceReadState,
+} from "@/common/lib/resource-read-state";
+export type { MissingResourceKind };
 import {
   JoinWorkspaceDocument,
   OrganizationsDocument,
@@ -155,50 +160,6 @@ function ResourceStateFrame({
     </div>
   );
 }
-
-/** The resources whose pages (or `/resource/<id>`, w3/159) draw Render's `ResourceNotFound`. */
-export type MissingResourceKind =
-  | "service"
-  | "cronJob"
-  | "database"
-  | "keyValue"
-  | "envGroup"
-  | "sandboxGroup"
-  | "sandbox"
-  | "sandboxSnapshot"
-  | "blueprint"
-  | "webhook"
-  | "deploy"
-  | "build"
-  | "resource";
-
-/** Each kind's title, whole per language ("Service deleted", "Build not
- *  found"), so a gendered language agrees with its noun. Kinds without a
- *  deleted variant always draw as not found. */
-const MISSING_TITLE_KEYS = {
-  service: ["common.serviceNotFoundTitle", "common.serviceDeletedTitle"],
-  cronJob: ["common.cronJobNotFoundTitle", "common.cronJobDeletedTitle"],
-  database: ["common.databaseNotFoundTitle", "common.databaseNotFoundTitle"],
-  keyValue: ["common.keyValueNotFoundTitle", "common.keyValueNotFoundTitle"],
-  envGroup: ["common.envGroupNotFoundTitle", "common.envGroupNotFoundTitle"],
-  sandboxGroup: [
-    "common.sandboxGroupNotFoundTitle",
-    "common.sandboxGroupDeletedTitle",
-  ],
-  sandbox: ["common.sandboxNotFoundTitle", "common.sandboxNotFoundTitle"],
-  sandboxSnapshot: [
-    "common.sandboxSnapshotNotFoundTitle",
-    "common.sandboxSnapshotNotFoundTitle",
-  ],
-  blueprint: [
-    "common.blueprintNotFoundTitle",
-    "common.blueprintNotFoundTitle",
-  ],
-  webhook: ["common.webhookNotFoundTitle", "common.webhookNotFoundTitle"],
-  deploy: ["common.deployNotFoundTitle", "common.deployNotFoundTitle"],
-  build: ["common.buildNotFoundTitle", "common.buildNotFoundTitle"],
-  resource: ["common.resourceNotFoundTitle", "common.resourceNotFoundTitle"],
-} as const;
 
 export interface ResourceNotFoundProps {
   kind: MissingResourceKind;

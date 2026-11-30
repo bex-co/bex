@@ -49,6 +49,7 @@ import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt
 import { BlueprintDocument } from "@/graphql/definitions";
 import {
   loadRouteResource,
+  RESOURCE_STATE_TITLE_OPTIONS,
   type RouteResource,
   routeResourceTitle,
   titleHead,
@@ -89,10 +90,14 @@ export const Route = createFileRoute("/blueprints/$blueprintId")({
   // Each page leads this with its own name (blueprintPageHead).
   head: ({ loaderData, match }) =>
     titleHead(
-      routeResourceTitle(loaderData, (blueprint) => [
-        blueprint.name,
-        translatedText("blueprints.resourceType"),
-      ]),
+      routeResourceTitle(
+        loaderData,
+        (blueprint) => [
+          blueprint.name,
+          translatedText("blueprints.resourceType"),
+        ],
+        RESOURCE_STATE_TITLE_OPTIONS,
+      ),
       match,
     ),
 });

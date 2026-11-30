@@ -7,6 +7,57 @@ import { isUnauthenticatedError } from "@/common/apollo/auth-error-link";
 import { ownDeleteActive } from "@/common/lib/own-delete";
 import type { RouteResource } from "@/common/lib/document-head";
 
+/** The resources whose pages (or `/resource/<id>`, w3/159) draw Render's `ResourceNotFound`. */
+export type MissingResourceKind =
+  | "service"
+  | "cronJob"
+  | "database"
+  | "keyValue"
+  | "envGroup"
+  | "sandboxGroup"
+  | "sandbox"
+  | "sandboxSnapshot"
+  | "blueprint"
+  | "webhook"
+  | "deploy"
+  | "build"
+  | "resource";
+
+/** Each kind's title, whole per language ("Service deleted", "Build not
+ *  found"), so a gendered language agrees with its noun. Kinds without a
+ *  deleted variant always draw as not found. */
+export const MISSING_TITLE_KEYS = {
+  service: ["common.serviceNotFoundTitle", "common.serviceDeletedTitle"],
+  cronJob: ["common.cronJobNotFoundTitle", "common.cronJobDeletedTitle"],
+  database: ["common.databaseNotFoundTitle", "common.databaseNotFoundTitle"],
+  keyValue: ["common.keyValueNotFoundTitle", "common.keyValueNotFoundTitle"],
+  envGroup: ["common.envGroupNotFoundTitle", "common.envGroupNotFoundTitle"],
+  sandboxGroup: [
+    "common.sandboxGroupNotFoundTitle",
+    "common.sandboxGroupDeletedTitle",
+  ],
+  sandbox: ["common.sandboxNotFoundTitle", "common.sandboxNotFoundTitle"],
+  sandboxSnapshot: [
+    "common.sandboxSnapshotNotFoundTitle",
+    "common.sandboxSnapshotNotFoundTitle",
+  ],
+  blueprint: [
+    "common.blueprintNotFoundTitle",
+    "common.blueprintNotFoundTitle",
+  ],
+  webhook: ["common.webhookNotFoundTitle", "common.webhookNotFoundTitle"],
+  deploy: ["common.deployNotFoundTitle", "common.deployNotFoundTitle"],
+  build: ["common.buildNotFoundTitle", "common.buildNotFoundTitle"],
+  resource: ["common.resourceNotFoundTitle", "common.resourceNotFoundTitle"],
+} as const;
+
+/** The translation key for a missing resource kind's not-found heading/title. */
+export function missingResourceNotFoundTitleKey(
+  kind: MissingResourceKind,
+): string {
+  return MISSING_TITLE_KEYS[kind][0];
+}
+
 /**
  * Has this detail query settled on "there is no such resource"?
  *
@@ -50,7 +101,14 @@ export function resourceReadState(
   error: Error | undefined,
   routeState?: RouteResource<unknown>["state"],
 ): ResourceReadState | null {
-  if (loading || resource) return null;
+  if (resource) return null;
+  // On SSR (or while a cache-and-network hook revalidates after the loader),
+  // the route loader's settled non-ready verdict already knows the state, so
+  // draw it directly instead of painting a skeleton first (w3/171).
+  if (loading) {
+    if (!routeState || routeState === "ready") return null;
+    return routeState === "not-found" && ownDeleteActive() ? null : routeState;
+  }
   // Apollo caches a refused read's null without its error, so a page reading
   // the cache after its route's loader sees "no error". The loader saw the
   // answer: its refusal stands over an errorless empty read.

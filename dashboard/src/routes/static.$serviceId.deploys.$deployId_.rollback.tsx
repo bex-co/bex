@@ -1,5 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
+import { routeJoinHint } from "@/common/lib/resource-read-state";
 import { DeployDetailPage } from "@/features/deploys/components/deploy-detail-page";
+import { deployPageHead } from "@/features/deploys/lib/deploy-page-head";
 import { DeployRollbackSkeleton } from "@/common/components/route-skeletons";
 import { prefetchRollbackPage } from "@/features/deploys/lib/deploy-page-prefetch";
 
@@ -16,7 +19,7 @@ export const Route = createFileRoute(
   component: RouteComponent,
   pendingComponent: DeployRollbackSkeleton,
   // The page mounts with the deploy, its Notices (w1/m659) and the rollback
-  // comparison (w1/m660) read.
+  // comparison (w1/m660) read, plus its loader state for SSR (w3/171).
   loader: ({ context, params, cause }) =>
     prefetchRollbackPage(
       context.client,
@@ -24,11 +27,20 @@ export const Route = createFileRoute(
       params.deployId,
       cause,
     ),
+  head: deployPageHead("/static/$serviceId"),
 });
 
 function RouteComponent() {
   const { serviceId, deployId } = Route.useParams();
+  const loaderData = Route.useLoaderData();
+  useLoaderErrorRetry(loaderData, deployId);
   return (
-    <DeployDetailPage serviceId={serviceId} deployId={deployId} rollback />
+    <DeployDetailPage
+      serviceId={serviceId}
+      deployId={deployId}
+      rollback
+      routeState={loaderData?.state}
+      routeJoinHintWorkspaceId={routeJoinHint(loaderData)}
+    />
   );
 }

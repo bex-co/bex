@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
 import {
   loadRouteResource,
+  RESOURCE_STATE_TITLE_OPTIONS,
   routeResourceTitle,
   titleHead,
   titleLoaderFetchPolicy,
@@ -34,10 +35,11 @@ export const Route = createFileRoute("/build-sources_/$buildSourceId")({
     ),
   head: ({ loaderData, match }) =>
     titleHead(
-      routeResourceTitle(loaderData, (source) => [
-        source.name,
-        translatedText("buildSources.resourceType"),
-      ]),
+      routeResourceTitle(
+        loaderData,
+        (source) => [source.name, translatedText("buildSources.resourceType")],
+        RESOURCE_STATE_TITLE_OPTIONS,
+      ),
       match,
     ),
 });

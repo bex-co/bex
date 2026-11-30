@@ -11,6 +11,7 @@ import { ownDeleteActive } from "@/common/lib/own-delete";
 import { routeJoinHint } from "@/common/lib/resource-read-state";
 import {
   loadRouteResource,
+  RESOURCE_STATE_TITLE_OPTIONS,
   routeResourceTitle,
   titleHead,
   titleLoaderFetchPolicy,
@@ -47,7 +48,11 @@ export const Route = createFileRoute("/project/$projectId")({
     ),
   head: ({ loaderData, match }) =>
     titleHead(
-      routeResourceTitle(loaderData, (project) => [project.name]),
+      routeResourceTitle(
+        loaderData,
+        (project) => [project.name],
+        RESOURCE_STATE_TITLE_OPTIONS,
+      ),
       match,
     ),
 });

@@ -32,6 +32,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useRenameProject } from "@/features/projects/hooks/use-rename-project";
 import { useDeleteProject } from "@/features/projects/hooks/use-delete-project";
 import {
+  RESOURCE_STATE_TITLE_OPTIONS,
   routeResourceTitle,
   titleHead,
   translatedText,
@@ -50,9 +51,13 @@ export const Route = createFileRoute("/project/$projectId/settings")({
     (await parentMatchPromise).loaderData,
   head: ({ loaderData, match }) =>
     titleHead(
-      routeResourceTitle(loaderData, (project) => [
-        `${project.name} / ${translatedText("common.navSettings")}`,
-      ]),
+      routeResourceTitle(
+        loaderData,
+        (project) => [
+          `${project.name} / ${translatedText("common.navSettings")}`,
+        ],
+        RESOURCE_STATE_TITLE_OPTIONS,
+      ),
       match,
     ),
 });

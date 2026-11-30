@@ -1,4 +1,7 @@
-import { resourcePageHead } from "@/common/lib/document-head";
+import {
+  RESOURCE_STATE_TITLE_OPTIONS,
+  resourcePageHead,
+} from "@/common/lib/document-head";
 
 /**
  * Document title for one of a Key Value instance's pages (w3/m649): "Logs ・
@@ -9,5 +12,6 @@ export function keyValuePageHead(labelKey: string) {
     "/keyvalue/$keyValueId",
     "keyvalue.resourceType",
     labelKey,
+    RESOURCE_STATE_TITLE_OPTIONS,
   );
 }

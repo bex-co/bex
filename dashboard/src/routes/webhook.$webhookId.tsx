@@ -27,6 +27,7 @@ import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt
 import { WebhookEndpointDocument } from "@/graphql/definitions";
 import {
   loadRouteResource,
+  RESOURCE_STATE_TITLE_OPTIONS,
   routeResourceTitle,
   titleHead,
   titleLoaderFetchPolicy,
@@ -69,10 +70,14 @@ export const Route = createFileRoute("/webhook/$webhookId")({
     ),
   head: ({ loaderData, match }) =>
     titleHead(
-      routeResourceTitle(loaderData, (endpoint) => [
-        endpoint.name?.trim() || endpoint.url,
-        translatedText("webhooks.detailKicker"),
-      ]),
+      routeResourceTitle(
+        loaderData,
+        (endpoint) => [
+          endpoint.name?.trim() || endpoint.url,
+          translatedText("webhooks.detailKicker"),
+        ],
+        RESOURCE_STATE_TITLE_OPTIONS,
+      ),
       match,
     ),
 });

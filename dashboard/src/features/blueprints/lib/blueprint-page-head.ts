@@ -1,4 +1,7 @@
-import { resourcePageHead } from "@/common/lib/document-head";
+import {
+  RESOURCE_STATE_TITLE_OPTIONS,
+  resourcePageHead,
+} from "@/common/lib/document-head";
 
 /**
  * Document title for one of a Blueprint's pages (w3/m677): "Syncs ・ platform
@@ -10,5 +13,6 @@ export function blueprintPageHead(labelKey: string) {
     "/blueprints/$blueprintId",
     "blueprints.resourceType",
     labelKey,
+    RESOURCE_STATE_TITLE_OPTIONS,
   );
 }

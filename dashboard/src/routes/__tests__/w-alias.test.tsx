@@ -1,12 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
 import { render, screen, waitFor } from "@testing-library/react";
 import {
+  HeadContent,
+  Outlet,
   RouterProvider,
   createRootRoute,
   createRoute,
   createMemoryHistory,
   createRouter,
 } from "@tanstack/react-router";
+import { ServerError } from "@apollo/client/errors";
 import { Route as WAliasRoute } from "../w.$";
 import type { WorkspaceView } from "@/features/workspaces/types";
 
@@ -195,5 +199,120 @@ describe("/w/{tea-id}/billing plan pages (w3/m708)", () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe("/billing"),
     );
+  });
+});
+
+// w3/171: /w/<id> checks membership in its route loader so SSR paints Access
+// denied and its title directly instead of the Workspace Settings skeleton.
+describe("/w/{tea-id} SSR loader and first paint (w3/171)", () => {
+  type AliasLoader = (ctx: {
+    context: {
+      client: { query: ReturnType<typeof vi.fn> };
+    };
+    params: { _splat?: string };
+  }) => Promise<unknown>;
+
+  it("classifies member, foreign, unauthenticated, and failed workspace reads", async () => {
+    const loader = WAliasRoute.options.loader as unknown as AliasLoader;
+
+    const memberQuery = vi.fn(async () => ({
+      data: { workspaces: [{ id: "tea-mine" }] },
+    }));
+    await expect(
+      loader({
+        context: { client: { query: memberQuery } },
+        params: { _splat: "tea-mine/settings" },
+      }),
+    ).resolves.toEqual({ state: "ready", resource: { id: "tea-mine" } });
+
+    const foreignQuery = vi.fn(async () => ({
+      data: { workspaces: [{ id: "tea-mine" }], organizations: [] },
+    }));
+    await expect(
+      loader({
+        context: { client: { query: foreignQuery } },
+        params: { _splat: "tea-foreign/settings" },
+      }),
+    ).resolves.toEqual({
+      state: "forbidden",
+      joinHintWorkspaceId: "tea-foreign",
+    });
+
+    const unauthQuery = vi.fn(async () => ({
+      data: undefined,
+      error: new ServerError("status 401", {
+        response: new Response(null, { status: 401 }),
+        bodyText: "",
+      }),
+    }));
+    await expect(
+      loader({
+        context: { client: { query: unauthQuery } },
+        params: { _splat: "tea-foreign/settings" },
+      }),
+    ).resolves.toEqual({ state: "unauthenticated" });
+
+    const failedQuery = vi.fn(async () => ({
+      data: undefined,
+      error: new Error("Failed to fetch"),
+    }));
+    await expect(
+      loader({
+        context: { client: { query: failedQuery } },
+        params: { _splat: "tea-foreign/settings" },
+      }),
+    ).resolves.toEqual({ state: "error" });
+  });
+
+  it("renders Access denied and its title in server HTML even while client workspace state is still loading", async () => {
+    workspaceState.workspaces = [];
+    workspaceState.loading = true;
+    const query = vi.fn(async () => ({
+      data: { workspaces: [{ id: "tea-mine" }], organizations: [] },
+    }));
+    const rootRoute = createRootRoute({
+      component: () => (
+        <html lang="en">
+          <head>
+            <HeadContent />
+          </head>
+          <body>
+            <Outlet />
+          </body>
+        </html>
+      ),
+    });
+    const alias = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/w/$",
+      loader: ({ context, params }) =>
+        (WAliasRoute.options.loader as unknown as AliasLoader)({
+          context: context as { client: { query: ReturnType<typeof vi.fn> } },
+          params,
+        }),
+      head: (ctx) =>
+        (
+          WAliasRoute.options.head as unknown as (args: unknown) => {
+            meta: Array<{ title?: string }>;
+          }
+        )(ctx),
+      component: WAliasRoute.options.component!,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([alias]),
+      history: createMemoryHistory({
+        initialEntries: ["/w/tea-foreign/settings"],
+      }),
+      context: { client: { query } as never, session: null },
+      isServer: true,
+    });
+    await router.load();
+    const html = renderToStaticMarkup(<RouterProvider router={router} />);
+
+    expect(html).toContain("<title>Access denied ・ bex Dashboard</title>");
+    expect(html).toContain('data-resource-state="access-denied"');
+    expect(html).toContain("Access denied");
+    expect(html).toContain("tea-foreign");
+    expect(html).not.toContain("workspace-alias-destination");
   });
 });

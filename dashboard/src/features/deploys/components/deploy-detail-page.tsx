@@ -9,14 +9,13 @@ import {
   ResourceNotFound,
 } from "@/common/components/resource-not-found";
 import { useResourceNotFoundLinks } from "@/common/hooks/use-resource-state-links";
-import { useHydrated } from "@/common/hooks/use-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
+import type { RouteResource } from "@/common/lib/document-head";
+import { relayableReason } from "@/common/lib/graphql-error";
 import {
-  isForbiddenError,
-  joinHintWorkspaceId,
-  relayableReason,
-} from "@/common/lib/graphql-error";
-import { isUnauthenticatedError } from "@/common/apollo/auth-error-link";
+  resourceJoinHint,
+  resourceReadState,
+} from "@/common/lib/resource-read-state";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
 import { useServiceBase } from "@/features/services/lib/service-base";
 import { useBuildSource } from "@/features/services/hooks/use-build-sources";
@@ -50,6 +49,11 @@ export interface DeployDetailPageProps {
    * section stands in place of the log, and the header offers no Rollback.
    */
   rollback?: boolean;
+  /** The route loader's verdict on the deploy (w3/171), so the server render
+   *  draws the state directly instead of painting the skeleton first. */
+  routeState?: RouteResource<unknown>["state"];
+  /** The org workspace id carried by a refused loader read. */
+  routeJoinHintWorkspaceId?: string | null;
 }
 
 /**
@@ -75,10 +79,15 @@ function DeployDetail({
   range,
   onRangeChange,
   rollback = false,
+  routeState,
+  routeJoinHintWorkspaceId,
 }: DeployDetailPageProps) {
   const { t } = useTranslations();
   const base = useServiceBase();
-  const { deploy, error, notFound, refetch } = useDeploy(serviceId, deployId);
+  const { deploy, loading, error, notFound, refetch } = useDeploy(
+    serviceId,
+    deployId,
+  );
   // The service chrome above already reads it; this shares the cached read.
   const { service, ownerId } = useServer(serviceId, { poll: false });
   const { source: buildSource } = useBuildSource(
@@ -89,8 +98,9 @@ function DeployDetail({
   // A dead deploy id under a live service keeps its URL and draws Render's
   // "Deploy not found" for the service, with View deploys (w3/m706). A dead
   // SERVICE id never reaches here: the services.$serviceId layout draws its
-  // own state before mounting its Outlet. `useDeploy` already excludes query
-  // errors from `notFound`, so outages keep the inline error state below.
+  // own state before mounting its Outlet. The route loader reads the deploy
+  // before SSR (w3/171), so `readState` settles on the server without painting
+  // the deploy skeleton first.
   const deploysTab = useMemo(
     () => ({
       to: `${base}/$serviceId/deploys` as const,
@@ -98,9 +108,6 @@ function DeployDetail({
     }),
     [serviceId, base],
   );
-  // The server render cannot see the deploy read's answer; the state waits
-  // for hydration so the HTML matches, then draws on the next render.
-  const hydrated = useHydrated();
   const notFoundLinks = useResourceNotFoundLinks(null, [
     {
       label: t("common.viewDeploys"),
@@ -122,7 +129,14 @@ function DeployDetail({
     </Link>
   );
 
-  if (hydrated && notFound) {
+  const readState = resourceReadState(
+    deploy,
+    loading,
+    notFound ? undefined : error,
+    routeState,
+  );
+
+  if (readState === "not-found") {
     return (
       <ResourceNotFound
         kind="deploy"
@@ -134,11 +148,11 @@ function DeployDetail({
       />
     );
   }
-  if (hydrated && error && !deploy && isForbiddenError(error)) {
+  if (readState === "forbidden") {
     return (
       <AccessDenied
         id={deployId}
-        joinHintWorkspaceId={joinHintWorkspaceId(error)}
+        joinHintWorkspaceId={resourceJoinHint(error, routeJoinHintWorkspaceId)}
       />
     );
   }
@@ -148,7 +162,7 @@ function DeployDetail({
   // whole-page; afterwards the last good detail stays with an inline retry.
   // An expired session gets the detail pages' Sign in (w3/m80 t002), never
   // an outage's Try again.
-  if (error && !deploy && isUnauthenticatedError(error)) {
+  if (readState === "unauthenticated") {
     return (
       <div className={DEPLOY_PAGE_TOP_CLASS}>
         {backLink}
@@ -156,11 +170,11 @@ function DeployDetail({
       </div>
     );
   }
-  if (error && !deploy) {
+  if (readState === "error") {
     // Under the plain explanation goes the server's own words, for support,
     // when it gave any; a read that never got an answer has none worth
     // showing (w5/167).
-    const errorDetail = relayableReason(error);
+    const errorDetail = error ? relayableReason(error) : null;
     return (
       <div className={DEPLOY_PAGE_TOP_CLASS}>
         {backLink}

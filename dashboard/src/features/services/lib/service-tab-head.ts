@@ -1,10 +1,18 @@
 import {
+  RESOURCE_STATE_TITLE_OPTIONS,
   routeResourceTitle,
   titleHead,
   translatedText,
   type RouteResource,
+  type StateTitleOptions,
 } from "@/common/lib/document-head";
 import { deriveServiceType, SERVICE_TYPE_LABEL } from "./service-type";
+
+/** State-title options for service detail routes: "Service not found" / "An error occurred". */
+export const SERVICE_STATE_TITLE_OPTIONS: StateTitleOptions = {
+  ...RESOURCE_STATE_TITLE_OPTIONS,
+  notFoundKey: "common.serviceNotFoundTitle",
+};
 
 interface TitledService {
   displayName?: string | null;
@@ -41,6 +49,7 @@ export function serviceTabHead(
             SERVICE_TYPE_LABEL[deriveServiceType(service.type ?? "")],
           ),
         ],
+        SERVICE_STATE_TITLE_OPTIONS,
       ),
       matches,
     );

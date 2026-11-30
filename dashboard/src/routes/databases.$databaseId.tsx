@@ -50,6 +50,7 @@ import { DATABASE_HASH_ALIASES } from "@/features/databases/lib/database-pages";
 import { DatabaseDocument } from "@/graphql/definitions";
 import {
   loadRouteResource,
+  RESOURCE_STATE_TITLE_OPTIONS,
   type RouteResource,
   routeResourceTitle,
   titleHead,
@@ -89,10 +90,11 @@ export const Route = createFileRoute("/databases/$databaseId")({
   // Each page leads this with its own name (databasePageHead).
   head: ({ loaderData, match }) =>
     titleHead(
-      routeResourceTitle(loaderData, (database) => [
-        database.name,
-        translatedText("databases.resourceType"),
-      ]),
+      routeResourceTitle(
+        loaderData,
+        (database) => [database.name, translatedText("databases.resourceType")],
+        RESOURCE_STATE_TITLE_OPTIONS,
+      ),
       match,
     ),
 });

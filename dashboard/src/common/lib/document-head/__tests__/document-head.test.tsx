@@ -454,5 +454,15 @@ describe("dynamic route resource policy", () => {
     expect(routeResourceTitle({ state: "error" }, () => [])).toBe(
       "Something went wrong ・ bex Dashboard",
     );
+    expect(
+      routeResourceTitle({ state: "not-found" }, () => [], {
+        notFoundKey: "common.serviceNotFoundTitle",
+      }),
+    ).toBe("Service not found ・ bex Dashboard");
+    expect(
+      routeResourceTitle({ state: "error" }, () => [], {
+        errorKey: "common.resourceLoadFailedTitle",
+      }),
+    ).toBe("An error occurred ・ bex Dashboard");
   });
 });

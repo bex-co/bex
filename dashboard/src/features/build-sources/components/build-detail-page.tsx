@@ -10,7 +10,6 @@ import {
   Package,
   Timer,
 } from "lucide-react";
-import { isUnauthenticatedError } from "@/common/apollo/auth-error-link";
 import { CopyButton } from "@/common/components/copy-button";
 import { LocalDateTime } from "@/common/components/local-time";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
@@ -33,13 +32,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
-import { useHydrated } from "@/common/hooks/use-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
+import type { RouteResource } from "@/common/lib/document-head";
 import {
-  isForbiddenError,
-  joinHintWorkspaceId,
-} from "@/common/lib/graphql-error";
-import { resourceNotFound } from "@/common/lib/resource-read-state";
+  resourceJoinHint,
+  resourceReadState,
+} from "@/common/lib/resource-read-state";
 import { CommitSha } from "@/features/deploys/components/commit-sha";
 import type { EventSourceFactory } from "@/features/logs/hooks/use-live-logs";
 import { useServices } from "@/features/services/hooks/use-services";
@@ -61,6 +59,11 @@ export interface BuildDetailPageProps {
   buildSourceId: string;
   buildId: string;
   createEventSource?: EventSourceFactory;
+  /** The route loader's verdict on the build (w3/171), so the server render
+   *  draws the state directly instead of painting the skeleton first. */
+  routeState?: RouteResource<unknown>["state"];
+  /** The org workspace id carried by a refused loader read. */
+  routeJoinHintWorkspaceId?: string | null;
 }
 
 /**
@@ -72,6 +75,8 @@ export function BuildDetailPage({
   buildSourceId,
   buildId,
   createEventSource,
+  routeState,
+  routeJoinHintWorkspaceId,
 }: BuildDetailPageProps) {
   const { t } = useTranslations();
   const { buildSource } = useBuildSourceDetailContext();
@@ -90,9 +95,8 @@ export function BuildDetailPage({
 
   // A dead build id under a live build source keeps its URL and draws
   // Render's "Build not found" for its parent, with View builds (w3/m706).
-  // The server render cannot see the build read's answer; the state waits
-  // for hydration so the HTML matches, then draws on the next render.
-  const hydrated = useHydrated();
+  // The route loader reads the build before SSR (w3/171), so `readState`
+  // settles on the server without painting the build skeleton first.
   const notFoundLinks = useResourceNotFoundLinks(null, [
     {
       label: t("common.viewBuilds"),
@@ -112,11 +116,14 @@ export function BuildDetailPage({
     </Link>
   );
 
-  if (loading) {
-    return <BuildDetailRouteSkeleton />;
-  }
+  const readState = resourceReadState(
+    build,
+    loading,
+    notFound ? undefined : error,
+    routeState,
+  );
 
-  if (hydrated && (notFound || resourceNotFound(build, loading, error))) {
+  if (readState === "not-found") {
     return (
       <ResourceNotFound
         kind="build"
@@ -129,28 +136,28 @@ export function BuildDetailPage({
     );
   }
 
-  if (hydrated && error && !build && isForbiddenError(error)) {
+  if (readState === "forbidden") {
     return (
       <AccessDenied
         id={buildId}
-        joinHintWorkspaceId={joinHintWorkspaceId(error)}
+        joinHintWorkspaceId={resourceJoinHint(error, routeJoinHintWorkspaceId)}
       />
     );
   }
 
-  if (error && !build && !notFound) {
+  if (readState === "unauthenticated" || readState === "error") {
     return (
       <div className="space-y-4">
         {backLink}
         <ResourceLoadError
-          variant={isUnauthenticatedError(error) ? "unauthenticated" : "error"}
+          variant={readState === "unauthenticated" ? "unauthenticated" : "error"}
           onRetry={() => void refetch()}
         />
       </div>
     );
   }
 
-  if (!build) {
+  if (loading || !build) {
     return <BuildDetailRouteSkeleton />;
   }
 

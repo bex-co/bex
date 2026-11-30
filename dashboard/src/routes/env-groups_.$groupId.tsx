@@ -48,6 +48,7 @@ import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt
 import { EnvGroupDocument } from "@/graphql/definitions";
 import {
   loadRouteResource,
+  RESOURCE_STATE_TITLE_OPTIONS,
   routeResourceTitle,
   titleHead,
   titleLoaderFetchPolicy,
@@ -92,10 +93,11 @@ export const Route = createFileRoute("/env-groups_/$groupId")({
     ),
   head: ({ loaderData, match }) =>
     titleHead(
-      routeResourceTitle(loaderData, (group) => [
-        group.name,
-        translatedText("envGroups.resourceType"),
-      ]),
+      routeResourceTitle(
+        loaderData,
+        (group) => [group.name, translatedText("envGroups.resourceType")],
+        RESOURCE_STATE_TITLE_OPTIONS,
+      ),
       match,
     ),
 });

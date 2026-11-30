@@ -1,6 +1,7 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { ProjectMetricsViewPageSkeleton } from "@/common/components/route-skeletons";
 import {
+  RESOURCE_STATE_TITLE_OPTIONS,
   routeResourceTitle,
   titleHead,
   translatedText,
@@ -55,9 +56,13 @@ export const Route = createFileRoute(
   },
   head: ({ loaderData, match }) =>
     titleHead(
-      routeResourceTitle(loaderData, (project) => [
-        `${project.name} / ${translatedText("metrics.serviceMetricsTitle")}`,
-      ]),
+      routeResourceTitle(
+        loaderData,
+        (project) => [
+          `${project.name} / ${translatedText("metrics.serviceMetricsTitle")}`,
+        ],
+        RESOURCE_STATE_TITLE_OPTIONS,
+      ),
       match,
     ),
 });

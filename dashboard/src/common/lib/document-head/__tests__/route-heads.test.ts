@@ -26,6 +26,18 @@ import { Route as NotificationsRoute } from "@/routes/notifications";
 import { Route as ProjectRoute } from "@/routes/project.$projectId";
 import { Route as ProjectSettingsRoute } from "@/routes/project.$projectId.settings";
 import { Route as ServiceRoute } from "@/routes/services.$serviceId";
+import { Route as ServiceLogsRoute } from "@/routes/services.$serviceId.logs";
+import { Route as ServiceDeployRoute } from "@/routes/services.$serviceId.deploys.$deployId";
+import { Route as ServiceRollbackRoute } from "@/routes/services.$serviceId.deploys.$deployId_.rollback";
+import { Route as StaticServiceRoute } from "@/routes/static.$serviceId";
+import { Route as StaticDeployRoute } from "@/routes/static.$serviceId.deploys.$deployId";
+import { Route as StaticRollbackRoute } from "@/routes/static.$serviceId.deploys.$deployId_.rollback";
+import { Route as SandboxGroupRoute } from "@/routes/sandbox-groups_.$sandboxGroupId";
+import { Route as SandboxGroupSnapshotsRoute } from "@/routes/sandbox-groups_.$sandboxGroupId.snapshots";
+import { Route as BuildSourceRoute } from "@/routes/build-sources_.$buildSourceId";
+import { Route as BuildDetailRoute } from "@/routes/build-sources_.$buildSourceId.builds.$buildId";
+import { Route as ResourceAliasRoute } from "@/routes/resource.$";
+import { Route as WorkspaceAliasRoute } from "@/routes/w.$";
 import { Route as NewServiceRoute } from "@/routes/_serviceCreate.web.new";
 import { Route as NewCronJobRoute } from "@/routes/_serviceCreate.cron.new";
 import { Route as SettingsRoute } from "@/routes/settings";
@@ -404,11 +416,243 @@ describe("production route heads", () => {
 
     expect(routeTitle(ServiceRoute)).toBe("Loading… ・ bex Dashboard");
     expect(routeTitle(ServiceRoute, { state: "error" })).toBe(
-      "Something went wrong ・ bex Dashboard",
+      "An error occurred ・ bex Dashboard",
     );
     expect(routeTitle(ServiceRoute, { state: "not-found" })).toBe(
-      "Page not found ・ bex Dashboard",
+      "Service not found ・ bex Dashboard",
     );
+  });
+
+  // w3/171: server-rendered <title> matches the heading each dead-link or error
+  // page draws, with no flash from "Page not found" / "Something went wrong" or
+  // from a live parent resource's title.
+  describe("dead-link and error head titles (w3/171)", () => {
+    function childRouteTitle(
+      route: HeadOwner,
+      loaderData: unknown,
+      matches: Array<{ routeId: string; loaderData?: unknown; status?: string }>,
+    ): string | undefined {
+      const buildHead = route.options.head as (context: {
+        loaderData?: unknown;
+        matches: typeof matches;
+      }) => DashboardHead;
+      const head = buildHead({ loaderData, matches });
+      const title = head.meta.find(
+        (entry): entry is { title: string } => "title" in entry,
+      );
+      return title?.title;
+    }
+
+    it("titles a dead service and its tabs Service not found, and a failed read An error occurred", () => {
+      expect(routeTitle(ServiceRoute, { state: "not-found" })).toBe(
+        "Service not found ・ bex Dashboard",
+      );
+      expect(routeTitle(StaticServiceRoute, { state: "not-found" })).toBe(
+        "Service not found ・ bex Dashboard",
+      );
+      expect(
+        childRouteTitle(ServiceLogsRoute, undefined, [
+          { routeId: "/services/$serviceId", loaderData: { state: "not-found" } },
+        ]),
+      ).toBe("Service not found ・ bex Dashboard");
+      expect(
+        childRouteTitle(ServiceLogsRoute, undefined, [
+          { routeId: "/services/$serviceId", loaderData: { state: "error" } },
+        ]),
+      ).toBe("An error occurred ・ bex Dashboard");
+    });
+
+    it("titles a dead sandbox group and its subpages Sandbox group not found", () => {
+      expect(routeTitle(SandboxGroupRoute, { state: "not-found" })).toBe(
+        "Sandbox group not found ・ bex Dashboard",
+      );
+      expect(routeTitle(SandboxGroupRoute, { state: "error" })).toBe(
+        "An error occurred ・ bex Dashboard",
+      );
+      expect(
+        childRouteTitle(SandboxGroupSnapshotsRoute, undefined, [
+          {
+            routeId: "/sandbox-groups_/$sandboxGroupId",
+            loaderData: { state: "not-found" },
+          },
+        ]),
+      ).toBe("Sandbox group not found ・ bex Dashboard");
+      expect(
+        childRouteTitle(SandboxGroupSnapshotsRoute, undefined, [
+          {
+            routeId: "/sandbox-groups_/$sandboxGroupId",
+            loaderData: { state: "error" },
+          },
+        ]),
+      ).toBe("An error occurred ・ bex Dashboard");
+    });
+
+    it.each([
+      ["service deploy", ServiceDeployRoute, "/services/$serviceId"],
+      ["service rollback", ServiceRollbackRoute, "/services/$serviceId"],
+      ["static deploy", StaticDeployRoute, "/static/$serviceId"],
+      ["static rollback", StaticRollbackRoute, "/static/$serviceId"],
+    ] as const)(
+      "titles a dead %s Deploy not found under a live service and defers when the service is dead",
+      (_label, route, parentId) => {
+        const liveParent = [
+          { routeId: parentId, loaderData: ready({ name: "qa-app" }) },
+        ];
+        expect(
+          childRouteTitle(route, { state: "not-found" }, liveParent),
+        ).toBe("Deploy not found ・ bex Dashboard");
+        expect(
+          childRouteTitle(route, { state: "forbidden" }, liveParent),
+        ).toBe("Access denied ・ bex Dashboard");
+        expect(childRouteTitle(route, { state: "error" }, liveParent)).toBe(
+          "Couldn't load this deploy ・ bex Dashboard",
+        );
+        expect(
+          childRouteTitle(route, ready({ id: "dep-1" }), liveParent),
+        ).toBeUndefined();
+        // When the parent service itself is missing, the layout draws Service
+        // not found and its title must not be overwritten with Deploy not found.
+        expect(
+          childRouteTitle(route, { state: "not-found" }, [
+            { routeId: parentId, loaderData: { state: "not-found" } },
+          ]),
+        ).toBeUndefined();
+      },
+    );
+
+    it("titles a dead build Build not found under a live build source and defers when the build source is dead", () => {
+      const liveParent = [
+        {
+          routeId: "/build-sources_/$buildSourceId",
+          loaderData: ready({ name: "qa-bds" }),
+        },
+      ];
+      expect(
+        childRouteTitle(BuildDetailRoute, { state: "not-found" }, liveParent),
+      ).toBe("Build not found ・ bex Dashboard");
+      expect(
+        childRouteTitle(BuildDetailRoute, { state: "forbidden" }, liveParent),
+      ).toBe("Access denied ・ bex Dashboard");
+      expect(
+        childRouteTitle(BuildDetailRoute, { state: "error" }, liveParent),
+      ).toBe("Something went wrong ・ bex Dashboard");
+      expect(
+        childRouteTitle(BuildDetailRoute, ready({ id: "bld-1" }), liveParent),
+      ).toBeUndefined();
+      expect(
+        childRouteTitle(BuildDetailRoute, { state: "not-found" }, [
+          {
+            routeId: "/build-sources_/$buildSourceId",
+            loaderData: { state: "not-found" },
+          },
+        ]),
+      ).toBeUndefined();
+    });
+
+    it("loads a build through its route loader for SSR state and title", async () => {
+      const found = await runRouteLoader(
+        BuildDetailRoute,
+        { buildSourceId: "bds-1", buildId: "bld-1" },
+        { build: { id: "bld-1" } },
+      );
+      expect(found.result).toEqual({
+        state: "ready",
+        resource: { id: "bld-1" },
+      });
+      const missing = await runRouteLoader(
+        BuildDetailRoute,
+        { buildSourceId: "bds-1", buildId: "bld-missing" },
+        { build: null },
+      );
+      expect(missing.result).toEqual({ state: "not-found" });
+    });
+
+    it("titles /w/<id> Access denied for a foreign workspace and its destination for a member", () => {
+      const titleFor = (splat: string, loaderData: unknown) => {
+        const buildHead = WorkspaceAliasRoute.options.head as unknown as (
+          context: {
+            loaderData?: unknown;
+            params: { _splat?: string };
+            match: Record<string, unknown>;
+          },
+        ) => DashboardHead;
+        return buildHead({
+          loaderData,
+          params: { _splat: splat },
+          match: { search: {} },
+        }).meta.find((entry): entry is { title: string } => "title" in entry)
+          ?.title;
+      };
+      expect(
+        titleFor("tea-foreign/settings", {
+          state: "forbidden",
+          joinHintWorkspaceId: "tea-foreign",
+        }),
+      ).toBe("Access denied ・ bex Dashboard");
+      expect(titleFor("tea-foreign/settings", { state: "error" })).toBe(
+        "An error occurred ・ bex Dashboard",
+      );
+      expect(
+        titleFor("tea-mine/settings", ready({ id: "tea-mine" })),
+      ).toBe("Workspace Settings ・ bex Dashboard");
+      expect(
+        titleFor("tea-mine/billing", ready({ id: "tea-mine" })),
+      ).toBe("Billing ・ bex Dashboard");
+      expect(
+        titleFor("tea-mine/billing/update-plan", ready({ id: "tea-mine" })),
+      ).toBe("Change plan ・ bex Dashboard");
+      expect(titleFor("tea-mine", ready({ id: "tea-mine" }))).toBe(
+        "Overview ・ bex Dashboard",
+      );
+    });
+
+    it("titles /resource/<id> with the missing resource kind or Access denied", () => {
+      expect(
+        routeTitle(ResourceAliasRoute, {
+          state: "not-found",
+          id: "srv-gone",
+          kind: "service",
+        }),
+      ).toBe("Service not found ・ bex Dashboard");
+      expect(
+        routeTitle(ResourceAliasRoute, {
+          state: "not-found",
+          id: "sbg-gone",
+          kind: "sandboxGroup",
+        }),
+      ).toBe("Sandbox group not found ・ bex Dashboard");
+      expect(
+        routeTitle(ResourceAliasRoute, {
+          state: "forbidden",
+          id: "srv-denied",
+          kind: "service",
+        }),
+      ).toBe("Access denied ・ bex Dashboard");
+    });
+
+    it("titles a failed read An error occurred on every ResourceStateView page", () => {
+      for (const route of [
+        ServiceRoute,
+        StaticServiceRoute,
+        SandboxGroupRoute,
+        DatabaseRoute,
+        KeyValueRoute,
+        EnvGroupRoute,
+        BlueprintRoute,
+        WebhookRoute,
+        ProjectRoute,
+        ProjectSettingsRoute,
+        BuildSourceRoute,
+      ]) {
+        expect(routeTitle(route, { state: "error" })).toBe(
+          "An error occurred ・ bex Dashboard",
+        );
+      }
+      // AgentSession draws its own error panel, not ResourceStateView.
+      expect(routeTitle(AgentSessionRoute, { state: "error" })).toBe(
+        "Something went wrong ・ bex Dashboard",
+      );
+    });
   });
 
   it("loads each dynamic head resource exactly once through its authenticated route seam", async () => {

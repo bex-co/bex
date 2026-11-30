@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { render, screen, within } from "@testing-library/react";
 import {
+  HeadContent,
+  Outlet,
   RouterProvider,
   createMemoryHistory,
   createRootRoute,
@@ -85,6 +88,48 @@ import { Route as BlueprintRoute } from "../blueprints.$blueprintId";
 import { Route as WebhookRoute } from "../webhook.$webhookId";
 import { Route as ProjectRoute } from "../project.$projectId";
 import { Route as SandboxGroupRoute } from "../sandbox-groups_.$sandboxGroupId";
+import { Route as ServiceRoute } from "../services.$serviceId";
+import { Route as ServiceDeployRoute } from "../services.$serviceId.deploys.$deployId";
+import { Route as BuildSourceRoute } from "../build-sources_.$buildSourceId";
+import { Route as BuildDetailRoute } from "../build-sources_.$buildSourceId.builds.$buildId";
+import { BuildSourceDetailContext } from "@/features/build-sources/components/build-source-detail-context";
+import type { BuildSourceView } from "@/features/build-sources/types";
+
+vi.mock("@/features/deploys/hooks/use-deploy", () => ({
+  useDeploy: () => ({
+    deploy: null,
+    loading: true,
+    error: undefined,
+    notFound: false,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("@/features/services/hooks/use-server", () => ({
+  useServer: () => ({
+    service: { id: "srv-live", name: "orders-api", type: "web_service" },
+    loading: false,
+    error: undefined,
+    ownerId: "tea-mine",
+  }),
+}));
+vi.mock("@/features/services/hooks/use-build-sources", () => ({
+  useBuildSource: () => ({ source: null, loading: false }),
+}));
+vi.mock("@/features/build-sources/hooks/use-build-source-builds", () => ({
+  useBuildSourceBuild: () => ({
+    build: null,
+    loading: true,
+    error: undefined,
+    notFound: false,
+    refetch: vi.fn(async () => null),
+  }),
+}));
+vi.mock("@/features/deploys/hooks/use-deploy-scaling", () => ({
+  useDeployScaling: () => null,
+}));
+vi.mock("@/features/services/hooks/use-services", () => ({
+  useServices: () => ({ services: [] }),
+}));
 
 interface PageCase {
   name: string;
@@ -342,4 +387,136 @@ it("a sandbox group the dashboard had read reads deleted, with Go to project", a
     "Go to project",
     "Return home",
   ]);
+});
+
+// w3/171: a dead deploy or build under a live parent paints its not-found page
+// and matching <title> directly in the SSR HTML — never its live skeleton or
+// parent title while scripts are blocked.
+describe("dead deploy and build SSR HTML (w3/171)", () => {
+  const Document = () => (
+    <html lang="en">
+      <head>
+        <HeadContent />
+      </head>
+      <body>
+        <Outlet />
+      </body>
+    </html>
+  );
+
+  const preload = (component: unknown) =>
+    (component as { preload?: () => Promise<unknown> } | undefined)?.preload?.();
+
+  it("renders Deploy not found and its title in server HTML with no deploy skeleton", async () => {
+    await preload(ServiceDeployRoute.options.component);
+    const rootRoute = createRootRoute({ component: Document });
+    const serviceRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/services/$serviceId",
+      loader: () => ({
+        state: "ready" as const,
+        resource: { id: "srv-live", name: "orders-api", type: "web_service" },
+      }),
+      head: ServiceRoute.options.head as never,
+      component: () => <Outlet />,
+    });
+    const deploysRoute = createRoute({
+      getParentRoute: () => serviceRoute,
+      path: "deploys",
+      component: () => <div>deploys list</div>,
+    });
+    const deployRoute = createRoute({
+      getParentRoute: () => serviceRoute,
+      path: "deploys/$deployId",
+      loader: () => ({ state: "not-found" as const }),
+      head: ServiceDeployRoute.options.head as never,
+      component: ServiceDeployRoute.options.component!,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([
+        serviceRoute.addChildren([deploysRoute, deployRoute]),
+      ]),
+      history: createMemoryHistory({
+        initialEntries: ["/services/srv-live/deploys/dep-d0000000000000000000"],
+      }),
+      isServer: true,
+    });
+    await router.load();
+    const html = renderToStaticMarkup(<RouterProvider router={router} />);
+
+    expect(html).toContain("<title>Deploy not found ・ bex Dashboard</title>");
+    expect(html).toContain('data-resource-state="resource-not-found"');
+    expect(html).toContain("Deploy not found");
+    expect(html).toContain("dep-d0000000000000000000");
+    expect(html).toContain("orders-api");
+    expect(html).not.toContain("deploy-detail");
+  });
+
+  it("renders Build not found and its title in server HTML with no build skeleton", async () => {
+    await preload(BuildDetailRoute.options.component);
+    const buildSource: BuildSourceView = {
+      id: "bds-live",
+      name: "shared-api",
+      ownerId: "tea-mine",
+      projectId: null,
+      kind: "git",
+      git: null,
+      image: null,
+      serviceLinks: [],
+      latestBuild: null,
+      createdAt: "2026-11-28T00:00:00Z",
+      updatedAt: "2026-11-28T00:00:00Z",
+      cursor: "bds-live",
+    };
+    const rootRoute = createRootRoute({ component: Document });
+    const buildSourceRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/build-sources/$buildSourceId",
+      loader: () => ({
+        state: "ready" as const,
+        resource: { id: "bds-live", name: "shared-api" },
+      }),
+      head: BuildSourceRoute.options.head as never,
+      component: () => (
+        <BuildSourceDetailContext.Provider
+          value={{
+            buildSource,
+            refetch: vi.fn(async () => buildSource),
+            openTriggerBuild: vi.fn(),
+          }}
+        >
+          <Outlet />
+        </BuildSourceDetailContext.Provider>
+      ),
+    });
+    const buildRoute = createRoute({
+      getParentRoute: () => buildSourceRoute,
+      path: "builds/$buildId",
+      loader: () => ({ state: "not-found" as const }),
+      head: BuildDetailRoute.options.head as never,
+      component: BuildDetailRoute.options.component!,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([
+        buildSourceRoute.addChildren([buildRoute]),
+      ]),
+      history: createMemoryHistory({
+        initialEntries: [
+          "/build-sources/bds-live/builds/bld-d0000000000000000000",
+        ],
+      }),
+      isServer: true,
+    });
+    await router.load();
+    const html = renderToStaticMarkup(<RouterProvider router={router} />);
+
+    expect(html).toContain("<title>Build not found ・ bex Dashboard</title>");
+    expect(html).toContain('data-resource-state="resource-not-found"');
+    expect(html).toContain("Build not found");
+    expect(html).toContain("bld-d0000000000000000000");
+    expect(html).toContain("shared-api");
+    expect(html).not.toContain('data-region="build-header"');
+    expect(html).not.toContain('data-region="build-fanout"');
+    expect(html).not.toContain('data-region="build-logs"');
+  });
 });

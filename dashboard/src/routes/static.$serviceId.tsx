@@ -7,6 +7,7 @@ import {
 } from "@/features/services/lib/service-type";
 import { ServiceDetailLayout } from "@/features/services/components/service-detail-layout";
 import { loadServiceDetail } from "@/features/services/lib/service-detail-loader";
+import { SERVICE_STATE_TITLE_OPTIONS } from "@/features/services/lib/service-tab-head";
 import { routeJoinHint } from "@/common/lib/resource-read-state";
 import {
   routeResourceTitle,
@@ -49,12 +50,16 @@ export const Route = createFileRoute("/static/$serviceId")({
     ),
   head: ({ loaderData, match }) =>
     titleHead(
-      routeResourceTitle(loaderData, (service) => [
-        service.displayName?.trim() || service.name,
-        translatedText(
-          SERVICE_TYPE_LABEL[deriveServiceType(service.type ?? "")],
-        ),
-      ]),
+      routeResourceTitle(
+        loaderData,
+        (service) => [
+          service.displayName?.trim() || service.name,
+          translatedText(
+            SERVICE_TYPE_LABEL[deriveServiceType(service.type ?? "")],
+          ),
+        ],
+        SERVICE_STATE_TITLE_OPTIONS,
+      ),
       match,
     ),
 });

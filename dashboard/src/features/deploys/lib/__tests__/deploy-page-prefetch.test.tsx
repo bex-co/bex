@@ -295,8 +295,48 @@ describe("prefetchDeployPage", () => {
     const api = bexApi({ Deploy: "fail", Server: SERVER });
     await expect(
       prefetchDeployPage(api.client, "srv-1", "dep-2"),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ state: "error" });
     expect(api.names().sort()).toEqual(["Deploy", "Server"]);
+  });
+
+  it("returns not-found and forbidden loader states for SSR dead-link rendering (w3/171)", async () => {
+    const missing = bexApi({ Deploy: { deploy: null }, Server: SERVER });
+    await expect(
+      prefetchDeployPage(missing.client, "srv-1", "dep-missing"),
+    ).resolves.toEqual({ state: "not-found" });
+
+    const forbiddenLink = new ApolloLink(
+      (op) =>
+        new Observable((sub) => {
+          if (op.operationName === "Deploy") {
+            sub.next({
+              data: { deploy: null },
+              errors: [
+                {
+                  message: "forbidden",
+                  extensions: {
+                    code: "FORBIDDEN",
+                    joinHint: { workspaceId: "tea-org-pub" },
+                  },
+                },
+              ],
+            });
+          } else {
+            sub.next({ data: respond(op.query, SERVER) as Answers });
+          }
+          sub.complete();
+        }),
+    );
+    const forbiddenClient = new ApolloClient({
+      link: forbiddenLink,
+      cache: new InMemoryCache(apolloCacheConfig),
+    });
+    await expect(
+      prefetchDeployPage(forbiddenClient, "srv-1", "dep-denied"),
+    ).resolves.toEqual({
+      state: "forbidden",
+      joinHintWorkspaceId: "tea-org-pub",
+    });
   });
 
   it("skips the policy when the service's workspace is unknown", async () => {
@@ -390,7 +430,7 @@ describe("prefetchDeployPage and the Scaling fact", () => {
     });
     await expect(
       prefetchDeployPage(api.client, "srv-1", "dep-2"),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ state: "ready", resource: { id: "dep-2" } });
   });
 });
 
@@ -467,7 +507,7 @@ describe("prefetchRollbackPage", () => {
     });
     await expect(
       prefetchRollbackPage(api.client, "srv-1", "dep-2"),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ state: "ready", resource: { id: "dep-2" } });
     // The page's own read then goes to bex-api behind its spinner frame.
     await expect(pageReadsComparison(api.client)).rejects.toThrow();
     expect(api.names().filter((n) => n === "RollbackComparison")).toHaveLength(

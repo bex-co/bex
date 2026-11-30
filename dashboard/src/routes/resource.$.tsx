@@ -2,6 +2,9 @@ import { createFileRoute, notFound, redirect } from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
 import {
   loadRouteResource,
+  RESOURCE_STATE_TITLE_OPTIONS,
+  stateTitle,
+  titleHead,
   type RouteResource,
 } from "@/common/lib/document-head";
 import {
@@ -18,6 +21,7 @@ import {
   ResourceStateView,
   type MissingResourceKind,
 } from "@/common/components/resource-not-found";
+import { missingResourceNotFoundTitleKey } from "@/common/lib/resource-read-state";
 import type { RouterContext } from "@/common/types/router-context";
 import { canonicalBlueprintLinkId } from "@/features/blueprints/lib/link-id";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
@@ -255,6 +259,16 @@ export const Route = createFileRoute("/resource/$")({
     }
     return { state: result.state, id: target.id, kind };
   },
+  head: ({ loaderData, match }) =>
+    titleHead(
+      stateTitle(loaderData, {
+        ...RESOURCE_STATE_TITLE_OPTIONS,
+        notFoundKey: loaderData
+          ? missingResourceNotFoundTitleKey(loaderData.kind)
+          : undefined,
+      }),
+      match,
+    ),
   component: ResourceRedirectPage,
 });
 
