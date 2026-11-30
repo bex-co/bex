@@ -143,37 +143,53 @@ const koOrganizations: Record<string, TranslationEntry> = {
   "organizations.newWorkspace": {
     message: "새 워크스페이스",
     description:
-      "Org Workspaces page: the Owner's button that opens the create dialog (Render: + New Workspace)",
-  },
-  "organizations.createTitle": {
-    message: "{organization}에 새 워크스페이스 만들기",
-    description: "Create org workspace dialog title",
+      "Org Workspaces page: the Owner's link to /organization/<id>/new/workspace (Render: + New Workspace)",
   },
   "organizations.createDescription": {
     message: "첫 번째 관리자가 되며 바로 서비스를 만들 수 있습니다.",
-    description: "Create org workspace dialog description",
+    description: "Create org workspace page description",
   },
   "organizations.fieldName": {
     message: "이름",
     description: "Create workspace / rename organization: the name field label",
   },
+  "organizations.fieldOrganization": {
+    message: "조직",
+    description:
+      "Create org workspace page: the read-only organization field label",
+  },
   "organizations.fieldPrivacy": {
     message: "공개 범위",
-    description: "Create workspace dialog: the privacy choice's legend",
+    description: "Create org workspace page: the privacy choice's legend",
   },
   "organizations.planIncluded": {
     message: "조직 플랜에 포함됨",
     description:
-      "Create workspace dialog: the new workspace takes the org's plan, no price and no payment step",
+      "Create org workspace page: the new workspace takes the org's plan, no price and no payment step",
   },
   "organizations.planIncludedDetail": {
     message: "{plan} 플랜, 추가 비용 없음",
     description:
-      "Create workspace dialog: the org's plan name under 'Included in your organization's plan'",
+      "Create org workspace page: the org's plan name under 'Included in your organization's plan'",
   },
   "organizations.createSubmit": {
     message: "워크스페이스 만들기",
-    description: "Create org workspace dialog: submit button (Render's label)",
+    description: "Create org workspace page: submit button (Render's label)",
+  },
+  "organizations.createOwnerOnlyTitle": {
+    message: "소유자만 워크스페이스를 만들 수 있습니다",
+    description:
+      "Create org workspace page: heading shown to Members and Guests",
+  },
+  "organizations.createOwnerOnlyBody": {
+    message: "조직 소유자에게 이 조직의 워크스페이스 생성을 요청하세요.",
+    description:
+      "Create org workspace page: explanation shown to Members and Guests",
+  },
+  "organizations.backToWorkspaces": {
+    message: "워크스페이스로 돌아가기",
+    description:
+      "Create org workspace page: link back to the org Workspaces list",
   },
   "organizations.cancel": {
     message: "취소",

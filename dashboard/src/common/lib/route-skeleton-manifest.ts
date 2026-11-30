@@ -1246,6 +1246,18 @@ export const ROUTE_SKELETON_MANIFEST = {
     to: "/w/$",
     reason: "data-dependent redirect",
   },
+  // Render's New Workspace page with the organization chosen (w3/157).
+  "/organization/$orgId/new/workspace": {
+    kind: "render",
+    owner: "routes/organization.$orgId.new.workspace.tsx",
+    shape: "organization-new-workspace",
+    regions: [
+      "page-header",
+      "workspace-details",
+      "organization-plan",
+      "actions",
+    ],
+  },
   "/new/": {
     kind: "render",
     owner: "routes/new.index.tsx",

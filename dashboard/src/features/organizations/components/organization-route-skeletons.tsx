@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
-import { useParams } from "@tanstack/react-router";
-import { MoreHorizontal, Plus, UserPlus } from "lucide-react";
-import { PageFrame } from "@/common/components/page-frame";
+import { Link, useParams } from "@tanstack/react-router";
+import { Lock, MoreHorizontal, Plus, UserPlus } from "lucide-react";
+import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { Region } from "@/common/components/route-skeletons";
+import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
 import { Label } from "@/common/components/ui/label";
 import { Skeleton } from "@/common/components/ui/skeleton";
@@ -13,6 +14,7 @@ import {
   TableRow,
 } from "@/common/components/ui/table";
 import {
+  PanelCenteredState,
   PanelTableFrame,
   PanelTableHeader,
 } from "@/common/components/panel-states";
@@ -25,7 +27,10 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import {
   DEFAULT_WORKSPACE_PRIVACY,
   WORKSPACE_PRIVACY_KEYS,
+  WORKSPACE_PRIVACY_OPTIONS,
+  workspacePlanNameKey,
 } from "@/features/workspaces/types";
+import { WorkspacePrivacyOption } from "@/features/workspaces/components/workspace-privacy-card-skeleton";
 import { AuditLogExportFrame } from "@/features/audit/components/audit-log-panel-skeleton";
 import { useCachedOrganization } from "@/features/organizations/hooks/use-cached-organization";
 import { OrganizationPageHeader } from "@/features/organizations/components/organization-page-header";
@@ -402,5 +407,162 @@ export function OrganizationSettingsRouteSkeleton() {
         <OrganizationSettingsSkeleton organizationId={organizationId} />
       )}
     </OrganizationRouteSkeleton>
+  );
+}
+
+/**
+ * Non-Owner view on `/organization/$orgId/new/workspace` (w3/157, ADR115 D4):
+ * only Org Owners hold `createOrgWorkspace` (`can_create`). Shared by the
+ * ready page and its pending frame (inert, reserved button) when the caller's
+ * non-Owner role is already cached.
+ */
+export function OrganizationCreateWorkspaceForbidden({
+  organizationId,
+  pending = false,
+}: {
+  organizationId: string;
+  pending?: boolean;
+}) {
+  const { t } = useTranslations();
+  const content = (
+    <PanelCenteredState
+      icon={<Lock />}
+      title={t("organizations.createOwnerOnlyTitle")}
+      body={t("organizations.createOwnerOnlyBody")}
+      action={
+        pending ? (
+          <ReservedButton variant="outline" size="sm">
+            {t("organizations.backToWorkspaces")}
+          </ReservedButton>
+        ) : (
+          <Button asChild variant="outline" size="sm">
+            <Link
+              to="/org/$orgId/workspaces"
+              params={{ orgId: organizationId }}
+            >
+              {t("organizations.backToWorkspaces")}
+            </Link>
+          </Button>
+        )
+      }
+    />
+  );
+  return (
+    <Card
+      aria-hidden={pending || undefined}
+      data-testid={
+        pending ? "organization-new-workspace-skeleton" : undefined
+      }
+    >
+      <CardContent>{pending ? <div inert>{content}</div> : content}</CardContent>
+    </Card>
+  );
+}
+
+/**
+ * `/organization/$orgId/new/workspace` body while the org loads (w3/157):
+ * mirrors `OrganizationNewWorkspacePage`'s Workspace Details section (Name,
+ * Organization, Privacy radio cards), org plan notice (ADR115 D2), and footer
+ * actions; or the Owner-only card when a cached non-Owner role is already known.
+ */
+export function OrganizationNewWorkspaceFormSkeleton({
+  organizationId,
+}: {
+  organizationId: string;
+}) {
+  const { t } = useTranslations();
+  const { organization, role } = useSkeletonOrganization(organizationId);
+  if (role !== null && role !== "OWNER") {
+    return (
+      <OrganizationCreateWorkspaceForbidden
+        organizationId={organizationId}
+        pending
+      />
+    );
+  }
+  const planKey = workspacePlanNameKey(organization?.plan ?? "scale");
+  return (
+    <div
+      className="space-y-8"
+      aria-hidden="true"
+      data-testid="organization-new-workspace-skeleton"
+    >
+      <Region name="workspace-details" className="space-y-4">
+        <h2 className="text-lg font-semibold">{t("workspaces.detailsTitle")}</h2>
+        <div className="space-y-2">
+          <Label>{t("organizations.fieldName")}</Label>
+          <Skeleton className="h-9 w-full" />
+        </div>
+        <div className="space-y-2">
+          <Label>{t("organizations.fieldOrganization")}</Label>
+          <Skeleton className="h-9 w-full" />
+        </div>
+        <div className="space-y-2">
+          <p className="text-sm font-medium">
+            {t("organizations.fieldPrivacy")}
+          </p>
+          <div className="grid grid-cols-1 gap-2">
+            {WORKSPACE_PRIVACY_OPTIONS.map((privacy) => (
+              <WorkspacePrivacyOption
+                key={privacy}
+                privacy={privacy}
+                checked={false}
+                pending
+                disabled
+                tabIndex={-1}
+              />
+            ))}
+          </div>
+        </div>
+      </Region>
+      <Region name="organization-plan">
+        <div className="rounded-md border bg-muted/40 p-3 text-sm">
+          <p className="font-medium">{t("organizations.planIncluded")}</p>
+          <p className="text-muted-foreground">
+            <ReservedText>
+              {t("organizations.planIncludedDetail", {
+                plan: planKey ? t(planKey) : (organization?.plan ?? ""),
+              })}
+            </ReservedText>
+          </p>
+        </div>
+      </Region>
+      <Region name="actions" className="flex justify-end gap-2 border-t pt-4">
+        <ReservedButton variant="outline">
+          {t("organizations.cancel")}
+        </ReservedButton>
+        <ReservedButton variant="default">
+          {t("organizations.createSubmit")}
+        </ReservedButton>
+      </Region>
+    </div>
+  );
+}
+
+/**
+ * Route pending frame for `/organization/$orgId/new/workspace` (w3/157),
+ * kept in this skeleton-only module so it stays out of the page's lazy chunk.
+ */
+export function OrganizationNewWorkspaceRouteSkeleton() {
+  const { t } = useTranslations();
+  const params: { orgId?: string } = useParams({ strict: false });
+  const organizationId = params.orgId ?? "";
+  const block = useOrganizationLoginBlock(organizationId);
+  return (
+    <PageFrame
+      pending="organization-new-workspace"
+      header={
+        <PageHeader
+          title={t("workspaces.createTitle")}
+          description={t("organizations.createDescription")}
+        />
+      }
+    >
+      {block ? (
+        <OrganizationLoginBlocked block={block} />
+      ) : (
+        <OrganizationNewWorkspaceFormSkeleton organizationId={organizationId} />
+      )}
+    </PageFrame>
   );
 }

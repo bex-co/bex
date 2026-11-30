@@ -853,7 +853,9 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     icon: Plus,
   },
   {
-    match: (path) => path.startsWith("/new/workspace"),
+    match: (path) =>
+      path.startsWith("/new/workspace") ||
+      /^\/organization\/[^/]+\/new\/workspace$/.test(path),
     labelKey: "workspaces.newTitle",
     icon: Plus,
   },

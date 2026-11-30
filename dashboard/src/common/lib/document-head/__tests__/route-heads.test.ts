@@ -21,6 +21,7 @@ import { Route as NewSandboxGroupRoute } from "@/routes/sandbox-group.new";
 import { Route as EnvNewSandboxGroupRoute } from "@/routes/project.$projectId_.environment.$environmentId.sandbox-group.new";
 import { Route as NewServiceChooserRoute } from "@/routes/new.index";
 import { Route as NewWorkspaceRoute } from "@/routes/new.workspace";
+import { Route as OrganizationNewWorkspaceRoute } from "@/routes/organization.$orgId.new.workspace";
 import { Route as NotificationsRoute } from "@/routes/notifications";
 import { Route as ProjectRoute } from "@/routes/project.$projectId";
 import { Route as ProjectSettingsRoute } from "@/routes/project.$projectId.settings";
@@ -203,6 +204,13 @@ const staticRouteCases: Array<
   [
     "new workspace",
     NewWorkspaceRoute,
+    { search: {} },
+    "New Workspace",
+    "新建工作区",
+  ],
+  [
+    "new organization workspace",
+    OrganizationNewWorkspaceRoute,
     { search: {} },
     "New Workspace",
     "新建工作区",

@@ -143,37 +143,54 @@ const jaOrganizations: Record<string, TranslationEntry> = {
   "organizations.newWorkspace": {
     message: "新しいワークスペース",
     description:
-      "Org Workspaces page: the Owner's button that opens the create dialog (Render: + New Workspace)",
-  },
-  "organizations.createTitle": {
-    message: "{organization} に新しいワークスペースを作成",
-    description: "Create org workspace dialog title",
+      "Org Workspaces page: the Owner's link to /organization/<id>/new/workspace (Render: + New Workspace)",
   },
   "organizations.createDescription": {
     message: "あなたが最初の管理者になり、すぐにサービスを作成できます。",
-    description: "Create org workspace dialog description",
+    description: "Create org workspace page description",
   },
   "organizations.fieldName": {
     message: "名前",
     description: "Create workspace / rename organization: the name field label",
   },
+  "organizations.fieldOrganization": {
+    message: "組織",
+    description:
+      "Create org workspace page: the read-only organization field label",
+  },
   "organizations.fieldPrivacy": {
     message: "公開範囲",
-    description: "Create workspace dialog: the privacy choice's legend",
+    description: "Create org workspace page: the privacy choice's legend",
   },
   "organizations.planIncluded": {
     message: "組織のプランに含まれます",
     description:
-      "Create workspace dialog: the new workspace takes the org's plan, no price and no payment step",
+      "Create org workspace page: the new workspace takes the org's plan, no price and no payment step",
   },
   "organizations.planIncludedDetail": {
     message: "{plan} プラン、追加費用なし",
     description:
-      "Create workspace dialog: the org's plan name under 'Included in your organization's plan'",
+      "Create org workspace page: the org's plan name under 'Included in your organization's plan'",
   },
   "organizations.createSubmit": {
     message: "ワークスペースを作成",
-    description: "Create org workspace dialog: submit button (Render's label)",
+    description: "Create org workspace page: submit button (Render's label)",
+  },
+  "organizations.createOwnerOnlyTitle": {
+    message: "オーナーのみがワークスペースを作成できます",
+    description:
+      "Create org workspace page: heading shown to Members and Guests",
+  },
+  "organizations.createOwnerOnlyBody": {
+    message:
+      "この組織にワークスペースを作成するよう組織オーナーに依頼してください。",
+    description:
+      "Create org workspace page: explanation shown to Members and Guests",
+  },
+  "organizations.backToWorkspaces": {
+    message: "ワークスペースに戻る",
+    description:
+      "Create org workspace page: link back to the org Workspaces list",
   },
   "organizations.cancel": {
     message: "キャンセル",

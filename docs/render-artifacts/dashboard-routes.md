@@ -278,7 +278,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/organization/:param/*` | `organization.$` → `/org/$orgId/workspaces` | matched | w3/m705: Render's `/organization/:id/*` route draws Workspaces |
 | `/organization/:param/billing` | `organization.$` → the org's primary workspace's `/billing` | partial | w3/m705: through `/w/<primary>/billing`, which checks the caller is in it; Render's org Billing (a default payment method and billing email for the org's workspaces) is behind `org_default_payment_method`, and bex bills each org workspace on its own payment method, ADR018 § Billing & invoicing: Who sees and manages billing (ADR115 D2) |
 | `/organization/:param/members` | `organization.$` → `/org/$orgId/members` | matched | w3/m705 |
-| `/organization/:param/new/workspace` | `organization.$` → `/org/$orgId/workspaces?new=workspace`, the New Workspace dialog | partial | w3/m705; Render's New Workspace page with the org chosen: `w3/157` |
+| `/organization/:param/new/workspace` | `/organization/$orgId/new/workspace` | matched | `routes/organization.$orgId.new.workspace.tsx` (w3/157): Render's New Workspace page with the organization chosen (Name, Organization, Invite-only / Public, org plan notice per ADR115 D2) |
 | `/organization/:param/settings` | `organization.$` → `/org/$orgId/settings` | matched | w3/m705 |
 | `/password-reset` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
 | `/password-reset-next` | — | n/a | Render's second variant of its sign-in pages (`auth_variant: next`), an experiment beside the classic path's row |

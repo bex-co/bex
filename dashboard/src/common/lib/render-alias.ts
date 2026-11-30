@@ -290,9 +290,11 @@ export function sandboxGroupAliasPath([id, page, child, tab]: string[]):
 /**
  * Render's organization pages, `/organization/<org-id>/…` (w3/m705): bex's
  * `/org/<org-id>/…`, which refuses an org the caller is not in. Workspaces is
- * Render's page for the bare id and any other sub-path; `new/workspace` opens
- * the org's New Workspace dialog. `billing` needs the org's primary workspace
- * and is the route's own. No id names nothing.
+ * Render's page for the bare id and any other sub-path.
+ * `/organization/<org-id>/new/workspace` is served directly by
+ * `routes/organization.$orgId.new.workspace.tsx` (w3/157); any extra sub-path
+ * under `new/workspace` lands there too. `billing` needs the org's primary
+ * workspace and is the route's own. No id names nothing.
  */
 export function organizationAliasPath([id, page, sub]: string[]):
   string | undefined {
@@ -300,7 +302,7 @@ export function organizationAliasPath([id, page, sub]: string[]):
   const base = `/org/${id}`;
   if (page === "members" || page === "settings") return `${base}/${page}`;
   if (page === "new" && sub === "workspace") {
-    return `${base}/workspaces?new=workspace`;
+    return `/organization/${id}/new/workspace`;
   }
   return `${base}/workspaces`;
 }

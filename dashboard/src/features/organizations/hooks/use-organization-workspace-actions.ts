@@ -24,10 +24,10 @@ const ORGANIZATION_WORKSPACE_QUERIES = {
 };
 
 export interface CreateOrganizationWorkspaceResult {
-  /** Resolves true once the workspace exists and the lists are fresh. */
-  create: (name: string, privacy: WorkspacePrivacy) => Promise<boolean>;
+  /** Resolves with the created workspace's id (or null on failure) once the workspace exists and the lists are fresh. */
+  create: (name: string, privacy: WorkspacePrivacy) => Promise<string | null>;
   busy: boolean;
-  /** The refusal to show in the dialog, in the user's words. */
+  /** The refusal to show on the form, in the user's words. */
   refusal: string | null;
   clearRefusal: () => void;
 }
@@ -47,15 +47,22 @@ export function useCreateOrganizationWorkspace(
   const { run, refusal, clearRefusal } = useOrganizationDialogAction();
 
   const create = useCallback(
-    (name: string, privacy: WorkspacePrivacy) =>
-      run(async () => {
+    async (
+      name: string,
+      privacy: WorkspacePrivacy,
+    ): Promise<string | null> => {
+      let createdId: string | null = null;
+      const ok = await run(async () => {
         const { data } = await mutate({
           variables: { organizationId, name, privacy },
         });
+        createdId = data?.createOrganizationWorkspace?.id ?? null;
         return t("organizations.workspaceCreated", {
           workspace: data?.createOrganizationWorkspace?.name ?? name,
         });
-      }, t("organizations.createFailed")),
+      }, t("organizations.createFailed"));
+      return ok ? createdId : null;
+    },
     [run, mutate, organizationId, t],
   );
 

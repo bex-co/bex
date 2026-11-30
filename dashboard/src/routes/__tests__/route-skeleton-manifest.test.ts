@@ -25,7 +25,8 @@ describe("route skeleton manifest (w5/m79)", () => {
     const classified = Object.keys(ROUTE_SKELETON_MANIFEST).sort();
 
     expect(classified).toEqual(generated);
-    // 189: + Render's `/sandbox-group/new` create page (`routes/sandbox-group.new.tsx`, w3/156).
+    // 190: + Render's `/organization/$orgId/new/workspace` create page (`routes/organization.$orgId.new.workspace.tsx`, w3/157).
+    // 189 before it: + Render's `/sandbox-group/new` create page (`routes/sandbox-group.new.tsx`, w3/156).
     // 188 before it: + Render's `/new` service-type chooser (`routes/new.index.tsx`, w3/154).
     // 187 before it: + Render's invoice, usage and pending-invoice view pages
     // (`/i/<id>/view/*`, `/usage/<id>/view/*`, `/pending-invoice/<m>/<y>/view/*`, w3/149).
@@ -62,7 +63,7 @@ describe("route skeleton manifest (w5/m79)", () => {
     // 116 before them: + /build-sources/$buildSourceId detail layout, Builds index,
     // Build Detail, Services, Environment, and Settings routes (w2/m614).
     // 110 before them: + /build-sources and /build-sources/new (w2/m613).
-    expect(classified).toHaveLength(189);
+    expect(classified).toHaveLength(190);
   });
 
   it("points every classification at a real route owner", () => {

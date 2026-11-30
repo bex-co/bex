@@ -141,37 +141,53 @@ const zhOrganizations: Record<string, TranslationEntry> = {
   "organizations.newWorkspace": {
     message: "新建工作区",
     description:
-      "Org Workspaces page: the Owner's button that opens the create dialog (Render: + New Workspace)",
-  },
-  "organizations.createTitle": {
-    message: "在 {organization} 中新建工作区",
-    description: "Create org workspace dialog title",
+      "Org Workspaces page: the Owner's link to /organization/<id>/new/workspace (Render: + New Workspace)",
   },
   "organizations.createDescription": {
     message: "你将成为它的第一位管理员，并可以立即开始创建服务。",
-    description: "Create org workspace dialog description",
+    description: "Create org workspace page description",
   },
   "organizations.fieldName": {
     message: "名称",
     description: "Create workspace / rename organization: the name field label",
   },
+  "organizations.fieldOrganization": {
+    message: "组织",
+    description:
+      "Create org workspace page: the read-only organization field label",
+  },
   "organizations.fieldPrivacy": {
     message: "访问权限",
-    description: "Create workspace dialog: the privacy choice's legend",
+    description: "Create org workspace page: the privacy choice's legend",
   },
   "organizations.planIncluded": {
     message: "已包含在你的组织套餐中",
     description:
-      "Create workspace dialog: the new workspace takes the org's plan, no price and no payment step",
+      "Create org workspace page: the new workspace takes the org's plan, no price and no payment step",
   },
   "organizations.planIncludedDetail": {
     message: "{plan} 套餐，无需额外费用",
     description:
-      "Create workspace dialog: the org's plan name under 'Included in your organization's plan'",
+      "Create org workspace page: the org's plan name under 'Included in your organization's plan'",
   },
   "organizations.createSubmit": {
     message: "创建工作区",
-    description: "Create org workspace dialog: submit button (Render's label)",
+    description: "Create org workspace page: submit button (Render's label)",
+  },
+  "organizations.createOwnerOnlyTitle": {
+    message: "只有所有者可以创建工作区",
+    description:
+      "Create org workspace page: heading shown to Members and Guests",
+  },
+  "organizations.createOwnerOnlyBody": {
+    message: "请组织所有者在此组织中创建工作区。",
+    description:
+      "Create org workspace page: explanation shown to Members and Guests",
+  },
+  "organizations.backToWorkspaces": {
+    message: "返回工作区",
+    description:
+      "Create org workspace page: link back to the org Workspaces list",
   },
   "organizations.cancel": {
     message: "取消",

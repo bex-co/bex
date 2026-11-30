@@ -144,38 +144,55 @@ const esOrganizations: Record<string, TranslationEntry> = {
   "organizations.newWorkspace": {
     message: "Nuevo espacio de trabajo",
     description:
-      "Org Workspaces page: the Owner's button that opens the create dialog (Render: + New Workspace)",
-  },
-  "organizations.createTitle": {
-    message: "Nuevo espacio de trabajo en {organization}",
-    description: "Create org workspace dialog title",
+      "Org Workspaces page: the Owner's link to /organization/<id>/new/workspace (Render: + New Workspace)",
   },
   "organizations.createDescription": {
     message:
       "Serás su primer administrador y podrás empezar a crear servicios de inmediato.",
-    description: "Create org workspace dialog description",
+    description: "Create org workspace page description",
   },
   "organizations.fieldName": {
     message: "Nombre",
     description: "Create workspace / rename organization: the name field label",
   },
+  "organizations.fieldOrganization": {
+    message: "Organización",
+    description:
+      "Create org workspace page: the read-only organization field label",
+  },
   "organizations.fieldPrivacy": {
     message: "Privacidad",
-    description: "Create workspace dialog: the privacy choice's legend",
+    description: "Create org workspace page: the privacy choice's legend",
   },
   "organizations.planIncluded": {
     message: "Incluido en el plan de tu organización",
     description:
-      "Create workspace dialog: the new workspace takes the org's plan, no price and no payment step",
+      "Create org workspace page: the new workspace takes the org's plan, no price and no payment step",
   },
   "organizations.planIncludedDetail": {
     message: "Plan {plan}, sin costo adicional",
     description:
-      "Create workspace dialog: the org's plan name under 'Included in your organization's plan'",
+      "Create org workspace page: the org's plan name under 'Included in your organization's plan'",
   },
   "organizations.createSubmit": {
     message: "Crear espacio de trabajo",
-    description: "Create org workspace dialog: submit button (Render's label)",
+    description: "Create org workspace page: submit button (Render's label)",
+  },
+  "organizations.createOwnerOnlyTitle": {
+    message: "Solo los propietarios pueden crear espacios de trabajo",
+    description:
+      "Create org workspace page: heading shown to Members and Guests",
+  },
+  "organizations.createOwnerOnlyBody": {
+    message:
+      "Pide a un propietario de la organización que cree un espacio de trabajo en esta organización.",
+    description:
+      "Create org workspace page: explanation shown to Members and Guests",
+  },
+  "organizations.backToWorkspaces": {
+    message: "Volver a Espacios de trabajo",
+    description:
+      "Create org workspace page: link back to the org Workspaces list",
   },
   "organizations.cancel": {
     message: "Cancelar",

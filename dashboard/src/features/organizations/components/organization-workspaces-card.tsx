@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { WorkspaceAvatar } from "@/features/avatars/components/avatar";
-import { useNavigate } from "@tanstack/react-router";
-import { Boxes, Globe, Loader2, Lock } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { Boxes, Globe, Loader2, Lock, Plus } from "lucide-react";
 import { Card, CardContent } from "@/common/components/ui/card";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
@@ -22,7 +22,6 @@ import {
   type WorkspacePrivacy,
 } from "@/features/workspaces/types";
 import { useJoinOrganizationWorkspace } from "@/features/organizations/hooks/use-organization-workspace-actions";
-import { CreateOrganizationWorkspaceDialog } from "@/features/organizations/components/create-organization-workspace-dialog";
 import {
   OrganizationWorkspacesCardHeader,
   WORKSPACE_ROW_CLASS,
@@ -120,19 +119,15 @@ function WorkspaceRow({
  * Org → Workspaces (w7/m464): every workspace of the org the caller may see
  * (a Guest sees their one), each with its privacy and the Primary label, and
  * the caller's way in: Open, Join (Public), or Join as admin (Owners). An
- * Owner creates workspaces from the card's header.
+ * Owner links to `/organization/$orgId/new/workspace` from the card's header
+ * (w3/157).
  */
 export function OrganizationWorkspacesCard({
   organization,
   role,
-  createOpen,
-  onCreateOpenChange,
 }: {
   organization: Organization;
   role: OrganizationRole | null;
-  /** The New Workspace dialog's open state, when the URL owns it. */
-  createOpen?: boolean;
-  onCreateOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useTranslations();
   const navigate = useNavigate();
@@ -155,13 +150,15 @@ export function OrganizationWorkspacesCard({
       <OrganizationWorkspacesCardHeader
         action={
           role === "OWNER" ? (
-            <CreateOrganizationWorkspaceDialog
-              organizationId={organization.id}
-              organizationName={organization.name}
-              plan={organization.plan}
-              open={createOpen}
-              onOpenChange={onCreateOpenChange}
-            />
+            <Button asChild size="sm">
+              <Link
+                to="/organization/$orgId/new/workspace"
+                params={{ orgId: organization.id }}
+              >
+                <Plus aria-hidden="true" />
+                {t("organizations.newWorkspace")}
+              </Link>
+            </Button>
           ) : null
         }
       />

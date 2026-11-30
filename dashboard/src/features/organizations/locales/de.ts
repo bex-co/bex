@@ -144,37 +144,54 @@ const deOrganizations: Record<string, TranslationEntry> = {
   "organizations.newWorkspace": {
     message: "Neuer Workspace",
     description:
-      "Org Workspaces page: the Owner's button that opens the create dialog (Render: + New Workspace)",
-  },
-  "organizations.createTitle": {
-    message: "Neuer Workspace in {organization}",
-    description: "Create org workspace dialog title",
+      "Org Workspaces page: the Owner's link to /organization/<id>/new/workspace (Render: + New Workspace)",
   },
   "organizations.createDescription": {
     message: "Du wirst sein erster Admin und kannst sofort Services anlegen.",
-    description: "Create org workspace dialog description",
+    description: "Create org workspace page description",
   },
   "organizations.fieldName": {
     message: "Name",
     description: "Create workspace / rename organization: the name field label",
   },
+  "organizations.fieldOrganization": {
+    message: "Organisation",
+    description:
+      "Create org workspace page: the read-only organization field label",
+  },
   "organizations.fieldPrivacy": {
     message: "Zugang",
-    description: "Create workspace dialog: the privacy choice's legend",
+    description: "Create org workspace page: the privacy choice's legend",
   },
   "organizations.planIncluded": {
     message: "Im Plan deiner Organisation enthalten",
     description:
-      "Create workspace dialog: the new workspace takes the org's plan, no price and no payment step",
+      "Create org workspace page: the new workspace takes the org's plan, no price and no payment step",
   },
   "organizations.planIncludedDetail": {
     message: "Plan {plan}, ohne Aufpreis",
     description:
-      "Create workspace dialog: the org's plan name under 'Included in your organization's plan'",
+      "Create org workspace page: the org's plan name under 'Included in your organization's plan'",
   },
   "organizations.createSubmit": {
     message: "Workspace erstellen",
-    description: "Create org workspace dialog: submit button (Render's label)",
+    description: "Create org workspace page: submit button (Render's label)",
+  },
+  "organizations.createOwnerOnlyTitle": {
+    message: "Nur Inhaber können Workspaces erstellen",
+    description:
+      "Create org workspace page: heading shown to Members and Guests",
+  },
+  "organizations.createOwnerOnlyBody": {
+    message:
+      "Bitte einen Inhaber der Organisation, einen Workspace in dieser Organisation zu erstellen.",
+    description:
+      "Create org workspace page: explanation shown to Members and Guests",
+  },
+  "organizations.backToWorkspaces": {
+    message: "Zurück zu Workspaces",
+    description:
+      "Create org workspace page: link back to the org Workspaces list",
   },
   "organizations.cancel": {
     message: "Abbrechen",

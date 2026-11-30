@@ -55,12 +55,6 @@ vi.mock(
   "@/features/organizations/hooks/use-organization-workspace-actions",
   () => ({
     useJoinOrganizationWorkspace: () => ({ join, joinAsAdmin, joining: null }),
-    useCreateOrganizationWorkspace: () => ({
-      create: vi.fn(),
-      busy: false,
-      refusal: null,
-      clearRefusal: vi.fn(),
-    }),
   }),
 );
 
@@ -123,11 +117,11 @@ describe("OrganizationWorkspacesPage (w7/m464)", () => {
     );
   });
 
-  it("gives an Owner New Workspace, and Join as admin on every workspace they are not in", async () => {
+  it("gives an Owner a New Workspace link to /organization/<id>/new/workspace, and Join as admin on every workspace they are not in", async () => {
     await renderPage(organization("OWNER"));
     expect(
-      screen.getByRole("button", { name: "New Workspace" }),
-    ).toBeInTheDocument();
+      screen.getByRole("link", { name: "New Workspace" }),
+    ).toHaveAttribute("href", "/organization/org-1/new/workspace");
     expect(rowButtons("acme-hq")).toEqual(["Open"]);
     expect(rowButtons("acme-web")).toEqual(["Join", "Join as admin"]);
     expect(rowButtons("acme-ml")).toEqual(["Join as admin"]);
@@ -144,7 +138,7 @@ describe("OrganizationWorkspacesPage (w7/m464)", () => {
 
   it("offers a Member Join on a Public workspace and nothing on an Invite-only one", async () => {
     await renderPage(organization("MEMBER"));
-    expect(screen.queryByRole("button", { name: "New Workspace" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "New Workspace" })).toBeNull();
     expect(rowButtons("acme-web")).toEqual(["Join"]);
     expect(rowButtons("acme-ml")).toEqual([]);
     expect(rowButtons("acme-hq")).toEqual([]);
@@ -168,7 +162,7 @@ describe("OrganizationWorkspacesPage (w7/m464)", () => {
     );
     expect(screen.getAllByRole("row")).toHaveLength(2);
     expect(rowButtons("acme-web")).toEqual(["Open"]);
-    expect(screen.queryByRole("button", { name: "New Workspace" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "New Workspace" })).toBeNull();
 
     const user = userEvent.setup();
     await user.click(
@@ -178,63 +172,37 @@ describe("OrganizationWorkspacesPage (w7/m464)", () => {
     await screen.findByText("overview");
   });
 
-  // w3/m705: the route's `?new=workspace`, where Render's
-  // /organization/<id>/new/workspace lands, opens an Owner's New Workspace
-  // dialog; closing it clears the param.
-  async function renderRouteAt(href: string, org: Organization) {
-    state = ready(org);
+  // w3/157: legacy `/org/<id>/workspaces?new=workspace` redirects to Render's
+  // `/organization/<id>/new/workspace` page, replacing history.
+  it("redirects legacy ?new=workspace to /organization/<id>/new/workspace", async () => {
+    state = ready(organization("OWNER"));
     const rootRoute = createRootRoute();
-    const page = createRoute({
+    const workspaces = createRoute({
       getParentRoute: () => rootRoute,
       path: "/org/$orgId/workspaces",
       validateSearch: OrganizationWorkspacesRoute.options
         .validateSearch as never,
+      beforeLoad: OrganizationWorkspacesRoute.options.beforeLoad as never,
       component: OrganizationWorkspacesRoute.options.component!,
     });
+    const newWorkspace = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/organization/$orgId/new/workspace",
+      component: () => <p>new-org-workspace</p>,
+    });
     const router = createRouter({
-      // The file Route's options are typed for the generated tree, not this one.
-      routeTree: rootRoute.addChildren([page as never]),
-      history: createMemoryHistory({ initialEntries: [href] }),
-      context: { client: {} as never, session: null },
+      routeTree: rootRoute.addChildren([workspaces as never, newWorkspace]),
+      history: createMemoryHistory({
+        initialEntries: ["/org/org-1/workspaces?new=workspace"],
+      }),
+      context: { client: {} as never, session: {} as never },
     });
     render(<RouterProvider router={router} />);
-    // An open dialog hides the page from the accessibility tree.
-    await screen.findByRole("heading", {
-      level: 1,
-      name: "Acme",
-      hidden: true,
-    });
-    return router;
-  }
-
-  it("opens an Owner's New Workspace from ?new=workspace and clears it on close", async () => {
-    const router = await renderRouteAt(
-      "/org/org-1/workspaces?new=workspace",
-      organization("OWNER"),
-    );
-    expect(
-      await screen.findByRole("heading", { name: "New workspace in Acme" }),
-    ).toBeInTheDocument();
-    const user = userEvent.setup();
-    await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(router.state.location.search).not.toHaveProperty("new"),
-    );
-    expect(screen.queryByRole("dialog")).toBeNull();
-
-    await user.click(screen.getByRole("button", { name: "New Workspace" }));
-    await waitFor(() =>
-      expect(router.state.location.search).toMatchObject({ new: "workspace" }),
+    await screen.findByText("new-org-workspace");
+    expect(router.state.location.pathname).toBe(
+      "/organization/org-1/new/workspace",
     );
     expect(router.history.length).toBe(1);
-  });
-
-  it("opens nothing for a Member, who cannot create workspaces", async () => {
-    await renderRouteAt(
-      "/org/org-1/workspaces?new=workspace",
-      organization("MEMBER"),
-    );
-    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("says when the org is not found or the caller is not in it", async () => {

@@ -290,7 +290,7 @@ describe("organizationAliasPath", () => {
     [["org-x"], "/org/org-x/workspaces"],
     [["org-x", "members"], "/org/org-x/members"],
     [["org-x", "settings"], "/org/org-x/settings"],
-    [["org-x", "new", "workspace"], "/org/org-x/workspaces?new=workspace"],
+    [["org-x", "new", "workspace"], "/organization/org-x/new/workspace"],
     [["org-x", "anything", "else"], "/org/org-x/workspaces"],
   ])("maps %j to %s", (parts, landing) => {
     expect(organizationAliasPath(parts)).toBe(landing);

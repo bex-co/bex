@@ -18,7 +18,12 @@ describe("isNavItemActive", () => {
       expect(isNavItemActive(pathname, "/")).toBe(true);
     });
 
-    it.each(["/usage", "/settings", "/new/workspace"])(
+    it.each([
+      "/usage",
+      "/settings",
+      "/new/workspace",
+      "/organization/org-1/new/workspace",
+    ])(
       "is not active on %s",
       (pathname) => {
         expect(isNavItemActive(pathname, "/")).toBe(false);

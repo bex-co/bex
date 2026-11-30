@@ -9,6 +9,7 @@ import {
 import { DeployHistorySkeleton } from "@/features/deploys/components/deploy-history-skeleton";
 import {
   OrganizationMembersRouteSkeleton,
+  OrganizationNewWorkspaceRouteSkeleton,
   OrganizationSettingsRouteSkeleton,
   OrganizationWorkspacesRouteSkeleton,
 } from "@/features/organizations/components/organization-route-skeletons";
@@ -36,6 +37,7 @@ import { Route as KeyValuePlanRoute } from "../keyvalue.$keyValueId.plan";
 import { Route as OrganizationWorkspacesRoute } from "../org.$orgId.workspaces";
 import { Route as OrganizationMembersRoute } from "../org.$orgId.members";
 import { Route as OrganizationSettingsRoute } from "../org.$orgId.settings";
+import { Route as OrganizationNewWorkspaceRoute } from "../organization.$orgId.new.workspace";
 import { Route as SandboxGroupNewRoute } from "../sandbox-group.new";
 import { Route as EnvSandboxGroupNewRoute } from "../project.$projectId_.environment.$environmentId.sandbox-group.new";
 import { Route as SandboxGroupsRoute } from "../sandbox-groups";
@@ -108,6 +110,11 @@ describe("route pending components and code splitting (w3/066)", () => {
       "/org/$orgId/settings",
       OrganizationSettingsRoute,
       OrganizationSettingsRouteSkeleton,
+    ],
+    [
+      "/organization/$orgId/new/workspace",
+      OrganizationNewWorkspaceRoute,
+      OrganizationNewWorkspaceRouteSkeleton,
     ],
     // w2/m533 & w3/156: sandbox groups list & create skeletons live in a skeleton-only module.
     [

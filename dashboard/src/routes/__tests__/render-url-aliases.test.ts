@@ -83,6 +83,7 @@ const LITERALS = [
   "/sandbox-group/new",
   "/env-groups",
   "/env-groups/$groupId",
+  "/organization/$orgId/new/workspace",
   "/project/$projectId/environment/$environmentId/new",
   "/project/$projectId/environment/$environmentId/$serviceTypeSlug/new",
 ];
@@ -158,7 +159,11 @@ describe("Render's resource and create URLs (w3/m705)", () => {
     ["/organization/org-x/settings", "/org/org-x/settings"],
     [
       "/organization/org-x/new/workspace",
-      "/org/org-x/workspaces?new=workspace",
+      "/organization/org-x/new/workspace",
+    ],
+    [
+      "/organization/org-x/new/workspace/extra?a=1",
+      "/organization/org-x/new/workspace?a=1",
     ],
     // Create: Render's `/new` chooser, its slug table on `/<slug>/new`, and
     // `/new/<slug>` read through the same table (w3/m705, w3/154).

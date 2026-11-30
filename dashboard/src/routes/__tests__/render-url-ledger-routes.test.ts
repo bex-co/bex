@@ -124,6 +124,10 @@ describe("Render's dashboard URLs bex serves (dashboard-routes.md)", () => {
     ["/network-access", "/network-access"],
     ["/t/tea-x/settings", "/t/$"],
     ["/organization/org-x/billing", "/organization/$"],
+    [
+      "/organization/org-x/new/workspace",
+      "/organization/$orgId/new/workspace",
+    ],
     ["/sandbox-group/new", "/sandbox-group/new"],
     ["/resource/srv-dddddddddddddddddddd", "/resource/$"],
     ["/build-sources/bds-x/builds", "/build-sources_/$buildSourceId/builds/"],

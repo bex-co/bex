@@ -14,7 +14,6 @@ import {
   OrganizationsDocument,
   WorkspacesDocument,
 } from "@/graphql/definitions";
-import { CreateOrganizationWorkspaceDialog } from "@/features/organizations/components/create-organization-workspace-dialog";
 import { InviteOrganizationMemberDialog } from "@/features/organizations/components/invite-organization-member-dialog";
 import { OrganizationMembersCard } from "@/features/organizations/components/organization-members-card";
 import { useJoinOrganizationWorkspace } from "@/features/organizations/hooks/use-organization-workspace-actions";
@@ -33,101 +32,12 @@ beforeEach(() => {
   vi.mocked(toast.error).mockReset();
 });
 
-const created = (name: string, privacy: string) => ({
-  createOrganizationWorkspace: {
-    __typename: "Workspace",
-    id: "tea-new",
-    name,
-    slug: name,
-    plan: "scale",
-    privacy,
-  },
-});
-
 function sentVariables(
   sent: { name: string; variables: Record<string, unknown> }[],
   name: string,
 ) {
   return sent.filter((op) => op.name === name).map((op) => op.variables);
 }
-
-// w7/m464 t009: an Owner creates a workspace in the org with a name and
-// Render's privacy choice, Invite-only selected; no plan, no price.
-describe("CreateOrganizationWorkspaceDialog", () => {
-  async function open(answer = created("acme-ml", "invite_only")) {
-    const script = scriptedClient({
-      CreateOrganizationWorkspace: () => answer,
-    });
-    const user = userEvent.setup();
-    render(
-      <CreateOrganizationWorkspaceDialog
-        organizationId="org-1"
-        organizationName="Acme"
-        plan="scale"
-      />,
-      { wrapper: script.wrapper },
-    );
-    await user.click(screen.getByRole("button", { name: "New Workspace" }));
-    return { user, sent: script.sent };
-  }
-
-  it("selects Invite-only and names the org's plan instead of a price", async () => {
-    await open();
-    expect(
-      screen.getByRole("heading", { name: "New workspace in Acme" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /^Invite-only/ })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    expect(screen.getByRole("radio", { name: /^Public/ })).toHaveAttribute(
-      "aria-checked",
-      "false",
-    );
-    const plan = screen.getByTestId("organization-plan-included");
-    expect(plan).toHaveTextContent("Included in your organization's plan");
-    expect(plan).toHaveTextContent("Scale plan, at no additional cost");
-    expect(screen.getByRole("dialog")).not.toHaveTextContent("$");
-  });
-
-  it("creates an Invite-only workspace by default", async () => {
-    const { user, sent } = await open();
-    await user.type(screen.getByLabelText("Name"), "  acme-ml ");
-    await user.click(screen.getByRole("button", { name: "Create Workspace" }));
-
-    await waitFor(() =>
-      expect(sentVariables(sent, "CreateOrganizationWorkspace")).toEqual([
-        { organizationId: "org-1", name: "acme-ml", privacy: "invite_only" },
-      ]),
-    );
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith("Created acme-ml."),
-    );
-  });
-
-  it("creates a Public workspace when Public is chosen", async () => {
-    const { user, sent } = await open(created("acme-web", "public"));
-    await user.type(screen.getByLabelText("Name"), "acme-web");
-    await user.click(screen.getByRole("radio", { name: /^Public/ }));
-    await user.click(screen.getByRole("button", { name: "Create Workspace" }));
-
-    await waitFor(() =>
-      expect(sentVariables(sent, "CreateOrganizationWorkspace")).toEqual([
-        { organizationId: "org-1", name: "acme-web", privacy: "public" },
-      ]),
-    );
-  });
-
-  it("shows bex-api's refusal in the user's words", async () => {
-    const { user } = await open(refusal("FORBIDDEN") as never);
-    await user.type(screen.getByLabelText("Name"), "acme-ml");
-    await user.click(screen.getByRole("button", { name: "Create Workspace" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "You don't have permission to do that in this organization.",
-    );
-  });
-});
 
 // w7/m464 t010: an Owner invites someone to the org as Member or Owner.
 describe("InviteOrganizationMemberDialog", () => {

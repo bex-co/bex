@@ -86,6 +86,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "org.$orgId.members.tsx",
     "org.$orgId.settings.tsx",
     "org.$orgId.workspaces.tsx",
+    "organization.$orgId.new.workspace.tsx",
     "pending-invoice.$month.$year.view.$.tsx",
     "project.$projectId.environment.$environmentId.settings.tsx",
     "project.$projectId_.environment.$environmentId.$serviceTypeSlug.new.tsx",

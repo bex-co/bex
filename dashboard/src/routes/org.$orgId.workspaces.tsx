@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { translatedTitleHead } from "@/common/lib/document-head";
 import { loadOrganizationRoute } from "@/features/organizations/lib/organization-route-loader";
@@ -9,31 +9,27 @@ export const Route = createFileRoute("/org/$orgId/workspaces")({
   staticData: { chrome: true },
   component: OrganizationWorkspacesRoute,
   pendingComponent: OrganizationWorkspacesRouteSkeleton,
-  beforeLoad: requireAuth(),
-  loader: (match) => loadOrganizationRoute(match, "workspaces"),
-  // `?new=workspace` opens an Owner's New Workspace dialog: the URL owns it,
-  // so Render's `/organization/<id>/new/workspace` lands in it (w3/m705).
+  // Legacy `?new=workspace` (before w3/157's full page) redirects to Render's
+  // `/organization/<id>/new/workspace`.
   validateSearch: (search: Record<string, unknown>): { new?: "workspace" } => ({
     new: search.new === "workspace" ? "workspace" : undefined,
   }),
+  beforeLoad: (args) => {
+    if (args.search.new === "workspace") {
+      throw redirect({
+        to: "/organization/$orgId/new/workspace",
+        params: { orgId: args.params.orgId },
+        replace: true,
+      });
+    }
+    requireAuth()(args);
+  },
+  loader: (match) => loadOrganizationRoute(match, "workspaces"),
   head: ({ match }) =>
     translatedTitleHead("organizations.workspacesTitle", match),
 });
 
 function OrganizationWorkspacesRoute() {
   const { orgId } = Route.useParams();
-  const { new: newParam } = Route.useSearch();
-  const navigate = Route.useNavigate();
-  return (
-    <OrganizationWorkspacesPage
-      organizationId={orgId}
-      createOpen={newParam === "workspace"}
-      onCreateOpenChange={(open) =>
-        void navigate({
-          search: open ? { new: "workspace" } : {},
-          replace: true,
-        })
-      }
-    />
-  );
+  return <OrganizationWorkspacesPage organizationId={orgId} />;
 }

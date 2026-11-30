@@ -152,14 +152,21 @@ function visibleLabel(element: Element): string {
  */
 function actionLabels(root: Element | null | undefined): string[] {
   if (!root) return [];
-  const reserved = [
-    // ReservedButton's box (a ReservedBadge's carries the Badge's data-slot).
+  const nodes = [
     ...root.querySelectorAll(
-      "span.relative.inline-flex.shrink-0 > span.invisible:not([data-slot])",
+      // ReservedButton's box (a ReservedBadge's carries the Badge's data-slot)
+      // or a ready button/link-button, sorted in document order.
+      "span.relative.inline-flex.shrink-0 > span.invisible:not([data-slot]), button:not([role=switch]), a[data-slot=button]",
     ),
   ];
-  const buttons = [...root.querySelectorAll("button:not([role=switch])")];
-  return [...reserved, ...buttons].map(visibleLabel);
+  nodes.sort((a, b) =>
+    a === b
+      ? 0
+      : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+        ? -1
+        : 1,
+  );
+  return nodes.map(visibleLabel);
 }
 
 /**
