@@ -238,7 +238,7 @@ func (r *blueprintActionResolver) liveEnvGroupName(name string) string {
 	return name
 }
 
-func (r *blueprintActionResolver) ResolveBlueprintResource(_ context.Context, kind BlueprintResourceKind, name string) (BlueprintCurrentResource, bool, error) {
+func (r *blueprintActionResolver) ResolveBlueprintResource(ctx context.Context, kind BlueprintResourceKind, name string) (BlueprintCurrentResource, bool, error) {
 	switch kind {
 	case BlueprintResourceService:
 		app, ok := r.services[name]
@@ -266,6 +266,16 @@ func (r *blueprintActionResolver) ResolveBlueprintResource(_ context.Context, ki
 		groupID, ok := r.envGroups[name]
 		return BlueprintCurrentResource{ID: groupID}, ok, nil
 	case BlueprintResourceBuildSource:
+		if r.buildSources == nil && r.snap != nil {
+			// A manifest that drops its last buildSources entry skips eager
+			// loading above; load on demand when a claimed build source needs
+			// resolving for detach planning or sync recording.
+			bs, err := r.snap.buildSources(ctx)
+			if err != nil {
+				return BlueprintCurrentResource{}, false, err
+			}
+			r.buildSources = bs
+		}
 		carrier, ok := r.buildSources[name]
 		if !ok {
 			return BlueprintCurrentResource{}, false, nil
