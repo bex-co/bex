@@ -64,6 +64,7 @@ jobs:
             /lego/operator/internal/publish/**
             /lego/operator/internal/registry/**
             /lego/types/deploybudgets/**
+            /lego/types/imageplatform/**
             /lego/types/k8sname/**
             /lego/types/netutil/**
             /lego/types/renderlog/**
@@ -166,6 +167,7 @@ jobs:
             /lego/operator/internal/publish/**
             /lego/operator/internal/registry/**
             /lego/types/deploybudgets/**
+            /lego/types/imageplatform/**
             /lego/types/k8sname/**
             /lego/types/netutil/**
             /lego/types/renderlog/**
@@ -340,6 +342,7 @@ jobs:
             /lego/operator/internal/publish/**
             /lego/operator/internal/registry/**
             /lego/types/deploybudgets/**
+            /lego/types/imageplatform/**
             /lego/types/k8sname/**
             /lego/types/netutil/**
             /lego/types/renderlog/**
