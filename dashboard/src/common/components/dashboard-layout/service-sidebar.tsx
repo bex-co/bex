@@ -1,7 +1,10 @@
 import { useRouterState } from "@tanstack/react-router";
 import { serviceNavGroups } from "@/features/services/components/service-nav";
 import { deriveServiceType } from "@/features/services/lib/service-type";
-import { useServiceBase } from "@/features/services/lib/service-base";
+import {
+  useServiceBase,
+  type ServiceBase,
+} from "@/features/services/lib/service-base";
 import { useServer } from "@/features/services/hooks/use-server";
 import {
   useCachedServiceName,
@@ -32,7 +35,13 @@ export interface ServiceSidebarProps {
  */
 export function ServiceSidebar({ serviceId }: ServiceSidebarProps) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const base = useServiceBase();
+  // ServiceSidebar mounts inside the root DashboardLayout, above
+  // ServiceDetailLayout's ServiceBaseProvider, so keep a /static/* route on
+  // its canonical base instead of bouncing every tab click through /services.
+  const contextBase = useServiceBase();
+  const base: ServiceBase = pathname.startsWith("/static/")
+    ? "/static"
+    : contextBase;
   const { service, loading } = useServer(serviceId, { poll: false });
   // An id the caller can't see gets no service nav — the shell renders its
   // not-found state, and a sidebar of dead links would contradict it. While

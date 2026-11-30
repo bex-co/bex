@@ -44,17 +44,23 @@ vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
 
 function renderAt(pathname: string) {
   const rootRoute = createRootRoute();
+  const sidebar = () => (
+    <SidebarProvider>
+      <ServiceSidebar serviceId="srv-1" />
+    </SidebarProvider>
+  );
   const serviceRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/services/$serviceId/$",
-    component: () => (
-      <SidebarProvider>
-        <ServiceSidebar serviceId="srv-1" />
-      </SidebarProvider>
-    ),
+    component: sidebar,
+  });
+  const staticRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/static/$serviceId/$",
+    component: sidebar,
   });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([serviceRoute]),
+    routeTree: rootRoute.addChildren([serviceRoute, staticRoute]),
     history: createMemoryHistory({ initialEntries: [pathname] }),
     context: { client: {} as never, session: null },
   });
@@ -325,6 +331,22 @@ describe("ServiceSidebar (w1/m45 — Render's resource-scoped service nav)", () 
       "Redirects/Rewrites",
       "Headers",
     ]);
+  });
+
+  it("keeps static-site links under /static when rendered on a /static route", async () => {
+    serverState.service = {
+      id: "srv-1",
+      name: "docs-site",
+      type: "static_site",
+    } as ServiceView;
+    renderAt("/static/srv-1/events");
+
+    expect(
+      await screen.findByRole("link", { name: "Settings" }),
+    ).toHaveAttribute("href", "/static/srv-1/settings");
+    expect(
+      screen.getByRole("link", { name: "Redirects/Rewrites" }),
+    ).toHaveAttribute("href", "/static/srv-1/redirects");
   });
 });
 

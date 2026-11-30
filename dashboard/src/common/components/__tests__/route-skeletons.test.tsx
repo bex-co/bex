@@ -266,11 +266,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
       ],
     ],
     // A Key Value instance's standalone plan chooser (w3/127).
-    [
-      <KeyValuePlanSkeleton key="keyvalue-plan" />,
-      "keyvalue-plan",
-      ["plan"],
-    ],
+    [<KeyValuePlanSkeleton key="keyvalue-plan" />, "keyvalue-plan", ["plan"]],
     // A Blueprint's pages (w3/m677), as the manifest lists them.
     [
       <BlueprintResourcesSkeleton key="blueprint-resources" />,
@@ -400,19 +396,14 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     expect(fields?.children).toHaveLength(2);
     expect(fields?.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(4);
     expect(fields?.querySelector(".h-9")).toBeNull();
-    for (const field of fields?.children ?? []) {
-      expect(field.firstElementChild).toHaveClass("h-5");
-    }
     const heading = source?.querySelector('[data-slot="card-header"]');
-    // Edit sits in the header's action slot, as on the loaded card.
+    // Edit sits in the header's action slot as a touch-responsive ReservedButton.
     expect(
-      heading?.querySelector(
-        '[data-slot="card-action"] [data-slot="skeleton"]',
-      ),
-    ).toHaveClass("h-8", "w-14");
-    expect(heading?.querySelector(".space-y-1\\.5")?.children[0]).toHaveClass(
-      "h-4",
-    );
+      heading?.querySelector('[data-slot="card-action"] .invisible'),
+    ).toHaveClass("h-8", "max-lg:h-11", "pointer-coarse:h-11");
+    expect(
+      heading?.querySelector('[data-slot="card-title"] .invisible'),
+    ).toHaveTextContent("Source");
     const description = heading?.querySelector(
       '[data-slot="card-description"]',
     );
@@ -481,20 +472,23 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
         '[data-skeleton-region="build"] > [data-slot="card"]',
       );
       return {
-        className: card?.className ?? "",
-        rows:
-          card?.querySelector('[data-slot="card-content"]')?.children.length ??
-          0,
+        text: card?.textContent ?? "",
+        editableRows:
+          card?.querySelectorAll('[data-skeleton-row="editable-field"]')
+            .length ?? 0,
       };
     };
     const docker = buildCard("docker");
-    expect(docker.className).toContain("h-[1042px]");
-    expect(docker.className).toContain("sm:h-[794px]");
-    expect(docker.rows).toBe(8);
+    expect(docker.text).toContain("Dockerfile Path");
+    expect(docker.text).toContain("Docker Build Context Directory");
+    expect(docker.text).not.toContain("Build Command");
+    expect(docker.editableRows).toBe(3);
+
     const native = buildCard("node");
-    expect(native.className).toContain("h-[920px]");
-    expect(native.className).toContain("sm:h-[680px]");
-    expect(native.rows).toBe(7);
+    expect(native.text).toContain("Build Command");
+    expect(native.text).not.toContain("Dockerfile Path");
+    expect(native.text).not.toContain("Docker Build Context Directory");
+    expect(native.editableRows).toBe(2);
   });
 
   // w3/067: each Account Settings section is its real heading over the frames
@@ -1297,56 +1291,6 @@ describe("database recovery pending frame (w3/121)", () => {
 
 // The Runtime and Edge Caching cards reserve the heights measured in Chromium
 // at 390/640/768/1024/1280/1440 (en), one per breakpoint where the ready card
-// changes: the md sidebar narrows the card at 768, and from lg its controls
-// drop to their desktop height (w3/104).
-describe("service settings card heights per breakpoint", () => {
-  function regionCard(
-    plan: string | null,
-    region: "runtime" | "edge-caching",
-  ): Element | null {
-    const { container } = render(
-      <ServiceSettingsSkeleton
-        service={{
-          type: "web_service",
-          repo: "https://github.com/example/app",
-          runtime: "node",
-          plan,
-        }}
-      />,
-    );
-    return container.querySelector(
-      `[data-skeleton-region="${region}"] [data-slot="card"]`,
-    );
-  }
-
-  it("sizes the Runtime card at every breakpoint", () => {
-    expect(regionCard("starter", "runtime")).toHaveClass(
-      "h-[318px]",
-      "sm:h-[222px]",
-      "md:h-[242px]",
-      "lg:h-[210px]",
-    );
-  });
-
-  it.each([
-    ["starter", "h-[532px]"],
-    ["free", "h-[552px]"],
-  ])(
-    "sizes a %s plan's Edge Caching card at every breakpoint",
-    (plan, base) => {
-      const card = regionCard(plan, "edge-caching");
-      expect(card).toHaveClass(
-        base,
-        "sm:h-[468px]",
-        "md:h-[500px]",
-        "lg:h-[436px]",
-      );
-      // No wider override: at 1440 the card is lg's 436px.
-      expect(card?.className).not.toContain("min-[90rem]");
-    },
-  );
-});
-
 type SettingsService = ComponentProps<
   typeof ServiceSettingsSkeleton
 >["service"];
@@ -1376,455 +1320,218 @@ const dockerSource = {
   builder: "dockerfile",
 };
 
-// w3/104: the heights the ready cards measured in Chromium at 390 and 1440
-// for each service shape whose cards differ, so a shape cannot fall back to
-// another shape's card.
-describe("service settings card heights per service shape", () => {
-  it.each([
-    [
-      "a running web service",
-      { type: "web_service" },
-      "h-[202px]",
-      "sm:h-[154px]",
-    ],
-    [
-      "a running static site",
-      { type: "static_site" },
-      "h-[202px]",
-      "sm:h-[154px]",
-    ],
-    // A cron job's suspend copy runs a line longer at desktop than a worker's.
-    ["a running cron job", { type: "cron_job" }, "h-[182px]", "sm:h-[154px]"],
-    [
-      "a running worker",
-      { type: "background_worker" },
-      "h-[182px]",
-      "sm:h-[134px]",
-    ],
-    [
-      "a running private service",
-      { type: "private_service" },
-      "h-[182px]",
-      "sm:h-[134px]",
-    ],
-    [
-      "a suspended web service",
-      { type: "web_service", suspended: true },
-      "h-[162px]",
-      "sm:h-[134px]",
-    ],
-    [
-      "a suspended cron job",
-      { type: "cron_job", suspended: true },
-      "h-[142px]",
-      "sm:h-[134px]",
-    ],
-  ])("sizes %s's Suspend card", (_, shape, narrow, wide) => {
-    expect(settingsCard({ ...imageSource, ...shape }, "suspend")).toHaveClass(
-      narrow,
-      wide,
-    );
-  });
-
-  it("sizes an image source's card below a repo's on a phone", () => {
-    expect(
-      settingsCard({ type: "web_service", ...imageSource }, "source"),
-    ).toHaveClass("h-[168px]", "sm:h-[148px]");
-    expect(
-      settingsCard({ type: "web_service", ...nativeSource }, "source"),
-    ).toHaveClass("h-[228px]", "sm:h-[148px]");
-  });
-
-  it.each([
-    ["starter", undefined, "h-[682px]", "sm:h-[530px]"],
-    // A free plan says Pre-Deploy needs a paid plan, unless one is set.
-    ["free", undefined, "h-[730px]", "sm:h-[558px]"],
-    ["free", "npm run migrate", "h-[682px]", "sm:h-[530px]"],
-  ])(
-    "sizes a %s image service's Deploy card (pre-deploy %s)",
-    (plan, preDeployCommand, narrow, wide) => {
-      expect(
-        settingsCard(
-          { type: "web_service", ...imageSource, plan, preDeployCommand },
-          "deploy",
-        ),
-      ).toHaveClass(narrow, wide);
-    },
-  );
-
-  it.each([
-    ["native", nativeSource, "starter", "h-[820px]", "sm:h-[642px]"],
-    ["native", nativeSource, "free", "h-[868px]", "sm:h-[670px]"],
-    ["Dockerfile", dockerSource, "starter", "h-[822px]", "sm:h-[644px]"],
-    ["Dockerfile", dockerSource, "free", "h-[870px]", "sm:h-[672px]"],
-  ])(
-    "sizes a %s build's Deploy card on a %s plan",
-    (_, source, plan, narrow, wide) => {
-      expect(
-        settingsCard({ type: "web_service", ...source, plan }, "build", 1),
-      ).toHaveClass(narrow, wide);
-    },
-  );
-
-  it.each([
-    ["native", nativeSource, "h-[382px]", "sm:h-[326px]"],
-    ["Dockerfile", dockerSource, "h-[384px]", "sm:h-[328px]"],
-    ["image", imageSource, "h-[384px]", "sm:h-[328px]"],
-  ])("sizes a %s cron job's Deploy card", (_, source, narrow, wide) => {
-    expect(settingsCard({ type: "cron_job", ...source }, "deploy")).toHaveClass(
-      narrow,
-      wide,
-    );
-  });
-
-  it("sizes a cron job's lone Build card, the same for every build", () => {
-    for (const source of [nativeSource, dockerSource]) {
-      expect(
-        settingsCard({ type: "cron_job", ...source }, "build"),
-      ).toHaveClass("h-[898px]", "sm:h-[680px]");
-    }
-  });
-});
-
-// w3/123: from lg a coarse pointer keeps the touch region's 44px controls, and
-// a card whose hint wraps a line more in the narrower desktop column (720px at
-// 1024, 696px at 1280) steps up below the width it wraps at. Measured in
-// Chromium with and without `hasTouch` at 1024, 1280 and 1440 for the shapes
-// w3/104 measured: every pending card then equals its ready card.
-describe("service settings card heights with a coarse pointer", () => {
+// w3/175: every Settings section card is drawn structurally with ReservedText
+// and touch-responsive controls instead of fixed pixel heights, so cards track
+// every hint wrap continuously from 640 to 1460 px (and 390 px) with either
+// pointer and in every locale.
+describe("service settings structural card skeletons (w3/175)", () => {
   const web = { type: "web_service", plan: "starter", ...nativeSource };
   const staticSite = { type: "static_site", ...nativeSource };
 
-  it.each<[string, SettingsService, string, number, string[]]>([
-    // General: each row's control, and Region's hint below a 738px column.
-    [
-      "a web service's General",
-      web,
-      "general",
-      0,
-      ["sm:h-[434px]", "lg:pointer-coarse:h-[450px]"],
-    ],
-    [
-      "a web service's General with a region",
-      { ...web, region: "fsn1" },
-      "general",
-      0,
-      [
-        "sm:h-[546px]",
-        "lg:pointer-coarse:h-[570px]",
-        "lg:@max-[738px]:h-[566px]",
-        "lg:@max-[738px]:pointer-coarse:h-[590px]",
-      ],
-    ],
-    [
-      "a free web service's General",
-      { ...web, plan: "free" },
-      "general",
-      0,
-      ["sm:h-[474px]", "lg:pointer-coarse:h-[490px]"],
-    ],
-    [
-      "a free web service's General with a region",
-      { ...web, plan: "free", region: "fsn1" },
-      "general",
-      0,
-      [
-        "sm:h-[586px]",
-        "lg:pointer-coarse:h-[610px]",
-        "lg:@max-[738px]:h-[606px]",
-        "lg:@max-[738px]:pointer-coarse:h-[630px]",
-      ],
-    ],
-    [
-      "a worker's General",
-      { type: "background_worker", ...imageSource },
-      "general",
-      0,
-      ["sm:h-[366px]", "lg:pointer-coarse:h-[382px]"],
-    ],
-    [
-      "a worker's General with a region",
-      { type: "background_worker", ...nativeSource, region: "fsn1" },
-      "general",
-      0,
-      [
-        "sm:h-[478px]",
-        "lg:pointer-coarse:h-[502px]",
-        "lg:@max-[738px]:h-[498px]",
-        "lg:@max-[738px]:pointer-coarse:h-[522px]",
-      ],
-    ],
-    [
-      "a cron job's General",
-      { type: "cron_job", ...imageSource },
-      "general",
-      0,
-      ["sm:h-[186px]", "lg:pointer-coarse:h-[194px]"],
-    ],
-    [
-      "a cron job's General with a region",
-      { type: "cron_job", ...imageSource, region: "fsn1" },
-      "general",
-      0,
-      [
-        "sm:h-[298px]",
-        "lg:pointer-coarse:h-[314px]",
-        "lg:@max-[738px]:h-[318px]",
-        "lg:@max-[738px]:pointer-coarse:h-[334px]",
-      ],
-    ],
-    [
-      "a static site's General",
-      staticSite,
-      "general",
-      0,
-      ["sm:h-[186px]", "lg:pointer-coarse:h-[194px]"],
-    ],
-    // Deploy and Build, with each Build card's Root Directory hint below a
-    // 750px column.
-    [
-      "an image service's Deploy",
-      { type: "web_service", plan: "starter", ...imageSource },
-      "deploy",
-      0,
-      ["sm:h-[530px]", "lg:pointer-coarse:h-[562px]"],
-    ],
-    [
-      "a free image service's Deploy",
-      { type: "web_service", plan: "free", ...imageSource },
-      "deploy",
-      0,
-      ["sm:h-[558px]", "lg:pointer-coarse:h-[590px]"],
-    ],
-    [
-      "a native cron job's Deploy",
-      { type: "cron_job", ...nativeSource },
-      "deploy",
-      0,
-      ["sm:h-[326px]", "lg:pointer-coarse:h-[342px]"],
-    ],
-    [
-      "an image cron job's Deploy",
-      { type: "cron_job", ...imageSource },
-      "deploy",
-      0,
-      ["sm:h-[328px]", "lg:pointer-coarse:h-[344px]"],
-    ],
-    [
-      "a cron job's Build",
-      { type: "cron_job", ...dockerSource },
-      "build",
-      0,
-      [
-        "sm:h-[680px]",
-        "lg:pointer-coarse:h-[726px]",
-        "lg:@max-[750px]:h-[700px]",
-        "lg:@max-[750px]:pointer-coarse:h-[746px]",
-      ],
-    ],
-    [
-      "a native build's Build",
-      web,
-      "build",
-      0,
-      [
-        "sm:h-[680px]",
-        "lg:pointer-coarse:h-[728px]",
-        "lg:@max-[750px]:h-[700px]",
-        "lg:@max-[750px]:pointer-coarse:h-[748px]",
-      ],
-    ],
-    [
-      "a native build's Deploy",
-      web,
-      "build",
-      1,
-      ["sm:h-[642px]", "lg:pointer-coarse:h-[680px]"],
-    ],
-    [
-      "a free native build's Deploy",
-      { ...web, plan: "free" },
-      "build",
-      1,
-      ["sm:h-[670px]", "lg:pointer-coarse:h-[708px]"],
-    ],
-    [
-      "a Dockerfile build's Build",
-      { ...web, ...dockerSource },
-      "build",
-      0,
-      [
-        "sm:h-[794px]",
-        "lg:pointer-coarse:h-[850px]",
-        "lg:@max-[750px]:h-[814px]",
-        "lg:@max-[750px]:pointer-coarse:h-[870px]",
-      ],
-    ],
-    [
-      "a Dockerfile build's Deploy",
-      { ...web, ...dockerSource },
-      "build",
-      1,
-      ["sm:h-[644px]", "lg:pointer-coarse:h-[682px]"],
-    ],
-    [
-      "a free Dockerfile build's Deploy",
-      { ...web, ...dockerSource, plan: "free" },
-      "build",
-      1,
-      ["sm:h-[672px]", "lg:pointer-coarse:h-[710px]"],
-    ],
-    [
-      "a static site's Deploy",
-      staticSite,
-      "build",
-      1,
-      ["sm:h-[416px]", "lg:pointer-coarse:h-[438px]"],
-    ],
-    [
-      "a static site's publish directory card",
-      staticSite,
-      "static-site",
-      0,
-      [
-        "sm:h-[238px]",
-        "lg:pointer-coarse:h-[246px]",
-        "lg:@max-[722px]:h-[258px]",
-        "lg:@max-[722px]:pointer-coarse:h-[266px]",
-      ],
-    ],
-    [
-      "Runtime",
-      web,
-      "runtime",
-      0,
-      ["lg:h-[210px]", "lg:pointer-coarse:h-[222px]"],
-    ],
-    [
-      "the Registry credential",
-      { type: "background_worker", ...imageSource },
-      "registry-credential",
-      0,
-      ["sm:h-[256px]", "lg:pointer-coarse:h-[272px]"],
-    ],
-    [
-      "Notifications",
-      web,
-      "notifications",
-      0,
-      ["sm:h-[208px]", "lg:pointer-coarse:h-[214px]"],
-    ],
-    ["Port", web, "port", 0, ["sm:h-[226px]", "lg:pointer-coarse:h-[234px]"]],
-    [
-      "Health Checks",
-      web,
-      "health-checks",
-      0,
-      ["sm:h-[246px]", "lg:pointer-coarse:h-[254px]"],
-    ],
-    [
-      "Edge Caching",
-      web,
-      "edge-caching",
-      0,
-      ["lg:h-[436px]", "lg:pointer-coarse:h-[448px]"],
-    ],
-    [
-      "Maintenance",
-      web,
-      "maintenance",
-      0,
-      ["sm:h-[286px]", "lg:pointer-coarse:h-[294px]"],
-    ],
-    [
-      "a cron job's Deploy Hook",
-      { type: "cron_job", ...imageSource },
-      "deploy-hook",
-      0,
-      ["sm:h-[222px]", "lg:pointer-coarse:h-[238px]"],
-    ],
-    // Suspend and Danger Zone: their button.
-    [
-      "a running web service's Suspend",
-      web,
-      "suspend",
-      0,
-      ["sm:h-[154px]", "lg:pointer-coarse:h-[162px]"],
-    ],
-    [
-      "a running cron job's Suspend",
-      { type: "cron_job", ...imageSource },
-      "suspend",
-      0,
-      ["sm:h-[154px]", "lg:pointer-coarse:h-[162px]"],
-    ],
-    [
-      "a running worker's Suspend",
-      { type: "background_worker", ...imageSource },
-      "suspend",
-      0,
-      ["sm:h-[134px]", "lg:pointer-coarse:h-[142px]"],
-    ],
-    [
-      "a suspended web service's Suspend",
-      { ...web, suspended: true },
-      "suspend",
-      0,
-      ["sm:h-[134px]", "lg:pointer-coarse:h-[142px]"],
-    ],
-    [
-      "a suspended cron job's Suspend",
-      { type: "cron_job", ...imageSource, suspended: true },
-      "suspend",
-      0,
-      ["sm:h-[134px]", "lg:pointer-coarse:h-[142px]"],
-    ],
-    [
-      "the Danger Zone",
-      web,
-      "danger-zone",
-      0,
-      ["sm:h-[134px]", "lg:pointer-coarse:h-[142px]"],
-    ],
-  ])(
-    "reserves the touch height of %s",
-    (_, service, region, index, classes) => {
-      expect(settingsCard(service, region, index)).toHaveClass(...classes);
-    },
-  );
-
-  it("leaves the Domains card's height alone: nothing in it grows", () => {
-    expect(settingsCard(web, "domains")?.className).not.toContain(
-      "pointer-coarse:",
-    );
-  });
-
-  // A phone with a coarse pointer already has the touch-size controls in its
-  // own height, and a desktop column is only narrower from lg: an ungated
-  // coarse or column step would override the phone's height.
   it.each<[string, SettingsService]>([
-    ["web service", { ...web, region: "fsn1" }],
+    ["native web service", { ...web, region: "fsn1" }],
+    ["free native web service", { ...web, plan: "free", region: "fsn1" }],
     ["Dockerfile web service", { ...web, ...dockerSource, plan: "free" }],
     [
       "image web service",
       { type: "web_service", plan: "free", ...imageSource },
     ],
+    ["private service", { type: "private_service", ...nativeSource }],
     ["worker", { type: "background_worker", ...imageSource, region: "fsn1" }],
-    ["cron job", { type: "cron_job", ...dockerSource, region: "fsn1" }],
+    ["native cron job", { type: "cron_job", ...nativeSource, region: "fsn1" }],
+    ["image cron job", { type: "cron_job", ...imageSource, region: "fsn1" }],
     ["static site", staticSite],
-  ])("gates every coarse and column step of a %s at lg", (_, service) => {
+  ])("draws every card of a %s without fixed pixel heights", (_, service) => {
     const { container } = render(<ServiceSettingsSkeleton service={service} />);
-    const steps = [
+    const cards = [
       ...container.querySelectorAll(
         '[data-skeleton-region] > [data-slot="card"]',
       ),
-    ].flatMap((card) =>
-      [...card.classList].filter(
-        (name) => name.includes("pointer-coarse:") || name.includes("@max-"),
-      ),
+    ];
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) {
+      expect(card.className).not.toMatch(/\bh-\[\d+px\]/);
+      expect(card.className).not.toContain("@max-");
+    }
+  });
+
+  it("reserves General rows for each service shape: Region, Compute Plan, Idle timeout and Max Shutdown Delay", () => {
+    const paidWeb = settingsCard(
+      { ...web, id: "srv-1234567890abcdefghij", region: "fsn1" },
+      "general",
     );
-    expect(steps.length).toBeGreaterThan(0);
-    for (const step of steps) expect(step).toMatch(/^lg:/);
+    expect(paidWeb?.textContent).toContain("srv-1234567890abcdefghij");
+    expect(paidWeb?.textContent).toContain("Region");
+    expect(paidWeb?.textContent).toContain("Compute Plan");
+    expect(paidWeb?.textContent).toContain(
+      "Paid services stay always-on and never sleep.",
+    );
+    expect(paidWeb?.textContent).toContain("Max shutdown delay");
+
+    const freeWeb = settingsCard({ ...web, plan: "free" }, "general");
+    expect(freeWeb?.textContent).not.toContain("Region");
+    expect(freeWeb?.textContent).toContain("Idle timeout");
+    expect(freeWeb?.textContent).toContain("Platform default");
+
+    const cron = settingsCard(
+      { type: "cron_job", ...imageSource, region: "fsn1" },
+      "general",
+    );
+    expect(cron?.textContent).toContain("Region");
+    expect(cron?.textContent).not.toContain("Compute Plan");
+    expect(cron?.textContent).not.toContain("Max shutdown delay");
+
+    const staticCard = settingsCard(
+      { ...staticSite, region: "fsn1" },
+      "general",
+    );
+    expect(staticCard?.textContent).not.toContain("Region");
+    expect(staticCard?.textContent).not.toContain("Compute Plan");
+  });
+
+  it.each([
+    [
+      "a running web service",
+      { type: "web_service" },
+      "Suspend Service",
+      "stop it from serving traffic",
+    ],
+    [
+      "a running static site",
+      { type: "static_site" },
+      "Suspend Service",
+      "stop it from serving traffic",
+    ],
+    [
+      "a running cron job",
+      { type: "cron_job" },
+      "Suspend Service",
+      "An active run continues",
+    ],
+    [
+      "a running worker",
+      { type: "background_worker" },
+      "Suspend Service",
+      "stop it from running",
+    ],
+    [
+      "a suspended web service",
+      { type: "web_service", suspended: true },
+      "Resume Service",
+      "start serving traffic again",
+    ],
+    [
+      "a suspended cron job",
+      { type: "cron_job", suspended: true },
+      "Resume Service",
+      "resumes scheduled runs",
+    ],
+  ])(
+    "reserves the ready Suspend copy and touch button for %s",
+    (_, shape, title, descriptionFragment) => {
+      const card = settingsCard({ ...imageSource, ...shape }, "suspend");
+      expect(card?.textContent).toContain(title);
+      expect(card?.textContent).toContain(descriptionFragment);
+      expect(card?.querySelector(".max-lg\\:h-11")).not.toBeNull();
+    },
+  );
+
+  it("reserves Pre-Deploy paid-only note only on Free without a command, and Optional badge on Docker/image commands only", () => {
+    const freeImage = settingsCard(
+      { type: "web_service", ...imageSource, plan: "free" },
+      "deploy",
+    );
+    expect(freeImage?.textContent).toContain("paid plans");
+    expect(freeImage?.textContent).toContain("Docker Command");
+
+    const freeWithCmd = settingsCard(
+      {
+        type: "web_service",
+        ...imageSource,
+        plan: "free",
+        preDeployCommand: "npm run migrate",
+      },
+      "deploy",
+    );
+    expect(freeWithCmd?.textContent).not.toContain("paid plans");
+
+    const nativeDeploy = settingsCard(web, "build", 1);
+    const dockerDeploy = settingsCard({ ...web, ...dockerSource }, "build", 1);
+    expect(nativeDeploy?.textContent).toContain("Start Command");
+    expect(dockerDeploy?.textContent).toContain("Docker Command");
+    // Native Start Command is required (only Pre-Deploy carries Optional);
+    // Docker Command carries Optional too.
+    expect(nativeDeploy?.querySelectorAll('[data-slot="badge"]')).toHaveLength(
+      1,
+    );
+    expect(dockerDeploy?.querySelectorAll('[data-slot="badge"]')).toHaveLength(
+      2,
+    );
+  });
+
+  it("reserves Cron Deploy schedule preview and Optional badge on non-native commands only", () => {
+    const nativeCron = settingsCard(
+      { type: "cron_job", ...nativeSource, schedule: "0 * * * *" },
+      "deploy",
+    );
+    expect(nativeCron?.textContent).toContain("Every hour · runs in UTC");
+    expect(nativeCron?.querySelectorAll('[data-slot="badge"]')).toHaveLength(0);
+
+    const dockerCron = settingsCard(
+      { type: "cron_job", ...dockerSource, schedule: "0 * * * *" },
+      "deploy",
+    );
+    expect(dockerCron?.querySelectorAll('[data-slot="badge"]')).toHaveLength(1);
+  });
+
+  it("reserves Runtime, Edge Caching and Maintenance plan-dependent copy and touch controls", () => {
+    const runtime = settingsCard(web, "runtime");
+    expect(runtime?.textContent).toContain("Node");
+    expect(runtime?.querySelectorAll(".max-lg\\:h-11")).toHaveLength(2);
+
+    const paidEdge = settingsCard(web, "edge-caching");
+    const freeEdge = settingsCard({ ...web, plan: "free" }, "edge-caching");
+    expect(paidEdge?.textContent).toContain(
+      "The cache is purged on every successful deploy.",
+    );
+    expect(freeEdge?.textContent).toContain(
+      "Edge caching is not available for free web services.",
+    );
+
+    const paidMaint = settingsCard(web, "maintenance");
+    const freeMaint = settingsCard({ ...web, plan: "free" }, "maintenance");
+    expect(paidMaint?.textContent).toContain("Every host this service serves");
+    expect(freeMaint?.textContent).toContain("paid web service plans");
+    // Label keeps 20px line-height (no leading-none), matching `<Label className="text-sm">`.
+    expect(
+      paidMaint?.querySelector('[data-slot="card-content"] .leading-none'),
+    ).toBeNull();
+  });
+
+  it("reserves touch-responsive controls on every interactive Settings card", () => {
+    const webSections = [
+      "general",
+      "source",
+      "runtime",
+      "build",
+      "domains",
+      "notifications",
+      "port",
+      "health-checks",
+      "edge-caching",
+      "maintenance",
+      "suspend",
+      "danger-zone",
+    ] as const;
+    for (const section of webSections) {
+      const card = settingsCard(web, section);
+      const touchControls = card?.querySelectorAll(
+        ".max-lg\\:h-11, .max-lg\\:min-h-11, .max-lg\\:size-11",
+      );
+      expect(touchControls?.length ?? 0, `section ${section}`).toBeGreaterThan(
+        0,
+      );
+    }
   });
 });
 
@@ -1912,7 +1619,9 @@ describe("EnvGroupDetailContentSkeleton (w3/168)", () => {
     expect(envEditor.textContent).toContain("Export");
     expect(envEditor.textContent).toContain("Edit");
     const envActionBars = [
-      ...envEditor.querySelectorAll('[data-slot="card-content"] [data-slot="skeleton"]'),
+      ...envEditor.querySelectorAll(
+        '[data-slot="card-content"] [data-slot="skeleton"]',
+      ),
     ];
     expect(
       envActionBars.some((node) => node.className.includes("max-lg:h-11")),
