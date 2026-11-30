@@ -275,7 +275,7 @@ describe("sandboxGroupAliasPath", () => {
     ],
     [["sbg-x", "settings"], `${base}/settings`],
     [["sbg-x", "unknown", "page"], base],
-    [["new"], "/?new=sandbox-group"],
+    [["new"], "/sandbox-group/new"],
   ])("maps %j to %s", (parts, landing) => {
     expect(sandboxGroupAliasPath(parts)).toBe(landing);
   });

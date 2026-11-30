@@ -43,7 +43,7 @@ export const CHOOSER_CARDS: ChooserCard[] = [
 /**
  * Where a chooser card opens: in the environment when `scope` is set, else at
  * the workspace's own create URL (`/web/new`, `/new/database`, `/new/redis`,
- * or `/?new=sandbox-group`, w3/154).
+ * or `/sandbox-group/new`, w3/154, w3/156).
  */
 export function chooserCardLink(
   kind: ServiceChooserKind,
@@ -52,8 +52,7 @@ export function chooserCardLink(
   if (scope) return environmentCreateLink(kind, scope);
   if (kind === "sandbox-group") {
     return {
-      to: "/" as const,
-      search: { new: "sandbox-group" as const },
+      to: "/sandbox-group/new" as const,
     };
   }
   const item = CREATE_TYPE_ITEMS.find((entry) => entry.id === kind);

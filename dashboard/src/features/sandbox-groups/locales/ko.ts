@@ -16,8 +16,13 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "New-sandbox-group dialog name field label",
   },
   "sandboxGroups.fieldNamePlaceholder": {
-    message: "my-sandbox-group",
+    message: "샌드박스 그룹의 고유한 이름",
     description: "Placeholder for the new sandbox group's name",
+  },
+  "sandboxGroups.projectAssignmentDescription": {
+    message: "생성 후 이 샌드박스 그룹을 프로젝트와 환경에 추가합니다.",
+    description:
+      "Description for the Project/Environment selector on the New Sandbox Group page",
   },
   "sandboxGroups.fieldRegion": {
     message: "리전",
@@ -26,19 +31,18 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.createCancel": {
     message: "취소",
-    description: "Cancel button of the new-sandbox-group dialog",
+    description: "Cancel button of the new-sandbox-group page",
   },
   "sandboxGroups.createSubmit": {
     message: "샌드박스 그룹 만들기",
-    description: "Submit button of the new-sandbox-group dialog",
+    description: "Submit button of the new-sandbox-group page",
   },
   "sandboxGroups.createError": {
-    message: "{name} 샌드박스 그룹을 만들지 못했습니다. 다시 시도하세요.",
-    description: "Toast shown when creating a sandbox group fails",
+    message: "샌드박스 그룹을 만들 수 없습니다. 다시 시도할까요?",
+    description: "Error shown when creating a sandbox group fails",
   },
   "sandboxGroups.errorNameTaken": {
-    message:
-      '이 워크스페이스에 이름이 "{name}"인 샌드박스 그룹이 이미 있습니다. 다른 이름을 선택하세요.',
+    message: "이미 사용 중인 이름입니다",
     description:
       "Inline error under the name field when the group name is already taken",
   },
@@ -62,9 +66,26 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     message: "샌드박스 그룹 한도 도달",
     description: "Heading of the inline sandbox-group-limit alert",
   },
+  "sandboxGroups.errorPaymentTitle": {
+    message: "결제 수단이 필요합니다",
+    description: "Heading of the inline payment-method-required alert",
+  },
+  "sandboxGroups.errorPaymentRequired": {
+    message: "샌드박스를 만들려면 이 워크스페이스에 결제 수단을 추가하세요.",
+    description:
+      "Inline alert when creating a sandbox group requires a payment method",
+  },
+  "sandboxGroups.addPaymentMethodAction": {
+    message: "결제 수단 추가",
+    description: "Link button to workspace billing to add a payment method",
+  },
+  "sandboxGroups.previewBadge": {
+    message: "미리 보기",
+    description: "Badge labeling the decorative sandbox group preview panel",
+  },
   "sandboxGroups.createdTitle": {
     message: "샌드박스 그룹을 만들었습니다",
-    description: "Dialog title once a sandbox group has been created",
+    description: "Toast shown once a sandbox group has been created",
   },
   "sandboxGroups.createdDescription": {
     message:

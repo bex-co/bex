@@ -23,6 +23,10 @@ export interface ProjectEnvironmentSelectorProps {
   environmentId: string | null;
   onProjectChange: (projectId: string | null) => void;
   onEnvironmentChange: (environmentId: string | null) => void;
+  /** Optional custom row description (Render's `resourceDescription`). */
+  description?: string;
+  /** Optional inline server refusal under the selects. */
+  error?: string | null;
 }
 
 /**
@@ -37,6 +41,8 @@ export function ProjectEnvironmentSelector({
   environmentId,
   onProjectChange,
   onEnvironmentChange,
+  description,
+  error = null,
 }: ProjectEnvironmentSelectorProps) {
   const { t } = useTranslations();
   const protectedReasonId = useId();
@@ -136,7 +142,7 @@ export function ProjectEnvironmentSelector({
     <CreateField
       label={t("environments.assignmentTitle")}
       optional
-      description={t("environments.assignmentDescription")}
+      description={description ?? t("environments.assignmentDescription")}
       descriptionId={descriptionId}
     >
       <div className={PROJECT_SELECTS_GRID_CLASS}>
@@ -233,6 +239,11 @@ export function ProjectEnvironmentSelector({
       {blockedEnvironments ? (
         <p id={protectedReasonId} className="text-sm text-muted-foreground">
           {placement.reason}
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-destructive text-sm">
+          {error}
         </p>
       ) : null}
       {environmentNote ? (

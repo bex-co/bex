@@ -16,8 +16,13 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "New-sandbox-group dialog name field label",
   },
   "sandboxGroups.fieldNamePlaceholder": {
-    message: "my-sandbox-group",
+    message: "サンドボックスグループの一意の名前",
     description: "Placeholder for the new sandbox group's name",
+  },
+  "sandboxGroups.projectAssignmentDescription": {
+    message: "作成後、このサンドボックスグループをプロジェクトと環境に追加します。",
+    description:
+      "Description for the Project/Environment selector on the New Sandbox Group page",
   },
   "sandboxGroups.fieldRegion": {
     message: "リージョン",
@@ -26,20 +31,19 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.createCancel": {
     message: "キャンセル",
-    description: "Cancel button of the new-sandbox-group dialog",
+    description: "Cancel button of the new-sandbox-group page",
   },
   "sandboxGroups.createSubmit": {
     message: "サンドボックスグループを作成",
-    description: "Submit button of the new-sandbox-group dialog",
+    description: "Submit button of the new-sandbox-group page",
   },
   "sandboxGroups.createError": {
     message:
-      "サンドボックスグループ {name} を作成できませんでした。もう一度お試しください。",
-    description: "Toast shown when creating a sandbox group fails",
+      "サンドボックスグループを作成できませんでした。もう一度お試しください。",
+    description: "Error shown when creating a sandbox group fails",
   },
   "sandboxGroups.errorNameTaken": {
-    message:
-      "「{name}」という名前のサンドボックスグループはこのワークスペースにすでに存在します。別の名前を指定してください。",
+    message: "この名前はすでに使用されています",
     description:
       "Inline error under the name field when the group name is already taken",
   },
@@ -63,9 +67,27 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     message: "サンドボックスグループの上限に達しました",
     description: "Heading of the inline sandbox-group-limit alert",
   },
+  "sandboxGroups.errorPaymentTitle": {
+    message: "支払い方法が必要です",
+    description: "Heading of the inline payment-method-required alert",
+  },
+  "sandboxGroups.errorPaymentRequired": {
+    message:
+      "サンドボックスを作成するには、このワークスペースに支払い方法を追加してください。",
+    description:
+      "Inline alert when creating a sandbox group requires a payment method",
+  },
+  "sandboxGroups.addPaymentMethodAction": {
+    message: "支払い方法を追加",
+    description: "Link button to workspace billing to add a payment method",
+  },
+  "sandboxGroups.previewBadge": {
+    message: "プレビュー",
+    description: "Badge labeling the decorative sandbox group preview panel",
+  },
   "sandboxGroups.createdTitle": {
     message: "サンドボックスグループを作成しました",
-    description: "Dialog title once a sandbox group has been created",
+    description: "Toast shown once a sandbox group has been created",
   },
   "sandboxGroups.createdDescription": {
     message:

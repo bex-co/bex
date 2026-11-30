@@ -56,6 +56,13 @@ describe("isNavItemActive", () => {
       expect(isNavItemActive(pathname, "/billing")).toBe(true);
     });
 
+    it("keeps Sandbox Groups active on /sandbox-group/new (w3/156)", () => {
+      expect(isNavItemActive("/sandbox-group/new", "/sandbox-groups")).toBe(
+        true,
+      );
+      expect(isNavItemActive("/sandbox-group/new", "/")).toBe(false);
+    });
+
     it("doesn't match an unrelated path", () => {
       expect(isNavItemActive("/", "/usage")).toBe(false);
       expect(isNavItemActive("/usagex", "/usage")).toBe(false);

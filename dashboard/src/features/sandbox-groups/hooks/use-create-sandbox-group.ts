@@ -23,6 +23,7 @@ const NAME_TAKEN = "SANDBOX_GROUP_NAME_TAKEN";
 const NAME_INVALID = "SANDBOX_GROUP_NAME_INVALID";
 /** Render's own `errorCode`: the workspace is at its sandbox group limit. */
 const LIMIT_REACHED = "sandbox_group_limit_reached";
+const PAYMENT_REQUIRED = "PAYMENT_REQUIRED";
 
 export type SandboxGroup = NonNullable<
   CreateSandboxGroupMutation["createSandboxGroup"]
@@ -31,10 +32,11 @@ export type SandboxGroup = NonNullable<
 /**
  * Why the last create was refused, for inline display: a name refusal sits
  * beside the name field, an environment refusal under the environment select,
- * the group-limit refusal is a form-level alert.
+ * and the group-limit, payment-method and fallback refusals are form-level
+ * alerts.
  */
 export interface SandboxGroupRefusal {
-  kind: "name" | "limit" | "environment";
+  kind: "name" | "limit" | "environment" | "payment" | "generic";
   message: string;
 }
 
@@ -51,21 +53,21 @@ export interface UseCreateSandboxGroupResult {
   busy: boolean;
   /** The last refusal worth showing inline; null once cleared or on success. */
   refusal: SandboxGroupRefusal | null;
-  /** Clear `refusal` (on input change and when the dialog closes). */
+  /** Clear `refusal` (on input change). */
   clearRefusal: () => void;
 }
 
 /**
- * Wires the "New Sandbox Group" dialog to bex-api's `createSandboxGroup`
- * (ADR104, w22/m311). Scoped to the switcher's selected workspace, as every
- * other create hook is.
+ * Wires the "New Sandbox Group" page to bex-api's `createSandboxGroup`
+ * (ADR104, w22/m311, w3/156). Scoped to the switcher's selected workspace, as
+ * every other create hook is.
  *
- * A duplicate name, the workspace's group limit and a refused environment (a
- * protected one for a non-Admin, or one deleted since the list was read) are
- * the refusals a user can act on, so they are keyed on bex-api's error code
- * (never its English prose), localized here and shown inline. Every other
- * failure relays the server's own reason in a toast, or the generic copy for a
- * transport failure.
+ * A duplicate name, the workspace's group limit, a missing payment method, and
+ * a refused environment (a protected one for a non-Admin, or one deleted since
+ * the list was read) are keyed on bex-api's error code (never its English
+ * prose), localized here and shown inline. Any other failure relays the
+ * server's own reason, or Render's generic copy for a transport failure, as an
+ * inline alert. Success toasts "Sandbox Group Created".
  */
 export function useCreateSandboxGroup(): UseCreateSandboxGroupResult {
   const { t } = useTranslations();
@@ -80,7 +82,7 @@ export function useCreateSandboxGroup(): UseCreateSandboxGroupResult {
       // Never sent with a null ownerId, which bex-api would silently route to
       // the caller's default workspace (mirrors useCreateApiKey).
       if (currentWorkspaceId == null) {
-        toast.error(t("sandboxGroups.createError", { name }));
+        setRefusal({ kind: "generic", message: t("sandboxGroups.createError") });
         return null;
       }
       setBusy(true);
@@ -97,14 +99,10 @@ export function useCreateSandboxGroup(): UseCreateSandboxGroupResult {
         });
         const group = res.data?.createSandboxGroup;
         if (!group?.id) throw new Error("createSandboxGroup returned no id");
+        toast.success(t("sandboxGroups.createdTitle"));
         return group;
       } catch (err) {
-        const inline = inlineRefusal(err, name, Boolean(environmentId), t);
-        if (inline) setRefusal(inline);
-        else
-          toast.error(
-            mutationErrorMessage(err, t("sandboxGroups.createError", { name })),
-          );
+        setRefusal(inlineRefusal(err, Boolean(environmentId), t));
         return null;
       } finally {
         setBusy(false);
@@ -116,17 +114,16 @@ export function useCreateSandboxGroup(): UseCreateSandboxGroupResult {
   return { create, busy, refusal, clearRefusal };
 }
 
-/** The localized inline refusal for a coded error, or null for any other. */
+/** The localized inline refusal for a create failure. */
 function inlineRefusal(
   err: unknown,
-  name: string,
   placed: boolean,
   t: ReturnType<typeof useTranslations>["t"],
-): SandboxGroupRefusal | null {
+): SandboxGroupRefusal {
   if (graphQLErrorExtensions(err, NAME_TAKEN)) {
     return {
       kind: "name",
-      message: t("sandboxGroups.errorNameTaken", { name }),
+      message: t("sandboxGroups.errorNameTaken"),
     };
   }
   const invalid = graphQLErrorExtensions(err, NAME_INVALID);
@@ -153,16 +150,20 @@ function inlineRefusal(
       message: t("sandboxGroups.errorEnvironmentGone"),
     };
   }
-  const limit = graphQLErrorExtensions(err, LIMIT_REACHED);
-  if (limit) {
-    const count = limit["limit"];
+  if (graphQLErrorExtensions(err, LIMIT_REACHED)) {
     return {
       kind: "limit",
-      message:
-        typeof count === "number"
-          ? t("sandboxGroups.errorLimitReached", { count })
-          : t("sandboxGroups.errorLimitReachedGeneric"),
+      message: t("sandboxGroups.errorLimitReachedGeneric"),
     };
   }
-  return null;
+  if (hasGraphQLErrorCode(err, PAYMENT_REQUIRED)) {
+    return {
+      kind: "payment",
+      message: t("sandboxGroups.errorPaymentRequired"),
+    };
+  }
+  return {
+    kind: "generic",
+    message: mutationErrorMessage(err, t("sandboxGroups.createError")),
+  };
 }

@@ -64,7 +64,7 @@ describe("NewServiceChooserPage (/new, w3/154)", () => {
       ["Cron Jobs", "New Cron Job", "/cron/new"],
       ["Postgres", "New Postgres", "/new/database"],
       ["Key Value", "New Key Value", "/new/redis"],
-      ["Sandbox Group", "New Sandbox Group", "/?new=sandbox-group"],
+      ["Sandbox Group", "New Sandbox Group", "/sandbox-group/new"],
     ];
 
     const items = screen.getAllByRole("listitem");

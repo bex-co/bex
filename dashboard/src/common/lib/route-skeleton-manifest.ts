@@ -945,10 +945,11 @@ export const ROUTE_SKELETON_MANIFEST = {
     ],
   },
   "/project/$projectId/environment/$environmentId/sandbox-group/new": {
-    kind: "redirect",
+    kind: "render",
     owner:
       "routes/project.$projectId_.environment.$environmentId.sandbox-group.new.tsx",
-    destination: "/?new=sandbox-group&environmentId=<envId>",
+    shape: "sandbox-group-create",
+    regions: ["page-header", "name", "project", "actions", "preview"],
   },
   "/services/$serviceId/disk": {
     kind: "render",
@@ -1317,7 +1318,13 @@ export const ROUTE_SKELETON_MANIFEST = {
   "/project/$projectId/sandbox-group/new": {
     kind: "redirect",
     owner: "routes/project.$projectId_.sandbox-group.new.tsx",
-    destination: "/?new=sandbox-group&projectId=$projectId",
+    destination: "/sandbox-group/new?projectId=$projectId",
+  },
+  "/sandbox-group/new": {
+    kind: "render",
+    owner: "routes/sandbox-group.new.tsx",
+    shape: "sandbox-group-create",
+    regions: ["page-header", "name", "project", "actions", "preview"],
   },
 } satisfies { [Path in RoutePath]: RouteSkeletonDisposition };
 

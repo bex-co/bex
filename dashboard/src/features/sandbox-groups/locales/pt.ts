@@ -16,8 +16,14 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "New-sandbox-group dialog name field label",
   },
   "sandboxGroups.fieldNamePlaceholder": {
-    message: "my-sandbox-group",
+    message: "Um nome exclusivo para o seu grupo de sandbox",
     description: "Placeholder for the new sandbox group's name",
+  },
+  "sandboxGroups.projectAssignmentDescription": {
+    message:
+      "Adicione este grupo de sandbox a um projeto e ambiente após criá-lo.",
+    description:
+      "Description for the Project/Environment selector on the New Sandbox Group page",
   },
   "sandboxGroups.fieldRegion": {
     message: "Região",
@@ -26,20 +32,18 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.createCancel": {
     message: "Cancelar",
-    description: "Cancel button of the new-sandbox-group dialog",
+    description: "Cancel button of the new-sandbox-group page",
   },
   "sandboxGroups.createSubmit": {
     message: "Criar grupo de sandbox",
-    description: "Submit button of the new-sandbox-group dialog",
+    description: "Submit button of the new-sandbox-group page",
   },
   "sandboxGroups.createError": {
-    message:
-      "Não foi possível criar o grupo de sandbox {name}. Tente novamente.",
-    description: "Toast shown when creating a sandbox group fails",
+    message: "Não foi possível criar o grupo de sandbox. Tentar novamente?",
+    description: "Error shown when creating a sandbox group fails",
   },
   "sandboxGroups.errorNameTaken": {
-    message:
-      "Já existe um grupo de sandbox chamado “{name}” neste workspace. Escolha outro nome.",
+    message: "Nome já em uso",
     description:
       "Inline error under the name field when the group name is already taken",
   },
@@ -72,9 +76,27 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     message: "Limite de grupos de sandbox atingido",
     description: "Heading of the inline sandbox-group-limit alert",
   },
+  "sandboxGroups.errorPaymentTitle": {
+    message: "Forma de pagamento obrigatória",
+    description: "Heading of the inline payment-method-required alert",
+  },
+  "sandboxGroups.errorPaymentRequired": {
+    message:
+      "Adicione uma forma de pagamento a este workspace para criar sandboxes.",
+    description:
+      "Inline alert when creating a sandbox group requires a payment method",
+  },
+  "sandboxGroups.addPaymentMethodAction": {
+    message: "Adicionar forma de pagamento",
+    description: "Link button to workspace billing to add a payment method",
+  },
+  "sandboxGroups.previewBadge": {
+    message: "Prévia",
+    description: "Badge labeling the decorative sandbox group preview panel",
+  },
   "sandboxGroups.createdTitle": {
     message: "Grupo de sandbox criado",
-    description: "Dialog title once a sandbox group has been created",
+    description: "Toast shown once a sandbox group has been created",
   },
   "sandboxGroups.createdDescription": {
     message:

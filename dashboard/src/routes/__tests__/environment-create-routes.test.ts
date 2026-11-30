@@ -115,13 +115,8 @@ describe("environment create routes", () => {
     expect(slug("bogus")).toMatchObject({ href: `${PREFIX}/new` });
   });
 
-  it("opens the sandbox group dialog with the environment chosen", () => {
-    expect(
-      redirectOf(SandboxRoute.options.beforeLoad, { params }),
-    ).toMatchObject({
-      to: "/",
-      search: { new: "sandbox-group", environmentId: "evm-staging" },
-    });
+  it("serves the sandbox group create page directly in the environment", () => {
+    expect(redirectOf(SandboxRoute.options.beforeLoad, { params })).toBeNull();
   });
 
   type Loader = (ctx: unknown) => Promise<{

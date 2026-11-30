@@ -38,7 +38,6 @@ import { useResourceSelection } from "@/features/projects/hooks/use-resource-sel
 import { useWorkspaceMoveTargets } from "@/features/projects/hooks/use-workspace-move-targets";
 import type { ResourceRow } from "@/features/projects/types";
 import { NewProjectDialog } from "@/features/projects/components/new-project-dialog";
-import { NewSandboxGroupDialog } from "@/features/sandbox-groups/components/new-sandbox-group-dialog";
 import { ProjectCard } from "@/features/projects/components/project-card";
 import { NewProjectCard } from "@/features/projects/components/new-project-card";
 import {
@@ -95,7 +94,6 @@ export function HomePage() {
   // all mount this page with their URL kept.
   const search = useSearch({ strict: false }) as OverviewSearch;
   const newProjectOpen = search.new === "project";
-  const newSandboxGroupOpen = search.new === "sandbox-group";
   function setCreateDialog(kind: CreateDialogKind, open: boolean) {
     void navigate({
       to: ".",
@@ -104,8 +102,6 @@ export function HomePage() {
     });
   }
   const setNewProjectOpen = (open: boolean) => setCreateDialog("project", open);
-  const setNewSandboxGroupOpen = (open: boolean) =>
-    setCreateDialog("sandbox-group", open);
 
   const databaseStats = useMemo(
     () => computeDatabaseStats(databases),
@@ -197,11 +193,11 @@ export function HomePage() {
                     <FolderKanban />
                     {t("projects.newProjectButton")}
                   </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => setNewSandboxGroupOpen(true)}
-                  >
-                    <Boxes />
-                    {t("sandboxGroups.createTitle")}
+                  <DropdownMenuItem asChild>
+                    <Link to="/sandbox-group/new">
+                      <Boxes />
+                      {t("sandboxGroups.createTitle")}
+                    </Link>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -278,12 +274,6 @@ export function HomePage() {
             params: { projectId: id },
           });
         }}
-      />
-      <NewSandboxGroupDialog
-        open={newSandboxGroupOpen}
-        onOpenChange={setNewSandboxGroupOpen}
-        initialProjectId={search.projectId}
-        initialEnvironmentId={search.environmentId}
       />
     </DashboardLayout>
   );

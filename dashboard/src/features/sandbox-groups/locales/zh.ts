@@ -16,8 +16,13 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     description: "New-sandbox-group dialog name field label",
   },
   "sandboxGroups.fieldNamePlaceholder": {
-    message: "my-sandbox-group",
+    message: "为你的沙箱组输入唯一名称",
     description: "Placeholder for the new sandbox group's name",
+  },
+  "sandboxGroups.projectAssignmentDescription": {
+    message: "创建后将此沙箱组添加到项目和环境中。",
+    description:
+      "Description for the Project/Environment selector on the New Sandbox Group page",
   },
   "sandboxGroups.fieldRegion": {
     message: "区域",
@@ -26,18 +31,18 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.createCancel": {
     message: "取消",
-    description: "Cancel button of the new-sandbox-group dialog",
+    description: "Cancel button of the new-sandbox-group page",
   },
   "sandboxGroups.createSubmit": {
     message: "创建沙箱组",
-    description: "Submit button of the new-sandbox-group dialog",
+    description: "Submit button of the new-sandbox-group page",
   },
   "sandboxGroups.createError": {
-    message: "无法创建沙箱组 {name}，请重试。",
-    description: "Toast shown when creating a sandbox group fails",
+    message: "无法创建沙箱组。要重试吗？",
+    description: "Error shown when creating a sandbox group fails",
   },
   "sandboxGroups.errorNameTaken": {
-    message: "此工作区中已存在名为“{name}”的沙箱组，请换一个名称。",
+    message: "名称已被使用",
     description:
       "Inline error under the name field when the group name is already taken",
   },
@@ -60,9 +65,26 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     message: "已达沙箱组上限",
     description: "Heading of the inline sandbox-group-limit alert",
   },
+  "sandboxGroups.errorPaymentTitle": {
+    message: "需要付款方式",
+    description: "Heading of the inline payment-method-required alert",
+  },
+  "sandboxGroups.errorPaymentRequired": {
+    message: "请为此工作区添加付款方式以创建沙箱。",
+    description:
+      "Inline alert when creating a sandbox group requires a payment method",
+  },
+  "sandboxGroups.addPaymentMethodAction": {
+    message: "添加付款方式",
+    description: "Link button to workspace billing to add a payment method",
+  },
+  "sandboxGroups.previewBadge": {
+    message: "预览",
+    description: "Badge labeling the decorative sandbox group preview panel",
+  },
   "sandboxGroups.createdTitle": {
     message: "沙箱组已创建",
-    description: "Dialog title once a sandbox group has been created",
+    description: "Toast shown once a sandbox group has been created",
   },
   "sandboxGroups.createdDescription": {
     message:

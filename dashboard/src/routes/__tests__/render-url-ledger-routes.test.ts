@@ -124,7 +124,7 @@ describe("Render's dashboard URLs bex serves (dashboard-routes.md)", () => {
     ["/network-access", "/network-access"],
     ["/t/tea-x/settings", "/t/$"],
     ["/organization/org-x/billing", "/organization/$"],
-    ["/sandbox-group/new", "/sandbox-group/$"],
+    ["/sandbox-group/new", "/sandbox-group/new"],
     ["/resource/srv-dddddddddddddddddddd", "/resource/$"],
     ["/build-sources/bds-x/builds", "/build-sources_/$buildSourceId/builds/"],
     // w3/148: repository picker, project-scoped creates and Postgres restore.

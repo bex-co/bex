@@ -128,7 +128,7 @@ The New row and its menu, the create URLs, the chooser and the New Environment G
 
 - **Reasons.** A non-Admin in a protected environment reads the reason under the menu's `Create new` header, beside Render's protected icons. A Viewer has no New row, as on Render.
 - **No Workflow** (a non-goal), and Sandbox Group is in every workspace's menu, where Render's is behind its `sandboxes` flag.
-- **Sandbox Group** opens bex's New Sandbox Group dialog on the Overview with the environment chosen (Render's page is w3/156).
+- **Sandbox Group** opens `NewSandboxGroupPage` directly at `/project/<id>/environment/<envId>/sandbox-group/new` with the project and environment chosen (w3/156).
 - **Slugs keep the environment.** `…/postgres/new` opens Postgres in the environment and an unknown slug the environment's chooser, where Render leaves the environment for both; `…/new/<type>`, a pattern with no page on Render, opens that type's ([w1/183](../../.pm/w1/183.md)). An environment the project does not have lands on the project's page.
 - **The chooser** serves both `/new` (`routes/new.index.tsx`, w3/154) and `/project/<id>/environment/<envId>/new`. Its links read as the create pages' headings (`New Background Worker`, `New Key Value`; Render's `New Worker`, `New Key Value Instance`; w1/183).
 - **The paywall** counts the workspace's listed services against Hobby's 25 (ADR030), names bex's Pro plan, and its Learn more opens bex's pricing page.

@@ -28,6 +28,7 @@ export function isNavItemActive(pathname: string, to: string): boolean {
     // and the Create Blueprint page Generate Blueprint opens (w3/m681).
     (to === "/blueprints" &&
       (pathname === "/blueprint/new" || pathname === "/blueprint/generate")) ||
+    (to === "/sandbox-groups" && pathname === "/sandbox-group/new") ||
     (to === "/billing" &&
       (pathname === "/i" ||
         pathname === "/usage" ||

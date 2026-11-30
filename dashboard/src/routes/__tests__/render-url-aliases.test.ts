@@ -80,6 +80,7 @@ const LITERALS = [
   "/cron/new",
   "/static/new",
   "/blueprint/new",
+  "/sandbox-group/new",
   "/env-groups",
   "/env-groups/$groupId",
   "/project/$projectId/environment/$environmentId/new",
@@ -149,7 +150,8 @@ describe("Render's resource and create URLs (w3/m705)", () => {
       `/sandbox-groups/${SBG}/images?image=agent+runtime&version=v2`,
     ],
     [`/sandbox-group/${SBG}/settings`, `/sandbox-groups/${SBG}/settings`],
-    ["/sandbox-group/new", "/?new=sandbox-group"],
+    ["/sandbox-group/new", "/sandbox-group/new"],
+    ["/sandbox-group/new/extra?a=1", "/sandbox-group/new?a=1"],
     // Organizations (Billing is the component's; see organization-alias).
     ["/organization/org-x?a=1#b", "/org/org-x/workspaces?a=1#b"],
     ["/organization/org-x/members", "/org/org-x/members"],
@@ -257,7 +259,7 @@ describe("Render's resource and create URLs (w3/m705)", () => {
     ["/project/prj-1/new/redis?ref=docs", "/new/redis?projectId=prj-1&ref=docs"],
     [
       "/project/prj-1/sandbox-group/new?new=project&ref=docs#h",
-      "/?new=sandbox-group&projectId=prj-1&ref=docs#h",
+      "/sandbox-group/new?projectId=prj-1&new=project&ref=docs#h",
     ],
   ])("opens %s at %s", async (from, to) => {
     expect(await landing(from)).toBe(to);

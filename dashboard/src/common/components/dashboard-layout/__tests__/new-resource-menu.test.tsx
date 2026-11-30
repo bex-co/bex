@@ -129,17 +129,16 @@ describe("NewResourceMenu", () => {
     expect(router.state.location.pathname).toBe("/static/new");
   });
 
-  it("opens the overview's sandbox group dialog through the URL", async () => {
+  it("opens the New Sandbox Group create page", async () => {
     const user = userEvent.setup();
     const { router } = renderMenu();
 
     await user.click(await screen.findByRole("button", { name: /^New/ }));
     const item = screen.getByRole("menuitem", { name: /^Sandbox Group/ });
-    expect(item).toHaveAttribute("href", "/?new=sandbox-group");
+    expect(item).toHaveAttribute("href", "/sandbox-group/new");
 
     await user.click(item);
-    expect(router.state.location.pathname).toBe("/");
-    expect(router.state.location.search).toEqual({ new: "sandbox-group" });
+    expect(router.state.location.pathname).toBe("/sandbox-group/new");
   });
 
   it("hides Build Source when the caller lacks can_create (viewer)", async () => {

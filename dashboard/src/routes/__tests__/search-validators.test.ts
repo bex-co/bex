@@ -28,6 +28,7 @@ import { Route as ProjectRequestLogsRoute } from "../project.$projectId.observab
 import { Route as ProjectMetricsRoute } from "../project.$projectId.observability.metrics";
 import { Route as ProjectOverviewRoute } from "../project.$projectId._overview";
 import { Route as ProjectSettingsRoute } from "../project.$projectId.settings";
+import { Route as SandboxGroupNewRoute } from "../sandbox-group.new";
 import { Route as SandboxGroupIndexRoute } from "../sandbox-groups_.$sandboxGroupId.index";
 import { Route as SandboxGroupImagesRoute } from "../sandbox-groups_.$sandboxGroupId.images";
 import { Route as SandboxGroupSnapshotsRoute } from "../sandbox-groups_.$sandboxGroupId.snapshots";
@@ -215,6 +216,18 @@ describe.each([
     { projectId: 42 },
     { projectId: undefined },
   ],
+  [
+    "/sandbox-group/new",
+    SandboxGroupNewRoute,
+    { projectId: " prj-3 ", extra: "x" },
+    { projectId: "prj-3" },
+  ],
+  [
+    "/sandbox-group/new",
+    SandboxGroupNewRoute,
+    { projectId: "  " },
+    { projectId: undefined },
+  ],
   // w3/m705: the create dialogs Render's URLs open.
   ["/env-groups", EnvGroupsRoute, { new: "env-group" }, { new: "env-group" }],
   ["/env-groups", EnvGroupsRoute, { new: "project" }, { new: undefined }],
@@ -245,58 +258,46 @@ describe.each([
   [
     "/",
     IndexRoute,
-    { new: "bogus", projectId: "prj-1", environmentId: "evm-1" },
-    { new: undefined, projectId: undefined, environmentId: undefined },
+    { new: "bogus", projectId: "prj-1" },
+    { new: undefined, projectId: undefined },
   ],
   [
     "/services/",
     ServicesIndexRoute,
-    { new: "bogus", projectId: "prj-1", environmentId: "evm-1" },
-    { new: undefined, projectId: undefined, environmentId: undefined },
+    { new: "bogus", projectId: "prj-1" },
+    { new: undefined, projectId: undefined },
   ],
   [
     "/$",
     SplatRoute,
-    { new: "bogus", projectId: "prj-1", environmentId: "evm-1" },
-    { new: undefined, projectId: undefined, environmentId: undefined },
+    { new: "bogus", projectId: "prj-1" },
+    { new: undefined, projectId: undefined },
   ],
-  // The three create dialogs the overview owns in its URL (w1/m45, w22/m311).
+  // The overview's Project create dialog plus legacy `?new=database` and
+  // `?new=sandbox-group` redirect params (w1/m45, w3/156).
   [
     "/",
     IndexRoute,
     { new: "database" },
-    { new: "database", projectId: undefined, environmentId: undefined },
+    { new: "database", projectId: undefined },
   ],
   [
     "/",
     IndexRoute,
-    { new: "project", projectId: "prj-1", environmentId: "evm-1" },
-    { new: "project", projectId: undefined, environmentId: undefined },
+    { new: "project", projectId: "prj-1" },
+    { new: "project", projectId: undefined },
   ],
   [
     "/",
     IndexRoute,
     { new: "sandbox-group" },
-    { new: "sandbox-group", projectId: undefined, environmentId: undefined },
+    { new: "sandbox-group", projectId: undefined },
   ],
-  // A project's sandbox group create URL carries `projectId` (w3/148).
   [
     "/",
     IndexRoute,
     { new: "sandbox-group", projectId: " prj-1 " },
-    { new: "sandbox-group", projectId: "prj-1", environmentId: undefined },
-  ],
-  // An environment's sandbox group create URL chooses the dialog's
-  // environment (w1/m684), in its canonical spelling.
-  [
-    "/",
-    IndexRoute,
-    { new: "sandbox-group", environmentId: "env-0123456789abcdefghij" },
-    {
-      new: "sandbox-group",
-      projectId: undefined,
-      environmentId: "evm-0123456789abcdefghij",
-    },
+    { new: "sandbox-group", projectId: "prj-1" },
   ],
   [
     "/workspace/settings",

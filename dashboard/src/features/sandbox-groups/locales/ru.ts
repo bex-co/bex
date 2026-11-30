@@ -16,8 +16,14 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "New-sandbox-group dialog name field label",
   },
   "sandboxGroups.fieldNamePlaceholder": {
-    message: "my-sandbox-group",
+    message: "Уникальное название для вашей группы песочниц",
     description: "Placeholder for the new sandbox group's name",
+  },
+  "sandboxGroups.projectAssignmentDescription": {
+    message:
+      "Добавьте эту группу песочниц в проект и окружение после создания.",
+    description:
+      "Description for the Project/Environment selector on the New Sandbox Group page",
   },
   "sandboxGroups.fieldRegion": {
     message: "Регион",
@@ -26,19 +32,18 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.createCancel": {
     message: "Отменить",
-    description: "Cancel button of the new-sandbox-group dialog",
+    description: "Cancel button of the new-sandbox-group page",
   },
   "sandboxGroups.createSubmit": {
     message: "Создать группу песочниц",
-    description: "Submit button of the new-sandbox-group dialog",
+    description: "Submit button of the new-sandbox-group page",
   },
   "sandboxGroups.createError": {
-    message: "Не удалось создать группу песочниц {name}. Попробуйте ещё раз.",
-    description: "Toast shown when creating a sandbox group fails",
+    message: "Не удалось создать группу песочниц. Попробовать ещё раз?",
+    description: "Error shown when creating a sandbox group fails",
   },
   "sandboxGroups.errorNameTaken": {
-    message:
-      "Группа песочниц с названием «{name}» уже существует в этом рабочем пространстве. Выберите другое название.",
+    message: "Название уже используется",
     description:
       "Inline error under the name field when the group name is already taken",
   },
@@ -80,9 +85,27 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     message: "Достигнут лимит групп песочниц",
     description: "Heading of the inline sandbox-group-limit alert",
   },
+  "sandboxGroups.errorPaymentTitle": {
+    message: "Требуется способ оплаты",
+    description: "Heading of the inline payment-method-required alert",
+  },
+  "sandboxGroups.errorPaymentRequired": {
+    message:
+      "Добавьте способ оплаты в это рабочее пространство, чтобы создавать песочницы.",
+    description:
+      "Inline alert when creating a sandbox group requires a payment method",
+  },
+  "sandboxGroups.addPaymentMethodAction": {
+    message: "Добавить способ оплаты",
+    description: "Link button to workspace billing to add a payment method",
+  },
+  "sandboxGroups.previewBadge": {
+    message: "Предпросмотр",
+    description: "Badge labeling the decorative sandbox group preview panel",
+  },
   "sandboxGroups.createdTitle": {
     message: "Группа песочниц создана",
-    description: "Dialog title once a sandbox group has been created",
+    description: "Toast shown once a sandbox group has been created",
   },
   "sandboxGroups.createdDescription": {
     message:

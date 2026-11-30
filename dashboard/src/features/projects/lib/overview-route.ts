@@ -7,7 +7,6 @@ import {
 } from "@/common/lib/document-head";
 import { prefetchInParallel } from "@/common/lib/prefetch";
 import type { RouterContext } from "@/common/types/router-context";
-import { canonicalEnvironmentLinkId } from "@/features/environments/lib/link-id";
 import {
   DatabasesDocument,
   KeyValuesDocument,
@@ -16,31 +15,28 @@ import {
 } from "@/graphql/definitions";
 
 /** The create dialogs the URL's `?new=` can open on the overview. */
-export type CreateDialogKind = "project" | "sandbox-group";
+export type CreateDialogKind = "project";
 
 /**
- * `?new=database` opened a Postgres create dialog here until Postgres got
- * Render's full create page (`/new/database`); a saved or bookmarked link
- * still lands there.
+ * `?new=database` and `?new=sandbox-group` opened create dialogs here until
+ * each got Render's full create page (`/new/database`, `/sandbox-group/new`);
+ * saved or bookmarked links still land on those pages.
  */
 const LEGACY_DATABASE_CREATE = "database";
+const LEGACY_SANDBOX_GROUP_CREATE = "sandbox-group";
 
 export interface OverviewSearch {
-  new?: CreateDialogKind | typeof LEGACY_DATABASE_CREATE;
+  new?:
+    | CreateDialogKind
+    | typeof LEGACY_DATABASE_CREATE
+    | typeof LEGACY_SANDBOX_GROUP_CREATE;
   projectId?: string;
-  environmentId?: string;
 }
 
 /**
- * `?new=project|sandbox-group` opens the matching create dialog (w1/m45,
- * w22/m311) — the URL owns the dialog state so Render's New-menu URLs
- * (`/new/project`) can alias onto it; `?new=database` is kept only to
- * redirect (in `overviewBeforeLoad`).
- *
- * `environmentId` chooses the New Sandbox Group dialog's environment, as
- * Render's `/project/<id>/environment/<envId>/sandbox-group/new` does
- * (w1/m684), and `projectId` carries `/project/<id>/sandbox-group/new`
- * (w3/148); neither means anything to any other dialog.
+ * `?new=project` opens the New Project dialog (w1/m45) — the URL owns the
+ * dialog state so Render's `/new/project` can alias onto it; `?new=database`
+ * and `?new=sandbox-group` are kept only to redirect (in `overviewBeforeLoad`).
  */
 export function validateOverviewSearch(
   search: Record<string, unknown>,
@@ -48,21 +44,15 @@ export function validateOverviewSearch(
   return {
     new:
       search.new === LEGACY_DATABASE_CREATE ||
-      search.new === "project" ||
-      search.new === "sandbox-group"
+      search.new === LEGACY_SANDBOX_GROUP_CREATE ||
+      search.new === "project"
         ? search.new
         : undefined,
     projectId:
-      search.new === "sandbox-group" &&
+      search.new === LEGACY_SANDBOX_GROUP_CREATE &&
       typeof search.projectId === "string" &&
       search.projectId.trim() !== ""
         ? search.projectId.trim()
-        : undefined,
-    environmentId:
-      search.new === "sandbox-group" &&
-      typeof search.environmentId === "string" &&
-      search.environmentId
-        ? canonicalEnvironmentLinkId(search.environmentId)
         : undefined,
   };
 }
@@ -73,8 +63,8 @@ export function validateOverviewSearch(
  *
  * No-arg `requireAuth`: `next` defaults to the requested href, so a `?new=`
  * create-dialog param Render's New-menu aliases land with (w1/m45) survives
- * the SSR login bounce. The legacy `?new=database` goes to the Postgres
- * create page first, which signs in the same way.
+ * the SSR login bounce. Legacy `?new=database` and `?new=sandbox-group` go to
+ * their create pages first, which sign in the same way.
  */
 export function overviewBeforeLoad(ctx: {
   search: OverviewSearch;
@@ -83,6 +73,15 @@ export function overviewBeforeLoad(ctx: {
 }): void {
   if (ctx.search.new === LEGACY_DATABASE_CREATE) {
     throw redirect({ to: "/new/database", replace: true });
+  }
+  if (ctx.search.new === LEGACY_SANDBOX_GROUP_CREATE) {
+    throw redirect({
+      to: "/sandbox-group/new",
+      search: ctx.search.projectId
+        ? { projectId: ctx.search.projectId }
+        : {},
+      replace: true,
+    });
   }
   requireAuth()(ctx);
 }
@@ -144,9 +143,6 @@ export function overviewHead({
 }) {
   if (match.search.new === "project") {
     return translatedTitleHead("projects.createTitle", match);
-  }
-  if (match.search.new === "sandbox-group") {
-    return translatedTitleHead("sandboxGroups.createTitle", match);
   }
   return translatedTitleHead("projects.overviewTitle", match);
 }

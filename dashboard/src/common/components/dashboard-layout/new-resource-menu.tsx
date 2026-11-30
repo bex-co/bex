@@ -65,7 +65,7 @@ export function NewResourceMenu() {
           </DropdownMenuItem>
         ) : null}
         <DropdownMenuItem asChild>
-          <Link to="/" search={{ new: "sandbox-group" }}>
+          <Link to="/sandbox-group/new">
             <Boxes />
             {t("common.createTypeSandboxGroup")}
             {/* Render's Beta badge on Sandbox Group (w1/m684). */}

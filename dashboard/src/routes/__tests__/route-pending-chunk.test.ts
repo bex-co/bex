@@ -12,7 +12,10 @@ import {
   OrganizationSettingsRouteSkeleton,
   OrganizationWorkspacesRouteSkeleton,
 } from "@/features/organizations/components/organization-route-skeletons";
-import { SandboxGroupsListRouteSkeleton } from "@/features/sandbox-groups/components/sandbox-group-skeletons";
+import {
+  NewSandboxGroupPageSkeleton,
+  SandboxGroupsListRouteSkeleton,
+} from "@/features/sandbox-groups/components/sandbox-group-skeletons";
 import {
   BuildDetailRouteSkeleton,
   BuildSourceBuildsTabSkeleton,
@@ -33,6 +36,8 @@ import { Route as KeyValuePlanRoute } from "../keyvalue.$keyValueId.plan";
 import { Route as OrganizationWorkspacesRoute } from "../org.$orgId.workspaces";
 import { Route as OrganizationMembersRoute } from "../org.$orgId.members";
 import { Route as OrganizationSettingsRoute } from "../org.$orgId.settings";
+import { Route as SandboxGroupNewRoute } from "../sandbox-group.new";
+import { Route as EnvSandboxGroupNewRoute } from "../project.$projectId_.environment.$environmentId.sandbox-group.new";
 import { Route as SandboxGroupsRoute } from "../sandbox-groups";
 import { Route as SandboxGroupDetailRoute } from "../sandbox-groups_.$sandboxGroupId";
 import { Route as SandboxGroupSandboxesRoute } from "../sandbox-groups_.$sandboxGroupId.index";
@@ -104,11 +109,21 @@ describe("route pending components and code splitting (w3/066)", () => {
       OrganizationSettingsRoute,
       OrganizationSettingsRouteSkeleton,
     ],
-    // w2/m533: sandbox groups & detail skeletons live in a skeleton-only module.
+    // w2/m533 & w3/156: sandbox groups list & create skeletons live in a skeleton-only module.
     [
       "/sandbox-groups",
       SandboxGroupsRoute,
       SandboxGroupsListRouteSkeleton,
+    ],
+    [
+      "/sandbox-group/new",
+      SandboxGroupNewRoute,
+      NewSandboxGroupPageSkeleton,
+    ],
+    [
+      "/project/$projectId/environment/$environmentId/sandbox-group/new",
+      EnvSandboxGroupNewRoute,
+      NewSandboxGroupPageSkeleton,
     ],
     // w1/m658: a group's pages draw their skeletons from a skeleton-only module.
     [

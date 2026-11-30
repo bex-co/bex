@@ -119,7 +119,10 @@ export function DashboardBreadcrumbs() {
           onEnvironmentCreate &&
           splitEnvironmentPath(pathname).path === "/new/env-group"
             ? "envGroups.newButton"
-            : undefined
+            : onEnvironmentCreate &&
+                splitEnvironmentPath(pathname).path === "/sandbox-group/new"
+              ? "sandboxGroups.createTitle"
+              : undefined
         }
       />
     );
@@ -826,7 +829,12 @@ type PageDefinition = {
   icon: LucideIcon;
   /** The section a create or detail page sits under ("Blueprints › New …", "Billing › Invoice"). */
   parent?: {
-    to: "/billing" | "/blueprints" | "/build-sources" | "/env-groups";
+    to:
+      | "/billing"
+      | "/blueprints"
+      | "/build-sources"
+      | "/env-groups"
+      | "/sandbox-groups";
     labelKey: keyof typeof en;
     icon: LucideIcon;
   };
@@ -906,6 +914,16 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path.startsWith("/build-sources"),
     labelKey: "common.navBuildSources",
     icon: Package,
+  },
+  {
+    match: (path) => path === "/sandbox-group/new",
+    labelKey: "sandboxGroups.createTitle",
+    icon: Plus,
+    parent: {
+      to: "/sandbox-groups",
+      labelKey: "common.navSandboxGroups",
+      icon: Box,
+    },
   },
   {
     match: (path) => path.startsWith("/sandbox-groups"),

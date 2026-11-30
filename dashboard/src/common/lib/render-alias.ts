@@ -158,12 +158,12 @@ export function projectCreatePath(slug: string, projectId: string): string {
 }
 
 /**
- * Where Render's `/project/<id>/sandbox-group/new` lands (w3/148): the
- * overview's New Sandbox Group dialog carrying `projectId` so it can choose
- * the project's lone environment when it has one.
+ * Where Render's `/project/<id>/sandbox-group/new` lands (w3/148, w3/156):
+ * `/sandbox-group/new?projectId=<id>`, matching `/new/database` and
+ * `/new/redis`.
  */
 export function projectSandboxGroupCreatePath(projectId: string): string {
-  return withQuery("/", { new: "sandbox-group", projectId });
+  return withQuery("/sandbox-group/new", { projectId });
 }
 
 /** Read a single query parameter from a raw href without depending on a route's
@@ -261,13 +261,14 @@ function withQuery(
  * pages, with a drawer as its page's search parameter (w1/m658). Sandboxes is
  * the index (`sandboxes/<sbx-id>[/<tab>]` opens that sandbox's drawer),
  * `snapshots[/<snp-id>]` the Snapshots page, `builds[/<name>]` Custom images,
- * `settings` Settings, and an unknown sub-path the index. `new` is the create
- * dialog bex's New menu opens. No id names nothing.
+ * `settings` Settings, and an unknown sub-path the index. `/sandbox-group/new`
+ * is served directly by `routes/sandbox-group.new.tsx` (w3/156); any extra
+ * sub-path under `new` lands there too. No id names nothing.
  */
 export function sandboxGroupAliasPath([id, page, child, tab]: string[]):
   string | undefined {
   if (!id) return undefined;
-  if (id === "new") return "/?new=sandbox-group";
+  if (id === "new") return "/sandbox-group/new";
   const base = `/sandbox-groups/${id}`;
   switch (page) {
     case "sandboxes":

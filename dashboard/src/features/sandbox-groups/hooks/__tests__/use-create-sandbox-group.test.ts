@@ -54,7 +54,7 @@ async function createCi(
 }
 
 describe("useCreateSandboxGroup", () => {
-  it("creates the group in the selected workspace, leaving the region to bex-api, and returns it", async () => {
+  it("creates the group in the selected workspace, toasts success, and returns it", async () => {
     mutate.mockResolvedValue({ data: { createSandboxGroup: GROUP } });
     const { result } = renderHook(() => useCreateSandboxGroup());
 
@@ -64,17 +64,19 @@ describe("useCreateSandboxGroup", () => {
       variables: { name: "ci", ownerId: "tea-owner" },
     });
     expect(result.current.refusal).toBeNull();
+    expect(toastSuccess).toHaveBeenCalledWith("Sandbox Group Created");
     expect(toastError).not.toHaveBeenCalled();
   });
 
-  it("treats a response without an id as a failure", async () => {
+  it("treats a response without an id as a generic failure", async () => {
     mutate.mockResolvedValue({ data: { createSandboxGroup: null } });
     const { result } = renderHook(() => useCreateSandboxGroup());
 
     expect(await createCi(result)).toBeNull();
-    expect(toastError).toHaveBeenCalledWith(
-      "Couldn't create sandbox group ci. Please try again.",
-    );
+    expect(result.current.refusal).toEqual({
+      kind: "generic",
+      message: "Unable to create sandbox group. Try again?",
+    });
   });
 
   it("sends nothing before the workspace list resolves", async () => {
@@ -83,10 +85,13 @@ describe("useCreateSandboxGroup", () => {
 
     expect(await createCi(result)).toBeNull();
     expect(mutate).not.toHaveBeenCalled();
-    expect(toastError).toHaveBeenCalled();
+    expect(result.current.refusal).toEqual({
+      kind: "generic",
+      message: "Unable to create sandbox group. Try again?",
+    });
   });
 
-  it("shows a duplicate name inline, decided by the code, not the wording", async () => {
+  it("shows a duplicate name inline with Render's wording, decided by the code", async () => {
     mutate.mockRejectedValue(
       codedGraphQLError("SANDBOX_GROUP_NAME_TAKEN", { field: "name" }),
     );
@@ -95,13 +100,12 @@ describe("useCreateSandboxGroup", () => {
     expect(await createCi(result)).toBeNull();
     expect(result.current.refusal).toEqual({
       kind: "name",
-      message:
-        'A sandbox group named "ci" already exists in this workspace. Choose a different name.',
+      message: "Name already in use",
     });
     expect(toastError).not.toHaveBeenCalled();
   });
 
-  it("shows the group limit inline with the number the server names", async () => {
+  it("shows Render's workspace group limit message inline", async () => {
     mutate.mockRejectedValue(
       codedGraphQLError("sandbox_group_limit_reached", { limit: 10 }),
     );
@@ -110,28 +114,21 @@ describe("useCreateSandboxGroup", () => {
     expect(await createCi(result)).toBeNull();
     expect(result.current.refusal).toEqual({
       kind: "limit",
-      message: "This workspace already has the maximum of 10 sandbox groups.",
+      message: "This workspace has reached its sandbox group limit.",
     });
     expect(toastError).not.toHaveBeenCalled();
   });
 
-  it("singularizes a limit of one and words a limit with no number", async () => {
-    mutate.mockRejectedValueOnce(
-      codedGraphQLError("sandbox_group_limit_reached", { limit: 1 }),
-    );
+  it("shows Render's payment method required message inline", async () => {
+    mutate.mockRejectedValue(codedGraphQLError("PAYMENT_REQUIRED"));
     const { result } = renderHook(() => useCreateSandboxGroup());
-    await createCi(result);
-    expect(result.current.refusal?.message).toBe(
-      "This workspace already has the maximum of 1 sandbox group.",
-    );
 
-    mutate.mockRejectedValueOnce(
-      codedGraphQLError("sandbox_group_limit_reached"),
-    );
-    await createCi(result);
-    expect(result.current.refusal?.message).toBe(
-      "This workspace has reached its sandbox group limit.",
-    );
+    expect(await createCi(result)).toBeNull();
+    expect(result.current.refusal).toEqual({
+      kind: "payment",
+      message: "Add a payment method to this workspace to create sandboxes.",
+    });
+    expect(toastError).not.toHaveBeenCalled();
   });
 
   it("shows a refused name inline with the server's maximum length", async () => {
@@ -173,27 +170,28 @@ describe("useCreateSandboxGroup", () => {
     expect(result.current.refusal).toBeNull();
   });
 
-  it("toasts the server's own reason for any other refusal", async () => {
+  it("surfaces the server's own reason for any other refusal", async () => {
     mutate.mockRejectedValue(
       uncodedGraphQLError("sandbox groups need the control-plane store"),
     );
     const { result } = renderHook(() => useCreateSandboxGroup());
 
     await createCi(result);
-    expect(result.current.refusal).toBeNull();
-    expect(toastError).toHaveBeenCalledWith(
-      "Sandbox groups need the control-plane store",
-    );
+    expect(result.current.refusal).toEqual({
+      kind: "generic",
+      message: "Sandbox groups need the control-plane store",
+    });
   });
 
-  it("falls back to the generic toast for a transport failure", async () => {
+  it("falls back to Render's generic error for a transport failure", async () => {
     mutate.mockRejectedValue(new Error("Failed to fetch"));
     const { result } = renderHook(() => useCreateSandboxGroup());
 
     await createCi(result);
-    expect(toastError).toHaveBeenCalledWith(
-      "Couldn't create sandbox group ci. Please try again.",
-    );
+    expect(result.current.refusal).toEqual({
+      kind: "generic",
+      message: "Unable to create sandbox group. Try again?",
+    });
   });
 
   // w22/m412: an optional project environment, as Render's dashboard offers.
@@ -262,9 +260,8 @@ describe("useCreateSandboxGroup", () => {
     expect(toastError).not.toHaveBeenCalled();
 
     // With none chosen a not-found cannot be about an environment: it is
-    // reported as any other failure, never worded as one.
+    // reported as a generic refusal, never worded as an environment error.
     await createCi(result);
-    expect(result.current.refusal).toBeNull();
-    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(result.current.refusal?.kind).toBe("generic");
   });
 });

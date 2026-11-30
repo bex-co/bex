@@ -204,25 +204,6 @@ const createProject = vi.fn();
 vi.mock("@/features/projects/hooks/use-create-project", () => ({
   useCreateProject: () => ({ create: createProject, busy: false }),
 }));
-// The sandbox group dialog mounts with the page too; its hook is stubbed like
-// the other create hooks (the constants the dialog reads stay real).
-const createSandboxGroup = vi.fn();
-vi.mock(
-  "@/features/sandbox-groups/hooks/use-create-sandbox-group",
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import("@/features/sandbox-groups/hooks/use-create-sandbox-group")
-    >()),
-    useCreateSandboxGroup: () => ({
-      create: createSandboxGroup,
-      busy: false,
-      refusal: null,
-      clearRefusal: vi.fn(),
-    }),
-  }),
-);
-// The sandbox group dialog's Environment selector reads environments over
-// Apollo when OPEN — same stub keyvalue.new.test.tsx uses.
 vi.mock("@/features/environments/hooks/use-environments", () => ({
   useEnvironments: () => ({
     environments: [],
@@ -385,14 +366,6 @@ beforeEach(() => {
   projectsState.projects = [];
   projectsState.loading = false;
   projectsState.error = undefined;
-  createSandboxGroup.mockResolvedValue({
-    __typename: "SandboxGroup",
-    id: "sbg-returned-id",
-    name: "ci",
-    region: "oregon",
-    isDefault: true,
-    concurrencyLimit: 1000,
-  });
   createProject.mockResolvedValue("prj-returned-id");
   run.mockReset();
   moveTargets.current = [];
@@ -775,13 +748,33 @@ describe("URL-owned create dialogs (w1/m45)", () => {
     expect(await screen.findByText("New Project")).toBeInTheDocument();
   });
 
-  it("?new=sandbox-group opens the sandbox group create dialog (w22/m311)", async () => {
-    renderHomePage("/?new=sandbox-group");
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("New Sandbox Group")).toBeInTheDocument();
-    // A name only: bex-api places the group in the platform's region (w32/016).
-    expect(within(dialog).getByLabelText("Name")).toBeInTheDocument();
-    expect(within(dialog).queryByLabelText("Region")).not.toBeInTheDocument();
+  it("sends the old ?new=sandbox-group link to the Sandbox Group create page (w3/156)", async () => {
+    const rootRoute = createRootRoute();
+    const indexRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/",
+      component: HomePage,
+      validateSearch: Route.options.validateSearch,
+      beforeLoad: (ctx) => Route.options.beforeLoad?.(ctx as never),
+    });
+    const newSandboxGroupRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/sandbox-group/new",
+      component: () => <p>Sandbox Group create page</p>,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([indexRoute, newSandboxGroupRoute]),
+      history: createMemoryHistory({
+        initialEntries: ["/?new=sandbox-group&projectId=prj-1"],
+      }),
+      context: { client: {} as never, session: null },
+    });
+    render(<RouterProvider router={router} />);
+    expect(
+      await screen.findByText("Sandbox Group create page"),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/sandbox-group/new");
+    expect(router.state.location.search).toEqual({ projectId: "prj-1" });
   });
 
   it("plain / opens no dialog", () => {
@@ -790,11 +783,10 @@ describe("URL-owned create dialogs (w1/m45)", () => {
     expect(screen.queryByText("New Sandbox Group")).not.toBeInTheDocument();
   });
 
-  // w22/m311: Render's "+ New > Sandbox Group". The overview's own New menu
-  // lists it beside the other creates and opens the same URL-owned dialog.
-  it("lists Sandbox Group in the New menu and opens its dialog through the URL", async () => {
+  // w3/156: Render's "+ New > Sandbox Group" links to `/sandbox-group/new`.
+  it("lists Sandbox Group in the New menu and links to /sandbox-group/new", async () => {
     const user = userEvent.setup();
-    const { router } = renderHomePage("/");
+    renderHomePage("/");
 
     // The overview's own menu, beside its heading — the top bar has another.
     const heading = await screen.findByRole("heading", { level: 1 });
@@ -807,8 +799,6 @@ describe("URL-owned create dialogs (w1/m45)", () => {
     const items = (await screen.findAllByRole("menuitem")).map(
       (item) => item.textContent,
     );
-    // Flat, as Render's New menu (2026-11-21): the create types, then the
-    // overview's own dialogs.
     expect(items).toEqual([
       "Static Site",
       "Web Service",
@@ -820,54 +810,9 @@ describe("URL-owned create dialogs (w1/m45)", () => {
       "New Project",
       "New Sandbox Group",
     ]);
-    await user.click(
+    expect(
       screen.getByRole("menuitem", { name: "New Sandbox Group" }),
-    );
-
-    const dialog = await screen.findByRole("dialog");
-    expect(
-      within(dialog).getByRole("heading", { name: "New Sandbox Group" }),
-    ).toBeInTheDocument();
-    expect(router.state.location.search).toEqual({ new: "sandbox-group" });
-  });
-
-  it("confirms a created sandbox group in place and closes back to a clean URL", async () => {
-    const user = userEvent.setup();
-    const { router } = renderHomePage("/?new=sandbox-group");
-
-    const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Name"), "ci");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Create Sandbox Group" }),
-    );
-
-    // No environment chosen: the dialog passes null (w22/m412).
-    expect(createSandboxGroup).toHaveBeenCalledWith("ci", null);
-    expect(
-      await within(dialog).findByText("sbg-returned-id"),
-    ).toBeInTheDocument();
-    // No list or detail page exists for a group, so it stays on the overview.
-    expect(router.state.location.pathname).toBe("/");
-
-    await user.click(within(dialog).getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(router.state.location.search).toEqual({}));
-    expect(router.state.location.pathname).toBe("/");
-  });
-
-  it("keeps the sandbox group form and route in place when create fails", async () => {
-    createSandboxGroup.mockResolvedValueOnce(null);
-    const user = userEvent.setup();
-    const { router } = renderHomePage("/?new=sandbox-group");
-
-    const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Name"), "ci");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Create Sandbox Group" }),
-    );
-
-    await waitFor(() => expect(createSandboxGroup).toHaveBeenCalled());
-    expect(router.state.location.search).toEqual({ new: "sandbox-group" });
-    expect(within(dialog).getByLabelText("Name")).toHaveValue("ci");
+    ).toHaveAttribute("href", "/sandbox-group/new");
   });
 
   it("lands a new Project on the returned immutable id after closing its search dialog", async () => {

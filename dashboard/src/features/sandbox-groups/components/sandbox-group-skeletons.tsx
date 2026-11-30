@@ -1,10 +1,16 @@
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
+import {
+  CREATE_INPUT_CLASS,
+  CreateFieldSkeleton,
+  ProjectSelectsSkeleton,
+} from "@/common/components/create-form";
 import { Plus } from "lucide-react";
 import {
   ReservedButton,
   ReservedText,
 } from "@/common/components/reserved-skeleton";
+import { Badge } from "@/common/components/ui/badge";
 import {
   Card,
   CardContent,
@@ -12,6 +18,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
+import { Label } from "@/common/components/ui/label";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   Table,
@@ -22,6 +29,7 @@ import {
   TableRow,
 } from "@/common/components/ui/table";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { cn } from "@/common/lib/utils/utils";
 
 /**
  * Breakpoint-matched skeletons for `/sandbox-groups`,
@@ -287,5 +295,153 @@ export function CredentialVersionsSkeleton({ rows = 3 }: { rows?: number }) {
         </div>
       ))}
     </div>
+  );
+}
+
+/**
+ * Pending frame for Render's New Sandbox Group create page (`/sandbox-group/new`
+ * and `/project/<id>/environment/<envId>/sandbox-group/new`, w3/156): the ready
+ * page's header, two-column grid (form column + `lg`-only preview card), Name
+ * input, Project/Environment selects, and Submit/Cancel buttons. Lives in this
+ * skeleton-only module so the page chunk stays lazy (w3/066).
+ */
+export function NewSandboxGroupPageSkeleton() {
+  const { t } = useTranslations();
+  return (
+    <DashboardLayout>
+      <PageFrame
+        width="wide"
+        pending="sandbox-group-create"
+        header={
+          <PageHeader
+            title={t("sandboxGroups.createTitle")}
+            titleAddon={
+              <Badge variant="secondary">{t("common.betaBadge")}</Badge>
+            }
+            description={t("sandboxGroups.createDescription")}
+          />
+        }
+      >
+        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+          <div className="@container space-y-6">
+            <div className="space-y-2" data-skeleton-region="name">
+              <Label className="relative w-fit">
+                <ReservedText>{t("sandboxGroups.fieldName")}</ReservedText>
+              </Label>
+              <Skeleton
+                className={cn(CREATE_INPUT_CLASS, "w-full rounded-md")}
+              />
+            </div>
+
+            <div data-skeleton-region="project">
+              <CreateFieldSkeleton
+                label={t("environments.assignmentTitle")}
+                optional
+                description={t("sandboxGroups.projectAssignmentDescription")}
+              >
+                <ProjectSelectsSkeleton />
+              </CreateFieldSkeleton>
+            </div>
+
+            <div
+              className="flex flex-wrap items-center gap-3 pt-2"
+              data-skeleton-region="actions"
+            >
+              <ReservedButton variant="default">
+                {t("sandboxGroups.createSubmit")}
+              </ReservedButton>
+              <ReservedButton variant="outline">
+                {t("sandboxGroups.createCancel")}
+              </ReservedButton>
+            </div>
+          </div>
+
+          <div
+            data-skeleton-region="preview"
+            className="hidden lg:block"
+            aria-hidden="true"
+          >
+            <Card className="gap-0 overflow-hidden py-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-4">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Skeleton className="h-6 w-36" />
+                  <Skeleton className="h-5 w-14 rounded-full" />
+                </div>
+                <Skeleton className="h-4 w-28" />
+              </div>
+
+              <CardContent className="space-y-4 p-5">
+                <div className="relative w-fit text-sm font-semibold">
+                  <ReservedText>
+                    {t("sandboxGroupPages.navSandboxes")}
+                  </ReservedText>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  {[
+                    "sandboxGroupPages.summaryTotal",
+                    "sandboxGroupPages.summaryErrored",
+                    "sandboxGroupPages.summaryRunning",
+                  ].map((labelKey) => (
+                    <Card key={labelKey} className="gap-1 py-3">
+                      <CardHeader className="px-3.5 py-0">
+                        <CardDescription className="relative w-fit text-xs">
+                          <ReservedText>{t(labelKey)}</ReservedText>
+                        </CardDescription>
+                        <CardTitle
+                          as="div"
+                          className="text-base font-semibold"
+                        >
+                          <Skeleton className="h-6 w-10" />
+                        </CardTitle>
+                      </CardHeader>
+                    </Card>
+                  ))}
+                </div>
+
+                <div className="overflow-hidden rounded-lg border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>
+                          <Skeleton className="h-3.5 w-16" />
+                        </TableHead>
+                        <TableHead>
+                          <Skeleton className="h-3.5 w-14" />
+                        </TableHead>
+                        <TableHead>
+                          <Skeleton className="h-3.5 w-16" />
+                        </TableHead>
+                        <TableHead>
+                          <Skeleton className="h-3.5 w-12" />
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {[0, 1, 2].map((idx) => (
+                        <TableRow key={idx}>
+                          <TableCell className="py-2.5">
+                            <Skeleton className="h-4 w-24" />
+                          </TableCell>
+                          <TableCell className="py-2.5">
+                            <Skeleton className="h-5 w-16 rounded-full" />
+                          </TableCell>
+                          <TableCell className="py-2.5">
+                            <Skeleton className="h-4 w-12" />
+                          </TableCell>
+                          <TableCell className="py-2.5">
+                            <Skeleton className="h-4 w-14" />
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      </PageFrame>
+    </DashboardLayout>
   );
 }

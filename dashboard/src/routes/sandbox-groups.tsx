@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { AlertTriangle, Box, Plus } from "lucide-react";
 import { requireAuth } from "@/common/lib/auth/auth";
@@ -22,14 +21,12 @@ import {
 } from "@/common/components/ui/table";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SandboxGroupsDocument } from "@/graphql/definitions";
-import { NewSandboxGroupDialog } from "@/features/sandbox-groups/components/new-sandbox-group-dialog";
 import {
   SandboxGroupsListContentSkeleton,
   SandboxGroupsListRouteSkeleton,
 } from "@/features/sandbox-groups/components/sandbox-group-skeletons";
 import { useSandboxGroups } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 export const Route = createFileRoute("/sandbox-groups")({
   staticData: { chrome: true },
@@ -51,10 +48,8 @@ export const Route = createFileRoute("/sandbox-groups")({
 
 function SandboxGroupsPage() {
   const { t } = useTranslations();
-  const { currentWorkspaceId } = useWorkspace();
   const { canCreate } = useCapabilities();
   const { groups, loading, error, refetch } = useSandboxGroups();
-  const [createOpen, setCreateOpen] = useState(false);
 
   return (
     <DashboardLayout>
@@ -65,24 +60,17 @@ function SandboxGroupsPage() {
             description={t("sandboxGroups.pageDescription")}
             actions={
               canCreate ? (
-                <Button size="sm" onClick={() => setCreateOpen(true)}>
-                  <Plus aria-hidden="true" />
-                  {t("sandboxGroups.createTitle")}
+                <Button asChild size="sm">
+                  <Link to="/sandbox-group/new">
+                    <Plus aria-hidden="true" />
+                    {t("sandboxGroups.createTitle")}
+                  </Link>
                 </Button>
               ) : null
             }
           />
         }
       >
-        <NewSandboxGroupDialog
-          key={currentWorkspaceId ?? "none"}
-          open={createOpen}
-          onOpenChange={(next) => {
-            setCreateOpen(next);
-            if (!next) void refetch();
-          }}
-        />
-
         {loading ? (
           <SandboxGroupsListContentSkeleton />
         ) : error && groups.length === 0 ? (
@@ -111,14 +99,11 @@ function SandboxGroupsPage() {
               {t("sandboxGroups.listEmptyDescription")}
             </p>
             {canCreate ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className="mt-2"
-                onClick={() => setCreateOpen(true)}
-              >
-                <Plus aria-hidden="true" />
-                {t("sandboxGroups.createTitle")}
+              <Button asChild size="sm" variant="outline" className="mt-2">
+                <Link to="/sandbox-group/new">
+                  <Plus aria-hidden="true" />
+                  {t("sandboxGroups.createTitle")}
+                </Link>
               </Button>
             ) : null}
           </div>

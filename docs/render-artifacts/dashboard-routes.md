@@ -306,7 +306,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/project/:param/environment/:param/new/database` | `/project/$projectId/environment/$environmentId/new/database` | matched | `routes/project.$projectId_.environment.$environmentId.new.database.tsx` (w1/m684) |
 | `/project/:param/environment/:param/new/env-group` | `/project/$projectId/environment/$environmentId/new/env-group` | matched | `routes/project.$projectId_.environment.$environmentId.new.env-group.tsx` (w1/m684) |
 | `/project/:param/environment/:param/new/redis` | `/project/$projectId/environment/$environmentId/new/redis` | matched | `routes/project.$projectId_.environment.$environmentId.new.redis.tsx` (w1/m684) |
-| `/project/:param/environment/:param/sandbox-group/new` | `/project/$projectId/environment/$environmentId/sandbox-group/new` → `/?new=sandbox-group&environmentId=<envId>`, the create dialog with the environment chosen | partial | w1/m684; Render's New Sandbox Group page: `w3/156` |
+| `/project/:param/environment/:param/sandbox-group/new` | `/project/$projectId/environment/$environmentId/sandbox-group/new` | matched | `routes/project.$projectId_.environment.$environmentId.sandbox-group.new.tsx` (w1/m684, w3/156): `NewSandboxGroupPage` with the project and environment chosen |
 | `/project/:param/environment/:param/select-repo` | `project.$projectId_.environment.$environmentId.select-repo` → the type's create page in the environment (or the chooser) | matched | w3/148: bex's repository picker lives on each create form, so `?type=` opens that type's page in the environment (`blueprint` → `/blueprint/new`; absent or unknown → `…/new`), query and hash kept |
 | `/project/:param/environment/:param/settings` | `/project/$projectId/environment/$environmentId/settings` | matched | w1/m683 |
 | `/project/:param/environment/:param/settings#dedicated-ips` | — | non-goal | DO_NOT_DO: dedicated outbound IPs (ADR018 parity non-goals) |
@@ -318,7 +318,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/project/:param/observability/logs/request` | `/project/$projectId/observability/logs/request` | matched | `routes/project.$projectId.observability.logs.request.tsx` |
 | `/project/:param/observability/metrics` | `/project/$projectId/observability/metrics` | matched | `routes/project.$projectId.observability.metrics.tsx` |
 | `/project/:param/observability/workflow-runs` | — | non-goal | DO_NOT_DO: workflows & tasks |
-| `/project/:param/sandbox-group/new` | `project.$projectId_.sandbox-group.new` → `/?new=sandbox-group&projectId=<projectId>`, the create dialog | partial | w3/148: opens New Sandbox Group (choosing the project's lone unprotected environment when it has one); Render's New Sandbox Group page: `w3/156` |
+| `/project/:param/sandbox-group/new` | `project.$projectId_.sandbox-group.new` → `/sandbox-group/new?projectId=<projectId>` | matched | w3/148, w3/156: New Sandbox Group with the project chosen, query and hash kept |
 | `/project/:param/settings` | `/project/$projectId/settings` | matched | `routes/project.$projectId.settings.tsx` |
 | `/pserv/:param/*` | `pserv.$` → `/services/$serviceId/$rest` | matched | w5/m39 alias keeps the sub-path (`common/lib/render-alias.ts`) |
 | `/pserv/:param/builds/:param` | `pserv.$` → `/services/$serviceId/builds/$` | matched | `services.$serviceId.builds.$.tsx` (w3/m554) |
@@ -371,7 +371,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/sandbox-group/:param/settings` | `sandbox-group.$` → `/sandbox-groups/$sandboxGroupId/settings` | matched | w3/m705 |
 | `/sandbox-group/:param/snapshots/*` | `sandbox-group.$` → `/sandbox-groups/$sandboxGroupId/snapshots` | matched | w3/m705 |
 | `/sandbox-group/:param/snapshots/:param` | `sandbox-group.$` → `…/snapshots?snapshot=<snp-id>` | matched | w3/m705: the snapshot's drawer |
-| `/sandbox-group/new` | `sandbox-group.$` → `/?new=sandbox-group`, the create dialog | partial | w3/m705: the dialog bex's New menu opens; Render's New Sandbox Group page: `w3/156` |
+| `/sandbox-group/new` | `/sandbox-group/new` | matched | `routes/sandbox-group.new.tsx` (w3/156): Render's New Sandbox Group page (`NewSandboxGroupPage`), with Name, Project/Environment pickers, errors, actions, and `lg` Sandboxes preview |
 | `/select-plan` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
 | `/select-repo` | `select-repo` → the `?type=` create page (or `/new`) | matched | `selectRepoLanding` (w3/148, w3/154): bex's repository picker lives on each create form, so `?type=blueprint` opens `/blueprint/new`, a service type opens its create page and an absent or unknown type opens `/new`, query and hash kept |
 | `/services` | `/services` → bex's home page | matched | `routes/services.index.tsx` draws the overview (`HomePage`) with the URL kept, as Render's `/services` route does (w3/146) |
