@@ -319,7 +319,7 @@ Divergences from Render:
 - A web or pending image-port target with no port set resolves to `10000`, as Render (w8/168, w9/104, w6/188; it was 3000 or omitted, [ADR018](ADR018-render-parity.md) `PORT` row).
 - Port discovery itself reads only the target image's declared `EXPOSE` ports and runtime listeners ([ADR018](ADR018-render-parity.md) Open ports row).
 
-Verified live on production on 2026-10-20 (w6/m148) and amended in w6/188 (2026-11-29). Guards: `TestBlueprintPortReferencesFollowAnEditedTargetPort` (the capability-registry fixture for `port`/`hostport`), `TestBlueprintPortReferencesToAnImagePortTargetDefaultToRenderPort`, `TestServiceRefPropagator*`, and `TestAPortBackEdgeResolvesInTheFirstWrite`.
+Verified live on production on 2026-10-20 (w6/m148) and amended + verified live on production pin `1f9f8125e197` in w6/188 (2026-11-30). Guards: `TestBlueprintPortReferencesFollowAnEditedTargetPort` (the capability-registry fixture for `port`/`hostport`), `TestBlueprintPortReferencesToAnImagePortTargetDefaultToRenderPort`, `TestServiceRefPropagator*`, and `TestAPortBackEdgeResolvesInTheFirstWrite`.
 
 ### A Blueprint is its id: several may track one file (w8/m153, 2026-11-11)
 
