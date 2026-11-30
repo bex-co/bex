@@ -29,16 +29,22 @@ const ROWS = 24;
 
 export function LogPanelSkeleton({
   fillViewport = false,
+  showStreamStatus,
 }: {
   /** As LogLineList's `fillViewport`: the panel sized to the viewport.
    *  `"flush"` (a deploy's log) has no stream status line under it. */
   fillViewport?: LogPanelFill;
+  /** Whether to reserve the stream status line under the panel.
+   *  Defaults to `fillViewport !== "flush"`. */
+  showStreamStatus?: boolean;
 }) {
   const { t } = useTranslations();
   const { ref, height } = useLogPanelHeight<HTMLDivElement>(fillViewport);
+  const streamStatus = showStreamStatus ?? fillViewport !== "flush";
   // The loaded body: the panel at its fixed height, then the stream status
-  // line under it. Eight rows of placeholder in a panel a third as tall made
-  // the page grow by 366px when the first lines landed.
+  // line under it when the viewer draws one. Eight rows of placeholder in a
+  // panel a third as tall made the page grow by 366px when the first lines
+  // landed.
   return (
     <div role="status" aria-label={t("logs.loading")} className="space-y-2">
       <div
@@ -66,7 +72,7 @@ export function LogPanelSkeleton({
           ))}
         </div>
       </div>
-      {fillViewport === "flush" ? null : <Skeleton className="h-4 w-44" />}
+      {streamStatus ? <Skeleton className="h-4 w-44" /> : null}
     </div>
   );
 }

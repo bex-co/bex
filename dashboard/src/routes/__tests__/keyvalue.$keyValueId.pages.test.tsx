@@ -436,4 +436,26 @@ describe("a Key Value instance's Logs and Metrics pages (w3/128)", () => {
       await waitFor(() => expect(resourceHeader()).not.toBeNull());
     },
   );
+
+  // w3/173: the Logs loading frame reserves the stream status line only when
+  // the URL names Live tail (`range=live` or Render's `r=live`).
+  it.each([
+    ["/keyvalue/red-main/logs", 1],
+    ["/keyvalue/red-main/logs?range=live", 2],
+    ["/keyvalue/red-main/logs?r=live", 2],
+  ])(
+    "%s's pending frame has %i element(s) in its log panel",
+    async (href, expectedChildren) => {
+      await renderDatastorePendingFrame("keyValue", href);
+
+      const status = await waitFor(() => {
+        const el = document.querySelector(
+          '[data-skeleton-region="log-lines"] [role="status"]',
+        );
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      expect(status.children).toHaveLength(expectedChildren);
+    },
+  );
 });

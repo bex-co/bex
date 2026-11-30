@@ -28,6 +28,14 @@ import {
 } from "@/test/log-theme";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from "@tanstack/react-router";
+import { LIVE_TAIL } from "../../lib/log-range";
+import {
   LOGS_REASON,
   billingCapabilities,
   contributorCapabilities,
@@ -713,5 +721,93 @@ describe("DatastoreLogViewer per role", () => {
     expect(screen.getByText("checkpoint complete")).toBeInTheDocument();
     expect(useHistorySpy).toHaveBeenCalled();
     expect(screen.queryByText(LOGS_REASON)).not.toBeInTheDocument();
+  });
+});
+
+// w3/173: DatastoreLogViewer draws StreamStatus under the 520 px log panel only
+// on Live tail (`range=live` or Render's `r=live`). DatastoreLogsSkeleton must
+// draw the 16 px status bar placeholder only for Live tail too, so the frame
+// ends where the ready page does on both Last hour and Live tail.
+describe("DatastoreLogsSkeleton stream status parity (w3/173)", () => {
+  async function renderPendingAt(href: string) {
+    const { DatastoreLogsSkeleton } =
+      await import("@/common/components/route-skeletons");
+    const root = createRootRoute();
+    const logs = createRoute({
+      getParentRoute: () => root,
+      path: "$",
+      component: DatastoreLogsSkeleton,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([logs]),
+      history: createMemoryHistory({ initialEntries: [href] }),
+    });
+    await router.load();
+    return render(<RouterProvider router={router} />).container;
+  }
+
+  function hasPendingStatusLine(root: HTMLElement): boolean {
+    const status = root.querySelector('[data-skeleton-region="log-lines"] [role="status"]');
+    expect(status).not.toBeNull();
+    return status!.children.length === 2;
+  }
+
+  it("omits the stream status line outside a router without warning", async () => {
+    const { DatastoreLogsSkeleton } =
+      await import("@/common/components/route-skeletons");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { container } = render(<DatastoreLogsSkeleton />);
+      expect(hasPendingStatusLine(container)).toBe(false);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each([
+    ["/databases/dpg-example/logs", false],
+    ["/databases/dpg-example/logs?range=1h", false],
+    ["/databases/dpg-example/logs?range=live", true],
+    ["/databases/dpg-example/logs?r=live", true],
+    ["/databases/dpg-example/logs?range=1h&r=live", false],
+    ["/keyvalue/red-example/logs", false],
+    ["/keyvalue/red-example/logs?range=live", true],
+    ["/keyvalue/red-example/logs?r=live", true],
+  ])("%s draws the status line iff Live tail (%s)", async (href, expected) => {
+    const container = await renderPendingAt(href);
+    expect(hasPendingStatusLine(container)).toBe(expected);
+  });
+
+  it("matches DatastoreLogViewer's ready StreamStatus on Last hour vs Live tail", async () => {
+    state.lines = [line(0)];
+    const lastHourReady = render(
+      <DatastoreLogViewer kind="databases" resource="dpg-example" />,
+    );
+    expect(lastHourReady.queryByText(/streaming/i)).toBeNull();
+    const lastHourPending = await renderPendingAt(
+      "/databases/dpg-example/logs",
+    );
+    expect(hasPendingStatusLine(lastHourPending)).toBe(false);
+
+    const streams: FakeEventSource[] = [];
+    const liveReady = render(
+      <DatastoreLogViewer
+        kind="databases"
+        resource="dpg-example"
+        range={LIVE_TAIL}
+        createEventSource={(url) => {
+          const s = new FakeEventSource(url);
+          streams.push(s);
+          return s;
+        }}
+      />,
+    );
+    act(() => streams[0].open());
+    expect(liveReady.getByText(/streaming/i)).toBeInTheDocument();
+    const livePending = await renderPendingAt(
+      "/databases/dpg-example/logs?range=live",
+    );
+    expect(hasPendingStatusLine(livePending)).toBe(true);
   });
 });

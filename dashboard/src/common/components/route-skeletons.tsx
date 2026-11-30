@@ -40,7 +40,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/common/components/ui/table";
-import { useParams, useRouterState } from "@tanstack/react-router";
+import { useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   Bell,
   ChevronDown,
@@ -150,6 +150,9 @@ import {
   serviceTypeFromCreatePath,
 } from "@/features/services/lib/create-context";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
+import { DEFAULT_DATASTORE_LOG_RANGE } from "@/features/logs/lib/datastore-log-range";
+import { parseDatastoreLogSearch } from "@/features/logs/lib/datastore-log-search";
+import { isLiveTail, logRangeFromSearch } from "@/features/logs/lib/log-range";
 import { CronRunsFrameSkeleton } from "@/features/services/components/cron-runs-frame";
 import { AdminAppsPanelSkeleton } from "@/features/databases/components/admin-apps-panel-skeleton";
 import { RecoveryPanelSkeleton } from "@/features/databases/components/recovery-panel-skeleton";
@@ -4983,7 +4986,7 @@ export function DatabaseMetricsSkeleton() {
   );
 }
 
-export function DatastoreLogsSkeleton() {
+function DatastoreLogsSkeletonFrame({ live }: { live: boolean }) {
   return (
     <PendingFrame
       route="datastore-logs"
@@ -5004,9 +5007,39 @@ export function DatastoreLogsSkeleton() {
         </div>
       </Region>
       <Region name="log-lines" className="min-h-64">
-        <LogPanelSkeleton />
+        <LogPanelSkeleton showStreamStatus={live} />
       </Region>
     </PendingFrame>
+  );
+}
+
+function RouterDatastoreLogsSkeleton() {
+  const live = useRouterState({
+    select: (state) => {
+      const search = parseDatastoreLogSearch(
+        (state.location.search ?? {}) as Record<string, unknown>,
+      );
+      return isLiveTail(
+        logRangeFromSearch(search, DEFAULT_DATASTORE_LOG_RANGE),
+      );
+    },
+  });
+  return <DatastoreLogsSkeletonFrame live={live} />;
+}
+
+/**
+ * A Postgres database's or Key Value instance's Logs loading frame (w3/173):
+ * draws the stream status line under the log panel only when the URL names
+ * Live tail (`range=live` or Render's `r=live`), matching `DatastoreLogViewer`.
+ * Renders safely outside a router (defaulting to Last hour) for standalone
+ * skeleton tests.
+ */
+export function DatastoreLogsSkeleton() {
+  const router = useRouter({ warn: false });
+  return router ? (
+    <RouterDatastoreLogsSkeleton />
+  ) : (
+    <DatastoreLogsSkeletonFrame live={false} />
   );
 }
 
