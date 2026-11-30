@@ -33,6 +33,7 @@ import (
 	"testing"
 
 	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
+	"github.com/bex-co/bex/lego/types/imageplatform"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -673,19 +674,17 @@ func TestReadImageConfigHonorsTheHostingPlatform(t *testing.T) {
 	}
 }
 
-func TestParsePlatform(t *testing.T) {
-	for value, want := range map[string]Platform{
-		"":            DefaultPlatform,
-		"linux/amd64": DefaultPlatform,
-		"linux/arm64": {OS: "linux", Architecture: "arm64"},
-	} {
-		if got, err := ParsePlatform(value); err != nil || got != want {
-			t.Fatalf("ParsePlatform(%q) = %+v, %v", value, got, err)
-		}
+// TestParsePlatformDelegatesToSharedRule pins the re-export to the shared
+// parser's own function by identity: a future re-fork (a local body shadowing
+// lego/types/imageplatform — how the pre-unification copies drifted) changes
+// the function pointer and fails here instead of waiting for the backend
+// admission check and the operator read to disagree on a platform. The
+// accepted set itself is table-tested in the shared package.
+func TestParsePlatformDelegatesToSharedRule(t *testing.T) {
+	if reflect.ValueOf(ParsePlatform).Pointer() != reflect.ValueOf(imageplatform.ParsePlatform).Pointer() {
+		t.Error("ParsePlatform no longer delegates to types/imageplatform")
 	}
-	for _, value := range []string{"amd64", "arm64", "linux", "linux/", "windows/amd64", "linux/arm/v7", "Linux/amd64", " linux/amd64"} {
-		if _, err := ParsePlatform(value); err == nil || !strings.Contains(err.Error(), "linux/amd64 or linux/arm64") {
-			t.Fatalf("ParsePlatform(%q) err = %v", value, err)
-		}
+	if DefaultPlatform != imageplatform.DefaultPlatform {
+		t.Errorf("DefaultPlatform = %+v; want the shared default %+v", DefaultPlatform, imageplatform.DefaultPlatform)
 	}
 }

@@ -33,43 +33,25 @@ import (
 	"time"
 
 	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
+	"github.com/bex-co/bex/lego/types/imageplatform"
 	"github.com/bex-co/bex/lego/types/netutil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// Platform is the OS/architecture of the hosting node pool: the platform
-// manifest an index resolves to and the config every image must declare.
-type Platform struct {
-	OS           string
-	Architecture string
-}
+// Platform is the hosting node pool's image platform. An alias for the shared
+// type: every signature in this package keeps spelling registry.Platform
+// while the representation lives in one place.
+type Platform = imageplatform.Platform
 
-// DefaultPlatform is production's node pool. Every cluster but the local
-// arm64 CAPD mock runs it (w2/m293 t007).
-var DefaultPlatform = Platform{OS: "linux", Architecture: "amd64"}
+// DefaultPlatform is production's node pool. An alias for the shared default
+// (every cluster but the local arm64 CAPD mock runs it, w2/m293 t007).
+var DefaultPlatform = imageplatform.DefaultPlatform
 
-// ParsePlatform parses BEX_IMAGE_PLATFORM: "" is DefaultPlatform; otherwise
-// exactly "linux/amd64" or "linux/arm64", the architectures native builds
-// support.
-func ParsePlatform(value string) (Platform, error) {
-	if value == "" {
-		return DefaultPlatform, nil
-	}
-	switch value {
-	case "linux/amd64", "linux/arm64":
-		goos, arch, _ := strings.Cut(value, "/")
-		return Platform{OS: goos, Architecture: arch}, nil
-	}
-	return Platform{}, fmt.Errorf("image platform %q is not linux/amd64 or linux/arm64", value)
-}
-
-// String names the platform the way refusals do, e.g. "Linux/amd64".
-func (p Platform) String() string {
-	if p.OS == "linux" {
-		return "Linux/" + p.Architecture
-	}
-	return p.OS + "/" + p.Architecture
-}
+// ParsePlatform is a direct re-export of the shared BEX_IMAGE_PLATFORM
+// parser — an assignment, not a wrapper func, so the delegation guard test
+// can prove by function identity that no local fork has crept back in. See
+// the shared package for its documentation.
+var ParsePlatform = imageplatform.ParsePlatform
 
 // hostingPlatform is set once at manager startup, before any reconcile.
 var hostingPlatform = DefaultPlatform
