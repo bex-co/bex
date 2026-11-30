@@ -1290,6 +1290,26 @@ const deWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectOrgLoginEnforcementLead",
   },
+  "workspaces.planEffectLoginEnforcementLead": {
+    message: "Die Anmeldeerzwingung des Workspace wird deaktiviert.",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): bold lead when a downgrade below Pro disables the workspace's own 2FA or Google login enforcement",
+  },
+  "workspaces.planEffectLoginEnforcementDetail": {
+    message: "Mitglieder können sich ohne {list} anmelden.",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): detail after planEffectLoginEnforcementLead, naming each disabled requirement",
+  },
+  "workspaces.planEffectLoginEnforcementTwoFactor": {
+    message: "Zwei-Faktor-Authentifizierung",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): name of the 2FA requirement inside planEffectLoginEnforcementDetail",
+  },
+  "workspaces.planEffectLoginEnforcementGoogleLogin": {
+    message: "Google-Anmeldung",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): name of the Google login requirement inside planEffectLoginEnforcementDetail",
+  },
   "workspaces.planEffectPitrRetentionLead": {
     message:
       "Der Aufbewahrungszeitraum für Point-in-Time-Recovery wird von {from} Tagen auf {to} Tage verkürzt.",

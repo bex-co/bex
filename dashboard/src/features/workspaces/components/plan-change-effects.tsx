@@ -44,6 +44,19 @@ function effectCopy(effect: PlanChangeEffect, t: Translate): EffectCopy | null {
         lead: t("workspaces.planEffectOrgLoginEnforcementLead"),
         detail: t("workspaces.planEffectOrgLoginEnforcementDetail"),
       };
+    case "login_enforcement": {
+      const names = effect.items.map((item) =>
+        item === "google"
+          ? t("workspaces.planEffectLoginEnforcementGoogleLogin")
+          : t("workspaces.planEffectLoginEnforcementTwoFactor"),
+      );
+      return {
+        lead: t("workspaces.planEffectLoginEnforcementLead"),
+        detail: t("workspaces.planEffectLoginEnforcementDetail", {
+          list: formatEffectItems(names, t),
+        }),
+      };
+    }
     case "pitr_retention":
       return {
         lead: t("workspaces.planEffectPitrRetentionLead", { from, to }),

@@ -1385,6 +1385,26 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectOrgLoginEnforcementLead",
   },
+  "workspaces.planEffectLoginEnforcementLead": {
+    message: "Требования к входу в рабочее пространство будут отключены.",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): bold lead when a downgrade below Pro disables the workspace's own 2FA or Google login enforcement",
+  },
+  "workspaces.planEffectLoginEnforcementDetail": {
+    message: "Участники смогут входить без {list}.",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): detail after planEffectLoginEnforcementLead, naming each disabled requirement",
+  },
+  "workspaces.planEffectLoginEnforcementTwoFactor": {
+    message: "двухфакторной аутентификации",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): name of the 2FA requirement inside planEffectLoginEnforcementDetail",
+  },
+  "workspaces.planEffectLoginEnforcementGoogleLogin": {
+    message: "входа через Google",
+    description:
+      "Downgrade confirmation effect (w3/165 follow-up): name of the Google login requirement inside planEffectLoginEnforcementDetail",
+  },
   "workspaces.planEffectPitrRetentionLead": {
     message:
       "Срок хранения для восстановления на момент времени сократится с {from} дн. до {to} дн.",

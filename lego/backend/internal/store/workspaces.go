@@ -300,7 +300,13 @@ func (s *PGStore) UpdateTenantPlan(ctx context.Context, id, plan string) (Tenant
 // updateTenantPlanTx is UpdateTenantPlan's write inside the caller's
 // transaction: the organization plan changes (organizations.go) move several
 // workspaces' plans with the org rows in one transaction, and each keeps its
-// floors exactly as a lone plan change does.
+// floors exactly as a lone plan change does. A move to a plan that does not
+// allow a login requirement clears it (Render disables "2FA and Google login
+// enforcement" on downgrade): the enforcement gate reads the flags with no
+// plan check, so leaving them set would strand a Pro-only requirement on the
+// new plan. An unknown plan keeps the flags (core.PlanAllows opens unknown
+// plans), so a plan the CHECK constraint would refuse anyway never destroys
+// settings.
 func updateTenantPlanTx(ctx context.Context, tx pgx.Tx, id, plan string) (Tenant, error) {
 	var old string
 	var logsFrom, pitrFrom, auditFrom *time.Time
@@ -311,10 +317,15 @@ func updateTenantPlanTx(ctx context.Context, tx pgx.Tx, id, plan string) (Tenant
 	keptLogs := nullTime(core.LogsVisibleFromAfterPlanChange(old, plan, timeOrZero(logsFrom), now))
 	keptPITR := nullTime(core.PITRVisibleFromAfterPlanChange(old, plan, timeOrZero(pitrFrom), now))
 	keptAudit := nullTime(core.AuditVisibleFromAfterPlanChange(old, plan, timeOrZero(auditFrom), now))
+	keepTwoFactor := core.PlanAllows(plan, core.FeatureTwoFactorEnforcement)
+	keepGoogleLogin := core.PlanAllows(plan, core.FeatureGoogleLoginEnforcement)
 	return scanTenant(tx.QueryRow(ctx,
 		`UPDATE tenants SET plan = $2, logs_visible_from = $3, pitr_visible_from = $4, audit_visible_from = $5,
-		 billing_email = CASE WHEN $2 = '`+PlanHobby+`' THEN '' ELSE billing_email END, updated_at = now() WHERE id = $1
-		 RETURNING `+tenantColumns, id, plan, keptLogs, keptPITR, keptAudit))
+		 billing_email = CASE WHEN $2 = '`+PlanHobby+`' THEN '' ELSE billing_email END,
+		 require_two_factor = CASE WHEN $6 THEN require_two_factor ELSE false END,
+		 require_google_login = CASE WHEN $7 THEN require_google_login ELSE false END,
+		 updated_at = now() WHERE id = $1
+		 RETURNING `+tenantColumns, id, plan, keptLogs, keptPITR, keptAudit, keepTwoFactor, keepGoogleLogin))
 }
 
 // WorkspaceBillingEmail is a workspace's plan and the billing email it stored
