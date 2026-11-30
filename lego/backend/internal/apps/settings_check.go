@@ -538,6 +538,14 @@ func (s *Service) checkAutoscaling(ctx context.Context, a *appv1alpha1.App, req 
 // §9: existing state is never silently removed). field names the authored
 // field in the refusal (a Blueprint's "scaling"); empty for the API's own
 // autoscaling settings.
+//
+// Enabling or changing autoscaling also passes the dunning gate, like Scale
+// does: it hands future scale-ups to the autoscaler, which has no billing
+// gate of its own and seeds above the running count at once, so a workspace
+// under enforcement cannot grow spend via autoscaling while a manual scale-up
+// is refused. The off and unchanged exemptions above return first, so a
+// dunning workspace can still shed spend and its unchanged syncs keep
+// applying; previews pass through billingHiddenFromPreview.
 func (s *Service) requireAutoscalingPlan(ctx context.Context, tenantID string, next *appv1alpha1.AutoscalingSpec, current *appv1alpha1.App, field string) error {
 	if !autoscalingOn(next) {
 		return nil
@@ -545,7 +553,10 @@ func (s *Service) requireAutoscalingPlan(ctx context.Context, tenantID string, n
 	if current != nil && autoscalingOn(current.Spec.Autoscaling) && !autoscalingChanged(current.Spec.Autoscaling, *next) {
 		return nil
 	}
-	return s.RequirePlanFeatureAt(ctx, tenantID, field, core.FeatureAutoscaling)
+	if err := s.RequirePlanFeatureAt(ctx, tenantID, field, core.FeatureAutoscaling); err != nil {
+		return err
+	}
+	return s.RequireBillingMutation(ctx, tenantID)
 }
 
 // checkPlan resolves the requested Render plan to its tier and runs every
