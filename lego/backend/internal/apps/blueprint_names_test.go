@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -511,5 +513,379 @@ func TestBlueprintDetachmentsReportServiceDisplayName(t *testing.T) {
 	}
 	if !sawNote {
 		t.Errorf("sync note did not record detached service display name %q", longName)
+	}
+}
+
+// w6/193: requiredManualEnvVars names each created service by its declared
+// render.yaml name (including mixed-case, >30-character, and create_new
+// suffixed names) across REST, GraphQL and MCP; approval accepts that declared
+// name and seeds the created services with the supplied values.
+func TestBlueprintManualEnvVarsUseDeclaredServiceNamesAcrossSurfaces(t *testing.T) {
+	const mixedName = "pgAdmin"
+	const longName = "wrapped-for-linkedin-screenshots"
+	manifest := `services:
+  - name: ` + mixedName + `
+    type: web
+    runtime: image
+    image: {url: dpage/pgadmin4}
+    envVars:
+      - {key: PGADMIN_DEFAULT_EMAIL, sync: false}
+      - {key: PGADMIN_DEFAULT_PASSWORD, sync: false}
+  - name: ` + longName + `
+    type: web
+    runtime: image
+    image: {url: nginx:alpine}
+    envVars:
+      - {key: API_TOKEN, sync: false}
+`
+	wantFor := func(suffix string) []ManualEnvVar {
+		m, l := mixedName, longName
+		if suffix != "" {
+			m += "-" + suffix
+			l += "-" + suffix
+		}
+		return []ManualEnvVar{
+			{ServiceType: "web", ServiceName: m, Key: "PGADMIN_DEFAULT_EMAIL"},
+			{ServiceType: "web", ServiceName: m, Key: "PGADMIN_DEFAULT_PASSWORD"},
+			{ServiceType: "web", ServiceName: l, Key: "API_TOKEN"},
+		}
+	}
+	assertRequired := func(t *testing.T, label string, got, want []ManualEnvVar) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s requiredManualEnvVars = %+v, want %+v", label, got, want)
+		}
+	}
+	assertSeeded := func(t *testing.T, svc *Service, seeder *fakeSeeder, suffix string) {
+		t.Helper()
+		mApp := getTenantApp(t, svc.Client, "tea-a", blueprintResourceSlug(mixedName+suffix))
+		lApp := getTenantApp(t, svc.Client, "tea-a", blueprintResourceSlug(longName+suffix))
+		if mApp.Spec.DisplayName != mixedName+suffix {
+			t.Errorf("pgAdmin DisplayName = %q, want %q", mApp.Spec.DisplayName, mixedName+suffix)
+		}
+		if lApp.Spec.DisplayName != longName+suffix {
+			t.Errorf("long service DisplayName = %q, want %q", lApp.Spec.DisplayName, longName+suffix)
+		}
+		seeded := map[string]map[string]string{}
+		for _, call := range seeder.seeds {
+			if seeded[call.service] == nil {
+				seeded[call.service] = map[string]string{}
+			}
+			for k, v := range call.literals {
+				seeded[call.service][k] = v
+			}
+		}
+		mID, lID := core.AppPublicID(mApp), core.AppPublicID(lApp)
+		if got := seeded[mID]; got["PGADMIN_DEFAULT_EMAIL"] != "admin@example.com" || got["PGADMIN_DEFAULT_PASSWORD"] != "pw-secret" {
+			t.Fatalf("seeded[%s (%q)] = %v, want PGADMIN_DEFAULT_EMAIL + PGADMIN_DEFAULT_PASSWORD (all: %+v)", mID, mixedName+suffix, got, seeder.seeds)
+		}
+		if got := seeded[lID]; got["API_TOKEN"] != "tok-secret" {
+			t.Fatalf("seeded[%s (%q)] = %v, want API_TOKEN (all: %+v)", lID, longName+suffix, got, seeder.seeds)
+		}
+	}
+
+	t.Run("REST", func(t *testing.T) {
+		svc, _, ctx := newOnboardingService(t, manifest)
+		seeder := svc.EnvSeeder.(*fakeSeeder)
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		doJSON := func(method, path string, body any) *httptest.ResponseRecorder {
+			var r *bytes.Reader
+			if body != nil {
+				raw, err := json.Marshal(body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r = bytes.NewReader(raw)
+			} else {
+				r = bytes.NewReader(nil)
+			}
+			req := httptest.NewRequest(method, path, r).WithContext(ctx)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			return rec
+		}
+
+		want := wantFor("")
+		rec := doJSON(http.MethodPost, "/v1/blueprints", map[string]any{
+			"name": "rest-bp", "ownerId": "tea-a",
+			"source": map[string]any{"repo": "https://github.com/a/app", "branch": "main"},
+		})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("POST /v1/blueprints = %d %s", rec.Code, rec.Body)
+		}
+		var created struct {
+			Blueprint struct {
+				ID string `json:"id"`
+			} `json:"blueprint"`
+			Sync struct {
+				ID                    string         `json:"id"`
+				RequiredManualEnvVars []ManualEnvVar `json:"requiredManualEnvVars"`
+			} `json:"sync"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+			t.Fatal(err)
+		}
+		assertRequired(t, "REST create", created.Sync.RequiredManualEnvVars, want)
+
+		// Re-plan emits the same declared names.
+		planRec := doJSON(http.MethodPost, "/v1/blueprints/"+created.Blueprint.ID+"/syncs?ownerId=tea-a", nil)
+		if planRec.Code != http.StatusCreated {
+			t.Fatalf("POST /v1/blueprints/{id}/syncs = %d %s", planRec.Code, planRec.Body)
+		}
+		var replanned struct {
+			Sync struct {
+				ID                    string         `json:"id"`
+				RequiredManualEnvVars []ManualEnvVar `json:"requiredManualEnvVars"`
+			} `json:"sync"`
+		}
+		if err := json.Unmarshal(planRec.Body.Bytes(), &replanned); err != nil {
+			t.Fatal(err)
+		}
+		assertRequired(t, "REST plan", replanned.Sync.RequiredManualEnvVars, want)
+
+		// Supplying the lowercased slug instead of the declared name is refused.
+		badRec := doJSON(http.MethodPost, "/v1/blueprints/"+created.Blueprint.ID+"/approve?ownerId=tea-a", map[string]any{
+			"syncId": replanned.Sync.ID,
+			"manualEnvVars": []map[string]any{
+				{"serviceType": "web", "serviceName": "pgadmin", "key": "PGADMIN_DEFAULT_EMAIL", "value": "admin@example.com"},
+				{"serviceType": "web", "serviceName": "pgadmin", "key": "PGADMIN_DEFAULT_PASSWORD", "value": "pw-secret"},
+				{"serviceType": "web", "serviceName": blueprintResourceSlug(longName), "key": "API_TOKEN", "value": "tok-secret"},
+			},
+		})
+		if badRec.Code != http.StatusBadRequest || !strings.Contains(badRec.Body.String(), "BLUEPRINT_MANUAL_ENV_VAR_UNKNOWN") {
+			t.Fatalf("approve with slugs = %d %s, want 400 BLUEPRINT_MANUAL_ENV_VAR_UNKNOWN", badRec.Code, badRec.Body)
+		}
+
+		// Supplying the declared names approves and seeds both services.
+		okRec := doJSON(http.MethodPost, "/v1/blueprints/"+created.Blueprint.ID+"/approve?ownerId=tea-a", map[string]any{
+			"syncId": replanned.Sync.ID,
+			"manualEnvVars": []map[string]any{
+				{"serviceType": "web", "serviceName": mixedName, "key": "PGADMIN_DEFAULT_EMAIL", "value": "admin@example.com"},
+				{"serviceType": "web", "serviceName": mixedName, "key": "PGADMIN_DEFAULT_PASSWORD", "value": "pw-secret"},
+				{"serviceType": "web", "serviceName": longName, "key": "API_TOKEN", "value": "tok-secret"},
+			},
+		})
+		if okRec.Code != http.StatusOK {
+			t.Fatalf("POST /v1/blueprints/{id}/approve = %d %s", okRec.Code, okRec.Body)
+		}
+		assertSeeded(t, svc, seeder, "")
+	})
+
+	t.Run("GraphQL", func(t *testing.T) {
+		svc, _, ctx := newOnboardingService(t, manifest)
+		seeder := svc.EnvSeeder.(*fakeSeeder)
+		schema := blueprintSchema(t, svc)
+		doGQL := func(query string, dst any) {
+			t.Helper()
+			out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: query})
+			if len(out.Errors) > 0 {
+				t.Fatalf("GraphQL errors: %v", out.Errors)
+			}
+			raw, err := json.Marshal(out.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(raw, dst); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		want := wantFor("")
+		var created struct {
+			CreatePlannedBlueprint struct {
+				Blueprint struct {
+					ID string `json:"id"`
+				} `json:"blueprint"`
+				Sync struct {
+					ID                    string         `json:"id"`
+					RequiredManualEnvVars []ManualEnvVar `json:"requiredManualEnvVars"`
+				} `json:"sync"`
+			} `json:"createPlannedBlueprint"`
+		}
+		doGQL(`mutation { createPlannedBlueprint(name:"gql-bp", repo:"https://github.com/a/app", branch:"main", ownerId:"tea-a") {
+			blueprint { id }
+			sync { id requiredManualEnvVars { serviceType serviceName key } }
+		} }`, &created)
+		assertRequired(t, "GraphQL createPlannedBlueprint", created.CreatePlannedBlueprint.Sync.RequiredManualEnvVars, want)
+
+		bpID := created.CreatePlannedBlueprint.Blueprint.ID
+		syncID := created.CreatePlannedBlueprint.Sync.ID
+
+		// Both blueprintPlannedSync and blueprintSync (the dashboard's approval form query) return the declared names.
+		var read struct {
+			BlueprintPlannedSync struct {
+				RequiredManualEnvVars []ManualEnvVar `json:"requiredManualEnvVars"`
+			} `json:"blueprintPlannedSync"`
+			BlueprintSync struct {
+				RequiredManualEnvVars []ManualEnvVar `json:"requiredManualEnvVars"`
+			} `json:"blueprintSync"`
+		}
+		doGQL(fmt.Sprintf(`{
+			blueprintPlannedSync(id:%q, ownerId:"tea-a") { requiredManualEnvVars { serviceType serviceName key } }
+			blueprintSync(id:%q, syncId:%q, ownerId:"tea-a") { requiredManualEnvVars { serviceType serviceName key } }
+		}`, bpID, bpID, syncID), &read)
+		assertRequired(t, "GraphQL blueprintPlannedSync", read.BlueprintPlannedSync.RequiredManualEnvVars, want)
+		assertRequired(t, "GraphQL blueprintSync", read.BlueprintSync.RequiredManualEnvVars, want)
+
+		var approved struct {
+			ApproveBlueprint struct {
+				State string `json:"state"`
+			} `json:"approveBlueprint"`
+		}
+		doGQL(fmt.Sprintf(`mutation { approveBlueprint(id:%q, ownerId:"tea-a", syncId:%q, manualEnvVars:[
+			{serviceType:"web", serviceName:%q, key:"PGADMIN_DEFAULT_EMAIL", value:"admin@example.com"},
+			{serviceType:"web", serviceName:%q, key:"PGADMIN_DEFAULT_PASSWORD", value:"pw-secret"},
+			{serviceType:"web", serviceName:%q, key:"API_TOKEN", value:"tok-secret"}
+		]) { state } }`, bpID, syncID, mixedName, mixedName, longName), &approved)
+		if approved.ApproveBlueprint.State != store.BlueprintSyncStateSuccess {
+			t.Fatalf("GraphQL approveBlueprint state = %q, want success", approved.ApproveBlueprint.State)
+		}
+		assertSeeded(t, svc, seeder, "")
+	})
+
+	t.Run("MCP", func(t *testing.T) {
+		svc, st, ctx := newOnboardingService(t, manifest)
+		seeder := svc.EnvSeeder.(*fakeSeeder)
+		server := mcp.NewServer(&mcp.Implementation{Name: "w6-193", Version: "0"}, nil)
+		svc.RegisterMCP(server)
+		a, b := mcp.NewInMemoryTransports()
+		if _, err := server.Connect(ctx, a, nil); err != nil {
+			t.Fatal(err)
+		}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "w6-193", Version: "0"}, nil).Connect(ctx, b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = session.Close() })
+		call := func(name string, args map[string]any, dst any) {
+			t.Helper()
+			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+			if err != nil || res.IsError {
+				t.Fatalf("MCP %s failed: res=%+v err=%v", name, res, err)
+			}
+			raw, err := json.Marshal(res.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(raw, dst); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// MCP create_blueprint defaults to existingResources=create_new, which
+		// appends a suffix; requiredManualEnvVars must still preserve the
+		// declared casing and full length alongside that suffix.
+		var created struct {
+			Blueprint struct {
+				ID string `json:"id"`
+			} `json:"blueprint"`
+			Sync struct {
+				ID                    string         `json:"id"`
+				RequiredManualEnvVars []ManualEnvVar `json:"requiredManualEnvVars"`
+			} `json:"sync"`
+		}
+		call("create_blueprint", map[string]any{
+			"repoUrl": "https://github.com/a/app", "branch": "main", "name": "mcp-bp",
+		}, &created)
+		bpID := created.Blueprint.ID
+		suffix := st.blueprints[ids.BlueprintStorageID(bpID)].ResourceSuffix
+		if suffix == "" {
+			t.Fatal("expected MCP create_blueprint default create_new to assign a resource suffix")
+		}
+		want := wantFor(suffix)
+		assertRequired(t, "MCP create_blueprint", created.Sync.RequiredManualEnvVars, want)
+
+		var replanned struct {
+			Sync struct {
+				ID                    string         `json:"id"`
+				RequiredManualEnvVars []ManualEnvVar `json:"requiredManualEnvVars"`
+			} `json:"sync"`
+		}
+		call("plan_blueprint", map[string]any{"blueprintId": bpID}, &replanned)
+		assertRequired(t, "MCP plan_blueprint", replanned.Sync.RequiredManualEnvVars, want)
+
+		var approved struct {
+			State string `json:"state"`
+		}
+		call("approve_blueprint", map[string]any{
+			"blueprintId": bpID,
+			"syncId":      replanned.Sync.ID,
+			"manualEnvVars": []map[string]any{
+				{"serviceType": "web", "serviceName": mixedName + "-" + suffix, "key": "PGADMIN_DEFAULT_EMAIL", "value": "admin@example.com"},
+				{"serviceType": "web", "serviceName": mixedName + "-" + suffix, "key": "PGADMIN_DEFAULT_PASSWORD", "value": "pw-secret"},
+				{"serviceType": "web", "serviceName": longName + "-" + suffix, "key": "API_TOKEN", "value": "tok-secret"},
+			},
+		}, &approved)
+		if approved.State != store.BlueprintSyncStateSuccess {
+			t.Fatalf("MCP approve_blueprint state = %q, want success", approved.State)
+		}
+		assertSeeded(t, svc, seeder, "-"+suffix)
+	})
+}
+
+// w6/193: an in-flight plan recorded before the fix stored the normalized
+// resource slug in requiredManualEnvVars; approving it with those stored slugs
+// must still succeed and seed the created services.
+func TestBlueprintApproveAcceptsPreFixPlanWithSlugManualEnvVars(t *testing.T) {
+	const mixedName = "pgAdmin"
+	const longName = "wrapped-for-linkedin-screenshots"
+	manifest := `services:
+  - name: ` + mixedName + `
+    type: web
+    runtime: image
+    image: {url: dpage/pgadmin4}
+    envVars:
+      - {key: PGADMIN_DEFAULT_EMAIL, sync: false}
+  - name: ` + longName + `
+    type: web
+    runtime: image
+    image: {url: nginx:alpine}
+    envVars:
+      - {key: API_TOKEN, sync: false}
+`
+	svc, st, ctx := newOnboardingService(t, manifest)
+	seeder := svc.EnvSeeder.(*fakeSeeder)
+	res, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{
+		Name: "legacy-plan", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Rewrite the stored plan's requiredManualEnvVars to the pre-fix slug form.
+	mixedSlug := blueprintResourceSlug(mixedName)
+	longSlug := blueprintResourceSlug(longName)
+	preFixRequired, err := json.Marshal([]ManualEnvVar{
+		{ServiceType: "web", ServiceName: mixedSlug, Key: "PGADMIN_DEFAULT_EMAIL"},
+		{ServiceType: "web", ServiceName: longSlug, Key: "API_TOKEN"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageSyncID := ids.BlueprintSyncStorageID(res.Sync.ID)
+	stored := st.planned[storageSyncID]
+	stored.RequiredManualEnvVars = preFixRequired
+	st.planned[storageSyncID] = stored
+
+	email, token := "admin@example.com", "tok-secret"
+	approved, err := svc.ApproveBlueprint(ctx, res.Blueprint.ID, "tea-a", res.Sync.ID, []ManualEnvVar{
+		{ServiceType: "web", ServiceName: mixedSlug, Key: "PGADMIN_DEFAULT_EMAIL", Value: &email},
+		{ServiceType: "web", ServiceName: longSlug, Key: "API_TOKEN", Value: &token},
+	})
+	if err != nil || approved.State != store.BlueprintSyncStateSuccess {
+		t.Fatalf("ApproveBlueprint(pre-fix slugs) = %+v, %v; want success", approved, err)
+	}
+	seeded := map[string]map[string]string{}
+	for _, call := range seeder.seeds {
+		seeded[call.service] = call.literals
+	}
+	mID := core.AppPublicID(getTenantApp(t, svc.Client, "tea-a", mixedSlug))
+	lID := core.AppPublicID(getTenantApp(t, svc.Client, "tea-a", longSlug))
+	if seeded[mID]["PGADMIN_DEFAULT_EMAIL"] != email {
+		t.Errorf("seeded[%s (%q)] = %v, want PGADMIN_DEFAULT_EMAIL=%q", mID, mixedSlug, seeded[mID], email)
+	}
+	if seeded[lID]["API_TOKEN"] != token {
+		t.Errorf("seeded[%s (%q)] = %v, want API_TOKEN=%q", lID, longSlug, seeded[lID], token)
 	}
 }

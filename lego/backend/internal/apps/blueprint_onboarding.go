@@ -419,7 +419,9 @@ func planChangesAnything(actions []BlueprintPlanAction) bool {
 
 // requiredManualEnvVars lists the sync:false values without a manifest value
 // on services the plan creates — the values approval must supply (an existing
-// service keeps the value it already has).
+// service keeps the value it already has). Each entry names the service as the
+// Blueprint declares it (including any create_new suffix), not its normalized
+// resource slug (w6/193).
 func requiredManualEnvVars(b store.Blueprint, manifest string, actions []BlueprintPlanAction) ([]ManualEnvVar, error) {
 	parsed, _, err := compileStack(DeployRequest{Repo: b.Repo, Branch: b.Branch, ContainingSource: true, Manifest: manifest, resourceSuffix: b.ResourceSuffix})
 	if err != nil {
@@ -436,8 +438,9 @@ func requiredManualEnvVars(b store.Blueprint, manifest string, actions []Bluepri
 		if !created[svc.req.Name] {
 			continue
 		}
+		serviceName := cmp.Or(svc.displayName, svc.req.Name)
 		for _, key := range svc.promptKeys {
-			out = append(out, ManualEnvVar{ServiceType: manualEnvVarServiceType(svc.req.Type), ServiceName: svc.req.Name, Key: key})
+			out = append(out, ManualEnvVar{ServiceType: manualEnvVarServiceType(svc.req.Type), ServiceName: serviceName, Key: key})
 		}
 	}
 	return out, nil
@@ -671,7 +674,9 @@ func planErrorSummary(p store.PlannedBlueprintSync) string {
 
 // approvalEnvVarValues checks the supplied manual env vars against the plan's
 // required ones — every required value present, nothing unknown — and keys
-// them per service for the apply.
+// them per service resource slug for the apply. A plan recorded before w6/193
+// stored the slug directly; blueprintResourceSlug is idempotent, so those
+// in-flight plans still approve.
 func approvalEnvVarValues(requiredJSON json.RawMessage, supplied []ManualEnvVar) (map[string]string, error) {
 	var required []ManualEnvVar
 	if len(requiredJSON) > 0 {
@@ -686,6 +691,7 @@ func approvalEnvVarValues(requiredJSON json.RawMessage, supplied []ManualEnvVar)
 	}
 	values := map[string]string{}
 	seen := map[string]bool{}
+	provided := map[string]bool{}
 	for _, v := range supplied {
 		k := id(v)
 		if _, ok := want[k]; !ok {
@@ -699,11 +705,12 @@ func approvalEnvVarValues(requiredJSON json.RawMessage, supplied []ManualEnvVar)
 		if v.Value == nil {
 			continue
 		}
-		values[BlueprintEnvVarValueKey(v.ServiceName, v.Key)] = *v.Value
+		provided[k] = true
+		values[BlueprintEnvVarValueKey(blueprintResourceSlug(v.ServiceName), v.Key)] = *v.Value
 	}
 	var missing []string
-	for _, r := range want {
-		if _, ok := values[BlueprintEnvVarValueKey(r.ServiceName, r.Key)]; !ok {
+	for k, r := range want {
+		if !provided[k] {
 			missing = append(missing, fmt.Sprintf("%s %q key %q", r.ServiceType, r.ServiceName, r.Key))
 		}
 	}
