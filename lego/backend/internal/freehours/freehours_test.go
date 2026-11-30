@@ -28,6 +28,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/bex-co/bex/lego/backend/internal/store"
+
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
@@ -38,6 +40,7 @@ type fakeStore struct {
 	mu      sync.Mutex
 	seconds map[string]int64
 	claimed map[string]bool
+	deploys map[string][]store.Deploy
 }
 
 func (f *fakeStore) FreeInstanceSecondsByWorkspace(context.Context, time.Time, time.Time) (map[string]int64, error) {
@@ -53,6 +56,10 @@ func (f *fakeStore) ClaimFreeHoursNotice(_ context.Context, ws string, _ time.Ti
 	}
 	f.claimed[key] = true
 	return true, nil
+}
+
+func (f *fakeStore) ListDeploys(_ context.Context, appID string, _ store.DeployFilter) ([]store.Deploy, error) {
+	return f.deploys[appID], nil
 }
 
 type recordingNotifier struct{ stages []string }
@@ -177,6 +184,75 @@ func TestSweepFollowsThePlanTheServiceRuns(t *testing.T) {
 		if got := get(t, cl, "tea-b", name); got.Spec.Suspended != wantSuspended {
 			t.Errorf("%s suspended = %v, want %v", name, got.Spec.Suspended, wantSuspended)
 		}
+	}
+}
+
+// w6/m609: the trigger lifts the free-hours suspension when the deploy that
+// applies a saved paid plan opens, minutes before the operator rolls the paid
+// template (recordServedTier). Until that deploy settles the service still
+// runs Free, and suspending it now would undo the lift and park the rollout,
+// so the sweep holds the suspension off. A saved plan with no live deploy
+// still suspends, as does a service whose lifting deploy already settled
+// without moving it off Free; a live deploy moves nothing for a service with
+// no paid plan saved, and a hand-applied service keeps no deploy rows.
+func TestSweepHoldsOffWhileALiftingDeployIsLive(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	finished := now.Add(-time.Minute)
+	live := func(id string) store.Deploy { return store.Deploy{ID: "dep-live-" + id, AppID: id} }
+	settled := func(id string) store.Deploy {
+		return store.Deploy{ID: "dep-done-" + id, AppID: id, FinishedAt: &finished}
+	}
+	st := &fakeStore{
+		claimed: map[string]bool{},
+		seconds: map[string]int64{"tea-b": 11 * 3600},
+		deploys: map[string][]store.Deploy{
+			"srv-lifting": {live("srv-lifting")},
+			"srv-settled": {settled("srv-settled")},
+			"srv-free":    {live("srv-free")},
+		},
+	}
+	managed := func(a *appv1alpha1.App, id, served string) *appv1alpha1.App {
+		if id != "" {
+			a.Labels[store.LabelAppID] = id
+		}
+		a.Status.ServedTier = served
+		return a
+	}
+	sw, cl, _ := newSweeper(t, now, st,
+		managed(app("lifting", "tea-b", "starter", appv1alpha1.TypeWebService, false, ""), "srv-lifting", "free"),
+		managed(app("settled", "tea-b", "starter", appv1alpha1.TypeWebService, false, ""), "srv-settled", "free"),
+		managed(app("unsaved", "tea-b", "starter", appv1alpha1.TypeWebService, false, ""), "srv-unsaved", "free"),
+		managed(app("free", "tea-b", "free", appv1alpha1.TypeWebService, false, ""), "srv-free", "free"),
+		managed(app("unlabeled", "tea-b", "starter", appv1alpha1.TypeWebService, false, ""), "", "free"),
+	)
+	for range 2 { // a second sweep while the deploy is still live changes nothing
+		if err := sw.SweepOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantSuspended := map[string]bool{
+		"lifting": false, "settled": true, "unsaved": true, "free": true, "unlabeled": true,
+	}
+	var held, suspended int
+	for name, want := range wantSuspended {
+		got := get(t, cl, "tea-b", name)
+		if got.Spec.Suspended != want {
+			t.Errorf("%s suspended = %v, want %v", name, got.Spec.Suspended, want)
+		}
+		if want {
+			suspended++
+			if got.Annotations[core.AnnotFreeHoursSuspended] != "2026-11" {
+				t.Errorf("%s must be suspended for 2026-11: %+v", name, got.Annotations)
+			}
+		} else {
+			held++
+			if got.Annotations[core.AnnotFreeHoursSuspended] != "" {
+				t.Errorf("%s must carry no suspension marker: %+v", name, got.Annotations)
+			}
+		}
+	}
+	if held != 1 || suspended != 4 {
+		t.Errorf("held = %d, suspended = %d; want only the lifting deploy held off", held, suspended)
 	}
 }
 
