@@ -31,7 +31,7 @@
 - **Goal linkage:** ADR008 § Render parity first: a Render template that deploys with one click on Render must deploy unchanged on bex. The ledger row is ADR018 [`other-datastores-storage.md`](../../../../docs/ADR018/other-datastores-storage.md), "Persistent disks", and the design record is [ADR082](../../../../docs/ADR082-persistent-disks.md).
 - **Expected outcome:**
   - Five of the nine bex-side failures among the 69 no-value templates go live, so 51 of 69 run instead of 46.
-  - `temporal` loses its second blocker; [w6/189](../../blocked/189.md) is the first.
+  - `temporal` loses its second blocker; [w6/189](../189.md) is the first.
 - **Why now:**
   - It is the largest single cause in the measured template set.
   - The note's 1h–1h30m estimate is too small. A named user must be resolved against the image's `/etc/passwd`, and an image with no shell cannot run an init `chown`. The rule for existing disks must also be proven without walking every file.
@@ -60,6 +60,6 @@
 
 ## Closeout (2026-11-29, `/loopx w6`)
 
-- **Production check (`t004`, pin `2b53f15d5bfa` / `48571bdd9c`):** all five templates (`minio`, `wordpress`, `elasticsearch`, `prometheus`, `rabbitmq`) deployed unchanged in `bex-canary` via `scripts/render-examples-live.sh`, printed `live` with every check passing (52 of 69 no-value templates now run on bex), and cleaned up cleanly (`404`). `temporal` was not rerun because [w6/189](../../blocked/189.md) is still open (`temporal-elasticsearch` is covered by `elasticsearch`). Updated [render-examples-live.md](../../../../docs/render-artifacts/render-examples-live.md#the-non-root-disk-reruns-w6m716) and [ADR018](../../../../docs/ADR018/other-datastores-storage.md).
+- **Production check (`t004`, pin `2b53f15d5bfa` / `48571bdd9c`):** all five templates (`minio`, `wordpress`, `elasticsearch`, `prometheus`, `rabbitmq`) deployed unchanged in `bex-canary` via `scripts/render-examples-live.sh`, printed `live` with every check passing (52 of 69 no-value templates now run on bex), and cleaned up cleanly (`404`). `temporal` was not rerun because [w6/189](../189.md) is still open (`temporal-elasticsearch` is covered by `elasticsearch`). Updated [render-examples-live.md](../../../../docs/render-artifacts/render-examples-live.md#the-non-root-disk-reruns-w6m716) and [ADR018](../../../../docs/ADR018/other-datastores-storage.md).
 - **Render parity (`t005`):** verified live on a Starter web service (`docker.io/prom/prometheus:v2.52.0`, 1 GB disk) in `bex-canary` that build/app logs contain zero `chown`/`bex-disk-chown` lines, events show only standard Render `deploy_started`/`deploy_ended`, and disk settings match across REST, GraphQL, MCP and the dashboard Disk tab with no extra fields. Fixture deleted (`404`), temporary API key revoked (`204`), and QA session logged out.
 - **Simplify & test coverage (`t006`, `t007`):** removed duplicate `diskNeedsOwnershipInit` PVC lookup per reconcile, deduplicated `/etc/passwd` & `/etc/group` scanning (`scanColonFile`), skipped `/etc/passwd` scan for numeric-uid + named-group, and added full-`Reconcile` and multi-owner existing-disk tests covering every case in DoD items 2–3. `make test` and `make lint` (0 issues across all four Go modules) passed.

@@ -1068,8 +1068,11 @@ while IFS= read -r check; do
   [ -n "$peer_region" ] || peer_region="$(body '.serviceDetails.region // empty')"
 done <<<"$checks"
 if [ -n "$peer_calls" ]; then
+  # Keep stdin open briefly after sending the probe: busybox nc sends TCP FIN
+  # on stdin EOF, which makes Node/Koa servers (allowHalfOpen: false, e.g.
+  # temporal-ui) drop the socket before replying.
   # shellcheck disable=SC2016 # the peer's shell expands these
-  peer_cmd='sh -c '\''trap "exit 0" TERM; p() { a="$(printf "$3" | nc -w 10 "$1" "$2" | tr -c " -~" " " | head -c 2000)"; if [ -n "$a" ]; then echo "peer $1:$2$4 answered: $a"; else echo "peer $1:$2$4 got no answer"; fi; }; while :; do '"$peer_calls"'sleep 10; done'\'
+  peer_cmd='sh -c '\''trap "exit 0" TERM; p() { a="$({ printf "$3"; sleep 2; } | nc -w 10 "$1" "$2" | tr -c " -~" " " | head -c 2000)"; if [ -n "$a" ]; then echo "peer $1:$2$4 answered: $a"; else echo "peer $1:$2$4 got no answer"; fi; }; while :; do '"$peer_calls"'sleep 10; done'\'
   api POST /v1/services "$(jq -nc --arg name "render-examples-live-peer-$repo" --arg owner "$owner" --arg cmd "$peer_cmd" \
     --arg image "${RENDER_EXAMPLES_LIVE_PEER_IMAGE:-docker.io/library/busybox:1.37}" --arg env "$peer_env" --arg region "$peer_region" \
     '{type: "background_worker", name: $name, ownerId: $owner, image: {ownerId: $owner, imagePath: $image},
@@ -1114,7 +1117,9 @@ while IFS= read -r check; do
       retry "$check_window" peer_check "${url%:*}:$peer_port$peer_path" "${text-}" || fail check "$svc: $check_detail"
       ;;
     addr)
-      if [ "${url##*:}" != "$rest" ]; then
+      # shellcheck disable=SC2016 # $p is jq's variable
+      if [ "${url##*:}" != "$rest" ] &&
+        ! body --arg p "$rest" 'any(.serviceDetails.openPorts[]?; (.port | tostring) == $p)' | grep -qx true; then
         fail check "$svc: its internal address is ${url:-empty}, not on port $rest"
       fi
       ;;

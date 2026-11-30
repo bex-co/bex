@@ -154,7 +154,7 @@ A page makes many claims. For a page read in full, the disposition is the weakes
 | [`maintenance-mode`](https://render.com/docs/maintenance-mode) | matched | ADR018 § Services & lifecycle: Tenant-facing Maintenance Mode; [maintenance-mode.md](maintenance-mode.md) | `8e56bb12dae7` |
 | [`one-off-jobs`](https://render.com/docs/one-off-jobs) | non-goal | ADR018 § Services & lifecycle: One-off jobs (run a command) (—); DO_NOT_DO: one-off jobs and ephemeral shell instances | `d266b5ad9d1a` |
 | [`infrastructure-as-code`](https://render.com/docs/infrastructure-as-code) | partial | ADR018 § Deployment sources & IaC: Blueprint / `render.yaml` IaC, whose open rows are the gap backlog's ([ADR049](../ADR049-render-yaml-parity.md)) | `6dd373eed38a` |
-| [`blueprint-spec`](https://render.com/docs/blueprint-spec) | partial | ADR018 § Deployment sources & IaC: Blueprint / `render.yaml` IaC and Blueprint compute plan IDs ([ADR049](../ADR049-render-yaml-parity.md)); a template that reads another service's address starts too early, `w6/189` | `221a58042527` |
+| [`blueprint-spec`](https://render.com/docs/blueprint-spec) | partial | ADR018 § Deployment sources & IaC: Blueprint / `render.yaml` IaC and Blueprint compute plan IDs ([ADR049](../ADR049-render-yaml-parity.md)); `fromService` ordering shipped and verified in `w6/189` | `221a58042527` |
 | [`terraform-provider`](https://render.com/docs/terraform-provider) | partial | ADR018 § Deployment sources & IaC: Render's Terraform provider (`render-oss/render`) ([terraform-compatibility-checklist.md](../terraform-compatibility-checklist.md)); the open failures are `w22/037` and `w22/038` | `7919f228d300` |
 
 ### Observability
@@ -310,7 +310,7 @@ A page makes many claims. For a page read in full, the disposition is the weakes
 | [`deploy-strapi`](https://render.com/docs/deploy-strapi) | matched | [render-examples-live.md](render-examples-live.md) rows 15 and 61 (`strapi-sqlite`, `strapi-postgres`) went live | `eec7b28c0034` |
 | [`deploy-svelte`](https://render.com/docs/deploy-svelte) | matched | [render-examples-live.md](render-examples-live.md) row 62 (`svelte`) went live | `771f003d20d8` |
 | [`deploy-sveltekit`](https://render.com/docs/deploy-sveltekit) | matched | [render-examples-live.md](render-examples-live.md) rows 63 and 64 (`sveltekit-static`, `sveltekit`) went live | `c21091d20b90` |
-| [`deploy-temporal`](https://render.com/docs/deploy-temporal) | partial | [render-examples-live.md](render-examples-live.md) row 66 (`temporal`): its worker starts before the schema exists, `w6/189`, and its Elasticsearch cannot write its disk, `w6/186` | `86b4cd69bc63` |
+| [`deploy-temporal`](https://render.com/docs/deploy-temporal) | matched | [render-examples-live.md](render-examples-live.md) row 66 (`temporal`) went live on rerun after `w6/186` and `w6/189` | `86b4cd69bc63` |
 | [`deploy-to-render`](https://render.com/docs/deploy-to-render) | matched | bex's `/deploy?repo=` link creates the Blueprint from the repository (`dashboard/src/routes/deploy.tsx`; ADR018 § Deployment sources & IaC: Blueprint / `render.yaml` IaC) | `ddc3b05ab805` |
 | [`deploy-vue-js`](https://render.com/docs/deploy-vue-js) | matched | a static site (ADR018 § Services & lifecycle: Static site); not run on bex | `ecdcbf487457` |
 | [`deploy-webdis-docker`](https://render.com/docs/deploy-webdis-docker) | matched | a Docker web service (ADR018 § Services & lifecycle: Runtime, build strategy + Root Directory); not run on bex | `ce27dbdec6be` |

@@ -170,7 +170,11 @@ elif path.startswith("/v1/services/"):
         if scenario == "long-name" and rid == "srv-web":
             body["name"] = "wrapped-for-linkedin-screenshots"
         if rid == "srv-ps":
-            body.update(serviceDetails={"url": "ps-abc:8123", "region": "oregon"}, environmentId="evm-1")
+            body.update(
+                serviceDetails={"url": "ps-abc:8123", "region": "oregon",
+                                "openPorts": [{"port": 8123, "protocol": "TCP"}, {"port": 7233, "protocol": "TCP"}]},
+                environmentId="evm-1",
+            )
 elif path == "/v1/logs" and "resource=srv-peer" in url:
     lines = {"peer": ["peer ps-abc:8123 answered: HTTP/1.1 200 OK  Content-Type: text/plain  Ok. "],
              "peer-refused": ["peer ps-abc:8123 got no answer"]}
@@ -351,10 +355,14 @@ if ! jq -e '.type == "background_worker" and .name == "render-examples-live-peer
     and .serviceDetails.region == "oregon"
     and .image.imagePath == "docker.io/library/busybox:1.37"
     and (.serviceDetails.envSpecificDetails.dockerCommand
-      | startswith("sh -c '"'"'") and contains("nc -w 10 \"$1\" \"$2\"")
+      | startswith("sh -c '"'"'") and contains("{ printf \"$3\"; sleep 2; } | nc -w 10 \"$1\" \"$2\"")
         and contains("p ps-abc 8123 \"GET / HTTP/1.0\\r\\nHost: ps-abc\\r\\n\\r\\n\" \"\"; "))' \
   "$tmp/state/peer-body" >/dev/null; then
   echo "FAIL: the peer is not a busybox worker in ps's environment and region sending GET / to ps-abc:8123: $(cat "$tmp/state/peer-body")" >&2
+  fails=$((fails + 1))
+fi
+if ! jq -r '.serviceDetails.envSpecificDetails.dockerCommand' "$tmp/state/peer-body" | sed "s/^sh -c '//; s/'$//" | sh -n; then
+  echo "FAIL: the peer dockerCommand is not valid POSIX sh" >&2
   fails=$((fails + 1))
 fi
 
@@ -396,6 +404,12 @@ if [ -e "$tmp/state/peer-body" ]; then
   echo "FAIL: a peer was created for an unusable path" >&2
   fails=$((fails + 1))
 fi
+
+CHECKS='addr ps 7233' run peer fixture-p
+expect "an addr check matches a detected port in openPorts as well as url" 0 "fixture-p live - 2 resource(s)"
+CHECKS='addr ps 9999' run peer fixture-p
+expect "an addr check rejects a port absent from url and openPorts" 1 \
+  "fixture-p failed check ps: its internal address is ps-abc:8123, not on port 9999"
 
 # --- values the plan asks for (w6/m654) -------------------------------------
 # approved_with <label> <jq filter>: the approval's body satisfies the filter.
