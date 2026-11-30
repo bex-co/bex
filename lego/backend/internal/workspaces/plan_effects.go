@@ -89,6 +89,12 @@ type planEffectWebhookStore interface {
 	ListWebhookEndpoints(ctx context.Context, tenantIDs []string, afterAt time.Time, afterKey string, limit int) ([]store.WebhookEndpoint, error)
 }
 
+// planEffectDomainStore counts a workspace's verified custom domains
+// (*store.PGStore): the same seam the meter and the Billing page read.
+type planEffectDomainStore interface {
+	CountedCustomDomains(ctx context.Context, before time.Time, workspaceID string) ([]store.CustomDomainUsage, error)
+}
+
 // PlanChangeEffects lists each effect moving workspace id to plan applies to
 // this workspace: empty for an upgrade or the same plan. Admin only and
 // GraphQL-only, like ChangePlan and PlanChangeBlockers.
@@ -297,6 +303,25 @@ func (s *Service) planEffectUsage(ctx context.Context, workspaceID, fromPlan, to
 				}
 			}
 			slices.Sort(u.pitrDatabases)
+		}
+	}
+
+	// The meter bills verified domains only (store.CountedCustomDomains:
+	// an unverified claim never routes), and the Billing page reads the
+	// same seam: where the store answers, the confirmation's From is that
+	// count, so the three agree. A store predating the seam keeps the
+	// spec count above. The read runs only when the target plan meters,
+	// since its answer is unused otherwise.
+	if st, ok := s.Store.(planEffectDomainStore); ok {
+		if _, unlimited := core.IncludedCustomDomains(toPlan); !unlimited {
+			counted, err := st.CountedCustomDomains(ctx, time.Now(), workspaceID)
+			if err != nil {
+				return u, mapStoreErr(err)
+			}
+			u.customDomainCount = 0
+			for _, ws := range counted {
+				u.customDomainCount += len(ws.VerifiedAt)
+			}
 		}
 	}
 

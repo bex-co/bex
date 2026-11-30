@@ -369,3 +369,168 @@ func TestPlanChangeEffectsRefusals(t *testing.T) {
 		t.Fatalf("secondary workspace: got %v, want %s", err, core.CodeOrganizationPlanOnPrimary)
 	}
 }
+
+// domainFakeStore is a fakeEffectsStore that also answers the verified custom
+// domain count: the seam the meter and the Billing page read. Spec hosts on
+// the App CRs may carry more (claims no DNS check has verified yet) — the
+// preview must not count those.
+type domainFakeStore struct {
+	*fakeEffectsStore
+	domains map[string][]store.CustomDomainUsage
+}
+
+func (f *domainFakeStore) CountedCustomDomains(_ context.Context, _ time.Time, workspaceID string) ([]store.CustomDomainUsage, error) {
+	var out []store.CustomDomainUsage
+	for _, u := range f.domains[workspaceID] {
+		if u.WorkspaceID == workspaceID {
+			out = append(out, u)
+		}
+	}
+	return out, nil
+}
+
+// effectsWithDomains runs PlanChangeEffects on a from-plan workspace whose one
+// web service carries specHosts spec hosts while the store holds verified
+// verified domains, downgrading to to.
+func effectsWithDomains(t *testing.T, specHosts []string, verified int, from, to string) []PlanChangeEffect {
+	t.Helper()
+	st := newFakeEffectsStore()
+	dst := &domainFakeStore{fakeEffectsStore: st, domains: map[string][]store.CustomDomainUsage{}}
+	svc := allowSvc(dst, &fakeGranter{}, nil, nil)
+	w, err := svc.Create(ctxAs("user-a"), "acme", from)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if verified > 0 {
+		at := make([]time.Time, verified)
+		for i := range at {
+			at[i] = time.Date(2026, time.October, 1+i, 12, 0, 0, 0, time.UTC)
+		}
+		dst.domains[w.ID] = []store.CustomDomainUsage{{WorkspaceID: w.ID, Plan: from, VerifiedAt: at}}
+	}
+	var objs []runtime.Object
+	if len(specHosts) > 0 {
+		objs = append(objs, &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "srv-web", Namespace: w.ID,
+				Labels: map[string]string{core.LabelTenant: w.ID},
+			},
+			Spec: appv1alpha1.AppSpec{
+				DisplayName: "web",
+				Type:        appv1alpha1.TypeWebService,
+				Hosts:       specHosts,
+			},
+		})
+	}
+	svc.Client = fake.NewClientBuilder().WithScheme(effectsScheme(t)).WithRuntimeObjects(objs...).Build()
+	got, err := svc.PlanChangeEffects(ctxAs("user-a"), w.ID, to)
+	if err != nil {
+		t.Fatalf("PlanChangeEffects: %v", err)
+	}
+	return got
+}
+
+func customDomainsEffect(got []PlanChangeEffect) (PlanChangeEffect, bool) {
+	for _, e := range got {
+		if e.Kind == EffectCustomDomainsMetered {
+			return e, true
+		}
+	}
+	return PlanChangeEffect{}, false
+}
+
+func TestPlanChangeEffectsCustomDomainsCountVerified(t *testing.T) {
+	proHobbyBase := []PlanChangeEffect{
+		{Kind: EffectPITRRetention, Items: []string{}, From: 7, To: 3},
+		{Kind: EffectLogsMetricsRetention, Items: []string{}, From: 14, To: 7},
+		{Kind: EffectKeptBuilds, Items: []string{}, From: 15, To: 5},
+		{Kind: EffectAutoscaling, Items: []string{}},
+		{Kind: EffectWebhooks, Items: []string{}, From: 1, To: 0},
+		{Kind: EffectRequestLogsAndMetrics, Items: []string{}},
+		{Kind: EffectAuditLogs, Items: []string{}},
+	}
+	t.Run("unverified spec claims are not metered", func(t *testing.T) {
+		got := effectsWithDomains(t,
+			[]string{"api.acme.test", "v1.acme.test", "v2.acme.test"}, 1,
+			store.PlanPro, store.PlanHobby)
+		if _, found := customDomainsEffect(got); found {
+			t.Fatalf("one verified domain of 2 included lists no effect, got:\n%+v", got)
+		}
+		if !reflect.DeepEqual(got, proHobbyBase) {
+			t.Fatalf("effects =\n%+v\nwant:\n%+v", got, proHobbyBase)
+		}
+	})
+	t.Run("verified domains meter from the verified count", func(t *testing.T) {
+		got := effectsWithDomains(t,
+			[]string{"api.acme.test", "v1.acme.test", "v2.acme.test"}, 3,
+			store.PlanPro, store.PlanHobby)
+		e, found := customDomainsEffect(got)
+		if !found {
+			t.Fatalf("three verified domains above 2 included list the effect, got:\n%+v", got)
+		}
+		if e.From != 3 || e.To != 2 {
+			t.Fatalf("effect = %+v, want From 3 To 2", e)
+		}
+		want := append(append([]PlanChangeEffect{}, proHobbyBase...),
+			PlanChangeEffect{Kind: EffectCustomDomainsMetered, Items: []string{}, From: 3, To: 2})
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("effects =\n%+v\nwant:\n%+v", got, want)
+		}
+	})
+}
+
+// TestPlanChangeEffectsCustomDomainsBoundaries sweeps the whole small space:
+// the effect is listed exactly when the verified count exceeds the target
+// plan's included count, with From at the verified count, whatever the App
+// specs carry. Bounds are fixed before the loops; the counters prove every
+// claimed branch (listed, omitted, and both sides of each boundary) ran.
+func TestPlanChangeEffectsCustomDomainsBoundaries(t *testing.T) {
+	specVariants := [][]string{
+		{},
+		{"a.acme.test", "b.acme.test", "c.acme.test", "d.acme.test", "e.acme.test"},
+	}
+	targets := []struct {
+		to       string
+		included int
+		verified []int
+	}{
+		{to: store.PlanHobby, included: 2, verified: []int{0, 1, 2, 3}},
+		{to: store.PlanPro, included: 15, verified: []int{14, 15, 16}},
+	}
+	var listed, omitted int
+	var sawAtBoundary, sawPastBoundary bool
+	for _, specs := range specVariants {
+		for _, target := range targets {
+			for _, verified := range target.verified {
+				got := effectsWithDomains(t, specs, verified, store.PlanScale, target.to)
+				e, found := customDomainsEffect(got)
+				wantListed := verified > target.included
+				if found != wantListed {
+					t.Errorf("specs=%d verified=%d to=%s: listed=%v, want %v (got %+v)",
+						len(specs), verified, target.to, found, wantListed, got)
+				}
+				if found {
+					listed++
+					if e.From != verified || e.To != target.included {
+						t.Errorf("specs=%d verified=%d to=%s: From/To=%d/%d, want %d/%d",
+							len(specs), verified, target.to, e.From, e.To, verified, target.included)
+					}
+					if verified == target.included+1 {
+						sawPastBoundary = true
+					}
+				} else {
+					omitted++
+					if verified == target.included {
+						sawAtBoundary = true
+					}
+				}
+			}
+		}
+	}
+	if listed == 0 || omitted == 0 {
+		t.Fatalf("matrix never hit a branch: listed=%d omitted=%d", listed, omitted)
+	}
+	if !sawAtBoundary || !sawPastBoundary {
+		t.Fatalf("matrix missed a boundary: at=%v past=%v", sawAtBoundary, sawPastBoundary)
+	}
+}
