@@ -8,7 +8,10 @@ Earlier runs' **Deferred** and **Skipped** findings, read at the start of every 
 
 ## Skipped
 
-- 2026-11-26 backend `namespaceFor` vs operator `canonicalNamespace` re-verified — both files changed since 2026-11-23 but the split stands (desired-state projection vs live-object membership check, different signatures and purposes)
+- 2026-11-30 backend registryread vs operator registry `ParsePlatform` — unified this run in `lego/types/imageplatform` (operator re-exports by alias, backend converts to v1.Platform); not a candidate for re-audit
+- 2026-11-30 `app.bex.co/*` label spellings re-verified — no shared production literals between backend and operator; `lego/types/v1alpha1` aliases hold, test fixtures model external input
+- 2026-11-30 `BEX_*` env names across backend/operator cmds — per-binary config reads at process boundaries, not copies of one rule; renaming needs manifest changes a shared constant cannot cover
+- 2026-11-30 backend `namespaceFor` vs operator `canonicalNamespace` re-verified — both files changed since 2026-11-23 but the split stands (desired-state projection vs live-object membership check, different signatures and purposes)
 - 2026-11-23 postgres/keyvalue `CheckFreeLimit`/`FreeSlots`/`refuseSecondFree*` thin per-kind adapters — shared rules already live in `core.FreeSlot*`; merging the typed projections further is below the bar
 - 2026-11-23 backend `core.DecodeJSON` vs operator `httpclient.DecodeJSON` — different signatures (`*http.Request` vs `io.Reader`), different layers, not copies
 - 2026-11-23 backend `objectgw.NewCachedResolver` vs operator `staticserver.NewCachedResolver` — different domains (S3 upstream vs k8s-reader base domain), not copies

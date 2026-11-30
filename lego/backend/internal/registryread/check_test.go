@@ -511,15 +511,19 @@ func TestAcquireLimitsChecksPerWorkspace(t *testing.T) {
 	}
 }
 
-func TestParsePlatformMatchesTheOperator(t *testing.T) {
-	for value, want := range map[string]v1.Platform{"": DefaultPlatform, "linux/amd64": DefaultPlatform, "linux/arm64": linuxARM64} {
-		if got, err := ParsePlatform(value); err != nil || got.OS != want.OS || got.Architecture != want.Architecture {
-			t.Errorf("ParsePlatform(%q) = %+v, %v; want %+v", value, got, err, want)
-		}
+// TestParsePlatformConvertsTheSharedRule pins the v1.Platform conversion: the
+// accepted set itself lives in lego/types/imageplatform (one rule for this
+// check and the operator's image reads, table-tested there), so this only
+// proves "" maps onto the checker's DefaultPlatform, a listed platform maps
+// its OS/architecture across, and a refusal stays a refusal.
+func TestParsePlatformConvertsTheSharedRule(t *testing.T) {
+	if got, err := ParsePlatform(""); err != nil || got.OS != DefaultPlatform.OS || got.Architecture != DefaultPlatform.Architecture {
+		t.Errorf("ParsePlatform(%q) = %+v, %v; want %+v", "", got, err, DefaultPlatform)
 	}
-	for _, value := range []string{"linux/arm", "windows/amd64", "amd64", "linux/arm64/v8"} {
-		if _, err := ParsePlatform(value); err == nil {
-			t.Errorf("ParsePlatform(%q) accepted a value the operator refuses", value)
-		}
+	if got, err := ParsePlatform("linux/arm64"); err != nil || got.OS != linuxARM64.OS || got.Architecture != linuxARM64.Architecture {
+		t.Errorf("ParsePlatform(%q) = %+v, %v; want %+v", "linux/arm64", got, err, linuxARM64)
+	}
+	if _, err := ParsePlatform("windows/amd64"); err == nil {
+		t.Errorf("ParsePlatform(%q) accepted a value the shared rule refuses", "windows/amd64")
 	}
 }

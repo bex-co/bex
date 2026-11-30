@@ -32,6 +32,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
+	"github.com/bex-co/bex/lego/types/imageplatform"
 	"github.com/bex-co/bex/lego/types/netutil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -78,19 +79,21 @@ type Credential struct {
 // DefaultPlatform is production's node pool, the operator's default.
 var DefaultPlatform = v1.Platform{OS: "linux", Architecture: "amd64"}
 
-// ParsePlatform parses BEX_IMAGE_PLATFORM exactly as the operator does
-// (lego/operator/internal/registry ParsePlatform): "" is DefaultPlatform,
-// otherwise "linux/amd64" or "linux/arm64". The backend cannot import the
-// operator, so the rule is kept twice; both refuse any other value.
+// ParsePlatform parses BEX_IMAGE_PLATFORM through the shared rule both this
+// admission check and the operator's image metadata reads obey
+// (lego/types/imageplatform): "" is DefaultPlatform, otherwise "linux/amd64"
+// or "linux/arm64", and anything else is refused. The conversion into
+// v1.Platform stays here because the manifest reads below speak
+// go-containerregistry.
 func ParsePlatform(value string) (v1.Platform, error) {
-	switch value {
-	case "":
-		return DefaultPlatform, nil
-	case "linux/amd64", "linux/arm64":
-		goos, arch, _ := strings.Cut(value, "/")
-		return v1.Platform{OS: goos, Architecture: arch}, nil
+	shared, err := imageplatform.ParsePlatform(value)
+	if err != nil {
+		return v1.Platform{}, err
 	}
-	return v1.Platform{}, fmt.Errorf("image platform %q is not linux/amd64 or linux/arm64", value)
+	if shared == imageplatform.DefaultPlatform {
+		return DefaultPlatform, nil
+	}
+	return v1.Platform{OS: shared.OS, Architecture: shared.Architecture}, nil
 }
 
 const (
