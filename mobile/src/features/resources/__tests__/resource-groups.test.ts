@@ -75,6 +75,25 @@ describe("resource grouping", () => {
     expect(statusTone("creating")).toBe("warning");
     expect(statusTone("migrating_custom_state")).toBe("muted");
   });
+
+  it("shows a recovering Postgres as in progress and a failed recovery as an error", () => {
+    expect(statusTone("recovery_in_progress")).toBe("warning");
+    expect(statusTone("recovery_failed")).toBe("error");
+    const summary = summarizeResources(
+      buildResourceGroups(
+        [],
+        [
+          {
+            ...resources[1],
+            id: "dpg-recovering",
+            status: "recovery_in_progress",
+          },
+          { ...resources[1], id: "dpg-failed", status: "recovery_failed" },
+        ],
+      ),
+    );
+    expect(summary).toEqual({ healthy: 0, review: 2, unknown: 0 });
+  });
 });
 
 describe("resource discovery and health summary", () => {

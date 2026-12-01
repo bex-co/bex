@@ -109,13 +109,24 @@ export function statusTone(
   if (["running", "available", "live", "succeeded"].includes(normalized)) {
     return "success";
   }
-  if (["failed", "unavailable", "error", "canceled"].includes(normalized)) {
+  // A recovery's statuses take the dashboard's tones for creating and
+  // unavailable (w6/m731).
+  if (
+    ["failed", "unavailable", "error", "canceled", "recovery_failed"].includes(
+      normalized,
+    )
+  ) {
     return "error";
   }
   if (
-    ["creating", "building", "deploying", "pending", "suspended"].includes(
-      normalized,
-    )
+    [
+      "creating",
+      "recovery_in_progress",
+      "building",
+      "deploying",
+      "pending",
+      "suspended",
+    ].includes(normalized)
   ) {
     return "warning";
   }
