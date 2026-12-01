@@ -242,7 +242,7 @@ func replicaSetCall(t *testing.T, svc *Service, surface, dbID string, set []stri
 func TestReadReplicaHostsReadTheSameOnGraphQL(t *testing.T) {
 	svc, _ := newService(&appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: "dpg-gqlhosts", Namespace: "default"},
-		Spec:       appv1alpha1.DatabaseSpec{Name: "gqlhosts", Plan: "basic-1gb", StorageGB: 10, ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "r1"}}},
+		Spec:       appv1alpha1.DatabaseSpec{Name: "gqlhosts", Plan: "basic-1gb", StorageGB: 10, Public: true, ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "r1"}}},
 		Status: appv1alpha1.DatabaseStatus{
 			Phase: appv1alpha1.DBPhaseReady,
 			ReadReplicaStatuses: []appv1alpha1.DatabaseReadReplicaStatus{{

@@ -1954,7 +1954,11 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 // the hosts the operator reports for it once it has (status). Listing the
 // spec rather than the status keeps a read and the update that just changed
 // the set in agreement, so a client building the next set from either never
-// drops a replica the operator has not reported yet (w5/m138).
+// drops a replica the operator has not reported yet (w5/m138). Routed
+// external hosts are gated on the spec like the primary host (pgView) and
+// connection info are: the public→private flip writes the spec at once while
+// the operator clears status on its next pass, so an ungated read would name
+// stale routed hosts for a private database (w32/126).
 func readReplicaViews(d *appv1alpha1.Database) []ReadReplicaView {
 	hosts := make(map[string]appv1alpha1.DatabaseReadReplicaStatus, len(d.Status.ReadReplicaStatuses))
 	for _, rs := range d.Status.ReadReplicaStatuses {
@@ -1964,9 +1968,13 @@ func readReplicaViews(d *appv1alpha1.Database) []ReadReplicaView {
 	for _, r := range d.Spec.ReadReplicas {
 		rv := ReadReplicaView{ID: ReadReplicaID(d.Name, r.Name), Name: r.Name}
 		if rs := hosts[r.Name]; rs.InternalHost != "" || rs.ExternalHost != "" {
+			external, externalPool := "", ""
+			if d.Spec.Public {
+				external, externalPool = rs.ExternalHost, rs.PoolerExternalHost
+			}
 			rv.ConnectionInfo = &ReadReplicaConnectionInfo{
-				InternalHost: rs.InternalHost, ExternalHost: rs.ExternalHost,
-				InternalPoolHost: rs.PoolerHost, ExternalPoolHost: rs.PoolerExternalHost,
+				InternalHost: rs.InternalHost, ExternalHost: external,
+				InternalPoolHost: rs.PoolerHost, ExternalPoolHost: externalPool,
 			}
 		}
 		out = append(out, rv)
