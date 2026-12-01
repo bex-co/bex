@@ -1,6 +1,6 @@
 # w4 · m728 — A Free web service's Metrics page shows Render's Application Metrics upgrade card instead of its CPU and memory charts
 
-**Worker:** worker4 **Goal:** a Free web service's Metrics page matches Render's: Application Metrics is a greyed upgrade card, and the cards Render keeps on Free stay. **Status:** todo (t001, t002 and t004–t006 done, and t003's eight locales and dev-4 walk; t003's production walk and t007 remain)
+**Worker:** worker4 **Goal:** a Free web service's Metrics page matches Render's: Application Metrics is a greyed upgrade card, and the cards Render keeps on Free stay. **Status:** blocked (pin must carry `ace8247dee`, which shipped t001, t002 and t004–t006 and t003's locales and dev-4 walk; once production runs it, t003's production walk and t007 close it)
 
 ## Tasks (in order)
 
@@ -27,7 +27,7 @@ Total: **7 tasks, about 3h45m**.
 
 - **Source:** `/pm-brainstorm one aspect of render parity for w4`, 2026-11-30 (the aspect: the Free compute plan — what Render refuses, tells and withholds on a Free instance, as [render.com/docs/free](https://render.com/docs/free) and Render's public dashboard bundle, entry `index-D5V4ZgbE.js` read 2026-11-30 without sign-in, show), filed by `/pmx them to w4` at `origin/main` `3cf8c29a61`, item 5.
 - **Evidence:** Render's `ServiceMetrics-*.js` chunk (`hasAppMetrics` gates the real card; `isFree` renders `Lt`, quoted in t001). bex's `application-metrics-card.tsx` shows Free services' real CPU and memory, a difference ADR018 § Metrics does not record.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** the Metrics page of a Free service reads as Render's does.
 - **Why now:** the difference is unrecorded and unsigned; Free users are the largest new group since signup opened (2026-11-21).
 - **This removes something Free users see today.** Hiding a Free service's CPU and memory charts is the proposal's recommendation under ADR008 (not a user decision); the user may instead sign off keeping them in ADR018 § Metrics, which retires this milestone.
@@ -35,11 +35,11 @@ Total: **7 tasks, about 3h45m**.
 
 ## Render's Free Metrics page (t001, 2026-12-01)
 
-Read again without sign-in from Render's public bundle (`index-D5V4ZgbE.js` → `ServiceMetrics-DcvnFzFK.js`, `src-3ULxvRkx.js`, `freeTierPlans-PE7Ufc9i.js`), recorded with hashes in [metrics-page.md § Free service Metrics page](../../../docs/render-artifacts/metrics-page.md#free-service-metrics-page-w4m728-2026-12-01):
+Read again without sign-in from Render's public bundle (`index-D5V4ZgbE.js` → `ServiceMetrics-DcvnFzFK.js`, `src-3ULxvRkx.js`, `freeTierPlans-PE7Ufc9i.js`), recorded with hashes in [metrics-page.md § Free service Metrics page](../../../../docs/render-artifacts/metrics-page.md#free-service-metrics-page-w4m728-2026-12-01):
 
 - `isFree` is `plan.name === "Free"`, whatever the type. It clears `hasAppMetrics`, `hasTotalRequests` and `hasResponseTimes`, so **only Outbound Bandwidth stays**: no Total Requests or Response Times, no Status Code, Host or Path filters, and no "Aggregated across all instances" subtitle. The toolbar stays. The milestone filed this as "the network, HTTP and bandwidth cards stay"; Render keeps the bandwidth chart alone.
 - The Free card comes **under** Network Metrics. It has an "Application Metrics" heading, then a banner with a `PAID` badge (bolt icon), "Upgrade to any paid compute plan to view [application metrics](https://render.com/docs/service-metrics) like memory and CPU usage." (new tab) and **Upgrade** to the plan page. Below that, at 50% opacity with no pointer events: Percentage/Total, then Memory and CPU with "Limit" and the plan's limits, each drawing one mock point. No Total Instances.
-- `hasBandwidthOnly` also drops Last 30 minutes, Last hour and Last 4 hours from the range picker. That is filed as [w4/766](../766.md).
+- `hasBandwidthOnly` also drops Last 30 minutes, Last hour and Last 4 hours from the range picker. That is filed as [w4/766](../../766.md).
 - Render's REST answer for a Free service's metrics is unverified, so bex's REST, GraphQL and MCP reads stay as they are.
 
 ## What shipped (t002–t006)
@@ -47,7 +47,7 @@ Read again without sign-in from Render's public bundle (`index-D5V4ZgbE.js` → 
 - **Page:** `showsFreeMetricsCard` (`dashboard/src/features/metrics/lib/free-plan.ts`) covers a service on `free`, but not a static site or a cron job. On such a page, `services.$serviceId.metrics.tsx` mounts no Application card and sends no CPU, memory, limit, target or instance read. The Network card shows Outbound Bandwidth alone, and `FreeApplicationMetricsCard` sits under it. The card's charts are inert static lines naming the Free tier's limits (pinned to `tiers.yaml`). The docs link opens [bex.co/docs/platform/metrics](https://bex.co/docs/platform/metrics), and Upgrade opens the Compute page. The Network card's subtitle now shows only with request charts, as Render's does, which drops it from worker, private service and cron job pages too.
 - **Loading frames:** the route's frame (from the parent's loaded service) and the service layout's frame (from the cached service, `useCachedFreeMetricsCard`) draw the same card, inert, under the bandwidth frame.
 - **Locales (t003):** `metrics.freeUpgradeNotice`, `…NoticeLink`, `…Action` and `…Badge` are in en, zh, ko, ja, es, pt, ru and de.
-- **Parity (t004):** [ADR018 § Metrics](../../../docs/ADR018/metrics.md) "Core metrics" row, "Free service page", records what matches and three differences for the user's sign-off: the docs link target, the limits written as bex writes them ("512 MiB", "0.100 cores"), and static mock lines. The range picker drift is filed as w4/766.
+- **Parity (t004):** [ADR018 § Metrics](../../../../docs/ADR018/metrics.md) "Core metrics" row, "Free service page", records what matches and three differences for the user's sign-off: the docs link target, the limits written as bex writes them ("512 MiB", "0.100 cores"), and static mock lines. The range picker drift is filed as w4/766.
 - **Simplify (t005):** `/simplify` ran. It found the code clean apart from an unrelated formatting hunk the formatter had added to `network-metrics-card.tsx`, which it dropped.
 - **Tests (t006):** tests now cover the card (with the accessibility pass and no Apollo provider), the predicate, the Free limits against `tiers.yaml`, the page's cards for Free, sleeping and suspended Free, paid, suspended paid, untiered, static site and cron job, the route's pending frame, the layout's pending frame, the skeleton's Free region and subtitle rule, the Network card's subtitle and the cached decision. Each of 15 guarded lines was reverted in turn, and its test failed.
 
@@ -59,5 +59,5 @@ The tree's dashboard (`yarn dev --port 50040`) ran against dev-4's bex-api, sign
 - **Starter:** the page was unchanged: Application Metrics, then Network Metrics with its subtitle, Total Requests, Response Times and Outbound Bandwidth. It read `CPU`, `MEMORY`, their limits and targets, `INSTANCES`, `HTTP_REQUESTS`, `HTTP_LATENCY` and `BANDWIDTH`.
 - **Loading:** a client-side navigation into the Free service's Metrics page held every GraphQL request for 5 s. The page drew from the cached service at once, with the Free card in its ready place (top 582 px, 700 px tall) and only the bandwidth chart still loading. The skeleton frames (route and layout) are pinned by tests.
 
-**Production half:** waits for the deploy that carries this milestone's commit. Then a worker walks the same pages as the QA user in `bex-canary`, on a disposable Free and paid web service at 1440 and 390 px, records the walk here, and closes t003 and t007.
+**Production half:** waits for the deploy that carries `ace8247dee`. Then a worker walks the same pages as the QA user in `bex-canary`, on a disposable Free and paid web service at 1440 and 390 px, records the walk here, and closes t003 and t007.
 
