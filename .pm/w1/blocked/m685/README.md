@@ -1,6 +1,6 @@
 # w1 · m685 — Moving resources into an environment is Render's Move Services modal
 
-**Worker:** worker1 **Goal:** an environment's Move existing services opens Render's Move Services modal, and bex's Manage resources checklist is retired where Render's controls cover it. **Status:** todo (t001–t003 and t005–t007 done; on production pin `9765d92f31df` DoD 1 and 2 held, and DoD 3 held apart from one defect, now fixed; next, t004 § Next on the first pin with the fix, then t008)
+**Worker:** worker1 **Goal:** an environment's Move existing services opens Render's Move Services modal, and bex's Manage resources checklist is retired where Render's controls cover it. **Status:** blocked (pin must carry `dd1a6cc289`: t004 § Next on production, then t008; t001–t003 and t005–t007 done; on pin `9765d92f31df` DoD 1 and 2 held, and DoD 3 held apart from one defect, which that commit fixes)
 
 ## Tasks (in order)
 
@@ -27,16 +27,16 @@ Total: **8 tasks, about 5h30m**.
 
 - **Source:** `/pm-brainstorm one aspect of render parity to w3` (2026-11-26), filed to w1 by `/pm` the same day after re-reading Render's dashboard bundle. Render's public dashboard bundle, read 2026-11-26 without sign-in (entry `index-D5V4ZgbE.js`; chunk hashes change with every Render deploy, so find the code by the strings quoted here): the `Project` chunk's modal ("Move Services", "Move the following services into my", "Search services to move…", "Ungrouped services", "Move service", "Move N services").
 - **bex today (checked 2026-11-26):** an environment's Manage resources is a full-replace checklist (`manage-resources-dialog.tsx`), which Render has no counterpart for.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** gathering existing resources into an environment works as on Render, from the places Render offers it.
 - **Why now:** w1/m682's empty state and w1/m684's New menu both offer Move existing services; this gives them Render's destination.
 - **Render parity task:** included (t005): dashboard UI over the existing membership operations.
 
 ## What was built (2026-11-29)
 
-Render's entry chunk is still the one the Source names (`index-D5V4ZgbE.js`, checked 2026-11-29). Two facts from it correct t001's context: the `From <project> / <env>` tooltip is on each **chosen chip**, not on the options, and the server can refuse the move because of linked env groups ([w1/191](../191.md)).
+Render's entry chunk is still the one the Source names (`index-D5V4ZgbE.js`, checked 2026-11-29). Two facts from it correct t001's context: the `From <project> / <env>` tooltip is on each **chosen chip**, not on the options, and the server can refuse the move because of linked env groups ([w1/191](../../191.md)).
 
-- **The modal** (`move-services-dialog.tsx`, `move-services-select.tsx`) opens from the empty state and the New menu. [project-environments.md](../../../docs/render-artifacts/project-environments.md) records Render's modal and bex's differences.
+- **The modal** (`move-services-dialog.tsx`, `move-services-select.tsx`) opens from the empty state and the New menu. [project-environments.md](../../../../docs/render-artifacts/project-environments.md) records Render's modal and bex's differences.
 - **The move** (`use-move-services.ts`) uses bex's existing `setEnvironment*` writes.
   - It reads where everything is before it writes anything, and writes nothing if that read fails.
   - It writes each kind once per source environment, so a refusal holds back only the resources from that environment. They stay chosen, each with its reason.
@@ -88,14 +88,14 @@ So the dialog, its checklist and its strings are gone. The toolbar's workspace i
     - The web service's and the Key Value's row menus still have Move, with Remove from project and the other project under it (seen, not clicked). A sandbox group still has no row menu. w3/m721 had changed these menus since the local walk.
     - The toolbar's Move offered `bex-canary`, then `Production`. At each width, moving to `bex-canary` really took out all four (`Moved 4 services out of qa-20261130-m685-one.`). In the end, both sections were empty, nothing was under Unassigned, and the server agreed. In between, the defect below showed.
   - **Not checked:**
-    - **Frames.** Neither the definition of done nor the Production steps ask for any. w1/m682 measured the project page's frames, and [w1/m683](../blocked/m683/README.md) its settings page's frames, on `2b53f15d5bfa`, which carries m685. They were not measured again on this pin. Later commits changed the shared table and its frame (w3/m721).
+    - **Frames.** Neither the definition of done nor the Production steps ask for any. w1/m682 measured the project page's frames, and [w1/m683](../m683/README.md) its settings page's frames, on `2b53f15d5bfa`, which carries m685. They were not measured again on this pin. Later commits changed the shared table and its frame (w3/m721).
     - **Languages.** This walk was in English only.
     - **A lost answer, a failed first read and other roles.** For these there is still only the local walk and the tests.
   - **Runs that do not count.** There was no `429` or `AUTH_OVERLOADED`, and the request budget never fell below 485 of 500. Each of these was discarded and redone from the start:
     - **Three script faults, none of them the page's.** In one, the pointer jumped off a chip in a single step, which leaves a Radix tooltip open. In two, Escape was pressed while a tooltip was still fading out, and the tooltip takes that Escape. Once it had gone, one Escape closed the modal.
     - **The first DoD 3 run at 1440 px,** which stopped when it found the defect.
     - **The first refusal run at 390 px.** It should not have started: the reset before it had failed (next point), but the commands did not stop there. That was a mistake in how the walk was run. The run's own check of the starting placement stopped it before it wrote anything. One more reset then ran, on this run's resources only. After that, the steps were chained so that a failure stops them.
-  - **One real server error, in a reset between runs.** `setEnvironmentKeyValues` answered `INTERNAL` once and left the Key Value in the target's project but in none of its environments. Putting a datastore in an environment is several separate writes, and a conflicting one is not retried, which fits. That conflict was not confirmed, because production's logs were not read. [w31/329](../../w31/329.md) covers it.
+  - **One real server error, in a reset between runs.** `setEnvironmentKeyValues` answered `INTERNAL` once and left the Key Value in the target's project but in none of its environments. Putting a datastore in an environment is several separate writes, and a conflicting one is not retried, which fits. That conflict was not confirmed, because production's logs were not read. [w31/329](../../../w31/329.md) covers it.
   - **Clean-up.** The two services, the Key Value, the sandbox group and both projects were deleted by their recorded ids, after checking each name. Those ids and the three environments' now answer not found (`SANDBOX_GROUP_NOT_FOUND` for the sandbox group, `NOT_FOUND` for the rest), and no list shows them. One service that this walk never touched left the workspace during it. The session is logged out: `whoami` answered 200 before and 401 after. The account's language was never changed.
 
 ## Found by the production walk, and fixed
@@ -133,3 +133,7 @@ Once a pin carries the commit, as the QA user in `bex-canary`, on disposable fix
 - **Changed since m685, on the same pin:** w3/m721 (`df5d5bb5d8`) reworked the shared resource table and its row menus, so the walk covers the toolbar's Move on the new table. w1/m686 (`928c9bd2fc`) changes the create forms and is its own item. No decision was needed and none was made.
 - **Remaining gates:** none. No user action is needed.
 - **Next:** [Production](#production-t004-step-2) as the QA user in `bex-canary`, every result tied to one pin. Then the fixtures are deleted by id, the session is logged out, and t008 runs.
+
+## Parked again (2026-11-30)
+
+**Gate:** pin must carry `dd1a6cc289`, the fix for [the defect the walk found](#found-by-the-production-walk-and-fixed). Production serves pin `9765d92f31df`, which does not carry it. Nothing is needed from the user. Then a worker runs [t004 § Next](t004.md#next-once-a-pin-carries-the-fix) and t008. That walk needs new fixtures, because this walk's are deleted. Until then, the fix has only been checked by its test and on the local stub, and neither is a production result.
