@@ -1,6 +1,6 @@
 # w6 · m730 — A Postgres that fills its storage is suspended, and suspended again if resumed without more storage, as on Render
 
-**Worker:** worker6 **Goal:** a database whose storage is full is suspended by bex and reads why on every surface; it can be resumed, is suspended again if its storage is not increased in time, and stays healthy once storage is added, as Render does. **Status:** blocked (t001–t004 done in `f825315d57`, t006–t008 in `fa32054583`; t005 held on pin `fe6c44514c5c` except the down state's new reading, which waits for a pin carrying `fa32054583`)
+**Worker:** worker6 **Goal:** a database whose storage is full is suspended by bex and reads why on every surface; it can be resumed, is suspended again if its storage is not increased in time, and stays healthy once storage is added, as Render does. **Status:** done (t001–t004 in `f825315d57`, t006–t008 in `fa32054583`; t005 verified on production pins `fe6c44514c5c` and `78f2b678a0b3`, 2026-12-01)
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | t002 | [The operator suspends a Postgres whose storage is full](done/t002.md) — **DONE** | 1h30m | t001, w6/m729/t003 |
 | t003 | [Resume, re-suspend after the grace window, clear on more storage](done/t003.md) — **DONE** | 1h | t002 |
 | t004 | [REST, GraphQL, MCP and the dashboard read the suspension](done/t004.md) — **DONE** | 1h30m | t003 |
-| t005 | [Production check in a disposable QA workspace](t005.md) | 45m | t004 |
+| t005 | [Production check in a disposable QA workspace](done/t005.md) — **DONE** | 45m | t004 |
 | t006 | [Render parity](done/t006.md) — **DONE** | 30m | t005 |
 | t007 | [Simplify](done/t007.md) — **DONE** | 20m | t006 |
 | t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
-| t009 | [Closeout](t009.md) | 10m | t007, t008 |
+| t009 | [Closeout](done/t009.md) — **DONE** | 10m | t007, t008 |
 
 ## Definition of done
 
@@ -64,3 +64,14 @@
 - **Shipped `fa32054583`:** t006's fix (a running database that is down while full reads `unavailable` with `POSTGRES_STORAGE_FULL_UNAVAILABLE`, and the Info page says to increase storage) and t007 and t008 for it.
 - **Gate:** `pin must carry fa32054583`. Production's pin `fe6c44514c5c` read `config_restart` with no reason in that state.
 - **Next, once production carries it (no user action):** as the QA user in `bex-canary`, fill a 1 GB Postgres (disposable) with autoscaling off until PostgreSQL will not start (Cluster phase `Not enough disk space`). If it stays up full, write more rows, as w6/199 did. Wait for the 5-minute suspension, then Resume. REST `GET /v1/postgres/{id}`, GraphQL `database` and MCP `get_postgres` should read `status: unavailable`, `suspended: not_suspended`, `statusReasonCode: POSTGRES_STORAGE_FULL_UNAVAILABLE` and its `statusReason`. The Info page should read "Database unavailable: storage full" with its Storage link, and the Details card should name the reason beside Unavailable. Then increase it to 5 GB, see it read `available`, delete it, record it in t005, and run t009.
+
+## Unblocked again 2026-12-01 (`/loopx w6`, verified evidence)
+
+- **Affected:** w6/m730 t005 (the down state's new reading) and t009. **Source:** verified evidence, no user decision.
+- Production's pin `78f2b678a0b3` (`af993e3081`, `chore(deploy): pin platform images to 78f2b678a0b3`) carries the gate commit: `git merge-base --is-ancestor fa32054583 78f2b678a0b3` succeeds. Production's `bex-controller-manager`, `bex-api` and the dashboard run that pin's digests (`bex-operator@sha256:44488008e57d…`, `bex-dashboard@sha256:6cbcbc00e283…`). The pin also carries w6/200 (`a50c119bf4`, 128/80 MB WAL at 1 GB), w6/202 (`1079bbb31c`, the 6-hour autoscale wait) and w6/204 (`ea43974280`, an online grow after an unmounted resize; production CSI `05028929e208`).
+- **Next:** t005's down-state read as the QA user in `bex-canary`, a 1 GB database (disposable) with autoscaling off: fill it until PostgreSQL will not start, wait for the suspension, Resume, read `unavailable` with `POSTGRES_STORAGE_FULL_UNAVAILABLE` on REST, GraphQL and MCP and the Info page's notice, increase to 5 GB and see `available`; then t009.
+
+## Closed 2026-12-01 (`/loopx w6`)
+
+- **t005's down state held on production pin `78f2b678a0b3`.** A full 1 GB database (disposable) that PostgreSQL would not start was suspended after 5 minutes. After Resume Database, REST, GraphQL and MCP read `status: unavailable`, `suspended: not_suspended` and `POSTGRES_STORAGE_FULL_UNAVAILABLE` with its `statusReason`. The Info page read "Database unavailable: storage full" with the Storage link, and the Details card named the reason beside Unavailable. An increase to 5 GB from that link brought it back `available` with all its rows. Evidence and timestamps are in [t005](done/t005.md#result-2026-12-01-pin-78f2b678a0b3-the-down-state).
+- **Every definition-of-done bullet holds:** the suspension, the three API surfaces and the Info page, the second suspension after the window (pin `fe6c44514c5c`), the down state after Resume (`78f2b678a0b3`), Resume plus 5 GB staying `available` (both pins), autoscaling growing instead of suspending (`fe6c44514c5c`), and ADR009 and ADR018's records.
