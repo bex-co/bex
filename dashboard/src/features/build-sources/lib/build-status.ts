@@ -1,5 +1,6 @@
 import { formatDuration } from "@/common/lib/format";
 import type { BuildSourceBuildView } from "@/features/build-sources/types";
+import { canceledBuildLogEnd } from "@/features/logs/lib/canceled-build";
 
 const TERMINAL_BUILD_STATUSES = new Set([
   "succeeded",
@@ -67,6 +68,21 @@ export function buildDurationValue(
     return null;
   }
   return formatDuration(end - start);
+}
+
+/**
+ * Where a finished build's log window ends: its finish, or for a build
+ * canceled while it ran, past its `==> Build canceled`, which bex-api holds
+ * after the last line the build printed once the cancel was recorded
+ * (w32/123). The page reads this one build's lines, so no other build's join.
+ */
+export function buildLogEnd(
+  build: Pick<BuildSourceBuildView, "status" | "buildFinishedAt">,
+): string | undefined {
+  if (!build.buildFinishedAt) return undefined;
+  return build.status === "canceled"
+    ? canceledBuildLogEnd(build.buildFinishedAt)
+    : build.buildFinishedAt;
 }
 
 /** "sha256:" plus the first 12 hex digits, Docker's short image id length. */

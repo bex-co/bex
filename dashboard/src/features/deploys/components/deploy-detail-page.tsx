@@ -25,7 +25,7 @@ import { LogsGate } from "@/features/capabilities/components/logs-gate";
 import { useDeploy, type DeployView } from "../hooks/use-deploy";
 import { useDeployScaling } from "../hooks/use-deploy-scaling";
 import { useCanceledStepEnd } from "../hooks/use-canceled-step-end";
-import { deployWindowEnd } from "../lib/deploy-window";
+import { deployBuildWindowEnd, deployWindowEnd } from "../lib/deploy-window";
 import { deployTitle } from "../lib/deploy-presentation";
 import { offersDashboardRollback } from "../lib/deploy-status";
 import { rangeStart, type LogRange } from "../lib/log-range";
@@ -313,6 +313,11 @@ function DeployBody({
   // runs and closes where the log ends.
   const deployEnd =
     stepEnd.status === "found" ? stepEnd.end : deployWindowEnd(deploy);
+  // A build canceled while it ran can print after the cancel, and its
+  // `==> Deploy canceled` follows that line (w32/123): the build leg, which
+  // reads this deploy's build alone, reads past the cancel to take both in.
+  const deployBuildEnd =
+    stepEnd.status === "found" ? stepEnd.end : deployBuildWindowEnd(deploy);
 
   const limitedWindow =
     stepEnd.status === "error"
@@ -340,6 +345,7 @@ function DeployBody({
           deployId={deployId}
           startTime={window ? window.start : deployStart}
           endTime={window ? window.end : deployEnd}
+          buildEndTime={window ? window.end : deployBuildEnd}
           // Render's deploy page passes the deploy's creation whatever the
           // range: its log lines' From start (w4/716).
           startedAt={deploy?.createdAt ?? undefined}

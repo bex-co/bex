@@ -207,6 +207,10 @@ type LogEntry struct {
 	Timestamp string            `json:"timestamp,omitempty"`
 	Message   string            `json:"message"`
 	Labels    map[string]string `json:"labels,omitempty"`
+	// idStamp is the moment logID names the line by when it is not Timestamp:
+	// a verdict held after its build's last line is named by its close
+	// (closeAfterBuild). "" for every other line.
+	idStamp string
 }
 
 // Service reads an App's pod logs over the injected sources.

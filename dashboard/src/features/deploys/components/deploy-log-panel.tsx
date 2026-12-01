@@ -62,6 +62,10 @@ export interface DeployLogPanelProps {
   deployId?: string;
   startTime: string | undefined;
   endTime: string | undefined;
+  /** Where the deploy's own build lines end, when later than `endTime`: a
+   *  build canceled while it ran can print after the cancel, and its
+   *  `==> Deploy canceled` follows (w32/123). Read only with `deployId`. */
+  buildEndTime?: string;
   /** When the deploy began (its creation, whatever range is shown): each
    *  line's time card says how long after it the line came, Render's From
    *  start (w4/716). */
@@ -110,6 +114,7 @@ export function DeployLogPanel({
   deployId,
   startTime,
   endTime,
+  buildEndTime,
   startedAt,
   hasPreDeploy,
   followBuild,
@@ -148,6 +153,7 @@ export function DeployLogPanel({
     createEventSource,
     // A picked range asks for the service's logs across deploys.
     range ? undefined : deployId,
+    buildEndTime,
   );
 
   const filtered = useMemo(() => {

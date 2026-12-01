@@ -47,7 +47,7 @@ interface ServerDeploy {
 interface Line {
   timestamp: string;
   message: string;
-  type: "predeploy" | "app";
+  type: "build" | "predeploy" | "app";
 }
 interface Server {
   deploy: ServerDeploy;
@@ -109,7 +109,9 @@ function serverLink(server: Server) {
           server.logRequests.push(vars);
           // A pre-deploy line is also durable build output (w4/180).
           const types =
-            vars.type === "build" ? ["predeploy"] : [String(vars.type)];
+            vars.type === "build"
+              ? ["build", "predeploy"]
+              : [String(vars.type)];
           data = {
             logs: {
               __typename: "LogList",
@@ -356,5 +358,50 @@ describe("DeployDetailPage — canceled deploy's continued pre-deploy step", () 
     expect(new Set(server.logRequests.map((v) => v.endTime))).toEqual(
       new Set(["2026-10-11T04:09:01.573Z"]),
     );
+  });
+});
+
+describe("DeployDetailPage — a build canceled while it ran", () => {
+  // w32/123: a build canceled while it ran printed after the cancel, and
+  // bex-api holds `==> Deploy canceled` after that line. The build leg reads
+  // past the cancel for both; the service's own output keeps the deploy's
+  // window.
+  it("reads a build canceled while it ran to its verdict after the cancel", async () => {
+    const server = successServer();
+    server.deploy = { ...server.deploy, preDeployStatus: "" };
+    server.facts = [];
+    server.lines = [
+      {
+        timestamp: "2026-10-11T04:09:00.9Z",
+        message: "qa-123-building",
+        type: "build",
+      },
+      {
+        timestamp: "2026-10-11T04:09:02.2Z",
+        message: "qa-123-late-build-line",
+        type: "build",
+      },
+      {
+        timestamp: "2026-10-11T04:09:02.201Z",
+        message: "qa-123-deploy-canceled",
+        type: "build",
+      },
+      {
+        timestamp: "2026-10-11T04:09:30Z",
+        message: "qa-123-app-after-cancel",
+        type: "app",
+      },
+    ];
+    renderPage(server);
+
+    await screen.findByText("qa-123-deploy-canceled");
+    expect(count("qa-123-late-build-line")).toBe(1);
+    expect(count("qa-123-app-after-cancel")).toBe(0);
+    const ends = (type: string) =>
+      new Set(
+        server.logRequests.filter((v) => v.type === type).map((v) => v.endTime),
+      );
+    expect(ends("build")).toEqual(new Set(["2026-10-11T04:10:01.568Z"]));
+    expect(ends("app")).toEqual(new Set([server.deploy.finishedAt]));
   });
 });

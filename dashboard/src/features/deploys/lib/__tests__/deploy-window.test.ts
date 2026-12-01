@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deployWindowEnd } from "../deploy-window";
+import { deployBuildWindowEnd, deployWindowEnd } from "../deploy-window";
 
 // A deploy's log runs past `finishedAt` once it went live: bex-api writes
 // Render's primary URL block on the six milliseconds after the live line
@@ -78,5 +78,49 @@ describe("deployWindowEnd", () => {
       ),
     ).toBe("2026-11-16T09:00:00.257Z");
     expect(deployWindowEnd(deploy("live", "not a time"))).toBe("not a time");
+  });
+});
+
+// w32/123: a build canceled while it ran can print after the cancel, and
+// bex-api holds `==> Deploy canceled` a millisecond after that line, looking
+// up to a minute past the cancel. The deploy page's build leg, which reads this
+// deploy's build alone, reads that far.
+describe("deployBuildWindowEnd", () => {
+  const finishedAt = "2026-12-01T09:28:05.310329Z";
+  const deploy = (status: string, preDeployStatus = "") => ({
+    status,
+    finishedAt,
+    preDeployStatus,
+    initialDeployHookStatus: "",
+    initialDeployHookFinishedAt: null,
+  });
+
+  it("reads a build canceled while it ran a minute past the cancel", () => {
+    // A minute and a millisecond past .310, plus the dropped microseconds.
+    expect(deployBuildWindowEnd(deploy("canceled"))).toBe(
+      "2026-12-01T09:29:05.312Z",
+    );
+  });
+
+  it("keeps the deploy's own window for every other deploy", () => {
+    for (const status of ["build_failed", "update_failed", "live"]) {
+      expect(deployBuildWindowEnd(deploy(status))).toBe(
+        deployWindowEnd(deploy(status)),
+      );
+    }
+    // A pre-deploy step runs only after the build ended.
+    expect(deployBuildWindowEnd(deploy("canceled", "canceled"))).toBe(
+      finishedAt,
+    );
+  });
+
+  it("is unknown until the deploy has loaded, and open while it runs", () => {
+    expect(deployBuildWindowEnd(null)).toBeUndefined();
+    expect(
+      deployBuildWindowEnd({
+        ...deploy("build_in_progress"),
+        finishedAt: null,
+      }),
+    ).toBeUndefined();
   });
 });

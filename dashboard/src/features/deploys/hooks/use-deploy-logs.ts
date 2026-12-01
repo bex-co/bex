@@ -154,6 +154,10 @@ function useWindowPolling(endTime: string | undefined): boolean {
  * page printed the next deploy's build error. The application leg is the
  * service's own output and stays windowed. Leave it unset for a wider range the
  * user picked, which asks for the service's logs across deploys.
+ *
+ * `buildEndTime` ends the deploy-scoped build leg later than `endTime`: a build
+ * canceled while it ran can print after the cancel, and its `==> Deploy
+ * canceled` follows that line (w32/123). It applies only with `deployId`.
  */
 export function useDeployLogs(
   resource: string,
@@ -163,6 +167,7 @@ export function useDeployLogs(
   followBuild: boolean,
   createEventSource?: EventSourceFactory,
   deployId?: string,
+  buildEndTime?: string,
 ): UseDeployLogsResult {
   const window = useMemo(
     () => ({ resource, startTime, endTime, limit: LOGS_LIMIT }),
@@ -172,6 +177,13 @@ export function useDeployLogs(
     () => (deployId ? { ...window, deployId } : window),
     [window, deployId],
   );
+  const buildWindow = useMemo(
+    () =>
+      deployId && buildEndTime
+        ? { ...deployWindow, endTime: buildEndTime }
+        : deployWindow,
+    [deployWindow, deployId, buildEndTime],
+  );
 
   // Skip every leg until the deploy's window (its `startTime`) is known — the
   // page mounts the panel in parallel with the header query (w9/m62 t002), and
@@ -179,7 +191,7 @@ export function useDeployLogs(
   // `startTime` directly, so a ranged panel queries immediately.
   const hasWindow = startTime !== undefined;
   const poll = useWindowPolling(endTime);
-  const build = useTypedDeployLogs("build", deployWindow, poll, !hasWindow);
+  const build = useTypedDeployLogs("build", buildWindow, poll, !hasWindow);
   const predeploy = useTypedDeployLogs(
     "predeploy",
     deployWindow,

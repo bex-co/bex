@@ -261,6 +261,57 @@ describe("useDeployLogs", () => {
     });
   });
 
+  // w32/123: a build canceled while it ran can print after the cancel, and its
+  // verdict follows that line, so the deploy's own build leg reads further.
+  it("ends the deploy's build leg at buildEndTime and the other legs at endTime", () => {
+    stubByType({}, []);
+    renderHook(() =>
+      useDeployLogs(
+        "web",
+        "2026-07-14T00:00:00Z",
+        "2026-07-14T00:05:00Z",
+        true,
+        false,
+        undefined,
+        "dep-1",
+        "2026-07-14T00:06:00.002Z",
+      ),
+    );
+    const sent = (type: string) =>
+      mockUseQuery.mock.calls
+        .map((c) => (c[1] as { variables: Record<string, unknown> }).variables)
+        .find((v) => v.type === type);
+    expect(sent("build")).toMatchObject({
+      deployId: "dep-1",
+      endTime: "2026-07-14T00:06:00.002Z",
+    });
+    expect(sent("predeploy")).toMatchObject({
+      endTime: "2026-07-14T00:05:00Z",
+    });
+    expect(sent("app")).toMatchObject({ endTime: "2026-07-14T00:05:00Z" });
+  });
+
+  it("keeps the window's end on a build leg not scoped to one deploy", () => {
+    stubByType({}, []);
+    renderHook(() =>
+      useDeployLogs(
+        "web",
+        "2026-07-14T00:00:00Z",
+        "2026-07-14T00:05:00Z",
+        true,
+        false,
+        undefined,
+        undefined,
+        "2026-07-14T00:06:00.002Z",
+      ),
+    );
+    for (const call of mockUseQuery.mock.calls) {
+      expect(
+        (call[1] as { variables: Record<string, unknown> }).variables,
+      ).toMatchObject({ endTime: "2026-07-14T00:05:00Z" });
+    }
+  });
+
   it("sends no deployId when none is given (a picked range)", () => {
     stubByType({}, []);
     renderHook(() =>

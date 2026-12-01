@@ -94,7 +94,9 @@ type renderLogList struct {
 // logID synthesizes a stable, unique id (Render ids are opaque; bex derives one
 // from instance + timestamp + a message hash so the same line is always the same
 // id). Request logs carry no instance label (they come from the edge, not a
-// replica), so fall back to the service name to avoid a leading "-".
+// replica), so fall back to the service name to avoid a leading "-". A line
+// whose moment was moved after it was made keeps the id it was made with
+// (LogEntry.idStamp).
 func logID(e LogEntry) string {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(e.Message))
@@ -102,7 +104,11 @@ func logID(e LogEntry) string {
 	if instance == "" {
 		instance = e.Labels["service"]
 	}
-	return fmt.Sprintf("%s-%s-%08x", instance, e.Timestamp, h.Sum32())
+	stamp := e.Timestamp
+	if e.idStamp != "" {
+		stamp = e.idStamp
+	}
+	return fmt.Sprintf("%s-%s-%08x", instance, stamp, h.Sum32())
 }
 
 func toRenderLog(e LogEntry) renderLog {

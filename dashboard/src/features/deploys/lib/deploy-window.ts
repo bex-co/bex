@@ -1,5 +1,6 @@
 import type { DeployView } from "../hooks/use-deploy";
 import { stepLogEnd } from "../hooks/use-canceled-step-end";
+import { canceledBuildLogEnd } from "@/features/logs/lib/canceled-build";
 
 type DeployWindow = Pick<
   DeployView,
@@ -37,6 +38,22 @@ export function deployWindowEnd(
   if (!finishedAt) return undefined;
   const closed = liveLinesEnd(deploy.status, finishedAt);
   return hookEnd ? stepLogEnd(closed, hookEnd) : closed;
+}
+
+/**
+ * Where the deploy's own build lines end, for the deploy page's build leg,
+ * which reads this deploy's build alone: the deploy's window, or for a deploy
+ * canceled while it built, past its `==> Deploy canceled`, which bex-api holds
+ * after the last line the build printed once the cancel was recorded
+ * (w32/123). A deploy whose pre-deploy step ran had finished its build.
+ */
+export function deployBuildWindowEnd(
+  deploy: (DeployWindow & Pick<DeployView, "preDeployStatus">) | null,
+): string | undefined {
+  const end = deployWindowEnd(deploy);
+  if (!end || deploy?.status !== "canceled" || deploy.preDeployStatus)
+    return end;
+  return canceledBuildLogEnd(end);
 }
 
 function liveLinesEnd(status: string, finishedAt: string): string {

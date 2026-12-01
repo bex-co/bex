@@ -50,6 +50,7 @@ import { BuildDetailRouteSkeleton } from "@/features/build-sources/components/bu
 import { useBuildSourceBuild } from "@/features/build-sources/hooks/use-build-source-builds";
 import {
   buildDurationValue,
+  buildLogEnd,
   isActiveBuildStatus,
   shortBuildDigest,
   skippedReasonLabel,
@@ -165,7 +166,7 @@ export function BuildDetailPage({
   const active = isActiveBuildStatus(build.status);
   const duration = buildDurationValue(build);
   const startedAt = build.buildStartedAt ?? build.createdAt ?? undefined;
-  const endTime = active ? undefined : (build.buildFinishedAt ?? undefined);
+  const endTime = active ? undefined : buildLogEnd(build);
   const commitUrl =
     build.commitUrl ??
     (buildSource.git?.repoUrl && build.commitId

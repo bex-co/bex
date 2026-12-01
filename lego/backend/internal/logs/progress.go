@@ -170,6 +170,7 @@ const (
 	deployStatusBuildInProgress     = "build_in_progress"
 	deployStatusPreDeployInProgress = "pre_deploy_in_progress"
 	deployStatusPreDeployFailed     = "pre_deploy_failed"
+	deployStatusCanceled            = "canceled"
 	// store.PreDeploySucceeded, a row's pre_deploy_status.
 	preDeploySucceeded = "succeeded"
 )
@@ -1344,14 +1345,8 @@ func (q LogQuery) excludesProgressLines() bool {
 	return false
 }
 
-// synthesizeProgress merges platform progress lines into a windowed read's
-// entries. Applies only when the query explicitly asks for build logs (the
-// same condition under which the store selector includes build streams), a
-// source is wired, and no positive filter excludes unlabeled build lines.
-// Additive by design: a source error degrades to the plain read (narration
-// must never break a log query), and it runs only on the store-backed path — a
-// missing Loki still reports buildStoreUnavailable, so platform lines never
-// masquerade as a successful empty build history.
+// rowStoryEnd is the moment of d's last line: a Build Source carrier's close,
+// else storyEnd.
 func rowStoryEnd(d DeployProgress, pc progressContext) time.Time {
 	if pc.isBuildSource() {
 		return d.FinishedAt
@@ -1396,10 +1391,110 @@ func rowProgress(d DeployProgress, pc progressContext, firstRow bool) (lines []L
 	return lines, closingEarned
 }
 
+// A build canceled while it runs can write a line after its deploy closed: the
+// cancel records the close, then deletes the build Job, and the running phase
+// prints until the kubelet's signal reaches it (w8/412). The live tail sends
+// the verdict only once the build's stream has ended, after that line; a
+// history read holds it there too (w32/123).
+const (
+	// buildStopWindow is how long after a canceled deploy's close its build
+	// Job's lines are looked for. Since ec5f3298d9 a canceled build stops at
+	// the kubelet's signal, a second or two after the cancel; a build pod from
+	// before it ran on for its 30 s grace period.
+	buildStopWindow = time.Minute
+	// closeAfterBuildStep is how far a held verdict follows the build's last
+	// line.
+	closeAfterBuildStep = time.Millisecond
+)
+
+// stoppedMidBuild reports that d was canceled while its build ran: its build
+// Job was dispatched under its own generation, and neither the pre-deploy step
+// nor the rollout, which only follow a build that ended, had started.
+func stoppedMidBuild(d DeployProgress, pc progressContext) bool {
+	return d.Status == deployStatusCanceled && !d.FinishedAt.IsZero() && !d.StartedAt.IsZero() &&
+		d.Generation > 0 && (d.Built || pc.isBuildSource()) &&
+		d.PreDeploy.StartedAt.IsZero() && d.RolloutStartedAt.IsZero()
+}
+
+// rowEnd is the latest moment one of d's platform lines can have: its story's
+// end, or for a deploy stopped mid-build, the latest its verdict can be held
+// to (closeAfterBuild).
+func rowEnd(d DeployProgress, pc progressContext) time.Time {
+	end := rowStoryEnd(d, pc)
+	if stoppedMidBuild(d, pc) {
+		end = end.Add(buildStopWindow + closeAfterBuildStep)
+	}
+	return end
+}
+
+// closeAfterBuild holds the lines d earned by closing (rowProgress) just after
+// the last line d's build Job wrote after d closed, keeping their order and
+// spacing, as the live tail sends them after it. A held line keeps the id it
+// has at the close, so the tail's copy, and a read from before the late line
+// reached the store, name the same line. Every other line, and every deploy
+// whose build wrote nothing after it closed, keeps its moment.
+func (s *Service) closeAfterBuild(ctx context.Context, q LogQuery, pc progressContext, d DeployProgress, lines []LogEntry, earned map[string]bool) []LogEntry {
+	if len(earned) == 0 || !stoppedMidBuild(d, pc) || (!q.End.IsZero() && d.FinishedAt.After(q.End)) {
+		return lines
+	}
+	last := s.buildLineAfterClose(ctx, q, pc, d)
+	if !last.After(d.FinishedAt) {
+		return lines
+	}
+	shift := last.Add(closeAfterBuildStep).Sub(d.FinishedAt)
+	held := slices.Clone(lines)
+	for i, e := range held {
+		at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+		if !earned[logID(e)] || err != nil || at.Before(d.FinishedAt) {
+			continue
+		}
+		held[i].Timestamp, held[i].idStamp = at.Add(shift).UTC().Format(time.RFC3339Nano), e.Timestamp
+	}
+	return held
+}
+
+// buildLineAfterClose is the moment of the last line d's build Job wrote in the
+// buildStopWindow after d closed, read from the store: zero when it wrote
+// none, and when the read fails, as narration never breaks a read. It reads d's
+// build alone, whatever q's window, filters and page, so every read and every
+// page holds d's verdict at the same moment.
+func (s *Service) buildLineAfterClose(ctx context.Context, q LogQuery, pc progressContext, d DeployProgress) time.Time {
+	if s.History == nil {
+		return time.Time{}
+	}
+	job := appv1alpha1.BuildJobName(q.App, appv1alpha1.BuildRevision(d.Generation))
+	from, until := d.FinishedAt.Add(time.Nanosecond), d.FinishedAt.Add(buildStopWindow)
+	read := LogQuery{
+		App: q.App, appID: q.appID, notBefore: q.notBefore, retentionFloor: q.retentionFloor,
+		Types: []string{LogTypeBuild}, Build: []string{publicBuildID(pc.isBuildSource(), d.ID)}, includeJobs: []string{job},
+		Since: from, End: until, Limit: 1, Direction: DirectionBackward,
+	}
+	entries, err := s.History(ctx, pc.namespace, read.normalized())
+	if err != nil {
+		return time.Time{}
+	}
+	var last time.Time
+	for _, e := range entries {
+		at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+		if err == nil && isJobPod(e.Labels[LabelInstance], job) && !at.Before(from) && !at.After(until) && at.After(last) {
+			last = at
+		}
+	}
+	return last
+}
+
 func matchesDeployFilter(q LogQuery, deployID, buildID string) bool {
 	return q.Deploy == "" || deployID == q.Deploy || buildID == q.Deploy
 }
 
+// synthesizeProgress merges platform progress lines into a windowed read's
+// entries. Applies only when the query explicitly asks for build logs (the
+// same condition under which the store selector includes build streams), a
+// source is wired, and no positive filter excludes unlabeled build lines.
+// Additive by design: a source error degrades to the plain read (narration
+// must never break a log query), and it runs only on the store-backed path — a
+// missing Loki still reports buildStoreUnavailable, so platform lines never
+// masquerade as a successful empty build history.
 func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource string, pc progressContext, entries []LogEntry) []LogEntry {
 	if s.DeployProgress == nil || !slices.Contains(q.Types, LogTypeBuild) || q.excludesProgressLines() {
 		return entries
@@ -1414,8 +1509,9 @@ func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource s
 		// Skip rows that ended before the window opened; per-line keep()
 		// applies the exact bounds below. A row's primary URL block and its
 		// initial deploy hook come after the row itself closed, so it ends
-		// with them (Build Source carriers have neither).
-		if ended := rowStoryEnd(d, pc); !q.Since.IsZero() && !ended.IsZero() && ended.Before(q.Since) {
+		// with them (Build Source carriers have neither), as does a verdict
+		// held after its canceled build's last line (closeAfterBuild).
+		if ended := rowEnd(d, pc); !q.Since.IsZero() && !ended.IsZero() && ended.Before(q.Since) {
 			continue
 		}
 		buildID := publicBuildID(isBS, d.ID)
@@ -1423,6 +1519,7 @@ func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource s
 			continue
 		}
 		rowLines, earned := rowProgress(d, pc, i == 0)
+		rowLines = s.closeAfterBuild(ctx, q, pc, d, rowLines, earned)
 		for _, e := range rowLines {
 			if q.keepProgressLine(d, e, earned[logID(e)]) {
 				merged = append(merged, e)
@@ -1463,7 +1560,7 @@ func (s *Service) progressInstanceValues(ctx context.Context, q LogQuery, resour
 		if d.ID == "" {
 			continue
 		}
-		if ended := rowStoryEnd(d, pc); !ended.IsZero() && ended.Before(start) {
+		if ended := rowEnd(d, pc); !ended.IsZero() && ended.Before(start) {
 			continue
 		}
 		buildID := publicBuildID(isBS, d.ID)
@@ -1471,6 +1568,7 @@ func (s *Service) progressInstanceValues(ctx context.Context, q LogQuery, resour
 			continue
 		}
 		rowLines, earned := rowProgress(d, pc, i == 0)
+		rowLines = s.closeAfterBuild(ctx, q, pc, d, rowLines, earned)
 		keepRow := func(e LogEntry) bool { return window.keepProgressLine(d, e, earned[logID(e)]) }
 		if slices.ContainsFunc(rowLines, keepRow) {
 			out = append(out, buildID)
