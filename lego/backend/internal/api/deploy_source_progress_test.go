@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/logs"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/renderlog"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 type builtConformDeployStore struct {
@@ -170,5 +172,87 @@ func TestDeploySourceProgressHistoryKeepsEachDeploysOwnSource(t *testing.T) {
 		if _, ok := item.Deploy["branch"]; ok {
 			t.Fatalf("public deploy DTO leaked branch: %+v", item.Deploy)
 		}
+	}
+}
+
+// w32/127: the composition root tells the narrator which stored image is bex's
+// own build (store.PlatformImage). A Git-backed service's restart and rollback
+// rerun it, and their logs name no `<workspace>/<workspace>-<service>:gen-N@sha256:…`
+// path, as no read of those deploys does: Render's `==> Deploying...` opens
+// their rollout. An image-backed service's rollback still names its image.
+func TestDeployLogNamesNoBuildAGitBackedDeployReruns(t *testing.T) {
+	const (
+		repo     = "https://github.com/bex-co/bex"
+		commit   = "19a58e9a3e4af8d10d95faf95de40c90afb339e1"
+		artifact = "zot.bex-registry.svc:5000/tea-ws/tea-ws-web:gen-1@sha256:4575b4172a9f6736e0db5f68dcb4cb40c25b21a67001b89a0fa19c934b0d58cb"
+		whoami   = "docker.io/traefik/whoami:v1.10.3"
+	)
+	base := time.Date(2026, 12, 1, 16, 40, 0, 0, time.UTC)
+	at := func(sec int) *time.Time { ts := base.Add(time.Duration(sec) * time.Second); return &ts }
+	row := func(id, image, commit, trigger string, from int) store.Deploy {
+		return store.Deploy{
+			ID: id, AppID: "web", Status: store.DeployLive, Image: image, Commit: commit, Trigger: trigger,
+			CreatedAt: *at(from), StartedAt: at(from), FinishedAt: at(from + 16),
+			Rollout: store.DeployRollout{StartedAt: at(from + 1), WebConcurrency: 1},
+		}
+	}
+	built := row("dep-built", artifact, commit, store.TriggerAPI, 0)
+	built.Repo, built.Branch = repo, "main"
+	restart := row("dep-restart", artifact, commit, store.TriggerRestart, 60)
+	rollback := row("dep-rollback", artifact, "", store.TriggerRollback, 120)
+	imageRollback := row("dep-image-rollback", whoami, "", store.TriggerRollback, 60)
+	imageRollback.AppID = "img"
+	ds := &builtConformDeployStore{
+		conformDeployStore: conformDeployStore{byApp: map[string][]store.Deploy{
+			"web": {rollback, restart, built},
+			"img": {imageRollback},
+		}},
+		built: map[string]bool{built.ID: true},
+	}
+	read := func(app *appv1alpha1.App) map[string][]string {
+		t.Helper()
+		server := NewServer(&core.Base{Client: fakeClient(app), Namespace: "default"}, Deps{
+			DeployStore: ds,
+			LogHistory:  func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) { return nil, nil },
+		})
+		entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{
+			App: app.Name, Types: []string{logs.LogTypeBuild},
+			Since: base.Add(-time.Minute), End: base.Add(5 * time.Minute),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		byDeploy := map[string][]string{}
+		for _, e := range entries {
+			byDeploy[e.Labels[logs.LabelBuild]] = append(byDeploy[e.Labels[logs.LabelBuild]], e.Message)
+		}
+		return byDeploy
+	}
+	deploying := renderlog.PlatformStep.Line("Deploying...")
+
+	gitApp := sampleApp("web")
+	gitApp.Spec.Image, gitApp.Spec.Repo, gitApp.Spec.Branch = "", repo, "main"
+	onGit := read(gitApp)
+	for _, id := range []string{built.ID, restart.ID, rollback.ID} {
+		msgs := onGit[id]
+		if !slices.Contains(msgs, deploying) {
+			t.Errorf("%s = %q, want Render's %q", id, msgs, deploying)
+		}
+		for _, m := range msgs {
+			if strings.Contains(m, "tea-ws-web:gen-1") {
+				t.Errorf("%s names bex's own build: %q", id, m)
+			}
+		}
+	}
+	for _, id := range []string{restart.ID, rollback.ID} {
+		if msgs := onGit[id]; len(msgs) == 0 || msgs[0] != "==> Deploy queued" {
+			t.Errorf("%s = %q, want a deploy that ran no build", id, msgs)
+		}
+	}
+
+	imgApp := sampleApp("img")
+	imgApp.Spec.Image = whoami
+	if msgs := read(imgApp)[imageRollback.ID]; !slices.Contains(msgs, "==> Deploying image "+whoami) || slices.Contains(msgs, deploying) {
+		t.Errorf("image-backed rollback = %q, want its image named", msgs)
 	}
 }

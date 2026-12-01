@@ -162,13 +162,15 @@ func TestRolloutLinesFollowRendersLogByServiceTypeAndOutcome(t *testing.T) {
 			announcing(d)
 			d.FinishedAt = time.Time{}
 		}), web, slices.Concat(built, []string{rendersDeploying, rendersWebConc1})},
+		// w32/127: a rollback reruns bex's own build, which its log does not
+		// name; Render's `==> Deploying...` opens its rollout.
 		{"a rollback to an image built before native-init named its command", with(nativeRollout("live"), func(d *DeployProgress) {
-			d.Built, d.Commit, d.Image = false, "", "zot.bex-registry.svc:5000/tea-ws/web:gen-2"
-		}), web, []string{"==> Deploy queued", "==> Deploying image zot.bex-registry.svc:5000/tea-ws/web:gen-2", rendersWebConc1, rendersRunning, rendersLive}},
+			d.Built, d.Commit, d.Image, d.PlatformImage = false, "", "tea-ws/tea-ws-web:gen-2", true
+		}), web, []string{"==> Deploy queued", rendersDeploying, rendersWebConc1, rendersRunning, rendersLive}},
 		{"a rollback to an image whose instance names its command", with(nativeRollout("live"), func(d *DeployProgress) {
 			announcing(d)
-			d.Built, d.Commit, d.Image = false, "", "zot.bex-registry.svc:5000/tea-ws/web:gen-3"
-		}), web, []string{"==> Deploy queued", "==> Deploying image zot.bex-registry.svc:5000/tea-ws/web:gen-3", rendersWebConc1, rendersLive}},
+			d.Built, d.Commit, d.Image, d.PlatformImage = false, "", "tea-ws/tea-ws-web:gen-3", true
+		}), web, []string{"==> Deploy queued", rendersDeploying, rendersWebConc1, rendersLive}},
 	} {
 		if got := story(c.row, c.pc); !slices.Equal(got, c.want) {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
