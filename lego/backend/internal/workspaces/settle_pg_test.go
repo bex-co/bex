@@ -242,6 +242,10 @@ func settlePG(t *testing.T) *store.PGStore {
 	return store.NewPGStore(pool)
 }
 
+// settleFixtureHourMargin is longer than any test on the fixture runs: the
+// slowest waits out a 300 ms SettleWait a few times.
+const settleFixtureHourMargin = 15 * time.Second
+
 type settleFixture struct {
 	pg     *store.PGStore
 	tenant store.Tenant
@@ -256,6 +260,12 @@ type settleFixture struct {
 // cmd/api wires them.
 func newSettleFixture(t *testing.T) settleFixture {
 	t.Helper()
+	// The open hour must stay open for the test: once it closes, the settle
+	// exports the sandbox row too, whose meter the stub never aggregates, and a
+	// delete stays BILLING_SETTLING (red main at 19:00:00Z on 2026-12-01).
+	if left := time.Until(time.Now().Truncate(time.Hour).Add(time.Hour)); left < settleFixtureHourMargin {
+		time.Sleep(left + 100*time.Millisecond)
+	}
 	pg := settlePG(t)
 	ctx := context.Background()
 	tenant, err := pg.CreateTenant(ctx, "settle-"+time.Now().Format("150405.000000000"), store.PlanPro)
