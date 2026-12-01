@@ -2147,6 +2147,12 @@ const koDatabases: Record<string, TranslationEntry> = {
     description:
       "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
+  "databases.sqlRecoveryFailed": {
+    message:
+      "이 데이터베이스는 복구에 실패하여 SQL을 실행할 수 없습니다. 삭제한 후 원본 데이터베이스에서 새 복구를 시작하세요.",
+    description:
+      "SQL console notice on a failed point-in-time recovery, which stays failed until it is deleted (w6/203)",
+  },
   "databases.sqlUpgrading": {
     message:
       "오프라인 PostgreSQL 업그레이드가 실행 중입니다. 데이터베이스가 사용 가능 상태가 되면 SQL을 다시 실행할 수 있으며, 쿼리와 기록은 유지됩니다.",

@@ -33,6 +33,7 @@ const HISTORY_LIMIT = 20;
 const BLOCK_MESSAGE = {
   suspended: "databases.sqlSuspended",
   recovering: "databases.sqlRecovering",
+  recoveryFailed: "databases.sqlRecoveryFailed",
   creating: "databases.sqlCreating",
   upgrading: "databases.sqlUpgrading",
   restarting: "databases.sqlRestarting",

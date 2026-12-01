@@ -316,7 +316,13 @@ describe("recovery statuses (w6/m731)", () => {
     });
     expect(statusLabel(db)).toBe("databases.statusRecoveryFailed");
     expect(isConverging(db)).toBe(false);
-    // The server answers why SQL cannot run, as for unavailable.
+    // A failed recovery never becomes available, so the console says so
+    // instead of sending SQL to a cluster that does not exist (w6/203).
+    expect(sqlConsoleBlock(deriveStatus(db).key)).toBe("recoveryFailed");
+  });
+
+  it("leaves an unavailable database's SQL to the server, which may recover", () => {
+    const db = { status: "unavailable", suspended: "not_suspended" };
     expect(sqlConsoleBlock(deriveStatus(db).key)).toBeNull();
   });
 

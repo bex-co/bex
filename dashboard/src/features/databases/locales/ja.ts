@@ -2158,6 +2158,12 @@ const jaDatabases: Record<string, TranslationEntry> = {
     description:
       "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
+  "databases.sqlRecoveryFailed": {
+    message:
+      "このデータベースはリカバリに失敗したため、SQL を実行できません。削除してから、ソースデータベースで新しいリカバリを開始してください。",
+    description:
+      "SQL console notice on a failed point-in-time recovery, which stays failed until it is deleted (w6/203)",
+  },
   "databases.sqlUpgrading": {
     message:
       "PostgreSQL のオフラインアップグレードを実行中です。データベースが利用可能になると、SQL を再び実行できます。クエリと履歴は保持されます。",

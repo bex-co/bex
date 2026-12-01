@@ -2100,6 +2100,12 @@ const zhDatabases: Record<string, TranslationEntry> = {
     description:
       "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
+  "databases.sqlRecoveryFailed": {
+    message:
+      "此数据库的恢复失败，无法运行 SQL。请删除它，然后从源数据库重新发起恢复。",
+    description:
+      "SQL console notice on a failed point-in-time recovery, which stays failed until it is deleted (w6/203)",
+  },
   "databases.sqlUpgrading": {
     message:
       "正在进行离线 PostgreSQL 升级。数据库恢复“可用”后即可再次运行 SQL；你的查询和历史记录会保留。",

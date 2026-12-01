@@ -129,6 +129,26 @@ describe("SQLConsole", () => {
     },
   );
 
+  // w6/203: a failed recovery offered Run query, which the server answered
+  // with not found or an internal error. It never becomes available, so the
+  // console names the way out instead of promising to run later.
+  it("holds SQL on a failed recovery and says to delete it and recover again", async () => {
+    const user = userEvent.setup();
+    render(<SQLConsole id="failed-db" blocked="recoveryFailed" />);
+
+    expect(
+      screen.getByText(
+        "This database's recovery failed, so it cannot run SQL. Delete it and start a new recovery from the source database.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run query" })).toBeDisabled();
+    await user.type(
+      screen.getByRole("textbox", { name: "SQL query" }),
+      "{Control>}{Enter}{/Control}",
+    );
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
   it("runs read-only SQL, renders paginated rows, and recalls session history", async () => {
     const rows = Array.from({ length: 55 }, (_, index) => [
       String(index),

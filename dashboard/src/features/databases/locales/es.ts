@@ -2216,6 +2216,12 @@ const esDatabases: Record<string, TranslationEntry> = {
     description:
       "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
+  "databases.sqlRecoveryFailed": {
+    message:
+      "La recuperación de esta base de datos falló, así que no puede ejecutar SQL. Elimínala e inicia una nueva recuperación desde la base de datos de origen.",
+    description:
+      "SQL console notice on a failed point-in-time recovery, which stays failed until it is deleted (w6/203)",
+  },
   "databases.sqlUpgrading": {
     message:
       "Se está ejecutando una actualización de PostgreSQL sin conexión. El SQL volverá a ejecutarse cuando la base de datos esté Disponible; tu consulta y el historial se conservan.",

@@ -27,8 +27,16 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 const { card, storage, catalog, db } = vi.hoisted(() => ({
   card: (name: string) => () => <div data-card={name} />,
   // Whether an IP rule admits external traffic (w3/m675), its plan (w3/133),
-  // and whether the cached database is absent (cold pending frame).
-  db: { public: false, plan: "basic-1gb", missing: false },
+  // whether the cached database is absent (cold pending frame), and its
+  // status, reason and newer major (w6/203).
+  db: {
+    public: false,
+    plan: "basic-1gb",
+    missing: false,
+    status: "available",
+    statusReasonCode: null as string | null,
+    versionUpgradeAvailable: null as string | null,
+  },
   // The almost-full warning's usage read and the plan catalog (w3/m656).
   storage: {
     current: null as {
@@ -66,7 +74,9 @@ vi.mock("@/features/databases/hooks/use-database", () => ({
           id,
           name: "orders-db",
           ownerId: "tea-1",
-          status: "available",
+          status: db.status,
+          statusReasonCode: db.statusReasonCode,
+          versionUpgradeAvailable: db.versionUpgradeAvailable,
           plan: db.plan,
           version: "16",
           diskSizeGB: 10,
@@ -119,8 +129,11 @@ vi.mock("@/features/databases/components/connection-info-panel", () => ({
 vi.mock("@/features/databases/components/access-control-panel", () => ({
   AccessControlPanel: card("access-control"),
 }));
+// The console's marker carries the reason it holds SQL (w6/203).
 vi.mock("@/features/databases/components/sql-console", () => ({
-  SQLConsole: card("sql-console"),
+  SQLConsole: ({ blocked }: { blocked?: string | null }) => (
+    <div data-card="sql-console" data-blocked={blocked ?? undefined} />
+  ),
 }));
 vi.mock("@/features/databases/components/database-danger-actions", () => ({
   DatabaseDangerActions: card("danger-zone"),
@@ -178,6 +191,9 @@ beforeEach(() => {
   db.public = false;
   db.plan = "basic-1gb";
   db.missing = false;
+  db.status = "available";
+  db.statusReasonCode = null;
+  db.versionUpgradeAvailable = null;
 });
 
 describe("a Postgres database's pages (w3/m641)", () => {
@@ -373,6 +389,50 @@ describe("a Postgres database's almost-full warning (w3/m656)", () => {
       /or contact support to create a custom compute plan\.$/,
     );
     expect(screen.queryByRole("link", { name: /storage|plan/ })).toBeNull();
+  });
+});
+
+// w6/203: a failed point-in-time recovery's Info page. bex's notice leads it
+// with the reason and Delete Database, and the SQL console, which Render has
+// no counterpart for, holds SQL with the same way out. Everything else stays
+// as Render draws it for a RECOVERY_FAILED database (its dashboard bundle,
+// 2026-12-01): every card, Restart and Suspend beside Delete in the danger
+// zone, and the newer major's banner on a paid primary. Only Render's
+// version-upgrade page refuses to start, as bex's does short of available.
+describe("a failed recovery's Info page (w6/203)", () => {
+  beforeEach(() => {
+    db.status = "recovery_failed";
+    db.statusReasonCode = "RecoveryFailed";
+    db.versionUpgradeAvailable = "18";
+  });
+
+  it("leads with the notice and holds the SQL console, keeping Render's cards", async () => {
+    await renderDatabasePages(ROUTES, "/databases/dpg-main/info");
+
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("Recovery failed");
+    expect(
+      within(notice).getByRole("link", { name: "Delete Database" }),
+    ).toHaveAttribute("href", "#danger-zone");
+    await waitFor(() => expect(cards()).toEqual(INFO));
+    expect(
+      document.querySelector<HTMLElement>("[data-card=sql-console]")!.dataset
+        .blocked,
+    ).toBe("recoveryFailed");
+    expect(screen.getByText("PostgreSQL 18 is available.")).toBeVisible();
+  });
+
+  it("lets an available database's console run", async () => {
+    db.status = "available";
+    db.statusReasonCode = null;
+    await renderDatabasePages(ROUTES, "/databases/dpg-main/info");
+
+    await waitFor(() => expect(cards()).toEqual(INFO));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      document.querySelector<HTMLElement>("[data-card=sql-console]")!.dataset
+        .blocked,
+    ).toBeUndefined();
   });
 });
 

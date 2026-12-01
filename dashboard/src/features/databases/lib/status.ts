@@ -163,23 +163,25 @@ export function deriveStatus(d: {
 
 /**
  * Why the SQL console cannot run right now, from a detail status key: a
- * suspended database has no compute, and one still being recovered, created,
- * upgraded offline or restarted is not serving yet (w4/177, w6/m731).
- * Unavailable, failed and unknown states are left to the server's own answer.
+ * suspended database has no compute, one still being recovered, created,
+ * upgraded offline or restarted is not serving yet (w4/177, w6/m731), and a
+ * failed recovery never will: it stays failed until it is deleted (w6/203).
+ * Unavailable and unknown states, which can still recover by themselves, are
+ * left to the server's own answer.
  */
-export type SQLConsoleBlock =
-  "suspended" | "recovering" | "creating" | "upgrading" | "restarting";
-
-const SQL_CONSOLE_BLOCKS: ReadonlySet<string> = new Set([
+const SQL_CONSOLE_BLOCKS = [
   "suspended",
   "recovering",
+  "recoveryFailed",
   "creating",
   "upgrading",
   "restarting",
-]);
+] as const satisfies readonly DatabaseStatusKey[];
+
+export type SQLConsoleBlock = (typeof SQL_CONSOLE_BLOCKS)[number];
 
 export function sqlConsoleBlock(statusKey: string): SQLConsoleBlock | null {
-  return SQL_CONSOLE_BLOCKS.has(statusKey)
+  return (SQL_CONSOLE_BLOCKS as readonly string[]).includes(statusKey)
     ? (statusKey as SQLConsoleBlock)
     : null;
 }

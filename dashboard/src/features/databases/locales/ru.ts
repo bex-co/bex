@@ -2228,6 +2228,12 @@ const ruDatabases: Record<string, TranslationEntry> = {
     description:
       "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
+  "databases.sqlRecoveryFailed": {
+    message:
+      "Восстановление этой базы данных не удалось, поэтому она не может выполнять SQL. Удалите её и запустите новое восстановление из исходной базы данных.",
+    description:
+      "SQL console notice on a failed point-in-time recovery, which stays failed until it is deleted (w6/203)",
+  },
   "databases.sqlUpgrading": {
     message:
       "Выполняется офлайн-обновление PostgreSQL. SQL заработает снова, когда база данных станет доступной; ваш запрос и история сохраняются.",

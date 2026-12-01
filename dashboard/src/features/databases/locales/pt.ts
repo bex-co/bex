@@ -2210,6 +2210,12 @@ const ptDatabases: Record<string, TranslationEntry> = {
     description:
       "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
+  "databases.sqlRecoveryFailed": {
+    message:
+      "A recuperação deste banco de dados falhou, então ele não pode executar SQL. Exclua-o e inicie uma nova recuperação a partir do banco de dados de origem.",
+    description:
+      "SQL console notice on a failed point-in-time recovery, which stays failed until it is deleted (w6/203)",
+  },
   "databases.sqlUpgrading": {
     message:
       "Uma atualização offline do PostgreSQL está em andamento. O SQL volta a ser executado quando o banco de dados estiver Disponível; sua consulta e o histórico são mantidos.",

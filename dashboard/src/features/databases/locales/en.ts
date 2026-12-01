@@ -2187,6 +2187,12 @@ const enDatabases: Record<string, TranslationEntry> = {
     description:
       "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
+  "databases.sqlRecoveryFailed": {
+    message:
+      "This database's recovery failed, so it cannot run SQL. Delete it and start a new recovery from the source database.",
+    description:
+      "SQL console notice on a failed point-in-time recovery, which stays failed until it is deleted (w6/203)",
+  },
   "databases.sqlUpgrading": {
     message:
       "An offline PostgreSQL upgrade is running. SQL runs again once the database is Available; your query and history are kept.",

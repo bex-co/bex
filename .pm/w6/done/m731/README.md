@@ -50,4 +50,4 @@
 ## Closed 2026-12-01 (`/loopx w6`)
 
 - **Live on production pin `fe6c44514c5c`, `bex-canary` (t004):** a point-in-time recovery read `recovery_in_progress` for 1 min 26 s, `creating` for 53 s, then `available`, on REST, GraphQL, MCP and the dashboard alike; a recovery made to fail (w31/313's version mismatch) read `recovery_in_progress` for 15 min 47 s, then `recovery_failed` with its reason, and was deleted from the dashboard. Every database the run created was deleted.
-- **t005:** the mobile app now shows the two values in the tones of `creating` and `unavailable`; filed [w6/203](../../203.md) (a failed recovery's Info page still offers Suspend, Restart, the SQL console and an upgrade).
+- **t005:** the mobile app now shows the two values in the tones of `creating` and `unavailable`; filed [w6/203](../203.md) (a failed recovery's Info page still offers Suspend, Restart, the SQL console and an upgrade).

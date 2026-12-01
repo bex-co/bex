@@ -2205,6 +2205,12 @@ const deDatabases: Record<string, TranslationEntry> = {
     description:
       "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
+  "databases.sqlRecoveryFailed": {
+    message:
+      "Die Wiederherstellung dieser Datenbank ist fehlgeschlagen, daher kann sie kein SQL ausführen. Lösche sie und starte eine neue Wiederherstellung aus der Quelldatenbank.",
+    description:
+      "SQL console notice on a failed point-in-time recovery, which stays failed until it is deleted (w6/203)",
+  },
   "databases.sqlUpgrading": {
     message:
       "Ein Offline-Upgrade von PostgreSQL läuft. SQL läuft wieder, sobald die Datenbank verfügbar ist; deine Abfrage und der Verlauf bleiben erhalten.",
