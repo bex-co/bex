@@ -99,26 +99,31 @@
 # the same rule by source: every container line carries the timestamp the
 # kubelet stamps, and its own answers carry none.
 #
-# DISCOVERY SWEEP (w32/128): every local.file_match sweeps its globs every
-# 250 ms, the cadence loki.source.file already reads an open file at, instead
-# of Alloy's 10 s default. A container restart changes no discovery target,
-# so only that sweep finds a restart's new file (target changes themselves
-# arrive on discovery.kubernetes's 5 s batch). The kubelet keeps one dead
-# instance of a container and removes the older one's file when the next run
-# dies, so in a crash loop whose command exits at once, the first run's file
-# lives about 1 to 6 s (1.05 s on an idle kind kubelet, 1.6 s and more on
-# production): the crash the deploy failed on, which Render shows before
-# `==> Exited with status N`. Swept every 10 s it was lost about half the
-# time, though the live tail showed it. A file the sweep has opened stays
-# readable after the kubelet unlinks it. Alloy v1.11.3 has no event-driven
-# file discovery. Each target's glob names its pod's own kubelet directory
-# (<ns>_<pod>_<uid>) rather than `*<uid>`, which listed all of /var/log/pods
-# per target: in the pinned image, 250 targets on a 110-pod node cost 33 ms
-# of CPU a second swept every 250 ms (13-15 ms every 10 s), where the old
-# glob cost 333 ms, past this replica's 200m limit. Production's busiest
-# tenant node runs 39 containers. scripts/test_log_shipper.py FileDiscoveryTest
-# holds every file pipeline to a file that lives 1 s, and
-# log-shipper-kind-replay.py --probe crashloop checks a real kubelet's.
+# DISCOVERY SWEEP (w32/128): the kubelet keeps one dead instance of a
+# container and removes the older one's file when the next run dies, so in a
+# crash loop whose command exits at once, the first run's file lives about
+# 1 to 6 s (1.05 s on an idle kind kubelet). That run's output is the crash
+# the deploy failed on, which Render shows before `==> Exited with status N`;
+# it was lost about half the time, though the live tail showed it. Two waits
+# stood between that file and the shipper, and both are now 250 ms, the
+# cadence loki.source.file already reads an open file at:
+#   - A new pod becomes a target once it has an IP, which reaches the API
+#     with its first container's start, and upstream Alloy batches discovery
+#     updates for 5 s. The pinned image carries
+#     deploy/log-shipper/patches/discovery-update-frequency.patch (250 ms);
+#     on a kind kubelet the file then lives 1.2-2.0 s after the IP appears.
+#   - A container restart changes no target, so only local.file_match's own
+#     sweep finds the restart's new file: every one sets sync_period = 250ms
+#     instead of the 10 s default.
+# A file the shipper has opened stays readable after the kubelet unlinks it.
+# Each target's glob names its pod's own kubelet directory (<ns>_<pod>_<uid>)
+# rather than `*<uid>`, which listed all of /var/log/pods per target: 250
+# targets on a 110-pod node cost 33 ms of CPU a second swept every 250 ms
+# (13-15 ms every 10 s), where the old glob cost 333 ms, past this replica's
+# 200m limit. Production's busiest tenant node runs 39 containers.
+# scripts/test_log_shipper.py FileDiscoveryTest holds every file pipeline to
+# a file that lives 1 s, and log-shipper-kind-replay.py --probe crashloop
+# checks a real kubelet's crash loops end to end.
 #
 # RENDER'S PER-INSTANCE CAP (w3/m506): "Render processes a maximum of 6,000
 # application-generated log lines per minute for each running instance. Excess
@@ -233,8 +238,9 @@ spec:
       releaseName: log-shipper
       values: |
         fullnameOverride: log-shipper
-        # Alloy v1.11.3 plus the carried CRI first-chunk-timestamp (w4/m199)
-        # and limit-entry-timestamp (w8/m525) patches, built and published
+        # Alloy v1.11.3 plus the carried CRI first-chunk-timestamp (w4/m199),
+        # limit-entry-timestamp (w8/m525) and discovery-update-frequency
+        # (w32/128, see DISCOVERY SWEEP above) patches, built and published
         # from deploy/log-shipper/ (rationale in its Dockerfile). v1.11.3, not v1.11.2: v1.11.2's loki.source.file
         # dropped lines on target churn (w4/m174 t007). Verify a new digest
         # with scripts/log-shipper-kind-replay.py before pinning it. The chart
@@ -242,7 +248,7 @@ spec:
         image:
           registry: ghcr.io
           repository: bex-co/bex-alloy
-          digest: sha256:56d02b11e69b375e373badce2fbaf91d9a4a93a0ae656350bfabf2658d99c044
+          digest: sha256:2849321499511aacdee610bb078d4113819ce5d29f1c9aa220fa5211eeb5bfdf
         controller:
           type: daemonset
           # w1/m19 t003: DaemonSet exception — must tail logs on EVERY node
