@@ -257,7 +257,7 @@ func TestReadReplicaView(t *testing.T) {
 	// reports for them (status, w5/m138).
 	db := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: "rr-db", Namespace: "default"},
-		Spec: appv1alpha1.DatabaseSpec{Plan: "basic-1gb", HighAvailability: true,
+		Spec: appv1alpha1.DatabaseSpec{Plan: "basic-1gb", Public: true, HighAvailability: true,
 			ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "reader-1"}, {Name: "reader-2"}}},
 		Status: appv1alpha1.DatabaseStatus{
 			Phase:                   appv1alpha1.DBPhaseReady,
