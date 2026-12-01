@@ -18,6 +18,9 @@ package keyvalue
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -70,5 +73,34 @@ func TestLargeKeyValuePlans(t *testing.T) {
 	}
 	if byID["pro_plus"].Name != "Pro Plus" || byID["3g"].Name != "3 GB" {
 		t.Errorf("names = %q / %q", byID["pro_plus"].Name, byID["3g"].Name)
+	}
+}
+
+// Every plan the unknown-plan refusal names is one a create accepts: the
+// selectable tiers, then Render's size ids for them, which the pinned CLI's
+// --plan help offers. A paused tier is left out under both names (w32/124).
+func TestUnknownPlanRefusalNamesOnlyPlansACreateAccepts(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newService()
+	_, err := svc.CreateKeyValue(ctx, CreateKeyValueRequest{Name: "bogus", Plan: "bogus-plan"})
+	const prefix = "bad request: plan must be one of "
+	if err == nil || !strings.HasPrefix(err.Error(), prefix) {
+		t.Fatalf("create bogus-plan => %v, want the plan list", err)
+	}
+	named := strings.Split(strings.TrimPrefix(err.Error(), prefix), "|")
+	for _, size := range []string{"256mb", "1g", "5g", "10g", "20g"} {
+		if !slices.Contains(named, size) {
+			t.Errorf("refusal %q does not name Render's %s", err, size)
+		}
+	}
+	for _, paused := range []string{"pro_ultra", "40g", "50g"} {
+		if slices.Contains(named, paused) {
+			t.Errorf("refusal %q names the paused %s", err, paused)
+		}
+	}
+	for i, plan := range named {
+		if _, err := svc.CreateKeyValue(ctx, CreateKeyValueRequest{Name: fmt.Sprintf("named-%d", i), Plan: plan}); err != nil {
+			t.Errorf("create with the named plan %q => %v", plan, err)
+		}
 	}
 }

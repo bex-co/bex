@@ -29,10 +29,7 @@ import (
 
 // mcpKeyValuePlans is create_key_value's advertised plan enum: every catalog
 // Valkey tier plus Render's size-named plan aliases.
-var mcpKeyValuePlans = mcputil.MergeEnums(
-	tiers.Valkey.IDs(),
-	[]string{"256mb", "1g", "5g", "10g", "20g", "40g"},
-)
+var mcpKeyValuePlans = mcputil.MergeEnums(tiers.Valkey.IDs(), renderSizePlans)
 
 // mcp.go is the MCP fragment for managed key-value. Tool names track Render's
 // official MCP server (render-oss/render-mcp-server): list_key_value /

@@ -667,6 +667,10 @@ func applyRenderSchemaCompatibility(operationID string, schema *openapi3.Schema)
 		extendSchemaEnum(schema.Properties["plan"], tiers.Postgres.IDs())
 	}
 	if operationID == "create-key-value" || operationID == "update-key-value" {
+		// Render's pinned keyValuePlan has no 3g, pro_max, pro_ultra or 50g.
+		// GraphQL and MCP accept every tier, so REST does too, and the Service
+		// refuses a paused one by name (w32/124).
+		extendSchemaEnum(schema.Properties["plan"], tiers.Valkey.IDs())
 		for _, name := range []string{"maxmemoryPolicy", "persistenceMode"} {
 			if ref := schema.Properties[name]; ref != nil && ref.Value != nil {
 				schema.Properties[name] = withHyphenatedEnum(ref)
@@ -1275,7 +1279,7 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 // the enum with the Service's refusal, which lists Render's spellings, where the
 // gate names only the field (w32/051). A value that is not a string keeps the
 // gate's message. A plan outside the enum is the Service's refusal, which lists
-// the selectable tiers (w32/121).
+// the selectable plans (w32/121).
 var keyValueEnumRefusals = map[string]renderOperationRefusal{
 	"maxmemoryPolicy": refuseUnknownString(keyvalue.UnknownMaxmemoryPolicyError),
 	"persistenceMode": refuseUnknownString(keyvalue.UnknownPersistenceModeError),

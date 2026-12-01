@@ -272,7 +272,9 @@ func TestDatastorePlanRefusalsListThePlansOverREST(t *testing.T) {
 	red := create("/v1/key-value", `{"name":"kvp","ownerId":"default","plan":"starter"}`)
 
 	postgresPlans := "plan must be one of " + strings.Join(tiers.Postgres.IDs(), "|")
-	keyValuePlans := "bad request: plan must be one of " + strings.Join(tiers.Valkey.SelectableIDs(), "|")
+	// bex's selectable tiers, then Render's size ids for them, which the pinned
+	// CLI's --plan help offers (w32/124).
+	keyValuePlans := "bad request: plan must be one of free|starter|standard|3g|pro|pro_plus|pro_max|256mb|1g|5g|10g|20g"
 	for _, tc := range []struct {
 		method, path, body string // body formats the plan with %q
 		want               string
@@ -304,6 +306,44 @@ func TestDatastorePlanRefusalsListThePlansOverREST(t *testing.T) {
 	// Render's and bex's spellings of an offered plan still pass the gate.
 	for i, plan := range []string{"basic_256mb", "0.1c-256mb", "basic-256mb"} {
 		create("/v1/postgres", fmt.Sprintf(`{"name":"pg%d","ownerId":"default","plan":%q}`, i, plan))
+	}
+
+	// Every plan the Key Value refusal names passes the gate on every route,
+	// 3g and pro_max included, which Render's pinned enum lacks and GraphQL and
+	// MCP accept. A paused tier passes it too and gets the Service's refusal,
+	// as on GraphQL (w32/124). Dry runs, so the starter store keeps its plan.
+	named := strings.Split(strings.TrimPrefix(keyValuePlans, "bad request: plan must be one of "), "|")
+	for _, route := range []struct{ method, path, body string }{
+		{http.MethodPost, "/v1/key-value?dryRun=true", `{"name":"kvd","ownerId":"default","plan":%q}`},
+		{http.MethodPatch, "/v1/key-value/" + red + "?dryRun=true", `{"plan":%q}`},
+		{http.MethodPost, "/v1/redis?dryRun=true", `{"name":"kvd","ownerId":"default","plan":%q}`},
+		{http.MethodPatch, "/v1/redis/" + red + "?dryRun=true", `{"plan":%q}`},
+	} {
+		for _, plan := range named {
+			if w := do(t, h, route.method, route.path, testToken, fmt.Sprintf(route.body, plan)); strings.Contains(w.Body.String(), "plan must be one of") {
+				t.Errorf("%s %s plan %q = %d %s, want it past the plan check", route.method, route.path, plan, w.Code, w.Body.String())
+			}
+		}
+		for _, plan := range []string{"pro_ultra", "40g", "50g"} {
+			w := do(t, h, route.method, route.path, testToken, fmt.Sprintf(route.body, plan))
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "is temporarily unavailable") {
+				t.Errorf("%s %s paused plan %q = %d %s, want the Service's 400 that it is temporarily unavailable", route.method, route.path, plan, w.Code, w.Body.String())
+			}
+		}
+	}
+	// A plan Render's enum lacks reads back as the store would run it, and so
+	// does the size id REST reads back as one of them.
+	for _, tc := range []struct{ plan, want string }{{"3g", "3g"}, {"pro_max", "pro_max"}, {"20g", "pro_max"}} {
+		w := do(t, h, http.MethodPatch, "/v1/key-value/"+red+"?dryRun=true", testToken, fmt.Sprintf(`{"plan":%q}`, tc.plan))
+		var got struct{ Plan string }
+		if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusOK || err != nil || got.Plan != tc.want {
+			t.Errorf("PATCH dry run plan %q = %d %s, want 200 with plan %q", tc.plan, w.Code, w.Body.String(), tc.want)
+		}
+	}
+	w := do(t, h, http.MethodGet, "/v1/key-value/"+red, testToken, "")
+	var stored struct{ Plan string }
+	if err := json.Unmarshal(w.Body.Bytes(), &stored); w.Code != http.StatusOK || err != nil || stored.Plan != "starter" {
+		t.Errorf("GET after the dry runs = %d %s, want the store still on starter", w.Code, w.Body.String())
 	}
 }
 

@@ -267,12 +267,19 @@ func UnknownPersistenceModeError(value string) error {
 	return unknownSettingError("persistenceMode", value, validPersistenceModes)
 }
 
-// UnknownPlanError is the 400 for a plan no selectable Key Value tier names,
-// listing those tiers. Create and update answer it on every surface, and REST's
-// schema gate, which refuses a plan outside Render's enum before the handler,
-// answers the same (w32/121).
+// UnknownPlanError is the 400 for a plan no Key Value tier names, listing the
+// selectable tiers and then Render's size ids for them, which the pinned CLI's
+// --plan help offers (w32/124). Create and update answer it on every surface,
+// and REST's schema gate, which refuses a plan outside Render's enum before the
+// handler, answers the same (w32/121).
 func UnknownPlanError() error {
-	return fmt.Errorf("%w: plan must be one of %s", core.ErrBadRequest, strings.Join(tiers.Valkey.SelectableIDs(), "|"))
+	plans := tiers.Valkey.SelectableIDs()
+	for _, size := range renderSizePlans {
+		if !tiers.Valkey.Paused(tiers.Valkey.CanonicalID(size)) {
+			plans = append(plans, size)
+		}
+	}
+	return fmt.Errorf("%w: plan must be one of %s", core.ErrBadRequest, strings.Join(plans, "|"))
 }
 
 func unknownSettingError(field, value string, valid []string) error {

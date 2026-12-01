@@ -54,6 +54,10 @@ type KeyValueInstanceType struct {
 	UnavailableReason string
 }
 
+// renderSizePlans are Render's size-named Key Value plan ids, smallest first,
+// each an alias of a catalog tier (tiers.Valkey.CanonicalID).
+var renderSizePlans = []string{"256mb", "1g", "5g", "10g", "20g", "40g"}
+
 // InstanceTypeUnavailableCode is the stable code for a request selecting a
 // paused Key Value tier — the same code a paused compute tier answers.
 const InstanceTypeUnavailableCode = "INSTANCE_TYPE_UNAVAILABLE"
