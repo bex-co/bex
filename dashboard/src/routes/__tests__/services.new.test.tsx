@@ -2987,3 +2987,46 @@ describe("NewServicePage Advanced: Linked Environment Groups (w4/731)", () => {
     );
   });
 });
+
+// w4/m727: Render's web service plan picker notes what Free means while Free
+// is the selected plan (without its "one-off jobs", which bex does not
+// offer). A web service opens on Free, so the note is there while the catalog
+// first loads too; a paid plan or a paid-only type has none.
+describe("NewServicePage's Free note (w4/m727)", () => {
+  const NOTE =
+    "Free instances spin down after periods of inactivity. They do not support SSH access, scaling, or persistent disks.";
+
+  it("shows under the list while Free is the plan", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    expect(screen.queryByText(/one-off jobs/)).toBeNull();
+
+    await user.click(screen.getByRole("radio", { name: /Starter/i }));
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await user.click(screen.getByRole("radio", { name: /^Free/i }));
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["web_service", true],
+    ["background_worker", false],
+  ])("a %s's loading plan region carries it: %s", async (type, shown) => {
+    instanceTypesState.instanceTypes = [];
+    instanceTypesState.loading = true;
+    const user = userEvent.setup();
+    renderPage(`/?type=${type}`);
+    await pickRepo(user);
+    await screen.findByText("Compute Plan");
+    expect(screen.queryByText(NOTE) !== null).toBe(shown);
+  });
+
+  it("is absent for a paid-only type, which opens on Starter", async () => {
+    const user = userEvent.setup();
+    renderPage("/?type=private_service");
+    await pickRepo(user);
+    await screen.findByRole("radio", { name: /Starter/i });
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});

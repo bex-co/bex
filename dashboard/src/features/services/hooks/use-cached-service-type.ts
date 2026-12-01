@@ -12,6 +12,7 @@ import {
   shellAccess,
   type ShellAccess,
 } from "@/features/services/lib/ssh-remedy";
+import { showsFreeSpinDownNotice } from "@/features/services/lib/idle-timeout";
 
 /**
  * The service as already held in Apollo's cache — its own `server(id)` read,
@@ -69,6 +70,25 @@ export function useCachedServiceShellAccess(
   serviceId: string,
 ): ShellAccess | null {
   return shellAccess(useCachedService(serviceId));
+}
+
+/**
+ * Whether the service's Events and Deploys pages open on Render's spin-down
+ * notice, from the cache (w4/m727): its own read or the services list names
+ * its type, plan and suspension. False while no cached read has, so a frame
+ * never draws a notice its page may not have.
+ */
+export function useCachedFreeSpinDown(serviceId: string): boolean {
+  const service = useCachedService(serviceId);
+  return showsFreeSpinDownNotice(
+    service?.type
+      ? {
+          type: service.type,
+          plan: service.plan,
+          suspended: isSuspended(service.suspended ?? null),
+        }
+      : null,
+  );
 }
 
 /**

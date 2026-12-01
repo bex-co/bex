@@ -2304,6 +2304,12 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "Set your database's RAM and CPU. You can change compute later.",
     description: "Create-Postgres plan row description (Render's Compute)",
   },
+  "databases.planPickerFree": {
+    message:
+      "Free databases expire after 30 days and are intended for testing and prototyping.",
+    description:
+      "Render's Free note on the Postgres plan pickers (its `freePlanNotice` for Postgres), under the plan list where Free is the selected plan: the create page and a database's Plan page (w4/m727)",
+  },
   "databases.fieldDiskDescription": {
     message:
       "Your database's capacity, in GB. You can increase storage later, but you can't decrease it.",

@@ -2258,6 +2258,12 @@ const koDatabases: Record<string, TranslationEntry> = {
       "데이터베이스의 RAM과 CPU를 설정합니다. 컴퓨팅은 나중에 변경할 수 있습니다.",
     description: "Create-Postgres plan row description (Render's Compute)",
   },
+  "databases.planPickerFree": {
+    message:
+      "무료 데이터베이스는 30일 후 만료되며 테스트와 프로토타이핑 용도로 제공됩니다.",
+    description:
+      "Render's Free note on the Postgres plan pickers (its `freePlanNotice` for Postgres), under the plan list where Free is the selected plan: the create page and a database's Plan page (w4/m727)",
+  },
   "databases.fieldDiskDescription": {
     message:
       "데이터베이스 용량(GB)입니다. 나중에 늘릴 수는 있지만 줄일 수는 없습니다.",

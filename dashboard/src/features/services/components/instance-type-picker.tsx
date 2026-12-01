@@ -32,6 +32,7 @@ import {
   CronBillingHint,
   INSTANCE_TYPE_CARD_FRAME,
   InstanceTypeCardBody,
+  FreeGroupNote,
   InstanceTypeGroup,
   InstanceTypeGroupsSkeleton,
 } from "@/features/services/components/instance-type-groups";
@@ -217,7 +218,7 @@ export function InstanceTypePicker({
           {free.length > 0 && (
             <InstanceTypeGroup
               label={t("services.planPickerFreeGroup")}
-              note={t("services.planPickerFreeSmtp")}
+              note={<FreeGroupNote />}
             >
               {free.map((it) => (
                 <InstanceTypeCard

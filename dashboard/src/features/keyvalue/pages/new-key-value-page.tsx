@@ -36,7 +36,7 @@ import {
 } from "@/common/components/compute-plan-list";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
 import { useFirstProject } from "@/features/projects/hooks/use-first-project";
-import { FreeKeyValueNote } from "@/features/keyvalue/components/free-key-value-note";
+import { FreePlanNote } from "@/common/components/free-plan-note";
 import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 
 // The persistence modes and maxmemory (eviction) policies live in the
@@ -252,7 +252,9 @@ export function NewKeyValuePage({
                 collapsedCount={CREATE_PLAN_ROWS}
               />
             )}
-            {freeChosen ? <FreeKeyValueNote /> : null}
+            {freeChosen ? (
+              <FreePlanNote note={t("keyvalue.freePlanNote")} />
+            ) : null}
           </CreateField>
 
           <CreateField

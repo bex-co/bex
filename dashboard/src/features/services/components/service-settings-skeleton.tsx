@@ -32,6 +32,7 @@ import {
 import { cn } from "@/common/lib/utils/utils";
 import { SERVICE_NOTIFICATION_LEVEL_LABEL_KEYS } from "@/features/notifications/lib/notification-levels";
 import { ComputePlanSectionSkeleton } from "@/features/services/components/compute-plan-frames";
+import { FreeUsageNoticeSkeleton } from "@/features/services/components/free-service-notices";
 import {
   commandPromptPrefix,
   rootDirPrefix,
@@ -351,20 +352,23 @@ function GeneralCardSkeleton({
             />
           ) : null}
           {showInstanceType ? (
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-              <div className="min-w-0">
-                <div className="relative w-fit text-sm">
-                  <ReservedText>
-                    {t("services.settingsInstanceType")}
-                  </ReservedText>
+            <div className="space-y-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <div className="min-w-0">
+                  <div className="relative w-fit text-sm">
+                    <ReservedText>
+                      {t("services.settingsInstanceType")}
+                    </ReservedText>
+                  </div>
+                  <div className="mt-1">
+                    <Skeleton className="h-5 w-40" />
+                  </div>
                 </div>
-                <div className="mt-1">
-                  <Skeleton className="h-5 w-40" />
-                </div>
+                <span className="relative w-fit self-start text-sm font-medium sm:self-auto">
+                  <ReservedText>{t("services.settingsUpdate")}</ReservedText>
+                </span>
               </div>
-              <span className="relative w-fit self-start text-sm font-medium sm:self-auto">
-                <ReservedText>{t("services.settingsUpdate")}</ReservedText>
-              </span>
+              {service.plan === "free" ? <FreeUsageNoticeSkeleton /> : null}
             </div>
           ) : null}
           {showIdleTimeout ? (

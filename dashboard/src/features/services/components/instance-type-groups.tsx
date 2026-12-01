@@ -23,7 +23,9 @@ export function InstanceTypeGroup({
   children,
 }: {
   label: ReactNode;
-  /** A line under the label: the group's outbound-SMTP rule (w8/m127). */
+  /** A line under the label: what the group's plans cannot do, as the Free
+   *  group's FreeGroupNote and the Paid group's outbound-SMTP rule
+   *  (w8/m127) say. */
   note?: ReactNode;
   children: ReactNode;
 }) {
@@ -66,6 +68,20 @@ export function InstanceTypeCardBody({
 
 export const INSTANCE_TYPE_CARD_FRAME = "rounded-lg border p-4 text-left";
 
+/**
+ * The Free group's note: Render's Free note for a web service (its plan
+ * picker's, w4/m727), then Free's outbound-SMTP rule (w8/m127). Render also
+ * names one-off jobs, which bex does not offer on any plan.
+ */
+export function FreeGroupNote() {
+  const { t } = useTranslations();
+  return (
+    <>
+      {t("services.planPickerFreeLimits")} {t("services.planPickerFreeSmtp")}
+    </>
+  );
+}
+
 // Inline bars sit inside the real text rows, so each row keeps its line height.
 function Bar({ className }: { className: string }) {
   return <Skeleton className={cn("inline-block align-middle", className)} />;
@@ -106,7 +122,7 @@ export function InstanceTypeGroupsSkeleton({
   serviceType: string | null;
 }) {
   const { t } = useTranslations();
-  // The SMTP notes are static copy, drawn here so the cards sit where the
+  // The groups' notes are static copy, drawn here so the cards sit where the
   // ready groups put them.
   return (
     <div
@@ -117,7 +133,7 @@ export function InstanceTypeGroupsSkeleton({
       {serviceType !== null && offersFreeTier(serviceType) && (
         <GroupSkeleton
           cards={FREE_TIER_PLACEHOLDERS}
-          note={t("services.planPickerFreeSmtp")}
+          note={<FreeGroupNote />}
         />
       )}
       <GroupSkeleton

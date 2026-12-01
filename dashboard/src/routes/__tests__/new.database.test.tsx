@@ -594,3 +594,38 @@ describe("NewDatabasePage with a failed plan catalog (w4/m218)", () => {
     expect(submitButton()).toBeDisabled();
   });
 });
+
+// w4/m727: Render's Postgres plan picker notes what Free means while Free is
+// the selected plan; Free is preselected, so the note is there while the
+// catalog first loads too, and a paid plan takes it away.
+describe("NewDatabasePage's Free note (w4/m727)", () => {
+  const NOTE =
+    "Free databases expire after 30 days and are intended for testing and prototyping.";
+
+  it("shows under the list while Free is the plan", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("radiogroup");
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+
+    await pickPlan(user, /Basic 1GB/);
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await pickPlan(user, /^Free/);
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it("is there while the catalog first loads, and absent with no Free plan", async () => {
+    instanceTypesState.instanceTypes = [];
+    instanceTypesState.loading = true;
+    const loading = renderPage();
+    await screen.findByLabelText("Name");
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    loading.unmount();
+
+    instanceTypesState.instanceTypes = [BASIC];
+    instanceTypesState.loading = false;
+    renderPage();
+    await screen.findByRole("radiogroup");
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});

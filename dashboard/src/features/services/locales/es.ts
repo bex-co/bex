@@ -1722,6 +1722,33 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Plan picker note under the Free group: free instances are refused outbound SMTP, as on Render (w8/m127)",
   },
+  "services.planPickerFreeLimits": {
+    message:
+      "Las instancias gratuitas entran en reposo tras periodos de inactividad. No admiten acceso SSH, escalado ni discos persistentes.",
+    description:
+      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, under the plan list on the create page with Free chosen (w4/m727)",
+  },
+  "services.freeSpinDownNotice": {
+    message:
+      "Tu instancia gratuita entrará en reposo por inactividad, lo que puede retrasar las solicitudes 50 segundos o más.",
+    description:
+      "Render's notice at the top of a Free, not suspended web service's Events and Deploys pages (component `qN` in Render's dashboard bundle, w4/m727)",
+  },
+  "services.freeSpinDownUpgrade": {
+    message: "Mejorar ahora",
+    description:
+      "The spin-down notice's action, Render's \"Upgrade now\": opens the service's Compute page (w4/m727)",
+  },
+  "services.freeUsageNotice": {
+    message: "Consulta tu {link}.",
+    description:
+      "Render's notice on a Free service's Settings → General, under its compute plan. {link} is services.freeUsageNoticeLink, a link to the Billing page's included usage. Render's sentence goes on \", or learn about free service limits\" with a link to its Free docs page, which bex's docs do not have yet (w4/m727)",
+  },
+  "services.freeUsageNoticeLink": {
+    message: "uso gratuito restante",
+    description:
+      "The link in services.freeUsageNotice, Render's \"remaining free usage\": the Billing page's included usage (w4/m727)",
+  },
   "services.planPickerPaidSmtp": {
     message:
       "Los servicios de pago pueden enviar correo por el puerto 587 o 2525 con STARTTLS. Los puertos 25 y 465 no están disponibles en ningún plan.",

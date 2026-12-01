@@ -1630,3 +1630,52 @@ describe("ServiceSettingsPage", () => {
     ).toHaveValue(".");
   });
 });
+
+// w4/m727: Render's Settings → General points a Free service at its remaining
+// free usage, under its compute plan, and its loading frame reserves the
+// notice's box so General does not grow when the page arrives.
+describe("Settings → General's free usage notice (w4/m727)", () => {
+  const NOTICE = "See remaining free usage.";
+
+  it("shows under a Free service's plan, linking the Billing page's included usage", async () => {
+    serverState.service = svc({ plan: "free" });
+    renderSettings();
+
+    const notice = (
+      await screen.findByRole("link", { name: "remaining free usage" })
+    ).closest('[data-free-notice="usage"]');
+    expect(notice).toHaveTextContent(NOTICE);
+    expect(
+      within(notice as HTMLElement).getByRole("link", {
+        name: "remaining free usage",
+      }),
+    ).toHaveAttribute("href", "/billing#free-usage");
+    // Render's sentence links its Free docs page too, which bex's docs lack.
+    expect(screen.queryByText(/free service limits/)).toBeNull();
+  });
+
+  it.each([
+    ["a paid service", { plan: "starter" }],
+    ["an untiered service", { plan: null }],
+  ])("is absent for %s", async (_, over) => {
+    serverState.service = svc(over);
+    renderSettings();
+
+    await screen.findByText("Compute Plan");
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it.each([
+    ["free", 1],
+    ["starter", 0],
+  ])("its loading frame reserves it on a %s plan", (plan, count) => {
+    const { container } = render(
+      <ServiceSettingsSkeleton service={svc({ plan })} />,
+    );
+    const general = container.querySelector('[data-skeleton-region="general"]');
+    expect(
+      general?.querySelectorAll('[data-skeleton-item="free-usage-notice"]'),
+    ).toHaveLength(count);
+    if (count) expect(general).toHaveTextContent(NOTICE);
+  });
+});

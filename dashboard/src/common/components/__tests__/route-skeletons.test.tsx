@@ -638,6 +638,20 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     },
   );
 
+  // w4/m727: Free is the plan New Postgres opens on, so its frame carries
+  // Render's Free note under the plan rows, where the ready form puts it.
+  it("draws New Postgres's Free note under the plan rows", () => {
+    const { container, unmount } = render(<DatabaseCreatePageSkeleton />);
+    const picker = container.querySelector(
+      '[data-skeleton-region="plan-picker"]',
+    );
+    const rows = picker?.querySelector('[aria-hidden="true"]');
+    expect(rows?.nextElementSibling).toHaveTextContent(
+      "Free databases expire after 30 days and are intended for testing and prototyping.",
+    );
+    unmount();
+  });
+
   // w1/m686: a frame has the Project row exactly where its form does, which
   // reads the same rule: not for a workspace's first resource, unless the URL
   // names the environment. Every other row stays, in the same order.

@@ -17,6 +17,7 @@ import {
   planListCollapses,
 } from "@/common/lib/plan-list";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { FreePlanNote } from "@/common/components/free-plan-note";
 
 /**
  * Inert tier rows with a ready plan row's anatomy (ComputePlanList): the list
@@ -95,6 +96,7 @@ const PLAN_COPY = {
     save: "databases.planPickerSave",
     slots: POSTGRES_PLAN_SLOTS,
     connections: false,
+    freeNote: "databases.planPickerFree",
     // The Storage row below the footer (Render's Plan page Storage, w2/m307),
     // then Storage Autoscaling's switch row under it (w3/m641).
     storage: {
@@ -110,6 +112,7 @@ const PLAN_COPY = {
     save: "keyvalue.planPickerSave",
     slots: KEY_VALUE_PLAN_SLOTS,
     connections: true,
+    freeNote: null,
     storage: null,
   },
 } as const;
@@ -122,8 +125,12 @@ const PLAN_COPY = {
  */
 export function DatastorePlanPreview({
   kind,
+  free = false,
 }: {
   kind: keyof typeof PLAN_COPY;
+  /** A Free Postgres database, whose card carries Render's Free note under
+   *  the list (w4/m727). */
+  free?: boolean;
 }) {
   const { t } = useTranslations();
   const copy = PLAN_COPY[kind];
@@ -135,6 +142,9 @@ export function DatastorePlanPreview({
       </CardHeader>
       <CardContent className="space-y-4">
         <PlanTierSlots count={copy.slots} connections={copy.connections} />
+        {free && copy.freeNote ? (
+          <FreePlanNote note={t(copy.freeNote)} />
+        ) : null}
         <div className="flex justify-end gap-2 border-t pt-4">
           <Button variant="outline" disabled>
             {t(copy.cancel)}

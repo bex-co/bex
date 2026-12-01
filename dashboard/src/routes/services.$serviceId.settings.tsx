@@ -17,6 +17,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { regionLabel } from "@/common/lib/region-label";
 import { useServer } from "@/features/services/hooks/use-server";
 import { InstanceTypeRow } from "@/features/services/components/instance-type-row";
+import { FreeUsageNotice } from "@/features/services/components/free-service-notices";
 import { ComputePlanSection } from "@/features/services/components/compute-plan-section";
 import { IdleTimeoutRow } from "@/features/services/components/idle-timeout-row";
 import { BuildDeploySection } from "@/features/services/components/build-deploy-section";
@@ -159,10 +160,15 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
                   static sites; w5/m48/t004). The Plan tab is gated the same way.
                   A cron job's plan is its own Compute section below (w3/m554). */}
                   {!staticSite && !cron && (
-                    <InstanceTypeRow
-                      serviceId={serviceId}
-                      plan={service?.plan ?? null}
-                    />
+                    // A Free service's plan carries Render's pointer to its
+                    // remaining free usage under it (w4/m727).
+                    <div className="space-y-4">
+                      <InstanceTypeRow
+                        serviceId={serviceId}
+                        plan={service?.plan ?? null}
+                      />
+                      {service?.plan === "free" ? <FreeUsageNotice /> : null}
+                    </div>
                   )}
                   {/* Auto-sleep is a public-web-only feature: the row owns the
                   eligibility predicate so every settings caller stays honest.

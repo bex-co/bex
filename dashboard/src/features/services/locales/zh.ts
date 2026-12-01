@@ -1667,6 +1667,32 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Plan picker note under the Free group: free instances are refused outbound SMTP, as on Render (w8/m127)",
   },
+  "services.planPickerFreeLimits": {
+    message:
+      "免费实例在闲置一段时间后会休眠，不支持 SSH 访问、扩缩容或持久磁盘。",
+    description:
+      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, under the plan list on the create page with Free chosen (w4/m727)",
+  },
+  "services.freeSpinDownNotice": {
+    message: "你的免费实例会在闲置时休眠，这可能使请求延迟 50 秒或更久。",
+    description:
+      "Render's notice at the top of a Free, not suspended web service's Events and Deploys pages (component `qN` in Render's dashboard bundle, w4/m727)",
+  },
+  "services.freeSpinDownUpgrade": {
+    message: "立即升级",
+    description:
+      "The spin-down notice's action, Render's \"Upgrade now\": opens the service's Compute page (w4/m727)",
+  },
+  "services.freeUsageNotice": {
+    message: "查看{link}。",
+    description:
+      "Render's notice on a Free service's Settings → General, under its compute plan. {link} is services.freeUsageNoticeLink, a link to the Billing page's included usage. Render's sentence goes on \", or learn about free service limits\" with a link to its Free docs page, which bex's docs do not have yet (w4/m727)",
+  },
+  "services.freeUsageNoticeLink": {
+    message: "剩余免费额度",
+    description:
+      "The link in services.freeUsageNotice, Render's \"remaining free usage\": the Billing page's included usage (w4/m727)",
+  },
   "services.planPickerPaidSmtp": {
     message:
       "付费服务可以通过端口 587 或 2525（使用 STARTTLS）发送邮件。所有规格均无法使用端口 25 和 465。",

@@ -7,6 +7,7 @@ import { ServerDocument, ServicesDocument } from "@/graphql/definitions";
 import { WorkspaceContext } from "@/features/workspaces/context/context";
 import type { WorkspaceContextValue } from "@/features/workspaces/context/context";
 import {
+  useCachedFreeSpinDown,
   useCachedRunsInstances,
   useCachedServiceName,
   useCachedServiceShellAccess,
@@ -459,5 +460,49 @@ describe("useCachedServiceShellAccess (w3/124)", () => {
       },
     });
     expect(read("srv-other")).toBeNull();
+  });
+});
+
+describe("useCachedFreeSpinDown (w4/m727)", () => {
+  it("reads the list's type, plan and suspension", () => {
+    const read = setup(
+      (cache) =>
+        writeServices(cache, [
+          {
+            id: "srv-free",
+            type: "web_service",
+            plan: "free",
+            suspended: "not_suspended",
+          },
+          {
+            id: "srv-paid",
+            type: "web_service",
+            plan: "starter",
+            suspended: "not_suspended",
+          },
+          {
+            id: "srv-held",
+            type: "web_service",
+            plan: "free",
+            suspended: "suspended",
+          },
+          {
+            id: "srv-site",
+            type: "static_site",
+            plan: "free",
+            suspended: "not_suspended",
+          },
+        ]),
+      useCachedFreeSpinDown,
+    );
+    expect(read("srv-free")).toBe(true);
+    expect(read("srv-paid")).toBe(false);
+    expect(read("srv-held")).toBe(false);
+    expect(read("srv-site")).toBe(false);
+  });
+
+  it("draws no notice while nothing cached knows the service", () => {
+    const read = setup(() => {}, useCachedFreeSpinDown);
+    expect(read("srv-unknown")).toBe(false);
   });
 });

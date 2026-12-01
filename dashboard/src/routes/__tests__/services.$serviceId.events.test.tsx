@@ -2103,3 +2103,65 @@ describe("Instance failed Debug menu (w3/162)", () => {
     expect(instanceCalls.every(([, opts]) => (opts as { skip?: boolean })?.skip)).toBe(true);
   });
 });
+
+// w4/m727: Render's `qN` opens a Free web service's Events page on its
+// spin-down notice, with Upgrade now to the plan; a paid or suspended service,
+// and a static site, gets none. Hibernating is not a suspension.
+describe("ServiceEventsPage — Render's Free spin-down notice (w4/m727)", () => {
+  const NOTICE =
+    "Your free instance will spin down with inactivity, which can delay requests by 50 seconds or more.";
+
+  function serviceWith(over: Record<string, unknown>) {
+    serverState.service = {
+      id: "app",
+      type: "web_service",
+      plan: "free",
+      suspended: false,
+      phase: "Running",
+      ...over,
+    } as NonNullable<UseServerResult["service"]>;
+  }
+
+  beforeEach(() => {
+    mockUseQuery.mockReturnValue({
+      data: { serviceEvents: [deployEvent()] },
+      loading: false,
+      refetch: vi.fn(),
+    });
+  });
+
+  it.each([
+    ["running", { phase: "Running" }],
+    ["hibernated", { phase: "Hibernated" }],
+  ])(
+    "opens a %s Free web service's feed, Upgrade now going to Compute",
+    async (_, over) => {
+      serviceWith(over);
+      renderEvents("app");
+
+      const notice = (await screen.findByText(NOTICE)).closest(
+        '[data-free-notice="spin-down"]',
+      );
+      expect(notice).not.toBeNull();
+      expect(
+        within(notice as HTMLElement).getByRole("link", {
+          name: "Upgrade now",
+        }),
+      ).toHaveAttribute("href", "/services/app/compute");
+      // Above the feed, not inside it.
+      expect(notice?.nextElementSibling).toHaveTextContent("1 event");
+    },
+  );
+
+  it.each([
+    ["a paid web service", { plan: "starter" }],
+    ["a suspended Free web service", { suspended: true }],
+    ["a Free static site", { type: "static_site" }],
+  ])("is absent for %s", async (_, over) => {
+    serviceWith(over);
+    renderEvents("app");
+
+    expect(await screen.findByText("1 event")).toBeInTheDocument();
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+  });
+});

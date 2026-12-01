@@ -42,6 +42,7 @@ import {
 } from "@/features/services/components/service-detail-header";
 import { ServiceRouteContentSkeleton } from "@/common/components/route-skeletons";
 import { DeployHistorySkeleton } from "@/features/deploys/components/deploy-history-skeleton";
+import { ServiceEventsPending } from "@/features/services/components/service-events-pending";
 
 /**
  * Shared chrome for every per-service page (Render's service-detail shape): the
@@ -266,6 +267,7 @@ function PendingTabContent({
       runsInstances={useCachedRunsInstances(serviceId)}
       shellAccess={useCachedServiceShellAccess(serviceId)}
       deploys={<DeployHistorySkeleton />}
+      events={<ServiceEventsPending />}
     />
   );
 }

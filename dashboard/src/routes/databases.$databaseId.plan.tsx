@@ -5,6 +5,7 @@ import { DatastorePlanPreview } from "@/common/components/datastore-plan-preview
 import { DatabaseHighAvailabilityPreview } from "@/common/components/datastore-overview-previews";
 import { databasePageHead } from "@/features/databases/lib/database-page-head";
 import { useDatabaseDetail } from "@/features/databases/lib/database-detail";
+import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 
 const DatabasePlanSection = lazy(() =>
   import("@/features/databases/components/database-plan-section").then((m) => ({
@@ -35,7 +36,14 @@ function RouteComponent() {
   return (
     <>
       <section id="plan" className="scroll-mt-6">
-        <Suspense fallback={<DatastorePlanPreview kind="postgres" />}>
+        <Suspense
+          fallback={
+            <DatastorePlanPreview
+              kind="postgres"
+              free={isFreeDatastorePlan(database.plan)}
+            />
+          }
+        >
           <DatabasePlanSection
             database={database}
             onChanged={() => void refetch()}

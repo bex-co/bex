@@ -1721,6 +1721,33 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Plan picker note under the Free group: free instances are refused outbound SMTP, as on Render (w8/m127)",
   },
+  "services.planPickerFreeLimits": {
+    message:
+      "Instâncias gratuitas entram em repouso após períodos de inatividade. Elas não oferecem acesso SSH, escalonamento nem discos persistentes.",
+    description:
+      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, under the plan list on the create page with Free chosen (w4/m727)",
+  },
+  "services.freeSpinDownNotice": {
+    message:
+      "Sua instância gratuita entrará em repouso por inatividade, o que pode atrasar requisições em 50 segundos ou mais.",
+    description:
+      "Render's notice at the top of a Free, not suspended web service's Events and Deploys pages (component `qN` in Render's dashboard bundle, w4/m727)",
+  },
+  "services.freeSpinDownUpgrade": {
+    message: "Fazer upgrade agora",
+    description:
+      "The spin-down notice's action, Render's \"Upgrade now\": opens the service's Compute page (w4/m727)",
+  },
+  "services.freeUsageNotice": {
+    message: "Veja seu {link}.",
+    description:
+      "Render's notice on a Free service's Settings → General, under its compute plan. {link} is services.freeUsageNoticeLink, a link to the Billing page's included usage. Render's sentence goes on \", or learn about free service limits\" with a link to its Free docs page, which bex's docs do not have yet (w4/m727)",
+  },
+  "services.freeUsageNoticeLink": {
+    message: "uso gratuito restante",
+    description:
+      "The link in services.freeUsageNotice, Render's \"remaining free usage\": the Billing page's included usage (w4/m727)",
+  },
   "services.planPickerPaidSmtp": {
     message:
       "Serviços pagos podem enviar e-mail pela porta 587 ou 2525 com STARTTLS. As portas 25 e 465 não estão disponíveis em nenhum plano.",

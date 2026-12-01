@@ -38,6 +38,8 @@ import { useInstanceTypes } from "@/features/services/hooks/use-instance-types";
 import { useProjects } from "@/features/projects/hooks/use-projects";
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
 import { useServiceBase } from "@/features/services/lib/service-base";
+import { showsFreeSpinDownNotice } from "@/features/services/lib/idle-timeout";
+import { FreeSpinDownNotice } from "@/features/services/components/free-service-notices";
 import { useLocalDateTime } from "@/common/hooks/use-local-date";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import {
@@ -99,10 +101,8 @@ import {
   SERVICE_EVENT_TYPES,
   serviceEventLabelKey,
 } from "@/features/events/service-event-catalog";
-import {
-  ServiceEventRowsSkeleton,
-  ServiceEventsSkeleton,
-} from "@/common/components/route-skeletons";
+import { ServiceEventRowsSkeleton } from "@/common/components/route-skeletons";
+import { ServiceEventsPending } from "@/features/services/components/service-events-pending";
 
 type EventDetails = ServiceEventView["details"];
 
@@ -138,7 +138,7 @@ const NAMED_TITLES: Partial<
 export const Route = createFileRoute("/services/$serviceId/events")({
   head: serviceTabHead("services.navEvents", "/services/$serviceId"),
   component: RouteComponent,
-  pendingComponent: ServiceEventsSkeleton,
+  pendingComponent: ServiceEventsPending,
   validateSearch: parseEventsSearch,
 });
 
@@ -324,7 +324,7 @@ function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
     </Button>
   );
 
-  return (
+  const feed = (
     <Card className="gap-0 overflow-hidden py-0">
       {/* The tab's name is the heading above; the feed opens on what it
           holds and the filter, on one line at every width. An empty or
@@ -498,6 +498,15 @@ function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
         </>
       )}
     </Card>
+  );
+  // Render's spin-down notice opens a Free web service's feed (w4/m727).
+  return showsFreeSpinDownNotice(service) ? (
+    <div className="space-y-4">
+      <FreeSpinDownNotice serviceId={serviceId} />
+      {feed}
+    </div>
+  ) : (
+    feed
   );
 }
 

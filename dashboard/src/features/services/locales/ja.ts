@@ -1714,6 +1714,33 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Plan picker note under the Free group: free instances are refused outbound SMTP, as on Render (w8/m127)",
   },
+  "services.planPickerFreeLimits": {
+    message:
+      "Free インスタンスは一定時間アクティブでないとスリープします。SSH アクセス、スケーリング、永続ディスクには対応していません。",
+    description:
+      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, under the plan list on the create page with Free chosen (w4/m727)",
+  },
+  "services.freeSpinDownNotice": {
+    message:
+      "Free インスタンスは非アクティブ時にスリープするため、リクエストが 50 秒以上遅れることがあります。",
+    description:
+      "Render's notice at the top of a Free, not suspended web service's Events and Deploys pages (component `qN` in Render's dashboard bundle, w4/m727)",
+  },
+  "services.freeSpinDownUpgrade": {
+    message: "今すぐアップグレード",
+    description:
+      "The spin-down notice's action, Render's \"Upgrade now\": opens the service's Compute page (w4/m727)",
+  },
+  "services.freeUsageNotice": {
+    message: "{link}を確認してください。",
+    description:
+      "Render's notice on a Free service's Settings → General, under its compute plan. {link} is services.freeUsageNoticeLink, a link to the Billing page's included usage. Render's sentence goes on \", or learn about free service limits\" with a link to its Free docs page, which bex's docs do not have yet (w4/m727)",
+  },
+  "services.freeUsageNoticeLink": {
+    message: "残りの無料利用枠",
+    description:
+      "The link in services.freeUsageNotice, Render's \"remaining free usage\": the Billing page's included usage (w4/m727)",
+  },
   "services.planPickerPaidSmtp": {
     message:
       "有料サービスは、STARTTLS を使用してポート 587 または 2525 でメールを送信できます。ポート 25 と 465 は、どのプランでも利用できません。",

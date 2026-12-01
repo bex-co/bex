@@ -29,6 +29,8 @@ import {
   PlanTierSlots,
 } from "@/common/components/datastore-plan-preview";
 import { PlanCatalogUnavailable } from "@/common/components/plan-catalog-unavailable";
+import { FreePlanNote } from "@/common/components/free-plan-note";
+import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 import { isValidLabel } from "@/common/lib/utils/resource-label";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import { useCreateDatabase } from "@/features/databases/hooks/use-create-database";
@@ -118,6 +120,12 @@ export function NewDatabasePage({
     () => instanceTypes.find((it) => it.id === plan),
     [instanceTypes, plan],
   );
+  // Render's Free note follows a Free selection (w4/m727). Free, the first
+  // plan, is preselected, so it counts as chosen while the catalog first
+  // loads: the note never arrives late.
+  const freeChosen =
+    isFreeDatastorePlan(plan, selectedPlan?.name) ||
+    (plan === "" && catalogLoading);
   // HA is offered only where the catalog says the plan supports it (bex-api's
   // rule, Render's "at least 1 CPU"). The switch keeps the user's choice, but
   // a plan without HA shows it off and disabled and never sends it.
@@ -318,6 +326,9 @@ export function NewDatabasePage({
                 collapsedCount={CREATE_PLAN_ROWS}
               />
             )}
+            {freeChosen ? (
+              <FreePlanNote note={t("databases.planPickerFree")} />
+            ) : null}
           </CreateField>
 
           <CreateField

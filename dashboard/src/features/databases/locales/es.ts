@@ -2343,6 +2343,12 @@ const esDatabases: Record<string, TranslationEntry> = {
       "Define la RAM y la CPU de tu base de datos. Puedes cambiar el cómputo más adelante.",
     description: "Create-Postgres plan row description (Render's Compute)",
   },
+  "databases.planPickerFree": {
+    message:
+      "Las bases de datos gratuitas caducan a los 30 días y están pensadas para pruebas y prototipos.",
+    description:
+      "Render's Free note on the Postgres plan pickers (its `freePlanNotice` for Postgres), under the plan list where Free is the selected plan: the create page and a database's Plan page (w4/m727)",
+  },
   "databases.fieldDiskDescription": {
     message:
       "La capacidad de tu base de datos, en GB. Puedes aumentarla más adelante, pero no reducirla.",

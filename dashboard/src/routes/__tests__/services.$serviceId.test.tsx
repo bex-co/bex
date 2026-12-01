@@ -45,6 +45,8 @@ vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedServiceName: () => null,
   useCachedRunsInstances: () => null,
   useCachedServiceShellAccess: () => null,
+  // The cached read the frame's spin-down notice follows (w4/m727).
+  useCachedFreeSpinDown: () => serverState.service?.plan === "free",
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
@@ -329,11 +331,17 @@ function renderPendingAt(initialPath: string) {
     path: "/",
     component: ProbeTab,
   });
+  const eventsRoute = createRoute({
+    getParentRoute: () => layoutRoute,
+    path: "events",
+    component: ProbeTab,
+  });
   const router = createRouter({
     routeTree: rootRoute.addChildren([
       layoutRoute.addChildren([
         metricsRoute,
         deploysRoute.addChildren([deploysIndexRoute]),
+        eventsRoute,
       ]),
     ]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
@@ -607,6 +615,45 @@ describe("service-detail layout routing", () => {
         );
       } else {
         expect(shown).toBeNull();
+      }
+
+      await act(async () => {
+        resolveLoader({});
+      });
+    },
+  );
+
+  // w4/m727: the frame on Events and Deploys opens on the spin-down notice
+  // the ready page opens on for a Free web service, so the tab does not
+  // shift when the title loader resolves.
+  it.each([
+    ["/services/app/events", "service-events", "free", true],
+    ["/services/app/deploys", "deploys-list", "free", true],
+    ["/services/app/events", "service-events", "starter", false],
+    ["/services/app/deploys", "deploys-list", "starter", false],
+  ])(
+    "the pending frame on %s mirrors the page's spin-down notice (plan %s: %s)",
+    async (path, frame, plan, shown) => {
+      probeMounts.length = 0;
+      serverState.service = svc({ plan });
+      const { resolveLoader } = renderPendingAt(path);
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(probeMounts).toEqual([]);
+      const tab = document.querySelector('[data-skeleton-region="active-tab"]');
+      expect(
+        tab?.querySelector(`[data-route-skeleton="${frame}"]`),
+      ).not.toBeNull();
+      const notice = tab?.querySelector('[data-free-notice="spin-down"]');
+      if (shown) {
+        expect(notice?.querySelector("a")).toHaveAttribute(
+          "href",
+          "/services/app/compute",
+        );
+      } else {
+        expect(notice).toBeNull();
       }
 
       await act(async () => {

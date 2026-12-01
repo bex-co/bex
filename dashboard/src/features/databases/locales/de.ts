@@ -2323,6 +2323,12 @@ const deDatabases: Record<string, TranslationEntry> = {
       "Legen Sie RAM und CPU Ihrer Datenbank fest. Die Compute-Größe können Sie später ändern.",
     description: "Create-Postgres plan row description (Render's Compute)",
   },
+  "databases.planPickerFree": {
+    message:
+      "Kostenlose Datenbanken laufen nach 30 Tagen ab und sind für Tests und Prototypen gedacht.",
+    description:
+      "Render's Free note on the Postgres plan pickers (its `freePlanNotice` for Postgres), under the plan list where Free is the selected plan: the create page and a database's Plan page (w4/m727)",
+  },
   "databases.fieldDiskDescription": {
     message:
       "Die Kapazität Ihrer Datenbank in GB. Sie können den Speicher später vergrößern, aber nicht verkleinern.",

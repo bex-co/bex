@@ -2269,6 +2269,12 @@ const jaDatabases: Record<string, TranslationEntry> = {
       "データベースのメモリと CPU を設定します。コンピュートは後から変更できます。",
     description: "Create-Postgres plan row description (Render's Compute)",
   },
+  "databases.planPickerFree": {
+    message:
+      "Free データベースは 30 日後に期限切れとなり、テストやプロトタイピング向けです。",
+    description:
+      "Render's Free note on the Postgres plan pickers (its `freePlanNotice` for Postgres), under the plan list where Free is the selected plan: the create page and a database's Plan page (w4/m727)",
+  },
   "databases.fieldDiskDescription": {
     message:
       "データベースの容量 (GB)。後から増やせますが、減らすことはできません。",

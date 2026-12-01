@@ -13,6 +13,7 @@ import {
   PLACEHOLDER_SENTINEL,
 } from "@/common/lib/i18n-placeholder";
 import { cn } from "@/common/lib/utils/utils";
+import { INLINE_NOTICE_CLASS } from "@/features/services/lib/inline-notice";
 import { ResumeServiceButton } from "@/features/services/components/resume-service-button";
 import { computePlanLink } from "@/features/services/lib/compute-page";
 import type { ProtectedActionResult } from "@/features/services/lib/protected-confirmation";
@@ -30,11 +31,6 @@ import { useWorkspace } from "@/features/workspaces/context/hooks";
 import type { en } from "@/i18n";
 
 type Key = keyof typeof en;
-
-/** The inline notice's box, an owner's suspension's and the fallbacks', which
- *  its loading frame draws too. */
-const SUSPENDED_NOTICE_CLASS =
-  "bg-muted/40 flex min-h-11 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border px-3 py-1.5 text-sm";
 
 /** Render's inline banner: a title, "You are not billed for suspended
  *  services." and Resume service (`Fr`, and its fallbacks). */
@@ -149,7 +145,7 @@ export function ServiceSuspendedNotice({
       <div
         role="status"
         data-suspended-notice={kind}
-        className={SUSPENDED_NOTICE_CLASS}
+        className={INLINE_NOTICE_CLASS}
       >
         <PauseCircle
           aria-hidden="true"
@@ -278,7 +274,7 @@ export function ServiceSuspendedNoticeSkeleton({
     return (
       <div
         data-skeleton-item="suspended-notice"
-        className={SUSPENDED_NOTICE_CLASS}
+        className={INLINE_NOTICE_CLASS}
       >
         <Skeleton className="size-4 shrink-0 rounded-full" />
         <span className="relative font-medium">

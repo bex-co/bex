@@ -82,7 +82,11 @@ import {
 } from "@/features/services/lib/create-context";
 import { PlanTierSlots } from "@/common/components/datastore-plan-preview";
 import { PlanCatalogUnavailable } from "@/common/components/plan-catalog-unavailable";
-import { servicePlanSlotCount } from "@/features/services/lib/instance-type";
+import {
+  offersFreeTier,
+  servicePlanSlotCount,
+} from "@/features/services/lib/instance-type";
+import { FreePlanNote } from "@/common/components/free-plan-note";
 import { useImageCheck } from "@/features/services/hooks/use-image-check";
 
 /**
@@ -193,6 +197,12 @@ export function NewServicePage({
     !imageHeld &&
     isSubmittable(form);
   const selectedPlan = instanceTypes.find((it) => it.id === form.plan);
+  // Render's Free note follows a Free selection (w4/m727). Free, the first
+  // plan a web service is offered, is preselected, so it counts as chosen
+  // while the catalog first loads: the note never arrives late.
+  const freeChosen =
+    form.plan === "free" ||
+    (form.plan === "" && catalog.loading && offersFreeTier(form.serviceType));
   // An invalid field inside Advanced holds the card open, so the reason
   // Deploy is held is never folded away.
   const advancedInvalid = Boolean(
@@ -704,6 +714,9 @@ export function NewServicePage({
                       collapsedCount={CREATE_PLAN_ROWS}
                     />
                   )}
+                  {freeChosen ? (
+                    <FreePlanNote note={t("services.planPickerFreeLimits")} />
+                  ) : null}
                 </CreateField>
               ) : null}
 

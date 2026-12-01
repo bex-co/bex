@@ -719,3 +719,59 @@ describe("DatabasePlanSection storage", () => {
     expect(onChanged).not.toHaveBeenCalled();
   });
 });
+
+// w4/m727: Render's Postgres compute picker notes what Free means while Free
+// is the selected plan; the pending card of a Free database carries it in the
+// same place, between the list and the footer.
+describe("DatabasePlanSection Free note (w4/m727)", () => {
+  const NOTE =
+    "Free databases expire after 30 days and are intended for testing and prototyping.";
+
+  it("follows a Free selection", async () => {
+    const user = userEvent.setup();
+    render(<DatabasePlanSection database={DATABASE} onChanged={vi.fn()} />);
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: /Starter/ }));
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("is absent for a paid database", () => {
+    render(
+      <DatabasePlanSection
+        database={{ ...DATABASE, plan: "starter", diskSizeGB: 10 }}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it.each([true, false])(
+    "the pending card draws it where the ready one does (free: %s)",
+    (free) => {
+      const before = (card: Element) =>
+        card.querySelector('[data-slot="card-content"] > .border-t')!
+          .previousElementSibling!;
+      const pending = before(
+        render(<DatastorePlanPreview kind="postgres" free={free} />).container
+          .firstElementChild!,
+      );
+      cleanup();
+      const ready = before(
+        render(
+          <DatabasePlanSection
+            database={free ? DATABASE : { ...DATABASE, plan: "starter" }}
+            onChanged={vi.fn()}
+          />,
+        ).container.firstElementChild!,
+      );
+      if (free) {
+        expect(shape(pending)).toBe(shape(ready));
+        expect(ready).toHaveTextContent(NOTE);
+      } else {
+        expect(pending.textContent).not.toContain(NOTE);
+        expect(ready.textContent).not.toContain(NOTE);
+      }
+    },
+  );
+});

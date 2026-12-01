@@ -24,6 +24,9 @@ const serverState: {
   autoDeploy: boolean | null;
   branch: string | null;
   pushDeliveryMethod?: string | null;
+  type?: string;
+  plan?: string | null;
+  suspended?: boolean;
 } = { repo: null, autoDeploy: null, branch: null };
 vi.mock("@/features/services/hooks/use-server", () => ({
   useServer: () => ({
@@ -33,6 +36,20 @@ vi.mock("@/features/services/hooks/use-server", () => ({
     refetch: vi.fn(),
   }),
 }));
+// The pending frame reads the spin-down decision off Apollo's cache, which
+// here holds the same service (w4/m727).
+vi.mock("@/features/services/hooks/use-cached-service-type", async () => {
+  const { showsFreeSpinDownNotice } =
+    await import("@/features/services/lib/idle-timeout");
+  return {
+    useCachedFreeSpinDown: () =>
+      showsFreeSpinDownNotice({
+        type: serverState.type ?? "web_service",
+        plan: serverState.plan,
+        suspended: serverState.suspended,
+      }),
+  };
+});
 vi.mock("../deploys-list-page", () => ({
   DeploysListPage: () => <div data-testid="deploy-list" />,
 }));
@@ -87,6 +104,9 @@ describe("auto-deploy-off banner", () => {
       autoDeploy: null,
       branch: null,
       pushDeliveryMethod: null,
+      type: "web_service",
+      plan: "starter",
+      suspended: false,
     });
   });
 
@@ -239,5 +259,66 @@ describe("deploy history per role (w9/m621)", () => {
 
     expect(await screen.findByTestId("deploy-list")).toBeInTheDocument();
     expect(screen.queryByText(ACTIVITY_REASON)).toBeNull();
+  });
+});
+
+// w4/m727: Render's `qN` opens a Free web service's Deploys page on its
+// spin-down notice, above the auto-deploy-off banner and the list, and the
+// pending state draws it too so the list does not shift.
+describe("Free spin-down notice on the Deploys page (w4/m727)", () => {
+  const NOTICE =
+    "Your free instance will spin down with inactivity, which can delay requests by 50 seconds or more.";
+
+  beforeEach(() => {
+    vi.mocked(useCapabilities).mockReturnValue(viewerCapabilities());
+    Object.assign(serverState, {
+      repo: "https://github.com/acme/web",
+      autoDeploy: false,
+      branch: "main",
+      pushDeliveryMethod: null,
+      type: "web_service",
+      plan: "free",
+      suspended: false,
+    });
+  });
+
+  it.each([false, true])(
+    "opens a Free web service's history, before the banner (pending: %s)",
+    async (pending) => {
+      renderAt("/services/web/deploys", pending);
+      const notice = (await screen.findByText(NOTICE)).closest(
+        '[data-free-notice="spin-down"]',
+      ) as HTMLElement;
+      // The pending frame is aria-hidden, so the link is found by its text.
+      expect(screen.getByText("Upgrade now").closest("a")).toHaveAttribute(
+        "href",
+        "/services/web/compute",
+      );
+      expect(
+        notice.compareDocumentPosition(
+          screen.getByTestId("auto-deploy-off-banner"),
+        ) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    },
+  );
+
+  it.each([
+    ["a paid web service", { plan: "standard" }],
+    ["a suspended Free web service", { suspended: true }],
+    ["a Free private service", { type: "private_service" }],
+  ])("is absent for %s, ready and pending", async (_, over) => {
+    Object.assign(serverState, over);
+    const ready = renderAt("/services/web/deploys");
+    await screen.findByTestId("deploy-list");
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    ready.unmount();
+
+    const { container } = renderAt("/services/web/deploys", true);
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-route-skeleton="deploys-list"]'),
+      ).not.toBeNull(),
+    );
+    expect(screen.queryByText(NOTICE)).toBeNull();
   });
 });

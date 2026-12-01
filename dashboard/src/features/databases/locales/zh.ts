@@ -2207,6 +2207,11 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "设置数据库的内存和 CPU，之后可以更改计算套餐。",
     description: "Create-Postgres plan row description (Render's Compute)",
   },
+  "databases.planPickerFree": {
+    message: "免费数据库会在 30 天后过期，仅适用于测试和原型开发。",
+    description:
+      "Render's Free note on the Postgres plan pickers (its `freePlanNotice` for Postgres), under the plan list where Free is the selected plan: the create page and a database's Plan page (w4/m727)",
+  },
   "databases.fieldDiskDescription": {
     message: "数据库容量（GB）。之后可以扩容，但不能缩小。",
     description:

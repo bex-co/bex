@@ -158,6 +158,7 @@ import { AdminAppsPanelSkeleton } from "@/features/databases/components/admin-ap
 import { RecoveryPanelSkeleton } from "@/features/databases/components/recovery-panel-skeleton";
 import { defaultPostgresDatabaseName } from "@/features/databases/lib/identifiers";
 import { useOptionalDatabaseDetail } from "@/features/databases/lib/database-detail";
+import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 import {
   isUpgradeClone,
   upgradeAvailable,
@@ -273,7 +274,7 @@ import {
   supportsScalingType,
 } from "@/features/services/lib/service-type";
 import { serviceSettingsSections } from "@/features/services/lib/settings-sections";
-import { FreeKeyValueNote } from "@/features/keyvalue/components/free-key-value-note";
+import { FreePlanNote } from "@/common/components/free-plan-note";
 
 /**
  * Route-pending frames for m79. Each exported component names one real page
@@ -2348,7 +2349,7 @@ export function KeyValueCreatePageSkeleton({
               connections
               collapsedCount={CREATE_PLAN_ROWS}
             />
-            <FreeKeyValueNote />
+            <FreePlanNote note={t("keyvalue.freePlanNote")} />
           </CreateFieldSkeleton>
         </Region>
         <Region name="public-access">
@@ -2422,6 +2423,9 @@ export function DatabaseCreatePageSkeleton({
               count={POSTGRES_PLAN_SLOTS}
               collapsedCount={CREATE_PLAN_ROWS}
             />
+            {/* Free, the preselected plan, carries Render's note under the
+                list (w4/m727). */}
+            <FreePlanNote note={t("databases.planPickerFree")} />
           </CreateFieldSkeleton>
         </Region>
         <Region name="storage">
@@ -3237,10 +3241,14 @@ export function ServiceCreatePageSkeleton() {
 }
 
 export function DeploysListSkeleton({
+  notice,
   banner,
   commits,
   manualBuild,
 }: {
+  /** Render's spin-down notice the ready page opens on for a Free web
+   *  service (w4/m727), shown as is like the banner. */
+  notice?: React.ReactNode;
   /** The auto-deploy-off banner the ready page shows above the list
    *  (w3/064): its own content is already known, so the pending state shows
    *  it as is and matches at every width. */
@@ -3252,6 +3260,7 @@ export function DeploysListSkeleton({
 } = {}) {
   return (
     <PendingFrame route="deploys-list" className="space-y-4">
+      {notice ? <Region name="free-spin-down-notice">{notice}</Region> : null}
       {banner ? <Region name="auto-deploy-off-banner">{banner}</Region> : null}
       <Region name="deploys-table">
         <DeploysListFrameSkeleton commits={commits} manualBuild={manualBuild} />
@@ -3385,9 +3394,16 @@ export function ServiceEventRowsSkeleton() {
   );
 }
 
-export function ServiceEventsSkeleton() {
+export function ServiceEventsSkeleton({
+  notice,
+}: {
+  /** Render's spin-down notice the ready feed opens on for a Free web
+   *  service (w4/m727): its copy is already known, so it shows as is. */
+  notice?: React.ReactNode;
+} = {}) {
   return (
-    <PendingFrame route="service-events" className="space-y-6">
+    <PendingFrame route="service-events" className="space-y-4">
+      {notice ? <Region name="free-spin-down-notice">{notice}</Region> : null}
       <Region name="event-feed">
         <Card className="gap-0 overflow-hidden py-0">
           {/* The count on the left, the filter on the right, as loaded. */}
@@ -4364,10 +4380,16 @@ export function DatabaseInfoSkeleton() {
  * Storage row and the Storage Autoscaling row), then High Availability.
  */
 export function DatabasePlanSkeleton() {
+  // A Free database's plan card carries Render's note (w4/m727): the open
+  // database decides it on a page switch.
+  const open = useOptionalDatabaseDetail()?.database;
   return (
     <PendingFrame route="database-plan" className="space-y-6">
       <Region name="plan">
-        <DatastorePlanPreview kind="postgres" />
+        <DatastorePlanPreview
+          kind="postgres"
+          free={isFreeDatastorePlan(open?.plan)}
+        />
       </Region>
       <Region name="high-availability">
         <DatabaseHighAvailabilityPreview />
@@ -4783,6 +4805,7 @@ export function ServiceRouteContentSkeleton({
   runsInstances = null,
   shellAccess = null,
   deploys,
+  events,
 }: {
   base: "/services" | "/static";
   /** The service's type when already known (cache), for type-shaped tabs. */
@@ -4796,6 +4819,9 @@ export function ServiceRouteContentSkeleton({
    *  (its auto-deploy-off banner, w3/064), so this frame and the route's
    *  skeleton that replaces it match. */
   deploys?: React.ReactNode;
+  /** The Events feed's own pending state, drawn from the cached service (a
+   *  Free web service's spin-down notice, w4/m727), likewise. */
+  events?: React.ReactNode;
 }) {
   const routeId = useRouterState({
     select: (state) => state.matches.at(-1)?.routeId,
@@ -4822,7 +4848,7 @@ export function ServiceRouteContentSkeleton({
     case "environment":
       return <ServiceEnvironmentSkeleton />;
     case "events":
-      return <ServiceEventsSkeleton />;
+      return events ?? <ServiceEventsSkeleton />;
     case "logs":
       return (
         <ServiceLogsSkeleton

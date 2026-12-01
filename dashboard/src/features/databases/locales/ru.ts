@@ -2362,6 +2362,12 @@ const ruDatabases: Record<string, TranslationEntry> = {
       "Задайте память и CPU базы данных. Тариф вычислений можно сменить позже.",
     description: "Create-Postgres plan row description (Render's Compute)",
   },
+  "databases.planPickerFree": {
+    message:
+      "Бесплатные базы данных истекают через 30 дней и предназначены для тестирования и прототипирования.",
+    description:
+      "Render's Free note on the Postgres plan pickers (its `freePlanNotice` for Postgres), under the plan list where Free is the selected plan: the create page and a database's Plan page (w4/m727)",
+  },
   "databases.fieldDiskDescription": {
     message:
       "Ёмкость базы данных в ГБ. Позже её можно увеличить, но не уменьшить.",

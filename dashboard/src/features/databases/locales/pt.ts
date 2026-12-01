@@ -2336,6 +2336,12 @@ const ptDatabases: Record<string, TranslationEntry> = {
       "Defina a RAM e a CPU do seu banco de dados. Você pode alterar a computação depois.",
     description: "Create-Postgres plan row description (Render's Compute)",
   },
+  "databases.planPickerFree": {
+    message:
+      "Bancos de dados gratuitos expiram após 30 dias e são destinados a testes e prototipagem.",
+    description:
+      "Render's Free note on the Postgres plan pickers (its `freePlanNotice` for Postgres), under the plan list where Free is the selected plan: the create page and a database's Plan page (w4/m727)",
+  },
   "databases.fieldDiskDescription": {
     message:
       "A capacidade do seu banco de dados, em GB. Você pode aumentá-la depois, mas não reduzi-la.",

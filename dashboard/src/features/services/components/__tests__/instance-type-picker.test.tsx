@@ -612,20 +612,40 @@ describe("InstanceTypePicker", () => {
   });
 });
 
-// w8/m127: each group states its outbound-SMTP rule, and the loading skeleton
-// draws the same lines so the cards do not move when the catalog arrives.
-describe("InstanceTypePicker SMTP rule", () => {
-  const FREE_NOTE =
-    "Free services can't send email over SMTP ports 25, 465 or 587.";
+// w8/m127: each group states its outbound-SMTP rule; w4/m727: the Free group
+// opens on Render's Free note for a web service. The loading skeleton draws
+// the same lines so the cards do not move when the catalog arrives.
+describe("InstanceTypePicker group notes", () => {
+  const FREE_LIMITS =
+    "Free instances spin down after periods of inactivity. They do not support SSH access, scaling, or persistent disks.";
+  const FREE_NOTE = `${FREE_LIMITS} Free services can't send email over SMTP ports 25, 465 or 587.`;
   const PAID_NOTE =
     "Paid services can send email over port 587 or 2525 with STARTTLS. Ports 25 and 465 are unavailable on every plan.";
 
-  it("notes the rule under the Free and Paid groups", async () => {
+  /** The group a note sits in, by its own text. */
+  function groupOf(text: string) {
+    return screen.getByText(text).closest("[data-instance-type-group]");
+  }
+
+  it("notes Free's limits and the SMTP rule under the Free group only", async () => {
     instanceTypesState.instanceTypes = [FREE, STANDARD, PRO];
     instanceTypesState.loading = false;
     await renderPicker("free");
     expect(await screen.findByText(FREE_NOTE)).toBeInTheDocument();
-    expect(screen.getByText(PAID_NOTE)).toBeInTheDocument();
+    expect(groupOf(FREE_NOTE)).toHaveTextContent("Free");
+    const paid = groupOf(PAID_NOTE);
+    expect(paid).not.toBeNull();
+    expect(paid).not.toHaveTextContent(FREE_LIMITS);
+    // Render names one-off jobs too, which bex offers on no plan.
+    expect(screen.queryByText(/one-off jobs/)).not.toBeInTheDocument();
+  });
+
+  it("has no Free note where no Free tier is offered", async () => {
+    instanceTypesState.instanceTypes = [FREE, STANDARD, PRO];
+    instanceTypesState.loading = false;
+    await renderPicker("standard", "background_worker");
+    await screen.findByText(PAID_NOTE);
+    expect(screen.queryByText(FREE_NOTE)).not.toBeInTheDocument();
   });
 
   it("draws the same notes while the catalog loads", async () => {

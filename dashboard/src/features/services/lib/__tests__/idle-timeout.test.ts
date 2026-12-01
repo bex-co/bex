@@ -5,6 +5,7 @@ import {
   planSleeps,
   idleTimeoutOptions,
   IDLE_TIMEOUT_PRESETS,
+  showsFreeSpinDownNotice,
 } from "@/features/services/lib/idle-timeout";
 
 describe("auto-sleep eligibility", () => {
@@ -52,5 +53,31 @@ describe("idleTimeoutOptions", () => {
 
   it("clamps a negative current value to 0 (no duplicate default)", () => {
     expect(idleTimeoutOptions(-5)).toEqual([...IDLE_TIMEOUT_PRESETS]);
+  });
+});
+
+// w4/m727: Render's `qN` shows for a Free plan with no suspender; bex's Free
+// sleeps only on a public web service, the one type it shows for.
+describe("showsFreeSpinDownNotice", () => {
+  const free = { type: "web_service", plan: "free", suspended: false };
+
+  it("holds for a Free web service that is not suspended", () => {
+    expect(showsFreeSpinDownNotice(free)).toBe(true);
+  });
+
+  it.each([
+    ["a paid plan", { plan: "starter" }],
+    ["an untiered App", { plan: null }],
+    ["a suspended service", { suspended: true }],
+    ["a static site", { type: "static_site" }],
+    ["a private service", { type: "private_service" }],
+    ["a worker still on Free", { type: "background_worker" }],
+  ])("does not hold for %s", (_, over) => {
+    expect(showsFreeSpinDownNotice({ ...free, ...over })).toBe(false);
+  });
+
+  it("does not hold before the service is known", () => {
+    expect(showsFreeSpinDownNotice(null)).toBe(false);
+    expect(showsFreeSpinDownNotice(undefined)).toBe(false);
   });
 });

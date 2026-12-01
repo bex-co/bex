@@ -25,6 +25,8 @@ import {
 import { useComputePlanFigures } from "@/common/hooks/use-compute-plan-figures";
 import { centsToUsd, usdToCents } from "@/common/lib/plan-list";
 import { ComputePlanList } from "@/common/components/compute-plan-list";
+import { FreePlanNote } from "@/common/components/free-plan-note";
+import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 import {
   PlanTierSlots,
   POSTGRES_PLAN_SLOTS,
@@ -71,6 +73,9 @@ export function DatabasePlanSection({
   const haEdit = useEditHighAvailability();
 
   const selectedType = instanceTypes.find((it) => it.id === selected);
+  // Render's Free note follows a Free selection, as its picker shows it
+  // (w4/m727).
+  const freeSelected = isFreeDatastorePlan(selected, selectedType?.name);
   const dirty = selected != null && selected !== database.plan;
   let planError: string | null = null;
   if (dirty && selectedType) {
@@ -184,6 +189,9 @@ export function DatabasePlanSection({
             onChange={setSelected}
           />
         )}
+        {freeSelected ? (
+          <FreePlanNote note={t("databases.planPickerFree")} />
+        ) : null}
 
         {planError ? (
           <p className="text-destructive text-sm" role="alert">

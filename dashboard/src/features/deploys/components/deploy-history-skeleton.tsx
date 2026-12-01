@@ -6,14 +6,17 @@ import {
   autoDeployOff,
   deploysManualOnly,
 } from "@/features/deploys/lib/auto-deploy-off";
+import { FreeSpinDownNotice } from "@/features/services/components/free-service-notices";
+import { useCachedFreeSpinDown } from "@/features/services/hooks/use-cached-service-type";
 import { useServer } from "@/features/services/hooks/use-server";
 import type { ServiceBase } from "@/features/services/lib/service-base";
 import { isCron } from "@/features/services/lib/service-type";
 
 /**
  * The deploy history's pending state: the list's skeleton, below the same
- * banner the ready page shows when the cached service has auto-deploy off
- * (the skeleton-matches-content rule, dashboard/AGENTS.md).
+ * banner the ready page shows when the cached service has auto-deploy off and
+ * the spin-down notice it opens on for a Free web service (w4/m727; the
+ * skeleton-matches-content rule, dashboard/AGENTS.md).
  *
  * Its own module, apart from `DeployHistoryView`: the routes keep their
  * `pendingComponent` in the route tree loaded up front (w3/066), and only the
@@ -30,8 +33,12 @@ export function DeployHistorySkeleton() {
     ? "/static"
     : "/services";
   const { service } = useServer(serviceId, { poll: false });
+  const spinDown = useCachedFreeSpinDown(serviceId);
   return (
     <DeploysListSkeleton
+      notice={
+        spinDown ? <FreeSpinDownNotice serviceId={serviceId} /> : undefined
+      }
       commits={!service || Boolean(service.repo)}
       manualBuild={Boolean(service && isCron(service) && service.repo)}
       banner={

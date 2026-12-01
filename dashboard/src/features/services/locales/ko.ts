@@ -1705,6 +1705,33 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Plan picker note under the Free group: free instances are refused outbound SMTP, as on Render (w8/m127)",
   },
+  "services.planPickerFreeLimits": {
+    message:
+      "무료 인스턴스는 일정 시간 비활성 상태가 지속되면 절전 상태가 됩니다. SSH 접속, 스케일링, 영구 디스크를 지원하지 않습니다.",
+    description:
+      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, under the plan list on the create page with Free chosen (w4/m727)",
+  },
+  "services.freeSpinDownNotice": {
+    message:
+      "무료 인스턴스는 비활성 상태일 때 절전 상태가 되므로 요청이 50초 이상 지연될 수 있습니다.",
+    description:
+      "Render's notice at the top of a Free, not suspended web service's Events and Deploys pages (component `qN` in Render's dashboard bundle, w4/m727)",
+  },
+  "services.freeSpinDownUpgrade": {
+    message: "지금 업그레이드",
+    description:
+      "The spin-down notice's action, Render's \"Upgrade now\": opens the service's Compute page (w4/m727)",
+  },
+  "services.freeUsageNotice": {
+    message: "{link}을 확인하세요.",
+    description:
+      "Render's notice on a Free service's Settings → General, under its compute plan. {link} is services.freeUsageNoticeLink, a link to the Billing page's included usage. Render's sentence goes on \", or learn about free service limits\" with a link to its Free docs page, which bex's docs do not have yet (w4/m727)",
+  },
+  "services.freeUsageNoticeLink": {
+    message: "남은 무료 사용량",
+    description:
+      "The link in services.freeUsageNotice, Render's \"remaining free usage\": the Billing page's included usage (w4/m727)",
+  },
   "services.planPickerPaidSmtp": {
     message:
       "유료 서비스는 STARTTLS를 사용하여 587 또는 2525 포트로 이메일을 보낼 수 있습니다. 25번과 465번 포트는 모든 요금제에서 사용할 수 없습니다.",

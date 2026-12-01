@@ -41,6 +41,26 @@ export function autoSleepEligible(type: string, plan: string | null): boolean {
 }
 
 /**
+ * Whether a service's Events and Deploys pages open on Render's spin-down
+ * notice (w4/m727): a web service on Free that is not suspended, as Render's
+ * `qN` shows it for a Free plan with no suspender. Hibernating is not a
+ * suspension, so a sleeping Free service keeps it.
+ */
+export function showsFreeSpinDownNotice(
+  service:
+    | { type: string; plan?: string | null; suspended?: boolean }
+    | null
+    | undefined,
+): boolean {
+  return (
+    service != null &&
+    autoSleepEligibleType(service.type) &&
+    service.plan === "free" &&
+    !service.suspended
+  );
+}
+
+/**
  * The select's options: the current value is always present (even if it's not a
  * preset — e.g. a value set via the API/CLI), so the control never silently
  * drops or misrepresents it. Sorted ascending, 0 (default) first.

@@ -4,7 +4,9 @@ import {
   autoDeployOff,
   deploysManualOnly,
 } from "@/features/deploys/lib/auto-deploy-off";
+import { FreeSpinDownNotice } from "@/features/services/components/free-service-notices";
 import { useServer } from "@/features/services/hooks/use-server";
+import { showsFreeSpinDownNotice } from "@/features/services/lib/idle-timeout";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import type { ServiceBase } from "@/features/services/lib/service-base";
 import {
@@ -43,16 +45,22 @@ export function DeployHistoryView({
       }
     />
   );
+  // Render's spin-down notice opens a Free web service's history (w4/m727).
+  const spinDown = showsFreeSpinDownNotice(service);
+  const bannered = autoDeployOff(service);
   return (
     <ActivityGate>
-      {autoDeployOff(service) ? (
+      {spinDown || bannered ? (
         <div className="space-y-4">
-          <AutoDeployOffBanner
-            serviceId={serviceId}
-            branch={service?.branch ?? null}
-            base={base}
-            manual={deploysManualOnly(service)}
-          />
+          {spinDown ? <FreeSpinDownNotice serviceId={serviceId} /> : null}
+          {bannered ? (
+            <AutoDeployOffBanner
+              serviceId={serviceId}
+              branch={service?.branch ?? null}
+              base={base}
+              manual={deploysManualOnly(service)}
+            />
+          ) : null}
           {list}
         </div>
       ) : (
