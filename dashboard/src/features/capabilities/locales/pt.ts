@@ -123,6 +123,16 @@ const ptCapabilities: Record<string, TranslationEntry> = {
       "Este workspace usou a largura de banda incluída do mês, por isso este serviço permanece suspenso. Os serviços são retomados no próximo mês, ou adicione um método de pagamento para executá-los agora.",
     description: "Blocked reason for bandwidth_exhausted precondition",
   },
+  "capabilities.blockedPaidPlanRequired": {
+    message:
+      "O acesso ao shell exige um plano de computação pago. Serviços gratuitos não têm SSH nem shell.",
+    description: "Blocked reason for paid_plan_required precondition",
+  },
+  "capabilities.blockedNoRunningInstance": {
+    message:
+      "O serviço ainda não tem nenhuma instância em execução. Aguarde a publicação do deploy atual.",
+    description: "Blocked reason for no_running_instance precondition",
+  },
   "capabilities.blockedUnavailable": {
     message:
       "O servidor não conseguiu confirmar esta ação no momento. Tente novamente.",

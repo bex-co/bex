@@ -123,6 +123,16 @@ const deCapabilities: Record<string, TranslationEntry> = {
       "Dieser Workspace hat seine monatlich enthaltene Bandbreite aufgebraucht, daher bleibt dieser Service pausiert. Services werden nächsten Monat fortgesetzt, oder hinterlege eine Zahlungsmethode, um sie jetzt auszuführen.",
     description: "Blocked reason for bandwidth_exhausted precondition",
   },
+  "capabilities.blockedPaidPlanRequired": {
+    message:
+      "Shell-Zugriff erfordert einen kostenpflichtigen Compute-Plan. Kostenlose Services haben kein SSH und keine Shell.",
+    description: "Blocked reason for paid_plan_required precondition",
+  },
+  "capabilities.blockedNoRunningInstance": {
+    message:
+      "Der Service hat noch keine laufende Instanz. Warte, bis das aktuelle Deployment live ist.",
+    description: "Blocked reason for no_running_instance precondition",
+  },
   "capabilities.blockedUnavailable": {
     message:
       "Der Server konnte diese Aktion gerade nicht bestätigen. Versuche es erneut.",

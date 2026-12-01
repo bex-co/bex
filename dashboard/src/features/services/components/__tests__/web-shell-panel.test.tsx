@@ -16,6 +16,15 @@ const unconfirmed: ShellGate = {
   gate: { kind: "unavailable", reasonKey: "capabilities.actionUnavailable" },
   reason: "The server could not confirm this action right now. Try again.",
 };
+const noReleaseYet: ShellGate = {
+  gate: {
+    kind: "blocked",
+    precondition: "no_running_instance",
+    reasonKey: "capabilities.blockedNoRunningInstance",
+  },
+  reason:
+    "The service has no running instance yet. Wait for the current deploy to go live.",
+};
 
 const instancesState = {
   instances: [
@@ -187,6 +196,14 @@ describe("WebShellPanel's shell decision", () => {
     expect(screen.queryByTestId("terminal-target")).toBeNull();
     expect(screen.getByTestId("web-shell-refused")).toHaveTextContent(
       "The server could not confirm this action right now.",
+    );
+  });
+
+  it("names the blocker and opens no terminal when no release has gone live", () => {
+    render(<WebShellPanel serviceId="srv-x" shell={noReleaseYet} />);
+    expect(screen.queryByTestId("terminal-target")).toBeNull();
+    expect(screen.getByTestId("web-shell-refused")).toHaveTextContent(
+      "The service has no running instance yet. Wait for the current deploy to go live.",
     );
   });
 

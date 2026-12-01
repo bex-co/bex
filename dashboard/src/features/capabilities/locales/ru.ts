@@ -121,6 +121,16 @@ const ruCapabilities: Record<string, TranslationEntry> = {
       "Рабочая область израсходовала включённую в план пропускную способность за месяц, поэтому сервис остаётся приостановленным. Сервисы возобновятся в следующем месяце, или добавьте способ оплаты, чтобы запустить их сейчас.",
     description: "Blocked reason for bandwidth_exhausted precondition",
   },
+  "capabilities.blockedPaidPlanRequired": {
+    message:
+      "Для доступа к консоли нужен платный вычислительный план. На бесплатных сервисах нет SSH и консоли.",
+    description: "Blocked reason for paid_plan_required precondition",
+  },
+  "capabilities.blockedNoRunningInstance": {
+    message:
+      "У сервиса пока нет запущенного инстанса. Дождитесь, пока текущий деплой станет активным.",
+    description: "Blocked reason for no_running_instance precondition",
+  },
   "capabilities.blockedUnavailable": {
     message:
       "Сервер сейчас не смог подтвердить это действие. Повторите попытку.",

@@ -170,6 +170,14 @@ const (
 	// upgraded (postgres free-expiry, ADR009). A billing-blocked resume names
 	// dunning instead — the verb checks billing before expiry.
 	PrecondExpired = "expired"
+	// The verb needs a paid plan: shell sessions attach to running instances,
+	// which Render serves on paid compute only (apps shell, w4/726).
+	PrecondPaidPlanRequired = "paid_plan_required"
+	// The service has no running instance yet: nothing has gone live to attach
+	// to. The verb refuses with the wait-for-the-deploy sentence; the
+	// projection names it so the control waits instead of failing after the
+	// click (apps shell).
+	PrecondNoRunningInstance = "no_running_instance"
 	// The workspace used its monthly Free instance hours: a suspended free
 	// service stays suspended until the next month, a paid plan, or the deploy
 	// that applies a saved one (apps free-hours, ADR030 §10). A

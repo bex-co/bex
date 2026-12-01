@@ -106,6 +106,14 @@ const zhCapabilities: Record<string, TranslationEntry> = {
     message: "此工作区已用完本月套餐包含的带宽，因此该服务保持暂停状态。服务将于下月恢复，或添加付款方式以立即运行。",
     description: "Blocked reason for bandwidth_exhausted precondition",
   },
+  "capabilities.blockedPaidPlanRequired": {
+    message: "Shell 访问需要付费计算套餐。免费服务没有 SSH 或 Shell。",
+    description: "Blocked reason for paid_plan_required precondition",
+  },
+  "capabilities.blockedNoRunningInstance": {
+    message: "该服务尚无正在运行的实例。请等待当前部署上线。",
+    description: "Blocked reason for no_running_instance precondition",
+  },
   "capabilities.blockedUnavailable": {
     message: "服务器暂时无法确认此操作。请稍后重试。",
     description: "Blocked reason for unavailable precondition",

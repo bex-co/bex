@@ -117,6 +117,16 @@ const enCapabilities: Record<string, TranslationEntry> = {
       "This workspace used its monthly included bandwidth, so this service stays suspended. Services resume next month, or add a payment method to run them now.",
     description: "Blocked reason for bandwidth_exhausted precondition",
   },
+  "capabilities.blockedPaidPlanRequired": {
+    message:
+      "Shell access needs a paid compute plan. Free services have no SSH or shell.",
+    description: "Blocked reason for paid_plan_required precondition",
+  },
+  "capabilities.blockedNoRunningInstance": {
+    message:
+      "The service has no running instance yet. Wait for the current deploy to go live.",
+    description: "Blocked reason for no_running_instance precondition",
+  },
   "capabilities.blockedUnavailable": {
     message: "The server could not confirm this action right now. Try again.",
     description: "Blocked reason for unavailable precondition",

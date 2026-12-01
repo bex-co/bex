@@ -22,6 +22,7 @@ import (
 	"sync"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -36,8 +37,10 @@ import (
 // requireUnprotected's own fresh workspace-manage check (core.RestrictedDecision,
 // w4/m578). So does shell, the permission CreateShellSession and native SSH
 // open with (can_view_sensitive), so a client can say only an Admin may before
-// it mints a ticket (w4/726); whether the service can host a shell at all is
-// its sshAddress, not a precondition here. Toggling maintenance mode reads the
+// it mints a ticket (w4/726); the row additionally names the runtime blocker
+// the verbs would refuse with (suspended, paid plan, a release that went
+// live), since sshAddress advertises the dial string even before the first
+// release is live. Toggling maintenance mode reads the
 // same way on a web service, with SetMaintenanceMode's permission (can_create,
 // a service setting since w9/m619), so a Contributor sees the switch disabled
 // and a Developer on a protected member sees it disabled for the reason the
@@ -140,7 +143,26 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	typ := effectiveType(a.Spec.Type)
 	if sshTypeHasInstances(typ) {
 		shell, _ := core.RestrictedDecision("shell", s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), protected, admin)
-		out = append(out, core.DecideAction(core.ActionShell, shell, ""))
+		// The runtime gates CreateShellSession and ResolveSSHSession enforce
+		// on top of sshEligible (sshSessionReady), in the same order: a
+		// suspended service, a Free or unknown plan, and a service whose
+		// release never went live each name their blocker, so the shell reads
+		// disabled with the reason instead of opening a terminal whose ticket
+		// mint then fails. sshAddress keeps advertising the dial string
+		// before the first release is live (it names where to connect, not
+		// whether one can yet), so the no-release cell is this row's to name.
+		shellPre := ""
+		if shell.Allowed() {
+			switch {
+			case a.Spec.Suspended:
+				shellPre = core.PrecondSuspended
+			case !sshPaidPlan(renderPlanName(a.Spec.Tier)):
+				shellPre = core.PrecondPaidPlanRequired
+			case a.Status.ActiveRevision == "" || store.PublicImageRef(a.Status.Image) == "":
+				shellPre = core.PrecondNoRunningInstance
+			}
+		}
+		out = append(out, core.DecideAction(core.ActionShell, shell, shellPre))
 	}
 	if typ == appv1alpha1.TypeWebService {
 		toggle, _ := core.RestrictedDecision(core.VerbToggleMaintenanceMode, create, protected, admin)

@@ -816,7 +816,10 @@ function ConnectSshCommand({
 }) {
   const { t } = useTranslations();
   const shell = useShellGate(serviceId);
-  if (shell.gate.kind === "denied") {
+  // A denied caller reads why instead of a command the gateway would refuse;
+  // so does a permitted caller the verb would refuse (suspended, Free plan,
+  // no release live yet): the command would fail after the click.
+  if (shell.gate.kind === "denied" || shell.gate.kind === "blocked") {
     return <p className="text-muted-foreground text-xs">{shell.reason}</p>;
   }
   return (

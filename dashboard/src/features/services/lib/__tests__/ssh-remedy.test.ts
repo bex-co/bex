@@ -89,6 +89,46 @@ describe("shellAccess", () => {
     },
   );
 
+  it("reads a known-empty revision as no release live yet, even with an address", () => {
+    // The verbs refuse with instance_gone before the first release goes
+    // live, while the SSH address is already advertised: the frame must draw
+    // the unavailable card, not the terminal.
+    expect(
+      shellAccess({
+        type: "web_service",
+        plan: "starter",
+        suspended: "not_suspended",
+        sshAddress: "srv-a@ssh.oregon.bex.co",
+        revision: "",
+      }),
+    ).toEqual({
+      eligible: false,
+      remedy: { reason: "services.sshUnavailableHint", action: null },
+    });
+    expect(
+      shellAccess({
+        type: "web_service",
+        plan: "starter",
+        suspended: "not_suspended",
+        revision: "",
+      })?.eligible,
+    ).toBe(false);
+  });
+
+  it("keeps the address read when the release is known or unknown", () => {
+    for (const revision of ["rev-3", undefined]) {
+      expect(
+        shellAccess({
+          type: "web_service",
+          plan: "starter",
+          suspended: "not_suspended",
+          sshAddress: "srv-a@ssh.oregon.bex.co",
+          revision,
+        }),
+      ).toEqual({ eligible: true });
+    }
+  });
+
   it("names a suspended service's remedy", () => {
     expect(
       shellAccess({
