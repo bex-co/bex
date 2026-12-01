@@ -310,6 +310,10 @@ func (f *fakeGitHubAPIClient) GetFileContents(context.Context, string, string, s
 	return github.FileContents{}, nil
 }
 
+func (f *fakeGitHubAPIClient) AdvertisedCommit(context.Context, string, string, string, string) (string, error) {
+	return "", nil
+}
+
 func (f *fakeGitHubAPIClient) GetRepoCommitSHA(context.Context, string, string, string, string) (string, error) {
 	return "", nil
 }

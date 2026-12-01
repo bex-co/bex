@@ -146,7 +146,13 @@ func (s *Service) lookupPublicGitHead(ctx context.Context, endpoint string) cach
 // creates do not share api.github.com's 60 req/h/IP anonymous REST budget
 // across every workspace (w6/185).
 func githubPublicAdvertisementURL(owner, repo string) string {
-	return "https://github.com/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/info/refs?service=git-upload-pack"
+	return githubAdvertisementURL(defaultGitBaseURL, owner, repo)
+}
+
+// githubAdvertisementURL is the discovery URL a clone of owner/repo reads
+// from the Git host at base.
+func githubAdvertisementURL(base, owner, repo string) string {
+	return base + "/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/info/refs?service=git-upload-pack"
 }
 
 // readPublicGitHead classifies one advertisement read for
@@ -300,12 +306,21 @@ func (s *Service) anonymousGitClient(checkRedirect func(*http.Request, []*http.R
 // getPublicGitAdvertisement makes the request a clone's discovery makes,
 // anonymously. A non-nil error is a host that gave no complete answer.
 func (s *Service) getPublicGitAdvertisement(ctx context.Context, endpoint string) (publicGitAnswer, error) {
-	client := s.anonymousGitClient(publicGitRedirect)
+	return getGitAdvertisement(ctx, s.anonymousGitClient(publicGitRedirect), endpoint, "")
+}
+
+// getGitAdvertisement is one discovery read through client, as the clone's
+// x-access-token user when token is set, else anonymously. The caller's
+// client must drop the credential on any redirect (publicGitRedirect).
+func getGitAdvertisement(ctx context.Context, client *http.Client, endpoint, token string) (publicGitAnswer, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return publicGitAnswer{}, err
 	}
 	req.Header.Set("Accept", publicGitAdvertisementType)
+	if token != "" {
+		req.SetBasicAuth("x-access-token", token)
+	}
 	// No Git-Protocol header requests protocolv0: its advertisement includes
 	// refs directly. Protocolv2 would require a second ls-refs operation.
 	response, err := client.Do(req)
@@ -334,7 +349,13 @@ func (s *Service) readPublicGitCommit(ctx context.Context, endpoint, ref string)
 	if err != nil || !answer.advertisement() {
 		return ""
 	}
-	data := answer.body
+	return advertisedRefCommit(answer.body, ref)
+}
+
+// advertisedRefCommit is the commit an upload-pack advertisement names for
+// ref, "" when it names none or is malformed. Past the size bound only HEAD's
+// branch is readable (oversizedPublicGitHead).
+func advertisedRefCommit(data []byte, ref string) string {
 	if len(data) > maxPublicGitAdvertisement {
 		return oversizedPublicGitHead(data, ref)
 	}

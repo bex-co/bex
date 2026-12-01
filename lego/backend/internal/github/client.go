@@ -49,6 +49,10 @@ const defaultBaseURL = "https://api.github.com"
 // REST API root; overridable in tests.
 const defaultOAuthBaseURL = "https://github.com"
 
+// defaultGitBaseURL is where GitHub serves Git itself: a clone's discovery
+// reads <base>/<owner>/<repo>/info/refs. Overridable in tests.
+const defaultGitBaseURL = "https://github.com"
+
 // acceptHeader is GitHub's recommended REST media type.
 const acceptHeader = "application/vnd.github+json"
 
@@ -90,6 +94,7 @@ type Client struct {
 	slug         string
 	baseURL      string
 	oauthBaseURL string
+	gitBaseURL   string
 	clientID     string
 	clientSecret string
 	httpClient   *http.Client
@@ -122,6 +127,7 @@ func NewClient(cfg Config) (*Client, error) {
 		slug:         strings.TrimSpace(cfg.Slug),
 		baseURL:      defaultBaseURL,
 		oauthBaseURL: defaultOAuthBaseURL,
+		gitBaseURL:   defaultGitBaseURL,
 		clientID:     strings.TrimSpace(cfg.ClientID),
 		clientSecret: strings.TrimSpace(cfg.ClientSecret),
 		httpClient:   &http.Client{Timeout: 30 * time.Second, Transport: retryTransport{base: http.DefaultTransport}},
@@ -821,6 +827,29 @@ func (c *Client) GetCommit(ctx context.Context, token, owner, repo, ref string) 
 		return Commit{}, fmt.Errorf("github: decode commit response: %w", err)
 	}
 	return Commit{SHA: out.SHA, Message: out.Commit.Message, AuthorAt: out.Commit.Author.Date}, nil
+}
+
+// AdvertisedCommit is the commit ref names in the repository's Git
+// smart-HTTP advertisement on github.com: the commit `git fetch origin <ref>`
+// gets at that moment (see Service.advertisedTip for why). token is an
+// installation token, sent as the x-access-token credential a clone uses; ""
+// reads anonymously.
+//
+// "" with a nil error: the advertisement names no such ref (a short SHA, a
+// non-default branch past the size bound). A non-nil error: no usable
+// advertisement (a refusal, an outage, a redirect, a timeout).
+func (c *Client) AdvertisedCommit(ctx context.Context, token, owner, repo, ref string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, publicCommitResolveTimeout)
+	defer cancel()
+	client := &http.Client{Transport: c.httpClient.Transport, CheckRedirect: publicGitRedirect}
+	answer, err := getGitAdvertisement(ctx, client, githubAdvertisementURL(c.gitBaseURL, owner, repo), token)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("github: git advertisement: %w", err)
+	case !answer.advertisement():
+		return "", fmt.Errorf("github: git advertisement answered status %d", answer.status)
+	}
+	return advertisedRefCommit(answer.body, ref), nil
 }
 
 // ghRepo is GitHub's wire shape; mapped to the exported Repo.

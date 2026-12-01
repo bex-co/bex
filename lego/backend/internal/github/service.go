@@ -82,6 +82,7 @@ type APIClient interface {
 	MintInstallationToken(ctx context.Context, installationID int64) (InstallationToken, error)
 	LookupRepo(ctx context.Context, token, owner, repo string) (Repo, bool, error)
 	GetCommit(ctx context.Context, token, owner, repo, ref string) (Commit, error)
+	AdvertisedCommit(ctx context.Context, token, owner, repo, ref string) (string, error)
 	GetFileContents(ctx context.Context, token, owner, repo, path, ref string) (FileContents, error)
 	GetRepoCommitSHA(ctx context.Context, token, owner, repo, branch string) (string, error)
 	MintChecksToken(ctx context.Context, installationID int64) (InstallationToken, bool, error)
@@ -1423,9 +1424,12 @@ func (s *Service) DeployCommitSource() commitSource { return commitSource{s} }
 // (w9/001, extended w4/m108 t004). NOT authz-gated: the caller (a deploy
 // trigger) has already authorized its own verb.
 //
-// GitHub keeps its installation/anonymous API paths, including message and
-// author time. Other public HTTPS hosts use anonymous smart-HTTP discovery
-// (w8/209), including when the GitHub App is disabled. Both public paths cache
+// On GitHub, a branch or tag pins the commit its Git advertisement names, the
+// one a clone fetches (advertisedTip, w32/120), and the API reads that
+// commit's message and author time, through the installation or anonymously.
+// The API resolves the ref itself only when the advertisement does not name
+// it. Other public HTTPS hosts use anonymous smart-HTTP discovery (w8/209),
+// including when the GitHub App is disabled. Both public paths cache
 // successes briefly and collapse every failure to a miss; metadata lookup
 // never distinguishes a private repo from a missing one.
 //
@@ -1460,6 +1464,9 @@ func (s *Service) resolveCommit(ctx context.Context, workspaceID, repoURL, ref s
 	if err != nil {
 		return store.CommitInfo{}, false, err
 	}
+	if info, ok := s.advertisedTip(ctx, tok.Token, owner, repo, ref); ok {
+		return info, true, nil
+	}
 	c, err := s.GitHub.GetCommit(ctx, tok.Token, owner, repo, ref)
 	if err != nil {
 		// 404 = repo not in the grant: nothing to resolve.
@@ -1473,6 +1480,34 @@ func (s *Service) resolveCommit(ctx context.Context, workspaceID, repoURL, ref s
 		return store.CommitInfo{}, false, err
 	}
 	return store.CommitInfo{Hash: c.SHA, Message: c.Message, AuthorAt: c.AuthorAt}, true, nil
+}
+
+// advertisedTip pins a branch or tag to the commit the repository's Git
+// advertisement names, the one `git fetch origin <ref>` gets, and then reads
+// that commit's message and author time. GitHub's REST commits/{branch} read
+// lagged a push by up to ten minutes, answered non-monotonically, and its
+// stale tip went live as the "latest commit" (w32/120). A read of one SHA
+// cannot change which commit is built: when it fails, as a replica that has
+// not seen the push yet does, the build still pins the advertised commit,
+// with no message. ok=false: a full SHA (immutable, read as asked), or an
+// advertisement that does not name ref, which the caller resolves through the
+// API as before.
+func (s *Service) advertisedTip(ctx context.Context, token, owner, repo, ref string) (store.CommitInfo, bool) {
+	if validCommitSHA(ref) {
+		return store.CommitInfo{}, false
+	}
+	sha, err := s.GitHub.AdvertisedCommit(ctx, token, owner, repo, ref)
+	if err != nil {
+		log.Printf("github: %s/%s@%s resolves through the REST API: %v", owner, repo, ref, err)
+	}
+	if !validCommitSHA(sha) {
+		return store.CommitInfo{}, false
+	}
+	info := store.CommitInfo{Hash: sha}
+	if c, err := s.GitHub.GetCommit(ctx, token, owner, repo, sha); err == nil && strings.EqualFold(c.SHA, sha) {
+		info.Message, info.AuthorAt = c.Message, c.AuthorAt
+	}
+	return info, true
 }
 
 // noSuchCommit is GitHub's answer that a repository has no commit for a ref:
@@ -1523,6 +1558,9 @@ func (s *Service) resolvePublicCommit(ctx context.Context, repoURL, ref string) 
 	}
 	key := strings.ToLower(owner) + "/" + strings.ToLower(repo) + "@" + ref
 	return publicCommitAnswer(s.memoPublicCommit(ctx, key, func(ctx context.Context) (cachedPublicCommit, time.Duration) {
+		if info, ok := s.advertisedTip(ctx, "", owner, repo, ref); ok {
+			return cachedPublicCommit{info: info, ok: true}, publicCommitCacheTTL
+		}
 		c, err := s.GitHub.GetCommit(ctx, "", owner, repo, ref)
 		// Collapse every failure — including 404 vs 403 — into a miss so this
 		// path cannot distinguish private from missing (no existence oracle).
@@ -1678,6 +1716,16 @@ func (s *Service) resolveBlueprintCommit(ctx context.Context, workspaceID, repoU
 			return sha, gitErr
 		}
 		log.Printf("github: blueprint branch %s/%s@%s falling back to REST API after git transport failed: %v", owner, repo, branch, gitErr)
+	} else if validPublicGitRef(branch) {
+		// A connected repository pins the branch from the advertisement its
+		// clone reads too: the REST branch read can lag a push (w32/120).
+		sha, err := s.GitHub.AdvertisedCommit(ctx, token, owner, repo, "refs/heads/"+branch)
+		if validCommitSHA(sha) {
+			return sha, nil
+		}
+		if err != nil {
+			log.Printf("github: blueprint branch %s/%s@%s resolves through the REST API: %v", owner, repo, branch, err)
+		}
 	}
 	sha, err := s.GitHub.GetRepoCommitSHA(ctx, token, owner, repo, branch)
 	if err != nil {

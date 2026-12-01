@@ -291,6 +291,17 @@ type fakeClient struct {
 	// gotCommitRef records the (token, owner, repo, ref) GetCommit was called
 	// with, for assertions.
 	gotCommitRef []string
+	// commitByRef answers GetCommit per ref ahead of commit/commitErr, so a
+	// branch read can lag the advertisement while a SHA read answers
+	// (w32/120). commitErrByRef fails one ref's read.
+	commitByRef    map[string]Commit
+	commitErrByRef map[string]error
+	// advertised is the commit the Git advertisement names per ref (none by
+	// default: every resolve then goes through the API), advertiseErr an
+	// advertisement that gave no answer, gotAdvertised each (token, ref) read.
+	advertised    map[string]string
+	advertiseErr  error
+	gotAdvertised [][2]string
 	// Blueprint fetcher seams (w8/m36): fileContents/fileErr back GetFileContents,
 	// fileByRef serves per-ref content for the moving-branch test, gotFileRef
 	// records the (path, ref) of the last content read, commitSHA/commitSHAErr
@@ -373,10 +384,21 @@ func (c *fakeClient) LookupRepo(_ context.Context, token, _, _ string) (Repo, bo
 func (c *fakeClient) GetCommit(_ context.Context, token, owner, repo, ref string) (Commit, error) {
 	c.getCommitCalls++
 	c.gotCommitRef = []string{token, owner, repo, ref}
+	if err := c.commitErrByRef[ref]; err != nil {
+		return Commit{}, err
+	}
+	if commit, ok := c.commitByRef[ref]; ok {
+		return commit, nil
+	}
 	if c.commitErr != nil {
 		return Commit{}, c.commitErr
 	}
 	return c.commit, nil
+}
+
+func (c *fakeClient) AdvertisedCommit(_ context.Context, token, _, _, ref string) (string, error) {
+	c.gotAdvertised = append(c.gotAdvertised, [2]string{token, ref})
+	return c.advertised[ref], c.advertiseErr
 }
 
 func (c *fakeClient) GetFileContents(_ context.Context, _, _, _, path, ref string) (FileContents, error) {

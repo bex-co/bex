@@ -210,6 +210,10 @@ func (callbackGitHubClient) GetFileContents(context.Context, string, string, str
 	return github.FileContents{}, nil
 }
 
+func (callbackGitHubClient) AdvertisedCommit(context.Context, string, string, string, string) (string, error) {
+	return "", nil
+}
+
 func (callbackGitHubClient) GetRepoCommitSHA(context.Context, string, string, string, string) (string, error) {
 	return "", nil
 }
