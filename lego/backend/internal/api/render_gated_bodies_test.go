@@ -307,6 +307,56 @@ func TestDatastorePlanRefusalsListThePlansOverREST(t *testing.T) {
 	}
 }
 
+// Every selectable Key Value tier passes the REST schema gate on create and
+// plan change — the gate extends Render's pinned plan enum with the catalog,
+// the Postgres pair's precedent — so REST answers exactly what GraphQL, MCP
+// and the Service answer: 201/200 for a selectable tier, the Service's own
+// paused-tier refusal for a paused one. Before the extension the gate 400'd
+// 3g and pro_max, which every other surface creates, and answered a paused
+// tier with "plan must be one of ..." while listing only selectable tiers.
+func TestSelectableKeyValuePlansPassTheRestGate(t *testing.T) {
+	h, _ := serverWith(t, &core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	selectable := tiers.Valkey.SelectableIDs()
+	for i, plan := range selectable {
+		for _, route := range []string{"/v1/key-value", "/v1/redis"} {
+			name := fmt.Sprintf("kvgate%d-%s", i, strings.ReplaceAll(route, "/", ""))
+			w := do(t, h, http.MethodPost, route, testToken,
+				fmt.Sprintf(`{"name":%q,"ownerId":"default","plan":%q}`, name, plan))
+			if w.Code != http.StatusCreated {
+				t.Errorf("POST %s plan %q = %d %s, want 201: the gate must pass a selectable tier to the Service",
+					route, plan, w.Code, w.Body.String())
+				continue
+			}
+			var created struct{ ID string }
+			if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.ID == "" {
+				t.Fatalf("POST %s plan %q = %s, want an id", route, plan, w.Body.String())
+			}
+			// A move to the next larger selectable tier is an upgrade the
+			// Service allows; the largest tier re-sends its own plan.
+			next := plan
+			if i+1 < len(selectable) {
+				next = selectable[i+1]
+			}
+			w = do(t, h, http.MethodPatch, route+"/"+created.ID, testToken,
+				fmt.Sprintf(`{"plan":%q}`, next))
+			if w.Code != http.StatusOK {
+				t.Errorf("PATCH %s plan %q -> %q = %d %s, want 200",
+					route, plan, next, w.Code, w.Body.String())
+			}
+		}
+	}
+	// A paused tier passes the gate and is refused by the Service, which names
+	// the pause instead of the plan list.
+	for _, plan := range []string{"pro_ultra", "50g"} {
+		w := do(t, h, http.MethodPost, "/v1/key-value", testToken,
+			fmt.Sprintf(`{"name":"kvgate-paused-%s","ownerId":"default","plan":%q}`, plan, plan))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "temporarily unavailable") {
+			t.Errorf("POST /v1/key-value plan %q = %d %s, want the Service's paused-tier 400",
+				plan, w.Code, w.Body.String())
+		}
+	}
+}
+
 // Render's postgresPATCHInput.readReplicas reaches bex's handler through the
 // composed stack and replaces the set (w5/m138). The pinned item schema also
 // allows a per-replica parameterOverrides, which bex cannot honor — its named

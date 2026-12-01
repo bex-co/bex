@@ -672,6 +672,11 @@ func applyRenderSchemaCompatibility(operationID string, schema *openapi3.Schema)
 				schema.Properties[name] = withHyphenatedEnum(ref)
 			}
 		}
+		// Render's pinned plan enum predates the larger tiers, so the gate
+		// refused 3g and pro_max while GraphQL, MCP and the Service create
+		// them. Every catalog id passes to the Service, which answers a
+		// paused tier with its own refusal, the Postgres pair's precedent.
+		extendSchemaEnum(schema.Properties["plan"], tiers.Valkey.IDs())
 	}
 	if operationID == "create-webhook" || operationID == "update-webhook" {
 		widenWebhookEventFilter(schema)
