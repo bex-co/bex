@@ -573,6 +573,23 @@ func markRestartFree(before, after *appv1alpha1.Database) {
 	metav1.SetMetaDataAnnotation(&after.ObjectMeta, annotationRestartFreeGeneration, strconv.FormatInt(before.Generation+1, 10))
 }
 
+// storageFullRecorded reports a database the operator has a full-storage
+// record for while it runs: a run of full samples, a resume's grace window, or
+// a suspension marker a resume has not yet turned into a window. The operator
+// ends the record once the database has room.
+func storageFullRecorded(d *appv1alpha1.Database) bool {
+	for _, k := range []string{
+		appv1alpha1.AnnotationStorageFullSince,
+		appv1alpha1.AnnotationStorageFullResumed,
+		appv1alpha1.AnnotationStorageFullSuspended,
+	} {
+		if d.Annotations[k] != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // dbStatus maps bex's Database phase onto Render's databaseStatus enum. A
 // restart of a database that has served reads `config_restart`, never
 // `creating` (w4/m137). A recovery that has never served reads
@@ -665,8 +682,18 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 	if !d.DeletionTimestamp.IsZero() {
 		status = "deleting"
 	}
+	// A running database the operator found full that is down is unhealthy,
+	// not restarting (w6/m730 t005): CloudNativePG restarts a PostgreSQL that
+	// has no WAL space in a loop.
+	storageFullDown := !d.Spec.Suspended && storageFullRecorded(d) &&
+		(status == core.DatastoreConfigRestart || status == "unavailable")
+	if storageFullDown {
+		status = "unavailable"
+	}
 	var reason, reasonCode string
-	if status == "unavailable" || status == core.DatastoreRecoveryFailed {
+	if storageFullDown {
+		reason, reasonCode = storageFullUnavailableReason, reasonCodeStorageFullUnavailable
+	} else if status == "unavailable" || status == core.DatastoreRecoveryFailed {
 		reason, reasonCode = core.DatastoreStatusReason(d.Status.Conditions, "database", unavailableReasons)
 	}
 	suspenders := core.Suspenders(d.Spec.Suspended)

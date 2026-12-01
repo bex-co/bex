@@ -737,6 +737,12 @@ const zhDatabases: Record<string, TranslationEntry> = {
     description:
       "Why a suspended database is suspended: its storage was full (bex-api statusReasonCode POSTGRES_STORAGE_FULL, w6/m730). The window is the operator's 30-minute grace after a resume",
   },
+  "databases.statusReasonStorageFullUnavailable": {
+    message:
+      "该数据库的存储已用尽，无法启动。请增加它的存储，否则为防止数据丢失它会被暂停。",
+    description:
+      "Why a database is unavailable: the operator found its storage full and it is down, typically after Resume Database while CloudNativePG cannot start PostgreSQL without a free WAL segment (bex-api statusReasonCode POSTGRES_STORAGE_FULL_UNAVAILABLE, w6/m730 t005)",
+  },
   "databases.yes": {
     message: "是",
     description: "Metadata value for a true boolean field",
@@ -1791,6 +1797,16 @@ const zhDatabases: Record<string, TranslationEntry> = {
       "你的数据库超出了存储上限，为防止数据丢失已被暂停。请点击本页底部的{resume}，然后在 30 分钟内{action}，否则它会再次被暂停。",
     description:
       "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
+  },
+  "databases.storageFullUnavailableTitle": {
+    message: "数据库不可用：存储已满",
+    description:
+      "Title of the notice at the top of a database's Info page while it is unavailable because its storage is full (w6/m730 t005)",
+  },
+  "databases.storageFullUnavailable": {
+    message: "你的数据库的存储已用尽，无法启动。为避免它被暂停，请{action}。",
+    description:
+      "Body of that notice: Render's 'becomes unhealthy' until storage is added. {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.recoveryFailedTitle": {
     message: "恢复失败",

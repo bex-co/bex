@@ -7,6 +7,7 @@ import {
 } from "@/test/go-source";
 import {
   STORAGE_FULL_REASON,
+  STORAGE_FULL_UNAVAILABLE_REASON,
   statusReasonLabel,
 } from "@/features/databases/lib/labels";
 
@@ -49,6 +50,19 @@ describe("database status reason vocabulary", () => {
     const key = statusReasonLabel(STORAGE_FULL_REASON);
     expect(key).toBeDefined();
     expect(en[key!]).toBe(goStringConstant(lifecycle, "storageFullReason"));
+  });
+
+  // t005: a running database that is down because its storage is full.
+  it("translates the full-storage outage, with bex-api's sentence as the en copy", () => {
+    const lifecycle = "lego/backend/internal/postgres/lifecycle.go";
+    expect(
+      goStringConstant(lifecycle, "reasonCodeStorageFullUnavailable"),
+    ).toBe(STORAGE_FULL_UNAVAILABLE_REASON);
+    const key = statusReasonLabel(STORAGE_FULL_UNAVAILABLE_REASON);
+    expect(key).toBeDefined();
+    expect(en[key!]).toBe(
+      goStringConstant(lifecycle, "storageFullUnavailableReason"),
+    );
   });
 
   it("knows no code from an object's prototype", () => {

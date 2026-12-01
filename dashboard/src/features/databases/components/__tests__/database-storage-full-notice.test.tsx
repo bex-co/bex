@@ -115,11 +115,38 @@ describe("DatabaseStorageFullNotice", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("30 分以内に");
   });
 
+  // t005: on production a resumed database that crashed full stayed down
+  // until its storage grew, and read "Restarting" with no notice.
+  it("tells a resumed database still down for want of space to add storage", () => {
+    render(
+      <DatabaseStorageFullNotice
+        database={db({
+          status: "unavailable",
+          suspended: "not_suspended",
+          statusReasonCode: "POSTGRES_STORAGE_FULL_UNAVAILABLE",
+        })}
+      />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Database unavailable: storage full");
+    expect(alert).toHaveTextContent(
+      "Your database ran out of storage and cannot start. To keep it from being suspended, increase its storage.",
+    );
+    expect(
+      screen.getByRole("link", { name: "increase its storage" }),
+    ).toHaveAttribute("href", "/databases/dpg-orders/plan#storage");
+    expect(
+      screen.queryByRole("link", { name: "Resume Database" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows nothing for a running database or another suspension", () => {
     for (const overrides of [
       { status: "available", suspended: "not_suspended" },
       { statusReasonCode: null },
       { statusReasonCode: "POSTGRES_FREE_EXPIRED" },
+      // A suspended database reads the suspension's steps, never these.
+      { statusReasonCode: "POSTGRES_STORAGE_FULL_UNAVAILABLE" },
     ] satisfies Partial<DatabaseDetailView>[]) {
       const { container, unmount } = render(
         <DatabaseStorageFullNotice database={db(overrides)} />,

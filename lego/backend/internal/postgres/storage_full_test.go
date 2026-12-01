@@ -174,6 +174,76 @@ func TestTheFullStorageSuspenderYieldsToBillingAndToTheOwner(t *testing.T) {
 	}
 }
 
+// w6/m730 t005: on production a 1 GB database that crashed full stayed in
+// CloudNativePG's restart loop after Resume Database ("Not enough WAL disk
+// space, avoid starting PostgreSQL") and read config_restart, with no reason,
+// for the whole grace window. It is unhealthy, as Render's page says, and
+// reads why until its storage grows.
+func TestARunningFullDatabaseThatIsDownReadsWhy(t *testing.T) {
+	// Phase Provisioning on a database that has served is CloudNativePG's
+	// restart loop: config_restart without a record.
+	down := func(annotations map[string]string) *appv1alpha1.Database {
+		d := freeDatabase("dpg-a", "basic-256mb", expiryCreated)
+		d.Status = appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseProvisioning, Provisioned: true}
+		d.Annotations = annotations
+		return d
+	}
+	up := func(annotations map[string]string) *appv1alpha1.Database {
+		d := freeDatabase("dpg-a", "basic-256mb", expiryCreated)
+		d.Annotations = annotations
+		return d
+	}
+	resumed := map[string]string{
+		appv1alpha1.AnnotationStorageFullResumed: "2026-12-01T15:18:41Z",
+		appv1alpha1.AnnotationStorageFullSince:   "2026-12-01T15:18:41Z",
+		appv1alpha1.AnnotationStorageFullGB:      "1",
+	}
+	tests := []struct {
+		name       string
+		d          *appv1alpha1.Database
+		wantStatus string
+		wantCode   string
+	}{
+		{"down in a resume's grace window", down(resumed), "unavailable", reasonCodeStorageFullUnavailable},
+		{"down and full, before the suspension", down(map[string]string{
+			appv1alpha1.AnnotationStorageFullSince: "2026-12-01T15:10:30Z",
+			appv1alpha1.AnnotationStorageFullGB:    "1",
+		}), "unavailable", reasonCodeStorageFullUnavailable},
+		// Resumed before the operator turned the marker into a window.
+		{"down just after a resume", down(map[string]string{
+			appv1alpha1.AnnotationStorageFullSuspended: "2026-12-01T15:15:31Z",
+			appv1alpha1.AnnotationStorageFullGB:        "1",
+		}), "unavailable", reasonCodeStorageFullUnavailable},
+		{"down for a full database's failure", func() *appv1alpha1.Database {
+			d := down(resumed)
+			d.Status.Phase = appv1alpha1.DBPhaseFailed
+			return d
+		}(), "unavailable", reasonCodeStorageFullUnavailable},
+		// The record alone: a full database still serving reads is available.
+		{"up in a resume's grace window", up(resumed), "available", ""},
+		{"down without a record", down(map[string]string{appv1alpha1.AnnotationStorageFullGB: "1"}), "config_restart", ""},
+		{"suspended again", func() *appv1alpha1.Database {
+			d := down(map[string]string{
+				appv1alpha1.AnnotationStorageFullSuspended: "2026-12-01T15:48:41Z",
+				appv1alpha1.AnnotationStorageFullGB:        "1",
+			})
+			d.Spec.Suspended = true
+			return d
+		}(), "suspended", reasonCodeStorageFull},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := pgView(tt.d)
+			if v.Status != tt.wantStatus || v.StatusReasonCode != tt.wantCode {
+				t.Fatalf("status %q reason %q, want %q %q", v.Status, v.StatusReasonCode, tt.wantStatus, tt.wantCode)
+			}
+			if tt.wantCode == reasonCodeStorageFullUnavailable && v.StatusReason != storageFullUnavailableReason {
+				t.Fatalf("statusReason %q, want %q", v.StatusReason, storageFullUnavailableReason)
+			}
+		})
+	}
+}
+
 func TestAFullDatabaseCanBeDeleted(t *testing.T) {
 	svc, cl := newService()
 	svc.Retirements = &fakeRetirements{}

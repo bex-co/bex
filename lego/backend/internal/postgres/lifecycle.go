@@ -48,6 +48,17 @@ const (
 	storageFullReason     = "This database exceeded its storage limit, so it was suspended to prevent data loss. Resume it, then increase its storage within 30 minutes, or it will be suspended again."
 )
 
+// reasonCodeStorageFullUnavailable and storageFullUnavailableReason are those
+// of a running database the operator has found full that is down: Render's
+// "it becomes unhealthy". A PostgreSQL that crashed full stays down after a
+// Resume until its storage grows (CloudNativePG will not start it without a
+// free WAL segment), as Render's steps have the owner add storage before it
+// "should become healthy" (w6/m730 t005).
+const (
+	reasonCodeStorageFullUnavailable = "POSTGRES_STORAGE_FULL_UNAVAILABLE"
+	storageFullUnavailableReason     = "This database ran out of storage and cannot start. Increase its storage, or it will be suspended to prevent data loss."
+)
+
 // Resume wakes a suspended Postgres (spec.suspended = false); the operator
 // un-hibernates the CNPG cluster back to healthy. A database suspended
 // because its storage was full resumes like any other, as Render's

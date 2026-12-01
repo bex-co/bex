@@ -8,7 +8,10 @@ import {
 } from "@/common/lib/i18n-placeholder";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import { useDatabaseStorage } from "@/features/databases/hooks/use-database-storage";
-import { STORAGE_FULL_REASON } from "@/features/databases/lib/labels";
+import {
+  STORAGE_FULL_REASON,
+  STORAGE_FULL_UNAVAILABLE_REASON,
+} from "@/features/databases/lib/labels";
 import { isSuspended } from "@/features/databases/lib/status";
 import {
   almostFullAction,
@@ -94,26 +97,53 @@ function useStorageAction(database: DatabaseDetailView) {
  * Why a database bex suspended because its storage was full is suspended
  * (w6/m730), at the top of its Info page: Render's "Running out of storage"
  * steps, Resume Database (the danger zone's button at the bottom of the page)
- * and then more storage, within the window before it is suspended again.
+ * and then more storage, within the window before it is suspended again. A
+ * resumed database that is still down for want of space reads the second
+ * step alone (t005): it stays down until its storage grows.
  */
 export function DatabaseStorageFullNotice({
   database,
 }: {
   database: DatabaseDetailView;
 }) {
-  if (
-    !isSuspended(database) ||
-    database.statusReasonCode !== STORAGE_FULL_REASON
-  ) {
-    return null;
+  const suspended = isSuspended(database);
+  if (suspended && database.statusReasonCode === STORAGE_FULL_REASON) {
+    return <StorageFull database={database} down={false} />;
   }
-  return <StorageFull database={database} />;
+  if (
+    !suspended &&
+    database.statusReasonCode === STORAGE_FULL_UNAVAILABLE_REASON
+  ) {
+    return <StorageFull database={database} down />;
+  }
+  return null;
 }
 
-function StorageFull({ database }: { database: DatabaseDetailView }) {
+function StorageFull({
+  database,
+  down,
+}: {
+  database: DatabaseDetailView;
+  down: boolean;
+}) {
   const { t } = useTranslations();
   const action = useStorageAction(database);
   if (!action) return null;
+  const body = down
+    ? withNodes({ action }, (values) =>
+        t("databases.storageFullUnavailable", values),
+      )
+    : withNodes(
+        {
+          resume: (
+            <a href="#danger-zone" className={LINK_CLASS}>
+              {t("databases.dangerResume")}
+            </a>
+          ),
+          action,
+        },
+        (values) => t("databases.storageFullSuspended", values),
+      );
   return (
     <div
       role="alert"
@@ -124,20 +154,14 @@ function StorageFull({ database }: { database: DatabaseDetailView }) {
         className="mt-0.5 size-4 shrink-0 text-destructive"
       />
       <div className="space-y-1">
-        <p className="font-medium">{t("databases.storageFullTitle")}</p>
-        <p>
-          {withNodes(
-            {
-              resume: (
-                <a href="#danger-zone" className={LINK_CLASS}>
-                  {t("databases.dangerResume")}
-                </a>
-              ),
-              action,
-            },
-            (values) => t("databases.storageFullSuspended", values),
+        <p className="font-medium">
+          {t(
+            down
+              ? "databases.storageFullUnavailableTitle"
+              : "databases.storageFullTitle",
           )}
         </p>
+        <p>{body}</p>
       </div>
     </div>
   );

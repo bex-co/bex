@@ -26,6 +26,14 @@ const FREE_EXPIRED_REASON = "POSTGRES_FREE_EXPIRED";
 /** bex-api's statusReasonCode for a database suspended because its storage was full (w6/m730). */
 export const STORAGE_FULL_REASON = "POSTGRES_STORAGE_FULL";
 
+/**
+ * bex-api's statusReasonCode for a running database that is down because its
+ * storage is full, as after Resume Database until its storage grows (w6/m730
+ * t005).
+ */
+export const STORAGE_FULL_UNAVAILABLE_REASON =
+  "POSTGRES_STORAGE_FULL_UNAVAILABLE";
+
 /** The reasons a suspended database names beside its status. */
 const SUSPENDED_REASONS: ReadonlySet<string> = new Set([
   FREE_EXPIRED_REASON,
@@ -63,6 +71,8 @@ const STATUS_REASON_LABEL: Record<string, keyof typeof en> = {
   // storage was full (w6/m730).
   [FREE_EXPIRED_REASON]: "databases.statusReasonFreeExpired",
   [STORAGE_FULL_REASON]: "databases.statusReasonStorageFull",
+  [STORAGE_FULL_UNAVAILABLE_REASON]:
+    "databases.statusReasonStorageFullUnavailable",
 };
 
 /** The translation key of an unavailable database's reason, if this dashboard knows its code. */

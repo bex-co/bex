@@ -760,6 +760,12 @@ const enDatabases: Record<string, TranslationEntry> = {
     description:
       "Why a suspended database is suspended: its storage was full (bex-api statusReasonCode POSTGRES_STORAGE_FULL, w6/m730). The window is the operator's 30-minute grace after a resume",
   },
+  "databases.statusReasonStorageFullUnavailable": {
+    message:
+      "This database ran out of storage and cannot start. Increase its storage, or it will be suspended to prevent data loss.",
+    description:
+      "Why a database is unavailable: the operator found its storage full and it is down, typically after Resume Database while CloudNativePG cannot start PostgreSQL without a free WAL segment (bex-api statusReasonCode POSTGRES_STORAGE_FULL_UNAVAILABLE, w6/m730 t005)",
+  },
   "databases.yes": {
     message: "Yes",
     description: "Metadata value for a true boolean field",
@@ -1868,6 +1874,17 @@ const enDatabases: Record<string, TranslationEntry> = {
       "Your database exceeded its storage limit, so it was suspended to prevent data loss. Click {resume} at the bottom of this page, then {action} within 30 minutes, or it will be suspended again.",
     description:
       "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
+  },
+  "databases.storageFullUnavailableTitle": {
+    message: "Database unavailable: storage full",
+    description:
+      "Title of the notice at the top of a database's Info page while it is unavailable because its storage is full (w6/m730 t005)",
+  },
+  "databases.storageFullUnavailable": {
+    message:
+      "Your database ran out of storage and cannot start. To keep it from being suspended, {action}.",
+    description:
+      "Body of that notice: Render's 'becomes unhealthy' until storage is added. {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.recoveryFailedTitle": {
     message: "Recovery failed",

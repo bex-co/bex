@@ -1,6 +1,6 @@
 # w6 · m730 — A Postgres that fills its storage is suspended, and suspended again if resumed without more storage, as on Render
 
-**Worker:** worker6 **Goal:** a database whose storage is full is suspended by bex and reads why on every surface; it can be resumed, is suspended again if its storage is not increased in time, and stays healthy once storage is added, as Render does. **Status:** blocked (t001–t004 done and shipped in `f825315d57`; t005's production check waits for a pin carrying it and w6/m729's `6e493fc8aa`)
+**Worker:** worker6 **Goal:** a database whose storage is full is suspended by bex and reads why on every surface; it can be resumed, is suspended again if its storage is not increased in time, and stays healthy once storage is added, as Render does. **Status:** todo (t001–t004 done in `f825315d57`; t006–t008 done; t005's production check held on pin `fe6c44514c5c` except the down state's new reading, which waits for a pin carrying t006's fix)
 
 ## Tasks (in order)
 
@@ -11,9 +11,9 @@
 | t003 | [Resume, re-suspend after the grace window, clear on more storage](done/t003.md) — **DONE** | 1h | t002 |
 | t004 | [REST, GraphQL, MCP and the dashboard read the suspension](done/t004.md) — **DONE** | 1h30m | t003 |
 | t005 | [Production check in a disposable QA workspace](t005.md) | 45m | t004 |
-| t006 | [Render parity](t006.md) | 30m | t005 |
-| t007 | [Simplify](t007.md) | 20m | t006 |
-| t008 | [Test coverage](t008.md) | 45m | t006 |
+| t006 | [Render parity](done/t006.md) — **DONE** | 30m | t005 |
+| t007 | [Simplify](done/t007.md) — **DONE** | 20m | t006 |
+| t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
 | t009 | [Closeout](t009.md) | 10m | t007, t008 |
 
 ## Definition of done
@@ -21,7 +21,7 @@
 - On production, in a disposable QA workspace, a 1 GB Postgres with disk autoscaling off, filled to its size:
   - reads `status: suspended`, `suspended: suspended`, t001's suspender and a full-storage reason on REST `GET /v1/postgres/{id}`, GraphQL `database` and MCP `get_postgres`;
   - shows Render's explanation on the dashboard's Info page, with Resume Database and a link to increase storage;
-  - after Resume, reads `available`, and without a storage increase is suspended again after the grace window;
+  - after Resume, reads `suspended: not_suspended`. One whose PostgreSQL could not start full stays down until its storage grows, as Render's steps have the owner add storage before it "should become healthy". Meanwhile it reads `status: unavailable` with `statusReasonCode: POSTGRES_STORAGE_FULL_UNAVAILABLE`, and the Info page tells its owner to increase its storage. Without a storage increase it is suspended again after the grace window;
   - after Resume and an increase to 5 GB, stays `available`.
 - With disk autoscaling on, a database below the 16 TB cap and outside the 6-hour wait grows instead of being suspended.
 - ADR009 and ADR018 record the behavior, with the suspender, threshold and grace window marked as recommendations.
@@ -46,3 +46,15 @@
 - **Deviations:** the operator records the resume (every resume path starts the window), not `lifecycle.go` (t003); the autoscale wait that leaves a full database to be suspended is the existing 12 hours, not 6 (t002); a database without autoscaling is sampled every 5 minutes until 80% full, so running databases are not all reconciled each minute (t007).
 - **Gate:** `pin must carry 6e493fc8aa, f825315d57`. dev-N's `local-path` volumes never fill, and the threshold is the database's own size only on w6/m729's bounded class.
 - **Next, once production carries both (no user action):** run t005 as the QA user in a disposable workspace (a 1 GB Postgres with autoscaling off filled to its size; the three API surfaces and the Info page; Resume and the 30-minute re-suspension; Resume, 5 GB, still available), then t006 (Render parity), t007 and t008 for whatever t006 changes (their progress notes list what is done), and t009.
+
+## Unblocked 2026-12-01 (`/loopx w6`, verified evidence)
+
+- **Affected:** w6/m730 t005–t009. **Source:** verified evidence, no user decision.
+- Production's pin `fe6c44514c5c` (`b09178fd07`, `chore(deploy): pin platform images to fe6c44514c5c`) carries both gate commits: `git merge-base --is-ancestor 6e493fc8aa fe6c44514c5c` and `git merge-base --is-ancestor f825315d57 fe6c44514c5c` succeed. It also carries w6/m735 (`1ad83c1241`, 64/48 MB WAL at 1 GB) and w6/199 (`41926a6524`, `growVolumes`), but not w6/200 (`a50c119bf4`) or w6/202 (`1079bbb31c`), so production's autoscaler still waits 12 hours.
+- **Next:** t005 as the QA user in the first-party `bex-canary` workspace (the QA user cannot create a workspace without a payment method), on a 1 GB database (disposable) with autoscaling off: fill it, wait for the 5-minute suspension, read REST, GraphQL, MCP and the Info page, Resume, wait out the 30-minute window, Resume again, increase to 5 GB, and record whether a full 1 GB database stays up or crashes (w6/m735 and w6/199 found both). Then t006–t009.
+
+## Production check 2026-12-01 (t005, `/loopx w6`)
+
+- **Held on production pin `fe6c44514c5c`:** the 5-minute suspension, the three API surfaces, the Info page, the second suspension 30 minutes after a Resume, and Resume plus 5 GB coming back `available` with its data. A database with autoscaling on grew instead of being suspended. Evidence and timestamps are in [t005](t005.md#result-2026-12-01-pin-fe6c44514c5c).
+- **DoD amended (verified evidence, not a user decision).** The third bullet read "after Resume, reads `available`". The fixture's PostgreSQL crashed full, and CloudNativePG would not start it again without a free 16 MiB WAL segment, so it stayed down through the whole window. Render's page (re-read 2026-12-01) does not promise more. The owner clicks Resume Database, waits "a minute or two for the database to finish resuming", adds storage, and only then the database "should become healthy within a few minutes". The bullet now reads that sequence. A database that resumes healthy while still full stays the optional variant in [FUTURE-MAYBE](../../FUTURE-MAYBE.md) (w6/201). Its trigger was worded "leaves down where Render's resumes", and Render's page does not say its own database runs before storage is added.
+- **Drift fixed (t006):** in that window, bex read `config_restart` with no reason, and the Info page read "Restarting". It now reads `unavailable` with `POSTGRES_STORAGE_FULL_UNAVAILABLE` and shows a notice to increase storage.

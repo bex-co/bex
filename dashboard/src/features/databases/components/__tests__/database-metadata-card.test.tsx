@@ -183,6 +183,25 @@ describe("DatabaseMetadataCard", () => {
     expect(screen.queryByText(/storage limit/)).not.toBeInTheDocument();
   });
 
+  // w6/m730 t005: a resumed database still down for want of space says why
+  // beside Unavailable.
+  it("names the full-storage reason beside an unavailable database's status", () => {
+    renderCard(
+      db({
+        status: "unavailable",
+        suspended: "not_suspended",
+        statusReasonCode: "POSTGRES_STORAGE_FULL_UNAVAILABLE",
+        statusReason: "This database ran out of storage …",
+      }),
+    );
+    expect(screen.getByText("Unavailable")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This database ran out of storage and cannot start. Increase its storage, or it will be suspended to prevent data loss.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   // w6/m731: a failed recovery reads Recovery Failed with its reason; one
   // still restoring reads Recovery In Progress with none.
   it("names a failed recovery's reason beside Recovery Failed", () => {

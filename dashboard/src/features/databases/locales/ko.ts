@@ -752,6 +752,12 @@ const koDatabases: Record<string, TranslationEntry> = {
     description:
       "Why a suspended database is suspended: its storage was full (bex-api statusReasonCode POSTGRES_STORAGE_FULL, w6/m730). The window is the operator's 30-minute grace after a resume",
   },
+  "databases.statusReasonStorageFullUnavailable": {
+    message:
+      "이 데이터베이스는 스토리지가 부족하여 시작할 수 없습니다. 스토리지를 늘리세요. 그렇지 않으면 데이터 손실을 막기 위해 일시 중지됩니다.",
+    description:
+      "Why a database is unavailable: the operator found its storage full and it is down, typically after Resume Database while CloudNativePG cannot start PostgreSQL without a free WAL segment (bex-api statusReasonCode POSTGRES_STORAGE_FULL_UNAVAILABLE, w6/m730 t005)",
+  },
   "databases.yes": {
     message: "예",
     description: "Metadata value for a true boolean field",
@@ -1831,6 +1837,17 @@ const koDatabases: Record<string, TranslationEntry> = {
       "데이터베이스가 스토리지 한도를 초과하여 데이터 손실을 막기 위해 일시 중지되었습니다. 이 페이지 하단의 {resume} 버튼을 클릭한 뒤 30분 안에 {action}. 그렇지 않으면 다시 일시 중지됩니다.",
     description:
       "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
+  },
+  "databases.storageFullUnavailableTitle": {
+    message: "데이터베이스 사용 불가: 스토리지 가득 참",
+    description:
+      "Title of the notice at the top of a database's Info page while it is unavailable because its storage is full (w6/m730 t005)",
+  },
+  "databases.storageFullUnavailable": {
+    message:
+      "데이터베이스의 스토리지가 부족하여 시작할 수 없습니다. 일시 중지되지 않도록 {action}.",
+    description:
+      "Body of that notice: Render's 'becomes unhealthy' until storage is added. {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.recoveryFailedTitle": {
     message: "복구 실패",

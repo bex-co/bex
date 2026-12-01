@@ -761,6 +761,12 @@ const ptDatabases: Record<string, TranslationEntry> = {
     description:
       "Why a suspended database is suspended: its storage was full (bex-api statusReasonCode POSTGRES_STORAGE_FULL, w6/m730). The window is the operator's 30-minute grace after a resume",
   },
+  "databases.statusReasonStorageFullUnavailable": {
+    message:
+      "Este banco de dados ficou sem armazenamento e não consegue iniciar. Aumente o armazenamento dele; caso contrário, ele será suspenso para evitar perda de dados.",
+    description:
+      "Why a database is unavailable: the operator found its storage full and it is down, typically after Resume Database while CloudNativePG cannot start PostgreSQL without a free WAL segment (bex-api statusReasonCode POSTGRES_STORAGE_FULL_UNAVAILABLE, w6/m730 t005)",
+  },
   "databases.yes": {
     message: "Sim",
     description: "Metadata value for a true boolean field",
@@ -1892,6 +1898,17 @@ const ptDatabases: Record<string, TranslationEntry> = {
       "Seu banco de dados excedeu o limite de armazenamento e foi suspenso para evitar perda de dados. Clique em {resume} no fim desta página. Depois, você tem 30 minutos para {action}; caso contrário, ele será suspenso novamente.",
     description:
       "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
+  },
+  "databases.storageFullUnavailableTitle": {
+    message: "Banco de dados indisponível: armazenamento cheio",
+    description:
+      "Title of the notice at the top of a database's Info page while it is unavailable because its storage is full (w6/m730 t005)",
+  },
+  "databases.storageFullUnavailable": {
+    message:
+      "Seu banco de dados ficou sem armazenamento e não consegue iniciar. Para que ele não seja suspenso, você precisa {action}.",
+    description:
+      "Body of that notice: Render's 'becomes unhealthy' until storage is added. {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.recoveryFailedTitle": {
     message: "A recuperação falhou",

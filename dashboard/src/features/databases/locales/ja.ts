@@ -760,6 +760,12 @@ const jaDatabases: Record<string, TranslationEntry> = {
     description:
       "Why a suspended database is suspended: its storage was full (bex-api statusReasonCode POSTGRES_STORAGE_FULL, w6/m730). The window is the operator's 30-minute grace after a resume",
   },
+  "databases.statusReasonStorageFullUnavailable": {
+    message:
+      "このデータベースはストレージが不足しているため起動できません。ストレージを増やしてください。そうしないと、データの損失を防ぐために一時停止されます。",
+    description:
+      "Why a database is unavailable: the operator found its storage full and it is down, typically after Resume Database while CloudNativePG cannot start PostgreSQL without a free WAL segment (bex-api statusReasonCode POSTGRES_STORAGE_FULL_UNAVAILABLE, w6/m730 t005)",
+  },
   "databases.yes": {
     message: "はい",
     description: "Metadata value for a true boolean field",
@@ -1841,6 +1847,17 @@ const jaDatabases: Record<string, TranslationEntry> = {
       "データベースがストレージの上限を超えたため、データの損失を防ぐために一時停止しました。このページの下部にある{resume}をクリックしてから、30 分以内に{action}必要があります。そうしないと、再び一時停止されます。",
     description:
       "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
+  },
+  "databases.storageFullUnavailableTitle": {
+    message: "データベースを利用できません: ストレージが満杯です",
+    description:
+      "Title of the notice at the top of a database's Info page while it is unavailable because its storage is full (w6/m730 t005)",
+  },
+  "databases.storageFullUnavailable": {
+    message:
+      "データベースのストレージが不足しているため起動できません。一時停止されないように、{action}必要があります。",
+    description:
+      "Body of that notice: Render's 'becomes unhealthy' until storage is added. {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.recoveryFailedTitle": {
     message: "リカバリに失敗しました",

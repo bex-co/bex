@@ -760,6 +760,12 @@ const ruDatabases: Record<string, TranslationEntry> = {
     description:
       "Why a suspended database is suspended: its storage was full (bex-api statusReasonCode POSTGRES_STORAGE_FULL, w6/m730). The window is the operator's 30-minute grace after a resume",
   },
+  "databases.statusReasonStorageFullUnavailable": {
+    message:
+      "В базе данных закончилось место в хранилище, и она не может запуститься. Увеличьте её хранилище, иначе она будет приостановлена, чтобы не допустить потери данных.",
+    description:
+      "Why a database is unavailable: the operator found its storage full and it is down, typically after Resume Database while CloudNativePG cannot start PostgreSQL without a free WAL segment (bex-api statusReasonCode POSTGRES_STORAGE_FULL_UNAVAILABLE, w6/m730 t005)",
+  },
   "databases.yes": {
     message: "Да",
     description: "Metadata value for a true boolean field",
@@ -1910,6 +1916,17 @@ const ruDatabases: Record<string, TranslationEntry> = {
       "База данных превысила лимит хранилища и была приостановлена, чтобы не допустить потери данных. Нажмите {resume} внизу этой страницы. После этого у вас есть 30 минут, чтобы {action}, иначе она будет снова приостановлена.",
     description:
       "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
+  },
+  "databases.storageFullUnavailableTitle": {
+    message: "База данных недоступна: хранилище заполнено",
+    description:
+      "Title of the notice at the top of a database's Info page while it is unavailable because its storage is full (w6/m730 t005)",
+  },
+  "databases.storageFullUnavailable": {
+    message:
+      "В базе данных закончилось место в хранилище, и она не может запуститься. Чтобы её не приостановили, нужно {action}.",
+    description:
+      "Body of that notice: Render's 'becomes unhealthy' until storage is added. {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.recoveryFailedTitle": {
     message: "Восстановление не удалось",
