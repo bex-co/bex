@@ -241,12 +241,23 @@ func (r *DatabaseReconciler) applyDiskUsage(ctx context.Context, db *appv1alpha1
 
 	usage, err := r.DiskUsageReader(ctx, db.Namespace, db.Name)
 	if err != nil {
-		if !autoscale {
+		if autoscale {
+			logf.FromContext(ctx).Info("database disk autoscaling sample unavailable", "name", db.Name, "reason", err)
+			if err := r.recordDiskSampleFailure(ctx, db, err); err != nil {
+				return databaseDiskAutoscaleInterval, err
+			}
+		} else {
 			logf.FromContext(ctx).V(1).Info("database disk usage sample unavailable", "name", db.Name, "reason", err)
+		}
+		// A full database whose PostgreSQL crashed can lose its sample
+		// with it (w6/205).
+		if err := r.applyStorageFullDown(ctx, db, currentGB); err != nil {
+			return databaseDiskAutoscaleInterval, err
+		}
+		if !autoscale && !hasStorageFullRecord(db) {
 			return storageFullIdleInterval, nil
 		}
-		logf.FromContext(ctx).Info("database disk autoscaling sample unavailable", "name", db.Name, "reason", err)
-		return databaseDiskAutoscaleInterval, r.recordDiskSampleFailure(ctx, db, err)
+		return databaseDiskAutoscaleInterval, nil
 	}
 	if err := r.resetDiskSampleFailures(ctx, db); err != nil {
 		return databaseDiskAutoscaleInterval, err

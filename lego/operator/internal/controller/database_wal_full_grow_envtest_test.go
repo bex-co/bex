@@ -31,11 +31,6 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// cnpgPhaseNotEnoughDiskSpace is the phase CloudNativePG 1.30.1 registers
-// while an instance has stopped for lack of WAL space
-// (ensureNoFailoverOnFullDisk, internal/controller/cluster_controller.go).
-const cnpgPhaseNotEnoughDiskSpace = "Not enough disk space"
-
 // w6/199: on production a 1 GB database whose WAL filled its disk stayed in
 // CrashLoopBackOff after a 1 → 5 GB increase. The operator had raised the
 // claim's bound and the Cluster's size, but CloudNativePG, whose Cluster read

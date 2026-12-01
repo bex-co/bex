@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"time"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -63,6 +64,14 @@ const (
 	storageFullWatchShare   = 0.8
 	storageFullIdleInterval = 5 * time.Minute
 )
+
+// cnpgPhaseNotEnoughDiskSpace is the Cluster phase CloudNativePG 1.30.1
+// registers while an instance's PostgreSQL container is down after its
+// instance manager refused to start it for lack of WAL space, exit code 4
+// (ensureNoFailoverOnFullDisk, internal/controller/cluster_controller.go;
+// isWALSpaceAvailableOnPod, cluster_status.go). It registers it again every
+// 10 seconds until the instance starts.
+const cnpgPhaseNotEnoughDiskSpace = "Not enough disk space"
 
 // full reports a volume PostgreSQL can no longer write to: less than
 // storageFullFreeBytes available on a filesystem that has reached the size
@@ -125,6 +134,38 @@ func (r *DatabaseReconciler) applyStorageFull(ctx context.Context, db *appv1alph
 		// still bounds it, so a growth that never lands suspends again
 		// once the window ends instead of escaping the record.
 	}
+	return r.confirmStorageFull(ctx, db, sizeGB,
+		fmt.Sprintf("PVC %s had %d bytes free of %d GB", usage.PVC, usage.AvailableBytes, sizeGB))
+}
+
+// applyStorageFullDown counts a database with a full-storage record as still
+// full when no sample can be read and CloudNativePG reports that its
+// PostgreSQL cannot start for lack of WAL space (w6/205). The kubelet can
+// stop reporting the volume of a pod whose PostgreSQL crashed full, so a
+// crash before storageFullConfirm otherwise left the database down and never
+// suspended. A missing sample with PostgreSQL up changes nothing, and neither
+// does a down database without a record, which only a full sample starts.
+func (r *DatabaseReconciler) applyStorageFullDown(ctx context.Context, db *appv1alpha1.Database, sizeGB int32) error {
+	if !hasStorageFullRecord(db) {
+		return nil
+	}
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	if err := r.Get(ctx, client.ObjectKeyFromObject(db), cluster); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("read cluster for full storage: %w", err)
+	}
+	if phase, _, _ := unstructured.NestedString(cluster.Object, "status", "phase"); phase != cnpgPhaseNotEnoughDiskSpace {
+		return nil
+	}
+	return r.confirmStorageFull(ctx, db, sizeGB,
+		fmt.Sprintf("PostgreSQL could not start without WAL space on %d GB", sizeGB))
+}
+
+// confirmStorageFull counts one more full reading of a database: the first
+// starts its run, and one storageFullConfirm after the run started suspends
+// it, outside a resume's grace window. detail says what was full, for the
+// suspension's Event.
+func (r *DatabaseReconciler) confirmStorageFull(ctx context.Context, db *appv1alpha1.Database, sizeGB int32, detail string) error {
 	now := r.databaseNow()
 	since, err := time.Parse(time.RFC3339, db.Annotations[appv1alpha1.AnnotationStorageFullSince])
 	if err != nil {
@@ -152,11 +193,11 @@ func (r *DatabaseReconciler) applyStorageFull(ctx context.Context, db *appv1alph
 	}
 	if r.Recorder != nil {
 		r.Recorder.Eventf(db, "Warning", "StorageFullSuspended",
-			"suspended Postgres: PVC %s had %d bytes free of %d GB for %s; resume it and increase its storage within %s, or it is suspended again",
-			usage.PVC, usage.AvailableBytes, sizeGB, now.Sub(since).Round(time.Second), storageFullResumeGrace)
+			"suspended Postgres: %s for %s; resume it and increase its storage within %s, or it is suspended again",
+			detail, now.Sub(since).Round(time.Second), storageFullResumeGrace)
 	}
-	logf.FromContext(ctx).Info("database suspended: storage full", "name", db.Name, "pvc", usage.PVC,
-		"availableBytes", usage.AvailableBytes, "sizeGB", sizeGB, "fullSince", since)
+	logf.FromContext(ctx).Info("database suspended: storage full", "name", db.Name, "detail", detail,
+		"sizeGB", sizeGB, "fullSince", since)
 	return nil
 }
 

@@ -25,6 +25,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -92,6 +93,9 @@ func newStorageFullFixture(t *testing.T, db *appv1alpha1.Database) *storageFullF
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	// A sample that fails reads the CloudNativePG Cluster's phase.
+	scheme.AddKnownTypeWithName(cnpgClusterGVK, &unstructured.Unstructured{})
+	scheme.AddKnownTypeWithName(cnpgClusterGVK.GroupVersion().WithKind(cnpgClusterGVK.Kind+"List"), &unstructured.UnstructuredList{})
 	f := &storageFullFixture{
 		t:        t,
 		cl:       fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&appv1alpha1.Database{}).WithObjects(db).Build(),
@@ -141,6 +145,22 @@ func (f *storageFullFixture) update(edit func(*appv1alpha1.Database)) {
 	db := f.get()
 	edit(&db)
 	if err := f.cl.Update(context.Background(), &db); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// clusterPhase stores the database's CloudNativePG Cluster with phase as its
+// status, as CloudNativePG registers it.
+func (f *storageFullFixture) clusterPhase(phase string) {
+	f.t.Helper()
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	cluster.SetNamespace(f.key.Namespace)
+	cluster.SetName(f.key.Name)
+	if err := unstructured.SetNestedField(cluster.Object, phase, "status", "phase"); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.cl.Create(context.Background(), cluster); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -494,17 +514,131 @@ func TestAFullDatabaseThatCannotGrowIsSuspended(t *testing.T) {
 	}
 }
 
+// A sample that is merely missing changes nothing: PostgreSQL is up, there is
+// no Cluster to read, or the database has no full-storage record.
 func TestASampleFailureNeverSuspends(t *testing.T) {
-	db := runningDatabase("free", 1)
-	db.Annotations = map[string]string{appv1alpha1.AnnotationStorageFullSince: "2026-11-30T11:00:00Z"}
-	f := newStorageFullFixture(t, db)
-	f.sampleErr = fmt.Errorf("prometheus unavailable")
-	got := f.apply(0)
-	if got.Spec.Suspended {
-		t.Fatal("a failed sample suspended the database")
+	const since = "2026-11-30T11:00:00Z"
+	tests := []struct {
+		name        string
+		record      bool
+		phase       string // "" stores no Cluster
+		wantRequeue time.Duration
+	}{
+		{"PostgreSQL up", true, "Cluster in healthy state", databaseDiskAutoscaleInterval},
+		{"no Cluster", true, "", databaseDiskAutoscaleInterval},
+		// Only a full sample starts a record.
+		{"no record", false, cnpgPhaseNotEnoughDiskSpace, storageFullIdleInterval},
 	}
-	if got.Annotations[appv1alpha1.AnnotationStorageFullSince] != "2026-11-30T11:00:00Z" {
-		t.Fatalf("a failed sample changed the record: %v", storageFullRecord(got))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := runningDatabase("free", 1)
+			if tt.record {
+				db.Annotations = map[string]string{appv1alpha1.AnnotationStorageFullSince: since}
+			}
+			f := newStorageFullFixture(t, db)
+			if tt.phase != "" {
+				f.clusterPhase(tt.phase)
+			}
+			f.sampleErr = fmt.Errorf("no complete PVC usage sample")
+			got := f.apply(time.Hour)
+			if got.Spec.Suspended {
+				t.Fatal("a failed sample suspended the database")
+			}
+			want := map[string]string{}
+			if tt.record {
+				want[appv1alpha1.AnnotationStorageFullSince] = since
+			}
+			if fmt.Sprint(storageFullRecord(got)) != fmt.Sprint(want) {
+				t.Fatalf("a failed sample changed the record: %v, want %v", storageFullRecord(got), want)
+			}
+			if f.requeue != tt.wantRequeue {
+				t.Fatalf("requeue = %s, want %s", f.requeue, tt.wantRequeue)
+			}
+		})
+	}
+}
+
+// w6/205: on production a full 1 GB database's checkpoint PANICked 4 min 19 s
+// into its run, the instance manager would not start PostgreSQL again, and
+// the kubelet stopped reporting its volume, so every later sample failed and
+// it was never suspended. CloudNativePG's "Not enough disk space" beside the
+// record keeps the run counting.
+func TestAFullDatabaseThatCannotStartIsSuspendedWithoutASample(t *testing.T) {
+	tests := []struct {
+		name string
+		db   func() *appv1alpha1.Database
+	}{
+		{"autoscaling off", func() *appv1alpha1.Database { return runningDatabase("free", 1) }},
+		{"autoscaling inside its wait", func() *appv1alpha1.Database {
+			db := runningDatabase("basic-256mb", 1)
+			db.Spec.DiskAutoscaling = true
+			db.Annotations = map[string]string{appv1alpha1.AnnotationStorageIncreasedAt: "2026-11-30T11:00:00Z"}
+			return db
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newStorageFullFixture(t, tt.db())
+			if got := f.apply(0); got.Annotations[appv1alpha1.AnnotationStorageFullSince] != "2026-11-30T12:00:00Z" {
+				t.Fatalf("first full sample: record=%v, want the run's start recorded", storageFullRecord(got))
+			}
+			// PostgreSQL crashed full, and its volume's series went with it.
+			f.clusterPhase(cnpgPhaseNotEnoughDiskSpace)
+			f.sampleErr = fmt.Errorf("no complete PVC usage sample")
+
+			down := f.apply(4 * time.Minute)
+			if down.Spec.Suspended || down.Annotations[appv1alpha1.AnnotationStorageFullSince] != "2026-11-30T12:00:00Z" {
+				t.Fatalf("down inside the window: suspended=%v record=%v, want the run kept", down.Spec.Suspended, storageFullRecord(down))
+			}
+			if f.requeue != databaseDiskAutoscaleInterval {
+				t.Fatalf("requeue = %s, want a full database's %s", f.requeue, databaseDiskAutoscaleInterval)
+			}
+			suspended := f.apply(storageFullConfirm)
+			want := map[string]string{
+				appv1alpha1.AnnotationStorageFullSuspended: "2026-11-30T12:05:00Z",
+				appv1alpha1.AnnotationStorageFullGB:        "1",
+			}
+			if !suspended.Spec.Suspended || fmt.Sprint(storageFullRecord(suspended)) != fmt.Sprint(want) {
+				t.Fatalf("down for the confirmation window: suspended=%v record=%v, want suspended with %v",
+					suspended.Spec.Suspended, storageFullRecord(suspended), want)
+			}
+			events := f.events()
+			if len(events) != 1 || !strings.Contains(events[0], "Warning StorageFullSuspended") ||
+				!strings.Contains(events[0], "PostgreSQL could not start without WAL space on 1 GB for 5m0s") {
+				t.Fatalf("events = %q, want one StorageFullSuspended warning naming the WAL space", events)
+			}
+		})
+	}
+}
+
+// A database resumed while its PostgreSQL still cannot start, and still with
+// no sample, is suspended again once the resume's window ends, as a sampled
+// one is.
+func TestAResumedDatabaseThatCannotStartIsSuspendedAgainWithoutASample(t *testing.T) {
+	f := newStorageFullFixture(t, runningDatabase("free", 1))
+	f.apply(0)
+	f.clusterPhase(cnpgPhaseNotEnoughDiskSpace)
+	f.sampleErr = fmt.Errorf("no complete PVC usage sample")
+	f.apply(storageFullConfirm)
+	f.update(func(db *appv1alpha1.Database) { db.Spec.Suspended = false })
+
+	resumedAt := storageFullConfirm + time.Minute
+	resumed := f.apply(resumedAt)
+	want := map[string]string{
+		appv1alpha1.AnnotationStorageFullResumed: "2026-11-30T12:06:00Z",
+		appv1alpha1.AnnotationStorageFullGB:      "1",
+		appv1alpha1.AnnotationStorageFullSince:   "2026-11-30T12:06:00Z",
+	}
+	if resumed.Spec.Suspended || fmt.Sprint(storageFullRecord(resumed)) != fmt.Sprint(want) {
+		t.Fatalf("after the resume: suspended=%v record=%v, want %v", resumed.Spec.Suspended, storageFullRecord(resumed), want)
+	}
+	if got := f.apply(resumedAt + storageFullResumeGrace - time.Second); got.Spec.Suspended {
+		t.Fatal("suspended again inside the grace window")
+	}
+	if again := f.apply(resumedAt + storageFullResumeGrace); !again.Spec.Suspended ||
+		again.Annotations[appv1alpha1.AnnotationStorageFullSuspended] != "2026-11-30T12:36:00Z" {
+		t.Fatalf("still down after the grace window: suspended=%v record=%v, want suspended again",
+			again.Spec.Suspended, storageFullRecord(again))
 	}
 }
 
