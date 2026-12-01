@@ -194,6 +194,63 @@ func (r *DatabaseReconciler) databaseStorageIntent(
 	return effectiveGB, ctrl.Result{}, false, nil
 }
 
+// raiseVolumeBounds raises the filesystem bound of every bounded claim of the
+// Database, the primary Cluster's and each read replica's, to storageGB
+// before the Cluster asks CloudNativePG for that size (w6/m729). CNPG then
+// grows each claim, and the node grows the mounted filesystem to the bound it
+// finds already raised; with the Secret behind, the node would refuse and
+// retry until DatastoreVolumeKeyReconciler caught up. It reads nothing while
+// the live Cluster already asks for storageGB.
+func (r *DatabaseReconciler) raiseVolumeBounds(ctx context.Context, db *appv1alpha1.Database, cluster *unstructured.Unstructured, storageGB int32) error {
+	if storageGB <= cnpgStorageGB(cluster) {
+		return nil
+	}
+	clusters := map[string]bool{db.Name: true}
+	for _, replica := range db.Spec.ReadReplicas {
+		clusters[appv1alpha1.ReadReplicaClusterName(db.Name, replica.Name)] = true
+	}
+	var claims corev1.PersistentVolumeClaimList
+	if err := r.List(ctx, &claims, client.InNamespace(db.Namespace),
+		client.MatchingLabels{appv1alpha1.LabelComponent: componentDatabase}); err != nil {
+		return fmt.Errorf("list the database's volumes: %w", err)
+	}
+	for i := range claims.Items {
+		pvc := &claims.Items[i]
+		if !clusters[pvc.Labels[cnpgClusterLabel]] || !pvc.DeletionTimestamp.IsZero() {
+			continue
+		}
+		bounded, err := boundedClaim(ctx, r.Client, pvc)
+		if err != nil {
+			return err
+		}
+		if !bounded {
+			continue
+		}
+		if err := ensureDatastoreVolumeKey(ctx, r.secretClient(), pvc, storageGB); err != nil {
+			return fmt.Errorf("raise volume %s to %d GB: %w", pvc.Name, storageGB, err)
+		}
+	}
+	return nil
+}
+
+// clusterStorageClass is the class a Cluster's next claims take: a new
+// Cluster takes the Postgres class. An existing Cluster on another class
+// keeps it while the Postgres class is a separate one (w6/m729): its live
+// volumes are whole-volume, about 10 GB whatever the database's size, and a
+// standby or read replica bounded at that size could not hold a copy of a
+// primary already past it. w4/m714 t005 moves such a database's volumes onto
+// the Postgres class, one switchover each. Without a separate Postgres class
+// a changed class reaches existing Clusters' new claims, as w4/m714 needed.
+func clusterStorageClass(live *unstructured.Unstructured, postgres, datastore string) string {
+	if postgres == datastore || live.GetResourceVersion() == "" {
+		return postgres
+	}
+	if class, _, _ := unstructured.NestedString(live.Object, "spec", "storage", "storageClass"); class != "" {
+		return class
+	}
+	return postgres
+}
+
 // clusterParams bundles the inputs the CNPG Cluster projection needs beyond the
 // plan — kept as a struct so the growing set (backup, recovery, users, HA) stays
 // readable and the projection remains a pure, unit-testable function.
@@ -202,7 +259,8 @@ type clusterParams struct {
 	name      string
 	plan      tiers.PostgresTier
 	storageGB int32
-	// storageClass is DatabaseReconciler.StorageClass (datastoreStorageClass).
+	// storageClass is the class the Cluster's new claims take
+	// (postgresStorageClass, then clusterStorageClass).
 	storageClass string
 	version      string
 	// runningVersion is the major the Database recorded the cluster runs
@@ -544,11 +602,11 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 		"instances": instances,
 		"storage": map[string]any{
 			"size": fmt.Sprintf("%dGi", p.storageGB),
-			// An existing Cluster takes a changed class too: CloudNativePG
-			// 1.30 builds a claim's class only when it creates the claim and
-			// reconciles only the size of existing ones, so a new standby,
-			// replacement or replica lands on it and every live volume stays
-			// where it is (w4/m714).
+			// CloudNativePG 1.30 builds a claim's class only when it creates
+			// the claim and reconciles only the size of existing ones, so a
+			// changed class reaches a new standby, replacement or replica
+			// and every live volume stays where it is (w4/m714). Which
+			// existing Clusters take one is clusterStorageClass's rule.
 			"storageClass": datastoreStorageClass(p.storageClass),
 		},
 		"resources": map[string]any{
@@ -929,11 +987,17 @@ type DatabaseReconciler struct {
 	// which is correct for a single-namespace deployment: the Database is
 	// already beside the originals.
 	BackupSourceNamespace string
-	// StorageClass is the class every instance's volume claims
-	// (BEX_DATASTORE_STORAGE_CLASS; empty is datastoreStorageClass's default).
-	// Production names the LUKS class, whose passphrases
-	// DatastoreVolumeKeyReconciler mints (w4/m714).
+	// StorageClass is BEX_DATASTORE_STORAGE_CLASS (empty is
+	// datastoreStorageClass's default): production's whole-volume LUKS class,
+	// whose passphrases DatastoreVolumeKeyReconciler mints (w4/m714). A
+	// Cluster made on it keeps it while PostgresStorageClass names another
+	// (clusterStorageClass).
 	StorageClass string
+	// PostgresStorageClass is BEX_POSTGRES_STORAGE_CLASS, the class a new
+	// Cluster's instances claim (postgresStorageClass; empty is StorageClass).
+	// Production names the bounded LUKS class, so a database's filesystem is
+	// its storage size (w6/m729).
+	PostgresStorageClass string
 	// SecretClient reads and writes this Database's derived Secrets. It must be
 	// an UNCACHED client — see KeyValueReconciler.SecretClient for why the
 	// manager's Secret informer cannot simply be widened. Nil falls back to the
@@ -1070,6 +1134,9 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if done || err != nil {
 		return result, err
 	}
+	if err := r.raiseVolumeBounds(ctx, &db, cluster, storageGB); err != nil {
+		return r.dbFail(ctx, &db, appv1alpha1.ReasonClusterFailed, err)
+	}
 	noteReservedRoles(&db, owner)
 	publicNames := databaseServerAltDNSNames(&db, r.DBDomain)
 	publicTLS := r.preparePublicTLS(ctx, &db, cluster, publicNames)
@@ -1078,7 +1145,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		serverTLSSecret, serverCASecret = databasePublicTLSName(&db), databasePublicCAName(&db)
 	}
 	preloadHeld, err := r.reconcileCluster(ctx, &db, cluster, clusterParams{
-		name: db.Name, plan: plan, storageGB: storageGB, storageClass: r.StorageClass,
+		name: db.Name, plan: plan, storageGB: storageGB, storageClass: postgresStorageClass(r.PostgresStorageClass, r.StorageClass),
 		version: db.Spec.Version, runningVersion: db.Status.CurrentVersion, dbname: dbname, owner: owner, store: backups.store, namespace: db.Namespace,
 		backupServerName: backups.targetServerName,
 		recovery:         db.Spec.Recovery, users: db.Spec.Users,
@@ -1229,6 +1296,7 @@ func (r *DatabaseReconciler) prepareBackups(ctx context.Context, db *appv1alpha1
 func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alpha1.Database, cluster *unstructured.Unstructured, params clusterParams) (preloadHeld bool, err error) {
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, cluster, func() error {
 		params.creating = cluster.GetResourceVersion() == ""
+		params.storageClass = clusterStorageClass(cluster, datastoreStorageClass(params.storageClass), datastoreStorageClass(r.StorageClass))
 		params.currentImage, _, _ = unstructured.NestedString(cluster.Object, "spec", "imageName")
 		params.dataVersion = clusterDataMajor(cluster)
 		params.holdLogicalWorkers = holdsRecoveredSubscriptions(db, cluster, params.creating)

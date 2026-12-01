@@ -858,6 +858,24 @@ if yq -e '
   echo "FAIL: default/local operator config must not set BEX_DATASTORE_STORAGE_CLASS (the CAPD mock and dev-N have no hcloud LUKS class)" >&2
   fail=1
 fi
+# w6/m729: a new Postgres's filesystem is its storage size, as on Render. The
+# operator names BEX_POSTGRES_STORAGE_CLASS on every new Cluster and writes
+# each claim's bound into "<pvc>-luks"; the class must be the bounded LUKS
+# class whose shape is pinned above.
+prod_postgres_class="$(yq -N '
+  select(.kind == "Deployment" and .metadata.name == "bex-controller-manager") |
+  .spec.template.spec.containers[] | select(.name == "manager") |
+  [.env[] | select(.name == "BEX_POSTGRES_STORAGE_CLASS") | .value] | .[0] // ""' \
+  - <<<"$prod_operator_render" | tr -d '\n')"
+[ "$prod_postgres_class" = "$bounded_disk_sc_name" ] \
+  || { echo "FAIL: prod operator BEX_POSTGRES_STORAGE_CLASS is '$prod_postgres_class' (want '$bounded_disk_sc_name' — a Postgres filesystem must stay its storage size, and encrypted)" >&2; fail=1; }
+if yq -e '
+  select(.kind == "Deployment" and .metadata.name == "bex-controller-manager") |
+  .spec.template.spec.containers[] | select(.name == "manager") |
+  .env[] | select(.name == "BEX_POSTGRES_STORAGE_CLASS")' - <<<"$default_operator_render" >/dev/null 2>&1; then
+  echo "FAIL: default/local operator config must not set BEX_POSTGRES_STORAGE_CLASS (the CAPD mock and dev-N have no hcloud bounded class)" >&2
+  fail=1
+fi
 # w2/m245: public Postgres serves Let's Encrypt certificates in production
 # only. Prod must name the HTTP-01 ClusterIssuer the chart installs; the
 # local/default render must not, or a mock cluster orders certificates for

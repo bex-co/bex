@@ -52,11 +52,6 @@ import (
 const (
 	// diskVolumeName is the pod-template volume name for the attached disk.
 	diskVolumeName = "disk"
-	// These non-secret fields carry current logical intent only to the CSI node.
-	// The bounded-ext4 StorageClass opts in; old classes ignore both fields.
-	diskFilesystemModeKey  = "boundedFilesystem"
-	diskFilesystemMode     = "ext4-v1"
-	diskFilesystemBytesKey = "filesystemSizeBytes"
 	// diskSafeToEvictAnnotation keeps the cluster-autoscaler from bin-packing a
 	// disk-bearing pod's node away. Same annotation, same reason as the managed
 	// KeyValue StatefulSet: for a single-instance stateful pod an eviction is
@@ -371,45 +366,16 @@ func (r *AppReconciler) ensureDiskPassphrase(ctx context.Context, app *appv1alph
 // syncDiskFilesystemIntent authorizes only a request admitted by the PVC API.
 // App spec/status can name a grow refused by quota or the StorageClass, and the
 // expander mutates its in-memory PVC even when its patch fails. Neither is
-// proof that the node may enlarge the filesystem.
+// proof that the node may enlarge the filesystem. The bound is the high-water
+// mark of admitted requests (raiseFilesystemBound), so a stale reconcile never
+// lowers it.
 func (r *AppReconciler) syncDiskFilesystemIntent(ctx context.Context, app *appv1alpha1.App, admittedGB int32) error {
 	secrets := r.uncachedSecretClient()
 	secret := &corev1.Secret{}
 	if err := secrets.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: diskLUKSSecretName(app.Name)}, secret); err != nil {
 		return err
 	}
-	return updateDiskFilesystemIntent(ctx, secrets, secret, admittedGB)
-}
-
-// updateDiskFilesystemIntent preserves the passphrase and the high-water bound
-// of previously admitted requests, including across stale reconciles.
-func updateDiskFilesystemIntent(ctx context.Context, secrets client.Client, secret *corev1.Secret, admittedGB int32) error {
-	currentMode := string(secret.Data[diskFilesystemModeKey])
-	if currentMode != "" && currentMode != diskFilesystemMode {
-		return fmt.Errorf("unsupported disk filesystem mode %q", currentMode)
-	}
-	if admittedGB < 1 || admittedGB > 10000 {
-		return fmt.Errorf("invalid admitted disk filesystem capacity")
-	}
-	desired := int64(admittedGB) << 30
-	current := int64(0)
-	if raw := string(secret.Data[diskFilesystemBytesKey]); raw != "" {
-		value, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || value < 1<<30 || value > 10000<<30 || value%(1<<30) != 0 {
-			return fmt.Errorf("invalid existing disk filesystem capacity")
-		}
-		current = value
-	}
-	desired = max(desired, current)
-	if currentMode == diskFilesystemMode && current == desired {
-		return nil
-	}
-	if secret.Data == nil {
-		secret.Data = map[string][]byte{}
-	}
-	secret.Data[diskFilesystemModeKey] = []byte(diskFilesystemMode)
-	secret.Data[diskFilesystemBytesKey] = []byte(strconv.FormatInt(desired, 10))
-	return secrets.Update(ctx, secret)
+	return raiseFilesystemBound(ctx, secrets, secret, admittedGB)
 }
 
 func (r *AppReconciler) createDiskPVC(ctx context.Context, app *appv1alpha1.App) error {

@@ -23,7 +23,9 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -44,6 +46,9 @@ func volumeKeyScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := storagev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
 	if err := appv1alpha1.AddToScheme(scheme); err != nil {
@@ -343,9 +348,11 @@ func TestEveryProjectedClaimOpensTheKeyGate(t *testing.T) {
 	// spec exactly as the replica copier and CNPG read it.
 	projectCluster := func(t *testing.T, db *appv1alpha1.Database, p clusterParams) map[string]any {
 		t.Helper()
-		p.storageClass = testLUKSClass
+		// Production's shape (w6/m729): new Clusters on the bounded
+		// Postgres class, Key Value on the whole-volume datastore class.
+		p.storageClass = testBoundedClass
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db).Build()
-		r := &DatabaseReconciler{Client: cl, Scheme: scheme}
+		r := &DatabaseReconciler{Client: cl, Scheme: scheme, StorageClass: testLUKSClass, PostgresStorageClass: testBoundedClass}
 		cluster := &unstructured.Unstructured{}
 		cluster.SetGroupVersionKind(cnpgClusterGVK)
 		cluster.SetName(db.Name)
@@ -382,6 +389,9 @@ func TestEveryProjectedClaimOpensTheKeyGate(t *testing.T) {
 		labels     map[string]string
 		class      string
 		secretName string
+		// size is the claim's request: the Cluster's storage size CNPG
+		// copies into it, or the claim template's.
+		size string
 	}
 	var cells []gateCell
 
@@ -393,8 +403,9 @@ func TestEveryProjectedClaimOpensTheKeyGate(t *testing.T) {
 		spec := projectCluster(t, db, clusterParams{name: db.Name, plan: plan, storageGB: gb,
 			dbname: "app", owner: "app", namespace: db.Namespace})
 		class, _, _ := unstructured.NestedString(spec, "storage", "storageClass")
+		size, _, _ := unstructured.NestedString(spec, "storage", "size")
 		cells = append(cells, gateCell{name: "postgres primary", claim: db.Name + "-1",
-			labels: claimLabels(t, spec, db.Name), class: class, secretName: volumeLUKSSecretName(db.Name + "-1")})
+			labels: claimLabels(t, spec, db.Name), class: class, secretName: volumeLUKSSecretName(db.Name + "-1"), size: size})
 
 		// A read replica: copied from the live primary spec, exactly as
 		// reconcileReadReplicas copies it — including the labels the key
@@ -402,9 +413,10 @@ func TestEveryProjectedClaimOpensTheKeyGate(t *testing.T) {
 		replica := readReplicaClusterSpec(db, "r1", spec, nil)
 		replicaName := appv1alpha1.ReadReplicaClusterName(db.Name, "r1")
 		replicaClass, _, _ := unstructured.NestedString(replica, "storage", "storageClass")
+		replicaSize, _, _ := unstructured.NestedString(replica, "storage", "size")
 		cells = append(cells, gateCell{name: "postgres read replica", claim: replicaName + "-1",
 			labels: claimLabels(t, replica, replicaName), class: replicaClass,
-			secretName: volumeLUKSSecretName(replicaName + "-1")})
+			secretName: volumeLUKSSecretName(replicaName + "-1"), size: replicaSize})
 	}
 
 	// A restore to a new database: the recovered Cluster is a fresh
@@ -417,8 +429,9 @@ func TestEveryProjectedClaimOpensTheKeyGate(t *testing.T) {
 		spec := projectCluster(t, db, clusterParams{name: db.Name, plan: plan, storageGB: gb,
 			dbname: "app", owner: "app", namespace: db.Namespace, store: &testStore, recovery: db.Spec.Recovery})
 		class, _, _ := unstructured.NestedString(spec, "storage", "storageClass")
+		size, _, _ := unstructured.NestedString(spec, "storage", "size")
 		cells = append(cells, gateCell{name: "postgres restore", claim: db.Name + "-1",
-			labels: claimLabels(t, spec, db.Name), class: class, secretName: volumeLUKSSecretName(db.Name + "-1")})
+			labels: claimLabels(t, spec, db.Name), class: class, secretName: volumeLUKSSecretName(db.Name + "-1"), size: size})
 	}
 
 	// A new Key Value: the claim template the StatefulSet is created with.
@@ -445,26 +458,28 @@ func TestEveryProjectedClaimOpensTheKeyGate(t *testing.T) {
 		if template.Spec.StorageClassName != nil {
 			class = *template.Spec.StorageClassName
 		}
+		size := template.Spec.Resources.Requests[corev1.ResourceStorage]
 		cells = append(cells, gateCell{name: "keyvalue", claim: keyValuePVCName(kv.Name),
-			labels: template.Labels, class: class, secretName: volumeLUKSSecretName(keyValuePVCName(kv.Name))})
+			labels: template.Labels, class: class, secretName: volumeLUKSSecretName(keyValuePVCName(kv.Name)), size: size.String()})
 	}
 
 	if len(cells) != 4 {
 		t.Fatalf("gate matrix covers %d projections, want 4 — a new cluster kind must extend this table", len(cells))
 	}
-	real := fake.NewClientBuilder().WithScheme(volumeKeyScheme(t)).Build()
-	gate := &DatastoreVolumeKeyReconciler{Client: real, SecretClient: real, StorageClass: testLUKSClass}
+	real := fake.NewClientBuilder().WithScheme(volumeKeyScheme(t)).WithObjects(boundedStorageClass(), wholeVolumeStorageClass()).Build()
+	gate := &DatastoreVolumeKeyReconciler{Client: real, SecretClient: real, StorageClass: testLUKSClass, PostgresStorageClass: testBoundedClass}
 	seen := map[string]bool{}
 	ran := 0
 	for _, cell := range cells {
 		pvc := &corev1.PersistentVolumeClaim{
 			ObjectMeta: metav1.ObjectMeta{Name: cell.claim, Namespace: volumeKeyNS,
 				UID: types.UID("uid-gate-" + cell.claim), Labels: cell.labels},
-			Spec: corev1.PersistentVolumeClaimSpec{StorageClassName: &cell.class},
+			Spec: corev1.PersistentVolumeClaimSpec{StorageClassName: &cell.class,
+				Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(cell.size)}}},
 		}
 		if !gate.encrypts(pvc) {
-			t.Fatalf("%s: the gate refuses claim %s (class %q labels %v) the projection makes on %q",
-				cell.name, cell.claim, cell.class, cell.labels, testLUKSClass)
+			t.Fatalf("%s: the gate refuses claim %s (class %q labels %v) the projection makes",
+				cell.name, cell.claim, cell.class, cell.labels)
 		}
 		if cell.secretName != volumeLUKSSecretName(cell.claim) {
 			t.Fatalf("%s: Secret %q does not resolve from claim %q the way the CSI class templates it",
@@ -488,6 +503,20 @@ func TestEveryProjectedClaimOpensTheKeyGate(t *testing.T) {
 			t.Fatalf("%s shares a passphrase with another projection", cell.name)
 		}
 		seen[passphrase] = true
+		// A Postgres claim lands on the bounded class with its request as
+		// its bound; Key Value stays whole-volume, with none.
+		wantBound := int64(0)
+		if cell.name != "keyvalue" {
+			if cell.class != testBoundedClass {
+				t.Fatalf("%s: claim on %q, want the Postgres class %q", cell.name, cell.class, testBoundedClass)
+			}
+			wantBound = pvc.Spec.Resources.Requests.Storage().Value()
+		} else if cell.class != testLUKSClass {
+			t.Fatalf("keyvalue: claim on %q, want the whole-volume class %q", cell.class, testLUKSClass)
+		}
+		if got := boundBytes(t, secret); got != wantBound {
+			t.Fatalf("%s: bound = %d bytes, want %d", cell.name, got, wantBound)
+		}
 		ran++
 	}
 	if ran != len(cells) {

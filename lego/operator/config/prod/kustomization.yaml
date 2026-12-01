@@ -134,14 +134,13 @@ patches:
         value:
           name: BEX_DISK_STORAGE_CLASS
           value: hcloud-volumes-luks-bounded
-      # w4/m714: Postgres and Key Value volumes are LUKS-encrypted at rest,
-      # as Render's are, on the disk class's whole-volume variant (a
-      # datastore's filesystem keeps the provider volume's full size, as on
-      # hcloud-volumes). The operator mints each claim's "<pvc>-luks"
-      # passphrase (DatastoreVolumeKeyReconciler). New instances, and new
-      # standbys, replacements and read replicas of existing Clusters, land
-      # on it; a live claim's class is immutable, so volumes made before
-      # this stay on hcloud-volumes until they are moved. Prod-only like
+      # w4/m714: Key Value volumes, and Postgres Clusters made before w6/m729,
+      # are LUKS-encrypted at rest, as Render's are, on the disk class's
+      # whole-volume variant (the filesystem keeps the provider volume's full
+      # size, as on hcloud-volumes). The operator mints each claim's
+      # "<pvc>-luks" passphrase (DatastoreVolumeKeyReconciler). A live claim's
+      # class is immutable, so volumes made before this stay on
+      # hcloud-volumes until they are moved. Prod-only like
       # BEX_DISK_STORAGE_CLASS: the class exists only with the hcloud CSI
       # driver. Rollback: remove this; new claims return to hcloud-volumes and
       # encrypted ones keep their Secrets.
@@ -150,6 +149,20 @@ patches:
         value:
           name: BEX_DATASTORE_STORAGE_CLASS
           value: hcloud-volumes-luks
+      # w6/m729: a new Postgres Cluster's instances (primary, HA standby,
+      # read replicas, restores, replacements) claim the disks' bounded LUKS
+      # class, so a 1 GB or 5 GB database's filesystem is its storage size,
+      # not Hetzner's 10 GB minimum volume, as on Render. The operator writes
+      # each claim's bound into its "<pvc>-luks" Secret with the passphrase
+      # and raises it before a grow. A Cluster made before this keeps the
+      # whole-volume class above for every new instance (clusterStorageClass)
+      # until w4/m714 t005 moves it. Rollback: remove this; new Clusters
+      # return to BEX_DATASTORE_STORAGE_CLASS and bounded ones stay bounded.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_POSTGRES_STORAGE_CLASS
+          value: hcloud-volumes-luks-bounded
       # w2/m245: every public Database gets a Let's Encrypt certificate for
       # its <dpg-id>.db.bex.co names (HTTP-01 through Traefik on :80), served
       # by CNPG, so the copied external URL connects from a stock client with

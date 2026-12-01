@@ -696,22 +696,28 @@ func backupHelperImage(c client.Client) string {
 }
 
 func setupDatastoreReconcilers(mgr ctrl.Manager, uncachedClient client.Client, appsNamespace string) {
-	// Postgres and Key Value volumes claim this class (w4/m714). Production
-	// names the LUKS class; unset keeps hcloud-volumes, which dev-N aliases
-	// onto local-path.
+	// Key Value volumes claim this class (w4/m714), and Postgres ones when
+	// BEX_POSTGRES_STORAGE_CLASS is unset. Production names the whole-volume
+	// LUKS class; unset keeps hcloud-volumes, which dev-N aliases onto
+	// local-path.
 	datastoreStorageClass := os.Getenv("BEX_DATASTORE_STORAGE_CLASS")
+	// New Postgres Clusters claim this class (w6/m729). Production names the
+	// bounded LUKS class, so a database's filesystem is its storage size.
+	postgresStorageClass := os.Getenv("BEX_POSTGRES_STORAGE_CLASS")
 	if err := (&controller.DatastoreVolumeKeyReconciler{
-		Client:       mgr.GetClient(),
-		SecretClient: uncachedClient,
-		StorageClass: datastoreStorageClass,
+		Client:               mgr.GetClient(),
+		SecretClient:         uncachedClient,
+		StorageClass:         datastoreStorageClass,
+		PostgresStorageClass: postgresStorageClass,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "datastorevolumekey")
 		os.Exit(1)
 	}
 	databaseReconciler := &controller.DatabaseReconciler{
-		Client:       mgr.GetClient(),
-		Scheme:       mgr.GetScheme(),
-		StorageClass: datastoreStorageClass,
+		Client:               mgr.GetClient(),
+		Scheme:               mgr.GetScheme(),
+		StorageClass:         datastoreStorageClass,
+		PostgresStorageClass: postgresStorageClass,
 		// Datastore Secrets live beside their CR in the workspace's own
 		// namespace (ADR043 D8), which the manager's single-namespace Secret
 		// informer does not cover — see the field's doc.

@@ -1,7 +1,11 @@
-# Service disks with a requested-size ext4 boundary inside the existing LUKS
-# device. The reviewed bex hcloud-CSI derivative must be running on every node
-# and controller before BEX_DISK_STORAGE_CLASS selects this class (w8/m144).
-# Existing claims keep hcloud-volumes-luks; StorageClass/CSI handles are immutable.
+# Service disks and managed Postgres volumes with a requested-size ext4
+# boundary inside the existing LUKS device. The reviewed bex hcloud-CSI
+# derivative must be running on every node and controller before
+# BEX_DISK_STORAGE_CLASS (w8/m144) or BEX_POSTGRES_STORAGE_CLASS (w6/m729)
+# selects this class. The operator writes each claim's bound
+# (filesystemSizeBytes) into its ${pvc.name}-luks Secret beside the
+# passphrase. Existing claims keep hcloud-volumes-luks; StorageClass/CSI
+# handles are immutable.
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:

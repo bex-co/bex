@@ -1,15 +1,15 @@
 # w6 · m729 — A 1 GB or 5 GB Postgres holds no more than its storage size, as on Render
 
-**Worker:** worker6 **Goal:** a managed Postgres's filesystem is the storage size it was sold (`diskSizeGB`), not the Hetzner volume under it, so a Free 1 GB database fills at 1 GB and a 5 GB one at 5 GB, and disk autoscaling and the storage reads measure against that size. **Status:** todo
+**Worker:** worker6 **Goal:** a managed Postgres's filesystem is the storage size it was sold (`diskSizeGB`), not the Hetzner volume under it, so a Free 1 GB database fills at 1 GB and a 5 GB one at 5 GB, and disk autoscaling and the storage reads measure against that size. **Status:** todo (t001–t004 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Record Render's rule and amend ADR009 and ADR082](t001.md) | 30m | — |
-| t002 | [New Postgres volumes get the bounded class and their filesystem size](t002.md) | 1h30m | t001 |
-| t003 | [A storage increase raises the bound first; autoscaling measures the database's size](t003.md) | 45m | t002 |
-| t004 | [Existing Postgres volumes ride w4/m714 t005 onto the bounded class](t004.md) | 30m | t002 |
+| t001 | [Record Render's rule and amend ADR009 and ADR082](done/t001.md) — **DONE** | 30m | — |
+| t002 | [New Postgres volumes get the bounded class and their filesystem size](done/t002.md) — **DONE** | 1h30m | t001 |
+| t003 | [A storage increase raises the bound first; autoscaling measures the database's size](done/t003.md) — **DONE** | 45m | t002 |
+| t004 | [Existing Postgres volumes ride w4/m714 t005 onto the bounded class](done/t004.md) — **DONE** | 30m | t002 |
 | t005 | [Production check in a disposable QA workspace](t005.md) | 45m | t003, t004 |
 | t006 | [Render parity](t006.md) | 30m | t005 |
 | t007 | [Simplify](t007.md) | 20m | t006 |

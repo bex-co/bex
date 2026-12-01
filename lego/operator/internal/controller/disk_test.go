@@ -410,8 +410,8 @@ func TestDiskFilesystemIntentGrowsWithoutRotatingPassphrase(t *testing.T) {
 		t.Fatal(err)
 	}
 	passphrase := initial.StringData[luksPassphraseKey]
-	if string(initial.Data[diskFilesystemBytesKey]) != "1073741824" {
-		t.Fatalf("initial capacity=%q", initial.Data[diskFilesystemBytesKey])
+	if string(initial.Data[filesystemBytesKey]) != "1073741824" {
+		t.Fatalf("initial capacity=%q", initial.Data[filesystemBytesKey])
 	}
 	// Admission has accepted a 5Gi request; node intent may now rise to it.
 	if err := r.syncDiskFilesystemIntent(ctx, app, 5); err != nil {
@@ -421,7 +421,7 @@ func TestDiskFilesystemIntentGrowsWithoutRotatingPassphrase(t *testing.T) {
 	if err := cl.Get(ctx, key, grown); err != nil {
 		t.Fatal(err)
 	}
-	if string(grown.Data[diskFilesystemBytesKey]) != "5368709120" || grown.StringData[luksPassphraseKey] != passphrase {
+	if string(grown.Data[filesystemBytesKey]) != "5368709120" || grown.StringData[luksPassphraseKey] != passphrase {
 		t.Fatal("grow failed to retain passphrase and raise logical capacity")
 	}
 	// A stale admitted-PVC read cannot lower a previously accepted bound.
@@ -432,7 +432,7 @@ func TestDiskFilesystemIntentGrowsWithoutRotatingPassphrase(t *testing.T) {
 	if err := cl.Get(ctx, key, after); err != nil {
 		t.Fatal(err)
 	}
-	if string(after.Data[diskFilesystemBytesKey]) != "5368709120" || after.ResourceVersion != grown.ResourceVersion {
+	if string(after.Data[filesystemBytesKey]) != "5368709120" || after.ResourceVersion != grown.ResourceVersion {
 		t.Fatal("stale reconcile lowered or rewrote converged intent")
 	}
 }
@@ -518,7 +518,7 @@ func TestDiskFilesystemIntentUsesOnlyAdmittedPVCGrowth(t *testing.T) {
 					return c.Patch(ctx, obj, patch, opts...)
 				},
 				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-					if secret, ok := obj.(*corev1.Secret); ok && string(secret.Data[diskFilesystemBytesKey]) == "5368709120" && !admittedGrow {
+					if secret, ok := obj.(*corev1.Secret); ok && string(secret.Data[filesystemBytesKey]) == "5368709120" && !admittedGrow {
 						t.Fatal("authorized node growth before PVC admission")
 					}
 					return c.Update(ctx, obj, opts...)
@@ -568,7 +568,7 @@ func TestDiskFilesystemIntentUsesOnlyAdmittedPVCGrowth(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantBytes := fmt.Sprint(int64(tc.wantGB) << 30)
-			if got := string(secret.Data[diskFilesystemBytesKey]); got != wantBytes {
+			if got := string(secret.Data[filesystemBytesKey]); got != wantBytes {
 				t.Fatalf("subsequent remount authorized %s bytes, want admitted %s", got, wantBytes)
 			}
 		})
@@ -614,7 +614,7 @@ func TestDiskCreateRefusedByQuotaPublishesNoFilesystemIntent(t *testing.T) {
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: diskLUKSSecretName(app.Name)}, secret); err != nil {
 		t.Fatal(err)
 	}
-	if len(secret.Data[diskFilesystemBytesKey]) != 0 || len(secret.Data[diskFilesystemModeKey]) != 0 {
+	if len(secret.Data[filesystemBytesKey]) != 0 || len(secret.Data[filesystemModeKey]) != 0 {
 		t.Fatal("unadmitted disk create authorized a node filesystem")
 	}
 }

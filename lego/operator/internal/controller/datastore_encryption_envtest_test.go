@@ -120,6 +120,108 @@ var _ = Describe("Datastore volume encryption", func() {
 		Expect(storageClassOf(cluster)).To(Equal(luks))
 	})
 
+	// w6/m729: with production's separate Postgres class, a new database's
+	// Clusters (its primary and HA standby, each read replica's) claim the
+	// bounded class, and a Cluster made on the whole-volume class keeps it,
+	// so a pre-pin database never mixes a bounded instance into its ~10 GB
+	// ones.
+	It("puts a new Database on the bounded Postgres class and keeps an existing Cluster's", func(ctx SpecContext) {
+		withPostgresClass := func() *DatabaseReconciler {
+			return &DatabaseReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), StorageClass: luks, PostgresStorageClass: testBoundedClass}
+		}
+		project := func(name string, r *DatabaseReconciler) (*unstructured.Unstructured, *unstructured.Unstructured) {
+			db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Finalizers: []string{dbFinalizer}},
+				Spec: appv1alpha1.DatabaseSpec{Name: name, Plan: "1c-2g", StorageGB: 10, HighAvailability: true,
+					ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}}}}
+			Expect(k8sClient.Create(ctx, db)).To(Succeed())
+			key := client.ObjectKeyFromObject(db)
+			cluster := &unstructured.Unstructured{}
+			cluster.SetGroupVersionKind(cnpgClusterGVK)
+			replica := &unstructured.Unstructured{}
+			replica.SetGroupVersionKind(cnpgClusterGVK)
+			DeferCleanup(func(ctx SpecContext) {
+				_ = k8sClient.Delete(ctx, replica)
+				_ = k8sClient.Delete(ctx, cluster)
+				if err := k8sClient.Get(ctx, key, db); err == nil {
+					db.Finalizers = nil
+					Expect(k8sClient.Update(ctx, db)).To(Succeed())
+					Expect(k8sClient.Delete(ctx, db)).To(Succeed())
+				}
+			})
+			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, key, cluster)).To(Succeed())
+			Expect(unstructured.SetNestedField(cluster.Object, int64(1), "status", "readyInstances")).To(Succeed())
+			Expect(unstructured.SetNestedField(cluster.Object, int64(18), "status", "pgDataImageInfo", "majorVersion")).To(Succeed())
+			Expect(k8sClient.Status().Update(ctx, cluster)).To(Succeed())
+			return cluster, replica
+		}
+		reconcileAgain := func(r *DatabaseReconciler, cluster, replica *unstructured.Unstructured) {
+			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster)).To(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: "default",
+				Name: appv1alpha1.ReadReplicaClusterName(cluster.GetName(), "a")}, replica)).To(Succeed())
+		}
+
+		cluster, replica := project("dpg-bounded-new", withPostgresClass())
+		reconcileAgain(withPostgresClass(), cluster, replica)
+		Expect(storageClassOf(cluster)).To(Equal(testBoundedClass), "a new database's primary Cluster")
+		Expect(storageClassOf(replica)).To(Equal(testBoundedClass), "a new database's read replica")
+
+		prePin := &DatabaseReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), StorageClass: luks}
+		cluster, replica = project("dpg-bounded-prepin", prePin)
+		reconcileAgain(withPostgresClass(), cluster, replica)
+		Expect(storageClassOf(cluster)).To(Equal(luks), "a pre-pin database's primary Cluster")
+		Expect(storageClassOf(replica)).To(Equal(luks), "a pre-pin database's new read replica")
+	})
+
+	// w6/m729: the API server stores the bound with the passphrase. A claim
+	// CNPG made at a database's size is bounded there, a standby CNPG adds
+	// to a grown database at the grown size, and a Key Value claim, on the
+	// whole-volume class, never.
+	It("stores each bounded claim's size beside its passphrase", func(ctx SpecContext) {
+		bounded := boundedStorageClass()
+		Expect(k8sClient.Create(ctx, bounded)).To(Succeed())
+		DeferCleanup(func(ctx SpecContext) { _ = k8sClient.Delete(ctx, bounded) })
+		r := &DatastoreVolumeKeyReconciler{Client: k8sClient, StorageClass: luks, PostgresStorageClass: testBoundedClass}
+		claim := func(name, class, size string, labels map[string]string) *corev1.PersistentVolumeClaim {
+			pvc := &corev1.PersistentVolumeClaim{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Labels: labels},
+				Spec: corev1.PersistentVolumeClaimSpec{
+					AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+					StorageClassName: new(class),
+					Resources:        corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(size)}},
+				},
+			}
+			Expect(k8sClient.Create(ctx, pvc)).To(Succeed())
+			DeferCleanup(func(ctx SpecContext) {
+				_ = k8sClient.Delete(ctx, pvc)
+				_ = k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: volumeLUKSSecretName(name), Namespace: "default"}})
+			})
+			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(pvc)})
+			Expect(err).NotTo(HaveOccurred())
+			return pvc
+		}
+		stored := func(pvc *corev1.PersistentVolumeClaim) *corev1.Secret {
+			secret := &corev1.Secret{}
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: "default", Name: volumeLUKSSecretName(pvc.Name)}, secret)).To(Succeed())
+			Expect(secret.Data[luksPassphraseKey]).NotTo(BeEmpty())
+			return secret
+		}
+		postgres := map[string]string{cnpgClusterLabel: "dpg-bounded-claims", appv1alpha1.LabelComponent: componentDatabase}
+		primary := claim("dpg-bounded-claims-1", testBoundedClass, "5Gi", postgres)
+		Expect(string(stored(primary).Data[filesystemModeKey])).To(Equal(filesystemMode))
+		Expect(string(stored(primary).Data[filesystemBytesKey])).To(Equal("5368709120"))
+
+		standby := claim("dpg-bounded-claims-2", testBoundedClass, "10Gi", postgres)
+		Expect(string(stored(standby).Data[filesystemBytesKey])).To(Equal("10737418240"), "a standby added after a grow")
+
+		kv := claim(keyValuePVCName("red-bounded"), luks, "1Gi", map[string]string{labelKeyValue: "red-bounded"})
+		Expect(stored(kv).Data).NotTo(HaveKey(filesystemBytesKey))
+		Expect(stored(kv).Data).NotTo(HaveKey(filesystemModeKey))
+	})
+
 	// The API server turns the minted stringData into data: the passphrase a
 	// second pass reads back, and must keep, is the stored one.
 	It("mints a stored passphrase for each CNPG claim and never rewrites it", func(ctx SpecContext) {

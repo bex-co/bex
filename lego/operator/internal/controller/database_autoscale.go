@@ -76,6 +76,20 @@ func (u DatabaseDiskUsage) ratio() float64 {
 	return float64(u.UsedBytes) / float64(u.CapacityBytes)
 }
 
+// within measures the sample against a database of sizeGB (w6/m729): Render
+// grows a database when it is 90% full of its storage, not of the volume
+// under it. A bounded volume's filesystem already is that size, and the
+// kubelet reports a little less once ext4 has its metadata, so its capacity
+// stands. A whole-volume claim made before the bounded class reports
+// Hetzner's 10 GB minimum under a 1 or 5 GB database: the smaller of the two
+// counts.
+func (u DatabaseDiskUsage) within(sizeGB int32) DatabaseDiskUsage {
+	if sizeGB > 0 {
+		u.CapacityBytes = min(u.CapacityBytes, int64(sizeGB)<<30)
+	}
+	return u
+}
+
 // DatabaseDiskUsageReader reads current PVC usage without depending on the
 // optional control-plane store. Production uses Prometheus's already-scraped
 // kubelet_volume_stats series; tests inject a deterministic reader.
@@ -197,6 +211,7 @@ func (r *DatabaseReconciler) applyDiskAutoscaling(ctx context.Context, db *appv1
 	}
 
 	currentGB = max(currentGB, db.Status.AllocatedStorageGB)
+	usage = usage.within(currentGB)
 	now := r.databaseNow()
 	lastResize, _ := time.Parse(time.RFC3339, db.Annotations[annotDiskAutoscaleAt])
 	nextGB, grow := databaseDiskAutoscaleDecision(currentGB, usage, lastResize, now)

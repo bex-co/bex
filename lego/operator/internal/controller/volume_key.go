@@ -23,8 +23,10 @@ import (
 	"encoding/base64"
 	"fmt"
 	"slices"
+	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -55,11 +57,95 @@ const (
 	luksPassphraseKey = "encryption-passphrase"
 	// luksPassphraseBytes is the entropy behind a volume's LUKS passphrase.
 	luksPassphraseBytes = 32
+	// These non-secret fields of the passphrase Secret carry a volume's
+	// filesystem bound to the CSI node (w8/m144): a class whose parameters
+	// carry boundedFilesystem=ext4-v1 formats and grows ext4 to exactly
+	// filesystemBytesKey inside the provider volume, and refuses to mount
+	// without it. Other classes ignore both fields.
+	filesystemModeKey  = "boundedFilesystem"
+	filesystemMode     = "ext4-v1"
+	filesystemBytesKey = "filesystemSizeBytes"
 )
 
-// datastoreStorageClass is the class a Postgres or Key Value volume claims.
+// datastoreStorageClass is the class a Key Value volume claims, and a
+// Postgres one when no class of its own is configured.
 func datastoreStorageClass(configured string) string {
 	return cmp.Or(configured, defaultDatastoreStorageClass)
+}
+
+// postgresStorageClass is the class a new Postgres Cluster's volumes claim
+// (w6/m729): BEX_POSTGRES_STORAGE_CLASS, else the datastore class. Production
+// names the bounded class, so a 1 GB or 5 GB database's filesystem is its
+// size rather than Hetzner's 10 GB minimum volume, as on Render; Key Value is
+// sold by memory and keeps the whole-volume class.
+func postgresStorageClass(postgres, datastore string) string {
+	return cmp.Or(postgres, datastoreStorageClass(datastore))
+}
+
+// boundedClaim reports whether a claim's class bounds its filesystem
+// (filesystemModeKey). A class that does not exist bounds nothing: the claim
+// cannot be provisioned on it either.
+func boundedClaim(ctx context.Context, c client.Client, pvc *corev1.PersistentVolumeClaim) (bool, error) {
+	if pvc.Spec.StorageClassName == nil || *pvc.Spec.StorageClassName == "" {
+		return false, nil
+	}
+	class := &storagev1.StorageClass{}
+	if err := c.Get(ctx, client.ObjectKey{Name: *pvc.Spec.StorageClassName}, class); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	return class.Parameters[filesystemModeKey] == filesystemMode, nil
+}
+
+// filesystemBoundBytes is a size in GB as the bound the CSI node reads.
+func filesystemBoundBytes(sizeGB int32) (int64, error) {
+	if sizeGB < 1 || sizeGB > 10000 {
+		return 0, fmt.Errorf("invalid filesystem capacity %d GB", sizeGB)
+	}
+	return int64(sizeGB) << 30, nil
+}
+
+// setFilesystemBound writes a new Secret's bound, so it is created complete:
+// the CSI node never meets a bounded volume's Secret without its size.
+func setFilesystemBound(secret *corev1.Secret, sizeGB int32) error {
+	bytes, err := filesystemBoundBytes(sizeGB)
+	if err != nil {
+		return err
+	}
+	if secret.Data == nil {
+		secret.Data = map[string][]byte{}
+	}
+	secret.Data[filesystemModeKey] = []byte(filesystemMode)
+	secret.Data[filesystemBytesKey] = []byte(strconv.FormatInt(bytes, 10))
+	return nil
+}
+
+// raiseFilesystemBound raises a passphrase Secret's bound to sizeGB. It
+// preserves the passphrase and never lowers the bound, so a stale reconcile
+// cannot shrink a filesystem the node already grew; an unchanged bound is not
+// written.
+func raiseFilesystemBound(ctx context.Context, secrets client.Client, secret *corev1.Secret, sizeGB int32) error {
+	currentMode := string(secret.Data[filesystemModeKey])
+	if currentMode != "" && currentMode != filesystemMode {
+		return fmt.Errorf("unsupported filesystem mode %q", currentMode)
+	}
+	if _, err := filesystemBoundBytes(sizeGB); err != nil {
+		return err
+	}
+	currentGB := int32(0)
+	if raw := string(secret.Data[filesystemBytesKey]); raw != "" {
+		value, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || value < 1<<30 || value > 10000<<30 || value%(1<<30) != 0 {
+			return fmt.Errorf("invalid existing filesystem capacity")
+		}
+		currentGB = int32(value >> 30)
+	}
+	if currentMode == filesystemMode && currentGB >= sizeGB {
+		return nil
+	}
+	if err := setFilesystemBound(secret, max(sizeGB, currentGB)); err != nil {
+		return err
+	}
+	return secrets.Update(ctx, secret)
 }
 
 // volumeLUKSSecretName is the passphrase Secret the encrypted class's
@@ -74,7 +160,8 @@ func volumeLUKSSecretName(claim string) string {
 // is the only thing that can unlock the volume, so replacing it would lock the
 // tenant out of their own data. One that exists without a passphrase fails
 // closed instead of being repaired, so a volume never mounts on a key nobody
-// chose. own sets a new Secret's owner references.
+// chose. prepare completes a new Secret before it is created: its owner
+// references and, on a bounded class, its filesystem bound.
 //
 // secrets must be an uncached client: the Secret lives in the tenant's own
 // namespace, which the manager's single-namespace Secret informer does not
@@ -84,7 +171,7 @@ func ensureLUKSPassphrase(
 	secrets client.Client,
 	key client.ObjectKey,
 	labels map[string]string,
-	own func(*corev1.Secret) error,
+	prepare func(*corev1.Secret) error,
 ) (*corev1.Secret, error) {
 	secret, err := liveLUKSPassphrase(ctx, secrets, key)
 	if !apierrors.IsNotFound(err) {
@@ -99,7 +186,7 @@ func ensureLUKSPassphrase(
 		Type:       corev1.SecretTypeOpaque,
 		StringData: map[string]string{luksPassphraseKey: base64.RawStdEncoding.EncodeToString(passphrase)},
 	}
-	if err := own(secret); err != nil {
+	if err := prepare(secret); err != nil {
 		return nil, err
 	}
 	switch err := secrets.Create(ctx, secret); {
@@ -135,9 +222,10 @@ func claimOwnerReference(pvc *corev1.PersistentVolumeClaim) metav1.OwnerReferenc
 }
 
 // DatastoreVolumeKeyReconciler mints the passphrase of every Postgres and Key
-// Value claim on the datastore class (w4/m714). It is keyed on the claim
-// because CloudNativePG names an instance's claim "<cluster>-<serial>" and
-// the serial grows when it adds a standby or replaces an instance, so no
+// Value claim on a datastore class (w4/m714), and keeps a bounded Postgres
+// claim's filesystem bound at its admitted request (w6/m729). It is keyed on
+// the claim because CloudNativePG names an instance's claim "<cluster>-<serial>"
+// and the serial grows when it adds a standby or replaces an instance, so no
 // reconcile of the Database can know every name in advance. The kubelet
 // retries a mount whose Secret is missing, and the Secret is written as soon
 // as the claim exists, well before a new volume is provisioned and attached.
@@ -148,9 +236,12 @@ type DatastoreVolumeKeyReconciler struct {
 	SecretClient client.Client
 	// StorageClass is BEX_DATASTORE_STORAGE_CLASS (datastoreStorageClass).
 	StorageClass string
+	// PostgresStorageClass is BEX_POSTGRES_STORAGE_CLASS (postgresStorageClass).
+	PostgresStorageClass string
 }
 
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch
+// +kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get;list;watch
 // Secrets access is namespace-scoped via the tenant namespace RoleBinding (bex-tenant-operator).
 
 func (r *DatastoreVolumeKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -162,40 +253,71 @@ func (r *DatastoreVolumeKeyReconciler) Reconcile(ctx context.Context, req ctrl.R
 	if !r.encrypts(pvc) || !pvc.DeletionTimestamp.IsZero() {
 		return ctrl.Result{}, nil
 	}
-	secrets := cmp.Or(r.SecretClient, r.Client)
+	bounded, err := boundedClaim(ctx, r.Client, pvc)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	// The claim's request is what CloudNativePG asked for and the API server
+	// admitted: the Cluster's size when CNPG made the claim, and each grow it
+	// applied since. A grow the Database controller ordered raised the bound
+	// before the Cluster (raiseVolumeBounds); this pass catches a claim made
+	// in between, and one a stale read missed.
+	boundGB := int32(0)
+	if bounded {
+		boundGB = pvcRequestedStorageGB(pvc)
+	}
+	return ctrl.Result{}, ensureDatastoreVolumeKey(ctx, cmp.Or(r.SecretClient, r.Client), pvc, boundGB)
+}
+
+// ensureDatastoreVolumeKey mints a datastore claim's passphrase Secret, owned
+// by the claim, and with boundGB > 0 keeps its filesystem bound at least that
+// high. A new Secret is created with its bound in the same write.
+func ensureDatastoreVolumeKey(ctx context.Context, secrets client.Client, pvc *corev1.PersistentVolumeClaim, boundGB int32) error {
 	owner := claimOwnerReference(pvc)
 	key := client.ObjectKey{Namespace: pvc.Namespace, Name: volumeLUKSSecretName(pvc.Name)}
 	secret, err := ensureLUKSPassphrase(ctx, secrets, key, nil, func(s *corev1.Secret) error {
 		s.OwnerReferences = []metav1.OwnerReference{owner}
+		if boundGB > 0 {
+			return setFilesystemBound(s, boundGB)
+		}
 		return nil
 	})
 	if err != nil {
-		return ctrl.Result{}, err
+		return err
+	}
+	if boundGB > 0 {
+		if err := raiseFilesystemBound(ctx, secrets, secret, boundGB); err != nil {
+			return err
+		}
 	}
 	// A Key Value's Secret is minted before its claim exists, owned by the
 	// KeyValue alone (ensureKeyValueVolumeKey). Adding the claim keeps the
 	// Secret until both are gone.
 	if slices.ContainsFunc(secret.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == pvc.UID }) {
-		return ctrl.Result{}, nil
+		return nil
 	}
 	before := secret.DeepCopy()
 	secret.OwnerReferences = append(secret.OwnerReferences, owner)
-	return ctrl.Result{}, secrets.Patch(ctx, secret, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+	return secrets.Patch(ctx, secret, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 }
 
-// encrypts reports whether a claim is a Postgres or Key Value volume on the
+// encrypts reports whether a claim is a Postgres or Key Value volume on its
 // datastore class. Postgres claims carry the component label the Database
 // controller writes into its Clusters' inheritedMetadata, which the
-// platform's own CNPG clusters never set; Key Value claims carry the
-// StatefulSet claim template's KeyValue label.
+// platform's own CNPG clusters never set, and claim the Postgres class or,
+// made before it was configured, the datastore class; Key Value claims carry
+// the StatefulSet claim template's KeyValue label.
 func (r *DatastoreVolumeKeyReconciler) encrypts(obj client.Object) bool {
 	pvc, ok := obj.(*corev1.PersistentVolumeClaim)
-	if !ok || pvc.Spec.StorageClassName == nil || *pvc.Spec.StorageClassName != datastoreStorageClass(r.StorageClass) {
+	if !ok || pvc.Spec.StorageClassName == nil {
 		return false
 	}
+	class, datastore := *pvc.Spec.StorageClassName, datastoreStorageClass(r.StorageClass)
 	labels := pvc.GetLabels()
-	postgres := labels[cnpgClusterLabel] != "" && labels[appv1alpha1.LabelComponent] == componentDatabase
-	return postgres || labels[labelKeyValue] != ""
+	if labels[cnpgClusterLabel] != "" && labels[appv1alpha1.LabelComponent] == componentDatabase {
+		return class == datastore || class == postgresStorageClass(r.PostgresStorageClass, r.StorageClass)
+	}
+	return labels[labelKeyValue] != "" && class == datastore
 }
 
 // SetupWithManager registers the reconciler on datastore claims only.

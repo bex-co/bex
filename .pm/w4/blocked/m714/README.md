@@ -10,7 +10,7 @@
 | [t002](done/t002.md) | A new Postgres's volumes are encrypted: primary, standby, read replicas, restores — **DONE** | 1h15m | t001 |
 | [t003](done/t003.md) | A new Key Value's volume is encrypted — **DONE** | 45m | t001 |
 | [t004](t004.md) | The registry's images move to an encrypted volume | 1h15m | t001 |
-| [t005](t005.md) | Existing Postgres volumes move to the encrypted class, one switchover each | 1h30m | t002 |
+| [t005](t005.md) | Existing Postgres volumes move to the encrypted class, one switchover each (since w6/m729: the bounded Postgres class) | 1h30m | t002 |
 | [t006](t006.md) | Existing Key Value volumes move to the encrypted class | 1h | t003 |
 | [t007](t007.md) | ADR018, ADR009, ADR021 and ADR082 state encryption at rest | 30m | t002, t003, t004 |
 | [t008](t008.md) | Live: on production, every datastore and registry volume is encrypted | 40m | t004, t005, t006, t007 |
@@ -87,3 +87,9 @@ Total: **11 tasks, about 8h50m**.
   - **Registry (`bex-registry`):** 1 PVC (`zot-pvc-zot-0`, `100Gi`).
 - **Remaining gate (the user, `/unblock w4`):** sign off on migrating those 9 pre-pin volumes (5 first-party Postgres PVCs via one CNPG switchover each in t005; 3 first-party Key Value PVCs via snapshot + StatefulSet recreate + restore in t006; and the `bex-registry` Zot PVC via push freeze + copy + swap in t004), or decide to record pre-pin volumes / registry as a signed-off divergence in ADR018.
 - **Next steps once the user decides:** if migrating, build t005 and t006, run t004/t005/t006 on first-party volumes (and registry), verify zero datastore/registry PVCs left on `hcloud-volumes` (t008 steps 2–3), flip ADR018 rows to ✅ (t007), and close with t009–t011. If recording as a divergence, update ADR018/docs (t007), verify t008 against the signed-off scope, and close with t009–t011.
+
+## Bounded Postgres class (w6/m729, 2026-11-30)
+
+- **Affected:** `w4/m714/t005`; the gate above is unchanged.
+- **Change:** [w6/m729](../../../w6/m729/README.md) puts new Postgres Clusters on the disks' bounded LUKS class `hcloud-volumes-luks-bounded` (`BEX_POSTGRES_STORAGE_CLASS`), so a 1 GB or 5 GB database's filesystem is its size, as on Render. A Cluster made before keeps its whole-volume class for every new instance (`clusterStorageClass`).
+- **For t005:** its switchover moves each pre-pin Postgres volume onto the bounded class, so one switchover covers encryption and size and no second migration is planned. "Pre-pin" now also covers the whole-volume `hcloud-volumes-luks` claims made before m729's pin. A database whose data exceeds its size needs a storage increase before it can move. t005's objective, steps and acceptance say so.
