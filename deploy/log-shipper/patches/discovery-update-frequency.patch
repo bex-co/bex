@@ -1,0 +1,89 @@
+diff --git a/internal/component/discovery/discovery.go b/internal/component/discovery/discovery.go
+index 8dc9266..ed9323a 100644
+--- a/internal/component/discovery/discovery.go
++++ b/internal/component/discovery/discovery.go
+@@ -163,7 +163,14 @@ func (c *Component) Update(args component.Arguments) error {
+ 
+ // MaxUpdateFrequency is the minimum time to wait between updating targets.
+ // Prometheus uses a static threshold. Do not recommend changing this, except for tests.
+-var MaxUpdateFrequency = 5 * time.Second
++//
++// bex: 250ms, not upstream's 5s. A new pod becomes a target only once it has
++// an IP, which reaches the API with its first container's start, and a
++// container whose command exits at once has its first run's log file removed
++// by the kubelet 1 to 2 s later; batched for up to 5 s, local.file_match
++// learned of the pod after that file was gone, so a crash loop's first run
++// never shipped (bex w32/128).
++var MaxUpdateFrequency = 250 * time.Millisecond
+ 
+ // runDiscovery is a utility for consuming and forwarding target groups from a discoverer.
+ // It will handle collating targets (and clearing), as well as time based throttling of updates.
+diff --git a/internal/component/discovery/update_frequency_test.go b/internal/component/discovery/update_frequency_test.go
+new file mode 100644
+index 0000000..f889ba4
+--- /dev/null
++++ b/internal/component/discovery/update_frequency_test.go
+@@ -0,0 +1,63 @@
++package discovery
++
++import (
++	"fmt"
++	"os"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/go-kit/log"
++	"github.com/prometheus/common/model"
++	"github.com/prometheus/prometheus/discovery/targetgroup"
++	"github.com/stretchr/testify/require"
++
++	"github.com/grafana/alloy/internal/component"
++	"github.com/grafana/alloy/internal/service/livedebugging"
++)
++
++// bex w32/128: a pod the discoverer reports reaches the exports within a
++// quarter second, the default batch, so a new pod's log files are matched
++// before the kubelet removes a crash loop's first run. Upstream's 5s batch
++// fails this.
++func TestNewTargetIsExportedWithinTheDefaultBatch(t *testing.T) {
++	var mut sync.Mutex
++	var published []component.Exports
++	opts := component.Options{
++		ID: "discovery.test",
++		OnStateChange: func(e component.Exports) {
++			mut.Lock()
++			defer mut.Unlock()
++			published = append(published, e)
++		},
++		Logger: log.NewLogfmtLogger(os.Stdout),
++		GetServiceData: func(name string) (interface{}, error) {
++			if name == livedebugging.ServiceName {
++				return livedebugging.NewLiveDebugging(), nil
++			}
++			return nil, fmt.Errorf("service %q does not exist", name)
++		},
++	}
++	debugDataPublisher, _ := opts.GetServiceData(livedebugging.ServiceName)
++	comp := &Component{
++		opts:               opts,
++		newDiscoverer:      make(chan struct{}, 1),
++		debugDataPublisher: debugDataPublisher.(livedebugging.DebugDataPublisher),
++	}
++	discoverer := newFakeDiscoverer()
++	updateDiscoverer(comp, discoverer)
++	go func() { _ = comp.Run(t.Context()) }()
++
++	hasPod := func() bool {
++		mut.Lock()
++		defer mut.Unlock()
++		return len(published) > 0 && len(published[len(published)-1].(Exports).Targets) == 1
++	}
++	// Let the first, empty batch go out, then report a new pod in mid-batch.
++	time.Sleep(MaxUpdateFrequency + MaxUpdateFrequency/2)
++	start := time.Now()
++	discoverer.Publish([]*targetgroup.Group{{Source: "pod/tenant/web-1",
++		Targets: []model.LabelSet{{"__meta_kubernetes_pod_name": "web-1"}}}})
++	require.Eventually(t, hasPod, time.Second, time.Millisecond, "the new pod was not exported within a second")
++	require.Less(t, time.Since(start), 400*time.Millisecond)
++}

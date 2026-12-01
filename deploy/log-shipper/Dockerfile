@@ -1,4 +1,4 @@
-# Grafana Alloy v1.11.3 with two carried patches, w4/m199 and w8/m525.
+# Grafana Alloy v1.11.3 with three carried patches, w4/m199, w8/m525 and w32/128.
 #
 # v1.11.3, not the chart-default v1.11.2 (w4/m174): v1.11.2's loki.source.file
 # re-applies its readers on every target change through a temporary drain
@@ -33,6 +33,21 @@
 # reads the table linecap_test.go reads, copied in from the `linecap` build
 # context; unset, the stage is upstream's (sandbox_pods keeps it so).
 #
+# Upstream batches every discovery component's updates for 5 s
+# (discovery.MaxUpdateFrequency). A new pod is a target only once it has an
+# IP, which reaches the API with its first container's start, and when that
+# container's command exits at once the kubelet removes its log file 1 to 2 s
+# later, once the second run dies. So local.file_match learned of a failing
+# deploy's pod after its first run's file was gone, and the crash Render shows
+# before `==> Exited with status N` never reached history.
+# patches/discovery-update-frequency.patch batches for 250 ms, with a test
+# that a reported pod is exported within 400 ms. Measured on a kind kubelet:
+# the IP reaches the API 0.02-0.05 s after the file appears, and the file
+# lives 1.2-2.0 s after that. This shipper's one discovery block is
+# node-scoped, so its updates stay cheap; a sweep of the file pipelines costs
+# what their 250 ms sync_period already does (deploy/gitops/base/log-shipper.yaml,
+# DISCOVERY SWEEP).
+#
 # Mirrors upstream's Dockerfile (same build image, UI build, GO_TAGS and
 # release flags) and swaps only /bin/alloy inside the official v1.11.3 image,
 # so the runtime filesystem, user and entrypoint are unchanged.
@@ -56,9 +71,11 @@ RUN git init -q alloy \
     && git remote add origin https://github.com/grafana/alloy \
     && git fetch -q --depth 1 origin "${ALLOY_COMMIT}" \
     && git checkout -q FETCH_HEAD
-COPY patches/cri-first-chunk-timestamp.patch patches/limit-entry-timestamp.patch /tmp/
+COPY patches/cri-first-chunk-timestamp.patch patches/limit-entry-timestamp.patch \
+     patches/discovery-update-frequency.patch /tmp/
 RUN cd alloy && git apply --stat --apply /tmp/cri-first-chunk-timestamp.patch \
-    && git apply --stat --apply /tmp/limit-entry-timestamp.patch
+    && git apply --stat --apply /tmp/limit-entry-timestamp.patch \
+    && git apply --stat --apply /tmp/discovery-update-frequency.patch
 COPY --from=linecap linecap-shared.json /src/alloy/internal/component/loki/process/stages/testdata/
 
 FROM --platform=$BUILDPLATFORM grafana/alloy-build-image:v0.1.21@sha256:36b1e621f32f46aa1de58843b885f0885faabe7b29468462d36a60bea1245e33 AS ui-build
@@ -71,16 +88,17 @@ COPY --from=source /src/alloy /src/alloy
 COPY --from=ui-build /ui/build /src/alloy/internal/web/ui/build
 WORKDIR /src/alloy
 # The carried behavior must hold before a binary is produced, and upstream's
-# own limit tests with the new argument unset.
+# own limit and discovery tests with the new argument unset and the new batch.
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
-    go test ./internal/component/loki/process/stages/ -run 'TestCRI|TestNewCri|TestLimit' -count=1
+    go test ./internal/component/loki/process/stages/ -run 'TestCRI|TestNewCri|TestLimit' -count=1 \
+    && go test ./internal/component/discovery/ -count=1
 ARG TARGETOS
 ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-    RELEASE_BUILD=1 VERSION=v1.11.3-bex-cri-first-ts-limit-entry-ts \
+    RELEASE_BUILD=1 VERSION=v1.11.3-bex-cri-first-ts-limit-entry-ts-discovery-250ms \
     GO_TAGS="netgo builtinassets promtail_journal_enabled" \
     make alloy
 
