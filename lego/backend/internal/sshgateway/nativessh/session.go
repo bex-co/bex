@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -110,12 +111,17 @@ func serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh
 					continue
 				}
 				var payload ptyRequest
-				if err := ssh.Unmarshal(request.Payload, &payload); err != nil || !sshgateway.ValidTerminalSize(payload.Columns, payload.Rows) {
+				if ssh.Unmarshal(request.Payload, &payload) != nil {
+					_ = request.Reply(false, nil)
+					continue
+				}
+				size, ok := terminalSize(payload.Columns, payload.Rows)
+				if !ok {
 					_ = request.Reply(false, nil)
 					continue
 				}
 				tty = true
-				initial = &remotecommand.TerminalSize{Width: uint16(payload.Columns), Height: uint16(payload.Rows)}
+				initial = size
 				_ = request.Reply(true, nil)
 			case "shell":
 				if len(request.Payload) != 0 {
@@ -169,6 +175,46 @@ func serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh
 	}
 }
 
+// terminalSize maps a pty-req or window-change size onto the container's
+// terminal. ok is false only for a dimension above Kubernetes' uint16 fields.
+// A 0 dimension comes from a client with no terminal of its own (`ssh -tt`
+// from a pipe or a CI runner sends 0×0), which OpenSSH's sshd accepts. Its
+// size is nil, so the container's terminal keeps the runtime's 0×0 until a
+// window-change names one (w4/768).
+func terminalSize(columns, rows uint32) (size *remotecommand.TerminalSize, ok bool) {
+	if columns > math.MaxUint16 || rows > math.MaxUint16 {
+		return nil, false
+	}
+	if columns == 0 || rows == 0 {
+		return nil, true
+	}
+	return &remotecommand.TerminalSize{Width: uint16(columns), Height: uint16(rows)}, true
+}
+
+// terminalInput is a terminal session's stdin, held open after the client's
+// EOF until the exec ends. OpenSSH's sshd never passes that EOF to a program on
+// a terminal: the pty stays open, so `ssh -tt srv-… 'echo ok' </dev/null`
+// prints ok. A Kubernetes exec on a terminal instead loses the program's
+// output once its stdin closes, so the command ran and exited but printed
+// nothing (w4/768). A session without a terminal still passes EOF on, as
+// sshd's pipes do.
+type terminalInput struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (t terminalInput) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	if !errors.Is(err, io.EOF) {
+		return n, err
+	}
+	if n > 0 {
+		return n, nil
+	}
+	<-t.ctx.Done()
+	return 0, io.EOF
+}
+
 func runExec(ctx context.Context, channel ssh.Channel, requests <-chan *ssh.Request, executor sshgateway.Executor, target apps.SSHInstanceTarget, command []string, tty bool, initial *remotecommand.TerminalSize) error {
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -180,21 +226,30 @@ func runExec(ctx context.Context, channel ssh.Channel, requests <-chan *ssh.Requ
 				continue
 			}
 			var payload windowChangeRequest
-			if err := ssh.Unmarshal(request.Payload, &payload); err != nil || !sshgateway.ValidTerminalSize(payload.Columns, payload.Rows) {
+			if ssh.Unmarshal(request.Payload, &payload) != nil {
 				_ = request.Reply(false, nil)
 				continue
 			}
-			sizes.Push(remotecommand.TerminalSize{Width: uint16(payload.Columns), Height: uint16(payload.Rows)})
+			size, ok := terminalSize(payload.Columns, payload.Rows)
+			if !ok {
+				_ = request.Reply(false, nil)
+				continue
+			}
+			if size != nil {
+				sizes.Push(*size)
+			}
 			_ = request.Reply(true, nil)
 		}
 		cancel()
 	}()
 
+	stdin := io.Reader(channel)
 	stderr := io.Writer(channel.Stderr())
 	if tty {
+		stdin = terminalInput{ctx: execCtx, r: channel}
 		stderr = nil
 	}
-	code, err := executor.Execute(execCtx, target, command, tty, sizes, channel, channel, stderr)
+	code, err := executor.Execute(execCtx, target, command, tty, sizes, stdin, channel, stderr)
 	execFailed := err != nil
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

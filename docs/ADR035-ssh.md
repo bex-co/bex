@@ -72,7 +72,7 @@ An instance id is the resource id, a hyphen, then the first 5 characters of a 20
 The server permits only:
 
 - one `session` channel per SSH connection (EXCEPTION: an agent-session sandbox target may open up to `BEX_SSH_MAX_CHANNELS_PER_CONN` concurrent `session` channels, each its own exec stream — ADR054 D3);
-- `pty-req` before execution;
+- `pty-req` before execution, of any size up to 65535 columns and rows, 0×0 included (§ A client with no terminal of its own);
 - `window-change` while a PTY session runs;
 - one `shell` request, run in the running user's login shell (§ The shell a session runs); `/bin/sh` on an agent-session sandbox target; or
 - one `exec` request, run as `<the running user's shell> -c <client-command>`; `/bin/sh -lc <client-command>` on a sandbox target; or
@@ -81,6 +81,11 @@ The server permits only:
 The command is one argv value, not interpolated into a Kubernetes URL or host command. It intentionally receives normal shell semantics inside the app container. The gateway does not log or persist it.
 
 stdin, stdout, stderr, TTY state, and resize events bridge through client-go `remotecommand`. Kubernetes exit codes become SSH `exit-status`. Client disconnect, restart, redeploy, or pod deletion cancels the stream; a gateway release does so only an hour after its pod began draining (§ Sessions across a gateway release). A service session has no time limit (§ How long a session lasts). An image without executable `/bin/sh` fails with exit 126 and a bounded shell-unavailable message; bex never installs a shell into the image.
+
+**A client with no terminal of its own (w4/768, 2026-12-01).** `ssh -tt srv-… '<command>'` run from a pipe or a CI runner asks for a 0×0 terminal, because the client has no window size to send. OpenSSH's sshd accepts that request and runs the command on a 0×0 terminal. It also never passes the client's stdin EOF to a program on a terminal, so `ssh -tt host 'echo ok' </dev/null` prints `ok` (checked against a stock OpenSSH 10.2p1 sshd). The gateway now does the same:
+
+- A 0 dimension in a `pty-req` or `window-change` is accepted and never sent to Kubernetes, so the container's terminal reads `0 0` until a size arrives. A dimension above 65535 is still refused, because Kubernetes carries terminal sizes as uint16.
+- A terminal session's stdin stays open after the client's EOF until the command exits. A Kubernetes exec on a terminal loses the command's output once its stdin closes: the command ran and exited, but printed nothing. A session without a terminal still passes EOF on, as sshd's pipes do.
 
 **Output reaches the client whole (w6/096, w6/099, 2026-10-29).** A finished single-session exec leaves the transport for the client to close (`clientCloseGrace`, 30 s), so the server never resets the tail of the output away. Separately, kube-apiserver's upgrade proxy (`k8s.io/apimachinery/pkg/util/proxy/upgradeaware.go`) closes an exec stream as soon as its client→backend half fails, which a slow reader triggers once the process exits, and output still in flight is lost. kubectl hits the same loss. The gateway therefore reads exec stdout/stderr from the apiserver at full speed into an in-memory buffer (`BEX_SSH_DRAIN_BUFFER_PER_CHANNEL`, 64 MiB per channel; `BEX_SSH_DRAIN_BUFFER_TOTAL`, 128 MiB per process, user decision 2026-10-29) and forwards it at the client's pace; `exit-status` follows the drained output. Only a channel's own cap ever blocks it: once the process-wide budget is spent, a channel writes straight through (the old backpressure), so stalled clients cannot freeze other sessions, and a cancelled or revoked session discards what is left instead of waiting on a client that stopped reading. A burst that outruns the client by more than the buffer can still lose its tail until the upstream proxy is fixed (w6/099).
 

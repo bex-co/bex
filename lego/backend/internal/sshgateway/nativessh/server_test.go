@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"k8s.io/client-go/tools/remotecommand"
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -513,6 +514,137 @@ func TestGatewayRejectsTerminalDimensionsThatWouldOverflowKubernetes(t *testing.
 	}
 	if len(executor.Command) != 0 {
 		t.Fatalf("oversized PTY reached executor: %#v", executor.Command)
+	}
+}
+
+// `ssh -tt srv-… 'echo ok' </dev/null` has no local terminal, so its pty-req
+// is 0×0. OpenSSH's sshd accepts it and runs the command on a 0×0 terminal
+// (w4/768); the gateway runs it on a terminal, and a 0 size, from the pty-req
+// or a later window-change, never reaches Kubernetes.
+func TestGatewayRunsZeroSizePTYFromClientWithNoTerminal(t *testing.T) {
+	clientSigner := signer(t)
+	executor := &gatewaytest.FakeExecutor{}
+	addr, stop := startGateway(t, &gatewaytest.FakeStore{}, &gatewaytest.FakeResolver{}, executor, clientSigner)
+	defer stop()
+	client, err := dialGateway(addr, "srv-abcdeabcdeabcdeabcde", clientSigner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if err := session.RequestPty("xterm-256color", 0, 0, ssh.TerminalModes{}); err != nil {
+		t.Fatalf("0×0 PTY refused: %v", err)
+	}
+	var stdout strings.Builder
+	session.Stdout = &stdout
+	if err := session.Start("echo ok"); err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range [][2]int{{0, 0}, {24, 0}, {24, 80}, {40, 120}} {
+		if err := session.WindowChange(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := session.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if !executor.TTY || stdout.String() != "inside-app\n" {
+		t.Fatalf("tty/output = %v %q, want a terminal session's output", executor.TTY, stdout.String())
+	}
+	want := []remotecommand.TerminalSize{{Width: 80, Height: 24}, {Width: 120, Height: 40}}
+	if !slices.Equal(executor.Sizes, want) {
+		t.Fatalf("sizes = %+v, want %+v: a 0 dimension must not reach Kubernetes", executor.Sizes, want)
+	}
+}
+
+// stdinEOFExecutor reports whether the program's stdin reached EOF while it
+// ran: "stdin closed" when it did, "ok" when the program finished first.
+type stdinEOFExecutor struct{}
+
+func (stdinEOFExecutor) Execute(ctx context.Context, _ apps.SSHInstanceTarget, _ []string, _ bool, _ remotecommand.TerminalSizeQueue, stdin io.Reader, stdout, _ io.Writer) (int, error) {
+	closed := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, stdin)
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		_, _ = io.WriteString(stdout, "stdin closed\n")
+	case <-time.After(200 * time.Millisecond):
+		_, _ = io.WriteString(stdout, "ok\n")
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+	return 0, nil
+}
+
+// `ssh -tt srv-… 'echo ok' </dev/null` sends EOF as soon as the command
+// starts. OpenSSH's sshd never passes it to a program on a terminal, and a
+// Kubernetes exec on a terminal loses the program's output once its stdin
+// closes, so the gateway holds a terminal session's stdin open (w4/768). A
+// session without a terminal still passes EOF on, as sshd's pipes do.
+func TestGatewayHoldsTerminalStdinOpenAfterClientEOF(t *testing.T) {
+	clientSigner := signer(t)
+	addr, stop := startGateway(t, &gatewaytest.FakeStore{}, &gatewaytest.FakeResolver{}, stdinEOFExecutor{}, clientSigner)
+	defer stop()
+	for name, tc := range map[string]struct {
+		tty  bool
+		want string
+	}{
+		"terminal":    {true, "ok\n"},
+		"no terminal": {false, "stdin closed\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, err := dialGateway(addr, "srv-abcdeabcdeabcdeabcde", clientSigner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			session, err := client.NewSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			if tc.tty {
+				if err := session.RequestPty("xterm", 0, 0, ssh.TerminalModes{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			session.Stdin = strings.NewReader("")
+			output, err := session.Output("echo ok")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(output) != tc.want {
+				t.Fatalf("output = %q, want %q", output, tc.want)
+			}
+		})
+	}
+}
+
+func TestTerminalSize(t *testing.T) {
+	for _, tc := range []struct {
+		columns, rows uint32
+		want          *remotecommand.TerminalSize
+		ok            bool
+	}{
+		{0, 0, nil, true},
+		{80, 0, nil, true},
+		{0, 24, nil, true},
+		{80, 24, &remotecommand.TerminalSize{Width: 80, Height: 24}, true},
+		{65535, 65535, &remotecommand.TerminalSize{Width: 65535, Height: 65535}, true},
+		{65536, 24, nil, false},
+		{80, 65536, nil, false},
+		{0, 65536, nil, false},
+	} {
+		got, ok := terminalSize(tc.columns, tc.rows)
+		if ok != tc.ok || (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+			t.Errorf("terminalSize(%d, %d) = %+v, %v; want %+v, %v", tc.columns, tc.rows, got, ok, tc.want, tc.ok)
+		}
 	}
 }
 
