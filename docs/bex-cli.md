@@ -579,9 +579,18 @@ Tests: `TestNameBexInputsRenamesOnlyFilledVariables` and `TestBrandPreRunOutputN
 **Identity, storage and copy that branding deliberately leaves alone:**
 
 - automatic login TUI inside other interactive commands (`views.LoginView`) saying “Render Dashboard”; explicit `bex login` rewrites only its fixed prompt prefix through Cobra stdout, preserving the device code and verification URL byte-for-byte
+- action menus of the interactive `bex services` and `bex deploys list` screens (w32/122): `dashboard` reads "Open the Render Dashboard to the service's page" (`cmd/service.go:206`, `cmd/deploylist.go:95`), `kv-cli` on a Key Value row reads "Connect to Render Key Value using either redis-cli or valkey-cli" (`cmd/service.go:102`), and `psql` / `pgcli` on a Postgres row read "Connect to the Render Postgres database using psql" / "… pgcli" (`cmd/service.go:112,122`). They are `views.PaletteCommand` descriptions built inside upstream's `RunE`, and `cmd/fullscreen.go` starts the screen with `tea.NewProgram(model, tea.WithAltScreen(), …)` and no `tea.WithOutput`, so bubbletea draws straight to `os.Stdout`, where neither `brandRuntimeOutput` nor the help overlay reaches. (The `postgres create` wizard is rewritten only because it passes `tea.WithOutput(cmd.OutOrStdout())`.) Only the wording is Render's: the `dashboard` action opens bex's dashboard (`bridge.EnsureDashboardURL`, and a login-saved `https://oauth.bex.co` origin redirects `/<type>/<id>` and `…/deploys/<dep>` to `dashboard.bex.co`, w8/089). Rewording them needs the fork decision at the end of this section.
 - User-Agent `render-cli/<upstream version>` (`cfg.Version` stays the pinned upstream release for the compatibility ledger)
 - hard-coded OAuth public client id (Hydra bootstrap contract)
 - one-time analytics notice copy (Render-branded disclosure + `render.com/docs` link + an invitation to re-enable Render telemetry — do not follow; see CLI usage telemetry above)
+
+The run-time inventory grep above does not see the action menus, because they name the product, not a command. Run this second inventory grep beside it on every pin bump (step 4 of the re-diff), with `MOD` set as above:
+
+```bash
+grep -rnE 'Description: *"[^"]*Render' "$MOD/cmd" "$MOD/pkg/tui" --include='*.go' | grep -v _test.go
+```
+
+At v2.38.0 (`09b7802aa379`) it yields the five menu lines listed above and two Workflows menus in `pkg/tui/flows/workflow.go` (`:249`, `:279`), which are not reachable here because Workflows are a non-goal. A new hit in a command bex serves goes on the list above.
 
 **`sandbox-groups environment` (v2.38.0)**: no new run-time hit. The new commands' `render sandbox-groups environment …` lines are help examples, rewritten by the overlay (`TestBexNestedHelp`); their refusals ("no environment found with name …", "multiple environments found with name … please use the environment ID instead") name no command. The two version-check strings changed: `cmd/root.go` now prints `render v…` through a stream (the root `--version` path, which the launcher owns), and the login banner's `render v… is available` is gone. The new post-command release notice (`internal/updatenotice`) is turned off whole, not branded (see `BEX_NO_UPDATE_NOTIFIER` above).
 
