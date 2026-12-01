@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   serviceHeaderHidden,
   serviceNavGroups,
+  serviceRootLandingLabelKey,
   serviceTabLabelKey,
 } from "../service-nav";
 import type { SidebarNavGroup } from "@/common/components/dashboard-layout/sidebar-nav-groups";
@@ -246,6 +247,53 @@ describe("serviceTabLabelKey (the detail layout's tab heading)", () => {
     );
     expect(serviceTabLabelKey("/services/srv-1", "srv-1")).toBe(null);
     expect(serviceTabLabelKey("/services/srv-2/logs", "srv-1")).toBe(null);
+  });
+});
+
+// w4/m727: a bare service URL's pending frame previews the tab the URL lands
+// on (service-root-redirect.ts), and names it.
+describe("serviceRootLandingLabelKey (the bare URL's frame heading)", () => {
+  it("names the landing tab: Deploys, a cron job's Runs, a static site's Events", () => {
+    expect(
+      serviceRootLandingLabelKey("/services/srv-1", "srv-1", "/services", null),
+    ).toBe("services.navDeploys");
+    expect(
+      serviceRootLandingLabelKey(
+        "/services/srv-1/",
+        "srv-1",
+        "/services",
+        "web_service",
+      ),
+    ).toBe("services.navDeploys");
+    expect(
+      serviceRootLandingLabelKey(
+        "/services/crn-1",
+        "crn-1",
+        "/services",
+        "cron_job",
+      ),
+    ).toBe("services.navRuns");
+    expect(
+      serviceRootLandingLabelKey(
+        "/static/site-1",
+        "site-1",
+        "/static",
+        "static_site",
+      ),
+    ).toBe("services.navEvents");
+  });
+
+  it("names nothing on a tab, below one, or for another service", () => {
+    for (const path of [
+      "/services/srv-1/settings",
+      "/services/srv-1/deploys/dep-1",
+      "/services/srv-2",
+      "/static/srv-1",
+    ]) {
+      expect(
+        serviceRootLandingLabelKey(path, "srv-1", "/services", "cron_job"),
+      ).toBe(null);
+    }
   });
 });
 

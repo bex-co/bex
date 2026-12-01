@@ -18,6 +18,7 @@ import { isCronType } from "@/features/services/lib/service-type";
 import { useServer } from "@/features/services/hooks/use-server";
 import {
   serviceHeaderHidden,
+  serviceRootLandingLabelKey,
   serviceTabLabelKey,
 } from "@/features/services/components/service-nav";
 import {
@@ -91,9 +92,18 @@ export function ServiceDetailLayout({
   const { t } = useTranslations();
   const [deletingSelf, setDeletingSelf] = useState(false);
   // The open tab's own name, from the pathname alone, so the loading frame
-  // and the loaded tab carry the same heading.
+  // and the loaded tab carry the same heading. A bare service URL names the
+  // tab it lands on, the one its frame previews.
+  const cachedType = useCachedServiceType(serviceId);
   const tabLabelKey = useRouterState({
-    select: (s) => serviceTabLabelKey(s.location.pathname, serviceId, base),
+    select: (s) =>
+      serviceTabLabelKey(s.location.pathname, serviceId, base) ??
+      serviceRootLandingLabelKey(
+        s.location.pathname,
+        serviceId,
+        base,
+        cachedType,
+      ),
   });
   // From the pathname, so the pending frame leaves the header's frame out too.
   const headerHidden = useRouterState({

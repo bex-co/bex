@@ -35,12 +35,14 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 }));
 // What the cache says of the service's source while its read is in flight.
 const cachedSource: { value: CachedServiceSource | null } = { value: null };
+// The type the cache holds, which the frame at a bare service URL lands on.
+const cachedType: { value: string | null } = { value: null };
 // The not-found page reads the missing service's cached name over Apollo.
 vi.mock("@/common/hooks/use-missing-resource-context", () => ({
   useMissingServiceContext: () => ({ name: null, projectId: null, type: null }),
 }));
 vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
-  useCachedServiceType: () => null,
+  useCachedServiceType: () => cachedType.value,
   useCachedServiceSource: () => cachedSource.value,
   useCachedServiceName: () => null,
   useCachedRunsInstances: () => null,
@@ -283,6 +285,7 @@ beforeEach(() => {
   serverState.error = undefined;
   serverState.refetch = vi.fn(async () => []);
   cachedSource.value = null;
+  cachedType.value = null;
   run.mockReset();
 });
 
@@ -657,6 +660,40 @@ describe("service-detail layout routing", () => {
       } else {
         expect(notice).toBeNull();
       }
+
+      await act(async () => {
+        resolveLoader({});
+      });
+    },
+  );
+
+  // w4/m727: a click from a list opens the bare service URL, whose frame
+  // previews the tab it lands on. It names that tab as the ready page does,
+  // so the tab below, a Free service's spin-down notice first, stays put
+  // (production, 2026-12-01: it dropped 52px when Deploys replaced it).
+  it.each([
+    [null, "free", "Deploys", "deploys-list", true],
+    ["web_service", "starter", "Deploys", "deploys-list", false],
+    ["cron_job", "starter", "Runs", "cron-runs", false],
+  ])(
+    "the pending frame at the bare URL names its landing tab (cached type %s, plan %s: %s)",
+    async (type, plan, heading, frame, notice) => {
+      probeMounts.length = 0;
+      cachedType.value = type;
+      serverState.service = svc({ plan });
+      const { resolveLoader } = renderPendingAt("/services/app");
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      const tab = document.querySelector('[data-skeleton-region="active-tab"]');
+      expect(tab?.querySelector("h2")).toHaveTextContent(heading);
+      expect(
+        tab?.querySelector(`[data-route-skeleton="${frame}"]`),
+      ).not.toBeNull();
+      expect(
+        tab?.querySelector('[data-free-notice="spin-down"]') !== null,
+      ).toBe(notice);
 
       await act(async () => {
         resolveLoader({});

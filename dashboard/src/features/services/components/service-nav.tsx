@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { ServiceTypeKey } from "@/features/services/types";
 import type { ServiceBase } from "@/features/services/lib/service-base";
+import { isCronType } from "@/features/services/lib/service-type";
 
 // bex's subset of Render's service-page navigation, grouped the way Render's
 // resource-scoped sidebar groups it (live captures 2026-07-16 + 2026-07-18 +
@@ -194,6 +195,27 @@ export function serviceTabLabelKey(
     }
   }
   return null;
+}
+
+/**
+ * The heading of the tab a bare service URL lands on, while its pending frame
+ * previews that tab (`ServiceRouteContentSkeleton`'s choice): Events on a
+ * static site, Runs on a cron job, Deploys otherwise and while the type is
+ * unknown (service-root-redirect.ts). Without it that frame had no heading
+ * and the tab dropped 52px when the landing page replaced it (w4/m727). Null
+ * anywhere but the bare URL.
+ */
+export function serviceRootLandingLabelKey(
+  pathname: string,
+  serviceId: string,
+  base: ServiceBase,
+  serviceType: string | null,
+): SidebarNavItem["labelKey"] | null {
+  if (pathname.replace(/\/+$/, "") !== `${base}/${serviceId}`) return null;
+  if (base === "/static") return "services.navEvents";
+  return serviceType && isCronType(serviceType)
+    ? "services.navRuns"
+    : "services.navDeploys";
 }
 
 /**
