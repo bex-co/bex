@@ -31,6 +31,17 @@ import (
 // It lives here, beside the execution budget that must stay inside it.
 const HTTPWriteTimeout = 30 * time.Second
 
+// HTTPReadTimeout is bex-api's http.Server ReadTimeout: how long a request,
+// body included, may take to arrive. It ends inside HTTPWriteTimeout so that a
+// handler can still write its answer to a body that never arrives (w3/176).
+// When the two were equal, the handler's 400 for the failed read met an
+// expired write deadline, and the connection closed with no answer. The
+// edge's proxy (Go's ReverseProxy, in Traefik) cannot finish that round trip
+// until its copy of the client's body ends. So a client that went silent in
+// the middle of a body held the request until the edge load balancer closed
+// the silent flow an hour later, and the edge logged a 502 at 3,600 s.
+const HTTPReadTimeout = HTTPWriteTimeout - 2*time.Second
+
 // gqlExecTimeout bounds a single GraphQL document's execution so one expensive
 // query can't tie up a resolver goroutine indefinitely (w1/m65 F9). It sits
 // strictly inside HTTPWriteTimeout: when the two were equal, a resolver that ran

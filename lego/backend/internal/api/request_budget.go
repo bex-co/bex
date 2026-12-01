@@ -18,8 +18,14 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
 	"net/http"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -44,11 +50,16 @@ func budgetExempt(r *http.Request) bool {
 	return false
 }
 
-// withRequestBudget cancels a REST handler's context at core.RequestBudget,
-// inside the server's write timeout, so a slow dependency ends in
-// REQUEST_TIMEOUT (core.WriteErr) instead of a 502 whose work keeps running.
+// withRequestBudget cancels a request's context at core.RequestBudget, inside
+// the server's write timeout, so a slow dependency ends in an answer
+// (REQUEST_TIMEOUT on REST, QUERY_TIMEOUT on GraphQL, the gate's own 503)
+// instead of a 502 whose work keeps running. It sits in front of the auth gate
+// on REST, GraphQL and MCP, so the gate's store and onboarding calls share the
+// budget too (w3/176); GraphQL's execution budget and each MCP tool call's
+// budget nest inside it. A request that runs out of time is logged by
+// logOutOfTime.
 func (s *Server) withRequestBudget(next http.Handler) http.Handler {
-	budget := s.restBudget
+	budget := s.requestBudget
 	if budget <= 0 {
 		budget = core.RequestBudget
 	}
@@ -57,8 +68,77 @@ func (s *Server) withRequestBudget(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		start := time.Now()
 		ctx, cancel := context.WithTimeout(r.Context(), budget)
 		defer cancel()
-		next.ServeHTTP(w, r.WithContext(ctx))
+		report := &outOfTimeReport{}
+		r = r.WithContext(context.WithValue(ctx, outOfTimeKey{}, report))
+		var body *watchedBody
+		if r.Body != nil && r.Body != http.NoBody {
+			body = &watchedBody{ReadCloser: r.Body}
+			r.Body = body
+		}
+		next.ServeHTTP(w, r)
+		logOutOfTime(r, time.Since(start), budget, ctx.Err(), body, report)
 	})
+}
+
+// outOfTimeReport carries what only an inner handler knows about a request
+// that ran out of time: the GraphQL operation whose execution budget ended.
+type outOfTimeReport struct{ operation string }
+
+type outOfTimeKey struct{}
+
+// noteGraphQLOutOfTime records the first GraphQL document of the request that
+// ran out of its execution budget: its type and root field (the bounded
+// telemetry name) and the operation name the client sent.
+func noteGraphQLOutOfTime(ctx context.Context, opType, operation, operationName string) {
+	report, _ := ctx.Value(outOfTimeKey{}).(*outOfTimeReport)
+	if report == nil || report.operation != "" {
+		return
+	}
+	if len(operationName) > 64 {
+		operationName = operationName[:64]
+	}
+	report.operation = fmt.Sprintf("%s %s operationName=%q", opType, operation, operationName)
+}
+
+// watchedBody counts a request body's bytes and notes a read that failed on
+// the server's read deadline: a body that stopped arriving.
+type watchedBody struct {
+	io.ReadCloser
+	read     int64
+	timedOut bool
+}
+
+func (b *watchedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.read += int64(n)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		b.timedOut = true
+	}
+	return n, err
+}
+
+// logOutOfTime writes one line for a request that ran out of time, naming the
+// route, the GraphQL operation when one ran out, and the edge's request id
+// (Rndr-Id), so a slow or stalled request can be traced from the edge log to
+// its cause. A request that finished in time writes nothing.
+func logOutOfTime(r *http.Request, took, budget time.Duration, ctxErr error, body *watchedBody, report *outOfTimeReport) {
+	var cause string
+	switch {
+	case body != nil && body.timedOut:
+		cause = fmt.Sprintf("its body stopped arriving after %d bytes", body.read)
+	case errors.Is(ctxErr, context.DeadlineExceeded):
+		cause = fmt.Sprintf("it used its %s budget", budget)
+	case report.operation != "":
+		cause = "its GraphQL execution budget ran out"
+	default:
+		return
+	}
+	operation := ""
+	if report.operation != "" {
+		operation = " (" + report.operation + ")"
+	}
+	log.Printf("bex-api: out of time: rndr-id=%q %s %s%s after %s: %s", edgeRequestID(r), r.Method, r.URL.Path, operation, took.Round(time.Millisecond), cause)
 }

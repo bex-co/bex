@@ -32,7 +32,7 @@ import (
 // budget and answers REQUEST_TIMEOUT, inside the write timeout, without the
 // dependency's (internal) error text.
 func TestRequestBudgetStopsASlowRESTHandler(t *testing.T) {
-	s := &Server{restBudget: 50 * time.Millisecond}
+	s := &Server{requestBudget: 50 * time.Millisecond}
 	stopped := make(chan struct{})
 	h := s.withRequestBudget(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
@@ -60,7 +60,7 @@ func TestRequestBudgetStopsASlowRESTHandler(t *testing.T) {
 
 // Streaming and long-wait routes keep their own deadlines.
 func TestRequestBudgetExemptsStreamingRoutes(t *testing.T) {
-	s := &Server{restBudget: time.Millisecond}
+	s := &Server{requestBudget: time.Millisecond}
 	for _, c := range []struct {
 		method, path string
 		exempt       bool

@@ -363,8 +363,8 @@ type Server struct {
 	schema graphql.Schema
 	// gqlBudget overrides gqlExecTimeout in tests; zero means gqlExecTimeout.
 	gqlBudget time.Duration
-	// restBudget overrides core.RequestBudget in tests; zero means it.
-	restBudget time.Duration
+	// requestBudget overrides core.RequestBudget in tests; zero means it.
+	requestBudget time.Duration
 
 	mcpOnce   sync.Once
 	mcpServer *mcp.Server
@@ -1927,8 +1927,10 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// fact would only ever see the outer `/v1/` mount, not the specific route
 	// the telemetry needs (w3/m84). withRenderErrorCodes is outermost, so the
 	// gate's and every middleware's refusal on a Render operation answers only
-	// Render's codes (w8/411).
-	mux.Handle(restMountPattern, withRenderErrorCodes(restMux, rest.contract, auth(restRL(withValidQueryText(restBodyLimit(s.MaxBodyBytes)(s.withScopeClassREST(restMux, s.withCLIWorkspace(recordRoutePattern(restMux, s.withRequestBudget(rest))))))))))
+	// Render's codes (w8/411). The request budget sits in front of the gate on
+	// all three surfaces, so the gate's own dependency calls end inside the
+	// write timeout too (w3/176).
+	mux.Handle(restMountPattern, withRenderErrorCodes(restMux, rest.contract, s.withRequestBudget(auth(restRL(withValidQueryText(restBodyLimit(s.MaxBodyBytes)(s.withScopeClassREST(restMux, s.withCLIWorkspace(recordRoutePattern(restMux, rest))))))))))
 	// GraphQL is body-bearing JSON and supports POST only. A method-qualified
 	// pattern makes ServeMux return 405 before auth/body decoding for GET (whose
 	// generic body limiter intentionally skips bodies). Both carry the
@@ -1936,12 +1938,12 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// (patchServiceEnvironment, patch_service_environment), and the operation is
 	// unknown until the body is read, so both take the environment cap.
 	environmentBody := withBodyLimit(environmentBodyLimit(s.MaxBodyBytes))
-	mux.Handle("POST /graphql", auth(rl(environmentBody(s.graphqlHandler()))))
-	mux.Handle("/mcp", auth(rl(environmentBody(s.mcpHTTPHandler()))))
+	mux.Handle("POST /graphql", s.withRequestBudget(auth(rl(environmentBody(s.graphqlHandler())))))
+	mux.Handle("/mcp", s.withRequestBudget(auth(rl(environmentBody(s.mcpHTTPHandler())))))
 	// The cloud-agents toolset (ADR094 D1): the same server, auth gate, rate
 	// limiter, workspace binding and scope gate, serving only the nine
 	// cloud-agent tools plus list_workspaces and list_repos.
-	mux.Handle(cloudAgentsMountPath, auth(rl(bodyLimit(s.mcpToolsetHTTPHandler(ToolsetCloudAgents)))))
+	mux.Handle(cloudAgentsMountPath, s.withRequestBudget(auth(rl(bodyLimit(s.mcpToolsetHTTPHandler(ToolsetCloudAgents))))))
 
 	// RFC 9728 protected-resource metadata (w4/m9): open by design — it's how an
 	// unauthenticated MCP client discovers the authorization server (the MCP
@@ -2348,6 +2350,9 @@ func (s *Server) executeGraphQL(parent context.Context, body graphqlRequestBody,
 	ctx, cancel := context.WithTimeout(ctx, s.execBudget())
 	defer cancel()
 	result = s.runGraphQL(ctx, body, doc, parseErr)
+	if ctx.Err() != nil {
+		noteGraphQLOutOfTime(parent, opType, operation, body.OperationName)
+	}
 	result.Errors = sanitizeGraphQLErrors(result.Errors, opType == gqlTypeMutation)
 	return operation, opType, graphqlResultOutcome(result.Errors), result
 }

@@ -1,0 +1,263 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+)
+
+// w3/176: a browser's POST /graphql whose body stopped arriving reached the
+// edge log as a 502 after 3,600 s. bex-api failed the body read at its
+// ReadTimeout, but the answer met a write deadline that had expired at the
+// same instant, and the connection closed unanswered. The edge's proxy
+// (Go's ReverseProxy, as in Traefik) cannot end a round trip until its copy of
+// the client's body ends, so it held the request until the edge load balancer
+// closed the silent client an hour later. Here the client stays silent but
+// connected, so before the fix the edge's proxy never returns.
+//
+// As in production, the client speaks HTTP/2 to the edge and the edge HTTP/1.1
+// to bex-api, and the edge records what Traefik's access log does: the status
+// and duration when its handler returns. bex-api runs its own timeouts scaled
+// down 20 times, so a ReadTimeout moved back onto the WriteTimeout fails this
+// test too.
+func TestABodyThatNeverArrivesIsAnsweredThroughTheEdge(t *testing.T) {
+	logged := captureLog(t)
+	h, _ := serverWith(t, &core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	const scale = 20
+	origin := httptest.NewUnstartedServer(h)
+	origin.Config.ReadTimeout = HTTPReadTimeout / scale
+	origin.Config.WriteTimeout = HTTPWriteTimeout / scale
+	origin.Start()
+	t.Cleanup(origin.Close)
+	originURL, err := url.Parse(origin.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type accessLine struct {
+		status int
+		took   time.Duration
+	}
+	accessLog := make(chan accessLine, 1)
+	proxy := httputil.NewSingleHostReverseProxy(originURL)
+	edge := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w}
+		proxy.ServeHTTP(sw, r)
+		accessLog <- accessLine{sw.statusCode(), time.Since(start)}
+	}))
+	edge.EnableHTTP2 = true
+	edge.StartTLS()
+	t.Cleanup(edge.Close)
+
+	// The body sends its first 9 bytes and then nothing, until the cleanup
+	// (which runs before the servers close) ends it.
+	body, stall := io.Pipe()
+	t.Cleanup(func() { _ = stall.CloseWithError(errors.New("test over")) })
+	go func() { _, _ = stall.Write([]byte(`{"query":`)) }()
+	req, err := http.NewRequest(http.MethodPost, edge.URL+"/graphql", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Rndr-Id", "stalled-body")
+	go func() {
+		if resp, err := edge.Client().Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	select {
+	case line := <-accessLog:
+		if line.status != http.StatusBadRequest || line.took >= HTTPWriteTimeout/scale {
+			t.Fatalf("edge logged %d after %s, want bex-api's 400 inside its write timeout %s", line.status, line.took, HTTPWriteTimeout/scale)
+		}
+	case <-time.After(HTTPWriteTimeout/scale + 3*time.Second):
+		t.Fatalf("the edge's proxy is still waiting on a request whose body stopped arriving; bex-api logged: %s", logged)
+	}
+	if line := logged.String(); !strings.Contains(line, `out of time: rndr-id="stalled-body" POST /graphql`) ||
+		!strings.Contains(line, "its body stopped arriving after 9 bytes") {
+		t.Errorf("log %q does not name the stalled body", line)
+	}
+}
+
+// stalledOnboard is a gate dependency that answers only when its context
+// ends, like a store call queued behind a held lock.
+type stalledOnboard struct {
+	mu    sync.Mutex
+	ended []error
+}
+
+func (o *stalledOnboard) EnsureTenant(ctx context.Context, _, _ string, _ bool) (string, error) {
+	<-ctx.Done()
+	o.mu.Lock()
+	o.ended = append(o.ended, ctx.Err())
+	o.mu.Unlock()
+	return "", ctx.Err()
+}
+
+// The request budget starts in front of the auth gate on every surface, so a
+// gate dependency that stalls ends at the budget and the caller is answered.
+// Before w3/176 the budget began behind the gate on REST and not at all on
+// GraphQL and MCP, and such a request had no bound.
+func TestTheRequestBudgetEndsAStalledGateOnEverySurface(t *testing.T) {
+	logged := captureLog(t)
+	onboard := &stalledOnboard{}
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{Onboard: onboard})
+	srv.HydraAdminURL, srv.KratosURL = fakeHydraURL(t), fakeKratos(t).URL
+	const budget = 200 * time.Millisecond
+	srv.requestBudget = budget
+	h := buildHandler(t, srv)
+
+	session := map[string]string{"X-Session-Token": "live-session", "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+	for surface, call := range map[string]struct{ method, path, body string }{
+		"REST":    {http.MethodGet, "/v1/services", ""},
+		"GraphQL": {http.MethodPost, "/graphql", `{"query":"{ services { name } }"}`},
+		"MCP":     {http.MethodPost, "/mcp", `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_services","arguments":{}}}`},
+	} {
+		w, took := answeredWithin(t, 5*time.Second, func() *httptest.ResponseRecorder {
+			return request(h, call.method, call.path, call.body, session)
+		})
+		if w == nil {
+			t.Errorf("%s: no answer within 5s of a gate that stalls", surface)
+			continue
+		}
+		if w.Code != http.StatusServiceUnavailable || took > budget+2*time.Second {
+			t.Errorf("%s = %d after %s (%s), want the gate's 503 at the %s budget", surface, w.Code, took, w.Body.String(), budget)
+		}
+		if !strings.Contains(logged.String(), call.method+" "+call.path+" after ") {
+			t.Errorf("%s: log %q does not name the request that ran out of time", surface, logged.String())
+		}
+	}
+	onboard.mu.Lock()
+	defer onboard.mu.Unlock()
+	if len(onboard.ended) != 3 {
+		t.Fatalf("onboarding ended %d times, want once per surface", len(onboard.ended))
+	}
+	for _, err := range onboard.ended {
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("onboarding ended with %v, want the budget's deadline", err)
+		}
+	}
+}
+
+// answeredWithin runs call and gives up after limit, so a request that never
+// ends fails the test instead of hanging the suite.
+func answeredWithin(t *testing.T, limit time.Duration, call func() *httptest.ResponseRecorder) (*httptest.ResponseRecorder, time.Duration) {
+	t.Helper()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	start := time.Now()
+	go func() { done <- call() }()
+	select {
+	case w := <-done:
+		return w, time.Since(start)
+	case <-time.After(limit):
+		return nil, limit
+	}
+}
+
+// A GraphQL resolver blocked on a dependency (here the Kubernetes List behind
+// services) is cancelled when the request runs out of time, and the client
+// gets QUERY_TIMEOUT within the bound. Whichever ends first, the request
+// budget that starts in front of the gate or the document's execution budget,
+// the log line names the operation.
+func TestAResolverBlockedOnADependencyIsCancelledAndAnsweredInTime(t *testing.T) {
+	const bound = 300 * time.Millisecond
+	for name, c := range map[string]struct {
+		requestBudget, execBudget time.Duration
+		cause                     string
+	}{
+		"request budget":   {requestBudget: bound, execBudget: time.Minute, cause: "it used its 300ms budget"},
+		"execution budget": {requestBudget: time.Minute, execBudget: bound, cause: "its GraphQL execution budget ran out"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logged := captureLog(t)
+			var mu sync.Mutex
+			var listEnded error
+			cl := fake.NewClientBuilder().WithScheme(testScheme()).WithInterceptorFuncs(interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, apps := list.(*appv1alpha1.AppList); !apps {
+						return c.List(ctx, list, opts...)
+					}
+					<-ctx.Done()
+					mu.Lock()
+					listEnded = ctx.Err()
+					mu.Unlock()
+					return ctx.Err()
+				},
+			}).Build()
+			h, srv := serverWith(t, &core.Base{Client: cl, Namespace: "default"}, Deps{})
+			srv.requestBudget, srv.gqlBudget = c.requestBudget, c.execBudget
+			h = buildHandler(t, srv)
+
+			w, took := answeredWithin(t, 5*time.Second, func() *httptest.ResponseRecorder {
+				return request(h, http.MethodPost, "/graphql", `{"query":"query StalledServices { services { name } }","operationName":"StalledServices"}`,
+					map[string]string{"Authorization": "Bearer " + testToken, "Content-Type": "application/json", "Rndr-Id": "stalled-list"})
+			})
+			if w == nil {
+				t.Fatal("no answer within 5s of a resolver blocked on its dependency")
+			}
+			if took > bound+2*time.Second {
+				t.Errorf("answered after %s, want it at the %s bound", took, bound)
+			}
+			var out wireResult
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK {
+				t.Fatalf("answer %d %s (%v), want a GraphQL result", w.Code, w.Body.String(), err)
+			}
+			if code := errCode(out); code != core.CodeQueryTimeout {
+				t.Errorf("error code %q (%s), want %s", code, w.Body.String(), core.CodeQueryTimeout)
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				mu.Lock()
+				ended := listEnded
+				mu.Unlock()
+				if ended != nil || time.Now().After(deadline) {
+					if !errors.Is(ended, context.DeadlineExceeded) {
+						t.Errorf("the blocked List ended with %v, want it cancelled at the deadline", ended)
+					}
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			line := logged.String()
+			for _, want := range []string{`rndr-id="stalled-list" POST /graphql (query services operationName="StalledServices")`, c.cause} {
+				if !strings.Contains(line, want) {
+					t.Errorf("log %q lacks %q", line, want)
+				}
+			}
+		})
+	}
+}

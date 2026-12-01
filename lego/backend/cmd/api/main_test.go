@@ -22,9 +22,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
+	"github.com/bex-co/bex/lego/backend/internal/api"
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -210,5 +212,20 @@ func TestNewHTTPServerIdleTimeoutOutlivesEdgePool(t *testing.T) {
 	}
 	if srv.IdleTimeout <= srv.ReadTimeout {
 		t.Fatalf("IdleTimeout = %v must exceed ReadTimeout %v (the implicit fallback that caused w3/044)", srv.IdleTimeout, srv.ReadTimeout)
+	}
+}
+
+// A body that never arrives fails its read at ReadTimeout, and the handler's
+// answer must still be writable then. With the two equal, the answer was lost
+// and the edge held the request until the client's flow closed, an hour later
+// (w3/176).
+func TestNewHTTPServerAnswersABodyThatNeverArrives(t *testing.T) {
+	srv := newHTTPServer(":0", http.NotFoundHandler())
+	if srv.ReadTimeout != api.HTTPReadTimeout || srv.WriteTimeout != api.HTTPWriteTimeout {
+		t.Fatalf("ReadTimeout %v, WriteTimeout %v; want api.HTTPReadTimeout %v and api.HTTPWriteTimeout %v",
+			srv.ReadTimeout, srv.WriteTimeout, api.HTTPReadTimeout, api.HTTPWriteTimeout)
+	}
+	if margin := srv.WriteTimeout - srv.ReadTimeout; margin < time.Second {
+		t.Fatalf("ReadTimeout %v leaves %v under WriteTimeout %v to answer a body that never arrived", srv.ReadTimeout, margin, srv.WriteTimeout)
 	}
 }

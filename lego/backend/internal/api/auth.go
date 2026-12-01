@@ -474,11 +474,16 @@ func (a *oryAuth) middleware(next http.Handler) http.Handler {
 // be traced to its line (w32/m446). It names the route and the kind of
 // credential, never the credential, the person or their email.
 func logGateFailure(r *http.Request, answer, credentialKind string, err error) {
-	requestID := r.Header.Get("Rndr-Id")
-	if requestID == "" {
-		requestID = "-"
+	log.Printf("auth: %s: rndr-id=%q %s %s credential=%s: %v", answer, edgeRequestID(r), r.Method, r.URL.Path, credentialKind, err)
+}
+
+// edgeRequestID is the edge's request id (Rndr-Id) for a log line, "-" when
+// the request carries none.
+func edgeRequestID(r *http.Request) string {
+	if id := r.Header.Get("Rndr-Id"); id != "" {
+		return id
 	}
-	log.Printf("auth: %s: rndr-id=%q %s %s credential=%s: %v", answer, requestID, r.Method, r.URL.Path, credentialKind, err)
+	return "-"
 }
 
 // authenticateBearer resolves a bearer to its identity and to the OAuth access

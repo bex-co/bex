@@ -2337,16 +2337,19 @@ const edgeUpstreamIdleTimeout = 90 * time.Second
 // shared by the public and internal control-plane listeners.
 //
 // IdleTimeout must outlive the edge's upstream pool. Left zero, net/http uses
-// ReadTimeout (30s), so bex-api closed idle keep-alive connections that Traefik
+// ReadTimeout, so bex-api closed idle keep-alive connections that Traefik
 // still considered reusable; a POST written onto one as it closed failed with
 // no retry (GraphQL is always POST) and reached the browser as a CORS-less 502
 // or a closed connection — the intermittent dropped mutations of w3/044.
+//
+// ReadTimeout ends inside WriteTimeout, so a request whose body never arrives
+// is still answered (api.HTTPReadTimeout, w3/176).
 func newHTTPServer(addr string, h http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
+		ReadTimeout:       api.HTTPReadTimeout,
 		WriteTimeout:      api.HTTPWriteTimeout,
 		IdleTimeout:       edgeUpstreamIdleTimeout + 30*time.Second,
 	}
