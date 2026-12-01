@@ -498,6 +498,22 @@ func probeBlueprintServiceSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpe
 		dst.Replicas = want.Replicas
 	}
 
+	// A sync that moves a paid service to Free clears a stored pre-deploy
+	// command the manifest omits, as SetPlan does on the same move (w4/762):
+	// a free service carrying a paid-plan command is an end state every
+	// other writer refuses (checkPreDeployPlan), and the deploy would keep
+	// running the step. A declared command — even empty — and a declared
+	// hook stay owned by their own appliers, and a legacy free service's
+	// command is preserved, as on the interactive move. Only the whole
+	// apply and the command's own probe judge it, so an unrelated field's
+	// probe never reports a change the file never asks for.
+	if (only == "" || only == "preDeployCommand") &&
+		!present("preDeployCommand") && !present("initialDeployHook") &&
+		present("plan") && want.Tier == "free" && core.PaidPlan(before.Tier) &&
+		strings.TrimSpace(dst.PreDeployCommand) != "" {
+		dst.PreDeployCommand = ""
+	}
+
 	// The disk rules hold for the service the sync leaves, not only for the
 	// fields one file declares together (validateCreateDisk): a disk attached,
 	// or a scaling range set, outside the Blueprint meets the half the file
