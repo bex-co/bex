@@ -570,3 +570,36 @@ func TestBlueprintValidateReadTokenAllSurfaces(t *testing.T) {
 		t.Fatalf("allowed blueprint validations must not audit ScopeClass, got %d", n)
 	}
 }
+
+// The recovery-info read answers on four surfaces: Render's GET recovery, the
+// bex-native POST recovery-info alias, the GraphQL query and the MCP tool.
+// The verb authorizes with RelCanView and the key gate with KeyPostgresView,
+// so every surface must hold a read-scoped token: a Write class on any one of
+// them refuses a reader for the same bytes its twins serve (w6/m732 sibling).
+func TestRecoveryInfoIsReadOnEverySurface(t *testing.T) {
+	for _, op := range []string{
+		"REST GET /v1/postgres/{id}/recovery",
+		"REST POST /v1/postgres/{id}/recovery-info",
+		"GQL Query.databaseRecoveryInfo",
+		"MCP get_postgres_recovery_info",
+	} {
+		if got := gateScopeClass(op); got != core.OpClassRead {
+			t.Errorf("%s: scope class = %q, want read", op, got)
+		}
+	}
+
+	h, _, _ := scopedAPI(t, "identity-1", "dcr-client", "openid "+core.ScopeRead,
+		[]string{bexResource}, map[string]bool{"dcr-client": false})
+	probes := []struct{ method, path, body string }{
+		{http.MethodGet, "/v1/postgres/dpg-nope/recovery", ""},
+		{http.MethodPost, "/v1/postgres/dpg-nope/recovery-info", ""},
+		{http.MethodPost, "/graphql", `{"query":"{ databaseRecoveryInfo(id:\"dpg-nope\") { enabled } }"}`},
+	}
+	for _, probe := range probes {
+		w := do(t, h, probe.method, probe.path, testToken, probe.body)
+		if strings.Contains(w.Body.String(), core.InsufficientScopeCode) {
+			t.Errorf("%s %s: read token refused with insufficient_token_scope; want the verb's own answer: %s",
+				probe.method, probe.path, w.Body.String())
+		}
+	}
+}

@@ -1102,7 +1102,7 @@ var classifiedOps = map[string]string{
 	"REST POST /v1/postgres/{id}/query":                                                core.OpClassSensitive,
 	"REST POST /v1/postgres/{id}/recover":                                              core.OpClassWrite,
 	"REST POST /v1/postgres/{id}/recovery":                                             core.OpClassWrite,
-	"REST POST /v1/postgres/{id}/recovery-info":                                        core.OpClassWrite,
+	"REST POST /v1/postgres/{id}/recovery-info":                                        core.OpClassRead,
 	"REST POST /v1/postgres/{id}/restart":                                              core.OpClassWrite,
 	"REST POST /v1/postgres/{id}/resume":                                               core.OpClassWrite,
 	"REST POST /v1/postgres/{id}/suspend":                                              core.OpClassWrite,
