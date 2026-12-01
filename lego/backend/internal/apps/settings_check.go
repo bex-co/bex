@@ -80,9 +80,15 @@ func checkPreDeployPlan(tier, command string) error {
 	return nil
 }
 
-// errClearPreDeployBeforeFree refuses a paid service's downgrade to free while
-// a pre-deploy command is still set, as maintenance mode does.
-var errClearPreDeployBeforeFree = fmt.Errorf("%w: clear the pre-deploy command before changing to the free plan", core.ErrBadRequest)
+// planClearsPreDeploy reports whether moving a to tier clears its pre-deploy
+// command: a paid service moving to Free loses it in the same write, as
+// Render's plan change does ("Changing to the Free compute plan will disable
+// your service's pre-deploy command (available only for paid compute plans)",
+// its dashboard's ServerUpdatePlan chunk, read 2026-12-01; w4/762). A legacy
+// Free service's command is not touched by a Free-to-Free write.
+func planClearsPreDeploy(a *appv1alpha1.App, tier string) bool {
+	return tier == "free" && core.PaidPlan(a.Spec.Tier) && strings.TrimSpace(a.Spec.PreDeployCommand) != ""
+}
 
 // startCommandApplies: a static site serves files and runs no start command
 // (create used to store one, w5/090).
@@ -591,11 +597,6 @@ func (s *Service) checkPlan(ctx context.Context, a *appv1alpha1.App, plan string
 	}
 	if tier == "free" && a.Spec.MaintenanceMode != nil && a.Spec.MaintenanceMode.Enabled {
 		return "", fmt.Errorf("%w: disable maintenance mode before changing to the free plan", core.ErrBadRequest)
-	}
-	// A legacy free service that already carries a command is not refused on
-	// a free-to-free write: only a paid service moving down must clear it.
-	if tier == "free" && core.PaidPlan(a.Spec.Tier) && strings.TrimSpace(a.Spec.PreDeployCommand) != "" {
-		return "", errClearPreDeployBeforeFree
 	}
 	if err := planDowngradeError(a, tier, plan); err != nil {
 		return "", err

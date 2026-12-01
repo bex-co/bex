@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -134,6 +135,15 @@ func TestDeployManifestThreadsPreDeployCommand(t *testing.T) {
 func paidRepoApp(name string) *appv1alpha1.App {
 	a := repoApp(name, "https://github.com/x/mono", "main")
 	a.Spec.Tier = "starter"
+	return a
+}
+
+// paidPreDeployApp is a one-instance Starter web service "web" running
+// command before each deploy: a move to Free fits its instance cap.
+func paidPreDeployApp(command string) *appv1alpha1.App {
+	a := paidRepoApp("web")
+	a.Spec.Replicas = 1
+	a.Spec.PreDeployCommand = command
 	return a
 }
 
@@ -250,23 +260,77 @@ func TestPreDeployCommandIsAPaidPlanFeature(t *testing.T) {
 		}
 	})
 
-	t.Run("downgrade needs the command cleared first", func(t *testing.T) {
-		a := paidRepoApp("web")
-		a.Spec.Replicas = 1
-		a.Spec.PreDeployCommand = "echo x"
-		svc, cl := newService(nil, a)
-		if _, err := svc.ApplyServicePatch(ctx, "web", ServicePatch{Plan: new("free")}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "clear the pre-deploy command before changing to the free plan") {
-			t.Fatalf("downgrade with a command = %v, want the clear-first refusal", err)
+	// Render's plan change to Free disables the command instead of refusing
+	// the move (w4/762); the clear is the command's own recorded change.
+	downgradeService := func() (*Service, client.Client, *captureAuditSink) {
+		svc, cl := newService(nil, paidPreDeployApp("echo x"))
+		sink := &captureAuditSink{}
+		svc.Audit = sink
+		return svc, cl, sink
+	}
+	t.Run("a downgrade clears the command and records the clear", func(t *testing.T) {
+		svc, cl, sink := downgradeService()
+		v, err := svc.ApplyServicePatch(ctx, "web", ServicePatch{Plan: new("free")})
+		if err != nil {
+			t.Fatalf("downgrade with a command: %v", err)
 		}
-		if got := getApp(t, cl, "web").Spec.Tier; got != "starter" {
-			t.Fatalf("refused downgrade moved the tier to %q", got)
+		got := getApp(t, cl, "web").Spec
+		if got.Tier != "free" || got.PreDeployCommand != "" || v.PreDeployCommand != "" {
+			t.Fatalf("after the downgrade: tier %q command %q (view %q), want free with no command", got.Tier, got.PreDeployCommand, v.PreDeployCommand)
 		}
+		if n, m := sink.countVerb(core.AuditVerbSetPlan), sink.countVerb(core.AuditVerbSetPreDeployCommand); n != 1 || m != 1 {
+			t.Fatalf("recorded %d plan_changed and %d pre_deploy_command_changed rows, want one each", n, m)
+		}
+	})
+	t.Run("clear + downgrade in one PATCH records the clear once", func(t *testing.T) {
+		svc, cl, sink := downgradeService()
 		if _, err := svc.ApplyServicePatch(ctx, "web", ServicePatch{Plan: new("free"), PreDeployCommand: new(""), PreDeployBeforeFreeDowngrade: true}); err != nil {
 			t.Fatalf("clear + downgrade in one PATCH: %v", err)
 		}
 		got := getApp(t, cl, "web").Spec
 		if got.Tier != "free" || got.PreDeployCommand != "" {
 			t.Fatalf("after clear + downgrade: tier %q command %q", got.Tier, got.PreDeployCommand)
+		}
+		if n := sink.countVerb(core.AuditVerbSetPreDeployCommand); n != 1 {
+			t.Fatalf("recorded the clear %d times, want once", n)
+		}
+	})
+	t.Run("set + downgrade in one PATCH is refused and writes nothing", func(t *testing.T) {
+		svc, cl, _ := downgradeService()
+		if _, err := svc.ApplyServicePatch(ctx, "web", ServicePatch{Plan: new("free"), PreDeployCommand: new("echo y"), PreDeployBeforeFreeDowngrade: true}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), refused) {
+			t.Fatalf("set + downgrade = %v, want the paid-plan refusal", err)
+		}
+		got := getApp(t, cl, "web").Spec
+		if got.Tier != "starter" || got.PreDeployCommand != "echo x" {
+			t.Fatalf("refused patch wrote tier %q command %q", got.Tier, got.PreDeployCommand)
+		}
+	})
+	t.Run("a dry-run answers with the command gone and writes nothing", func(t *testing.T) {
+		svc, cl, sink := downgradeService()
+		v, err := svc.SetPlanDryRun(ctx, "web", "free")
+		if err != nil {
+			t.Fatalf("dry-run downgrade: %v", err)
+		}
+		if v.Plan != "free" || v.PreDeployCommand != "" {
+			t.Fatalf("dry-run view: plan %q command %q, want free with no command", v.Plan, v.PreDeployCommand)
+		}
+		if got := getApp(t, cl, "web").Spec; got.Tier != "starter" || got.PreDeployCommand != "echo x" {
+			t.Fatalf("dry-run wrote tier %q command %q", got.Tier, got.PreDeployCommand)
+		}
+		if n := sink.countVerb(core.AuditVerbSetPreDeployCommand); n != 0 {
+			t.Fatalf("dry-run recorded %d pre-deploy changes", n)
+		}
+	})
+	t.Run("an upgrade keeps the command", func(t *testing.T) {
+		svc, cl, sink := downgradeService()
+		if _, err := svc.SetPlan(ctx, "web", "standard"); err != nil {
+			t.Fatalf("upgrade: %v", err)
+		}
+		if got := getApp(t, cl, "web").Spec.PreDeployCommand; got != "echo x" {
+			t.Fatalf("upgrade left command %q, want it kept", got)
+		}
+		if n := sink.countVerb(core.AuditVerbSetPreDeployCommand); n != 0 {
+			t.Fatalf("upgrade recorded %d pre-deploy changes", n)
 		}
 	})
 
@@ -292,5 +356,57 @@ func TestPreDeployCommandIsAPaidPlanFeature(t *testing.T) {
 		if v, err := svc.ValidateBlueprint(ownershipCtx(), connOwner, doc("starter"), ""); err != nil || !v.Valid {
 			t.Fatalf("starter = %+v (%v), want valid", v, err)
 		}
+	})
+}
+
+// A move to Free succeeds on every surface that changes a plan and reads back
+// no command, as Render's plan change disables it (w4/762): GraphQL's
+// updateServicePlan (the dashboard's Compute page), REST's PATCH and MCP's
+// update_service.
+func TestFreeDowngradeClearsPreDeployOnEverySurface(t *testing.T) {
+	cleared := func(t *testing.T, cl client.Client) {
+		t.Helper()
+		if got := getApp(t, cl, "web").Spec; got.Tier != "free" || got.PreDeployCommand != "" {
+			t.Fatalf("after the move: tier %q command %q, want free with no command", got.Tier, got.PreDeployCommand)
+		}
+	}
+
+	t.Run("graphql updateServicePlan", func(t *testing.T) {
+		svc, cl := newService(nil, paidPreDeployApp("npm run migrate"))
+		data := gqlDo(t, mustSchema(t, svc), `mutation { updateServicePlan(id: "web", plan: "free") { plan preDeployCommand } }`)
+		got := data["updateServicePlan"].(map[string]any)
+		if got["plan"] != "free" || got["preDeployCommand"] != "" {
+			t.Fatalf("updateServicePlan = %+v, want plan free and no command", got)
+		}
+		cleared(t, cl)
+	})
+
+	t.Run("rest PATCH", func(t *testing.T) {
+		svc, cl := newService(nil, paidPreDeployApp("npm run migrate"))
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		validated(t, mux).ServeHTTP(rec, httptest.NewRequest("PATCH", "/v1/services/web", strings.NewReader(`{"serviceDetails":{"plan":"free"}}`)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PATCH plan free => 200, got %d: %s", rec.Code, rec.Body)
+		}
+		var out struct {
+			ServiceDetails struct {
+				PreDeployCommand *string `json:"preDeployCommand"`
+			} `json:"serviceDetails"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || (out.ServiceDetails.PreDeployCommand != nil && *out.ServiceDetails.PreDeployCommand != "") {
+			t.Fatalf("PATCH response = %s, want no serviceDetails.preDeployCommand", rec.Body)
+		}
+		cleared(t, cl)
+	})
+
+	t.Run("mcp update_service", func(t *testing.T) {
+		svc, cl := newService(nil, paidPreDeployApp("npm run migrate"))
+		res := callMCPTool(t, svc, "update_service", map[string]any{"serviceId": "web", "plan": "free"})
+		if res.IsError {
+			t.Fatalf("update_service plan free: %s", mcpResultText(res))
+		}
+		cleared(t, cl)
 	})
 }

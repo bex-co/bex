@@ -1835,6 +1835,12 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Service and cron job plan review: the button that applies a compute plan change (Render's copy, w3/132)",
   },
+  "services.reviewPreDeployDisabled": {
+    message:
+      "При переходе на бесплатный тариф вычислений команда перед деплоем вашего сервиса будет отключена (она доступна только на платных тарифах вычислений).",
+    description:
+      "Service plan review: the warning shown when a paid service with a pre-deploy command moves to Free, which clears the command (Render's copy, its ServerUpdatePlan dialog, w4/762)",
+  },
   "services.instanceTypePausedReason": {
     message:
       "«{name}» временно недоступен; выберите {largest} или меньший тариф вычислений.",

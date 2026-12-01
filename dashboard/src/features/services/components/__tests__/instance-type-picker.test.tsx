@@ -66,7 +66,11 @@ const PRO: InstanceTypeView = {
 async function renderPicker(
   currentPlan: string | null,
   serviceType: string | null = "web_service",
-  options: { instances?: number; autoscalingEnabled?: boolean } = {},
+  options: {
+    instances?: number;
+    autoscalingEnabled?: boolean;
+    preDeployCommand?: string | null;
+  } = {},
 ) {
   const rootRoute = createRootRoute();
   const pickerRoute = createRoute({
@@ -79,6 +83,7 @@ async function renderPicker(
         serviceType={serviceType}
         instances={options.instances}
         autoscalingEnabled={options.autoscalingEnabled}
+        preDeployCommand={options.preDeployCommand}
       />
     ),
   });
@@ -412,6 +417,47 @@ describe("InstanceTypePicker", () => {
       "true",
     );
     expect(updatePlan).not.toHaveBeenCalled();
+  });
+
+  // w4/762: Render's plan change disables a paid service's pre-deploy
+  // command on a move to Free and says so before the change applies; the API
+  // clears it in the same write.
+  it("warns that a move to Free disables the pre-deploy command, then applies it", async () => {
+    const user = userEvent.setup();
+    const warning =
+      "Changing to the Free compute plan will disable your service's pre-deploy command (available only for paid compute plans).";
+    await renderPicker("standard", "web_service", {
+      preDeployCommand: "npm run migrate",
+    });
+    await user.click(await screen.findByRole("radio", { name: /^Free/ }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(warning);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Update compute" }),
+    );
+    expect(updatePlan).toHaveBeenCalledWith("app", "free", "Free");
+  });
+
+  it("does not warn about the pre-deploy command when nothing clears it", async () => {
+    const user = userEvent.setup();
+    const cases: [RegExp, string | null][] = [
+      // A paid move keeps the command.
+      [/Pro\b/, "npm run migrate"],
+      // No command to disable.
+      [/^Free/, null],
+      [/^Free/, "   "],
+    ];
+    for (const [pick, preDeployCommand] of cases) {
+      const view = await renderPicker("standard", "web_service", {
+        preDeployCommand,
+      });
+      await user.click(await screen.findByRole("radio", { name: pick }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).not.toHaveTextContent(/pre-deploy command/);
+      view.unmount();
+    }
   });
 
   it("confirms and fires updateServicePlan with the picked Render-spelled id, then closes the cards on success", async () => {

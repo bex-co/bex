@@ -1773,6 +1773,12 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Service and cron job plan review: the button that applies a compute plan change (Render's copy, w3/132)",
   },
+  "services.reviewPreDeployDisabled": {
+    message:
+      "改用免费计算套餐会停用服务的预部署命令（仅付费计算套餐可用）。",
+    description:
+      "Service plan review: the warning shown when a paid service with a pre-deploy command moves to Free, which clears the command (Render's copy, its ServerUpdatePlan dialog, w4/762)",
+  },
   "services.instanceTypePausedReason": {
     message: "“{name}”暂不可用，请选择 {largest} 或更小的计算套餐。",
     description:

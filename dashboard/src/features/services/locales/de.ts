@@ -1844,6 +1844,12 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Service and cron job plan review: the button that applies a compute plan change (Render's copy, w3/132)",
   },
+  "services.reviewPreDeployDisabled": {
+    message:
+      "Mit dem Wechsel zum kostenlosen Compute-Plan wird der Pre-Deploy-Befehl deines Service deaktiviert (nur in kostenpflichtigen Compute-Plänen verfügbar).",
+    description:
+      "Service plan review: the warning shown when a paid service with a pre-deploy command moves to Free, which clears the command (Render's copy, its ServerUpdatePlan dialog, w4/762)",
+  },
   "services.instanceTypePausedReason": {
     message:
       "„{name}“ ist vorübergehend nicht verfügbar; wähle {largest} oder einen kleineren Compute-Plan.",

@@ -73,7 +73,8 @@ limitations under the License.
 //	commands_changed            apps.SetCommands
 //	source_changed              apps.SetSourceAndRegistryCredential / apps.SetRegistryCredential (legacy rows may still name apps.SetSource)
 //	display_name_changed        apps.SetDisplayName
-//	pre_deploy_command_changed  apps.SetPreDeployCommand
+//	pre_deploy_command_changed  apps.SetPreDeployCommand, also recorded by apps.SetPlan when a move to
+//	                            Free clears the command (w4/762)
 //	max_shutdown_delay_changed  apps.SetMaxShutdownDelay
 //	publish_path_changed        apps.SetPublishPath
 //	routes_changed              apps.SetRoutes, apps.AddRoute, apps.MoveRoute, apps.DeleteRoute

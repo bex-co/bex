@@ -8,7 +8,9 @@
 # updateServicePlan (w1/m8) resizes the App's pod (new requests==limits) and
 # rolls it — the same restart-shaped cost as Render's own plan changes. The
 # deploy that roll opened comes back in latestDeployId, which a cron job's plan
-# page opens, as Render's opens the new build (w3/105).
+# page opens, as Render's opens the new build (w3/105). A paid service moved to
+# Free loses its pre-deploy command in the same write, so preDeployCommand
+# comes back too and Settings reads it gone (w4/762).
 
 query InstanceTypes {
   instanceTypes {
@@ -29,6 +31,7 @@ mutation UpdateServicePlan($id: String!, $plan: String!) {
   updateServicePlan(id: $id, plan: $plan) {
     id
     plan
+    preDeployCommand
     latestDeployId
   }
 }

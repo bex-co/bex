@@ -5122,6 +5122,9 @@ func (s *Service) Resume(ctx context.Context, name string) (AppView, error) {
 // The deploy a plan change opens is returned as LatestDeployID, so a cron
 // job's plan page can open it as Render's opens the new build (w3/105). A held
 // change opens none, and leaves it empty.
+//
+// A paid service moving to Free loses its pre-deploy command in the same
+// write (planClearsPreDeploy, w4/762), recorded as the command's own change.
 func (s *Service) SetPlan(ctx context.Context, name, plan string) (AppView, error) {
 	_, a, err := s.authorizeToChange(ctx, name, false)
 	if err != nil {
@@ -5132,6 +5135,7 @@ func (s *Service) SetPlan(ctx context.Context, name, plan string) (AppView, erro
 		return AppView{}, err
 	}
 	fromTier := a.Spec.Tier
+	clearsPreDeploy := planClearsPreDeploy(a, tier)
 	saved := rollout.SaveOnly(ctx)
 	// Upgrading a service the monthly Free instance hours suspended lets it run
 	// at once (w8/m139). A saved upgrade leaves it on the Free plan the hours
@@ -5160,7 +5164,12 @@ func (s *Service) SetPlan(ctx context.Context, name, plan string) (AppView, erro
 			_, err := s.Store.SetAppTier(ctx, id, tier)
 			return err
 		},
-		func(a *appv1alpha1.App) { a.Spec.Tier = tier })
+		func(a *appv1alpha1.App) {
+			a.Spec.Tier = tier
+			if clearsPreDeploy {
+				a.Spec.PreDeployCommand = ""
+			}
+		})
 	if err != nil {
 		return AppView{}, err
 	}
@@ -5172,6 +5181,9 @@ func (s *Service) SetPlan(ctx context.Context, name, plan string) (AppView, erro
 	// save-only write records its change when the member makes it (w8/m135).
 	if tier != fromTier {
 		s.RecordPlanChanged(ctx, a, renderPlanName(fromTier), renderPlanName(tier), edgeCacheTo)
+	}
+	if clearsPreDeploy {
+		s.RecordAppConfigChanged(ctx, a, core.AuditVerbSetPreDeployCommand)
 	}
 	result.LatestDeployID = openedDeploy()
 	return result, nil

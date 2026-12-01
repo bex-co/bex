@@ -79,7 +79,9 @@ type ServicePatch struct {
 	MaintenanceBeforeFreeDowngrade bool
 	// PreDeployBeforeFreeDowngrade arms the same reorder for the pre-deploy
 	// command (w8/m131): a simultaneous "clear the command + downgrade to
-	// free" applies the clear BEFORE the plan write. Both fills set it true.
+	// free" applies the clear BEFORE the plan write, so the clear is recorded
+	// once, by the row that asked for it, and SetPlan finds nothing left to
+	// clear (w4/762). Both fills set it true.
 	PreDeployBeforeFreeDowngrade bool
 	MaintenanceMode              *MaintenanceModeView
 	Plan                         *string
@@ -129,10 +131,10 @@ func (p ServicePatch) maintenanceBeforePlan() bool {
 }
 
 // preDeployBeforePlan reports whether the pre-deploy write must run BEFORE
-// the plan write: a simultaneous downgrade to free must clear the command
-// first (SetPlan refuses a free plan while one is set). Every other
-// combination applies the plan first so the command validates against the
-// final plan.
+// the plan write: a simultaneous downgrade to free clears the command first,
+// so SetPlan's own clear (planClearsPreDeploy) does not record it a second
+// time. Every other combination applies the plan first so the command
+// validates against the final plan.
 func (p ServicePatch) preDeployBeforePlan() bool {
 	return p.PreDeployBeforeFreeDowngrade &&
 		p.PreDeployCommand != nil && strings.TrimSpace(*p.PreDeployCommand) == "" &&
@@ -274,6 +276,12 @@ var servicePatchTable = []servicePatchOp{
 			tier, err := s.checkPlan(ctx, probe, *p.Plan)
 			if err != nil {
 				return err
+			}
+			// SetPlan clears a paid service's pre-deploy command on a move to
+			// Free (w4/762): a dry-run answers with it gone, and a command
+			// this same patch sets is judged against Free below.
+			if planClearsPreDeploy(probe, tier) {
+				probe.Spec.PreDeployCommand = ""
 			}
 			// Maintenance eligibility and autoscaling targets are both
 			// tier-dependent, so a later row must see the plan this patch

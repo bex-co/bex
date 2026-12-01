@@ -1818,6 +1818,12 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Service and cron job plan review: the button that applies a compute plan change (Render's copy, w3/132)",
   },
+  "services.reviewPreDeployDisabled": {
+    message:
+      "Changing to the Free compute plan will disable your service's pre-deploy command (available only for paid compute plans).",
+    description:
+      "Service plan review: the warning shown when a paid service with a pre-deploy command moves to Free, which clears the command (Render's copy, its ServerUpdatePlan dialog, w4/762)",
+  },
   "services.instanceTypePausedReason": {
     message:
       '"{name}" is temporarily unavailable; choose {largest} or a smaller compute plan.',

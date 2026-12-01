@@ -50,6 +50,9 @@ export interface InstanceTypePickerProps {
   instances?: number;
   /** Autoscaling is on; Render's review shows the Compute plan line alone. */
   autoscalingEnabled?: boolean;
+  /** The service's pre-deploy command: a move from a paid plan to Free
+   *  clears it, and the review says so first (w4/762). */
+  preDeployCommand?: string | null;
   /** Leaves edit mode: Cancel, or a change the server accepted. */
   onDone: () => void;
   /** Takes a change the server accepted, with the deploy it opened, instead
@@ -75,6 +78,7 @@ export function InstanceTypePicker({
   serviceType,
   instances = 1,
   autoscalingEnabled = false,
+  preDeployCommand = null,
   onDone,
   onSaved,
   describedBy,
@@ -124,6 +128,14 @@ export function InstanceTypePicker({
     selected != null &&
     selected !== currentPlan &&
     selectedType?.available === true;
+  // Render's plan change disables a paid service's pre-deploy command on a
+  // move to Free and warns first (its ServerUpdatePlan dialog); the API
+  // clears the command in the same write (w4/762).
+  const disablesPreDeploy =
+    selected === "free" &&
+    currentPlan != null &&
+    currentPlan !== "free" &&
+    Boolean(preDeployCommand?.trim());
 
   async function handleConfirm() {
     if (!selectedType?.available) return;
@@ -276,6 +288,11 @@ export function InstanceTypePicker({
           lineItems={review.lines}
           total={review.total}
           confirmLabel={t("services.reviewUpdateCompute")}
+          warning={
+            disablesPreDeploy
+              ? t("services.reviewPreDeployDisabled")
+              : undefined
+          }
           pending={busy}
           error={reviewError}
           onConfirm={() => void handleConfirm()}

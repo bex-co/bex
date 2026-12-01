@@ -22,6 +22,8 @@ export interface ComputePlanSectionProps {
   instances?: number;
   /** Autoscaling is on; Render's review shows the Compute plan line alone. */
   autoscalingEnabled?: boolean;
+  /** The service's pre-deploy command, which a move to Free clears (w4/762). */
+  preDeployCommand?: string | null;
 }
 
 /**
@@ -38,6 +40,7 @@ export function ComputePlanSection({
   serviceType,
   instances = 1,
   autoscalingEnabled = false,
+  preDeployCommand = null,
 }: ComputePlanSectionProps) {
   const [editing, setEditing] = useState(false);
   const noticeId = useId();
@@ -56,6 +59,7 @@ export function ComputePlanSection({
           serviceType={serviceType}
           instances={instances}
           autoscalingEnabled={autoscalingEnabled}
+          preDeployCommand={preDeployCommand}
           onDone={() => setEditing(false)}
           describedBy={hasNotice ? noticeId : undefined}
         />

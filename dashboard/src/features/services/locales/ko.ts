@@ -1812,6 +1812,12 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Service and cron job plan review: the button that applies a compute plan change (Render's copy, w3/132)",
   },
+  "services.reviewPreDeployDisabled": {
+    message:
+      "무료 컴퓨팅 플랜으로 변경하면 서비스의 사전 배포 명령이 비활성화됩니다(유료 컴퓨팅 플랜에서만 사용 가능).",
+    description:
+      "Service plan review: the warning shown when a paid service with a pre-deploy command moves to Free, which clears the command (Render's copy, its ServerUpdatePlan dialog, w4/762)",
+  },
   "services.instanceTypePausedReason": {
     message:
       '"{name}" 플랜은 일시적으로 사용할 수 없습니다. {largest} 또는 더 작은 컴퓨팅 플랜을 선택하세요.',
