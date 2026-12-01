@@ -47,8 +47,10 @@ export interface UngroupResources {
  * environment, and an env group becomes the workspace's.
  *
  * A row that is in no environment in the read afterwards has left, whatever
- * its write answered. The project page's own read of its project reruns too,
- * or its Unassigned section would list what just left.
+ * its write answered. That read answers the project's members together with
+ * its environments', so nothing that left shows as Unassigned in between. The
+ * route's loader reruns too: Project Settings counts the project's resources
+ * from it.
  */
 export function useUngroupResources(): UngroupResources {
   const { t } = useTranslations();

@@ -179,6 +179,8 @@ export function placementServer() {
             .filter((id) => environments[id].projectId === vars.projectId)
             .map(environmentAnswer),
         };
+      case "Project":
+        return { project: projectAnswer(vars.id as string) };
       case "EnvGroupScopeIndex":
         return {
           projects: Object.keys(projects).map(projectAnswer),

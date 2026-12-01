@@ -12,7 +12,7 @@ vi.mock("@apollo/client/react", () => ({
   }),
 }));
 
-// The project-detail page's membership table is fed by its route loader's
+// Project Settings counts the project's resources from the route loader's
 // snapshot of the singular `Project` query, which only a router.invalidate()
 // re-runs — so the hook invalidates the router alongside refetching `Projects`.
 const mockInvalidate = vi.fn();

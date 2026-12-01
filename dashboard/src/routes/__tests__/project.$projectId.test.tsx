@@ -95,6 +95,11 @@ const projectsState: {
 vi.mock("@/features/projects/hooks/use-projects", () => ({
   useProjects: () => projectsState,
 }));
+// The cached project the page takes its members from; nothing else has read
+// one here, so it stays on the loader's copy.
+vi.mock("@/features/projects/hooks/use-project", () => ({
+  useProject: () => ({ project: null, loading: false, error: undefined }),
+}));
 
 // The header counts the project's environments against the plan (w1/m682).
 const workspaceState = vi.hoisted(() => ({ plan: "hobby" as string }));

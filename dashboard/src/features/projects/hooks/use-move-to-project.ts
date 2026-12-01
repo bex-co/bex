@@ -129,8 +129,9 @@ export function useMoveToProject(
   // refresh goes through the client and router singletons and is
   // fire-and-forget: the mutation already succeeded, so a refresh failure must
   // never read as a failed move (the next poll re-reads; nothing re-writes).
-  // The overview reads the live `Projects` watcher; the project page renders
-  // its route loader's `Project` snapshot, which router.invalidate() re-runs
+  // The overview reads the live `Projects` watcher, and the project page its
+  // members from the cached `Project` (w1/m685); Project Settings still counts
+  // them from the route loader's snapshot, which router.invalidate() re-runs
   // cache-first for a retained match. A cross-project move's mutation returns
   // only the target, and no `Projects` watcher is guaranteed to be mounted
   // (the sidebar is lazy and closes on mobile), so re-read the source

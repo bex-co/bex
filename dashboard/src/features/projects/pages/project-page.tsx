@@ -5,6 +5,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useServiceLifecycle } from "@/features/services/hooks/use-service-lifecycle";
 import { useGroupedResources } from "@/features/projects/hooks/use-grouped-resources";
+import { useProject } from "@/features/projects/hooks/use-project";
 import { useProjectResourceCatalog } from "@/features/projects/hooks/use-project-resource-catalog";
 import {
   AddEnvironmentButton,
@@ -47,8 +48,14 @@ export function ProjectPage() {
   const projectResult = projectRoute.useLoaderData();
   const project =
     projectResult.state === "ready" ? projectResult.resource : undefined;
+  // Its members come from the cache, as its environments' do, so one answer
+  // updates both. The loader's copy stays until its next run, which may wait
+  // for a session check, and meanwhile listed what had just moved out of the
+  // project under Unassigned (w1/m685).
+  const { project: cached } = useProject(projectId);
+  const members = cached ?? project;
   const { groups } = useGroupedResources({
-    projects: project ? [project] : [],
+    projects: members ? [members] : [],
     services,
     databases,
     keyValues,
