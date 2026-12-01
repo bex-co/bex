@@ -55,13 +55,17 @@ func TestResolveInstanceSelectorsPatterns(t *testing.T) {
 	pubB := ids.ServiceInstanceID(resource, b.Name)
 	pubC := ids.ServiceInstanceID(resource, c.Name)
 	legA := ids.LegacyServiceInstanceID(resource, a.UID)
+	// A pattern saved against the 20-character id bex issued before w4/m736
+	// keeps matching the pod it named.
+	longA := ids.LegacyNameInstanceID(resource, a.Name)
+	longB := ids.LegacyNameInstanceID(resource, b.Name)
 
-	// Pick distinct prefixes for pubA and pubB so each prefix matches only one.
-	preA := pubA[:len(resource)+6]
-	preB := pubB[:len(resource)+6]
+	// Pick distinct prefixes for longA and longB so each prefix matches only one.
+	preA := longA[:len(resource)+6]
+	preB := longB[:len(resource)+6]
 	if preA == preB {
-		preA = pubA[:len(resource)+10]
-		preB = pubB[:len(resource)+10]
+		preA = longA[:len(resource)+10]
+		preB = longB[:len(resource)+10]
 	}
 
 	for _, tc := range []struct {
@@ -72,10 +76,11 @@ func TestResolveInstanceSelectorsPatterns(t *testing.T) {
 		{"star matches all", []string{"*"}, []string{a.Name, b.Name, c.Name}},
 		{"resource prefix wildcard", []string{resource + "-*"}, []string{a.Name, b.Name, c.Name}},
 		{"single public prefix wildcard", []string{preA + "*"}, []string{a.Name}},
+		{"5-character id wildcard", []string{pubA + "*"}, []string{a.Name}},
 		{"public suffix wildcard", []string{"*" + pubB[len(pubB)-6:]}, []string{b.Name}},
 		{"raw pod wildcard", []string{"web-*"}, []string{a.Name, b.Name}},
 		{"legacy UID prefix wildcard", []string{legA[:len(resource)+8] + "*"}, []string{a.Name}},
-		{"unanchored regex single", []string{"/" + pubA[len(resource)+1:len(resource)+8] + "/"}, []string{a.Name}},
+		{"unanchored regex single", []string{"/" + longA[len(resource)+1:len(resource)+8] + "/"}, []string{a.Name}},
 		{"unanchored regex alternation multi", []string{"/(" + preA + "|" + preB + ")/"}, []string{a.Name, b.Name}},
 		{"anchored regex start", []string{"/^" + preB + "/"}, []string{b.Name}},
 		{"anchored wildcard rejects leading chars", []string{pubC[len(resource)+1:] + "*"}, nil},
@@ -206,7 +211,9 @@ func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 	pubPG1 := ids.ServiceInstanceID(pgRes, pgPod1.Name)
 	pubKV1 := ids.ServiceInstanceID(kvRes, kvPod1.Name)
 
-	prefix := func(res, pub string) string { return pub[:len(res)+8] }
+	// The first 4 characters of a 5-character id: a pattern on them matches
+	// the id and the 20-character id bex issued before w4/m736 alike.
+	prefix := func(res, pub string) string { return pub[:len(res)+5] }
 
 	schema, err := gqlSchema(svc)
 	if err != nil {
@@ -438,7 +445,7 @@ func TestNegatedInstancePatternFiltersInProjectView(t *testing.T) {
 		},
 		{
 			name:    "regex on one pod excludes only that pod",
-			pattern: "/" + pubWeb1[:len(projectWeb)+8] + "/",
+			pattern: "/" + pubWeb1 + "/",
 			want:    corpusKeys(func(l negationLine) bool { return l.pod != "web-1" }),
 		},
 		{
@@ -477,7 +484,7 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 		podSkip.Namespace = app.Namespace
 
 		pubMatch := ids.ServiceInstanceID(resource, podMatch.Name)
-		matchPrefix := pubMatch[:len(resource)+8]
+		matchPrefix := pubMatch
 
 		for _, tc := range []struct {
 			name     string

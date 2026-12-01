@@ -1,15 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { instanceSlug, instanceSlugId } from "../instance-slug";
 
-// w4/m733: the slug is the first 5 characters of a public instance id's
-// 20-character suffix, as Render's instance slug is 5 characters, and
-// `srv-…-<slug>` is what the SSH gateway takes for that instance.
+// w4/m733 + w4/m736: a public instance id is `<service-id>-<slug>`, the slug
+// 5 characters as Render's, or a few more where two instances would otherwise
+// share 5. `srv-…-<slug>` is what the SSH gateway takes for that instance. A
+// 20-character id, the form bex issued before, still shows its first 5.
 const SERVICE = "srv-c185th5c2rvvnhbfiltg";
-const INSTANCE = `${SERVICE}-ohoplujmv928mnmaj7j7`;
+const LEGACY = `${SERVICE}-ohoplujmv928mnmaj7j7`;
+const INSTANCE = `${SERVICE}-ohopl`;
+const LENGTHENED = `${SERVICE}-ohoplu`;
 
 describe("instanceSlug", () => {
-  it("is a public instance id's first five suffix characters", () => {
+  it("is a public instance id's suffix, as it is", () => {
     expect(instanceSlug(INSTANCE)).toBe("ohopl");
+    expect(instanceSlug(LENGTHENED)).toBe("ohoplu");
+    expect(instanceSlug(`${SERVICE}-ohoplujmv928mnmaj7j`)).toBe(
+      "ohoplujmv928mnmaj7j",
+    );
+  });
+
+  it("is a legacy 20-character id's first five suffix characters", () => {
+    expect(instanceSlug(LEGACY)).toBe("ohopl");
   });
 
   it("keeps a suffix that is already five characters", () => {
@@ -26,20 +37,26 @@ describe("instanceSlug", () => {
     expect(instanceSlug(`${SERVICE}-wxyzwxyzwxyzwxyzwxyz`)).toBe(
       `${SERVICE}-wxyzwxyzwxyzwxyzwxyz`,
     );
+    expect(instanceSlug(`${SERVICE}-ohoplu-x`)).toBe(`${SERVICE}-ohoplu-x`);
+    expect(instanceSlug(`${SERVICE}-ohoplujmv928mnmaj7j7a`)).toBe(
+      `${SERVICE}-ohoplujmv928mnmaj7j7a`,
+    );
   });
 });
 
 describe("instanceSlugId", () => {
   it("is the service id and the slug, the user `ssh` takes", () => {
-    expect(instanceSlugId(INSTANCE)).toBe(`${SERVICE}-ohopl`);
-    expect(instanceSlugId(INSTANCE)).toBe(
-      `${SERVICE}-${instanceSlug(INSTANCE)}`,
+    expect(instanceSlugId(LEGACY)).toBe(INSTANCE);
+    expect(instanceSlugId(LEGACY)).toBe(`${SERVICE}-${instanceSlug(LEGACY)}`);
+    expect(instanceSlugId(INSTANCE)).toBe(INSTANCE);
+    expect(instanceSlugId(LENGTHENED)).toBe(LENGTHENED);
+    expect(instanceSlugId(LENGTHENED)).toBe(
+      `${SERVICE}-${instanceSlug(LENGTHENED)}`,
     );
   });
 
   it("leaves an id without a public suffix as it is", () => {
     expect(instanceSlugId("web-a")).toBe("web-a");
     expect(instanceSlugId("pod")).toBe("pod");
-    expect(instanceSlugId(`${SERVICE}-ohopl`)).toBe(`${SERVICE}-ohopl`);
   });
 });

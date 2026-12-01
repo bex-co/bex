@@ -2831,6 +2831,8 @@ func appLogResource(labels map[string]string, requested string) string {
 // stays narrow instead of dropping the filter and returning every line.
 const noSuchInstance = "__bex_no_such_instance__"
 
+// projectLogInstance is the public id of a line streamed on its own: the
+// pod's 5-character id (w4/m736).
 func projectLogInstance(resourceID, podName string) string {
 	if resourceID == "" || podName == "" {
 		return podName
@@ -2838,10 +2840,16 @@ func projectLogInstance(resourceID, podName string) string {
 	return ids.ServiceInstanceID(resourceID, podName)
 }
 
+// projectLogLabelValues names every instance one label read found, together
+// (ids.ServiceInstanceIDs), so two whose 5-character ids collide stay apart.
 func projectLogLabelValues(resourceID string, values []string) []string {
+	named := ids.ServiceInstanceIDs(resourceID, values)
 	out := make([]string, 0, len(values))
 	for _, v := range values {
-		out = append(out, projectLogInstance(resourceID, v))
+		if resourceID != "" && v != "" {
+			v = named[v]
+		}
+		out = append(out, v)
 	}
 	return slices.Compact(slices.Sorted(slices.Values(out)))
 }
@@ -2927,20 +2935,39 @@ func (s *Service) translateInstanceFilter(ctx context.Context, resourceID, names
 	q.Instance = resolved
 }
 
+// setLogResource tags a page of lines with resource and names their instances
+// together, so two pods of the page whose 5-character ids collide stay apart
+// (w4/m736).
 func setLogResource(entries []LogEntry, resource string) []LogEntry {
+	pods := make([]string, 0, len(entries))
 	for i := range entries {
-		setLogEntryResource(&entries[i], resource)
+		pods = append(pods, entries[i].Labels[LabelInstance])
+	}
+	named := ids.ServiceInstanceIDs(resource, pods)
+	for i := range entries {
+		tagLogEntry(&entries[i], resource, func(pod string) string {
+			if resource == "" {
+				return pod
+			}
+			return named[pod]
+		})
 	}
 	return entries
 }
 
 func setLogEntryResource(entry *LogEntry, resource string) {
+	tagLogEntry(entry, resource, func(pod string) string { return projectLogInstance(resource, pod) })
+}
+
+// tagLogEntry stamps entry with resource and its instance's public id, which
+// name gives for the line's pod.
+func tagLogEntry(entry *LogEntry, resource string, name func(pod string) string) {
 	if entry.Labels == nil {
 		entry.Labels = map[string]string{}
 	}
 	entry.Labels["service"] = resource
 	if pod := entry.Labels[LabelInstance]; pod != "" {
-		entry.Labels[LabelInstance] = projectLogInstance(resource, pod)
+		entry.Labels[LabelInstance] = name(pod)
 	}
 }
 

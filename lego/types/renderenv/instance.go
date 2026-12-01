@@ -30,12 +30,17 @@ const InstanceIDAnnotation = "app.bex.co/instance-id"
 var instanceEncoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
 
 // PublicInstanceID is the id bex reports for the pod named podName of service
-// serviceID: serviceID, "-", then 20 base32-hex characters of sha256(podName).
-// It is the id GET /v1/services/{id}/instances, logs and metrics carry
-// (lego/backend/internal/id.ServiceInstanceID, w4/m87); a backend test pins the
-// two derivations together. Only the pod name goes in, so it can be computed
+// serviceID: serviceID, "-", then the first 5 base32-hex characters of
+// sha256(podName), as Render's instance ids end in a 5-character slug
+// (w4/m736). It is the id GET /v1/services/{id}/instances, logs and metrics
+// carry for a pod no sibling's id collides with
+// (lego/backend/internal/id.ServiceInstanceID); a backend test pins the two
+// derivations together. Only the pod name goes in, so it can be computed
 // before the pod exists, at admission.
 func PublicInstanceID(serviceID, podName string) string {
 	sum := sha256.Sum256([]byte(podName))
-	return serviceID + "-" + instanceEncoding.EncodeToString(sum[:13])[:20]
+	return serviceID + "-" + instanceEncoding.EncodeToString(sum[:4])[:instanceSuffixLen]
 }
+
+// instanceSuffixLen is the length of PublicInstanceID's suffix.
+const instanceSuffixLen = 5

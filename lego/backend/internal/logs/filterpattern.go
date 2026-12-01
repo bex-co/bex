@@ -134,8 +134,10 @@ func compileInstancePattern(selector string) *regexp.Regexp {
 	return re
 }
 
-// matchInstancePattern reports whether re matches candidate's canonical public
-// instance ID, legacy UID-derived ID (when UID is non-empty), or raw pod name.
+// matchInstancePattern reports whether re matches candidate's public instance
+// ID, the 20-character ID bex issued before w4/m736 (so a pattern saved
+// against it keeps matching), the legacy UID-derived ID (when UID is
+// non-empty), or the raw pod name.
 func matchInstancePattern(re *regexp.Regexp, resourceID string, c ids.InstanceCandidate) bool {
 	if c.Name == "" {
 		return false
@@ -144,7 +146,7 @@ func matchInstancePattern(re *regexp.Regexp, resourceID string, c ids.InstanceCa
 		return true
 	}
 	if resourceID != "" {
-		if re.MatchString(ids.ServiceInstanceID(resourceID, c.Name)) {
+		if re.MatchString(ids.ServiceInstanceID(resourceID, c.Name)) || re.MatchString(ids.LegacyNameInstanceID(resourceID, c.Name)) {
 			return true
 		}
 		if c.UID != "" && re.MatchString(ids.LegacyServiceInstanceID(resourceID, c.UID)) {

@@ -1888,14 +1888,14 @@ func (s *Service) listInstances(ctx context.Context, name string) (*appv1alpha1.
 	if err != nil {
 		return nil, nil, err
 	}
-	serviceID := publicID(a)
+	instanceIDs := listedInstanceIDs(publicID(a), pods)
 	for i := range pods {
 		pod := &pods[i]
-		if pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+		if !listedPod(pod) {
 			continue
 		}
 		out = append(out, ServiceInstanceDeployView{
-			ID:        ids.ServiceInstanceID(serviceID, pod.Name),
+			ID:        instanceIDs[pod.Name],
 			CreatedAt: pod.CreationTimestamp.Time,
 			Status:    instanceStatus(pod),
 			revision:  pod.Labels[core.PodLabelRevision],
@@ -1908,6 +1908,26 @@ func (s *Service) listInstances(ctx context.Context, name string) (*appv1alpha1.
 		return out[i].CreatedAt.After(out[j].CreatedAt)
 	})
 	return a, out, nil
+}
+
+// listedPod reports whether ListInstances lists pod: not terminating, and not
+// in a terminal phase.
+func listedPod(pod *corev1.Pod) bool {
+	return pod.DeletionTimestamp == nil && pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed
+}
+
+// listedInstanceIDs names the pods ListInstances lists (w4/m736): each gets
+// its 5-character id, lengthened only where two of them collide. The SSH
+// targets take their ids from the same set, so the listing and the gateway
+// name one pod alike.
+func listedInstanceIDs(serviceID string, pods []corev1.Pod) map[string]string {
+	names := make([]string, 0, len(pods))
+	for i := range pods {
+		if listedPod(&pods[i]) {
+			names = append(names, pods[i].Name)
+		}
+	}
+	return ids.ServiceInstanceIDs(serviceID, names)
 }
 
 // instanceStatus is a pod's status in Render's instance vocabulary, whose five
@@ -2014,20 +2034,15 @@ func (s *Service) ResolveSSHSession(ctx context.Context, username string) (SSHIn
 		}
 		return targets[rand.IntN(len(targets))], nil
 	}
-	// Canonical id equals target.ID; legacy UID-derived selectors and raw pod
-	// names still resolve to the same Ready pod via MatchServiceInstance. Only
-	// when none does is the user read as Render's instance slug (w4/m733): the
-	// first characters of one running instance's suffix.
+	// The id the listing gives (target.ID), Render's slug and any longer
+	// prefix of the 20-character id bex issued before w4/m736, the legacy
+	// UID-derived id and a raw pod name all resolve through
+	// MatchServiceInstance, over the serving release's Ready pods only.
 	matched, ambiguous := uniqueSSHTarget(targets, func(t *SSHInstanceTarget) bool {
 		return ids.MatchServiceInstance(instanceID, t.ServiceID, t.PodName, t.podUID)
 	})
-	if matched == nil && !ambiguous {
-		matched, ambiguous = uniqueSSHTarget(targets, func(t *SSHInstanceTarget) bool {
-			return ids.MatchInstanceSlug(instanceID, t.ServiceID, t.ID)
-		})
-	}
 	if ambiguous {
-		// Two pods sharing a legacy UID hash, or a slug that begins two
+		// Two pods sharing a legacy UID hash, or a short form that begins two
 		// running instances' ids: never fall through to an arbitrary replica.
 		return SSHInstanceTarget{}, core.ErrNotFound
 	}
@@ -2153,8 +2168,10 @@ func (s *Service) readySSHInstances(ctx context.Context, a *appv1alpha1.App, v A
 	if err != nil {
 		return nil, err
 	}
-	candidates := make([]SSHInstanceTarget, 0, len(pods))
-	instanceCounts := make(map[string]int, len(pods))
+	// Two pods whose 5-character ids collide both stay targets, each under the
+	// lengthened id the listing gives it (w4/m736).
+	instanceIDs := listedInstanceIDs(v.ID, pods)
+	targets := make([]SSHInstanceTarget, 0, len(pods))
 	for i := range pods {
 		pod := &pods[i]
 		// The pod runs the raw status image; v.Image is the public form, which
@@ -2162,8 +2179,8 @@ func (s *Service) readySSHInstances(ctx context.Context, a *appv1alpha1.App, v A
 		if !readyCurrentAppPod(pod, a.Status.Image, v.Revision) {
 			continue
 		}
-		target := SSHInstanceTarget{
-			ID:        ids.ServiceInstanceID(v.ID, pod.Name),
+		targets = append(targets, SSHInstanceTarget{
+			ID:        instanceIDs[pod.Name],
 			CreatedAt: pod.CreationTimestamp.UTC().Format(time.RFC3339),
 			ServiceID: v.ID,
 			OwnerID:   v.OwnerID,
@@ -2171,15 +2188,7 @@ func (s *Service) readySSHInstances(ctx context.Context, a *appv1alpha1.App, v A
 			PodName:   pod.Name,
 			podUID:    string(pod.UID),
 			Container: core.AppContainer,
-		}
-		candidates = append(candidates, target)
-		instanceCounts[target.ID]++
-	}
-	targets := make([]SSHInstanceTarget, 0, len(candidates))
-	for _, target := range candidates {
-		if instanceCounts[target.ID] == 1 {
-			targets = append(targets, target)
-		}
+		})
 	}
 	sort.Slice(targets, func(i, j int) bool {
 		if targets[i].CreatedAt == targets[j].CreatedAt {

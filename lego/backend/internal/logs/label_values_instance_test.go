@@ -130,7 +130,8 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 	pubKV1 := ids.ServiceInstanceID(kvRes, kvPod1.Name)
 	pubKV2 := ids.ServiceInstanceID(kvRes, kvPod2.Name)
 
-	prefix := func(res, pub string) string { return pub[:len(res)+8] }
+	// The first 4 characters of a 5-character id (w4/m736).
+	prefix := func(res, pub string) string { return pub[:len(res)+5] }
 	sorted := func(vs ...string) []string {
 		out := slices.Clone(vs)
 		slices.Sort(out)
@@ -416,7 +417,7 @@ func TestDatastoreLogLabelValuesFallbackFiltersInstance(t *testing.T) {
 			pub2 := ids.ServiceInstanceID(ds.res, ds.pod2)
 			both := []string{pub1, pub2}
 			slices.Sort(both)
-			pre1 := pub1[:len(ds.res)+8]
+			pre1 := pub1[:len(ds.res)+5]
 
 			for _, tc := range []struct {
 				name string

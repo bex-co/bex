@@ -133,8 +133,9 @@ describe("LogLineList request-line rendering (w5/008)", () => {
 
   it("shows a short clickable slug and filters with the full public instance id", () => {
     const onInstanceFilter = vi.fn();
-    // Backend-provided public instance id (srv-<20>-<20>); presentation shortens
-    // the opaque suffix, filtering always uses the full value.
+    // A public instance id as bex issued it before w4/m736 (srv-<20>-<20>),
+    // as old links and stored events keep it; presentation shortens the
+    // suffix, filtering always uses the full value.
     const instance = "srv-c185th5c2rvvnhbfiltg-ohoplujmv928mnmaj7j7";
     render(
       <LogLineList
@@ -151,6 +152,33 @@ describe("LogLineList request-line rendering (w5/008)", () => {
 
     fireEvent.click(instanceButton);
     expect(onInstanceFilter).toHaveBeenCalledWith(instance);
+  });
+
+  // w4/m736: a public id ends in its slug, 5 characters, or more where two
+  // instances would otherwise share 5; the row shows that suffix whole.
+  it("shows a public instance id's own suffix as its slug", () => {
+    const onInstanceFilter = vi.fn();
+    const lengthened = "srv-c185th5c2rvvnhbfiltg-ohoplu";
+    render(
+      <LogLineList
+        lines={[
+          line({ instance: "srv-c185th5c2rvvnhbfiltg-ohopl" }),
+          line({ instance: lengthened }),
+        ]}
+        onInstanceFilter={onInstanceFilter}
+      />,
+    );
+    expect(
+      screen.getByRole("button", {
+        name: "Filter logs by instance srv-c185th5c2rvvnhbfiltg-ohopl",
+      }),
+    ).toHaveTextContent("[ohopl]");
+    const lengthenedButton = screen.getByRole("button", {
+      name: `Filter logs by instance ${lengthened}`,
+    });
+    expect(lengthenedButton).toHaveTextContent("[ohoplu]");
+    fireEvent.click(lengthenedButton);
+    expect(onInstanceFilter).toHaveBeenCalledWith(lengthened);
   });
 
   // w21/019: the faded `/70` token measured 3.13:1 in the light theme.

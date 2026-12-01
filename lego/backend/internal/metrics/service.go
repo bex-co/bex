@@ -107,6 +107,10 @@ type MetricSeries struct {
 	Labels map[string]string `json:"labels,omitempty"`
 	Unit   string            `json:"unit"`
 	Points []MetricPoint     `json:"points"`
+	// pod is the Kubernetes name projectInstanceLabels named the series'
+	// instance label from, kept so an INSTANCE filter resolves against the
+	// pod itself rather than its public id (w4/m736). Never serialized.
+	pod string
 }
 
 // SetLabel sets one label, allocating the map on first use. Series arrive from
@@ -127,20 +131,28 @@ func setLabelOnEach(series []MetricSeries, key, value string) {
 	}
 }
 
-// projectInstanceLabels rewrites each series' raw pod/PVC name into the
-// canonical public instance id (w5/m87). Internal Prom/cAdvisor matching still
-// uses the Kubernetes name; only the public label changes. Series without an
-// instance label (aggregated counts, request totals) are left untouched.
+// projectInstanceLabels rewrites each series' raw pod/PVC name into its public
+// instance id (w5/m87), naming the read's pods together so two whose
+// 5-character ids collide stay apart (ids.ServiceInstanceIDs, w4/m736).
+// Internal Prom/cAdvisor matching still uses the Kubernetes name; only the
+// public label changes. Series without an instance label (aggregated counts,
+// request totals) are left untouched.
 func projectInstanceLabels(resourceID string, series []MetricSeries) {
 	if resourceID == "" {
 		return
 	}
+	pods := make([]string, 0, len(series))
+	for _, ser := range series {
+		pods = append(pods, ser.Labels["instance"])
+	}
+	named := ids.ServiceInstanceIDs(resourceID, pods)
 	for i := range series {
 		pod := series[i].Labels["instance"]
 		if pod == "" {
 			continue
 		}
-		series[i].SetLabel("instance", ids.ServiceInstanceID(resourceID, pod))
+		series[i].pod = pod
+		series[i].SetLabel("instance", named[pod])
 	}
 }
 
@@ -947,9 +959,9 @@ func (s *Service) resourceMetric(ctx context.Context, q MetricQuery, app *appv1a
 			}
 			ser = norm[0]
 		}
-		ser.SetLabel("instance", ids.ServiceInstanceID(q.App, u.Pod))
 		out = append(out, ser)
 	}
+	projectInstanceLabels(q.App, out)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Labels["instance"] < out[j].Labels["instance"] })
 	return out, nil
 }
@@ -1185,11 +1197,12 @@ func (s *Service) resourceLimitMetric(ctx context.Context, q MetricQuery, app *a
 			continue
 		}
 		out = append(out, MetricSeries{
-			Labels: map[string]string{"resource": q.App, "instance": ids.ServiceInstanceID(q.App, pod.Name)},
+			Labels: map[string]string{"resource": q.App, "instance": pod.Name},
 			Unit:   unit,
 			Points: []MetricPoint{{Timestamp: nowStr, Value: lim}},
 		})
 	}
+	projectInstanceLabels(q.App, out)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Labels["instance"] < out[j].Labels["instance"] })
 	return out, nil
 }
@@ -1745,6 +1758,9 @@ func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string
 func (s *Service) discoverInstanceFilterValues(ctx context.Context, targets []filterTarget, start, end time.Time) ([]string, error) {
 	found := map[string]struct{}{}
 	for _, t := range targets {
+		// One resource's instances are named together, so two whose
+		// 5-character ids collide stay apart (w4/m736).
+		var pods []string
 		clampedStart, kept, err := s.filterResourceWindow(ctx, t.tenant, t.notBefore, start, end)
 		if err != nil {
 			return nil, err
@@ -1760,27 +1776,25 @@ func (s *Service) discoverInstanceFilterValues(ctx context.Context, targets []fi
 			if t.app.Spec.Type == appv1alpha1.TypeStaticSite {
 				continue
 			}
-			pods, err := s.OwnAppPods(ctx, t.app)
+			appPods, err := s.OwnAppPods(ctx, t.app)
 			if err != nil {
 				return nil, err
 			}
-			for _, p := range pods {
-				if p.Name != "" {
-					found[ids.ServiceInstanceID(t.resourceID, p.Name)] = struct{}{}
-				}
+			for _, p := range appPods {
+				pods = append(pods, p.Name)
 			}
 		case DatastoreDatabase:
-			pods, err := s.DatabasePods(ctx, t.db)
+			dbPods, err := s.DatabasePods(ctx, t.db)
 			if err != nil {
 				return nil, err
 			}
-			addMatchingInstancePods(found, t.resourceID, pods, instancePods(DatastoreDatabase, t.name))
+			pods = appendMatchingInstancePods(pods, dbPods, instancePods(DatastoreDatabase, t.name))
 		case DatastoreKeyValue:
-			pods, err := s.KeyValuePods(ctx, t.namespace, t.name)
+			kvPods, err := s.KeyValuePods(ctx, t.namespace, t.name)
 			if err != nil {
 				return nil, err
 			}
-			addMatchingInstancePods(found, t.resourceID, pods, instancePods(DatastoreKeyValue, t.name))
+			pods = appendMatchingInstancePods(pods, kvPods, instancePods(DatastoreKeyValue, t.name))
 		}
 		if s.InstanceFilterValuesSource != nil {
 			promPods, err := s.InstanceFilterValuesSource(ctx, InstanceFilterValuesRequest{
@@ -1793,23 +1807,23 @@ func (s *Service) discoverInstanceFilterValues(ctx context.Context, targets []fi
 			if err != nil {
 				return nil, err
 			}
-			for _, podName := range promPods {
-				if podName != "" {
-					found[ids.ServiceInstanceID(t.resourceID, podName)] = struct{}{}
-				}
-			}
+			pods = append(pods, promPods...)
+		}
+		for _, id := range ids.ServiceInstanceIDs(t.resourceID, pods) {
+			found[id] = struct{}{}
 		}
 	}
 	return sortedStringSet(found), nil
 }
 
-func addMatchingInstancePods(out map[string]struct{}, resourceID string, pods []corev1.Pod, pattern string) {
+func appendMatchingInstancePods(out []string, pods []corev1.Pod, pattern string) []string {
 	re := regexp.MustCompile("^" + pattern + "$")
 	for _, p := range pods {
 		if p.Name != "" && re.MatchString(p.Name) {
-			out[ids.ServiceInstanceID(resourceID, p.Name)] = struct{}{}
+			out = append(out, p.Name)
 		}
 	}
+	return out
 }
 
 func (s *Service) discoverHTTPFilterValues(

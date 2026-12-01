@@ -22,6 +22,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -218,6 +219,11 @@ func TestRESTServiceInstancesExactWireShape(t *testing.T) {
 		}
 		if renderCompatible[0].ID == "" || !renderCompatible[0].CreatedAt.Equal(created) {
 			t.Fatalf("decoded instance = %+v", renderCompatible[0])
+		}
+		// Render's instance id: the service id and a 5-character slug
+		// (w4/m736), within the pinned CLI's ^srv-[a-z0-9]{20}-[a-z0-9]+$.
+		if !regexp.MustCompile(`^` + testServiceID + `-[0-9a-v]{5}$`).MatchString(renderCompatible[0].ID) {
+			t.Fatalf("instance id %q, want %s-<5 characters>", renderCompatible[0].ID, testServiceID)
 		}
 		var raw []map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil || len(raw[0]) != 2 {

@@ -17,6 +17,7 @@ limitations under the License.
 package id
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -38,38 +39,89 @@ func TestServiceInstanceIDIsNameDerivedAndStable(t *testing.T) {
 	}
 }
 
-func TestMatchServiceInstanceAcceptsCanonicalLegacyAndRawName(t *testing.T) {
+// TestServiceInstanceIDEndsInTheFiveCharacterSlug pins w4/m736: the public id
+// is Render's `<service-id>-<5-character slug>`, and the slug is the first 5
+// characters of the 20-character id bex issued before, so a slug a user
+// copied from a log row or the metrics menu since w4/m733 is the id itself.
+func TestServiceInstanceIDEndsInTheFiveCharacterSlug(t *testing.T) {
 	resource := "srv-c185th5c2rvvnhbfiltg"
-	pod := "web-rs-pod01"
-	uid := "fd57f2ee-57a4-4dc5-98aa-fd972f098a34"
-	canonical := ServiceInstanceID(resource, pod)
-	legacy := LegacyServiceInstanceID(resource, uid)
-
-	cases := []struct {
-		name      string
-		candidate string
-		want      bool
-	}{
-		{"canonical", canonical, true},
-		{"legacy uid", legacy, true},
-		{"raw name", pod, true},
-		{"foreign", ServiceInstanceID(resource, "other"), false},
-		{"empty", "", false},
+	pod := "tea-ws-web-8645b77f5c-hg25t"
+	got := ServiceInstanceID(resource, pod)
+	legacy := LegacyNameInstanceID(resource, pod)
+	if len(got) != len(resource)+1+InstanceSlugLen || len(legacy) != len(resource)+1+xidLen {
+		t.Fatalf("id %q (want a 5-character suffix), legacy %q (want 20)", got, legacy)
 	}
-	for _, tc := range cases {
-		if got := MatchServiceInstance(tc.candidate, resource, pod, uid); got != tc.want {
-			t.Fatalf("%s: MatchServiceInstance(%q) = %v, want %v", tc.name, tc.candidate, got, tc.want)
-		}
+	if !strings.HasPrefix(legacy, got) {
+		t.Fatalf("id %q is not the first 5 characters of the legacy id %q", got, legacy)
 	}
 }
 
-// TestMatchInstanceSlug pins Render's instance slug (w4/m733): the user names
-// an instance by the first 5 or more characters of its suffix, and nothing
-// shorter, longer, foreign or outside the id alphabet counts as one.
-func TestMatchInstanceSlug(t *testing.T) {
+// collidingPods returns n pod names of one shape whose 5-character ids under
+// resource are all the same, found by search as a ReplicaSet's names would be.
+func collidingPods(t *testing.T, resource string, n int) []string {
+	t.Helper()
+	bySlug := map[string][]string{}
+	for i := 0; i < 1<<22; i++ {
+		name := fmt.Sprintf("web-rs-%07d", i)
+		slug := ServiceInstanceID(resource, name)
+		bySlug[slug] = append(bySlug[slug], name)
+		if len(bySlug[slug]) == n {
+			return bySlug[slug]
+		}
+	}
+	t.Fatalf("no %d pod names share a slug", n)
+	return nil
+}
+
+// TestServiceInstanceIDsLengthensOnlyTheIDsThatCollide pins the set rule:
+// within one answer each pod gets the shortest prefix of its 20-character
+// hash, 5 characters or more, that no other pod shares. Pods that collide at
+// 5 are lengthened until they differ; every other pod keeps 5; the result
+// depends only on the set.
+func TestServiceInstanceIDsLengthensOnlyTheIDsThatCollide(t *testing.T) {
 	resource := "srv-c185th5c2rvvnhbfiltg"
-	instance := ServiceInstanceID(resource, "web-rs-pod01")
-	suffix := instance[len(resource)+1:]
+	pair := collidingPods(t, resource, 2)
+	a, b, lone := pair[0], pair[1], "web-rs-lone"
+	if ServiceInstanceID(resource, lone) == ServiceInstanceID(resource, a) {
+		t.Fatal("precondition: the lone pod must not share the pair's slug")
+	}
+	got := ServiceInstanceIDs(resource, []string{lone, a, b, a, ""})
+	if len(got) != 3 {
+		t.Fatalf("ServiceInstanceIDs = %v, want one id per distinct named pod", got)
+	}
+	if got[lone] != ServiceInstanceID(resource, lone) {
+		t.Errorf("lone pod: %q, want the 5-character %q", got[lone], ServiceInstanceID(resource, lone))
+	}
+	ha, hb := LegacyNameInstanceID(resource, a), LegacyNameInstanceID(resource, b)
+	shared := commonPrefixLen(ha, hb)
+	for name, legacy := range map[string]string{a: ha, b: hb} {
+		id := got[name]
+		if len(id) != shared+1 || !strings.HasPrefix(legacy, id) {
+			t.Errorf("pod %s: %q, want the %d-character prefix of %q", name, id, shared+1, legacy)
+		}
+	}
+	if got[a] == got[b] {
+		t.Fatalf("colliding pods share %q", got[a])
+	}
+	// Order and duplicates do not change the answer, and a pod alone in its
+	// set gets 5 characters even when it collides with a pod elsewhere.
+	if again := ServiceInstanceIDs(resource, []string{b, a, lone}); again[a] != got[a] || again[b] != got[b] || again[lone] != got[lone] {
+		t.Errorf("reordered set = %v, want %v", again, got)
+	}
+	if alone := ServiceInstanceIDs(resource, []string{a}); alone[a] != ServiceInstanceID(resource, a) {
+		t.Errorf("pod alone = %q, want %q", alone[a], ServiceInstanceID(resource, a))
+	}
+	if empty := ServiceInstanceIDs(resource, nil); len(empty) != 0 {
+		t.Errorf("empty set = %v", empty)
+	}
+}
+
+func TestMatchServiceInstanceAcceptsEveryIssuedForm(t *testing.T) {
+	resource := "srv-c185th5c2rvvnhbfiltg"
+	pod := "web-rs-pod01"
+	uid := "fd57f2ee-57a4-4dc5-98aa-fd972f098a34"
+	legacy := LegacyNameInstanceID(resource, pod)
+	suffix := legacy[len(resource)+1:]
 	other := "srv-d5t5d4v8g3c73f5m9peg"
 
 	cases := []struct {
@@ -77,11 +129,16 @@ func TestMatchInstanceSlug(t *testing.T) {
 		candidate string
 		want      bool
 	}{
-		{"5-character slug", resource + "-" + suffix[:InstanceSlugLen], true},
-		{"19-character slug", resource + "-" + suffix[:xidLen-1], true},
-		{"4 characters is not a slug", resource + "-" + suffix[:InstanceSlugLen-1], false},
-		{"the whole suffix is the id, not a slug", instance, false},
-		{"another instance's slug", resource + "-" + flipFirst(suffix)[:InstanceSlugLen], false},
+		{"the 5-character id", ServiceInstanceID(resource, pod), true},
+		{"a lengthened id", resource + "-" + suffix[:7], true},
+		{"a 19-character slug", resource + "-" + suffix[:xidLen-1], true},
+		{"the 20-character legacy id", legacy, true},
+		{"legacy uid", LegacyServiceInstanceID(resource, uid), true},
+		{"raw name", pod, true},
+		{"4 characters name nothing", resource + "-" + suffix[:InstanceSlugLen-1], false},
+		{"21 characters name nothing", legacy + "0", false},
+		{"another pod's id", ServiceInstanceID(resource, "other"), false},
+		{"another instance's prefix", resource + "-" + flipFirst(suffix)[:InstanceSlugLen], false},
 		{"another service's id", other + "-" + suffix[:InstanceSlugLen], false},
 		{"uppercase is outside the alphabet", resource + "-" + strings.ToUpper(suffix[:InstanceSlugLen]), false},
 		{"w-z is outside the alphabet", resource + "-wxyzw", false},
@@ -89,8 +146,8 @@ func TestMatchInstanceSlug(t *testing.T) {
 		{"empty", "", false},
 	}
 	for _, tc := range cases {
-		if got := MatchInstanceSlug(tc.candidate, resource, instance); got != tc.want {
-			t.Errorf("%s: MatchInstanceSlug(%q, %q) = %v, want %v", tc.name, tc.candidate, instance, got, tc.want)
+		if got := MatchServiceInstance(tc.candidate, resource, pod, uid); got != tc.want {
+			t.Errorf("%s: MatchServiceInstance(%q) = %v, want %v", tc.name, tc.candidate, got, tc.want)
 		}
 	}
 }
@@ -123,6 +180,37 @@ func TestResolveInstanceSelectorUniqueAndAmbiguous(t *testing.T) {
 	}
 	if _, ok := ResolveInstanceSelector(ServiceInstanceID(resource, "missing"), resource, []InstanceCandidate{a, b}); ok {
 		t.Fatal("foreign selector must not resolve")
+	}
+}
+
+// TestResolveInstanceSelectorEveryFormOverCollidingPods pins definition-of-done
+// points 2 and 3 at the resolver every surface shares: two pods whose
+// 5-character ids collide each resolve by their lengthened id, their
+// 20-character legacy id, their UID id and their raw name, while the shared
+// 5-character form resolves to neither.
+func TestResolveInstanceSelectorEveryFormOverCollidingPods(t *testing.T) {
+	resource := "srv-c185th5c2rvvnhbfiltg"
+	pair := collidingPods(t, resource, 2)
+	cands := []InstanceCandidate{{Name: pair[0], UID: "uid-0"}, {Name: pair[1], UID: "uid-1"}, {Name: "web-rs-lone"}}
+	names := []string{pair[0], pair[1], "web-rs-lone"}
+	listed := ServiceInstanceIDs(resource, names)
+	for _, c := range cands[:2] {
+		for form, sel := range map[string]string{
+			"listed id":   listed[c.Name],
+			"legacy name": LegacyNameInstanceID(resource, c.Name),
+			"legacy uid":  LegacyServiceInstanceID(resource, c.UID),
+			"raw name":    c.Name,
+		} {
+			if got, ok := ResolveInstanceSelector(sel, resource, cands); !ok || got != c.Name {
+				t.Errorf("%s %q = %q, %v; want %s", form, sel, got, ok, c.Name)
+			}
+		}
+	}
+	if got, ok := ResolveInstanceSelector(ServiceInstanceID(resource, pair[0]), resource, cands); ok {
+		t.Errorf("the shared 5-character id resolved to %q", got)
+	}
+	if got, ok := ResolveInstanceSelector(listed["web-rs-lone"], resource, cands); !ok || got != "web-rs-lone" {
+		t.Errorf("the lone pod's 5-character id = %q, %v", got, ok)
 	}
 }
 

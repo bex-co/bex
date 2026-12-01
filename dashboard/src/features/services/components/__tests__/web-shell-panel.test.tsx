@@ -96,6 +96,22 @@ describe("WebShellPanel opened on an instance", () => {
     expect(screen.queryByText("Instance ohoplujmv928mnmaj7j7")).toBeNull();
   });
 
+  // w4/m736: the id the API lists ends in its slug, so the picker shows the
+  // suffix whole, a lengthened one included.
+  it("names an instance by the suffix its id ends in", () => {
+    const id = "srv-c185th5c2rvvnhbfiltg-ohoplu";
+    instancesState.instances = [{ id, createdAt: "" }];
+    render(
+      <WebShellPanel
+        serviceId="srv-c185th5c2rvvnhbfiltg"
+        initialInstance={id}
+        shell={allowed}
+      />,
+    );
+    expect(screen.getByTestId("terminal-target")).toHaveTextContent(id);
+    expect(screen.getByText("Instance ohoplu")).toBeInTheDocument();
+  });
+
   it("falls back to any ready instance for one that is gone", () => {
     render(
       <WebShellPanel

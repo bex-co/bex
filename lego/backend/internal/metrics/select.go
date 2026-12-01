@@ -87,42 +87,49 @@ func parseReplicaAggregate(method string) (replica string, aggregateMax bool, er
 	}
 }
 
-// filterSeriesByInstances keeps series whose public instance label matches a
-// selector (canonical id, legacy UID-derived id against live candidates, or
-// raw pod name). Unresolved selectors are dropped; when nothing resolves the
-// result is empty — never silently broadened to all instances (w5/m89).
+// filterSeriesByInstances keeps the series of the pods the selectors name.
+// A selector takes any form ids.MatchServiceInstance does (the public id, a
+// lengthened one, Render's slug, the 20-character id bex issued before
+// w4/m736, the legacy UID-derived id against live candidates, or a raw pod
+// name), matched against each series' own pod and the live pods. A selector
+// that names no pod, or two, keeps nothing: when nothing resolves the result
+// is empty, never silently broadened to all instances (w5/m89).
 func filterSeriesByInstances(resourceID string, selectors []string, series []MetricSeries, live []ids.InstanceCandidate) []MetricSeries {
 	if len(selectors) == 0 {
 		return series
 	}
-	want := map[string]struct{}{}
-	for _, sel := range selectors {
-		for _, c := range live {
-			if !ids.MatchServiceInstance(sel, resourceID, c.Name, c.UID) {
-				continue
-			}
-			want[ids.ServiceInstanceID(resourceID, c.Name)] = struct{}{}
-		}
-		for _, ser := range series {
-			inst := ser.Labels["instance"]
-			if inst == "" {
-				continue
-			}
-			if sel == inst || ids.ServiceInstanceID(resourceID, sel) == inst {
-				want[inst] = struct{}{}
-			}
+	cands := make([]ids.InstanceCandidate, 0, len(live)+len(series))
+	seen := make(map[string]bool, len(live)+len(series))
+	for _, c := range live {
+		seen[c.Name] = true
+		cands = append(cands, c)
+	}
+	for _, ser := range series {
+		if pod := seriesPod(ser); pod != "" && !seen[pod] {
+			seen[pod] = true
+			cands = append(cands, ids.InstanceCandidate{Name: pod})
 		}
 	}
-	if len(want) == 0 {
-		return []MetricSeries{}
+	want := map[string]bool{}
+	for _, pod := range ids.ResolveInstanceSelectors(selectors, resourceID, cands) {
+		want[pod] = true
 	}
 	out := make([]MetricSeries, 0, len(series))
 	for _, ser := range series {
-		if _, ok := want[ser.Labels["instance"]]; ok {
+		if want[seriesPod(ser)] {
 			out = append(out, ser)
 		}
 	}
 	return out
+}
+
+// seriesPod is the pod a series' instance label was projected from, or the
+// label itself for a series no projection named.
+func seriesPod(ser MetricSeries) string {
+	if ser.pod != "" {
+		return ser.pod
+	}
+	return ser.Labels["instance"]
 }
 
 func seriesHaveInstanceLabels(series []MetricSeries) bool {

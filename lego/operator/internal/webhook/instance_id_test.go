@@ -27,6 +27,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	utilrand "k8s.io/apimachinery/pkg/util/rand"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	"github.com/bex-co/bex/lego/types/renderenv"
@@ -75,7 +78,8 @@ func tenantPod(name, generateName, serviceID string) *corev1.Pod {
 
 // w4/386: a ReplicaSet pod arrives with only generateName; the stamper picks
 // the name and stamps the id derived from it, so RENDER_INSTANCE_ID equals the
-// instance id every API surface reports for that pod.
+// instance id every API surface reports for that pod: since w4/m736, the
+// service id and 5 characters, as Render's.
 func TestInstanceIDStamperNamesAndStampsAGeneratedPod(t *testing.T) {
 	pod := tenantPod("", "tea-x-web-5ff6c9466c-", "srv-dbcad3603oos73cqipm0")
 	resp := admitPod(t, pod)
@@ -88,6 +92,9 @@ func TestInstanceIDStamperNamesAndStampsAGeneratedPod(t *testing.T) {
 	}
 	if got, want := out.Annotations[renderenv.InstanceIDAnnotation], renderenv.PublicInstanceID("srv-dbcad3603oos73cqipm0", out.Name); got != want {
 		t.Fatalf("instance id annotation = %q, want %q", got, want)
+	}
+	if got := out.Annotations[renderenv.InstanceIDAnnotation]; len(got) != len("srv-dbcad3603oos73cqipm0-")+5 || out.Spec.Hostname != got {
+		t.Fatalf("instance id %q, hostname %q: want srv-dbcad3603oos73cqipm0- plus 5 characters for both", got, out.Spec.Hostname)
 	}
 }
 
@@ -143,6 +150,62 @@ func TestInstanceIDStamperNamesTheHostAfterTheInstance(t *testing.T) {
 	old.Annotations = map[string]string{renderenv.InstanceIDAnnotation: renderenv.PublicInstanceID("srv-dbcad3603oos73cqipm0", "web-2")}
 	if out := patched(t, old, admitPod(t, old)); out.Spec.Hostname != old.Annotations[renderenv.InstanceIDAnnotation] {
 		t.Fatalf("hostname = %q on a pod stamped before", out.Spec.Hostname)
+	}
+}
+
+// w4/m736: the id ends in 5 characters, so a generated name can draw one a
+// live pod of the same service already holds. The stamper draws again, so
+// RENDER_INSTANCE_ID stays the id bex-api lists for the pod. A pod of another
+// service with the same id is no collision, and without a reader the first
+// draw stands.
+func TestInstanceIDStamperRedrawsANameWhoseIDASiblingHolds(t *testing.T) {
+	const service, generate = "srv-dbcad3603oos73cqipm0", "tea-x-web-5ff6c9466c-"
+	const seed = 736
+	utilrand.Seed(seed)
+	first := generatedName(generate)
+
+	admit := func(stamper InstanceIDStamper) *corev1.Pod {
+		t.Helper()
+		pod := tenantPod("", generate, service)
+		raw, err := json.Marshal(pod)
+		if err != nil {
+			t.Fatal(err)
+		}
+		utilrand.Seed(seed)
+		resp := stamper.Handle(context.Background(), admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+			Operation: admissionv1.Create, Namespace: "tea-x", Object: runtime.RawExtension{Raw: raw},
+		}})
+		if !resp.Allowed {
+			t.Fatalf("want allowed, got %+v", resp)
+		}
+		return patched(t, pod, resp)
+	}
+	sibling := func(namespace, serviceID string) *corev1.Pod {
+		pod := tenantPod(first, "", serviceID)
+		pod.Namespace = namespace
+		return pod
+	}
+	reader := func(pods ...client.Object) InstanceIDStamper {
+		return InstanceIDStamper{Pods: fake.NewClientBuilder().WithObjects(pods...).Build()}
+	}
+
+	out := admit(reader(sibling("tea-x", service)))
+	held := renderenv.PublicInstanceID(service, first)
+	if out.Name == first || out.Annotations[renderenv.InstanceIDAnnotation] == held {
+		t.Fatalf("name %q, id %q: want a redraw away from the sibling's id %q", out.Name, out.Annotations[renderenv.InstanceIDAnnotation], held)
+	}
+	if !strings.HasPrefix(out.Name, generate) || out.Annotations[renderenv.InstanceIDAnnotation] != renderenv.PublicInstanceID(service, out.Name) {
+		t.Fatalf("redrawn pod: name %q, id %q", out.Name, out.Annotations[renderenv.InstanceIDAnnotation])
+	}
+
+	for name, stamper := range map[string]InstanceIDStamper{
+		"another service's pod":   reader(sibling("tea-x", "srv-d5t5d4v8g3c73f5m9peg")),
+		"another namespace's pod": reader(sibling("tea-y", service)),
+		"no reader":               {},
+	} {
+		if out := admit(stamper); out.Name != first {
+			t.Errorf("%s: name %q, want the first draw %q", name, out.Name, first)
+		}
 	}
 }
 

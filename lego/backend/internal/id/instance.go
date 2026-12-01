@@ -16,21 +16,84 @@ limitations under the License.
 
 package id
 
-import "strings"
+import (
+	"maps"
+	"slices"
+	"strings"
+)
 
-// Instance identity (w5/m87): one public id for live listing, metrics, logs, and
-// SSH. Prometheus and Loki retain only Kubernetes pod (or PVC ordinal) names, so
-// the canonical derivation is name-based. Pre-m87 live SSH selectors hashed the
-// Pod UID instead; MatchServiceInstance and ResolveInstanceSelector keep those
-// working without letting a retired or foreign selector fall through to another
-// live pod. Raw pod-name filters already bookmarked in the dashboard remain
-// accepted as inputs; new outputs never emit raw names.
+// Instance identity (w5/m87, w4/m736): one public id for live listing,
+// metrics, logs, and SSH. Prometheus and Loki retain only Kubernetes pod (or
+// PVC ordinal) names, so the id is derived from the name alone: the resource
+// id, a hyphen, then the first InstanceSlugLen characters of a 20-character
+// base32-hex hash of the name, as Render's instance ids end in a 5-character
+// slug (render.com/docs/ssh § Connecting to a specific instance). Every form
+// bex has issued keeps resolving to the same pod: the 20-character hash
+// (w5/m87 to w4/m736), any prefix of it from InstanceSlugLen characters on
+// (w4/m733's slug, and the ids ServiceInstanceIDs lengthens), the pre-m87
+// Pod-UID hash, and a raw pod name bookmarked in a log filter. New outputs
+// never emit the raw name or the legacy forms.
 
-// ServiceInstanceID is the canonical public instance id for one pod/ordinal of
-// resourceID (a service, Postgres, or Key Value public id). Derivation uses the
-// Kubernetes name so historical Prom/Loki series resolve to the same id as
-// live ListInstances without a live Pod UID lookup.
+// InstanceSlugLen is the length of a public instance id's suffix, as Render's
+// instance slug is 5 characters. Only an id that would collide with another
+// pod's in the same answer is longer (ServiceInstanceIDs).
+const InstanceSlugLen = 5
+
+// instanceHash is the 20-character base32-hex hash of podName that every
+// issued name-derived form is a prefix of.
+func instanceHash(podName string) string { return deriveComponent(podName) }
+
+// ServiceInstanceID is the public instance id of one pod/ordinal of resourceID
+// (a service, Postgres, or Key Value public id) when it stands alone:
+// "<resourceID>-<5 characters>". A surface that answers several pods at once
+// names them with ServiceInstanceIDs, so two pods whose 5 characters collide
+// stay apart.
 func ServiceInstanceID(resourceID, podName string) string {
+	return resourceID + "-" + instanceHash(podName)[:InstanceSlugLen]
+}
+
+// ServiceInstanceIDs names each pod of one answer (a listing, a metrics read,
+// a log page): the shortest prefix of its 20-character hash, InstanceSlugLen
+// characters or more, that no other pod of the set shares. A pod alone in its
+// set, or whose 5 characters no sibling shares, gets ServiceInstanceID. The
+// result depends only on the set, so the same pods always get the same ids.
+// Duplicate and empty names are ignored.
+func ServiceInstanceIDs(resourceID string, podNames []string) map[string]string {
+	hashOf := make(map[string]string, len(podNames))
+	for _, name := range podNames {
+		if _, seen := hashOf[name]; !seen && name != "" {
+			hashOf[name] = instanceHash(name)
+		}
+	}
+	// In sorted order a hash shares its longest prefix with a neighbor.
+	hashes := slices.Compact(slices.Sorted(maps.Values(hashOf)))
+	out := make(map[string]string, len(hashOf))
+	for name, h := range hashOf {
+		i, _ := slices.BinarySearch(hashes, h)
+		n := InstanceSlugLen
+		if i > 0 {
+			n = max(n, commonPrefixLen(h, hashes[i-1])+1)
+		}
+		if i+1 < len(hashes) {
+			n = max(n, commonPrefixLen(h, hashes[i+1])+1)
+		}
+		out[name] = resourceID + "-" + h[:n] // neighbors differ, so n ≤ 20
+	}
+	return out
+}
+
+func commonPrefixLen(a, b string) int {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	return n
+}
+
+// LegacyNameInstanceID is the 20-character id w5/m87 to w4/m736 issued for
+// podName. Emit paths must not use it; resolve paths accept it (through
+// MatchServiceInstance) for ids already copied, bookmarked, or stored.
+func LegacyNameInstanceID(resourceID, podName string) string {
 	return DeriveServiceInstance(resourceID, podName)
 }
 
@@ -49,11 +112,14 @@ type InstanceCandidate struct {
 	UID  string
 }
 
-// MatchServiceInstance reports whether candidate identifies this pod: the
-// canonical name-derived id, the legacy UID-derived id, or the raw pod name
-// (bookmarked log filters). Empty candidate never matches. A foreign or
-// ambiguous selector must not be remapped onto a different pod — callers that
-// need uniqueness use ResolveInstanceSelector over a bounded candidate set.
+// MatchServiceInstance reports whether candidate may name this pod:
+// "<resourceID>-<p>" where p is InstanceSlugLen to 20 characters that begin
+// the pod's name hash (the id, a lengthened id, Render's slug, or the
+// 20-character legacy id), the legacy UID-derived id, or the raw pod name
+// (bookmarked log filters). Empty candidate never matches. A short form can
+// name several pods, so callers that need uniqueness use
+// ResolveInstanceSelector over a bounded candidate set, and a foreign or
+// ambiguous selector is never remapped onto a different pod.
 func MatchServiceInstance(candidate, resourceID, podName, podUID string) bool {
 	if candidate == "" || podName == "" {
 		return false
@@ -61,37 +127,16 @@ func MatchServiceInstance(candidate, resourceID, podName, podUID string) bool {
 	if candidate == podName {
 		return true
 	}
-	if candidate == ServiceInstanceID(resourceID, podName) {
-		return true
-	}
 	if podUID != "" && candidate == LegacyServiceInstanceID(resourceID, podUID) {
 		return true
 	}
-	return false
+	prefix, ok := strings.CutPrefix(candidate, resourceID+"-")
+	return ok && len(prefix) >= InstanceSlugLen && strings.HasPrefix(instanceHash(podName), prefix)
 }
 
-// InstanceSlugLen is the length of the instance slug every surface shows (a log
-// row's tag, the metrics instance menu, the Shell picker): the first characters
-// of the 20-character suffix, as Render's instance slug is 5 characters (w4/m733,
-// render.com/docs/ssh § Connecting to a specific instance).
-const InstanceSlugLen = 5
-
-// MatchInstanceSlug reports whether candidate is "<resourceID>-<slug>" naming
-// instanceID by a slug: InstanceSlugLen to 19 characters that begin its
-// suffix. A whole suffix is the canonical id, not a slug, so the forms
-// MatchServiceInstance takes never reach here. A slug is not unique by
-// construction: callers resolve it only over one resource's running
-// instances, and refuse when more than one matches.
-func MatchInstanceSlug(candidate, resourceID, instanceID string) bool {
-	slug, ok := strings.CutPrefix(candidate, resourceID+"-")
-	if !ok || len(slug) < InstanceSlugLen || len(slug) >= xidLen {
-		return false
-	}
-	return strings.HasPrefix(instanceID, candidate)
-}
-
-// ResolveInstanceSelector maps one public instance id (or legacy raw pod name /
-// UID-derived id) onto a unique pod name from the authorized candidate set.
+// ResolveInstanceSelector maps one instance selector (any form
+// MatchServiceInstance takes) onto a unique pod name from the authorized
+// candidate set.
 // ok is false when no candidate matches or more than one does — callers must
 // not broaden the query.
 func ResolveInstanceSelector(selector, resourceID string, candidates []InstanceCandidate) (podName string, ok bool) {

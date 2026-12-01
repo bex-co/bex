@@ -268,18 +268,17 @@ func Rekind(k Kind, src string) (string, bool) {
 	return k.prefix + src[len(src)-xidLen-1:], true
 }
 
-// DeriveServiceInstance returns Render's compound service-instance id:
-// "<service-id>-<stable-suffix>". A service instance is a projection of a
-// Kubernetes Pod rather than an independently stored resource, so it extends
-// the parent Service id instead of adding another top-level Kind. The opaque
-// suffix keeps Kubernetes names and UIDs out of the public wire contract while
-// remaining stable across reads.
+// DeriveServiceInstance returns "<service-id>-<20-character hash of parts>". A
+// service instance is a projection of a Kubernetes Pod rather than an
+// independently stored resource, so it extends the parent Service id instead
+// of adding another top-level Kind. The opaque suffix keeps Kubernetes names
+// and UIDs out of the public wire contract while remaining stable across reads.
 //
-// Canonical emit paths pass the Pod name (see ServiceInstanceID) so historical
-// Prom/Loki series — which retain only the name — agree with live listing.
-// Legacy live SSH selectors hashed the Pod UID; MatchServiceInstance accepts
-// both. Prefer ServiceInstanceID / MatchServiceInstance over calling this
-// directly with an ad-hoc part.
+// It is the long form only: the public id is ServiceInstanceID, the first 5
+// characters of the pod name's hash, as Render's instance ids end in a
+// 5-character slug (w4/m736). The 20-character name hash (LegacyNameInstanceID)
+// and the pre-m87 Pod-UID hash (LegacyServiceInstanceID) stay resolvable through
+// MatchServiceInstance. Prefer those helpers over calling this directly.
 //
 // Legacy hand-applied Apps can still have a name-shaped service id. Preserve
 // that parent verbatim for backwards compatibility; store-managed services use
