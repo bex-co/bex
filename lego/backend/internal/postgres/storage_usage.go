@@ -96,7 +96,7 @@ func (u *storageUsage) read(ctx context.Context) (float64, bool) {
 }
 
 // storageTotalBytes is the database's logical size, the capacity its Metrics
-// page draws (w4/m91), not the larger physical volume.
+// page draws (w4/m91), not the Hetzner volume under it.
 func storageTotalBytes(v PostgresView) (int64, bool) {
 	return int64(v.DiskSizeGB) * bytesPerGiB, v.DiskSizeGB > 0
 }
@@ -121,8 +121,10 @@ func resolveStorageUsed(p graphql.ResolveParams) (any, error) {
 	return strconv.FormatInt(int64(used), 10), nil
 }
 
-// resolveStorageUsedPercent is used over total. Below 10 GiB the physical
-// volume is larger than the logical size, so a database can pass 100.
+// resolveStorageUsedPercent is used over total. A bounded filesystem (w6/m729)
+// is the logical size less ext4's own blocks, so a full 1 GB database reads
+// about 93 and a full 5 GB one about 96. One made before w6/m729 keeps the
+// whole Hetzner volume, at least 10 GiB, so below that size it can pass 100.
 func resolveStorageUsedPercent(p graphql.ResolveParams) (any, error) {
 	v := p.Source.(PostgresView)
 	total, hasTotal := storageTotalBytes(v)

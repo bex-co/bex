@@ -91,5 +91,5 @@ Total: **11 tasks, about 8h50m**.
 ## Bounded Postgres class (w6/m729, 2026-11-30)
 
 - **Affected:** `w4/m714/t005`; the gate above is unchanged.
-- **Change:** [w6/m729](../../../w6/blocked/m729/README.md) puts new Postgres Clusters on the disks' bounded LUKS class `hcloud-volumes-luks-bounded` (`BEX_POSTGRES_STORAGE_CLASS`), so a 1 GB or 5 GB database's filesystem is its size, as on Render. A Cluster made before keeps its whole-volume class for every new instance (`clusterStorageClass`).
+- **Change:** [w6/m729](../../../w6/done/m729/README.md) puts new Postgres Clusters on the disks' bounded LUKS class `hcloud-volumes-luks-bounded` (`BEX_POSTGRES_STORAGE_CLASS`), so a 1 GB or 5 GB database's filesystem is its size, as on Render. A Cluster made before keeps its whole-volume class for every new instance (`clusterStorageClass`).
 - **For t005:** its switchover moves each pre-pin Postgres volume onto the bounded class, so one switchover covers encryption and size and no second migration is planned. "Pre-pin" now also covers the whole-volume `hcloud-volumes-luks` claims made before m729's pin. A database whose data exceeds its size needs a storage increase before it can move. t005's objective, steps and acceptance say so.

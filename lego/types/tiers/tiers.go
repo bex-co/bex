@@ -362,9 +362,10 @@ func (t PostgresTier) MaxReadReplicas() int {
 // disk size in GB: the largest of the plan's included floor, the requested
 // override (spec.storageGB), and the operator-allocated grow-only high-water
 // (status.allocatedStorageGB). This is the value the user is billed for and that
-// the dashboard's Details "Storage" and autoscaling ("N GB current") show — NOT
-// the physical PVC capacity, which on Hetzner is a fixed floor above it. It is
-// the single source of truth for both the grow-only resize floor
+// the dashboard's Details "Storage" and autoscaling ("N GB current") show, and
+// the size a bounded volume's filesystem is held at (w6/m729) — NOT the Hetzner
+// volume under it, whose 10 GB minimum is a floor above it. It is the single
+// source of truth for both the grow-only resize floor
 // (postgres.DatabaseStorageHighWater) and the user-facing disk_capacity metric,
 // so the two can never drift.
 func (c PostgresCatalog) EffectiveStorageGB(planID string, requestedGB, allocatedGB int32) int32 {
