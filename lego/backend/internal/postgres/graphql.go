@@ -237,6 +237,9 @@ var databaseRecoveryInfoGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"backups":              gqlutil.Typed(graphql.NewList(databaseBackupGQLType), func(v RecoveryInfoView) any { return v.Backups }),
 		// retention is null where no plan applies and without backups.
 		"retention": gqlutil.Typed(databaseRecoveryRetentionGQLType, func(v RecoveryInfoView) any { return v.Retention }),
+		// recoveryPlans is null without backups: the plans a recovery may
+		// choose, the source's and every higher tier (w6/m732).
+		"recoveryPlans": gqlutil.Typed(graphql.NewList(graphql.NewNonNull(graphql.String)), func(v RecoveryInfoView) any { return v.RecoveryPlans }),
 	},
 })
 

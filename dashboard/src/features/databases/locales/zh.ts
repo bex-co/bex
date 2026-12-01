@@ -1086,8 +1086,69 @@ const zhDatabases: Record<string, TranslationEntry> = {
       "Recovery panel hint: the cheapest plan that restores further back, and its days (w7/m453)",
   },
   "databases.recoveryRestoreConfirm": {
-    message: "恢复",
-    description: "Restore dialog confirm button",
+    message: "开始恢复",
+    description:
+      "Restore dialog confirm button (Render's Start Recovery, w6/m732)",
+  },
+  "databases.recoveryCopySettings": {
+    message: "复制现有设置？",
+    description:
+      "Restore dialog question (Render's Copy Existing Settings, w6/m732)",
+  },
+  "databases.recoveryCopySettingsYes": {
+    message: "是",
+    description: "Restore dialog Copy Existing Settings answer",
+  },
+  "databases.recoveryCopySettingsYesHint": {
+    message: "新数据库使用此数据库的套餐和环境。",
+    description:
+      "Restore dialog: what Yes to Copy Existing Settings does (w6/m732)",
+  },
+  "databases.recoveryCopySettingsNo": {
+    message: "否",
+    description: "Restore dialog Copy Existing Settings answer",
+  },
+  "databases.recoveryCopySettingsNoHint": {
+    message: "为新数据库选择套餐和环境。",
+    description:
+      "Restore dialog: what No to Copy Existing Settings does (w6/m732)",
+  },
+  "databases.recoveryAllowListCopied": {
+    message: "IP 允许列表始终从此数据库复制。",
+    description:
+      "Restore dialog note: Render always copies the source's IP allow list to a recovery (w6/m732)",
+  },
+  "databases.recoveryCustomize": {
+    message: "自定义恢复",
+    description:
+      "Restore dialog button after No, and the title of the step it opens (Render's Customize Recovery, w6/m732)",
+  },
+  "databases.recoveryCustomizeBody": {
+    message: "选择新数据库的套餐和环境。不提供低于此数据库套餐的选项。",
+    description:
+      "Customize Recovery description: plan and environment, never a plan below the source's (w6/m732)",
+  },
+  "databases.recoveryCustomizePlan": {
+    message: "套餐",
+    description: "Customize Recovery plan list label",
+  },
+  "databases.recoveryCustomizeEnvironmentPick": {
+    message: "选择环境",
+    description: "Customize Recovery environment select placeholder",
+  },
+  "databases.recoveryCustomizeProjectPick": {
+    message: "选择项目",
+    description: "Customize Recovery project select placeholder",
+  },
+  "databases.recoveryCustomizeBack": {
+    message: "返回",
+    description:
+      "Customize Recovery button back to the restore dialog's first step",
+  },
+  "databases.recoveryCustomizeSourceUnavailable": {
+    message: "无法读取此数据库的设置。",
+    description:
+      "Customize Recovery error when the source database's plan and placement cannot be read",
   },
   "databases.recoveryExportStarted": {
     message: "导出已开始。",

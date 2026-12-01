@@ -1082,8 +1082,9 @@ func TestRecoverStaysInsideTheSourcesBoundary(t *testing.T) {
 // TestRecoverCarriesTheSourcesDiskAndParameters is w4/360: a recovery took the
 // plan's default disk and no parameter overrides, so a source whose disk had
 // grown restored into a volume too small for its archive. It now floors the
-// disk at the source's high-water mark and copies its parameters; a plan that
-// cannot hold the data is refused before anything is created.
+// disk at the source's high-water mark and copies its parameters. Only Free
+// cannot hold a grown disk, and the plan floor (w6/m732) refuses Free for every
+// paid source first, so Recover's admission check is defense in depth.
 func TestRecoverCarriesTheSourcesDiskAndParameters(t *testing.T) {
 	ctx := context.Background()
 	svc, cl := newServicePostgresResources()
@@ -1111,18 +1112,6 @@ func TestRecoverCarriesTheSourcesDiskAndParameters(t *testing.T) {
 		t.Errorf("a platform-managed parameter travelled with the recovery: %v", made.Spec.Parameters)
 	}
 
-	var list appv1alpha1.DatabaseList
-	if err := cl.List(ctx, &list); err != nil {
-		t.Fatal(err)
-	}
-	before := len(list.Items)
-	_, err = svc.Recover(ctx, "src-db", RecoverRequest{Name: "too-small", TargetTime: "2026-07-09T10:00:00Z", Plan: "free"})
-	if !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("Recover into a plan that cannot hold 50 GB = %v, want a bad request", err)
-	}
-	if err := cl.List(ctx, &list); err != nil || len(list.Items) != before {
-		t.Fatalf("a refused recovery created a database (%d → %d, %v)", before, len(list.Items), err)
-	}
 }
 
 // TestRecoverKeepsARetiredInheritedPlan: an inherited plan since retired from

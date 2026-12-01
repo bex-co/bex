@@ -1150,8 +1150,71 @@ const ruDatabases: Record<string, TranslationEntry> = {
       "Recovery panel hint: the cheapest plan that restores further back, and its days (w7/m453)",
   },
   "databases.recoveryRestoreConfirm": {
-    message: "Восстановить",
-    description: "Restore dialog confirm button",
+    message: "Начать восстановление",
+    description:
+      "Restore dialog confirm button (Render's Start Recovery, w6/m732)",
+  },
+  "databases.recoveryCopySettings": {
+    message: "Скопировать текущие настройки?",
+    description:
+      "Restore dialog question (Render's Copy Existing Settings, w6/m732)",
+  },
+  "databases.recoveryCopySettingsYes": {
+    message: "Да",
+    description: "Restore dialog Copy Existing Settings answer",
+  },
+  "databases.recoveryCopySettingsYesHint": {
+    message: "Новая база данных использует тариф и окружение этой базы данных.",
+    description:
+      "Restore dialog: what Yes to Copy Existing Settings does (w6/m732)",
+  },
+  "databases.recoveryCopySettingsNo": {
+    message: "Нет",
+    description: "Restore dialog Copy Existing Settings answer",
+  },
+  "databases.recoveryCopySettingsNoHint": {
+    message: "Выберите тариф и окружение для новой базы данных.",
+    description:
+      "Restore dialog: what No to Copy Existing Settings does (w6/m732)",
+  },
+  "databases.recoveryAllowListCopied": {
+    message:
+      "Список разрешённых IP-адресов всегда копируется из этой базы данных.",
+    description:
+      "Restore dialog note: Render always copies the source's IP allow list to a recovery (w6/m732)",
+  },
+  "databases.recoveryCustomize": {
+    message: "Настроить восстановление",
+    description:
+      "Restore dialog button after No, and the title of the step it opens (Render's Customize Recovery, w6/m732)",
+  },
+  "databases.recoveryCustomizeBody": {
+    message:
+      "Выберите тариф и окружение новой базы данных. Тарифы ниже тарифа этой базы данных не предлагаются.",
+    description:
+      "Customize Recovery description: plan and environment, never a plan below the source's (w6/m732)",
+  },
+  "databases.recoveryCustomizePlan": {
+    message: "Тариф",
+    description: "Customize Recovery plan list label",
+  },
+  "databases.recoveryCustomizeEnvironmentPick": {
+    message: "Выберите окружение",
+    description: "Customize Recovery environment select placeholder",
+  },
+  "databases.recoveryCustomizeProjectPick": {
+    message: "Выберите проект",
+    description: "Customize Recovery project select placeholder",
+  },
+  "databases.recoveryCustomizeBack": {
+    message: "Назад",
+    description:
+      "Customize Recovery button back to the restore dialog's first step",
+  },
+  "databases.recoveryCustomizeSourceUnavailable": {
+    message: "Не удалось прочитать настройки этой базы данных.",
+    description:
+      "Customize Recovery error when the source database's plan and placement cannot be read",
   },
   "databases.recoveryExportStarted": {
     message: "Экспорт запущен.",

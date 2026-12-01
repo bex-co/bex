@@ -34,6 +34,30 @@ import {
 import { workspacePlanNameKey } from "@/features/workspaces/types";
 import { RecoveryContentSkeleton } from "@/features/databases/components/recovery-panel-skeleton";
 import {
+  CustomizeRecovery,
+  type CustomRecoveryChoice,
+} from "@/features/databases/components/customize-recovery";
+import {
+  CHOICE_RADIO_CLASS,
+  ChoiceOptionRow,
+} from "@/features/environments/components/environment-settings-layout";
+
+/** Render's Copy Existing Settings answers (w6/m732). */
+const COPY_SETTINGS_OPTIONS = [
+  {
+    id: "restore-copy-settings-yes",
+    copy: true,
+    titleKey: "databases.recoveryCopySettingsYes",
+    hintKey: "databases.recoveryCopySettingsYesHint",
+  },
+  {
+    id: "restore-copy-settings-no",
+    copy: false,
+    titleKey: "databases.recoveryCopySettingsNo",
+    hintKey: "databases.recoveryCopySettingsNoHint",
+  },
+] as const;
+import {
   restoreBounds,
   restoreTarget,
 } from "@/features/databases/lib/restore-time";
@@ -105,6 +129,10 @@ export function RecoveryPanel({
   }
   const [newName, setNewName] = useState("");
   const [targetTime, setTargetTime] = useState("");
+  // Render's Copy Existing Settings (w6/m732): Yes restores with the source's
+  // plan and environment, No opens Customize Recovery.
+  const [copySettings, setCopySettings] = useState(true);
+  const [customizing, setCustomizing] = useState(false);
   // Sampled when the dialog opens: the picker's upper bound is ten minutes
   // before that moment (w7/m453). Seeded on mount so a URL-opened restore
   // dialog (`/d/<id>/recovery/new/database`) already has a valid upper bound.
@@ -120,6 +148,7 @@ export function RecoveryPanel({
 
   function handleRestoreOpenChange(next: boolean) {
     setRestoreOpen(next);
+    setCustomizing(false);
     if (next) {
       setOpenedAtMs(Date.now());
     } else {
@@ -127,7 +156,7 @@ export function RecoveryPanel({
     }
   }
 
-  async function handleRestore() {
+  async function handleRestore(choice?: CustomRecoveryChoice) {
     if (!canRestore) return;
     // datetime-local yields the viewer's wall time; send the instant it
     // denotes, not the same digits labelled UTC (w21/020).
@@ -135,9 +164,12 @@ export function RecoveryPanel({
     const recoveredDatabaseId = await recover({
       name: newName.trim(),
       targetTime: target.iso,
+      ...choice,
     });
     if (recoveredDatabaseId) {
       setRestoreOpen(false);
+      setCustomizing(false);
+      setCopySettings(true);
       setNewName("");
       setTargetTime("");
       void navigate({
@@ -197,10 +229,7 @@ export function RecoveryPanel({
 
             <div className="flex flex-wrap gap-2">
               <Button
-                onClick={() => {
-                  setOpenedAtMs(Date.now());
-                  setRestoreOpen(true);
-                }}
+                onClick={() => handleRestoreOpenChange(true)}
                 disabled={!canRestore}
                 title={
                   canRestore
@@ -257,69 +286,116 @@ export function RecoveryPanel({
         open={restoreOpen && canRestore}
         onOpenChange={handleRestoreOpenChange}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("databases.recoveryRestoreTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("databases.recoveryRestoreBody")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <Label htmlFor="restore-name">
-                {t("databases.recoveryRestoreName")}
-              </Label>
-              <Input
-                id="restore-name"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="my-db-restored"
-                autoComplete="off"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="restore-time">
-                {t("databases.recoveryRestoreTime")}
-              </Label>
-              <Input
-                id="restore-time"
-                type="datetime-local"
-                value={targetTime}
-                min={bounds.min}
-                max={bounds.max}
-                onChange={(e) => setTargetTime(e.target.value)}
-                aria-invalid={!target.ok}
-                aria-describedby="restore-time-hint"
-              />
-              <p
-                id="restore-time-hint"
-                className="text-xs text-muted-foreground"
-              >
-                {t("databases.recoveryRestoreTimeHint")}{" "}
-                {t("databases.recoveryRestoreTimeZone", { zone: timeZone })}
-              </p>
-              {!target.ok ? (
-                <p role="alert" className="text-xs text-destructive">
-                  {t("databases.recoveryRestoreTimeOutOfWindow")}
-                </p>
-              ) : null}
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => handleRestoreOpenChange(false)}
-            >
-              {t("databases.deleteCancel")}
-            </Button>
-            <Button
-              onClick={() => void handleRestore()}
-              disabled={!newName.trim() || recovering || !target.ok}
-            >
-              {recovering ? <Loader2 className="animate-spin" /> : null}
-              {t("databases.recoveryRestoreConfirm")}
-            </Button>
-          </DialogFooter>
+        <DialogContent className={customizing ? "sm:max-w-2xl" : undefined}>
+          {customizing ? (
+            <CustomizeRecovery
+              databaseId={id}
+              recoveryPlans={info.recoveryPlans}
+              recovering={recovering}
+              onBack={() => setCustomizing(false)}
+              onStart={(choice) => void handleRestore(choice)}
+            />
+          ) : (
+            <>
+              <DialogHeader>
+                <DialogTitle>{t("databases.recoveryRestoreTitle")}</DialogTitle>
+                <DialogDescription>
+                  {t("databases.recoveryRestoreBody")}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <Label htmlFor="restore-name">
+                    {t("databases.recoveryRestoreName")}
+                  </Label>
+                  <Input
+                    id="restore-name"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder="my-db-restored"
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="restore-time">
+                    {t("databases.recoveryRestoreTime")}
+                  </Label>
+                  <Input
+                    id="restore-time"
+                    type="datetime-local"
+                    value={targetTime}
+                    min={bounds.min}
+                    max={bounds.max}
+                    onChange={(e) => setTargetTime(e.target.value)}
+                    aria-invalid={!target.ok}
+                    aria-describedby="restore-time-hint"
+                  />
+                  <p
+                    id="restore-time-hint"
+                    className="text-xs text-muted-foreground"
+                  >
+                    {t("databases.recoveryRestoreTimeHint")}{" "}
+                    {t("databases.recoveryRestoreTimeZone", { zone: timeZone })}
+                  </p>
+                  {!target.ok ? (
+                    <p role="alert" className="text-xs text-destructive">
+                      {t("databases.recoveryRestoreTimeOutOfWindow")}
+                    </p>
+                  ) : null}
+                </div>
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-medium">
+                    {t("databases.recoveryCopySettings")}
+                  </legend>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {COPY_SETTINGS_OPTIONS.map((option) => (
+                      <ChoiceOptionRow
+                        key={option.id}
+                        htmlFor={option.id}
+                        selected={copySettings === option.copy}
+                        radio={
+                          <input
+                            id={option.id}
+                            type="radio"
+                            name="restore-copy-settings"
+                            checked={copySettings === option.copy}
+                            onChange={() => setCopySettings(option.copy)}
+                            className={`${CHOICE_RADIO_CLASS} accent-primary cursor-pointer`}
+                          />
+                        }
+                        title={t(option.titleKey)}
+                        hint={t(option.hintKey)}
+                      />
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {t("databases.recoveryAllowListCopied")}
+                  </p>
+                </fieldset>
+              </div>
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => handleRestoreOpenChange(false)}
+                >
+                  {t("databases.deleteCancel")}
+                </Button>
+                <Button
+                  onClick={() =>
+                    copySettings ? void handleRestore() : setCustomizing(true)
+                  }
+                  disabled={!newName.trim() || recovering || !target.ok}
+                >
+                  {recovering ? <Loader2 className="animate-spin" /> : null}
+                  {t(
+                    copySettings
+                      ? "databases.recoveryRestoreConfirm"
+                      : "databases.recoveryCustomize",
+                  )}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </Card>

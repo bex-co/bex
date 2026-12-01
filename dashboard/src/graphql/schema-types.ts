@@ -1797,6 +1797,7 @@ export type DatabaseRecoveryInfo = {
   earliestRecoveryTime: Maybe<Scalars['String']['output']>;
   enabled: Maybe<Scalars['Boolean']['output']>;
   latestRecoveryTime: Maybe<Scalars['String']['output']>;
+  recoveryPlans: Maybe<Array<Scalars['String']['output']>>;
   retention: Maybe<DatabaseRecoveryRetention>;
 };
 

@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RecoveryPanel } from "@/features/databases/components/recovery-panel";
 import { formatDateTime } from "@/common/lib/format";
@@ -19,6 +19,100 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigate,
 }));
 
+// Radix Select needs these in jsdom.
+beforeAll(() => {
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.releasePointerCapture ??= () => {};
+  Element.prototype.scrollIntoView ??= () => {};
+});
+
+// Customize Recovery's reads (w6/m732): the source's plan and placement, the
+// Postgres catalog, and the workspace's projects and environments.
+const customize: {
+  source: {
+    id: string;
+    plan: string;
+    projectId: string | null;
+    environmentId: string | null;
+  } | null;
+  projects: { id: string; name: string }[];
+  environments: {
+    id: string;
+    projectId: string;
+    name: string;
+    protectedStatus: string;
+  }[];
+} = { source: null, projects: [], environments: [] };
+
+vi.mock("@apollo/client/react", () => ({
+  useQuery: () => ({
+    data: customize.source ? { database: customize.source } : undefined,
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(async () => undefined),
+  }),
+}));
+
+const plan = (id: string, name: string, monthlyUsd: string) => ({
+  id,
+  name,
+  cpu: "1",
+  memory: "2Gi",
+  storageGB: 10,
+  maxStorageGB: 16384,
+  supportsDiskAutoscaling: true,
+  supportsConnectionPooling: true,
+  maxReadReplicas: 5,
+  readReplicaMinStorageGB: 10,
+  supportsHighAvailability: true,
+  monthlyUsd,
+  storageMonthlyUsdPerGB: "0.21",
+});
+
+vi.mock("@/features/databases/hooks/use-database-instance-types", () => ({
+  useDatabaseInstanceTypes: () => ({
+    instanceTypes: [
+      plan("free", "Free", "0.00"),
+      plan("basic-256mb", "Basic 256MB", "4.20"),
+      plan("basic-1gb", "Basic 1GB", "13.30"),
+      plan("1c-2g", "1c-2g", "28.00"),
+      plan("pro-4gb", "Pro 4GB", "38.50"),
+    ],
+    loading: false,
+    error: undefined,
+    retry: vi.fn(),
+    retrying: false,
+  }),
+}));
+
+vi.mock("@/features/projects/hooks/use-projects", () => ({
+  useProjects: () => ({
+    projects: customize.projects,
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(),
+  }),
+}));
+
+vi.mock("@/features/environments/hooks/use-environments", () => ({
+  useEnvironments: (projectId: string | null) => ({
+    environments: customize.environments.filter(
+      (e) => e.projectId === projectId,
+    ),
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(),
+  }),
+}));
+
+vi.mock("@/features/environments/hooks/use-protected-placement", () => ({
+  useProtectedPlacement: () => ({
+    restricts: (e: { protectedStatus?: string } | null | undefined) =>
+      e?.protectedStatus === "protected",
+    reason: "Only Admins can create resources in a protected environment.",
+  }),
+}));
+
 const createExport = vi.fn();
 const downloadExport = vi.fn();
 const recover = vi.fn();
@@ -30,6 +124,7 @@ function windowInfo(): RecoveryInfo {
     latestRecoveryTime: "2026-07-14T12:00:00Z",
     backups: [] as BackupItem[],
     retention: null,
+    recoveryPlans: ["basic-1gb", "1c-2g", "pro-4gb"],
   };
 }
 
@@ -72,6 +167,42 @@ vi.mock("@/features/databases/hooks/use-recovery", () => ({
 }));
 
 beforeEach(() => {
+  customize.source = {
+    id: "dpg-source",
+    plan: "basic-1gb",
+    projectId: "prj-shop",
+    environmentId: "evm-production",
+  };
+  customize.projects = [
+    { id: "prj-shop", name: "Shop" },
+    { id: "prj-tools", name: "Tools" },
+  ];
+  customize.environments = [
+    {
+      id: "evm-production",
+      projectId: "prj-shop",
+      name: "Production",
+      protectedStatus: "unprotected",
+    },
+    {
+      id: "evm-staging",
+      projectId: "prj-shop",
+      name: "Staging",
+      protectedStatus: "unprotected",
+    },
+    {
+      id: "evm-locked",
+      projectId: "prj-tools",
+      name: "Locked",
+      protectedStatus: "protected",
+    },
+    {
+      id: "evm-dev",
+      projectId: "prj-tools",
+      name: "Dev",
+      protectedStatus: "unprotected",
+    },
+  ];
   state.exports = [];
   state.exportInProgress = false;
   state.info = windowInfo();
@@ -111,6 +242,7 @@ describe("RecoveryPanel restore window", () => {
       latestRecoveryTime: null,
       backups: [],
       retention: null,
+      recoveryPlans: [],
     };
     render(<RecoveryPanel id="db" />);
 
@@ -139,6 +271,7 @@ describe("RecoveryPanel restore window", () => {
       latestRecoveryTime: null,
       backups: [],
       retention: null,
+      recoveryPlans: [],
     };
     state.error = new Error("forbidden");
 
@@ -188,6 +321,7 @@ describe("RecoveryPanel restore window", () => {
       latestRecoveryTime: null,
       backups: [],
       retention: null,
+      recoveryPlans: [],
     };
     render(<RecoveryPanel id="dpg-source" initialRestoreOpen />);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -282,6 +416,7 @@ describe("RecoveryPanel plan window", () => {
       latestRecoveryTime: null,
       backups: [],
       retention: null,
+      recoveryPlans: [],
     };
     const { rerender } = render(<RecoveryPanel id="dpg-source" />);
     expect(screen.getByTestId("recovery-skeleton")).toBeInTheDocument();
@@ -303,6 +438,7 @@ describe("RecoveryPanel plan window", () => {
       latestRecoveryTime: null,
       backups: [],
       retention: null,
+      recoveryPlans: [],
     };
     const { rerender } = render(
       <RecoveryPanel id="dpg-source" databaseName="orders" />,
@@ -440,7 +576,7 @@ describe("RecoveryPanel logical exports", () => {
       screen.getByRole("button", { name: "Restore to new instance" }),
     );
     await user.type(screen.getByLabelText("New database name"), "recovered");
-    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await user.click(screen.getByRole("button", { name: "Start recovery" }));
 
     expect(recover).toHaveBeenCalledWith({
       name: "recovered",
@@ -473,7 +609,7 @@ describe("RecoveryPanel logical exports", () => {
     fireEvent.change(time, {
       target: { value: toLocalInput(Date.parse("2026-07-13T18:30:00Z")) },
     });
-    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await user.click(screen.getByRole("button", { name: "Start recovery" }));
     expect(recover).toHaveBeenCalledWith({
       name: "recovered",
       targetTime: "2026-07-13T18:30:00Z",
@@ -491,7 +627,9 @@ describe("RecoveryPanel logical exports", () => {
     fireEvent.change(screen.getByLabelText(/Point in time/), {
       target: { value: "2026-06-01T12:00" },
     });
-    expect(screen.getByRole("button", { name: "Restore" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Start recovery" }),
+    ).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "earliest restore point",
     );
@@ -506,7 +644,7 @@ describe("RecoveryPanel logical exports", () => {
       screen.getByRole("button", { name: "Restore to new instance" }),
     );
     await user.type(screen.getByLabelText("New database name"), "recovered");
-    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await user.click(screen.getByRole("button", { name: "Start recovery" }));
 
     expect(navigate).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -586,4 +724,156 @@ describe("RecoveryPanel logical exports", () => {
       expect(createExport).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+// w6/m732: Render's restore asks Copy Existing Settings. Yes restores with the
+// source's plan and environment; No opens Customize Recovery, which offers
+// only the source's plan and higher tiers (bex-api's recoveryPlans) and the
+// workspace's environments, and restores with the choice.
+describe("RecoveryPanel Copy Existing Settings", () => {
+  async function openRestore() {
+    const user = userEvent.setup();
+    render(<RecoveryPanel id="dpg-source" />);
+    await user.click(
+      screen.getByRole("button", { name: "Restore to new instance" }),
+    );
+    await user.type(screen.getByLabelText("New database name"), "recovered");
+    return user;
+  }
+
+  it("restores with the source's settings on Yes, the default", async () => {
+    recover.mockResolvedValue("dpg-recovered-id");
+    const user = await openRestore();
+
+    expect(screen.getByRole("radio", { name: /^Yes/ })).toBeChecked();
+    expect(
+      screen.getByText(
+        "The IP allow list is always copied from this database.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Start recovery" }));
+
+    expect(recover).toHaveBeenCalledWith({
+      name: "recovered",
+      targetTime: undefined,
+    });
+  });
+
+  it("opens Customize Recovery on No, offering no plan below the source's", async () => {
+    const user = await openRestore();
+
+    await user.click(screen.getByRole("radio", { name: /^No/ }));
+    expect(
+      screen.queryByRole("button", { name: "Start recovery" }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Customize recovery" }),
+    );
+
+    expect(
+      screen.getByRole("heading", { name: "Customize recovery" }),
+    ).toBeInTheDocument();
+    const plans = screen.getByRole("radiogroup", { name: "Plan" });
+    expect(
+      within(plans)
+        .getAllByRole("radio")
+        .map((row) => row.textContent),
+    ).toEqual([
+      expect.stringContaining("Basic 1GB"),
+      expect.stringContaining("1c-2g"),
+      expect.stringContaining("Pro 4GB"),
+    ]);
+    expect(
+      within(plans).getByRole("radio", { name: /Basic 1GB/ }),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveTextContent(
+      "Shop",
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Environment" }),
+    ).toHaveTextContent("Production");
+  });
+
+  it("restores with a higher plan and another project's environment", async () => {
+    recover.mockResolvedValue("dpg-recovered-id");
+    const user = await openRestore();
+    await user.click(screen.getByRole("radio", { name: /^No/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Customize recovery" }),
+    );
+
+    await user.click(screen.getByRole("radio", { name: /Pro 4GB/ }));
+    await user.click(screen.getByRole("combobox", { name: "Project" }));
+    await user.click(screen.getByRole("option", { name: "Tools" }));
+    // Another project asks for one of its environments before it restores.
+    const start = screen.getByRole("button", { name: "Start recovery" });
+    expect(start).toBeDisabled();
+    await user.click(screen.getByRole("combobox", { name: "Environment" }));
+    expect(screen.getByRole("option", { name: /Locked/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await user.click(screen.getByRole("option", { name: "Dev" }));
+    await user.click(start);
+
+    expect(recover).toHaveBeenCalledWith({
+      name: "recovered",
+      targetTime: undefined,
+      plan: "pro-4gb",
+      environmentId: "evm-dev",
+    });
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/databases/$databaseId",
+      params: { databaseId: "dpg-recovered-id" },
+    });
+  });
+
+  it("keeps a source outside any project there when no environment exists", async () => {
+    recover.mockResolvedValue("dpg-recovered-id");
+    customize.source = {
+      id: "dpg-source",
+      plan: "1c-2g",
+      projectId: null,
+      environmentId: null,
+    };
+    customize.projects = [];
+    customize.environments = [];
+    const user = await openRestore();
+    await user.click(screen.getByRole("radio", { name: /^No/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Customize recovery" }),
+    );
+
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveTextContent(
+      "No project",
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Environment" }),
+    ).toBeDisabled();
+    const plans = screen.getByRole("radiogroup", { name: "Plan" });
+    expect(within(plans).getByRole("radio", { name: /1c-2g/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await user.click(screen.getByRole("button", { name: "Start recovery" }));
+
+    expect(recover).toHaveBeenCalledWith({
+      name: "recovered",
+      targetTime: undefined,
+      plan: "1c-2g",
+    });
+  });
+
+  it("goes back to the first step with the name kept", async () => {
+    const user = await openRestore();
+    await user.click(screen.getByRole("radio", { name: /^No/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Customize recovery" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Back" }));
+
+    expect(screen.getByLabelText("New database name")).toHaveValue("recovered");
+    expect(screen.getByRole("radio", { name: /^No/ })).toBeChecked();
+    expect(recover).not.toHaveBeenCalled();
+  });
 });

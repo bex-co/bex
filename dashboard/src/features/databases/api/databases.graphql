@@ -160,6 +160,20 @@ query DatabaseRecoveryInfo($id: String!) {
       upgradePlan
       upgradeDays
     }
+    # The plans a recovery may choose, the source's and every higher tier
+    # (w6/m732): Customize Recovery's plan list.
+    recoveryPlans
+  }
+}
+
+# The restore dialog's Customize Recovery (w6/m732): the source's plan and
+# placement, which the plan and environment pickers start from.
+query DatabaseRecoverySource($id: String!) {
+  database(id: $id) {
+    id
+    plan
+    projectId
+    environmentId
   }
 }
 
@@ -273,6 +287,7 @@ mutation RecoverDatabase(
   $targetTime: String
   $plan: String
   $version: String
+  $environmentId: String
 ) {
   recoverDatabase(
     id: $id
@@ -280,6 +295,7 @@ mutation RecoverDatabase(
     targetTime: $targetTime
     plan: $plan
     version: $version
+    environmentId: $environmentId
   ) {
     id
     name

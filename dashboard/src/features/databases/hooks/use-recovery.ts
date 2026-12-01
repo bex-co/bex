@@ -84,11 +84,22 @@ export interface RecoveryInfo {
   backups: BackupItem[];
   /** Null where no plan applies (local dev, no store). */
   retention: RecoveryRetention | null;
+  /**
+   * The plans a recovery may choose, in catalog order: the source's and every
+   * higher tier (bex-api's `recoveryPlans`, w6/m732). Empty without backups.
+   */
+  recoveryPlans: string[];
 }
 
+/**
+ * A restore's choices. Without a plan or an environment the new database
+ * copies the source's (Render's Copy Existing Settings).
+ */
 export interface RecoverInput {
   name: string;
   targetTime?: string;
+  plan?: string;
+  environmentId?: string;
 }
 
 /**
@@ -148,6 +159,7 @@ export function useRecovery(id: string) {
           upgradeDays: raw.retention.upgradeDays ?? null,
         }
       : null,
+    recoveryPlans: raw?.recoveryPlans ?? [],
   };
 
   const exports = mapExports(exportsData?.databaseExports);
@@ -223,6 +235,10 @@ export function useRecovery(id: string) {
             id,
             name: input.name,
             targetTime: input.targetTime || null,
+            ...(input.plan ? { plan: input.plan } : {}),
+            ...(input.environmentId
+              ? { environmentId: input.environmentId }
+              : {}),
           },
         });
         const recoveredID = result.data?.recoverDatabase?.id;

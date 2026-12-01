@@ -40,6 +40,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -89,6 +90,12 @@ type RecoveryInfoView struct {
 	// dashboard's recovery picker names (w7/m453). Absent where no plan applies
 	// and for a database without backups. Render's REST route does not carry it.
 	Retention *RecoveryRetention `json:"retention,omitempty"`
+	// RecoveryPlans are the plans a recovery may choose, in catalog order: the
+	// source's and every higher tier (Render's recover-postgres floor,
+	// w6/m732). A Bex extension the restore dialog's Customize Recovery lists;
+	// absent for a database without backups. Render's REST route does not
+	// carry it.
+	RecoveryPlans []string `json:"recoveryPlans,omitempty"`
 }
 
 // RecoveryRetention is how far back a workspace's plan may restore a Postgres
@@ -265,6 +272,7 @@ func (s *Service) RecoveryInfo(ctx context.Context, name string) (RecoveryInfoVi
 	info.LatestRecoveryTime = window.latest
 	info.Backups = backups
 	info.Retention = pitr.retention
+	info.RecoveryPlans = recoveryPlans(d.Spec.Plan)
 	return info, nil
 }
 
@@ -515,10 +523,15 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	//
 	// The plan resolves only after it is canonicalized: Render's API spells it
 	// basic_256mb or 1c-4g, and the CR accepts the catalog id alone (w34/006).
+	// A known plan below the source's tier is refused as Render refuses it
+	// (w6/m732).
 	if req.Plan != "" {
 		req.Plan = tiers.Postgres.CanonicalID(req.Plan)
 		if _, ok := tiers.Postgres.ByID(req.Plan); !ok {
 			return PostgresView{}, UnknownPlanError()
+		}
+		if allowed := recoveryPlans(src.Spec.Plan); !slices.Contains(allowed, req.Plan) {
+			return PostgresView{}, recoveryPlanBelowSourceError(req.Plan, src.Spec.Plan, allowed)
 		}
 	}
 	if req.Version != "" && !postgresVersionKnown(req.Version) {
@@ -608,6 +621,36 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 		return PostgresView{}, err
 	}
 	return s.view(newDB), nil
+}
+
+// recoveryPlans are the catalog plans a recovery of a database on sourcePlan
+// may choose, in catalog order: every plan no lower a tier than the source's.
+// Render's recover-postgres plan "Cannot be a lower tier plan than the
+// original database", and bex orders tiers by monthly price
+// (pricing.PostgresTierAtLeast, ADR009 § Restore choices). A source plan the
+// price sheet does not list (one since retired) has no tier, so every plan
+// stays open to its recovery.
+func recoveryPlans(sourcePlan string) []string {
+	var allowed []string
+	for _, plan := range tiers.Postgres.IDs() {
+		if atLeast, listed := pricing.Default.PostgresTierAtLeast(plan, sourcePlan); atLeast || !listed {
+			allowed = append(allowed, plan)
+		}
+	}
+	return allowed
+}
+
+// recoveryPlanBelowSourceError refuses a recovery plan below the source's
+// tier, naming the lowest plan the recovery may choose: the first of allowed,
+// since the catalog's ladder rises in price.
+func recoveryPlanBelowSourceError(plan, sourcePlan string, allowed []string) error {
+	lowest := sourcePlan
+	if len(allowed) > 0 {
+		lowest = allowed[0]
+	}
+	return core.NewBadRequestError("RECOVERY_PLAN_BELOW_SOURCE",
+		fmt.Sprintf("plan %s is a lower tier than the source database's plan %s; choose %s or a higher plan", plan, sourcePlan, lowest),
+		map[string]any{"field": "plan", "plan": plan, "sourcePlan": sourcePlan, "minimumPlan": lowest})
 }
 
 // recoveredRetirements are the logins a recovered copy retires. A login

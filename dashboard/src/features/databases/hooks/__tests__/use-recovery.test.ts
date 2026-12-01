@@ -107,6 +107,70 @@ describe("useRecovery post-create identity", () => {
     expect(toastSuccess).toHaveBeenCalledWith("Restoring into recovered…");
   });
 
+  // w6/m732: Customize Recovery's plan and environment reach recoverDatabase;
+  // without them (Copy Existing Settings) neither variable is sent, so the
+  // new database copies the source's.
+  it("sends a chosen plan and environment, and only those given", async () => {
+    recoverMutation.mockResolvedValue({
+      data: { recoverDatabase: { id: "dpg-recovered-id" } },
+    });
+    const { result } = renderHook(() => useRecovery("dpg-source"));
+
+    await act(async () => {
+      await result.current.recover({
+        name: "recovered",
+        plan: "pro-4gb",
+        environmentId: "evm-staging",
+      });
+    });
+    await act(async () => {
+      await result.current.recover({ name: "recovered", plan: "pro-4gb" });
+    });
+
+    expect(recoverMutation).toHaveBeenNthCalledWith(1, {
+      variables: {
+        id: "dpg-source",
+        name: "recovered",
+        targetTime: null,
+        plan: "pro-4gb",
+        environmentId: "evm-staging",
+      },
+    });
+    expect(recoverMutation.mock.calls[1]?.[0].variables).toEqual({
+      id: "dpg-source",
+      name: "recovered",
+      targetTime: null,
+      plan: "pro-4gb",
+    });
+  });
+
+  it("reads the plans a recovery may choose, and none without backups", () => {
+    useQuery.mockReturnValueOnce({
+      data: {
+        databaseRecoveryInfo: {
+          enabled: true,
+          earliestRecoveryTime: "2026-07-13T12:00:00Z",
+          latestRecoveryTime: "2026-07-14T12:00:00Z",
+          backups: [],
+          recoveryPlans: ["basic-1gb", "1c-2g"],
+        },
+      },
+      loading: false,
+    });
+    const { result, rerender } = renderHook(() => useRecovery("dpg-source"));
+    expect(result.current.info.recoveryPlans).toEqual(["basic-1gb", "1c-2g"]);
+
+    useMutation
+      .mockReturnValueOnce([createExportMutation, { loading: false }])
+      .mockReturnValueOnce([recoverMutation, { loading: false }]);
+    useQuery.mockReturnValueOnce({
+      data: { databaseRecoveryInfo: { enabled: false, backups: [] } },
+      loading: false,
+    });
+    rerender();
+    expect(result.current.info.recoveryPlans).toEqual([]);
+  });
+
   it("returns null instead of inventing an id when recovery omits it", async () => {
     recoverMutation.mockResolvedValue({
       data: { recoverDatabase: { id: null } },

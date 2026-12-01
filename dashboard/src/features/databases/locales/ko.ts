@@ -1106,8 +1106,70 @@ const koDatabases: Record<string, TranslationEntry> = {
       "Recovery panel hint: the cheapest plan that restores further back, and its days (w7/m453)",
   },
   "databases.recoveryRestoreConfirm": {
-    message: "복원",
-    description: "Restore dialog confirm button",
+    message: "복구 시작",
+    description:
+      "Restore dialog confirm button (Render's Start Recovery, w6/m732)",
+  },
+  "databases.recoveryCopySettings": {
+    message: "기존 설정을 복사할까요?",
+    description:
+      "Restore dialog question (Render's Copy Existing Settings, w6/m732)",
+  },
+  "databases.recoveryCopySettingsYes": {
+    message: "예",
+    description: "Restore dialog Copy Existing Settings answer",
+  },
+  "databases.recoveryCopySettingsYesHint": {
+    message: "새 데이터베이스는 이 데이터베이스의 플랜과 환경을 사용합니다.",
+    description:
+      "Restore dialog: what Yes to Copy Existing Settings does (w6/m732)",
+  },
+  "databases.recoveryCopySettingsNo": {
+    message: "아니요",
+    description: "Restore dialog Copy Existing Settings answer",
+  },
+  "databases.recoveryCopySettingsNoHint": {
+    message: "새 데이터베이스의 플랜과 환경을 선택합니다.",
+    description:
+      "Restore dialog: what No to Copy Existing Settings does (w6/m732)",
+  },
+  "databases.recoveryAllowListCopied": {
+    message: "IP 허용 목록은 항상 이 데이터베이스에서 복사됩니다.",
+    description:
+      "Restore dialog note: Render always copies the source's IP allow list to a recovery (w6/m732)",
+  },
+  "databases.recoveryCustomize": {
+    message: "복구 사용자 지정",
+    description:
+      "Restore dialog button after No, and the title of the step it opens (Render's Customize Recovery, w6/m732)",
+  },
+  "databases.recoveryCustomizeBody": {
+    message:
+      "새 데이터베이스의 플랜과 환경을 선택하세요. 이 데이터베이스보다 낮은 플랜은 제공되지 않습니다.",
+    description:
+      "Customize Recovery description: plan and environment, never a plan below the source's (w6/m732)",
+  },
+  "databases.recoveryCustomizePlan": {
+    message: "플랜",
+    description: "Customize Recovery plan list label",
+  },
+  "databases.recoveryCustomizeEnvironmentPick": {
+    message: "환경 선택",
+    description: "Customize Recovery environment select placeholder",
+  },
+  "databases.recoveryCustomizeProjectPick": {
+    message: "프로젝트 선택",
+    description: "Customize Recovery project select placeholder",
+  },
+  "databases.recoveryCustomizeBack": {
+    message: "뒤로",
+    description:
+      "Customize Recovery button back to the restore dialog's first step",
+  },
+  "databases.recoveryCustomizeSourceUnavailable": {
+    message: "이 데이터베이스의 설정을 읽을 수 없습니다.",
+    description:
+      "Customize Recovery error when the source database's plan and placement cannot be read",
   },
   "databases.recoveryExportStarted": {
     message: "내보내기를 시작했습니다.",

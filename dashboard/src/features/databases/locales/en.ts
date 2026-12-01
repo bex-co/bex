@@ -1129,8 +1129,70 @@ const enDatabases: Record<string, TranslationEntry> = {
       "Recovery panel hint: the cheapest plan that restores further back, and its days (w7/m453)",
   },
   "databases.recoveryRestoreConfirm": {
-    message: "Restore",
-    description: "Restore dialog confirm button",
+    message: "Start recovery",
+    description:
+      "Restore dialog confirm button (Render's Start Recovery, w6/m732)",
+  },
+  "databases.recoveryCopySettings": {
+    message: "Copy existing settings?",
+    description:
+      "Restore dialog question (Render's Copy Existing Settings, w6/m732)",
+  },
+  "databases.recoveryCopySettingsYes": {
+    message: "Yes",
+    description: "Restore dialog Copy Existing Settings answer",
+  },
+  "databases.recoveryCopySettingsYesHint": {
+    message: "The new database uses this database's plan and environment.",
+    description:
+      "Restore dialog: what Yes to Copy Existing Settings does (w6/m732)",
+  },
+  "databases.recoveryCopySettingsNo": {
+    message: "No",
+    description: "Restore dialog Copy Existing Settings answer",
+  },
+  "databases.recoveryCopySettingsNoHint": {
+    message: "Choose a plan and environment for the new database.",
+    description:
+      "Restore dialog: what No to Copy Existing Settings does (w6/m732)",
+  },
+  "databases.recoveryAllowListCopied": {
+    message: "The IP allow list is always copied from this database.",
+    description:
+      "Restore dialog note: Render always copies the source's IP allow list to a recovery (w6/m732)",
+  },
+  "databases.recoveryCustomize": {
+    message: "Customize recovery",
+    description:
+      "Restore dialog button after No, and the title of the step it opens (Render's Customize Recovery, w6/m732)",
+  },
+  "databases.recoveryCustomizeBody": {
+    message:
+      "Choose the new database's plan and environment. Plans below this database's are not offered.",
+    description:
+      "Customize Recovery description: plan and environment, never a plan below the source's (w6/m732)",
+  },
+  "databases.recoveryCustomizePlan": {
+    message: "Plan",
+    description: "Customize Recovery plan list label",
+  },
+  "databases.recoveryCustomizeEnvironmentPick": {
+    message: "Choose an environment",
+    description: "Customize Recovery environment select placeholder",
+  },
+  "databases.recoveryCustomizeProjectPick": {
+    message: "Choose a project",
+    description: "Customize Recovery project select placeholder",
+  },
+  "databases.recoveryCustomizeBack": {
+    message: "Back",
+    description:
+      "Customize Recovery button back to the restore dialog's first step",
+  },
+  "databases.recoveryCustomizeSourceUnavailable": {
+    message: "Couldn't read this database's settings.",
+    description:
+      "Customize Recovery error when the source database's plan and placement cannot be read",
   },
   "databases.recoveryExportStarted": {
     message: "Export started.",

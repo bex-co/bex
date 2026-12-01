@@ -1114,8 +1114,70 @@ const jaDatabases: Record<string, TranslationEntry> = {
       "Recovery panel hint: the cheapest plan that restores further back, and its days (w7/m453)",
   },
   "databases.recoveryRestoreConfirm": {
-    message: "復元",
-    description: "Restore dialog confirm button",
+    message: "復元を開始",
+    description:
+      "Restore dialog confirm button (Render's Start Recovery, w6/m732)",
+  },
+  "databases.recoveryCopySettings": {
+    message: "既存の設定をコピーしますか？",
+    description:
+      "Restore dialog question (Render's Copy Existing Settings, w6/m732)",
+  },
+  "databases.recoveryCopySettingsYes": {
+    message: "はい",
+    description: "Restore dialog Copy Existing Settings answer",
+  },
+  "databases.recoveryCopySettingsYesHint": {
+    message: "新しいデータベースはこのデータベースのプランと環境を使用します。",
+    description:
+      "Restore dialog: what Yes to Copy Existing Settings does (w6/m732)",
+  },
+  "databases.recoveryCopySettingsNo": {
+    message: "いいえ",
+    description: "Restore dialog Copy Existing Settings answer",
+  },
+  "databases.recoveryCopySettingsNoHint": {
+    message: "新しいデータベースのプランと環境を選択します。",
+    description:
+      "Restore dialog: what No to Copy Existing Settings does (w6/m732)",
+  },
+  "databases.recoveryAllowListCopied": {
+    message: "IP 許可リストは常にこのデータベースからコピーされます。",
+    description:
+      "Restore dialog note: Render always copies the source's IP allow list to a recovery (w6/m732)",
+  },
+  "databases.recoveryCustomize": {
+    message: "復元をカスタマイズ",
+    description:
+      "Restore dialog button after No, and the title of the step it opens (Render's Customize Recovery, w6/m732)",
+  },
+  "databases.recoveryCustomizeBody": {
+    message:
+      "新しいデータベースのプランと環境を選択してください。このデータベースより下位のプランは選択できません。",
+    description:
+      "Customize Recovery description: plan and environment, never a plan below the source's (w6/m732)",
+  },
+  "databases.recoveryCustomizePlan": {
+    message: "プラン",
+    description: "Customize Recovery plan list label",
+  },
+  "databases.recoveryCustomizeEnvironmentPick": {
+    message: "環境を選択",
+    description: "Customize Recovery environment select placeholder",
+  },
+  "databases.recoveryCustomizeProjectPick": {
+    message: "プロジェクトを選択",
+    description: "Customize Recovery project select placeholder",
+  },
+  "databases.recoveryCustomizeBack": {
+    message: "戻る",
+    description:
+      "Customize Recovery button back to the restore dialog's first step",
+  },
+  "databases.recoveryCustomizeSourceUnavailable": {
+    message: "このデータベースの設定を読み込めませんでした。",
+    description:
+      "Customize Recovery error when the source database's plan and placement cannot be read",
   },
   "databases.recoveryExportStarted": {
     message: "エクスポートを開始しました。",

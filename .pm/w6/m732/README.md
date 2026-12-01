@@ -1,18 +1,18 @@
 # w6 · m732 — Restore to a new database offers Render's choices: no lower plan than the source, and Copy Existing Settings
 
-**Worker:** worker6 **Goal:** a recovery refuses a plan below the source database's on REST, GraphQL and MCP, as Render's API does, and the dashboard's restore dialog asks Render's "Copy Existing Settings?" question, where No opens Customize Recovery with a plan no lower than the source's and an environment. **Status:** todo
+**Worker:** worker6 **Goal:** a recovery refuses a plan below the source database's on REST, GraphQL and MCP, as Render's API does, and the dashboard's restore dialog asks Render's "Copy Existing Settings?" question, where No opens Customize Recovery with a plan no lower than the source's and an environment. **Status:** todo (t001–t003 and t005–t007 done; t004's live check runs on production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Record Render's restore dialog and plan floor; choose the tier order](t001.md) | 30m | — |
-| t002 | [Recover refuses a plan below the source's](t002.md) | 45m | t001 |
-| t003 | [The dashboard's restore sends a plan and an environment](t003.md) | 30m | — |
+| t001 | [Record Render's restore dialog and plan floor; choose the tier order](done/t001.md) — **DONE** | 30m | — |
+| t002 | [Recover refuses a plan below the source's](done/t002.md) — **DONE** | 45m | t001 |
+| t003 | [The dashboard's restore sends a plan and an environment](done/t003.md) — **DONE** | 30m | — |
 | t004 | [The restore dialog asks Copy Existing Settings, and No opens Customize Recovery](t004.md) | 1h15m | t002, t003 |
-| t005 | [Render parity](t005.md) | 30m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 45m | t005 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 30m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
 | t008 | [Closeout](t008.md) | 10m | t006, t007 |
 
 ## Definition of done

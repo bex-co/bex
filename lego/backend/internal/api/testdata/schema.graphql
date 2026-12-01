@@ -1475,6 +1475,7 @@ type DatabaseRecoveryInfo {
   earliestRecoveryTime: String
   enabled: Boolean
   latestRecoveryTime: String
+  recoveryPlans: [String!]
   retention: DatabaseRecoveryRetention
 }
 

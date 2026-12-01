@@ -237,3 +237,42 @@ func TestEveryCatalogTierIsListedOnThePriceSheet(t *testing.T) {
 		}
 	}
 }
+
+// A recovery may not choose a lower tier than its source (Render's
+// recover-postgres, w6/m732), and bex's tier order is the monthly price: every
+// pair across the legacy-named (basic-4gb, pro-4gb) and flexible-named (1c-2g)
+// plans compares by price, an equal price is the same tier, and an unpriced
+// plan has no order at all.
+func TestPostgresTierAtLeast(t *testing.T) {
+	tests := []struct {
+		plan, floor     string
+		atLeast, listed bool
+	}{
+		{plan: "basic-256mb", floor: "basic-256mb", atLeast: true, listed: true},
+		{plan: "basic-1gb", floor: "basic-256mb", atLeast: true, listed: true},
+		{plan: "free", floor: "basic-256mb", listed: true},
+		{plan: "basic-1gb", floor: "1c-2g", listed: true},
+		{plan: "1c-2g", floor: "basic-1gb", atLeast: true, listed: true},
+		{plan: "pro-4gb", floor: "1c-2g", atLeast: true, listed: true},
+		{plan: "pro-4gb", floor: "basic-4gb", listed: true},
+		{plan: "basic-4gb", floor: "pro-4gb", atLeast: true, listed: true},
+		{plan: "basic-4gb", floor: "retired-plan"},
+		{plan: "retired-plan", floor: "free"},
+	}
+	for _, tt := range tests {
+		atLeast, listed := Default.PostgresTierAtLeast(tt.plan, tt.floor)
+		if atLeast != tt.atLeast || listed != tt.listed {
+			t.Errorf("PostgresTierAtLeast(%q, %q) = (%v, %v), want (%v, %v)", tt.plan, tt.floor, atLeast, listed, tt.atLeast, tt.listed)
+		}
+	}
+
+	sameTier := &Sheet{postgres: map[string]float64{"a": 0.5, "b": 0.5, "c": 0.25}}
+	for _, pair := range [][2]string{{"a", "b"}, {"b", "a"}, {"a", "c"}} {
+		if atLeast, _ := sameTier.PostgresTierAtLeast(pair[0], pair[1]); !atLeast {
+			t.Errorf("%s at the same or a higher price than %s is a lower tier", pair[0], pair[1])
+		}
+	}
+	if atLeast, _ := sameTier.PostgresTierAtLeast("c", "a"); atLeast {
+		t.Error("a cheaper plan counts as the same tier")
+	}
+}

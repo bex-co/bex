@@ -37,6 +37,21 @@ func (s *Sheet) InstanceMonthlyUSD(tier, resourceKind string) (usd string, liste
 	return FormatUSD(rate * MonthSeconds), true
 }
 
+// PostgresTierAtLeast reports whether the Postgres plan is no lower a tier
+// than floor: its monthly price is at least floor's, so an equal price is the
+// same tier. Render's recover-postgres refuses "a lower tier plan than the
+// original database" without defining tier across its legacy and flexible
+// families, so bex orders plans by price (ADR009 § Restore choices, w6/m732).
+// listed is false when the sheet does not price either plan.
+func (s *Sheet) PostgresTierAtLeast(plan, floor string) (atLeast, listed bool) {
+	rate, planListed := s.instanceRate(plan, store.ResourceKindPostgres)
+	floorRate, floorListed := s.instanceRate(floor, store.ResourceKindPostgres)
+	if !planListed || !floorListed {
+		return false, false
+	}
+	return rate >= floorRate, true
+}
+
 // DiskMonthlyUSD returns the monthly price of a service disk of sizeGB, which
 // bills provisioned capacity (ADR082 D8), to three significant digits
 // ("0.175" for 1 GB).

@@ -25,7 +25,6 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -101,15 +100,37 @@ func TestRecoveryEnforcesPaymentMethodForPaidPlans(t *testing.T) {
 		}
 	})
 
-	t.Run("free plan does not consult the paid gate", func(t *testing.T) {
-		// A free source has no backups, so a free recovery is a paid source's
-		// copy on the free plan (the workspace's only free database).
+	t.Run("a paid source refuses the free plan before the paid gate", func(t *testing.T) {
+		// Render's recover-postgres plan "Cannot be a lower tier plan than the
+		// original database" (w6/m732): a basic-256mb source never recovers
+		// onto free, as w31/313's live repro did, and the refusal names the
+		// lowest plan it may choose before any gate or write.
 		svc, _ := backedUpSource(t, "basic-256mb")
 		gate := &rejectingPaymentGate{}
 		svc.Payment = gate
 
-		if _, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored", Plan: "free"}); err != nil {
-			t.Fatalf("free recovery => %v, want success", err)
+		_, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored", Plan: "free"})
+		if errorCode(err) != "RECOVERY_PLAN_BELOW_SOURCE" || !strings.Contains(err.Error(), "choose basic-256mb or a higher plan") {
+			t.Fatalf("free recovery of a basic-256mb source => %v, want RECOVERY_PLAN_BELOW_SOURCE naming basic-256mb", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("a refused recovery consulted the paid gate: %v", gate.calls)
+		}
+		var databases appv1alpha1.DatabaseList
+		if err := svc.Client.List(context.Background(), &databases); err != nil || len(databases.Items) != 1 {
+			t.Fatalf("a refused recovery left %d databases (%v), want the source alone", len(databases.Items), err)
+		}
+	})
+
+	t.Run("free plan does not consult the paid gate", func(t *testing.T) {
+		// Only a source on free may recover onto free: one downgraded to free
+		// whose backups the operator has not yet turned off.
+		svc, _ := backedUpSource(t, "free")
+		gate := &rejectingPaymentGate{}
+		svc.Payment = gate
+
+		if _, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored", Plan: "free"}); errorCode(err) != core.FreeInstanceLimitCode {
+			t.Fatalf("free recovery of a free source => %v, want the one-free rule's refusal", err)
 		}
 		if len(gate.calls) != 0 {
 			t.Fatalf("free recovery consulted the paid gate: %v", gate.calls)
@@ -190,26 +211,22 @@ func TestRecoveryValidatesOnlyCallerSuppliedPlanAndVersion(t *testing.T) {
 
 // A recovery onto the free plan is a free create: beside the workspace's free
 // database it is refused with FREE_INSTANCE_LIMIT and writes nothing, as
-// CreatePostgres refuses it.
+// CreatePostgres refuses it. Only a free source still recovers onto free
+// (w6/m732's floor refuses free for every paid one): one downgraded to free
+// whose backups the operator has not yet turned off, which is itself the
+// workspace's free database.
 func TestARecoveryOntoFreeBesideAFreeDatabaseIsRefused(t *testing.T) {
-	svc, _ := backedUpSource(t, "basic-256mb")
-	holder := &appv1alpha1.Database{
-		ObjectMeta: metav1.ObjectMeta{Name: "dpg-free", Namespace: "default", Labels: core.TenantLabels("tea-a")},
-		Spec:       appv1alpha1.DatabaseSpec{Name: "hobby", Plan: core.FreePlanID},
-	}
-	if err := svc.Client.Create(context.Background(), holder); err != nil {
-		t.Fatal(err)
-	}
-	_, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored", Plan: "free"})
-	if errorCode(err) != core.FreeInstanceLimitCode || !strings.Contains(err.Error(), "(hobby)") {
-		t.Fatalf("free recovery beside a free database = %v, want FREE_INSTANCE_LIMIT naming hobby", err)
+	svc, _ := backedUpSource(t, core.FreePlanID)
+	_, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored"})
+	if errorCode(err) != core.FreeInstanceLimitCode || !strings.Contains(err.Error(), "(orders)") {
+		t.Fatalf("free recovery beside a free database = %v, want FREE_INSTANCE_LIMIT naming orders", err)
 	}
 	var databases appv1alpha1.DatabaseList
-	if err := svc.Client.List(context.Background(), &databases); err != nil || len(databases.Items) != 2 {
-		t.Fatalf("a refused recovery left %d databases (%v), want the source and the free one", len(databases.Items), err)
+	if err := svc.Client.List(context.Background(), &databases); err != nil || len(databases.Items) != 1 {
+		t.Fatalf("a refused recovery left %d databases (%v), want the source alone", len(databases.Items), err)
 	}
-	if _, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored"}); err != nil {
-		t.Fatalf("a recovery on the source's paid plan => %v, want success", err)
+	if _, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored", Plan: "basic-256mb"}); err != nil {
+		t.Fatalf("a recovery onto a paid plan => %v, want success", err)
 	}
 }
 
@@ -254,22 +271,6 @@ func TestRecoveryWritesTheCanonicalPlanForARenderAliasOnEverySurface(t *testing.
 		t.Fatalf("unknown surface %q", surface)
 		return false
 	}
-	// recoveredPlans is the spec.plan of every recovered copy.
-	recoveredPlans := func(t *testing.T, cl client.Client) []string {
-		t.Helper()
-		var list appv1alpha1.DatabaseList
-		if err := cl.List(context.Background(), &list); err != nil {
-			t.Fatal(err)
-		}
-		var plans []string
-		for _, d := range list.Items {
-			if d.Spec.Recovery != nil {
-				plans = append(plans, d.Spec.Plan)
-			}
-		}
-		return plans
-	}
-
 	for _, surface := range []string{"REST", "REST /recover", "GraphQL", "MCP"} {
 		t.Run(surface, func(t *testing.T) {
 			for alias, want := range map[string]string{"basic_256mb": "basic-256mb", "pro_4gb": "pro-4gb", "1c-4g": "pro-4gb", "basic-1gb": "basic-1gb"} {
@@ -294,6 +295,22 @@ func TestRecoveryWritesTheCanonicalPlanForARenderAliasOnEverySurface(t *testing.
 			}
 		})
 	}
+}
+
+// recoveredPlans is the spec.plan of every recovered copy.
+func recoveredPlans(t *testing.T, cl client.Client) []string {
+	t.Helper()
+	var list appv1alpha1.DatabaseList
+	if err := cl.List(context.Background(), &list); err != nil {
+		t.Fatal(err)
+	}
+	var plans []string
+	for _, d := range list.Items {
+		if d.Spec.Recovery != nil {
+			plans = append(plans, d.Spec.Plan)
+		}
+	}
+	return plans
 }
 
 func clientKey(name string) client.ObjectKey {

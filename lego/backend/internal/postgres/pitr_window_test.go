@@ -91,7 +91,7 @@ func recoveryInfoOnEverySurface(t *testing.T, svc *Service) (rest map[string]any
 		t.Fatal(err)
 	}
 	result := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ databaseRecoveryInfo(id:"dpg-src") { enabled earliestRecoveryTime latestRecoveryTime retention { plan days upgradePlan upgradeDays } } }`})
+		RequestString: `{ databaseRecoveryInfo(id:"dpg-src") { enabled earliestRecoveryTime latestRecoveryTime retention { plan days upgradePlan upgradeDays } recoveryPlans } }`})
 	if len(result.Errors) != 0 {
 		t.Fatalf("GraphQL recovery info: %v", result.Errors)
 	}

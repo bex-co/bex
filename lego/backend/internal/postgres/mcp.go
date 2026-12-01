@@ -301,7 +301,7 @@ type recoverPostgresArgs struct {
 	PostgresID    string `json:"postgresId" jsonschema:"the immutable source postgres id (dpg-...) to recover from"`
 	Name          string `json:"name" jsonschema:"the name of the NEW database to restore into (must differ from the source)"`
 	TargetTime    string `json:"targetTime,omitempty" jsonschema:"an RFC3339 point in time to recover to; omit to restore the latest available point"`
-	Plan          string `json:"plan,omitempty" jsonschema:"the new instance's plan (omit to match the source)"`
+	Plan          string `json:"plan,omitempty" jsonschema:"the new instance's plan, no lower a tier than the source's (get_postgres_recovery_info lists them as recoveryPlans); omit to match the source"`
 	Version       string `json:"version,omitempty" jsonschema:"the new instance's PostgreSQL version (omit to match the source)"`
 	EnvironmentID string `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...; legacy env-... accepted) in the target workspace; omit to default to the source database's environment"`
 }
@@ -316,7 +316,7 @@ type exportsResult struct {
 func (s *Service) registerRecoveryMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_postgres_recovery_info",
-		Description: "Get the point-in-time recovery window (earliest/latest restorable time) and backup list for a managed Postgres database. The window covers the workspace plan's retention (3 days on Hobby, 7 on Pro and higher) and starts at the newest base backup completed at or before it, and a recovery target must be at least ten minutes ago. Returns enabled=false for plans without backups.",
+		Description: "Get the point-in-time recovery window (earliest/latest restorable time) and backup list for a managed Postgres database. The window covers the workspace plan's retention (3 days on Hobby, 7 on Pro and higher) and starts at the newest base backup completed at or before it, and a recovery target must be at least ten minutes ago. recoveryPlans lists the plans a recovery may choose: the source's and every higher tier. Returns enabled=false for plans without backups.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, RecoveryInfoView, error) {
 		v, err := s.RecoveryInfo(ctx, in.PostgresID)
 		return nil, v, err
