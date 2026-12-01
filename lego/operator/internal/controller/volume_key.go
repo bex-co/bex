@@ -257,11 +257,11 @@ func (r *DatastoreVolumeKeyReconciler) Reconcile(ctx context.Context, req ctrl.R
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	// The claim's request is what CloudNativePG asked for and the API server
-	// admitted: the Cluster's size when CNPG made the claim, and each grow it
-	// applied since. A grow the Database controller ordered raised the bound
-	// before the Cluster (raiseVolumeBounds); this pass catches a claim made
-	// in between, and one a stale read missed.
+	// The claim's request is what the API server admitted: the Cluster's size
+	// when CNPG made the claim, and each grow since. The Database controller
+	// raises the bound before it grows a claim itself (growVolumes); this pass
+	// catches a claim CNPG made or grew in between, and one a stale read
+	// missed.
 	boundGB := int32(0)
 	if bounded {
 		boundGB = pvcRequestedStorageGB(pvc)

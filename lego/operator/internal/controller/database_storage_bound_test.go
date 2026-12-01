@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,7 +29,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -228,7 +228,7 @@ func TestClusterStorageClass(t *testing.T) {
 }
 
 // boundWriteRecorder records the order of the reconcile's writes to the volume
-// passphrase Secrets and the Cluster.
+// passphrase Secrets, the claims and the Cluster.
 type boundWriteRecorder struct {
 	client.Client
 	writes *[]string
@@ -240,6 +240,9 @@ func (w boundWriteRecorder) record(obj client.Object) {
 		if strings.HasSuffix(o.Name, appv1alpha1.DiskLUKSSecretSuffix) {
 			*w.writes = append(*w.writes, "secret "+o.Name+" "+string(o.Data[filesystemBytesKey]))
 		}
+	case *corev1.PersistentVolumeClaim:
+		size := o.Spec.Resources.Requests[corev1.ResourceStorage]
+		*w.writes = append(*w.writes, "claim "+o.Name+" "+size.String())
 	case *unstructured.Unstructured:
 		if o.GetKind() == "Cluster" {
 			size, _, _ := unstructured.NestedString(o.Object, "spec", "storage", "size")
@@ -258,19 +261,34 @@ func (w boundWriteRecorder) Patch(ctx context.Context, obj client.Object, patch 
 	return w.Client.Patch(ctx, obj, patch, opts...)
 }
 
-// A storage increase raises the bound of every live bounded claim, the
-// primary's, the HA standby's and each read replica's, before the Cluster
-// asks CloudNativePG for the size, so the node grows each mounted filesystem
-// the moment its claim is expanded. Another database's claims, and this
-// database's claims on the whole-volume class, are left alone.
-func TestStorageIncreaseRaisesTheBoundBeforeTheCluster(t *testing.T) {
+// expandable is a class as production installs it: both Postgres classes
+// allow volume expansion (deploy/gitops/base).
+func expandable(class *storagev1.StorageClass) *storagev1.StorageClass {
+	class.AllowVolumeExpansion = new(true)
+	return class
+}
+
+// boundClaim is a claim the provisioner has bound, as every claim of a
+// running database is.
+func boundClaim(pvc *corev1.PersistentVolumeClaim) *corev1.PersistentVolumeClaim {
+	pvc.Status.Phase = corev1.ClaimBound
+	return pvc
+}
+
+// storageGrowFixture is a Database at 5 GB whose primary Cluster asks for
+// clusterGB, with an HA standby and a read replica on the bounded class, a
+// claim made on the whole-volume class, and another database's claim, all
+// at 5 GiB with their bounds written as DatastoreVolumeKeyReconciler writes
+// them. Its client records every write.
+func storageGrowFixture(t *testing.T, clusterGB int32) (*DatabaseReconciler, *appv1alpha1.Database, map[string]*corev1.PersistentVolumeClaim, *[]string) {
+	t.Helper()
 	db := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: "dpg-grow", Namespace: "default", Finalizers: []string{dbFinalizer}},
 		Spec: appv1alpha1.DatabaseSpec{Plan: "1c-2g", StorageGB: 10, HighAvailability: true,
 			ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}}},
-		Status: appv1alpha1.DatabaseStatus{AllocatedStorageGB: 5, ObservedStorageGB: 5},
+		Status: appv1alpha1.DatabaseStatus{AllocatedStorageGB: clusterGB, ObservedStorageGB: clusterGB},
 	}
-	r := databaseStorageFixture(t, db, 5)
+	r := databaseStorageFixture(t, db, clusterGB)
 	ctx := context.Background()
 	replicaCluster := appv1alpha1.ReadReplicaClusterName(db.Name, "a")
 	claims := map[string]*corev1.PersistentVolumeClaim{
@@ -280,14 +298,14 @@ func TestStorageIncreaseRaisesTheBoundBeforeTheCluster(t *testing.T) {
 		"wholeVolume": sizedClaim(cnpgClaim(db.Name, "3", testLUKSClass), 5),
 		"other":       sizedClaim(cnpgClaim("dpg-grow-other", "1", testBoundedClass), 5),
 	}
-	for _, obj := range []client.Object{boundedStorageClass(), wholeVolumeStorageClass()} {
+	for _, obj := range []client.Object{expandable(boundedStorageClass()), expandable(wholeVolumeStorageClass())} {
 		if err := r.Create(ctx, obj); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, pvc := range claims {
 		pvc.Namespace = db.Namespace
-		if err := r.Create(ctx, pvc); err != nil {
+		if err := r.Create(ctx, boundClaim(pvc)); err != nil {
 			t.Fatal(err)
 		}
 		boundGB := int32(0)
@@ -303,49 +321,136 @@ func TestStorageIncreaseRaisesTheBoundBeforeTheCluster(t *testing.T) {
 	r.Client, r.SecretClient = recorder, recorder
 	r.StorageClass, r.PostgresStorageClass = testLUKSClass, testBoundedClass
 	r.Recorder = record.NewFakeRecorder(10)
-	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: db.Namespace, Name: db.Name}}); err != nil {
+	return r, db, claims, &writes
+}
+
+func claimRequest(t *testing.T, c client.Client, pvc *corev1.PersistentVolumeClaim) string {
+	t.Helper()
+	live := &corev1.PersistentVolumeClaim{}
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(pvc), live); err != nil {
 		t.Fatal(err)
 	}
+	size := live.Spec.Resources.Requests[corev1.ResourceStorage]
+	return size.String()
+}
 
-	clusterAt, raised := -1, map[string]int{}
-	for i, write := range writes {
-		switch write {
-		case "cluster " + db.Name + " 10Gi":
-			if clusterAt < 0 {
-				clusterAt = i
-			}
-		case "secret " + volumeLUKSSecretName(claims["primary"].Name) + " 10737418240",
-			"secret " + volumeLUKSSecretName(claims["standby"].Name) + " 10737418240",
-			"secret " + volumeLUKSSecretName(claims["replica"].Name) + " 10737418240":
-			raised[write] = i
+// A storage increase grows every live claim of the database, the primary's,
+// the HA standby's, each read replica's and one on the whole-volume class,
+// before the Cluster asks CloudNativePG for the size, and raises each bounded
+// claim's bound before its claim, so the node grows each mounted filesystem
+// the moment its claim is expanded. Another database's claims are left alone.
+func TestStorageIncreaseGrowsTheBoundThenTheClaimThenTheCluster(t *testing.T) {
+	r, db, claims, writes := storageGrowFixture(t, 5)
+	reconcileDB(t, r, r.Client, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(db)})
+
+	at := func(write string) int {
+		t.Helper()
+		i := slices.Index(*writes, write)
+		if i < 0 {
+			t.Fatalf("no %q among the writes %q", write, *writes)
 		}
+		return i
 	}
-	if clusterAt < 0 || len(raised) != 3 {
-		t.Fatalf("writes = %q, want three bounds raised to 10 GiB and the Cluster at 10Gi", writes)
-	}
-	for write, at := range raised {
-		if at > clusterAt {
-			t.Fatalf("%q came after the Cluster's grow (writes %q)", write, writes)
+	clusterAt := at("cluster " + db.Name + " 10Gi")
+	for _, name := range []string{"primary", "standby", "replica", "wholeVolume"} {
+		pvc := claims[name]
+		claimAt := at("claim " + pvc.Name + " 10Gi")
+		if claimAt > clusterAt {
+			t.Fatalf("the %s claim grew after the Cluster (writes %q)", name, *writes)
+		}
+		if name == "wholeVolume" {
+			continue
+		}
+		if boundAt := at("secret " + volumeLUKSSecretName(pvc.Name) + " 10737418240"); boundAt > claimAt {
+			t.Fatalf("the %s claim grew before its bound (writes %q)", name, *writes)
 		}
 	}
 	for _, name := range []string{"wholeVolume", "other"} {
 		secret := &corev1.Secret{}
-		if err := r.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: volumeLUKSSecretName(claims[name].Name)}, secret); err != nil {
+		if err := r.Get(context.Background(), client.ObjectKey{Namespace: db.Namespace, Name: volumeLUKSSecretName(claims[name].Name)}, secret); err != nil {
 			t.Fatal(err)
 		}
 		if got := boundBytes(t, secret); name == "other" && got != 5<<30 || name == "wholeVolume" && got != 0 {
 			t.Fatalf("%s claim's bound = %d, want it untouched", name, got)
 		}
 	}
+	if got := claimRequest(t, r.Client, claims["other"]); got != "5Gi" {
+		t.Fatalf("another database's claim = %s, want it untouched at 5Gi", got)
+	}
 
-	// Once the Cluster asks for the size, a pass reads no claim.
-	writes = writes[:0]
-	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: db.Namespace, Name: db.Name}}); err != nil {
+	// A converged pass writes no bound and no claim.
+	*writes = (*writes)[:0]
+	reconcileDB(t, r, r.Client, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(db)})
+	for _, write := range *writes {
+		if strings.HasPrefix(write, "secret ") || strings.HasPrefix(write, "claim ") {
+			t.Fatalf("a converged pass wrote %q", write)
+		}
+	}
+}
+
+// w6/199: once a database's WAL fills its disk, CloudNativePG's instance
+// manager will not start PostgreSQL, and its operator skips the claims'
+// resize (ensureNoFailoverOnFullDisk, CloudNativePG 1.30.1), so an increase
+// the Cluster already asks for never reached them. On production the Cluster
+// read 5Gi and the claim 1Gi six minutes after the increase. The Database
+// controller grows them itself, bound first, though the Cluster's size has
+// not changed in this pass.
+func TestAClaimBelowTheClusterGrowsWhenCloudNativePGDoesNot(t *testing.T) {
+	r, db, claims, writes := storageGrowFixture(t, 10)
+	reconcileDB(t, r, r.Client, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(db)})
+	for _, write := range *writes {
+		if strings.HasPrefix(write, "cluster ") && !strings.HasSuffix(write, " 10Gi") {
+			t.Fatalf("the Cluster's size moved: %q", write)
+		}
+	}
+	for _, name := range []string{"primary", "standby", "replica", "wholeVolume"} {
+		if got := claimRequest(t, r.Client, claims[name]); got != "10Gi" {
+			t.Fatalf("the %s claim = %s, want 10Gi", name, got)
+		}
+	}
+	secret := &corev1.Secret{}
+	if err := r.Get(context.Background(), client.ObjectKey{Namespace: db.Namespace, Name: volumeLUKSSecretName(claims["primary"].Name)}, secret); err != nil {
 		t.Fatal(err)
 	}
-	for _, write := range writes {
-		if strings.HasPrefix(write, "secret ") {
-			t.Fatalf("a converged pass wrote %q", write)
+	if got := boundBytes(t, secret); got != 10<<30 {
+		t.Fatalf("the primary's bound = %d, want 10 GiB", got)
+	}
+	if got := claimRequest(t, r.Client, claims["other"]); got != "5Gi" {
+		t.Fatalf("another database's claim = %s, want it untouched at 5Gi", got)
+	}
+}
+
+// A claim the database cannot grow yet, on a class without expansion or not
+// yet bound, is left for CloudNativePG and a later pass: the increase still
+// reaches the Cluster.
+func TestAClaimThatCannotGrowLeavesTheIncreaseToTheCluster(t *testing.T) {
+	r, db, claims, writes := storageGrowFixture(t, 5)
+	ctx := context.Background()
+	class := &storagev1.StorageClass{}
+	if err := r.Get(ctx, client.ObjectKey{Name: testLUKSClass}, class); err != nil {
+		t.Fatal(err)
+	}
+	class.AllowVolumeExpansion = new(false)
+	if err := r.Update(ctx, class); err != nil {
+		t.Fatal(err)
+	}
+	pending := claims["standby"]
+	live := &corev1.PersistentVolumeClaim{}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(pending), live); err != nil {
+		t.Fatal(err)
+	}
+	live.Status.Phase = corev1.ClaimPending
+	if err := r.Status().Update(ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	*writes = (*writes)[:0]
+	reconcileDB(t, r, r.Client, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(db)})
+	if !slices.Contains(*writes, "cluster "+db.Name+" 10Gi") {
+		t.Fatalf("the Cluster did not take the increase (writes %q)", *writes)
+	}
+	for name, want := range map[string]string{"primary": "10Gi", "standby": "5Gi", "wholeVolume": "5Gi"} {
+		if got := claimRequest(t, r.Client, claims[name]); got != want {
+			t.Fatalf("the %s claim = %s, want %s", name, got, want)
 		}
 	}
 }

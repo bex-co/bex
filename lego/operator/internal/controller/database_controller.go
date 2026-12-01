@@ -194,17 +194,23 @@ func (r *DatabaseReconciler) databaseStorageIntent(
 	return effectiveGB, ctrl.Result{}, false, nil
 }
 
-// raiseVolumeBounds raises the filesystem bound of every bounded claim of the
-// Database, the primary Cluster's and each read replica's, to storageGB
-// before the Cluster asks CloudNativePG for that size (w6/m729). CNPG then
-// grows each claim, and the node grows the mounted filesystem to the bound it
-// finds already raised; with the Secret behind, the node would refuse and
-// retry until DatastoreVolumeKeyReconciler caught up. It reads nothing while
-// the live Cluster already asks for storageGB.
-func (r *DatabaseReconciler) raiseVolumeBounds(ctx context.Context, db *appv1alpha1.Database, cluster *unstructured.Unstructured, storageGB int32) error {
-	if storageGB <= cnpgStorageGB(cluster) {
-		return nil
-	}
+// growVolumes grows every live claim of the Database below storageGB, the
+// primary Cluster's and each read replica's, before the Cluster asks
+// CloudNativePG for that size. A bounded claim's filesystem bound is raised
+// first (w6/m729), so the node grows the mounted filesystem to it the moment
+// the claim is expanded; with the Secret behind, the node would refuse and
+// retry until DatastoreVolumeKeyReconciler caught up.
+//
+// CloudNativePG grows claims from the Cluster's size itself, but not while an
+// instance has stopped for lack of WAL space: ensureNoFailoverOnFullDisk
+// (CloudNativePG 1.30.1) returns before the claims' resize, so a database
+// whose WAL filled its disk never took the increase that rescues it, and the
+// Cluster read "Not enough disk space" for good (w6/199). Nor does it while
+// a hibernated Cluster is suspended. The size is the one the Cluster asks
+// for (cnpgClusterSpec), so CNPG finds each claim already at it. A claim
+// that cannot grow yet (unbound, a class without expansion, the namespace's
+// storage quota) is left to CNPG and the next pass.
+func (r *DatabaseReconciler) growVolumes(ctx context.Context, db *appv1alpha1.Database, storageGB int32) error {
 	clusters := map[string]bool{db.Name: true}
 	for _, replica := range db.Spec.ReadReplicas {
 		clusters[appv1alpha1.ReadReplicaClusterName(db.Name, replica.Name)] = true
@@ -216,18 +222,25 @@ func (r *DatabaseReconciler) raiseVolumeBounds(ctx context.Context, db *appv1alp
 	}
 	for i := range claims.Items {
 		pvc := &claims.Items[i]
-		if !clusters[pvc.Labels[cnpgClusterLabel]] || !pvc.DeletionTimestamp.IsZero() {
+		if !clusters[pvc.Labels[cnpgClusterLabel]] || !pvc.DeletionTimestamp.IsZero() ||
+			pvcRequestedStorageGB(pvc) >= storageGB {
 			continue
 		}
 		bounded, err := boundedClaim(ctx, r.Client, pvc)
 		if err != nil {
 			return err
 		}
-		if !bounded {
-			continue
+		if bounded {
+			if err := ensureDatastoreVolumeKey(ctx, r.secretClient(), pvc, storageGB); err != nil {
+				return fmt.Errorf("raise volume %s to %d GB: %w", pvc.Name, storageGB, err)
+			}
 		}
-		if err := ensureDatastoreVolumeKey(ctx, r.secretClient(), pvc, storageGB); err != nil {
-			return fmt.Errorf("raise volume %s to %d GB: %w", pvc.Name, storageGB, err)
+		outcome, err := expandPVCTo(ctx, r.Client, pvc, storageGB)
+		if err != nil {
+			return fmt.Errorf("grow volume %s to %d GB: %w", pvc.Name, storageGB, err)
+		}
+		if outcome == pvcExpanded {
+			logf.FromContext(ctx).Info("grew a database volume", "pvc", pvc.Name, "sizeGB", storageGB)
 		}
 	}
 	return nil
@@ -1026,6 +1039,7 @@ func (r *DatabaseReconciler) secretClient() client.Client {
 // +kubebuilder:rbac:groups=app.bex.co,resources=databases/finalizers,verbs=update
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters;backups;scheduledbackups;poolers;databases;publications;subscriptions,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters/status,verbs=patch
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;patch
 // reconcileTenantBackupStore reads the GitOps-installed ObjectStore in the apps
 // namespace and projects it into each tenant namespace (ADR043 D8.4). Without
 // this grant the read fails closed and EVERY backup-enabled Database created in
@@ -1139,7 +1153,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if done || err != nil {
 		return result, err
 	}
-	if err := r.raiseVolumeBounds(ctx, &db, cluster, storageGB); err != nil {
+	if err := r.growVolumes(ctx, &db, storageGB); err != nil {
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonClusterFailed, err)
 	}
 	noteReservedRoles(&db, owner)
