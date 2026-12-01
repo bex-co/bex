@@ -398,7 +398,10 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
     });
   });
 
-  it("supports Network filters on a static site's Metrics URL", async () => {
+  // w4/766: Render's request charts are web-only and its bandwidth-only
+  // picker starts at Last 12 hours, so a static site's link naming request
+  // filters and a shorter range opens Outbound Bandwidth over 12 hours.
+  it("opens a static site's Metrics URL on Outbound Bandwidth over Last 12 hours", async () => {
     serverState.service = {
       id: "srv-s",
       name: "Docs",
@@ -407,36 +410,41 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       suspended: false,
       phase: "Running",
     } as ServiceView;
-    const router = await mountMetricsRoute(
-      "/static/srv-s/metrics?t=24h&r=host&l=all&s=404&h=docs.example.com&p=%2Fguide",
+    await mountMetricsRoute(
+      "/static/srv-s/metrics?t=1h&r=host&l=all&s=404&h=docs.example.com&p=%2Fguide",
       "static",
     );
 
-    expect(await screen.findByRole("textbox", { name: "Path" })).toHaveValue(
-      "/guide",
+    const picker = await screen.findByRole("combobox", { name: "Time range" });
+    expect(picker).toHaveTextContent("Last 12 hours");
+    expect(
+      screen.queryByRole("textbox", { name: "Path" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Total Requests")).not.toBeInTheDocument();
+    expect(screen.queryByText("Response Times")).not.toBeInTheDocument();
+    expect(latestMetricCall("http_requests")).toMatchObject({ skip: true });
+    expect(latestMetricCall("http_latency")).toMatchObject({ skip: true });
+    const bandwidth = latestMetricCall("bandwidth") as {
+      startTime: string;
+      endTime: string;
+    };
+    expect(
+      Date.parse(bandwidth.endTime) - Date.parse(bandwidth.startTime),
+    ).toBe(12 * 60 * 60 * 1000);
+
+    await userEvent.click(picker);
+    const offered = (await screen.findAllByRole("option")).map(
+      (option) => option.textContent,
     );
-    expect(latestMetricCall("http_requests")).toMatchObject({
-      statusCode: "404",
-      host: "docs.example.com",
-      path: "/guide",
-      groupBy: "host",
-    });
-    expect(latestMetricCall("http_latency")).toMatchObject({
-      quantiles: [0.5, 0.9, 0.99],
-    });
-    // Clearing path drops `p` and keeps `range`, `r`, `l`, `s`, `h`.
-    await userEvent.click(
-      screen.getByRole("button", { name: "Clear path filter" }),
-    );
-    await waitFor(() => {
-      expect(router.state.location.search).toEqual({
-        range: "24h",
-        r: "host",
-        l: "all",
-        s: "404",
-        h: "docs.example.com",
-      });
-    });
+    expect(offered).toEqual([
+      "Last 12 hours",
+      "Last 24 hours",
+      "Last 2 days",
+      "Last 7 days",
+      "Last 14 days",
+      "Last 30 days",
+      "Custom…",
+    ]);
   });
 
   it("does not flash the unavailable-instances notice while inventory is still loading", async () => {

@@ -39,7 +39,7 @@ Read again without sign-in from Render's public bundle (`index-D5V4ZgbE.js` → 
 
 - `isFree` is `plan.name === "Free"`, whatever the type. It clears `hasAppMetrics`, `hasTotalRequests` and `hasResponseTimes`, so **only Outbound Bandwidth stays**: no Total Requests or Response Times, no Status Code, Host or Path filters, and no "Aggregated across all instances" subtitle. The toolbar stays. The milestone filed this as "the network, HTTP and bandwidth cards stay"; Render keeps the bandwidth chart alone.
 - The Free card comes **under** Network Metrics. It has an "Application Metrics" heading, then a banner with a `PAID` badge (bolt icon), "Upgrade to any paid compute plan to view [application metrics](https://render.com/docs/service-metrics) like memory and CPU usage." (new tab) and **Upgrade** to the plan page. Below that, at 50% opacity with no pointer events: Percentage/Total, then Memory and CPU with "Limit" and the plan's limits, each drawing one mock point. No Total Instances.
-- `hasBandwidthOnly` also drops Last 30 minutes, Last hour and Last 4 hours from the range picker. That is filed as [w4/766](../../766.md).
+- `hasBandwidthOnly` also drops Last 30 minutes, Last hour and Last 4 hours from the range picker. That is filed as [w4/766](../766.md).
 - Render's REST answer for a Free service's metrics is unverified, so bex's REST, GraphQL and MCP reads stay as they are.
 
 ## What shipped (t002–t007)

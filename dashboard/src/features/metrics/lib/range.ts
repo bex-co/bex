@@ -45,12 +45,27 @@ export const RANGE_LABEL_KEYS: Record<RangePreset["id"], keyof typeof en> = {
 
 export const DEFAULT_RANGE_PRESET = RANGE_PRESETS[3]; // "12h" — Render's own default
 
+/**
+ * The ladder of a bandwidth-only Metrics page (w4/766): a Free service's or
+ * a static site's, whose only chart is Outbound Bandwidth. Render's
+ * `service-metrics-utils` builds the range items with `ut(hasBandwidthOnly)`,
+ * which drops Last 30 minutes, Last hour and Last 4 hours there. Its page
+ * then shows a range the list lacks as the list's first, Last 12 hours
+ * (`ServiceMetrics`, read 2026-12-01).
+ */
+export const BANDWIDTH_ONLY_RANGE_PRESETS = RANGE_PRESETS.filter(
+  (preset) => preset.id !== "30m" && preset.id !== "1h" && preset.id !== "4h",
+);
+
 export type RangePresetID = RangePreset["id"];
 
-/** Returns the supported relative range named by a URL value, or null. */
-export function parseRangePreset(value: unknown): RangePreset | null {
+/** Returns the relative range named by a URL value from `presets`, or null. */
+export function parseRangePreset(
+  value: unknown,
+  presets: readonly RangePreset[] = RANGE_PRESETS,
+): RangePreset | null {
   if (typeof value !== "string") return null;
-  return RANGE_PRESETS.find((preset) => preset.id === value) ?? null;
+  return presets.find((preset) => preset.id === value) ?? null;
 }
 
 /**
@@ -252,16 +267,18 @@ export function metricsPeriodSearch(
 }
 
 /** Restores the selection a validated RangeSearch names, else the caller's
- *  surface default (absent/dropped params keep today's behavior). */
+ *  surface default (absent/dropped params keep today's behavior). A preset
+ *  the surface's picker does not list (`presets`) also opens the default. */
 export function rangeFromSearch(
   search: RangeSearch,
   defaultRange: RangeSelection,
+  presets: readonly RangePreset[] = RANGE_PRESETS,
 ): RangeSelection {
   if (search.range === "custom" && search.rangeStart && search.rangeEnd) {
     const custom = parseCustomRange(search.rangeStart, search.rangeEnd);
     if (custom) return custom;
   }
-  return parseRangePreset(search.range) ?? defaultRange;
+  return parseRangePreset(search.range, presets) ?? defaultRange;
 }
 
 /**

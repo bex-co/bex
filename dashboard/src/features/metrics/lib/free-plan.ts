@@ -1,6 +1,7 @@
 import {
   isCronType,
   isStaticSiteType,
+  isWebServiceType,
 } from "@/features/services/lib/service-type";
 
 /**
@@ -12,6 +13,11 @@ import {
 export const FREE_PLAN_CPU_CORES = 0.1;
 export const FREE_PLAN_MEMORY_BYTES = 512 * 1024 ** 2;
 
+/** What a Metrics page's shape is decided from: the service, null until it
+ *  loads. */
+type MetricsPageService =
+  { type: string; plan?: string | null } | null | undefined;
+
 /**
  * Whether a service's Metrics page is Render's Free one (w4/m728): its
  * `ServiceMetrics` reads `isFree` (the plan is named Free) and then draws no
@@ -20,13 +26,38 @@ export const FREE_PLAN_MEMORY_BYTES = 512 * 1024 ** 2;
  * A static site keeps its own page, and a cron job has Render's
  * `CronJobMetrics`, which has no Free branch.
  */
-export function showsFreeMetricsCard(
-  service: { type: string; plan?: string | null } | null | undefined,
-): boolean {
+export function showsFreeMetricsCard(service: MetricsPageService): boolean {
   return (
     service != null &&
     service.plan === "free" &&
     !isStaticSiteType(service.type) &&
     !isCronType(service.type)
+  );
+}
+
+/**
+ * Whether a service's Metrics page draws Total Requests and Response Times
+ * (w4/766). Render's `ServiceMetrics` reads `HTTP_REQUESTS` and
+ * `HTTP_LATENCY` for a web service only, so not for a static site, and never
+ * on Free (w4/m728). True while the type is still unknown.
+ */
+export function showsRequestMetrics(service: MetricsPageService): boolean {
+  return (
+    service == null ||
+    (isWebServiceType(service.type) && !showsFreeMetricsCard(service))
+  );
+}
+
+/**
+ * Render's `hasBandwidthOnly` (w4/766): the page's only chart is Outbound
+ * Bandwidth, a Free service's or a static site's, and its range picker then
+ * leaves out the three shortest ranges (`BANDWIDTH_ONLY_RANGE_PRESETS`). A
+ * cron job's page draws bandwidth alone too, but Render's `CronJobMetrics`
+ * keeps the full list.
+ */
+export function hasBandwidthOnlyMetrics(service: MetricsPageService): boolean {
+  return (
+    service != null &&
+    (isStaticSiteType(service.type) || showsFreeMetricsCard(service))
   );
 }

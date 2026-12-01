@@ -9,7 +9,7 @@ import {
 import { Button } from "@/common/components/ui/button.tsx";
 import { RangeSelect } from "@/features/metrics/components/range-select";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
-import type { RangeSelection } from "@/features/metrics/lib/range";
+import type { RangePreset, RangeSelection } from "@/features/metrics/lib/range";
 import type { EventTimelineFilter } from "@/features/events/lib/timeline";
 import { useTranslations } from "@/common/hooks/use-translations";
 
@@ -28,6 +28,9 @@ interface MetricsFiltersProps {
   onRangeChange: (range: RangeSelection) => void;
   /** Omitted for a cron job, whose Render page has no event timeline. */
   events?: MetricsEventControls;
+  /** The ranges offered, the full ladder unless the page is bandwidth-only
+   *  (`BANDWIDTH_ONLY_RANGE_PRESETS`, w4/766). */
+  presets?: RangePreset[];
 }
 
 /**
@@ -46,6 +49,7 @@ export function MetricsFilters({
   range,
   onRangeChange,
   events,
+  presets,
 }: MetricsFiltersProps) {
   const { t } = useTranslations();
   const rangeBound = useMetricsRetentionBound(resource);
@@ -57,6 +61,7 @@ export function MetricsFilters({
           range={range}
           onRangeChange={onRangeChange}
           bound={rangeBound}
+          presets={presets}
         />
       </div>
     );
@@ -97,6 +102,7 @@ export function MetricsFilters({
         range={range}
         onRangeChange={onRangeChange}
         bound={rangeBound}
+        presets={presets}
         // Shares the phone row with the events select and the toggle.
         triggerClassName="max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
       />

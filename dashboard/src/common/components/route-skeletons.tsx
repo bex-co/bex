@@ -250,6 +250,7 @@ import {
   PROJECT_LEGEND_ROW_CLASS,
 } from "@/features/metrics/components/chart-layout";
 import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
+import { showsRequestMetrics } from "@/features/metrics/lib/free-plan";
 import {
   ComputePlanPickerSkeleton,
   ComputePlanSectionSkeleton,
@@ -3622,11 +3623,11 @@ function ApplicationMetricsCardSkeleton({
 }
 
 /**
- * NetworkMetricsCard's frame (w3/124): its title, and for a type that serves
- * public requests the subtitle, the Status Code, Host and Path filters, Total
- * Requests (its count and Group by) and Response Times (its Percentile).
- * Every type has Outbound Bandwidth and the month-to-date line under it
- * (w4/613, w3/103, w4/m728).
+ * NetworkMetricsCard's frame (w3/124): its title, and for a paid web service
+ * the subtitle, the Status Code, Host and Path filters, Total Requests (its
+ * count and Group by) and Response Times (its Percentile). Every type has
+ * Outbound Bandwidth and the month-to-date line under it (w4/613, w3/103,
+ * w4/m728, w4/766).
  */
 function NetworkMetricsCardSkeleton({
   servesRequests,
@@ -3707,6 +3708,8 @@ export function ServiceMetricsSkeleton({
   runsInstances = true,
   freeServiceId,
 }: {
+  /** A static site's page: Outbound Bandwidth alone, with no Application
+   *  card and no request charts (w5/m48, w4/766). */
   staticSite?: boolean;
   /** False for a worker, cron job or private service: its Network card is
    *  Outbound Bandwidth alone, with no request controls (w4/613). */
@@ -3751,7 +3754,9 @@ export function ServiceMetricsSkeleton({
       ) : null}
       <Region name="network-metrics">
         <NetworkMetricsCardSkeleton
-          servesRequests={servesRequests && !cronJob && !freeServiceId}
+          servesRequests={
+            servesRequests && !staticSite && !cronJob && !freeServiceId
+          }
         />
       </Region>
       {freeServiceId ? (
@@ -4878,7 +4883,9 @@ export function ServiceRouteContentSkeleton({
       return (
         <ServiceMetricsSkeleton
           staticSite={base === "/static"}
-          servesRequests={serviceType == null || publiclyRoutable(serviceType)}
+          servesRequests={showsRequestMetrics(
+            serviceType == null ? null : { type: serviceType },
+          )}
           cronJob={serviceType != null && isCronType(serviceType)}
           runsInstances={runsInstances ?? true}
           freeServiceId={freeServiceId}

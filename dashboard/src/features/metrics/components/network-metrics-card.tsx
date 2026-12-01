@@ -48,10 +48,10 @@ interface NetworkMetricsCardProps {
   /** Service events in the window, marked on every chart (route-derived). */
   markers?: ChartEventMarker[];
   /**
-   * Whether the service can receive public HTTP requests (`publiclyRoutable`).
-   * A worker, cron job or private service gets none, so it is offered only
-   * Outbound Bandwidth, as Render shows request metrics for web services only
-   * (w4/613). A Free web service gets none either (w4/m728).
+   * Whether the page draws request charts (`showsRequestMetrics`). A worker,
+   * cron job, private service or static site gets none, so it is offered
+   * only Outbound Bandwidth, as Render shows request metrics for web services
+   * only (w4/613, w4/766). A Free web service gets none either (w4/m728).
    */
   servesRequests?: boolean;
   /** Controlled Total Requests Group by (URL `r`, w3/161); defaults to local state. */

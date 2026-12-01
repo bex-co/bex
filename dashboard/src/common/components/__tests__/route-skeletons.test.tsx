@@ -1095,6 +1095,35 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
     expect(monthToDate).toHaveClass("h-5");
   });
 
+  // w4/766: Render's request charts are web-only, so a static site's page is
+  // Outbound Bandwidth alone, from the static route's own frame and from the
+  // service layout's.
+  it("draws a static site's Metrics page as Outbound Bandwidth alone", async () => {
+    const own = render(<ServiceMetricsSkeleton staticSite />);
+    const fromLayout = renderServiceTabParentSkeleton(
+      "static_site",
+      "metrics",
+      { base: "/static" },
+    );
+    await waitFor(() =>
+      expect(region(fromLayout.container, "network-metrics")).not.toBeNull(),
+    );
+    for (const { container } of [own, fromLayout]) {
+      expect(regions(container)).toEqual([
+        "metrics-filters",
+        "network-metrics",
+      ]);
+      const card = region(container, "network-metrics");
+      const header = card.querySelector('[data-slot="card-header"]')!;
+      expect(header.children).toHaveLength(1);
+      expect(words(header)).toEqual([]);
+      const [bandwidth, monthToDate, ...rest] = sections(card);
+      expectChartSection(bandwidth, "Outbound Bandwidth");
+      expect(monthToDate).toHaveClass("h-5");
+      expect(rest).toEqual([]);
+    }
+  });
+
   // w4/m728: a Free service's page is Outbound Bandwidth alone, then the
   // greyed Application Metrics card, which needs no data, so the frame the
   // service layout draws from the cache has it where the ready page does.

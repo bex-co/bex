@@ -7,9 +7,12 @@ import { NetworkMetricsCard } from "@/features/metrics/components/network-metric
 import { MetricsFilters } from "@/features/metrics/components/metrics-filters";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
 import {
+  BANDWIDTH_ONLY_RANGE_PRESETS,
   DEFAULT_RANGE_PRESET,
+  RANGE_PRESETS,
   rangeFromSearch,
   rangeToSearch,
+  type RangePreset,
 } from "@/features/metrics/lib/range";
 import {
   CLEARED_SERVICE_METRICS_SEARCH,
@@ -31,7 +34,11 @@ import {
   type ServiceMetricsSearch,
 } from "@/features/metrics/lib/metrics-search";
 import { toChartEventMarkers } from "@/features/metrics/lib/chart-events";
-import { showsFreeMetricsCard } from "@/features/metrics/lib/free-plan";
+import {
+  hasBandwidthOnlyMetrics,
+  showsFreeMetricsCard,
+  showsRequestMetrics,
+} from "@/features/metrics/lib/free-plan";
 import { EventTimeline } from "@/features/events/components/event-timeline";
 import type { EventTimelineFilter } from "@/features/events/lib/timeline";
 import { useServiceEvents } from "@/features/events/hooks/use-service-events";
@@ -40,7 +47,6 @@ import {
   isCron,
   isCronType,
   isStaticSite,
-  publiclyRoutable,
   supportsScaling,
 } from "@/features/services/lib/service-type";
 import type { ServiceView } from "@/features/services/types";
@@ -64,9 +70,9 @@ export const Route = createFileRoute("/services/$serviceId/metrics")({
 
 // The frame takes the page's shape from the service the parent loaded: a cron
 // job's range picker and Outbound Bandwidth (w3/103), Outbound Bandwidth
-// alone for a type with no public requests (w4/613), no instance filter
-// while it is suspended or asleep (w3/124), and a Free service's upgrade card
-// (w4/m728).
+// alone for a type with no request charts (w4/613, w4/766), no instance
+// filter while it is suspended or asleep (w3/124), and a Free service's
+// upgrade card (w4/m728).
 function ServiceMetricsPending() {
   const { serviceId } = Route.useParams();
   const parent = getRouteApi("/services/$serviceId").useLoaderData();
@@ -75,7 +81,9 @@ function ServiceMetricsPending() {
   return (
     <ServiceMetricsSkeleton
       cronJob={type != null && isCronType(type)}
-      servesRequests={type == null || publiclyRoutable(type)}
+      servesRequests={showsRequestMetrics(
+        type == null ? null : { type, plan: resource?.plan },
+      )}
       runsInstances={rawRunsInstances(resource) ?? true}
       freeServiceId={
         type != null && showsFreeMetricsCard({ type, plan: resource?.plan })
@@ -156,7 +164,14 @@ function ServiceMetrics({
     },
     [onSearchChange],
   );
-  const range = rangeFromSearch(search, DEFAULT_RANGE_PRESET);
+  const { service } = useServer(serviceId, { poll: false });
+  // A bandwidth-only page (Free, static site) offers no range under 12
+  // hours, and a link naming one opens on the default, as Render's does
+  // (w4/766).
+  const presets = hasBandwidthOnlyMetrics(service)
+    ? BANDWIDTH_ONLY_RANGE_PRESETS
+    : RANGE_PRESETS;
+  const range = rangeFromSearch(search, DEFAULT_RANGE_PRESET, presets);
   const setRange = useCallback(
     (next: typeof range) => updateSearch(rangeToSearch(next)),
     [updateSearch],
@@ -166,7 +181,6 @@ function ServiceMetrics({
   // forces a refetch by changing startTime/endTime; Apollo's poll timer would
   // just be a second, redundant schedule.
   const window = { ...useLiveRange(range), pollIntervalMs: 0 };
-  const { service } = useServer(serviceId, { poll: false });
 
   // Render's cron job Metrics page (`CronJobMetrics`, read from its public
   // bundle 2026-11-25) is the range picker and Network Metrics → Outbound
@@ -195,6 +209,7 @@ function ServiceMetrics({
       service={service}
       range={range}
       onRangeChange={setRange}
+      presets={presets}
       search={search}
       onSearchChange={updateSearch}
       window={window}
@@ -207,6 +222,7 @@ function ServiceMetricsCharts({
   service,
   range,
   onRangeChange,
+  presets,
   search,
   onSearchChange,
   window,
@@ -216,6 +232,7 @@ function ServiceMetricsCharts({
   service: ServiceView | null;
   range: ReturnType<typeof rangeFromSearch>;
   onRangeChange: (range: ReturnType<typeof rangeFromSearch>) => void;
+  presets: RangePreset[];
   search: ServiceMetricsSearch;
   onSearchChange: (patch: Partial<ServiceMetricsSearch>) => void;
   window: ReturnType<typeof useLiveRange> & { pollIntervalMs: number };
@@ -253,10 +270,9 @@ function ServiceMetricsCharts({
   // A static_site has no pods — it serves from the object store via the shared
   // static-server (docs/ADR029-static-sites.md) — so the Application card's
   // CPU/memory/instance-count charts would render empty forever. Render's
-  // static Metrics page is request/bandwidth-oriented; keep only the Network
-  // card (its Traefik series attribute per-App: the operator names the static
-  // site's Ingress after the App, w5/m48/t006). Gated on the loaded service so
-  // a static site never fires the pod-metrics queries.
+  // static Metrics page is Outbound Bandwidth alone (its request charts are
+  // web-only, w4/766); keep only the Network card. Gated on the loaded
+  // service so a static site never fires the pod-metrics queries.
   // Render's Free page (w4/m728): no CPU, memory or instance reads and no
   // request charts, only Outbound Bandwidth and, under it, the greyed
   // Application Metrics card with its upgrade banner.
@@ -271,6 +287,7 @@ function ServiceMetricsCharts({
         resource={serviceId}
         range={range}
         onRangeChange={onRangeChange}
+        presets={presets}
         events={{
           filter: eventFilter,
           onFilterChange: setEventFilter,
@@ -319,12 +336,10 @@ function ServiceMetricsCharts({
         resource={serviceId}
         window={window}
         markers={markers}
-        // Request views only for a type that can receive public requests
-        // (w4/613), and never on Free (w4/m728). The layout mounts this tab
-        // once the service is loaded.
-        servesRequests={
-          !free && (service == null || publiclyRoutable(service.type))
-        }
+        // Request views only for a web service (w4/613, w4/766), and never
+        // on Free (w4/m728). The layout mounts this tab once the service is
+        // loaded.
+        servesRequests={showsRequestMetrics(service)}
         groupBy={groupByFromSearch(search.r)}
         onGroupByChange={(groupBy) =>
           onSearchChange({ r: groupByToParam(groupBy) })

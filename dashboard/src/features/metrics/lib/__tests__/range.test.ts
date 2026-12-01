@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  BANDWIDTH_ONLY_RANGE_PRESETS,
   CLEARED_RANGE_SEARCH,
   RANGE_PRESETS,
   DEFAULT_RANGE_PRESET,
@@ -169,6 +170,63 @@ describe("range URL search params (w6/065)", () => {
     expect(rangeFromSearch({}, DEFAULT_RANGE_PRESET)).toBe(
       DEFAULT_RANGE_PRESET,
     );
+  });
+});
+
+// w4/766: Render's `ut(hasBandwidthOnly)` drops its three shortest ranges
+// on a page whose only chart is Outbound Bandwidth, and its page shows a
+// range the list lacks as the list's first, Last 12 hours.
+describe("a bandwidth-only page's ranges (w4/766)", () => {
+  it("offers Last 12 hours to Last 30 days, at the full ladder's resolutions", () => {
+    expect(BANDWIDTH_ONLY_RANGE_PRESETS.map((p) => p.id)).toEqual([
+      "12h",
+      "24h",
+      "2d",
+      "7d",
+      "14d",
+      "30d",
+    ]);
+    for (const preset of BANDWIDTH_ONLY_RANGE_PRESETS) {
+      expect(preset).toBe(parseRangePreset(preset.id));
+    }
+    expect(BANDWIDTH_ONLY_RANGE_PRESETS[0]).toBe(DEFAULT_RANGE_PRESET);
+  });
+
+  it("opens a link naming a range under 12 hours on the default", () => {
+    for (const range of ["30m", "1h", "4h"] as const) {
+      expect(parseRangePreset(range, BANDWIDTH_ONLY_RANGE_PRESETS)).toBeNull();
+      expect(
+        rangeFromSearch(
+          { range },
+          DEFAULT_RANGE_PRESET,
+          BANDWIDTH_ONLY_RANGE_PRESETS,
+        ),
+      ).toBe(DEFAULT_RANGE_PRESET);
+      // Every other page keeps it.
+      expect(rangeFromSearch({ range }, DEFAULT_RANGE_PRESET).id).toBe(range);
+    }
+    expect(
+      rangeFromSearch(
+        { range: "7d" },
+        DEFAULT_RANGE_PRESET,
+        BANDWIDTH_ONLY_RANGE_PRESETS,
+      ).id,
+    ).toBe("7d");
+  });
+
+  it("keeps a custom window, as Render's page does", () => {
+    const search = {
+      range: "custom" as const,
+      rangeStart: "2026-07-01T00:00:00.000Z",
+      rangeEnd: "2026-07-01T00:30:00.000Z",
+    };
+    expect(
+      rangeFromSearch(
+        search,
+        DEFAULT_RANGE_PRESET,
+        BANDWIDTH_ONLY_RANGE_PRESETS,
+      ),
+    ).toMatchObject({ id: "custom", startTime: search.rangeStart });
   });
 });
 

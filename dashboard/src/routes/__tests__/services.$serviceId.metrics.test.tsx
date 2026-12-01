@@ -62,8 +62,27 @@ vi.mock("@/features/metrics/components/free-application-metrics-card", () => ({
   ),
 }));
 vi.mock("@/features/metrics/components/metrics-filters", () => ({
-  MetricsFilters: ({ events }: { events?: unknown }) => (
-    <p data-events={events ? "yes" : "no"}>filters</p>
+  MetricsFilters: ({
+    events,
+    range,
+    presets,
+  }: {
+    events?: unknown;
+    range: { id: string };
+    presets?: { id: string }[];
+  }) => (
+    <p
+      data-events={events ? "yes" : "no"}
+      data-range={range.id}
+      // No presets: RangeSelect's own default, the full ladder.
+      data-presets={
+        presets
+          ? presets.map((p) => p.id).join(",")
+          : "30m,1h,4h,12h,24h,2d,7d,14d,30d"
+      }
+    >
+      filters
+    </p>
   ),
 }));
 vi.mock("@/features/events/components/event-timeline", () => ({
@@ -208,9 +227,11 @@ describe("ServiceMetricsPage (w5/m48 — static sites get no pod metrics)", () =
     render(<ServiceMetricsPage serviceId="srv-1" />);
 
     expect(screen.queryByText("application card")).not.toBeInTheDocument();
-    // Requests/bandwidth stay: the static site's Ingress routers attribute
-    // Traefik series per App (docs/ADR029-static-sites.md).
-    expect(screen.getByText("network card")).toBeInTheDocument();
+    // Outbound Bandwidth alone: Render's request charts are web-only (w4/766).
+    expect(screen.getByText("network card")).toHaveAttribute(
+      "data-serves-requests",
+      "false",
+    );
   });
 
   it("holds the Application card until the type is known (never fires pod queries for a static site)", () => {
@@ -391,13 +412,86 @@ describe("ServiceMetricsPage on Free (w4/m728)", () => {
     expect(screen.queryByText(/free card/)).not.toBeInTheDocument();
     expect(screen.getByText("network card")).toHaveAttribute(
       "data-serves-requests",
-      "true",
+      "false",
     );
     unmount();
 
     serverState.service = service({ type: "cron_job" });
     render(<ServiceMetricsPage serviceId="srv-1" />);
     expect(screen.queryByText(/free card/)).not.toBeInTheDocument();
+  });
+});
+
+// w4/766: Render's `ut(hasBandwidthOnly)` leaves Last 30 minutes, Last hour
+// and Last 4 hours out of the picker on a page whose only chart is Outbound
+// Bandwidth (a Free service's, a static site's), and the page shows a link's
+// shorter range as Last 12 hours. A cron job's `CronJobMetrics` keeps them.
+describe("ServiceMetricsPage's range picker on a bandwidth-only page (w4/766)", () => {
+  const BANDWIDTH_ONLY = "12h,24h,2d,7d,14d,30d";
+  const FULL = `30m,1h,4h,${BANDWIDTH_ONLY}`;
+
+  function renderWith(service: Partial<ServiceView>, range?: string) {
+    serverState.service = {
+      id: "srv-1",
+      suspended: false,
+      phase: "Running",
+      ...service,
+    } as ServiceView;
+    render(
+      <ServiceMetricsPage
+        serviceId="srv-1"
+        search={{
+          ...CLEARED_SERVICE_METRICS_SEARCH,
+          range: range as ServiceMetricsSearch["range"],
+        }}
+        onSearchChange={vi.fn()}
+      />,
+    );
+    return screen.getByText("filters");
+  }
+
+  it.each([
+    ["a Free web service", { type: "web_service", plan: "free" }],
+    ["a static site", { type: "static_site" }],
+    ["a Free static site", { type: "static_site", plan: "free" }],
+  ])("offers %s Last 12 hours to Last 30 days", (_name, service) => {
+    const filters = renderWith(service);
+    expect(filters).toHaveAttribute("data-presets", BANDWIDTH_ONLY);
+    expect(filters).toHaveAttribute("data-range", "12h");
+  });
+
+  it.each(["30m", "1h", "4h"])(
+    "opens a Free web service's ?range=%s on Last 12 hours",
+    (range) => {
+      expect(
+        renderWith({ type: "web_service", plan: "free" }, range),
+      ).toHaveAttribute("data-range", "12h");
+    },
+  );
+
+  it("opens a static site's ?range=1h on Last 12 hours", () => {
+    expect(renderWith({ type: "static_site" }, "1h")).toHaveAttribute(
+      "data-range",
+      "12h",
+    );
+  });
+
+  it("keeps a wider range a link names", () => {
+    expect(
+      renderWith({ type: "web_service", plan: "free" }, "7d"),
+    ).toHaveAttribute("data-range", "7d");
+  });
+
+  it.each([
+    ["a paid web service", { type: "web_service", plan: "starter" }],
+    ["an untiered web service", { type: "web_service", plan: null }],
+    ["a private service", { type: "private_service", plan: "starter" }],
+    ["a background worker", { type: "background_worker", plan: "starter" }],
+    ["a cron job", { type: "cron_job", plan: "starter" }],
+  ])("leaves %s the full ladder and its ?range=30m", (_name, service) => {
+    const filters = renderWith(service as Partial<ServiceView>, "30m");
+    expect(filters).toHaveAttribute("data-presets", FULL);
+    expect(filters).toHaveAttribute("data-range", "30m");
   });
 });
 
