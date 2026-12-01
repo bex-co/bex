@@ -50,6 +50,6 @@
   - A 5 GB database (disposable) read 0 / 320MB / 80MB and held 4,410 MiB (86%) before a write failed with `No space left on device`, with `pg_wal` at 320 MiB.
   - It served reads with no restart for 5 minutes. w6/m730 then suspended it, and the hibernation's shutdown checkpoint PANICked.
   - A second 5 GB database (disposable) archived a 1,000 MiB bulk write with `failed_count` 0. It read 512MB / 1GB / 80MB within 3 s of an online 5 → 10 GB increase, and its next base backup completed.
-- **Found.** A storage increase on a resumed database whose volume was not mounted yet left it unable to mount: the CSI's offline `resize2fs` needs an `e2fsck -f` first. Filed as [w6/204](../../204.md).
+- **Found.** A storage increase on a resumed database whose volume was not mounted yet left it unable to mount: the CSI's offline `resize2fs` needs an `e2fsck -f` first. Filed as [w6/204](../../done/204.md).
 - **Remaining gate:** ``pin must carry `a50c119bf4` ``. Then a worker runs t004's Free 1 GB part, followed by t005, t006 and t008. No user action is needed.
 
