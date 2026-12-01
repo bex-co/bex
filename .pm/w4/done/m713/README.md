@@ -1,6 +1,6 @@
 # w4 · m713 — A Postgres database bills its provisioned storage, and a Key Value instance carries no storage charge, as on Render
 
-**Worker:** worker4 **Goal:** a Postgres invoice charges the storage capacity the database has (its plan or chosen size, grown by a manual increase or disk autoscaling), on every instance Render bills, and a Key Value invoice has no storage line, as on Render. The used-bytes reading stays on the Billing page and the usage API, shown at $0. **Status:** todo (t001, t002, t003, t004, t006, t007, t008 done; t005's dev-4 half done, its production half next)
+**Worker:** worker4 **Goal:** a Postgres invoice charges the storage capacity the database has (its plan or chosen size, grown by a manual increase or disk autoscaling), on every instance Render bills, and a Key Value invoice has no storage line, as on Render. The used-bytes reading stays on the Billing page and the usage API, shown at $0. **Status:** done
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | [t002](done/t002.md) | Bill capacity instead of used bytes from the cutover; a Key Value's storage is never charged — **DONE** | 1h15m | t001 |
 | [t003](done/t003.md) | The Billing page names both lines — **DONE** | 45m | t002 |
 | [t004](done/t004.md) | ADR023, ADR030 and the ADR018 row state Render's basis — **DONE** | 25m | t002 |
-| [t005](t005.md) | Live: on dev-4 and then production, a Postgres bills its size and a Key Value bills no storage | 40m | t003, t004 |
+| [t005](done/t005.md) | Live: on dev-4 and then production, a Postgres bills its size and a Key Value bills no storage — **DONE** | 40m | t003, t004 |
 | [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006, t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 5h50m**.
 
@@ -69,3 +69,13 @@ Then a worker runs t005's production check in `bex-canary` and closes out with t
 - **Affected:** w4/m713 t005 (production half) and t009.
 - **Source:** verified evidence, no user decision. Both self-clearing gates hold. The newest pin on `origin/main`, `91246ed09d` ("pin platform images to `9765d92f31df`", 2026-12-01T00:26Z), carries `9535759cbe` (`git merge-base --is-ancestor 9535759cbe 9765d92f31df` succeeds). The first billed hour, 2026-12-01T00:00Z, closed, and the date gate (02:00Z) has passed: at 03:40Z `GET /v1/usage` for `bex-canary` reads `coverage.through` 2026-12-01T03:00Z.
 - **Next:** t005's production check in `bex-canary`, then t009. A disposable paid Postgres, `qa-20261201-m713-pg` (`dpg-dc743tjbvasc739s8a8g`, `basic_256mb`, `diskSizeGB: 10`, disposable), was created at 03:41:42Z. Once a full hour of it is metered, the usage read and the Billing page should show a billed capacity row of 36,000 GB-seconds, and its used-bytes row `unbilled`. `bex-canary`'s existing paid Key Value (`starter`) has already metered three hours since the cutover, so it covers the Key Value half. The database is deleted afterwards.
+
+## Closed (2026-12-01, `/loopx w4` worker)
+
+The definition of done holds on production ([t005](done/t005.md)):
+
+- **Full hours:** the `bex` fixture's 10 GB Postgres read 108,000 GB-seconds of capacity for 00:00Z to 03:00Z, which is 36,000 an hour. It is billed at $0.21/GB-mo, with its used bytes `unbilled`.
+- **A mid-hour create:** a disposable 10 GB Postgres in `bex-canary` (disposable) read 11,400 GB-seconds for its first 1,098 s, within one 60 s sampling step.
+- **Key Value:** every Key Value has no capacity row and its used bytes are `unbilled`.
+- **Surfaces:** REST, GraphQL and MCP agree, and the Billing page shows "Storage" beside "Storage used" at $0.00.
+- **Covered by tests rather than live:** the Stripe export (no hour since the switch has sealed yet), HA and replica sums, the before-the-switch basis, compaction and the estimates. See t001, t002 and t008.
