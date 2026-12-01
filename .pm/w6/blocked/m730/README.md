@@ -1,6 +1,6 @@
 # w6 · m730 — A Postgres that fills its storage is suspended, and suspended again if resumed without more storage, as on Render
 
-**Worker:** worker6 **Goal:** a database whose storage is full is suspended by bex and reads why on every surface; it can be resumed, is suspended again if its storage is not increased in time, and stays healthy once storage is added, as Render does. **Status:** todo (t001–t004 done; t005 waits for a production pin)
+**Worker:** worker6 **Goal:** a database whose storage is full is suspended by bex and reads why on every surface; it can be resumed, is suspended again if its storage is not increased in time, and stays healthy once storage is added, as Render does. **Status:** blocked (t001–t004 done and shipped in `f825315d57`; t005's production check waits for a pin carrying it and w6/m729's `6e493fc8aa`)
 
 ## Tasks (in order)
 
@@ -34,7 +34,15 @@
 - **Precedent:** the free-expiry sweeper and the billing enforcer suspend with an annotation marker and report the suspender and reason (`service.go:646-665`).
 - **Recommendations, not user decisions** (ADR008 Render parity first): suspender `admin`, because Render's pinned `suspenderType` names no storage value and the suspension is Render's, not the owner's or billing's; a 30-minute re-suspend window, because Render says only "if you wait too long"; the threshold t001 picks. The user may replace any of them.
 - **Depends on w6/m729:** the threshold is the database's own size only once its filesystem is bounded.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); ADR009's lifecycle states.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); ADR009's lifecycle states.
 - **Expected outcome:** a full database stops in a named, recoverable state instead of crash-looping, and the owner sees why and what to do.
 - **Why now:** once w6/m729 bounds small databases at their size, a Free database fills at 1 GB, so this state becomes reachable on every Free database.
 - **Render parity:** included — `status`, `suspended` and `suspenders` on REST, GraphQL and MCP, and the dashboard's Info page.
+
+## Parked 2026-11-30 (`/loopx w6`)
+
+- **Shipped in `f825315d57` (t001–t004).** The operator samples every running database that has served and suspends one whose fullest volume has had less than 32 MiB available, on a filesystem at 90% or more of its size, for 5 minutes, unless disk autoscaling grows it. REST, GraphQL and MCP read `suspenders: ["admin"]` and `POSTGRES_STORAGE_FULL`; the dashboard's Info page explains it with Resume Database and the Storage link. A resume, or a storage increase, starts a 30-minute window after which a database still full is suspended again. [ADR009 § A full database is suspended](../../../../docs/ADR009-postgresql-management.md#a-full-database-is-suspended-w6m730) and ADR018's row record it. `make test`, `make lint`, the backend suite against real dependencies and the dashboard's lint and tests passed.
+- **Suspender (t001):** `admin` kept, with Render's dashboard bundle recorded as evidence that Render's own value is probably another one; see t001's result.
+- **Deviations:** the operator records the resume (every resume path starts the window), not `lifecycle.go` (t003); the autoscale wait that leaves a full database to be suspended is the existing 12 hours, not 6 (t002); a database without autoscaling is sampled every 5 minutes until 80% full, so running databases are not all reconciled each minute (t007).
+- **Gate:** `pin must carry 6e493fc8aa, f825315d57`. dev-N's `local-path` volumes never fill, and the threshold is the database's own size only on w6/m729's bounded class.
+- **Next, once production carries both (no user action):** run t005 as the QA user in a disposable workspace (a 1 GB Postgres with autoscaling off filled to its size; the three API surfaces and the Info page; Resume and the 30-minute re-suspension; Resume, 5 GB, still available), then t006 (Render parity), t007 and t008 for whatever t006 changes (their progress notes list what is done), and t009.
