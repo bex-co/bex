@@ -340,6 +340,24 @@ func TestDatastorePlanRefusalsListThePlansOverREST(t *testing.T) {
 			t.Errorf("PATCH dry run plan %q = %d %s, want 200 with plan %q", tc.plan, w.Code, w.Body.String(), tc.want)
 		}
 	}
+	// Render's Blueprint space spellings ("pro plus") name the same tiers the
+	// Service accepts on every other surface (Valkey.CanonicalID), so they
+	// pass the gate on every route and read back as their tier, as the size
+	// ids above do.
+	for _, tc := range []struct{ plan, want string }{{"pro plus", "pro_plus"}, {"pro max", "pro_max"}} {
+		for _, route := range []struct{ method, path, body string }{
+			{http.MethodPost, "/v1/key-value?dryRun=true", `{"name":"kvd","ownerId":"default","plan":%q}`},
+			{http.MethodPatch, "/v1/key-value/" + red + "?dryRun=true", `{"plan":%q}`},
+			{http.MethodPost, "/v1/redis?dryRun=true", `{"name":"kvd","ownerId":"default","plan":%q}`},
+			{http.MethodPatch, "/v1/redis/" + red + "?dryRun=true", `{"plan":%q}`},
+		} {
+			w := do(t, h, route.method, route.path, testToken, fmt.Sprintf(route.body, tc.plan))
+			var got struct{ Plan string }
+			if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusOK || err != nil || got.Plan != tc.want {
+				t.Errorf("%s %s plan %q = %d %s, want 200 with plan %q", route.method, route.path, tc.plan, w.Code, w.Body.String(), tc.want)
+			}
+		}
+	}
 	w := do(t, h, http.MethodGet, "/v1/key-value/"+red, testToken, "")
 	var stored struct{ Plan string }
 	if err := json.Unmarshal(w.Body.Bytes(), &stored); w.Code != http.StatusOK || err != nil || stored.Plan != "starter" {

@@ -669,8 +669,12 @@ func applyRenderSchemaCompatibility(operationID string, schema *openapi3.Schema)
 	if operationID == "create-key-value" || operationID == "update-key-value" {
 		// Render's pinned keyValuePlan has no 3g, pro_max, pro_ultra or 50g.
 		// GraphQL and MCP accept every tier, so REST does too, and the Service
-		// refuses a paused one by name (w32/124).
+		// refuses a paused one by name (w32/124). The Service also accepts
+		// Render's Blueprint space spellings ("pro plus"), which CanonicalID
+		// pins, so the gate passes those too, derived from the catalog rather
+		// than listed, so a new multi-word tier cannot drift apart.
 		extendSchemaEnum(schema.Properties["plan"], tiers.Valkey.IDs())
+		extendSchemaEnum(schema.Properties["plan"], valkeySpacePlans())
 		for _, name := range []string{"maxmemoryPolicy", "persistenceMode"} {
 			if ref := schema.Properties[name]; ref != nil && ref.Value != nil {
 				schema.Properties[name] = withHyphenatedEnum(ref)
@@ -812,6 +816,19 @@ func withHyphenatedEnum(ref *openapi3.SchemaRef) *openapi3.SchemaRef {
 	clone := &openapi3.SchemaRef{Value: &widened}
 	extendSchemaEnum(clone, hyphenated)
 	return clone
+}
+
+// valkeySpacePlans is every Valkey tier id's Render Blueprint spelling —
+// CanonicalID underscories spaces before lookup, so these are exactly the
+// multi-word spellings the Service accepts beyond the catalog ids.
+func valkeySpacePlans() []string {
+	var out []string
+	for _, id := range tiers.Valkey.IDs() {
+		if space := strings.ReplaceAll(id, "_", " "); space != id {
+			out = append(out, space)
+		}
+	}
+	return out
 }
 
 func extendSchemaEnum(schema *openapi3.SchemaRef, values []string) {
