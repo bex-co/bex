@@ -42,6 +42,7 @@ func TestKeyValueReasonsAreClassified(t *testing.T) {
 		appv1alpha1.ReasonPVCResizePending:           true,
 		appv1alpha1.ReasonFileSystemResizePending:    true,
 		appv1alpha1.ReasonStorageProvisioned:         true,
+		appv1alpha1.ReasonStorageInMemory:            true,
 		appv1alpha1.ReasonConnectionSecretRebuilding: true,
 		appv1alpha1.ReasonProvisioned:                true,
 		appv1alpha1.ReasonSuspended:                  true,

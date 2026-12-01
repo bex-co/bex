@@ -45,7 +45,7 @@ func TestPersistenceTransitionStatusAcrossAdapters(t *testing.T) {
 			resourceID := id.New(id.KeyValue)
 			kv := &appv1alpha1.KeyValue{
 				ObjectMeta: metav1.ObjectMeta{Name: resourceID, Namespace: "default", Generation: 2},
-				Spec:       appv1alpha1.KeyValueSpec{Plan: "free", PersistenceMode: "journal-snapshot"},
+				Spec:       appv1alpha1.KeyValueSpec{Plan: "starter", PersistenceMode: "journal-snapshot"},
 				Status: appv1alpha1.KeyValueStatus{
 					Phase: tc.phase, CredentialRevision: "served-before",
 					Conditions: []metav1.Condition{{Type: appv1alpha1.ConditionReady, Status: tc.ready, ObservedGeneration: tc.observed}},

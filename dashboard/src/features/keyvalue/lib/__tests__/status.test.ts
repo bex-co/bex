@@ -118,8 +118,10 @@ describe("toKeyValueViews", () => {
       persistenceMode: null,
       internalAuth: false,
       externalCertificate: null,
+      inMemory: true,
     });
     expect(v.ownerId).toBe("tea-2");
+    expect(v.inMemory).toBe(true);
   });
 });
 

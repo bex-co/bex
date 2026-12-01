@@ -82,8 +82,8 @@ const FREE: KeyValueInstanceTypeView = {
   id: "free",
   name: "Free",
   cpu: "100m",
-  memory: "128Mi",
-  storageGB: 1,
+  memory: "25Mi",
+  storageGB: 0,
   monthlyUsd: "0.00",
   connectionLimit: 50,
 };
@@ -252,34 +252,41 @@ describe("NewKeyValuePage", () => {
     ).toHaveTextContent("No environment");
   });
 
-  it("does not force persistence off on the Free plan — it defaults durable and stays editable (w6/m127)", async () => {
+  // Render's Free Key Value is in memory with no disk (w4/m726): on Free the
+  // persistence control is locked at Off, as Render's form locks it, and the
+  // plan list carries Render's Free note; a paid plan gets both back.
+  it("locks persistence at Off on Free with Render's note, and restores the choice on a paid plan", async () => {
     const user = userEvent.setup();
     renderPage();
 
     await user.type(await screen.findByLabelText("Name"), "cache-free");
     // Free is the default (first) plan, so no plan click needed.
-
-    // The persistence control is NOT locked on Free (bex's free tier has a 1 GB
-    // disk — the old "no persistent disk" premise was false), and the false hint
-    // is gone.
+    const persistence = screen.getByRole("combobox", {
+      name: "Persistence Mode",
+    });
+    expect(persistence).toBeDisabled();
+    expect(persistence).toHaveTextContent("Off");
     expect(
-      screen.getByRole("combobox", { name: "Persistence Mode" }),
-    ).not.toBeDisabled();
-    expect(
-      screen.queryByText(/Free plan has no persistent disk/i),
-    ).not.toBeInTheDocument();
+      screen.getByText(
+        "Free instances aren't backed by a persistent disk, so persistence is Off.",
+      ),
+    ).toBeInTheDocument();
+    const note =
+      "Free instances are not backed by a persistent disk. Whenever an instance restarts, all of its data is lost. Only one free Key Value instance can be active for any workspace.";
+    expect(screen.getByText(note)).toBeInTheDocument();
 
+    await user.click(screen.getByRole("radio", { name: /Starter/ }));
+    expect(persistence).not.toBeDisabled();
+    expect(persistence).toHaveTextContent("Journal + Snapshot");
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: /Free/ }));
+    expect(persistence).toBeDisabled();
     await user.click(
       screen.getByRole("button", { name: "Create Key Value Instance" }),
     );
-
-    // A free store now created through the form matches the API create path,
-    // which yields journal_snapshot — not the silently non-durable `off`.
     expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        plan: "free",
-        persistenceMode: "journal-snapshot",
-      }),
+      expect.objectContaining({ plan: "free", persistenceMode: "off" }),
     );
   });
 

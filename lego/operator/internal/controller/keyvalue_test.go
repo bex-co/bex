@@ -53,9 +53,9 @@ func TestResolveKVPlan(t *testing.T) {
 	if p, gb := resolveKVPlan(appv1alpha1.KeyValueSpec{Plan: "standard"}); p.Memory != "1Gi" || gb != 5 {
 		t.Errorf("standard => mem %q storage %d, want 1Gi/5", p.Memory, gb)
 	}
-	// unknown plan falls back to free
-	if p, _ := resolveKVPlan(appv1alpha1.KeyValueSpec{Plan: "nonsense"}); p.Memory != "128Mi" {
-		t.Errorf("unknown plan should default to free (128Mi), got %q", p.Memory)
+	// unknown plan falls back to free, Render's in-memory 25 MB (w4/m726)
+	if p, gb := resolveKVPlan(appv1alpha1.KeyValueSpec{Plan: "nonsense"}); p.Memory != "25Mi" || gb != 0 {
+		t.Errorf("unknown plan should default to free (25Mi, no volume), got %q, %d GB", p.Memory, gb)
 	}
 	// storage only grows: a request below the plan floor is raised to the floor
 	if _, gb := resolveKVPlan(appv1alpha1.KeyValueSpec{Plan: "standard", StorageGB: 2}); gb != 5 {
@@ -531,9 +531,12 @@ func TestKeyValuePlanChangeReconcile(t *testing.T) {
 	_ = appv1alpha1.AddToScheme(scheme)
 	scheme.AddKnownTypeWithName(certManagerCertificateGVK, &unstructured.Unstructured{})
 
+	// A Free store with a volume, as every one created before w4/m726 has,
+	// keeps the 128Mi it was created with; an in-memory one's move to a paid
+	// plan replaces its StatefulSet (keyvalue_free_in_memory_test.go).
 	kv := &appv1alpha1.KeyValue{
 		ObjectMeta: metav1.ObjectMeta{Name: "plan-change-kv", Namespace: "default"},
-		Spec:       appv1alpha1.KeyValueSpec{Plan: "free"},
+		Spec:       appv1alpha1.KeyValueSpec{Plan: "free", StorageGB: 1},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(kv).
 		WithStatusSubresource(&appv1alpha1.KeyValue{}).Build()
@@ -630,7 +633,7 @@ func TestKeyValuePVCExpansionAndStorageClassFailure(t *testing.T) {
 			sc := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: defaultDatastoreStorageClass}, AllowVolumeExpansion: &tc.expandable}
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(kv, pvc, sc).Build()
 			r := &KeyValueReconciler{Client: cl, Scheme: scheme}
-			state, err := r.reconcileKeyValueStorage(context.Background(), kv, sts, 5)
+			state, err := r.reconcileKeyValueStorage(context.Background(), kv, sts, starterValkeyTier(), 5)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -692,7 +695,7 @@ func TestKeyValuePVCExpansionBlockedByNamespaceQuota(t *testing.T) {
 		}).Build()
 	r := &KeyValueReconciler{Client: cl, Scheme: scheme}
 
-	state, err := r.reconcileKeyValueStorage(context.Background(), kv, sts, 5)
+	state, err := r.reconcileKeyValueStorage(context.Background(), kv, sts, starterValkeyTier(), 5)
 	if err != nil {
 		t.Fatalf("quota-blocked resize returned a bare error (should surface + back off): %v", err)
 	}
@@ -868,7 +871,7 @@ func TestKeyValueLogicalStorageIgnoresPhysicalFloor(t *testing.T) {
 				if err != nil || done {
 					t.Fatalf("pass %d: storage intent done=%t err=%v", pass, done, err)
 				}
-				state, err := r.reconcileKeyValueStorage(ctx, kv, sts, storageGB)
+				state, err := r.reconcileKeyValueStorage(ctx, kv, sts, tiers.Valkey.ForStore(kv.Spec.Plan, storageGB), storageGB)
 				if err != nil {
 					t.Fatalf("pass %d: %v", pass, err)
 				}
@@ -1123,9 +1126,11 @@ var _ = Describe("KeyValue Controller", func() {
 		Expect(k8sClient.Create(ctx, sc)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), sc) })
 
+		// Starter's 1 GB volume, which Standard grows; a Free store has none
+		// (w4/m726).
 		kv := &appv1alpha1.KeyValue{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
-			Spec:       appv1alpha1.KeyValueSpec{Name: name, Plan: "free"},
+			Spec:       appv1alpha1.KeyValueSpec{Name: name, Plan: "starter"},
 		}
 		Expect(k8sClient.Create(ctx, kv)).To(Succeed())
 		reconcileN()

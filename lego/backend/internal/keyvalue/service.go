@@ -129,6 +129,10 @@ type KeyValueView struct {
 	// ExternalAccessRestarts is true while turning external access on would
 	// restart the store (externalAccessRestarts).
 	ExternalAccessRestarts bool `json:"externalAccessRestarts,omitempty"`
+	// InMemory is true for Render's in-memory Free Key Value (w4/m726): no
+	// disk, so a restart, or an upgrade to a paid plan, deletes its data. A
+	// Free store created before w4/m726 keeps its volume and reads false.
+	InMemory bool `json:"inMemory,omitempty"`
 
 	// OwnerID is Render's workspace-scoping field (w6/m4/t002), read from the
 	// KeyValue CR's core.LabelTenant label — mirroring apps.AppView.OwnerID and
@@ -371,17 +375,28 @@ func kvView(kv *appv1alpha1.KeyValue) KeyValueView {
 		UpdatedAt:                 resourcemeta.UpdatedAt(kv),
 		IPAllowList:               core.EffectiveAllowList(kv.Spec.Public, kv.Spec.IPAllowList),
 		MaxmemoryPolicy:           crdToRender(kv.Spec.MaxmemoryPolicy),
-		PersistenceMode:           crdToRender(kv.Spec.PersistenceMode),
+		PersistenceMode:           viewPersistenceMode(kv),
 		ExternalHost:              kv.Status.ExternalHost,
 		Public:                    kv.Spec.Public,
 		ExternalCertificate:       certificate,
 		ExternalCertificateReason: certificateReason,
 		ExternalAccessRestarts:    externalAccessRestarts(kv),
+		InMemory:                  inMemory(kv),
 		OwnerID:                   kv.Labels[core.LabelTenant],
 		ProjectID:                 kv.Labels[core.LabelProject],
 		EnvironmentID:             id.EnvironmentPublicID(kv.Labels[core.LabelEnvironment]),
 		BlueprintID:               id.BlueprintPublicID(kv.Labels[core.LabelBlueprint]),
 	}
+}
+
+// viewPersistenceMode is the mode kv's server runs: off for an in-memory Free
+// store, whose server persists nothing whatever a hand-written spec says
+// (w4/m726), the spec's own otherwise.
+func viewPersistenceMode(kv *appv1alpha1.KeyValue) string {
+	if inMemory(kv) {
+		return appv1alpha1.KeyValuePersistenceOff
+	}
+	return crdToRender(kv.Spec.PersistenceMode)
 }
 
 // view wraps kvView and stamps the store's region and dashboard URL, matching
@@ -726,6 +741,10 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 			MaxmemoryPolicy: maxmemoryPolicy,
 			PersistenceMode: persistenceMode,
 		},
+	}
+	// A new Free store is Render's in-memory one: persistence off (w4/m726).
+	if err := SettleFreeSpec(nil, &kv.Spec, false); err != nil {
+		return KeyValueView{}, err
 	}
 	// Stamp both the tenant label (ownerId scoping — kvView/ListKeyValues read
 	// this) and the workspace label (same-workspace NetworkPolicy selectors,
@@ -1149,6 +1168,11 @@ func (s *Service) setPlan(ctx context.Context, name, plan string, dryRun bool) (
 	if err := ErrPausedPlan(plan, kv.Spec.Plan); err != nil {
 		return KeyValueView{}, err
 	}
+	// An in-memory Free store's upgrade takes the paid default persistence.
+	patch, err := KeyValuePatch{Plan: &plan}.settleFree(kv)
+	if err != nil {
+		return KeyValueView{}, err
+	}
 	if err := s.RequirePlanBilling(ctx, kv.Labels[core.LabelTenant], plan); err != nil {
 		return KeyValueView{}, err
 	}
@@ -1172,9 +1196,7 @@ func (s *Service) setPlan(ctx context.Context, name, plan string, dryRun bool) (
 			}
 		}
 		var err error
-		view, err = s.patchKeyValueObj(ctx, kv, func(kv *appv1alpha1.KeyValue) {
-			kv.Spec.Plan = plan
-		}, dryRun)
+		view, err = s.patchKeyValueObj(ctx, kv, patch.apply, dryRun)
 		return err
 	})
 	if err != nil || dryRun {
@@ -1279,6 +1301,22 @@ func (patch KeyValuePatch) validate() error {
 		}
 	}
 	return nil
+}
+
+// settleFree fits patch to Render's Free Key Value for kv (SettleFreeSpec,
+// w4/m726): a durable mode is refused while kv stays in memory, and kv's move
+// to a paid plan carries the persistence it takes there.
+func (patch KeyValuePatch) settleFree(kv *appv1alpha1.KeyValue) (KeyValuePatch, error) {
+	next := &appv1alpha1.KeyValue{Spec: *kv.Spec.DeepCopy()}
+	patch.apply(next)
+	if err := SettleFreeSpec(kv, &next.Spec, patch.PersistenceMode != nil); err != nil {
+		return patch, err
+	}
+	if patch.PersistenceMode == nil && next.Spec.PersistenceMode != kv.Spec.PersistenceMode {
+		mode := crdToRender(next.Spec.PersistenceMode)
+		patch.PersistenceMode = &mode
+	}
+	return patch, nil
 }
 
 func (patch KeyValuePatch) apply(kv *appv1alpha1.KeyValue) {
@@ -1393,6 +1431,11 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 		}
 	}
 	if err := requireRestartConfirmation(ctx, kv, patch); err != nil {
+		return KeyValueView{}, err
+	}
+	// After the protection check: the mode an upgrade adds raises durability,
+	// which a protected environment does not reserve.
+	if patch, err = patch.settleFree(kv); err != nil {
 		return KeyValueView{}, err
 	}
 	if patch.Plan != nil {

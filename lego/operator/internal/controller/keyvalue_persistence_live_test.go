@@ -42,7 +42,7 @@ func persistenceLiveFixture(t *testing.T) (*appv1alpha1.KeyValue, *appsv1.Statef
 			t.Fatal(err)
 		}
 	}
-	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-persistence", Namespace: "test", UID: "kv-uid", Generation: 2}, Spec: appv1alpha1.KeyValueSpec{PersistenceMode: "journal-snapshot"}}
+	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-persistence", Namespace: "test", UID: "kv-uid", Generation: 2}, Spec: appv1alpha1.KeyValueSpec{Plan: "starter", PersistenceMode: "journal-snapshot"}}
 	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: kv.Name, Namespace: kv.Namespace, UID: "sts-uid", Generation: 1}, Spec: appsv1.StatefulSetSpec{Replicas: new(int32(1)), Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{keyValuePersistenceSourceAnnotation: "snapshot"}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "valkey", Image: "valkey:8", Args: []string{"--user", kvPlatformUser, "--appendonly", "no"}}}}}}, Status: appsv1.StatefulSetStatus{ObservedGeneration: 1, UpdateRevision: "snapshot-revision"}}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: kv.Name + "-0", Namespace: kv.Namespace, UID: "pod-uid", Labels: map[string]string{appsv1.StatefulSetRevisionLabel: "snapshot-revision"}, OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "StatefulSet", Name: sts.Name, UID: sts.UID, Controller: new(true)}}}, Spec: *sts.Spec.Template.Spec.DeepCopy(), Status: corev1.PodStatus{PodIP: "127.0.0.1", Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "valkey", ContainerID: "containerd://process-one", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(kv, pod, sts).WithObjects(kv, sts, pod).Build()
@@ -194,7 +194,7 @@ func TestPersistenceGateRetainsWorkloadWhileSourceUnavailable(t *testing.T) {
 			}
 			before := sts.DeepCopy()
 			r := &KeyValueReconciler{Client: c}
-			intent := keyValueIntent{}
+			intent := keyValueIntent{plan: starterValkeyTier()}
 			result, stop, err := r.prepareKeyValuePersistenceWith(context.Background(), kv, sts, &corev1.Secret{}, &intent, func(context.Context, *corev1.Pod, *corev1.Secret) (bool, error) {
 				t.Fatal("unsafe source reached live preparation")
 				return false, nil
@@ -306,7 +306,7 @@ func TestPersistenceGateOnlyCommitsVerifiedLiveJournal(t *testing.T) {
 			kv, sts, p, c := persistenceLiveFixture(t)
 			before := sts.DeepCopy()
 			r := &KeyValueReconciler{Client: c}
-			intent := keyValueIntent{}
+			intent := keyValueIntent{plan: starterValkeyTier()}
 			auth := &corev1.Secret{Data: map[string][]byte{"password": []byte("exact-owned-credential")}}
 			result, stop, err := r.prepareKeyValuePersistenceWith(ctx, kv, sts, auth, &intent, func(_ context.Context, actual *corev1.Pod, secret *corev1.Secret) (bool, error) {
 				if actual.UID != p.UID || actual.Status.PodIP != p.Status.PodIP || secret != auth {
@@ -361,7 +361,7 @@ func TestPersistenceGateOnlyCommitsVerifiedLiveJournal(t *testing.T) {
 				if err := c.Get(ctx, client.ObjectKeyFromObject(kv), latest); err != nil {
 					t.Fatal(err)
 				}
-				next := keyValueIntent{}
+				next := keyValueIntent{plan: starterValkeyTier()}
 				_, blocked, err := r.prepareKeyValuePersistenceWith(ctx, latest, stored, auth, &next, func(context.Context, *corev1.Pod, *corev1.Secret) (bool, error) {
 					t.Fatal("completed superseded handoff was repeated")
 					return false, nil
@@ -391,7 +391,7 @@ func TestPersistenceGateInvalidatesPreviousProcessPendingToken(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := &KeyValueReconciler{Client: c}
-			intent := keyValueIntent{}
+			intent := keyValueIntent{plan: starterValkeyTier()}
 			_, _, err := r.prepareKeyValuePersistenceWith(ctx, kv, sts, &corev1.Secret{}, &intent, func(context.Context, *corev1.Pod, *corev1.Secret) (bool, error) {
 				t.Fatal("unready new process must not be prepared")
 				return false, nil
@@ -424,7 +424,7 @@ func TestPersistenceGateWaitsForUnknownPendingTokenProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &KeyValueReconciler{Client: c}
-	intent := keyValueIntent{}
+	intent := keyValueIntent{plan: starterValkeyTier()}
 	result, stop, err := r.prepareKeyValuePersistenceWith(ctx, kv, sts, &corev1.Secret{}, &intent, func(context.Context, *corev1.Pod, *corev1.Secret) (bool, error) {
 		t.Fatal("unknown process prepared")
 		return false, nil
@@ -439,7 +439,7 @@ func TestPersistenceGateFencesAgainstFreshPodRead(t *testing.T) {
 	kv, sts, p, cached := persistenceLiveFixture(t)
 	actual := fake.NewClientBuilder().WithScheme(cached.Scheme()).WithStatusSubresource(p, kv, sts).WithObjects(p, kv, sts).Build()
 	r := &KeyValueReconciler{Client: cached, APIReader: actual}
-	intent := keyValueIntent{}
+	intent := keyValueIntent{plan: starterValkeyTier()}
 	_, stop, err := r.prepareKeyValuePersistenceWith(ctx, kv, sts, &corev1.Secret{}, &intent, func(context.Context, *corev1.Pod, *corev1.Secret) (bool, error) {
 		p.Status.ContainerStatuses[0].ContainerID = "containerd://replacement"
 		if err := actual.Status().Update(ctx, p); err != nil {

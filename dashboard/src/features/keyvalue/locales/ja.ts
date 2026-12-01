@@ -583,6 +583,23 @@ const jaKeyValue: Record<string, TranslationEntry> = {
     description:
       "Key Value plan review warning: the store restarts to apply the plan (Render's copy); the data-loss sentence follows it when persistence is Off",
   },
+  "keyvalue.freePlanNote": {
+    message:
+      "無料インスタンスには永続ディスクがありません。インスタンスが再起動するたびに、そのデータはすべて失われます。各ワークスペースで有効にできる無料の Key Value インスタンスは 1 つだけです。",
+    description:
+      "Render's Free Key Value plan note (render.com/docs/free), under the plan list where Free is the plan: the create page with Free chosen, an in-memory Free store's Compute section (w4/m726)",
+  },
+  "keyvalue.reviewFreeDataLoss": {
+    message:
+      "無料インスタンスには永続化がないため、既存のデータはすべて削除されます。",
+    description:
+      "Key Value plan review: Render's data-loss sentence after the unavailable warning when an in-memory Free store upgrades (w4/m726)",
+  },
+  "keyvalue.persistenceFreeHint": {
+    message: "無料インスタンスには永続ディスクがないため、永続化はオフです。",
+    description:
+      "Key Value persistence helper text where Free locks persistence at Off: the create page with Free chosen, an in-memory Free store's Persistence Mode card (w4/m726)",
+  },
   "keyvalue.reviewUpgradeCompute": {
     message: "コンピュートをアップグレード",
     description:

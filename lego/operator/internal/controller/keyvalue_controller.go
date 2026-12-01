@@ -139,6 +139,10 @@ const (
 	// provisioning and growth, alongside appv1alpha1.ConditionReady.
 	conditionStorageReady   = "StorageReady"
 	kvStorageFailureRequeue = 5 * time.Minute
+	// kvInMemoryDirLimit bounds an in-memory Free store's working directory
+	// (w4/m726). Valkey writes nothing there with persistence off; the bound
+	// still holds a stray snapshot of the 25 MB dataset.
+	kvInMemoryDirLimit = "64Mi"
 )
 
 var certManagerCertificateGVK = schema.GroupVersionKind{Group: "cert-manager.io", Version: "v1", Kind: "Certificate"}
@@ -146,7 +150,8 @@ var certManagerCertificateGVK = schema.GroupVersionKind{Group: "cert-manager.io"
 // resolveKVPlan returns the Valkey plan (defaulting to free) and the effective
 // storage size in GB (never below the plan floor — storage only grows). The
 // ladder is lego/types/tiers' valkey family, the KeyValue sibling of
-// resolvePlan's postgres family.
+// resolvePlan's postgres family. Reconcile resolves the plan's shape again
+// once it has read the store's volume (tiers.ValkeyCatalog.ForStore).
 func resolveKVPlan(spec appv1alpha1.KeyValueSpec) (tiers.ValkeyTier, int32) {
 	plan := tiers.Valkey.Resolve(spec.Plan)
 	return plan, growOnlyStorage(spec.StorageGB, plan.StorageGB)
@@ -180,9 +185,10 @@ func valkeyImage(version string) string {
 }
 
 // kvResources maps a Valkey tier to a Guaranteed-QoS allocation via the shared
-// guaranteedResources helper (requests == limits).
+// guaranteedResources helper (requests == limits). An in-memory plan's
+// container holds Valkey's own overhead above the plan's RAM (w4/m726).
 func kvResources(plan tiers.ValkeyTier) corev1.ResourceRequirements {
-	return guaranteedResources(plan.CPU, plan.Memory)
+	return guaranteedResources(plan.CPU, plan.ServerMemory())
 }
 
 func valkeySecCtx() *corev1.SecurityContext {
@@ -254,8 +260,14 @@ func valkeyArgs(spec appv1alpha1.KeyValueSpec, plan tiers.ValkeyTier, user strin
 		args = append(args, "--user")
 		args = append(args, valkeyTenantUserRule(user, ">$("+kvPasswordEnv+")")...)
 	}
-	switch spec.PersistenceMode {
-	case "off":
+	persistence := spec.PersistenceMode
+	if plan.InMemory() {
+		// Render's Free Key Value (w4/m726): nothing to persist to, whatever
+		// the spec says.
+		persistence = keyValueOffMode
+	}
+	switch persistence {
+	case keyValueOffMode:
 		// No AOF and no RDB save points — a pure in-memory cache.
 		args = append(args, "--appendonly", "no", "--save", "")
 	case "snapshot":
@@ -308,9 +320,14 @@ func kvSecretEnv(name, secret string) corev1.EnvVar {
 
 // valkeyMaxmemory returns the data budget (bytes) eviction triggers at: 80% of
 // the plan's RAM, leaving headroom below the container memory limit so valkey's
-// own eviction runs before the kernel OOM-kills the pod.
+// own eviction runs before the kernel OOM-kills the pod. An in-memory plan's
+// RAM is the whole budget, Render's 25 MB on Free (w4/m726), and its container
+// is larger than that (kvResources).
 func valkeyMaxmemory(plan tiers.ValkeyTier) string {
 	q := resource.MustParse(plan.Memory)
+	if plan.InMemory() {
+		return strconv.FormatInt(q.Value(), 10)
+	}
 	return strconv.FormatInt(q.Value()*4/5, 10)
 }
 
@@ -883,9 +900,10 @@ func (r *KeyValueReconciler) retireHeadlessKeyValueService(ctx context.Context, 
 // is known up front. It is owned by the KeyValue until the claim exists;
 // DatastoreVolumeKeyReconciler then adds the claim, so the Secret outlives
 // both. An existing StatefulSet's claim template is immutable and keeps its
-// class, so there is nothing to mint for it here.
-func (r *KeyValueReconciler) ensureKeyValueVolumeKey(ctx context.Context, kv *appv1alpha1.KeyValue, sts *appsv1.StatefulSet) error {
-	if !sts.CreationTimestamp.IsZero() {
+// class, so there is nothing to mint for it here, nor for an in-memory Free
+// store, which has no claim (w4/m726).
+func (r *KeyValueReconciler) ensureKeyValueVolumeKey(ctx context.Context, kv *appv1alpha1.KeyValue, sts *appsv1.StatefulSet, plan tiers.ValkeyTier) error {
+	if !sts.CreationTimestamp.IsZero() || plan.InMemory() {
 		return nil
 	}
 	key := client.ObjectKey{Namespace: kv.Namespace, Name: volumeLUKSSecretName(keyValuePVCName(kv.Name))}
@@ -921,18 +939,22 @@ func writeKeyValueStatefulSet(sts *appsv1.StatefulSet, kv *appv1alpha1.KeyValue,
 	if sts.CreationTimestamp.IsZero() {
 		sts.Spec.Selector = &metav1.LabelSelector{MatchLabels: intent.labels}
 		sts.Spec.ServiceName = kv.Name
-		sts.Spec.VolumeClaimTemplates = []corev1.PersistentVolumeClaim{{
-			ObjectMeta: metav1.ObjectMeta{Name: "data", Labels: intent.labels},
-			Spec: corev1.PersistentVolumeClaimSpec{
-				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-				Resources: corev1.VolumeResourceRequirements{
-					Requests: corev1.ResourceList{
-						corev1.ResourceStorage: resource.MustParse(fmt.Sprintf("%dGi", intent.storageGB)),
+		// An in-memory Free store has no claim (w4/m726); its move to a plan
+		// with a volume replaces the StatefulSet (replaceInMemoryKeyValue).
+		if !intent.plan.InMemory() {
+			sts.Spec.VolumeClaimTemplates = []corev1.PersistentVolumeClaim{{
+				ObjectMeta: metav1.ObjectMeta{Name: "data", Labels: intent.labels},
+				Spec: corev1.PersistentVolumeClaimSpec{
+					AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+					Resources: corev1.VolumeResourceRequirements{
+						Requests: corev1.ResourceList{
+							corev1.ResourceStorage: resource.MustParse(fmt.Sprintf("%dGi", intent.storageGB)),
+						},
 					},
+					StorageClassName: new(datastoreStorageClass(intent.storageClass)),
 				},
-				StorageClassName: new(datastoreStorageClass(intent.storageClass)),
-			},
-		}}
+			}}
+		}
 	}
 	// PVC retention policy: delete PVCs when the StatefulSet is deleted (GA in
 	// k8s 1.30, StatefulSetAutoDeletePVC feature gate) so Valkey data doesn't
@@ -1005,6 +1027,13 @@ func applyValkeyPodSpec(spec *corev1.PodSpec, kv *appv1alpha1.KeyValue, intent k
 			serverArgs = append(serverArgs, valkeyTLSArgs()...)
 		}
 		volumes = []corev1.Volume{{Name: kvTLSVolume, VolumeSource: corev1.VolumeSource{Secret: secret}}}
+	}
+	if intent.plan.InMemory() {
+		// No claim: the working directory is the pod's own, and nothing
+		// persists to it (valkeyArgs).
+		volumes = append(volumes, corev1.Volume{Name: "data", VolumeSource: corev1.VolumeSource{
+			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(resource.MustParse(kvInMemoryDirLimit))},
+		}})
 	}
 	spec.Volumes = volumes
 	execution.PlaceOnServingPool(spec, intent.plan.ServingPool)
@@ -1097,6 +1126,12 @@ func (r *KeyValueReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if done || err != nil {
 		return result, err
 	}
+	// A Free store with a volume, one created before w4/m726, keeps the
+	// memory it was created with; one without runs in memory.
+	plan = tiers.Valkey.ForStore(kv.Spec.Plan, storageGB)
+	if result, done, err := r.replaceInMemoryKeyValue(ctx, &kv, sts, plan); done || err != nil {
+		return result, err
+	}
 	// The status counts too: a cached StatefulSet read can lag a first enable,
 	// and dropping a running listener would restart the store unconfirmed.
 	// A new store switches TLS at runtime: its pod mounts the certificate
@@ -1135,7 +1170,7 @@ func (r *KeyValueReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if result, done, err := r.prepareKeyValuePersistence(ctx, &kv, sts, platform, &intent); done || err != nil {
 		return result, err
 	}
-	if err := r.ensureKeyValueVolumeKey(ctx, &kv, sts); err != nil {
+	if err := r.ensureKeyValueVolumeKey(ctx, &kv, sts, intent.plan); err != nil {
 		return r.kvFail(ctx, &kv, appv1alpha1.ReasonStatefulSetFailed, err)
 	}
 	if err := r.reconcileKeyValueWorkload(ctx, &kv, sts, intent); err != nil {
@@ -1167,7 +1202,7 @@ func (r *KeyValueReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	kv.Status.CredentialSecretName = intent.authSecretName
 	kv.Status.ObservedGeneration = kv.Generation
 
-	storageState, err := r.reconcileKeyValueStorage(ctx, &kv, sts, storageGB)
+	storageState, err := r.reconcileKeyValueStorage(ctx, &kv, sts, intent.plan, storageGB)
 	if err != nil {
 		return r.kvFail(ctx, &kv, appv1alpha1.ReasonPVCResizeFailed, err)
 	}
@@ -1429,7 +1464,11 @@ func (r *KeyValueReconciler) rejectKeyValueStorageShrink(ctx context.Context, kv
 // report the observed capacity. status.allocatedStorageGB is the logical
 // allocation (plan floor, explicit intent, accepted growth); the physical PVC
 // capacity is recorded separately in status.storageCapacityGB (w4/m193).
-func (r *KeyValueReconciler) reconcileKeyValueStorage(ctx context.Context, kv *appv1alpha1.KeyValue, sts *appsv1.StatefulSet, desiredGB int32) (keyValueStorageState, error) {
+// An in-memory Free store has none to converge (w4/m726).
+func (r *KeyValueReconciler) reconcileKeyValueStorage(ctx context.Context, kv *appv1alpha1.KeyValue, sts *appsv1.StatefulSet, plan tiers.ValkeyTier, desiredGB int32) (keyValueStorageState, error) {
+	if plan.InMemory() {
+		return inMemoryKeyValueStorage(kv), nil
+	}
 	pvc := &corev1.PersistentVolumeClaim{}
 	key := client.ObjectKey{Namespace: kv.Namespace, Name: keyValuePVCName(kv.Name)}
 	if err := r.Get(ctx, key, pvc); err != nil {
@@ -1455,6 +1494,48 @@ func (r *KeyValueReconciler) reconcileKeyValueStorage(ctx context.Context, kv *a
 		requestedGB = desiredGB
 	}
 	return finalizeKeyValueStorage(kv, pvc, desiredGB, requestedGB, capacityGB), nil
+}
+
+// inMemoryKeyValueStorage records an in-memory Free store's storage: none,
+// and nothing to wait for (w4/m726). A zero allocation is what tells bex-api
+// the store is in memory (keyvalue.inMemory).
+func inMemoryKeyValueStorage(kv *appv1alpha1.KeyValue) keyValueStorageState {
+	kv.Status.AllocatedStorageGB = 0
+	kv.Status.ObservedStorageGB = kv.Spec.StorageGB
+	kv.Status.StorageCapacityGB = 0
+	state := keyValueStorageState{ready: true, reason: appv1alpha1.ReasonStorageInMemory, message: "an in-memory Free instance has no volume"}
+	setKeyValueStorageCondition(kv, state)
+	return state
+}
+
+// replaceInMemoryKeyValue replaces an in-memory Free store's StatefulSet once
+// the store needs a volume, which a move to a paid plan gives it (w4/m726). A
+// claim template cannot be added to a StatefulSet in place, and the store has
+// nothing on disk to keep: as on Render, the upgrade deletes its data.
+// Foreground deletion removes the pod before the StatefulSet, so the pass
+// after it is gone creates the new one, with its claim, as for a new store.
+func (r *KeyValueReconciler) replaceInMemoryKeyValue(ctx context.Context, kv *appv1alpha1.KeyValue, sts *appsv1.StatefulSet, plan tiers.ValkeyTier) (ctrl.Result, bool, error) {
+	if plan.InMemory() || sts.UID == "" || len(sts.Spec.VolumeClaimTemplates) > 0 || !metav1.IsControlledBy(sts, kv) {
+		return ctrl.Result{}, false, nil
+	}
+	if sts.DeletionTimestamp.IsZero() {
+		err := r.Delete(ctx, sts, client.Preconditions{UID: &sts.UID}, client.PropagationPolicy(metav1.DeletePropagationForeground))
+		if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+			result, failErr := r.kvFail(ctx, kv, appv1alpha1.ReasonStatefulSetFailed, err)
+			return result, true, failErr
+		}
+	}
+	kv.Status.Phase = appv1alpha1.KVPhaseProvisioning
+	meta.SetStatusCondition(&kv.Status.Conditions, metav1.Condition{
+		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonProvisioning,
+		Message: "moving the in-memory Free instance onto a volume for its new plan; its data is deleted", ObservedGeneration: kv.Generation,
+	})
+	if err := updateStatusIfChanged(ctx, r.Client, kv); err != nil {
+		return ctrl.Result{}, true, err
+	}
+	// The StatefulSet and pod watches drive the deletion's progress; the
+	// requeue is only a backstop.
+	return ctrl.Result{RequeueAfter: kvStorageRequeue}, true, nil
 }
 
 // awaitKeyValuePVC records the pre-creation state: the StatefulSet's own

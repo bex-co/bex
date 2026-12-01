@@ -38,6 +38,12 @@ export interface KeyValueView {
   internalAuth?: boolean;
   /** The external endpoint's certificate state (w4/m357); detail query only. */
   externalCertificate?: string | null;
+  /**
+   * Render's in-memory Free Key Value (w4/m726): no disk, so an upgrade
+   * deletes its data. False for a Free store created before w4/m726, which
+   * keeps its volume; detail query only.
+   */
+  inMemory?: boolean;
   /** The Blueprint managing this store (w3/m721), or null when unmanaged. */
   blueprintId?: string | null;
 }

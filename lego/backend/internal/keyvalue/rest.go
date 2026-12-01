@@ -82,6 +82,9 @@ type renderKeyValue struct {
 	// BlueprintID names the Blueprint managing this instance (w4/m125); a bex
 	// extension, since Render does not enforce Blueprint ownership.
 	BlueprintID string `json:"blueprintId,omitempty"`
+	// InMemory marks Render's in-memory Free Key Value (bex extension,
+	// w4/m726; see KeyValueView).
+	InMemory bool `json:"inMemory,omitempty"`
 }
 
 func toRenderKeyValue(kv KeyValueView) renderKeyValue {
@@ -111,6 +114,7 @@ func toRenderKeyValue(kv KeyValueView) renderKeyValue {
 		ExternalCertificate:       kv.ExternalCertificate,
 		ExternalCertificateReason: kv.ExternalCertificateReason,
 		BlueprintID:               kv.BlueprintID,
+		InMemory:                  kv.InMemory,
 	}
 }
 

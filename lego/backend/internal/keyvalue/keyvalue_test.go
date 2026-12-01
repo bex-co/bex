@@ -110,9 +110,13 @@ func seedKeyValue(t *testing.T, cl client.Client, name string) {
 	kv := &appv1alpha1.KeyValue{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
 		Spec:       appv1alpha1.KeyValueSpec{Plan: "free", Public: true},
+		// A Free store with a volume, as every one created before w4/m726
+		// has (its persistence is its own); an in-memory one is seeded by
+		// free_in_memory_test.go.
 		Status: appv1alpha1.KeyValueStatus{
 			Phase: appv1alpha1.KVPhaseReady, Host: name + ".default.svc", Port: 6379,
 			SecretName: name, ExternalHost: name + ".kv.bex.co", TLSListener: true,
+			AllocatedStorageGB: 1,
 		},
 	}
 	sec := &corev1.Secret{
@@ -392,7 +396,7 @@ func TestKeyValueMaxmemoryPersistence(t *testing.T) {
 	res := graphql.Do(graphql.Params{
 		Schema:        schema,
 		Context:       context.Background(),
-		RequestString: `mutation { createKeyValue(name:"cache-gql-mm", maxmemoryPolicy:"allkeys-lfu", persistenceMode:"snapshot") { id name maxmemoryPolicy persistenceMode } }`,
+		RequestString: `mutation { createKeyValue(name:"cache-gql-mm", plan:"starter", maxmemoryPolicy:"allkeys-lfu", persistenceMode:"snapshot") { id name maxmemoryPolicy persistenceMode } }`,
 	})
 	if len(res.Errors) > 0 {
 		t.Fatalf("gql create: %v", res.Errors)
@@ -527,7 +531,9 @@ func TestKeyValueUpdatePersistenceMode(t *testing.T) {
 	svc, cl := newService()
 
 	// Seed exactly the state the old free-plan form produced: a free store on off.
-	w := serveREST(svc, "POST", "/v1/key-value", `{"name":"persist-kv","plan":"free","persistenceMode":"off"}`)
+	// A paid store with persistence off; a Free one has no disk to persist
+	// to (w4/m726, free_in_memory_test.go).
+	w := serveREST(svc, "POST", "/v1/key-value", `{"name":"persist-kv","plan":"starter","persistenceMode":"off"}`)
 	if w.Code != 201 {
 		t.Fatalf("create => 201, got %d: %s", w.Code, w.Body.String())
 	}
@@ -1387,9 +1393,13 @@ func TestKVInstanceTypesCatalog(t *testing.T) {
 		if !ok {
 			t.Fatalf("%q missing from catalog: %+v", want, tt)
 		}
-		if it.CPU == "" || it.Memory == "" || it.StorageGB <= 0 {
+		// Free is Render's in-memory 25 MB, with no disk (w4/m726).
+		if it.CPU == "" || it.Memory == "" || (it.StorageGB <= 0) != (want == "free") {
 			t.Fatalf("%q projection incomplete: %+v", want, it)
 		}
+	}
+	if free := byID["free"]; free.Memory != "25Mi" || free.StorageGB != 0 {
+		t.Fatalf("free = %+v, want Render's 25 MB and no disk", free)
 	}
 }
 

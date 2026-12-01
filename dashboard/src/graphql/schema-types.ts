@@ -2282,6 +2282,7 @@ export type KeyValue = {
   externalCertificateReason: Maybe<Scalars['String']['output']>;
   externalHost: Maybe<Scalars['String']['output']>;
   id: Maybe<Scalars['String']['output']>;
+  inMemory: Maybe<Scalars['Boolean']['output']>;
   internalAuth: Maybe<Scalars['Boolean']['output']>;
   ipAllowList: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   ipAllowListEntries: Maybe<Array<Maybe<IpAllowListEntry>>>;
@@ -2830,7 +2831,7 @@ export type Mutation = {
   updateDatabaseVersion: Maybe<Database>;
   updateDisk: Maybe<Disk>;
   updateEnvironment: Maybe<Environment>;
-  /** Change the store's instance plan. The change restarts the store, which is unavailable for a minute or two, and it changes what the workspace is billed. A store with persistenceMode off loses every key in the restart; journal-snapshot and snapshot stores keep their persisted data. */
+  /** Change the store's instance plan. The change restarts the store, which is unavailable for a minute or two, and it changes what the workspace is billed. A store with persistenceMode off loses every key in the restart; journal-snapshot and snapshot stores keep their persisted data. A Free store is in memory (inMemory): its upgrade deletes its data and gives it a disk with journal-snapshot persistence. */
   updateKeyValuePlan: Maybe<KeyValue>;
   updateNotificationSettings: Maybe<NotificationSettings>;
   updateOwnerNotificationSettings: OwnerNotificationSettings;

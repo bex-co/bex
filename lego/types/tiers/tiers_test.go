@@ -64,7 +64,8 @@ var wantValkey = map[string]struct {
 	storageGB int32
 	instances int32
 }{
-	"free":     {"100m", "128Mi", 1, 1},
+	// w4/m726: Render's Free Key Value, 25 MB in memory with no volume.
+	"free":     {"100m", "25Mi", 0, 1},
 	"starter":  {"100m", "256Mi", 1, 1},
 	"standard": {"500m", "1Gi", 5, 1},
 	// w5/m266: Render's larger plans.
@@ -166,6 +167,43 @@ func TestValkeyCatalogMatchesShippedLadder(t *testing.T) {
 		if got.CPU != want.cpu || got.Memory != want.mem || got.StorageGB != want.storageGB || got.Instances != want.instances {
 			t.Errorf("valkey %q: got %+v, want %+v", id, got, want)
 		}
+	}
+}
+
+// TestValkeyFreeIsInMemory pins Render's Free Key Value (w4/m726): 25 MB of
+// RAM with no volume, a container above that budget, and every other plan on
+// a volume with the container its RAM.
+func TestValkeyFreeIsInMemory(t *testing.T) {
+	free, _ := Valkey.ByID("free")
+	if !free.InMemory() || free.Memory != "25Mi" || free.ServerMemory() != "64Mi" {
+		t.Errorf("free = %+v, want in memory with 25Mi of RAM in a 64Mi container", free)
+	}
+	for _, id := range Valkey.IDs() {
+		tier, _ := Valkey.ByID(id)
+		if id != "free" && (tier.InMemory() || tier.ServerMemory() != tier.Memory) {
+			t.Errorf("%s: in memory %v, container %s; a paid plan has a volume and a container of its RAM", id, tier.InMemory(), tier.ServerMemory())
+		}
+	}
+}
+
+// TestValkeyForStoreKeepsAnOlderFreeStoresVolume: a Free store that has a
+// volume, one created before w4/m726, keeps the 128Mi and the 1 GB floor it
+// was created with; one without stays in memory, and a paid plan is itself
+// whatever its volume.
+func TestValkeyForStoreKeepsAnOlderFreeStoresVolume(t *testing.T) {
+	older := Valkey.ForStore("free", 1)
+	if older.InMemory() || older.Memory != "128Mi" || older.ServerMemory() != "128Mi" || older.StorageGB != 1 || older.ConnectionLimit != 50 {
+		t.Errorf("ForStore(free, 1) = %+v, want the 128Mi, 1 GB shape free stores had before w4/m726", older)
+	}
+	if got := Valkey.ForStore("", 3); got.Memory != "128Mi" || got.StorageGB != 1 {
+		t.Errorf("ForStore(\"\", 3) = %+v, want the default plan's volume shape", got)
+	}
+	if got := Valkey.ForStore("free", 0); !got.InMemory() || got.Memory != "25Mi" {
+		t.Errorf("ForStore(free, 0) = %+v, want the in-memory plan", got)
+	}
+	starter, _ := Valkey.ByID("starter")
+	if got := Valkey.ForStore("starter", 7); got.Memory != starter.Memory || got.StorageGB != starter.StorageGB {
+		t.Errorf("ForStore(starter, 7) = %+v, want starter itself", got)
 	}
 }
 
@@ -437,6 +475,27 @@ func TestParseAcceptsMinimalValidCatalog(t *testing.T) {
 	if _, _, _, err := parse([]byte(valid)); err != nil {
 		t.Fatalf("minimal valid catalog rejected: %v", err)
 	}
+	inMemory := valkeyOnlyCatalog(`{id: free, cpu: 100m, memory: 25Mi, containerMemory: 64Mi, storageGB: 0, instances: 1, withVolume: {memory: 128Mi, storageGB: 1}}`)
+	if _, _, _, err := parse([]byte(inMemory)); err != nil {
+		t.Fatalf("an in-memory valkey tier rejected: %v", err)
+	}
+}
+
+// valkeyOnlyCatalog is a catalog whose only valkey tier is tier (flow style).
+func valkeyOnlyCatalog(tier string) string {
+	return `
+compute:
+  default: starter
+  tiers:
+    - {id: starter, renderPlan: starter, cpu: 500m, memory: 512Mi, ephemeralStorage: 1Gi}
+postgres:
+  default: free
+  tiers:
+    - {id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}
+valkey:
+  default: free
+  tiers:
+    - ` + tier + "\n"
 }
 
 func TestParseRejectsMalformedCatalogs(t *testing.T) {
@@ -513,6 +572,15 @@ valkey:
   default: free
   tiers: []
 `,
+		// w4/m726: an in-memory plan needs a container above its budget and
+		// the shape an older store with a volume keeps; a plan with a volume
+		// takes neither.
+		"in-memory valkey tier without a container above its memory": valkeyOnlyCatalog(`{id: free, cpu: 100m, memory: 25Mi, containerMemory: 25Mi, storageGB: 0, instances: 1, withVolume: {memory: 128Mi, storageGB: 1}}`),
+		"in-memory valkey tier without withVolume":                   valkeyOnlyCatalog(`{id: free, cpu: 100m, memory: 25Mi, containerMemory: 64Mi, storageGB: 0, instances: 1}`),
+		"in-memory valkey tier with an empty withVolume":             valkeyOnlyCatalog(`{id: free, cpu: 100m, memory: 25Mi, containerMemory: 64Mi, storageGB: 0, instances: 1, withVolume: {memory: 128Mi, storageGB: 0}}`),
+		"in-memory valkey tier with a bad withVolume memory":         valkeyOnlyCatalog(`{id: free, cpu: 100m, memory: 25Mi, containerMemory: 64Mi, storageGB: 0, instances: 1, withVolume: {memory: lots, storageGB: 1}}`),
+		"valkey tier with a volume and a containerMemory":            valkeyOnlyCatalog(`{id: free, cpu: 100m, memory: 128Mi, containerMemory: 256Mi, storageGB: 1, instances: 1}`),
+		"negative valkey storage":                                    valkeyOnlyCatalog(`{id: free, cpu: 100m, memory: 128Mi, storageGB: -1, instances: 1}`),
 		"unknown field (typo)": `
 compute:
   default: starter

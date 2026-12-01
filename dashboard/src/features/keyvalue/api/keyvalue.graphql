@@ -57,6 +57,9 @@ query KeyValue($id: String!) {
     # Whether the external endpoint is open yet: a public store waits for its
     # publicly trusted certificate (w4/m357).
     externalCertificate
+    # Render's in-memory Free Key Value: no disk, so its upgrade deletes its
+    # data, which the plan review says in Render's words (w4/m726).
+    inMemory
   }
 }
 

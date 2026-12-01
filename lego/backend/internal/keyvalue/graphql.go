@@ -64,6 +64,9 @@ var keyValueGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// blueprintId: the Blueprint managing this instance, null when nothing
 		// does (w4/m125, bex extension).
 		"blueprintId": gqlutil.OptionalStrField(func(v KeyValueView) any { return v.BlueprintID }),
+		// inMemory: Render's in-memory Free Key Value, no disk, so a restart
+		// or an upgrade deletes its data (w4/m726). bex extension.
+		"inMemory": gqlutil.BoolField(func(v KeyValueView) any { return v.InMemory }),
 	},
 })
 
@@ -307,7 +310,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 // updateKeyValuePlanDescription tells API callers what the dashboard's confirm
 // tells its users: the plan change is accepted as Render accepts it, with no
 // confirmation, and it restarts the store (w4/m263).
-const updateKeyValuePlanDescription = "Change the store's instance plan. The change restarts the store, which is unavailable for a minute or two, and it changes what the workspace is billed. A store with persistenceMode off loses every key in the restart; journal-snapshot and snapshot stores keep their persisted data."
+const updateKeyValuePlanDescription = "Change the store's instance plan. The change restarts the store, which is unavailable for a minute or two, and it changes what the workspace is billed. A store with persistenceMode off loses every key in the restart; journal-snapshot and snapshot stores keep their persisted data. A Free store is in memory (inMemory): its upgrade deletes its data and gives it a disk with journal-snapshot persistence."
 
 // setKeyValueMaxmemoryPolicyDescription says the eviction policy, unlike the
 // plan and the persistence mode, applies to the running store, as on Render

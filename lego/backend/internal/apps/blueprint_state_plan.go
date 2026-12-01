@@ -554,6 +554,11 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 			if err := keyvalue.ErrPausedPlan(probe.Plan, live.Spec.Plan); err != nil {
 				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: BlueprintResourceKeyValue, name: resource.Name, err: err}}
 			}
+			// A durable mode on a store that stays in memory is refused in the
+			// plan too, as the sync refuses it (w4/m726).
+			if err := settleBlueprintKeyValue(live, &probe, keyValue.fields); err != nil {
+				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: BlueprintResourceKeyValue, name: resource.Name, err: err}}
+			}
 			action.Operation = BlueprintPlanUpdate
 			liveSpec := live.Spec
 			action.ChangedFields = blueprintPlanFieldChanges(maps.Keys(resource.Fields), func(name string) (bool, error) {
@@ -561,6 +566,11 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 				return ApplyBlueprintKeyValueSpec(&probe, keyValue.spec, oneField(keyValue.fields, name)), nil
 			})
 			enrichKeyValueFieldChanges(action.ChangedFields, liveSpec, probe)
+			// An in-memory store's upgrade sets the paid default the file
+			// does not name, and the plan says so (w4/m726).
+			if probe.PersistenceMode != liveSpec.PersistenceMode {
+				setChangedField(&action, BlueprintFieldChange{Path: "persistenceMode", From: liveSpec.PersistenceMode, To: probe.PersistenceMode})
+			}
 		}
 		if err := r.planMoves(ctx, &action, keyValue.grouping, keyValue.ungrouped, false, live.Labels); err != nil {
 			return BlueprintPlanAction{}, err

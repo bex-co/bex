@@ -36,12 +36,15 @@ import {
 } from "@/common/components/compute-plan-list";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
 import { useFirstProject } from "@/features/projects/hooks/use-first-project";
+import { FreeKeyValueNote } from "@/features/keyvalue/components/free-key-value-note";
+import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 
 // The persistence modes and maxmemory (eviction) policies live in the
 // feature's shared lib so the create page and the detail-page editors agree.
-// Every bex plan — the Free tier included (tiers.yaml gives it a 1 GB disk) —
-// can persist, so neither dropdown is plan-locked (w6/m127); the default is
-// journal-snapshot, matching the API create path.
+// A paid plan defaults to journal-snapshot, matching the API create path. Free
+// is Render's in-memory instance with no disk (w4/m726), so on Free the
+// persistence control is locked at Off, as Render's form locks it, and the
+// plan list says what Free means in Render's words.
 
 /**
  * Render's "New Key Value" form (`/new/redis`, docs/render-artifacts/key-value.md):
@@ -102,6 +105,12 @@ export function NewKeyValuePage({
 
   const plan = planOverride ?? instanceTypes[0]?.id ?? "";
   const selectedPlan = instanceTypes.find((it) => it.id === plan);
+  // Free, the first card, is preselected, so it counts as chosen while the
+  // catalog first loads: the lock and the note never arrive late.
+  const freeChosen =
+    isFreeDatastorePlan(plan, selectedPlan?.name) ||
+    (plan === "" && catalogLoading);
+  const effectivePersistence = freeChosen ? "off" : persistenceMode;
 
   // A free-form label (w5/m153), sent trimmed.
   const nameValid = isValidLabel(name);
@@ -116,7 +125,7 @@ export function NewKeyValuePage({
         plan,
         public: isPublic,
         maxmemoryPolicy,
-        persistenceMode,
+        persistenceMode: effectivePersistence,
         environmentId,
       }),
     );
@@ -199,9 +208,14 @@ export function NewKeyValuePage({
           <CreateSelectField
             id="kv-persistence"
             label={t("keyvalue.fieldPersistenceMode")}
-            description={t("keyvalue.fieldPersistenceModeHint")}
-            value={persistenceMode}
+            description={t(
+              freeChosen
+                ? "keyvalue.persistenceFreeHint"
+                : "keyvalue.fieldPersistenceModeHint",
+            )}
+            value={effectivePersistence}
             onValueChange={setPersistenceMode}
+            disabled={freeChosen}
           >
             {PERSISTENCE_MODES.map((m) => (
               <SelectItem key={m} value={m}>
@@ -238,6 +252,7 @@ export function NewKeyValuePage({
                 collapsedCount={CREATE_PLAN_ROWS}
               />
             )}
+            {freeChosen ? <FreeKeyValueNote /> : null}
           </CreateField>
 
           <CreateField

@@ -43,6 +43,7 @@ export function KeyValueInfoPage() {
           key={keyValue.id}
           id={keyValue.id}
           name={keyValue.name}
+          inMemory={keyValue.inMemory}
           onChanged={() => void refetch()}
         />
       </section>

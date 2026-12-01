@@ -1257,8 +1257,9 @@ const KV_INSTANCE_TYPES = [
     id: "free",
     name: "Free",
     cpu: "100m",
-    memory: "128Mi",
-    storageGB: 1,
+    // Render's in-memory 25 MB, with no disk (w4/m726).
+    memory: "25Mi",
+    storageGB: 0,
     monthlyUsd: "0.00",
     connectionLimit: 50,
     available: true,
@@ -1369,11 +1370,12 @@ const KV_INSTANCE_TYPES = [
 // (so the "creating" chip + gated poll are exercised, per t002's fixture ask).
 function makeKeyValue(over = {}) {
   const name = over.name ?? "sessions-cache";
+  const plan = over.plan ?? "starter";
   return {
     __typename: "KeyValue",
     id: name,
     name,
-    plan: "starter",
+    plan,
     version: "8",
     status: "available",
     suspended: "not_suspended",
@@ -1386,6 +1388,8 @@ function makeKeyValue(over = {}) {
     projectId: null,
     environmentId: null,
     blueprintId: null,
+    // Render's in-memory Free Key Value has no disk (w4/m726).
+    inMemory: plan === "free",
     ...over,
   };
 }

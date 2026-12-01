@@ -77,6 +77,8 @@ type KeyValueSpec struct {
 	// "Persistence Mode": journal-snapshot (AOF + RDB snapshots, the prior
 	// default), snapshot (RDB snapshots only), or off (no persistence). Empty
 	// preserves the prior behavior (appendonly yes). Default: journal-snapshot.
+	// An in-memory Free store (no volume, w4/m726) runs without persistence
+	// whatever this says, and bex-api writes off for it.
 	// See docs/ADR021-keyvalue-management.md.
 	// +optional
 	// +kubebuilder:validation:Enum=journal-snapshot;snapshot;off
@@ -226,6 +228,12 @@ var KeyValueFailedReasons = []string{
 // KeyValuePersistenceOff is spec.persistenceMode's no-persistence value: the
 // store lives in memory only, so any restart empties it.
 const KeyValuePersistenceOff = "off"
+
+// ReasonStorageInMemory is the StorageReady reason of a store with no volume,
+// Render's in-memory Free Key Value (w4/m726). Such a store's
+// status.allocatedStorageGB stays 0, which is how bex-api tells it from a
+// Free store created before w4/m726, which keeps its volume.
+const ReasonStorageInMemory = "StorageInMemory"
 
 // KeyValueStatus is the observed state of a KeyValue.
 type KeyValueStatus struct {

@@ -587,6 +587,24 @@ const enKeyValue: Record<string, TranslationEntry> = {
     description:
       "Key Value plan review warning: the store restarts to apply the plan (Render's copy); the data-loss sentence follows it when persistence is Off",
   },
+  "keyvalue.freePlanNote": {
+    message:
+      "Free instances are not backed by a persistent disk. Whenever an instance restarts, all of its data is lost. Only one free Key Value instance can be active for any workspace.",
+    description:
+      "Render's Free Key Value plan note (render.com/docs/free), under the plan list where Free is the plan: the create page with Free chosen, an in-memory Free store's Compute section (w4/m726)",
+  },
+  "keyvalue.reviewFreeDataLoss": {
+    message:
+      "Free instances have no persistence, so all existing data will be deleted.",
+    description:
+      "Key Value plan review: Render's data-loss sentence after the unavailable warning when an in-memory Free store upgrades (w4/m726)",
+  },
+  "keyvalue.persistenceFreeHint": {
+    message:
+      "Free instances aren't backed by a persistent disk, so persistence is Off.",
+    description:
+      "Key Value persistence helper text where Free locks persistence at Off: the create page with Free chosen, an in-memory Free store's Persistence Mode card (w4/m726)",
+  },
   "keyvalue.reviewUpgradeCompute": {
     message: "Upgrade compute",
     description:

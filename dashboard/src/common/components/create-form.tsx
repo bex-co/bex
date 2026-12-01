@@ -199,6 +199,7 @@ export function CreateSelectField({
   description,
   value,
   onValueChange,
+  disabled = false,
   children,
 }: {
   id: string;
@@ -206,6 +207,8 @@ export function CreateSelectField({
   description?: ReactNode;
   value: string;
   onValueChange: (value: string) => void;
+  /** Locks the choice. */
+  disabled?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -213,7 +216,7 @@ export function CreateSelectField({
       {/* Its own box: before hydration Radix adds a hidden native <select>
           beside the trigger, which must not take the row's gap. */}
       <div>
-        <Select value={value} onValueChange={onValueChange}>
+        <Select value={value} onValueChange={onValueChange} disabled={disabled}>
           <SelectTrigger id={id} className={CREATE_SELECT_CLASS}>
             <SelectValue />
           </SelectTrigger>

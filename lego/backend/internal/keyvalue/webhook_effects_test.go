@@ -152,7 +152,7 @@ func TestKeyValueConfigChangeProjectsConfigRestart(t *testing.T) {
 		return &appv1alpha1.KeyValue{
 			ObjectMeta: metav1.ObjectMeta{Name: "red-cfg", Namespace: "default"},
 			Spec: appv1alpha1.KeyValueSpec{
-				Name: "cache", Plan: "free",
+				Name: "cache", Plan: "starter",
 				MaxmemoryPolicy: "allkeys-lru", PersistenceMode: "off",
 			},
 		}

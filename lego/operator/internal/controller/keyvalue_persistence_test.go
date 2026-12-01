@@ -35,7 +35,7 @@ import (
 func TestPersistenceLegacyAuthoritySurvivesSuspendedEdits(t *testing.T) {
 	for _, source := range []string{"", "journal-snapshot", "snapshot", "off"} {
 		t.Run(source, func(t *testing.T) {
-			kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "default"}, Spec: appv1alpha1.KeyValueSpec{PersistenceMode: source, Suspended: true}}
+			kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "default"}, Spec: appv1alpha1.KeyValueSpec{Plan: "starter", PersistenceMode: source, Suspended: true}}
 			plan, storage := resolveKVPlan(kv.Spec)
 			sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{CreationTimestamp: metav1.Now()}}
 			sts.Spec.Template.Spec.Containers = []corev1.Container{{Name: "valkey", Args: valkeyArgs(kv.Spec, plan, "")}}
@@ -60,7 +60,7 @@ func TestPersistenceLegacyAuthoritySurvivesSuspendedEdits(t *testing.T) {
 }
 
 func TestPersistenceTemplateRetainsConsumedToken(t *testing.T) {
-	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "default"}, Spec: appv1alpha1.KeyValueSpec{PersistenceMode: "journal-snapshot"}}
+	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "default"}, Spec: appv1alpha1.KeyValueSpec{Plan: "starter", PersistenceMode: "journal-snapshot"}}
 	plan, storage := resolveKVPlan(kv.Spec)
 	sts := &appsv1.StatefulSet{}
 	intent := keyValueIntentFor(kv, plan, storage, "", false, false)
@@ -84,7 +84,7 @@ func TestKeyValuePersistenceDirectCRWriteCannotPublishReadyBeforeHandoff(t *test
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = appv1alpha1.AddToScheme(scheme)
-	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "handoff", Namespace: "default", Generation: 1}, Spec: appv1alpha1.KeyValueSpec{Plan: "free", PersistenceMode: "snapshot"}}
+	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "handoff", Namespace: "default", Generation: 1}, Spec: appv1alpha1.KeyValueSpec{Plan: "starter", PersistenceMode: "snapshot"}}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(kv).WithStatusSubresource(&appv1alpha1.KeyValue{}).Build()
 	r := &KeyValueReconciler{Client: cl, Scheme: scheme}
 	ctx := context.Background()

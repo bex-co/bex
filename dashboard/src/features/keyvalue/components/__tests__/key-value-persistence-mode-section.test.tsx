@@ -27,6 +27,27 @@ beforeEach(() => {
 });
 
 describe("KeyValuePersistenceModeSection", () => {
+  // w4/m726: an in-memory Free store has no disk, so persistence reads Off,
+  // the editor is locked, and the hint says why; bex-api refuses any other
+  // mode on it.
+  it("locks an in-memory Free store's persistence at Off and says why", () => {
+    hookState.mode = "off";
+    render(
+      <KeyValuePersistenceModeSection id="red-abc" name="cache" inMemory />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Edit persistence mode" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("combobox", { name: "Persistence mode" }),
+    ).toHaveTextContent("Off");
+    expect(
+      screen.getByText(
+        "Free instances aren't backed by a persistent disk, so persistence is Off.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("keeps failed writes open and refuses a confirmation after the saved mode changes", async () => {
     hookState.mode = "off";
     save.mockResolvedValue(false);

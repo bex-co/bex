@@ -27,20 +27,11 @@ import (
 // A plain unit test (not the envtest Ginkgo suite): valkeyArgs is a pure function,
 // so its persistence/eviction mapping is verifiable without a control plane.
 func TestValkeyArgs(t *testing.T) {
-	plan := tiers.ValkeyTier{Memory: "256Mi"} // 256*1024*1024 = 268435456 bytes
-
-	has := func(args []string, flag, value string) bool {
-		for i := 0; i+1 < len(args); i++ {
-			if args[i] == flag && args[i+1] == value {
-				return true
-			}
-		}
-		return false
-	}
+	plan := tiers.ValkeyTier{Memory: "256Mi", StorageGB: 1} // 256*1024*1024 = 268435456 bytes
 
 	t.Run("empty spec preserves the prior default (appendonly yes, no maxmemory)", func(t *testing.T) {
 		args := valkeyArgs(appv1alpha1.KeyValueSpec{}, plan, "")
-		if !has(args, "--appendonly", "yes") {
+		if !hasArgPair(args, "--appendonly", "yes") {
 			t.Errorf("want --appendonly yes, got %v", args)
 		}
 		if slices.Contains(args, "--maxmemory") || slices.Contains(args, "--maxmemory-policy") {
@@ -50,14 +41,14 @@ func TestValkeyArgs(t *testing.T) {
 
 	t.Run("persistence off disables AOF and RDB", func(t *testing.T) {
 		args := valkeyArgs(appv1alpha1.KeyValueSpec{PersistenceMode: "off"}, plan, "")
-		if !has(args, "--appendonly", "no") || !has(args, "--save", "") {
+		if !hasArgPair(args, "--appendonly", "no") || !hasArgPair(args, "--save", "") {
 			t.Errorf("want --appendonly no + --save \"\", got %v", args)
 		}
 	})
 
 	t.Run("snapshot keeps RDB but no AOF", func(t *testing.T) {
 		args := valkeyArgs(appv1alpha1.KeyValueSpec{PersistenceMode: "snapshot"}, plan, "")
-		if !has(args, "--appendonly", "no") {
+		if !hasArgPair(args, "--appendonly", "no") {
 			t.Errorf("want --appendonly no, got %v", args)
 		}
 		if slices.Contains(args, "--save") {
@@ -67,11 +58,11 @@ func TestValkeyArgs(t *testing.T) {
 
 	t.Run("maxmemory policy sets the budget to 80% of plan RAM", func(t *testing.T) {
 		args := valkeyArgs(appv1alpha1.KeyValueSpec{MaxmemoryPolicy: "allkeys-lru"}, plan, "")
-		if !has(args, "--maxmemory-policy", "allkeys-lru") {
+		if !hasArgPair(args, "--maxmemory-policy", "allkeys-lru") {
 			t.Errorf("want --maxmemory-policy allkeys-lru, got %v", args)
 		}
 		// 268435456 * 4 / 5 = 214748364
-		if !has(args, "--maxmemory", "214748364") {
+		if !hasArgPair(args, "--maxmemory", "214748364") {
 			t.Errorf("want --maxmemory 214748364 (80%% of 256Mi), got %v", args)
 		}
 	})
@@ -106,4 +97,34 @@ func TestValkeyArgs(t *testing.T) {
 			t.Errorf("platform user rule = %v", platform)
 		}
 	})
+}
+
+// TestValkeyArgsInMemory: Render's Free Key Value (w4/m726) has no volume, so
+// its server persists nothing whatever the spec says, and the plan's 25 MB is
+// its whole budget; a Free store with a volume keeps both as before.
+func TestValkeyArgsInMemory(t *testing.T) {
+	free := tiers.Valkey.ForStore("free", 0)
+	for _, mode := range []string{"", "journal-snapshot", "snapshot", "off"} {
+		args := valkeyArgs(appv1alpha1.KeyValueSpec{PersistenceMode: mode, MaxmemoryPolicy: "allkeys-lru"}, free, "")
+		if !hasArgPair(args, "--appendonly", "no") || !hasArgPair(args, "--save", "") {
+			t.Errorf("mode %q: want --appendonly no + --save \"\", got %v", mode, args)
+		}
+		if !hasArgPair(args, "--maxmemory", "26214400") {
+			t.Errorf("mode %q: want --maxmemory 26214400 (25Mi), got %v", mode, args)
+		}
+	}
+	older := tiers.Valkey.ForStore("free", 1)
+	if args := valkeyArgs(appv1alpha1.KeyValueSpec{PersistenceMode: "journal-snapshot", MaxmemoryPolicy: "allkeys-lru"}, older, ""); !hasArgPair(args, "--appendonly", "yes") || !hasArgPair(args, "--maxmemory", "107374182") {
+		t.Errorf("a Free store with a volume keeps its journal and 80%% of 128Mi, got %v", args)
+	}
+}
+
+// hasArgPair reports whether args carries flag followed by value.
+func hasArgPair(args []string, flag, value string) bool {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag && args[i+1] == value {
+			return true
+		}
+	}
+	return false
 }

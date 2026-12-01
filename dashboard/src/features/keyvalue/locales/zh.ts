@@ -576,6 +576,22 @@ const zhKeyValue: Record<string, TranslationEntry> = {
     description:
       "Key Value plan review warning: the store restarts to apply the plan (Render's copy); the data-loss sentence follows it when persistence is Off",
   },
+  "keyvalue.freePlanNote": {
+    message:
+      "免费实例没有持久化磁盘支持。实例每次重启，其所有数据都会丢失。每个工作区只能有一个处于活动状态的免费 Key Value 实例。",
+    description:
+      "Render's Free Key Value plan note (render.com/docs/free), under the plan list where Free is the plan: the create page with Free chosen, an in-memory Free store's Compute section (w4/m726)",
+  },
+  "keyvalue.reviewFreeDataLoss": {
+    message: "免费实例没有持久化，因此所有现有数据都将被删除。",
+    description:
+      "Key Value plan review: Render's data-loss sentence after the unavailable warning when an in-memory Free store upgrades (w4/m726)",
+  },
+  "keyvalue.persistenceFreeHint": {
+    message: "免费实例没有持久化磁盘，因此持久化处于关闭状态。",
+    description:
+      "Key Value persistence helper text where Free locks persistence at Off: the create page with Free chosen, an in-memory Free store's Persistence Mode card (w4/m726)",
+  },
   "keyvalue.reviewUpgradeCompute": {
     message: "升级计算",
     description:

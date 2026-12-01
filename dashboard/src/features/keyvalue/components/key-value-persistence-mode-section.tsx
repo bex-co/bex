@@ -27,10 +27,16 @@ import { useSetKeyValuePersistenceMode } from "@/features/keyvalue/hooks/use-set
 export function KeyValuePersistenceModeSection({
   id,
   name = id,
+  inMemory = false,
   onChanged,
 }: {
   id: string;
   name?: string;
+  /**
+   * Render's in-memory Free instance (w4/m726): no disk, so persistence stays
+   * Off and the editor is locked, as bex-api refuses any other mode.
+   */
+  inMemory?: boolean;
   /** Fired after a successful save, which restarts the store (w4/m137). */
   onChanged?: () => void;
 }) {
@@ -77,6 +83,12 @@ export function KeyValuePersistenceModeSection({
     }
   }
 
+  const hint = t(
+    inMemory
+      ? "keyvalue.persistenceFreeHint"
+      : "keyvalue.fieldPersistenceModeHint",
+  );
+
   const options = useMemo(
     () =>
       PERSISTENCE_MODES.map((value) => ({
@@ -99,18 +111,18 @@ export function KeyValuePersistenceModeSection({
           // The field's own anatomy, so the row keeps its bounds (w4/299).
           <EditableFieldRowPreview
             label={t("keyvalue.persistenceLabel")}
-            hint={t("keyvalue.fieldPersistenceModeHint")}
+            hint={hint}
             select={{ narrowLines: 1 }}
           />
         ) : (
           <EditableFieldRow
             key={`${id}:${editRevision}`}
             label={t("keyvalue.persistenceLabel")}
-            hint={t("keyvalue.fieldPersistenceModeHint")}
+            hint={hint}
             value={mode}
             editLabel={t("keyvalue.persistenceEdit")}
             busy={saving}
-            disabled={!modeKnown || createDenied}
+            disabled={!modeKnown || createDenied || inMemory}
             disabledReason={createReason}
             options={options}
             onSave={requestSave}

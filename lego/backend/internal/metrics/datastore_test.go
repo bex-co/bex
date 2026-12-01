@@ -113,7 +113,9 @@ func staticDiskUsage(used []MetricSeries) DiskUsageSource {
 
 func TestDatastoreDiskUsageForDatabaseAndKeyValue(t *testing.T) {
 	used := []MetricSeries{{Labels: map[string]string{"instance": "pg-1"}, Points: []MetricPoint{{Value: 1 << 20}}}}
-	svc := newService(nil, nil, sampleDatabase("pg", false), sampleKeyValue("kv"))
+	starter := sampleKeyValue("kv-starter")
+	starter.Spec.Plan = "starter"
+	svc := newService(nil, nil, sampleDatabase("pg", false), sampleKeyValue("kv"), starter)
 	svc.DiskUsage = staticDiskUsage(used)
 
 	dbSeries, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "pg", Metric: MetricDisk})
@@ -122,10 +124,16 @@ func TestDatastoreDiskUsageForDatabaseAndKeyValue(t *testing.T) {
 	}
 	// disk_capacity is now the datastore's logical StorageGB (the plan-default
 	// size here), converted to bytes — not the physical PVC the source reports.
-	kvSeries, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreKeyValue, Resource: "kv", Metric: MetricDiskCapacity})
-	wantKV := float64(tiers.Valkey.Default().StorageGB) * bytesPerGiB
+	kvSeries, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreKeyValue, Resource: "kv-starter", Metric: MetricDiskCapacity})
+	starterTier, _ := tiers.Valkey.ByID("starter")
+	wantKV := float64(starterTier.StorageGB) * bytesPerGiB
 	if err != nil || len(kvSeries) != 1 || kvSeries[0].Points[0].Value != wantKV {
 		t.Fatalf("keyvalue disk capacity: %v %+v (want %v)", err, kvSeries, wantKV)
+	}
+	// A Free store is in memory (w4/m726): no disk, so no capacity line, as
+	// Render's Free disk chart has no data.
+	if free, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreKeyValue, Resource: "kv", Metric: MetricDiskCapacity}); err != nil || len(free) != 0 {
+		t.Fatalf("in-memory keyvalue disk capacity: %v %+v, want none", err, free)
 	}
 }
 

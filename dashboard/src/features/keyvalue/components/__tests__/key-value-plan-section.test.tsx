@@ -312,6 +312,83 @@ describe("KeyValuePlanSection", () => {
     );
   });
 
+  // w4/m726: Render's Free Key Value is in memory. Its Compute section
+  // carries Render's Free note, and its upgrade review says in Render's
+  // words that the data is deleted, still behind the typed phrase. A Free
+  // store created before w4/m726 keeps its disk, and today's review.
+  it("says in Render's words that an in-memory Free store's upgrade deletes its data", async () => {
+    persistence.mode = "off";
+    const user = userEvent.setup();
+    render(
+      <KeyValuePlanSection
+        keyValue={{ ...KEY_VALUE, inMemory: true }}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Free instances are not backed by a persistent disk. Whenever an instance restarts, all of its data is lost. Only one free Key Value instance can be active for any workspace.",
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: /Starter/ }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Your Key Value instance will be unavailable while updating. Free instances have no persistence, so all existing data will be deleted.",
+    );
+    expect(dialog).not.toHaveTextContent("Persistence is Off");
+    const confirm = within(dialog).getByRole("button", {
+      name: "Upgrade compute",
+    });
+    expect(confirm).toBeDisabled();
+    await user.type(
+      within(dialog).getByRole("textbox"),
+      "sudo clear key value sessions",
+    );
+    await user.click(confirm);
+    expect(updatePlan).toHaveBeenCalledWith(
+      "red-sessions",
+      "starter",
+      "Starter",
+    );
+  });
+
+  it("asks for the phrase on an in-memory store whatever mode it reads", async () => {
+    // A hand-written spec can read journal-snapshot; the server persists
+    // nothing all the same.
+    const user = userEvent.setup();
+    render(
+      <KeyValuePlanSection
+        keyValue={{ ...KEY_VALUE, inMemory: true }}
+        onChanged={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("radio", { name: /Starter/ }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Free instances have no persistence");
+    expect(within(dialog).getByRole("textbox")).toBeInTheDocument();
+  });
+
+  it("keeps an older Free store's review and shows no Free note", async () => {
+    const user = userEvent.setup();
+    render(
+      <KeyValuePlanSection
+        keyValue={{ ...KEY_VALUE, inMemory: false }}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(document.body).not.toHaveTextContent(
+      "not backed by a persistent disk",
+    );
+    await user.click(screen.getByRole("radio", { name: /Starter/ }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).not.toHaveTextContent("Free instances have no persistence");
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+  });
+
   it("sends nothing when the Off confirmation is cancelled", async () => {
     persistence.mode = "off";
     const user = userEvent.setup();

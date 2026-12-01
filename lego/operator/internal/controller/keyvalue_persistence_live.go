@@ -49,6 +49,11 @@ var errKeyValuePersistenceSourceUnknown = errors.New("legacy persistence source 
 // authoritative. An initializer consumes a token once, so later restarts and
 // mode reversals cannot replay an obsolete handoff.
 func (r *KeyValueReconciler) prepareKeyValuePersistence(ctx context.Context, kv *appv1alpha1.KeyValue, sts *appsv1.StatefulSet, platform *corev1.Secret, intent *keyValueIntent) (ctrl.Result, bool, error) {
+	if intent.plan.InMemory() {
+		// An in-memory Free store has no volume to hand off (w4/m726).
+		intent.skipPersistenceInit = true
+		return ctrl.Result{}, false, nil
+	}
 	return r.prepareKeyValuePersistenceWith(ctx, kv, sts, platform, intent, prepareKeyValueJournalAtPod)
 }
 

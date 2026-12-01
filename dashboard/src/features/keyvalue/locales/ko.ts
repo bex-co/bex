@@ -575,6 +575,23 @@ const koKeyValue: Record<string, TranslationEntry> = {
     description:
       "Key Value plan review warning: the store restarts to apply the plan (Render's copy); the data-loss sentence follows it when persistence is Off",
   },
+  "keyvalue.freePlanNote": {
+    message:
+      "무료 인스턴스는 영구 디스크를 사용하지 않습니다. 인스턴스가 다시 시작될 때마다 모든 데이터가 손실됩니다. 워크스페이스마다 무료 Key Value 인스턴스는 하나만 활성화할 수 있습니다.",
+    description:
+      "Render's Free Key Value plan note (render.com/docs/free), under the plan list where Free is the plan: the create page with Free chosen, an in-memory Free store's Compute section (w4/m726)",
+  },
+  "keyvalue.reviewFreeDataLoss": {
+    message:
+      "무료 인스턴스에는 영속성이 없으므로 기존 데이터가 모두 삭제됩니다.",
+    description:
+      "Key Value plan review: Render's data-loss sentence after the unavailable warning when an in-memory Free store upgrades (w4/m726)",
+  },
+  "keyvalue.persistenceFreeHint": {
+    message: "무료 인스턴스에는 영구 디스크가 없으므로 영속성이 꺼져 있습니다.",
+    description:
+      "Key Value persistence helper text where Free locks persistence at Off: the create page with Free chosen, an in-memory Free store's Persistence Mode card (w4/m726)",
+  },
   "keyvalue.reviewUpgradeCompute": {
     message: "컴퓨팅 업그레이드",
     description:

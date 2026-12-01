@@ -273,6 +273,7 @@ import {
   supportsScalingType,
 } from "@/features/services/lib/service-type";
 import { serviceSettingsSections } from "@/features/services/lib/settings-sections";
+import { FreeKeyValueNote } from "@/features/keyvalue/components/free-key-value-note";
 
 /**
  * Route-pending frames for m79. Each exported component names one real page
@@ -2329,10 +2330,12 @@ export function KeyValueCreatePageSkeleton({
             description={t("keyvalue.fieldMaxmemoryPolicyHint")}
           />
         </Region>
+        {/* Free, the preselected plan, locks persistence at Off and carries
+            Render's note under the list (w4/m726). */}
         <Region name="persistence">
           <CreateFieldSkeleton
             label={t("keyvalue.fieldPersistenceMode")}
-            description={t("keyvalue.fieldPersistenceModeHint")}
+            description={t("keyvalue.persistenceFreeHint")}
           />
         </Region>
         <Region name="plan-picker">
@@ -2345,6 +2348,7 @@ export function KeyValueCreatePageSkeleton({
               connections
               collapsedCount={CREATE_PLAN_ROWS}
             />
+            <FreeKeyValueNote />
           </CreateFieldSkeleton>
         </Region>
         <Region name="public-access">

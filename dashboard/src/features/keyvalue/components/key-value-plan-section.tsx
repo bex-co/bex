@@ -28,6 +28,7 @@ import {
   persistenceKeepsData,
 } from "@/features/keyvalue/lib/labels";
 import { isPlanDowngrade } from "@/features/keyvalue/lib/plan-downgrade";
+import { FreeKeyValueNote } from "@/features/keyvalue/components/free-key-value-note";
 
 export interface KeyValuePlanSectionProps {
   keyValue: KeyValueView;
@@ -52,10 +53,25 @@ export function KeyValuePlanSection({
     useKeyValueInstanceTypes();
   const { updatePlan, busy } = useUpdateKeyValuePlan();
   const { mode: persistenceMode } = useSetKeyValuePersistenceMode(keyValue.id);
+  // Render's in-memory Free instance (w4/m726): no disk, so an upgrade
+  // deletes its data whatever else is true, and Render's review says so.
+  const inMemory = keyValue.inMemory === true;
   // A plan change restarts the only pod; with Persistence Off nothing is on
   // disk to reload, so every key is lost (w4/m263).
   const losesData =
-    !keyValue.suspended && !persistenceKeepsData(persistenceMode);
+    !keyValue.suspended && (inMemory || !persistenceKeepsData(persistenceMode));
+  // Render's sentence for an in-memory store; bex's for any other store the
+  // restart empties, which loses data only with Persistence Off (ADR021).
+  const dataLossSentence = inMemory
+    ? t("keyvalue.reviewFreeDataLoss")
+    : losesData
+      ? t(
+          persistenceMode === "off"
+            ? "keyvalue.restartConfirmDataLoss"
+            : "keyvalue.restartConfirmDataLossUnknown",
+          { name: keyValue.name },
+        )
+      : "";
   const currentPlan = keyValue.plan ?? "free";
   const [selected, setSelected] = useState<string>(currentPlan);
   const [reviewing, setReviewing] = useState(false);
@@ -132,6 +148,7 @@ export function KeyValuePlanSection({
             onChange={setSelected}
           />
         )}
+        {inMemory ? <FreeKeyValueNote /> : null}
 
         <div className="flex justify-end gap-2 border-t pt-4">
           <Button
@@ -173,20 +190,7 @@ export function KeyValuePlanSection({
           ]}
           total={price}
           confirmLabel={t("keyvalue.reviewUpgradeCompute")}
-          // Render's warning, and bex's data-loss sentence whenever the
-          // restart empties the store: Render's Free instances have no
-          // persistence, bex's lose data only with Persistence Off (ADR021).
-          warning={[
-            t("keyvalue.reviewUnavailable"),
-            losesData
-              ? t(
-                  persistenceMode === "off"
-                    ? "keyvalue.restartConfirmDataLoss"
-                    : "keyvalue.restartConfirmDataLossUnknown",
-                  { name: keyValue.name },
-                )
-              : "",
-          ]
+          warning={[t("keyvalue.reviewUnavailable"), dataLossSentence]
             .filter(Boolean)
             .join(" ")}
           phrase={losesData ? keyValueClearPhrase(keyValue.name) : undefined}

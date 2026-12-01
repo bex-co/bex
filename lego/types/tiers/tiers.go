@@ -119,11 +119,22 @@ type PostgresTier struct {
 type ValkeyTier struct {
 	ID string `json:"id"`
 	// CPU and Memory are k8s resource.Quantity strings (per instance).
+	// Memory is the plan's RAM as Render sells it.
 	CPU    string `json:"cpu"`
 	Memory string `json:"memory"`
 	// StorageGB is the plan's volume-size floor — spec.storageGB may grow
-	// past it, never shrink below.
+	// past it, never shrink below. 0 is an in-memory plan, Render's Free Key
+	// Value (w4/m726): its store has no volume and no persistence.
 	StorageGB int32 `json:"storageGB"`
+	// ContainerMemory is an in-memory plan's Valkey container memory. Such a
+	// plan's Memory is the store's whole maxmemory budget, so the container
+	// needs Valkey's own overhead above it. Empty is Memory, for every plan
+	// with a volume.
+	ContainerMemory string `json:"containerMemory,omitempty"`
+	// WithVolume is what an in-memory plan's store runs when it has a volume
+	// all the same: a Free store created before w4/m726 keeps the volume and
+	// the memory it was created with (ForStore).
+	WithVolume *ValkeyVolumeShape `json:"withVolume,omitempty"`
 	// Instances is the Valkey StatefulSet size (1 for MVP).
 	Instances int32 `json:"instances"`
 	// ConnectionLimit is Render's connection limit for the plan: the client
@@ -136,6 +147,26 @@ type ValkeyTier struct {
 	// selections while stores already on it keep running (w5/m266).
 	ServingPool string `json:"servingPool,omitempty"`
 	Paused      bool   `json:"paused,omitempty"`
+}
+
+// ValkeyVolumeShape is the memory and volume floor of an in-memory plan's
+// store that has a volume (ValkeyTier.WithVolume).
+type ValkeyVolumeShape struct {
+	Memory    string `json:"memory"`
+	StorageGB int32  `json:"storageGB"`
+}
+
+// InMemory reports whether the tier is an in-memory plan: its store has no
+// volume, so a restart, or a move to a plan with one, deletes its data.
+func (t ValkeyTier) InMemory() bool { return t.StorageGB == 0 }
+
+// ServerMemory is the Valkey container's memory: ContainerMemory for an
+// in-memory plan, the plan's RAM for every other.
+func (t ValkeyTier) ServerMemory() string {
+	if t.ContainerMemory != "" {
+		return t.ContainerMemory
+	}
+	return t.Memory
 }
 
 // ComputeCatalog is the parsed, validated compute ladder with O(1) lookups
@@ -409,6 +440,19 @@ func (c ValkeyCatalog) Resolve(id string) ValkeyTier {
 	return c.Default()
 }
 
+// ForStore is the tier a store on planID runs when it holds storageGB of
+// volume: the plan's own, except that a store on an in-memory plan that has a
+// volume runs the plan's WithVolume shape, with that volume. That is a Free
+// store created before w4/m726, which keeps its data, memory and volume.
+func (c ValkeyCatalog) ForStore(planID string, storageGB int32) ValkeyTier {
+	t := c.Resolve(planID)
+	if t.InMemory() && storageGB > 0 && t.WithVolume != nil {
+		t.Memory, t.StorageGB = t.WithVolume.Memory, t.WithVolume.StorageGB
+		t.ContainerMemory, t.WithVolume = "", nil
+	}
+	return t
+}
+
 // Paused reports whether Key Value tier id is temporarily refused for new
 // selections (ValkeyTier.Paused). An empty or unknown id is never paused.
 func (c ValkeyCatalog) Paused(id string) bool {
@@ -564,7 +608,7 @@ func parseValkey(entries []ValkeyTier, defaultID string, pools []string) (Valkey
 		if err := validateEntry(t.ID, t.CPU, t.Memory, byID); err != nil {
 			return ValkeyCatalog{}, err
 		}
-		if err := validateDatastore(t.ID, t.StorageGB, t.Instances); err != nil {
+		if err := validateValkeyStorage(*t); err != nil {
 			return ValkeyCatalog{}, err
 		}
 		limit, err := datastoreLimit(connlimit.Valkey, t.ID)
@@ -594,6 +638,34 @@ func validateDatastore(id string, storageGB, instances int32) error {
 	}
 	if instances <= 0 {
 		return fmt.Errorf("tier %q: instances must be > 0", id)
+	}
+	return nil
+}
+
+// validateValkeyStorage checks a Key Value tier's storage shape. A plan with a
+// volume is a plain datastore tier. An in-memory plan (storageGB 0) needs a
+// container larger than its RAM, since that RAM is the store's whole
+// maxmemory budget, and the shape a store that already has a volume keeps.
+func validateValkeyStorage(t ValkeyTier) error {
+	if !t.InMemory() {
+		if t.ContainerMemory != "" || t.WithVolume != nil {
+			return fmt.Errorf("tier %q: containerMemory and withVolume are for an in-memory tier (storageGB 0) only", t.ID)
+		}
+		return validateDatastore(t.ID, t.StorageGB, t.Instances)
+	}
+	if t.Instances <= 0 {
+		return fmt.Errorf("tier %q: instances must be > 0", t.ID)
+	}
+	memory := resource.MustParse(t.Memory) // validateEntry parsed it
+	container, err := resource.ParseQuantity(t.ContainerMemory)
+	if err != nil || container.Cmp(memory) <= 0 {
+		return fmt.Errorf("tier %q: an in-memory tier needs a containerMemory above its memory %s, got %q", t.ID, t.Memory, t.ContainerMemory)
+	}
+	if t.WithVolume == nil || t.WithVolume.StorageGB <= 0 {
+		return fmt.Errorf("tier %q: an in-memory tier needs withVolume with storageGB > 0", t.ID)
+	}
+	if _, err := resource.ParseQuantity(t.WithVolume.Memory); err != nil {
+		return fmt.Errorf("tier %q: bad withVolume memory quantity %q: %w", t.ID, t.WithVolume.Memory, err)
 	}
 	return nil
 }

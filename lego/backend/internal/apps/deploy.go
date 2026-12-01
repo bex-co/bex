@@ -5177,7 +5177,10 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 			if err := keyvalue.ErrPlanDowngrade(next.Plan, existing.Spec.Plan); err != nil {
 				return StackKeyValueView{}, err
 			}
-			ApplyBlueprintKeyValueSpec(&existing.Spec, kv.spec, kv.fields)
+			if err := settleBlueprintKeyValue(existing, &next, kv.fields); err != nil {
+				return StackKeyValueView{}, fmt.Errorf("key-value %q: %w", kv.name, err)
+			}
+			existing.Spec = next
 		}
 		if groupingChanged {
 			existing.Spec.EnvironmentIPAllowList = core.ApplyGrouping(existing, assignment)
@@ -5260,6 +5263,10 @@ func (s *Service) planStackKeyValue(ctx context.Context, kv parsedKeyValue, assi
 		ObjectMeta: metav1.ObjectMeta{Name: id.New(id.KeyValue), Namespace: s.TenantNamespace(tenantID)},
 		Spec:       kv.spec,
 	}
+	// A new Free store is Render's in-memory one, persistence off (w4/m726).
+	if err := settleBlueprintKeyValue(nil, &resource.Spec, kv.fields); err != nil {
+		return nil, fmt.Errorf("key-value %q: %w", kv.name, err)
+	}
 	if scoped {
 		resource.Labels = core.TenantLabels(tenantID)
 	}
@@ -5274,6 +5281,14 @@ func (s *Service) planStackKeyValue(ctx context.Context, kv parsedKeyValue, assi
 	resourcemeta.StampRegion(resource, kv.region)
 	resourcemeta.Touch(resource, s.Now())
 	return resource, nil
+}
+
+// settleBlueprintKeyValue is keyvalue.SettleFreeSpec for a Blueprint create
+// (live nil) or sync of live to next: the file names a persistence mode when
+// its entry declares persistenceMode (w4/m726).
+func settleBlueprintKeyValue(live *appv1alpha1.KeyValue, next *appv1alpha1.KeyValueSpec, fields map[string]BlueprintField) error {
+	_, declared := fields["persistenceMode"]
+	return keyvalue.SettleFreeSpec(live, next, declared)
 }
 
 func stackKeyValueView(kv *appv1alpha1.KeyValue) StackKeyValueView {

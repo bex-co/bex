@@ -191,7 +191,9 @@ func TestLegacyRedisRequestGateInheritsKeyValueConcessions(t *testing.T) {
 			`{"name":"cache","ownerId":"default","plan":"starter","public":true,"maxmemoryPolicy":"allkeys-lru"}`, http.StatusOK},
 		{"suspended filter", http.MethodGet, "/v1/redis?suspended=not_suspended", "", http.StatusOK},
 		{"repeated region filter", http.MethodGet, "/v1/redis?region=oregon&region=frankfurt", "", http.StatusOK},
-		{"update confirm", http.MethodPatch, "/v1/redis/kv1?dryRun=true&confirm=x", `{"persistenceMode":"journal-snapshot"}`, http.StatusOK},
+		// kv1 is a Free store, in memory (w4/m726): a hyphenated eviction
+		// policy, since it refuses a durable persistence mode.
+		{"update confirm", http.MethodPatch, "/v1/redis/kv1?dryRun=true&confirm=x", `{"maxmemoryPolicy":"volatile-ttl"}`, http.StatusOK},
 		// The gate still refuses what Render's contract does not allow.
 		{"unknown query", http.MethodGet, "/v1/redis?bogus=1", "", http.StatusBadRequest},
 		{"unknown region", http.MethodGet, "/v1/redis?region=oregon&region=mars", "", http.StatusBadRequest},

@@ -120,7 +120,7 @@ func TestPersistenceLegacyUnknownSourceDefersMutation(t *testing.T) {
 func TestPersistenceUnchangedLegacyStoreDoesNotRoll(t *testing.T) {
 	for _, mode := range []string{"journal-snapshot", "snapshot", "off"} {
 		t.Run(mode, func(t *testing.T) {
-			kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "test"}, Spec: appv1alpha1.KeyValueSpec{PersistenceMode: mode}}
+			kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "test"}, Spec: appv1alpha1.KeyValueSpec{Plan: "starter", PersistenceMode: mode}}
 			plan, storage := resolveKVPlan(kv.Spec)
 			intent := keyValueIntentFor(kv, plan, storage, "", false, false)
 			intent.authSecretName = "fixture-auth"
@@ -202,7 +202,7 @@ func TestPersistenceNewStorageBootstrapDoesNotTrustRetainedPVC(t *testing.T) {
 }
 
 func TestPersistencePendingLegacyRolloutCannotSkipBootstrap(t *testing.T) {
-	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "test"}, Spec: appv1alpha1.KeyValueSpec{PersistenceMode: "journal-snapshot"}}
+	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "test"}, Spec: appv1alpha1.KeyValueSpec{Plan: "starter", PersistenceMode: "journal-snapshot"}}
 	plan, storage := resolveKVPlan(kv.Spec)
 	intent := keyValueIntentFor(kv, plan, storage, "", false, false)
 	sts := &appsv1.StatefulSet{}

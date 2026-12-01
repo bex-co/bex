@@ -165,19 +165,28 @@ valkey:
   # Managed key-value (Valkey) instance types — the KeyValue CRD's spec.plan.
   # Plan IDs use the SAME vocabulary as Render's Key Value product (free /
   # starter / standard / pro / pro_plus / ...), which Render shares with its
-  # web-service ladder — NOT the Postgres family's basic-* names. (Render's KV
-  # free tier is 25MB / no persistence; bex's is more generous at 128Mi.) When a
+  # web-service ladder — NOT the Postgres family's basic-* names. When a
   # spelling-divergent tier is added (pro_plus ↔ pro-plus), introduce a
   # renderPlan field here like the compute family has. The Key Value ids keep
   # Render's own underscore spellings, so none is needed. Each plan's
   # connection limit lives in tiers/connlimit (see the header).
   default: free
   tiers:
+    # Render's Free Key Value (w4/m726, render.com/docs/free): 25 MB, in
+    # memory, no disk, so a restart or an upgrade deletes its data. memory is
+    # that RAM, the store's whole maxmemory budget; the container holds
+    # Valkey's own overhead above it. A Free store created before w4/m726
+    # keeps the volume and memory it was created with (withVolume, ADR021
+    # § Free Key Value).
     - id: free
       cpu: 100m
-      memory: 128Mi
-      storageGB: 1
+      memory: 25Mi
+      containerMemory: 64Mi
+      storageGB: 0
       instances: 1
+      withVolume:
+        memory: 128Mi
+        storageGB: 1
     - id: starter
       cpu: 100m
       memory: 256Mi

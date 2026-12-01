@@ -50,6 +50,7 @@ export function toKeyValueView(
     internalAuth: "internalAuth" in d ? (d.internalAuth ?? false) : undefined,
     externalCertificate:
       "externalCertificate" in d ? d.externalCertificate || null : undefined,
+    inMemory: "inMemory" in d ? (d.inMemory ?? false) : undefined,
     blueprintId: "blueprintId" in d ? d.blueprintId || null : null,
   };
 }

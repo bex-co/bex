@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -241,15 +242,23 @@ func TestVolumeKeyAddsTheClaimToAPreMintedKeyValueSecret(t *testing.T) {
 	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-b", Namespace: volumeKeyNS, UID: "uid-kv"}}
 	real := fake.NewClientBuilder().WithScheme(scheme).WithObjects(kv).Build()
 	kr := &KeyValueReconciler{Client: real, SecretClient: real, Scheme: scheme}
+	starter, _ := tiers.Valkey.ByID("starter")
 	existing := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "red-old", Namespace: volumeKeyNS, CreationTimestamp: metav1.Now()}}
-	if err := kr.ensureKeyValueVolumeKey(context.Background(), kv, existing); err != nil {
+	if err := kr.ensureKeyValueVolumeKey(context.Background(), kv, existing, starter); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := volumeKeySecret(t, real, keyValuePVCName(kv.Name)); ok {
 		t.Fatal("minted a passphrase for an existing StatefulSet, whose claim template keeps its class")
 	}
 	stub := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: kv.Name, Namespace: kv.Namespace}}
-	if err := kr.ensureKeyValueVolumeKey(context.Background(), kv, stub); err != nil {
+	// An in-memory Free store makes no claim, so it needs no passphrase (w4/m726).
+	if err := kr.ensureKeyValueVolumeKey(context.Background(), kv, stub, tiers.Valkey.ForStore("free", 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := volumeKeySecret(t, real, keyValuePVCName(kv.Name)); ok {
+		t.Fatal("minted a passphrase for an in-memory Free store, which has no claim")
+	}
+	if err := kr.ensureKeyValueVolumeKey(context.Background(), kv, stub, starter); err != nil {
 		t.Fatal(err)
 	}
 	minted, ok := volumeKeySecret(t, real, keyValuePVCName(kv.Name))

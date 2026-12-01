@@ -42,7 +42,7 @@ func blueprintDatastoreManifest(databaseList, keyValueList string) string {
 services:
   - type: keyvalue
     name: access-cache
-    plan: free
+    plan: starter
     ipAllowList: %s
 `, databaseList, keyValueList)
 }
