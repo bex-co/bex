@@ -680,7 +680,7 @@ const deDatabases: Record<string, TranslationEntry> = {
   },
   "databases.diskAutoscalingHint": {
     message:
-      "Bei 90 % Füllstand wächst der Speicher um 50 %, aufgerundet auf 5 GB. Vergrößerungen sind dauerhaft und nur einmal alle 12 Stunden möglich.",
+      "Bei 90 % Füllstand wächst der Speicher um 50 %, aufgerundet auf 5 GB. Vergrößerungen sind dauerhaft und nur einmal alle 6 Stunden möglich.",
     description: "Accessible explanation of Postgres disk autoscaling",
   },
   "databases.diskAutoscalingCurrentSize": {

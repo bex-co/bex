@@ -40,7 +40,6 @@ import (
 
 const (
 	databaseDiskAutoscaleThreshold = 0.90
-	databaseDiskAutoscaleCooldown  = 12 * time.Hour
 	databaseDiskAutoscaleInterval  = time.Minute
 	databaseDiskResizeHistoryLimit = 20
 	databaseDiskSampleFailureLimit = 3
@@ -178,11 +177,14 @@ func nextDatabaseDiskSize(currentGB int32) int32 {
 	return target
 }
 
-func databaseDiskAutoscaleDecision(currentGB int32, usage DatabaseDiskUsage, lastResize, now time.Time) (int32, bool) {
+// databaseDiskAutoscaleDecision grows a database at 90% full once
+// appv1alpha1.StorageIncreaseWait has passed since its last storage increase,
+// manual or autoscaled: the same wait bex-api's manual increase keeps.
+func databaseDiskAutoscaleDecision(currentGB int32, usage DatabaseDiskUsage, lastIncrease, now time.Time) (int32, bool) {
 	if usage.ratio() < databaseDiskAutoscaleThreshold {
 		return currentGB, false
 	}
-	if !lastResize.IsZero() && now.Sub(lastResize) < databaseDiskAutoscaleCooldown {
+	if !lastIncrease.IsZero() && now.Sub(lastIncrease) < appv1alpha1.StorageIncreaseWait {
 		return currentGB, false
 	}
 	next := nextDatabaseDiskSize(currentGB)
@@ -275,8 +277,7 @@ func (r *DatabaseReconciler) applyDiskUsage(ctx context.Context, db *appv1alpha1
 func (r *DatabaseReconciler) growDisk(ctx context.Context, db *appv1alpha1.Database, plan tiers.PostgresTier, currentGB int32, usage DatabaseDiskUsage) (bool, error) {
 	usage = usage.within(currentGB)
 	now := r.databaseNow()
-	lastResize, _ := time.Parse(time.RFC3339, db.Annotations[annotDiskAutoscaleAt])
-	nextGB, grow := databaseDiskAutoscaleDecision(currentGB, usage, lastResize, now)
+	nextGB, grow := databaseDiskAutoscaleDecision(currentGB, usage, db.LastStorageIncrease(), now)
 	if !grow {
 		// Not growing this cycle — drop any stale quota-block condition.
 		return false, r.clearDiskGrowthBlockedByQuota(ctx, db)

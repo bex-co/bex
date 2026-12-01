@@ -675,7 +675,7 @@ const ptDatabases: Record<string, TranslationEntry> = {
   },
   "databases.diskAutoscalingHint": {
     message:
-      "Com 90% de uso, o armazenamento cresce 50%, arredondado para cima em múltiplos de 5 GB. Os aumentos são permanentes e limitados a um a cada 12 horas.",
+      "Com 90% de uso, o armazenamento cresce 50%, arredondado para cima em múltiplos de 5 GB. Os aumentos são permanentes e limitados a um a cada 6 horas.",
     description: "Accessible explanation of Postgres disk autoscaling",
   },
   "databases.diskAutoscalingCurrentSize": {

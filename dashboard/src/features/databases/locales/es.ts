@@ -678,7 +678,7 @@ const esDatabases: Record<string, TranslationEntry> = {
   },
   "databases.diskAutoscalingHint": {
     message:
-      "Cuando el disco está lleno al 90 %, el almacenamiento crece un 50 %, redondeado hacia arriba a múltiplos de 5 GB. Los aumentos son permanentes y se limitan a uno cada 12 horas.",
+      "Cuando el disco está lleno al 90 %, el almacenamiento crece un 50 %, redondeado hacia arriba a múltiplos de 5 GB. Los aumentos son permanentes y se limitan a uno cada 6 horas.",
     description: "Accessible explanation of Postgres disk autoscaling",
   },
   "databases.diskAutoscalingCurrentSize": {

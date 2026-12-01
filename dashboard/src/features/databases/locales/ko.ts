@@ -667,7 +667,7 @@ const koDatabases: Record<string, TranslationEntry> = {
   },
   "databases.diskAutoscalingHint": {
     message:
-      "사용량이 90%에 도달하면 스토리지가 50% 늘어나며 5 GB 단위로 올림됩니다. 증설은 되돌릴 수 없으며 12시간에 한 번만 가능합니다.",
+      "사용량이 90%에 도달하면 스토리지가 50% 늘어나며 5 GB 단위로 올림됩니다. 증설은 되돌릴 수 없으며 6시간에 한 번만 가능합니다.",
     description: "Accessible explanation of Postgres disk autoscaling",
   },
   "databases.diskAutoscalingCurrentSize": {

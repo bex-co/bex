@@ -434,17 +434,28 @@ func TestRoomAgainEndsTheRecord(t *testing.T) {
 	}
 }
 
+// A full database grows instead of being suspended, once 6 hours have passed
+// since its last increase of either kind (w6/202).
 func TestAFullDatabaseThatCanGrowGrowsInstead(t *testing.T) {
-	db := runningDatabase("basic-256mb", 10)
-	db.Spec.DiskAutoscaling = true
-	f := newStorageFullFixture(t, db)
-	f.usage = fullUsage(10)
-	got := f.apply(0)
-	if got.Spec.StorageGB != 15 || got.Spec.Suspended {
-		t.Fatalf("storage=%d suspended=%v, want the database grown to 15 GB", got.Spec.StorageGB, got.Spec.Suspended)
-	}
-	if left := storageFullRecord(got); len(left) != 0 {
-		t.Fatalf("a growing database started a full record: %v", left)
+	for name, annotations := range map[string]map[string]string{
+		"no increase yet":                 nil,
+		"6 hours after an autoscale":      {annotDiskAutoscaleAt: "2026-11-30T06:00:00Z"},
+		"6 hours after a manual increase": {appv1alpha1.AnnotationStorageIncreasedAt: "2026-11-30T06:00:00Z"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := runningDatabase("basic-256mb", 10)
+			db.Spec.DiskAutoscaling = true
+			db.Annotations = annotations
+			f := newStorageFullFixture(t, db)
+			f.usage = fullUsage(10)
+			got := f.apply(0)
+			if got.Spec.StorageGB != 15 || got.Spec.Suspended {
+				t.Fatalf("storage=%d suspended=%v, want the database grown to 15 GB", got.Spec.StorageGB, got.Spec.Suspended)
+			}
+			if left := storageFullRecord(got); len(left) != 0 {
+				t.Fatalf("a growing database started a full record: %v", left)
+			}
+		})
 	}
 }
 
@@ -458,6 +469,10 @@ func TestAFullDatabaseThatCannotGrowIsSuspended(t *testing.T) {
 		{"inside the autoscale wait", 15, func(db *appv1alpha1.Database) {
 			db.Spec.DiskAutoscaling = true
 			db.Annotations = map[string]string{annotDiskAutoscaleAt: "2026-11-30T11:00:00Z"}
+		}},
+		{"inside the wait after a manual increase", 15, func(db *appv1alpha1.Database) {
+			db.Spec.DiskAutoscaling = true
+			db.Annotations = map[string]string{appv1alpha1.AnnotationStorageIncreasedAt: "2026-11-30T11:00:00Z"}
 		}},
 		{"at the 16 TB cap", 16384, func(db *appv1alpha1.Database) { db.Spec.DiskAutoscaling = true }},
 	}

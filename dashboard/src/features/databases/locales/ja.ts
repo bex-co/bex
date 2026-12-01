@@ -674,7 +674,7 @@ const jaDatabases: Record<string, TranslationEntry> = {
   },
   "databases.diskAutoscalingHint": {
     message:
-      "使用率が 90% に達すると、ストレージが 50% 拡張されます（5 GB 単位で切り上げ）。増加は元に戻せず、12 時間に 1 回までです。",
+      "使用率が 90% に達すると、ストレージが 50% 拡張されます（5 GB 単位で切り上げ）。増加は元に戻せず、6 時間に 1 回までです。",
     description: "Accessible explanation of Postgres disk autoscaling",
   },
   "databases.diskAutoscalingCurrentSize": {

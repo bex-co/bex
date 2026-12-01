@@ -674,7 +674,7 @@ const ruDatabases: Record<string, TranslationEntry> = {
   },
   "databases.diskAutoscalingHint": {
     message:
-      "При заполнении на 90% хранилище увеличивается на 50% с округлением вверх до 5 ГБ. Увеличение необратимо и выполняется не чаще одного раза в 12 часов.",
+      "При заполнении на 90% хранилище увеличивается на 50% с округлением вверх до 5 ГБ. Увеличение необратимо и выполняется не чаще одного раза в 6 часов.",
     description: "Accessible explanation of Postgres disk autoscaling",
   },
   "databases.diskAutoscalingCurrentSize": {

@@ -528,17 +528,35 @@ func ApplicationSecretName(resourceID string) string { return resourceID + "-app
 func PoolerSecretName(resourceID string) string { return resourceID + "-pooler-app" }
 
 // Storage-increase stamps on a Database (RFC 3339, UTC). Render allows one
-// storage increase every 6 hours (w2/m317), so bex-api's manual-resize paths
-// read both and refuse a second increase too soon after either.
+// storage increase every 6 hours (w2/m317, w6/202), so bex-api's manual-resize
+// paths and the operator's disk autoscaler both wait StorageIncreaseWait after
+// the later of the two (LastStorageIncrease).
 const (
 	// AnnotationDiskAutoscaleAt is written by the operator when disk
-	// autoscaling grows the volume; it also gates the autoscaler's own
-	// 12-hour cooldown.
+	// autoscaling grows the volume.
 	AnnotationDiskAutoscaleAt = "app.bex.co/disk-autoscale-at"
 	// AnnotationStorageIncreasedAt is written by bex-api when it applies a
 	// manual storage increase (REST/GraphQL/MCP update or Blueprint sync).
 	AnnotationStorageIncreasedAt = "app.bex.co/storage-increased-at"
 )
+
+// StorageIncreaseWait is how long after a storage increase, manual or
+// autoscaled, the next one waits. Render: "After you increase a database's
+// storage, you can't increase it again for 6 hours"
+// (render.com/docs/postgresql-creating-connecting, read 2026-12-01).
+const StorageIncreaseWait = 6 * time.Hour
+
+// LastStorageIncrease is the later of the operator's autoscale stamp and
+// bex-api's manual-increase stamp, zero when neither is set or parses.
+func (d *Database) LastStorageIncrease() time.Time {
+	var last time.Time
+	for _, key := range []string{AnnotationDiskAutoscaleAt, AnnotationStorageIncreasedAt} {
+		if at, err := time.Parse(time.RFC3339, d.Annotations[key]); err == nil && at.After(last) {
+			last = at
+		}
+	}
+	return last
+}
 
 // A full database's record on a Database (w6/m730): Render suspends a
 // database that exceeds its storage limit, and suspends it again if its owner

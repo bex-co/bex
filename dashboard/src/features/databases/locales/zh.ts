@@ -656,7 +656,7 @@ const zhDatabases: Record<string, TranslationEntry> = {
   },
   "databases.diskAutoscalingHint": {
     message:
-      "使用率达到 90% 时，存储将增加 50% 并向上取整到 5 GB。扩容不可逆，且每 12 小时最多一次。",
+      "使用率达到 90% 时，存储将增加 50% 并向上取整到 5 GB。扩容不可逆，且每 6 小时最多一次。",
     description: "Accessible explanation of Postgres disk autoscaling",
   },
   "databases.diskAutoscalingCurrentSize": {

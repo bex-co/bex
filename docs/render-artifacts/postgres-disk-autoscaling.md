@@ -10,7 +10,7 @@ Captured 2026-07-15 from Render's public Postgres documentation and API field na
 | Step | Increase the current size by 50%. | Same documentation section. |
 | Rounding | Round the result up to the nearest 5 GB. Render's examples are 1→5 GB, 10→15 GB, and 25→40 GB. | Same documentation section. |
 | Cap | 16 TB (16,384 GB) through the normal product/API path. Larger volumes require contacting Render support. | [Adding storage](https://render.com/docs/postgresql-creating-connecting#adding-storage) |
-| Cooldown | No second storage increase for 12 hours after an increase. | Same adding-storage section. |
+| Wait | No second storage increase for 6 hours after an increase, manual or autoscaled. Re-read 2026-12-01: "After you increase a database's storage, you can't increase it again for 6 hours"; this capture read 12 hours on 2026-07-15 (w6/202). | Same adding-storage section. |
 | Shrink | Never. Storage increases are permanent. | Same adding-storage section. |
 | Write field | `enableDiskAutoscaling` on create and update input. | The documentation names the update field; Render's pinned OpenAPI names it on `postgresPOSTInput` and `postgresPATCHInput`. |
 | Read field | `diskAutoscalingEnabled` on the Postgres object. | Render's pinned OpenAPI `postgres` schema. |
@@ -29,7 +29,7 @@ At the cap the loop holds steady. Missing or invalid usage data also holds stead
 - The operator reads the existing `kubelet_volume_stats_used_bytes` and `kubelet_volume_stats_capacity_bytes` series from Prometheus. This works with or without `BEX_CP_DB_URI`: Prometheus is cluster telemetry, not the optional control-plane store. For an HA database, the fullest CNPG instance PVC drives the decision because every replica has its own full copy.
 - Each automatic resize emits a Kubernetes `Normal` Event with reason `DiskAutoscaled` and appends a bounded entry to `Database.status.diskResizeHistory`. Render does not publish a notification contract; bex deliberately supplies an auditable operator/status trail instead of resizing silently.
 - A Ready database whose sample fails three consecutive times emits one Kubernetes `Warning` Event with reason `DiskAutoscalingSampleUnavailable`. The annotation-backed counter survives manager restarts, resets after a successful sample, and ignores the expected no-PVC window before the database first becomes Ready.
-- The last resize timestamp is persisted with the resize intent, so a stale kubelet sample or slow CNPG PVC expansion cannot cause another growth during the 12-hour cooldown.
+- The last resize timestamp is persisted with the resize intent, so a stale kubelet sample or slow CNPG PVC expansion cannot cause another growth during the 6-hour wait. The wait runs from the later of that stamp and bex-api's manual-increase stamp (w6/202).
 - CNPG remains the executor: the operator changes `Database.spec.storageGB`, projects the larger `Cluster.spec.storage.size`, and CNPG expands the PVC.
 
 ## Live mock-cluster verification

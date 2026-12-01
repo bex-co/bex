@@ -1600,11 +1600,9 @@ func DatabaseStorageHighWater(d *appv1alpha1.Database) int32 {
 // Render's storage contract (w2/m317, render.com/docs/postgresql-creating-connecting):
 // a new database takes "1 GB or any multiple of 5 GB", an increase is "any
 // multiple of 5 GB greater than the current storage capacity", and "after you
-// increase a database's storage, you can't increase it again for 6 hours".
-const (
-	storageStepGB       = 5
-	storageIncreaseWait = 6 * time.Hour
-)
+// increase a database's storage, you can't increase it again for 6 hours"
+// (appv1alpha1.StorageIncreaseWait, which disk autoscaling waits too).
+const storageStepGB = 5
 
 func storageStepError(message string, requested int32) error {
 	return core.NewBadRequestError("POSTGRES_STORAGE_STEP_INVALID", message,
@@ -1646,30 +1644,18 @@ func validateDatabaseStorageResize(d *appv1alpha1.Database, requested *int32) er
 	return nil
 }
 
-// lastStorageIncrease is the later of the operator's autoscale stamp and
-// bex-api's manual-increase stamp (zero when neither is set or parses).
-func lastStorageIncrease(d *appv1alpha1.Database) time.Time {
-	var last time.Time
-	for _, key := range []string{appv1alpha1.AnnotationDiskAutoscaleAt, appv1alpha1.AnnotationStorageIncreasedAt} {
-		if at, err := time.Parse(time.RFC3339, d.Annotations[key]); err == nil && at.After(last) {
-			last = at
-		}
-	}
-	return last
-}
-
-// CheckStorageIncreaseWait refuses an increase within storageIncreaseWait of
+// CheckStorageIncreaseWait refuses an increase within StorageIncreaseWait of
 // the database's last storage increase, manual or autoscaled, naming when the
 // next one is allowed. Anything but an increase passes.
 func CheckStorageIncreaseWait(d *appv1alpha1.Database, requested int32, now time.Time) error {
 	if requested <= DatabaseStorageHighWater(d) {
 		return nil
 	}
-	last := lastStorageIncrease(d)
+	last := d.LastStorageIncrease()
 	if last.IsZero() {
 		return nil
 	}
-	next := last.Add(storageIncreaseWait)
+	next := last.Add(appv1alpha1.StorageIncreaseWait)
 	if !now.Before(next) {
 		return nil
 	}

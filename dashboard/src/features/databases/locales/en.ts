@@ -675,7 +675,7 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.diskAutoscalingHint": {
     message:
-      "At 90% full, storage grows by 50%, rounded up to 5 GB. Increases are permanent and limited to once every 12 hours.",
+      "At 90% full, storage grows by 50%, rounded up to 5 GB. Increases are permanent and limited to once every 6 hours.",
     description: "Accessible explanation of Postgres disk autoscaling",
   },
   "databases.diskAutoscalingCurrentSize": {

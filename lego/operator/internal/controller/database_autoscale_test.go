@@ -130,8 +130,9 @@ func TestDatabaseDiskAutoscaleDecision(t *testing.T) {
 		{name: "one GB grows to five", current: 1, used: 90, cap: 100, want: 5, wantResize: true},
 		{name: "cap bounded", current: 12000, used: 90, cap: 100, want: 16384, wantResize: true},
 		{name: "at cap", current: 16384, used: 99, cap: 100, want: 16384},
-		{name: "cooldown", current: 10, used: 99, cap: 100, last: now.Add(-time.Hour), want: 10},
-		{name: "cooldown elapsed", current: 10, used: 99, cap: 100, last: now.Add(-12 * time.Hour), want: 15, wantResize: true},
+		{name: "an hour after an increase", current: 10, used: 99, cap: 100, last: now.Add(-time.Hour), want: 10},
+		{name: "5h59m after an increase", current: 10, used: 99, cap: 100, last: now.Add(-(5*time.Hour + 59*time.Minute)), want: 10},
+		{name: "6 hours after an increase", current: 10, used: 99, cap: 100, last: now.Add(-6 * time.Hour), want: 15, wantResize: true},
 		{name: "missing capacity", current: 10, used: 99, cap: 0, want: 10},
 	}
 	for _, tt := range tests {
@@ -323,8 +324,8 @@ func TestApplyDatabaseDiskAutoscalingPersistsOneResizeEventAndStatus(t *testing.
 		t.Fatal("expected DiskAutoscaled event")
 	}
 
-	// The kubelet sample is intentionally still high. The persisted 12-hour
-	// cooldown must prevent a second bump and a duplicate event.
+	// The kubelet sample is intentionally still high. The persisted 6-hour
+	// wait must prevent a second bump and a duplicate event.
 	now = now.Add(time.Minute)
 	if _, err := r.applyDiskUsage(context.Background(), &current); err != nil {
 		t.Fatal(err)
@@ -339,6 +340,45 @@ func TestApplyDatabaseDiskAutoscalingPersistsOneResizeEventAndStatus(t *testing.
 	case event := <-recorder.Events:
 		t.Fatalf("unexpected second event: %q", event)
 	default:
+	}
+}
+
+// Disk autoscaling waits Render's 6 hours after the database's last storage
+// increase, whichever path made it (w6/202): its own autoscale, or a manual
+// increase bex-api applied, the later of the two.
+func TestDiskAutoscalingWaitsSixHoursAfterAnyIncrease(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) // the fixture's start
+	ago := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339) }
+	const autoscaled, manual = appv1alpha1.AnnotationDiskAutoscaleAt, appv1alpha1.AnnotationStorageIncreasedAt
+	almost := 5*time.Hour + 59*time.Minute
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		wantGB      int32
+	}{
+		{"no increase yet", nil, 15},
+		{"5h59m after an autoscale", map[string]string{autoscaled: ago(almost)}, 10},
+		{"6 hours after an autoscale", map[string]string{autoscaled: ago(6 * time.Hour)}, 15},
+		{"5h59m after a manual increase", map[string]string{manual: ago(almost)}, 10},
+		{"6 hours after a manual increase", map[string]string{manual: ago(6 * time.Hour)}, 15},
+		{"a manual increase after an older autoscale", map[string]string{autoscaled: ago(7 * time.Hour), manual: ago(time.Hour)}, 10},
+		{"an autoscale after an older manual increase", map[string]string{autoscaled: ago(time.Hour), manual: ago(7 * time.Hour)}, 10},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := runningDatabase("basic-256mb", 10)
+			db.Spec.DiskAutoscaling = true
+			db.Annotations = tt.annotations
+			f := newStorageFullFixture(t, db)
+			f.usage = DatabaseDiskUsage{PVC: "dpg-full-1", UsedBytes: 95, CapacityBytes: 100}
+			got := f.apply(0)
+			if got.Spec.StorageGB != tt.wantGB {
+				t.Fatalf("storageGB = %d, want %d", got.Spec.StorageGB, tt.wantGB)
+			}
+			if grew := got.Annotations[autoscaled] == now.Format(time.RFC3339); grew != (tt.wantGB > 10) {
+				t.Fatalf("autoscale stamp = %q, want stamped only by a growth", got.Annotations[autoscaled])
+			}
+		})
 	}
 }
 
