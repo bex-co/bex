@@ -1,0 +1,46 @@
+# w6 · m729 — A 1 GB or 5 GB Postgres holds no more than its storage size, as on Render
+
+**Worker:** worker6 **Goal:** a managed Postgres's filesystem is the storage size it was sold (`diskSizeGB`), not the Hetzner volume under it, so a Free 1 GB database fills at 1 GB and a 5 GB one at 5 GB, and disk autoscaling and the storage reads measure against that size. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| t001 | [Record Render's rule and amend ADR009 and ADR082](t001.md) | 30m | — |
+| t002 | [New Postgres volumes get the bounded class and their filesystem size](t002.md) | 1h30m | t001 |
+| t003 | [A storage increase raises the bound first; autoscaling measures the database's size](t003.md) | 45m | t002 |
+| t004 | [Existing Postgres volumes ride w4/m714 t005 onto the bounded class](t004.md) | 30m | t002 |
+| t005 | [Production check in a disposable QA workspace](t005.md) | 45m | t003, t004 |
+| t006 | [Render parity](t006.md) | 30m | t005 |
+| t007 | [Simplify](t007.md) | 20m | t006 |
+| t008 | [Test coverage](t008.md) | 45m | t006 |
+| t009 | [Closeout](t009.md) | 10m | t007, t008 |
+
+## Definition of done
+
+- On production, in a disposable QA workspace (dev-N cannot show it: the datastore class is unset there and aliases onto `local-path`):
+  - a new Free (1 GB) and a new paid 5 GB Postgres read about 1 GB and 5 GB in `df -kP` on the data directory, not ~10 GB;
+  - a write past the size fails with `No space left on device`;
+  - a storage increase from 5 to 10 GB grows the filesystem online to ~10 GB;
+  - with disk autoscaling on, a 5 GB database grows when it is 90% full of 5 GB, not of the volume.
+- A new HA standby, replacement instance or read replica of such a database gets the same bound.
+- ADR009 and ADR082 say Postgres uses the bounded class; ADR082's "Datastores keep this whole-volume class" is gone; ADR018's storage row records the behavior and the pre-pin residual.
+- `w4/blocked/m714`'s t005 moves each pre-pin Postgres volume onto the bounded class, so no database needs a second switchover.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm one aspect of render parity for w6` 2026-11-30 (Managed Postgres storage and recovery, read at `767930bf76`, re-verified at `18692bcc19`), item 1, filed by `/pmx them all to w6`.
+- **Render** ([free](https://render.com/docs/free), [postgresql-creating-connecting](https://render.com/docs/postgresql-creating-connecting), read 2026-11-30): "Free Render Postgres databases have a fixed storage capacity of 1 GB"; "You can specify 1 GB or any multiple of 5 GB"; "If your database exceeds its storage limit, it becomes unhealthy"; "Render detects when your database is 90% full and permanently increases its storage by 50%".
+- **bex today:**
+  - `cnpgClusterSpec` (`lego/operator/internal/controller/database_controller.go`, ~line 546) asks for `<storageGB>Gi` on the datastore class, which production sets to the whole-volume `hcloud-volumes-luks` (`lego/operator/config/prod/kustomization.yaml:151`). Hetzner's smallest volume is 10 GB, so a 1 GB or 5 GB database's filesystem is ~10 GB. [ADR082](../../../docs/ADR082-persistent-disks.md) line 195 says so.
+  - Disk autoscaling divides used bytes by the volume's capacity (`database_autoscale.go:72-77`), so a 5 GB database grows at ~9 GB used.
+  - The dashboard's almost-full warning divides by the logical size (`lego/backend/internal/postgres/storage_usage.go:100`), so a small database can read more than 100% used while autoscaling has not acted.
+  - Nothing else bounds a database's size.
+- **The mechanism exists:** service disks run on `hcloud-volumes-luks-bounded` (w8/m144): the bex hcloud-CSI derivative bounds ext4 at the `filesystemSizeBytes` in the claim's `<pvc>-luks` Secret (`disk.go:384`), grown online on production in ~4 s (ADR082, w6/m557 t003). The datastore Secret (`volume_key.go:82`) carries no size. w8/m144 stays blocked on disk lifecycle evidence, not on the CSI mechanism.
+- **Recommendations, not user decisions** (ADR008 Render parity first):
+  - Key Value keeps the whole-volume class: Render sells Key Value by memory, so nothing customer-facing changes.
+  - Existing databases move only through [w4/m714](../../w4/blocked/m714/README.md) t005's switchover, which still waits for the user's sign-off on the migration downtime. Until then a database created before this ships keeps its ~10 GB filesystem, and ADR018 records that residual.
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); ADR009's plan and storage model; ADR030 bills storage at the requested size.
+- **Expected outcome:** a Free database stops holding ten times Render's 1 GB, and storage reads, the almost-full warning and autoscaling agree on one size.
+- **Why now:** m714 t005 will move every pre-pin Postgres volume through a switchover once the user signs off. If this lands first, the same switchover moves them onto the bounded class; afterwards each database would need a second one. w6/m730 needs the database's own size as its threshold.
+- **Render parity:** included — storage size and usage are tenant-visible on REST, GraphQL and MCP (`diskSizeGB`, the Disk metrics) and in the dashboard (Disk chart, almost-full warning).

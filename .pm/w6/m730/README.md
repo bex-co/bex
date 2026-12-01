@@ -1,0 +1,40 @@
+# w6 · m730 — A Postgres that fills its storage is suspended, and suspended again if resumed without more storage, as on Render
+
+**Worker:** worker6 **Goal:** a database whose storage is full is suspended by bex and reads why on every surface; it can be resumed, is suspended again if its storage is not increased in time, and stays healthy once storage is added, as Render does. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| t001 | [Record Render's rule, the recommended suspender, threshold and grace window](t001.md) | 30m | — |
+| t002 | [The operator suspends a Postgres whose storage is full](t002.md) | 1h30m | t001, w6/m729/t003 |
+| t003 | [Resume, re-suspend after the grace window, clear on more storage](t003.md) | 1h | t002 |
+| t004 | [REST, GraphQL, MCP and the dashboard read the suspension](t004.md) | 1h30m | t003 |
+| t005 | [Production check in a disposable QA workspace](t005.md) | 45m | t004 |
+| t006 | [Render parity](t006.md) | 30m | t005 |
+| t007 | [Simplify](t007.md) | 20m | t006 |
+| t008 | [Test coverage](t008.md) | 45m | t006 |
+| t009 | [Closeout](t009.md) | 10m | t007, t008 |
+
+## Definition of done
+
+- On production, in a disposable QA workspace, a 1 GB Postgres with disk autoscaling off, filled to its size:
+  - reads `status: suspended`, `suspended: suspended`, t001's suspender and a full-storage reason on REST `GET /v1/postgres/{id}`, GraphQL `database` and MCP `get_postgres`;
+  - shows Render's explanation on the dashboard's Info page, with Resume Database and a link to increase storage;
+  - after Resume, reads `available`, and without a storage increase is suspended again after the grace window;
+  - after Resume and an increase to 5 GB, stays `available`.
+- With disk autoscaling on, a database below the 16 TB cap and outside the 6-hour wait grows instead of being suspended.
+- ADR009 and ADR018 record the behavior, with the suspender, threshold and grace window marked as recommendations.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm one aspect of render parity for w6` 2026-11-30 (Managed Postgres storage and recovery, read at `767930bf76`, re-verified at `18692bcc19`), item 2, filed by `/pmx them all to w6`.
+- **Render** ([postgresql-creating-connecting](https://render.com/docs/postgresql-creating-connecting), read 2026-11-30): "If your database exceeds its storage limit, it becomes unhealthy." "Render automatically suspends the database to prevent data loss or other unexpected behavior." "If you wait too long after resuming, Render will suspend your database again." Resume is the Info page's Resume Database.
+- **bex today:** no code in `lego/` handles a full Postgres. Disk autoscaling acts only when enabled (`database_autoscale.go:171`), and `dbStatus` (`lego/backend/internal/postgres/service.go:577-597`) has no full-storage case. A full PostgreSQL PANICs on a WAL write and CloudNativePG restarts it, so the database likely cycles between `config_restart` and `available` (unreproduced).
+- **Precedent:** the free-expiry sweeper and the billing enforcer suspend with an annotation marker and report the suspender and reason (`service.go:646-665`).
+- **Recommendations, not user decisions** (ADR008 Render parity first): suspender `admin`, because Render's pinned `suspenderType` names no storage value and the suspension is Render's, not the owner's or billing's; a 30-minute re-suspend window, because Render says only "if you wait too long"; the threshold t001 picks. The user may replace any of them.
+- **Depends on w6/m729:** the threshold is the database's own size only once its filesystem is bounded.
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); ADR009's lifecycle states.
+- **Expected outcome:** a full database stops in a named, recoverable state instead of crash-looping, and the owner sees why and what to do.
+- **Why now:** once w6/m729 bounds small databases at their size, a Free database fills at 1 GB, so this state becomes reachable on every Free database.
+- **Render parity:** included — `status`, `suspended` and `suspenders` on REST, GraphQL and MCP, and the dashboard's Info page.
