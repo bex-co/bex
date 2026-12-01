@@ -286,20 +286,24 @@ func (r *blueprintActionResolver) ResolveBlueprintResource(ctx context.Context, 
 	}
 }
 
-// checkBlueprintServicePlanGates runs the deterministic paid-tier admission
-// the service write path runs on every create and update: the Scale-workspace
-// inbound-rules gate, then the Pro-workspace autoscaling gate
-// (validateBlueprintService and applyStackService run the same two calls on
-// the same spec). Both degrade open where no workspace plan applies, exactly
-// as the write path does, so the verdicts agree there too. current is the
-// existing App, nil on create: a re-sent rule or an unchanged policy stays
-// allowed on any plan.
+// checkBlueprintServicePlanGates runs the plan admission a Blueprint's service
+// write meets on every create and update, in the plan, validate
+// (validateBlueprintService) and the apply (applyStackService) alike: the
+// Scale-workspace inbound-rules gate, the Pro-workspace autoscaling gate, and
+// the Free instance hours a new Free web service needs (w4/m725). Each
+// degrades open where its input is missing, exactly as the write path does,
+// so the verdicts agree there too. current is the existing App, nil on
+// create: a re-sent rule, an unchanged policy or a service already on Free
+// stays allowed.
 func (s *Service) checkBlueprintServicePlanGates(ctx context.Context, want appv1alpha1.AppSpec, current *appv1alpha1.App) error {
 	tenantID := s.resolveTenantID(ctx)
 	if err := s.requireServiceInboundRules(ctx, tenantID, want, current); err != nil {
 		return err
 	}
-	return s.requireAutoscalingPlan(ctx, tenantID, want.Autoscaling, current, "scaling")
+	if err := s.requireAutoscalingPlan(ctx, tenantID, want.Autoscaling, current, "scaling"); err != nil {
+		return err
+	}
+	return s.requireFreeHoursLeft(ctx, tenantID, want, current)
 }
 
 func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, resource BlueprintResourceIR, current BlueprintCurrentResource, exists bool) (BlueprintPlanAction, error) {

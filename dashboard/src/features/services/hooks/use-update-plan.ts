@@ -3,7 +3,10 @@ import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
 import { UpdateServicePlanDocument } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  isFreeInstanceHoursExhausted,
+  mutationErrorMessage,
+} from "@/common/lib/graphql-error";
 import { usePaymentRequiredGate } from "@/features/usage/context/payment-required-context";
 import { isPaymentOnboardingCancelled } from "@/features/usage/context/payment-required-error";
 
@@ -56,9 +59,13 @@ export function useUpdatePlan(): UseUpdatePlanResult {
         };
       } catch (error) {
         if (isPaymentOnboardingCancelled(error)) return { ok: false };
+        // A move onto Free with the month's Free instance hours spent reads
+        // as the create page's refusal, Render's sentence (w4/m725).
         return {
           ok: false,
-          error: mutationErrorMessage(error, t("services.planPickerError")),
+          error: isFreeInstanceHoursExhausted(error)
+            ? t("services.freeInstanceHoursExhausted")
+            : mutationErrorMessage(error, t("services.planPickerError")),
         };
       } finally {
         setBusy(false);

@@ -36,10 +36,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// DefaultBudgetHours is Render's allowance per workspace per month
-// (render.com/docs/free).
-const DefaultBudgetHours = 750
-
 // warnFraction is the share of the budget at which the warning email goes out.
 const warnFraction = 0.8
 
@@ -80,7 +76,7 @@ func (w *Sweeper) budgetHours() float64 {
 	if w.BudgetHours > 0 {
 		return w.BudgetHours
 	}
-	return DefaultBudgetHours
+	return apps.DefaultFreeHoursBudget
 }
 
 // Run sweeps until ctx is canceled. A nil sweeper or unwired Service is a no-op.
@@ -113,7 +109,8 @@ func (w *Sweeper) SweepOnce(ctx context.Context) error {
 	for workspaceID, seconds := range totals {
 		used := float64(seconds) / 3600
 		switch {
-		case float64(seconds) >= budgetSeconds:
+		// The predicate a Free web service create asks too (w4/m725).
+		case apps.FreeHoursSpent(seconds, budget):
 			exhausted[workspaceID] = true
 			// Skip the warning a later sweep would otherwise still owe.
 			if _, err := w.Store.ClaimFreeHoursNotice(ctx, workspaceID, monthStart, StageWarned); err != nil {

@@ -4,6 +4,7 @@ import {
   it,
   expect,
   vi,
+  afterEach,
   beforeAll,
   beforeEach,
   onTestFinished,
@@ -12,7 +13,8 @@ import { within, act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
-import i18n from "@/i18n/init";
+import i18n, { switchLanguage } from "@/i18n/init";
+import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import {
   HeadContent,
   Outlet,
@@ -95,8 +97,13 @@ vi.mock("@/features/services/hooks/use-repo-runtime-detection", () => ({
 
 const create = vi.fn();
 const clearNameConflict = vi.fn();
-const createServiceState: { capLimit: string | null; nameConflict: boolean } = {
+const createServiceState: {
+  capLimit: string | null;
+  freeHoursExhausted: boolean;
+  nameConflict: boolean;
+} = {
   capLimit: null,
+  freeHoursExhausted: false,
   nameConflict: false,
 };
 vi.mock("@/features/services/hooks/use-create-service", () => ({
@@ -104,6 +111,7 @@ vi.mock("@/features/services/hooks/use-create-service", () => ({
     create,
     busy: false,
     capLimit: createServiceState.capLimit,
+    freeHoursExhausted: createServiceState.freeHoursExhausted,
     nameConflict: createServiceState.nameConflict,
     clearNameConflict,
     imageRefusal: null,
@@ -468,6 +476,7 @@ beforeEach(() => {
   });
   clearNameConflict.mockReset();
   createServiceState.capLimit = null;
+  createServiceState.freeHoursExhausted = false;
   createServiceState.nameConflict = false;
   nameAvailabilityState.taken = false;
   nameAvailabilityState.suggestion = null;
@@ -834,6 +843,45 @@ describe("NewServicePage", () => {
         await screen.findByRole("button", { name: /acme-corp\/web-frontend/ }),
       );
       expect(screen.getByText("Name is already in use")).toBeInTheDocument();
+    });
+  });
+
+  // Render's create page answers spent Free instance hours with its own
+  // form-level sentence, never the server's text or a toast (w4/m725).
+  describe("spent Free instance hours", () => {
+    afterEach(async () => {
+      await act(() => i18n.changeLanguage("en"));
+    });
+
+    it("shows Render's sentence at the form root", async () => {
+      createServiceState.freeHoursExhausted = true;
+      const user = userEvent.setup();
+      renderPage();
+      await pickRepo(user);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "You have reached your free instance usage limit for this month. Please select a paid compute plan to continue.",
+      );
+    });
+
+    it.each(SUPPORTED_LANGUAGES.filter((language) => language !== "en"))(
+      "words it in the dashboard's language (%s)",
+      async (language) => {
+        await act(() => switchLanguage(language));
+        const sentence = i18n.t("services.freeInstanceHoursExhausted");
+        expect(sentence).not.toMatch(/free instance usage limit/);
+        createServiceState.freeHoursExhausted = true;
+        const user = userEvent.setup();
+        renderPage();
+        await pickRepo(user);
+        expect(screen.getByRole("alert")).toHaveTextContent(sentence);
+      },
+    );
+
+    it("shows nothing for another refusal", async () => {
+      const user = userEvent.setup();
+      renderPage();
+      await pickRepo(user);
+      expect(screen.queryByRole("alert")).toBeNull();
     });
   });
 

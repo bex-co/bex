@@ -17,6 +17,9 @@ limitations under the License.
 package api
 
 import (
+	"context"
+	"time"
+
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/bandwidth"
 	"github.com/bex-co/bex/lego/backend/internal/buildminutes"
@@ -38,6 +41,21 @@ func newFreeHours(appsSvc *apps.Service, d Deps, notificationsSvc *notifications
 		Notifier:    notifications.FreeHoursNotifier{Service: notificationsSvc},
 		BudgetHours: d.FreeInstanceHours,
 	}
+}
+
+// wireFreeHoursGate has a write that starts a Free web service refused once
+// the workspace's Free instance hours are spent (w4/m725), read from the meter
+// and against the budget the sweeper uses. Without an intent store that can
+// account the meter, as without the sweeper, nothing is refused.
+func wireFreeHoursGate(appsSvc *apps.Service, d Deps) {
+	meter, ok := d.Store.(interface {
+		FreeInstanceSecondsOf(ctx context.Context, workspaceID string, monthStart, now time.Time) (int64, error)
+	})
+	if !ok {
+		return
+	}
+	appsSvc.FreeInstanceSeconds = meter.FreeInstanceSecondsOf
+	appsSvc.FreeInstanceHours = d.FreeInstanceHours
 }
 
 // newBuildMinutes wires the monthly build-minutes sweeper (w6/m308): with Stripe

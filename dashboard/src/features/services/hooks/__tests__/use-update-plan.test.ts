@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 
 const mockUseMutation = vi.fn();
 vi.mock("@apollo/client/react", () => ({
@@ -85,6 +86,31 @@ describe("useUpdatePlan", () => {
     });
     expect(toastError).not.toHaveBeenCalled();
     expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("words a move onto Free with the Free instance hours spent as Render's sentence (w4/m725)", async () => {
+    const mutate = vi
+      .fn()
+      .mockRejectedValue(
+        codedGraphQLError(
+          "FREE_INSTANCE_HOURS_EXHAUSTED",
+          { month: "2026-11" },
+          "free tier usage quota has been exhausted: this workspace has used its Free instance hours for this month; select a paid compute plan to continue",
+        ),
+      );
+    mockUseMutation.mockReturnValue([mutate]);
+
+    const { result } = renderHook(() => useUpdatePlan());
+    let outcome: UpdatePlanOutcome | undefined;
+    await act(async () => {
+      outcome = await result.current.updatePlan("app", "free", "Free");
+    });
+
+    expect(outcome).toEqual({
+      ok: false,
+      error:
+        "You have reached your free instance usage limit for this month. Please select a paid compute plan to continue.",
+    });
   });
 
   it("tracks busy only for the duration of the in-flight mutation", async () => {

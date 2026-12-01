@@ -5935,6 +5935,12 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "プランをアップグレード",
     description: "Upgrade CTA button inside the cap-limit Alert (w7/m9)",
   },
+  "services.freeInstanceHoursExhausted": {
+    message:
+      "今月の無料インスタンスの利用上限に達しました。続行するには有料のコンピュートプランを選択してください。",
+    description:
+      "Create page's form-level error, and the plan review's error on a move to Free, when the workspace's Free instance hours for the month are spent (FREE_INSTANCE_HOURS_EXHAUSTED), Render's own sentence (w4/m725)",
+  },
   "services.networkingTitle": {
     message: "ネットワーク",
     description: "Settings Networking card title (w7/m32)",

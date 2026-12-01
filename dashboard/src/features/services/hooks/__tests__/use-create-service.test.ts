@@ -301,3 +301,50 @@ describe("useCreateService at the workspace cap", () => {
     expect(toastError).toHaveBeenCalledTimes(1);
   });
 });
+
+// Spent Free instance hours are recognized by their code,
+// FREE_INSTANCE_HOURS_EXHAUSTED, and become the create form's own error, as on
+// Render, never a toast (w4/m725).
+describe("useCreateService with the Free instance hours spent", () => {
+  const exhausted =
+    "free tier usage quota has been exhausted: this workspace has used its Free instance hours for this month; select a paid compute plan to continue";
+
+  it("flags the form instead of toasting, and clears on the next attempt", async () => {
+    const mutate = vi
+      .fn()
+      .mockRejectedValueOnce(
+        codedGraphQLError(
+          "FREE_INSTANCE_HOURS_EXHAUSTED",
+          { month: "2026-11" },
+          exhausted,
+        ),
+      )
+      .mockResolvedValueOnce({ data: { createService: { id: "srv-paid" } } });
+    mockUseMutation.mockReturnValue([mutate, { loading: false }]);
+    const { result } = renderHook(() => useCreateService());
+    await act(async () => {
+      await result.current.create({ name: "web", plan: "free" });
+    });
+    expect(result.current.freeHoursExhausted).toBe(true);
+    expect(result.current.capLimit).toBeNull();
+    expect(toastError).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.create({ name: "web", plan: "starter" });
+    });
+    expect(result.current.freeHoursExhausted).toBe(false);
+  });
+
+  it("does not read it from the wording alone", async () => {
+    mockUseMutation.mockReturnValue([
+      vi.fn().mockRejectedValue(uncodedGraphQLError(exhausted)),
+      { loading: false },
+    ]);
+    const { result } = renderHook(() => useCreateService());
+    await act(async () => {
+      await result.current.create({ name: "web", plan: "free" });
+    });
+    expect(result.current.freeHoursExhausted).toBe(false);
+    expect(toastError).toHaveBeenCalledTimes(1);
+  });
+});

@@ -57,9 +57,10 @@ func (b *Base) PreviewOf(ctx context.Context, labels map[string]string, relation
 	return context.WithValue(ctx, dryRunKey{}, mayPerform)
 }
 
-// billingHiddenFromPreview reports a dry-run by a caller who may not perform
-// the real verb (PreviewOf).
-func billingHiddenFromPreview(ctx context.Context) bool {
+// BillingHiddenFromPreview reports a dry-run by a caller who may not perform
+// the real verb (PreviewOf): every billing gate passes it, as does a refusal
+// that reads the workspace's metered usage.
+func BillingHiddenFromPreview(ctx context.Context) bool {
 	mayPerform, dryRun := ctx.Value(dryRunKey{}).(func() bool)
 	return dryRun && !mayPerform()
 }

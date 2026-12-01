@@ -5897,6 +5897,12 @@ const koServices: Record<string, TranslationEntry> = {
     message: "요금제 업그레이드",
     description: "Upgrade CTA button inside the cap-limit Alert (w7/m9)",
   },
+  "services.freeInstanceHoursExhausted": {
+    message:
+      "이번 달 무료 인스턴스 사용 한도에 도달했습니다. 계속하려면 유료 컴퓨팅 플랜을 선택하세요.",
+    description:
+      "Create page's form-level error, and the plan review's error on a move to Free, when the workspace's Free instance hours for the month are spent (FREE_INSTANCE_HOURS_EXHAUSTED), Render's own sentence (w4/m725)",
+  },
   "services.networkingTitle": {
     message: "네트워킹",
     description: "Settings Networking card title (w7/m32)",

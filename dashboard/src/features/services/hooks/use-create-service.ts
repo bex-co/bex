@@ -5,6 +5,7 @@ import { CreateServiceDocument } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
+  isFreeInstanceHoursExhausted,
   isNameConflictError,
   mutationErrorMessage,
   workspaceCapMessage,
@@ -92,6 +93,13 @@ export interface UseCreateServiceResult {
    */
   capLimit: string | null;
   /**
+   * The workspace's Free instance hours for the month are spent, so a Free
+   * web service cannot be created (w4/m725). The create form shows Render's
+   * form-level sentence for it rather than a toast. False when the last
+   * attempt failed for another reason or hasn't failed.
+   */
+  freeHoursExhausted: boolean;
+  /**
    * The name was already in use in the target workspace (w4/m19) — the race
    * window between the debounced availability check and submit (someone else
    * claimed it in between, or the check hadn't settled yet). Shown inline,
@@ -124,6 +132,7 @@ export function useCreateService(): UseCreateServiceResult {
   const { currentWorkspaceId } = useWorkspace();
   const [mutate, { loading: busy }] = useMutation(CreateServiceDocument);
   const [capLimit, setCapLimit] = useState<string | null>(null);
+  const [freeHoursExhausted, setFreeHoursExhausted] = useState(false);
   const [nameConflict, setNameConflict] = useState(false);
   const [imageRefusal, setImageRefusal] = useState<string | null>(null);
   const paymentGate = usePaymentRequiredGate();
@@ -135,6 +144,7 @@ export function useCreateService(): UseCreateServiceResult {
         return null;
       }
       setCapLimit(null);
+      setFreeHoursExhausted(false);
       setNameConflict(false);
       setImageRefusal(null);
       try {
@@ -166,9 +176,13 @@ export function useCreateService(): UseCreateServiceResult {
         // text) — a raced duplicate the debounced check missed; same inline
         // treatment, not a toast. Any other refusal is toasted in the server's
         // own words, since only it says what to fix (w1/m145).
+        // Spent Free instance hours are Render's form-level error: "select
+        // a paid compute plan to continue" (w4/m725).
         const capMessage = workspaceCapMessage(err);
         if (capMessage !== null) {
           setCapLimit(capMessage);
+        } else if (isFreeInstanceHoursExhausted(err)) {
+          setFreeHoursExhausted(true);
         } else if (isNameConflictError(err)) {
           setNameConflict(true);
         } else if (
@@ -206,6 +220,7 @@ export function useCreateService(): UseCreateServiceResult {
     create,
     busy,
     capLimit,
+    freeHoursExhausted,
     nameConflict,
     clearNameConflict,
     imageRefusal,

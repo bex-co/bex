@@ -937,15 +937,7 @@ func (s *PGStore) CompactUsage(ctx context.Context, before time.Time) (UsageComp
 func (s *PGStore) FreeInstanceSecondsByWorkspace(ctx context.Context, monthStart, now time.Time) (map[string]int64, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT workspace_id, SUM(quantity)
-		FROM (
-			SELECT workspace_id, quantity FROM usage_hourly
-			WHERE kind IN ('instance_seconds', 'cron_instance_seconds') AND tier = 'free' AND resource_kind = 'service'
-			  AND window_start >= $1 AND window_start < $2
-			UNION ALL
-			SELECT workspace_id, quantity FROM usage_monthly
-			WHERE kind IN ('instance_seconds', 'cron_instance_seconds') AND tier = 'free' AND resource_kind = 'service'
-			  AND month = ($1::timestamptz AT TIME ZONE 'UTC')::date
-		) u
+		FROM (`+freeInstanceUsageRows+`) u
 		GROUP BY workspace_id`, monthStart, now)
 	if err != nil {
 		return nil, err
@@ -962,6 +954,30 @@ func (s *PGStore) FreeInstanceSecondsByWorkspace(ctx context.Context, monthStart
 	}
 	return out, rows.Err()
 }
+
+// FreeInstanceSecondsOf is FreeInstanceSecondsByWorkspace for one workspace:
+// what a Free web service create or plan change asks before it starts another
+// one (w4/m725), read through the workspace's own usage index.
+func (s *PGStore) FreeInstanceSecondsOf(ctx context.Context, workspaceID string, monthStart, now time.Time) (int64, error) {
+	var total int64
+	err := s.Pool.QueryRow(ctx, `
+		SELECT COALESCE(SUM(quantity), 0)::bigint
+		FROM (`+freeInstanceUsageRows+`) u
+		WHERE workspace_id = $3`, monthStart, now, workspaceID).Scan(&total)
+	return total, err
+}
+
+// freeInstanceUsageRows is every Free service run-time meter row of the month
+// [$1, $2) as (workspace_id, quantity), on the hourly leg and the compacted
+// monthly leg: the Free instance-hours budget's input.
+const freeInstanceUsageRows = `
+			SELECT workspace_id, quantity FROM usage_hourly
+			WHERE kind IN ('instance_seconds', 'cron_instance_seconds') AND tier = 'free' AND resource_kind = 'service'
+			  AND window_start >= $1 AND window_start < $2
+			UNION ALL
+			SELECT workspace_id, quantity FROM usage_monthly
+			WHERE kind IN ('instance_seconds', 'cron_instance_seconds') AND tier = 'free' AND resource_kind = 'service'
+			  AND month = ($1::timestamptz AT TIME ZONE 'UTC')::date`
 
 // MonthUsage is one workspace's month-to-date quantity of a metered kind and
 // whether it can buy more than its plan includes: a payment method, or comped

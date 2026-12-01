@@ -70,4 +70,14 @@ func TestFreeInstanceSecondsCountsCronAcrossCutoverPG(t *testing.T) {
 	if got[ws] != 14400 {
 		t.Fatalf("free seconds for %s = %v, want 14400 (3600 pre-cutover + 3600 post-cutover, hourly + monthly)", ws, got)
 	}
+
+	// The one-workspace read a Free web service create asks (w4/m725) counts
+	// exactly what the sweeper counts, and a workspace with no Free run time
+	// has spent nothing.
+	if one, err := s.FreeInstanceSecondsOf(ctx, ws, monthStart, now); err != nil || one != got[ws] {
+		t.Fatalf("FreeInstanceSecondsOf(%s) = %d, %v; want the sweeper's %d", ws, one, err, got[ws])
+	}
+	if none, err := s.FreeInstanceSecondsOf(ctx, "tea-no-free-hours", monthStart, now); err != nil || none != 0 {
+		t.Fatalf("FreeInstanceSecondsOf(a workspace with no Free run time) = %d, %v; want 0", none, err)
+	}
 }

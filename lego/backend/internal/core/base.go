@@ -697,7 +697,7 @@ func dedupDatastoreTwins[T any, PT interface {
 // workspace. Like every billing gate, it passes a dry-run by a caller who may
 // not perform the real verb (PreviewOf).
 func (b *Base) RequireBillingMutation(ctx context.Context, workspaceID string) error {
-	if b == nil || b.Billing == nil || workspaceID == "" || workspaceID == DefaultTenant || billingHiddenFromPreview(ctx) {
+	if b == nil || b.Billing == nil || workspaceID == "" || workspaceID == DefaultTenant || BillingHiddenFromPreview(ctx) {
 		return nil
 	}
 	err := b.Billing.CheckBillingMutationAllowed(ctx, workspaceID)
@@ -719,7 +719,7 @@ func (b *Base) RequireBillingMutation(ctx context.Context, workspaceID string) e
 // It passes a dry-run by a caller who may not perform the real verb
 // (PreviewOf).
 func (b *Base) RequirePaymentMethod(ctx context.Context, workspaceID string) error {
-	if b == nil || b.Payment == nil || billingHiddenFromPreview(ctx) {
+	if b == nil || b.Payment == nil || BillingHiddenFromPreview(ctx) {
 		return nil
 	}
 	return b.Payment.RequirePaymentMethod(ctx, workspaceID)

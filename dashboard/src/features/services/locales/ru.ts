@@ -5995,6 +5995,12 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Сменить тариф",
     description: "Upgrade CTA button inside the cap-limit Alert (w7/m9)",
   },
+  "services.freeInstanceHoursExhausted": {
+    message:
+      "Вы достигли лимита использования бесплатных инстансов в этом месяце. Выберите платный тариф вычислений, чтобы продолжить.",
+    description:
+      "Create page's form-level error, and the plan review's error on a move to Free, when the workspace's Free instance hours for the month are spent (FREE_INSTANCE_HOURS_EXHAUSTED), Render's own sentence (w4/m725)",
+  },
   "services.networkingTitle": {
     message: "Сеть",
     description: "Settings Networking card title (w7/m32)",

@@ -5773,6 +5773,11 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "升级套餐",
     description: "Upgrade CTA button inside the cap-limit Alert (w7/m9)",
   },
+  "services.freeInstanceHoursExhausted": {
+    message: "你已达到本月的免费实例用量上限。请选择付费计算套餐以继续。",
+    description:
+      "Create page's form-level error, and the plan review's error on a move to Free, when the workspace's Free instance hours for the month are spent (FREE_INSTANCE_HOURS_EXHAUSTED), Render's own sentence (w4/m725)",
+  },
   "services.networkingTitle": {
     message: "网络",
     description: "Settings Networking card title (w7/m32)",

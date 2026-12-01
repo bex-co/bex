@@ -122,6 +122,16 @@ export function freeInstanceMessage(err: unknown): string | null {
   );
 }
 
+/**
+ * True when bex-api refused a create or plan change because the workspace's
+ * Free instance hours for the month are spent (FREE_INSTANCE_HOURS_EXHAUSTED,
+ * w4/m725). Its message carries Render's server text, so callers word it with
+ * Render's own form sentence instead.
+ */
+export function isFreeInstanceHoursExhausted(err: unknown): boolean {
+  return hasGraphQLErrorCode(err, "FREE_INSTANCE_HOURS_EXHAUSTED");
+}
+
 /** True when any GraphQL error in Apollo's combined response has code. */
 export function hasGraphQLErrorCode(err: unknown, code: string): boolean {
   return graphQLErrorExtensions(err, code) !== null;

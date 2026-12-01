@@ -2286,10 +2286,7 @@ func (s *Service) validateBlueprintService(ctx context.Context, svc parsedServic
 	if err := s.validateNewSpecMaintenanceMode(ctx, svc.req.Name, desired); err != nil {
 		return fmt.Errorf("service %q: %w", svc.req.Name, err)
 	}
-	if err := s.requireServiceInboundRules(ctx, s.resolveTenantID(ctx), desired, appsByName[svc.req.Name]); err != nil {
-		return fmt.Errorf("service %q: %w", svc.req.Name, err)
-	}
-	if err := s.requireAutoscalingPlan(ctx, s.resolveTenantID(ctx), desired.Autoscaling, appsByName[svc.req.Name], "scaling"); err != nil {
+	if err := s.checkBlueprintServicePlanGates(ctx, desired, appsByName[svc.req.Name]); err != nil {
 		return fmt.Errorf("service %q: %w", svc.req.Name, err)
 	}
 	if err := s.previewBlueprintHosts(ctx, svc.req.Name, desired, appsByName[svc.req.Name]); err != nil {
@@ -4263,10 +4260,7 @@ func (s *Service) applyStackService(ctx context.Context, req CreateRequest, fiel
 			return AppView{}, nil, err
 		}
 	}
-	if err := s.requireServiceInboundRules(ctx, s.resolveTenantID(ctx), desired, existing); err != nil {
-		return AppView{}, nil, err
-	}
-	if err := s.requireAutoscalingPlan(ctx, s.resolveTenantID(ctx), desired.Autoscaling, existing, "scaling"); err != nil {
+	if err := s.checkBlueprintServicePlanGates(ctx, desired, existing); err != nil {
 		return AppView{}, nil, err
 	}
 	if existing == nil {

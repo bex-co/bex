@@ -5999,6 +5999,12 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Tarif upgraden",
     description: "Upgrade CTA button inside the cap-limit Alert (w7/m9)",
   },
+  "services.freeInstanceHoursExhausted": {
+    message:
+      "Sie haben Ihr Nutzungslimit für kostenlose Instanzen in diesem Monat erreicht. Bitte wählen Sie einen kostenpflichtigen Compute-Plan, um fortzufahren.",
+    description:
+      "Create page's form-level error, and the plan review's error on a move to Free, when the workspace's Free instance hours for the month are spent (FREE_INSTANCE_HOURS_EXHAUSTED), Render's own sentence (w4/m725)",
+  },
   "services.networkingTitle": {
     message: "Netzwerk",
     description: "Settings Networking card title (w7/m32)",

@@ -175,6 +175,14 @@ type Service struct {
 	Store IntentStore
 	// Placements reads committed membership; nil retains CR-only reads.
 	Placements PlacementReader
+	// FreeInstanceSeconds reads a workspace's Free service run-seconds in
+	// [monthStart, now), the meter the Free instance-hours sweeper reads
+	// (store.PGStore.FreeInstanceSecondsOf), and FreeInstanceHours is the
+	// monthly budget (BEX_FREE_INSTANCE_HOURS; non-positive means 750). A
+	// write that starts a Free web service is refused once the budget is
+	// spent (requireFreeHoursLeft, w4/m725). nil (store off) refuses none.
+	FreeInstanceSeconds func(ctx context.Context, workspaceID string, monthStart, now time.Time) (int64, error)
+	FreeInstanceHours   float64
 	// EventFacts persists closed, non-secret service activity that cannot be
 	// represented by an ordinary authorization audit row. nil in store-less mode.
 	EventFacts store.EventFactWriter
@@ -2579,9 +2587,13 @@ func (s *Service) create(ctx context.Context, req CreateRequest) (AppView, error
 	// env key, an inaccessible repository, a registry credential that cannot
 	// apply, and the custom-domain gate (reserved/dashboard host, caps, a host
 	// another service owns). Only the writes after the return are skipped.
-	// A build source runs no instance, so no plan is billed for it.
+	// A build source runs no instance, so no plan is billed for it, and it
+	// spends no Free instance hours.
 	if req.buildSource == nil {
 		if err := s.RequirePlanBilling(ctx, tenantID, desired.Tier); err != nil {
+			return AppView{}, err
+		}
+		if err := s.requireFreeHoursLeft(ctx, tenantID, desired, nil); err != nil {
 			return AppView{}, err
 		}
 	}

@@ -5917,6 +5917,12 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Upgrade plan",
     description: "Upgrade CTA button inside the cap-limit Alert (w7/m9)",
   },
+  "services.freeInstanceHoursExhausted": {
+    message:
+      "You have reached your free instance usage limit for this month. Please select a paid compute plan to continue.",
+    description:
+      "Create page's form-level error, and the plan review's error on a move to Free, when the workspace's Free instance hours for the month are spent (FREE_INSTANCE_HOURS_EXHAUSTED), Render's own sentence (w4/m725)",
+  },
   "services.networkingTitle": {
     message: "Networking",
     description: "Settings Networking card title (w7/m32)",

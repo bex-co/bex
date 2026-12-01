@@ -157,6 +157,7 @@ vi.mock("@/features/services/hooks/use-create-service", () => ({
     create,
     busy: false,
     capLimit: null,
+    freeHoursExhausted: false,
     nameConflict: false,
     clearNameConflict: vi.fn(),
     imageRefusal: null,

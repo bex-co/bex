@@ -31,8 +31,67 @@ import (
 func FreeHoursMonth(t time.Time) string { return t.UTC().Format("2006-01") }
 
 // FreeHoursErrorCode is the refusal for resuming a service the monthly Free
-// instance hours suspended.
+// instance hours suspended, and for starting a new Free web service once they
+// are spent (requireFreeHoursLeft).
 const FreeHoursErrorCode = "FREE_INSTANCE_HOURS_EXHAUSTED"
+
+// DefaultFreeHoursBudget is Render's monthly Free instance-hours allowance per
+// workspace (render.com/docs/free).
+const DefaultFreeHoursBudget = 750
+
+// FreeHoursSpent reports whether seconds of Free instance run time spend a
+// monthly budget of budgetHours (non-positive means DefaultFreeHoursBudget),
+// compared in the meter's unit as the sweeper compares it.
+func FreeHoursSpent(seconds int64, budgetHours float64) bool {
+	if budgetHours <= 0 {
+		budgetHours = DefaultFreeHoursBudget
+	}
+	return float64(seconds) >= budgetHours*time.Hour.Seconds()
+}
+
+// freeHoursExhaustedMessage carries the server text Render's create page
+// matches (/free tier usage quota has been exhausted/i) to show "You have
+// reached your free instance usage limit for this month. Please select a paid
+// compute plan to continue." (w4/m725).
+const freeHoursExhaustedMessage = "free tier usage quota has been exhausted: this workspace has used its Free instance hours for this month; select a paid compute plan to continue"
+
+// startsFreeWebService reports whether a write that leaves a service on next,
+// from current (nil on create), starts a Free web service: a web service on
+// the free plan that did not already run one. A static site runs no instance
+// and every other type is paid-only, so only web services spend Free instance
+// hours. A service already on Free, saved or running, starts nothing new, so
+// a Blueprint re-sync or a re-sent plan of one is left alone.
+func startsFreeWebService(next appv1alpha1.AppSpec, current *appv1alpha1.App) bool {
+	if core.PaidPlan(next.Tier) || (next.Type != "" && next.Type != appv1alpha1.TypeWebService) {
+		return false
+	}
+	return current == nil || (core.PaidPlan(current.Spec.Tier) && core.PaidPlan(current.RunningTier()))
+}
+
+// requireFreeHoursLeft refuses a write that starts a Free web service (a
+// create, a plan change to Free, a Blueprint that creates one or moves one
+// onto Free) while the workspace's Free instance hours for this UTC month are
+// spent, as Render's create refuses it, instead of creating a service that
+// builds and is suspended at the sweeper's next pass (w4/m725). It reads the
+// meter the sweeper reads, against the same budget. No reader (store off), no
+// workspace, or a dry-run by a caller who could not make the write and may
+// not see the workspace's usage (core.BillingHiddenFromPreview) refuses
+// nothing.
+func (s *Service) requireFreeHoursLeft(ctx context.Context, workspaceID string, next appv1alpha1.AppSpec, current *appv1alpha1.App) error {
+	if !startsFreeWebService(next, current) || s.FreeInstanceSeconds == nil || workspaceID == "" || core.BillingHiddenFromPreview(ctx) {
+		return nil
+	}
+	now := s.Now().UTC()
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	seconds, err := s.FreeInstanceSeconds(ctx, workspaceID, monthStart, now)
+	if err != nil {
+		return fmt.Errorf("free instance hours: %w", err)
+	}
+	if !FreeHoursSpent(seconds, s.FreeInstanceHours) {
+		return nil
+	}
+	return core.NewBadRequestError(FreeHoursErrorCode, freeHoursExhaustedMessage, map[string]any{"month": FreeHoursMonth(now)})
+}
 
 // The allowances a "billing" suspension can be for, in the words Render's
 // dashboard names its banners' suspensions with (`suspension_type`, w3/125):

@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { CRON_MINIMUM_USD } from "@/common/lib/cron-minimum";
 import { Loader2 } from "lucide-react";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame } from "@/common/components/page-frame";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
@@ -110,11 +111,19 @@ export function NewServicePage({
     create,
     busy: creating,
     capLimit,
+    freeHoursExhausted,
     nameConflict,
     clearNameConflict,
     imageRefusal,
     clearImageRefusal,
   } = useCreateService();
+  // The spent-Free-hours refusal answers the Deploy click at the foot of the
+  // form, so it is brought into view above the sticky action bar when it
+  // appears. Stable, so a re-render while it shows does not scroll again.
+  const scrollIntoViewOnMount = useCallback(
+    (el: HTMLDivElement | null) => el?.scrollIntoView?.({ block: "center" }),
+    [],
+  );
   const {
     form,
     set,
@@ -936,6 +945,13 @@ export function NewServicePage({
                   message={capLimit}
                   upgradeLabel={t("services.capLimitUpgrade")}
                 />
+              ) : null}
+              {freeHoursExhausted ? (
+                <Alert variant="destructive" ref={scrollIntoViewOnMount}>
+                  <AlertDescription>
+                    {t("services.freeInstanceHoursExhausted")}
+                  </AlertDescription>
+                </Alert>
               ) : null}
             </>
           ) : null}

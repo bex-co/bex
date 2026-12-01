@@ -545,7 +545,7 @@ func (s *Service) checkAutoscaling(ctx context.Context, a *appv1alpha1.App, req 
 // under enforcement cannot grow spend via autoscaling while a manual scale-up
 // is refused. The off and unchanged exemptions above return first, so a
 // dunning workspace can still shed spend and its unchanged syncs keep
-// applying; previews pass through billingHiddenFromPreview.
+// applying; previews pass through BillingHiddenFromPreview.
 func (s *Service) requireAutoscalingPlan(ctx context.Context, tenantID string, next *appv1alpha1.AutoscalingSpec, current *appv1alpha1.App, field string) error {
 	if !autoscalingOn(next) {
 		return nil
@@ -560,7 +560,8 @@ func (s *Service) requireAutoscalingPlan(ctx context.Context, tenantID string, n
 }
 
 // checkPlan resolves the requested Render plan to its tier and runs every
-// policy gate SetPlan owes — type, disk, billing, maintenance and downgrade.
+// policy gate SetPlan owes — type, disk, billing, Free instance hours,
+// maintenance and downgrade.
 // It returns the resolved tier so the setter writes exactly what was checked.
 func (s *Service) checkPlan(ctx context.Context, a *appv1alpha1.App, plan string) (string, error) {
 	t, ok := tiers.Compute.ByRenderPlan(plan)
@@ -581,6 +582,11 @@ func (s *Service) checkPlan(ctx context.Context, a *appv1alpha1.App, plan string
 		return "", err
 	}
 	if err := s.RequirePlanBilling(ctx, a.Labels[core.LabelTenant], tier); err != nil {
+		return "", err
+	}
+	next := a.Spec
+	next.Tier = tier
+	if err := s.requireFreeHoursLeft(ctx, a.Labels[core.LabelTenant], next, a); err != nil {
 		return "", err
 	}
 	if tier == "free" && a.Spec.MaintenanceMode != nil && a.Spec.MaintenanceMode.Enabled {
