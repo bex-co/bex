@@ -1,0 +1,38 @@
+# w4 · m734 — Native SSH runs the instance user's login shell, not a fixed `/bin/sh`, as Render's sshd does
+
+**Worker:** worker4 **Goal:** an SSH session into a service opens the running user's own login shell (bash on bex's Debian native images), with history and completion, and `ssh … '<command>'` runs the command in that shell, as on Render. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | Resolve the running user's login shell inside the container, falling back to `/bin/sh` | 1h | — |
+| [t002](t002.md) | Start sessions as a login shell and run execs as `<shell> -c <command>` | 30m | t001 |
+| [t003](t003.md) | Live check on dev-4: a Debian native service opens bash, an image without bash opens sh | 40m | t002 |
+| [t004](t004.md) | Amend ADR035 and the ADR018 SSH row | 20m | t003 |
+| [t005](t005.md) | Render parity | 20m | t004 |
+| [t006](t006.md) | Simplify | 15m | t005 |
+| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t008](t008.md) | Closeout | 10m | t006, t007 |
+
+Total: **8 tasks, about 3h45m**.
+
+## Definition of done
+
+1. On dev-4, `ssh srv-…@<gateway>` into a Python native service opens bash: `echo $0` prints `-bash`, the arrow keys recall history and Tab completes.
+2. `ssh srv-…@<gateway> 'source .venv/bin/activate && python -V'` (or another bash-only command) succeeds.
+3. An image whose running user has no usable shell entry, or no bash, still opens `/bin/sh`.
+4. The dashboard Web Shell is unchanged.
+5. ADR035 and the ADR018 "SSH into a running instance" row describe the shell bex runs.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm one aspect of render parity for w4`, 2026-12-01 (the aspect: SSH into a running service and the dashboard Shell, checked clause by clause against [render.com/docs/ssh](https://render.com/docs/ssh)), filed by `/pm them to w4` at `origin/main` `e3260bf02d`, item 2.
+- **Evidence:**
+  - Render ([ssh § Docker-specific configuration](https://render.com/docs/ssh)): "If the running user is not the root user, that user must have shell access", with the fix `RUN usermod -s /bin/bash myuser`; a root account "cannot be locked". These are OpenSSH sshd rules, so Render runs the shell `/etc/passwd` sets for the running user. This is an inference from the documented requirements; Render does not state it directly.
+  - bex: a shell request runs `/bin/sh` (`lego/backend/internal/sshgateway/nativessh/session.go:126`) and an exec runs `/bin/sh -lc <cmd>` (`:138`). bex's native images are Debian bookworm or trixie (`lego/operator/internal/build/native.go:189-233`), where `/bin/sh` is dash. So there is no line editing or completion, and bash-only commands fail. w10/027 recorded this dash behavior but fixed only agent sandboxes.
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); SSH into running services ([ADR035](../../../docs/ADR035-ssh.md)).
+- **Expected outcome:** interactive SSH on bex's own native images works like Render's: bash, history, completion, and bash commands over `ssh … '<command>'`.
+- **Why now:** most services run on bex's Debian native images, so nearly every interactive session today lands in dash. The change is contained in the gateway.
+- **Recorded leniency (the proposal's recommendation, not a user decision):** where Render's sshd refuses a user with no shell access, bex falls back to `/bin/sh` so images that work today keep working.
+- **Render parity task:** included (t005): the SSH session surface changes.
