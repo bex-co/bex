@@ -1,6 +1,6 @@
 # w1 · m686 — A new workspace's first resource lands in "My project" › "Production", as on Render
 
-**Worker:** worker1 **Goal:** a workspace that has never created a resource puts its first one in a new "My project" › "Production", as Render's create forms do, over Render's `firstServiceCreationCompleted` query. **Status:** blocked (pin must carry `928c9bd2fc`: t004's production walk of what needs no new workspace; and the user's decision on the first create, then t008; t001–t003 and t005–t007 done, and t004 walked on dev-1)
+**Worker:** worker1 **Goal:** a workspace that has never created a resource puts its first one in a new "My project" › "Production", as Render's create forms do, over Render's `firstServiceCreationCompleted` query. **Status:** blocked (the user's decision on the first create, then t008; t001–t003 and t005–t007 done. t004 was walked on dev-1, and on production at pin `9765d92f31df` except for the first create and two reads in step 2)
 
 ## Tasks (in order)
 
@@ -69,6 +69,51 @@ Total: **8 tasks, about 5h30m**.
 - **Left on dev-1.** dev-1's OpenBao token for bex-api had expired (it lasts 24 hours, and dates from 2026-11-26), so deleting this walk's 17 workspaces (disposable) stopped partway. They are marked as being deleted, and their members no longer have access.
   - **Gone:** their 13 databases and Key Values, deleted by name in those workspaces' own namespaces.
   - **Still there:** the 17 workspaces, their projects and environments, 17 identities, and two free web services. No workspace that was there before was touched. `bash scripts/dev-env.sh 1 down` would clear them, along with everything else on dev-1.
+- **Production, 2026-11-30 (2026-12-01 04:05–05:04Z), pin `9765d92f31df`: [steps](#production-t004-step-2) 1, 3, 4 and 6 hold. Step 2 holds for everything it asked, but two of its reads are still open. Step 5 did not run.** Walked as the QA user, an Admin, in `bex-canary` (Scale), in Chromium.
+  - **One pin (step 1).** It was read before and after every check, and it never changed. The [Unblock record](#unblock-2026-11-30-pin-9765d92f31df-the-pin-gate-only) has its `deploy.yml` run. On every page that was checked or measured, all the script and style files came from the pinned dashboard image, and some of them are not in the previous pin's image.
+  - **Existing workspaces (step 2, DoD 1).** `bex-canary` and `bex` answered `true`. Two ids that name no workspace answered `NOT_FOUND`. **Still open:**
+    - **`tian-personal`,** the QA user's third workspace. This run was told not to open it, so nothing was sent that names it.
+    - **A real workspace the QA user is not in.** Every bex workspace this run could name is one of the QA user's three, and it did not look up another tenant's id. An id that names no workspace is weaker evidence, so it does not replace this.
+  - **The second create (step 3, DoD 2).**
+    - **With no project in the workspace.** When the walk started, `bex-canary` had no projects and its record was `true`, so only the record kept the Project row there. At 1440 and 390 px, each of the seven forms had its row, reading `No project` with the Environment select disabled (14 of 14). The service forms show the row once a source is chosen. Nothing scrolled sideways.
+    - **A real create with `No project`.** It was a free web service opened from the New menu, because the workspace's free Key Value slot was taken during the walk, by something this walk did not create. `CreateService` was the only mutation the page tried to send. From the submit on, it did not read the record, the projects or the environments. The server put it in no project and no environment, and the workspace still had no projects.
+    - **An environment's URL.** The fixture was the project `qa-20261130-m686-prj` (disposable) with its environment `Staging`. At both widths, each of the seven forms showed that project and environment (14 of 14). A free web service really created from the web service form there landed in `Staging`. Again, `CreateService` was the only mutation, and no other project was made.
+  - **Frames with the row (step 4): 192 runs.** Postgres and Key Value, at `/new/…` (the workspace had no projects just before or just after those runs) and at the environment's URL, in all eight languages at 1440 and 390 px, opened three ways:
+    - **Held (64 runs):** a real click on the create menu's link, with every loader read held. At `/new/…` those are the record, the projects and the plans. At the environment's URL they are the environments, the projects and the plans. Before and after each sample, every one of those reads was still held and none had been answered.
+    - **Hover (64 runs):** a real pointer on the link until those reads were answered, then a click. No frame was drawn.
+    - **Direct (64 runs):** measured from the first layout. No frame was drawn. At `/new/…`, the server's own render had the record as `true` in all 32.
+  - **Frame against page (the 64 held runs).** Every frame had its Project row in the same place as its form's, with the same labels. Postgres had 9 rows and Key Value 6, in the frame and on the page. `/new/…` and the environment's URL differed from their pages by the same amounts in all 32 pairs.
+    - **At 1440 px,** the rows, labels and action bar matched in all eight languages. Inside the Project row, the frame's two selects are 2.5 px narrower than the page's. No earlier sweep measured them, and the cause is older than m686: [w1/197](../../197.md).
+    - **At 390 px,** only w1/182's rows and w1/190's action bar differed:
+
+      | At 390 px, the page against its frame | px |
+      | --- | --- |
+      | Postgres, Storage | 16 taller (en, zh, ko, es, pt), 36 taller (ja, ru, de) |
+      | Postgres, High Availability | 16 taller, or 4 shorter in zh |
+      | Key Value, plan list | 0, or 40 shorter (ko) and 80 shorter (ja) |
+      | Action bar, Postgres | 22 taller, or 0 in zh |
+      | Action bar, Key Value | 22 taller, or 50 in ja and 0 in zh |
+
+      The Postgres rows and both action bars are what w1/m684 measured on `9444905dee6d`. **Key Value's plan list is not.** w3/127 (`62d32a44f3`) has since made the frame's list 80 px taller in every language, and the page did not change. So w1/182's numbers for that row are out of date: six languages now match, and in Korean and Japanese the frame is too tall.
+  - **After the page mounted, reported on its own:**
+    - **Opened from a link (128 runs):** nothing moved.
+    - **Direct loads at 390 px:** the last row shrank 4 px in all 32 (w1/190). This is now measured on production in all eight languages, and at `/new/…` too.
+    - **Direct loads at 1440 px:** nothing that had been drawn moved. In one of the 32 (German, Postgres, `/new/database`), the first layout did not have the last row and the action bar yet. Six more loads of that case, outside the 192, did it once more. The document was still arriving (`readyState` was `loading`), and by `DOMContentLoaded` every box was where it ended up.
+  - **The window never scrolled.** After each run's page settled, and in each held run's frame, a real attempt to scroll the window both ways moved it 0 px. Nothing overflowed sideways, in the window or in the page's own scroller.
+  - **What this closes, for forms and frames with the row:** the dev-1 walk predates the last rebases, raised dev-1's sign-in limit, and called the router's preload instead of hovering. These runs used the deployed code, production's own limits, a real pointer and real clicks.
+  - **Nothing was simulated, and no run that counts was refused.** There was no `429` or `AUTH_OVERLOADED`. In the form checks, the creates and the frame runs, every answer from bex-api was a 200, and none that was read had a GraphQL error. Every answer was read in the 192 frame runs. In the form checks, 3 of 128 could not be read, but every form's own record read `true`. The request budget never fell below 485 of 500. Each run waited until a model of the sign-in limit had room for it.
+  - **Discarded and redone:**
+    - **The first seven-form run** stopped on the script's wrong tab name before it recorded any result. It was run again in full.
+    - **Two trials** (two form loads and three frame runs) are not counted. The frame trial numbered boxes wrongly, which looked like movement on a direct load. After a fix, the full checks repeated all of them.
+    - **The Key Value create** stopped before it sent a write, because the free slot was taken. The README allows a free web service instead.
+    - **Two attempts at the environment's create** were stopped by the walk's own pacing before a browser opened. The third ran.
+  - **Not checked:**
+    - **The first create, and anything without the Project row.** This needs A ([Production](#production-t004-step-2)). For it, there is still only the dev-1 walk, with the limits above.
+    - **The two step 2 reads above.**
+    - **The service form's loading frame.** Step 4 does not ask for it.
+    - **Other creates and languages.** Only the web service form really created anything, both times at 1440 px. The form checks and the creates were in English only. No Postgres or Key Value was created.
+    - **Other browsers, and touch.** At 390 px the menu was used with a mouse pointer.
+  - **Clean-up (step 6).** The two services (`qa-20261130-m686-loose` and `qa-20261130-m686-web`, both disposable) and the project were deleted by their recorded ids, after each name was checked. All three ids and the environment's now answer `NOT_FOUND`, and no list shows them. A Key Value and a service that this walk did not create left the workspace during it. The walk never sent a write that names either of them. The dashboard keeps its language only in the browser, so the account's never changed. A browser with no saved language opens in English. The session is logged out: `whoami` answered 200 before and 401 after.
 
 ## What `/simplify` found (t006)
 
@@ -97,7 +142,7 @@ Not taken: a shared wrapper for two short blocks, a second code path that would 
 - **A:** give the QA user a workspace that has never created a resource and can create free ones without payment details; or
 - **B:** accept the dev-1 walk for the first create. DoD 3 and t004 then say so.
 
-Once a pin carries the commit, a worker can check the rest without that decision. It runs as the QA user in `bex-canary`, on disposable free resources.
+Once a pin carries the commit, a worker can check the rest without that decision. It runs as the QA user in `bex-canary`, on disposable free resources. **Run on 2026-11-30, pin `9765d92f31df`:** steps 1, 3, 4 and 6 hold. Step 2 holds except for its two open reads, and step 5 has not run ([Walks](#walks-t004)).
 
 1. Confirm that the pin's `deploy.yml` run and rollouts have finished. Record the pin before and after each check. Load pages one at a time, record every answer that is not a 200, and do not count that run. At the first `429`, send nothing else, record the request and its code, and back off for ten minutes. A refused read makes a form show its Project row, so never report that as a defect without its answers.
 2. **DoD 1, existing workspaces:** each of the QA user's workspaces answers `true`. A workspace the QA user is not in answers `NOT_FOUND`.
@@ -116,3 +161,26 @@ Two gates:
 2. **Needs the user (`/unblock w1`):** A or B in [Production](#production-t004-step-2), for the first create. With A, a worker also runs step 5. With B, DoD 3 and t004 say that dev-1 is where the first create was walked.
 
 Then t008. Nothing here has been walked on production. The one read made there was the `workspaceCreationPolicy` query above, and the QA user was then logged out.
+
+## Unblock (2026-11-30, pin `9765d92f31df`): the pin gate only
+
+- **Affects:** t004 step 2: [Production](#production-t004-step-2) steps 1–4 and 6. Step 5, DoD 3 as it is written, and t008 still wait.
+- **Source:** verified evidence for the pin. The user has made no decision on the first create, and none is assumed here.
+  - **The pin carries m686.** Production's newest pin, `chore(deploy): pin platform images to 9765d92f31df` (`91246ed09d`, 2026-12-01 00:26:18Z), carries `928c9bd2fc` (`git merge-base --is-ancestor 928c9bd2fc 9765d92f31df` exits 0).
+  - **Its `deploy.yml` run (46541380963) deployed it.** The `deploy` job ran and succeeded. It waited for the operator to be on its pinned image, then for bex-api's rollout (done 00:31:58Z), then the dashboard's (done 00:32:27Z). The 12 runs since then are green, but each one skipped its `deploy` job.
+  - **Production serves this pin's dashboard.** The live sign-in page loads 11 files. All 11 are in the pinned image (`bex-dashboard@sha256:c8ea1035…`, read from its amd64 layer). Eight of them are not in the previous pin's image (`sha256:f7abea51…`), and none are only there. bex-api has no endpoint that names its build, so its version rests on the rollout above.
+- **Remaining gate (the user, `/unblock w1`):** A or B in [Production](#production-t004-step-2).
+- **Next:** steps 1–4 and 6 as the QA user in `bex-canary`, on disposable free resources, with every result tied to one pin. No workspace is created and no payment details are entered. Then park with the decision as the only gate, if those steps hold.
+
+## Parked again (2026-11-30)
+
+Production already carries `928c9bd2fc` (pin `9765d92f31df`). The walk there found no defect of m686's own, so there is nothing left to wait for a deploy on. What held, what did not run and on which pin is in [Walks](#walks-t004).
+
+**Gate: the user's decision on the first create (`/unblock w1`).** Production lets the QA user make no workspace without payment details.
+
+- **A:** give the QA user a workspace that has never created a resource and can create free ones without payment details. Then a worker runs [Production](#production-t004-step-2) step 5 there, with its clean-up.
+- **B:** accept the dev-1 walk for the first create. Then DoD 3 and t004 say so.
+
+Then t008. Until the user chooses, DoD 3 and t004 stay as written.
+
+**Also open in step 2, and only the user can settle them:** may a worker send the one read that names `tian-personal`, and is there a real workspace the QA user is not in whose id a worker may use? Otherwise the user can accept step 2 as it stands. Nothing here assumes either answer.
