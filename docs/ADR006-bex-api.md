@@ -93,7 +93,7 @@ Shapes verified against Render's OpenAPI spec (`render-public-api-1.json`): the 
 | `GET /v1/cron-jobs/{id}/runs` | list `[{cronJobRun, cursor}]` (`cursor`/`limit`; bex extension) | 200 |
 | `GET /v1/cron-jobs/{id}/runs/{runId}` | fetch one stable `crr-…` run (bex extension) | 200 |
 | `POST /v1/cron-jobs/{id}/runs/{runId}/cancel` | cancel one pending run; terminal run ⇒ 409 (bex extension) | 200 |
-| `POST /v1/webhooks/git` | HMAC-verified push → redeploy (ungated) | 200 |
+| `POST /v1/webhooks/git` | HMAC-verified push → redeploy (ungated); a delivery that does work is stored and redeployed out of band | 202 (200 for a no-op) |
 
 Verbs return the updated service object (the patch is accepted; the operator converges asynchronously — poll `GET` for `suspended`/`phase`). The service object carries Render's fields (`id`, mutable `name`, `type`, `suspended`, timestamps, source, auto-deploy, environment membership, and type-specific `serviceDetails`, including `maxShutdownDelaySeconds` for web/private/worker services) plus bex extras (`displayName`, `phase`, `replicas`, `revision`) — a superset Render clients safely ignore.
 
@@ -309,6 +309,14 @@ The list contract is proven by `scripts/events-verify.sh`, the real-Postgres `Te
 ### Push-to-deploy webhook
 
 `POST /v1/webhooks/git` is the git-host push webhook. It sits **outside the OAuth gate** — a git host can't present a bearer token, so its authentication is an HMAC-SHA256 signature over the raw body (`X-Hub-Signature-256: sha256=<hex>`, GitHub/Gitea style) verified in constant time against the shared secret `BEX_WEBHOOK_SECRET`. A valid push redeploys every App whose `spec.repo` matches the pushed repository (compared across the payload's clone/ssh/html/api URL forms, canonicalized) and whose tracked branch matches the pushed ref; an absent or mismatched signature is **401** with no action, and an unset secret makes the endpoint **503**.
+
+**Acknowledged before the work (w3/m248).** GitHub gives a delivery 10 seconds and never redelivers a failed one by itself. Production's slow deliveries were the cluster-wide App list from kube-apiserver (one took 6.7 s; during an apiserver brownout two waited out its 60 s timeout and ended `502`, which lost their work) and GitHub reads on the check-suite path. With the control-plane store wired, the endpoint therefore keeps its fast refusals (signature **401**, multitenant manual key **403**, malformed push **400**) and answers deliveries that need no lookup (`ping`, a requested check suite, a tag delete) **200** as before. Every other verified delivery (push, branch delete, completed check suite, PR feedback, `pull_request`) is stored in `git_webhook_deliveries` and answered **202** `{"accepted":true}`, or **503** when it cannot be stored. A worker on every replica then runs the same processing the request used to run, with the per-workspace replay claims unchanged:
+
+- It processes one repository's deliveries one at a time, oldest first, so pushes deploy in order even when one is retried.
+- Each attempt has a 2-minute deadline. A 5xx outcome is retried after 30 s, doubling to 30 minutes, for 10 attempts (about two hours). A delivery that keeps failing is kept as `failed` with its reason for a week.
+- A crashed worker's delivery is claimed again after a 5-minute lease and meets its own replay claim, so it never deploys twice. A rollout lets the delivery in hand finish within bex-api's shutdown window.
+
+What remains is the hard-kill window between a workspace's replay claim and its redeploys: that workspace's redeploys are lost, never doubled, as they were before. Store-less operation processes every delivery inside the request.
 
 ### Deploy hooks (w2/m33)
 

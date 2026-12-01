@@ -611,6 +611,9 @@ func main() {
 	// rejected below; store-less deployments must leave webhook secrets unset.
 	if st != nil {
 		srv.WebhookReplays = st
+		// w3/m248: verified deliveries are acknowledged once stored and
+		// processed by the inbox worker started after Handler below.
+		srv.WebhookInbox = st
 		// PR feedback (w9/m344, ADR047 D11) needs the App to read who
 		// commented and Kratos to link their GitHub sign-in to a member. A
 		// `/bex` takeover's reply links the session's dashboard page.
@@ -787,6 +790,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("bex-api: %v", err)
 	}
+	// The git webhook's inbox worker (w3/m248) runs the deliveries the endpoint
+	// acknowledged. No-op without the control-plane store.
+	go srv.GitWebhook().RunInbox(ctx)
 
 	// /readyz mounts OUTSIDE the product handler (w1/m52): it is a deployment
 	// lifecycle endpoint for the readiness probe, not part of the Render-shaped

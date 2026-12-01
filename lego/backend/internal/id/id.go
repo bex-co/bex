@@ -87,6 +87,10 @@ var (
 	Webhook            = Kind{prefix: "whk", desc: "outbound webhook endpoint"}
 	WebhookDelivery    = Kind{prefix: "whd", desc: "outbound webhook delivery"}
 	WebhookReplayLease = Kind{prefix: "wrl", desc: "git webhook replay epoch lease"}
+	// GitWebhookDelivery is a verified inbound git-webhook delivery waiting for
+	// out-of-band processing (w3/m248). bex-native and internal: it never
+	// appears in an API response.
+	GitWebhookDelivery = Kind{prefix: "gwd", desc: "queued git webhook delivery"}
 	// Job is a one-off job run in a service's container (Render's /services/{id}/jobs).
 	// Prefix "job" matches Render's observed id prefix from the live API.
 	Job        = Kind{prefix: "job", desc: "one-off job"}
@@ -202,7 +206,7 @@ var (
 // kinds lists every registered Kind; Kinds returns a copy. KindOf, New's
 // membership guard, and the guard test enumerate it, so it must include every
 // Kind declared above.
-var kinds = []Kind{Workspace, Service, Postgres, KeyValue, Domain, EnvGroup, Deploy, Invite, Export, Audit, Owner, Event, CronRun, Notification, Project, RegistryCredential, Blueprint, Environment, Webhook, WebhookDelivery, WebhookReplayLease, Job, SSHKey, SSHSession, BlueprintSync, BlueprintAutoSyncIntent, AgentSession, Disk, WorkspaceCreationAttempt, CLITelemetryEvent, SandboxExecution, GitClaimSelection, Sandbox, StaticRoute, StaticHeader, AgentModelRequest, AgentAttachment, ObjectBucket, ObjectAccessKey, ObjectMultipartUpload, BuildSource, Build, AgentSkill, AgentAutomation, SandboxGroup, SandboxBuild, SandboxSnapshot, AgentQueuedMessage, AgentRepoEnvironmentBuild, AgentRetainedImage, Organization, SavedSearch, PostgresUpgradeRun, EgressAttackWindow}
+var kinds = []Kind{Workspace, Service, Postgres, KeyValue, Domain, EnvGroup, Deploy, Invite, Export, Audit, Owner, Event, CronRun, Notification, Project, RegistryCredential, Blueprint, Environment, Webhook, WebhookDelivery, WebhookReplayLease, GitWebhookDelivery, Job, SSHKey, SSHSession, BlueprintSync, BlueprintAutoSyncIntent, AgentSession, Disk, WorkspaceCreationAttempt, CLITelemetryEvent, SandboxExecution, GitClaimSelection, Sandbox, StaticRoute, StaticHeader, AgentModelRequest, AgentAttachment, ObjectBucket, ObjectAccessKey, ObjectMultipartUpload, BuildSource, Build, AgentSkill, AgentAutomation, SandboxGroup, SandboxBuild, SandboxSnapshot, AgentQueuedMessage, AgentRepoEnvironmentBuild, AgentRetainedImage, Organization, SavedSearch, PostgresUpgradeRun, EgressAttackWindow}
 
 // Kinds returns the registered id kinds (a copy — callers must not mutate it).
 func Kinds() []Kind { return append([]Kind(nil), kinds...) }

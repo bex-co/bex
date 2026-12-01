@@ -1,16 +1,16 @@
 # w3 · m248 — Git webhooks are acknowledged within GitHub's 10 s and redeploy out of band
 
-**Worker:** worker3 **Goal:** every push webhook gets a `2xx` within GitHub's 10 s budget while the redeploys it triggers still happen exactly once; no delivery hangs for minutes or ends `502` on a rollout **Status:** todo — gate cleared 2026-12-01 (a `slow delivery` line names `candidates`); t001 done, t002 next
+**Worker:** worker3 **Goal:** every push webhook gets a `2xx` within GitHub's 10 s budget while the redeploys it triggers still happen exactly once; no delivery hangs for minutes or ends `502` on a rollout **Status:** todo — t001, t002, t004, t005 done; t003 (24 h of production edge logs after the rollout) next
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | Time every step of the webhook path and find what waits up to an hour — **DONE** | 1h | — |
-| t002 | Acknowledge after claiming and persisting the delivery; redeploy from a worker | 2h | t001 |
+| t002 | Acknowledge after claiming and persisting the delivery; redeploy from a worker — **DONE** | 2h | t001 |
 | t003 | Production check: delivery durations and outcomes after the rollout | 20m | t002 |
-| t004 | Simplify | 15m | t002 |
-| t005 | Test coverage | 30m | t002 |
+| t004 | Simplify — **DONE** | 15m | t002 |
+| t005 | Test coverage — **DONE** | 30m | t002 |
 | t006 | Closeout | 10m | t003, t004, t005 |
 
 ## Definition of done
@@ -63,7 +63,7 @@ Why: GitHub gives up on a webhook delivery after 10 s, yet the edge logs show `P
   - The two 11-26 `502`s are that list waiting out kube-apiserver's 60 s request timeout during an apiserver brownout. At 14:24:27.529 bex-api logged `internal error: the server was unable to return a response in the time allotted … (get apps.app.bex.co)`. That is the instant the 60.015 s delivery ended. Every other bex-api loop logged the same apiserver timeouts from 14:23 to 14:25.
   - No `slow delivery` line came with those `502`s, because only push deliveries are traced. They were non-push deliveries, most likely `check_suite`. The other untraced slow deliveries were non-push events too. The `check_suite` feedback path also reads GitHub inside the request: at 11-21 12:06Z a 5.2 s delivery ended as bex-api logged `agent-session CI feedback: read the checks of …: github: list check runs`.
   - Pushes lost: an `internal error` on the candidates list answers 5xx and does nothing. GitHub does not redeliver a failed delivery by itself, so whatever that delivery should have deployed never deployed.
-- **The 3,600 s `502` is not webhook work.** It carried no `GitHub-Hookshot` user agent. Six browser `POST /graphql` requests also ended as `502` at 3,600 s in the same window (11-05, three on 11-17, 11-20 and 11-23). The cut happens between the edge and bex-api, outside any handler step, and needs its own item.
+- **The 3,600 s `502` is not webhook work.** It carried no `GitHub-Hookshot` user agent. Six browser `POST /graphql` requests also ended as `502` at 3,600 s in the same window (11-05, three on 11-17, 11-20 and 11-23). The cut happens between the edge and bex-api, outside any handler step, and needs its own item: filed as [w3/176](../176.md).
 - **Fix chosen: t002, the asynchronous acknowledgement, for every delivery that does work.** That covers push, delete, completed check suite, PR feedback and pull_request. A targeted fix of `candidates` alone cannot meet the definition of done:
   - The slow steps are external reads (kube-apiserver, GitHub). No bound inside the request keeps them under 10 s and still does the work.
   - In a brownout the synchronous design loses the delivery for good.

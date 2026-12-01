@@ -93,6 +93,13 @@ type GitWebhook struct {
 	// pull requests (w9/m386). Nil drops them; the reconciler still reads
 	// every state from GitHub.
 	PRStates PRStateSink
+	// inbox queues each verified delivery that does work, so the handler
+	// answers 202 within GitHub's 10 s and RunInbox processes it out of band,
+	// retrying a 5xx outcome (w3/m248). Nil (store-less operation) processes
+	// every delivery inside the request, as before. Set by UseInbox.
+	inbox GitWebhookInbox
+	// wake nudges this replica's RunInbox right after an enqueue.
+	wake chan struct{}
 }
 
 // PRStateSink applies one GitHub App pull_request delivery to the sessions in
@@ -322,11 +329,10 @@ func (ev pushEvent) changedPaths() []string {
 	return paths
 }
 
-// ServeHTTP verifies the signature, resolves the pushed repo+branch to matching
-// Apps, and redeploys each. An absent/mismatched signature is 401 with no action.
 // slowDeliveryLog is how long a push delivery may take before its per-step
 // timings are logged (w3/m248): GitHub gives up after 10 s, and bex-api cannot
-// write a response after its 30 s WriteTimeout.
+// write a response after its 30 s WriteTimeout. Behind the inbox the line
+// names a slow worker run, not a slow acknowledgement.
 const slowDeliveryLog = 5 * time.Second
 
 // deliveryTrace records how long each step of a push delivery took, so a slow
@@ -410,18 +416,28 @@ var prStateActions = map[string]bool{"opened": true, "closed": true, "reopened":
 // workspaces its installation is bound to. Anything else acts on nothing:
 // only the App's signed installation id says whose session it is.
 func (h *GitWebhook) deliveryScopes(ctx context.Context, event string, body []byte, key verifiedKey) ([]string, bool) {
-	if key != keyGitHubApp {
+	installation, ok := prFeedbackInstallation(event, body, key)
+	if !ok {
 		return nil, false
 	}
-	var ev prFeedbackEvent
-	if json.Unmarshal(body, &ev) != nil || ev.Installation.ID == 0 || !ev.worthALookup(event) {
-		return nil, false
-	}
-	scopes, proceed := h.scopesFor(ctx, key, ev.Installation.ID)
+	scopes, proceed := h.scopesFor(ctx, key, installation)
 	if !proceed || slices.Contains(scopes, "") {
 		return nil, false
 	}
 	return scopes, true
+}
+
+// prFeedbackInstallation is deliveryScopes' check before any lookup: a GitHub
+// App delivery worth acting on, and the installation it names.
+func prFeedbackInstallation(event string, body []byte, key verifiedKey) (int64, bool) {
+	if key != keyGitHubApp {
+		return 0, false
+	}
+	var ev prFeedbackEvent
+	if json.Unmarshal(body, &ev) != nil || ev.Installation.ID == 0 || !ev.worthALookup(event) {
+		return 0, false
+	}
+	return ev.Installation.ID, true
 }
 
 // forwardPRFeedback hands a GitHub App delivery to the PR feedback sink,
@@ -451,6 +467,10 @@ func (h *GitWebhook) forwardPRState(ctx context.Context, body []byte, key verifi
 	return h.PRStates.HandlePullRequestEvent(ctx, body, scopes)
 }
 
+// ServeHTTP verifies the signature, resolves the pushed repo+branch to matching
+// Apps, and redeploys each. An absent/mismatched signature is 401 with no action.
+// With the inbox wired, a verified delivery that does work is answered 202 once
+// stored, and the redeploys happen in the worker.
 func (h *GitWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.configured() {
 		core.WriteErrStatus(w, http.StatusServiceUnavailable, "git webhook not configured (BEX_WEBHOOK_SECRET / BEX_GITHUB_WEBHOOK_SECRET unset)")
@@ -474,19 +494,33 @@ func (h *GitWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		core.WriteErrStatus(w, http.StatusForbidden, "manual webhook key disabled in multitenant mode; use the GitHub App webhook")
 		return
 	}
+	event := r.Header.Get("X-GitHub-Event")
+	delivery := deliveryKey(r.Header.Get("X-GitHub-Delivery"), body)
+	// w3/m248: a delivery that does work is stored and acknowledged at once,
+	// and the inbox worker processes it (webhook_inbox.go). The rest answer
+	// here without a lookup, as does everything when no store is wired.
+	if h.inbox != nil && h.queueable(event, key, body) {
+		h.enqueue(r.Context(), w, event, key, delivery, body)
+		return
+	}
+	h.serveDelivery(r.Context(), w, event, key, body, delivery)
+}
+
+// serveDelivery runs one verified delivery and writes its outcome: inline for the
+// request, or into the inbox worker's recorder, where a 5xx is a retry.
+func (h *GitWebhook) serveDelivery(ctx context.Context, w http.ResponseWriter, event string, key verifiedKey, body []byte, delivery string) {
 	// The GitHub App's one app-wide webhook also delivers lifecycle events
 	// (ping on setup, installation/installation_repositories on grant changes).
 	// They're validly signed, so don't 401 them — just no-op with 200. A branch
 	// deletion arrives as its own `delete` event (w7/m66); an absent event header
 	// (Gitea, or a manual GitHub push webhook) is treated as a push, preserving
 	// the pre-App behavior byte-for-byte.
-	event := r.Header.Get("X-GitHub-Event")
 	if event == "delete" {
-		h.serveDelete(w, r, body, key)
+		h.serveDelete(ctx, w, body, key, delivery)
 		return
 	}
 	if event == "issue_comment" || event == "pull_request_review" || event == "pull_request_review_comment" {
-		queued, err := h.forwardPRFeedback(r.Context(), event, body, key)
+		queued, err := h.forwardPRFeedback(ctx, event, body, key)
 		if err != nil {
 			log.Printf("webhook: %s feedback: %v", event, err)
 			core.WriteErrStatus(w, http.StatusBadGateway, "feedback could not be queued")
@@ -496,23 +530,29 @@ func (h *GitWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if event == "pull_request" {
-		if err := h.forwardPRState(r.Context(), body, key); err != nil {
+		if err := h.forwardPRState(ctx, body, key); err != nil {
 			log.Printf("webhook: pull_request state: %v", err)
 		}
 		core.WriteJSON(w, http.StatusOK, map[string]string{"accepted": event})
 		return
 	}
 	if event == "check_suite" {
-		if _, err := h.forwardPRFeedback(r.Context(), event, body, key); err != nil {
+		if _, err := h.forwardPRFeedback(ctx, event, body, key); err != nil {
 			log.Printf("webhook: check_suite feedback: %v", err)
 		}
-		h.serveCheckSuite(w, r, body, key)
+		h.serveCheckSuite(ctx, w, body, key)
 		return
 	}
 	if event != "" && event != "push" {
 		core.WriteJSON(w, http.StatusOK, map[string]string{"ignored": event})
 		return
 	}
+	h.servePush(ctx, w, body, key, delivery)
+}
+
+// servePush resolves a push to the Apps and Blueprints tracking its
+// repository and branch, claims it per workspace, and redeploys them.
+func (h *GitWebhook) servePush(ctx context.Context, w http.ResponseWriter, body []byte, key verifiedKey, delivery string) {
 	var ev pushEvent
 	if err := json.Unmarshal(body, &ev); err != nil {
 		core.WriteErrStatus(w, http.StatusBadRequest, "malformed push payload")
@@ -535,14 +575,14 @@ func (h *GitWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		core.WriteErrStatus(w, http.StatusBadRequest, "push payload has an invalid after object id")
 		return
 	}
-	ev.DeliveryKey = deliveryKey(r, body)
+	ev.DeliveryKey = delivery
 	trace := newDeliveryTrace()
-	defer trace.logIfSlow(r.Context(), ev.DeliveryKey)
+	defer trace.logIfSlow(ctx, ev.DeliveryKey)
 	branch := strings.TrimPrefix(ev.Ref, "refs/heads/")
 	// codex #7 / ADR078 §4a: confine a GitHub-App-signed delivery to the
 	// workspaces that PROVED a binding for its installation. proceed=false ⇒
 	// validly signed but unresolvable ⇒ act on nothing, never a global match.
-	scopes, proceed := h.scopesFor(r.Context(), key, ev.Installation.ID)
+	scopes, proceed := h.scopesFor(ctx, key, ev.Installation.ID)
 	trace.mark("scopes")
 	if !proceed {
 		core.WriteJSON(w, http.StatusOK, map[string]any{"redeployed": []string{}})
@@ -559,10 +599,10 @@ func (h *GitWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	anyFresh, anyWork := false, false
 
 	for _, scope := range scopes {
-		candidates, err := h.repoCandidates(r.Context(), ev.Repository, byID, scope)
+		candidates, err := h.repoCandidates(ctx, ev.Repository, byID, scope)
 		trace.mark("candidates")
 		if err != nil {
-			claims.release(r.Context())
+			claims.release(ctx)
 			core.WriteErr(w, err)
 			return
 		}
@@ -571,10 +611,10 @@ func (h *GitWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if branchDeleted {
 			candidates = branchCandidates(candidates, branch)
 		} else {
-			blueprintTargets, err = h.blueprintAutoSyncTargets(r.Context(), branch, scope, ev.Repository, byID, ev.changedPaths())
+			blueprintTargets, err = h.blueprintAutoSyncTargets(ctx, branch, scope, ev.Repository, byID, ev.changedPaths())
 			trace.mark("blueprintTargets")
 			if err != nil {
-				claims.release(r.Context())
+				claims.release(ctx)
 				core.WriteErr(w, err)
 				return
 			}
@@ -591,10 +631,10 @@ func (h *GitWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// codex round-8 #9: claim the exact signed bytes for THIS scope before its
 		// mutation branch. A scope that already processed them is skipped, not an
 		// abort — another workspace's delivery still has work to do.
-		fresh, err := claims.claim(r.Context(), key, replayScope(key, scope, ev.Installation.ID), body)
+		fresh, err := claims.claim(ctx, key, replayScope(key, scope, ev.Installation.ID), body)
 		trace.mark("claim")
 		if err != nil {
-			claims.release(r.Context())
+			claims.release(ctx)
 			writeClaimErr(w, err)
 			return
 		}
@@ -606,36 +646,36 @@ func (h *GitWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// that matched by id to the repository's current URL, before anything
 		// below reads their repo (w10/m490).
 		if byID {
-			h.followRepository(r.Context(), ev.Repository, candidates, blueprintTargets)
+			h.followRepository(ctx, ev.Repository, candidates, blueprintTargets)
 			trace.mark("followRepository")
 		}
 
 		if branchDeleted {
-			deleted = append(deleted, h.recordBranchDeletedCandidates(r.Context(), candidates, branch, ev.DeliveryKey)...)
+			deleted = append(deleted, h.recordBranchDeletedCandidates(ctx, candidates, branch, ev.DeliveryKey)...)
 			continue
 		}
 		// Check acceptance can fail on a storage or authoritative-source read.
 		// Fail before any ordinary redeploy in this scope, and release its replay
 		// claim so the sender can redeliver the failed request safely.
-		err = h.prepareCheckedPush(r.Context(), ev, branch, candidates)
+		err = h.prepareCheckedPush(ctx, ev, branch, candidates)
 		trace.mark("checkedPush")
 		if err != nil {
 			log.Printf("webhook: accept checked push: %v", err)
-			claims.release(r.Context())
+			claims.release(ctx)
 			core.WriteErrStatus(w, http.StatusServiceUnavailable, "failed to accept checked commit; redeliver this webhook")
 			return
 		}
 		// Durable Blueprint intents before acknowledgment (w8/m38): enqueue first
 		// so a failure returns 5xx (claims released → redelivery is safe) without
 		// having already mutated Apps. Successful inserts survive an API restart.
-		err = h.enqueueBlueprintAutoSyncIntents(r.Context(), key, body, ev.After, blueprintTargets)
+		err = h.enqueueBlueprintAutoSyncIntents(ctx, key, body, ev.After, blueprintTargets)
 		trace.mark("blueprintIntents")
 		if err != nil {
-			claims.release(r.Context())
+			claims.release(ctx)
 			core.WriteErrStatus(w, http.StatusInternalServerError, "failed to persist blueprint auto-sync intent")
 			return
 		}
-		scopeRedeployed, _ := h.redeployCandidates(r.Context(), ev, branch, candidates)
+		scopeRedeployed, _ := h.redeployCandidates(ctx, ev, branch, candidates)
 		trace.mark(fmt.Sprintf("redeploy(%d)", len(candidates)))
 		redeployed = append(redeployed, scopeRedeployed...)
 		// Earlier completed scopes must retain their claims if a later one fails.
@@ -662,7 +702,7 @@ func (h *GitWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // serveDelete handles GitHub's `delete` event — a UI/API branch (or tag)
 // deletion. Only branch deletions produce a branch_deleted event; a tag deletion
 // is a signed no-op.
-func (h *GitWebhook) serveDelete(w http.ResponseWriter, r *http.Request, body []byte, key verifiedKey) {
+func (h *GitWebhook) serveDelete(ctx context.Context, w http.ResponseWriter, body []byte, key verifiedKey, delivery string) {
 	var ev deleteEvent
 	if err := json.Unmarshal(body, &ev); err != nil {
 		core.WriteErrStatus(w, http.StatusBadRequest, "malformed delete payload")
@@ -677,7 +717,7 @@ func (h *GitWebhook) serveDelete(w http.ResponseWriter, r *http.Request, body []
 	}
 	// codex #7 / ADR078 §4a: confine an app-signed delete to the workspaces that
 	// proved a binding for its installation.
-	scopes, proceed := h.scopesFor(r.Context(), key, ev.Installation.ID)
+	scopes, proceed := h.scopesFor(ctx, key, ev.Installation.ID)
 	if !proceed {
 		core.WriteJSON(w, http.StatusOK, map[string]any{"branchDeleted": []string{}})
 		return
@@ -691,9 +731,9 @@ func (h *GitWebhook) serveDelete(w http.ResponseWriter, r *http.Request, body []
 	deleted := []string{}
 	anyFresh, anyWork := false, false
 	for _, scope := range scopes {
-		candidates, err := h.repoCandidates(r.Context(), ev.Repository, key == keyGitHubApp, scope)
+		candidates, err := h.repoCandidates(ctx, ev.Repository, key == keyGitHubApp, scope)
 		if err != nil {
-			claims.release(r.Context())
+			claims.release(ctx)
 			core.WriteErr(w, err)
 			return
 		}
@@ -704,9 +744,9 @@ func (h *GitWebhook) serveDelete(w http.ResponseWriter, r *http.Request, body []
 		anyWork = true
 		// codex round-8 #9: branch-delete handling mutates Apps (facts +
 		// autoDeploy-off patches), so it claims the delivery like the push path.
-		fresh, err := claims.claim(r.Context(), key, replayScope(key, scope, ev.Installation.ID), body)
+		fresh, err := claims.claim(ctx, key, replayScope(key, scope, ev.Installation.ID), body)
 		if err != nil {
-			claims.release(r.Context())
+			claims.release(ctx)
 			writeClaimErr(w, err)
 			return
 		}
@@ -714,7 +754,7 @@ func (h *GitWebhook) serveDelete(w http.ResponseWriter, r *http.Request, body []
 			continue
 		}
 		anyFresh = true
-		deleted = append(deleted, h.recordBranchDeletedCandidates(r.Context(), candidates, branch, deliveryKey(r, body))...)
+		deleted = append(deleted, h.recordBranchDeletedCandidates(ctx, candidates, branch, delivery)...)
 	}
 	if anyWork && !anyFresh {
 		core.WriteJSON(w, http.StatusOK, map[string]any{"branchDeleted": []string{}, "replayed": true})
@@ -725,9 +765,9 @@ func (h *GitWebhook) serveDelete(w http.ResponseWriter, r *http.Request, body []
 
 // deliveryKey is the delivery's stable identity for fact idempotency: GitHub's
 // X-GitHub-Delivery header, or a body hash for a host (Gitea) that omits it.
-func deliveryKey(r *http.Request, body []byte) string {
-	if k := r.Header.Get("X-GitHub-Delivery"); k != "" {
-		return k
+func deliveryKey(header string, body []byte) string {
+	if header != "" {
+		return header
 	}
 	digest := sha256.Sum256(body)
 	return hex.EncodeToString(digest[:])
@@ -785,9 +825,9 @@ func replayScope(key verifiedKey, workspace string, installationID int64) string
 }
 
 func (h *GitWebhook) replayClaim(key verifiedKey, scope string, body []byte) store.GitWebhookReplayClaim {
-	keyClass, secret := store.GitWebhookReplayKeyManual, h.Secret
+	keyClass, secret := storeKeyClass(key), h.Secret
 	if key == keyGitHubApp {
-		keyClass, secret = store.GitWebhookReplayKeyGitHub, h.GitHubSecret
+		secret = h.GitHubSecret
 	}
 	return store.GitWebhookReplayClaim{
 		Scope:    scope,

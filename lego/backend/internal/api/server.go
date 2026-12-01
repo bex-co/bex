@@ -295,6 +295,13 @@ type Server struct {
 	// The control-plane store implements it; nil (store-less operation) keeps the
 	// prior replayable behavior — there is nothing durable to claim with.
 	WebhookReplays apps.WebhookReplayGuard
+	// WebhookInbox queues each verified git delivery that does work, so the
+	// endpoint answers 202 within GitHub's 10 s and the redeploys run in the
+	// worker GitWebhook().RunInbox starts (w3/m248). The control-plane store
+	// implements it; nil processes every delivery inside the request.
+	WebhookInbox apps.GitWebhookInbox
+	// gitWebhook is the git endpoint Handler mounted, for RunInbox.
+	gitWebhook *apps.GitWebhook
 	// PRFeedback turns comments, reviews and failed CI on agent-session pull
 	// requests into steering turns (w9/m344, ADR047 D11); nil leaves those
 	// GitHub App events ignored.
@@ -1715,6 +1722,10 @@ func (s *Server) features() []any {
 	return out
 }
 
+// GitWebhook is the git push endpoint Handler mounted (nil before Handler, or
+// without the apps service): main runs its inbox worker.
+func (s *Server) GitWebhook() *apps.GitWebhook { return s.gitWebhook }
+
 // Handler returns the fully wired http.Handler, or an error if misconfigured
 // (missing Hydra URL, or an invalid GraphQL schema). Routes:
 //
@@ -1837,6 +1848,10 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 		if s.PRFeedback != nil {
 			wh.PRFeedback = s.PRFeedback
 		}
+		if s.WebhookInbox != nil {
+			wh.UseInbox(s.WebhookInbox)
+		}
+		s.gitWebhook = wh
 		mux.Handle("POST /v1/webhooks/git", webhookLimit(bodyLimit(wh)))
 	}
 	// Stripe cannot present a bex bearer token; its timestamped HMAC signature

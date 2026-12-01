@@ -253,6 +253,7 @@ var idKindRouting = map[string]struct{ family, why string }{
 	ids.Webhook.Prefix():                  {"webhooks", ""},
 	ids.WebhookDelivery.Prefix():          {"webhooks", "addressed under its endpoint"},
 	ids.WebhookReplayLease.Prefix():       {"", "internal git-webhook replay state, no API"},
+	ids.GitWebhookDelivery.Prefix():       {"", "internal git-webhook delivery queue, no API"},
 	ids.Job.Prefix():                      {"services", "addressed under its service"},
 	ids.SSHKey.Prefix():                   {"ssh-keys", "the caller's own keys"},
 	ids.SSHSession.Prefix():               {"", "an audit record, never addressed by id"},

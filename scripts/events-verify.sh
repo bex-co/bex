@@ -264,7 +264,8 @@ for _ in 1 2; do
   code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://$API/v1/webhooks/git" \
     -H "X-Hub-Signature-256: sha256=$PUSH_SIG" -H 'X-GitHub-Delivery: events-live-delivery' \
     -H 'Content-Type: application/json' -d "$PUSH_BODY")"
-  [ "$code" = "200" ] || fail "signed ignored-commit webhook returned $code, want 200"
+  # 202: stored and processed by the inbox worker (w3/m248); 200: store-less.
+  [ "$code" = "200" ] || [ "$code" = "202" ] || fail "signed ignored-commit webhook returned $code, want 202 (or 200 store-less)"
 done
 wait_event_count commit_ignored 1
 

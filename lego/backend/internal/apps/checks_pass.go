@@ -250,7 +250,7 @@ type checkSuiteEvent struct {
 // valid head commit before anything is looked up. The branch is not matched:
 // the awaited commit was pushed to the tracked branch, while its suite may
 // carry the branch CI first ran it on.
-func (h *GitWebhook) serveCheckSuite(w http.ResponseWriter, r *http.Request, body []byte, key verifiedKey) {
+func (h *GitWebhook) serveCheckSuite(ctx context.Context, w http.ResponseWriter, body []byte, key verifiedKey) {
 	var ev checkSuiteEvent
 	if key != keyGitHubApp || h.Svc.Checks == nil || json.Unmarshal(body, &ev) != nil || ev.Action != "completed" {
 		core.WriteJSON(w, http.StatusOK, map[string]string{"ignored": "check_suite"})
@@ -261,7 +261,6 @@ func (h *GitWebhook) serveCheckSuite(w http.ResponseWriter, r *http.Request, bod
 		core.WriteJSON(w, http.StatusOK, map[string]string{"ignored": "check_suite"})
 		return
 	}
-	ctx := r.Context()
 	// GitHub sends a suite per CI app per commit for every installed
 	// repository; almost none name an awaited commit, so look for one before
 	// resolving the installation's workspaces.

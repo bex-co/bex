@@ -19,9 +19,7 @@ package store
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/jackc/pgx/v5"
@@ -239,14 +237,7 @@ func (s *PGStore) FailBlueprintAutoSyncIntent(ctx context.Context, id string, cl
 }
 
 func boundedAutoSyncReason(reason string) string {
-	reason = strings.ToValidUTF8(reason, "")
-	if len(reason) > 500 {
-		reason = reason[:500]
-		for !utf8.ValidString(reason) {
-			reason = reason[:len(reason)-1]
-		}
-	}
-	return reason
+	return boundedText(reason, 500)
 }
 
 // AssertBlueprintAutoSyncIntent rejects a worker whose lease was reclaimed or
