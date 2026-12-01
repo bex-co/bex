@@ -886,6 +886,47 @@ describe("NetworkMetricsCard", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  // w4/m728's production walk: a Free service's Application Metrics card sits
+  // under this one, so a line that appeared only when the figure landed moved
+  // that card 44 px. The settling line keeps the figure's place, as the
+  // route's frame does (h-5 w-48), and gives way to the figure.
+  it("holds the month-to-date line's place while the first result is still settling", () => {
+    mockUseMetrics.mockReturnValue(emptyResult());
+    mockUseMonthToDateBandwidth.mockReturnValue({
+      egressBandwidthMB: null,
+      degradedSources: [],
+      loading: true,
+      error: undefined,
+    });
+
+    const { container, rerender } = renderCard();
+
+    const placeholders = container.querySelectorAll('[data-slot="skeleton"]');
+    expect(placeholders).toHaveLength(1);
+    expect(placeholders[0]).toHaveClass("h-5", "w-48");
+
+    mockUseMonthToDateBandwidth.mockReturnValue({
+      egressBandwidthMB: 0,
+      degradedSources: [],
+      loading: false,
+      error: undefined,
+    });
+    rerender(<NetworkMetricsCard resource="beancount-cms" window={WINDOW} />);
+
+    expect(screen.getByText(/used this month/)).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
+  });
+
+  it("leaves no month-to-date line once the read settles with neither a figure nor an error", () => {
+    mockUseMetrics.mockReturnValue(emptyResult());
+
+    const { container } = renderCard();
+
+    expect(screen.queryByText(/used this month/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
+  });
+
   // The w1/m50 three-state contract: data with a degradation annotation,
   // a real query error, and (elsewhere above) the healthy empty window —
   // never a gate failure masquerading as "No data in range".

@@ -15,6 +15,7 @@ import {
   SelectValue,
 } from "@/common/components/ui/select.tsx";
 import { Input } from "@/common/components/ui/input.tsx";
+import { Skeleton } from "@/common/components/ui/skeleton";
 import { useLogLabelValues } from "@/features/logs/hooks/use-log-label-values";
 import {
   SvgBarChart,
@@ -511,9 +512,12 @@ export function NetworkMetricsCard({
         {/*
           Month-to-date figure (w4/090): three states, never conflated —
           known value (incl. 0), explicit error when the query failed with no
-          value, silence while the first result is still settling. The chart
-          half above already uses MetricSection's shared error branch (w9/m86);
-          this text figure was the one remaining nullity-only gate.
+          value, and a placeholder line while the first result is still
+          settling. The chart half above already uses MetricSection's shared
+          error branch (w9/m86); this text figure was the one remaining
+          nullity-only gate. The placeholder keeps the line's height, as the
+          route's frame does, so the Free card under a Free service's Network
+          card stays put when the figure lands (w4/m728).
         */}
         {monthToDate.egressBandwidthMB != null ? (
           <p
@@ -535,6 +539,8 @@ export function NetworkMetricsCard({
           <p className="text-destructive text-sm" role="alert">
             {t("metrics.monthToDateBandwidthError")}
           </p>
+        ) : monthToDate.loading ? (
+          <Skeleton className="h-5 w-48" />
         ) : null}
       </CardContent>
     </Card>
