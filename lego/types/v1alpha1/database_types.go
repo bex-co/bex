@@ -555,10 +555,11 @@ const (
 	// full is suspended again starts here.
 	AnnotationStorageFullResumed = "app.bex.co/storage-full-resumed"
 	// AnnotationStorageFullGB is the storage size, in GB, the database was
-	// full at. A larger size ends the record: the owner added storage.
+	// full at. A larger size starts a new window: the owner added storage.
 	AnnotationStorageFullGB = "app.bex.co/storage-full-gb"
 	// AnnotationStorageFullSince is the first sample of the current run of
-	// full samples (RFC 3339, UTC); a sample with room clears it.
+	// full samples (RFC 3339, UTC); a sample with room clears it, while one
+	// still waiting for requested growth to reach the volume holds it.
 	AnnotationStorageFullSince = "app.bex.co/storage-full-since"
 )
 
