@@ -192,6 +192,12 @@ var blueprintSettingCases = []struct {
 	{"numInstances", "an instance count stored under autoscaling", imageService + threeToFive, imageService + "    numInstances: 2\n", nil},
 	{"plan", "plan", imageService, strings.Replace(imageService, "starter", "standard", 1),
 		[]string{"apps.SetPlan starter->standard by id-a"}},
+	// A downgrade to free clears a stored pre-deploy command the manifest
+	// omits, as SetPlan does on the same move (w4/762), and records the
+	// clear beside the plan change.
+	{"plan", "a downgrade to free clears an omitted pre-deploy command", imageService + "    preDeployCommand: ./migrate\n",
+		strings.Replace(imageService, "starter", "free", 1),
+		[]string{"apps.SetPlan starter->free by id-a", "apps.SetPreDeployCommand by id-a"}},
 	{"image", "image", imageService, strings.Replace(imageService, "nginx:1", "nginx:2", 1),
 		[]string{"apps.SetSourceAndRegistryCredential by id-a"}},
 	{"repo", "repository", nodeService, strings.Replace(nodeService, "acme/app", "acme/other", 1),

@@ -359,6 +359,59 @@ func TestPreDeployCommandIsAPaidPlanFeature(t *testing.T) {
 	})
 }
 
+// A Blueprint sync that moves a paid service to Free clears a stored
+// pre-deploy command the manifest omits, as SetPlan does on the same move
+// (w4/762): after the sync the service matches its manifest (free, no
+// command), the plan names the clear beside the plan change, and a re-sync
+// plans nothing. A free service carrying a paid-plan command is an end state
+// every other writer refuses, and the operator would keep running the step.
+// A legacy free service's own command is untouched: only a paid service
+// moving down loses it.
+func TestBlueprintDowngradeToFreeClearsPreDeployCommand(t *testing.T) {
+	const paid = "services:\n  - name: web\n    type: web\n    runtime: image\n    image:\n      url: docker.io/library/nginx:1\n    plan: starter\n    preDeployCommand: npm run migrate\n"
+	const free = "services:\n  - name: web\n    type: web\n    runtime: image\n    image:\n      url: docker.io/library/nginx:1\n    plan: free\n"
+	svc, cl := newService(&recordingStore{})
+	ctx := context.Background()
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: paid}); err != nil {
+		t.Fatalf("deploy paid: %v", err)
+	}
+	if got := getApp(t, cl, "web").Spec; got.Tier != "starter" || got.PreDeployCommand != "npm run migrate" {
+		t.Fatalf("paid spec = tier %q command %q, want starter with the command", got.Tier, got.PreDeployCommand)
+	}
+	svc.Client = fakeClient(serializedBlueprintApp(t, manage(getApp(t, cl, "web"), "srv-1")))
+
+	// The plan names the command clear beside the plan change.
+	v, err := svc.ValidateBlueprint(ctx, "", free, "")
+	if err != nil || !v.Valid || v.Plan == nil {
+		t.Fatalf("validate free = %+v (%v), want a valid plan", v, err)
+	}
+	if len(v.Plan.Actions) != 1 || v.Plan.Actions[0].Operation != BlueprintPlanUpdate {
+		t.Fatalf("plan = %+v, want one update", v.Plan.Actions)
+	}
+	var paths []string
+	for _, field := range v.Plan.Actions[0].ChangedFields {
+		paths = append(paths, field.Path)
+	}
+	if len(paths) != 2 || paths[0] != "plan" || paths[1] != "preDeployCommand" {
+		t.Errorf("planned fields = %v, want [plan preDeployCommand]", paths)
+	}
+
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: free}); err != nil {
+		t.Fatalf("sync to free: %v", err)
+	}
+	converged := true
+	if got := getApp(t, svc.Client, "web").Spec; got.Tier != "free" || got.PreDeployCommand != "" {
+		t.Errorf("after the sync: tier %q command %q, want free with no command", got.Tier, got.PreDeployCommand)
+		converged = false
+	}
+
+	// Converged: a re-sync plans nothing.
+	if converged {
+		svc.Client = fakeClient(serializedBlueprintApp(t, getApp(t, svc.Client, "web")))
+		assertEmptyEnvironmentPlan(t, svc, free, "web", false)
+	}
+}
+
 // A move to Free succeeds on every surface that changes a plan and reads back
 // no command, as Render's plan change disables it (w4/762): GraphQL's
 // updateServicePlan (the dashboard's Compute page), REST's PATCH and MCP's
