@@ -1,6 +1,6 @@
 # w6 · m732 — Restore to a new database offers Render's choices: no lower plan than the source, and Copy Existing Settings
 
-**Worker:** worker6 **Goal:** a recovery refuses a plan below the source database's on REST, GraphQL and MCP, as Render's API does, and the dashboard's restore dialog asks Render's "Copy Existing Settings?" question, where No opens Customize Recovery with a plan no lower than the source's and an environment. **Status:** todo (t001–t003 and t005–t007 done; t004's live check runs on production)
+**Worker:** worker6 **Goal:** a recovery refuses a plan below the source database's on REST, GraphQL and MCP, as Render's API does, and the dashboard's restore dialog asks Render's "Copy Existing Settings?" question, where No opens Customize Recovery with a plan no lower than the source's and an environment. **Status:** blocked (t001–t003 and t005–t007 done and shipped in `10341bee7d`; t004's production check waits for a pin carrying it)
 
 ## Tasks (in order)
 
@@ -27,7 +27,7 @@
 - **Render** ([postgresql-backups](https://render.com/docs/postgresql-backups), read 2026-11-30): No offers "a different compute plan, Datadog API key, and/or project", then "click Customize Recovery"; the allow list is always copied. Pinned OpenAPI, `recover-postgres` `plan`: "Cannot be a lower tier plan than the original database."
 - **bex today:** `Recover` accepts any catalog plan (`lego/backend/internal/postgres/recovery.go:519-531`) and a test asserts a `basic-256mb` → `free` recovery succeeds; the dashboard's dialog sends only a name and a time (`use-recovery.ts:89`), and its GraphQL operation lacks `environmentId`.
 - **Recommendation, not a user decision:** order plans by monthly price (t001), since Render does not define tier.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); ADR009's recovery section.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); ADR009's recovery section.
 - **Expected outcome:** a restore can no longer land on a smaller plan than its source, and a dashboard user can choose a bigger plan or another environment as on Render.
 - **Why now:** w31/313's live repro shows the API already creates `free` copies of paid databases; m731 touches the same recovery flow, so both land on one fresh understanding of it.
 - **Render parity:** included — the recovery verb on REST, GraphQL and MCP, and the dashboard's restore dialog.
