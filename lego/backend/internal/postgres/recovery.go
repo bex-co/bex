@@ -29,7 +29,6 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -519,7 +518,7 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	if req.Plan != "" {
 		req.Plan = tiers.Postgres.CanonicalID(req.Plan)
 		if _, ok := tiers.Postgres.ByID(req.Plan); !ok {
-			return PostgresView{}, fmt.Errorf("%w: plan must be one of %s", core.ErrBadRequest, strings.Join(tiers.Postgres.IDs(), "|"))
+			return PostgresView{}, UnknownPlanError()
 		}
 	}
 	if req.Version != "" && !postgresVersionKnown(req.Version) {

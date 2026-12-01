@@ -52,8 +52,7 @@ func CheckDatabaseAdmission(current *appv1alpha1.Database, desired appv1alpha1.D
 	}
 	tier, ok := tiers.Postgres.ByID(plan)
 	if !ok {
-		return core.NewBadRequestError("POSTGRES_PLAN_UNSUPPORTED",
-			fmt.Sprintf("plan must be one of %s", strings.Join(tiers.Postgres.IDs(), "|")), map[string]any{"field": "plan", "plan": plan})
+		return UnsupportedPlanError(plan)
 	}
 	if desired.StorageGB < 0 {
 		return core.NewBadRequestError("POSTGRES_STORAGE_INVALID", "diskSizeGB must not be negative", map[string]any{"field": "diskSizeGB"})
@@ -175,6 +174,29 @@ func admissionPlanID(plan string) string {
 		return tiers.Postgres.Default().ID
 	}
 	return tiers.Postgres.CanonicalID(plan)
+}
+
+// UnknownPlanError is the 400 for a plan no Postgres tier names, listing the
+// tier ids, on an update or a recovery. REST's schema gate answers it for an
+// update's plan outside Render's enum (w32/121).
+func UnknownPlanError() error {
+	return fmt.Errorf("%w: %s", core.ErrBadRequest, planChoices())
+}
+
+// UnsupportedPlanError is a create's refusal of a plan no Postgres tier names,
+// UnknownPlanError coded POSTGRES_PLAN_UNSUPPORTED. Its params name plan unless
+// it is "": REST's schema gate answers it for a create, and never echoes a
+// submitted value (w32/121).
+func UnsupportedPlanError(plan string) error {
+	params := map[string]any{"field": "plan"}
+	if plan != "" {
+		params["plan"] = plan
+	}
+	return core.NewBadRequestError("POSTGRES_PLAN_UNSUPPORTED", planChoices(), params)
+}
+
+func planChoices() string {
+	return "plan must be one of " + strings.Join(tiers.Postgres.IDs(), "|")
 }
 
 func checkPostgresPatchAdmission(current *appv1alpha1.Database, patch PostgresPatch) error {

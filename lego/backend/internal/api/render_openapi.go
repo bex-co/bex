@@ -36,6 +36,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/api/openapi"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
+	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/webhooks"
@@ -1237,8 +1238,9 @@ type renderOperationRefusal struct {
 // meaning differs by operation: the Service's own refusal, so REST answers
 // what GraphQL and MCP do (w8/312). The gate refuses create-sandbox's
 // over-long name, the list routes' unknown status and a snapshot capture's
-// malformed fields before the Service, and a Key Value's maxmemoryPolicy or
-// persistenceMode outside the enum.
+// malformed fields before the Service, a Key Value's maxmemoryPolicy or
+// persistenceMode outside the enum, and a Postgres or Key Value plan outside
+// it, which the Service answers with the plans to choose from (w32/121).
 var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 	"create-sandbox": {
 		"name":         {constraint: "maxLength", refuse: func(string, any) error { return sandbox.InvalidSandboxNameError() }},
@@ -1263,20 +1265,32 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 		"ttlSeconds": {refuse: refuseInvalidSnapshotField("ttlSeconds")},
 		"expiresAt":  {refuse: refuseInvalidSnapshotField("expiresAt")},
 	},
-	"create-key-value": keyValueSettingRefusals,
-	"update-key-value": keyValueSettingRefusals,
+	"create-key-value": keyValueEnumRefusals,
+	"update-key-value": keyValueEnumRefusals,
+	"create-postgres":  {"plan": refusePlan(func() error { return postgres.UnsupportedPlanError("") })},
+	"update-postgres":  {"plan": refusePlan(postgres.UnknownPlanError)},
 }
 
-// keyValueSettingRefusals answer a maxmemoryPolicy or persistenceMode outside
+// keyValueEnumRefusals answer a maxmemoryPolicy or persistenceMode outside
 // the enum with the Service's refusal, which lists Render's spellings, where the
 // gate names only the field (w32/051). A value that is not a string keeps the
-// gate's message.
-var keyValueSettingRefusals = map[string]renderOperationRefusal{
-	"maxmemoryPolicy": refuseKeyValueSetting(keyvalue.UnknownMaxmemoryPolicyError),
-	"persistenceMode": refuseKeyValueSetting(keyvalue.UnknownPersistenceModeError),
+// gate's message. A plan outside the enum is the Service's refusal, which lists
+// the selectable tiers (w32/121).
+var keyValueEnumRefusals = map[string]renderOperationRefusal{
+	"maxmemoryPolicy": refuseUnknownString(keyvalue.UnknownMaxmemoryPolicyError),
+	"persistenceMode": refuseUnknownString(keyvalue.UnknownPersistenceModeError),
+	"plan":            refusePlan(keyvalue.UnknownPlanError),
 }
 
-func refuseKeyValueSetting(unknown func(value string) error) renderOperationRefusal {
+// refusePlan is refuseUnknownString for a plan, whose refusal names no
+// submitted value, as the gate never does.
+func refusePlan(unknown func() error) renderOperationRefusal {
+	return refuseUnknownString(func(string) error { return unknown() })
+}
+
+// refuseUnknownString answers a string outside the enum with the Service's
+// refusal of it. A value that is not a string keeps the gate's message.
+func refuseUnknownString(unknown func(value string) error) renderOperationRefusal {
 	return renderOperationRefusal{constraint: "enum", refuse: func(message string, value any) error {
 		if s, ok := value.(string); ok {
 			return unknown(s)

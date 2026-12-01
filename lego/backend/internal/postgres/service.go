@@ -1433,7 +1433,7 @@ func (s *Service) setPlan(ctx context.Context, name, plan string, dryRun bool) (
 	}
 	plan = tiers.Postgres.CanonicalID(plan)
 	if _, ok := tiers.Postgres.ByID(plan); !ok {
-		return PostgresView{}, fmt.Errorf("%w: plan must be one of %s", core.ErrBadRequest, strings.Join(tiers.Postgres.IDs(), "|"))
+		return PostgresView{}, UnknownPlanError()
 	}
 	if err := checkPostgresPatchAdmission(d, PostgresPatch{Plan: &plan}); err != nil {
 		return PostgresView{}, err
@@ -1527,7 +1527,7 @@ func (patch PostgresPatch) validate() error {
 	}
 	if patch.Plan != nil {
 		if _, ok := tiers.Postgres.ByID(tiers.Postgres.CanonicalID(*patch.Plan)); !ok {
-			return fmt.Errorf("%w: plan must be one of %s", core.ErrBadRequest, strings.Join(tiers.Postgres.IDs(), "|"))
+			return UnknownPlanError()
 		}
 	}
 	if patch.Version != nil && !postgresVersionKnown(*patch.Version) {

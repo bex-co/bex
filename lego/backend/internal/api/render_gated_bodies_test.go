@@ -18,8 +18,10 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -30,6 +32,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -237,6 +240,70 @@ func TestKeyValueEnumsAcceptBothSeparatorsOverREST(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &refusal); w.Code != http.StatusBadRequest || err != nil || refusal.Message != tc.want {
 			t.Errorf("%s %s %s = %d %s, want 400 %q", tc.method, tc.path, tc.body, w.Code, w.Body.String(), tc.want)
 		}
+	}
+}
+
+// A Postgres or Key Value plan in neither Render's enum nor bex's tier ids is
+// refused with the Service's own 400, which lists the plans to choose from,
+// where the gate named only the field (w32/121). It is the answer a plan in
+// Render's enum that bex does not offer gets from the Service past the gate,
+// less the refused plan, which the gate never echoes.
+func TestDatastorePlanRefusalsListThePlansOverREST(t *testing.T) {
+	h, _ := serverWith(t, &core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	create := func(path, body string) string {
+		t.Helper()
+		w := do(t, h, http.MethodPost, path, testToken, body)
+		var created struct{ ID string }
+		if err := json.Unmarshal(w.Body.Bytes(), &created); w.Code != http.StatusCreated || err != nil || created.ID == "" {
+			t.Fatalf("POST %s %s = %d %s, want 201", path, body, w.Code, w.Body.String())
+		}
+		return created.ID
+	}
+	refusal := func(method, path, body string) map[string]any {
+		t.Helper()
+		w := do(t, h, method, path, testToken, body)
+		var got map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusBadRequest || err != nil {
+			t.Fatalf("%s %s %s = %d %s, want 400", method, path, body, w.Code, w.Body.String())
+		}
+		return got
+	}
+	dpg := create("/v1/postgres", `{"name":"pgp","ownerId":"default","plan":"basic_1gb","diskSizeGB":10}`)
+	red := create("/v1/key-value", `{"name":"kvp","ownerId":"default","plan":"starter"}`)
+
+	postgresPlans := "plan must be one of " + strings.Join(tiers.Postgres.IDs(), "|")
+	keyValuePlans := "bad request: plan must be one of " + strings.Join(tiers.Valkey.SelectableIDs(), "|")
+	for _, tc := range []struct {
+		method, path, body string // body formats the plan with %q
+		want               string
+		offered            string // in Render's enum, not a bex tier: passes the gate
+	}{
+		{http.MethodPost, "/v1/postgres", `{"name":"pgx","ownerId":"default","plan":%q}`, postgresPlans, "pro_8gb"},
+		{http.MethodPatch, "/v1/postgres/" + dpg, `{"plan":%q}`, "bad request: " + postgresPlans, "pro_8gb"},
+		{http.MethodPost, "/v1/key-value", `{"name":"kvx","ownerId":"default","plan":%q}`, keyValuePlans, "custom"},
+		{http.MethodPatch, "/v1/key-value/" + red, `{"plan":%q}`, keyValuePlans, "custom"},
+		// Render's legacy /v1/redis routes validate as the key-value operations.
+		{http.MethodPost, "/v1/redis", `{"name":"kvx","ownerId":"default","plan":%q}`, keyValuePlans, "custom"},
+		{http.MethodPatch, "/v1/redis/" + red, `{"plan":%q}`, keyValuePlans, "custom"},
+	} {
+		served := refusal(tc.method, tc.path, fmt.Sprintf(tc.body, tc.offered))
+		if params, ok := served["params"].(map[string]any); ok {
+			delete(params, "plan")
+		}
+		for _, plan := range []string{"bogus-plan", "0.1c-265mb", "265mb"} {
+			gated := refusal(tc.method, tc.path, fmt.Sprintf(tc.body, plan))
+			if gated["message"] != tc.want || !reflect.DeepEqual(gated, served) {
+				t.Errorf("%s %s plan %q = %v, want %q as the Service answers %q: %v", tc.method, tc.path, plan, gated, tc.want, tc.offered, served)
+			}
+		}
+		// A plan that is not a string keeps the gate's pointer.
+		if gated := refusal(tc.method, tc.path, strings.Replace(tc.body, "%q", "5", 1)); gated["message"] != "bad request: invalid request body at /plan" {
+			t.Errorf("%s %s numeric plan = %v, want the gate's pointer", tc.method, tc.path, gated)
+		}
+	}
+	// Render's and bex's spellings of an offered plan still pass the gate.
+	for i, plan := range []string{"basic_256mb", "0.1c-256mb", "basic-256mb"} {
+		create("/v1/postgres", fmt.Sprintf(`{"name":"pg%d","ownerId":"default","plan":%q}`, i, plan))
 	}
 }
 

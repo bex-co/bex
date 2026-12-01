@@ -263,6 +263,14 @@ func UnknownPersistenceModeError(value string) error {
 	return unknownSettingError("persistenceMode", value, validPersistenceModes)
 }
 
+// UnknownPlanError is the 400 for a plan no selectable Key Value tier names,
+// listing those tiers. Create and update answer it on every surface, and REST's
+// schema gate, which refuses a plan outside Render's enum before the handler,
+// answers the same (w32/121).
+func UnknownPlanError() error {
+	return fmt.Errorf("%w: plan must be one of %s", core.ErrBadRequest, strings.Join(tiers.Valkey.SelectableIDs(), "|"))
+}
+
 func unknownSettingError(field, value string, valid []string) error {
 	return fmt.Errorf("%w: unknown %s %q (valid: %s)", core.ErrBadRequest, field, value, strings.Join(valid, " | "))
 }
@@ -682,7 +690,7 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	req.Plan = tiers.Valkey.CanonicalID(req.Plan)
 	if req.Plan != "" {
 		if _, ok := tiers.Valkey.ByID(req.Plan); !ok {
-			return KeyValueView{}, fmt.Errorf("%w: unknown plan %q (valid: %v)", core.ErrBadRequest, req.Plan, tiers.Valkey.SelectableIDs())
+			return KeyValueView{}, UnknownPlanError()
 		}
 		if err := ErrPausedPlan(req.Plan, ""); err != nil {
 			return KeyValueView{}, err
@@ -1132,7 +1140,7 @@ func (s *Service) setPlan(ctx context.Context, name, plan string, dryRun bool) (
 	}
 	plan = tiers.Valkey.CanonicalID(plan)
 	if _, ok := tiers.Valkey.ByID(plan); !ok {
-		return KeyValueView{}, fmt.Errorf("%w: plan must be one of %s", core.ErrBadRequest, strings.Join(tiers.Valkey.SelectableIDs(), "|"))
+		return KeyValueView{}, UnknownPlanError()
 	}
 	// Before the paused-plan refusal, whose advice is to choose a smaller plan.
 	if err := ErrPlanDowngrade(plan, kv.Spec.Plan); err != nil {
@@ -1256,7 +1264,7 @@ func (patch KeyValuePatch) validate() error {
 	}
 	if patch.Plan != nil {
 		if _, ok := tiers.Valkey.ByID(tiers.Valkey.CanonicalID(*patch.Plan)); !ok {
-			return fmt.Errorf("%w: plan must be one of %s", core.ErrBadRequest, strings.Join(tiers.Valkey.SelectableIDs(), "|"))
+			return UnknownPlanError()
 		}
 	}
 	if patch.MaxmemoryPolicy != nil && !maxmemoryPolicyKnown(*patch.MaxmemoryPolicy) {
