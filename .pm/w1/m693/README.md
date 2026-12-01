@@ -12,12 +12,13 @@
 | [t004](t004.md) | The Disk tab on Free: the dialog in place of the tab's contents | 30m | t002 |
 | [t005](t005.md) | Eight locales, and the Shell and Disk loading frames for a Free service | 45m | t003, t004 |
 | [t006](t006.md) | Walk a Free service's Shell and Disk tabs on dev-1 and production | 45m | t005 |
-| [t007](t007.md) | Render parity | 20m | t006 |
+| [t011](t011.md) | The sidebar's Shell and Disk items on a Free service carry Render's upgrade badge | 45m | t001 |
+| [t007](t007.md) | Render parity | 20m | t006, t011 |
 | [t008](t008.md) | Simplify | 15m | t007 |
 | [t009](t009.md) | Test coverage | 30m | t007 |
 | [t010](t010.md) | Closeout | 10m | t008, t009 |
 
-Total: **10 tasks, about 5h45m**.
+Total: **11 tasks, about 6h30m**.
 
 ## Definition of done
 
@@ -27,6 +28,7 @@ Total: **10 tasks, about 5h45m**.
 4. Behind the Shell's dialog sits Render's sample terminal, ending at the service's `{id}:/#` prompt.
 5. A paid service's tabs are unchanged, and so is a suspended paid service's. The loading frames match the Free ready state.
 6. Walked on production at 1440 and 390 px in all eight locales.
+7. On a Free service, the sidebar's Shell and Disk items carry Render's upgrade badge, whose popover links to Compute (t011, added 2026-11-30 by `/pmx them to w4`).
 
 ## Source + Goal linkage
 
