@@ -144,6 +144,35 @@ func TestRESTFreeKeyValueCreateIsInMemory(t *testing.T) {
 	}
 }
 
+// The eviction policy stays the store's own on Free: Render's create form
+// disables only Persistence Mode, and its Info page edits the policy of a
+// store with no disk (w4/765, its dashboard bundle read 2026-12-01). An
+// in-memory Free store takes any policy at create and update.
+func TestInMemoryFreeKeyValueTakesAnyMaxmemoryPolicy(t *testing.T) {
+	svc, cl := newService()
+	w := serveREST(svc, http.MethodPost, "/v1/key-value", `{"name":"free-queue","plan":"free","maxmemoryPolicy":"noeviction"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create => %d: %s", w.Code, w.Body.String())
+	}
+	var created renderKeyValue
+	_ = json.Unmarshal(w.Body.Bytes(), &created)
+	if created.Options.MaxmemoryPolicy != "noeviction" || !created.InMemory {
+		t.Fatalf("view = %+v, want noeviction on an in-memory store", created)
+	}
+	if got := kvSpec(t, cl, created.ID).MaxmemoryPolicy; got != "noeviction" {
+		t.Fatalf("spec maxmemoryPolicy = %q, want noeviction", got)
+	}
+
+	svc, cl = newService(inMemoryFreeStore("red-mem-policy"))
+	w = serveREST(svc, http.MethodPatch, "/v1/key-value/red-mem-policy", `{"maxmemoryPolicy":"volatile_ttl"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PATCH => %d: %s", w.Code, w.Body.String())
+	}
+	if spec := kvSpec(t, cl, "red-mem-policy"); spec.MaxmemoryPolicy != "volatile-ttl" || spec.Plan != "free" || spec.PersistenceMode != "off" {
+		t.Fatalf("spec = %+v, want a Free store with volatile-ttl and persistence off", spec)
+	}
+}
+
 // A Free store whose server persists nothing reads off whatever a
 // hand-written spec says: the CRD defaults persistenceMode to
 // journal-snapshot, and the operator runs an in-memory store without it.

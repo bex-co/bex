@@ -282,11 +282,22 @@ describe("NewKeyValuePage", () => {
 
     await user.click(screen.getByRole("radio", { name: /Free/ }));
     expect(persistence).toBeDisabled();
+    // Maxmemory Policy stays the user's choice on Free: Render's form
+    // disables only Persistence Mode (w4/765, its dashboard bundle read
+    // 2026-12-01).
+    const policy = screen.getByRole("combobox", { name: "Maxmemory Policy" });
+    expect(policy).toBeEnabled();
+    await user.click(policy);
+    await user.click(screen.getByRole("option", { name: "noeviction" }));
     await user.click(
       screen.getByRole("button", { name: "Create Key Value Instance" }),
     );
     expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({ plan: "free", persistenceMode: "off" }),
+      expect.objectContaining({
+        plan: "free",
+        persistenceMode: "off",
+        maxmemoryPolicy: "noeviction",
+      }),
     );
   });
 
