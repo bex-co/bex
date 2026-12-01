@@ -1,6 +1,6 @@
 # w3 · m248 — Git webhooks are acknowledged within GitHub's 10 s and redeploy out of band
 
-**Worker:** worker3 **Goal:** every push webhook gets a `2xx` within GitHub's 10 s budget while the redeploys it triggers still happen exactly once; no delivery hangs for minutes or ends `502` on a rollout **Status:** todo — t001, t002, t004, t005 done; t003 (24 h of production edge logs after the rollout) next
+**Worker:** worker3 **Goal:** every push webhook gets a `2xx` within GitHub's 10 s budget while the redeploys it triggers still happen exactly once; no delivery hangs for minutes or ends `502` on a rollout **Status:** blocked — t001, t002, t004, t005 done; t003 waits for the rollout of `f984ded79a` plus 24 h of edge logs
 
 ## Tasks (in order)
 
@@ -63,9 +63,15 @@ Why: GitHub gives up on a webhook delivery after 10 s, yet the edge logs show `P
   - The two 11-26 `502`s are that list waiting out kube-apiserver's 60 s request timeout during an apiserver brownout. At 14:24:27.529 bex-api logged `internal error: the server was unable to return a response in the time allotted … (get apps.app.bex.co)`. That is the instant the 60.015 s delivery ended. Every other bex-api loop logged the same apiserver timeouts from 14:23 to 14:25.
   - No `slow delivery` line came with those `502`s, because only push deliveries are traced. They were non-push deliveries, most likely `check_suite`. The other untraced slow deliveries were non-push events too. The `check_suite` feedback path also reads GitHub inside the request: at 11-21 12:06Z a 5.2 s delivery ended as bex-api logged `agent-session CI feedback: read the checks of …: github: list check runs`.
   - Pushes lost: an `internal error` on the candidates list answers 5xx and does nothing. GitHub does not redeliver a failed delivery by itself, so whatever that delivery should have deployed never deployed.
-- **The 3,600 s `502` is not webhook work.** It carried no `GitHub-Hookshot` user agent. Six browser `POST /graphql` requests also ended as `502` at 3,600 s in the same window (11-05, three on 11-17, 11-20 and 11-23). The cut happens between the edge and bex-api, outside any handler step, and needs its own item: filed as [w3/176](../176.md).
+- **The 3,600 s `502` is not webhook work.** It carried no `GitHub-Hookshot` user agent. Six browser `POST /graphql` requests also ended as `502` at 3,600 s in the same window (11-05, three on 11-17, 11-20 and 11-23). The cut happens between the edge and bex-api, outside any handler step, and needs its own item: filed as [w3/176](../../176.md).
 - **Fix chosen: t002, the asynchronous acknowledgement, for every delivery that does work.** That covers push, delete, completed check suite, PR feedback and pull_request. A targeted fix of `candidates` alone cannot meet the definition of done:
   - The slow steps are external reads (kube-apiserver, GitHub). No bound inside the request keeps them under 10 s and still does the work.
   - In a brownout the synchronous design loses the delivery for good.
 
   So the handler keeps its fast refusals (signature, shape, multitenant manual key), stores the verified delivery durably and answers `202`. A worker then runs today's processing with the existing per-scope replay claims, and retries 5xx outcomes with backoff after the brownout.
+
+## Park (2026-12-01, loopx w3): t003 waits for the rollout
+
+- `f984ded79a` shipped t002 (the asynchronous acknowledgement), t004 and t005.
+- **Gate:** production's pin must carry `f984ded79a`, and 24 h of edge logs must exist after that deploy (date gate 2026-12-02T12:00Z, which assumes the deploy lands within a few hours of the push).
+- **Then (t003):** read `{namespace="bex-system", type="request", service="bex-api"} |= "/v1/webhooks/git"` from the deploy on. Expect no request over 10 s, no `502`, and pushes answered `202`. Read bex-api's `webhook:` lines for retries and give-ups, confirm one push deployed (a deploy row with trigger `new_commit`), and record the result. If the deploy landed later than the date gate assumed, park again with the date 24 h after it.
