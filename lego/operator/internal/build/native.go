@@ -230,7 +230,7 @@ var nativeToolchains = map[string]nativeToolchain{
 	// image carrying it (w3/m638). It rewrites this entry, so keep its shape:
 	// one line "1", the default, on rust:1-bookworm.
 	nativeRustRuntime: {label: "Rust", defaultLine: "1", lines: []nativeLine{
-		{line: "1", version: "1.100.0", image: "rust:1-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94"},
+		{line: "1", version: "1.100.1", image: "rust:1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86"},
 	}},
 }
 
