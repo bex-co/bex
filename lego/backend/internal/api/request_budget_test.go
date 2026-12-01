@@ -58,7 +58,15 @@ func TestRequestBudgetStopsASlowRESTHandler(t *testing.T) {
 	}
 }
 
-// Streaming and long-wait routes keep their own deadlines.
+// Only routes that extend their own write deadline and stream past the
+// budget are exempt: the log tail and the single-step sandbox exec (SSE,
+// up to LongResumeWait for a resume). Every other sandbox route answers
+// quick JSON inside the budget — get, execution history, the connect-token
+// mints that answer at once, terminate/suspend/resume, snapshot create —
+// as does every attachment route: an upload's body cannot outlive the
+// server's own 28 s read timeout, and metadata, the content redirect and
+// delete are quick. A stalled gate on any of them must end in
+// REQUEST_TIMEOUT, not a cut connection (w3/176).
 func TestRequestBudgetExemptsStreamingRoutes(t *testing.T) {
 	s := &Server{requestBudget: time.Millisecond}
 	for _, c := range []struct {
@@ -68,8 +76,20 @@ func TestRequestBudgetExemptsStreamingRoutes(t *testing.T) {
 		{http.MethodGet, "/v1/logs/subscribe", true},
 		{http.MethodGet, "/v1/logs", false},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/exec", true},
-		{http.MethodPost, "/v1/agent-attachments", true},
-		{http.MethodGet, "/v1/agent-attachments/att-1/content", true},
+		{http.MethodGet, "/v1/sandboxes/sbx-1/exec", false},
+		{http.MethodGet, "/v1/sandboxes/sbx-1", false},
+		{http.MethodGet, "/v1/sandboxes/sbx-1/execs", false},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/runs/stream/token", false},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/files/read/token", false},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/terminate", false},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/suspend", false},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/resume", false},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/snapshots", false},
+		{http.MethodPost, "/v1/sandboxes", false},
+		{http.MethodPost, "/v1/agent-attachments", false},
+		{http.MethodGet, "/v1/agent-attachments/att-1", false},
+		{http.MethodGet, "/v1/agent-attachments/att-1/content", false},
+		{http.MethodDelete, "/v1/agent-attachments/att-1", false},
 		{http.MethodPost, "/v1/services/srv-1/restart", false},
 	} {
 		var deadline bool

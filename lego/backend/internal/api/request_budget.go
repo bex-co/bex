@@ -27,18 +27,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // requestBudgetExempt names the REST routes that outlive core.RequestBudget on
-// purpose (w5/m286). Each one extends its own write deadline or streams, so a
-// fixed deadline would cut it: the log tail, a sandbox's exec stream and
-// long resume waits, and agent attachment transfers.
+// purpose (w5/m286). Each one extends its own write deadline and streams, so a
+// fixed deadline would cut it: the log tail clears its write deadline, and a
+// sandbox exec SSE stream waits up to LongResumeWait for a suspended sandbox
+// to resume (allowLongResume pushes the write deadline past that wait).
 var requestBudgetExempt = []struct{ method, prefix string }{
 	{http.MethodGet, "/v1/logs/subscribe"},
-	{"", "/v1/sandboxes/"},
-	{"", agentsessions.AttachmentUploadPath},
 }
 
 func budgetExempt(r *http.Request) bool {
@@ -47,7 +45,17 @@ func budgetExempt(r *http.Request) bool {
 			return true
 		}
 	}
-	return false
+	// The single-step exec is the only sandbox route that streams past the
+	// budget; the {id} segment means no literal prefix can name it. Every
+	// other sandbox route (get, execution history, the connect-token mints
+	// that answer at once, terminate/suspend/resume, snapshot create) and
+	// every attachment route (an upload's body cannot outlive the server's
+	// own 28 s read timeout, and metadata, the content redirect and delete
+	// are quick) answers inside the budget, so a stalled gate ends in
+	// REQUEST_TIMEOUT instead of a cut connection (w3/176).
+	return r.Method == http.MethodPost &&
+		strings.HasPrefix(r.URL.Path, "/v1/sandboxes/") &&
+		strings.HasSuffix(r.URL.Path, "/exec")
 }
 
 // withRequestBudget cancels a request's context at core.RequestBudget, inside

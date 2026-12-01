@@ -173,6 +173,48 @@ func TestTheRequestBudgetEndsAStalledGateOnEverySurface(t *testing.T) {
 	}
 }
 
+// The sandbox and attachment quick routes (get, execution history, the
+// connect-token mints, lifecycle, snapshot create, attachment metadata,
+// redirect and delete, upload) answer inside the budget: a gate that stalls
+// ends each at the budget with 503, as on every other REST route. Before the
+// exemption table was narrowed to the streaming routes, these hung past the
+// write timeout and the edge answered 502 (w3/176).
+func TestTheRequestBudgetEndsAStalledGateOnSandboxAndAttachmentRoutes(t *testing.T) {
+	onboard := &stalledOnboard{}
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{Onboard: onboard})
+	srv.HydraAdminURL, srv.KratosURL = fakeHydraURL(t), fakeKratos(t).URL
+	const budget = 200 * time.Millisecond
+	srv.requestBudget = budget
+	h := buildHandler(t, srv)
+
+	session := map[string]string{"X-Session-Token": "live-session", "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+	for _, call := range []struct{ method, path, body string }{
+		{http.MethodGet, "/v1/sandboxes/sbx-1", ""},
+		{http.MethodGet, "/v1/sandboxes/sbx-1/execs", ""},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/runs/stream/token", `{"command":"echo hi"}`},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/files/read/token?path=/tmp/x", ""},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/terminate", ""},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/suspend", ""},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/resume", ""},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/snapshots", `{"name":"s"}`},
+		{http.MethodPost, "/v1/agent-attachments?ownerId=ws-1&name=a.txt", ""},
+		{http.MethodGet, "/v1/agent-attachments/att-1", ""},
+		{http.MethodGet, "/v1/agent-attachments/att-1/content", ""},
+		{http.MethodDelete, "/v1/agent-attachments/att-1", ""},
+	} {
+		w, took := answeredWithin(t, 5*time.Second, func() *httptest.ResponseRecorder {
+			return request(h, call.method, call.path, call.body, session)
+		})
+		if w == nil {
+			t.Errorf("%s %s: no answer within 5s of a gate that stalls", call.method, call.path)
+			continue
+		}
+		if w.Code != http.StatusServiceUnavailable || took > budget+2*time.Second {
+			t.Errorf("%s %s = %d after %s (%s), want the gate's 503 at the %s budget", call.method, call.path, w.Code, took, w.Body.String(), budget)
+		}
+	}
+}
+
 // answeredWithin runs call and gives up after limit, so a request that never
 // ends fails the test instead of hanging the suite.
 func answeredWithin(t *testing.T, limit time.Duration, call func() *httptest.ResponseRecorder) (*httptest.ResponseRecorder, time.Duration) {
