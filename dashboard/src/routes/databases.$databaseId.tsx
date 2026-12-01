@@ -42,6 +42,7 @@ import {
   DatabaseStorageAlert,
   DatabaseStorageFullNotice,
 } from "@/features/databases/components/database-storage-alert";
+import { DatabaseRecoveryFailedNotice } from "@/features/databases/components/database-recovery-failed-notice";
 import {
   DatabaseUpgradeAvailableBanner,
   DatabaseUpgradeCloneBanner,
@@ -220,10 +221,12 @@ function DatabaseDetailLayout({
             ) : null}
             {database && pageLabelKey === "databases.navInfo" ? (
               // Render's Info opens with a newer major's announcement and a
-              // failed upgrade's result, above its title (w3/m676), and a
+              // failed upgrade's result, above its title (w3/m676), a
               // database suspended for full storage says why and what to
-              // do, above its Resume Database (w6/m730).
+              // do, above its Resume Database (w6/m730), and a failed
+              // recovery says why, above its Delete Database (w6/m731).
               <>
+                <DatabaseRecoveryFailedNotice database={database} />
                 <DatabaseStorageFullNotice database={database} />
                 <DatabaseUpgradeAvailableBanner database={database} />
                 <DatabaseUpgradeFailedBanner database={database} />

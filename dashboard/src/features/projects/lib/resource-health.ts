@@ -1,5 +1,8 @@
 import { deriveStatus as deriveServiceStatus } from "@/features/services/lib/status";
-import { deriveStatus as deriveDatabaseStatus } from "@/features/databases/lib/status";
+import {
+  CONVERGING_KEYS as DATABASE_CONVERGING_KEYS,
+  deriveStatus as deriveDatabaseStatus,
+} from "@/features/databases/lib/status";
 import { deriveStatus as deriveKeyValueStatus } from "@/features/keyvalue/lib/status";
 import type { ResourceKind, ResourceRow } from "@/features/projects/types";
 
@@ -28,7 +31,7 @@ const HEALTH_RULES: Partial<Record<ResourceKind, HealthRule>> = {
     statusKey: (row) =>
       row.database ? deriveDatabaseStatus(row.database).key : undefined,
     healthy: ["available"],
-    converging: ["creating", "restarting", "upgrading"],
+    converging: DATABASE_CONVERGING_KEYS,
   },
   keyvalue: {
     statusKey: (row) =>

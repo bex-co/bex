@@ -65,6 +65,16 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "创建中",
     description: "Database status badge (provisioning)",
   },
+  "databases.statusRecovering": {
+    message: "正在恢复",
+    description:
+      "Database status badge (Render's recovery_in_progress: a point-in-time recovery's new database while its backup is restored, before Creating; w6/m731)",
+  },
+  "databases.statusRecoveryFailed": {
+    message: "恢复失败",
+    description:
+      "Database status badge (Render's recovery_failed: a point-in-time recovery whose restore failed; it never becomes available and is deleted to try again; w6/m731)",
+  },
   "databases.statusRestarting": {
     message: "重启中",
     description:
@@ -330,6 +340,12 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "无法恢复数据库：未配置备份存储。",
     description:
       "Why an unavailable database is unavailable: the operator's RecoveryUnavailable Ready reason (bex-api statusReasonCode)",
+  },
+  "databases.statusReasonRecoveryFailed": {
+    message:
+      "源数据库的备份恢复失败，因此该数据库从未变为可用。请删除它并重新发起恢复。",
+    description:
+      "Why a failed recovery failed: the operator's RecoveryFailed Ready reason (bex-api statusReasonCode, w6/m731)",
   },
   "databases.statusReasonBackupStoreUnavailable": {
     message: "无法设置数据库的备份存储。",
@@ -1710,6 +1726,16 @@ const zhDatabases: Record<string, TranslationEntry> = {
     description:
       "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
+  "databases.recoveryFailedTitle": {
+    message: "恢复失败",
+    description:
+      "Title of the notice at the top of a failed point-in-time recovery's Info page (w6/m731)",
+  },
+  "databases.recoveryFailedDelete": {
+    message: "{delete} 位于本页底部。源数据库及其备份不受影响。",
+    description:
+      "Last line of that notice. {delete} is databases.dangerDelete, drawn as a link to the danger zone's button at the bottom of the page",
+  },
   "databases.storageEdit": {
     message: "编辑",
     description:
@@ -1985,6 +2011,12 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message:
       "此数据库仍在创建中。状态变为“可用”后即可运行 SQL；你的查询和历史记录会保留。",
     description: "SQL console notice while the database is creating (w4/177)",
+  },
+  "databases.sqlRecovering": {
+    message:
+      "此数据库仍在恢复中。状态变为“可用”后即可运行 SQL；你的查询和历史记录会保留。",
+    description:
+      "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
   "databases.sqlUpgrading": {
     message:

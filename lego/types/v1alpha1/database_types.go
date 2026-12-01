@@ -774,7 +774,16 @@ var PublicCertificateFailedReasons = []string{
 const (
 	ReasonProvisioned         = "Provisioned"
 	ReasonMajorVersionUpgrade = "MajorVersionUpgrade"
+	// ReasonRecovering: a recovery's restore (CloudNativePG's full-recovery
+	// Job: the base backup, then WAL replay to the target time) has not
+	// finished. bex-api reads it as Render's recovery_in_progress (w6/m731).
+	ReasonRecovering = "Recovering"
 
+	// ReasonRecoveryFailed: a recovery's restore failed, or made no progress
+	// within the operator's bound, before the database ever served. It stays
+	// failed until deleted; bex-api reads it as Render's recovery_failed
+	// (w6/m731).
+	ReasonRecoveryFailed               = "RecoveryFailed"
 	ReasonClusterFailed                = "ClusterFailed"
 	ReasonClusterReadFailed            = "ClusterReadFailed"
 	ReasonNetworkPolicyFailed          = "NetworkPolicyFailed"

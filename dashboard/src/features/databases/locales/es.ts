@@ -62,6 +62,16 @@ const esDatabases: Record<string, TranslationEntry> = {
     message: "Creándose",
     description: "Database status badge (provisioning)",
   },
+  "databases.statusRecovering": {
+    message: "Recuperación en curso",
+    description:
+      "Database status badge (Render's recovery_in_progress: a point-in-time recovery's new database while its backup is restored, before Creating; w6/m731)",
+  },
+  "databases.statusRecoveryFailed": {
+    message: "Recuperación fallida",
+    description:
+      "Database status badge (Render's recovery_failed: a point-in-time recovery whose restore failed; it never becomes available and is deleted to try again; w6/m731)",
+  },
   "databases.statusRestarting": {
     message: "Reiniciándose",
     description:
@@ -336,6 +346,12 @@ const esDatabases: Record<string, TranslationEntry> = {
       "No se puede restaurar la base de datos: no hay ningún almacén de copias de seguridad configurado.",
     description:
       "Why an unavailable database is unavailable: the operator's RecoveryUnavailable Ready reason (bex-api statusReasonCode)",
+  },
+  "databases.statusReasonRecoveryFailed": {
+    message:
+      "No se pudo restaurar la copia de seguridad de la base de datos de origen, así que esta base de datos nunca llegó a estar disponible. Elimínala e inicia una nueva recuperación.",
+    description:
+      "Why a failed recovery failed: the operator's RecoveryFailed Ready reason (bex-api statusReasonCode, w6/m731)",
   },
   "databases.statusReasonBackupStoreUnavailable": {
     message:
@@ -1813,6 +1829,17 @@ const esDatabases: Record<string, TranslationEntry> = {
     description:
       "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
+  "databases.recoveryFailedTitle": {
+    message: "La recuperación falló",
+    description:
+      "Title of the notice at the top of a failed point-in-time recovery's Info page (w6/m731)",
+  },
+  "databases.recoveryFailedDelete": {
+    message:
+      "{delete} está al final de esta página. La base de datos de origen y sus copias de seguridad no cambian.",
+    description:
+      "Last line of that notice. {delete} is databases.dangerDelete, drawn as a link to the danger zone's button at the bottom of the page",
+  },
   "databases.storageEdit": {
     message: "Editar",
     description:
@@ -2096,6 +2123,12 @@ const esDatabases: Record<string, TranslationEntry> = {
     message:
       "Esta base de datos aún se está creando. El SQL se podrá ejecutar cuando esté Disponible; tu consulta y el historial se conservan.",
     description: "SQL console notice while the database is creating (w4/177)",
+  },
+  "databases.sqlRecovering": {
+    message:
+      "Esta base de datos aún se está recuperando. El SQL se podrá ejecutar cuando esté Disponible; tu consulta y el historial se conservan.",
+    description:
+      "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
   "databases.sqlUpgrading": {
     message:

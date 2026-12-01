@@ -62,6 +62,16 @@ const deDatabases: Record<string, TranslationEntry> = {
     message: "Wird erstellt",
     description: "Database status badge (provisioning)",
   },
+  "databases.statusRecovering": {
+    message: "Wiederherstellung läuft",
+    description:
+      "Database status badge (Render's recovery_in_progress: a point-in-time recovery's new database while its backup is restored, before Creating; w6/m731)",
+  },
+  "databases.statusRecoveryFailed": {
+    message: "Wiederherstellung fehlgeschlagen",
+    description:
+      "Database status badge (Render's recovery_failed: a point-in-time recovery whose restore failed; it never becomes available and is deleted to try again; w6/m731)",
+  },
   "databases.statusRestarting": {
     message: "Wird neu gestartet",
     description:
@@ -339,6 +349,12 @@ const deDatabases: Record<string, TranslationEntry> = {
       "Die Datenbank kann nicht wiederhergestellt werden: Es ist kein Backup-Speicher konfiguriert.",
     description:
       "Why an unavailable database is unavailable: the operator's RecoveryUnavailable Ready reason (bex-api statusReasonCode)",
+  },
+  "databases.statusReasonRecoveryFailed": {
+    message:
+      "Das Wiederherstellen des Backups der Quelldatenbank ist fehlgeschlagen, daher wurde diese Datenbank nie verfügbar. Lösche sie und starte eine neue Wiederherstellung.",
+    description:
+      "Why a failed recovery failed: the operator's RecoveryFailed Ready reason (bex-api statusReasonCode, w6/m731)",
   },
   "databases.statusReasonBackupStoreUnavailable": {
     message:
@@ -1800,6 +1816,17 @@ const deDatabases: Record<string, TranslationEntry> = {
     description:
       "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
+  "databases.recoveryFailedTitle": {
+    message: "Wiederherstellung fehlgeschlagen",
+    description:
+      "Title of the notice at the top of a failed point-in-time recovery's Info page (w6/m731)",
+  },
+  "databases.recoveryFailedDelete": {
+    message:
+      "{delete} findest du unten auf dieser Seite. Die Quelldatenbank und ihre Backups bleiben unverändert.",
+    description:
+      "Last line of that notice. {delete} is databases.dangerDelete, drawn as a link to the danger zone's button at the bottom of the page",
+  },
   "databases.storageEdit": {
     message: "Bearbeiten",
     description:
@@ -2085,6 +2112,12 @@ const deDatabases: Record<string, TranslationEntry> = {
     message:
       "Diese Datenbank wird noch erstellt. SQL läuft, sobald sie verfügbar ist; deine Abfrage und der Verlauf bleiben erhalten.",
     description: "SQL console notice while the database is creating (w4/177)",
+  },
+  "databases.sqlRecovering": {
+    message:
+      "Diese Datenbank wird noch wiederhergestellt. SQL läuft, sobald sie verfügbar ist; deine Abfrage und der Verlauf bleiben erhalten.",
+    description:
+      "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
   "databases.sqlUpgrading": {
     message:

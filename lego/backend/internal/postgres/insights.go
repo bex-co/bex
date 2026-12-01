@@ -593,7 +593,7 @@ func (s *Service) insightDatabase(ctx context.Context, relation, dbID string) (*
 
 // requireQueryable refuses SQL on a database that cannot run it right now,
 // naming why, as the dashboard console does (w4/177): a suspended database has
-// no compute, and one being created, upgraded or restarted accepts no
+// no compute, and one being recovered, created, upgraded or restarted accepts no
 // connections yet. Without it the dial fails and the caller reads a redacted
 // 500 "internal error" (w3/060).
 func requireQueryable(db *appv1alpha1.Database) error {
@@ -601,9 +601,10 @@ func requireQueryable(db *appv1alpha1.Database) error {
 		return fmt.Errorf("%w: database is suspended; resume it to run SQL", core.ErrUnavailable)
 	}
 	state := map[string]string{
-		core.DatastoreCreating:      "still being created",
-		"upgrading":                 "upgrading",
-		core.DatastoreConfigRestart: "restarting",
+		core.DatastoreCreating:           "still being created",
+		core.DatastoreRecoveryInProgress: "still being recovered",
+		"upgrading":                      "upgrading",
+		core.DatastoreConfigRestart:      "restarting",
 	}[dbStatus(db)]
 	if state == "" {
 		return nil

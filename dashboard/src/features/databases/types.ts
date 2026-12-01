@@ -170,6 +170,8 @@ export interface DatabaseInstanceTypeView {
 export type DatabaseStatusKey =
   | "available"
   | "creating"
+  | "recovering"
+  | "recoveryFailed"
   | "restarting"
   | "upgrading"
   | "unavailable"

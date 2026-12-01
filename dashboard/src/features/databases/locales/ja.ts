@@ -62,6 +62,16 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "作成中",
     description: "Database status badge (provisioning)",
   },
+  "databases.statusRecovering": {
+    message: "リカバリ中",
+    description:
+      "Database status badge (Render's recovery_in_progress: a point-in-time recovery's new database while its backup is restored, before Creating; w6/m731)",
+  },
+  "databases.statusRecoveryFailed": {
+    message: "リカバリ失敗",
+    description:
+      "Database status badge (Render's recovery_failed: a point-in-time recovery whose restore failed; it never becomes available and is deleted to try again; w6/m731)",
+  },
   "databases.statusRestarting": {
     message: "再起動中",
     description:
@@ -334,6 +344,12 @@ const jaDatabases: Record<string, TranslationEntry> = {
       "バックアップストアが設定されていないため、データベースを復元できません。",
     description:
       "Why an unavailable database is unavailable: the operator's RecoveryUnavailable Ready reason (bex-api statusReasonCode)",
+  },
+  "databases.statusReasonRecoveryFailed": {
+    message:
+      "ソースデータベースのバックアップを復元できなかったため、このデータベースは利用可能になりませんでした。削除して、新しいリカバリを開始してください。",
+    description:
+      "Why a failed recovery failed: the operator's RecoveryFailed Ready reason (bex-api statusReasonCode, w6/m731)",
   },
   "databases.statusReasonBackupStoreUnavailable": {
     message:
@@ -1759,6 +1775,17 @@ const jaDatabases: Record<string, TranslationEntry> = {
     description:
       "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
+  "databases.recoveryFailedTitle": {
+    message: "リカバリに失敗しました",
+    description:
+      "Title of the notice at the top of a failed point-in-time recovery's Info page (w6/m731)",
+  },
+  "databases.recoveryFailedDelete": {
+    message:
+      "{delete} はこのページの下部にあります。ソースデータベースとそのバックアップは変更されません。",
+    description:
+      "Last line of that notice. {delete} is databases.dangerDelete, drawn as a link to the danger zone's button at the bottom of the page",
+  },
   "databases.storageEdit": {
     message: "編集",
     description:
@@ -2040,6 +2067,12 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message:
       "このデータベースはまだ作成中です。SQL は利用可能になると実行できます。クエリと履歴は保持されます。",
     description: "SQL console notice while the database is creating (w4/177)",
+  },
+  "databases.sqlRecovering": {
+    message:
+      "このデータベースはまだリカバリ中です。SQL は利用可能になると実行できます。クエリと履歴は保持されます。",
+    description:
+      "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
   "databases.sqlUpgrading": {
     message:

@@ -96,6 +96,79 @@ func TestPostgresStatusTellsARestartFromCreation(t *testing.T) {
 	}
 }
 
+// TestRecoveryStatuses is w6/m731's matrix: a recovery that has never served
+// reads Render's recovery_in_progress until its restore finishes (including
+// before the operator reports on it), then creating and available, and
+// recovery_failed with a reason when its restore fails or it has nothing to
+// restore from. Once it has served it is an ordinary database, and suspension
+// and deletion outrank the recovery statuses as they do every other.
+func TestRecoveryStatuses(t *testing.T) {
+	ready := func(status metav1.ConditionStatus, reason string) []metav1.Condition {
+		return []metav1.Condition{{Type: appv1alpha1.ConditionReady, Status: status, Reason: reason, ObservedGeneration: 1}}
+	}
+	cases := []struct {
+		name       string
+		suspended  bool
+		deleting   bool
+		status     appv1alpha1.DatabaseStatus
+		want, code string
+	}{
+		{"just created, not reported yet", false, false, appv1alpha1.DatabaseStatus{}, "recovery_in_progress", ""},
+		{"restoring", false, false, appv1alpha1.DatabaseStatus{
+			Phase: appv1alpha1.DBPhaseProvisioning, Conditions: ready(metav1.ConditionFalse, appv1alpha1.ReasonRecovering),
+		}, "recovery_in_progress", ""},
+		{"restored, instance starting", false, false, appv1alpha1.DatabaseStatus{
+			Phase: appv1alpha1.DBPhaseProvisioning, Conditions: ready(metav1.ConditionFalse, "Provisioning"),
+		}, "creating", ""},
+		{"first Ready", false, false, appv1alpha1.DatabaseStatus{
+			Phase: appv1alpha1.DBPhaseReady, Provisioned: true, Conditions: ready(metav1.ConditionTrue, appv1alpha1.ReasonProvisioned),
+		}, "available", ""},
+		{"restore failed", false, false, appv1alpha1.DatabaseStatus{
+			Phase: appv1alpha1.DBPhaseFailed, Conditions: ready(metav1.ConditionFalse, appv1alpha1.ReasonRecoveryFailed),
+		}, "recovery_failed", appv1alpha1.ReasonRecoveryFailed},
+		{"nothing to restore from", false, false, appv1alpha1.DatabaseStatus{
+			Phase: appv1alpha1.DBPhaseFailed, Conditions: ready(metav1.ConditionFalse, appv1alpha1.ReasonRecoveryUnavailable),
+		}, "recovery_failed", appv1alpha1.ReasonRecoveryUnavailable},
+		{"another failure while restoring", false, false, appv1alpha1.DatabaseStatus{
+			Phase: appv1alpha1.DBPhaseFailed, Conditions: ready(metav1.ConditionFalse, appv1alpha1.ReasonPoolerFailed),
+		}, "unavailable", appv1alpha1.ReasonPoolerFailed},
+		{"served, later restarting", false, false, appv1alpha1.DatabaseStatus{
+			Phase: appv1alpha1.DBPhaseProvisioning, Provisioned: true, Conditions: ready(metav1.ConditionFalse, "Restarting"),
+		}, "config_restart", ""},
+		{"served, the backup store gone", false, false, appv1alpha1.DatabaseStatus{
+			Phase: appv1alpha1.DBPhaseFailed, Provisioned: true, Conditions: ready(metav1.ConditionFalse, appv1alpha1.ReasonRecoveryUnavailable),
+		}, "unavailable", appv1alpha1.ReasonRecoveryUnavailable},
+		{"suspended while restoring", true, false, appv1alpha1.DatabaseStatus{
+			Phase: appv1alpha1.DBPhaseReady, Conditions: ready(metav1.ConditionFalse, appv1alpha1.ReasonSuspended),
+		}, "suspended", ""},
+		{"deleting a failed recovery", false, true, appv1alpha1.DatabaseStatus{
+			Phase: appv1alpha1.DBPhaseFailed, Conditions: ready(metav1.ConditionFalse, appv1alpha1.ReasonRecoveryFailed),
+		}, "deleting", ""},
+		{"deleting while restoring", false, true, appv1alpha1.DatabaseStatus{
+			Phase: appv1alpha1.DBPhaseProvisioning, Conditions: ready(metav1.ConditionFalse, appv1alpha1.ReasonRecovering),
+		}, "deleting", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := &appv1alpha1.Database{
+				ObjectMeta: metav1.ObjectMeta{Name: "dpg-copy", Generation: 1},
+				Spec: appv1alpha1.DatabaseSpec{Suspended: tc.suspended, Recovery: &appv1alpha1.DatabaseRecovery{
+					SourceDatabase: "dpg-source", SourceBackupServerName: "dpg-source",
+				}},
+				Status: tc.status,
+			}
+			if tc.deleting {
+				now := metav1.Now()
+				db.DeletionTimestamp = &now
+			}
+			view := pgView(db)
+			if view.Status != tc.want || view.StatusReasonCode != tc.code || (tc.code == "") != (view.StatusReason == "") {
+				t.Fatalf("view = status %q code %q reason %q, want %q code %q", view.Status, view.StatusReasonCode, view.StatusReason, tc.want, tc.code)
+			}
+		})
+	}
+}
+
 // TestPendingMajorUpgradeReadsUpgradingWithTheSourceVersion (w4/m215): the
 // operator now writes this status from an accepted upgrade's acceptance until
 // the target major is healthy — including before CNPG announces its phase —

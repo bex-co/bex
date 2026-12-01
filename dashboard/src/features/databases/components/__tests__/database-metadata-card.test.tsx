@@ -183,6 +183,31 @@ describe("DatabaseMetadataCard", () => {
     expect(screen.queryByText(/storage limit/)).not.toBeInTheDocument();
   });
 
+  // w6/m731: a failed recovery reads Recovery Failed with its reason; one
+  // still restoring reads Recovery In Progress with none.
+  it("names a failed recovery's reason beside Recovery Failed", () => {
+    const { unmount } = render(
+      <DatabaseMetadataCard
+        database={db({
+          status: "recovery_failed",
+          statusReasonCode: "RecoveryFailed",
+          statusReason: "Restoring the source database's backup failed …",
+        })}
+        onRenamed={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Recovery Failed")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Restoring the source database's backup failed, so this database never became available. Delete it and start a new recovery.",
+      ),
+    ).toBeInTheDocument();
+    unmount();
+    renderCard(db({ status: "recovery_in_progress" }));
+    expect(screen.getByText("Recovery In Progress")).toBeInTheDocument();
+    expect(screen.queryByText(/backup failed/)).not.toBeInTheDocument();
+  });
+
   it("reads the suspended status, not a stale ready label (w1/m159)", () => {
     // deriveStatus prefers the suspended flag; with w5/061 the wire status is
     // also "suspended", so either input must keep this row aligned with the badge.

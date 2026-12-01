@@ -62,6 +62,16 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "생성 중",
     description: "Database status badge (provisioning)",
   },
+  "databases.statusRecovering": {
+    message: "복구 진행 중",
+    description:
+      "Database status badge (Render's recovery_in_progress: a point-in-time recovery's new database while its backup is restored, before Creating; w6/m731)",
+  },
+  "databases.statusRecoveryFailed": {
+    message: "복구 실패",
+    description:
+      "Database status badge (Render's recovery_failed: a point-in-time recovery whose restore failed; it never becomes available and is deleted to try again; w6/m731)",
+  },
   "databases.statusRestarting": {
     message: "다시 시작 중",
     description:
@@ -332,6 +342,12 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "백업 저장소가 구성되지 않아 데이터베이스를 복원할 수 없습니다.",
     description:
       "Why an unavailable database is unavailable: the operator's RecoveryUnavailable Ready reason (bex-api statusReasonCode)",
+  },
+  "databases.statusReasonRecoveryFailed": {
+    message:
+      "원본 데이터베이스의 백업을 복원하지 못해 이 데이터베이스는 사용 가능 상태가 되지 못했습니다. 삭제한 뒤 새 복구를 시작하세요.",
+    description:
+      "Why a failed recovery failed: the operator's RecoveryFailed Ready reason (bex-api statusReasonCode, w6/m731)",
   },
   "databases.statusReasonBackupStoreUnavailable": {
     message: "데이터베이스의 백업 스토리지를 설정하지 못했습니다.",
@@ -1749,6 +1765,17 @@ const koDatabases: Record<string, TranslationEntry> = {
     description:
       "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
+  "databases.recoveryFailedTitle": {
+    message: "복구 실패",
+    description:
+      "Title of the notice at the top of a failed point-in-time recovery's Info page (w6/m731)",
+  },
+  "databases.recoveryFailedDelete": {
+    message:
+      "{delete} 버튼은 이 페이지 하단에 있습니다. 원본 데이터베이스와 백업은 변경되지 않습니다.",
+    description:
+      "Last line of that notice. {delete} is databases.dangerDelete, drawn as a link to the danger zone's button at the bottom of the page",
+  },
   "databases.storageEdit": {
     message: "편집",
     description:
@@ -2029,6 +2056,12 @@ const koDatabases: Record<string, TranslationEntry> = {
     message:
       "이 데이터베이스는 아직 생성 중입니다. 사용 가능 상태가 되면 SQL을 실행할 수 있으며, 쿼리와 기록은 유지됩니다.",
     description: "SQL console notice while the database is creating (w4/177)",
+  },
+  "databases.sqlRecovering": {
+    message:
+      "이 데이터베이스는 아직 복구 중입니다. 사용 가능 상태가 되면 SQL을 실행할 수 있으며, 쿼리와 기록은 유지됩니다.",
+    description:
+      "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
   "databases.sqlUpgrading": {
     message:

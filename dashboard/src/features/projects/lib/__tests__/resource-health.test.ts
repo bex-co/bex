@@ -110,6 +110,13 @@ describe("classifyResourceHealth for every kind and status key", () => {
     ["a restarting database", databaseView("config_restart"), "converging"],
     ["an upgrading database", databaseView("upgrading"), "converging"],
     ["an unavailable database", databaseView("unavailable"), "attention"],
+    // w6/m731: a recovery restoring is work in progress; a failed one is not.
+    [
+      "a recovering database",
+      databaseView("recovery_in_progress"),
+      "converging",
+    ],
+    ["a failed recovery", databaseView("recovery_failed"), "attention"],
   ];
   it.each(databaseCases)("classifies %s", (_label, database, health) => {
     expect(classifyResourceHealth(row({ kind: "database", database }))).toBe(

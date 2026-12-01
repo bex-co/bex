@@ -62,6 +62,16 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message: "Создаётся",
     description: "Database status badge (provisioning)",
   },
+  "databases.statusRecovering": {
+    message: "Восстановление выполняется",
+    description:
+      "Database status badge (Render's recovery_in_progress: a point-in-time recovery's new database while its backup is restored, before Creating; w6/m731)",
+  },
+  "databases.statusRecoveryFailed": {
+    message: "Сбой восстановления",
+    description:
+      "Database status badge (Render's recovery_failed: a point-in-time recovery whose restore failed; it never becomes available and is deleted to try again; w6/m731)",
+  },
   "databases.statusRestarting": {
     message: "Перезапускается",
     description:
@@ -335,6 +345,12 @@ const ruDatabases: Record<string, TranslationEntry> = {
       "Базу данных нельзя восстановить: хранилище резервных копий не настроено.",
     description:
       "Why an unavailable database is unavailable: the operator's RecoveryUnavailable Ready reason (bex-api statusReasonCode)",
+  },
+  "databases.statusReasonRecoveryFailed": {
+    message:
+      "Не удалось восстановить резервную копию исходной базы данных, поэтому эта база данных так и не стала доступной. Удалите её и запустите новое восстановление.",
+    description:
+      "Why a failed recovery failed: the operator's RecoveryFailed Ready reason (bex-api statusReasonCode, w6/m731)",
   },
   "databases.statusReasonBackupStoreUnavailable": {
     message: "Не удалось настроить хранилище резервных копий базы данных.",
@@ -1827,6 +1843,17 @@ const ruDatabases: Record<string, TranslationEntry> = {
     description:
       "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
+  "databases.recoveryFailedTitle": {
+    message: "Восстановление не удалось",
+    description:
+      "Title of the notice at the top of a failed point-in-time recovery's Info page (w6/m731)",
+  },
+  "databases.recoveryFailedDelete": {
+    message:
+      "Кнопка {delete} находится внизу этой страницы. Исходная база данных и её резервные копии не меняются.",
+    description:
+      "Last line of that notice. {delete} is databases.dangerDelete, drawn as a link to the danger zone's button at the bottom of the page",
+  },
   "databases.storageEdit": {
     message: "Изменить",
     description:
@@ -2109,6 +2136,12 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message:
       "Эта база данных ещё создаётся. SQL заработает, когда она станет доступной; ваш запрос и история сохраняются.",
     description: "SQL console notice while the database is creating (w4/177)",
+  },
+  "databases.sqlRecovering": {
+    message:
+      "Эта база данных ещё восстанавливается. SQL заработает, когда она станет доступной; ваш запрос и история сохраняются.",
+    description:
+      "SQL console notice while a point-in-time recovery restores its backup (w6/m731)",
   },
   "databases.sqlUpgrading": {
     message:

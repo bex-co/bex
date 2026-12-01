@@ -1,14 +1,14 @@
 # w6 · m731 — A recovering Postgres reads `recovery_in_progress`, and a failed recovery reads `recovery_failed`
 
-**Worker:** worker6 **Goal:** a point-in-time recovery's new database reads Render's statuses — `recovery_in_progress` while it restores, then `creating`, then `available` — and a restore that fails reads `recovery_failed` with a reason instead of `creating` forever, on REST, GraphQL, MCP and the dashboard. **Status:** todo
+**Worker:** worker6 **Goal:** a point-in-time recovery's new database reads Render's statuses — `recovery_in_progress` while it restores, then `creating`, then `available` — and a restore that fails reads `recovery_failed` with a reason instead of `creating` forever, on REST, GraphQL, MCP and the dashboard. **Status:** todo (t001–t003 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [The operator tells a restore from a first create, and a failed restore from a slow one](t001.md) | 1h30m | — |
-| t002 | [`dbStatus` reads `recovery_in_progress`, `creating`, `available` or `recovery_failed`](t002.md) | 45m | t001 |
-| t003 | [The dashboard shows both statuses](t003.md) | 1h | t002 |
+| t001 | [The operator tells a restore from a first create, and a failed restore from a slow one](done/t001.md) — **DONE** | 1h30m | — |
+| t002 | [`dbStatus` reads `recovery_in_progress`, `creating`, `available` or `recovery_failed`](done/t002.md) — **DONE** | 45m | t001 |
+| t003 | [The dashboard shows both statuses](done/t003.md) — **DONE** | 1h | t002 |
 | t004 | [Live check: a PITR walks the three statuses, and a failing restore reads `recovery_failed`](t004.md) | 45m | t003 |
 | t005 | [Render parity](t005.md) | 30m | t004 |
 | t006 | [Simplify](t006.md) | 20m | t005 |

@@ -3,13 +3,16 @@ import type {
   DatabaseView,
   DatabaseDetailView,
   DatabaseStatus,
+  DatabaseStatusKey,
   DatabaseStats,
 } from "@/features/databases/types";
 
 // Render's databaseStatus enum (backend/internal/postgres/service.go dbStatus):
 // "available" once the CNPG cluster is healthy, "creating" while provisioning,
-// "unavailable" on failure. The UI keys the badge on this, not on the App-style
-// phase — Postgres has its own lifecycle.
+// "unavailable" on failure, and for a point-in-time recovery
+// "recovery_in_progress" while its backup is restored and "recovery_failed"
+// when that fails (w6/m731). The UI keys the badge on this, not on the
+// App-style phase — Postgres has its own lifecycle.
 export const AVAILABLE = "available";
 export const CREATING = "creating";
 export const UNAVAILABLE = "unavailable";
@@ -127,6 +130,10 @@ export function toDatabaseDetailView(
 const STATUS_MAP: Record<string, DatabaseStatus> = {
   available: { key: "available", variant: "default" },
   creating: { key: "creating", variant: "outline" },
+  // A recovery's statuses (w6/m731): Render's "Recovery In Progress" until its
+  // backup is restored, then creating; "Recovery Failed" if that fails.
+  recovery_in_progress: { key: "recovering", variant: "outline" },
+  recovery_failed: { key: "recoveryFailed", variant: "destructive" },
   // Render's config_restart: a database that has served restarting (a manual
   // restart or a resume), distinct from a first provision (w4/m137).
   config_restart: { key: "restarting", variant: "outline" },
@@ -156,15 +163,16 @@ export function deriveStatus(d: {
 
 /**
  * Why the SQL console cannot run right now, from a detail status key: a
- * suspended database has no compute, and one still being created, upgraded
- * offline or restarted is not serving yet (w4/177). Unavailable and unknown
- * states are left to the server's own answer.
+ * suspended database has no compute, and one still being recovered, created,
+ * upgraded offline or restarted is not serving yet (w4/177, w6/m731).
+ * Unavailable, failed and unknown states are left to the server's own answer.
  */
 export type SQLConsoleBlock =
-  "suspended" | "creating" | "upgrading" | "restarting";
+  "suspended" | "recovering" | "creating" | "upgrading" | "restarting";
 
 const SQL_CONSOLE_BLOCKS: ReadonlySet<string> = new Set([
   "suspended",
+  "recovering",
   "creating",
   "upgrading",
   "restarting",
@@ -176,10 +184,17 @@ export function sqlConsoleBlock(statusKey: string): SQLConsoleBlock | null {
     : null;
 }
 
+/** The status keys of a database still converging. */
+export const CONVERGING_KEYS: readonly DatabaseStatusKey[] = [
+  "recovering",
+  "creating",
+  "restarting",
+  "upgrading",
+];
+
 /** True while the database is still converging (used to poll the list live). */
 export function isConverging(d: { status: string }): boolean {
-  const key = fromStatus(d.status).key;
-  return key === "creating" || key === "restarting" || key === "upgrading";
+  return CONVERGING_KEYS.includes(fromStatus(d.status).key);
 }
 
 /** Stat-tile counts computed from the live list (total / available / creating). */

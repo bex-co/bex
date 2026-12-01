@@ -34,6 +34,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -574,7 +575,9 @@ func markRestartFree(before, after *appv1alpha1.Database) {
 
 // dbStatus maps bex's Database phase onto Render's databaseStatus enum. A
 // restart of a database that has served reads `config_restart`, never
-// `creating` (w4/m137).
+// `creating` (w4/m137). A recovery that has never served reads
+// `recovery_in_progress` while its backup is restored, then `creating`, and
+// `recovery_failed` if the restore fails (w6/m731).
 func dbStatus(d *appv1alpha1.Database) string {
 	switch d.Status.Phase {
 	case appv1alpha1.DBPhaseReady:
@@ -591,10 +594,32 @@ func dbStatus(d *appv1alpha1.Database) string {
 	case appv1alpha1.DBPhaseUpgrading:
 		return "upgrading"
 	case appv1alpha1.DBPhaseFailed:
+		if recoveryReason(d, appv1alpha1.ReasonRecoveryFailed, appv1alpha1.ReasonRecoveryUnavailable) {
+			return core.DatastoreRecoveryFailed
+		}
 		return "unavailable"
 	default:
+		if recoveryReason(d, "", appv1alpha1.ReasonRecovering) {
+			return core.DatastoreRecoveryInProgress
+		}
 		return core.DatastoreNotReadyStatus(d.Status.Provisioned)
 	}
+}
+
+// recoveryReason reports a recovery that has never served whose Ready
+// condition's reason is one of reasons, where "" stands for no Ready
+// condition yet: a recovery the operator has not reported on is restoring,
+// so Recover's own response already reads recovery_in_progress, as Render's
+// does.
+func recoveryReason(d *appv1alpha1.Database, reasons ...string) bool {
+	if d.Spec.Recovery == nil || d.Status.Provisioned {
+		return false
+	}
+	reason := ""
+	if ready := meta.FindStatusCondition(d.Status.Conditions, appv1alpha1.ConditionReady); ready != nil {
+		reason = ready.Reason
+	}
+	return slices.Contains(reasons, reason)
 }
 
 // unavailableReasons maps the operator's Ready-condition reason for a failed
@@ -611,6 +636,7 @@ var unavailableReasons = map[string]string{
 	appv1alpha1.ReasonPostUpgradeBackupFailed:      "The backup after the version upgrade could not be taken.",
 	appv1alpha1.ReasonMajorVersionUpgradeFailed:    "The major version upgrade failed; the database stays on its current version.",
 	appv1alpha1.ReasonRecoveryUnavailable:          "The database can't be restored: no backup store is configured.",
+	appv1alpha1.ReasonRecoveryFailed:               "Restoring the source database's backup failed, so this database never became available. Delete it and start a new recovery.",
 	appv1alpha1.ReasonBackupStoreUnavailable:       "The database's backup storage could not be set up.",
 	appv1alpha1.ReasonScheduledBackupFailed:        "The daily backup could not be scheduled.",
 	appv1alpha1.ReasonScheduledBackupCleanupFailed: "The daily backup schedule could not be removed.",
@@ -640,7 +666,7 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		status = "deleting"
 	}
 	var reason, reasonCode string
-	if status == "unavailable" {
+	if status == "unavailable" || status == core.DatastoreRecoveryFailed {
 		reason, reasonCode = core.DatastoreStatusReason(d.Status.Conditions, "database", unavailableReasons)
 	}
 	suspenders := core.Suspenders(d.Spec.Suspended)

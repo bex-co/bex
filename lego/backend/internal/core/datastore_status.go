@@ -36,6 +36,11 @@ const (
 	DatastoreAvailable     = "available"
 	DatastoreCreating      = "creating"
 	DatastoreConfigRestart = "config_restart"
+	// A point-in-time recovery's new Postgres reads recovery_in_progress
+	// while its backup is restored, then creating and available, and
+	// recovery_failed when the restore fails (w6/m731).
+	DatastoreRecoveryInProgress = "recovery_in_progress"
+	DatastoreRecoveryFailed     = "recovery_failed"
 )
 
 // DatastoreReadyStatus is the status of a datastore whose phase is Ready. The

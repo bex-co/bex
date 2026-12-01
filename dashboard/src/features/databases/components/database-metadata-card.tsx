@@ -36,15 +36,17 @@ export function DatabaseMetadataCard({
   // Cache-first catalog: fall back to the plan id while it is empty.
   const planName =
     instanceTypes.find((it) => it.id === database.plan)?.name ?? database.plan;
-  // Only beside "Unavailable": the list query refreshes the cached status
-  // without the reason, so a recovered database could still hold a stale one.
-  // The shrink refusal names the allocated size, which diskSizeGB reports.
+  // Only beside "Unavailable" and "Recovery Failed" (w6/m731): the list query
+  // refreshes the cached status without the reason, so a recovered database
+  // could still hold a stale one. The shrink refusal names the allocated
+  // size, which diskSizeGB reports.
   const reasonKey = statusReasonLabel(database.statusReasonCode);
   // An expired free database (w8/m126) and a full one (w6/m730) are
   // suspended with their own reasons.
   const statusKey = deriveStatus(database).key;
   const reason =
     statusKey === "unavailable" ||
+    statusKey === "recoveryFailed" ||
     (statusKey === "suspended" && isSuspendedReason(database.statusReasonCode))
       ? reasonKey
         ? t(reasonKey, { size: database.diskSizeGB ?? "" })

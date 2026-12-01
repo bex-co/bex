@@ -32,6 +32,7 @@ const RESULT_PAGE_SIZE = 50;
 const HISTORY_LIMIT = 20;
 const BLOCK_MESSAGE = {
   suspended: "databases.sqlSuspended",
+  recovering: "databases.sqlRecovering",
   creating: "databases.sqlCreating",
   upgrading: "databases.sqlUpgrading",
   restarting: "databases.sqlRestarting",

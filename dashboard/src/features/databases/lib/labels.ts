@@ -11,6 +11,8 @@ import type { DatabaseStatusKey } from "@/features/databases/types";
 export const STATUS_LABEL: Record<DatabaseStatusKey, keyof typeof en> = {
   available: "databases.statusAvailable",
   creating: "databases.statusCreating",
+  recovering: "databases.statusRecovering",
+  recoveryFailed: "databases.statusRecoveryFailed",
   restarting: "databases.statusRestarting",
   upgrading: "databases.statusUpgrading",
   unavailable: "databases.statusUnavailable",
@@ -36,9 +38,9 @@ export function isSuspendedReason(code: string | null | undefined): boolean {
 }
 
 /**
- * An unavailable database's reason by bex-api's statusReasonCode, the
- * operator's Ready-condition reason (w5/079). A code missing here shows
- * bex-api's English sentence instead.
+ * An unavailable database's (or a failed recovery's, w6/m731) reason by
+ * bex-api's statusReasonCode, the operator's Ready-condition reason (w5/079).
+ * A code missing here shows bex-api's English sentence instead.
  */
 const STATUS_REASON_LABEL: Record<string, keyof typeof en> = {
   ClusterFailed: "databases.statusReasonClusterFailed",
@@ -51,6 +53,7 @@ const STATUS_REASON_LABEL: Record<string, keyof typeof en> = {
   MajorVersionUpgradeFailed: "databases.statusReasonMajorVersionUpgradeFailed",
   StorageShrinkRejected: "databases.statusReasonStorageShrinkRejected",
   RecoveryUnavailable: "databases.statusReasonRecoveryUnavailable",
+  RecoveryFailed: "databases.statusReasonRecoveryFailed",
   BackupStoreUnavailable: "databases.statusReasonBackupStoreUnavailable",
   ScheduledBackupFailed: "databases.statusReasonScheduledBackupFailed",
   ScheduledBackupCleanupFailed:

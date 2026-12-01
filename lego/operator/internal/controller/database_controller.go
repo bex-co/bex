@@ -1941,6 +1941,12 @@ func (r *DatabaseReconciler) reconcileDatabaseReadiness(
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
+	// A recovery is restoring until CloudNativePG's restore Job succeeds,
+	// and a failed restore is a failed recovery, never `creating` (w6/m731).
+	if restore := r.recoveryRestore(ctx, db, cluster, clusterState); restore.state != restoreSettled {
+		return r.settleRecoveryRestore(ctx, db, restore, exportRequeue)
+	}
+
 	restarting := r.restartPending(ctx, db, cluster, desiredInstances) ||
 		r.resourcesPending(ctx, db, cluster, desiredInstances)
 	primaryHealthy := clusterState.ready >= desiredInstances && !restarting
@@ -2269,7 +2275,7 @@ func (s cnpgClusterState) majorUpgradeFailed() bool {
 func (r *DatabaseReconciler) failedMajorUpgradeJob(ctx context.Context, cluster *unstructured.Unstructured) (bool, string) {
 	var jobs batchv1.JobList
 	if err := r.List(ctx, &jobs, client.InNamespace(cluster.GetNamespace()), client.MatchingLabels{
-		"cnpg.io/cluster": cluster.GetName(), "cnpg.io/jobRole": "major-upgrade",
+		cnpgClusterLabel: cluster.GetName(), cnpgJobRoleLabel: "major-upgrade",
 	}); err != nil {
 		return false, ""
 	}

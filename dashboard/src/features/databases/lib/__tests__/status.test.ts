@@ -299,6 +299,35 @@ describe("config_restart (w4/m137)", () => {
   });
 });
 
+describe("recovery statuses (w6/m731)", () => {
+  it("reads Render's Recovery In Progress and keeps the page polling", () => {
+    const db = { status: "recovery_in_progress", suspended: "not_suspended" };
+    expect(deriveStatus(db)).toEqual({ key: "recovering", variant: "outline" });
+    expect(statusLabel(db)).toBe("databases.statusRecovering");
+    expect(isConverging(db)).toBe(true);
+    expect(sqlConsoleBlock(deriveStatus(db).key)).toBe("recovering");
+  });
+
+  it("reads Render's Recovery Failed as a failure that stops polling", () => {
+    const db = { status: "recovery_failed", suspended: "not_suspended" };
+    expect(deriveStatus(db)).toEqual({
+      key: "recoveryFailed",
+      variant: "destructive",
+    });
+    expect(statusLabel(db)).toBe("databases.statusRecoveryFailed");
+    expect(isConverging(db)).toBe(false);
+    // The server answers why SQL cannot run, as for unavailable.
+    expect(sqlConsoleBlock(deriveStatus(db).key)).toBeNull();
+  });
+
+  it("lets suspension win over a recovery status", () => {
+    expect(
+      deriveStatus({ status: "recovery_in_progress", suspended: "suspended" })
+        .key,
+    ).toBe("suspended");
+  });
+});
+
 describe("isConverging", () => {
   it("is true only while creating", () => {
     expect(isConverging({ status: "creating" })).toBe(true);

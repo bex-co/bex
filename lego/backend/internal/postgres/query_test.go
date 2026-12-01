@@ -609,7 +609,7 @@ func TestExecuteQueryOnSuspendedDatabaseIsUnavailable(t *testing.T) {
 	}
 }
 
-// w3/060: a database being created, upgraded or restarted refuses SQL and
+// w3/060: a database being recovered, created, upgraded or restarted refuses SQL and
 // insight reads with its lifecycle reason (503 unavailable) on every entry
 // point, as the dashboard console does (w4/177), instead of a redacted 500
 // "internal error" from a dial that cannot succeed.
@@ -618,9 +618,12 @@ func TestExecuteQueryOnANotReadyDatabaseIsUnavailable(t *testing.T) {
 		name        string
 		phase       appv1alpha1.DatabasePhase
 		provisioned bool
+		recovery    bool
 		reason      string
 	}{
 		{name: "creating", phase: appv1alpha1.DBPhaseProvisioning, reason: "database is still being created"},
+		// w6/m731: a recovery restoring its backup.
+		{name: "recovering", recovery: true, reason: "database is still being recovered"},
 		{name: "restarting", phase: appv1alpha1.DBPhaseProvisioning, provisioned: true, reason: "database is restarting"},
 		{name: "upgrading", phase: appv1alpha1.DBPhaseUpgrading, provisioned: true, reason: "database is upgrading"},
 	} {
@@ -633,6 +636,9 @@ func TestExecuteQueryOnANotReadyDatabaseIsUnavailable(t *testing.T) {
 				t.Fatal(err)
 			}
 			db.Status.Phase, db.Status.Provisioned = tc.phase, tc.provisioned
+			if tc.recovery {
+				db.Spec.Recovery = &appv1alpha1.DatabaseRecovery{SourceDatabase: "dpg-source"}
+			}
 			if err := svc.Client.Update(ctx, &db); err != nil {
 				t.Fatal(err)
 			}

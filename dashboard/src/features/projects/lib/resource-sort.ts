@@ -293,9 +293,11 @@ const SERVICE_STATUS_RANK: Record<string, number> = {
 
 const DATASTORE_STATUS_RANK: Record<string, number> = {
   creating: 1,
+  recovering: 1,
   restarting: 1,
   upgrading: 1,
   unavailable: 2,
+  recoveryFailed: 2,
   suspended: 4,
   unknown: 4,
   available: 5,
