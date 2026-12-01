@@ -57,8 +57,9 @@ webhooks:
 ---
 # MutatingWebhookConfiguration that stamps every tenant workload pod (web,
 # worker, private, cron run, pre-deploy: all carry app.bex.co/app) with its
-# public instance id, which RENDER_INSTANCE_ID reads (w4/386). Ignore: an
-# outage leaves the variable empty rather than blocking pod creation.
+# public instance id, which RENDER_INSTANCE_ID reads (w4/386). It also names a
+# build pod whose generateName the API server would cut, whole (w32/125).
+# Ignore: an outage leaves the variable empty rather than blocking pod creation.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingWebhookConfiguration
 metadata:

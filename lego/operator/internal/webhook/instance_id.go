@@ -44,7 +44,20 @@ const InstanceIDPath = "/mutate-v1-pod-instance-id"
 // name only after mutating admission and keeps one a webhook set, so the stamper
 // picks the name itself when it is still empty. The service id is the pod's own
 // literal RENDER_SERVICE_ID, which web, cron and pre-deploy pods all carry.
+//
+// A pod with no service id, such as a build Job's, gets no instance id, but the
+// stamper still names it when the API server would cut its generateName
+// (w32/125): the API server keeps only the first 58 characters, which drops a
+// long Job name's separating dash, and bex-api ties a build pod's lines to its
+// build by the whole `<Job>-<suffix>` name.
 type InstanceIDStamper struct{}
+
+// The API server's generated pod names (k8s.io/apiserver/pkg/storage/names):
+// generateName cut to 58 characters, then 5 random ones.
+const (
+	generatedSuffixLength = 5
+	maxGeneratedNameBase  = validation.DNS1123LabelMaxLength - generatedSuffixLength
+)
 
 // Handle implements admission.Handler.
 func (InstanceIDStamper) Handle(_ context.Context, req admission.Request) admission.Response {
@@ -54,14 +67,17 @@ func (InstanceIDStamper) Handle(_ context.Context, req admission.Request) admiss
 	}
 	serviceID := podServiceID(&pod)
 	if serviceID == "" {
-		return admission.Allowed("no RENDER_SERVICE_ID")
+		if pod.Name != "" || len(pod.GenerateName) <= maxGeneratedNameBase {
+			return admission.Allowed("no RENDER_SERVICE_ID")
+		}
+		pod.Name = generatedName(pod.GenerateName)
+		return patchResponse(req, &pod)
 	}
 	if pod.Name == "" {
 		if pod.GenerateName == "" {
 			return admission.Allowed("pod has no name to derive from")
 		}
-		// The same 5-character suffix the API server's generator appends.
-		pod.Name = pod.GenerateName + utilrand.String(5)
+		pod.Name = generatedName(pod.GenerateName)
 	}
 	want := renderenv.PublicInstanceID(serviceID, pod.Name)
 	// The process sees the same id as its hostname, as a Render instance's
@@ -79,7 +95,19 @@ func (InstanceIDStamper) Handle(_ context.Context, req admission.Request) admiss
 	if nameHost {
 		pod.Spec.Hostname = want
 	}
-	stamped, err := json.Marshal(&pod)
+	return patchResponse(req, &pod)
+}
+
+// generatedName is the name the API server's generator gives a pod that has
+// only generateName, without its cut: the whole generateName, then the same
+// random suffix.
+func generatedName(generateName string) string {
+	return generateName + utilrand.String(generatedSuffixLength)
+}
+
+// patchResponse admits req's pod as pod.
+func patchResponse(req admission.Request, pod *corev1.Pod) admission.Response {
+	stamped, err := json.Marshal(pod)
 	if err != nil {
 		return admission.Errored(http.StatusInternalServerError, fmt.Errorf("encode pod: %w", err))
 	}

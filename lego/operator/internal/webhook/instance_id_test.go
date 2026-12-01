@@ -145,3 +145,44 @@ func TestInstanceIDStamperNamesTheHostAfterTheInstance(t *testing.T) {
 		t.Fatalf("hostname = %q on a pod stamped before", out.Spec.Hostname)
 	}
 }
+
+// buildPod is a build Job's pod as the Job controller creates it: only a
+// generateName, the App's and build labels, and no RENDER_SERVICE_ID.
+func buildPod(job string) *corev1.Pod {
+	pod := tenantPod("", job+"-", "")
+	pod.Labels["app.bex.co/build"] = "tea-x-web"
+	return pod
+}
+
+// w32/125: the API server cuts a generateName to 58 characters, which took the
+// dash off a long build Job's pod name, so bex-api tied none of its lines to the
+// build. The stamper names such a pod itself, whole, and stamps nothing else.
+func TestInstanceIDStamperNamesABuildPodTheAPIServerWouldCut(t *testing.T) {
+	job := "bld-tea-daif693dqjvc73e7as3g-qa-20261201-w32123-0ca1-gen-1" // 58 characters
+	pod := buildPod(job)
+	resp := admitPod(t, pod)
+	if !resp.Allowed || len(resp.Patches) == 0 {
+		t.Fatalf("want an allowed patch, got %+v", resp)
+	}
+	out := patched(t, pod, resp)
+	suffix, ok := strings.CutPrefix(out.Name, job+"-")
+	if !ok || len(suffix) != 5 || strings.Contains(suffix, "-") {
+		t.Fatalf("name = %q, want %s- plus 5 characters", out.Name, job)
+	}
+	if len(out.Annotations) != 0 || out.Spec.Hostname != "" {
+		t.Fatalf("a build pod got annotations %v and hostname %q, want neither", out.Annotations, out.Spec.Hostname)
+	}
+}
+
+// A generateName the API server keeps whole is left to it, and so is a pod
+// that already has its name.
+func TestInstanceIDStamperLeavesAnUncutBuildPodToTheAPIServer(t *testing.T) {
+	uncut := "bld-tea-daif693dqjvc73e7as3g-qa-20261201-w32123-0ca-gen-1" // generateName of 58
+	named := buildPod("bld-tea-daif693dqjvc73e7as3g-qa-20261201-w32123-0ca1-gen-1")
+	named.Name = "bld-tea-daif693dqjvc73e7as3g-qa-20261201-w32123-0ca1-gen-1-x2fz9"
+	for name, pod := range map[string]*corev1.Pod{"58-character generateName": buildPod(uncut), "named": named} {
+		if resp := admitPod(t, pod); !resp.Allowed || len(resp.Patches) != 0 {
+			t.Errorf("%s: want allowed with no patch, got %+v", name, resp)
+		}
+	}
+}

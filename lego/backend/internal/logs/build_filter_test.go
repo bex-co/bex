@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -208,6 +209,35 @@ func TestASharedGenerationIsTheBuildingRowsBuild(t *testing.T) {
 		if got := index.buildOf(pod); got != "" {
 			t.Errorf("buildOf(%q) = %q, want none", pod, got)
 		}
+	}
+}
+
+// w32/125: a service named past about 22 characters has build Jobs whose pod
+// names the API server's 58-character generateName cut would reach. The
+// operator's instance-id webhook names those pods whole, past 63 characters,
+// and every matcher ties such a pod to its own Job: gen-1 never takes gen-12's.
+func TestALongNamedServicesWholeBuildPodsMatchTheirOwnJob(t *testing.T) {
+	const app = "tea-daif693dqjvc73e7as3g-qa-20261201-w32123-0ca1"
+	job := func(gen int64) string { return appv1alpha1.BuildJobName(app, appv1alpha1.BuildRevision(gen)) }
+	gen1, gen12 := job(1)+"-x2fz9", job(12)+"-b7kqm"
+	if len(job(1)+"-") <= 58 {
+		t.Fatalf("%s- would not be cut; the fixture must reach the cut", job(1))
+	}
+	index := newBuildIndex(app, []DeployProgress{
+		{ID: "dep-twelve", Generation: 12, Built: true},
+		{ID: "dep-one", Generation: 1, Built: true},
+	}, false)
+	for pod, want := range map[string]string{gen1: "dep-one", gen12: "dep-twelve"} {
+		if got := index.buildOf(pod); got != want {
+			t.Errorf("buildOf(%q) = %q, want %q", pod, got, want)
+		}
+	}
+	pattern := regexp.MustCompile(jobPodPattern([]string{job(1)}))
+	if !isJobPod(gen1, job(1)) || !pattern.MatchString(gen1) {
+		t.Errorf("gen-1's pod %q is not gen-1's (isJobPod %v, pattern %v)", gen1, isJobPod(gen1, job(1)), pattern.MatchString(gen1))
+	}
+	if isJobPod(gen12, job(1)) || pattern.MatchString(gen12) {
+		t.Errorf("gen-12's pod %q matched gen-1's Job", gen12)
 	}
 }
 
