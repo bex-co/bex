@@ -1,6 +1,6 @@
 # w6 · m729 — A 1 GB or 5 GB Postgres holds no more than its storage size, as on Render
 
-**Worker:** worker6 **Goal:** a managed Postgres's filesystem is the storage size it was sold (`diskSizeGB`), not the Hetzner volume under it, so a Free 1 GB database fills at 1 GB and a 5 GB one at 5 GB, and disk autoscaling and the storage reads measure against that size. **Status:** todo (t001–t004 done)
+**Worker:** worker6 **Goal:** a managed Postgres's filesystem is the storage size it was sold (`diskSizeGB`), not the Hetzner volume under it, so a Free 1 GB database fills at 1 GB and a 5 GB one at 5 GB, and disk autoscaling and the storage reads measure against that size. **Status:** blocked (t001–t004 done and shipped in `6e493fc8aa`; t005's production check waits for a pin carrying it)
 
 ## Tasks (in order)
 
@@ -32,15 +32,23 @@
 - **Source:** `/pm-brainstorm one aspect of render parity for w6` 2026-11-30 (Managed Postgres storage and recovery, read at `767930bf76`, re-verified at `18692bcc19`), item 1, filed by `/pmx them all to w6`.
 - **Render** ([free](https://render.com/docs/free), [postgresql-creating-connecting](https://render.com/docs/postgresql-creating-connecting), read 2026-11-30): "Free Render Postgres databases have a fixed storage capacity of 1 GB"; "You can specify 1 GB or any multiple of 5 GB"; "If your database exceeds its storage limit, it becomes unhealthy"; "Render detects when your database is 90% full and permanently increases its storage by 50%".
 - **bex today:**
-  - `cnpgClusterSpec` (`lego/operator/internal/controller/database_controller.go`, ~line 546) asks for `<storageGB>Gi` on the datastore class, which production sets to the whole-volume `hcloud-volumes-luks` (`lego/operator/config/prod/kustomization.yaml:151`). Hetzner's smallest volume is 10 GB, so a 1 GB or 5 GB database's filesystem is ~10 GB. [ADR082](../../../docs/ADR082-persistent-disks.md) line 195 says so.
+  - `cnpgClusterSpec` (`lego/operator/internal/controller/database_controller.go`, ~line 546) asks for `<storageGB>Gi` on the datastore class, which production sets to the whole-volume `hcloud-volumes-luks` (`lego/operator/config/prod/kustomization.yaml:151`). Hetzner's smallest volume is 10 GB, so a 1 GB or 5 GB database's filesystem is ~10 GB. [ADR082](../../../../docs/ADR082-persistent-disks.md) line 195 says so.
   - Disk autoscaling divides used bytes by the volume's capacity (`database_autoscale.go:72-77`), so a 5 GB database grows at ~9 GB used.
   - The dashboard's almost-full warning divides by the logical size (`lego/backend/internal/postgres/storage_usage.go:100`), so a small database can read more than 100% used while autoscaling has not acted.
   - Nothing else bounds a database's size.
 - **The mechanism exists:** service disks run on `hcloud-volumes-luks-bounded` (w8/m144): the bex hcloud-CSI derivative bounds ext4 at the `filesystemSizeBytes` in the claim's `<pvc>-luks` Secret (`disk.go:384`), grown online on production in ~4 s (ADR082, w6/m557 t003). The datastore Secret (`volume_key.go:82`) carries no size. w8/m144 stays blocked on disk lifecycle evidence, not on the CSI mechanism.
 - **Recommendations, not user decisions** (ADR008 Render parity first):
   - Key Value keeps the whole-volume class: Render sells Key Value by memory, so nothing customer-facing changes.
-  - Existing databases move only through [w4/m714](../../w4/blocked/m714/README.md) t005's switchover, which still waits for the user's sign-off on the migration downtime. Until then a database created before this ships keeps its ~10 GB filesystem, and ADR018 records that residual.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); ADR009's plan and storage model; ADR030 bills storage at the requested size.
+  - Existing databases move only through [w4/m714](../../../w4/blocked/m714/README.md) t005's switchover, which still waits for the user's sign-off on the migration downtime. Until then a database created before this ships keeps its ~10 GB filesystem, and ADR018 records that residual.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); ADR009's plan and storage model; ADR030 bills storage at the requested size.
 - **Expected outcome:** a Free database stops holding ten times Render's 1 GB, and storage reads, the almost-full warning and autoscaling agree on one size.
 - **Why now:** m714 t005 will move every pre-pin Postgres volume through a switchover once the user signs off. If this lands first, the same switchover moves them onto the bounded class; afterwards each database would need a second one. w6/m730 needs the database's own size as its threshold.
 - **Render parity:** included — storage size and usage are tenant-visible on REST, GraphQL and MCP (`diskSizeGB`, the Disk metrics) and in the dashboard (Disk chart, almost-full warning).
+
+## Parked 2026-11-30 (`/loopx w6`)
+
+- **Shipped in `6e493fc8aa` (t001–t004).** New Postgres Clusters claim `BEX_POSTGRES_STORAGE_CLASS`, production's `hcloud-volumes-luks-bounded`; each bounded claim's `<pvc>-luks` Secret is created with its bound (the claim's admitted request) beside the passphrase; a storage increase raises every live claim's bound before the Cluster grows; disk autoscaling measures used bytes against the smaller of the kubelet capacity and the database's size; a Cluster made on the whole-volume class keeps it until [w4/m714](../../../w4/blocked/m714/README.md) t005 moves it. ADR009, ADR082 and ADR018's "Storage capacity" row record it. `make test` and `make lint` passed, and each new test failed with its fix reverted.
+- **Configuration choice (t001):** a Postgres-only setting rather than the shared one plus a Key Value override, because Postgres is the one datastore sold by size; the reason is in [ADR082](../../../../docs/ADR082-persistent-disks.md).
+- **Deviation (t002):** the bound comes from the claim's own request, which CloudNativePG copies from the Cluster's size, so mapping the claim to its Database was not needed.
+- **Gate:** `pin must carry 6e493fc8aa`. dev-N cannot show the bound: the datastore class is unset there and aliases onto `local-path`.
+- **Next, once production carries it (no user action):** run t005 as the QA user in a disposable workspace (new Free and 5 GB databases, `df -kP`, a full write, a 5→10 GB grow, autoscaling at 90% of 5 GB, and the WAL headroom check added as its step 6), then t006 (Render parity), t007 and t008 for whatever t006 changes (their progress notes list what is already covered), and t009.
