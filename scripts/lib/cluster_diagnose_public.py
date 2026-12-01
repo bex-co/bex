@@ -49,13 +49,13 @@ MACHINE_POSITIVE_CONDITIONS = frozenset({
 })
 
 
-def kubectl(*args: str, json_out: bool = True):
-    """(result, None) or (None, an error line). Never raises: a traceback would
-    print the arguments, tenant namespace and pod names among them."""
+def kubectl(*args: str, json_out: bool = True, seconds: int = 90):
+    """(result, None) or (None, an error line), within `seconds`. Never raises: a
+    traceback would print the arguments, tenant namespace and pod names among them."""
     try:
         proc = subprocess.run(
-            ["kubectl", *args, "--request-timeout=30s"] + (["-o", "json"] if json_out else []),
-            capture_output=True, text=True, timeout=90, check=False,
+            ["kubectl", *args, f"--request-timeout={min(30, seconds)}s"] + (["-o", "json"] if json_out else []),
+            capture_output=True, text=True, errors="replace", timeout=seconds, check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"kubectl {' '.join(args[:3])} failed: {type(exc).__name__}"
@@ -173,6 +173,19 @@ def scheduled_condition(pod: dict) -> dict | None:
     return None
 
 
+def event_time(ev: dict) -> str:
+    return ev.get("lastTimestamp") or ev.get("eventTime") or ""
+
+
+def event_line(rep: Report, ev: dict, message_reasons: frozenset[str] = MESSAGE_REASONS) -> str:
+    """An event's reason, count and age, with its message only for message_reasons."""
+    reason = ev.get("reason", "-")
+    line = f"event {ev.get('type', '-')} {reason} x{ev.get('count') or 1} ({age(event_time(ev), rep.now)} ago)"
+    if reason in message_reasons and ev.get("message"):
+        line += ": " + " ".join(ev["message"].split())
+    return line
+
+
 def service_pods(rep: Report, service_id: str) -> None:
     rep.section(f"Service pods ({service_id})")
     selector = f"bex.co/app-id={service_id}"
@@ -204,13 +217,8 @@ def service_pods(rep: Report, service_id: str) -> None:
         if err:
             rep.emit(f"  {err}")
             continue
-        evs = sorted(events.get("items") or [], key=lambda e: e.get("lastTimestamp") or e.get("eventTime") or "")
-        for ev in evs[-15:]:
-            reason = ev.get("reason", "-")
-            line = f"  event {ev.get('type', '-')} {reason} x{ev.get('count') or 1} ({age(ev.get('lastTimestamp') or ev.get('eventTime'), rep.now)} ago)"
-            if reason in MESSAGE_REASONS and ev.get("message"):
-                line += ": " + " ".join(ev["message"].split())
-            rep.emit(line)
+        for ev in sorted(events.get("items") or [], key=event_time)[-15:]:
+            rep.emit(f"  {event_line(rep, ev)}")
     workloads, err = kubectl("get", "deploy,rs", "-A", "-l", selector)
     if err:
         rep.emit(err)
@@ -298,6 +306,37 @@ def allocation(describe: str) -> dict[str, list[str]]:
     return out
 
 
+def node_line(rep: Report, n: dict, alloc_rows: list[str] | tuple[str, ...] = ()) -> str:
+    """One node's readiness, schedulability, pressure, taints and allocation."""
+    meta, spec, status = n.get("metadata") or {}, n.get("spec") or {}, n.get("status") or {}
+    labels = meta.get("labels") or {}
+    pool = labels.get("bex.co/pool") or labels.get("nodepool") or (
+        "control-plane" if "node-role.kubernetes.io/control-plane" in labels else "-"
+    )
+    conds = {c.get("type"): c for c in status.get("conditions") or []}
+    line = (
+        f"{rep.node(meta.get('name'))}  pool={pool}  Ready={node_ready(n)}"
+        f"  schedulable={'no' if spec.get('unschedulable') else 'yes'}"
+        f"  kubelet={(status.get('nodeInfo') or {}).get('kubeletVersion', '-')}  age={age(meta.get('creationTimestamp'), rep.now)}"
+    )
+    pressure = [t for t, c in conds.items() if t != "Ready" and c.get("status") == "True"]
+    if pressure:
+        line += "  pressure=" + ",".join(sorted(pressure))
+    taints = [f"{t.get('key')}{'=' + t['value'] if t.get('value') else ''}:{t.get('effect')}" for t in spec.get("taints") or []]
+    if taints:
+        line += "  taints=" + ",".join(taints)
+    if alloc_rows:
+        line += "  " + "; ".join(alloc_rows)
+    return line
+
+
+def node_ready(n: dict) -> str:
+    return next(
+        (c.get("status", "Unknown") for c in (n.get("status") or {}).get("conditions") or [] if c.get("type") == "Ready"),
+        "Unknown",
+    )
+
+
 def nodes(rep: Report, node_list: dict | None, node_err: str | None) -> None:
     rep.section("Nodes and allocation")
     if node_err:
@@ -310,29 +349,8 @@ def nodes(rep: Report, node_list: dict | None, node_err: str | None) -> None:
     items = node_list.get("items") or []
     ready = 0
     for n in items:
-        meta, spec, status = n.get("metadata") or {}, n.get("spec") or {}, n.get("status") or {}
-        labels = meta.get("labels") or {}
-        pool = labels.get("bex.co/pool") or labels.get("nodepool") or (
-            "control-plane" if "node-role.kubernetes.io/control-plane" in labels else "-"
-        )
-        conds = {c.get("type"): c for c in status.get("conditions") or []}
-        is_ready = (conds.get("Ready") or {}).get("status", "Unknown")
-        ready += is_ready == "True"
-        line = (
-            f"{rep.node(meta.get('name'))}  pool={pool}  Ready={is_ready}"
-            f"  schedulable={'no' if spec.get('unschedulable') else 'yes'}"
-            f"  kubelet={(status.get('nodeInfo') or {}).get('kubeletVersion', '-')}  age={age(meta.get('creationTimestamp'), rep.now)}"
-        )
-        pressure = [t for t, c in conds.items() if t != "Ready" and c.get("status") == "True"]
-        if pressure:
-            line += "  pressure=" + ",".join(sorted(pressure))
-        taints = [f"{t.get('key')}{'=' + t['value'] if t.get('value') else ''}:{t.get('effect')}" for t in spec.get("taints") or []]
-        if taints:
-            line += "  taints=" + ",".join(taints)
-        alloc_rows = alloc.get(meta.get("name", ""), [])
-        if alloc_rows:
-            line += "  " + "; ".join(alloc_rows)
-        rep.emit(line)
+        ready += node_ready(n) == "True"
+        rep.emit(node_line(rep, n, alloc.get((n.get("metadata") or {}).get("name", ""), [])))
     rep.emit(f"nodes: {len(items)} (Ready {ready})")
 
 

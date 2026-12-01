@@ -40,9 +40,16 @@
 #       out every old pod's drain (w6/m518). A held image runs the same bytes,
 #       so it is exactly as PROXY-protocol capable as the new one (infra.yml
 #       waits for this). SNI_PROXY_WAIT_SECONDS (default 600) bounds each image
-#       wait, SNI_PROXY_ROLLOUT_SECONDS (default 300) each pod wait.
+#       wait, SNI_PROXY_ROLLOUT_SECONDS (default 300) each pod wait. Both are
+#       failure bounds: a longer one only hides why a pod is not Ready. A wait
+#       that fails stops there, prints both proxies' state once, without
+#       waiting (scripts/lib/sni_proxy_diagnose_public.py, w1/195), and exits 1
+#       whatever that prints. The run log is public, so node names print as
+#       keyed hashes, and a proxy's log only as far as it can hold no
+#       customer's data.
 set -euo pipefail
 
+lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
 proxies=(kv-sni-proxy pg-sni-proxy)
 
 die() {
@@ -155,7 +162,8 @@ new_pods_verdict() {
 }
 
 # Waits until new_pods_verdict reads "ready" for <daemonset>, for at most
-# SNI_PROXY_ROLLOUT_SECONDS (300, the bound `rollout status` had).
+# SNI_PROXY_ROLLOUT_SECONDS (300, the bound `rollout status` had), and fails
+# naming what is missing otherwise.
 wait_for_new_pods() {
   local daemonset="$1" bound="${SNI_PROXY_ROLLOUT_SECONDS:-300}"
   local deadline=$((SECONDS + bound)) ds selector pods verdict
@@ -174,12 +182,14 @@ wait_for_new_pods() {
     ((SECONDS < deadline)) || break
     sleep "${SNI_PROXY_POLL_SECONDS:-5}"
   done
-  echo "${daemonset}: ${verdict} after ${bound}s" >&2
-  exit 1
+  # The verdict names nodes, which a public log must not (ADR019 §Decision 5).
+  echo "${daemonset}: ${verdict} after ${bound}s" | python3 "$lib/public_log.py" >&2 ||
+    echo "${daemonset}: not ready after ${bound}s; what is missing could not be redacted for this public log" >&2
+  return 1
 }
 
 # Waits until <kind> <name>'s template image (read by <jsonpath>) is
-# <expected>, polling every <poll> seconds for up to <seconds>, and exits
+# <expected>, polling every <poll> seconds for up to <seconds>, and fails
 # naming what it found otherwise.
 await_template_image() { # <kind> <name> <jsonpath> <expected> <seconds> <poll>
   local expected="$4" deadline=$((SECONDS + $5)) actual=""
@@ -191,8 +201,16 @@ await_template_image() { # <kind> <name> <jsonpath> <expected> <seconds> <poll>
   done
   if [ "${actual}" != "${expected}" ]; then
     echo "$2 image is ${actual:-missing}, want ${expected}" >&2
-    exit 1
+    return 1
   fi
+}
+
+# Both proxies' state after a failed wait, which stops at its first failure, so
+# the other proxy is read here too. The caller exits 1 whatever happens here.
+diagnose_proxies() {
+  python3 "$lib/sni_proxy_diagnose_public.py" \
+    "bex-pg-sni-proxy=${PG_SNI_PROXY_IMAGE:-}" "bex-kv-sni-proxy=${KV_SNI_PROXY_IMAGE:-}" >&2 ||
+    echo "operator-pins: the SNI proxy diagnostics did not finish; the wait failed as above" >&2
 }
 
 wait_for_proxies() {
@@ -202,9 +220,12 @@ wait_for_proxies() {
     var="$(image_var "$proxy")"
     expected="${!var:-}"
     [ -n "$expected" ] || die "no image was pinned for ${daemonset} (\$${var} is empty): did the write-back run?"
-    await_template_image daemonset "$daemonset" '{.spec.template.spec.containers[0].image}' "$expected" \
-      "${SNI_PROXY_WAIT_SECONDS:-600}" "${SNI_PROXY_POLL_SECONDS:-5}"
-    wait_for_new_pods "${daemonset}"
+    if ! await_template_image daemonset "$daemonset" '{.spec.template.spec.containers[0].image}' "$expected" \
+      "${SNI_PROXY_WAIT_SECONDS:-600}" "${SNI_PROXY_POLL_SECONDS:-5}" ||
+      ! wait_for_new_pods "${daemonset}"; then
+      diagnose_proxies || true
+      exit 1
+    fi
   done
 }
 
@@ -234,7 +255,7 @@ roll_operator() {
   local expected="${OPERATOR_IMAGE:-}"
   [ -n "$expected" ] || die "no image was pinned for ${operator} (\$OPERATOR_IMAGE is empty): did the write-back run?"
   await_template_image deployment "$operator" '{.spec.template.spec.containers[?(@.name=="manager")].image}' \
-    "$expected" "${OPERATOR_WAIT_SECONDS:-600}" "${OPERATOR_POLL_SECONDS:-5}"
+    "$expected" "${OPERATOR_WAIT_SECONDS:-600}" "${OPERATOR_POLL_SECONDS:-5}" || exit 1
 
   local reason="" deployment="" inputs="" recorded="" inputs_read=1
   if ! kubectl -n bex-system rollout status "deployment/${operator}" --timeout="${OPERATOR_SETTLE_SECONDS:-180}s"; then

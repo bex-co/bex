@@ -80,7 +80,7 @@ The 0.5 px difference with one env group is gone too. The frame now draws the en
 - **Affects:** t008 (§ Next, the production walk), then t012.
 - **Source:** verified evidence.
   - **The pin carries the fix.** Production's newest pin, `chore(deploy): pin platform images to 2b53f15d5bfa` (`48571bdd9c`, 14:08:05Z), carries `65f594d2ac` (`git merge-base --is-ancestor 65f594d2ac 2b53f15d5bfa` exits 0). So the gate `pin must carry 65f594d2ac` holds.
-  - **Its `deploy.yml` run (46268628409) finished at 14:18:38Z, and it failed** at the wait for the Postgres proxy, which is now [w1/195](../../195.md). The steps that rolled bex-api and the dashboard succeeded, and this page does not use the proxy.
+  - **Its `deploy.yml` run (46268628409) finished at 14:18:38Z, and it failed** at the wait for the Postgres proxy, which is now [w1/195](../195.md). The steps that rolled bex-api and the dashboard succeeded, and this page does not use the proxy.
   - **Production serves this pin's dashboard.** This was checked again for this walk, from the pinned index digest (`bex-dashboard@sha256:55fc90e9…`) through its amd64 manifest to its layer. All 11 asset files on the live sign-in page are in it. Eight of those are not in the previous pin's image (`sha256:1c287022…`), and none are only there.
 - **Also on this pin:**
   - w1/m684 (`fb80cde92b`): New Env Group opens a page instead of a dialog, and the ••• menu has no Generate Blueprint.

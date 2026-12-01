@@ -4,8 +4,9 @@
 # moves it on every other answer, and the wait expects each DaemonSet's own
 # pinned image. The operator mode (w5/196) waits for Argo's rollout of the
 # pinned digest and restarts the operator only when that rollout does not
-# converge or an input it reads at start changed. proxy-pin and kubectl are
-# shell fakes; nothing leaves the host.
+# converge or an input it reads at start changed. A failed wait prints both
+# proxies' state and nothing a public log must not carry, and still fails
+# (w1/195). proxy-pin and kubectl are shell fakes; nothing leaves the host.
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/operator-pins.sh"
@@ -161,7 +162,10 @@ refuse "an invalid build digest" "$(manifest "@$OLD" "$OLD" "$OLD")" "sha256:abc
 #   - rollout status daemonset/<name>: what kubectl decides from <name>.json's
 #     status, so a wait that falls back to it fails the cases it should
 # Each file is replaced by its .next after .after reads, and every read is
-# logged to $FAKE_K8S/reads.
+# logged to $FAKE_K8S/reads. The diagnostics after a failed wait read the same
+# files, plus nodes.json, events/<name>, logs/<pod> and logs/<pod>.previous,
+# all logged to $FAKE_K8S/diagnose: unreachable makes the API server answer
+# nothing, and hang-logs makes `kubectl logs` never answer.
 mkdir -p "$tmp/bin" "$tmp/k8s"
 cat >"$tmp/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
@@ -176,6 +180,29 @@ serve() {
 }
 args="$*"
 case "$args" in
+  "get namespace kube-system -o jsonpath={.metadata.uid}"*) echo 11111111-2222-3333-4444-555555555555; exit ;;
+  "get nodes -o jsonpath="*) jq -r '[.items[].metadata.name] | join(" ")' "$FAKE_K8S/nodes.json"; exit ;;
+  "get machines.cluster.x-k8s.io "*) exit ;;
+  "-n "*) ;;
+  *) echo "$args" >>"$FAKE_K8S/diagnose" ;;
+esac
+case "$args" in
+  "get --raw=/readyz "*)
+    [ ! -f "$FAKE_K8S/unreachable" ] || { echo "Unable to connect to the server: dial tcp 198.51.100.7:6443: i/o timeout" >&2; exit 1; }
+    ;;
+  "get nodes --request-timeout="*) cat "$FAKE_K8S/nodes.json" ;;
+  "get daemonset "*" -n bex-system --request-timeout="*) cat "$FAKE_K8S/$3.json" ;;
+  "get pods -n bex-system -l app.bex.co/component="*) cat "$FAKE_K8S/${6#*=}.pods" ;;
+  "get events -n bex-system --field-selector "*)
+    cat "$FAKE_K8S/events/${6##*=}" 2>/dev/null || echo '{"items": []}'
+    ;;
+  "logs -n bex-system "*)
+    [ ! -f "$FAKE_K8S/hang-logs" ] || exec sleep 30
+    case "$args" in
+      *" --previous "*) cat "$FAKE_K8S/logs/$4.previous" ;;
+      *) cat "$FAKE_K8S/logs/$4" ;;
+    esac
+    ;;
   "-n bex-system get daemonset "*" -o jsonpath="*) serve "$5" ;;
   "-n bex-system get daemonset "*" -o json")
     echo "daemonset $5" >>"$FAKE_K8S/reads"
@@ -210,9 +237,12 @@ ds_json() {
         updatedNumberScheduled: $updated, numberAvailable: $available}}'
 }
 
+# A node named as Cluster API names production's platform nodes.
+node_name() { printf 'bex-platform-x1y2z-node%s' "$1"; }
+
 # pod_json <proxy> <node> <template generation> <Ready: True|False> [terminating] [owner=<uid>] [name=<name>]
 pod_json() {
-  local proxy="$1" node="node-$2" template="$3" ready="$4" terminating=false owner="uid-bex-$1" name=""
+  local proxy="$1" node="$2" template="$3" ready="$4" terminating=false owner="uid-bex-$1" name=""
   shift 4
   for flag in "$@"; do
     case "$flag" in
@@ -221,7 +251,7 @@ pod_json() {
       name=*) name="${flag#name=}" ;;
     esac
   done
-  jq -n --arg proxy "$proxy" --arg node "$node" --arg template "$template" --arg ready "$ready" \
+  jq -n --arg proxy "$proxy" --arg node "$(node_name "$node")" --arg template "$template" --arg ready "$ready" \
     --argjson terminating "$terminating" --arg owner "$owner" --arg name "${name:-bex-$proxy-$node-g$template}" '{
       metadata: ({name: $name,
         labels: {"app.bex.co/component": $proxy, "pod-template-generation": $template},
@@ -237,7 +267,11 @@ pods_json() { jq -s '{items: .}'; }
 # A fresh fake cluster: each DaemonSet's template image, and two nodes that
 # each run one Ready pod of the current template.
 wait_setup() {
-  rm -rf "$tmp/k8s" && mkdir "$tmp/k8s"
+  rm -rf "$tmp/k8s" && mkdir -p "$tmp/k8s/events" "$tmp/k8s/logs"
+  jq -n --arg a "$(node_name a)" --arg b "$(node_name b)" '{items: [$a, $b | {
+    metadata: {name: ., labels: {"bex.co/pool": "platform"}},
+    status: {conditions: [{type: "Ready", status: "True"}], addresses: [{type: "InternalIP", address: "10.10.0.17"}]}}]}' \
+    >"$tmp/k8s/nodes.json"
   printf '%s' "$3" >"$tmp/k8s/bex-kv-sni-proxy"
   printf '%s' "$4" >"$tmp/k8s/bex-pg-sni-proxy"
   if [ -n "${5:-}" ]; then
@@ -315,8 +349,12 @@ pods_case "an old pod that drains beside its node's Ready new pod does not hold 
 wait_setup "$moved" "$moved" "$moved" "$moved"
 kv_state 8 8 8 2 1 2 -- "a 7 True" "a 8 False" "b 8 True"
 if pods_case "a new pod that never becomes Ready fails at the bound" 1; then
-  if grep -qF "bex-kv-sni-proxy: 1 of 2 nodes run a Ready pod of template generation 8; other pods: bex-kv-sni-proxy-node-a-g7 on node-a (template generation 7), bex-kv-sni-proxy-node-a-g8 on node-a (not Ready) after 2s" "$tmp/out"; then
-    echo "ok: a timed-out pod wait names the DaemonSet, the count and each pod it did not count"
+  # Both pods are on one node, whose name is a hash in this public log.
+  node_tag="$(grep -oE 'bex-kv-sni-proxy-a-g7 on node#[0-9a-f]{6}' "$tmp/out" | sed 's/.* //' || true)"
+  if [ -n "$node_tag" ] &&
+    grep -qxF "bex-kv-sni-proxy: 1 of 2 nodes run a Ready pod of template generation 8; other pods: bex-kv-sni-proxy-a-g7 on $node_tag (template generation 7), bex-kv-sni-proxy-a-g8 on $node_tag (not Ready) after 2s" "$tmp/out" &&
+    ! grep -qF "$(node_name "")" "$tmp/out"; then
+    echo "ok: a timed-out pod wait names the DaemonSet, the count and each pod it did not count, but no node"
   else
     fail "a timed-out pod wait does not say what is missing: $(cat "$tmp/out")"
   fi
@@ -352,6 +390,205 @@ pods_case "a pod the DaemonSet does not own does not count" 1 || true
 wait_setup "$moved" "$moved" "$moved" "$moved"
 kv_state 8 8 8 2 1 2 -- "a 8 True name=first" "a 8 True name=second"
 pods_case "two Ready pods on one node count as one node" 1 || true
+
+# --- diagnostics after a failed wait (w1/195) ----------------------------------
+# set_status <proxy> <pod> <jq object>: merges into that pod's status.
+set_status() {
+  jq --arg name "$2" '(.items[] | select(.metadata.name == $name) | .status) += '"$3" \
+    "$tmp/k8s/$1.pods" >"$tmp/pods.new" && mv "$tmp/pods.new" "$tmp/k8s/$1.pods"
+}
+want() { # <label> <string>...: each is in the output
+  local label="$1" string missing=0
+  shift
+  for string in "$@"; do
+    grep -qF -- "$string" "$tmp/out" || { fail "$label: no '$string' in: $(cat "$tmp/out")" && missing=1; }
+  done
+  [ "$missing" -ne 0 ] || echo "ok: $label"
+}
+refuse_leaks() { # <label> <string>...: none is in the output
+  local label="$1" string leaked=0
+  shift
+  for string in "$@"; do
+    ! grep -qF -- "$string" "$tmp/out" || { fail "$label: '$string' printed: $(grep -F -- "$string" "$tmp/out" | head -1)" && leaked=1; }
+  done
+  [ "$leaked" -ne 0 ] || echo "ok: $label"
+}
+
+wait_setup "$moved" "$moved" "$moved" "$moved"
+[ ! -e "$tmp/k8s/diagnose" ] && pods_case "a passing wait" 0 && [ ! -e "$tmp/k8s/diagnose" ] &&
+  echo "ok: a passing wait reads nothing for diagnostics" || fail "a passing wait ran the diagnostics"
+
+# The roll of run 46268628409: Postgres's new pod on node a never becomes
+# Ready beside its old one. Every private value below is synthetic, in the
+# shapes the proxies, the kubelet and the Go runtime write them.
+wait_setup "$moved" "$moved" "$moved" "$moved"
+ds_json pg-sni-proxy 12 12 8 2 1 2 >"$tmp/k8s/bex-pg-sni-proxy.json"
+jq --arg image "$moved" '.spec.template.spec.containers = [{name: "pg-sni-proxy", image: $image}]' \
+  "$tmp/k8s/bex-pg-sni-proxy.json" >"$tmp/ds.new" && mv "$tmp/ds.new" "$tmp/k8s/bex-pg-sni-proxy.json"
+{ pod_json pg-sni-proxy a 7 True && pod_json pg-sni-proxy a 8 False && pod_json pg-sni-proxy b 8 True; } |
+  pods_json >"$tmp/k8s/pg-sni-proxy.pods"
+new=bex-pg-sni-proxy-a-g8
+set_status pg-sni-proxy "$new" '{phase: "Running",
+  conditions: [{type: "PodScheduled", status: "True"}, {type: "Ready", status: "False", reason: "ContainersNotReady",
+    message: "SECRET-CONDITION-TEXT"}],
+  containerStatuses: [{name: "pg-sni-proxy", ready: false, restartCount: 4,
+    state: {waiting: {reason: "CrashLoopBackOff", message: "SECRET-WAITING-TEXT"}},
+    lastState: {terminated: {reason: "Error", exitCode: 2, message: "SECRET-TERMINATION-TEXT"}}}]}'
+jq -n '{items: [
+  {type: "Normal", reason: "Pulled", count: 1, lastTimestamp: "2026-11-29T14:10:00Z",
+    message: "Successfully pulled image \"ghcr.io/bex-co/bex-operator@sha256:aa\" in 4m12.5s (5m1.25s including waiting). Image size: 213456789 bytes."},
+  {type: "Warning", reason: "Failed", count: 2, lastTimestamp: "2026-11-29T14:11:00Z",
+    message: "Failed to pull image: Get \"https://blobs.example.net/x?sig=SIGNED-URL-TOKEN\": dial tcp 203.0.113.80:443: i/o timeout"},
+  {type: "Warning", reason: "Unhealthy", count: 41, lastTimestamp: "2026-11-29T14:12:00Z",
+    message: "Readiness probe failed: Get \"http://10.244.3.9:9092/metrics\": dial tcp 10.244.3.9:9092: connect: connection refused"},
+  {type: "Warning", reason: "Unhealthy", count: 1, lastTimestamp: "2026-11-29T14:12:30Z",
+    message: "Readiness probe failed: HTTP probe failed with statuscode: 503"},
+  {type: "Warning", reason: "FailedMount", count: 1, lastTimestamp: "2026-11-29T14:09:00Z",
+    message: "MountVolume.SetUp failed for volume \"SECRET-VOLUME\" on 10.10.0.17: i/o timeout"},
+  {type: "Warning", reason: "FailedScheduling", count: 2, lastTimestamp: "2026-11-29T14:08:40Z",
+    message: "0/9 nodes are available: 1 Insufficient memory on 10.10.0.17."}]}' >"$tmp/k8s/events/$new"
+jq -n '{items: [{type: "Warning", reason: "FailedCreate", count: 3, lastTimestamp: "2026-11-29T14:08:30Z",
+  message: "Error creating: pods \"bex-pg-sni-proxy-\" is forbidden: SECRET-QUOTA-TEXT"}]}' >"$tmp/k8s/events/bex-pg-sni-proxy"
+cat >"$tmp/k8s/logs/$new" <<'LOG'
+{"level":"info","ts":"2026-11-29T14:12:00Z","logger":"pg-sni-proxy","msg":"cache synced, starting TCP listener","addr":":5432"}
+{"level":"error","ts":"2026-11-29T14:12:01Z","logger":"controller-runtime.source.Kind","msg":"failed to get informer from cache","error":"failed to get server groups: Get \"https://10.96.0.1:443/api\": dial tcp 10.96.0.1:443: connect: connection refused","stacktrace":"SECRET-STACK"}
+{"level":"error","ts":"2026-11-29T14:12:11Z","logger":"controller-runtime.source.Kind","msg":"failed to get informer from cache","error":"failed to get server groups: Get \"https://10.96.0.1:443/api\": dial tcp 10.96.0.1:443: connect: connection refused"}
+{"level":"error","ts":"2026-11-29T14:12:12Z","msg":"Reconciler error","Database":{"name":"dpg-c0ffee0000000000000b","namespace":"tea-c0ffee00000000000001"},"error":"invalid allowlist CIDR \"203.0.113.64/99\""}
+{"level":"SECRET-LEVEL","ts":"SECRET-TIME","msg":"manager exited"}
+{"level":"info","ts":"2026-11-29T14:12:13Z","logger":"pg-sni-proxy","msg":"no route for SNI","sni":"acme-orders.db.bex.co"}
+{"level":"info","ts":"2026-11-29T14:12:13Z","logger":"pg-sni-proxy","msg":"connection rejected: route at capacity","route":"tea-c0ffee00000000000001/acme-orders/acme-orders","capacity":200}
+{"level":"info","ts":"2026-11-29T14:12:13Z","logger":"pg-sni-proxy","msg":"connection rejected: handshake limit reached","source":"203.0.113.55"}
+{"level":"info","msg":"manager exited for acme-orders"}
+{"level":"info","msg":["drained"]}
+postgresql://acme:s3cr3t-pass@acme-orders.db.bex.co:5432/orders
+["drained"]
+LOG
+cat >"$tmp/k8s/logs/$new.previous" <<'LOG'
+	/src/secret_before_crash.go:7 +0x1c
+panic: acme-orders: runtime error: invalid memory address or nil pointer dereference
+
+goroutine 1 [running]:
+main.handleConn({0x14000, 0x2}, "acme-orders.db.bex.co")
+	/workspace/operator/cmd/pg-sni-proxy/main.go:512 +0x1c
+github.com/bex-co/bex/lego/operator/internal/sniproxy.Serve(0x1400)
+	/workspace/operator/internal/sniproxy/serve.go:127 +0x88
+LOG
+if pods_case "Postgres's failed wait still exits 1 with its diagnostics" 1; then
+  tag="$(grep -oE '^node#[0-9a-f]{6}: its new pod' "$tmp/out" | cut -d: -f1 || true)"
+  want "a failed wait shows why the new pod is not Ready" \
+    "bex-pg-sni-proxy: 1 of 2 nodes run a Ready pod of template generation 8; other pods: " \
+    "== bex-pg-sni-proxy" "template generation 8  carries the pinned image=yes  generation=12 observed=12  desired=2" \
+    "event Warning FailedCreate x3 (" "ago): forbidden" \
+    "${tag:-no node tag}  pool=platform  Ready=True  schedulable=yes" \
+    "bex-system/$new  new (template generation 8)  phase=Running  Ready=no" \
+    "condition Ready=False reason=ContainersNotReady" \
+    "waiting reason=CrashLoopBackOff ready=False restarts=4; last terminated reason=Error exitCode=2" \
+    "event Normal Pulled x1 (" "): pulled in 4m12.5s, 5m1.25s including waiting, 213456789 bytes" \
+    "event Warning Failed x2 (" "ago): i/o timeout" "event Warning Unhealthy x41 (" "ago): connection refused" "ago): HTTP 503" \
+    "event Warning FailedMount x1 (" "ago): i/o timeout, volume mount failed" \
+    "ago): 0/9 nodes are available: 1 Insufficient memory on ip#"
+  want "it shows the current log's known messages, and only counts the rest" \
+    '    info "cache synced, starting TCP listener" x1 at 2026-11-29T14:12:00Z' \
+    '    error "failed to get informer from cache" (connection refused) x2 from 2026-11-29T14:12:01Z to 2026-11-29T14:12:11Z' \
+    '    error "Reconciler error" (error text not shown) x1 at 2026-11-29T14:12:12Z' '    - "manager exited" x1 at -' \
+    "    7 other lines not shown"
+  want "it shows the previous log's crash and where it happened" \
+    "  previous log (last 2000 lines):" "    Go panic (nil pointer dereference) x1 at -" \
+    "    Go frames: main.go:512 serve.go:127"
+  want "it says whether the old pod is Ready" \
+    "${tag:-no node tag}: its new pod is not Ready or is terminating; its old pod is Ready and not terminating, so the node still has a Ready pod" \
+    "bex-system/bex-pg-sni-proxy-a-g7  old (template generation 7)"
+  refuse_leaks "nothing private reaches the public log" \
+    SECRET SIGNED-URL-TOKEN sig= blobs.example.net s3cr3t-pass postgresql:// acme .db.bex.co secret_before_crash \
+    tea-c0ffee dpg-c0ffee 203.0.113. 198.51.100. 10.244. 10.96. 10.10. ghcr.io "$(node_name "")"
+  if [ "$(grep -c '^get pods -n bex-system -l app.bex.co/component=kv-sni-proxy ' "$tmp/k8s/diagnose")" = 1 ] &&
+    [ "$(grep -c '^pods app.bex.co/component=kv-sni-proxy' "$tmp/k8s/reads")" = 0 ] &&
+    sed -n '/^== bex-kv-sni-proxy/,$p' "$tmp/out" | grep -qxF "2 of 2 nodes run a Ready pod of this template generation"; then
+    echo "ok: Key Value is read once, without a wait, when Postgres fails"
+  else
+    fail "Key Value was not read exactly once when Postgres failed: $(cat "$tmp/k8s/diagnose" "$tmp/out")"
+  fi
+fi
+
+# Nothing the diagnostics meet turns the failure into a pass, hides what the
+# wait found, or outlasts their own bound. Postgres still fails as above.
+wait_fails() { # <label> <string>...
+  local label="$1"
+  shift
+  pods_case "$label: the wait still exits 1" 1 &&
+    want "$label: says so beside the wait's own failure" "$@"
+}
+touch "$tmp/k8s/unreachable"
+wait_fails "the API server stops answering" "bex-pg-sni-proxy: 1 of 2 nodes" \
+  "the API server did not answer: not read (i/o timeout)" "diagnostics did not finish; the wait failed as above"
+refuse_leaks "an API server that stops answering keeps its address out" 198.51.100.
+rm "$tmp/k8s/unreachable"
+
+touch "$tmp/k8s/hang-logs"
+started=$SECONDS
+SNI_PROXY_DIAGNOSE_SECONDS=3 wait_fails "kubectl logs never answers" "bex-pg-sni-proxy: 1 of 2 nodes" \
+  "    not read (kubectl timed out)" "the 3 s for these diagnostics are used up"
+[ $((SECONDS - started)) -lt 20 ] && echo "ok: a read that never answers stops at the diagnostics' bound" ||
+  fail "a read that never answers held the failed wait for $((SECONDS - started)) s"
+rm "$tmp/k8s/hang-logs"
+
+cp "$tmp/k8s/nodes.json" "$tmp/nodes.good" && echo '{"items": [{"spec": "SECRET"}]}' >"$tmp/k8s/nodes.json"
+wait_fails "a reply of another shape" "bex-pg-sni-proxy: 1 of 2 nodes" "the diagnostics stopped: KeyError"
+refuse_leaks "a reply of another shape prints no traceback" SECRET Traceback
+cp "$tmp/nodes.good" "$tmp/k8s/nodes.json"
+
+# A python3 that fails: no verdict either, since the redactor is Python too.
+mkdir -p "$tmp/nopy" && printf '#!/usr/bin/env bash\nexit 3\n' >"$tmp/nopy/python3" && chmod +x "$tmp/nopy/python3"
+mv "$tmp/bin" "$tmp/bin.kubectl" && mkdir "$tmp/bin" && cp "$tmp/bin.kubectl/kubectl" "$tmp/nopy/python3" "$tmp/bin/"
+wait_fails "no working python3" \
+  "bex-pg-sni-proxy: not ready after 2s; what is missing could not be redacted for this public log" \
+  "diagnostics did not finish; the wait failed as above"
+refuse_leaks "no working python3 prints no node name" "$(node_name "")"
+rm -rf "${tmp:?}/bin" && mv "$tmp/bin.kubectl" "$tmp/bin"
+
+# Key Value fails after Postgres passed: a new pod still pulling its image, an
+# old pod that is not Ready either, and a second node with no pod at all.
+wait_setup "$moved" "$moved" "$moved" "$moved"
+kv_state 8 8 8 3 1 1 -- "a 7 False" "a 8 False" "b 8 True"
+set_status kv-sni-proxy bex-kv-sni-proxy-a-g8 '{phase: "Pending",
+  containerStatuses: [{name: "kv-sni-proxy", ready: false, restartCount: 0, state: {waiting: {reason: "ContainerCreating"}}}]}'
+if pods_case "Key Value's failed wait still exits 1 with its diagnostics" 1; then
+  want "it covers a node with no Ready pod, a container that never started, and a missing pod" \
+    "== bex-pg-sni-proxy" "== bex-kv-sni-proxy" "carries the pinned image=no" \
+    "1 of 3 nodes run a Ready pod of this template generation" "1 nodes that should run a pod have none" \
+    "its new pod is not Ready or is terminating; its old pod is not Ready" "waiting reason=ContainerCreating" \
+    "current log: none, the container has not started" "previous log: none, no restarts" "no events are left for this Pod"
+fi
+kv_state 8 8 8 2 1 1 -- "a 7 True terminating" "b 8 True"
+pods_case "a node whose old pod is terminating and has no new pod" 1 &&
+  want "it says that the old pod is Ready but terminating" "no new pod; its old pod is Ready but terminating"
+
+wait_setup "$moved" "$moved" "$moved" "$held"
+pods_case "a template that never gets its pin" 1 &&
+  want "a failed image wait prints both proxies' state too" \
+    "bex-pg-sni-proxy image is ${held}, want ${moved}" "== bex-pg-sni-proxy" "== bex-kv-sni-proxy"
+
+# A message the proxies no longer log would silently leave the diagnostics.
+if missing="$(python3 - "$(dirname "$SCRIPT")" <<'PY'
+import pathlib
+import sys
+
+scripts = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(scripts / "lib"))
+from sni_proxy_diagnose_public import PROXY_MESSAGES
+
+operator = scripts.parent / "lego/operator"
+source = "".join(
+    (operator / path).read_text()
+    for path in ("cmd/pg-sni-proxy/main.go", "cmd/kv-sni-proxy/main.go", "internal/sniproxy/env.go")
+)
+print("\n".join(sorted(m for m in PROXY_MESSAGES if f'"{m}"' not in source)), end="")
+PY
+)" && [ -z "$missing" ]; then
+  echo "ok: the proxies still log every message the diagnostics show"
+else
+  fail "the proxies no longer log: $missing"
+fi
 
 # --- operator ----------------------------------------------------------------
 # A fake kubectl for the operator Deployment, all state under $FAKE_OP:
