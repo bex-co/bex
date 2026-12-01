@@ -1,6 +1,6 @@
 # w4 · m727 — A Free web service's Events, Deploys and Settings pages and the plan pickers say what Free means, as Render's do
 
-**Worker:** worker4 **Goal:** a Free web service's owner sees, where Render shows it, that the service sleeps when idle, where its free usage stands, and what Free does not include. **Status:** in progress (t001–t005 and t007–t009 done; t006's dev-4 walk done, its production walk waits for the deploy)
+**Worker:** worker4 **Goal:** a Free web service's owner sees, where Render shows it, that the service sleeps when idle, where its free usage stands, and what Free does not include. **Status:** blocked (pin must carry `8b2cb9b34a`, which shipped t001–t005 and t007–t009 and t006's dev-4 walk; once production runs it, t006's production walk and t010 close it)
 
 ## Tasks (in order)
 
@@ -30,10 +30,10 @@ Total: **10 tasks, about 5h45m**.
 
 - **Source:** `/pm-brainstorm one aspect of render parity for w4`, 2026-11-30 (the aspect: the Free compute plan — what Render refuses, tells and withholds on a Free instance, as [render.com/docs/free](https://render.com/docs/free) and Render's public dashboard bundle, entry `index-D5V4ZgbE.js` read 2026-11-30 without sign-in, show), filed by `/pmx them to w4` at `origin/main` `3cf8c29a61`, item 3.
 - **Evidence:** Render's bundle (`qN`, the Settings General notice and `Zj`, quoted in t001). None of the strings exists in bex's dashboard; `w8/178` quotes the spin-down notice only as evidence for the activator hold.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** a Free user learns that the service sleeps and how much Free usage is left before either surprises them.
 - **Why now:** signup is open (2026-11-21); Free users are the largest new group and today get no such notice.
-- **Divergence for the user's sign-off:** the web note leaves out "one-off jobs" because they are an anti-goal ([`.pm/DO_NOT_DO.md`](../../DO_NOT_DO.md)), the same choice `w1/m693` records. The Render parity task records it in ADR018.
+- **Divergence for the user's sign-off:** the web note leaves out "one-off jobs" because they are an anti-goal ([`.pm/DO_NOT_DO.md`](../../../DO_NOT_DO.md)), the same choice `w1/m693` records. The Render parity task records it in ADR018.
 - **Not a duplicate of:** `w1/m693` (the Shell and Disk upgrade dialog), `w3/125` (the suspended notices), `w8/m126` (free database expiry notices).
 - **Render parity task:** included (t007): dashboard pages change; REST, GraphQL and MCP do not.
 
@@ -51,7 +51,7 @@ Read again from Render's public bundle (`index-D5V4ZgbE.js` and its `freeTierPla
 - **Settings → General:** `FreeUsageNotice` under a Free service's Compute Plan row, its link to `/billing#free-usage`; the Settings loading frame reserves its box (`FreeUsageNoticeSkeleton`).
 - **Plan pickers:** the web create page shows the web note under the plan rows while Free is chosen (and while the catalog first loads, Free being preselected); the Compute page's Free group opens on it beside the SMTP rule. New Postgres, a database's Plan page and their loading frames show the Postgres note while Free is selected. `FreePlanNote` (`dashboard/src/common/components/free-plan-note.tsx`) replaces `FreeKeyValueNote` for all three.
 - **Locales:** five `services.*` keys and `databases.planPickerFree` in en, zh, de, es, pt, ru, ja and ko.
-- **Parity (t007):** the new row "Free instance notices (dashboard)" in [ADR018 § Services & lifecycle](../../../docs/ADR018/services-lifecycle.md) records what matches and differences (a) the missing Free docs link, (b) no "one-off jobs", (c) the note under the rows, for the user's sign-off; the `free` row of [docs-pages.md](../../../docs/render-artifacts/docs-pages.md) points at it. REST, GraphQL and MCP do not change: Render shows these only in its dashboard.
+- **Parity (t007):** the new row "Free instance notices (dashboard)" in [ADR018 § Services & lifecycle](../../../../docs/ADR018/services-lifecycle.md) records what matches and differences (a) the missing Free docs link, (b) no "one-off jobs", (c) the note under the rows, for the user's sign-off; the `free` row of [docs-pages.md](../../../../docs/render-artifacts/docs-pages.md) points at it. REST, GraphQL and MCP do not change: Render shows these only in its dashboard.
 - **Simplify (t008):** `/simplify` ran; it put the inline notice box in one place (`lib/inline-notice.ts`, shared with the suspended notice), made one Free note component, and dropped two unrelated reformatting hunks.
 - **Tests (t009):** the spin-down predicate, the cached decision, the Events and Deploys pages and their frames (route and layout), Settings and its frame, the web create page, New Postgres and its frame, a database's Plan page and its pending card, and the Compute page's Free group. Each of 17 guarded lines was reverted in turn and its test failed.
 
@@ -65,4 +65,4 @@ The tree's dashboard (`yarn dev --port 50040`) against dev-4's bex-api, signed i
 - **Suspended Free service** (suspended through GraphQL, then resumed): Events and Deploys showed the suspended notice and no spin-down notice, Settings kept the usage notice as Render's does; after the resume the spin-down notice was back.
 - **Pending frame:** with every GraphQL request held 5 s, a click from the project page into the Free service drew the Deploys frame with the spin-down notice (44 px) in the place the ready page puts it.
 
-**Production half:** waits for the deploy that carries the change; then a worker walks the same pages as the QA user in `bex-canary` on a disposable Free and paid web service at 1440 and 390 px, records it here, and closes t006 and t010.
+**Production half:** waits for the deploy that carries `8b2cb9b34a`; then a worker walks the same pages as the QA user in `bex-canary` on a disposable Free and paid web service at 1440 and 390 px, records it here, and closes t006 and t010.
