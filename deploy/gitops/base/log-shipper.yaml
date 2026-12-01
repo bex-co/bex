@@ -99,6 +99,27 @@
 # the same rule by source: every container line carries the timestamp the
 # kubelet stamps, and its own answers carry none.
 #
+# DISCOVERY SWEEP (w32/128): every local.file_match sweeps its globs every
+# 250 ms, the cadence loki.source.file already reads an open file at, instead
+# of Alloy's 10 s default. A container restart changes no discovery target,
+# so only that sweep finds a restart's new file (target changes themselves
+# arrive on discovery.kubernetes's 5 s batch). The kubelet keeps one dead
+# instance of a container and removes the older one's file when the next run
+# dies, so in a crash loop whose command exits at once, the first run's file
+# lives about 1 to 6 s (1.05 s on an idle kind kubelet, 1.6 s and more on
+# production): the crash the deploy failed on, which Render shows before
+# `==> Exited with status N`. Swept every 10 s it was lost about half the
+# time, though the live tail showed it. A file the sweep has opened stays
+# readable after the kubelet unlinks it. Alloy v1.11.3 has no event-driven
+# file discovery. Each target's glob names its pod's own kubelet directory
+# (<ns>_<pod>_<uid>) rather than `*<uid>`, which listed all of /var/log/pods
+# per target: in the pinned image, 250 targets on a 110-pod node cost 33 ms
+# of CPU a second swept every 250 ms (13-15 ms every 10 s), where the old
+# glob cost 333 ms, past this replica's 200m limit. Production's busiest
+# tenant node runs 39 containers. scripts/test_log_shipper.py FileDiscoveryTest
+# holds every file pipeline to a file that lives 1 s, and
+# log-shipper-kind-replay.py --probe crashloop checks a real kubelet's.
+#
 # RENDER'S PER-INSTANCE CAP (w3/m506): "Render processes a maximum of 6,000
 # application-generated log lines per minute for each running instance. Excess
 # lines are dropped" (render.com/docs/logging). app_logs keeps a token bucket
@@ -309,17 +330,19 @@ spec:
                 }
                 // FILE-BASED tailing (w4/m174) — see "TENANT APP PODS TAIL
                 // FILES TOO" at the top of this file. Same kubelet path and
-                // glob as build_pods: uid/container, every restart's file.
+                // glob as build_pods: the pod's own directory, every restart's file.
                 rule {
-                  source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+                  source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_name", "__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
                   separator     = "/"
+                  regex         = "([^/]+)/([^/]+)/([^/]+)/([^/]+)"
                   target_label  = "__path__"
-                  replacement   = "/var/log/pods/*$1/*.log"
+                  replacement   = "/var/log/pods/${1}_${2}_${3}/${4}/*.log"
                 }
               }
 
               local.file_match "app_pods" {
                 path_targets = discovery.relabel.app_pods.output
+                sync_period  = "250ms" // see DISCOVERY SWEEP at the top of this file
               }
 
               loki.source.file "app_pods" {
@@ -649,15 +672,17 @@ spec:
                 // FILE-BASED tailing (w5/m122) — see "TENANT DATASTORE PODS
                 // TAIL FILES TOO" at the top of this file.
                 rule {
-                  source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+                  source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_name", "__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
                   separator     = "/"
+                  regex         = "([^/]+)/([^/]+)/([^/]+)/([^/]+)"
                   target_label  = "__path__"
-                  replacement   = "/var/log/pods/*$1/*.log"
+                  replacement   = "/var/log/pods/${1}_${2}_${3}/${4}/*.log"
                 }
               }
 
               local.file_match "database_pods" {
                 path_targets = discovery.relabel.database_pods.output
+                sync_period  = "250ms" // see DISCOVERY SWEEP at the top of this file
               }
 
               loki.source.file "database_pods" {
@@ -832,15 +857,17 @@ spec:
                 // FILE-BASED tailing (w5/m122) — see "TENANT DATASTORE PODS
                 // TAIL FILES TOO" at the top of this file.
                 rule {
-                  source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+                  source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_name", "__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
                   separator     = "/"
+                  regex         = "([^/]+)/([^/]+)/([^/]+)/([^/]+)"
                   target_label  = "__path__"
-                  replacement   = "/var/log/pods/*$1/*.log"
+                  replacement   = "/var/log/pods/${1}_${2}_${3}/${4}/*.log"
                 }
               }
 
               local.file_match "keyvalue_pods" {
                 path_targets = discovery.relabel.keyvalue_pods.output
+                sync_period  = "250ms" // see DISCOVERY SWEEP at the top of this file
               }
 
               loki.source.file "keyvalue_pods" {
@@ -964,19 +991,21 @@ spec:
                   target_label  = "container"
                 }
                 // The kubelet's per-container log path:
-                // /var/log/pods/<ns>_<pod>_<uid>/<container>/*.log — the source
-                // labels join as "uid/container", and the glob absorbs the
-                // ns_pod_ prefix and per-restart file names.
+                // /var/log/pods/<ns>_<pod>_<uid>/<container>/*.log — the glob
+                // names the pod's own directory and matches every restart's
+                // file; see DISCOVERY SWEEP at the top of this file.
                 rule {
-                  source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+                  source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_name", "__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
                   separator     = "/"
+                  regex         = "([^/]+)/([^/]+)/([^/]+)/([^/]+)"
                   target_label  = "__path__"
-                  replacement   = "/var/log/pods/*$1/*.log"
+                  replacement   = "/var/log/pods/${1}_${2}_${3}/${4}/*.log"
                 }
               }
 
               local.file_match "build_pods" {
                 path_targets = discovery.relabel.build_pods.output
+                sync_period  = "250ms" // see DISCOVERY SWEEP at the top of this file
               }
 
               loki.source.file "build_pods" {
@@ -1187,15 +1216,17 @@ spec:
                   target_label  = "container"
                 }
                 rule {
-                  source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+                  source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_name", "__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
                   separator     = "/"
+                  regex         = "([^/]+)/([^/]+)/([^/]+)/([^/]+)"
                   target_label  = "__path__"
-                  replacement   = "/var/log/pods/*$1/*.log"
+                  replacement   = "/var/log/pods/${1}_${2}_${3}/${4}/*.log"
                 }
               }
 
               local.file_match "sandbox_pods" {
                 path_targets = discovery.relabel.sandbox_pods.output
+                sync_period  = "250ms" // see DISCOVERY SWEEP at the top of this file
               }
 
               loki.source.file "sandbox_pods" {

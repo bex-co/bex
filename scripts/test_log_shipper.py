@@ -434,6 +434,97 @@ class TenantDatastoreLogsTest(unittest.TestCase):
                 self.assertEqual(sources, ["loki.source.file"], f"{pipeline} must read container files only")
 
 
+class FileDiscoveryTest(unittest.TestCase):
+    """w32/128: the kubelet removes a crash loop's first run's file soon after
+    the second run dies, 1 to 6 s after it appeared, and a container restart
+    changes no target, so only local.file_match's own sweep can find that file.
+    Every file pipeline must find, and ship, a file that lives 1 s at the
+    kubelet's path for a pod its production discovery.relabel keeps."""
+
+    LIFETIME, ROUNDS, SPACING = 1.0, 4, 2.5
+    # A pod each production block keeps: namespace, name, container, pod labels.
+    PODS = {
+        "app_pods": ("tea-d98210cbbpdc73dcrkvg", "web-7f9c6d5b8-x2k4q", "app", {"app_bex_co_app": "web"}),
+        "database_pods": ("tea-d98210cbbpdc73dcrkvg", "dpg-test-1", "postgres", {"app_bex_co_component": "database"}),
+        "keyvalue_pods": ("tea-d98210cbbpdc73dcrkvg", "red-test-0", "valkey", {"app_bex_co_keyvalue": "red-test"}),
+        "build_pods": ("tea-d98210cbbpdc73dcrkvg", "web-build-1-abcde", "build", {"app_bex_co_component": "build"}),
+        "sandbox_pods": ("tea-d98210cbbpdc73dcrkvg-sandbox", "sbx-d4b2c0j5lhkc73a1b2d0-0", "sandbox",
+                         {"bex_co_agent_session": "ags-d4b2c0j5lhkc73a1b2c0"}),
+    }
+
+    def test_every_file_pipeline_ships_a_file_that_lives_1_second(self):
+        with tempfile.TemporaryDirectory(prefix="bex-log-shipper-") as directory:
+            tmp = Path(directory)
+            config, image = render_alloy(tmp)
+            blocks = re.findall(r'^local\.file_match "(\w+)" \{\n.*?^\}', config, re.M | re.S)
+            self.assertEqual(sorted(blocks), sorted(self.PODS), "every file pipeline needs a pod here")
+            # Each production relabel and file_match block as is; only the
+            # discovered pods are synthetic and the consumer is echo.
+            fixture = 'logging { format = "json" }\nloki.echo "test" {}\n'
+            dirs = {}
+            for pipeline, (namespace, pod, container, labels) in self.PODS.items():
+                uid = str(uuid.uuid4())
+                meta = {"__meta_kubernetes_namespace": namespace, "__meta_kubernetes_pod_name": pod,
+                        "__meta_kubernetes_pod_uid": uid, "__meta_kubernetes_pod_container_name": container,
+                        **{"__meta_kubernetes_pod_label_" + k: v for k, v in labels.items()}}
+                target = "{" + ", ".join(f"{k} = {json.dumps(v)}" for k, v in meta.items()) + "}"
+                for kind in ("discovery.relabel", "local.file_match"):
+                    block = re.search(r'^%s "%s" \{\n.*?^\}' % (re.escape(kind), pipeline), config, re.M | re.S).group()
+                    fixture += block.replace("discovery.kubernetes.pods.targets", f"[{target}]") + "\n"
+                fixture += '''loki.source.file "%s" {
+  targets    = local.file_match.%s.targets
+  forward_to = [loki.echo.test.receiver]
+}
+''' % (pipeline, pipeline)
+                dirs[pipeline] = f"/var/log/pods/{namespace}_{pod}_{uid}/{container}"
+            (tmp / "config.alloy").write_text(fixture)
+            # A live run's file in each kubelet directory proves its pipeline
+            # runs. Then each round writes a run's file per pipeline and
+            # removes it LIFETIME seconds later, as the kubelet removes a first run's.
+            ready = "; ".join(f"mkdir -p {d} && echo ready-{p} > {d}/0.log" for p, d in dirs.items())
+            rounds = "; ".join(
+                "".join(f"echo run-{p}-r{k} > {d}/{k}.log; " for p, d in dirs.items())
+                + f"sleep {self.LIFETIME}; " + "".join(f"rm {d}/{k}.log; " for d in dirs.values())
+                + f"sleep {self.SPACING - self.LIFETIME}"
+                for k in range(1, self.ROUNDS + 1))
+            want = {f"run-{p}-r{k}" for p in dirs for k in range(1, self.ROUNDS + 1)}
+            name = "bex-log-shipper-" + uuid.uuid4().hex[:12]
+            run("docker", "create", "--name", name, "--network", "none", image,
+                "run", "--storage.path=/tmp/alloy", "/tmp/config.alloy")
+            try:
+                run("docker", "cp", str(tmp / "config.alloy"), f"{name}:/tmp/config.alloy")
+                run("docker", "start", name)
+                run("docker", "exec", "-u", "0", name, "bash", "-c", ready)
+
+                def shipped():
+                    output = run("docker", "logs", name, stderr=subprocess.STDOUT)
+                    entries = set()
+                    for line in output.splitlines():
+                        try:
+                            entry = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if (entry.get("receiver") or entry.get("component_id")) == "loki.echo.test":
+                            entries.add(entry["entry"])
+                    return entries, output
+
+                deadline = time.monotonic() + 90  # as run_pipeline: a loaded runner starts slowly
+                while not {f"ready-{p}" for p in dirs} <= shipped()[0]:
+                    self.assertLess(time.monotonic(), deadline, "Alloy never shipped the ready files (%s):\n%s" % (
+                        run("docker", "inspect", "-f", "{{.State.Status}} {{.State.ExitCode}} {{.State.Error}}", name),
+                        shipped()[1]))
+                    time.sleep(0.25)
+                run("docker", "exec", "-u", "0", name, "bash", "-c", rounds)
+                # Every file was read while it existed; allow for the echo.
+                deadline = time.monotonic() + 15
+                while not want <= shipped()[0] and time.monotonic() < deadline:
+                    time.sleep(0.5)
+                entries, output = shipped()
+                self.assertEqual(sorted(want - entries), [], f"runs no pipeline shipped:\n{output}")
+            finally:
+                run("docker", "rm", "-f", name)
+
+
 class CriPartialTimestampTest(unittest.TestCase):
     """w4/m199: a record the runtime wrote in CRI partial (P) chunks carries its
     FIRST chunk's timestamp, as the kubelet's pod-log API (the live tail) does,

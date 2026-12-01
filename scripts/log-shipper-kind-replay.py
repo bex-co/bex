@@ -9,6 +9,14 @@ like a tenant App running a probe command (--probe: the m174 DoD's fast exit,
 or a321's delayed prefix), then every Job pod's CRI file compared line by line
 with what Loki holds for that pod.
 
+--probe crashloop (w32/128) runs N pods labelled like a tenant App instead,
+restarted in place as a Deployment's are, whose command prints a marker and
+exits 3 twice, then stays up. The kubelet removes run 1's file once run 2
+dies, a few seconds after it appeared, which is the crash a failed deploy
+shows before `==> Exited with status 3`: Loki must hold all three runs for
+every pod, and the replay checks run 1's file really was gone. --jobs is then
+the pod count, at most 100 on the one node.
+
 On 2026-10-18 it found Alloy v1.11.2 losing 4 of 800 lines and v1.11.3 none
 (see deploy/log-shipper/Dockerfile). Run it before pinning a new bex-alloy
 build or a chart bump; BEX_ALLOY_IMAGE replaces the pinned image, and a
@@ -44,7 +52,12 @@ PROBES = {
     "fast": ('echo ALPHA-{tag} one; echo BETA-{tag} two; echo "error: GAMMA-{tag} three" 1>&2; '
              'echo "{{\\"level\\":\\"warn\\",\\"msg\\":\\"DELTA-{tag}\\"}}"; echo 100%-{tag} under_score-{tag}', 5),
     "delayed": ('printf "begin-{tag}\\n"; sleep 90; printf "end-{tag}\\n"', 2),
+    # crashloop — a restarted pod's run count, kept in an emptyDir that outlives
+    # each run: runs 1 and 2 exit 3 at once, run 3 stays up.
+    "crashloop": ('n=$(($(cat /probe/n 2>/dev/null || echo 0) + 1)); echo $n > /probe/n; '
+                  'echo CRASH-{tag} run-$n; [ $n -ge 3 ] && exec sleep 3600; exit 3', 3),
 }
+CRASHLOOP_MAX_PODS = 100  # kubelet max-pods is 110, and the node runs Loki and Alloy
 # Loki's default max_entries_limit_per_query; one query holds every run.
 MAX_LOKI_ENTRIES = 5000
 
@@ -90,6 +103,47 @@ def run_jobs(cluster, command, jobs, spacing):
         if i < jobs:
             time.sleep(spacing)
     cluster.kubectl("-n", NAMESPACE, "wait", "--for=condition=complete", "job", "--all", "--timeout=600s")
+    return {pod["metadata"]["name"]: [line.split(" ", 3)[3] for line in
+                                      run("docker", "exec", cluster.node, "cat", run_file(pod, 0)).splitlines()]
+            for pod in probe_pods(cluster)}
+
+
+def run_crashloops(cluster, command, pods, spacing):
+    """Crash-looping pods restarted in place; returns the lines each wrote:
+    run 1's file is gone by now, so they are known from the command."""
+    cluster.kubectl("create", "namespace", NAMESPACE)
+    for i in range(1, pods + 1):
+        tag = f"r{i:04d}"
+        pod = {"apiVersion": "v1", "kind": "Pod",
+               "metadata": {"name": f"crash-{tag}", "namespace": NAMESPACE, "labels": {"app.bex.co/app": "replay-web"}},
+               "spec": {"restartPolicy": "Always", "volumes": [{"name": "probe", "emptyDir": {}}], "containers": [{
+                   "name": "app", "image": "alpine:3", "imagePullPolicy": "IfNotPresent",
+                   "command": ["sh", "-c", command.format(tag=tag)],
+                   "volumeMounts": [{"name": "probe", "mountPath": "/probe"}]}]}}
+        cluster.kubectl("apply", "-f", "-", input=json.dumps(pod))
+        if i < pods:
+            time.sleep(spacing)
+    # Run 3 starts after the kubelet's first back-off (10 s).
+    cluster.kubectl("-n", NAMESPACE, "wait", "--for=jsonpath={.status.containerStatuses[0].restartCount}=2",
+                    "pod", "--all", "--timeout=600s")
+    cluster.kubectl("-n", NAMESPACE, "wait", "--for=condition=Ready", "pod", "--all", "--timeout=120s")
+    written = {}
+    for pod in probe_pods(cluster):
+        name = pod["metadata"]["name"]
+        # The hazard itself: the kubelet already removed run 1's file.
+        if subprocess.run(["docker", "exec", cluster.node, "test", "-e", run_file(pod, 0)]).returncode == 0:
+            sys.exit(f"{name}: run 1's file is still on the node; the probe did not exercise the crash loop")
+        written[name] = [f"CRASH-{name.removeprefix('crash-')} run-{n}" for n in (1, 2, 3)]
+    return written
+
+
+def probe_pods(cluster):
+    return json.loads(cluster.kubectl("-n", NAMESPACE, "get", "pods", "-o", "json"))["items"]
+
+
+def run_file(pod, restart):
+    """The kubelet's CRI file for one run of the probe container."""
+    return f"/var/log/pods/{NAMESPACE}_{pod['metadata']['name']}_{pod['metadata']['uid']}/app/{restart}.log"
 
 
 def loki_lines(cluster, since):
@@ -105,13 +159,7 @@ def loki_lines(cluster, since):
     return by_pod
 
 
-def compare(cluster, lines_per_run, jobs, since, settle=120):
-    pods = json.loads(cluster.kubectl("-n", NAMESPACE, "get", "pods", "-o", "json"))["items"]
-    written = {}
-    for pod in pods:
-        name, uid = pod["metadata"]["name"], pod["metadata"]["uid"]
-        raw = run("docker", "exec", cluster.node, "cat", f"/var/log/pods/{NAMESPACE}_{name}_{uid}/app/0.log")
-        written[name] = [line.split(" ", 3)[3] for line in raw.splitlines()]
+def compare(cluster, written, lines_per_run, jobs, since, settle=120):
     # A file is picked up on the shipper's next discovery pass and pushed in
     # one-second batches: wait for every line, then judge what is still missing.
     deadline = time.time() + settle
@@ -126,8 +174,8 @@ def compare(cluster, lines_per_run, jobs, since, settle=120):
     for name in sorted(written):
         if missing[name] or len(written[name]) != lines_per_run:
             print(f"{name}: wrote {len(written[name])}, Loki holds {len(stored.get(name, []))}, missing {missing[name]}")
-    print(f"{len(pods)} runs, {total} lines written, {lost} missing from Loki")
-    return lost == 0 and len(pods) == jobs and total == lines_per_run * jobs
+    print(f"{len(written)} pods, {total} lines written, {lost} missing from Loki")
+    return lost == 0 and len(written) == jobs and total == lines_per_run * jobs
 
 
 def main():
@@ -141,6 +189,8 @@ def main():
     command, lines_per_run = PROBES[args.probe]
     if args.jobs * lines_per_run > MAX_LOKI_ENTRIES:
         parser.error(f"--jobs is at most {MAX_LOKI_ENTRIES // lines_per_run}: one Loki query holds every line")
+    if args.probe == "crashloop" and args.jobs > CRASHLOOP_MAX_PODS:
+        parser.error(f"--jobs is at most {CRASHLOOP_MAX_PODS} with --probe crashloop: its pods stay up on one node")
     if args.name in run("kind", "get", "clusters").splitlines():
         parser.error(f"kind cluster {args.name} already exists; pick another --name or delete it")
     with tempfile.TemporaryDirectory() as tmp:
@@ -151,8 +201,9 @@ def main():
         try:
             bring_up(cluster, tmp, os.environ.get("BEX_ALLOY_IMAGE"))
             since = time.time() - 60
-            run_jobs(cluster, command, args.jobs, args.spacing)
-            ok = compare(cluster, lines_per_run, args.jobs, since)
+            workload = run_crashloops if args.probe == "crashloop" else run_jobs
+            written = workload(cluster, command, args.jobs, args.spacing)
+            ok = compare(cluster, written, lines_per_run, args.jobs, since)
         finally:
             if args.keep:
                 print(f"kept: kubectl --kubeconfig {kubeconfig} …; remove with "
