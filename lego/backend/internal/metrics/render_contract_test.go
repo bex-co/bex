@@ -516,7 +516,9 @@ func TestRESTDatastorePathsInferTheKindFromTheID(t *testing.T) {
 		}
 	}
 
-	svc := newService(nil, nil)
+	// The kind refusal is judged after authorization, so it names an existing
+	// service; an unknown id 404s instead (authz before validation).
+	svc := newService(nil, nil, sampleApp("srv-c185th5c2rvvnhbfiltg"))
 	rec := serveREST(svc, "/v1/metrics/active-connections?resource=srv-c185th5c2rvvnhbfiltg")
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Postgres (dpg-) or Key Value (red-)") {
 		t.Errorf("active-connections on a service = %d %s, want a coded 400", rec.Code, rec.Body)
@@ -612,7 +614,9 @@ func TestMCPGetMetricsAnswersForDatastores(t *testing.T) {
 func TestMCPGetMetricsAcceptsRenderMetricTypes(t *testing.T) {
 	svc := newService(staticResourceMetrics(map[string]PodResourceUsage{
 		webInst: {CPUCores: 0.5, MemoryBytes: 512 << 20},
-	}), nil, sampleApp("web"), podWithLimits(webInst))
+		// The kind refusal is judged after authorization, so the refused
+		// service exists; an unknown id 404s instead.
+	}), nil, sampleApp("web"), podWithLimits(webInst), sampleApp("srv-c185th5c2rvvnhbfiltg"))
 	cs := mcpSession(t, svc)
 
 	call := func(metricTypes ...string) *mcp.CallToolResult {
