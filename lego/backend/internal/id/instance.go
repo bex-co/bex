@@ -16,6 +16,8 @@ limitations under the License.
 
 package id
 
+import "strings"
+
 // Instance identity (w5/m87): one public id for live listing, metrics, logs, and
 // SSH. Prometheus and Loki retain only Kubernetes pod (or PVC ordinal) names, so
 // the canonical derivation is name-based. Pre-m87 live SSH selectors hashed the
@@ -66,6 +68,26 @@ func MatchServiceInstance(candidate, resourceID, podName, podUID string) bool {
 		return true
 	}
 	return false
+}
+
+// InstanceSlugLen is the length of the instance slug every surface shows (a log
+// row's tag, the metrics instance menu, the Shell picker): the first characters
+// of the 20-character suffix, as Render's instance slug is 5 characters (w4/m733,
+// render.com/docs/ssh § Connecting to a specific instance).
+const InstanceSlugLen = 5
+
+// MatchInstanceSlug reports whether candidate is "<resourceID>-<slug>" naming
+// instanceID by a slug: InstanceSlugLen to 19 characters that begin its
+// suffix. A whole suffix is the canonical id, not a slug, so the forms
+// MatchServiceInstance takes never reach here. A slug is not unique by
+// construction: callers resolve it only over one resource's running
+// instances, and refuse when more than one matches.
+func MatchInstanceSlug(candidate, resourceID, instanceID string) bool {
+	slug, ok := strings.CutPrefix(candidate, resourceID+"-")
+	if !ok || len(slug) < InstanceSlugLen || len(slug) >= xidLen {
+		return false
+	}
+	return strings.HasPrefix(instanceID, candidate)
 }
 
 // ResolveInstanceSelector maps one public instance id (or legacy raw pod name /

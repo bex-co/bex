@@ -8,6 +8,7 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { instanceSlug } from "@/common/lib/instance-slug";
 import { useServiceInstances } from "@/features/services/hooks/use-service-instances";
 import { WebShellTerminal } from "@/features/services/components/web-shell-terminal";
 import type { ShellGate } from "@/features/services/hooks/use-shell-gate";
@@ -148,9 +149,8 @@ function TerminalFrame({
   );
 }
 
-// instanceLabel renders Render's compact "Instance <suffix>" form from the
-// opaque srv-…-<suffix> id.
+// instanceLabel renders Render's compact "Instance <slug>" form: the slug a log
+// row and the metrics menu show, which `ssh srv-…-<slug>@…` also takes.
 function instanceLabel(id: string): string {
-  const suffix = id.split("-").pop() ?? id;
-  return `Instance ${suffix}`;
+  return `Instance ${instanceSlug(id)}`;
 }

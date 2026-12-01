@@ -9,6 +9,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs.tsx";
 import { ChevronDown } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
+import { instanceSlugId } from "@/common/lib/instance-slug";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -243,7 +244,7 @@ export function ApplicationMetricsCard({
       isFiltered: (instanceId) => selectedInstances.includes(instanceId),
       onToggleFilter: canFilterInstance ? toggleChartInstance : undefined,
       onCopyId: (instanceId) => void copyInstanceId(instanceId),
-      formatLabel: shortInstanceLabel,
+      formatLabel: instanceSlugId,
     };
   }, [
     canFilterInstance,
@@ -289,7 +290,7 @@ export function ApplicationMetricsCard({
                     </span>
                     <span className="min-w-0 truncate">
                       {hasSelection
-                        ? selectedInstances.map(shortInstanceLabel).join(", ")
+                        ? selectedInstances.map(instanceSlugId).join(", ")
                         : t("metrics.instanceFilterAll")}
                     </span>
                     <ChevronDown className="opacity-50" />
@@ -313,7 +314,7 @@ export function ApplicationMetricsCard({
                         )
                       }
                     >
-                      {shortInstanceLabel(id)}
+                      {instanceSlugId(id)}
                       {!availableInstances.has(id)
                         ? t("metrics.instanceUnavailableSuffix")
                         : ""}
@@ -444,16 +445,6 @@ export function ApplicationMetricsCard({
       </CardContent>
     </Card>
   );
-}
-
-/** Shorten opaque instance suffixes for the selector without changing the value. */
-function shortInstanceLabel(id: string): string {
-  const parts = id.split("-");
-  const suffix = parts[parts.length - 1] ?? id;
-  if (/^[0-9a-v]{20}$/.test(suffix) && suffix.length > 5) {
-    return `${parts.slice(0, -1).join("-")}-${suffix.slice(0, 5)}`;
-  }
-  return id;
 }
 
 interface ResourceSectionProps {

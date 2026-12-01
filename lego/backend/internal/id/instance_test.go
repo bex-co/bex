@@ -17,6 +17,7 @@ limitations under the License.
 package id
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/types/renderenv"
@@ -60,6 +61,47 @@ func TestMatchServiceInstanceAcceptsCanonicalLegacyAndRawName(t *testing.T) {
 			t.Fatalf("%s: MatchServiceInstance(%q) = %v, want %v", tc.name, tc.candidate, got, tc.want)
 		}
 	}
+}
+
+// TestMatchInstanceSlug pins Render's instance slug (w4/m733): the user names
+// an instance by the first 5 or more characters of its suffix, and nothing
+// shorter, longer, foreign or outside the id alphabet counts as one.
+func TestMatchInstanceSlug(t *testing.T) {
+	resource := "srv-c185th5c2rvvnhbfiltg"
+	instance := ServiceInstanceID(resource, "web-rs-pod01")
+	suffix := instance[len(resource)+1:]
+	other := "srv-d5t5d4v8g3c73f5m9peg"
+
+	cases := []struct {
+		name      string
+		candidate string
+		want      bool
+	}{
+		{"5-character slug", resource + "-" + suffix[:InstanceSlugLen], true},
+		{"19-character slug", resource + "-" + suffix[:xidLen-1], true},
+		{"4 characters is not a slug", resource + "-" + suffix[:InstanceSlugLen-1], false},
+		{"the whole suffix is the id, not a slug", instance, false},
+		{"another instance's slug", resource + "-" + flipFirst(suffix)[:InstanceSlugLen], false},
+		{"another service's id", other + "-" + suffix[:InstanceSlugLen], false},
+		{"uppercase is outside the alphabet", resource + "-" + strings.ToUpper(suffix[:InstanceSlugLen]), false},
+		{"w-z is outside the alphabet", resource + "-wxyzw", false},
+		{"the bare service id", resource, false},
+		{"empty", "", false},
+	}
+	for _, tc := range cases {
+		if got := MatchInstanceSlug(tc.candidate, resource, instance); got != tc.want {
+			t.Errorf("%s: MatchInstanceSlug(%q, %q) = %v, want %v", tc.name, tc.candidate, instance, got, tc.want)
+		}
+	}
+}
+
+// flipFirst returns s with its first character replaced by another one of the
+// base32-hex alphabet.
+func flipFirst(s string) string {
+	if s[0] == '0' {
+		return "1" + s[1:]
+	}
+	return "0" + s[1:]
 }
 
 func TestResolveInstanceSelectorUniqueAndAmbiguous(t *testing.T) {

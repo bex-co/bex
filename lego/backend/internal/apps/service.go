@@ -2014,19 +2014,22 @@ func (s *Service) ResolveSSHSession(ctx context.Context, username string) (SSHIn
 		}
 		return targets[rand.IntN(len(targets))], nil
 	}
-	var matched *SSHInstanceTarget
-	for i := range targets {
-		// Canonical id equals target.ID; legacy UID-derived selectors still
-		// resolve to the same Ready pod via MatchServiceInstance.
-		if !ids.MatchServiceInstance(instanceID, targets[i].ServiceID, targets[i].PodName, targets[i].podUID) {
-			continue
-		}
-		if matched != nil {
-			// Ambiguous (e.g. two pods sharing a legacy UID hash) — never
-			// fall through to an arbitrary replica.
-			return SSHInstanceTarget{}, core.ErrNotFound
-		}
-		matched = &targets[i]
+	// Canonical id equals target.ID; legacy UID-derived selectors and raw pod
+	// names still resolve to the same Ready pod via MatchServiceInstance. Only
+	// when none does is the user read as Render's instance slug (w4/m733): the
+	// first characters of one running instance's suffix.
+	matched, ambiguous := uniqueSSHTarget(targets, func(t *SSHInstanceTarget) bool {
+		return ids.MatchServiceInstance(instanceID, t.ServiceID, t.PodName, t.podUID)
+	})
+	if matched == nil && !ambiguous {
+		matched, ambiguous = uniqueSSHTarget(targets, func(t *SSHInstanceTarget) bool {
+			return ids.MatchInstanceSlug(instanceID, t.ServiceID, t.ID)
+		})
+	}
+	if ambiguous {
+		// Two pods sharing a legacy UID hash, or a slug that begins two
+		// running instances' ids: never fall through to an arbitrary replica.
+		return SSHInstanceTarget{}, core.ErrNotFound
 	}
 	if matched == nil {
 		// After authorization: the requested replica is not a Ready pod of the
@@ -2034,6 +2037,21 @@ func (s *Service) ResolveSSHSession(ctx context.Context, username string) (SSHIn
 		return SSHInstanceTarget{}, shellRefusal(ShellRefusalInstanceGone, core.ErrNotFound)
 	}
 	return *matched, nil
+}
+
+// uniqueSSHTarget returns the one target match accepts. ambiguous reports that
+// more than one did, and then no target is returned.
+func uniqueSSHTarget(targets []SSHInstanceTarget, match func(*SSHInstanceTarget) bool) (matched *SSHInstanceTarget, ambiguous bool) {
+	for i := range targets {
+		if !match(&targets[i]) {
+			continue
+		}
+		if matched != nil {
+			return nil, true
+		}
+		matched = &targets[i]
+	}
+	return matched, false
 }
 
 // shellTicketTTL bounds a Browser Web Shell exec ticket. It is short because

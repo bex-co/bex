@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseAnsi } from "../ansi";
-import {
-  logLineText,
-  logListRows,
-  logRowsText,
-  shortInstance,
-} from "../log-rows";
+import { logLineText, logListRows, logRowsText } from "../log-rows";
 import type { LogLine } from "../../types";
 
 // Tests run in UTC (vitest.config.ts pins TZ), so a local day is a UTC day.
@@ -108,14 +103,6 @@ describe("logListRows (w3/m509)", () => {
       rows.filter((row) => row.kind === "day").map((row) => row.key);
     expect(dayKeys(after)).toEqual(dayKeys(before));
     expect(new Set(after.map((row) => row.key)).size).toBe(after.length);
-  });
-});
-
-describe("shortInstance", () => {
-  it("shows a public instance id's first five suffix characters", () => {
-    expect(shortInstance("srv-abc-0123456789abcdefghij")).toBe("01234");
-    expect(shortInstance("web-7d9f-bv612")).toBe("bv612");
-    expect(shortInstance("pod")).toBe("pod");
   });
 });
 

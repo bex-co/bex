@@ -78,6 +78,24 @@ describe("WebShellPanel opened on an instance", () => {
     expect(screen.getByText("Instance pod02")).toBeInTheDocument();
   });
 
+  // w4/m733: the picker names an instance by the slug a log row and the
+  // metrics menu show, which `ssh srv-…-<slug>@…` takes; the terminal still
+  // opens on the full id.
+  it("names a public instance id by its five-character slug", () => {
+    const id = "srv-c185th5c2rvvnhbfiltg-ohoplujmv928mnmaj7j7";
+    instancesState.instances = [{ id, createdAt: "" }];
+    render(
+      <WebShellPanel
+        serviceId="srv-c185th5c2rvvnhbfiltg"
+        initialInstance={id}
+        shell={allowed}
+      />,
+    );
+    expect(screen.getByTestId("terminal-target")).toHaveTextContent(id);
+    expect(screen.getByText("Instance ohopl")).toBeInTheDocument();
+    expect(screen.queryByText("Instance ohoplujmv928mnmaj7j7")).toBeNull();
+  });
+
   it("falls back to any ready instance for one that is gone", () => {
     render(
       <WebShellPanel

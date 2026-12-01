@@ -6,7 +6,7 @@ import {
   STRUCTURED_LABEL_KEYS,
   type StructuredFilterKey,
 } from "../types";
-import { shortInstance } from "./log-rows";
+import { instanceSlug } from "@/common/lib/instance-slug";
 
 /**
  * The Edit view modal's model of a saved search's filter document (w3/m507):
@@ -165,7 +165,7 @@ export function instanceChoiceLabel(
   resources: readonly { value: string; label: string }[],
 ): string {
   const owner = resources.find((r) => instance.startsWith(`${r.value}-`));
-  return owner ? `${owner.label} · ${shortInstance(instance)}` : instance;
+  return owner ? `${owner.label} · ${instanceSlug(instance)}` : instance;
 }
 
 /** The fixed values of an `options` field: Resource Type's. */

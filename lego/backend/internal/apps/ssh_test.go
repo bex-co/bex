@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -354,6 +355,110 @@ func TestSSHInstanceIDCollisionFailsClosed(t *testing.T) {
 	if _, err := service.ResolveSSHSession(context.Background(), ambiguousID); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("ambiguous instance resolved with %v", err)
 	}
+}
+
+// TestResolveSSHSessionByInstanceSlug pins Render's documented form (w4/m733,
+// render.com/docs/ssh § Connecting to a specific instance): `srv-…-<slug>`
+// reaches the one running instance whose id begins with the slug a log row
+// and the metrics menu show. A slug that begins no running instance's id, or
+// two of them, refuses and never falls through to another replica.
+func TestResolveSSHSessionByInstanceSlug(t *testing.T) {
+	app := sshApp()
+	first := sshPod("web-rs-pod01", "example/web:v2", true)
+	second := sshPod("web-rs-pod02", "example/web:v2", true)
+	stopped := sshPod("web-rs-old01", "example/web:v1", true)
+	service := &Service{Base: &core.Base{Client: fakeClient(app, first, second, stopped), Namespace: "default"}, SSHHost: "ssh.bex.co"}
+	firstID := ids.ServiceInstanceID(sshServiceID, first.Name)
+	secondID := ids.ServiceInstanceID(sshServiceID, second.Name)
+	slugOf := func(id string, n int) string { return id[:len(sshServiceID)+1+n] }
+	if slugOf(firstID, ids.InstanceSlugLen) == slugOf(secondID, ids.InstanceSlugLen) {
+		t.Fatal("precondition: the two pods' slugs must differ")
+	}
+
+	for _, pod := range []*corev1.Pod{first, second} {
+		id := ids.ServiceInstanceID(sshServiceID, pod.Name)
+		for _, n := range []int{ids.InstanceSlugLen, 12} {
+			target, err := service.ResolveSSHSession(context.Background(), slugOf(id, n))
+			if err != nil || target.PodName != pod.Name || target.ID != id {
+				t.Fatalf("slug %q = %+v, %v; want %s", slugOf(id, n), target, err, pod.Name)
+			}
+		}
+	}
+
+	// The full id, and the legacy UID-derived one, keep resolving.
+	if target, err := service.ResolveSSHSession(context.Background(), firstID); err != nil || target.PodName != first.Name {
+		t.Fatalf("full id = %+v, %v", target, err)
+	}
+	first.UID = types.UID("pod-01-uid")
+	legacyService := &Service{Base: &core.Base{Client: fakeClient(app, first, second), Namespace: "default"}, SSHHost: "ssh.bex.co"}
+	if target, err := legacyService.ResolveSSHSession(context.Background(), ids.LegacyServiceInstanceID(sshServiceID, string(first.UID))); err != nil || target.PodName != first.Name {
+		t.Fatalf("legacy id = %+v, %v", target, err)
+	}
+
+	// A slug of an instance that is not running, and one of no instance at
+	// all, are Render's "no longer running" refusal.
+	for _, slug := range []string{
+		slugOf(ids.ServiceInstanceID(sshServiceID, stopped.Name), ids.InstanceSlugLen),
+		sshServiceID + "-" + unusedSlug(firstID, secondID),
+	} {
+		_, err := service.ResolveSSHSession(context.Background(), slug)
+		var refusal *ShellRefusal
+		if !errors.Is(err, core.ErrNotFound) || !errors.As(err, &refusal) || refusal.Reason != ShellRefusalInstanceGone {
+			t.Fatalf("slug %q resolved with %v, want an instance_gone not-found", slug, err)
+		}
+	}
+	// Four characters are not a slug, so they name nothing.
+	if _, err := service.ResolveSSHSession(context.Background(), slugOf(firstID, ids.InstanceSlugLen-1)); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("4-character slug resolved with %v", err)
+	}
+}
+
+// TestResolveSSHSessionAmbiguousSlugFailsClosed finds two pod names whose
+// instance ids share a 5-character slug and checks that the slug refuses
+// while the longer slug that tells them apart reaches its instance.
+func TestResolveSSHSessionAmbiguousSlugFailsClosed(t *testing.T) {
+	seen := map[string]string{}
+	var a, b string
+	for i := 0; a == ""; i++ {
+		name := fmt.Sprintf("web-rs-%05d", i)
+		id := ids.ServiceInstanceID(sshServiceID, name)
+		slug := id[:len(sshServiceID)+1+ids.InstanceSlugLen]
+		if prev, ok := seen[slug]; ok {
+			a, b = prev, name
+		}
+		seen[slug] = name
+	}
+	app := sshApp()
+	service := &Service{Base: &core.Base{Client: fakeClient(app, sshPod(a, "example/web:v2", true), sshPod(b, "example/web:v2", true)), Namespace: "default"}, SSHHost: "ssh.bex.co"}
+	aID, bID := ids.ServiceInstanceID(sshServiceID, a), ids.ServiceInstanceID(sshServiceID, b)
+	shared := aID[:len(sshServiceID)+1+ids.InstanceSlugLen]
+	_, err := service.ResolveSSHSession(context.Background(), shared)
+	var refusal *ShellRefusal
+	if !errors.Is(err, core.ErrNotFound) || errors.As(err, &refusal) {
+		t.Fatalf("ambiguous slug %q resolved with %v, want a bare not-found", shared, err)
+	}
+	n := len(sshServiceID) + 1 + ids.InstanceSlugLen
+	for aID[n-1] == bID[n-1] {
+		n++
+	}
+	if target, err := service.ResolveSSHSession(context.Background(), aID[:n]); err != nil || target.PodName != a {
+		t.Fatalf("distinguishing slug %q = %+v, %v; want %s", aID[:n], target, err, a)
+	}
+}
+
+// unusedSlug returns a 5-character slug that begins none of ids' suffixes.
+func unusedSlug(instanceIDs ...string) string {
+	for _, c := range "0123456789abcdefghijklmnopqrstuv" {
+		slug := strings.Repeat(string(c), ids.InstanceSlugLen)
+		used := false
+		for _, id := range instanceIDs {
+			used = used || strings.HasPrefix(id[len(sshServiceID)+1:], slug)
+		}
+		if !used {
+			return slug
+		}
+	}
+	panic("unreachable")
 }
 
 // w4/m352: a deploy in progress leaves the serving release reachable. With the

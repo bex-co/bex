@@ -19,7 +19,7 @@ import {
   TooltipTrigger,
 } from "@/common/components/ui/tooltip";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { shortInstance } from "@/features/logs/lib/log-rows";
+import { instanceSlug } from "@/common/lib/instance-slug";
 
 /**
  * Actions for one charted service instance (w4/717; Render's chart action card
@@ -130,7 +130,7 @@ export function ChartInstanceMenu({
               row tags it): the long label truncates to the service id, which
               every instance of the service shares. */}
           <span className="truncate font-mono" title={instanceId}>
-            {shortInstance(instanceId)}
+            {instanceSlug(instanceId)}
           </span>
         </div>
         <button

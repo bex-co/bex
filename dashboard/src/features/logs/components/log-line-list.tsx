@@ -27,6 +27,7 @@ import {
   formatMediumDate,
   formatMonthDay,
 } from "@/common/lib/format";
+import { instanceSlug } from "@/common/lib/instance-slug";
 import { cn } from "@/common/lib/utils/utils.ts";
 import {
   useLogPanelHeight,
@@ -40,7 +41,6 @@ import {
   logLineText,
   logListRows,
   logRowsText,
-  shortInstance,
   type LogOrder,
 } from "../lib/log-rows";
 import { type LogResourceLabel } from "../lib/resource-labels";
@@ -1103,7 +1103,7 @@ const LogRow = memo(function LogRow({
             title={line.instance}
             onClick={() => onInstanceFilter(line.instance)}
           >
-            [{shortInstance(line.instance)}]
+            [{instanceSlug(line.instance)}]
           </button>
         ) : (
           // Short like the button's label: a full datastore instance id
@@ -1113,7 +1113,7 @@ const LogRow = memo(function LogRow({
             className="shrink-0 text-muted-foreground"
             title={line.instance}
           >
-            [{shortInstance(line.instance)}]
+            [{instanceSlug(line.instance)}]
           </span>
         )
       ) : null}

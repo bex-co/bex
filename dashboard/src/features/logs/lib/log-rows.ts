@@ -92,19 +92,6 @@ function shownMessage(line: Pick<LogLine, "message" | "spans">) {
 }
 
 /**
- * Public instance ids are `<service-id>-<opaque>` (20-char base32-hex
- * suffix). A row shows a compact suffix when present, otherwise the full id;
- * filtering always uses the full value from the line.
- */
-export function shortInstance(instance: string): string {
-  const suffix = instance.split("-").at(-1) ?? instance;
-  if (/^[0-9a-v]{20}$/.test(suffix)) {
-    return suffix.slice(0, 5);
-  }
-  return suffix.length === 5 ? suffix : instance;
-}
-
-/**
  * The rows as Options ▸ Copy logs writes them (Render's "Copy all currently
  * displayed logs", `⌘/Ctrl ⇧ C`; its `Dn`, read from Render's dashboard bundle
  * by w3/m528): one text line per record, in the order shown, each the
