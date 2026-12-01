@@ -436,7 +436,7 @@ Render documents no WAL setting. A 1 GB Render database runs `wal_keep_size` 0, 
   - A checkpoint on a filesystem with no block left PANICs writing `pg_logical/replorigin_checkpoint.tmp`.
   - All 13 local runs PANICked, under every set of values. Eleven did so at or within a second of the first failing write. The two that failed the statement cleanly PANICked at the next checkpoint, forced 30 and 60 s later. Crash recovery brought 3 of them back, those whose recovery found room.
   - So a bex database that fills its storage becomes unhealthy, as Render says one past its limit does. [§ A full database is suspended](#a-full-database-is-suspended-w6m730) and [§ The filesystem is the storage size](#the-filesystem-is-the-storage-size-w6m729) (a storage increase, [w6/199](../.pm/w6/blocked/199.md)) take it from there.
-  - Keeping WAL on a filesystem of its own is the stricter variant, [w6/201](../.pm/w6/201.md). It would use CloudNativePG's `walStorage`, which takes a second volume per instance.
+  - Keeping WAL on a filesystem of its own is the stricter variant, [w6/201](../.pm/w6/done/201.md). It would use CloudNativePG's `walStorage`, which takes a second volume per instance, or a CloudNativePG patch that keeps a reserve file. It is not a parity gap, because the database it keeps serving reads is suspended 5 minutes later, so it waits in [FUTURE-MAYBE](../.pm/FUTURE-MAYBE.md) for its trigger. The trigger is a production check finding a full database that a Resume without more storage leaves down, where Render's resumes.
 
 ### Disk autoscaling (w8/m14)
 
