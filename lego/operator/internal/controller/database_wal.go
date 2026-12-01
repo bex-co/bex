@@ -1,0 +1,87 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"fmt"
+
+	"github.com/bex-co/bex/lego/types/tiers"
+)
+
+// The WAL a database keeps follows its storage (w6/m735; docs/ADR009 § WAL
+// follows the storage size). On a bounded filesystem PostgreSQL's 1 GB
+// max_wal_size and CloudNativePG's 512 MB wal_keep_size held pg_wal at
+// ~480 MB of a 1 GB database, so its writes failed at ~400 MB of data
+// (w6/m729 t005). All three settings reload without a restart.
+const (
+	paramWALKeepSize = "wal_keep_size"
+	paramMaxWALSize  = "max_wal_size"
+	paramMinWALSize  = "min_wal_size"
+)
+
+const (
+	// walSegmentMB is PostgreSQL's default WAL segment, which every bex
+	// cluster's initdb keeps.
+	walSegmentMB = 16
+	// walMBPerStorageGB sizes max_wal_size below the read-replica floor: a
+	// sixteenth of the storage, 64 MB on a 1 GB database.
+	walMBPerStorageGB = 64
+	// From the floor up the values are the ones every database ran before:
+	// CloudNativePG's wal_keep_size, PostgreSQL's max_wal_size and
+	// min_wal_size. No size runs more.
+	walKeepSizeMB = 512
+	walMaxSizeMB  = 1024
+	walMinSizeMB  = 80
+)
+
+// walSizeParameters is the WAL a database of storageGB keeps.
+//
+// Below tiers.PostgresReadReplicaMinStorageGB nothing streams from the
+// database without a replication slot: read replicas, logical replication
+// and high availability (its ≥1-CPU plans' floor) all start at 10 GB, and an
+// HA standby is fed by its CloudNativePG slot anyway. So wal_keep_size is 0,
+// and a paid database's archive still holds every segment until the Barman
+// Cloud plugin has shipped it. max_wal_size is a sixteenth of the storage,
+// and min_wal_size stays below it, as CloudNativePG's admission requires.
+//
+// From 10 GB a read replica streams without a slot and needs wal_keep_size
+// of WAL to catch up after a pause, so the database keeps the values it ran
+// before.
+func walSizeParameters(storageGB int32) map[string]any {
+	if storageGB >= tiers.PostgresReadReplicaMinStorageGB {
+		return map[string]any{
+			paramWALKeepSize: megabytes(walKeepSizeMB),
+			paramMaxWALSize:  megabytes(walMaxSizeMB),
+			paramMinWALSize:  megabytes(walMinSizeMB),
+		}
+	}
+	maxMB := int64(max(storageGB, 1)) * walMBPerStorageGB
+	return map[string]any{
+		paramWALKeepSize: "0",
+		paramMaxWALSize:  megabytes(maxMB),
+		paramMinWALSize:  megabytes(min(walMinSizeMB, maxMB-walSegmentMB)),
+	}
+}
+
+// walSizeParameter reports whether name, already folded to lower case, is
+// one of the WAL sizes the operator sets: a legacy declared value of any
+// spelling gives way to it.
+func walSizeParameter(name string) bool {
+	return name == paramWALKeepSize || name == paramMaxWALSize || name == paramMinWALSize
+}
+
+func megabytes(mb int64) string { return fmt.Sprintf("%dMB", mb) }

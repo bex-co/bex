@@ -58,7 +58,7 @@ const slotWALKeepPercent = 20
 // slotWALKeepSize is max_slot_wal_keep_size for a database of storageGB, in
 // megabytes: it follows the disk as it grows.
 func slotWALKeepSize(storageGB int32) string {
-	return fmt.Sprintf("%dMB", int64(storageGB)*1024*slotWALKeepPercent/100)
+	return megabytes(int64(storageGB) * 1024 * slotWALKeepPercent / 100)
 }
 
 // The two settings CNPG's logical slot synchronization needs on PostgreSQL 17

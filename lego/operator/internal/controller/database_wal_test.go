@@ -1,0 +1,204 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/bex-co/bex/lego/types/tiers"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+func serverParameters(spec map[string]any) map[string]any {
+	return spec["postgresql"].(map[string]any)["parameters"].(map[string]any)
+}
+
+// walMB reads a WAL size the projection wrote ("0" or "<n>MB") in megabytes.
+func walMB(t *testing.T, value any) int64 {
+	t.Helper()
+	s, _ := value.(string)
+	n, err := strconv.ParseInt(strings.TrimSuffix(s, "MB"), 10, 64)
+	if err != nil {
+		t.Fatalf("WAL size %#v is not <n>MB", value)
+	}
+	return n
+}
+
+// TestWALFollowsTheStorageSize pins w6/m735's values. Below the 10 GB
+// read-replica floor a database keeps no WAL for streaming and runs a
+// sixteenth of its size as max_wal_size, so a 1 GB one is not half WAL
+// (w6/m729 t005 measured 480 MB of pg_wal beside 400 MB of data); from the
+// floor it runs what every database ran before.
+func TestWALFollowsTheStorageSize(t *testing.T) {
+	for _, tc := range []struct {
+		storageGB      int32
+		keep, max, min string
+	}{
+		{1, "0", "64MB", "48MB"},
+		{5, "0", "320MB", "80MB"},
+		{10, "512MB", "1024MB", "80MB"},
+		{15, "512MB", "1024MB", "80MB"},
+		{16384, "512MB", "1024MB", "80MB"},
+	} {
+		got := serverParameters(cnpgClusterSpec(clusterParams{plan: tiers.Postgres.Resolve("basic-1gb"), storageGB: tc.storageGB}))
+		if got[paramWALKeepSize] != tc.keep || got[paramMaxWALSize] != tc.max || got[paramMinWALSize] != tc.min {
+			t.Errorf("%d GB: wal_keep_size %v, max_wal_size %v, min_wal_size %v; want %s, %s, %s", tc.storageGB,
+				got[paramWALKeepSize], got[paramMaxWALSize], got[paramMinWALSize], tc.keep, tc.max, tc.min)
+		}
+	}
+}
+
+// Every size CloudNativePG's admission accepts (min_wal_size below
+// max_wal_size, cluster_webhook.go validateWalSizeConfiguration at v1.30.1),
+// PostgreSQL's two-segment floor holds, and no size keeps more WAL than every
+// database did before (512 MB kept, 1 GB max, 80 MB min).
+func TestWALSizesAreAdmissibleAndNeverAboveTheOldDefaults(t *testing.T) {
+	sizes := []int32{0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 20, 100, 16384}
+	for _, gb := range sizes {
+		params := walSizeParameters(gb)
+		keep, maxMB, minMB := walMB(t, params[paramWALKeepSize]), walMB(t, params[paramMaxWALSize]), walMB(t, params[paramMinWALSize])
+		if minMB >= maxMB {
+			t.Errorf("%d GB: min_wal_size %d MB is not below max_wal_size %d MB; CloudNativePG refuses the Cluster", gb, minMB, maxMB)
+		}
+		if minMB < 2*walSegmentMB {
+			t.Errorf("%d GB: min_wal_size %d MB is below PostgreSQL's two segments", gb, minMB)
+		}
+		if keep > walKeepSizeMB || maxMB > walMaxSizeMB || minMB > walMinSizeMB {
+			t.Errorf("%d GB: %v keeps more WAL than before", gb, params)
+		}
+		if gb > 0 && gb < tiers.PostgresReadReplicaMinStorageGB && keep+maxMB > int64(gb)*1024/10 {
+			t.Errorf("%d GB: %d MB of WAL is more than a tenth of the storage", gb, keep+maxMB)
+		}
+	}
+}
+
+// wal_keep_size 0 is safe only because nothing streams from a database below
+// the floor without a slot. Should a plan that runs high availability, or the
+// read-replica or logical-replication minimum, ever start below it, a standby
+// or subscriber would lose the WAL it needs.
+func TestNothingStreamsWithoutASlotBelowTheWALFloor(t *testing.T) {
+	floor := tiers.PostgresReadReplicaMinStorageGB
+	if tiers.PostgresLogicalReplicationMinStorageGB < floor {
+		t.Errorf("logical replication starts at %d GB, below the %d GB WAL floor", tiers.PostgresLogicalReplicationMinStorageGB, floor)
+	}
+	// Grow-only storage: a 1 GB database moved onto an HA plan takes the
+	// plan's floor.
+	for _, id := range tiers.Postgres.IDs() {
+		plan, storage := resolvePlan(appv1alpha1.DatabaseSpec{Plan: id, StorageGB: 1})
+		if plan.SupportsHighAvailability() && storage < floor {
+			t.Errorf("a 1 GB database moved onto %s, which runs high availability, runs at %d GB, below the %d GB WAL floor", id, storage, floor)
+		}
+	}
+}
+
+// A legacy declared WAL size, in any spelling, never reaches postgresql.conf
+// beside the operator's, and declared tuning beside it survives.
+func TestDeclaredWALSizesGiveWayToTheStorages(t *testing.T) {
+	p := clusterParams{plan: tiers.Postgres.Resolve("free"), storageGB: 1, parameters: map[string]string{
+		"max_wal_size": "4GB", " WAL_KEEP_SIZE ": "2GB", "Min_Wal_Size": "1GB", "work_mem": "8MB",
+	}}
+	params := serverParameters(cnpgClusterSpec(p))
+	want := walSizeParameters(1)
+	for name, value := range want {
+		if params[name] != value {
+			t.Errorf("%s = %v, want the operator's %v", name, params[name], value)
+		}
+	}
+	for name := range params {
+		if folded := strings.ToLower(strings.TrimSpace(name)); walSizeParameter(folded) && name != folded {
+			t.Errorf("declared %q reached postgresql.conf beside the operator's %s", name, folded)
+		}
+	}
+	if params["work_mem"] != "8MB" {
+		t.Errorf("declared work_mem dropped with the WAL sizes: %v", params)
+	}
+}
+
+// A storage increase moves the WAL on the reconcile that writes the new size,
+// and a restore or a read replica runs the values for its own size: a restore
+// keeps its source's, a replica copies its primary's storage and settings.
+func TestWALMovesWithTheSizeOnEveryCluster(t *testing.T) {
+	plan := tiers.Postgres.Resolve("basic-1gb")
+	five := serverParameters(cnpgClusterSpec(clusterParams{plan: plan, storageGB: 5}))
+	ten := serverParameters(cnpgClusterSpec(clusterParams{plan: plan, storageGB: 10}))
+	if five[paramMaxWALSize] == ten[paramMaxWALSize] || ten[paramWALKeepSize] != megabytes(walKeepSizeMB) {
+		t.Errorf("5 → 10 GB left the WAL at %v / %v, want the 10 GB values %v", five[paramMaxWALSize], ten[paramMaxWALSize], walSizeParameters(10))
+	}
+
+	// A database made before w6/m729 keeps its ~10 GB whole-volume
+	// filesystem (clusterStorageClass) and runs the WAL of the size it is
+	// sold at, not of the volume.
+	legacy := serverParameters(cnpgClusterSpec(clusterParams{plan: tiers.Postgres.Resolve("free"), storageGB: 1, storageClass: "hcloud-volumes-luks"}))
+	for name, value := range walSizeParameters(1) {
+		if legacy[name] != value {
+			t.Errorf("whole-volume 1 GB database: %s = %v, want %v", name, legacy[name], value)
+		}
+	}
+
+	restored := serverParameters(cnpgClusterSpec(clusterParams{plan: plan, storageGB: 5, dbname: "d", owner: "d_user",
+		store: &testStore, recovery: &appv1alpha1.DatabaseRecovery{SourceDatabase: "dpg-source"},
+		parameters: map[string]string{"max_wal_size": "4GB"}}))
+	for name, value := range walSizeParameters(5) {
+		if restored[name] != value {
+			t.Errorf("restore at 5 GB: %s = %v, want %v", name, restored[name], value)
+		}
+	}
+
+	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: replicaDB, Namespace: "tea-a"},
+		Spec: appv1alpha1.DatabaseSpec{Plan: "basic-1gb", ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}}}}
+	primary, _, _ := unstructured.NestedMap(replicaPrimary(t, db, 1, 18).Object, "spec")
+	replica := serverParameters(readReplicaClusterSpec(db, "a", primary, nil))
+	for name, value := range walSizeParameters(10) {
+		if replica[name] != value {
+			t.Errorf("read replica of a 10 GB primary: %s = %v, want %v", name, replica[name], value)
+		}
+	}
+}
+
+// A publisher keeps its slot bound beside the WAL sizes, and an HA publisher
+// on 17+ keeps CloudNativePG's HA slots on: its standby is fed by its slot,
+// not by wal_keep_size.
+func TestWALSizesLeaveSlotsAlone(t *testing.T) {
+	lr := &appv1alpha1.DatabaseLogicalReplication{PublisherRole: "cdc_reader"}
+	p := publisherParams(lr)
+	p.highAvailability, p.version = true, "18"
+	spec := cnpgClusterSpec(p)
+	params := serverParameters(spec)
+	if params[paramMaxSlotWALKeepSize] != slotWALKeepSize(p.storageGB) {
+		t.Errorf("publisher's %s = %v, want %s", paramMaxSlotWALKeepSize, params[paramMaxSlotWALKeepSize], slotWALKeepSize(p.storageGB))
+	}
+	for name, value := range walSizeParameters(p.storageGB) {
+		if params[name] != value {
+			t.Errorf("publisher's %s = %v, want %v", name, params[name], value)
+		}
+	}
+	if !syncsLogicalSlots(p) {
+		t.Fatal("fixture does not synchronize logical slots")
+	}
+	if enabled, found, _ := unstructured.NestedBool(spec, "replicationSlots", "highAvailability", "enabled"); found && !enabled {
+		t.Error("an HA Cluster turns CloudNativePG's HA slots off; its standby would depend on wal_keep_size")
+	}
+	plain := cnpgClusterSpec(clusterParams{plan: tiers.Postgres.Resolve("pro-4gb"), storageGB: 10, highAvailability: true})
+	if _, found, _ := unstructured.NestedFieldNoCopy(plain, "replicationSlots"); found {
+		t.Error("an HA Cluster sets replicationSlots; CloudNativePG's default keeps HA slots on")
+	}
+}

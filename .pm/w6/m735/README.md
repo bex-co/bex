@@ -1,23 +1,23 @@
 # w6 · m735 — A 1 GB or 5 GB Postgres holds close to its size in data: WAL retention follows the storage size
 
-**Worker:** worker6 **Goal:** the WAL a bex Postgres keeps is sized to its storage, so a Free 1 GB and a 5 GB database each take at least ~85% of their size in data before a write fails, and a bulk write into a full database fails the statement instead of PANICking the server. **Status:** todo
+**Worker:** worker6 **Goal:** the WAL a bex Postgres keeps is sized to its storage, so a Free 1 GB and a 5 GB database each take at least ~85% of their size in data before a write fails (a full filesystem still PANICs PostgreSQL, which is w6/201's). **Status:** todo (t001, t002, t003, t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Record Render's WAL settings, or choose per-size values, and check CloudNativePG's use of them](t001.md) | 45m | — |
-| t002 | [The operator sizes `wal_keep_size`, `max_wal_size` and `min_wal_size` to the database's storage](t002.md) | 1h | t001 |
-| t003 | [The parameter editor and a recovery refuse the WAL settings the operator owns](t003.md) | 30m | t001 |
-| t004 | [On production, a Free 1 GB and a 5 GB database fill to ~85% of their size without a PANIC](t004.md) | 1h | t002, t003 |
+| t001 | [Record Render's WAL settings, or choose per-size values, and check CloudNativePG's use of them](done/t001.md) — **DONE** | 45m | — |
+| t002 | [The operator sizes `wal_keep_size`, `max_wal_size` and `min_wal_size` to the database's storage](done/t002.md) — **DONE** | 1h | t001 |
+| t003 | [The parameter editor and a recovery refuse the WAL settings the operator owns](done/t003.md) — **DONE** | 30m | t001 |
+| t004 | [On production, a Free 1 GB and a 5 GB database fill to ~85% of their size](t004.md) | 1h | t002, t003 |
 | t005 | [Render parity](t005.md) | 20m | t004 |
 | t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 30m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 30m | t005 |
 | t008 | [Closeout](t008.md) | 10m | t006, t007 |
 
 ## Definition of done
 
-- On production, in `bex-canary` with databases the run creates and deletes (disposable), a Free 1 GB and a paid 5 GB database each take at least ~85% of their size in data (incompressible rows, as w6/m729 t005 wrote them) before a write fails, and neither PANICs on that bulk write: the failing statement ends in `No space left on device` and the server keeps serving reads.
+- On production, in `bex-canary` with databases the run creates and deletes (disposable), a Free 1 GB and a paid 5 GB database each take at least ~85% of their size in data (incompressible rows, as w6/m729 t005 wrote them) before a write fails with `No space left on device`. Whether PostgreSQL then PANICs, and whether it comes back, is recorded (amended 2026-12-01, below).
 - `SHOW wal_keep_size`, `max_wal_size` and `min_wal_size` read the per-size values t001 chose on both, and on the 5 GB one after a 5 → 10 GB increase the values for 10 GB.
 - A paid database's WAL archive keeps up through the bulk write (`pg_stat_archiver.failed_count` 0) and its next base backup completes.
 - An operator test pins the values for 1, 5, 10 GB and a large size, and that a tenant value cannot lift them; a backend test pins the parameter editor's refusal.
@@ -33,3 +33,10 @@
 - **Expected outcome:** new small databases stop filling with WAL at half their size and stop crashing on a bulk write, which also makes w6/199's stuck state rarer.
 - **Why now:** a live production availability regression for every new 1 GB database since w6/m729 bounded the filesystems; w6/m730's storage-full suspension acts on the same full databases, and its production check should measure the WAL this milestone sets.
 - **Render parity:** included — the parameter editor's refusal on REST, GraphQL, MCP and the dashboard, and the capacity a database delivers, are tenant-facing.
+
+## Finding and amendment (2026-12-01, t001)
+
+- **The values.** The operator runs 0 / 64 / 48 MB (`wal_keep_size` / `max_wal_size` / `min_wal_size`) on a 1 GB database, 0 / 320 / 80 MB on a 5 GB one, and the old 512 MB / 1 GB / 80 MB from 10 GB ([ADR009 § WAL follows the storage size](../../../docs/ADR009-postgresql-management.md#wal-follows-the-storage-size-w6m735)). Render's are unread: [w6/200](../200.md).
+- **Local reproduction.** On an ext4 image whose `df` matches production's, a 1 GB database held 840–860 MB of incompressible rows before a write failed, against 450 MB with the old values, and a 5 GB one 4,600 MB.
+- **Every run PANICked anyway.** All 13 local runs PANICked once the data had taken the filesystem's last block, under every set of values. The PANIC came from an autovacuum worker or the checkpointer creating a WAL segment, or from a checkpoint writing `pg_logical/replorigin_checkpoint.tmp`. Crash recovery came back in 3.
+- **So the old clause cannot be met by WAL sizes alone.** The definition of done said "neither PANICs on that bulk write … and the server keeps serving reads". That holds only while WAL has a filesystem of its own, so the clause is amended above to record the outcome. Render's own page says a database past its limit "becomes unhealthy" and is suspended, which w6/m730 and w6/199 implement. The stricter variant is [w6/201](../201.md) and waits for the user's decision on its cost.

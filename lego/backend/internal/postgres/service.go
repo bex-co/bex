@@ -1825,6 +1825,11 @@ var operatorManagedParameters = map[string]bool{
 	// sets it from the plan and ignores a declared value, so a recovery does
 	// not carry one in as a declaration that never applies.
 	"max_connections": true,
+	// The WAL a database keeps, sized to its storage (w6/m735, beside
+	// wal_keep_size above): the operator sets them from the disk, and a
+	// carried value would fill a small database with WAL.
+	"max_wal_size": true,
+	"min_wal_size": true,
 	// A logical-replication publisher's retained-WAL bound (w34/m541): the
 	// operator sets it from the disk while the database publishes, and a
 	// carried value would lift it.

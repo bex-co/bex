@@ -716,7 +716,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	pgParams := map[string]any{"pg_stat_statements.track": "all"}
 	for k, v := range p.parameters {
 		name := strings.ToLower(strings.TrimSpace(k))
-		if name != "shared_preload_libraries" && name != "max_connections" && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !logicalReplicationParameter(p, name) {
+		if name != "shared_preload_libraries" && name != "max_connections" && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !walSizeParameter(name) && !logicalReplicationParameter(p, name) {
 			pgParams[k] = v
 			delete(logDefaults, name)
 		}
@@ -735,6 +735,11 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// which CNPG rolls. PostgreSQL's default is 100, every current plan's, so
 	// an existing cluster adopts the setting on a reload, without one.
 	pgParams["max_connections"] = strconv.Itoa(int(p.plan.MaxConnections))
+	// The WAL the database keeps follows its storage (walSizeParameters,
+	// w6/m735), so a 1 GB database is not half WAL. A legacy declared value
+	// of any spelling is dropped above; all three reload, and a storage
+	// increase moves them on the reconcile that writes the new size.
+	maps.Copy(pgParams, walSizeParameters(p.storageGB))
 	// A publisher's replication slots may hold back at most a share of the
 	// disk (slotWALKeepSize); the merge above drops a legacy declared value of
 	// any spelling while it publishes. It is reloadable, and without a

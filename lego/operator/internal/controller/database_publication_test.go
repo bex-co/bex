@@ -110,20 +110,17 @@ func TestPublisherRoleReplication(t *testing.T) {
 // and above any legacy tenant value; a never-enabled one keeps PostgreSQL's
 // unbounded default (DoD 5).
 func TestSlotWALKeepSizeOnlyWhilePublishing(t *testing.T) {
-	params := func(spec map[string]any) map[string]any {
-		return spec["postgresql"].(map[string]any)["parameters"].(map[string]any)
-	}
 	off := publisherParams(nil)
 	off.parameters = map[string]string{"work_mem": "8MB"}
-	if v, ok := params(cnpgClusterSpec(off))[paramMaxSlotWALKeepSize]; ok {
+	if v, ok := serverParameters(cnpgClusterSpec(off))[paramMaxSlotWALKeepSize]; ok {
 		t.Fatalf("a database that is not a publisher projects %s = %v", paramMaxSlotWALKeepSize, v)
 	}
 	for storage, want := range map[int32]string{10: "2048MB", 50: "10240MB", 256: "52428MB"} {
 		on := publisherParams(&appv1alpha1.DatabaseLogicalReplication{PublisherRole: "cdc_reader"})
 		on.storageGB = storage
 		on.parameters = map[string]string{paramMaxSlotWALKeepSize: "-1", " MAX_SLOT_WAL_KEEP_SIZE": "-1"}
-		got := params(cnpgClusterSpec(on))
-		if got[paramMaxSlotWALKeepSize] != want || len(got) != len(params(cnpgClusterSpec(publisherParams(nil))))+1 {
+		got := serverParameters(cnpgClusterSpec(on))
+		if got[paramMaxSlotWALKeepSize] != want || len(got) != len(serverParameters(cnpgClusterSpec(publisherParams(nil))))+1 {
 			t.Errorf("%d GB publisher: parameters %v, want only %s = %s added", storage, got, paramMaxSlotWALKeepSize, want)
 		}
 	}

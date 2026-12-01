@@ -379,9 +379,51 @@ Render: "Free Render Postgres databases have a fixed storage capacity of 1 GB" (
 - **Disk autoscaling measures the database's size** (below), as the almost-full warning does (`storageTotal`, the logical size).
 - **Key Value keeps the whole-volume class**, since Render sells it by memory ([ADR021](ADR021-keyvalue-management.md)).
 - **On production (2026-12-01, pin `284ce7dce4ca`, [w6/m729](../.pm/w6/done/m729/README.md) t005):** a new Free and a paid 1 GB database read 996,780 KiB in `df -kP` on a 10 GB volume, a 5 GB one 5,074,592 KiB. A 5 → 10 GB increase grew the filesystem to 10,230,620 KiB in 52 s in the same pod, and disk autoscaling grew a 5 GB database to 10 GB at 92.6% of its 5 GB filesystem. A read replica of the grown database was bounded at 10 GB. GraphQL `storageUsed` reads the filesystem's used bytes, so a full 1 GB database reads `storageUsedPercent` 93.5, not 100: ext4's own blocks are inside the size.
-- **WAL takes about half of a 1 GB database.** CloudNativePG's default `wal_keep_size` of 512 MB and PostgreSQL's 1 GB `max_wal_size` held `pg_wal` at 480 MB on the 1 GB databases, so writes failed at about 400 MB of data, and one of the two runs PANICked instead of failing the statement. A 5 GB database's `pg_wal` reached 1.6 GB. Sizing the WAL to the storage is [w6/m735](../.pm/w6/m735/README.md), promoted from w6/198.
+- **WAL took about half of a 1 GB database.** CloudNativePG's default `wal_keep_size` of 512 MB and PostgreSQL's 1 GB `max_wal_size` held `pg_wal` at 480 MB on the 1 GB databases, so writes failed at about 400 MB of data, and one of the two runs PANICked instead of failing the statement. A 5 GB database's `pg_wal` reached 1.6 GB. The WAL now follows the storage size ([§ below](#wal-follows-the-storage-size-w6m735)).
 - **A database whose WAL fills its disk does not take an increase.** CloudNativePG's instance manager will not start PostgreSQL without WAL space, and its operator then skips the claims' resize (`ensureNoFailoverOnFullDisk`, CloudNativePG 1.30.1), so the raised bound and Cluster size never reach the claim and the database stays down. [w6/199](../.pm/w6/199.md) fixes it.
 - **Databases created before** keep their whole-volume class, and their ~10 GB filesystems, for every new instance (`clusterStorageClass`), so no instance is bounded below a primary that may already hold more. [w4/m714](../.pm/w4/blocked/m714/README.md) t005's switchover moves them, one switchover each, and waits for the user's sign-off on its downtime. A database whose data is already larger than its size cannot move until its storage is increased to hold it. [ADR018](ADR018/managed-postgres.md) records the residual.
+
+### WAL follows the storage size (w6/m735)
+
+Render documents no WAL setting, and its values are unread: the repository holds no Render login ([w6/200](../.pm/w6/200.md) files the capture). bex's values are a recommendation, not a user decision. No size keeps more WAL than every database did before.
+
+| storage         | `wal_keep_size` | `max_wal_size` | `min_wal_size` |
+| --------------- | --------------- | -------------- | -------------- |
+| 1 GB            | 0               | 64 MB          | 48 MB          |
+| 5 GB            | 0               | 320 MB         | 80 MB          |
+| 10 GB and above | 512 MB          | 1 GB           | 80 MB          |
+
+- **The rule** (`walSizeParameters`, `lego/operator/internal/controller/database_wal.go`). Below 10 GB (`tiers.PostgresReadReplicaMinStorageGB`) `wal_keep_size` is 0, `max_wal_size` a sixteenth of the storage, and `min_wal_size` 80 MB or one 16 MB segment below `max_wal_size`, since CloudNativePG's admission refuses a `min_wal_size` not below it (`validateWalSizeConfiguration`, `internal/webhook/v1/cluster_webhook.go` at 1.30.1). From 10 GB a database runs what every database ran before: CloudNativePG's 512 MB `wal_keep_size` and PostgreSQL's defaults.
+- **The operator's, not the tenant's.** The operator sets all three after the tenant's parameters and drops a legacy declared value in any spelling. A recovery does not carry one (`operatorManagedParameters`, `lego/backend/internal/postgres/service.go`). No production database declared one on 2026-12-01 (0 of 5 declare any parameter). `wal_keep_size` is one of CloudNativePG's `GlobalDefaultSettings` (`pkg/postgres/configuration.go`), which a Cluster's parameters override.
+- **The size moves them.** All three reload without a restart. A storage increase moves them on the reconcile that writes the new size, a restore runs the values for its source's size, and a read replica copies its primary's. A database made before w6/m729, on a ~10 GB whole-volume filesystem, runs the values for its `diskSizeGB`, which only lowers its WAL.
+- **What still keeps WAL below 10 GB.**
+  - An HA standby is fed by its CloudNativePG replication slot (`replicationSlots.highAvailability.enabled`, on by default in 1.30.1, also when the logical slot sync sets `synchronizeLogicalDecoding`), not by `wal_keep_size`. High availability needs a ≥1-CPU plan, and those plans start at 10 GB anyway.
+  - A read replica is a cluster of its own, streaming without a slot and without an archive source. One more than `wal_keep_size` behind needs a new clone, so replicas start at 10 GB, where `wal_keep_size` stays 512 MB.
+  - A publisher's slot is bounded by `max_slot_wal_keep_size` ([§ Logical replication](#logical-replication-w34m541)), and logical replication starts at 10 GB too. `TestNothingStreamsWithoutASlotBelowTheWALFloor` fails if a plan or minimum moves below the floor.
+  - On a paid database every segment stays in `pg_wal` until the Barman Cloud plugin has archived it, whatever `wal_keep_size` says.
+- **HA slots stay unbounded** (`max_slot_wal_keep_size` -1 off a publisher, as before). This is bex's choice. Below 10 GB no HA slot exists. Above it, a bound would invalidate a lagging standby's slot, and CloudNativePG 1.30.1 neither reads `wal_status` nor recreates an invalidated slot, so the standby would be left on the archive. A down standby's slot filling the disk meets disk autoscaling and [§ A full database is suspended](#a-full-database-is-suspended-w6m730) instead.
+- **The budget on a 1 GB filesystem.**
+  - The bound is 1,048,576 KiB, of which ext4's metadata leaves 996,780 KiB in `df -kP`.
+  - ext4's 4,096-cluster reserve keeps another 16 MiB from PostgreSQL, so 980,396 KiB (957 MiB) can be written.
+  - A new database's catalogs and first WAL segment take ~41 MiB, and the WAL then holds 64–80 MiB.
+  - That leaves ~830 MiB for tables. CloudNativePG's instance manager starts PostgreSQL only with one WAL segment free (`CheckHasDiskSpaceForWAL`, `pkg/management/postgres/instance.go`).
+- **Local reproduction (2026-12-01).** It ran `postgres:18.6` on a 1 GiB and a 5 GiB ext4 image formatted `mkfs.ext4 -m 0`, whose `df` matched production's 996,780 and 5,074,592 KiB exactly. It used CloudNativePG's WAL-related settings (`archive_mode` on, `wal_level` logical, `wal_log_hints` on) and wrote 1 MB rows that do not compress (`SET STORAGE EXTERNAL`) until a write failed. Committed data before the first failing write:
+
+  | values (`wal_keep_size` / `max_wal_size` / `min_wal_size`) | 1 GB | 5 GB |
+  | --- | --- | --- |
+  | before: 512 MB / 1 GB / 80 MB | 450 MB (`pg_wal` 480 MiB) | — |
+  | a tenth: 0 / 96 MB / 80 MB | 800–810 MB | — |
+  | chosen: 0 / 64 MB / 48 MB (1 GB), 0 / 320 MB / 80 MB (5 GB) | 840–860 MB (table 832–852 MiB) | 4,600 MB (table 4,561 MiB) |
+  | 0 / 512 MB / 80 MB | — | 4,400 MB |
+
+  The 1 GB figures come from 10 MB transactions at 20 MB/s, except the old values' (50 MB transactions). The 5 GB figures come from unthrottled 50 MB transactions, so they stop at the last whole 50 MB. A sixteenth gains ~40 MB on a 1 GB database over a tenth.
+
+- **A full filesystem still takes PostgreSQL down.** No WAL setting prevents it while WAL and data share one filesystem.
+  - Once the data has taken the last block, the next process that needs a new WAL segment PANICs (`could not write to file "pg_wal/xlogtemp.N"`). That was an autovacuum worker or the checkpointer, because PostgreSQL recycles segments only up to `max_wal_size` and a busy checkpoint runs past it.
+  - A checkpoint on a filesystem with no block left PANICs writing `pg_logical/replorigin_checkpoint.tmp`.
+  - All 13 local runs PANICked, under every set of values. Eleven did so at or within a second of the first failing write. The two that failed the statement cleanly PANICked at the next checkpoint, forced 30 and 60 s later. Crash recovery brought 3 of them back, those whose recovery found room.
+  - So a bex database that fills its storage becomes unhealthy, as Render says one past its limit does. [§ A full database is suspended](#a-full-database-is-suspended-w6m730) and [w6/199](../.pm/w6/199.md) take it from there.
+  - Keeping WAL on a filesystem of its own is the stricter variant, [w6/201](../.pm/w6/201.md). It would use CloudNativePG's `walStorage`, which takes a second volume per instance.
 
 ### Disk autoscaling (w8/m14)
 
@@ -403,7 +445,7 @@ Render ([creating & connecting § Running out of storage](https://render.com/doc
 - **Reads.** REST `GET /v1/postgres/{id}`, GraphQL `database` and MCP `get_postgres` read `status: suspended`, `suspended: suspended`, `suspenders: ["admin"]`, `statusReasonCode: POSTGRES_STORAGE_FULL` and its `statusReason` (`pgView`). A billing suspender (an overdue invoice, an expired Free plan) outranks `admin`, since only billing refuses the resume. The dashboard's Info page opens with a notice in Render's steps, pointing at Resume Database and linking the Plan page's Storage control (a Free database's plan picker), and the Details card names the reason beside Suspended.
 - **Resume and the window.** A resume is allowed on every surface, as Render's Resume Database is. The operator starts a 30-minute window (`app.bex.co/storage-full-resumed`, `appv1alpha1.StorageFullResumeGrace`) once it sees the database running, whichever path resumed it. A database still full when the window ends is suspended again, and its owner can resume it again. A storage increase starts a new window, so a slow online grow suspends nothing, and the room it gives ends the record. An owner's own suspension carries no marker and reads `user`.
 - **Databases created before w6/m729** keep their whole-volume class (§ The filesystem is the storage size), so they are suspended only once their ~10 GB filesystem fills, not at their 1 or 5 GB size. An increase that stays below the volume adds no room, and such a database is suspended again once the window after the increase ends.
-- **WAL headroom.** `max_wal_size` is PostgreSQL's 1 GB default and `wal_keep_size` CloudNativePG's 512 MB on every database, so a bulk write into a 1 GB filesystem fills it with WAL ahead of a checkpoint. A checkpoint or crash recovery that frees the space ends the run within the 5 minutes; one that cannot, because the data needs the space, stays full and is suspended. On production `pg_wal` held 480 MB of a full 1 GB database (w6/m729 t005, § The filesystem is the storage size), and one run PANICked into a database that will not start ([w6/199](../.pm/w6/199.md)); [w6/m735](../.pm/w6/m735/README.md) sizes the WAL to the storage.
+- **WAL headroom.** The WAL follows the storage size ([§ WAL follows the storage size](#wal-follows-the-storage-size-w6m735)): 64–80 MB of a full 1 GB database, against 480 MB before (w6/m729 t005). A checkpoint or crash recovery that frees the space ends the run within the 5 minutes. A database whose data took the space stays full and is suspended. That includes one whose PostgreSQL PANICked when the last block went, which every local reproduction did, and whose instance manager then waits for a free 16 MB segment that never comes ([w6/199](../.pm/w6/199.md)). The 32 MiB threshold is two of those segments.
 - **No other signal.** No email, as Render's page mentions none. No events-feed or webhook entry: Render's webhook list names no datastore suspension ([render-artifacts/datastore-webhook-events.md](render-artifacts/datastore-webhook-events.md)).
 - **Cost.** With `BEX_PROM_URL` set, a running database without autoscaling is sampled, and so reconciled, every 5 minutes, and every minute once its filesystem is 80% full or while it has a full-storage record; an autoscaling database every minute, as before. Each sample is one Prometheus instant query. A database at 79% that a bulk load fills is therefore suspended at most about 10 minutes after it filled.
 
@@ -463,7 +505,7 @@ The rules gate external connections after reconciliation, with environment restr
 | **declared** | `Database.spec.parameters` | what this database set before the retirement — empty for almost every database |
 | **observed** | `pg_settings` where `source <> 'default'` | the whole effective configuration, ~48 rows on a fresh free database, mostly the operator's |
 
-The declared set is readable on all three surfaces (`GET /v1/postgres/{id}/parameters`, GraphQL `databaseParameterSpec`, MCP `list_postgres_parameters`); the dashboard shows it read-only, and only when a database declares something. The observed view is `GET /v1/postgres/{id}/parameter-overrides`, GraphQL `databaseParameterOverrides`, MCP `list_postgres_parameter_overrides`. Before w6/m133 the declared set had no read at all, and the editor seeded from the observed view wrote the operator's ~48 rows in as tenant config on a single save; the platform-owned name table (`operatorManagedParameters`: WAL archival and recovery, TLS material, replication/HA/pod control, log shipping, `allow_alter_system`, `pg_stat_statements.track`, the extension allowlist) dates from that fix and now serves recovery.
+The declared set is readable on all three surfaces (`GET /v1/postgres/{id}/parameters`, GraphQL `databaseParameterSpec`, MCP `list_postgres_parameters`); the dashboard shows it read-only, and only when a database declares something. The observed view is `GET /v1/postgres/{id}/parameter-overrides`, GraphQL `databaseParameterOverrides`, MCP `list_postgres_parameter_overrides`. Before w6/m133 the declared set had no read at all, and the editor seeded from the observed view wrote the operator's ~48 rows in as tenant config on a single save; the platform-owned name table (`operatorManagedParameters`: WAL archival and recovery, the WAL sizes (w6/m735), TLS material, replication/HA/pod control, log shipping, `allow_alter_system`, `pg_stat_statements.track`, the extension allowlist) dates from that fix and now serves recovery.
 
 ### Declared parameter observations (w4/m132)
 
@@ -743,7 +785,7 @@ Each replica was healthy about 65 s after it was created. On that setup:
 **Costs B carries.**
 
 - **Labels.** A replica's Pods carry their own `cnpg.io/cluster`, so whatever reads the primary's label (logs, metrics, readiness, the disk-growth quota check) must include `<id>-r-*`.
-- **No replication slot.** CNPG writes no `primary_slot_name` for a replica cluster's designated primary, so a replica more than `wal_keep_size` (CNPG's 512 MB) behind needs the WAL archive or a new clone. In-cluster standbys keep HA slots.
+- **No replication slot.** CNPG writes no `primary_slot_name` for a replica cluster's designated primary, so a replica more than `wal_keep_size` (512 MB, which every database of the replicas' 10 GB minimum keeps: [§ WAL follows the storage size](#wal-follows-the-storage-size-w6m735)) behind needs the WAL archive or a new clone. In-cluster standbys keep HA slots.
 - **Major upgrades.** A physical standby cannot cross a PostgreSQL major, so a major upgrade of the primary recreates its replicas.
 
 **Shipped (t002–t005, 2026-11-18).** `reconcileReadReplicas` (`database_replicas.go`) builds each replica cluster from the primary's live spec: image, plan resources, storage, PostgreSQL parameters and preloaded libraries, and labels.

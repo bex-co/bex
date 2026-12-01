@@ -95,6 +95,8 @@ func TestRESTPatchPostgresRefusesParameterOverrides(t *testing.T) {
 		`{"parameterOverrides":{}}`,
 		`{"parameterOverrides":{"work_mem":"8MB"},"dryRun":true}`,
 		`{"name":"renamed","parameterOverrides":{"work_mem":"8MB"}}`,
+		// The WAL the operator sizes to the storage (w6/m735).
+		`{"parameterOverrides":{"max_wal_size":"4GB"}}`,
 	} {
 		svc, cl := declaredParametersFixture(t)
 		rec := serveREST(svc, http.MethodPatch, "/v1/postgres/dpg-declared", body)

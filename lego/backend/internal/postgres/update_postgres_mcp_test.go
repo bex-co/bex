@@ -117,6 +117,7 @@ func TestUpdatePostgresRefusesRetiredParameterOverrides(t *testing.T) {
 		"empty map":     {"parameterOverrides": map[string]any{}},
 		"dry run":       {"parameterOverrides": map[string]any{"max_connections": "500"}, "dryRun": true},
 		"with neighbor": {"parameterOverrides": map[string]any{"work_mem": "8MB"}, "name": "renamed"},
+		"a WAL size":    {"parameterOverrides": map[string]any{"max_wal_size": "4GB"}}, // w6/m735
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, cl, call := updatePostgresFixture(t)
