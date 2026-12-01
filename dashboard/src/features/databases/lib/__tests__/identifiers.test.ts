@@ -77,4 +77,43 @@ describe("generatedCredentialUsername", () => {
       expect(generatedCredentialUsername(owner, "a1b2c3")).toBe("user_a1b2c3");
     }
   });
+
+  // The owner is legal but the generated name is not: `pg` and `cnpg` pass
+  // the role rule, yet `pg_<hex>` and `cnpg_<hex>` trip its prefixes, which
+  // CreateCredential refuses (POSTGRES_IDENTIFIER_RESERVED). A blank Create
+  // must never offer a name bex-api refuses.
+  it.each([["pg"], ["cnpg"]])(
+    "falls back to user when the owner %j would generate a reserved name",
+    (owner) => {
+      expect(generatedCredentialUsername(owner, "a1b2c3")).toBe("user_a1b2c3");
+    },
+  );
+
+  // The generator's whole output range stays inside what ValidateRoleIdentifier
+  // accepts: a valid, unreserved identifier within the 63-byte limit, for
+  // every owner the dashboard can observe (including prefix-trap owners and
+  // over-long ones).
+  it("never generates a name the backend refuses", () => {
+    const owners = [
+      "pg",
+      "cnpg",
+      "p",
+      "c",
+      "cnp",
+      "pg_",
+      "user",
+      "shop_user",
+      `${"o".repeat(62)}`,
+      `${"o".repeat(63)}`,
+      null,
+      undefined,
+      "",
+    ];
+    for (const owner of owners) {
+      const name = generatedCredentialUsername(owner);
+      expect(isValidPostgresIdentifier(name)).toBe(true);
+      expect(isReservedPostgresRole(name)).toBe(false);
+      expect(Buffer.byteLength(name, "utf8")).toBeLessThanOrEqual(63);
+    }
+  });
 });

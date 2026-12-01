@@ -43,5 +43,18 @@ export function generatedCredentialUsername(
     !isReservedPostgresRole(databaseUser)
       ? databaseUser
       : "user";
-  return `${owner.slice(0, 62 - suffix.length)}_${suffix}`;
+  const name = withSuffix(owner, suffix);
+  // The owner can be legal while the generated name is not: `pg` and `cnpg`
+  // pass the role rule, but `pg_<hex>` and `cnpg_<hex>` trip its prefixes,
+  // which CreateCredential refuses (POSTGRES_IDENTIFIER_RESERVED). Fall back
+  // so a blank Create never offers a name bex-api refuses.
+  if (isValidPostgresIdentifier(name) && !isReservedPostgresRole(name)) {
+    return name;
+  }
+  return withSuffix("user", suffix);
+}
+
+/** A `<base>_<suffix>` name cut to PostgreSQL's 63-byte identifier limit. */
+function withSuffix(base: string, suffix: string): string {
+  return `${base.slice(0, 62 - suffix.length)}_${suffix}`;
 }
