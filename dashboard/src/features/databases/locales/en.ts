@@ -1299,7 +1299,7 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessCredentialsHint": {
     message:
-      "Add a new default credential to rotate the database password. Connection info switches to it, and linked services pick it up on their next Blueprint sync. Older credentials keep working until you delete them.",
+      "Add a new default credential to rotate the database password. Connection info switches to it, and linked services pick it up on their next Blueprint sync. Older credentials keep working until you delete them. Leave the username blank and one is generated for you.",
     description: "Access panel credentials helper text",
   },
   "databases.accessCredentialDefault": {
@@ -1314,6 +1314,11 @@ const enDatabases: Record<string, TranslationEntry> = {
   "databases.accessCredentialName": {
     message: "New credential username",
     description: "Accessible label for the new-credential username input",
+  },
+  "databases.accessCredentialNamePlaceholder": {
+    message: "Username (optional)",
+    description:
+      "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
   },
   "databases.accessCredentialDelete": {
     message: "Delete {name}",

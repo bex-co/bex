@@ -1253,7 +1253,7 @@ const zhDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessCredentialsHint": {
     message:
-      "新建默认凭据即可轮换数据库密码。连接信息会立即改用新凭据，关联的服务在下次 Blueprint 同步时改用它。旧凭据在删除前仍可使用。",
+      "新建默认凭据即可轮换数据库密码。连接信息会立即改用新凭据，关联的服务在下次 Blueprint 同步时改用它。旧凭据在删除前仍可使用。用户名可以留空，系统会为你生成一个。",
     description: "Access panel credentials helper text",
   },
   "databases.accessCredentialDefault": {
@@ -1268,6 +1268,11 @@ const zhDatabases: Record<string, TranslationEntry> = {
   "databases.accessCredentialName": {
     message: "新凭据用户名",
     description: "Accessible label for the new-credential username input",
+  },
+  "databases.accessCredentialNamePlaceholder": {
+    message: "用户名（可选）",
+    description:
+      "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
   },
   "databases.accessCredentialDelete": {
     message: "删除 {name}",

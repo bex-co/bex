@@ -61,6 +61,7 @@ const DATABASE = {
   plan: "basic-1gb",
   poolerEnabled: true,
   highAvailabilityEnabled: false,
+  databaseUser: "orders_user",
 };
 
 beforeEach(() => {

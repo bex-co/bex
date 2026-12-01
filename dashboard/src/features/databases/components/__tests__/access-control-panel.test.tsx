@@ -79,6 +79,7 @@ function panel({ onChanged = vi.fn(), ...database }: PanelOverrides = {}) {
         plan: "free",
         poolerEnabled: false,
         highAvailabilityEnabled: false,
+        databaseUser: "shop_user",
         ...database,
       }}
       onChanged={onChanged}
@@ -188,6 +189,48 @@ describe("AccessControlPanel credentials", () => {
     expect(
       screen.queryByRole("button", { name: /copy/i }),
     ).not.toBeInTheDocument();
+  });
+
+  // w6/197: Render's username is optional and generated when left blank.
+  it("generates a username from the owner role when the field is blank", async () => {
+    createCredential.mockResolvedValue(true);
+    const user = userEvent.setup();
+    renderPanel();
+
+    const name = screen.getByRole("textbox", {
+      name: "New credential username",
+    });
+    expect(name).toHaveAttribute("placeholder", "Username (optional)");
+    expect(
+      screen.getByText(/Leave the username blank and one is generated for you/),
+    ).toBeInTheDocument();
+    const add = screen.getByRole("button", { name: "New default credential" });
+    expect(add).toBeEnabled();
+    await user.click(add);
+
+    expect(createCredential).toHaveBeenCalledTimes(1);
+    expect(createCredential.mock.calls[0][0]).toMatch(
+      /^shop_user_[0-9a-f]{6}$/,
+    );
+    expect(name).toHaveValue("");
+
+    // A blank of spaces is blank too, and each click draws a new suffix.
+    await user.type(name, "   ");
+    await user.click(add);
+    expect(createCredential.mock.calls[1][0]).toMatch(
+      /^shop_user_[0-9a-f]{6}$/,
+    );
+  });
+
+  it("generates a username when the database's owner role is unknown", async () => {
+    createCredential.mockResolvedValue(true);
+    const user = userEvent.setup();
+    renderPanel({ databaseUser: null });
+
+    await user.click(
+      screen.getByRole("button", { name: "New default credential" }),
+    );
+    expect(createCredential.mock.calls[0][0]).toMatch(/^user_[0-9a-f]{6}$/);
   });
 
   it("keeps the username recoverable on failure", async () => {

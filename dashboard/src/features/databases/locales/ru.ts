@@ -1321,7 +1321,7 @@ const ruDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessCredentialsHint": {
     message:
-      "Добавьте новые учётные данные по умолчанию, чтобы сменить пароль базы данных. Данные подключения переключатся на них, а связанные сервисы подхватят их при следующей синхронизации Blueprint. Старые учётные данные работают, пока вы их не удалите.",
+      "Добавьте новые учётные данные по умолчанию, чтобы сменить пароль базы данных. Данные подключения переключатся на них, а связанные сервисы подхватят их при следующей синхронизации Blueprint. Старые учётные данные работают, пока вы их не удалите. Оставьте имя пользователя пустым, и оно будет создано автоматически.",
     description: "Access panel credentials helper text",
   },
   "databases.accessCredentialDefault": {
@@ -1336,6 +1336,11 @@ const ruDatabases: Record<string, TranslationEntry> = {
   "databases.accessCredentialName": {
     message: "Имя пользователя для новых учётных данных",
     description: "Accessible label for the new-credential username input",
+  },
+  "databases.accessCredentialNamePlaceholder": {
+    message: "Имя пользователя (необязательно)",
+    description:
+      "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
   },
   "databases.accessCredentialDelete": {
     message: "Удалить {name}",

@@ -1285,7 +1285,7 @@ const jaDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessCredentialsHint": {
     message:
-      "新しいデフォルトの認証情報を追加すると、データベースのパスワードをローテーションできます。接続情報は新しい認証情報に切り替わり、リンクされたサービスは次回の Blueprint 同期で反映されます。古い認証情報は、削除するまで引き続き使用できます。",
+      "新しいデフォルトの認証情報を追加すると、データベースのパスワードをローテーションできます。接続情報は新しい認証情報に切り替わり、リンクされたサービスは次回の Blueprint 同期で反映されます。古い認証情報は、削除するまで引き続き使用できます。ユーザー名を空欄にすると、自動で生成されます。",
     description: "Access panel credentials helper text",
   },
   "databases.accessCredentialDefault": {
@@ -1300,6 +1300,11 @@ const jaDatabases: Record<string, TranslationEntry> = {
   "databases.accessCredentialName": {
     message: "新しい認証情報のユーザー名",
     description: "Accessible label for the new-credential username input",
+  },
+  "databases.accessCredentialNamePlaceholder": {
+    message: "ユーザー名（任意）",
+    description:
+      "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
   },
   "databases.accessCredentialDelete": {
     message: "{name} を削除",

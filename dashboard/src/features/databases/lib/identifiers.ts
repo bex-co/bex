@@ -1,3 +1,5 @@
+import { randomHex } from "@/features/databases/lib/admin-apps";
+
 /** Matches the backend/CRD's safe unquoted PostgreSQL identifier contract. */
 export function isValidPostgresIdentifier(value: string): boolean {
   return /^[a-z_][a-z0-9_]{0,62}$/.test(value);
@@ -23,4 +25,23 @@ export function isReservedPostgresRole(value: string): boolean {
     value.startsWith("pg_") ||
     value.startsWith("cnpg_")
   );
+}
+
+/**
+ * The username a new credential gets when none is typed, as Render generates
+ * one (w6/197): the owner role, `_` and six random hex characters, cut to
+ * PostgreSQL's 63-byte identifier limit. An owner the role rule reserves (a
+ * `pg_…` database's `pg_…_user`) starts from `user` instead.
+ */
+export function generatedCredentialUsername(
+  databaseUser: string | null | undefined,
+  suffix: string = randomHex(6),
+): string {
+  const owner =
+    databaseUser &&
+    isValidPostgresIdentifier(databaseUser) &&
+    !isReservedPostgresRole(databaseUser)
+      ? databaseUser
+      : "user";
+  return `${owner.slice(0, 62 - suffix.length)}_${suffix}`;
 }

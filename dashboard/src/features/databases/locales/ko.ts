@@ -1275,7 +1275,7 @@ const koDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessCredentialsHint": {
     message:
-      "새 기본 자격 증명을 추가하면 데이터베이스 비밀번호가 교체됩니다. 연결 정보는 새 자격 증명으로 전환되고, 연결된 서비스는 다음 Blueprint 동기화 때 이를 적용합니다. 이전 자격 증명은 삭제하기 전까지 계속 작동합니다.",
+      "새 기본 자격 증명을 추가하면 데이터베이스 비밀번호가 교체됩니다. 연결 정보는 새 자격 증명으로 전환되고, 연결된 서비스는 다음 Blueprint 동기화 때 이를 적용합니다. 이전 자격 증명은 삭제하기 전까지 계속 작동합니다. 사용자 이름을 비워 두면 자동으로 생성됩니다.",
     description: "Access panel credentials helper text",
   },
   "databases.accessCredentialDefault": {
@@ -1290,6 +1290,11 @@ const koDatabases: Record<string, TranslationEntry> = {
   "databases.accessCredentialName": {
     message: "새 자격 증명 사용자 이름",
     description: "Accessible label for the new-credential username input",
+  },
+  "databases.accessCredentialNamePlaceholder": {
+    message: "사용자 이름(선택 사항)",
+    description:
+      "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
   },
   "databases.accessCredentialDelete": {
     message: "{name} 삭제",

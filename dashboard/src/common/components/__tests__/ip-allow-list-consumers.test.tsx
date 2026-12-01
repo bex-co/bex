@@ -78,6 +78,7 @@ const datastoreConsumers = [
           plan: "free",
           poolerEnabled: false,
           highAvailabilityEnabled: false,
+          databaseUser: "source_user",
         }}
         onChanged={() => undefined}
       />
@@ -330,6 +331,8 @@ describe.each([
     expect(screen.getByPlaceholderText("203.0.113.0/24")).toHaveValue(
       "198.51.100.9/32",
     );
-    expect(screen.getByDisplayValue("Ada Lovelace (ada@example.com)")).toBeInTheDocument();
+    expect(
+      screen.getByDisplayValue("Ada Lovelace (ada@example.com)"),
+    ).toBeInTheDocument();
   });
 });

@@ -1314,7 +1314,7 @@ const esDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessCredentialsHint": {
     message:
-      "Añade una nueva credencial predeterminada para rotar la contraseña de la base de datos. La información de conexión cambia a ella y los servicios vinculados la adoptan en su próxima sincronización de Blueprint. Las credenciales anteriores siguen funcionando hasta que las elimines.",
+      "Añade una nueva credencial predeterminada para rotar la contraseña de la base de datos. La información de conexión cambia a ella y los servicios vinculados la adoptan en su próxima sincronización de Blueprint. Las credenciales anteriores siguen funcionando hasta que las elimines. Si dejas el nombre de usuario en blanco, se genera uno por ti.",
     description: "Access panel credentials helper text",
   },
   "databases.accessCredentialDefault": {
@@ -1329,6 +1329,11 @@ const esDatabases: Record<string, TranslationEntry> = {
   "databases.accessCredentialName": {
     message: "Nombre de usuario de la nueva credencial",
     description: "Accessible label for the new-credential username input",
+  },
+  "databases.accessCredentialNamePlaceholder": {
+    message: "Nombre de usuario (opcional)",
+    description:
+      "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
   },
   "databases.accessCredentialDelete": {
     message: "Eliminar {name}",

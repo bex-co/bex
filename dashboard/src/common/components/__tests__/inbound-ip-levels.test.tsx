@@ -369,6 +369,7 @@ describe("every Networking panel mounts the levels", () => {
             plan: "basic_256mb",
             poolerEnabled: false,
             highAvailabilityEnabled: false,
+            databaseUser: "db_user",
           }}
           onChanged={() => undefined}
         />

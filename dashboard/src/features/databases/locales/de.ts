@@ -1311,7 +1311,7 @@ const deDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessCredentialsHint": {
     message:
-      "Füge eine neue Standard-Zugangsdaten hinzu, um das Datenbankpasswort zu rotieren. Die Verbindungsinfos wechseln darauf, und verknüpfte Services übernehmen sie beim nächsten Blueprint-Sync. Ältere Zugangsdaten funktionieren weiter, bis du sie löschst.",
+      "Füge eine neue Standard-Zugangsdaten hinzu, um das Datenbankpasswort zu rotieren. Die Verbindungsinfos wechseln darauf, und verknüpfte Services übernehmen sie beim nächsten Blueprint-Sync. Ältere Zugangsdaten funktionieren weiter, bis du sie löschst. Lässt du den Benutzernamen leer, wird einer für dich erzeugt.",
     description: "Access panel credentials helper text",
   },
   "databases.accessCredentialDefault": {
@@ -1326,6 +1326,11 @@ const deDatabases: Record<string, TranslationEntry> = {
   "databases.accessCredentialName": {
     message: "Benutzername der neuen Zugangsdaten",
     description: "Accessible label for the new-credential username input",
+  },
+  "databases.accessCredentialNamePlaceholder": {
+    message: "Benutzername (optional)",
+    description:
+      "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
   },
   "databases.accessCredentialDelete": {
     message: "{name} löschen",

@@ -25,7 +25,10 @@ import {
 } from "@/common/lib/ip-allow-list";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useAccessControl } from "@/features/databases/hooks/use-access-control";
-import { isReservedPostgresRole } from "@/features/databases/lib/identifiers";
+import {
+  generatedCredentialUsername,
+  isReservedPostgresRole,
+} from "@/features/databases/lib/identifiers";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import { useUpdateDatabaseConnectionPool } from "@/features/databases/hooks/use-update-database-connection-pool";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -40,7 +43,12 @@ import {
 export interface AccessControlPanelProps {
   database: Pick<
     DatabaseDetailView,
-    "id" | "name" | "plan" | "poolerEnabled" | "highAvailabilityEnabled"
+    | "id"
+    | "name"
+    | "plan"
+    | "poolerEnabled"
+    | "highAvailabilityEnabled"
+    | "databaseUser"
   >;
   /** Called after a connection-pool toggle is accepted, to re-read the page. */
   onChanged: () => void;
@@ -81,7 +89,10 @@ export function AccessControlPanel({
           access={access}
           disabledReason={adminOnly("update_ip_allow_list")}
         />
-        <CredentialsSection access={access} />
+        <CredentialsSection
+          access={access}
+          databaseUser={database.databaseUser}
+        />
         <PoolerSection
           database={database}
           access={access}
@@ -160,7 +171,13 @@ function AllowListSection({
 }
 
 // Passwords are read through the connection info, never shown here (Render).
-function CredentialsSection({ access }: { access: Access }) {
+function CredentialsSection({
+  access,
+  databaseUser,
+}: {
+  access: Access;
+  databaseUser: string | null;
+}) {
   const { t } = useTranslations();
   const reservedId = useId();
   const [name, setName] = useState("");
@@ -174,8 +191,11 @@ function CredentialsSection({ access }: { access: Access }) {
   // it too, but say so before the click.
   const reserved = isReservedPostgresRole(name.trim());
 
+  // The username is optional, as on Render: left blank, one is generated
+  // from the owner role, and the new row and the toast name it (w6/197).
   async function create() {
-    if (await access.createCredential(name.trim())) {
+    const username = name.trim() || generatedCredentialUsername(databaseUser);
+    if (await access.createCredential(username)) {
       setName("");
     }
   }
@@ -226,11 +246,13 @@ function CredentialsSection({ access }: { access: Access }) {
           </li>
         ))}
       </ul>
-      <div className="flex gap-2">
+      {/* Wraps at a phone's width, so neither the field nor the button is cut
+          off (w6/197). */}
+      <div className="flex flex-wrap gap-2">
         <Input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="app_user_2"
+          placeholder={t("databases.accessCredentialNamePlaceholder")}
           aria-label={t("databases.accessCredentialName")}
           aria-invalid={reserved}
           aria-describedby={reserved ? reservedId : undefined}
@@ -240,7 +262,7 @@ function CredentialsSection({ access }: { access: Access }) {
           variant="outline"
           size="sm"
           onClick={() => void create()}
-          disabled={!name.trim() || reserved || access.creatingCredential}
+          disabled={reserved || access.creatingCredential}
         >
           {access.creatingCredential ? (
             <Loader2 className="animate-spin" />

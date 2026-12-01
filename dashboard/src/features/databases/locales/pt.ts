@@ -1310,7 +1310,7 @@ const ptDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessCredentialsHint": {
     message:
-      "Adicione uma nova credencial padrão para rotacionar a senha do banco de dados. As informações de conexão passam a usá-la, e os serviços vinculados a adotam na próxima sincronização do Blueprint. As credenciais antigas continuam funcionando até você excluí-las.",
+      "Adicione uma nova credencial padrão para rotacionar a senha do banco de dados. As informações de conexão passam a usá-la, e os serviços vinculados a adotam na próxima sincronização do Blueprint. As credenciais antigas continuam funcionando até você excluí-las. Deixe o nome de usuário em branco e um será gerado para você.",
     description: "Access panel credentials helper text",
   },
   "databases.accessCredentialDefault": {
@@ -1325,6 +1325,11 @@ const ptDatabases: Record<string, TranslationEntry> = {
   "databases.accessCredentialName": {
     message: "Nome de usuário da nova credencial",
     description: "Accessible label for the new-credential username input",
+  },
+  "databases.accessCredentialNamePlaceholder": {
+    message: "Nome de usuário (opcional)",
+    description:
+      "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
   },
   "databases.accessCredentialDelete": {
     message: "Excluir {name}",
