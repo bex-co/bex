@@ -744,6 +744,12 @@ const deDatabases: Record<string, TranslationEntry> = {
     description:
       "Why a suspended database is suspended: its free plan expired (bex-api statusReasonCode POSTGRES_FREE_EXPIRED, w8/m126)",
   },
+  "databases.statusReasonStorageFull": {
+    message:
+      "Diese Datenbank hat ihr Speicherlimit überschritten und wurde pausiert, um Datenverlust zu verhindern. Setze sie fort und vergrößere dann innerhalb von 30 Minuten ihren Speicher, sonst wird sie erneut pausiert.",
+    description:
+      "Why a suspended database is suspended: its storage was full (bex-api statusReasonCode POSTGRES_STORAGE_FULL, w6/m730). The window is the operator's 30-minute grace after a resume",
+  },
   "databases.yes": {
     message: "Ja",
     description: "Metadata value for a true boolean field",
@@ -1782,6 +1788,17 @@ const deDatabases: Record<string, TranslationEntry> = {
       "wende dich an den Support, um einen individuellen Compute-Plan zu erstellen",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
+  },
+  "databases.storageFullTitle": {
+    message: "Datenbank pausiert: Speicher voll",
+    description:
+      "Title of the notice at the top of a database's Info page when bex suspended it because its storage was full (w6/m730)",
+  },
+  "databases.storageFullSuspended": {
+    message:
+      "Deine Datenbank hat ihr Speicherlimit überschritten und wurde pausiert, um Datenverlust zu verhindern. Klicke unten auf dieser Seite auf {resume}. Danach hast du 30 Minuten Zeit: {action}, sonst wird sie erneut pausiert.",
+    description:
+      "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.storageEdit": {
     message: "Bearbeiten",

@@ -38,7 +38,10 @@ import {
 } from "@/features/databases/components/database-header";
 import { DatastoreHeader } from "@/common/components/datastore-header";
 import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
-import { DatabaseStorageAlert } from "@/features/databases/components/database-storage-alert";
+import {
+  DatabaseStorageAlert,
+  DatabaseStorageFullNotice,
+} from "@/features/databases/components/database-storage-alert";
 import {
   DatabaseUpgradeAvailableBanner,
   DatabaseUpgradeCloneBanner,
@@ -217,8 +220,11 @@ function DatabaseDetailLayout({
             ) : null}
             {database && pageLabelKey === "databases.navInfo" ? (
               // Render's Info opens with a newer major's announcement and a
-              // failed upgrade's result, above its title (w3/m676).
+              // failed upgrade's result, above its title (w3/m676), and a
+              // database suspended for full storage says why and what to
+              // do, above its Resume Database (w6/m730).
               <>
+                <DatabaseStorageFullNotice database={database} />
                 <DatabaseUpgradeAvailableBanner database={database} />
                 <DatabaseUpgradeFailedBanner database={database} />
               </>

@@ -1112,7 +1112,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return res, err
 	}
 
-	diskRequeue, err := r.applyDiskAutoscaling(ctx, &db)
+	diskRequeue, err := r.applyDiskUsage(ctx, &db)
 	if err != nil {
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonDiskAutoscalingFailed, err)
 	}
@@ -1959,6 +1959,9 @@ func (r *DatabaseReconciler) reconcileDatabaseReadiness(
 		return r.failFirstReady(ctx, db, extensionsFailure, exportRequeue)
 	}
 	if healthy && !extensionsHeld {
+		// The disk sample requeues a running database every few minutes
+		// (applyDiskUsage), so only the transition is logged.
+		wasReady := db.Status.Phase == appv1alpha1.DBPhaseReady
 		db.Status.Phase = appv1alpha1.DBPhaseReady
 		db.Status.Provisioned = true
 		meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
@@ -1968,7 +1971,9 @@ func (r *DatabaseReconciler) reconcileDatabaseReadiness(
 		if err := updateStatusIfChanged(ctx, r.Client, db); err != nil {
 			return ctrl.Result{}, err
 		}
-		logf.FromContext(ctx).Info("database ready", "name", db.Name, "host", db.Status.Host)
+		if !wasReady {
+			logf.FromContext(ctx).Info("database ready", "name", db.Name, "host", db.Status.Host)
+		}
 		if exportRequeue > 0 {
 			return ctrl.Result{RequeueAfter: exportRequeue}, nil
 		}

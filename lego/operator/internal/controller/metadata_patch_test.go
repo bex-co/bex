@@ -132,8 +132,10 @@ func TestPassesWriteTheObjectTheyHoldThroughACopy(t *testing.T) {
 		// A deletion pass holds no unsaved status, and the App's finalizer
 		// Update needs the server's spec with the server's resourceVersion.
 		{"handleAppDeletion", "reclaimAppExternalArtifacts", "handleDBDeletion", "handleKeyValueDeletion", "driveCleanupJob"},
-		// The Database pass runs its disk autoscaler before it sets any status.
-		{"applyDiskAutoscaling", "setDiskGrowthBlockedByQuota", "clearDiskGrowthBlockedByQuota", "recordDiskSampleFailure", "resetDiskSampleFailures"},
+		// The Database pass acts on its disk sample (autoscaling, a full
+		// database's suspension) before it sets any status.
+		{"applyDiskUsage", "growDisk", "setDiskGrowthBlockedByQuota", "clearDiskGrowthBlockedByQuota", "recordDiskSampleFailure", "resetDiskSampleFailures",
+			"applyStorageFull", "patchStorageFull"},
 		// The KeyValue pass writes its TLS finalizer and certificate before it
 		// sets any status.
 		{"ensureKeyValueTLSFinalizer", "rememberKeyValueTLSCertificate"},

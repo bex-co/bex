@@ -51,18 +51,19 @@ var _ = Describe("Database disk autoscaling", func() {
 			}
 			Expect(k8sClient.Create(ctx, db)).To(Succeed())
 			DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), db) })
-			db.Status.AllocatedStorageGB = size
+			db.Status.AllocatedStorageGB, db.Status.Provisioned = size, true
 			Expect(k8sClient.Status().Update(ctx, db)).To(Succeed())
 			recorder := record.NewFakeRecorder(1)
+			// Past the 90% line with room left: sampled for full storage
+			// (w6/m730), never grown.
 			r := &DatabaseReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder,
 				DiskUsageReader: func(context.Context, string, string) (DatabaseDiskUsage, error) {
-					Fail("fixed-storage databases must not sample for automatic growth")
-					return DatabaseDiskUsage{}, nil
+					return DatabaseDiskUsage{PVC: db.Name + "-1", UsedBytes: 95, CapacityBytes: 100, AvailableBytes: 1 << 30, HasAvailable: true}, nil
 				},
 			}
-			requeue, err := r.applyDiskAutoscaling(ctx, db)
+			requeue, err := r.applyDiskUsage(ctx, db)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(requeue).To(BeZero())
+			Expect(requeue).To(Equal(databaseDiskAutoscaleInterval))
 			got := &appv1alpha1.Database{}
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(db), got)).To(Succeed())
 			Expect(got.Spec).To(Equal(db.Spec))
@@ -91,7 +92,7 @@ var _ = Describe("Database disk autoscaling", func() {
 				return DatabaseDiskUsage{PVC: "dpg-autoscale-envtest-1", UsedBytes: 90, CapacityBytes: 100}, nil
 			},
 		}
-		requeue, err := r.applyDiskAutoscaling(ctx, db)
+		requeue, err := r.applyDiskUsage(ctx, db)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(requeue).To(Equal(databaseDiskAutoscaleInterval))
 
@@ -104,7 +105,7 @@ var _ = Describe("Database disk autoscaling", func() {
 		Expect(recorder.Events).To(Receive(ContainSubstring("DiskAutoscaled")))
 
 		now = now.Add(time.Minute)
-		requeue, err = r.applyDiskAutoscaling(ctx, got)
+		requeue, err = r.applyDiskUsage(ctx, got)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(requeue).To(Equal(databaseDiskAutoscaleInterval))
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(db), got)).To(Succeed())
@@ -178,7 +179,7 @@ func TestDiskAutoscalingSampleFailuresDebouncePersistAndReset(t *testing.T) {
 		if err := cl.Get(context.Background(), key, &current); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.applyDiskAutoscaling(context.Background(), &current); err != nil {
+		if _, err := r.applyDiskUsage(context.Background(), &current); err != nil {
 			t.Fatal(err)
 		}
 		if err := cl.Get(context.Background(), key, &current); err != nil {
@@ -244,7 +245,7 @@ func TestDiskAutoscalingSampleFailureStaysQuietBeforeDatabaseReady(t *testing.T)
 	r := &DatabaseReconciler{Client: cl, Scheme: scheme, Recorder: recorder, DiskUsageReader: func(context.Context, string, string) (DatabaseDiskUsage, error) {
 		return DatabaseDiskUsage{}, fmt.Errorf("no complete PVC usage sample")
 	}}
-	if _, err := r.applyDiskAutoscaling(context.Background(), db.DeepCopy()); err != nil {
+	if _, err := r.applyDiskUsage(context.Background(), db.DeepCopy()); err != nil {
 		t.Fatal(err)
 	}
 	var got appv1alpha1.Database
@@ -293,7 +294,7 @@ func TestApplyDatabaseDiskAutoscalingPersistsOneResizeEventAndStatus(t *testing.
 	if err := cl.Get(context.Background(), key, &current); err != nil {
 		t.Fatal(err)
 	}
-	requeue, err := r.applyDiskAutoscaling(context.Background(), &current)
+	requeue, err := r.applyDiskUsage(context.Background(), &current)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +326,7 @@ func TestApplyDatabaseDiskAutoscalingPersistsOneResizeEventAndStatus(t *testing.
 	// The kubelet sample is intentionally still high. The persisted 12-hour
 	// cooldown must prevent a second bump and a duplicate event.
 	now = now.Add(time.Minute)
-	if _, err := r.applyDiskAutoscaling(context.Background(), &current); err != nil {
+	if _, err := r.applyDiskUsage(context.Background(), &current); err != nil {
 		t.Fatal(err)
 	}
 	if err := cl.Get(context.Background(), key, &current); err != nil {
@@ -341,7 +342,8 @@ func TestApplyDatabaseDiskAutoscalingPersistsOneResizeEventAndStatus(t *testing.
 	}
 }
 
-func TestApplyDatabaseDiskAutoscalingDisabledNeverReadsOrResizes(t *testing.T) {
+// A database without autoscaling is sampled only for full storage (w6/m730).
+func TestApplyDatabaseDiskAutoscalingDisabledNeverResizes(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := appv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -349,6 +351,7 @@ func TestApplyDatabaseDiskAutoscalingDisabledNeverReadsOrResizes(t *testing.T) {
 	db := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: "dpg-disabled", Namespace: "default"},
 		Spec:       appv1alpha1.DatabaseSpec{StorageGB: 10},
+		Status:     appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, Provisioned: true},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&appv1alpha1.Database{}).WithObjects(db).Build()
 	called := false
@@ -356,11 +359,11 @@ func TestApplyDatabaseDiskAutoscalingDisabledNeverReadsOrResizes(t *testing.T) {
 		called = true
 		return DatabaseDiskUsage{UsedBytes: 100, CapacityBytes: 100}, nil
 	}}
-	if requeue, err := r.applyDiskAutoscaling(context.Background(), db.DeepCopy()); err != nil || requeue != 0 {
-		t.Fatalf("apply = (%s, %v), want disabled no-op", requeue, err)
+	if requeue, err := r.applyDiskUsage(context.Background(), db.DeepCopy()); err != nil || requeue != databaseDiskAutoscaleInterval {
+		t.Fatalf("apply = (%s, %v), want the sampling interval", requeue, err)
 	}
-	if called {
-		t.Fatal("disabled autoscaling read usage")
+	if !called {
+		t.Fatal("a running database was not sampled for full storage")
 	}
 	var got appv1alpha1.Database
 	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(db), &got); err != nil {
@@ -468,7 +471,7 @@ func TestDatabaseDiskAutoscaleBlockedByNamespaceQuota(t *testing.T) {
 		if err := cl.Get(context.Background(), key, &current); err != nil {
 			t.Fatal(err)
 		}
-		requeue, err := r.applyDiskAutoscaling(context.Background(), &current)
+		requeue, err := r.applyDiskUsage(context.Background(), &current)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -540,21 +543,28 @@ func TestDatabaseDiskAutoscaleBlockedByNamespaceQuota(t *testing.T) {
 }
 
 func TestPrometheusDatabaseDiskUsageReaderChoosesFullestPVC(t *testing.T) {
+	queries := 0
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		queries++
 		query := req.URL.Query().Get("query")
 		// Every CNPG cluster's PVCs: the primary's and each read replica's
 		// own (w6/m467).
-		if !strings.Contains(query, `namespace="tenant"`) || !strings.Contains(query, `persistentvolumeclaim=~"^dpg-one(-r-[0-9a-f]{10})?-[0-9]+$"`) {
+		if !strings.Contains(query, `__name__=~"kubelet_volume_stats_(used|capacity|available)_bytes"`) ||
+			!strings.Contains(query, `namespace="tenant"`) || !strings.Contains(query, `persistentvolumeclaim=~"^dpg-one(-r-[0-9a-f]{10})?-[0-9]+$"`) {
 			t.Errorf("query selector = %q", query)
 		}
-		metric := "used"
-		values := `[{"metric":{"persistentvolumeclaim":"dpg-one-1"},"value":[1,"80"]},{"metric":{"persistentvolumeclaim":"dpg-one-r-ca978112ca-1"},"value":[1,"95"]}]`
-		if strings.Contains(query, "capacity") {
-			metric = "capacity"
-			values = `[{"metric":{"persistentvolumeclaim":"dpg-one-1"},"value":[1,"100"]},{"metric":{"persistentvolumeclaim":"dpg-one-r-ca978112ca-1"},"value":[1,"100"]}]`
+		series := func(name, pvc, value string) string {
+			return fmt.Sprintf(`{"metric":{"__name__":"kubelet_volume_stats_%s_bytes","persistentvolumeclaim":%q},"value":[1,%q]}`, name, pvc, value)
 		}
+		replica := "dpg-one-r-ca978112ca-1"
+		values := strings.Join([]string{
+			series("used", "dpg-one-1", "80"), series("used", replica, "95"),
+			series("capacity", "dpg-one-1", "100"), series("capacity", replica, "100"),
+			// Less than capacity less used: ext4's reserved blocks.
+			series("available", "dpg-one-1", "15"), series("available", replica, "0"),
+		}, ",")
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":%s},"metric":%q}`, values, metric)
+		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[%s]}}`, values)
 	}))
 	defer ts.Close()
 
@@ -562,12 +572,16 @@ func TestPrometheusDatabaseDiskUsageReaderChoosesFullestPVC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if usage.PVC != "dpg-one-r-ca978112ca-1" || usage.UsedBytes != 95 || usage.CapacityBytes != 100 {
+	if usage.PVC != "dpg-one-r-ca978112ca-1" || usage.UsedBytes != 95 || usage.CapacityBytes != 100 ||
+		!usage.HasAvailable || usage.AvailableBytes != 0 {
 		t.Fatalf("usage = %+v", usage)
+	}
+	if queries != 1 {
+		t.Fatalf("queries = %d, want one for the three series", queries)
 	}
 }
 
-func TestFreeDatabaseAutoscalingPreservesStorageWithoutReadingOrGrowing(t *testing.T) {
+func TestFreeDatabaseAutoscalingPreservesStorageWithoutGrowing(t *testing.T) {
 	for _, plan := range []string{"free", "", "unknown"} {
 		for _, size := range []int32{1, 15} {
 			t.Run(fmt.Sprintf("%s-%dGB", plan, size), func(t *testing.T) {
@@ -578,16 +592,15 @@ func TestFreeDatabaseAutoscalingPreservesStorageWithoutReadingOrGrowing(t *testi
 				db := &appv1alpha1.Database{
 					ObjectMeta: metav1.ObjectMeta{Name: "fixed-storage", Namespace: "default"},
 					Spec:       appv1alpha1.DatabaseSpec{Plan: plan, StorageGB: size, DiskAutoscaling: true},
-					Status:     appv1alpha1.DatabaseStatus{AllocatedStorageGB: size, Phase: appv1alpha1.DBPhaseReady},
+					Status:     appv1alpha1.DatabaseStatus{AllocatedStorageGB: size, Phase: appv1alpha1.DBPhaseReady, Provisioned: true},
 				}
 				cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&appv1alpha1.Database{}).WithObjects(db).Build()
 				recorder := record.NewFakeRecorder(1)
 				r := &DatabaseReconciler{Client: cl, Scheme: scheme, Recorder: recorder, DiskUsageReader: func(context.Context, string, string) (DatabaseDiskUsage, error) {
-					t.Fatal("fixed-storage database read an autoscaling sample")
-					return DatabaseDiskUsage{}, nil
+					return DatabaseDiskUsage{PVC: "fixed-storage-1", UsedBytes: 99, CapacityBytes: 100, AvailableBytes: 1 << 30, HasAvailable: true}, nil
 				}}
-				if delay, err := r.applyDiskAutoscaling(context.Background(), db.DeepCopy()); err != nil || delay != 0 {
-					t.Fatalf("apply = %s/%v, want no growth work", delay, err)
+				if delay, err := r.applyDiskUsage(context.Background(), db.DeepCopy()); err != nil || delay != databaseDiskAutoscaleInterval {
+					t.Fatalf("apply = %s/%v, want the sampling interval and no growth", delay, err)
 				}
 				var got appv1alpha1.Database
 				if err := cl.Get(context.Background(), client.ObjectKeyFromObject(db), &got); err != nil {

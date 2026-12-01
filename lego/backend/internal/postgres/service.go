@@ -644,6 +644,15 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		reason, reasonCode = core.DatastoreStatusReason(d.Status.Conditions, "database", unavailableReasons)
 	}
 	suspenders := core.Suspenders(d.Spec.Suspended)
+	// A database the operator suspended because its storage was full is
+	// Render's suspension too (w6/m730); a billing suspender below outranks
+	// it, since only billing refuses the resume.
+	if d.Spec.Suspended && d.Annotations[appv1alpha1.AnnotationStorageFullSuspended] != "" {
+		suspenders = []string{"admin"}
+		if status == "suspended" {
+			reason, reasonCode = storageFullReason, reasonCodeStorageFull
+		}
+	}
 	// A platform billing suspension is never the owner's: the overdue-invoice
 	// enforcer's marker (which the edge serves the platform suspension page
 	// for, App.PlatformSuspended), like the free-expiry sweeper's below.

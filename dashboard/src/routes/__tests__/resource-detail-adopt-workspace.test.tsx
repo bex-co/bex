@@ -129,6 +129,7 @@ vi.mock("@/features/databases/components/connection-info-panel", () => ({
 // The almost-full warning's own usage read (w3/m656).
 vi.mock("@/features/databases/components/database-storage-alert", () => ({
   DatabaseStorageAlert: stub,
+  DatabaseStorageFullNotice: stub,
 }));
 vi.mock(
   "@/features/databases/components/database-disk-autoscaling-control",

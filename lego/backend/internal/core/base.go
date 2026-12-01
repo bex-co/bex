@@ -352,9 +352,10 @@ func SuspendedEnum(suspended bool) string {
 }
 
 // Suspenders is Render's required suspenders array: who suspended a resource.
-// bex's only suspend path is the user's, so it is ["user"] while suspended and
-// [] (never null) otherwise (w4/014, w8/129). Enum values bex has no source for
-// (admin, billing, parent_service, …) are omitted, never faked.
+// It is ["user"] while suspended and [] (never null) otherwise (w4/014,
+// w8/129); a caller with a platform marker replaces it (billing, Postgres's
+// full-storage "admin", SuspendersFor's for Apps). Enum values bex has no
+// source for (parent_service, …) are omitted, never faked.
 func Suspenders(suspended bool) []string {
 	if suspended {
 		return []string{"user"}

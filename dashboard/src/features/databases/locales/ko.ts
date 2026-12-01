@@ -430,8 +430,7 @@ const koDatabases: Record<string, TranslationEntry> = {
       "Version upgrade page: irreversible change — point-in-time recovery restarts at the upgrade",
   },
   "databases.versionUpgradeChangeExtensions": {
-    message:
-      "설치된 확장 프로그램은 ALTER EXTENSION UPDATE로 업데이트됩니다.",
+    message: "설치된 확장 프로그램은 ALTER EXTENSION UPDATE로 업데이트됩니다.",
     description:
       "Version upgrade page: irreversible change — installed extensions are updated with ALTER EXTENSION UPDATE",
   },
@@ -730,6 +729,12 @@ const koDatabases: Record<string, TranslationEntry> = {
       "이 무료 데이터베이스가 만료되었습니다. 유료 요금제로 업그레이드하면 복원됩니다.",
     description:
       "Why a suspended database is suspended: its free plan expired (bex-api statusReasonCode POSTGRES_FREE_EXPIRED, w8/m126)",
+  },
+  "databases.statusReasonStorageFull": {
+    message:
+      "이 데이터베이스는 스토리지 한도를 초과하여 데이터 손실을 막기 위해 일시 중지되었습니다. 재개한 뒤 30분 안에 스토리지를 늘리세요. 그렇지 않으면 다시 일시 중지됩니다.",
+    description:
+      "Why a suspended database is suspended: its storage was full (bex-api statusReasonCode POSTGRES_STORAGE_FULL, w6/m730). The window is the operator's 30-minute grace after a resume",
   },
   "databases.yes": {
     message: "예",
@@ -1732,6 +1737,17 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "지원팀에 문의해 맞춤 컴퓨팅 플랜을 만드세요",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
+  },
+  "databases.storageFullTitle": {
+    message: "데이터베이스 일시 중지됨: 스토리지 가득 참",
+    description:
+      "Title of the notice at the top of a database's Info page when bex suspended it because its storage was full (w6/m730)",
+  },
+  "databases.storageFullSuspended": {
+    message:
+      "데이터베이스가 스토리지 한도를 초과하여 데이터 손실을 막기 위해 일시 중지되었습니다. 이 페이지 하단의 {resume} 버튼을 클릭한 뒤 30분 안에 {action}. 그렇지 않으면 다시 일시 중지됩니다.",
+    description:
+      "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.storageEdit": {
     message: "편집",

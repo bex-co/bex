@@ -19,6 +19,7 @@ package v1alpha1
 import (
 	"slices"
 	"strings"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -538,6 +539,35 @@ const (
 	// manual storage increase (REST/GraphQL/MCP update or Blueprint sync).
 	AnnotationStorageIncreasedAt = "app.bex.co/storage-increased-at"
 )
+
+// A full database's record on a Database (w6/m730): Render suspends a
+// database that exceeds its storage limit, and suspends it again if its owner
+// resumes it and waits too long to add storage. The operator writes all four.
+const (
+	// AnnotationStorageFullSuspended marks a suspension the operator made
+	// because the database's storage was full (RFC 3339, UTC). bex-api reads
+	// it for the "admin" suspender and the POSTGRES_STORAGE_FULL reason; the
+	// operator turns it into AnnotationStorageFullResumed once the database
+	// runs again.
+	AnnotationStorageFullSuspended = "app.bex.co/storage-full-suspended"
+	// AnnotationStorageFullResumed is when the database ran again after that
+	// suspension (RFC 3339, UTC): the grace window before a database still
+	// full is suspended again starts here.
+	AnnotationStorageFullResumed = "app.bex.co/storage-full-resumed"
+	// AnnotationStorageFullGB is the storage size, in GB, the database was
+	// full at. A larger size ends the record: the owner added storage.
+	AnnotationStorageFullGB = "app.bex.co/storage-full-gb"
+	// AnnotationStorageFullSince is the first sample of the current run of
+	// full samples (RFC 3339, UTC); a sample with room clears it.
+	AnnotationStorageFullSince = "app.bex.co/storage-full-since"
+)
+
+// StorageFullResumeGrace is how long a database suspended because its
+// storage was full may stay full after its owner resumes it, or adds storage,
+// before it is suspended again (w6/m730): Render's "If you wait too long
+// after resuming, Render will suspend your database again", with a window
+// Render does not publish. bex-api names it in the suspension's reason.
+const StorageFullResumeGrace = 30 * time.Minute
 
 // PoolerPort is the port in-cluster pooled connection strings name: PgBouncer's
 // 6432, as Render's pooled URLs use (w2/m316). The pooler Service also keeps

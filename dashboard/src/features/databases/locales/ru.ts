@@ -738,6 +738,12 @@ const ruDatabases: Record<string, TranslationEntry> = {
     description:
       "Why a suspended database is suspended: its free plan expired (bex-api statusReasonCode POSTGRES_FREE_EXPIRED, w8/m126)",
   },
+  "databases.statusReasonStorageFull": {
+    message:
+      "База данных превысила лимит хранилища и была приостановлена, чтобы не допустить потери данных. Возобновите её, а затем в течение 30 минут увеличьте её хранилище, иначе она будет снова приостановлена.",
+    description:
+      "Why a suspended database is suspended: its storage was full (bex-api statusReasonCode POSTGRES_STORAGE_FULL, w6/m730). The window is the operator's 30-minute grace after a resume",
+  },
   "databases.yes": {
     message: "Да",
     description: "Metadata value for a true boolean field",
@@ -1809,6 +1815,17 @@ const ruDatabases: Record<string, TranslationEntry> = {
       "обратиться в поддержку, чтобы создать индивидуальный тариф вычислений",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
+  },
+  "databases.storageFullTitle": {
+    message: "База данных приостановлена: хранилище заполнено",
+    description:
+      "Title of the notice at the top of a database's Info page when bex suspended it because its storage was full (w6/m730)",
+  },
+  "databases.storageFullSuspended": {
+    message:
+      "База данных превысила лимит хранилища и была приостановлена, чтобы не допустить потери данных. Нажмите {resume} внизу этой страницы. После этого у вас есть 30 минут, чтобы {action}, иначе она будет снова приостановлена.",
+    description:
+      "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.storageEdit": {
     message: "Изменить",

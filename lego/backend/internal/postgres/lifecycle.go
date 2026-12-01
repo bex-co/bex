@@ -38,8 +38,20 @@ func (s *Service) Suspend(ctx context.Context, name string) (PostgresView, error
 	return s.setSuspended(ctx, name, true)
 }
 
+// reasonCodeStorageFull and storageFullReason are the statusReasonCode and
+// statusReason of a database the operator suspended because its storage was
+// full (appv1alpha1.AnnotationStorageFullSuspended, w6/m730). Its suspender is
+// "admin": Render suspends it, not its owner and not billing. The window is
+// appv1alpha1.StorageFullResumeGrace.
+const (
+	reasonCodeStorageFull = "POSTGRES_STORAGE_FULL"
+	storageFullReason     = "This database exceeded its storage limit, so it was suspended to prevent data loss. Resume it, then increase its storage within 30 minutes, or it will be suspended again."
+)
+
 // Resume wakes a suspended Postgres (spec.suspended = false); the operator
-// un-hibernates the CNPG cluster back to healthy.
+// un-hibernates the CNPG cluster back to healthy. A database suspended
+// because its storage was full resumes like any other, as Render's
+// "Resume Database" does; the operator starts its grace window once it runs.
 func (s *Service) Resume(ctx context.Context, name string) (PostgresView, error) {
 	return s.setSuspended(ctx, name, false)
 }

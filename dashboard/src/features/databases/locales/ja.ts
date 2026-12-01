@@ -738,6 +738,12 @@ const jaDatabases: Record<string, TranslationEntry> = {
     description:
       "Why a suspended database is suspended: its free plan expired (bex-api statusReasonCode POSTGRES_FREE_EXPIRED, w8/m126)",
   },
+  "databases.statusReasonStorageFull": {
+    message:
+      "このデータベースはストレージの上限を超えたため、データの損失を防ぐために一時停止されました。再開してから 30 分以内にストレージを増やしてください。そうしないと、再び一時停止されます。",
+    description:
+      "Why a suspended database is suspended: its storage was full (bex-api statusReasonCode POSTGRES_STORAGE_FULL, w6/m730). The window is the operator's 30-minute grace after a resume",
+  },
   "databases.yes": {
     message: "はい",
     description: "Metadata value for a true boolean field",
@@ -1741,6 +1747,17 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "サポートに連絡してカスタムのコンピュートプランを作成する",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
+  },
+  "databases.storageFullTitle": {
+    message: "データベースを一時停止しました: ストレージが満杯です",
+    description:
+      "Title of the notice at the top of a database's Info page when bex suspended it because its storage was full (w6/m730)",
+  },
+  "databases.storageFullSuspended": {
+    message:
+      "データベースがストレージの上限を超えたため、データの損失を防ぐために一時停止しました。このページの下部にある{resume}をクリックしてから、30 分以内に{action}必要があります。そうしないと、再び一時停止されます。",
+    description:
+      "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.storageEdit": {
     message: "編集",

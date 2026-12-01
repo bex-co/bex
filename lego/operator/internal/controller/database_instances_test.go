@@ -227,7 +227,7 @@ func TestDatabaseReplicaAutoscalingAccountsForEveryPVC(t *testing.T) {
 			if err := r.Create(context.Background(), quota); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := r.applyDiskAutoscaling(context.Background(), db); err != nil {
+			if _, err := r.applyDiskUsage(context.Background(), db); err != nil {
 				t.Fatal(err)
 			}
 			if err := r.Get(context.Background(), key, db); err != nil {
@@ -240,7 +240,7 @@ func TestDatabaseReplicaAutoscalingAccountsForEveryPVC(t *testing.T) {
 			if err := r.Update(context.Background(), quota); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := r.applyDiskAutoscaling(context.Background(), db); err != nil {
+			if _, err := r.applyDiskUsage(context.Background(), db); err != nil {
 				t.Fatal(err)
 			}
 			if err := r.Get(context.Background(), key, db); err != nil {

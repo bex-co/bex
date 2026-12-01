@@ -1,17 +1,22 @@
 import { Link } from "@tanstack/react-router";
-import { TriangleAlert } from "lucide-react";
+import { OctagonAlert, TriangleAlert } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   PLACEHOLDER_SENTINEL,
   aroundPlaceholder,
+  withNodes,
 } from "@/common/lib/i18n-placeholder";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import { useDatabaseStorage } from "@/features/databases/hooks/use-database-storage";
+import { STORAGE_FULL_REASON } from "@/features/databases/lib/labels";
+import { isSuspended } from "@/features/databases/lib/status";
 import {
   almostFullAction,
   storageAlmostFull,
 } from "@/features/databases/lib/storage";
 import type { DatabaseDetailView } from "@/features/databases/types";
+
+const LINK_CLASS = "font-medium underline underline-offset-2";
 
 /**
  * Render's almost-full warning (w3/m656,
@@ -31,13 +36,8 @@ export function DatabaseStorageAlert({
 
 function StorageAlmostFull({ database }: { database: DatabaseDetailView }) {
   const { t } = useTranslations();
-  const { instanceTypes, loading } = useDatabaseInstanceTypes();
-  // The ending depends on the plan: wait for the catalog rather than switch.
-  if (loading && instanceTypes.length === 0) return null;
-  const action = almostFullAction(
-    database,
-    instanceTypes.find((it) => it.id === database.plan),
-  );
+  const action = useStorageAction(database);
+  if (!action) return null;
   const [before, after] = aroundPlaceholder(
     t("databases.storageAlmostFull", { action: PLACEHOLDER_SENTINEL }),
   );
@@ -52,25 +52,93 @@ function StorageAlmostFull({ database }: { database: DatabaseDetailView }) {
       />
       <p>
         {before}
-        {action === "support" ? (
-          t("databases.storageAlmostFullSupport")
-        ) : (
-          // Render's `/plan#storage`, or `/plan` for a fixed plan's picker.
-          <Link
-            to="/databases/$databaseId/plan"
-            params={{ databaseId: database.id }}
-            hash={action === "increaseStorage" ? "storage" : undefined}
-            className="font-medium underline underline-offset-2"
-          >
-            {t(
-              action === "increaseStorage"
-                ? "databases.storageAlmostFullIncrease"
-                : "databases.storageAlmostFullUpgrade",
-            )}
-          </Link>
-        )}
+        {action}
         {after}
       </p>
+    </div>
+  );
+}
+
+/**
+ * The way to more storage, Render's three endings: a link to the Plan page's
+ * Storage control (`/plan#storage`), to a fixed plan's picker (`/plan`), or
+ * the support sentence. Null until the catalog is read, since the ending
+ * depends on the plan.
+ */
+function useStorageAction(database: DatabaseDetailView) {
+  const { t } = useTranslations();
+  const { instanceTypes, loading } = useDatabaseInstanceTypes();
+  if (loading && instanceTypes.length === 0) return null;
+  const action = almostFullAction(
+    database,
+    instanceTypes.find((it) => it.id === database.plan),
+  );
+  if (action === "support") return t("databases.storageAlmostFullSupport");
+  return (
+    <Link
+      to="/databases/$databaseId/plan"
+      params={{ databaseId: database.id }}
+      hash={action === "increaseStorage" ? "storage" : undefined}
+      className={LINK_CLASS}
+    >
+      {t(
+        action === "increaseStorage"
+          ? "databases.storageAlmostFullIncrease"
+          : "databases.storageAlmostFullUpgrade",
+      )}
+    </Link>
+  );
+}
+
+/**
+ * Why a database bex suspended because its storage was full is suspended
+ * (w6/m730), at the top of its Info page: Render's "Running out of storage"
+ * steps, Resume Database (the danger zone's button at the bottom of the page)
+ * and then more storage, within the window before it is suspended again.
+ */
+export function DatabaseStorageFullNotice({
+  database,
+}: {
+  database: DatabaseDetailView;
+}) {
+  if (
+    !isSuspended(database) ||
+    database.statusReasonCode !== STORAGE_FULL_REASON
+  ) {
+    return null;
+  }
+  return <StorageFull database={database} />;
+}
+
+function StorageFull({ database }: { database: DatabaseDetailView }) {
+  const { t } = useTranslations();
+  const action = useStorageAction(database);
+  if (!action) return null;
+  return (
+    <div
+      role="alert"
+      className="flex items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm"
+    >
+      <OctagonAlert
+        aria-hidden="true"
+        className="mt-0.5 size-4 shrink-0 text-destructive"
+      />
+      <div className="space-y-1">
+        <p className="font-medium">{t("databases.storageFullTitle")}</p>
+        <p>
+          {withNodes(
+            {
+              resume: (
+                <a href="#danger-zone" className={LINK_CLASS}>
+                  {t("databases.dangerResume")}
+                </a>
+              ),
+              action,
+            },
+            (values) => t("databases.storageFullSuspended", values),
+          )}
+        </p>
+      </div>
     </div>
   );
 }

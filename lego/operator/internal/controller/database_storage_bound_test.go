@@ -382,7 +382,7 @@ func TestDiskAutoscalingMeasuresTheDatabaseSize(t *testing.T) {
 			r.DiskUsageReader = func(context.Context, string, string) (DatabaseDiskUsage, error) {
 				return DatabaseDiskUsage{PVC: "dpg-measure-1", UsedBytes: tc.used, CapacityBytes: tc.capacity}, nil
 			}
-			if _, err := r.applyDiskAutoscaling(context.Background(), db); err != nil {
+			if _, err := r.applyDiskUsage(context.Background(), db); err != nil {
 				t.Fatal(err)
 			}
 			if err := r.Get(context.Background(), client.ObjectKeyFromObject(db), db); err != nil {

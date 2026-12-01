@@ -8,7 +8,7 @@ import { DatabaseNameRow } from "@/features/databases/components/database-name-r
 import { DatabaseReadReplicas } from "@/features/databases/components/database-read-replicas";
 import { DatabaseVersionValue } from "@/features/databases/components/database-upgrade-notices";
 import {
-  FREE_EXPIRED_REASON,
+  isSuspendedReason,
   statusLabel,
   statusReasonLabel,
 } from "@/features/databases/lib/labels";
@@ -40,12 +40,12 @@ export function DatabaseMetadataCard({
   // without the reason, so a recovered database could still hold a stale one.
   // The shrink refusal names the allocated size, which diskSizeGB reports.
   const reasonKey = statusReasonLabel(database.statusReasonCode);
-  // An expired free database is suspended with its own reason (w8/m126).
+  // An expired free database (w8/m126) and a full one (w6/m730) are
+  // suspended with their own reasons.
   const statusKey = deriveStatus(database).key;
   const reason =
     statusKey === "unavailable" ||
-    (statusKey === "suspended" &&
-      database.statusReasonCode === FREE_EXPIRED_REASON)
+    (statusKey === "suspended" && isSuspendedReason(database.statusReasonCode))
       ? reasonKey
         ? t(reasonKey, { size: database.diskSizeGB ?? "" })
         : database.statusReason

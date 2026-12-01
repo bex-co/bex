@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { en } from "@/i18n";
-import { goReasonConstants, goReasonSentences } from "@/test/go-source";
-import { statusReasonLabel } from "@/features/databases/lib/labels";
+import {
+  goReasonConstants,
+  goReasonSentences,
+  goStringConstant,
+} from "@/test/go-source";
+import {
+  STORAGE_FULL_REASON,
+  statusReasonLabel,
+} from "@/features/databases/lib/labels";
 
 // w5/079: an unavailable database's statusReasonCode is the operator's Ready
 // reason, and bex-api explains each one it knows with a sentence. Both lists
@@ -31,6 +38,17 @@ describe("database status reason vocabulary", () => {
       "StorageShrinkRejected",
     );
     expect(statusReasonLabel("StorageShrinkRejected")).toBeDefined();
+  });
+
+  // w6/m730: a database suspended because its storage was full.
+  it("translates the full-storage suspension, with bex-api's sentence as the en copy", () => {
+    const lifecycle = "lego/backend/internal/postgres/lifecycle.go";
+    expect(goStringConstant(lifecycle, "reasonCodeStorageFull")).toBe(
+      STORAGE_FULL_REASON,
+    );
+    const key = statusReasonLabel(STORAGE_FULL_REASON);
+    expect(key).toBeDefined();
+    expect(en[key!]).toBe(goStringConstant(lifecycle, "storageFullReason"));
   });
 
   it("knows no code from an object's prototype", () => {

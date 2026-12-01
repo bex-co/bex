@@ -159,6 +159,30 @@ describe("DatabaseMetadataCard", () => {
     });
   });
 
+  // w6/m730: a database bex suspended because its storage was full says why
+  // beside its status; an owner's suspension names no reason.
+  it("names the full-storage reason beside a suspended database's status", () => {
+    const { unmount } = render(
+      <DatabaseMetadataCard
+        database={db({
+          status: "suspended",
+          suspended: "suspended",
+          statusReasonCode: "POSTGRES_STORAGE_FULL",
+          statusReason: "This database exceeded its storage limit …",
+        })}
+        onRenamed={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "This database exceeded its storage limit, so it was suspended to prevent data loss. Resume it, then increase its storage within 30 minutes, or it will be suspended again.",
+      ),
+    ).toBeInTheDocument();
+    unmount();
+    renderCard(db({ status: "suspended", suspended: "suspended" }));
+    expect(screen.queryByText(/storage limit/)).not.toBeInTheDocument();
+  });
+
   it("reads the suspended status, not a stale ready label (w1/m159)", () => {
     // deriveStatus prefers the suspended flag; with w5/061 the wire status is
     // also "suspended", so either input must keep this row aligned with the badge.

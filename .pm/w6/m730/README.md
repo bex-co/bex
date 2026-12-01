@@ -1,15 +1,15 @@
 # w6 · m730 — A Postgres that fills its storage is suspended, and suspended again if resumed without more storage, as on Render
 
-**Worker:** worker6 **Goal:** a database whose storage is full is suspended by bex and reads why on every surface; it can be resumed, is suspended again if its storage is not increased in time, and stays healthy once storage is added, as Render does. **Status:** todo
+**Worker:** worker6 **Goal:** a database whose storage is full is suspended by bex and reads why on every surface; it can be resumed, is suspended again if its storage is not increased in time, and stays healthy once storage is added, as Render does. **Status:** todo (t001–t004 done; t005 waits for a production pin)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Record Render's rule, the recommended suspender, threshold and grace window](t001.md) | 30m | — |
-| t002 | [The operator suspends a Postgres whose storage is full](t002.md) | 1h30m | t001, w6/m729/t003 |
-| t003 | [Resume, re-suspend after the grace window, clear on more storage](t003.md) | 1h | t002 |
-| t004 | [REST, GraphQL, MCP and the dashboard read the suspension](t004.md) | 1h30m | t003 |
+| t001 | [Record Render's rule, the recommended suspender, threshold and grace window](done/t001.md) — **DONE** | 30m | — |
+| t002 | [The operator suspends a Postgres whose storage is full](done/t002.md) — **DONE** | 1h30m | t001, w6/m729/t003 |
+| t003 | [Resume, re-suspend after the grace window, clear on more storage](done/t003.md) — **DONE** | 1h | t002 |
+| t004 | [REST, GraphQL, MCP and the dashboard read the suspension](done/t004.md) — **DONE** | 1h30m | t003 |
 | t005 | [Production check in a disposable QA workspace](t005.md) | 45m | t004 |
 | t006 | [Render parity](t006.md) | 30m | t005 |
 | t007 | [Simplify](t007.md) | 20m | t006 |

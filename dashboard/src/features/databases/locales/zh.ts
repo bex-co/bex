@@ -715,6 +715,12 @@ const zhDatabases: Record<string, TranslationEntry> = {
     description:
       "Why a suspended database is suspended: its free plan expired (bex-api statusReasonCode POSTGRES_FREE_EXPIRED, w8/m126)",
   },
+  "databases.statusReasonStorageFull": {
+    message:
+      "该数据库超出了存储上限，为防止数据丢失已被暂停。请恢复它，然后在 30 分钟内增加它的存储，否则它会再次被暂停。",
+    description:
+      "Why a suspended database is suspended: its storage was full (bex-api statusReasonCode POSTGRES_STORAGE_FULL, w6/m730). The window is the operator's 30-minute grace after a resume",
+  },
   "databases.yes": {
     message: "是",
     description: "Metadata value for a true boolean field",
@@ -1692,6 +1698,17 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "联系支持团队创建自定义计算套餐",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
+  },
+  "databases.storageFullTitle": {
+    message: "数据库已暂停：存储已满",
+    description:
+      "Title of the notice at the top of a database's Info page when bex suspended it because its storage was full (w6/m730)",
+  },
+  "databases.storageFullSuspended": {
+    message:
+      "你的数据库超出了存储上限，为防止数据丢失已被暂停。请点击本页底部的{resume}，然后在 30 分钟内{action}，否则它会再次被暂停。",
+    description:
+      "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.storageEdit": {
     message: "编辑",

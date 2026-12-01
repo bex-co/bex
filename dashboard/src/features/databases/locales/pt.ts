@@ -739,6 +739,12 @@ const ptDatabases: Record<string, TranslationEntry> = {
     description:
       "Why a suspended database is suspended: its free plan expired (bex-api statusReasonCode POSTGRES_FREE_EXPIRED, w8/m126)",
   },
+  "databases.statusReasonStorageFull": {
+    message:
+      "Este banco de dados excedeu o limite de armazenamento e foi suspenso para evitar perda de dados. Retome-o e depois aumente o armazenamento dele em até 30 minutos; caso contrário, ele será suspenso novamente.",
+    description:
+      "Why a suspended database is suspended: its storage was full (bex-api statusReasonCode POSTGRES_STORAGE_FULL, w6/m730). The window is the operator's 30-minute grace after a resume",
+  },
   "databases.yes": {
     message: "Sim",
     description: "Metadata value for a true boolean field",
@@ -1791,6 +1797,17 @@ const ptDatabases: Record<string, TranslationEntry> = {
       "entrar em contato com o suporte para criar um plano de computação personalizado",
     description:
       "The almost-full warning's ending for storage already at its plan's maximum, which no plan grows further (Render's copy); plain text",
+  },
+  "databases.storageFullTitle": {
+    message: "Banco de dados suspenso: armazenamento cheio",
+    description:
+      "Title of the notice at the top of a database's Info page when bex suspended it because its storage was full (w6/m730)",
+  },
+  "databases.storageFullSuspended": {
+    message:
+      "Seu banco de dados excedeu o limite de armazenamento e foi suspenso para evitar perda de dados. Clique em {resume} no fim desta página. Depois, você tem 30 minutos para {action}; caso contrário, ele será suspenso novamente.",
+    description:
+      "Body of that notice: Render's 'Running out of storage' steps. {resume} is databases.dangerResume, drawn as a link to the danger zone's button at the bottom of the page; {action} is databases.storageAlmostFullIncrease or databases.storageAlmostFullUpgrade, drawn as a link to the Plan page, or databases.storageAlmostFullSupport",
   },
   "databases.storageEdit": {
     message: "Editar",

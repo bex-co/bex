@@ -19,7 +19,21 @@ export const STATUS_LABEL: Record<DatabaseStatusKey, keyof typeof en> = {
 };
 
 /** bex-api's statusReasonCode for a suspended database whose free plan expired (w8/m126). */
-export const FREE_EXPIRED_REASON = "POSTGRES_FREE_EXPIRED";
+const FREE_EXPIRED_REASON = "POSTGRES_FREE_EXPIRED";
+
+/** bex-api's statusReasonCode for a database suspended because its storage was full (w6/m730). */
+export const STORAGE_FULL_REASON = "POSTGRES_STORAGE_FULL";
+
+/** The reasons a suspended database names beside its status. */
+const SUSPENDED_REASONS: ReadonlySet<string> = new Set([
+  FREE_EXPIRED_REASON,
+  STORAGE_FULL_REASON,
+]);
+
+/** Whether a suspended database's reason code says why it is suspended. */
+export function isSuspendedReason(code: string | null | undefined): boolean {
+  return code != null && SUSPENDED_REASONS.has(code);
+}
 
 /**
  * An unavailable database's reason by bex-api's statusReasonCode, the
@@ -42,8 +56,10 @@ const STATUS_REASON_LABEL: Record<string, keyof typeof en> = {
   ScheduledBackupCleanupFailed:
     "databases.statusReasonScheduledBackupCleanupFailed",
   ExtensionsFailed: "databases.statusReasonExtensionsFailed",
-  // A suspended database's only reason: its free plan expired (w8/m126).
+  // A suspended database's reasons: its free plan expired (w8/m126), or its
+  // storage was full (w6/m730).
   [FREE_EXPIRED_REASON]: "databases.statusReasonFreeExpired",
+  [STORAGE_FULL_REASON]: "databases.statusReasonStorageFull",
 };
 
 /** The translation key of an unavailable database's reason, if this dashboard knows its code. */
