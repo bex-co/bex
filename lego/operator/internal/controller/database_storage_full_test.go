@@ -249,17 +249,23 @@ func TestAResumedDatabaseWithMoreStorageIsNeverSuspendedAgain(t *testing.T) {
 	f.apply(0)
 	f.apply(storageFullConfirm)
 	// Resume, then 1 → 5 GB. The sample still reads the 1 GB filesystem
-	// until CloudNativePG and the node grow it.
+	// until CloudNativePG and the node grow it; those pending samples hold
+	// the increase's window instead of ending the record.
 	f.update(func(db *appv1alpha1.Database) { db.Spec.Suspended = false })
 	f.update(func(db *appv1alpha1.Database) { db.Spec.StorageGB = 5 })
 
-	for _, at := range []time.Duration{6 * time.Minute, time.Hour, 2 * time.Hour} {
+	if got := f.apply(6 * time.Minute); got.Spec.Suspended {
+		t.Fatal("suspended while the increase was still landing inside its window")
+	}
+	// The growth lands with room inside the window, ending the record.
+	f.usage = DatabaseDiskUsage{PVC: "dpg-full-1", UsedBytes: 2 << 30, CapacityBytes: 5 << 30, AvailableBytes: 3 << 30, HasAvailable: true}
+	for _, at := range []time.Duration{10 * time.Minute, time.Hour, 2 * time.Hour} {
 		got := f.apply(at)
 		if got.Spec.Suspended {
-			t.Fatalf("suspended again at +%s after a storage increase", at)
+			t.Fatalf("suspended again at +%s after the growth landed with room", at)
 		}
 		if left := storageFullRecord(got); len(left) != 0 {
-			t.Fatalf("the increase left a record at +%s: %v", at, left)
+			t.Fatalf("room left a record at +%s: %v", at, left)
 		}
 	}
 }
@@ -289,6 +295,105 @@ func TestAnIncreaseTheFilesystemHasNotReachedRestartsTheGraceWindow(t *testing.T
 	f.usage.AvailableBytes = 5 << 30
 	if got := f.apply(storageFullResumeGrace); got.Spec.Suspended || len(storageFullRecord(got)) != 0 {
 		t.Fatalf("suspended=%v record=%v once the filesystem grew, want no record", got.Spec.Suspended, storageFullRecord(got))
+	}
+}
+
+// A resumed database whose increase has not reached its volume keeps the
+// window the increase started: the pending samples neither end the record
+// nor suspend it, and a growth that never lands suspends again once the
+// window ends. Room landing ends the record.
+func TestAPendingIncreaseHoldsTheWindowThenSuspends(t *testing.T) {
+	f := newStorageFullFixture(t, runningDatabase("basic-256mb", 1))
+	f.apply(0)
+	f.apply(storageFullConfirm)
+	// Resume, then 1 → 5 GB. The sample still reads the 1 GB filesystem
+	// until CloudNativePG and the node grow it.
+	f.update(func(db *appv1alpha1.Database) { db.Spec.Suspended = false })
+	f.update(func(db *appv1alpha1.Database) { db.Spec.StorageGB = 5 })
+
+	resumedAt := storageFullConfirm + time.Minute
+	resumed := f.apply(resumedAt)
+	want := map[string]string{
+		appv1alpha1.AnnotationStorageFullResumed: "2026-11-30T12:06:00Z",
+		appv1alpha1.AnnotationStorageFullGB:      "5",
+		appv1alpha1.AnnotationStorageFullSince:   "2026-11-30T12:06:00Z",
+	}
+	if resumed.Spec.Suspended || fmt.Sprint(storageFullRecord(resumed)) != fmt.Sprint(want) {
+		t.Fatalf("while the increase is pending: suspended=%v record=%v, want held %v",
+			resumed.Spec.Suspended, storageFullRecord(resumed), want)
+	}
+	if got := f.apply(resumedAt + storageFullResumeGrace - time.Second); got.Spec.Suspended {
+		t.Fatal("suspended while the increase was still landing inside its window")
+	}
+	again := f.apply(resumedAt + storageFullResumeGrace)
+	if !again.Spec.Suspended || again.Annotations[appv1alpha1.AnnotationStorageFullSuspended] != "2026-11-30T12:36:00Z" ||
+		again.Annotations[appv1alpha1.AnnotationStorageFullGB] != "5" {
+		t.Fatalf("growth never landed: suspended=%v record=%v, want suspended again at 5 GB",
+			again.Spec.Suspended, storageFullRecord(again))
+	}
+
+	// Resume again; the growth lands with room this time, ending the record.
+	f.update(func(db *appv1alpha1.Database) { db.Spec.Suspended = false })
+	f.usage.AvailableBytes = 200 << 20
+	if got := f.apply(resumedAt + storageFullResumeGrace + time.Minute); got.Spec.Suspended ||
+		len(storageFullRecord(got)) != 0 {
+		t.Fatalf("room landing: suspended=%v record=%v, want running with no record",
+			got.Spec.Suspended, storageFullRecord(got))
+	}
+}
+
+// An increase made before the full run confirms still starts a window: the
+// size the run started at is recorded with its first sample, so the sync
+// sees the growth past it. The pending volume then holds the window instead
+// of suspending at the confirmation.
+func TestAPreConfirmIncreaseStartsAWindow(t *testing.T) {
+	f := newStorageFullFixture(t, runningDatabase("basic-256mb", 1))
+	f.apply(0)
+	f.update(func(db *appv1alpha1.Database) { db.Spec.StorageGB = 5 })
+
+	increasedAt := 2 * time.Minute
+	got := f.apply(increasedAt)
+	want := map[string]string{
+		appv1alpha1.AnnotationStorageFullSince:   "2026-11-30T12:00:00Z",
+		appv1alpha1.AnnotationStorageFullResumed: "2026-11-30T12:02:00Z",
+		appv1alpha1.AnnotationStorageFullGB:      "5",
+	}
+	if got.Spec.Suspended || fmt.Sprint(storageFullRecord(got)) != fmt.Sprint(want) {
+		t.Fatalf("after the pre-confirm increase: suspended=%v record=%v, want %v",
+			got.Spec.Suspended, storageFullRecord(got), want)
+	}
+	if held := f.apply(storageFullConfirm + time.Minute); held.Spec.Suspended {
+		t.Fatal("suspended at the confirmation while the increase's window runs")
+	}
+	if ended := f.apply(increasedAt + storageFullResumeGrace); !ended.Spec.Suspended {
+		t.Fatalf("suspended=%v record=%v, want suspended again once the increase's window ends",
+			ended.Spec.Suspended, storageFullRecord(ended))
+	}
+}
+
+// waitingForGrowth is the pending middle of full: still no writable space,
+// but the filesystem has not reached the requested size yet, so the growth
+// is still landing rather than room.
+func TestDatabaseDiskUsageWaitingForGrowth(t *testing.T) {
+	gib := int64(1) << 30
+	tests := []struct {
+		name   string
+		sizeGB int32
+		usage  DatabaseDiskUsage
+		want   bool
+	}{
+		{"no available sample", 5, DatabaseDiskUsage{UsedBytes: gib, CapacityBytes: gib}, false},
+		{"full at its size", 1, fullUsage(1), false},
+		{"pending 1 to 5 GB growth", 5, fullUsage(1), true},
+		{"room on a not-yet-grown filesystem", 5, DatabaseDiskUsage{PVC: "dpg-full-1", UsedBytes: gib - 200<<20, CapacityBytes: gib - 50<<20, AvailableBytes: 200 << 20, HasAvailable: true}, false},
+		{"whole-volume claim past its size", 1, DatabaseDiskUsage{UsedBytes: 10 * gib, CapacityBytes: 10 * gib, AvailableBytes: 0, HasAvailable: true}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.usage.waitingForGrowth(tt.sizeGB); got != tt.want {
+				t.Fatalf("waitingForGrowth(%d) = %v, want %v for %+v", tt.sizeGB, got, tt.want, tt.usage)
+			}
+		})
 	}
 }
 

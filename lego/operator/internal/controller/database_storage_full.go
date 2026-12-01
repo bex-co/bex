@@ -73,6 +73,15 @@ func (u DatabaseDiskUsage) full(sizeGB int32) bool {
 		float64(u.CapacityBytes) >= storageFullFilledShare*float64(int64(sizeGB)<<30)
 }
 
+// waitingForGrowth reports a volume that stays full while its requested size
+// has not reached it yet: less than storageFullFreeBytes available on a
+// filesystem smaller than a database of sizeGB. The increase is still
+// landing, so the sample is neither room nor a full one at the new size.
+func (u DatabaseDiskUsage) waitingForGrowth(sizeGB int32) bool {
+	return u.HasAvailable && u.AvailableBytes < storageFullFreeBytes &&
+		float64(u.CapacityBytes) < storageFullFilledShare*float64(int64(sizeGB)<<30)
+}
+
 // syncStorageFullRecord brings a running database's record up to date before
 // it is sampled. A database the operator suspended that runs again was
 // resumed, whichever path resumed it, and one whose size grew past the size
@@ -103,18 +112,28 @@ func (r *DatabaseReconciler) syncStorageFullRecord(ctx context.Context, db *appv
 // left to its own failure: neither is a database that filled up.
 func (r *DatabaseReconciler) applyStorageFull(ctx context.Context, db *appv1alpha1.Database, sizeGB int32, usage DatabaseDiskUsage) error {
 	if !usage.full(sizeGB) {
-		// Room again, from added storage or deleted data: the record ends,
-		// and a resume's grace window with it.
 		if !hasStorageFullRecord(db) {
 			return nil
 		}
-		return r.patchStorageFull(ctx, db, clearStorageFull)
+		if !usage.waitingForGrowth(sizeGB) {
+			// Room again, from added storage or deleted data: the record
+			// ends, and a resume's grace window with it.
+			return r.patchStorageFull(ctx, db, clearStorageFull)
+		}
+		// The requested size has not reached the volume yet: the increase
+		// is still landing, so the sample ends nothing. The wait below
+		// still bounds it, so a growth that never lands suspends again
+		// once the window ends instead of escaping the record.
 	}
 	now := r.databaseNow()
 	since, err := time.Parse(time.RFC3339, db.Annotations[appv1alpha1.AnnotationStorageFullSince])
 	if err != nil {
 		return r.patchStorageFull(ctx, db, func(d *appv1alpha1.Database) {
 			d.Annotations[appv1alpha1.AnnotationStorageFullSince] = now.Format(time.RFC3339)
+			// The size the run started at: a storage increase past it
+			// starts a new window (syncStorageFullRecord), even one made
+			// before the run confirms.
+			d.Annotations[appv1alpha1.AnnotationStorageFullGB] = strconv.FormatInt(int64(sizeGB), 10)
 		})
 	}
 	if now.Sub(since) < storageFullConfirm || !db.Status.Provisioned || db.Status.Phase == appv1alpha1.DBPhaseUpgrading {
