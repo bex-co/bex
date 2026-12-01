@@ -1,6 +1,6 @@
 # w4 · m713 — A Postgres database bills its provisioned storage, and a Key Value instance carries no storage charge, as on Render
 
-**Worker:** worker4 **Goal:** a Postgres invoice charges the storage capacity the database has (its plan or chosen size, grown by a manual increase or disk autoscaling), on every instance Render bills, and a Key Value invoice has no storage line, as on Render. The used-bytes reading stays on the Billing page and the usage API, shown at $0. **Status:** blocked (t001, t002, t003, t004, t006, t007, t008 done; t005's dev-4 half done)
+**Worker:** worker4 **Goal:** a Postgres invoice charges the storage capacity the database has (its plan or chosen size, grown by a manual increase or disk autoscaling), on every instance Render bills, and a Key Value invoice has no storage line, as on Render. The used-bytes reading stays on the Billing page and the usage API, shown at $0. **Status:** todo (t001, t002, t003, t004, t006, t007, t008 done; t005's dev-4 half done, its production half next)
 
 ## Tasks (in order)
 
@@ -63,3 +63,9 @@ The code shipped in `9535759cbe`: the capacity meter, the cutover at 2026-12-01T
 - the first billed hour, 2026-12-01T00:00Z, must close.
 
 Then a worker runs t005's production check in `bex-canary` and closes out with t009. No user action is needed.
+
+## Unblocked (2026-12-01, `/loopx w4` worker)
+
+- **Affected:** w4/m713 t005 (production half) and t009.
+- **Source:** verified evidence, no user decision. Both self-clearing gates hold. The newest pin on `origin/main`, `91246ed09d` ("pin platform images to `9765d92f31df`", 2026-12-01T00:26Z), carries `9535759cbe` (`git merge-base --is-ancestor 9535759cbe 9765d92f31df` succeeds). The first billed hour, 2026-12-01T00:00Z, closed, and the date gate (02:00Z) has passed: at 03:40Z `GET /v1/usage` for `bex-canary` reads `coverage.through` 2026-12-01T03:00Z.
+- **Next:** t005's production check in `bex-canary`, then t009. A disposable paid Postgres, `qa-20261201-m713-pg` (`dpg-dc743tjbvasc739s8a8g`, `basic_256mb`, `diskSizeGB: 10`, disposable), was created at 03:41:42Z. Once a full hour of it is metered, the usage read and the Billing page should show a billed capacity row of 36,000 GB-seconds, and its used-bytes row `unbilled`. `bex-canary`'s existing paid Key Value (`starter`) has already metered three hours since the cutover, so it covers the Key Value half. The database is deleted afterwards.
