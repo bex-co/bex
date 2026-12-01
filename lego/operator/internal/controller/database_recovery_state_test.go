@@ -254,6 +254,15 @@ func TestAFailedRecoveryNeverTurnsAvailableByItself(t *testing.T) {
 	if got := reconcileDB(t, r, cl, req); got.Status.Phase != appv1alpha1.DBPhaseFailed {
 		t.Fatalf("Job succeeded after the failure: phase %q, want still Failed", got.Status.Phase)
 	}
+	// The restore then genuinely completes: CNPG reports a ready instance.
+	// The recorded failure is still kept until the database is deleted
+	// (ADR009 § Recovery statuses), never flipped back to Available.
+	setClusterStatus(t, cl, req, "Cluster in healthy state", 1, 18)
+	if got := reconcileDB(t, r, cl, req); got.Status.Phase != appv1alpha1.DBPhaseFailed ||
+		readyReason(got) != "False/"+appv1alpha1.ReasonRecoveryFailed || got.Status.Provisioned {
+		t.Fatalf("instance healthy after the failure: phase %q Ready %s provisioned %v, want still Failed False/RecoveryFailed",
+			got.Status.Phase, readyReason(got), got.Status.Provisioned)
+	}
 }
 
 // The state lives in the Database's status and in CNPG's objects, never in
