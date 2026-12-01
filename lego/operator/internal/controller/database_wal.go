@@ -22,8 +22,8 @@ import (
 	"github.com/bex-co/bex/lego/types/tiers"
 )
 
-// The WAL a database keeps follows its storage (w6/m735; docs/ADR009 § WAL
-// follows the storage size). On a bounded filesystem PostgreSQL's 1 GB
+// The WAL a database keeps follows its storage (w6/m735, w6/200; docs/ADR009
+// § WAL follows the storage size). On a bounded filesystem PostgreSQL's 1 GB
 // max_wal_size and CloudNativePG's 512 MB wal_keep_size held pg_wal at
 // ~480 MB of a 1 GB database, so its writes failed at ~400 MB of data
 // (w6/m729 t005). All three settings reload without a restart.
@@ -34,11 +34,14 @@ const (
 )
 
 const (
-	// walSegmentMB is PostgreSQL's default WAL segment, which every bex
-	// cluster's initdb keeps.
-	walSegmentMB = 16
-	// walMBPerStorageGB sizes max_wal_size below the read-replica floor: a
-	// sixteenth of the storage, 64 MB on a 1 GB database.
+	// renderMaxWALSizeMB is the max_wal_size a 1 GB Render database runs, with
+	// no wal_keep_size and PostgreSQL's 80 MB min_wal_size
+	// (docs/render-artifacts/postgres-wal-settings.md, read 2026-12-01). It
+	// is the least any bex database runs.
+	renderMaxWALSizeMB = 128
+	// walMBPerStorageGB sizes max_wal_size above that, below the read-replica
+	// floor: a sixteenth of the storage, 320 MB on a 5 GB database. Render's
+	// 5 GB value is unread (w6/200).
 	walMBPerStorageGB = 64
 	// From the floor up the values are the ones every database ran before:
 	// CloudNativePG's wal_keep_size, PostgreSQL's max_wal_size and
@@ -54,9 +57,10 @@ const (
 // database without a replication slot: read replicas, logical replication
 // and high availability (its ≥1-CPU plans' floor) all start at 10 GB, and an
 // HA standby is fed by its CloudNativePG slot anyway. So wal_keep_size is 0,
-// and a paid database's archive still holds every segment until the Barman
-// Cloud plugin has shipped it. max_wal_size is a sixteenth of the storage,
-// and min_wal_size stays below it, as CloudNativePG's admission requires.
+// as on Render, and a paid database's archive still holds every segment until
+// the Barman Cloud plugin has shipped it. max_wal_size is Render's 128 MB, or
+// a sixteenth of the storage where that is more, and min_wal_size
+// PostgreSQL's 80 MB, below it as CloudNativePG's admission requires.
 //
 // From 10 GB a read replica streams without a slot and needs wal_keep_size
 // of WAL to catch up after a pause, so the database keeps the values it ran
@@ -69,11 +73,10 @@ func walSizeParameters(storageGB int32) map[string]any {
 			paramMinWALSize:  megabytes(walMinSizeMB),
 		}
 	}
-	maxMB := int64(max(storageGB, 1)) * walMBPerStorageGB
 	return map[string]any{
 		paramWALKeepSize: "0",
-		paramMaxWALSize:  megabytes(maxMB),
-		paramMinWALSize:  megabytes(min(walMinSizeMB, maxMB-walSegmentMB)),
+		paramMaxWALSize:  megabytes(max(renderMaxWALSizeMB, int64(storageGB)*walMBPerStorageGB)),
+		paramMinWALSize:  megabytes(walMinSizeMB),
 	}
 }
 

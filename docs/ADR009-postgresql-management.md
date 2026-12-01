@@ -396,15 +396,15 @@ Render: "Free Render Postgres databases have a fixed storage capacity of 1 GB" (
 
 ### WAL follows the storage size (w6/m735)
 
-Render documents no WAL setting, and its values are unread: the repository holds no Render login ([w6/200](../.pm/w6/200.md) files the capture). bex's values are a recommendation, not a user decision. No size keeps more WAL than every database did before.
+Render documents no WAL setting. A 1 GB Render database runs `wal_keep_size` 0, `max_wal_size` 128 MB and `min_wal_size` 80 MB ([render-artifacts/postgres-wal-settings.md](render-artifacts/postgres-wal-settings.md), a read-only capture of a paid `basic_256mb` database on 2026-12-01, w6/200), and bex runs the same. Render's values at 5 GB and above, and on a Free database, are unread ([w6/200](../.pm/w6/blocked/200.md)), so bex's there are a recommendation, not a user decision. No size keeps more WAL than every database did before.
 
-| storage         | `wal_keep_size` | `max_wal_size` | `min_wal_size` |
-| --------------- | --------------- | -------------- | -------------- |
-| 1 GB            | 0               | 64 MB          | 48 MB          |
-| 5 GB            | 0               | 320 MB         | 80 MB          |
-| 10 GB and above | 512 MB          | 1 GB           | 80 MB          |
+| storage         | `wal_keep_size` | `max_wal_size`    | `min_wal_size` |
+| --------------- | --------------- | ----------------- | -------------- |
+| 1 GB            | 0               | 128 MB, as Render | 80 MB          |
+| 5 GB            | 0               | 320 MB            | 80 MB          |
+| 10 GB and above | 512 MB          | 1 GB              | 80 MB          |
 
-- **The rule** (`walSizeParameters`, `lego/operator/internal/controller/database_wal.go`). Below 10 GB (`tiers.PostgresReadReplicaMinStorageGB`) `wal_keep_size` is 0, `max_wal_size` a sixteenth of the storage, and `min_wal_size` 80 MB or one 16 MB segment below `max_wal_size`, since CloudNativePG's admission refuses a `min_wal_size` not below it (`validateWalSizeConfiguration`, `internal/webhook/v1/cluster_webhook.go` at 1.30.1). From 10 GB a database runs what every database ran before: CloudNativePG's 512 MB `wal_keep_size` and PostgreSQL's defaults.
+- **The rule** (`walSizeParameters`, `lego/operator/internal/controller/database_wal.go`). Below 10 GB (`tiers.PostgresReadReplicaMinStorageGB`) `wal_keep_size` is 0, `max_wal_size` Render's 128 MB or a sixteenth of the storage where that is more, and `min_wal_size` PostgreSQL's 80 MB. CloudNativePG's admission refuses a `min_wal_size` not below `max_wal_size` (`validateWalSizeConfiguration`, `internal/webhook/v1/cluster_webhook.go` at 1.30.1). From 10 GB a database runs what every database ran before: CloudNativePG's 512 MB `wal_keep_size` and PostgreSQL's defaults.
 - **The operator's, not the tenant's.** The operator sets all three after the tenant's parameters and drops a legacy declared value in any spelling. A recovery does not carry one (`operatorManagedParameters`, `lego/backend/internal/postgres/service.go`). No production database declared one on 2026-12-01 (0 of 5 declare any parameter). `wal_keep_size` is one of CloudNativePG's `GlobalDefaultSettings` (`pkg/postgres/configuration.go`), which a Cluster's parameters override.
 - **The size moves them.** All three reload without a restart. A storage increase moves them on the reconcile that writes the new size, a restore runs the values for its source's size, and a read replica copies its primary's. A database made before w6/m729, on a ~10 GB whole-volume filesystem, runs the values for its `diskSizeGB`, which only lowers its WAL.
 - **What still keeps WAL below 10 GB.**
@@ -416,18 +416,20 @@ Render documents no WAL setting, and its values are unread: the repository holds
 - **The budget on a 1 GB filesystem.**
   - The bound is 1,048,576 KiB, of which ext4's metadata leaves 996,780 KiB in `df -kP`.
   - ext4's 4,096-cluster reserve keeps another 16 MiB from PostgreSQL, so 980,396 KiB (957 MiB) can be written.
-  - A new database's catalogs and first WAL segment take ~41 MiB, and the WAL then holds 64–80 MiB.
-  - That leaves ~830 MiB for tables. CloudNativePG's instance manager starts PostgreSQL only with one WAL segment free (`CheckHasDiskSpaceForWAL`, `pkg/management/postgres/instance.go`).
+  - A new database's catalogs and first WAL segment take ~41 MiB, and the WAL then holds 80–130 MiB.
+  - That leaves ~790 MiB for tables. CloudNativePG's instance manager starts PostgreSQL only with one WAL segment free (`CheckHasDiskSpaceForWAL`, `pkg/management/postgres/instance.go`).
 - **Local reproduction (2026-12-01).** It ran `postgres:18.6` on a 1 GiB and a 5 GiB ext4 image formatted `mkfs.ext4 -m 0`, whose `df` matched production's 996,780 and 5,074,592 KiB exactly. It used CloudNativePG's WAL-related settings (`archive_mode` on, `wal_level` logical, `wal_log_hints` on) and wrote 1 MB rows that do not compress (`SET STORAGE EXTERNAL`) until a write failed. Committed data before the first failing write:
 
   | values (`wal_keep_size` / `max_wal_size` / `min_wal_size`) | 1 GB | 5 GB |
   | --- | --- | --- |
   | before: 512 MB / 1 GB / 80 MB | 450 MB (`pg_wal` 480 MiB) | — |
   | a tenth: 0 / 96 MB / 80 MB | 800–810 MB | — |
-  | chosen: 0 / 64 MB / 48 MB (1 GB), 0 / 320 MB / 80 MB (5 GB) | 840–860 MB (table 832–852 MiB) | 4,600 MB (table 4,561 MiB) |
+  | w6/m735's: 0 / 64 MB / 48 MB (1 GB), 0 / 320 MB / 80 MB (5 GB) | 840–860 MB (table 832–852 MiB) | 4,600 MB (table 4,561 MiB) |
   | 0 / 512 MB / 80 MB | — | 4,400 MB |
 
   The 1 GB figures come from 10 MB transactions at 20 MB/s, except the old values' (50 MB transactions). The 5 GB figures come from unthrottled 50 MB transactions, so they stop at the last whole 50 MB. A sixteenth gains ~40 MB on a 1 GB database over a tenth.
+
+  **Render's 1 GB values (w6/200, 2026-12-01)** held 770 MB in each of 3 runs, with `pg_wal` at 129 MiB, where w6/m735's 64 MB / 48 MB held 820 MB in the same harness (10 MB transactions every 0.5 s, [render-artifacts/postgres-wal-settings.md](render-artifacts/postgres-wal-settings.md)). So a 1 GB database holds about 77% of its size in data, not w6/m735's ~85%. Whether a Render 1 GB database holds more is unread: its filesystem's size is not visible from outside, and filling one is a write ([w6/200](../.pm/w6/blocked/200.md)).
 
 - **A full filesystem still takes PostgreSQL down.** No WAL setting prevents it while WAL and data share one filesystem.
   - Once the data has taken the last block, the next process that needs a new WAL segment PANICs (`could not write to file "pg_wal/xlogtemp.N"`). That was an autovacuum worker or the checkpointer, because PostgreSQL recycles segments only up to `max_wal_size` and a busy checkpoint runs past it.
@@ -456,7 +458,7 @@ Render ([creating & connecting § Running out of storage](https://render.com/doc
 - **Reads.** REST `GET /v1/postgres/{id}`, GraphQL `database` and MCP `get_postgres` read `status: suspended`, `suspended: suspended`, `suspenders: ["admin"]`, `statusReasonCode: POSTGRES_STORAGE_FULL` and its `statusReason` (`pgView`). A billing suspender (an overdue invoice, an expired Free plan) outranks `admin`, since only billing refuses the resume. The dashboard's Info page opens with a notice in Render's steps, pointing at Resume Database and linking the Plan page's Storage control (a Free database's plan picker), and the Details card names the reason beside Suspended.
 - **Resume and the window.** A resume is allowed on every surface, as Render's Resume Database is. The operator starts a 30-minute window (`app.bex.co/storage-full-resumed`, `appv1alpha1.StorageFullResumeGrace`) once it sees the database running, whichever path resumed it. A database still full when the window ends is suspended again, and its owner can resume it again. A storage increase starts a new window, so a slow online grow suspends nothing, and the room it gives ends the record. An owner's own suspension carries no marker and reads `user`.
 - **Databases created before w6/m729** keep their whole-volume class (§ The filesystem is the storage size), so they are suspended only once their ~10 GB filesystem fills, not at their 1 or 5 GB size. An increase that stays below the volume adds no room, and such a database is suspended again once the window after the increase ends.
-- **WAL headroom.** The WAL follows the storage size ([§ WAL follows the storage size](#wal-follows-the-storage-size-w6m735)): 64–80 MB of a full 1 GB database, against 480 MB before (w6/m729 t005). A checkpoint or crash recovery that frees the space ends the run within the 5 minutes. A database whose data took the space stays full and is suspended. That includes one whose PostgreSQL PANICked when the last block went, which every local reproduction did, and whose instance manager then waits for a free 16 MB segment that only a storage increase gives it ([w6/199](../.pm/w6/blocked/199.md)). The 32 MiB threshold is two of those segments.
+- **WAL headroom.** The WAL follows the storage size ([§ WAL follows the storage size](#wal-follows-the-storage-size-w6m735)): 80–130 MB of a full 1 GB database, against 480 MB before (w6/m729 t005). A checkpoint or crash recovery that frees the space ends the run within the 5 minutes. A database whose data took the space stays full and is suspended. That includes one whose PostgreSQL PANICked when the last block went, which every local reproduction did, and whose instance manager then waits for a free 16 MB segment that only a storage increase gives it ([w6/199](../.pm/w6/blocked/199.md)). The 32 MiB threshold is two of those segments.
 - **No other signal.** No email, as Render's page mentions none. No events-feed or webhook entry: Render's webhook list names no datastore suspension ([render-artifacts/datastore-webhook-events.md](render-artifacts/datastore-webhook-events.md)).
 - **Cost.** With `BEX_PROM_URL` set, a running database without autoscaling is sampled, and so reconciled, every 5 minutes, and every minute once its filesystem is 80% full or while it has a full-storage record; an autoscaling database every minute, as before. Each sample is one Prometheus instant query. A database at 79% that a bulk load fills is therefore suspended at most about 10 minutes after it filled.
 

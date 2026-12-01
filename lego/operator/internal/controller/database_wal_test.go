@@ -43,17 +43,19 @@ func walMB(t *testing.T, value any) int64 {
 	return n
 }
 
-// TestWALFollowsTheStorageSize pins w6/m735's values. Below the 10 GB
-// read-replica floor a database keeps no WAL for streaming and runs a
-// sixteenth of its size as max_wal_size, so a 1 GB one is not half WAL
-// (w6/m729 t005 measured 480 MB of pg_wal beside 400 MB of data); from the
-// floor it runs what every database ran before.
+// TestWALFollowsTheStorageSize pins the values. Below the 10 GB
+// read-replica floor a database keeps no WAL for streaming, and a 1 GB one
+// runs what a 1 GB Render database runs (w6/200,
+// docs/render-artifacts/postgres-wal-settings.md), so it is not half WAL
+// (w6/m729 t005 measured 480 MB of pg_wal beside 400 MB of data); a 5 GB one
+// runs a sixteenth of its size (w6/m735); from the floor it runs what every
+// database ran before.
 func TestWALFollowsTheStorageSize(t *testing.T) {
 	for _, tc := range []struct {
 		storageGB      int32
 		keep, max, min string
 	}{
-		{1, "0", "64MB", "48MB"},
+		{1, "0", "128MB", "80MB"},
 		{5, "0", "320MB", "80MB"},
 		{10, "512MB", "1024MB", "80MB"},
 		{15, "512MB", "1024MB", "80MB"},
@@ -69,8 +71,9 @@ func TestWALFollowsTheStorageSize(t *testing.T) {
 
 // Every size CloudNativePG's admission accepts (min_wal_size below
 // max_wal_size, cluster_webhook.go validateWalSizeConfiguration at v1.30.1),
-// PostgreSQL's two-segment floor holds, and no size keeps more WAL than every
-// database did before (512 MB kept, 1 GB max, 80 MB min).
+// PostgreSQL's two-segment floor holds, no size runs less max_wal_size than
+// a 1 GB Render database, and none keeps more WAL than every database did
+// before (512 MB kept, 1 GB max, 80 MB min).
 func TestWALSizesAreAdmissibleAndNeverAboveTheOldDefaults(t *testing.T) {
 	sizes := []int32{0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 20, 100, 16384}
 	for _, gb := range sizes {
@@ -79,14 +82,17 @@ func TestWALSizesAreAdmissibleAndNeverAboveTheOldDefaults(t *testing.T) {
 		if minMB >= maxMB {
 			t.Errorf("%d GB: min_wal_size %d MB is not below max_wal_size %d MB; CloudNativePG refuses the Cluster", gb, minMB, maxMB)
 		}
-		if minMB < 2*walSegmentMB {
+		if minMB < 2*16 {
 			t.Errorf("%d GB: min_wal_size %d MB is below PostgreSQL's two segments", gb, minMB)
 		}
 		if keep > walKeepSizeMB || maxMB > walMaxSizeMB || minMB > walMinSizeMB {
 			t.Errorf("%d GB: %v keeps more WAL than before", gb, params)
 		}
-		if gb > 0 && gb < tiers.PostgresReadReplicaMinStorageGB && keep+maxMB > int64(gb)*1024/10 {
-			t.Errorf("%d GB: %d MB of WAL is more than a tenth of the storage", gb, keep+maxMB)
+		if maxMB < renderMaxWALSizeMB {
+			t.Errorf("%d GB: max_wal_size %d MB is below a 1 GB Render database's %d MB", gb, maxMB, renderMaxWALSizeMB)
+		}
+		if gb > 0 && gb < tiers.PostgresReadReplicaMinStorageGB && keep+maxMB > int64(gb)*1024/8 {
+			t.Errorf("%d GB: %d MB of WAL is more than an eighth of the storage", gb, keep+maxMB)
 		}
 	}
 }
