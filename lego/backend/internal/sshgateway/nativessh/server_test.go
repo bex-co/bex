@@ -26,6 +26,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -346,7 +347,7 @@ func TestGatewayExecPropagatesIdentityOutputExitAndAudit(t *testing.T) {
 	if string(output) != "inside-app\n" || resolver.Subject != "user-1" || resolver.Username != "srv-abcdeabcdeabcdeabcde-pod01" {
 		t.Fatalf("output/identity/target = %q %q %q", output, resolver.Subject, resolver.Username)
 	}
-	if len(executor.Command) != 3 || executor.Command[0] != "/bin/sh" || executor.Command[2] != "printf private-command" {
+	if !slices.Equal(executor.Command, userShellCommand("exec", "printf private-command")) {
 		t.Fatalf("exec command = %#v", executor.Command)
 	}
 	// The session ends when the client closes the transport (w6/096).
@@ -594,7 +595,7 @@ func TestGatewayRejectsUnsupportedRequestsBeforeExec(t *testing.T) {
 	if err != nil || string(output) != "inside-app\n" {
 		t.Fatalf("valid exec after rejected requests = %q, %v", output, err)
 	}
-	if len(executor.Command) != 3 || executor.Command[2] != "true" {
+	if !slices.Equal(executor.Command, userShellCommand("exec", "true")) {
 		t.Fatalf("executor received unexpected command: %#v", executor.Command)
 	}
 }

@@ -1,18 +1,18 @@
 # w4 · m734 — Native SSH runs the instance user's login shell, not a fixed `/bin/sh`, as Render's sshd does
 
-**Worker:** worker4 **Goal:** an SSH session into a service opens the running user's own login shell (bash on bex's Debian native images), with history and completion, and `ssh … '<command>'` runs the command in that shell, as on Render. **Status:** todo
+**Worker:** worker4 **Goal:** an SSH session into a service opens the running user's own login shell (bash on bex's Debian native images), with history and completion, and `ssh … '<command>'` runs the command in that shell, as on Render. **Status:** todo (t001, t002, t004–t007 done; t003's native-service check and t008 remain)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Resolve the running user's login shell inside the container, falling back to `/bin/sh` | 1h | — |
-| [t002](t002.md) | Start sessions as a login shell and run execs as `<shell> -c <command>` | 30m | t001 |
+| [t001](done/t001.md) | Resolve the running user's login shell inside the container, falling back to `/bin/sh` — **DONE** | 1h | — |
+| [t002](done/t002.md) | Start sessions as a login shell and run execs as `<shell> -c <command>` — **DONE** | 30m | t001 |
 | [t003](t003.md) | Live check on dev-4: a Debian native service opens bash, an image without bash opens sh | 40m | t002 |
-| [t004](t004.md) | Amend ADR035 and the ADR018 SSH row | 20m | t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t004](done/t004.md) | Amend ADR035 and the ADR018 SSH row — **DONE** | 20m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 Total: **8 tasks, about 3h45m**.

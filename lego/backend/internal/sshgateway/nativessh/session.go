@@ -123,7 +123,15 @@ func serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh
 					continue
 				}
 				_ = request.Reply(true, nil)
-				return run([]string{"/bin/sh"}, tty, initial)
+				mode := "shell"
+				if tty {
+					mode = "login"
+				}
+				command := userShellCommand(mode)
+				if target.Sandbox {
+					command = []string{"/bin/sh"}
+				}
+				return run(command, tty, initial)
 			case "exec":
 				var payload execRequest
 				if err := ssh.Unmarshal(request.Payload, &payload); err != nil || strings.TrimSpace(payload.Command) == "" {
@@ -135,7 +143,11 @@ func serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh
 					continue
 				}
 				_ = request.Reply(true, nil)
-				return run([]string{"/bin/sh", "-lc", payload.Command}, tty, initial)
+				command := userShellCommand("exec", payload.Command)
+				if target.Sandbox {
+					command = []string{"/bin/sh", "-lc", payload.Command}
+				}
+				return run(command, tty, initial)
 			case "subsystem":
 				// The ONLY honored subsystem, and only for an agent-session sandbox
 				// target (ADR054 D4): the fixed sftp-server binary, so Zed can upload
