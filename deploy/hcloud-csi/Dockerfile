@@ -20,6 +20,6 @@ LABEL org.opencontainers.image.source="https://github.com/bex-co/bex" \
 FROM runtime AS kernel-test
 RUN apk add --no-cache util-linux
 COPY --from=builder /out/bounded-ext4.test /bounded-ext4.test
-ENTRYPOINT ["/bounded-ext4.test", "-test.run=^TestBoundedExt4Kernel$", "-test.v"]
+ENTRYPOINT ["/bounded-ext4.test", "-test.run=^TestBoundedExt4Kernel", "-test.v"]
 
 FROM runtime AS final

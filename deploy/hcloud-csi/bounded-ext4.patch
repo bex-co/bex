@@ -435,10 +435,10 @@ index 5ff22ae..ef3a096 100644
  		Server:      toDomainServer(hcloudVolume.Server),
 diff --git a/internal/volumes/bounded.go b/internal/volumes/bounded.go
 new file mode 100644
-index 0000000..fdefcc8
+index 0000000..16697b1
 --- /dev/null
 +++ b/internal/volumes/bounded.go
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,125 @@
 +package volumes
 +
 +import (
@@ -462,57 +462,88 @@ index 0000000..fdefcc8
 +// boundedExt4 works on the unlocked device selected by the trusted CSI node.
 +// It never shrinks or reformats an existing filesystem. Empty-device formatting
 +// is allowed only when Publish initialized LUKS in that call, never by
-+// expansion or a read-only mount.
++// expansion or a read-only mount. Its device must be mounted whenever it may
++// grow (growBoundedExt4), so Publish prepares before its mount and grows after.
 +func boundedExt4(ctx context.Context, executor exec.Interface, device string, bytes int64, allowFormat, readonly bool) error {
-+	if err := ValidateFilesystemBytes(bytes); err != nil {
++	target, err := prepareBoundedExt4(ctx, executor, device, bytes, allowFormat, readonly)
++	if err != nil || target == 0 {
 +		return err
++	}
++	return growBoundedExt4(ctx, executor, device, target)
++}
++
++// prepareBoundedExt4 formats a fresh device and refuses a shrink. It returns
++// the size the filesystem still has to grow to, or 0 when there is nothing to
++// grow (already at its bound, freshly formatted, or read-only).
++func prepareBoundedExt4(ctx context.Context, executor exec.Interface, device string, bytes int64, allowFormat, readonly bool) (uint64, error) {
++	if err := ValidateFilesystemBytes(bytes); err != nil {
++		return 0, err
 +	}
 +	physical, err := blockDeviceBytes(device)
 +	if err != nil {
-+		return err
++		return 0, err
 +	}
 +	// LUKS consumes a header inside the provider volume. Its mapping can be a
 +	// little smaller than the logical request once the request reaches the floor.
 +	if uint64(bytes) > physical && uint64(bytes)-physical > 16<<20 {
-+		return fmt.Errorf("logical capacity exceeds unlocked block device beyond LUKS header overhead")
++		return 0, fmt.Errorf("logical capacity exceeds unlocked block device beyond LUKS header overhead")
 +	}
 +	target := min(uint64(bytes), physical) / 4096 * 4096
 +	if target == 0 {
-+		return fmt.Errorf("empty block device")
++		return 0, fmt.Errorf("empty block device")
 +	}
 +	output, inspectErr := executor.CommandContext(ctx, "blkid", "-p", "-s", "TYPE", "-o", "value", device).CombinedOutput()
 +	if inspectErr != nil {
 +		exit, ok := inspectErr.(exec.ExitError)
 +		if !ok || exit.ExitStatus() != 2 || len(output) != 0 || !allowFormat || readonly {
-+			return fmt.Errorf("refuse to format uninspectable or non-writable block device: %w", inspectErr)
++			return 0, fmt.Errorf("refuse to format uninspectable or non-writable block device: %w", inspectErr)
 +		}
-+		_, err = executor.CommandContext(ctx, "mkfs.ext4", "-F", "-m0", "-b4096", device, strconv.FormatUint(target/4096, 10)).CombinedOutput()
-+		return err
++		if output, err = executor.CommandContext(ctx, "mkfs.ext4", "-F", "-m0", "-b4096", device, strconv.FormatUint(target/4096, 10)).CombinedOutput(); err != nil {
++			return 0, fmt.Errorf("mkfs.ext4 %s: %w: %s", device, err, strings.TrimSpace(string(output)))
++		}
++		return 0, nil
 +	}
 +	if strings.TrimSpace(string(output)) != "ext4" {
-+		return fmt.Errorf("bounded filesystem requires ext4, found %q", output)
++		return 0, fmt.Errorf("bounded filesystem requires ext4, found %q", output)
 +	}
++	super, err := readSuperblock(device)
++	if err != nil {
++		return 0, err
++	}
++	current, err := ext4Bytes(super)
++	if err != nil {
++		return 0, err
++	}
++	if current > target {
++		return 0, fmt.Errorf("refuse filesystem shrink: current=%d target=%d; offline migration required", current, target)
++	}
++	if current == target || readonly {
++		return 0, nil
++	}
++	return target, nil
++}
++
++// growBoundedExt4 grows a mounted filesystem online, to exactly target bytes.
++// Offline, resize2fs refuses every filesystem mounted since its last full check
++// ("Please run 'e2fsck -f' first"), which is every volume that has served.
++func growBoundedExt4(ctx context.Context, executor exec.Interface, device string, target uint64) error {
++	if output, err := executor.CommandContext(ctx, "resize2fs", device, strconv.FormatUint(target/1024, 10)+"K").CombinedOutput(); err != nil {
++		return fmt.Errorf("resize2fs %s to %d bytes: %w: %s", device, target, err, strings.TrimSpace(string(output)))
++	}
++	return nil
++}
++
++func readSuperblock(device string) ([]byte, error) {
 +	f, err := os.Open(device)
 +	if err != nil {
-+		return err
++		return nil, err
 +	}
 +	defer f.Close()
 +	super := make([]byte, 1024)
 +	if _, err = f.ReadAt(super, 1024); err != nil {
-+		return err
++		return nil, err
 +	}
-+	current, err := ext4Bytes(super)
-+	if err != nil {
-+		return err
-+	}
-+	if current > target {
-+		return fmt.Errorf("refuse filesystem shrink: current=%d target=%d; offline migration required", current, target)
-+	}
-+	if current == target || readonly {
-+		return nil
-+	}
-+	_, err = executor.CommandContext(ctx, "resize2fs", device, strconv.FormatUint(target/1024, 10)+"K").CombinedOutput()
-+	return err
++	return super, nil
 +}
 +
 +func ext4Bytes(super []byte) (uint64, error) {
@@ -535,10 +566,10 @@ index 0000000..fdefcc8
 +}
 diff --git a/internal/volumes/bounded_kernel_test.go b/internal/volumes/bounded_kernel_test.go
 new file mode 100644
-index 0000000..715f6c8
+index 0000000..8d021e5
 --- /dev/null
 +++ b/internal/volumes/bounded_kernel_test.go
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,313 @@
 +//go:build linux
 +
 +package volumes
@@ -548,14 +579,18 @@ index 0000000..715f6c8
 +	"context"
 +	"crypto/rand"
 +	"crypto/sha256"
++	"encoding/binary"
 +	"errors"
++	mount "k8s.io/mount-utils"
 +	"k8s.io/utils/exec"
++	"log/slog"
 +	"os"
 +	osexec "os/exec"
 +	"path/filepath"
 +	"strings"
 +	"syscall"
 +	"testing"
++	"time"
 +)
 +
 +// This deliberately uses a disposable local loop device, never a provider volume.
@@ -708,6 +743,146 @@ index 0000000..715f6c8
 +	}
 +	t.Log("whole-device resize control detected; no automatic shrink/reformat attempted")
 +}
++
++// A bound raised while the volume is unpublished (a suspended database or
++// service, w6/204) is applied by the next Publish. The filesystem has served
++// since its last full check, which is when an offline resize2fs refuses it.
++func TestBoundedExt4KernelGrowWhileUnpublished(t *testing.T) {
++	if os.Getenv("BEX_CSI_KERNEL_TEST") != "1" {
++		t.Skip("privileged disposable-container test")
++	}
++	if _, err := os.Stat("/.dockerenv"); err != nil {
++		t.Fatal("kernel test requires its disposable Docker container")
++	}
++	ctx := context.Background()
++	dir := t.TempDir()
++	image := filepath.Join(dir, "disk.img")
++	f, err := os.Create(image)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = f.Truncate(10 << 30); err != nil {
++		t.Fatal(err)
++	}
++	f.Close()
++	out, err := osexec.Command("losetup", "--find", "--show", image).CombinedOutput()
++	if err != nil {
++		t.Fatalf("losetup: %v: %s", err, out)
++	}
++	loop := strings.TrimSpace(string(out))
++	device := GenerateLUKSDevicePath(GenerateLUKSDeviceName(loop))
++	target := filepath.Join(dir, "target")
++	service := NewLinuxMountService(slog.New(slog.NewTextHandler(os.Stderr, nil)))
++	t.Cleanup(func() {
++		// A failed Publish can leave the mapping open with nothing mounted.
++		if err := mount.CleanupMountPoint(target, service.mounter, true); err != nil {
++			t.Errorf("cleanup unmount: %v", err)
++		}
++		if err := service.cryptSetup.Close(ctx, GenerateLUKSDeviceName(loop)); err != nil {
++			t.Errorf("cleanup mapping: %v", err)
++		}
++		if out, err := osexec.Command("losetup", "-d", loop).CombinedOutput(); err != nil {
++			t.Errorf("cleanup loop: %v %s", err, out)
++		}
++	})
++	tryPublish := func(bytes int64) error {
++		return service.Publish(ctx, target, loop, MountOpts{FSType: "ext4", EncryptionPassphrase: "disposable-kernel-test-only", FilesystemBytes: bytes})
++	}
++	publish := func(bytes int64) {
++		t.Helper()
++		if err := tryPublish(bytes); err != nil {
++			t.Fatalf("publish at %d bytes: %v", bytes, err)
++		}
++	}
++	unpublish := func() {
++		t.Helper()
++		if err := service.Unpublish(ctx, target); err != nil {
++			t.Fatalf("unpublish: %v", err)
++		}
++	}
++	superblock := func() []byte {
++		t.Helper()
++		super, err := readSuperblock(device)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return super
++	}
++	capacity := func() uint64 {
++		t.Helper()
++		got, err := ext4Bytes(superblock())
++		if err != nil {
++			t.Fatal(err)
++		}
++		return got
++	}
++	sentinel := []byte("bounded-filesystem-grown-while-unpublished\n")
++	sentinelPath := filepath.Join(target, "sentinel")
++	check := func() {
++		t.Helper()
++		got, e := os.ReadFile(sentinelPath)
++		if e != nil || sha256.Sum256(got) != sha256.Sum256(sentinel) {
++			t.Fatalf("data changed: %v", e)
++		}
++	}
++
++	publish(1 << 30)
++	if err = os.WriteFile(sentinelPath, sentinel, 0600); err != nil {
++		t.Fatal(err)
++	}
++	unpublish()
++	// mkfs and the first mount can share a second. Serve again a second later so
++	// the last mount is strictly newer than the last full check, as on any
++	// volume that has served.
++	time.Sleep(1100 * time.Millisecond)
++	publish(1 << 30)
++	super := superblock()
++	if mtime, lastcheck := binary.LittleEndian.Uint32(super[44:]), binary.LittleEndian.Uint32(super[64:]); mtime <= lastcheck {
++		t.Fatalf("fixture not served since its last check: mtime=%d lastcheck=%d", mtime, lastcheck)
++	}
++	check()
++	unpublish()
++
++	// A failed online grow leaves nothing mounted, so the retry grows instead
++	// of returning early on a mounted target at the old size.
++	service.mounter.Exec = failingResize{exec.New()}
++	if err = tryPublish(5 << 30); err == nil || !strings.Contains(err.Error(), "simulated resize failure") {
++		t.Fatalf("failed grow error=%v", err)
++	}
++	if mounted, e := service.mounter.IsMountPoint(target); e != nil || mounted {
++		t.Fatalf("failed grow left the target mounted=%v: %v", mounted, e)
++	}
++	service.mounter.Exec = exec.New()
++	publish(5 << 30)
++	if got := capacity(); got != 5<<30 {
++		t.Fatalf("published at %d bytes, want %d", got, int64(5<<30))
++	}
++	var st syscall.Statfs_t
++	if err = syscall.Statfs(target, &st); err != nil {
++		t.Fatal(err)
++	}
++	if usable := st.Blocks * uint64(st.Bsize); usable < 4<<30 {
++		t.Fatalf("mounted filesystem holds %d bytes after a 5GiB publish", usable)
++	}
++	check()
++	unpublish()
++	publish(5 << 30)
++	if got := capacity(); got != 5<<30 {
++		t.Fatalf("republished at %d bytes, want %d", got, int64(5<<30))
++	}
++	check()
++	t.Log("bound raised while unpublished: published at 5GiB online with data intact, then republished unchanged")
++}
++
++// failingResize runs every command for real except resize2fs, which fails.
++type failingResize struct{ exec.Interface }
++
++func (f failingResize) CommandContext(ctx context.Context, name string, args ...string) exec.Cmd {
++	if name == "resize2fs" {
++		return f.Interface.CommandContext(ctx, "sh", "-c", "echo simulated resize failure >&2; exit 1")
++	}
++	return f.Interface.CommandContext(ctx, name, args...)
++}
 diff --git a/internal/volumes/bounded_linux.go b/internal/volumes/bounded_linux.go
 new file mode 100644
 index 0000000..5ad43f8
@@ -745,10 +920,10 @@ index 0000000..5ad43f8
 +}
 diff --git a/internal/volumes/bounded_mount_test.go b/internal/volumes/bounded_mount_test.go
 new file mode 100644
-index 0000000..9a78190
+index 0000000..2c16c17
 --- /dev/null
 +++ b/internal/volumes/bounded_mount_test.go
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,140 @@
 +package volumes
 +
 +import (
@@ -810,6 +985,18 @@ index 0000000..9a78190
 +				t.Fatalf("fsck calls=%d", executor.CommandCalls)
 +			}
 +		})
++	}
++}
++
++func TestBoundedGrowErrorNamesItsCause(t *testing.T) {
++	refusal := "Please run 'e2fsck -f /dev/owned-test' first."
++	executor := &testingexec.FakeExec{CommandScript: []testingexec.FakeCommandAction{boundedTestCommand(t, "resize2fs", []string{"/dev/owned-test", "5242880K"}, refusal, utilexec.CodeExitError{Err: errors.New("simulated command exit"), Code: 1})}}
++	err := growBoundedExt4(context.Background(), executor, "/dev/owned-test", 5<<30)
++	if err == nil || !strings.Contains(err.Error(), refusal) {
++		t.Fatalf("grow error lost resize2fs output: %v", err)
++	}
++	if executor.CommandCalls != 1 {
++		t.Fatalf("resize2fs calls=%d", executor.CommandCalls)
 +	}
 +}
 +
@@ -1265,7 +1452,7 @@ index 0000000..71c0ddd
 +	}
 +}
 diff --git a/internal/volumes/mount.go b/internal/volumes/mount.go
-index f773b6b..f93ec12 100644
+index f773b6b..cd92a9a 100644
 --- a/internal/volumes/mount.go
 +++ b/internal/volumes/mount.go
 @@ -7,6 +7,7 @@ import (
@@ -1320,7 +1507,7 @@ index f773b6b..f93ec12 100644
  		"mount-options", strings.Join(mountOptions, ", "),
  		"encrypted", opts.EncryptionPassphrase != "",
  	)
-@@ -160,9 +168,49 @@ func (s *LinuxMountService) Publish(ctx context.Context, targetPath string, devi
+@@ -160,9 +168,63 @@ func (s *LinuxMountService) Publish(ctx context.Context, targetPath string, devi
  		formatOptions = append(formatOptions, "-c", fmt.Sprintf("options=%s", XFSDefaultConfigPath))
  	}
  
@@ -1328,7 +1515,8 @@ index f773b6b..f93ec12 100644
 +		if opts.FSType != "ext4" || len(formatOptions) != 0 {
 +			return fmt.Errorf("bounded ext4 refuses other filesystems and custom format options")
 +		}
-+		if err := boundedExt4(ctx, s.mounter.Exec, devicePath, opts.FilesystemBytes, freshLUKS, readOnly); err != nil {
++		growTo, err := prepareBoundedExt4(ctx, s.mounter.Exec, devicePath, opts.FilesystemBytes, freshLUKS, readOnly)
++		if err != nil {
 +			return err
 +		}
 +		if !freshLUKS && !readOnly {
@@ -1339,6 +1527,19 @@ index f773b6b..f93ec12 100644
 +		mountOptions = append(mountOptions, "defaults")
 +		if err := s.mounter.MountSensitive(devicePath, targetPath, opts.FSType, mountOptions, opts.Additional); err != nil {
 +			return mount.NewMountError(mount.UnknownMountError, "%s", err.Error())
++		}
++		if growTo == 0 {
++			return nil
++		}
++		// A bound raised while the volume was unpublished (a suspended database
++		// or service) grows here, online, as NodeExpandVolume grows a published
++		// one. Unmount on failure: a retried Publish of a mounted target returns
++		// early and would serve the old size.
++		if err := growBoundedExt4(ctx, s.mounter.Exec, devicePath, growTo); err != nil {
++			if unmountErr := s.mounter.Unmount(targetPath); unmountErr != nil {
++				return fmt.Errorf("%w; unmount after the failed grow: %v", err, unmountErr)
++			}
++			return err
 +		}
 +		return nil
 +	}
