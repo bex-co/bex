@@ -80,12 +80,18 @@ type restoreProgress struct {
 // a failed recovery never turns available by itself, even if CNPG later
 // gets a pod running.
 func (r *DatabaseReconciler) recoveryRestore(ctx context.Context, db *appv1alpha1.Database, cluster *unstructured.Unstructured, state cnpgClusterState) restoreProgress {
-	if db.Spec.Recovery == nil || db.Status.Provisioned || state.ready > 0 {
+	if db.Spec.Recovery == nil || db.Status.Provisioned {
 		return restoreProgress{}
 	}
+	// A recorded failure is kept until the database is deleted (ADR009
+	// § Recovery statuses): it outranks even a cluster that later reports
+	// ready instances, so a failed recovery never turns available by itself.
 	if ready := meta.FindStatusCondition(db.Status.Conditions, appv1alpha1.ConditionReady); ready != nil &&
 		ready.Reason == appv1alpha1.ReasonRecoveryFailed {
 		return restoreProgress{state: restoreFailed, message: ready.Message}
+	}
+	if state.ready > 0 {
+		return restoreProgress{}
 	}
 	running := restoreProgress{state: restoreRunning, message: "restoring the backup of " + db.Spec.Recovery.SourceDatabase, requeue: 10 * time.Second}
 	labels := client.MatchingLabels{cnpgClusterLabel: db.Name, cnpgJobRoleLabel: cnpgJobRoleFullRecovery}
