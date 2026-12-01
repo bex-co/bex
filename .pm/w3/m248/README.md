@@ -1,12 +1,12 @@
 # w3 · m248 — Git webhooks are acknowledged within GitHub's 10 s and redeploy out of band
 
-**Worker:** worker3 **Goal:** every push webhook gets a `2xx` within GitHub's 10 s budget while the redeploys it triggers still happen exactly once; no delivery hangs for minutes or ends `502` on a rollout **Status:** blocked — t001 instrumentation live; waiting for the next slow-delivery episode to name the step (slowness is episodic: e.g. 10-29 14:00–17:59Z, none since)
+**Worker:** worker3 **Goal:** every push webhook gets a `2xx` within GitHub's 10 s budget while the redeploys it triggers still happen exactly once; no delivery hangs for minutes or ends `502` on a rollout **Status:** todo — gate cleared 2026-12-01 (a `slow delivery` line names `candidates`); t001 done, t002 next
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | Time every step of the webhook path and find what waits up to an hour | 1h | — |
+| t001 | Time every step of the webhook path and find what waits up to an hour — **DONE** | 1h | — |
 | t002 | Acknowledge after claiming and persisting the delivery; redeploy from a worker | 2h | t001 |
 | t003 | Production check: delivery durations and outcomes after the rollout | 20m | t002 |
 | t004 | Simplify | 15m | t002 |
@@ -49,3 +49,23 @@ Why: GitHub gives up on a webhook delivery after 10 s, yet the edge logs show `P
 - **The slowness is episodic, not routine.** Edge logs per hour (Loki, `/v1/webhooks/git`): 10-29 00:00–13:59 and 18:00–23:59 and all of 10-30 to 19:59 — every delivery ≤ 1.1 s (≈ 2 300 deliveries); **10-29 14:00–17:59: 7 deliveries over 5 s** (10.2–30.3 s, and the two ~3 600 s ones that ended 502). Earlier windows recorded in `w3/done/046.md` (10-28 04:00–10:00) fit the same pattern. The "5–19 s routinely" in 046 came from reading only the bad windows.
 - Instrumentation (`c8b90f83c`, `slow delivery … steps=[…]`) is in production since the 2026-10-30 18:07Z deploy; no slow delivery has occurred since, so no step is named yet.
 - **Gate:** the next slow episode. When `slow delivery` lines appear (Loki `{namespace="bex-system", container="api"} |= "slow delivery"`), name the step (t001) and choose the fix: a targeted fix of that step and/or the asynchronous acknowledgement (t002). No user decision needed — a worker re-checks the logs.
+
+## Unblock (2026-12-01, loopx w3): the gate cleared, `candidates` is the step
+
+- **Source:** verified evidence. Production Loki was read on 2026-12-01 (read-only, via `scripts/fetch-app-kubeconfig.sh`). No user decision was needed, as the gate said.
+- **Window covered:** Loki keeps 720 h. The oldest retained `bex-system` line is from 2026-11-01T01:16Z, so the window read is 2026-11-01T02:07Z to 2026-12-01T03:12Z. The stretch from 2026-10-30T20:00Z to 11-01T02:07Z aged out before anyone read it.
+- **`slow delivery` lines** (`{namespace="bex-system", container="api"} |= "slow delivery"`, any container, case-insensitive): exactly **one**, at 2026-11-14T03:32:40Z: `total=6.717s ctxErr=<nil> steps=[scopes=2ms candidates=6.711s blueprintTargets=3ms]`. The edge recorded the same delivery as 6.733 s, `200`.
+- **Edge** (Traefik `type=request`, `RequestPath="/v1/webhooks/git"`, same window): 57,876 deliveries (57,869 `200`, 4 `401`, 3 `502`). 16 took over 5 s or ended in 5xx:
+  - 12 at 5.2–19.3 s, all `200`. Four were over 10 s: 11.0 s, 11.0 s, 14.1 s and 19.3 s.
+  - Two `502` at 59.7 s and 60.0 s (2026-11-26 14:24Z).
+  - One `502` at 3,600 s (2026-11-04).
+- **Step named (t001): `candidates`.** It is an uncached, cluster-wide `List` of every App CR, read straight from kube-apiserver (`repoCandidates`, `internal/apps/webhook.go`). bex-api's client is `client.NewWithWatch`, with no informer cache. Every push runs the list once per scope, and `serveCheckSuite` (`internal/apps/checks_pass.go`) runs the same list on every completed check suite.
+  - The two 11-26 `502`s are that list waiting out kube-apiserver's 60 s request timeout during an apiserver brownout. At 14:24:27.529 bex-api logged `internal error: the server was unable to return a response in the time allotted … (get apps.app.bex.co)`. That is the instant the 60.015 s delivery ended. Every other bex-api loop logged the same apiserver timeouts from 14:23 to 14:25.
+  - No `slow delivery` line came with those `502`s, because only push deliveries are traced. They were non-push deliveries, most likely `check_suite`. The other untraced slow deliveries were non-push events too. The `check_suite` feedback path also reads GitHub inside the request: at 11-21 12:06Z a 5.2 s delivery ended as bex-api logged `agent-session CI feedback: read the checks of …: github: list check runs`.
+  - Pushes lost: an `internal error` on the candidates list answers 5xx and does nothing. GitHub does not redeliver a failed delivery by itself, so whatever that delivery should have deployed never deployed.
+- **The 3,600 s `502` is not webhook work.** It carried no `GitHub-Hookshot` user agent. Six browser `POST /graphql` requests also ended as `502` at 3,600 s in the same window (11-05, three on 11-17, 11-20 and 11-23). The cut happens between the edge and bex-api, outside any handler step, and needs its own item.
+- **Fix chosen: t002, the asynchronous acknowledgement, for every delivery that does work.** That covers push, delete, completed check suite, PR feedback and pull_request. A targeted fix of `candidates` alone cannot meet the definition of done:
+  - The slow steps are external reads (kube-apiserver, GitHub). No bound inside the request keeps them under 10 s and still does the work.
+  - In a brownout the synchronous design loses the delivery for good.
+
+  So the handler keeps its fast refusals (signature, shape, multitenant manual key), stores the verified delivery durably and answers `202`. A worker then runs today's processing with the existing per-scope replay claims, and retries 5xx outcomes with backoff after the brownout.
