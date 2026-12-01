@@ -303,6 +303,27 @@ const ruMetrics: Record<string, TranslationEntry> = {
     message: "Метрики приложения",
     description: "Application metrics card title",
   },
+  "metrics.freeUpgradeNotice": {
+    message:
+      "Перейдите на любой платный тариф вычислений, чтобы видеть {link}, например использование памяти и CPU.",
+    description:
+      "Banner on a Free service's greyed Application Metrics card (Render's words, w4/m728); {link} is a link whose text is metrics.freeUpgradeNoticeLink, to bex's metrics docs",
+  },
+  "metrics.freeUpgradeNoticeLink": {
+    message: "метрики приложения",
+    description:
+      "Link text inside metrics.freeUpgradeNotice, opening bex's metrics docs (Render's words, w4/m728)",
+  },
+  "metrics.freeUpgradeAction": {
+    message: "Повысить тариф",
+    description:
+      "Button on a Free service's Application Metrics banner that opens its Compute page (Render's words, w4/m728)",
+  },
+  "metrics.freeUpgradeBadge": {
+    message: "Платный",
+    description:
+      "Badge on a Free service's Application Metrics banner: the metrics need a paid compute plan (Render's PAID badge, w4/m728)",
+  },
   "metrics.limitLink": {
     message: "Лимит",
     description:

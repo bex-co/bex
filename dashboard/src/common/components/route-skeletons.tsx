@@ -249,6 +249,7 @@ import {
   CHART_FRAME_STYLE,
   PROJECT_LEGEND_ROW_CLASS,
 } from "@/features/metrics/components/chart-layout";
+import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
 import {
   ComputePlanPickerSkeleton,
   ComputePlanSectionSkeleton,
@@ -3621,11 +3622,11 @@ function ApplicationMetricsCardSkeleton({
 }
 
 /**
- * NetworkMetricsCard's frame (w3/124): its title and subtitle, and for a type
- * that serves public requests the Status Code, Host and Path filters, Total
+ * NetworkMetricsCard's frame (w3/124): its title, and for a type that serves
+ * public requests the subtitle, the Status Code, Host and Path filters, Total
  * Requests (its count and Group by) and Response Times (its Percentile).
  * Every type has Outbound Bandwidth and the month-to-date line under it
- * (w4/613, w3/103).
+ * (w4/613, w3/103, w4/m728).
  */
 function NetworkMetricsCardSkeleton({
   servesRequests,
@@ -3638,9 +3639,11 @@ function NetworkMetricsCardSkeleton({
       <CardHeader className="flex-row items-start justify-between gap-2">
         <div className="space-y-1.5">
           <Skeleton className="h-4 w-32" />
-          <CardDescription className="relative">
-            <ReservedText>{t("metrics.networkDescription")}</ReservedText>
-          </CardDescription>
+          {servesRequests ? (
+            <CardDescription className="relative">
+              <ReservedText>{t("metrics.networkDescription")}</ReservedText>
+            </CardDescription>
+          ) : null}
         </div>
         {servesRequests ? (
           // The two selects share a phone's line and the path field takes the
@@ -3702,6 +3705,7 @@ export function ServiceMetricsSkeleton({
   servesRequests = true,
   cronJob = false,
   runsInstances = true,
+  freeServiceId,
 }: {
   staticSite?: boolean;
   /** False for a worker, cron job or private service: its Network card is
@@ -3713,6 +3717,10 @@ export function ServiceMetricsSkeleton({
   /** False while the service is suspended or asleep: its Application card
    *  has no instance filter (w3/124). */
   runsInstances?: boolean;
+  /** A Free service's id (w4/m728): its page is Outbound Bandwidth alone and
+   *  then the greyed Application Metrics card, which needs no data, so the
+   *  frame draws it as it is. */
+  freeServiceId?: string;
 }) {
   return (
     <PendingFrame
@@ -3736,16 +3744,23 @@ export function ServiceMetricsSkeleton({
           <Skeleton className="ml-auto h-8 w-[38px] max-lg:size-11 pointer-coarse:size-11" />
         </Region>
       )}
-      {!staticSite && !cronJob ? (
+      {!staticSite && !cronJob && !freeServiceId ? (
         <Region name="application-metrics">
           <ApplicationMetricsCardSkeleton instanceFilter={runsInstances} />
         </Region>
       ) : null}
       <Region name="network-metrics">
         <NetworkMetricsCardSkeleton
-          servesRequests={servesRequests && !cronJob}
+          servesRequests={servesRequests && !cronJob && !freeServiceId}
         />
       </Region>
+      {freeServiceId ? (
+        // Inert, as every ready control a frame draws: its links wait for
+        // the page.
+        <Region name="free-application-metrics" inert>
+          <FreeApplicationMetricsCard serviceId={freeServiceId} />
+        </Region>
+      ) : null}
     </PendingFrame>
   );
 }
@@ -4804,6 +4819,7 @@ export function ServiceRouteContentSkeleton({
   serviceType = null,
   runsInstances = null,
   shellAccess = null,
+  freeServiceId,
   deploys,
   events,
 }: {
@@ -4815,6 +4831,9 @@ export function ServiceRouteContentSkeleton({
   runsInstances?: boolean | null;
   /** What its Shell page draws, when known (cache, w3/124). */
   shellAccess?: ShellAccess | null;
+  /** The service's id when the cache says its Metrics page is the Free one,
+   *  with the greyed Application Metrics card (w4/m728). */
+  freeServiceId?: string;
   /** The deploy history's own pending state, drawn from the cached service
    *  (its auto-deploy-off banner, w3/064), so this frame and the route's
    *  skeleton that replaces it match. */
@@ -4862,6 +4881,7 @@ export function ServiceRouteContentSkeleton({
           servesRequests={serviceType == null || publiclyRoutable(serviceType)}
           cronJob={serviceType != null && isCronType(serviceType)}
           runsInstances={runsInstances ?? true}
+          freeServiceId={freeServiceId}
         />
       );
     case "compute":

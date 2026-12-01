@@ -47,6 +47,8 @@ vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedServiceShellAccess: () => null,
   // The cached read the frame's spin-down notice follows (w4/m727).
   useCachedFreeSpinDown: () => serverState.service?.plan === "free",
+  // And the one the Metrics frame's Free card follows (w4/m728).
+  useCachedFreeMetricsCard: () => serverState.service?.plan === "free",
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
@@ -654,6 +656,44 @@ describe("service-detail layout routing", () => {
         );
       } else {
         expect(notice).toBeNull();
+      }
+
+      await act(async () => {
+        resolveLoader({});
+      });
+    },
+  );
+
+  // w4/m728: the frame on Metrics draws the Free card under Outbound
+  // Bandwidth where the ready page does, and a paid service's frame keeps its
+  // Application card.
+  it.each([
+    ["free", "free-application-metrics", "application-metrics"],
+    ["starter", "application-metrics", "free-application-metrics"],
+  ])(
+    "the pending frame on Metrics follows the cached plan (%s)",
+    async (plan, present, absent) => {
+      probeMounts.length = 0;
+      serverState.service = svc({ plan });
+      const { resolveLoader } = renderPendingAt("/services/app/metrics");
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(probeMounts).toEqual([]);
+      const frame = document.querySelector(
+        '[data-skeleton-region="active-tab"] [data-route-skeleton="service-metrics"]',
+      );
+      expect(
+        frame?.querySelector(`[data-skeleton-region="${present}"]`),
+      ).not.toBeNull();
+      expect(
+        frame?.querySelector(`[data-skeleton-region="${absent}"]`),
+      ).toBeNull();
+      if (plan === "free") {
+        expect(
+          frame?.querySelector('a[href="/services/app/compute"]'),
+        ).toHaveTextContent("Upgrade");
       }
 
       await act(async () => {

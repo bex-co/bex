@@ -241,6 +241,27 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "애플리케이션 메트릭",
     description: "Application metrics card title",
   },
+  "metrics.freeUpgradeNotice": {
+    message:
+      "유료 컴퓨팅 플랜으로 업그레이드하면 메모리 및 CPU 사용량 같은 {link}을 볼 수 있습니다.",
+    description:
+      "Banner on a Free service's greyed Application Metrics card (Render's words, w4/m728); {link} is a link whose text is metrics.freeUpgradeNoticeLink, to bex's metrics docs",
+  },
+  "metrics.freeUpgradeNoticeLink": {
+    message: "애플리케이션 메트릭",
+    description:
+      "Link text inside metrics.freeUpgradeNotice, opening bex's metrics docs (Render's words, w4/m728)",
+  },
+  "metrics.freeUpgradeAction": {
+    message: "업그레이드",
+    description:
+      "Button on a Free service's Application Metrics banner that opens its Compute page (Render's words, w4/m728)",
+  },
+  "metrics.freeUpgradeBadge": {
+    message: "유료",
+    description:
+      "Badge on a Free service's Application Metrics banner: the metrics need a paid compute plan (Render's PAID badge, w4/m728)",
+  },
   "metrics.limitLink": {
     message: "한도",
     description:

@@ -13,6 +13,7 @@ import {
   type ShellAccess,
 } from "@/features/services/lib/ssh-remedy";
 import { showsFreeSpinDownNotice } from "@/features/services/lib/idle-timeout";
+import { showsFreeMetricsCard } from "@/features/metrics/lib/free-plan";
 
 /**
  * The service as already held in Apollo's cache — its own `server(id)` read,
@@ -88,6 +89,19 @@ export function useCachedFreeSpinDown(serviceId: string): boolean {
           suspended: isSuspended(service.suspended ?? null),
         }
       : null,
+  );
+}
+
+/**
+ * Whether the service's Metrics page is Render's Free one, from the cache
+ * (w4/m728): its own read or the services list names its type and plan.
+ * False while neither has, so the frame never draws a card its page may not
+ * have.
+ */
+export function useCachedFreeMetricsCard(serviceId: string): boolean {
+  const service = useCachedService(serviceId);
+  return showsFreeMetricsCard(
+    service?.type ? { type: service.type, plan: service.plan } : null,
   );
 }
 

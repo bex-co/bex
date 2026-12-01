@@ -784,11 +784,12 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     ].filter((el) => (el as HTMLElement).style.aspectRatio !== "");
     expect(plots).toHaveLength(1);
     expect(plots[0].previousElementSibling).toHaveClass("h-6");
-    // Title and subtitle, the section's title, its plot and the month-to-date
-    // line: no filters.
+    // The title, the section's title, its plot and the month-to-date line:
+    // no subtitle (Render's comes with request charts, w4/m728) and no
+    // filters.
     expect(
       region("network-metrics").querySelectorAll('[data-slot="skeleton"]'),
-    ).toHaveLength(5);
+    ).toHaveLength(4);
   });
 
   // w3/106: MetricsFilters' row is two 160 px selects and a 38 px toggle, each
@@ -1085,12 +1086,48 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
       <ServiceMetricsSkeleton servesRequests={false} />,
     );
     const card = region(container, "network-metrics");
-    expect(
-      card.querySelector('[data-slot="card-header"]')!.children,
-    ).toHaveLength(1);
+    const header = card.querySelector('[data-slot="card-header"]')!;
+    expect(header.children).toHaveLength(1);
+    // Render subtitles the card only when it has request charts (w4/m728).
+    expect(words(header)).toEqual([]);
     const [bandwidth, monthToDate] = sections(card);
     expectChartSection(bandwidth, "Outbound Bandwidth");
     expect(monthToDate).toHaveClass("h-5");
+  });
+
+  // w4/m728: a Free service's page is Outbound Bandwidth alone, then the
+  // greyed Application Metrics card, which needs no data, so the frame the
+  // service layout draws from the cache has it where the ready page does.
+  it("previews a Free service's Metrics page: Outbound Bandwidth, then the upgrade card", async () => {
+    const { container } = renderServiceTabParentSkeleton(
+      "web_service",
+      "metrics",
+      { freeServiceId: "srv-1" },
+    );
+    await waitFor(() =>
+      expect(region(container, "free-application-metrics")).not.toBeNull(),
+    );
+    expect(regions(container)).toEqual([
+      "metrics-filters",
+      "network-metrics",
+      "free-application-metrics",
+    ]);
+    const network = region(container, "network-metrics");
+    expect(words(network.querySelector('[data-slot="card-header"]')!)).toEqual(
+      [],
+    );
+    const [bandwidth, monthToDate] = sections(network);
+    expectChartSection(bandwidth, "Outbound Bandwidth");
+    expect(monthToDate).toHaveClass("h-5");
+    // The ready card itself, inert until the page replaces it.
+    const free = region(container, "free-application-metrics");
+    expect(free).toHaveAttribute("inert");
+    expect(free).toHaveTextContent(
+      "Upgrade to any paid compute plan to view application metrics like memory and CPU usage.",
+    );
+    expect(
+      free.querySelector('a[href="/services/srv-1/compute"]'),
+    ).toHaveTextContent("Upgrade");
   });
 
   it("previews a suspended service's Metrics page from the parent with no instance filter", async () => {

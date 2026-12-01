@@ -21,6 +21,7 @@ import {
   serviceTabLabelKey,
 } from "@/features/services/components/service-nav";
 import {
+  useCachedFreeMetricsCard,
   useCachedRunsInstances,
   useCachedServiceName,
   useCachedServiceShellAccess,
@@ -266,6 +267,9 @@ function PendingTabContent({
       serviceType={useCachedServiceType(serviceId)}
       runsInstances={useCachedRunsInstances(serviceId)}
       shellAccess={useCachedServiceShellAccess(serviceId)}
+      freeServiceId={
+        useCachedFreeMetricsCard(serviceId) ? serviceId : undefined
+      }
       deploys={<DeployHistorySkeleton />}
       events={<ServiceEventsPending />}
     />

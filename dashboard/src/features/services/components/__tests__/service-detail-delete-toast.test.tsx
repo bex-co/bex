@@ -43,6 +43,7 @@ vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedRunsInstances: () => null,
   useCachedServiceShellAccess: () => null,
   useCachedFreeSpinDown: () => false,
+  useCachedFreeMetricsCard: () => false,
 }));
 vi.mock("@/features/services/hooks/use-services", () => ({
   useServices: () => ({

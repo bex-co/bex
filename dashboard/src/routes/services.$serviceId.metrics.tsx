@@ -2,6 +2,7 @@ import { serviceTabHead } from "@/features/services/lib/service-tab-head";
 import { useCallback, useMemo, useState } from "react";
 import { createFileRoute, getRouteApi } from "@tanstack/react-router";
 import { ApplicationMetricsCard } from "@/features/metrics/components/application-metrics-card";
+import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
 import { NetworkMetricsCard } from "@/features/metrics/components/network-metrics-card";
 import { MetricsFilters } from "@/features/metrics/components/metrics-filters";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
@@ -30,6 +31,7 @@ import {
   type ServiceMetricsSearch,
 } from "@/features/metrics/lib/metrics-search";
 import { toChartEventMarkers } from "@/features/metrics/lib/chart-events";
+import { showsFreeMetricsCard } from "@/features/metrics/lib/free-plan";
 import { EventTimeline } from "@/features/events/components/event-timeline";
 import type { EventTimelineFilter } from "@/features/events/lib/timeline";
 import { useServiceEvents } from "@/features/events/hooks/use-service-events";
@@ -62,9 +64,11 @@ export const Route = createFileRoute("/services/$serviceId/metrics")({
 
 // The frame takes the page's shape from the service the parent loaded: a cron
 // job's range picker and Outbound Bandwidth (w3/103), Outbound Bandwidth
-// alone for a type with no public requests (w4/613), and no instance filter
-// while it is suspended or asleep (w3/124).
+// alone for a type with no public requests (w4/613), no instance filter
+// while it is suspended or asleep (w3/124), and a Free service's upgrade card
+// (w4/m728).
 function ServiceMetricsPending() {
+  const { serviceId } = Route.useParams();
   const parent = getRouteApi("/services/$serviceId").useLoaderData();
   const resource = parent?.state === "ready" ? parent.resource : null;
   const type = resource?.type ?? null;
@@ -73,6 +77,11 @@ function ServiceMetricsPending() {
       cronJob={type != null && isCronType(type)}
       servesRequests={type == null || publiclyRoutable(type)}
       runsInstances={rawRunsInstances(resource) ?? true}
+      freeServiceId={
+        type != null && showsFreeMetricsCard({ type, plan: resource?.plan })
+          ? serviceId
+          : undefined
+      }
     />
   );
 }
@@ -248,7 +257,12 @@ function ServiceMetricsCharts({
   // card (its Traefik series attribute per-App: the operator names the static
   // site's Ingress after the App, w5/m48/t006). Gated on the loaded service so
   // a static site never fires the pod-metrics queries.
-  const showApplicationCard = service != null && !isStaticSite(service);
+  // Render's Free page (w4/m728): no CPU, memory or instance reads and no
+  // request charts, only Outbound Bandwidth and, under it, the greyed
+  // Application Metrics card with its upgrade banner.
+  const free = showsFreeMetricsCard(service);
+  const showApplicationCard =
+    service != null && !isStaticSite(service) && !free;
   const shellEligible = Boolean(service?.sshAddress);
 
   return (
@@ -306,8 +320,11 @@ function ServiceMetricsCharts({
         window={window}
         markers={markers}
         // Request views only for a type that can receive public requests
-        // (w4/613). The layout mounts this tab once the service is loaded.
-        servesRequests={service == null || publiclyRoutable(service.type)}
+        // (w4/613), and never on Free (w4/m728). The layout mounts this tab
+        // once the service is loaded.
+        servesRequests={
+          !free && (service == null || publiclyRoutable(service.type))
+        }
         groupBy={groupByFromSearch(search.r)}
         onGroupByChange={(groupBy) =>
           onSearchChange({ r: groupByToParam(groupBy) })
@@ -325,6 +342,7 @@ function ServiceMetricsCharts({
         path={search.p ?? ""}
         onPathChange={(path) => onSearchChange({ p: parsePathParam(path) })}
       />
+      {free && <FreeApplicationMetricsCard serviceId={serviceId} />}
     </>
   );
 }

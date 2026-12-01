@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from "@tanstack/react-router";
 import { Route, ServiceMetricsPage } from "../services.$serviceId.metrics";
 import {
   CLEARED_SERVICE_METRICS_SEARCH,
@@ -46,6 +54,11 @@ vi.mock("@/features/metrics/components/network-metrics-card", () => ({
     >
       network card
     </p>
+  ),
+}));
+vi.mock("@/features/metrics/components/free-application-metrics-card", () => ({
+  FreeApplicationMetricsCard: ({ serviceId }: { serviceId: string }) => (
+    <p>free card {serviceId}</p>
   ),
 }));
 vi.mock("@/features/metrics/components/metrics-filters", () => ({
@@ -303,5 +316,141 @@ describe("ServiceMetricsPage for a cron job (w3/103)", () => {
       "data-markers",
       "yes",
     );
+  });
+});
+
+// w4/m728: Render's ServiceMetrics reads isFree (the plan is named Free) and
+// then draws no Application Metrics, Total Requests or Response Times: only
+// Outbound Bandwidth, then the greyed Application Metrics card.
+describe("ServiceMetricsPage on Free (w4/m728)", () => {
+  function service(overrides: Partial<ServiceView>): ServiceView {
+    return {
+      id: "srv-1",
+      type: "web_service",
+      plan: "free",
+      suspended: false,
+      phase: "Running",
+      ...overrides,
+    } as ServiceView;
+  }
+
+  it("draws Outbound Bandwidth, then the upgrade card, and no CPU or memory card", () => {
+    serverState.service = service({});
+    render(<ServiceMetricsPage serviceId="srv-1" />);
+
+    // The Application card is the page's only CPU, memory and instance
+    // reader; the Free card reads nothing (its own test).
+    expect(screen.queryByText(/application card/)).not.toBeInTheDocument();
+    const network = screen.getByText("network card");
+    expect(network).toHaveAttribute("data-serves-requests", "false");
+    const free = screen.getByText("free card srv-1");
+    expect(
+      network.compareDocumentPosition(free) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // The toolbar, the timeline and the bandwidth chart's markers stay.
+    expect(screen.getByText("filters")).toHaveAttribute("data-events", "yes");
+    expect(network).toHaveAttribute("data-markers", "yes");
+  });
+
+  it("keeps the card while a Free service sleeps or is suspended", () => {
+    serverState.service = service({ phase: "Hibernated" });
+    const { unmount } = render(<ServiceMetricsPage serviceId="srv-1" />);
+    expect(screen.getByText("free card srv-1")).toBeInTheDocument();
+    unmount();
+
+    serverState.service = service({ suspended: true, phase: "Suspended" });
+    render(<ServiceMetricsPage serviceId="srv-1" />);
+    expect(screen.getByText("free card srv-1")).toBeInTheDocument();
+    expect(screen.queryByText(/application card/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a paid web service", { plan: "starter" }, "application card", "true"],
+    [
+      "a suspended paid web service",
+      { plan: "standard", suspended: true, phase: "Suspended" },
+      "application card (parked)",
+      "true",
+    ],
+    ["an untiered web service", { plan: null }, "application card", "true"],
+  ])("leaves %s's page as it was", (_name, overrides, card, servesRequests) => {
+    serverState.service = service(overrides as Partial<ServiceView>);
+    render(<ServiceMetricsPage serviceId="srv-1" />);
+
+    expect(screen.getByText(card)).toBeInTheDocument();
+    expect(screen.getByText("network card")).toHaveAttribute(
+      "data-serves-requests",
+      servesRequests,
+    );
+    expect(screen.queryByText(/free card/)).not.toBeInTheDocument();
+  });
+
+  it("leaves a static site and a cron job on their own pages", () => {
+    serverState.service = service({ type: "static_site" });
+    const { unmount } = render(<ServiceMetricsPage serviceId="srv-1" />);
+    expect(screen.queryByText(/free card/)).not.toBeInTheDocument();
+    expect(screen.getByText("network card")).toHaveAttribute(
+      "data-serves-requests",
+      "true",
+    );
+    unmount();
+
+    serverState.service = service({ type: "cron_job" });
+    render(<ServiceMetricsPage serviceId="srv-1" />);
+    expect(screen.queryByText(/free card/)).not.toBeInTheDocument();
+  });
+});
+
+// w4/m728: the route's own pending frame reads the service the parent loaded,
+// and draws the Free card under Outbound Bandwidth for a Free one.
+describe("the Metrics route's pending frame on Free (w4/m728)", () => {
+  async function renderPending(resource: { type: string; plan: string }) {
+    const Pending = Route.options.pendingComponent!;
+    const root = createRootRoute({ component: Outlet });
+    const service = createRoute({
+      getParentRoute: () => root,
+      path: "/services/$serviceId",
+      loader: () => ({ state: "ready" as const, resource }),
+      component: Outlet,
+    });
+    const metrics = createRoute({
+      getParentRoute: () => service,
+      path: "metrics",
+      component: Pending,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([service.addChildren([metrics])]),
+      history: createMemoryHistory({
+        initialEntries: ["/services/srv-1/metrics"],
+      }),
+    });
+    const { container } = render(<RouterProvider router={router} />);
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-route-skeleton="service-metrics"]'),
+      ).not.toBeNull(),
+    );
+    return [
+      ...container.querySelectorAll<HTMLElement>("[data-skeleton-region]"),
+    ];
+  }
+
+  it("draws the Free card for a Free service, and the Application card's frame otherwise", async () => {
+    const free = await renderPending({ type: "web_service", plan: "free" });
+    expect(free.map((region) => region.dataset.skeletonRegion)).toEqual([
+      "metrics-filters",
+      "network-metrics",
+      "free-application-metrics",
+    ]);
+    expect(free[2]).toHaveTextContent("free card srv-1");
+  });
+
+  it("keeps a paid service's frame", async () => {
+    const paid = await renderPending({ type: "web_service", plan: "starter" });
+    expect(paid.map((region) => region.dataset.skeletonRegion)).toEqual([
+      "metrics-filters",
+      "application-metrics",
+      "network-metrics",
+    ]);
   });
 });

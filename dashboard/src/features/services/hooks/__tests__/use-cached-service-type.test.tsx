@@ -7,6 +7,7 @@ import { ServerDocument, ServicesDocument } from "@/graphql/definitions";
 import { WorkspaceContext } from "@/features/workspaces/context/context";
 import type { WorkspaceContextValue } from "@/features/workspaces/context/context";
 import {
+  useCachedFreeMetricsCard,
   useCachedFreeSpinDown,
   useCachedRunsInstances,
   useCachedServiceName,
@@ -503,6 +504,32 @@ describe("useCachedFreeSpinDown (w4/m727)", () => {
 
   it("draws no notice while nothing cached knows the service", () => {
     const read = setup(() => {}, useCachedFreeSpinDown);
+    expect(read("srv-unknown")).toBe(false);
+  });
+});
+
+// w4/m728: the Metrics frame draws the Free upgrade card when the cached
+// service is on Free, suspended or not, and never for a static site.
+describe("useCachedFreeMetricsCard (w4/m728)", () => {
+  it("reads the type and plan from the list or the service's own read", () => {
+    const read = setup((cache) => {
+      writeServices(cache, [
+        {
+          id: "srv-free",
+          type: "web_service",
+          plan: "free",
+          suspended: "suspended",
+        },
+        { id: "srv-paid", type: "web_service", plan: "starter" },
+        { id: "srv-site", type: "static_site", plan: "free" },
+      ]);
+      writeServer(cache, "srv-own", "web_service");
+    }, useCachedFreeMetricsCard);
+    expect(read("srv-free")).toBe(true);
+    expect(read("srv-paid")).toBe(false);
+    expect(read("srv-site")).toBe(false);
+    // Its own read names no plan yet: undecided, so no card.
+    expect(read("srv-own")).toBe(false);
     expect(read("srv-unknown")).toBe(false);
   });
 });

@@ -50,7 +50,7 @@ interface NetworkMetricsCardProps {
    * Whether the service can receive public HTTP requests (`publiclyRoutable`).
    * A worker, cron job or private service gets none, so it is offered only
    * Outbound Bandwidth, as Render shows request metrics for web services only
-   * (w4/613).
+   * (w4/613). A Free web service gets none either (w4/m728).
    */
   servesRequests?: boolean;
   /** Controlled Total Requests Group by (URL `r`, w3/161); defaults to local state. */
@@ -278,7 +278,11 @@ export function NetworkMetricsCard({
       <CardHeader className="flex-row items-start justify-between gap-2">
         <div className="space-y-1.5">
           <CardTitle>{t("metrics.networkTitle")}</CardTitle>
-          <CardDescription>{t("metrics.networkDescription")}</CardDescription>
+          {/* Render subtitles the card only when it has request charts
+              (its `ServiceMetrics`, w4/m728). */}
+          {servesRequests && (
+            <CardDescription>{t("metrics.networkDescription")}</CardDescription>
+          )}
         </div>
         {servesRequests && (
           // One left-aligned row from the card's content edge; on a phone the

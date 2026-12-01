@@ -264,6 +264,27 @@ const deMetrics: Record<string, TranslationEntry> = {
     message: "Anwendungsmetriken",
     description: "Application metrics card title",
   },
+  "metrics.freeUpgradeNotice": {
+    message:
+      "Wechsle zu einem beliebigen kostenpflichtigen Compute-Plan, um {link} wie die Arbeitsspeicher- und CPU-Auslastung zu sehen.",
+    description:
+      "Banner on a Free service's greyed Application Metrics card (Render's words, w4/m728); {link} is a link whose text is metrics.freeUpgradeNoticeLink, to bex's metrics docs",
+  },
+  "metrics.freeUpgradeNoticeLink": {
+    message: "Anwendungsmetriken",
+    description:
+      "Link text inside metrics.freeUpgradeNotice, opening bex's metrics docs (Render's words, w4/m728)",
+  },
+  "metrics.freeUpgradeAction": {
+    message: "Upgraden",
+    description:
+      "Button on a Free service's Application Metrics banner that opens its Compute page (Render's words, w4/m728)",
+  },
+  "metrics.freeUpgradeBadge": {
+    message: "Kostenpflichtig",
+    description:
+      "Badge on a Free service's Application Metrics banner: the metrics need a paid compute plan (Render's PAID badge, w4/m728)",
+  },
   "metrics.limitLink": {
     message: "Limit",
     description:

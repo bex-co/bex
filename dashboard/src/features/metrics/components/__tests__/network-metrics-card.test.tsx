@@ -121,6 +121,29 @@ describe("NetworkMetricsCard", () => {
     expect(latestOptions("bandwidth")?.skip).toBeUndefined();
   });
 
+  // w4/m728: Render subtitles the card "Aggregated across all instances" only
+  // when it has request charts.
+  it("subtitles the card only when it has request charts", () => {
+    mockUseMetrics.mockReturnValue(emptyResult());
+
+    const { unmount } = renderCard();
+    expect(
+      screen.getByText("Aggregated across all instances"),
+    ).toBeInTheDocument();
+    unmount();
+
+    render(
+      <NetworkMetricsCard
+        resource="worker"
+        window={WINDOW}
+        servesRequests={false}
+      />,
+    );
+    expect(
+      screen.queryByText("Aggregated across all instances"),
+    ).not.toBeInTheDocument();
+  });
+
   // w4/614: the triggers size to their value instead of clipping it, and a
   // long host keeps its full name in the trigger's title.
   it("lets each Network filter trigger fit its selected value", () => {

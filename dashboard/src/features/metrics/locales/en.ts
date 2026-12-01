@@ -261,6 +261,27 @@ const enMetrics: Record<string, TranslationEntry> = {
     message: "Application Metrics",
     description: "Application metrics card title",
   },
+  "metrics.freeUpgradeNotice": {
+    message:
+      "Upgrade to any paid compute plan to view {link} like memory and CPU usage.",
+    description:
+      "Banner on a Free service's greyed Application Metrics card (Render's words, w4/m728); {link} is a link whose text is metrics.freeUpgradeNoticeLink, to bex's metrics docs",
+  },
+  "metrics.freeUpgradeNoticeLink": {
+    message: "application metrics",
+    description:
+      "Link text inside metrics.freeUpgradeNotice, opening bex's metrics docs (Render's words, w4/m728)",
+  },
+  "metrics.freeUpgradeAction": {
+    message: "Upgrade",
+    description:
+      "Button on a Free service's Application Metrics banner that opens its Compute page (Render's words, w4/m728)",
+  },
+  "metrics.freeUpgradeBadge": {
+    message: "Paid",
+    description:
+      "Badge on a Free service's Application Metrics banner: the metrics need a paid compute plan (Render's PAID badge, w4/m728)",
+  },
   "metrics.limitLink": {
     message: "Limit",
     description:
