@@ -775,9 +775,11 @@ func TestRESTPostgresConnectionInfoRejectsMissingPublicEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The message names no operator setting the customer cannot change (w32/126).
 	w := serveREST(svc, http.MethodGet, "/v1/postgres/edge-pending/connection-info", "")
-	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "BEX_DB_DOMAIN") {
-		t.Fatalf("missing public edge = %d %s, want named 503", w.Code, w.Body.String())
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "this installation has no external endpoint for Postgres") ||
+		strings.Contains(w.Body.String(), "BEX_DB_DOMAIN") {
+		t.Fatalf("missing public edge = %d %s, want a 503 that names no operator variable", w.Code, w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), "must-not-leak") {
 		t.Fatalf("missing-edge response leaked credentials: %s", w.Body.String())

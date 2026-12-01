@@ -724,7 +724,7 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		CreatedAt:                 created,
 		ExpiresAt:                 expires,
 		UpdatedAt:                 resourcemeta.UpdatedAt(d),
-		ExternalHost:              d.Status.ExternalHost,
+		ExternalHost:              publicExternalHost(d),
 		Public:                    d.Spec.Public,
 		ExternalCertificate:       certificate,
 		ExternalCertificateReason: certificateReason,
@@ -1216,9 +1216,10 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 	if err := s.requireUnprotected(ctx, d, core.VerbViewCredentials); err != nil {
 		return PostgresConnectionInfo{}, err
 	}
-	if d.Spec.Public && d.Status.ExternalHost == "" {
+	externalHost := publicExternalHost(d)
+	if d.Spec.Public && externalHost == "" {
 		return PostgresConnectionInfo{}, fmt.Errorf(
-			"%w: Postgres %q has public access enabled but no external host; configure BEX_DB_DOMAIN and wait for reconciliation",
+			"%w: Postgres %q has public access enabled, but this installation has no external endpoint for Postgres",
 			core.ErrUnavailable, d.Name)
 	}
 	// While the endpoints present CNPG's generated certificate, a public
@@ -1263,15 +1264,15 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 			pass, d.Name, d.Namespace, user, dbn),
 	}
 	switch {
-	case d.Spec.Public && d.Status.ExternalHost != "":
+	case externalHost != "":
 		info.ExternalConnectionString = fmt.Sprintf(
 			"postgresql://%s:%s@%s:5432/%s%s",
-			user, pass, d.Status.ExternalHost, dbn, tlsQuery)
+			user, pass, externalHost, dbn, tlsQuery)
 		if tlsQuery == "" {
-			info.PSQLCommand = renderPSQLCommand(user, pass, d.Status.ExternalHost, dbn)
+			info.PSQLCommand = renderPSQLCommand(user, pass, externalHost, dbn)
 		} else {
 			info.PSQLCommand = fmt.Sprintf("PGPASSWORD=%s psql 'host=%s port=5432 dbname=%s user=%s sslmode=verify-full'",
-				pass, d.Status.ExternalHost, dbn, user)
+				pass, externalHost, dbn, user)
 		}
 		info.ServerCACertificate = serverCA
 		info.ExternalCertificate, info.ExternalCertificateReason = externalCertificateState(d)
@@ -1290,8 +1291,7 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 	}
 	// Pooled strings: same credentials, routed through the PgBouncer pooler.
 	// The hosts come straight from status (the operator's contract) — the backend
-	// doesn't recompute CNPG's Service naming. Each is omitted until reconciled,
-	// exactly like the external string is gated on status.ExternalHost.
+	// doesn't recompute CNPG's Service naming. Each is omitted until reconciled.
 	if d.Status.PoolerHost != "" {
 		info.InternalConnectionPoolString = fmt.Sprintf(
 			"postgresql://%s:%s@%s:%d/%s", user, pass, d.Status.PoolerHost, appv1alpha1.PoolerPort, dbn)
@@ -1370,22 +1370,34 @@ func renderPSQLCommand(user, pass, host, dbn string) string {
 // sslmode=verify-full, verified against the serverCaCertificate this read
 // serves (w4/m95). Its private CA authenticates nothing a stock client trusts,
 // so dropping verification there would only hide an interception.
-// externalCertificateState is d's externalCertificate and its reason: absent
-// for a private database, before its external host is reconciled, and where
-// no public issuer manages a certificate (status.externalCertificate empty).
-func externalCertificateState(d *appv1alpha1.Database) (state, reason string) {
-	if !d.Spec.Public || d.Status.ExternalHost == "" || d.Status.ExternalCertificate == "" {
-		return "", ""
-	}
-	return core.PublicCertificateState(d.Status.Conditions,
-		d.Status.ExternalCertificate == appv1alpha1.DBExternalCertificatePubliclyTrusted)
-}
-
 func externalURLQuery(d *appv1alpha1.Database) string {
 	if d.Status.ExternalCertificate == appv1alpha1.DBExternalCertificatePubliclyTrusted {
 		return ""
 	}
 	return "?sslmode=verify-full"
+}
+
+// publicExternalHost is the host a public d is routed on: the one the operator
+// recorded, and until its next pass records it, the reserved host that pass
+// copies. Render answers connection info for every database at any time, so
+// turning access on never refuses it in between (w32/126). Empty for a private
+// database, and where the platform has no database domain.
+func publicExternalHost(d *appv1alpha1.Database) string {
+	if !d.Spec.Public {
+		return ""
+	}
+	return cmp.Or(d.Status.ExternalHost, d.Status.ReservedExternalHost)
+}
+
+// externalCertificateState is d's externalCertificate and its reason: absent
+// for a private database, one with no external host, and where no public
+// issuer manages a certificate (status.externalCertificate empty).
+func externalCertificateState(d *appv1alpha1.Database) (state, reason string) {
+	if publicExternalHost(d) == "" || d.Status.ExternalCertificate == "" {
+		return "", ""
+	}
+	return core.PublicCertificateState(d.Status.Conditions,
+		d.Status.ExternalCertificate == appv1alpha1.DBExternalCertificatePubliclyTrusted)
 }
 
 // serverCACertificate reads the CNPG cluster's generated server CA for this

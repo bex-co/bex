@@ -40,6 +40,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -383,7 +384,7 @@ func kvView(kv *appv1alpha1.KeyValue) KeyValueView {
 		IPAllowList:               core.EffectiveAllowList(kv.Spec.Public, kv.Spec.IPAllowList),
 		MaxmemoryPolicy:           crdToRender(kv.Spec.MaxmemoryPolicy),
 		PersistenceMode:           viewPersistenceMode(kv),
-		ExternalHost:              kv.Status.ExternalHost,
+		ExternalHost:              publicExternalHost(kv),
 		Public:                    kv.Spec.Public,
 		ExternalCertificate:       certificate,
 		ExternalCertificateReason: certificateReason,
@@ -1563,9 +1564,9 @@ func (s *Service) KeyValueConnectionInfo(ctx context.Context, name string) (KeyV
 	if err := s.requireUnprotected(ctx, kv, core.VerbViewCredentials); err != nil {
 		return KeyValueConnectionInfo{}, err
 	}
-	if kv.Spec.Public && kv.Status.ExternalHost == "" {
+	if kv.Spec.Public && publicExternalHost(kv) == "" {
 		return KeyValueConnectionInfo{}, fmt.Errorf(
-			"%w: Key Value %q has public access enabled but no external host; configure BEX_KV_DOMAIN and wait for reconciliation",
+			"%w: Key Value %q has public access enabled, but this installation has no external endpoint for Key Value",
 			core.ErrUnavailable, kv.Name)
 	}
 	port := kv.Status.Port
@@ -1647,16 +1648,37 @@ func (s *Service) KeyValueConnectionInfo(ctx context.Context, name string) (KeyV
 // connects only once a rule makes the store public, on the same host.
 func keyValueExternalHost(kv *appv1alpha1.KeyValue) string {
 	if kv.Spec.Public {
+		return publicExternalHost(kv)
+	}
+	return kv.Status.ReservedExternalHost
+}
+
+// publicExternalHost is the host a public kv is routed on: the one the
+// operator recorded, and until its next pass records it, the reserved host
+// that pass copies. Render answers connection info for every store at any
+// time, so turning access on never refuses it in between (w32/126). Empty for
+// a private store, where the platform has no Key Value domain, and while the
+// operator refuses public access for want of a certificate issuer, which
+// clears the recorded host.
+func publicExternalHost(kv *appv1alpha1.KeyValue) string {
+	switch {
+	case !kv.Spec.Public:
+		return ""
+	case kv.Status.ExternalHost != "":
 		return kv.Status.ExternalHost
+	}
+	if ready := meta.FindStatusCondition(kv.Status.Conditions, appv1alpha1.ConditionReady); ready != nil &&
+		ready.Reason == appv1alpha1.ReasonTLSIssuerMissing {
+		return ""
 	}
 	return kv.Status.ReservedExternalHost
 }
 
 // externalCertificateState is kv's externalCertificate and its reason, absent
-// for a private store or before its external host is reconciled. The open TLS
-// listener is the proof of trust: it opens only on the issued certificate.
+// for a private store or one with no external host. The open TLS listener is
+// the proof of trust: it opens only on the issued certificate.
 func externalCertificateState(kv *appv1alpha1.KeyValue) (state, reason string) {
-	if !kv.Spec.Public || kv.Status.ExternalHost == "" {
+	if publicExternalHost(kv) == "" {
 		return "", ""
 	}
 	return core.PublicCertificateState(kv.Status.Conditions, kv.Status.TLSListener)
