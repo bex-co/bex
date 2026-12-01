@@ -599,6 +599,41 @@ func TestRESTMultiResourceDatastoreMetrics(t *testing.T) {
 	}
 }
 
+// TestRESTActiveConnectionsAuthorizesBeforeKindRefusal: the
+// active-connections adapter judges authorization before the resource-kind
+// refusal, like the verb does for its filters. An unauthorized caller naming
+// a service-kind resource reads 403/404, never the kind 400 — otherwise the
+// 400/404 split tells an unauthorized caller whether an id names a service.
+func TestRESTActiveConnectionsAuthorizesBeforeKindRefusal(t *testing.T) {
+	const srvID = "srv-eeeeeeeeeeeeeeeeeeee"
+	app := sampleApp(srvID)
+	app.Labels = map[string]string{core.LabelAppID: srvID}
+
+	serveAs := func(svc *Service, path string) *httptest.ResponseRecorder {
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "u", Method: core.MethodSession})
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
+		return rec
+	}
+
+	// Denied caller: authorization refusal, not the kind 400.
+	denied := newService(nil, nil, app)
+	denied.Authz = ownWorkspaceOnly("workspace:tea-nobody")
+	if rec := serveAs(denied, "/v1/metrics/active-connections?resource="+srvID); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+		t.Errorf("denied active-connections with service = %d %s, want 403 or 404", rec.Code, rec.Body)
+	}
+
+	// Control: an authorized caller still reads the kind 400 naming active
+	// connections.
+	open := newService(nil, nil, app)
+	if rec := serveAs(open, "/v1/metrics/active-connections?resource="+srvID); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "active connections need") {
+		t.Errorf("authorized active-connections with service = %d %s, want the kind 400", rec.Code, rec.Body)
+	}
+}
+
 // --- GraphQL fragment ---
 
 func TestGraphQLDatastoreMetrics(t *testing.T) {

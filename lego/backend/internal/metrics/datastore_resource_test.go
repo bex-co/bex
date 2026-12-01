@@ -418,3 +418,71 @@ func TestDatastoreAppMetricGuardsRunAuthzThenFiltersThenBackend(t *testing.T) {
 		t.Errorf("refused datastore filters reached the backend %d times, want 0", storeCalls)
 	}
 }
+
+// TestActiveConnectionsGuardsRunAuthzThenValidation: the active-connections
+// verb judges guards in the datastore verbs' order (window, then
+// authorization, then kind/percentage validation, then the backend read —
+// like metricsInWindow and datastoreAppMetric). An unauthorized caller naming
+// a service-kind resource reads the authorization refusal (403/404), never
+// the kind 400; an unauthorized percentage read likewise reads 403/404,
+// never the percentage 400. Otherwise the kind ("srv-" is not a Postgres or
+// Key Value id) and percentage answers become an authorization oracle.
+func TestActiveConnectionsGuardsRunAuthzThenValidation(t *testing.T) {
+	const (
+		pgID  = "dpg-c185th5c2rvvnhbconn1"
+		srvID = "srv-c185th5c2rvvnhbconn2"
+	)
+	svc := newService(nil, nil, sampleDatabase(pgID, false), sampleApp(srvID))
+	svc.MaxQueryHours = 1
+	storeCalls := 0
+	svc.DBConnections = func(context.Context, DBConnectionsRequest) ([]MetricSeries, error) {
+		storeCalls++
+		return nil, fmt.Errorf("store exploded")
+	}
+	svc.KeyValueStats = func(context.Context, KeyValueStatsRequest) ([]MetricSeries, error) {
+		storeCalls++
+		return nil, fmt.Errorf("store exploded")
+	}
+	// Deny every relation: the caller may read nothing.
+	svc.Authz = ownWorkspaceOnly("workspace:tea-nobody")
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "u", Method: core.MethodSession})
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Window before authorization: an over-window read 400s even for a
+	// caller who may read nothing.
+	overWindow := MetricQuery{Start: now.Add(-2 * time.Hour), End: now, Resolution: time.Minute}
+	if _, err := svc.activeConnections(ctx, overWindow, pgID); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("over-window active-connections = %v, want the window refusal (not the authorization refusal)", err)
+	}
+	// Authorization before kind validation: a denied caller naming a
+	// service-kind resource reads the authorization refusal, not the kind 400.
+	if _, err := svc.activeConnections(ctx, MetricQuery{}, srvID); errors.Is(err, core.ErrBadRequest) ||
+		(!errors.Is(err, core.ErrNotFound) && !errors.Is(err, core.ErrForbidden)) {
+		t.Errorf("denied service-kind active-connections = %v, want the authorization refusal (not ErrBadRequest)", err)
+	}
+	// Authorization before percentage validation: a denied percentage read
+	// of an unknown database reads the authorization refusal, not the
+	// percentage 400.
+	if _, err := svc.activeConnections(ctx, MetricQuery{Percentage: true}, "dpg-does-not-exist"); errors.Is(err, core.ErrBadRequest) ||
+		(!errors.Is(err, core.ErrNotFound) && !errors.Is(err, core.ErrForbidden)) {
+		t.Errorf("denied percentage active-connections = %v, want the authorization refusal (not ErrBadRequest)", err)
+	}
+	if storeCalls != 0 {
+		t.Errorf("denied active-connections reached the backend %d times, want 0", storeCalls)
+	}
+
+	// Controls on an authorized caller: the kind and percentage refusals
+	// stay 400s, and neither reaches a backend.
+	open := newService(nil, nil, sampleDatabase(pgID, false), sampleApp(srvID))
+	open.DBConnections = svc.DBConnections
+	open.KeyValueStats = svc.KeyValueStats
+	if _, err := open.activeConnections(context.Background(), MetricQuery{}, srvID); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("authorized service-kind active-connections = %v, want ErrBadRequest", err)
+	}
+	if _, err := open.activeConnections(context.Background(), MetricQuery{Percentage: true}, pgID); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("authorized percentage active-connections = %v, want ErrBadRequest", err)
+	}
+	if storeCalls != 0 {
+		t.Errorf("refused active-connections reached the backend %d times, want 0", storeCalls)
+	}
+}

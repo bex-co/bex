@@ -151,6 +151,15 @@ func activeConnectionsMetric(kind, resource string) (string, error) {
 // selectors narrowing to empty rather than broadening.
 func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
 	kind := datastoreKindFor(resource)
+	// Window first, then authorization, then kind/percentage validation —
+	// like metricsInWindow and datastoreAppMetric: an unauthorized caller
+	// reads 403/404, never a 400 for the kind or the percentage.
+	if err := s.checkWindow(q.Start, q.End); err != nil {
+		return nil, err
+	}
+	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
+		return nil, err
+	}
 	metric, err := activeConnectionsMetric(kind, resource)
 	if err != nil {
 		return nil, err
@@ -464,6 +473,21 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 			q.Kind = datastoreKindFor(res)
 		}
 		if q.Metric, err = metricFor(q.Kind, res); err != nil {
+			// metricFor judges the kind before the verb authorizes it, so an
+			// unauthorized caller would read this 400 instead of the 403/404
+			// every sibling verb answers: window, then authorization, then
+			// the validation refusal.
+			if werr := s.checkWindow(q.Start, q.End); werr != nil {
+				core.WriteErr(w, werr)
+				return
+			}
+			if aerr := s.authorizeDatastoreResource(r.Context(), q.Kind, res); aerr != nil {
+				if skipUnreadable && (errors.Is(aerr, core.ErrNotFound) || errors.Is(aerr, core.ErrForbidden)) {
+					continue
+				}
+				core.WriteErr(w, aerr)
+				return
+			}
 			core.WriteErr(w, err)
 			return
 		}
