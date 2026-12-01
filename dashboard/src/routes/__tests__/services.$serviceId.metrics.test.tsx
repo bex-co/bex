@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import {
   Outlet,
@@ -492,6 +492,144 @@ describe("ServiceMetricsPage's range picker on a bandwidth-only page (w4/766)", 
     const filters = renderWith(service as Partial<ServiceView>, "30m");
     expect(filters).toHaveAttribute("data-presets", FULL);
     expect(filters).toHaveAttribute("data-range", "30m");
+  });
+});
+
+// w4/769: Render's ServiceMetrics opens a service under 12 hours old on the
+// shortest range that covers its age (`Wt`, read once as the page opens), and
+// a range in the URL wins. Its CronJobMetrics and its bandwidth-only page do
+// not read the age.
+describe("ServiceMetricsPage's opening range for a young service (w4/769)", () => {
+  const NOW = Date.parse("2026-12-01T12:00:00.000Z");
+  const MINUTE = 60 * 1000;
+  const createdAgo = (ms: number) => new Date(NOW - ms).toISOString();
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function page(
+    serviceId: string,
+    range?: string,
+    onSearchChange: (patch: Partial<ServiceMetricsSearch>) => void = vi.fn(),
+  ) {
+    return (
+      <ServiceMetricsPage
+        serviceId={serviceId}
+        search={{
+          ...CLEARED_SERVICE_METRICS_SEARCH,
+          range: range as ServiceMetricsSearch["range"],
+        }}
+        onSearchChange={onSearchChange}
+      />
+    );
+  }
+
+  function setService(service: Partial<ServiceView>) {
+    serverState.service = {
+      id: "srv-1",
+      suspended: false,
+      phase: "Running",
+      plan: "starter",
+      ...service,
+    } as ServiceView;
+  }
+
+  const openedRange = () =>
+    screen.getByText("filters").getAttribute("data-range");
+
+  it.each([
+    ["web_service", 10 * MINUTE, "30m"],
+    ["web_service", 45 * MINUTE, "1h"],
+    ["private_service", 3 * 60 * MINUTE, "4h"],
+    ["background_worker", 11 * 60 * MINUTE, "12h"],
+    ["web_service", 13 * 60 * MINUTE, "12h"],
+  ])("opens a paid %s created %i ms ago on %s", (type, ageMs, range) => {
+    setService({ type, createdAt: createdAgo(ageMs) });
+    render(page("srv-1"));
+    expect(openedRange()).toBe(range);
+  });
+
+  it.each(["12h", "7d", "1h"])(
+    "lets a URL's ?range=%s win over the service's age",
+    (range) => {
+      setService({ type: "web_service", createdAt: createdAgo(10 * MINUTE) });
+      render(page("srv-1", range));
+      expect(openedRange()).toBe(range);
+    },
+  );
+
+  it.each([
+    ["a cron job", { type: "cron_job" }],
+    ["a Free web service", { type: "web_service", plan: "free" }],
+    ["a static site", { type: "static_site", plan: null }],
+  ])("opens %s on Last 12 hours whatever its age", (_name, service) => {
+    setService({ ...service, createdAt: createdAgo(10 * MINUTE) });
+    render(page("srv-1"));
+    expect(openedRange()).toBe("12h");
+  });
+
+  it("writes the range it opened on into the URL, as Render writes ?t=", () => {
+    setService({ type: "web_service", createdAt: createdAgo(45 * MINUTE) });
+    const onSearchChange = vi.fn();
+    render(page("srv-1", undefined, onSearchChange));
+    expect(onSearchChange).toHaveBeenCalledWith({
+      range: "1h",
+      rangeStart: undefined,
+      rangeEnd: undefined,
+    });
+  });
+
+  it.each([
+    [
+      "a service 13 hours old",
+      { type: "web_service" },
+      13 * 60 * MINUTE,
+      undefined,
+    ],
+    ["a young cron job", { type: "cron_job" }, 10 * MINUTE, undefined],
+    [
+      "a young service whose URL names a range",
+      { type: "web_service" },
+      10 * MINUTE,
+      "7d",
+    ],
+  ])("leaves the URL alone for %s", (_name, service, ageMs, range) => {
+    setService({ ...service, createdAt: createdAgo(ageMs) });
+    const onSearchChange = vi.fn();
+    render(page("srv-1", range, onSearchChange));
+    expect(onSearchChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the range it opened on as the service ages", () => {
+    setService({ type: "web_service", createdAt: createdAgo(10 * MINUTE) });
+    const { rerender } = render(page("srv-1"));
+    vi.setSystemTime(NOW + 2 * 60 * MINUTE);
+    rerender(page("srv-1"));
+    expect(openedRange()).toBe("30m");
+  });
+
+  it("reads another service's age when its page opens", () => {
+    setService({
+      type: "web_service",
+      createdAt: createdAgo(48 * 60 * MINUTE),
+    });
+    const { rerender } = render(page("srv-1"));
+    expect(openedRange()).toBe("12h");
+    // srv-2 is created four hours after srv-1's page opened, and opened an
+    // hour after that.
+    vi.setSystemTime(NOW + 5 * 60 * MINUTE);
+    setService({
+      id: "srv-2",
+      type: "web_service",
+      createdAt: createdAgo(-4 * 60 * MINUTE),
+    });
+    rerender(page("srv-2"));
+    expect(openedRange()).toBe("1h");
   });
 });
 

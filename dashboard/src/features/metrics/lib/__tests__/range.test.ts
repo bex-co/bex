@@ -17,6 +17,7 @@ import {
   rangeToSearch,
   resolutionForSpan,
   resolveRange,
+  youngServiceRangePreset,
 } from "../range";
 
 describe("RANGE_PRESETS", () => {
@@ -357,5 +358,39 @@ describe("Render's Metrics URL (w3/m707)", () => {
     for (const period of [undefined, "", "7d", "30d", "toString"]) {
       expect(metricsPeriodSearch(period)).toBeUndefined();
     }
+  });
+});
+
+// Render's `Wt` (service-metrics-utils, read 2026-12-01): the first of 30m,
+// 1h, 4h and 12h whose span covers the service's age, and nothing from 12
+// hours on (w4/769).
+describe("youngServiceRangePreset", () => {
+  const CREATED = "2026-12-01T00:00:00.000Z";
+  const MINUTE = 60 * 1000;
+  const at = (ms: number) => Date.parse(CREATED) + ms;
+
+  it.each([
+    [0, "30m"],
+    [10 * MINUTE, "30m"],
+    [30 * MINUTE, "30m"],
+    [30 * MINUTE + 1, "1h"],
+    [60 * MINUTE, "1h"],
+    [60 * MINUTE + 1, "4h"],
+    [4 * 60 * MINUTE, "4h"],
+    [4 * 60 * MINUTE + 1, "12h"],
+    [12 * 60 * MINUTE - 1, "12h"],
+  ])("opens a service %i ms old on %s", (ageMs, preset) => {
+    expect(youngServiceRangePreset(CREATED, at(ageMs))?.id).toBe(preset);
+  });
+
+  it.each([
+    ["12 hours old", CREATED, at(12 * 60 * MINUTE)],
+    ["2 days old", CREATED, at(48 * 60 * MINUTE)],
+    ["created in the future", CREATED, at(-1)],
+    ["with no creation time", null, at(0)],
+    ["with an empty creation time", "", at(0)],
+    ["with an unreadable creation time", "yesterday", at(0)],
+  ])("opens a service %s on the default", (_name, createdAt, nowMs) => {
+    expect(youngServiceRangePreset(createdAt, nowMs)).toBeNull();
   });
 });

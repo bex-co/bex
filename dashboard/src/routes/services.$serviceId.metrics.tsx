@@ -1,5 +1,5 @@
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute, getRouteApi } from "@tanstack/react-router";
 import { ApplicationMetricsCard } from "@/features/metrics/components/application-metrics-card";
 import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
@@ -12,6 +12,7 @@ import {
   RANGE_PRESETS,
   rangeFromSearch,
   rangeToSearch,
+  youngServiceRangePreset,
   type RangePreset,
 } from "@/features/metrics/lib/range";
 import {
@@ -134,7 +135,9 @@ function RouteComponent() {
 export function ServiceMetricsPage(props: ServiceMetricsPageProps) {
   return (
     <ActivityGate>
-      <ServiceMetrics {...props} />
+      {/* Keyed: the route component stays mounted when `serviceId`
+          changes, and another service's page opens anew (w4/769). */}
+      <ServiceMetrics key={props.serviceId} {...props} />
     </ActivityGate>
   );
 }
@@ -168,10 +171,29 @@ function ServiceMetrics({
   // A bandwidth-only page (Free, static site) offers no range under 12
   // hours, and a link naming one opens on the default, as Render's does
   // (w4/766).
-  const presets = hasBandwidthOnlyMetrics(service)
-    ? BANDWIDTH_ONLY_RANGE_PRESETS
-    : RANGE_PRESETS;
-  const range = rangeFromSearch(search, DEFAULT_RANGE_PRESET, presets);
+  const bandwidthOnly = hasBandwidthOnlyMetrics(service);
+  const presets = bandwidthOnly ? BANDWIDTH_ONLY_RANGE_PRESETS : RANGE_PRESETS;
+  // With no range in its URL, a service under 12 hours old opens on the
+  // shortest range that covers its age when the page opened, as Render's
+  // ServiceMetrics does (w4/769). Not a bandwidth-only page, and not a cron
+  // job's: Render's CronJobMetrics opens on Last 12 hours.
+  const [openedAtMs] = useState(() => Date.now());
+  const youngRange =
+    service != null && !bandwidthOnly && !isCron(service)
+      ? youngServiceRangePreset(service.createdAt, openedAtMs)
+      : null;
+  const range = rangeFromSearch(
+    search,
+    youngRange ?? DEFAULT_RANGE_PRESET,
+    presets,
+  );
+  // Render then writes that range into its URL (`?t=`), so a reload or a
+  // copied link opens on it whatever the service's age by then. A host with
+  // no URL (local state) goes on reading it from the age.
+  const openedOnAge = search.range === undefined ? youngRange : null;
+  useEffect(() => {
+    if (openedOnAge) onSearchChange?.(rangeToSearch(openedOnAge));
+  }, [openedOnAge, onSearchChange]);
   const setRange = useCallback(
     (next: typeof range) => updateSearch(rangeToSearch(next)),
     [updateSearch],

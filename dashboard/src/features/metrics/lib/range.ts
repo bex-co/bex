@@ -59,6 +59,33 @@ export const BANDWIDTH_ONLY_RANGE_PRESETS = RANGE_PRESETS.filter(
 
 export type RangePresetID = RangePreset["id"];
 
+const TWELVE_HOURS_SECONDS = 12 * 60 * 60;
+
+/**
+ * The range a young service's Metrics page opens on (w4/769), Render's `Wt`
+ * (`service-metrics-utils`, read 2026-12-01): the first of Last 30 minutes,
+ * Last hour, Last 4 hours and Last 12 hours whose span covers the service's
+ * age at `nowMs`. Null at 12 hours or more, for a creation time in the
+ * future, and for one it cannot read: the page then opens on its default.
+ */
+export function youngServiceRangePreset(
+  createdAt: string | null | undefined,
+  nowMs: number,
+): RangePreset | null {
+  if (!createdAt) return null;
+  const ageSeconds = (nowMs - Date.parse(createdAt)) / 1000;
+  if (
+    !Number.isFinite(ageSeconds) ||
+    ageSeconds < 0 ||
+    ageSeconds >= TWELVE_HOURS_SECONDS
+  ) {
+    return null;
+  }
+  return (
+    RANGE_PRESETS.find((preset) => preset.spanSeconds >= ageSeconds) ?? null
+  );
+}
+
 /** Returns the relative range named by a URL value from `presets`, or null. */
 export function parseRangePreset(
   value: unknown,
