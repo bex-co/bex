@@ -12,12 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/** Period string "YYYY-MM" for the month that is `monthsBack` months before now. */
-export function periodFor(monthsBack: number): string {
-  const d = new Date();
-  d.setDate(1);
-  d.setMonth(d.getMonth() - monthsBack);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+import { currentPeriod } from "./charges";
+
+/** Period string "YYYY-MM" for the month that is `monthsBack` months before
+ *  `now`, counted in bex-api's UTC months as `currentPeriod` is. */
+export function periodFor(monthsBack: number, now: Date = new Date()): string {
+  return currentPeriod(
+    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - monthsBack, 1)),
+  );
 }
 
 /** Human-readable label for a "YYYY-MM" period string in the dashboard

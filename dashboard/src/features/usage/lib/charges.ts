@@ -86,9 +86,13 @@ export function sessionUsd(
   return money(value, locale);
 }
 
-/** "YYYY-MM" for a given instant — the period the charge tree treats as live. */
+/**
+ * "YYYY-MM" for a given instant — the period the charge tree treats as live.
+ * bex-api bills by the UTC month, so this is the UTC month whatever the
+ * viewer's zone.
+ */
 export function currentPeriod(now: Date): string {
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
 /** Group resources into categories, keeping CATEGORY_ORDER then anything new. */
@@ -149,15 +153,18 @@ export function projectPeriodEnd(
 
 /**
  * The calendar-month window — right for the fallback total summed from the
- * charge tree, whose meters accrue from the 1st. Only meaningful while the
- * month is still running, so callers pass null for a historical period.
+ * charge tree, whose meters accrue from the 1st of bex-api's UTC month. Only
+ * meaningful while the month is still running, so callers pass null for a
+ * historical period.
  */
 export function projectMonthEnd(spentUsd: number, now: Date): number | null {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
   return projectPeriodEnd(
     spentUsd,
     now,
-    new Date(now.getFullYear(), now.getMonth(), 1),
-    new Date(now.getFullYear(), now.getMonth() + 1, 1),
+    new Date(Date.UTC(year, month, 1)),
+    new Date(Date.UTC(year, month + 1, 1)),
   );
 }
 

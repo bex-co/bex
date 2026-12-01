@@ -1361,6 +1361,52 @@ describe("ChargesCard", () => {
     expect(screen.getAllByText("$292.85 USD").length).toBeGreaterThan(0);
   });
 
+  // w4/763: production's Billing page read "Breakdown above: November to
+  // date" over December's data for a viewer west of UTC, three hours into
+  // bex-api's UTC December.
+  it("names bex-api's UTC month, not the viewer's, just after a UTC month boundary", () => {
+    const previous = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    try {
+      const now = new Date("2026-12-01T03:00:00Z");
+      const { unmount } = render(
+        <ChargesCard
+          estimatedCost={estimate([resource({ costUsd: "1.00" })], "1.00")}
+          invoicedUsd="12.34"
+          ratedPeriodStart="2026-11-16T00:00:00Z"
+          ratedPeriodEnd="2026-12-16T00:00:00Z"
+          loading={false}
+          period="2026-12"
+          now={now}
+        />,
+      );
+      // period "2026-12" is the live month, so Stripe's figure heads it.
+      expect(screen.getByText("$12.34 USD")).toBeInTheDocument();
+      expect(
+        screen.getByText("Breakdown above: December to date"),
+      ).toBeInTheDocument();
+      unmount();
+
+      render(
+        <ChargesCard
+          estimatedCost={estimate([resource({ costUsd: "1.00" })], "1.00")}
+          invoicedUsd={null}
+          loading={false}
+          period=""
+          now={now}
+        />,
+      );
+      // $1 over 3 of December's 744 hours ⇒ $248.00.
+      expect(
+        screen.getByText(/Projected total for December/),
+      ).toBeInTheDocument();
+      expect(screen.getByText("$248.00 USD")).toBeInTheDocument();
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+  });
+
   it("never heads a past month's tree with the current period's Stripe figure", () => {
     render(
       <ChargesCard
