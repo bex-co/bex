@@ -1,0 +1,54 @@
+# w4 · m743 — Coding agents sign in to bex's MCP with Render's client ids (`claude`, `codex`, `cursor`, `pi`), as on Render
+
+**Worker:** worker4 **Goal:** each command and plugin config Render documents for its MCP server signs in to bex when only the URL changes: `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp`, `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex`, Cursor's `"auth": {"CLIENT_ID": "cursor"}`, Pi's `pi`, and a claude.ai custom connector with OAuth client id `claude`. None of them needs Dynamic Client Registration. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | Hydra matches `http://localhost:<any port>` against a registered loopback redirect | 2h30m | — |
+| [t002](t002.md) | Seed the public clients `claude`, `codex`, `cursor` and `pi` with Render's redirect URIs | 1h15m | — |
+| [t003](t003.md) | Consent turns RFC 8707 `resource` into the access-token audience for these clients | 1h30m | t002 |
+| [t004](t004.md) | A client that asks for no scope still gets a usable grant | 45m | t003 |
+| [t005](t005.md) | The OAuth e2e harness signs in as `claude` and `codex` do | 1h | t001, t003 |
+| [t006](t006.md) | ADR012, ADR025, ADR018 and the bex plugin say what works | 1h15m | t003, t004 |
+| [t007](t007.md) | Live: Claude Code, Codex, Cursor and claude.ai sign in to production | 1h30m | t005, t006 |
+| [t008](t008.md) | Render parity | 25m | t007 |
+| [t009](t009.md) | Simplify | 15m | t008 |
+| [t010](t010.md) | Test coverage | 30m | t008 |
+| [t011](t011.md) | Closeout | 10m | t009, t010 |
+
+Total: **11 tasks, about 11h05m**.
+
+## Definition of done
+
+- On production, a fresh Claude Code runs `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp` and signs in. It sends a `localhost` callback on a random port, the user approves bex's consent page, and `list_workspaces` answers. A call after the 15-minute access token expires still answers.
+- Codex does the same with `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex`. Cursor (static `CLIENT_ID` `cursor`) and a claude.ai custom connector with OAuth client id `claude` do the same, or the worker host's lack of the client is recorded.
+- Hydra (`GET /admin/clients/<id>`) holds `claude`, `codex`, `cursor` and `pi` as public PKCE clients with Render's redirect URIs and an `audience` of `BEX_OAUTH_RESOURCE`. None of them is in `BEX_OAUTH_PLATFORM_CLIENTS` or `OAUTH_TRUSTED_CLIENTS`, so each sees the consent page, as Render shows its own approval page.
+- Their tokens carry `aud` = `https://api.bex.co/mcp`. A `resource` naming anything else gets no token. `BEX_OAUTH_REQUIRE_AUDIENCE=1` and the w1/m67 F1 rule are unchanged.
+- Hydra accepts `http://localhost:<any port>/<registered path>` for a registered `http://localhost/<path>`, and still refuses an unregistered path. The upstream ory/hydra pull request is linked.
+- `scripts/auth-oauth21-e2e.sh` has `claude` and `codex` legs, both passing with refresh.
+- ADR012 §7 records the parity decision, ADR025 gives each client's command, ADR018 records the rows, and `plugins/claude-code/bex/.mcp.json` carries `"oauth": {"clientId": "claude"}`.
+
+## Source + Goal linkage
+
+- **Source:** the user's request on 2026-12-01: "Render parity 最重要，你调研一下怎么实现" ("Render parity matters most; research how to implement it"). This followed a discussion of whether bex should register one OAuth client per agent installation (DCR) or use Render's fixed client ids. Filed by `/pm them to w4`. It reverses the 2026-11-24 withdrawal of pre-registered ids from w4/m629, recorded in m629's Source line, on the user's parity-first instruction.
+- **Evidence (2026-12-01):**
+  - **Render's client ids and redirects.** Render's authorization server publishes no `registration_endpoint`, accepts only public PKCE clients and requires `resource=https://mcp.render.com/mcp` (`https://api.render.com/.well-known/oauth-authorization-server`, plus unauthenticated probes of its authorize endpoint). Its plugins fix the client ids:
+    - `claude`: [render-plugin-claude-code `.mcp.json`](https://github.com/render-oss/render-plugin-claude-code/blob/main/.mcp.json), `"oauth":{"clientId":"claude"}`. The same id serves a claude.ai or Claude Desktop custom connector ([render.com/agents/claude-desktop.md](https://render.com/agents/claude-desktop.md)).
+    - `codex`: [render-codex-plugin](https://github.com/render-oss/render-codex-plugin).
+    - `cursor`: [render-cursor-plugin](https://github.com/render-oss/render-cursor-plugin), `"auth":{"CLIENT_ID":"cursor"}`.
+    - `pi`: [render-pi-plugin `src/mcp.ts`](https://github.com/render-oss/render-pi-plugin/blob/main/src/mcp.ts).
+    - Render also accepts `factory` and `amp`, but documents neither and their redirect URIs are unknown, so they are left out.
+  - **What each client sends.**
+    - Claude Code 2.1.322 sends `http://localhost:<49152–65535>/callback` and listens on 127.0.0.1 ([code.claude.com/docs/en/mcp](https://code.claude.com/docs/en/mcp)).
+    - Codex sends `http://127.0.0.1:<port>/callback/<id>`, where `<id>` is `base64url(sha256(MCP URL)[:9])` ([`oauth_callback.rs`](https://github.com/openai/codex/blob/main/codex-rs/rmcp-client/src/oauth_callback.rs)). For `https://api.bex.co/mcp` that is `zJSSW76bI-Vn`, and for `…/mcp/cloud-agents` it is `FsmOuZVSGErV` (computed 2026-12-01).
+    - Cursor sends `http://localhost:8787/callback` ([cursor.com/docs/mcp](https://cursor.com/docs/mcp)).
+    - claude.ai sends `https://claude.ai/api/mcp/auth_callback` ([claude.com/docs/connectors/building/authentication](https://claude.com/docs/connectors/building/authentication)). That page asks servers to ignore the port on `localhost` and `127.0.0.1`.
+  - **Hydra v26.2.0 cannot match Claude Code's callback.** It skips the port only for IP literals ([`fosite/authorize_helper.go:132-147`](https://github.com/ory/hydra/blob/v26.2.0/fosite/authorize_helper.go): `isLoopbackAddress` is `net.ParseIP(hostname).IsLoopback()`). So `http://localhost:<random>/callback` never matches. The comment above `bex-desktop` in `scripts/auth-bootstrap-client.sh` says otherwise and is wrong for `localhost`.
+  - **Hydra re-checks the audience at refresh, so each client must list it.** Consent and the code exchange do not re-check the granted audience against the client's `audience` list, but the refresh grant does (`fosite/handler/oauth2/flow_refresh.go`). A client must list `BEX_OAUTH_RESOURCE`, or its first refresh fails.
+- **Goal linkage:** this advances ADR008's AI-native pillar (agents are first-class users) and the MCP surface of Render parity, the top product principle (AGENTS.md).
+- **Expected outcome:** a user follows Render's agent docs or plugin configs with bex's URL and signs in with OAuth and no stored credential. Hydra keeps one client per product, not one per installation.
+- **Why now:** OAuth sign-in for agents fails on production today. Registration is not discoverable (w31/001), and `resource` is not turned into an audience (w4/m629 t001). This path needs no registration, so Codex, Cursor, Pi and claude.ai work on stock Hydra once t002–t003 ship, and Claude Code works once t001 does. w4/m631 (plugin) and w4/m632 (`agents.md`) wait on agent sign-in. t006 re-points their gates at this milestone's live check.
+- **Relation to w4/m629 and w31/001:** they stay as bex's DCR path for clients with no pre-registered id (VS Code, Zed, generic SDK clients). That path is "bex ahead" in ADR018, kept for compatibility, and the 2026-07-28 MCP spec marks DCR deprecated. t003 and m629 t001 share the consent code, and whichever lands first owns the helper.
+- **Render parity:** included. This changes the OAuth sign-in surface every MCP client meets.
