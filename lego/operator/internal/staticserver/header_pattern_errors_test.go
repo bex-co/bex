@@ -39,7 +39,6 @@ func TestWildcardHeaderSelectorsPreserveErrorResponses(t *testing.T) {
 			rewrite, liveBody bool
 		}{
 			{name: "invalid redirect", status: http.StatusBadRequest, body: "invalid redirect target\n"},
-			{name: "oversized object", status: http.StatusRequestEntityTooLarge, body: "object too large\n", originErr: ErrObjectTooLarge},
 			{name: "origin denied", status: http.StatusBadGateway, body: "origin error\n", originErr: errors.New("origin denied")},
 			{name: "origin overloaded", status: http.StatusServiceUnavailable, body: "server busy\n", originErr: ErrOverloaded},
 			{name: "rewritten origin overloaded", status: http.StatusServiceUnavailable, body: "server busy\n", originErr: ErrOverloaded, rewrite: true},

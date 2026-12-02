@@ -54,8 +54,9 @@ const (
 	// reading its body, so a declared-but-withheld body must not pin a goroutine
 	// on Go's unread-body drain — w4/029.md #16, w8/319); WriteTimeout caps the
 	// response phase (generous so a
-	// large-but-legitimate asset over a slow link still completes); IdleTimeout
-	// caps keep-alive idle.
+	// large-but-legitimate asset over a slow link still completes; a file past
+	// the in-memory bound streams under a per-write deadline instead, so its
+	// download may take longer, w6/m737); IdleTimeout caps keep-alive idle.
 	readHeaderTimeout = 10 * time.Second
 	readTimeout       = 30 * time.Second
 	writeTimeout      = 120 * time.Second

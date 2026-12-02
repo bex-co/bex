@@ -34,7 +34,7 @@ func TestHeaderPatternsResolvedErrors(t *testing.T) {
 	for _, tc := range []struct {
 		code      int
 		originErr error
-	}{{400, nil}, {404, nil}, {413, ErrObjectTooLarge}, {502, errors.New("origin denied")}, {503, ErrOverloaded}} {
+	}{{400, nil}, {404, nil}, {502, errors.New("origin denied")}, {503, ErrOverloaded}} {
 		t.Run(strconv.Itoa(tc.code), func(t *testing.T) {
 			headers := make([]appv1alpha1.StaticHeader, 1, 5)
 			headers[0] = appv1alpha1.StaticHeader{Path: "/**/*.yaml", Name: "X-Selected", Value: "nested"}

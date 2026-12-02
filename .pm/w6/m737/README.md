@@ -1,19 +1,19 @@
 # w6 · m737 — A static site serves files larger than 32 MiB instead of answering 413
 
-**Worker:** worker6 **Goal:** a static site serves every published file whatever its size, as Render documents no per-file limit, and the static server streams a file above its in-memory bound from the object store, so its memory does not grow with file size. **Status:** todo
+**Worker:** worker6 **Goal:** a static site serves every published file whatever its size, as Render documents no per-file limit, and the static server streams a file above its in-memory bound from the object store, so its memory does not grow with file size. **Status:** in progress (t001–t004 and t006–t008 done; t005 checks production once its pin carries the change)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record Render's evidence and the streaming design | 30m | — |
-| [t002](t002.md) | The origin streams an object above the in-memory bound | 1h | t001 |
-| [t003](t003.md) | The handler serves a streamed object with the same headers, validators and ranges | 1h30m | t002 |
-| [t004](t004.md) | Bandwidth metering and the edge cache count and pass a streamed body | 30m | t003 |
+| [t001](done/t001.md) | Record Render's evidence and the streaming design — **DONE** | 30m | — |
+| [t002](done/t002.md) | The origin streams an object above the in-memory bound — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | The handler serves a streamed object with the same headers, validators and ranges — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | Bandwidth metering and the edge cache count and pass a streamed body — **DONE** | 30m | t003 |
 | [t005](t005.md) | Ship it and check a 100 MiB file on production | 45m | t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, about 5h30m**.

@@ -417,7 +417,7 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 //     on an icon, PNG, woff, PDF, JSON, XML and text, w8/363).
 type fileResponseWriter struct {
 	http.ResponseWriter
-	size            int
+	size            int64
 	notModifiedETag string
 	ranged          bool
 }
@@ -429,7 +429,7 @@ func (w *fileResponseWriter) WriteHeader(code int) {
 	}
 	switch code {
 	case http.StatusOK:
-		hdr.Set("Content-Length", strconv.Itoa(w.size))
+		hdr.Set("Content-Length", strconv.FormatInt(w.size, 10))
 	case http.StatusPartialContent:
 		// ServeContent sets the range's own Content-Length.
 	case http.StatusNotModified:

@@ -240,7 +240,7 @@ func TestARefusedFetchWakesTheWaitersItBrieflyBlocked(t *testing.T) {
 	changed := h.admission.changed
 	h.admission.mu.Unlock()
 
-	release, ok := h.tryAdmit("site", "198.51.100.1")
+	release, ok := h.tryAdmit(h.clients, h.gate, "site", "198.51.100.1")
 	g.Expect(ok).To(BeFalse())
 	g.Expect(release).To(BeNil())
 	g.Expect(changed).To(BeClosed(), "the waiters were woken")

@@ -537,8 +537,8 @@ func TestHeadersMatchRequestPathOnImplicitFallback(t *testing.T) {
 }
 
 // The first lookup must not turn origin failures into rules or fallbacks:
-// permission denial stays 502, overload stays 503 + Retry-After, an oversized
-// object stays 413 — even with a catch-all rewrite and a matching redirect.
+// permission denial stays 502 and overload stays 503 + Retry-After, even with a
+// catch-all rewrite and a matching redirect.
 func TestOriginFailureDoesNotFallThroughToRules(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -548,7 +548,6 @@ func TestOriginFailureDoesNotFallThroughToRules(t *testing.T) {
 	}{
 		{"denial", errors.New("api error AccessDenied"), http.StatusBadGateway, ""},
 		{"overload", ErrOverloaded, http.StatusServiceUnavailable, "Retry-After"},
-		{"oversize", ErrObjectTooLarge, http.StatusRequestEntityTooLarge, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -729,16 +728,6 @@ func TestErrorResponsesCarryCustomHeaders(t *testing.T) {
 			Routes:  []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/short", Destination: dest}},
 		}, nil)
 		assertBareNotFound(t, do(h, http.MethodGet, "/short"))
-	})
-
-	t.Run("413 oversize", func(t *testing.T) {
-		h, origin := newTestHandler(t, Site{Headers: markerHeaders()}, nil)
-		origin.errs[key("big.bin")] = ErrObjectTooLarge
-		rec := do(h, http.MethodGet, "/big.bin")
-		if rec.Code != http.StatusRequestEntityTooLarge {
-			t.Fatalf("code = %d, want 413", rec.Code)
-		}
-		assertMarker(t, rec)
 	})
 
 	t.Run("502 origin denial", func(t *testing.T) {

@@ -60,17 +60,14 @@ import (
 // ErrNotFound is what an Origin returns when the requested key does not exist.
 var ErrNotFound = errors.New("staticserver: object not found")
 
-// ErrObjectTooLarge is what an Origin returns when a tenant-controlled object
-// exceeds maxOriginObjectBytes, so a single oversized asset can't be allocated
-// whole and OOM the shared single-replica server (codex-security #10).
-var ErrObjectTooLarge = errors.New("staticserver: object too large")
-
 // ErrOverloaded is returned when the origin-fetch admission gate is at capacity;
 // the handler sheds it as 503 rather than buffering unbounded misses (finding 12).
 var ErrOverloaded = errors.New("staticserver: origin fetch capacity reached")
 
 // maxOriginObjectBytes bounds a single origin object read into memory. Generous
-// for real static assets, far below the pod memory budget.
+// for real static assets, far below the pod memory budget. A larger object is
+// never held whole (codex-security #10): it streams from the store per request
+// (stream.go, w6/m737), as Render serves a file of any size.
 const maxOriginObjectBytes = 32 << 20 // 32 MiB
 
 // maxObjectKeyBytes is the object store's hard cap on an object key's length
@@ -105,12 +102,24 @@ const DefaultCacheBytes = 256 << 20 // 256 MiB
 // leaving ~1 GiB for slice-capacity growth, io.ReadAll transients, the Go
 // runtime/GC (further softened by GOMEMLIMIT=1500MiB), the S3 SDK, and the
 // resolver. budget_test.go asserts this invariant so a knob bump trips CI.
+// A streamed object (above maxOriginObjectBytes) holds no body: each of the
+// defaultMaxStreams streams holds one copy buffer and its two connections'
+// buffers, a few MiB in all (stream.go).
 const defaultMaxLiveBodyBytes = 256 << 20 // 256 MiB
 
 // Object is a fetched origin object.
 type Object struct {
 	Body        []byte
 	ContentType string // from the origin; may be empty (then inferred from extension)
+	// Open marks an object larger than maxOriginObjectBytes, which the origin
+	// returns without its Body: Open reads its bytes start through end
+	// (inclusive) from the store, for one response (stream.go, w6/m737).
+	Open func(ctx context.Context, start, end int64) (io.ReadCloser, error)
+	// Size is a streamed object's length in bytes.
+	Size int64
+	// StoreETag is the store's entity tag of a streamed object, from which
+	// its served ETag is derived (streamETag); empty when the store sent none.
+	StoreETag string
 	// etag is the strong validator over Body, set by Handler.get when the
 	// object is fetched (w4/341); a cached object is hashed once for all its
 	// revalidations.
@@ -251,22 +260,29 @@ type Handler struct {
 	encodes *fetchGate
 	// external fetches external rewrite destinations (proxy.go, w8/184).
 	external *externalProxy
+	// streams bounds the objects above maxOriginObjectBytes being copied from
+	// the store to clients, per replica and per site, and clientStreams per
+	// client (stream.go, w6/m737).
+	streams       *fetchGate
+	clientStreams *keyedLimiter
 }
 
 // New builds a Handler over a Resolver and Origin. cacheBytes caps the in-memory
 // object cache (0 disables caching).
 func New(resolver Resolver, origin Origin, cacheBytes int64) *Handler {
 	return &Handler{
-		resolver:   resolver,
-		origin:     origin,
-		cache:      newCache(cacheBytes),
-		fetches:    newFlights(),
-		gate:       newFetchGate(defaultMaxConcurrentFetches, defaultMaxInflightBytes, defaultMaxSiteFetches),
-		clients:    newKeyedLimiter(defaultMaxClientFetches),
-		admission:  newAdmission(),
-		liveBodies: semaphore.NewWeighted(defaultMaxLiveBodyBytes),
-		encodes:    newFetchGate(defaultMaxConcurrentEncodes, 0, defaultMaxSiteEncodes),
-		external:   newExternalProxy(netutil.UnsafeOriginIP),
+		resolver:      resolver,
+		origin:        origin,
+		cache:         newCache(cacheBytes),
+		fetches:       newFlights(),
+		gate:          newFetchGate(defaultMaxConcurrentFetches, defaultMaxInflightBytes, defaultMaxSiteFetches),
+		clients:       newKeyedLimiter(defaultMaxClientFetches),
+		admission:     newAdmission(),
+		liveBodies:    semaphore.NewWeighted(defaultMaxLiveBodyBytes),
+		encodes:       newFetchGate(defaultMaxConcurrentEncodes, 0, defaultMaxSiteEncodes),
+		external:      newExternalProxy(netutil.UnsafeOriginIP),
+		streams:       newFetchGate(defaultMaxStreams, 0, defaultMaxSiteStreams),
+		clientStreams: newKeyedLimiter(defaultMaxClientStreams),
 	}
 }
 
@@ -483,6 +499,10 @@ func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Sit
 		serveBareNotFound(w, r)
 		return
 	}
+	if obj.Open != nil {
+		h.streamNotFoundPage(w, r, site, obj, requestPath)
+		return
+	}
 	if r.Method != http.MethodHead {
 		lease := int64(len(obj.Body))
 		if !h.liveBodies.TryAcquire(lease) {
@@ -561,23 +581,25 @@ func setFileHeaders(hdr http.Header, site Site, requestPath, servedType, etag st
 }
 
 // serveOriginError maps a non-miss fetch failure onto its response class:
-// oversize 413, overload 503 + Retry-After, anything else 502. Custom headers
-// still apply (w4/m101) — a CORS/security rule must cover origin failures too.
+// overload 503 + Retry-After, anything else 502. No object is refused for its
+// size: a large one streams (w6/m737). Custom headers still apply (w4/m101) —
+// a CORS/security rule must cover origin failures too.
 func serveOriginError(w http.ResponseWriter, site Site, requestPath string, err error) {
-	switch {
-	case errors.Is(err, ErrObjectTooLarge):
-		serveSiteError(w, site, requestPath, http.StatusRequestEntityTooLarge, "object too large")
-	case errors.Is(err, ErrOverloaded):
+	if errors.Is(err, ErrOverloaded) {
 		serveSiteBusy(w, site, requestPath)
-	default:
-		serveSiteError(w, site, requestPath, http.StatusBadGateway, "origin error")
+		return
 	}
+	serveSiteError(w, site, requestPath, http.StatusBadGateway, "origin error")
 }
 
 // serveObject writes a successful object response. servedPath (the resolved
 // object) drives content type; requestPath (the visitor's path) drives custom
 // header matching.
 func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site, obj Object, servedPath, requestPath string) {
+	if obj.Open != nil {
+		h.serveStream(w, r, site, obj, servedPath, requestPath)
+		return
+	}
 	// Hold a live-body lease for the whole write: the body stays allocated
 	// until the response reaches the client, so slow clients must count
 	// against the in-flight memory budget even after the fetch gate released
@@ -607,7 +629,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	tag := hdr.Get("Etag")
 	body, ranged, release := h.encodeBody(r, hdr, site, servedPath, obj.Body, true)
 	defer release()
-	w = &fileResponseWriter{ResponseWriter: w, size: len(body), notModifiedETag: tag, ranged: ranged}
+	w = &fileResponseWriter{ResponseWriter: w, size: int64(len(body)), notModifiedETag: tag, ranged: ranged}
 
 	// ServeContent answers a matching If-None-Match with a bodyless 304 (RFC
 	// 9110 §13) and serves byte ranges; HEAD gets headers only. The zero
@@ -813,7 +835,13 @@ func (h *Handler) get(ctx context.Context, site Site, reqPath string) (Object, e
 		if gerr != nil {
 			return Object{}, gerr
 		}
-		obj.etag = contentETag(obj.Body, contentType(reqPath, obj.ContentType))
+		if servedType := contentType(reqPath, obj.ContentType); obj.Open != nil {
+			obj.etag = streamETag(obj.StoreETag, servedType)
+		} else {
+			obj.etag = contentETag(obj.Body, servedType)
+		}
+		// A streamed object caches its metadata only; its bytes stay in the
+		// store.
 		h.cache.put(site.AppID, ck, obj)
 		return obj, nil
 	})
@@ -827,30 +855,38 @@ func (h *Handler) get(ctx context.Context, site Site, reqPath string) (Object, e
 // the client is known) and a fetch-gate slot. A request that finds either at
 // capacity waits briefly for one to free (admission.go) before it is shed.
 func (h *Handler) admit(ctx context.Context, appID, client string) (release func(), ok bool) {
-	if release, ok := h.tryAdmit(appID, client); ok {
-		return release, true
-	}
-	return h.admission.await(ctx, client, func() (func(), bool) { return h.tryAdmit(appID, client) })
+	return h.admitTo(ctx, h.clients, h.gate, appID, client)
 }
 
-// tryAdmit is admit without waiting: the client cap first, then the gate. When
-// the gate refuses, the client slot taken a moment ago is given back and the
-// waiters are woken, since one of them may have been refused by that very slot.
-func (h *Handler) tryAdmit(appID, client string) (release func(), ok bool) {
-	if client != "" && !h.clients.acquire(client) {
+// admitTo is admit over a given client cap and gate: the origin fetches', or
+// the streams' (stream.go).
+func (h *Handler) admitTo(ctx context.Context, clients *keyedLimiter, gate *fetchGate, appID, client string) (release func(), ok bool) {
+	try := func() (func(), bool) { return h.tryAdmit(clients, gate, appID, client) }
+	if release, ok := try(); ok {
+		return release, true
+	}
+	return h.admission.await(ctx, client, try)
+}
+
+// tryAdmit is admitTo without waiting: the client cap first, then the gate.
+// When the gate refuses, the client slot taken a moment ago is given back and
+// the waiters are woken, since one of them may have been refused by that very
+// slot.
+func (h *Handler) tryAdmit(clients *keyedLimiter, gate *fetchGate, appID, client string) (release func(), ok bool) {
+	if client != "" && !clients.acquire(client) {
 		return nil, false
 	}
-	if !h.gate.acquire(appID) {
+	if !gate.acquire(appID) {
 		if client != "" {
-			h.clients.release(client)
+			clients.release(client)
 			h.admission.notify()
 		}
 		return nil, false
 	}
 	return func() {
-		h.gate.release(appID)
+		gate.release(appID)
 		if client != "" {
-			h.clients.release(client)
+			clients.release(client)
 		}
 		h.admission.notify()
 	}, true
@@ -860,20 +896,25 @@ func (h *Handler) tryAdmit(appID, client string) (release func(), ok bool) {
 // changed bytes after a republish get a new tag, so revalidation returns them
 // (w4/m160), and so does a corrected type, which a 304 would not carry (w4/581).
 func contentETag(body []byte, servedType string) string {
-	h := sha256.New()
-	h.Write([]byte(servedType))
-	h.Write([]byte{0})
-	h.Write(body)
-	return `"` + base64.RawURLEncoding.EncodeToString(h.Sum(nil)[:16]) + `"`
+	return hashTag([]byte(servedType), body)
 }
 
 // retypedETag is the generated tag of an object served as servedType by a
 // header rule, without hashing its bytes again.
 func retypedETag(tag, servedType string) string {
+	return hashTag([]byte(tag), []byte(servedType))
+}
+
+// hashTag is a generated strong entity tag: the first 128 bits of SHA-256 over
+// parts joined by NUL, base64url and quoted.
+func hashTag(parts ...[]byte) string {
 	h := sha256.New()
-	h.Write([]byte(tag))
-	h.Write([]byte{0})
-	h.Write([]byte(servedType))
+	for i, part := range parts {
+		if i > 0 {
+			h.Write([]byte{0})
+		}
+		h.Write(part)
+	}
 	return `"` + base64.RawURLEncoding.EncodeToString(h.Sum(nil)[:16]) + `"`
 }
 
@@ -1397,6 +1438,10 @@ const defaultCacheControl = "public, max-age=0, s-maxage=300"
 // years, subdomains, preloadable.
 const defaultStrictTransportSecurity = "max-age=315360000; includeSubdomains; preload"
 
+// errUnboundedBody is drain's answer to a body past maxOriginObjectBytes whose
+// length the store did not report, so it could not be streamed instead.
+var errUnboundedBody = errors.New("staticserver: object body past its in-memory bound with no reported length")
+
 // drain fully reads and closes an origin body (used by the S3 origin), bounded by
 // maxOriginObjectBytes so a tenant object can't force an unbounded allocation.
 func drain(rc io.ReadCloser) ([]byte, error) {
@@ -1406,7 +1451,7 @@ func drain(rc io.ReadCloser) ([]byte, error) {
 		return nil, err
 	}
 	if len(b) > maxOriginObjectBytes {
-		return nil, ErrObjectTooLarge
+		return nil, errUnboundedBody
 	}
 	return b, nil
 }

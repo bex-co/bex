@@ -168,14 +168,12 @@ func TestNonSuccessResponsesCarryNoDefaultCachePolicy(t *testing.T) {
 		Routes: []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/old", Destination: "/new"}},
 	}, nil)
 	origin.errs[key("denied.bin")] = errors.New("api error AccessDenied")
-	origin.errs[key("big.bin")] = ErrObjectTooLarge
 	origin.errs[key("busy.bin")] = ErrOverloaded
 
 	for p, code := range map[string]int{
 		"/missing.js": http.StatusNotFound,
 		"/old":        http.StatusMovedPermanently,
 		"/denied.bin": http.StatusBadGateway,
-		"/big.bin":    http.StatusRequestEntityTooLarge,
 		"/busy.bin":   http.StatusServiceUnavailable,
 	} {
 		rec := do(h, http.MethodGet, p)

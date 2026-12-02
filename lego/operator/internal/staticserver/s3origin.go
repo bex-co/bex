@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"strings"
 	"unicode/utf8"
@@ -102,23 +103,74 @@ func (o *S3Origin) Get(ctx context.Context, key string) (Object, error) {
 		}
 		return Object{}, fmt.Errorf("staticserver: get %q: %w", key, err)
 	}
-	// Reject up front when the origin reports a size beyond the bound, before
-	// allocating; drain enforces the same cap defensively (codex-security #10).
-	if out.ContentLength != nil && *out.ContentLength > maxOriginObjectBytes {
+	ct := aws.ToString(out.ContentType)
+	// An encoded body's bytes are not its text, so they say nothing of its
+	// charset.
+	identity := aws.ToString(out.ContentEncoding) == ""
+	// An object the store reports past the bound is never read into memory
+	// (codex-security #10): its metadata comes back, and each response
+	// streams the bytes it sends (stream.go, w6/m737). drain still caps a
+	// body whose length the store did not report.
+	if size := aws.ToInt64(out.ContentLength); size > maxOriginObjectBytes {
+		if identity && strings.HasPrefix(strings.ToLower(strings.TrimSpace(ct)), "text/") {
+			prefix, _ := io.ReadAll(io.LimitReader(out.Body, utf8PrefixBytes))
+			ct = declareUTF8Text(ct, validUTF8Prefix(prefix))
+		}
 		_ = out.Body.Close()
-		return Object{}, ErrObjectTooLarge
+		storeTag := aws.ToString(out.ETag)
+		return Object{ContentType: ct, Size: size, StoreETag: storeTag, Open: o.opener(key, storeTag)}, nil
 	}
 	body, err := drain(out.Body)
 	if err != nil {
 		return Object{}, fmt.Errorf("staticserver: read %q: %w", key, err)
 	}
-	ct := aws.ToString(out.ContentType)
-	// An encoded body's bytes are not its text, so they say nothing of its
-	// charset.
-	if aws.ToString(out.ContentEncoding) == "" {
+	if identity {
 		ct = declareUTF8Text(ct, body)
 	}
 	return Object{Body: body, ContentType: ct}, nil
+}
+
+// utf8PrefixBytes is how much of a streamed object's text is read to judge
+// its charset: its whole body is never read at once.
+const utf8PrefixBytes = 64 << 10
+
+// validUTF8Prefix is prefix without a rune its end cut short, so a valid UTF-8
+// text read in part reads as valid.
+func validUTF8Prefix(prefix []byte) []byte {
+	for i := len(prefix) - 1; i >= 0 && i >= len(prefix)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(prefix[i]) {
+			if !utf8.FullRune(prefix[i:]) {
+				return prefix[:i]
+			}
+			break
+		}
+	}
+	return prefix
+}
+
+// opener reads bytes start through end of a streamed object. If-Match holds it
+// to the bytes its metadata described, and a store that answers anything but
+// that exact range is refused, so a 206 never carries other bytes.
+func (o *S3Origin) opener(key, storeTag string) func(ctx context.Context, start, end int64) (io.ReadCloser, error) {
+	return func(ctx context.Context, start, end int64) (io.ReadCloser, error) {
+		in := &s3.GetObjectInput{
+			Bucket: aws.String(o.bucket),
+			Key:    aws.String(key),
+			Range:  aws.String(fmt.Sprintf("bytes=%d-%d", start, end)),
+		}
+		if storeTag != "" {
+			in.IfMatch = aws.String(storeTag)
+		}
+		out, err := o.client.GetObject(ctx, in)
+		if err != nil {
+			return nil, fmt.Errorf("staticserver: get %q bytes %d-%d: %w", key, start, end, err)
+		}
+		if got := aws.ToInt64(out.ContentLength); got != end-start+1 {
+			_ = out.Body.Close()
+			return nil, fmt.Errorf("staticserver: get %q bytes %d-%d: the store sent %d bytes", key, start, end, got)
+		}
+		return out.Body, nil
+	}
 }
 
 // declareUTF8Text declares UTF-8 on a text/* type that names no charset when the
