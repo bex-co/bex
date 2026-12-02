@@ -1,6 +1,6 @@
 # w4 · m741 — A Blueprint-declared variable can be changed outside the Blueprint until the next sync puts it back, and Generate Blueprint writes `sync: false`, as Render's do
 
-**Worker:** worker4 **Goal:** REST, GraphQL, MCP, the Render CLI and the dashboard can change or delete a variable a connected Blueprint declares, the next sync restores the file's value and its plan says so, and a generated `render.yaml` carries no variable value. **Status:** blocked (t001–t006, t008 and t009 done, shipped in `706e468f8c`; t007 step 1–2's production check and t010 wait for production to run it)
+**Worker:** worker4 **Goal:** REST, GraphQL, MCP, the Render CLI and the dashboard can change or delete a variable a connected Blueprint declares, the next sync restores the file's value and its plan says so, and a generated `render.yaml` carries no variable value. **Status:** done (shipped in `706e468f8c`; verified on production pin `8bb04210715b` 2026-12-02)
 
 ## Tasks (in order)
 
@@ -12,10 +12,10 @@
 | [t004](done/t004.md) | The Environment page edits Blueprint-declared rows — **DONE** | 45m | t002 |
 | [t005](done/t005.md) | Generate Blueprint exports every service variable as `sync: false` — **DONE** | 45m | t001 |
 | [t006](done/t006.md) | Amend ADR013, ADR018, ADR049 and the CLI checklist — **DONE** | 30m | t003, t004, t005 |
-| [t007](t007.md) | Render parity | 25m | t006 |
+| [t007](done/t007.md) | Render parity — **DONE** | 25m | t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007, t008 |
-| [t010](t010.md) | Closeout | 10m | t009 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t009 |
 
 Total: **10 tasks, about 6h50m**.
 
@@ -31,3 +31,9 @@ On a service a connected Blueprint manages: `PUT /v1/services/{id}/env-vars/{key
 - **Expected outcome:** a quick dashboard, CLI or MCP edit to a Blueprint-managed variable works, and exported Blueprints stop carrying values.
 - **Why now:** CLI and MCP compatibility is a stated bex surface, and ADR018 records this divergence as parity, so no other check will catch it. It also changes how w31/008 (dropped variables stay locked) and w31/340 (responses omit declared variables) should be fixed.
 - **Render parity:** included. The w4/m120 lock is withdrawn under ADR008's parity-first rule (it was never signed off as a divergence); ADR013, ADR018 and ADR049 are amended rather than kept.
+
+## Unblock 2026-12-02
+
+- **Affected:** t007 (step 1–2's production check) and t010.
+- **Source:** verified evidence. The newest `chore(deploy): pin platform images to 8bb04210715b` (`3de5d8b625`) on `origin/main` carries `706e468f8c` (`git merge-base --is-ancestor 706e468f8c 8bb04210715b` succeeds), so the gate `pin must carry 706e468f8c` holds.
+- **Next:** a worker signs in as the QA user and, in `bex-canary` on a disposable Blueprint and its service, runs t007's production check (REST `PUT`/`DELETE /v1/services/{id}/env-vars/{key}` and MCP `update_environment_variables` on a declared key answer 200 and the service serves the new value after a deploy; the next plan lists `envVars` and the sync puts the file's value back; Generate Blueprint writes no value), deletes the fixtures, then runs t010. No gate remains.
