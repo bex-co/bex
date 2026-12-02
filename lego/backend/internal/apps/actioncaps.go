@@ -22,9 +22,34 @@ import (
 	"sync"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
+
+// restartReleasePrecondition names the wired restart's no-release refusal:
+// with no live deploy row the verb answers 409 "has no live deploy to
+// restart; deploy it first" (deploys.deferRestart/liveCommit), so the row
+// reads no_running_instance. The read mirrors the verb's own — the newest
+// live row, if any. A list failure, or a store that cannot list, answers
+// unavailable: blocked, never silently waived. Transient unresolved-serving
+// refusals (retryable by design: a live row the verb cannot select yet) stay
+// unprojected — a projection snapshot never substitutes for the verb's live
+// check.
+func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1.App) string {
+	lister, ok := s.Store.(rollout.DeployLister)
+	if !ok {
+		return core.PrecondUnavailable
+	}
+	live, err := lister.ListDeploys(ctx, a.Labels[core.LabelAppID], store.DeployFilter{Statuses: []string{store.DeployLive}, Limit: 1})
+	if err != nil {
+		return core.PrecondUnavailable
+	}
+	if len(live) == 0 {
+		return core.PrecondNoRunningInstance
+	}
+	return ""
+}
 
 // ActionCapabilities projects the apps-owned lifecycle verbs' decisions for
 // ONE service in the acting workspace (ADR087, w6/m136): per action, the
@@ -114,18 +139,28 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	restartPre := ""
 	if operate.Allowed() && s.RestartDeploy != nil {
 		// The wired restart (deploys.Restart — what GraphQL restartServer,
-		// REST and MCP run) refuses a suspended service, an unmanaged one
-		// and a billing-blocked workspace; the projection names the first
-		// stable block in the usual state-then-dunning order, exempting the
-		// saved paid plan validateTrigger lifts past. The store-off verb
-		// runs no guards, so its row stays unconditioned.
+		// REST and MCP run) refuses a suspended service, an unmanaged one,
+		// a billing-blocked workspace, and a service with no live release;
+		// the projection names the first stable block in the usual
+		// state-then-dunning order, exempting the saved paid plan
+		// validateTrigger lifts past. The verb reads billing before its
+		// live lookup, and so does this switch. A first deploy still in
+		// flight has no live row yet (deferRestart also requires one), so
+		// both the projection and the verb treat it as no running instance;
+		// only a deploy in flight over an existing live release defers the
+		// restart behind it. The store-off verb runs no guards, so its row
+		// stays unconditioned.
 		switch {
 		case a.Spec.Suspended && !core.DeployLiftsFreeHoursSuspension(a):
 			restartPre = core.PrecondSuspended
 		case a.Labels[core.LabelAppID] == "":
 			restartPre = core.PrecondUnavailable
 		default:
-			restartPre = billing()
+			if pre := billing(); pre != "" {
+				restartPre = pre
+			} else {
+				restartPre = s.restartReleasePrecondition(ctx, a)
+			}
 		}
 	}
 	out := []core.ActionDecision{}

@@ -27,7 +27,10 @@ import type { ServiceView } from "@/features/services/types";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { ConfirmGateStatus } from "@/features/capabilities/components/confirm-gate-status";
-import { useDeployActions } from "@/features/capabilities/hooks/use-resource-actions";
+import {
+  useDeployActions,
+  useServerActions,
+} from "@/features/capabilities/hooks/use-resource-actions";
 import {
   useBoundActionConfirm,
   type ActionConfirmBinding,
@@ -38,6 +41,7 @@ import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
   gateAction,
   gateReason,
+  projectionReason,
   resourceDecision,
 } from "@/features/capabilities/lib/resource-actions";
 
@@ -73,6 +77,7 @@ export function ManualDeployButton({
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
   const deployActions = useDeployActions(service.id);
+  const serverActions = useServerActions(service.id);
   const actionConfirm = useBoundActionConfirm({ resourceId: service.id });
   const { deploying, trigger, restart } = useTriggerDeploy();
   const navigate = useNavigate();
@@ -121,6 +126,21 @@ export function ManualDeployButton({
   // A routine permission refresh keeps an open dialog (and its typed SHA) but
   // blocks confirm, with the reason shown, until access is fresh (w4/m159).
   const dialogBlocked = actionConfirm.blockedReason ?? permissionReason;
+  // Restart answers its own serverActions row, not the deploy decision: a
+  // service whose release never went live names no_running_instance there
+  // while deploys stay allowed. The item and its confirm read that row, so
+  // the control shows disabled with the reason instead of failing after the
+  // click; the recheck before dispatch reads it too.
+  const restartBlocked =
+    projectionReason(
+      serverActions,
+      currentWorkspaceId,
+      service.id,
+      "restart",
+      t,
+    ) ?? permissionReason;
+  const restartDialogBlocked =
+    actionConfirm.blockedReason ?? restartBlocked;
 
   function openDeploy(deployId: string | null) {
     if (!deployId) return;
@@ -132,7 +152,10 @@ export function ManualDeployButton({
 
   function openDialog(kind: "restart" | "commit" | "build") {
     if (busy || permissionReason) return;
-    const binding = actionConfirm.openConfirm("deploy");
+    if (kind === "restart" && restartBlocked) return;
+    const binding = actionConfirm.openConfirm(
+      kind === "restart" ? "restart" : "deploy",
+    );
     if (binding) setDialog({ kind, binding, commitId: "", buildId: "" });
   }
 
@@ -257,7 +280,7 @@ export function ManualDeployButton({
               <DropdownMenuSeparator />
               <PermissionMenuItem
                 disabled={busy}
-                permissionReason={permissionReason}
+                permissionReason={restartBlocked}
                 onSelect={() => openDialog("restart")}
               >
                 {t("services.deployMenuRestart")}
@@ -282,10 +305,10 @@ export function ManualDeployButton({
         destructive={false}
         pending={busy}
         closeOnConfirm={false}
-        confirmDisabled={!!dialogBlocked}
+        confirmDisabled={!!restartDialogBlocked}
         onConfirm={() => void handleRestart()}
       >
-        <ConfirmGateStatus reason={dialogBlocked} />
+        <ConfirmGateStatus reason={restartDialogBlocked} />
       </ConfirmDialog>
 
       <ConfirmDialog

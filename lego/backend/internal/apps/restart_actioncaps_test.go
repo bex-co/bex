@@ -22,8 +22,23 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
+
+// liveRestartRow is the live deploy row a running service's history holds:
+// every store-managed App has a deploy record from the moment create returns
+// (IntentStore.CreateApp), so a ready fixture seeds one.
+func liveRestartRow(appID string) store.Deploy {
+	return store.Deploy{
+		ID:            "dep-live",
+		AppID:         appID,
+		Trigger:       store.TriggerAPI,
+		Image:         "web:v1",
+		ResolvedImage: "web:v1",
+		Status:        store.DeployLive,
+	}
+}
 
 type restartBillingGate struct{ err error }
 
@@ -76,7 +91,7 @@ func TestActionCapabilities_RestartAgreesWithTheVerb(t *testing.T) {
 	}
 
 	t.Run("running service is ready", func(t *testing.T) {
-		svc := wiredService(&recordingStore{}, tenantApp())
+		svc := wiredService(&recordingStore{liveDeploys: []store.Deploy{liveRestartRow("srv-1")}}, tenantApp())
 		asNonAdmin(svc)
 		got, ok := restartOf(t, svc, "web")
 		if !ok {
@@ -107,7 +122,7 @@ func TestActionCapabilities_RestartAgreesWithTheVerb(t *testing.T) {
 		a.Spec.Tier = "starter"
 		a.Status.ServedTier = "free"
 		a.Annotations = map[string]string{core.AnnotFreeHoursSuspended: FreeHoursMonth(time.Now())}
-		svc := wiredService(&recordingStore{}, a)
+		svc := wiredService(&recordingStore{liveDeploys: []store.Deploy{liveRestartRow("srv-1")}}, a)
 		asNonAdmin(svc)
 		got, ok := restartOf(t, svc, "web")
 		if !ok {

@@ -108,6 +108,14 @@ beforeEach(() => {
           precondition: null,
         },
       ],
+      serverActions: [
+        {
+          action: "restart",
+          outcome: "allowed",
+          reason: null,
+          precondition: null,
+        },
+      ],
     },
   });
   triggerDeploy.mockClear();
