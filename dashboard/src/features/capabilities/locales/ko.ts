@@ -120,6 +120,16 @@ const koCapabilities: Record<string, TranslationEntry> = {
       "이번 달 플랜에 포함된 대역폭을 모두 사용했으므로 이 서비스는 일시 중단된 상태로 유지됩니다. 서비스는 다음 달에 재개되며, 지금 실행하려면 결제 수단을 추가하세요.",
     description: "Blocked reason for bandwidth_exhausted precondition",
   },
+  "capabilities.blockedPaidPlanRequired": {
+    message:
+      "셸에 접근하려면 유료 컴퓨트 플랜이 필요합니다. 무료 서비스에서는 SSH와 셸을 사용할 수 없습니다.",
+    description: "Blocked reason for paid_plan_required precondition",
+  },
+  "capabilities.blockedNoRunningInstance": {
+    message:
+      "이 서비스에는 아직 실행 중인 인스턴스가 없습니다. 현재 배포가 라이브 상태가 될 때까지 기다리세요.",
+    description: "Blocked reason for no_running_instance precondition",
+  },
   "capabilities.blockedUnavailable": {
     message: "서버가 지금 이 작업을 확인하지 못했습니다. 다시 시도하세요.",
     description: "Blocked reason for unavailable precondition",

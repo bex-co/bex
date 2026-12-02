@@ -50,6 +50,10 @@ export const RESOURCE_PRECONDITIONS = [
   // outbound bandwidth without a payment method.
   "free_hours_exhausted",
   "bandwidth_exhausted",
+  // Shell-only runtime gates (serverActions shell): the service's plan is not
+  // paid, or no release has gone live to attach to.
+  "paid_plan_required",
+  "no_running_instance",
   "unavailable",
 ] as const;
 
@@ -244,6 +248,10 @@ export function blockedReasonKey(
       return "capabilities.blockedFreeHoursExhausted";
     case "bandwidth_exhausted":
       return "capabilities.blockedBandwidthExhausted";
+    case "paid_plan_required":
+      return "capabilities.blockedPaidPlanRequired";
+    case "no_running_instance":
+      return "capabilities.blockedNoRunningInstance";
     case "unavailable":
       return "capabilities.blockedUnavailable";
     case "":

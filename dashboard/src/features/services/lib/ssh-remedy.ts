@@ -68,7 +68,9 @@ export type ShellAccess =
  * The Shell page's shape from a service's raw fields: its `sshAddress` when
  * read (`server`), else bex-api's rule for one (`sshEligible`: a running, paid
  * web, private or background service), as the services list does not select
- * the address. Null until the type is known.
+ * the address. A known-empty `revision` reads ineligible either way: no
+ * release has gone live for a shell to attach to. Null until the type is
+ * known.
  */
 export function shellAccess(
   service:
@@ -77,6 +79,7 @@ export function shellAccess(
         plan?: string | null;
         suspended?: string | null;
         sshAddress?: string | null;
+        revision?: string | null;
       }
     | null
     | undefined,
@@ -84,13 +87,18 @@ export function shellAccess(
   if (!service?.type) return null;
   const suspended = isSuspended(service.suspended ?? null);
   const plan = service.plan ?? null;
+  // A known-empty revision means no release has gone live yet, which the
+  // shell verbs refuse (instance_gone) even though the SSH address is already
+  // advertised. An unknown (unselected) revision keeps the address/type/plan
+  // read, which the server's capability then refines.
+  const unreleased = service.revision === "";
   const eligible =
-    service.sshAddress !== undefined
+    (service.sshAddress !== undefined
       ? Boolean(service.sshAddress)
       : SSH_TYPES.has(service.type) &&
         !suspended &&
         plan != null &&
-        plan !== "free";
+        plan !== "free") && !unreleased;
   if (eligible) return { eligible: true };
   return {
     eligible: false,

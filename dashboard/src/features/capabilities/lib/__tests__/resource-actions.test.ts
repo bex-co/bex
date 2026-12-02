@@ -229,6 +229,22 @@ describe("not_suspended (w4/132)", () => {
     );
   });
 
+  it("keeps shell runtime gates known: plan and release block with their own reasons", () => {
+    for (const [precondition, reasonKey] of [
+      ["paid_plan_required", "capabilities.blockedPaidPlanRequired"],
+      ["no_running_instance", "capabilities.blockedNoRunningInstance"],
+    ] as const) {
+      const state = snapshot([
+        { action: "shell", outcome: "allowed", precondition },
+      ]);
+      expect(state.decisions.shell?.precondition).toBe(precondition);
+      expect(
+        gateAction({ outcome: "allowed", reason: "", precondition }, "ready"),
+      ).toMatchObject({ kind: "blocked", precondition, reasonKey });
+      expect(blockedReasonKey(precondition)).toBe(reasonKey);
+    }
+  });
+
   it("blocks the control with its own reason, never the suspended one", () => {
     const gate = gateAction(
       { outcome: "allowed", reason: "", precondition: "not_suspended" },

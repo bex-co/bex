@@ -165,8 +165,18 @@ func TestActionCapabilities_ShellAgreesWithTheVerb(t *testing.T) {
 					t.Errorf("refused shell = %+v (verb %v), want denied/%s and PROTECTED_ENVIRONMENT_ADMIN_REQUIRED",
 						got, verbErr, core.ReasonProtectedEnvironmentAdmin)
 				}
-				if got.Precondition != "" {
-					t.Errorf("shell = %+v, want no precondition: eligibility is the service's sshAddress", got)
+				// A denied caller carries no precondition (leak-free by
+				// DecideAction). A permitted caller on this paid but
+				// unreleased fixture reads the release gate: sshAddress
+				// advertises the dial string before the first release is
+				// live, and the capability names the gate the verb would
+				// refuse with.
+				if want {
+					if got.Precondition != core.PrecondNoRunningInstance {
+						t.Errorf("shell = %+v, want no_running_instance: the unreleased fixture's mint would 409", got)
+					}
+				} else if got.Precondition != "" {
+					t.Errorf("shell = %+v, want no precondition on a denied row", got)
 				}
 			})
 		}

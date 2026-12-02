@@ -49,8 +49,11 @@ export function ServiceShellPage({
   const remedy = remedyFor?.action ? remedyFor : null;
   const shell = useShellGate(eligible ? serviceId : null);
   // Native SSH is refused by the same rule, so its command gives way to the
-  // reason; a check still running or unavailable keeps it, as it is only text.
-  const sshRefused = eligible && shell.gate.kind === "denied";
+  // reason — denied or blocked (a state the verb would refuse); a check still
+  // running or unavailable keeps it, as it is only text.
+  const sshRefused =
+    eligible &&
+    (shell.gate.kind === "denied" || shell.gate.kind === "blocked");
 
   return (
     <div className="space-y-6">
