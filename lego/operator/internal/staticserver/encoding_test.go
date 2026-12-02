@@ -725,22 +725,7 @@ func TestBrotliFramingOverHTTP(t *testing.T) {
 
 	roundTrip := func(method string, header http.Header) (*http.Response, []byte) {
 		t.Helper()
-		req, err := http.NewRequest(method, server.URL+"/app.js", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Host = testHost
-		req.Header = header
-		res, err := http.DefaultTransport.RoundTrip(req) // never decodes br
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = res.Body.Close() }()
-		got, err := io.ReadAll(res.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res, got
+		return roundTripTo(t, server.URL, method, "/app.js", header)
 	}
 
 	res, encoded := roundTrip(http.MethodGet, brHeader("br"))

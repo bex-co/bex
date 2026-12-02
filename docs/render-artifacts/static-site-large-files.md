@@ -30,6 +30,33 @@ All three answered alike. The values below are from `6.mp4`.
 
 Those six were edge `HIT`s: a first `HEAD` had already cached each file, and that `HEAD` was a `MISS`. Requests that missed the edge cache on sibling files answered the same way: `Testimonial/5.mp4` (58,917,883 bytes) gave a `Range` 206 with `content-range: bytes 1000000-1000999/58917883`, `Home/background.mp4` (34,568,476 bytes) gave a `GET` 200 with `content-length`, `accept-ranges` and every byte, and `Testimonial/4.mp4` gave 416 with `bytes */24536778` to a `Range` past its end.
 
+### The 416's full headers (w6/213)
+
+Read with `curl` on 2026-12-02 between 11:46 and 11:48 UTC. `6.mp4` answered `Range: bytes=64074110-` twice, first `EXPIRED` and then `HIT`, with the same headers:
+
+```
+HTTP/2 416
+content-length: 0
+cache-control: public, max-age=0, s-maxage=300
+content-range: bytes */64074101
+etag: "fae368970ed1265d0ceefa017801f2a5-13"
+last-modified: Wed, 18 Mar 2026 03:11:40 UTC
+rndr-id: …
+server: cloudflare
+strict-transport-security: max-age=315360000; includeSubdomains; preload
+vary: Accept-Encoding
+x-content-type-options: nosniff
+cf-cache-status: EXPIRED
+```
+
+There was no body, no `content-type`, no `accept-ranges` and no `content-encoding`. The 416 carries the file's own `cache-control`, strong `etag` and `last-modified`. Other files answered the same way:
+
+- `Testimonial/4.mp4` (24,536,778 bytes) and `Approach/SK.png` (a small image) sent the same headers with their own `content-range`, tag and time.
+- `index.html` (243 br bytes) was asked with `Accept-Encoding: br`. A `Range` inside its br body got a 206 of br bytes, and one past the end got the 416 with `content-range: bytes */243`, the br body's strong tag and no `content-encoding`.
+- `lbk-studio`'s `tour-ai.mp4` sent the site's own header rules on the 416 too: `content-security-policy`, `cross-origin-opener-policy`, `permissions-policy`, `referrer-policy` and `x-frame-options: DENY`.
+
+A malformed `Range` is a different case. On `Home/b4logo.png`, `bytes=abc`, `items=0-9` and `bytes=0-9,abc` got 200 and the whole body, while `bytes=9-2` and `bytes=-0` got the empty 416 with `content-range: bytes */6695`. On `6.mp4`, `bytes=abc` got 200 and all 64,074,101 bytes ([w6/215](../../.pm/w6/215.md)).
+
 ## A compressible file over 32 MiB
 
 `mimi-games-hzi0.onrender.com/unity/tag-game/Build/WebBuild.wasm`, `application/wasm`, 59,470,407 bytes. All six requests were edge `HIT`s.

@@ -409,21 +409,32 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 //     compressing wrapper), but an encoded body here is encoded up front.
 //   - A status other than 200/206 carries no encoded body, so the coding is
 //     dropped (304 and 416 already strip it).
-//   - A 304 carries notModifiedETag, the tag before encodeBody weakened it,
-//     whatever the coding: Render's edge answers every revalidation with the
-//     strong tag (captured 2026-11-21, w8/361). It keeps lastModified too,
-//     which ServeContent drops beside an ETag: Render's 304 carries the
-//     file's Last-Modified (captured 2026-12-02 on four sites, w6/208).
+//   - A 304 carries etag, the tag before encodeBody weakened it, whatever the
+//     coding: Render's edge answers every revalidation with the strong tag
+//     (captured 2026-11-21, w8/361). It keeps lastModified too, which
+//     ServeContent drops beside an ETag: Render's 304 carries the file's
+//     Last-Modified (captured 2026-12-02 on four sites, w6/208).
+//   - A 416 is the file's headers with an empty body, as Render answers a
+//     range past the end, buffered or streamed, on a file or a small br body
+//     (captured 2026-12-02 on two sites, w6/213): Content-Length 0, no
+//     Content-Type, Content-Range and the file's Cache-Control, ETag and
+//     Last-Modified. ServeContent answers through http.Error, which strips
+//     those three and sends its error text as text/plain, so they come back
+//     from what the response held before (cacheControl, etag, lastModified;
+//     a body a Range addresses was never weakened) and the text is dropped.
 //   - Accept-Ranges, which ServeContent sets on every 200 and 206, goes only
 //     on a 200 whose body a Range addresses (ranged), as on Render's edge:
 //     none on the other 200s (w8/362) and none on a 206 (captured 2026-11-21
 //     on an icon, PNG, woff, PDF, JSON, XML and text, w8/363).
 type fileResponseWriter struct {
 	http.ResponseWriter
-	size            int64
-	notModifiedETag string
-	lastModified    string
-	ranged          bool
+	size         int64
+	etag         string
+	lastModified string
+	cacheControl []string
+	ranged       bool
+	// bodyless drops what ServeContent writes after a 416's header.
+	bodyless bool
 }
 
 func (w *fileResponseWriter) WriteHeader(code int) {
@@ -436,9 +447,17 @@ func (w *fileResponseWriter) WriteHeader(code int) {
 		hdr.Set("Content-Length", strconv.FormatInt(w.size, 10))
 	case http.StatusPartialContent:
 		// ServeContent sets the range's own Content-Length.
+	case http.StatusRequestedRangeNotSatisfiable:
+		w.bodyless = true
+		hdr.Del("Content-Type")
+		hdr.Set("Content-Length", "0")
+		if len(w.cacheControl) > 0 {
+			hdr["Cache-Control"] = w.cacheControl
+		}
+		fallthrough
 	case http.StatusNotModified:
-		if w.notModifiedETag != "" {
-			hdr.Set("Etag", w.notModifiedETag)
+		if w.etag != "" {
+			hdr.Set("Etag", w.etag)
 		}
 		if w.lastModified != "" {
 			hdr.Set("Last-Modified", w.lastModified)
@@ -448,6 +467,13 @@ func (w *fileResponseWriter) WriteHeader(code int) {
 		hdr.Del("Content-Encoding")
 	}
 	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *fileResponseWriter) Write(p []byte) (int, error) {
+	if w.bodyless {
+		return len(p), nil
+	}
+	return w.ResponseWriter.Write(p)
 }
 
 // Unwrap exposes the underlying writer to http.ResponseController.

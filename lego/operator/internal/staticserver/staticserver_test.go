@@ -19,6 +19,7 @@ package staticserver
 import (
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -104,6 +105,28 @@ func doWith(h *Handler, method, path string, header http.Header) *httptest.Respo
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+// roundTripTo sends one request to the test server for testHost, without
+// decoding the body.
+func roundTripTo(t *testing.T, base, method, path string, header http.Header) (*http.Response, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(method, base+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = testHost
+	req.Header = header
+	res, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res, body
 }
 
 func TestServesIndexAtRoot(t *testing.T) {

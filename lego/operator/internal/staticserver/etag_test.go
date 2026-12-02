@@ -259,22 +259,16 @@ func TestRangeResumeFollowsTheTagsStrength(t *testing.T) {
 	}
 }
 
-// TestShedResponsesCarryNoGeneratedETag: an unsatisfiable range and a request
-// shed for live-body memory both go through serveObject and describe no stored
-// representation, so neither may leak the generated tag. The range goes to a
-// binary file, since a text file's identity body takes none (w8/362).
-func TestShedResponsesCarryNoGeneratedETag(t *testing.T) {
+// TestALiveBodyShedCarriesNoGeneratedETag: a request shed for live-body
+// memory goes through serveObject and describes no stored representation, so
+// it may not leak the generated tag. (A range past the end carries the file's
+// tag, as on Render: range_not_satisfiable_test.go, w6/213.)
+func TestALiveBodyShedCarriesNoGeneratedETag(t *testing.T) {
 	h, _ := newTestHandler(t, Site{}, map[string]Object{
 		key("version.txt"): {Body: []byte(versionBytes), ContentType: "text/plain"},
-		key("data.bin"):    {Body: []byte(versionBytes), ContentType: "application/octet-stream"},
 	})
-	rec := doWith(h, http.MethodGet, "/data.bin", http.Header{"Range": {"bytes=999-"}})
-	if rec.Code != http.StatusRequestedRangeNotSatisfiable || rec.Header().Get("ETag") != "" {
-		t.Errorf("unsatisfiable range => %d ETag %q, want 416 with no ETag", rec.Code, rec.Header().Get("ETag"))
-	}
-
 	h.liveBodies = semaphore.NewWeighted(1)
-	rec = do(h, http.MethodGet, "/version.txt")
+	rec := do(h, http.MethodGet, "/version.txt")
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("ETag") != "" {
 		t.Errorf("live-body shed => %d ETag %q, want 503 with no ETag", rec.Code, rec.Header().Get("ETag"))
 	}

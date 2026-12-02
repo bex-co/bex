@@ -666,7 +666,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	} else {
 		content = bytes.NewReader(body.Body)
 	}
-	w = &fileResponseWriter{ResponseWriter: w, size: body.size(), notModifiedETag: tag, lastModified: lastModified, ranged: ranged}
+	w = &fileResponseWriter{ResponseWriter: w, size: body.size(), etag: tag, lastModified: lastModified, cacheControl: hdr.Values("Cache-Control"), ranged: ranged}
 
 	// ServeContent answers a matching If-None-Match with a bodyless 304 (RFC
 	// 9110 §13) and serves byte ranges; HEAD gets headers only. The zero

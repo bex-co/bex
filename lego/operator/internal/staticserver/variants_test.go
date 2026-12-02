@@ -134,8 +134,11 @@ var (
 	wasmFile = sync.OnceValues(func() (precompressed, error) { return buildPrecompressed(60 << 20) })
 )
 
-func buildPrecompressed(size int) (precompressed, error) {
-	p := precompressed{identity: compressibleFile(size), variants: map[string][]byte{}}
+func buildPrecompressed(size int) (precompressed, error) { return precompress(compressibleFile(size)) }
+
+// precompress is a file of body with the variants a publish stores for it.
+func precompress(body []byte) (precompressed, error) {
+	p := precompressed{identity: body, variants: map[string][]byte{}}
 	for _, coding := range VariantCodings {
 		var out bytes.Buffer
 		if err := EncodeVariant(&out, bytes.NewReader(p.identity), coding); err != nil {

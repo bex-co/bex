@@ -223,7 +223,7 @@ func TestLargeFileAnswersHeadRangesAndValidatorsWithoutReadingMore(t *testing.T)
 			if tc.body != nil && !bytes.Equal(rec.Body.Bytes(), tc.body) {
 				t.Errorf("body is %d bytes, want the %d requested", rec.Body.Len(), len(tc.body))
 			}
-			if tc.body == nil && rec.Body.Len() > 0 && tc.status != http.StatusRequestedRangeNotSatisfiable {
+			if tc.body == nil && rec.Body.Len() > 0 {
 				t.Errorf("body = %d bytes, want none", rec.Body.Len())
 			}
 			if got := rec.Header().Get("Content-Range"); got != tc.contentRange {

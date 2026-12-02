@@ -17,7 +17,6 @@ limitations under the License.
 package staticserver
 
 import (
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -157,22 +156,8 @@ func TestConditionalFramingOverHTTP(t *testing.T) {
 
 	get := func(header http.Header) (*http.Response, string) {
 		t.Helper()
-		req, err := http.NewRequest(http.MethodGet, server.URL+"/version.txt", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Host = testHost
-		req.Header = header
-		req.Header.Set("Accept-Encoding", "identity")
-		res, err := http.DefaultTransport.RoundTrip(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = res.Body.Close() }()
-		body, err := io.ReadAll(res.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
+		header.Set("Accept-Encoding", "identity")
+		res, body := roundTripTo(t, server.URL, http.MethodGet, "/version.txt", header)
 		return res, string(body)
 	}
 
