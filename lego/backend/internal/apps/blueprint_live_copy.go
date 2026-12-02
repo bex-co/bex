@@ -144,8 +144,9 @@ func (s *Service) liveCopyValues(ctx context.Context, st parsedStack, consumer s
 }
 
 // readLiveCopy reads c's variable from what its source runs with: an existing
-// source's own variables (its env store and spec, references resolved), then
-// its linked groups, the most recently created first.
+// source's own variables (its env store and spec, references resolved), a
+// sync:false value the apply seeds on it, then its linked groups, the most
+// recently created first.
 func (s *Service) readLiveCopy(ctx context.Context, st parsedStack, c generatedCopy, apps map[string]*appv1alpha1.App, groupIDs map[string]string, strict bool) (liveCopyRead, error) {
 	var out liveCopyRead
 	tolerate := func(err error) error {
@@ -172,6 +173,14 @@ func (s *Service) readLiveCopy(ctx context.Context, st parsedStack, c generatedC
 			if value, ok := values[c.key]; ok {
 				return liveCopyRead{value: value, found: true}, nil
 			}
+		}
+	}
+	// A sync:false value the file gives its source and its store does not
+	// hold yet is seeded by this apply (seed-once), and the store projects
+	// over the source's groups (w4/774).
+	if svc, declared := parsedBlueprintService(st, c.source); declared {
+		if value, seeded := svc.seedLiterals[c.sourceKey]; seeded {
+			return liveCopyRead{value: value, found: true}, nil
 		}
 	}
 	groups, err := s.liveCopyGroups(ctx, st, c.source, app, groupIDs)

@@ -2216,23 +2216,19 @@ func (s *Service) validateBlueprintServices(ctx context.Context, st parsedStack,
 // copy whose source service already exists (w8/m64). The parse-time index
 // assumes a first create; an existing source keeps its current links and
 // appends newly declared ones (LinkEnvGroup), and keeps an edited seed
-// (seed-once). A copy whose effective value is then knowable takes it, in
-// place; one that is not (an edited-or-not seed, a link to a group this file
-// does not declare) is a located refusal at the consumer's entry, before any
-// write. Its limit: a same-key variable added to the source's own env store
-// outside the Blueprint is not readable here.
+// (seed-once). A copy whose value the file still gives takes it, in place.
+// Any other is a live copy, read at apply from what the source runs with
+// (w4/m742, w4/774), which liveCopyProblems checks before any write: a seed,
+// which may have been edited since; a value from a group the file does not
+// declare, or that two of its groups set; and one its own store sets over the
+// group. A live copy another declaration of the consumer's key would shadow
+// is refused at the consumer's entry.
 func (s *Service) currentStateCopyProblems(ctx context.Context, st parsedStack, appsByName map[string]*appv1alpha1.App) (blueprintResourceErrors, error) {
 	sources := make(map[string]parsedService, len(st.services))
 	for _, svc := range st.services {
 		sources[svc.req.Name] = svc
 	}
-	declared := make(map[string]bool, len(st.envGroups))
-	for _, g := range st.envGroups {
-		declared[g.name] = true
-	}
-	known := map[string]map[string]knownValue{} // per existing source
-	currentLinks := map[string][]string{}       // per existing source
-	ownNames := map[string][]string{}           // per existing source, names only
+	states := map[string]*existingSourceEnv{}
 	var problems blueprintResourceErrors
 	for i := range st.services {
 		consumer := &st.services[i]
@@ -2241,63 +2237,24 @@ func (s *Service) currentStateCopyProblems(ctx context.Context, st parsedStack, 
 			if existing == nil || source.req.Name == "" {
 				continue // a first create (or a source already refused): the parse-time value stands
 			}
-			if _, seeded := source.env.seedLiterals[c.sourceKey]; seeded {
-				problems = append(problems, copyRefusal(consumer, c, "which is a sync:false value seeded once, so its current value is not knowable from the Blueprint"))
-				continue
+			state := states[c.source]
+			if state == nil {
+				state = &existingSourceEnv{source: source, app: existing}
+				states[c.source] = state
 			}
-			env, ok := known[c.source]
-			if !ok {
-				linked, refusal, err := s.existingGroupLinks(ctx, source, existing, declared)
-				if err != nil {
-					return nil, err
-				}
-				if refusal != "" {
-					problems = append(problems, copyRefusal(consumer, c, refusal))
-					continue
-				}
-				srcEnv := source.env
-				srcEnv.groupLinks = linked
-				env, _ = knownServiceEnv(srcEnv, st.envGroups)
-				known[c.source] = env
-				currentLinks[c.source] = linked
+			value, given, err := s.fileGivenValue(ctx, state, c.sourceKey, st.envGroups)
+			if err != nil {
+				return nil, err
 			}
-			v, ok := env[c.sourceKey]
-			if !ok && groupsSetting(currentLinks[c.source], st.envGroups, c.sourceKey) > 1 &&
-				!declaredElsewhere(consumer.env, envRef{bexEnvVar: bexEnvVar{Key: c.key}, index: c.index}) {
-				// Its current links add a second group setting the key: the
-				// most recently created wins, read at apply (w4/m742).
-				if !slices.ContainsFunc(consumer.generatedCopies, func(g generatedCopy) bool { return g.key == c.key }) {
-					consumer.req.Env = slices.DeleteFunc(consumer.req.Env, func(e appv1alpha1.EnvVar) bool { return e.Name == c.key && e.ValueFrom == nil })
-					consumer.generatedCopies = append(consumer.generatedCopies, generatedCopy{key: c.key, source: c.source, sourceKey: c.sourceKey, live: true, index: c.index})
-					consumer.req.storeEnvKeys = append(consumer.req.storeEnvKeys, c.key)
+			if !given {
+				if err := liveStateCopy(consumer, c); err != nil {
+					problems = append(problems, blueprintResourceError{kind: BlueprintResourceService, name: consumer.req.Name, err: atEnvEntry(c.index, err)})
 				}
 				continue
-			}
-			if !ok {
-				problems = append(problems, copyRefusal(consumer, c, "which has no such plainly-defined variable in its current links"))
-				continue
-			}
-			// The source's own store projects after its groups: a same-key
-			// variable there (even empty) wins, and its value is not read here
-			// (w8/m64 t007). Names only.
-			if v.group != "" && s.EnvNames != nil {
-				names, cached := ownNames[c.source]
-				if !cached {
-					listed, err := s.EnvNames.ListEnvVarNames(ctx, existing.Name)
-					if err != nil {
-						return nil, err
-					}
-					names = listed
-					ownNames[c.source] = names
-				}
-				if slices.Contains(names, c.sourceKey) {
-					problems = append(problems, copyRefusal(consumer, c, "which its own environment also sets over the group value, so its current value is not knowable from the Blueprint"))
-					continue
-				}
 			}
 			for j := range consumer.req.Env {
 				if consumer.req.Env[j].Name == c.key && consumer.req.Env[j].ValueFrom == nil {
-					consumer.req.Env[j].Value = v.value
+					consumer.req.Env[j].Value = value
 				}
 			}
 		}
@@ -2305,43 +2262,75 @@ func (s *Service) currentStateCopyProblems(ctx context.Context, st parsedStack, 
 	return problems, nil
 }
 
-// existingGroupLinks is the link order an apply leaves on an existing source:
-// its current links, then newly declared ones appended (LinkEnvGroup). A link
-// to a group the file does not declare makes its values unknowable.
-func (s *Service) existingGroupLinks(ctx context.Context, source parsedService, existing *appv1alpha1.App, declared map[string]bool) ([]string, string, error) {
-	var linked []string
-	if s.EnvGroups != nil {
-		var err error
-		if linked, err = s.EnvGroups.LinkedGroupNames(ctx, existing); err != nil {
-			return nil, "", err
-		}
-	}
-	links := append(slices.Clone(linked), source.env.groupLinks...)
-	for _, link := range links {
-		if !declared[link] {
-			return nil, fmt.Sprintf("which links group %q that this file does not declare, so its value is not knowable", link), nil
-		}
-	}
-	return links, "", nil
+// existingSourceEnv is what currentStateCopyProblems has read of one existing
+// source, each part once.
+type existingSourceEnv struct {
+	source parsedService
+	app    *appv1alpha1.App
+	// known is the source's env once the apply is done, as far as the file
+	// gives it (knownServiceEnv over its current and declared links).
+	known map[string]knownValue
+	// own is the names its own env store holds, read once a group value
+	// needs them.
+	own     []string
+	ownRead bool
 }
 
-// groupsSetting counts the distinct linked groups the file declares that set key.
-func groupsSetting(links []string, groups []parsedEnvGroup, key string) int {
-	n := 0
-	for _, g := range groups {
-		if !slices.Contains(links, g.name) {
-			continue
+// fileGivenValue is key's value on an existing source once the apply is done,
+// when the file gives it: not a sync:false seed (seeded once, so it may have
+// been edited since), set by exactly one of its links (its current ones, then
+// those the file declares, LinkEnvGroup), all of them groups the file
+// declares, and not set over that group by its own store, which projects
+// after its groups (w8/m64 t007). Names only: no value is read here.
+func (s *Service) fileGivenValue(ctx context.Context, state *existingSourceEnv, key string, groups []parsedEnvGroup) (string, bool, error) {
+	if _, seeded := state.source.env.seedLiterals[key]; seeded {
+		return "", false, nil
+	}
+	if state.known == nil {
+		var links []string
+		if s.EnvGroups != nil {
+			current, err := s.EnvGroups.LinkedGroupNames(ctx, state.app)
+			if err != nil {
+				return "", false, err
+			}
+			links = current
 		}
-		if _, literal := g.literals[key]; literal || slices.Contains(g.generates, key) {
-			n++
+		se := state.source.env
+		se.groupLinks = append(slices.Clone(links), se.groupLinks...)
+		state.known, _ = knownServiceEnv(se, groups)
+	}
+	v, ok := state.known[key]
+	if !ok {
+		return "", false, nil
+	}
+	if v.group != "" && s.EnvNames != nil {
+		if !state.ownRead {
+			names, err := s.EnvNames.ListEnvVarNames(ctx, state.app.Name)
+			if err != nil {
+				return "", false, err
+			}
+			state.own, state.ownRead = names, true
+		}
+		if slices.Contains(state.own, key) {
+			return "", false, nil
 		}
 	}
-	return n
+	return v.value, true, nil
 }
 
-func copyRefusal(consumer *parsedService, c stateCopy, why string) blueprintResourceError {
-	return blueprintResourceError{kind: BlueprintResourceService, name: consumer.req.Name,
-		err: atEnvEntry(c.index, envRefError(consumer.req.Name, c.key, fmt.Errorf("fromService.envVarKey references env %q on existing service %q, %s", c.sourceKey, c.source, why)))}
+// liveStateCopy turns c into a live copy on consumer (addStoreCopy): the
+// apply writes what the source runs with into its store, so its spec literal
+// goes.
+func liveStateCopy(consumer *parsedService, c stateCopy) error {
+	if slices.ContainsFunc(consumer.generatedCopies, func(g generatedCopy) bool { return g.key == c.key }) {
+		return nil // an earlier check of the same stack already turned it
+	}
+	r := envRef{bexEnvVar: bexEnvVar{Key: c.key, FromService: &bexFromRef{Name: c.source, EnvVarKey: c.sourceKey}}, index: c.index}
+	if err := addStoreCopy(consumer, r, generatedCopy{live: true}); err != nil {
+		return err
+	}
+	consumer.req.Env = slices.DeleteFunc(consumer.req.Env, func(e appv1alpha1.EnvVar) bool { return e.Name == c.key && e.ValueFrom == nil })
+	return nil
 }
 
 func (s *Service) validateBlueprintService(ctx context.Context, svc parsedService, appsByName map[string]*appv1alpha1.App) error {
@@ -3735,7 +3724,8 @@ type generatedCopy struct {
 	// own variables, then its linked groups, the most recently created first
 	// — because the file does not give it: the source is an existing service
 	// the file does not declare, or a declared sibling whose variable comes
-	// from a group or was set outside the file (w4/m742).
+	// from a group or was set outside the file (w4/m742), or an existing
+	// sibling's seed or own override (currentStateCopyProblems, w4/774).
 	live bool
 	// refType and index are the authored fromService.type and envVars entry,
 	// which check and locate a live copy (liveCopyProblems).
@@ -3744,9 +3734,9 @@ type generatedCopy struct {
 }
 
 // stateCopy is an envVarKey copy whose value came from a seed or a linked
-// group: for a source that already exists, its current link order or edited
-// seed decides the effective value, which the stateful checks re-derive
-// (currentStateCopyProblems, w8/m64).
+// group: for a source that already exists, its current links, an edited seed
+// or its own store decide the effective value, which the stateful checks
+// re-derive or leave to the apply to read (currentStateCopyProblems, w8/m64).
 type stateCopy struct {
 	key, source, sourceKey string
 	index                  int // the authored envVars entry, for locating a refusal

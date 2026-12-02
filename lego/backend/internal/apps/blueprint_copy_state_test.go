@@ -34,9 +34,9 @@ import (
 // source keeps its current group links and appends newly declared ones, and
 // keeps an edited seed, so its effective value can differ from the declared
 // guess. Through the real env-group and secrets services, a copy now equals
-// the source's effective value, or is refused at the caller's entry before
-// any write when that value is not knowable from the Blueprint. A value two
-// groups set is read at apply from the group that wins (w4/m742).
+// the source's effective value. One the file does not give is read at apply
+// from what the source runs with: a value two groups set (w4/m742), a seed,
+// a retained group's value and an own override (w4/774).
 func TestBlueprintCopiesFollowTheSourcesEffectiveConfiguration(t *testing.T) {
 	const image = `"runtime":"image","image":{"url":"nginx:1"}`
 	groups := `"envVarGroups":[{"name":"a","envVars":[{"key":"VALUE","value":"group a"}]},{"name":"b","envVars":[{"key":"VALUE","value":"group b"}]}]`
@@ -113,76 +113,137 @@ func TestBlueprintCopiesFollowTheSourcesEffectiveConfiguration(t *testing.T) {
 		})
 	}
 
-	// A link the file no longer declares keeps projecting values this parse
-	// cannot know, so a copy from that source is refused.
+	// w4/774: an existing source's value the file does not give is read at
+	// apply from what the source runs with, as Render's references "update to
+	// match the current value of the referenced property on each Blueprint
+	// sync": validation is valid, the plan names the copy, and the sync
+	// writes the live value into the consumer's store, never its spec.
+	liveCopied := func(t *testing.T, svc *Service, ctx context.Context, manifest, want string) {
+		t.Helper()
+		v, err := svc.ValidateBlueprint(ctx, "", manifest, "")
+		if err != nil || !v.Valid || v.Plan == nil {
+			t.Fatalf("validation = %+v, %v; want valid", v, err)
+		}
+		if action := planAction(t, v.Plan.Actions, "consumer"); action.Message != "copies at apply: COPY from source's VALUE" {
+			t.Fatalf("plan = %+v, want the consumer's action to name the copy", action)
+		}
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("reapply: %v", err)
+		}
+		if hasEnv(getApp(t, svc.Client, core.CRName(core.DefaultTenant, "consumer")).Spec.Env, "COPY") {
+			t.Fatal("COPY is on the consumer's spec.Env: a live copy rides its store")
+		}
+		if got := copyOf(t, svc); got != want {
+			t.Fatalf("COPY = %q, want the value the source runs with, %q", got, want)
+		}
+	}
+	setOwn := func(t *testing.T, svc *Service, ctx context.Context, key, value string) {
+		t.Helper()
+		if _, err := svc.EnvSeeder.(*secrets.Service).SetEnvVar(ctx, "source", key, secrets.EnvVarWrite{Value: value}); err != nil {
+			t.Fatalf("set the source's %s: %v", key, err)
+		}
+	}
+	onlyA := strings.Replace(doc(link("a")), `,{"name":"b","envVars":[{"key":"VALUE","value":"group b"}]}`, "", 1)
+	seeded := doc(`{"key":"VALUE","value":"seed","sync":false}`)
+
+	// A link the file no longer declares stays, and its group keeps
+	// projecting values: b, created after a, wins with its value now.
 	t.Run("retained link to an undeclared group", func(t *testing.T) {
-		svc, _ := newServices()
+		svc, eg := newServices()
 		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
 		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: doc(link("a", "b"))}); err != nil {
 			t.Fatalf("first apply: %v", err)
 		}
-		onlyA := strings.Replace(doc(link("a")), `,{"name":"b","envVars":[{"key":"VALUE","value":"group b"}]}`, "", 1)
-		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: onlyA}); err == nil || !strings.Contains(err.Error(), `links group "b" that this file does not declare`) {
-			t.Fatalf("reapply = %v, want the undeclared-link refusal", err)
+		ids, err := eg.GroupIDsByName(ctx)
+		if err != nil {
+			t.Fatal(err)
 		}
+		if _, err := eg.SetEnvGroupVar(ctx, ids["b"], "VALUE", "edited b"); err != nil {
+			t.Fatalf("edit group b: %v", err)
+		}
+		liveCopied(t, svc, ctx, onlyA, "edited b")
 	})
 
 	// An existing source's seed was seeded once and may since have been
-	// edited: the copy is refused, located, and the reapply writes nothing.
-	t.Run("existing seed is not knowable", func(t *testing.T) {
+	// edited: the copy is the edited value, whatever the file now seeds.
+	t.Run("edited seed", func(t *testing.T) {
 		svc, _ := newServices()
 		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
-		seeded := doc(`{"key":"VALUE","value":"seed","sync":false}`)
 		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: seeded}); err != nil {
 			t.Fatalf("first apply: %v", err)
 		}
-		before := getApp(t, svc.Client, core.CRName(core.DefaultTenant, "consumer")).ResourceVersion
-		_, err := svc.DeployStack(ctx, DeployRequest{Manifest: strings.Replace(seeded, `"value":"seed"`, `"value":"changed"`, 1)})
-		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "seeded once") {
-			t.Fatalf("reapply = %v, want the seed refusal", err)
+		setOwn(t, svc, ctx, "VALUE", "edited")
+		liveCopied(t, svc, ctx, strings.Replace(seeded, `"value":"seed"`, `"value":"changed"`, 1), "edited")
+	})
+	t.Run("unchanged seed", func(t *testing.T) {
+		svc, _ := newServices()
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: seeded}); err != nil {
+			t.Fatalf("first apply: %v", err)
 		}
-		if after := getApp(t, svc.Client, core.CRName(core.DefaultTenant, "consumer")).ResourceVersion; after != before {
-			t.Fatalf("a refused reapply wrote the consumer (%s -> %s)", before, after)
-		}
-		v, err := svc.ValidateBlueprint(ctx, "", seeded, "")
-		if err != nil || v.Valid || len(v.Errors) != 1 || v.Errors[0].Path == nil || *v.Errors[0].Path != "services[0].envVars[0]" {
-			t.Fatalf("validation = %+v, %v; want one refusal at the consumer's COPY entry", v, err)
-		}
+		liveCopied(t, svc, ctx, seeded, "seed")
 	})
 
+	// A seed the file adds to an existing source is written by this apply
+	// (seed-once) and wins over its group.
+	addsSeed := doc(link("a") + `,{"key":"VALUE","value":"seed","sync":false}`)
+	t.Run("seed added to an existing source", func(t *testing.T) {
+		svc, _ := newServices()
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: doc(link("a"))}); err != nil {
+			t.Fatalf("first apply: %v", err)
+		}
+		liveCopied(t, svc, ctx, addsSeed, "seed")
+	})
+	// A consumer the apply creates reads its copy before the source's seed is
+	// written, so the seed the file gives is the value, not group a's or none.
+	for name, sourceEnv := range map[string]string{"over group a": link("a"), "alone": ""} {
+		t.Run("seed added to an existing source, consumer created, "+name, func(t *testing.T) {
+			svc, _ := newServices()
+			svc.CreateSecrets = secrets.NewCreateSecretsSeeder(svc.EnvSeeder.(*secrets.Service))
+			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
+			sourceOnly := `{` + groups + `,"services":[{"name":"source","type":"web",` + image + `,"envVars":[` + sourceEnv + `]}]}`
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: sourceOnly}); err != nil {
+				t.Fatalf("first apply: %v", err)
+			}
+			withSeed := doc(strings.TrimPrefix(sourceEnv+`,{"key":"VALUE","value":"seed","sync":false}`, ","))
+			if v, err := svc.ValidateBlueprint(ctx, "", withSeed, ""); err != nil || !v.Valid {
+				t.Fatalf("validation = %+v, %v; want valid", v, err)
+			}
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: withSeed}); err != nil {
+				t.Fatalf("second apply: %v", err)
+			}
+			if got := copyOf(t, svc); got != "seed" {
+				t.Fatalf("COPY = %q, want the seed the apply wrote", got)
+			}
+		})
+	}
+
 	// t007: the source's own store projects after its groups, so a same-key
-	// variable there, even empty, wins; its value is not read, so the copy is
-	// refused. An unrelated own key keeps the copy. (A write to a manifest
-	// literal moves it into the store, so no literal shadows a stored value.)
+	// variable there, even empty, wins, and the copy takes it. An unrelated
+	// own key keeps the copy the file gives. (A write to a manifest literal
+	// moves it into the store, so no literal shadows a stored value.)
 	for _, tc := range []struct {
-		name, ownKey, ownValue, sourceEnv, want string
+		name, ownKey, ownValue, want string
+		live                         bool
 	}{
-		{"edited own override", "VALUE", "edited", link("a"), ""},
-		{"empty own override", "VALUE", "", link("a"), ""},
-		{"unrelated own key", "OTHER", "x", link("a"), "group a"},
+		{"edited own override", "VALUE", "edited", "edited", true},
+		{"empty own override", "VALUE", "", "", true},
+		{"unrelated own key", "OTHER", "x", "group a", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, _ := newServices()
 			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
-			manifest := doc(tc.sourceEnv)
+			manifest := doc(link("a"))
 			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
 				t.Fatalf("first apply: %v", err)
 			}
-			if _, err := svc.EnvSeeder.(*secrets.Service).SetEnvVar(ctx, "source", tc.ownKey, secrets.EnvVarWrite{Value: tc.ownValue}); err != nil {
-				t.Fatalf("own override: %v", err)
-			}
-			before := getApp(t, svc.Client, core.CRName(core.DefaultTenant, "consumer")).ResourceVersion
-			_, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest})
-			if tc.want == "" {
-				if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "its own environment also sets") {
-					t.Fatalf("reapply = %v, want the own-override refusal", err)
-				}
-				if after := getApp(t, svc.Client, core.CRName(core.DefaultTenant, "consumer")).ResourceVersion; after != before {
-					t.Fatalf("a refused reapply wrote the consumer")
-				}
+			setOwn(t, svc, ctx, tc.ownKey, tc.ownValue)
+			if tc.live {
+				liveCopied(t, svc, ctx, manifest, tc.want)
 				return
 			}
-			if err != nil {
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
 				t.Fatalf("reapply: %v", err)
 			}
 			if got := copyOf(t, svc); got != tc.want {
@@ -190,6 +251,59 @@ func TestBlueprintCopiesFollowTheSourcesEffectiveConfiguration(t *testing.T) {
 			}
 		})
 	}
+
+	// Each such copy reveals the source's value, so a caller who may not read
+	// it is refused before any write, as every live copy is (w4/m742).
+	for _, tc := range []struct {
+		name, first, second string
+		edit                func(t *testing.T, svc *Service, eg *envgroups.Service, ctx context.Context)
+	}{
+		{"retained group", doc(link("a", "b")), onlyA, nil},
+		{"seed", seeded, seeded, nil},
+		{"own override", doc(link("a")), doc(link("a")), func(t *testing.T, svc *Service, _ *envgroups.Service, ctx context.Context) {
+			setOwn(t, svc, ctx, "VALUE", "edited")
+		}},
+	} {
+		t.Run(tc.name+" without the env read grant", func(t *testing.T) {
+			svc, eg := newServices()
+			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: tc.first}); err != nil {
+				t.Fatalf("first apply: %v", err)
+			}
+			if tc.edit != nil {
+				tc.edit(t, svc, eg, ctx)
+			}
+			svc.KeyGrants = keyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) {
+				return core.KeyGrantFromEntries([]string{"services:read_write", "blueprints:read_write", "services_env:write", "env_groups:read_write", "env_group_values:read_write"}), nil
+			})
+			before := getApp(t, svc.Client, core.CRName(core.DefaultTenant, "consumer")).ResourceVersion
+			key := core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
+			_, err := svc.DeployStack(key, DeployRequest{Manifest: tc.second})
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode || !strings.Contains(err.Error(), "View environment variables") {
+				t.Fatalf("reapply = %v, want api_key_permission_denied for %s", err, core.KeyServicesEnv)
+			}
+			if after := getApp(t, svc.Client, core.CRName(core.DefaultTenant, "consumer")).ResourceVersion; after != before {
+				t.Fatalf("a refused reapply wrote the consumer (%s -> %s)", before, after)
+			}
+		})
+	}
+
+	// A second declaration of the consumer's key would shadow the copy's
+	// store value, so a copy that turns live is refused at its own entry.
+	t.Run("live copy shadowed by the consumer's own literal", func(t *testing.T) {
+		svc, _ := newServices()
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: seeded}); err != nil {
+			t.Fatalf("first apply: %v", err)
+		}
+		shadowed := strings.Replace(seeded, `"envVars":[{"key":"COPY"`, `"envVars":[{"key":"COPY","value":"own"},{"key":"COPY"`, 1)
+		v, err := svc.ValidateBlueprint(ctx, "", shadowed, "")
+		if err != nil || v.Valid || len(v.Errors) != 1 || v.Errors[0].Path == nil || *v.Errors[0].Path != "services[0].envVars[1]" ||
+			!strings.Contains(v.Errors[0].Error, "must be the only declaration of COPY") {
+			t.Fatalf("validation = %+v, %v; want one refusal at the consumer's copy entry", v, err)
+		}
+	})
 
 	// t008: a manifest literal is container env and wins over a same-key
 	// sync:false seed in either entry order, so the copy is the literal on

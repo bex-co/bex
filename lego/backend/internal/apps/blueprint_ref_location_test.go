@@ -18,7 +18,6 @@ package apps
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -221,15 +220,5 @@ func TestBlueprintDeferredReferenceRefusalLocatesItsOwnEntry(t *testing.T) {
 				t.Fatalf("validation = %+v, %v; want one refusal at %s", result, err, tc.wantPath)
 			}
 		})
-	}
-}
-
-// A current-state copy refusal carries the authored entry of its copy.
-func TestCopyRefusalCarriesTheAuthoredEntry(t *testing.T) {
-	consumer := &parsedService{req: CreateRequest{Name: "api"}}
-	refusal := copyRefusal(consumer, stateCopy{key: "COPY", index: 3, source: "src", sourceKey: "K"}, "which is seeded")
-	var entry *envEntryError
-	if !errors.As(refusal.err, &entry) || entry.index != 3 {
-		t.Fatalf("copy refusal = %#v, want envVars entry 3", refusal.err)
 	}
 }
