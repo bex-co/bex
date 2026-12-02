@@ -82,10 +82,12 @@ import { ServiceEnvironmentEditor } from "../service-environment-editor";
 import type { SecretFilesAccess } from "@/features/services/lib/service-type";
 
 function renderEditor({
+  serviceName,
   suspended = false,
   dockerBuild = false,
   secretFilesAccess,
 }: {
+  serviceName?: string;
   suspended?: boolean;
   dockerBuild?: boolean;
   secretFilesAccess?: SecretFilesAccess;
@@ -97,6 +99,7 @@ function renderEditor({
     component: () => (
       <ServiceEnvironmentEditor
         serviceId="web"
+        serviceName={serviceName}
         suspended={suspended}
         dockerBuild={dockerBuild}
         secretFilesAccess={secretFilesAccess}
@@ -559,28 +562,30 @@ describe("ServiceEnvironmentEditor", () => {
       screen.getByRole("button", { name: "Save and deploy" }),
     ).toBeDisabled();
 
-    // Left blank, it is wrong — and blank, not a duplicate of the other.
+    // Left blank, it is wrong — and blank, not a duplicate of the other:
+    // Render's "Required" (w4/771).
     await user.click(key);
     await user.tab();
-    expect(await screen.findByRole("alert")).toHaveTextContent(rule);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Required$/);
     expect(key).toHaveAttribute("aria-invalid", "true");
 
     await user.type(key, "bad key");
     expect(await screen.findByRole("alert")).toHaveTextContent(rule);
   });
 
-  // w4/543: a saved variable's key was never pristine — clearing it names
-  // the rule at once, so the disabled Save always has its reason in view.
+  // w4/543: a saved variable's key was never pristine — clearing it says so
+  // at once, so the disabled Save always has its reason in view. A key of
+  // only spaces is blank too (w4/771).
   it("flags a cleared saved key at once", async () => {
     const user = userEvent.setup();
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     const [saved] = screen.getAllByRole("textbox", { name: "Key" });
     await user.clear(saved);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Environment variable keys must consist of",
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Required$/);
     expect(saved).toHaveAttribute("aria-invalid", "true");
+    await user.type(saved, "  ");
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Required$/);
   });
 
   // w5/m149: Render lets a service set PORT, so the editor saves it like any
@@ -1192,9 +1197,7 @@ describe("ServiceEnvironmentEditor restored-draft row identity (w4/139)", () => 
     ).toHaveValue("qa-first-draft");
 
     // …and the duplicate-key validation that followed from it.
-    expect(
-      screen.queryByText("Each variable key must be unique."),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Duplicate key/)).not.toBeInTheDocument();
   });
 
   it("deletes only the row the user asked to delete", async () => {
@@ -1993,5 +1996,77 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "must start with a letter or '.'",
     );
+  });
+});
+
+// w4/771: the words around the .env are Render's. Download .env saves
+// `<name>.env` and its toast names the file; a blank key or file name reads
+// "Required" and a repeated one names itself.
+describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
+  it("downloads <service name>.env and names the file in its toast", async () => {
+    const user = userEvent.setup();
+    renderEditor({ serviceName: "my-api" });
+    await user.click(await screen.findByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("menuitem", { name: "Download .env" }));
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith("Downloaded my-api.env"),
+    );
+    expect(downloadTextFile).toHaveBeenCalledWith(
+      "my-api.env",
+      "ALPHA=ALPHA-value\nBETA=BETA-value\n",
+    );
+  });
+
+  it("names the file after the id until the service's name has loaded", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("menuitem", { name: "Download .env" }));
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith("Downloaded web.env"),
+    );
+    expect(downloadTextFile).toHaveBeenCalledWith(
+      "web.env",
+      expect.any(String),
+    );
+  });
+
+  it("names a repeated key on its rows, and Save waits", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    const keys = screen.getAllByRole("textbox", { name: "Key" });
+    await user.type(keys[keys.length - 1]!, " ALPHA ");
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((alert) => alert.textContent)).toEqual([
+      'Duplicate key "ALPHA" is not allowed.',
+      'Duplicate key "ALPHA" is not allowed.',
+    ]);
+    expect(
+      screen.getByRole("button", { name: "Save and deploy" }),
+    ).toBeDisabled();
+  });
+
+  it("gives a secret file name the same two messages", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Add secret file" }));
+    const names = screen.getAllByRole("textbox", { name: "File name" });
+    const added = names[names.length - 1]!;
+
+    await user.type(added, "token.txt");
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((alert) => alert.textContent)).toEqual([
+      'Duplicate key "token.txt" is not allowed.',
+      'Duplicate key "token.txt" is not allowed.',
+    ]);
+
+    await user.clear(added);
+    await user.tab();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Required$/);
+    expect(added).toHaveAttribute("aria-invalid", "true");
   });
 });

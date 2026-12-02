@@ -113,7 +113,9 @@ export function CreateSecretFileEditor({
               >
                 {nameRule
                   ? t(SECRET_FILE_NAME_MESSAGES[nameRule])
-                  : t("services.secretFileDuplicateName")}
+                  : t("services.environmentDuplicateKey", {
+                      key: row.name.trim(),
+                    })}
               </p>
             ) : null}
           </div>

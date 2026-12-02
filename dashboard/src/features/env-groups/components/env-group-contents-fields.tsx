@@ -20,7 +20,11 @@ import {
   ENV_VALUE_MESSAGES,
   SECRET_FILE_NAME_MESSAGES,
 } from "@/features/services/lib/environment-rule-messages";
-import type { EnvGroupContentsDraft } from "@/features/env-groups/hooks/use-env-group-contents-draft";
+import {
+  blankEnvVar,
+  blankSecretFile,
+  type EnvGroupContentsDraft,
+} from "@/features/env-groups/hooks/use-env-group-contents-draft";
 
 /**
  * The group's name, its Environment Variables and its Secret Files, with the
@@ -92,13 +96,19 @@ export function EnvGroupContentsFields({
         {envVars.map((variable, index) => {
           const key = variable.key.trim();
           // A rule breaks as it is typed, as in the create wizard; a blank
-          // row is left out of the create, so it breaks none.
-          const keyRule = key === "" ? null : envKeyRuleError(key);
-          const keyError = duplicateKeys.has(key)
-            ? t("services.environmentDuplicateKey")
-            : keyRule
-              ? t(ENV_KEY_MESSAGES[keyRule])
-              : null;
+          // row is left out of the create, so it breaks none. A blank key on
+          // a row with a value is Required, in Render's words (w4/771).
+          const keyRule = envKeyRuleError(key);
+          const keyError =
+            key === ""
+              ? blankEnvVar(variable)
+                ? null
+                : t("services.environmentNameRequired")
+              : duplicateKeys.has(key)
+                ? t("services.environmentDuplicateKey", { key })
+                : keyRule
+                  ? t(ENV_KEY_MESSAGES[keyRule])
+                  : null;
           const valueRule =
             key === "" || variable.generateValue
               ? null
@@ -249,13 +259,17 @@ export function EnvGroupContentsFields({
         </div>
         {secretFiles.map((file, index) => {
           const fileName = file.name.trim();
-          const nameRule =
-            fileName === "" ? null : secretFileNameRuleError(fileName);
-          const nameError = duplicateFiles.has(fileName)
-            ? t("services.secretFileDuplicateName")
-            : nameRule
-              ? t(SECRET_FILE_NAME_MESSAGES[nameRule])
-              : null;
+          const nameRule = secretFileNameRuleError(fileName);
+          const nameError =
+            fileName === ""
+              ? blankSecretFile(file)
+                ? null
+                : t("services.environmentNameRequired")
+              : duplicateFiles.has(fileName)
+                ? t("services.environmentDuplicateKey", { key: fileName })
+                : nameRule
+                  ? t(SECRET_FILE_NAME_MESSAGES[nameRule])
+                  : null;
           const nameErrorId = `env-group-file-name-${file.id}-error`;
           return (
             <div

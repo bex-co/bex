@@ -168,11 +168,14 @@ const FILES_ERROR_COPY: Record<RefusalKind, { title: string; body: string }> = {
 
 export function ServiceEnvironmentEditor({
   serviceId,
+  serviceName,
   suspended = false,
   dockerBuild = false,
   secretFilesAccess = "default",
 }: {
   serviceId: string;
+  /** Download .env saves `<name>.env` (w4/771); until it loads, the id. */
+  serviceName?: string;
   /** From the page's cached service read, so no second deploy-actions query. */
   suspended?: boolean;
   /**
@@ -210,6 +213,7 @@ export function ServiceEnvironmentEditor({
       // The tab's name is the layout's h2; its cards sit under it.
       headingLevel="h3"
       resourceId={serviceId}
+      resourceName={serviceName}
       offerCreateEnvGroup
       copy={{
         secretFilesDescription: t(SECRET_FILES_DESCRIPTION[secretFilesAccess]),
@@ -301,6 +305,12 @@ export interface EnvironmentEditorCopy {
 
 export interface EnvironmentEditorProps {
   resourceId: string;
+  /**
+   * The service's, build source's or group's name: Download .env saves
+   * `<name>.env`, or `<id>.env` without one, as Render's `${serviceName||id}`
+   * (w4/771).
+   */
+  resourceName?: string;
   envKeys: Array<{ id: string; key: string; managedBy?: string | null }>;
   secretFileNames: Array<{ id: string; name: string }>;
   loading: boolean;
@@ -382,6 +392,7 @@ export interface EnvironmentEditorProps {
  */
 export function EnvironmentEditor({
   resourceId,
+  resourceName,
   envKeys,
   secretFileNames,
   loading,
@@ -742,9 +753,11 @@ export function EnvironmentEditor({
         await navigator.clipboard.writeText(formatted);
         toast.success(t("services.envCopySuccess"));
       } else {
-        // Render's download ends with a newline; its copy does not.
-        downloadEnvFile(`${resourceId}.env`, `${formatted}\n`);
-        toast.success(t("services.envExportSuccess"));
+        // Render's download ends with a newline; its copy does not. Its file
+        // is named after the resource, and the toast names the file (w4/771).
+        const file = `${resourceName || resourceId}.env`;
+        downloadEnvFile(file, `${formatted}\n`);
+        toast.success(t("services.envExportSuccess", { file }));
       }
     } catch {
       toast.error(t("services.envExportError"));
@@ -1689,6 +1702,8 @@ function EnvDraftItem({
       />
     );
   }
+  // Trimmed, as validation compares keys and the row's labels name them.
+  const key = row.key.trim();
   // A saved row whose key is cleared was gotten wrong at once.
   const showKeyError =
     Boolean(error) &&
@@ -1718,20 +1733,24 @@ function EnvDraftItem({
         />
         {showKeyError ? (
           <p className="text-destructive text-xs" role="alert">
-            {/* Two blank keys collide, but what's wrong is that they're blank. */}
-            {error === "duplicate" && row.key !== ""
-              ? t("services.environmentDuplicateKey")
-              : error === "value"
-                ? t("services.environmentValueRequired")
-                : error === "limit"
-                  ? t("services.environmentLimit")
-                  : t(
-                      ENV_KEY_MESSAGES[
-                        error === "single" || error === "platform"
-                          ? error
-                          : "invalid"
-                      ],
-                    )}
+            {/* Render's words: a blank key is Required (two blank keys
+                collide, but what's wrong is that they're blank), and a
+                repeated one names itself (w4/771). */}
+            {error === "value"
+              ? t("services.environmentValueRequired")
+              : error === "limit"
+                ? t("services.environmentLimit")
+                : key === ""
+                  ? t("services.environmentNameRequired")
+                  : error === "duplicate"
+                    ? t("services.environmentDuplicateKey", { key })
+                    : t(
+                        ENV_KEY_MESSAGES[
+                          error === "single" || error === "platform"
+                            ? error
+                            : "invalid"
+                        ],
+                      )}
           </p>
         ) : isNewDraftRow(row) && row.key === "" ? (
           <p className="text-muted-foreground text-xs">
@@ -1765,8 +1784,8 @@ function EnvDraftItem({
           }
           className="min-w-0 font-mono text-sm"
           aria-label={
-            row.key.trim()
-              ? t("services.envValueFor", { name: row.key.trim() })
+            key
+              ? t("services.envValueFor", { name: key })
               : t("services.envColValue")
           }
           placeholder={
@@ -1792,8 +1811,8 @@ function EnvDraftItem({
         disabled={disabled}
         aria-describedby={disabled ? permissionDescriptionID : undefined}
         aria-label={
-          row.key.trim()
-            ? t("services.envDeleteOne", { name: row.key.trim() })
+          key
+            ? t("services.envDeleteOne", { name: key })
             : t("services.envDelete")
         }
         onClick={() => onChange({ deleted: true })}
@@ -1835,6 +1854,8 @@ function FileDraftItem({
     );
   }
   const showError = Boolean(error) && (touched || row.name !== "");
+  // Trimmed, as validation compares names and the row's labels name them.
+  const name = row.name.trim();
   return (
     // Narrow: the name with its delete beside it, then the contents control.
     // Wide: the table's columns, the contents control under "Contents".
@@ -1854,17 +1875,21 @@ function FileDraftItem({
         />
         {showError ? (
           <p className="text-destructive text-xs" role="alert">
-            {error === "duplicate"
-              ? t("services.secretFileDuplicateName")
-              : error === "content"
-                ? t("services.secretFileContentRequired")
-                : error === "limit"
-                  ? t("services.secretFileLimit")
-                  : t(
-                      SECRET_FILE_NAME_MESSAGES[
-                        error === "platform" ? error : "invalid"
-                      ],
-                    )}
+            {/* Render's schema gives a file name a variable key's two
+                messages (w4/771). */}
+            {error === "content"
+              ? t("services.secretFileContentRequired")
+              : error === "limit"
+                ? t("services.secretFileLimit")
+                : name === ""
+                  ? t("services.environmentNameRequired")
+                  : error === "duplicate"
+                    ? t("services.environmentDuplicateKey", { key: name })
+                    : t(
+                        SECRET_FILE_NAME_MESSAGES[
+                          error === "platform" ? error : "invalid"
+                        ],
+                      )}
           </p>
         ) : isNewDraftRow(row) ? (
           <p className="text-muted-foreground text-xs">
@@ -1878,14 +1903,10 @@ function FileDraftItem({
         disabled={disabled}
         aria-describedby={disabled ? permissionDescriptionID : undefined}
         aria-label={
-          row.name.trim()
+          name
             ? row.contentChanged
-              ? t("services.secretFileEditContentOne", {
-                  name: row.name.trim(),
-                })
-              : t("services.secretFileViewContentOne", {
-                  name: row.name.trim(),
-                })
+              ? t("services.secretFileEditContentOne", { name })
+              : t("services.secretFileViewContentOne", { name })
             : undefined
         }
         onClick={onContent}
@@ -1902,8 +1923,8 @@ function FileDraftItem({
         disabled={disabled}
         aria-describedby={disabled ? permissionDescriptionID : undefined}
         aria-label={
-          row.name.trim()
-            ? t("services.secretFileDeleteOne", { name: row.name.trim() })
+          name
+            ? t("services.secretFileDeleteOne", { name })
             : t("services.secretFileDelete")
         }
         onClick={() => onChange({ deleted: true })}

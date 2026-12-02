@@ -278,4 +278,74 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     await user.click(submit());
     expect(createGroup).not.toHaveBeenCalled();
   });
+
+  // w4/771: Render's words for a blank and a repeated name. A row nothing was
+  // typed into is still left out, with no message.
+  it("says Required for a blank key on a row with a value, and sends nothing", async () => {
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    await user.type(screen.getByLabelText("Group name"), "shared");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.type(
+      screen.getByLabelText(/value/i, { selector: "textarea" }),
+      "abc",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Required$/);
+    expect(screen.getByRole("textbox", { name: /key/i })).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    await user.click(submit());
+    expect(createGroup).not.toHaveBeenCalled();
+  });
+
+  it("names a repeated key on each of its rows", async () => {
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    await user.type(screen.getByLabelText("Group name"), "shared");
+    await user.type(screen.getByRole("textbox", { name: /key/i }), "TOKEN");
+    await user.click(
+      screen.getByRole("button", { name: "Add Environment Variable" }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Variable 2 key" }),
+      " TOKEN",
+    );
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([
+      'Duplicate key "TOKEN" is not allowed.',
+      'Duplicate key "TOKEN" is not allowed.',
+    ]);
+    await user.click(submit());
+    expect(createGroup).not.toHaveBeenCalled();
+  });
+
+  it("gives a secret file name the same two messages", async () => {
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    await user.type(screen.getByLabelText("Group name"), "shared");
+    await user.click(screen.getByRole("button", { name: "Add Secret File" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Secret file 1 contents" }),
+      "pem",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Required$/);
+
+    await user.type(
+      screen.getByRole("textbox", { name: "File name for secret file 1" }),
+      "cert.pem",
+    );
+    await user.click(screen.getByRole("button", { name: "Add Secret File" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "File name for secret file 2" }),
+      "cert.pem",
+    );
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([
+      'Duplicate key "cert.pem" is not allowed.',
+      'Duplicate key "cert.pem" is not allowed.',
+    ]);
+  });
 });

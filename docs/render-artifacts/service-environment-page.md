@@ -110,7 +110,7 @@ D = { n: "\n", r: "\r", '"': '"', "\\": "\\" };
 - matching starts only at a line's start, so a line that is not an assignment is skipped, and every match is returned in file order, a repeated key each time;
 - the key is any run of non-space characters without `=` (`1FOO=bar` parses; the editor's rules then refuse it).
 
-The import modal (`K` in the same chunk) calls `O` on submit and shows `Invalid .env file` only when `O` returns nothing; otherwise it adds the rows and closes. Its title is `Add from .env`.
+The import modal (`K` in the same chunk) calls `O` on submit and shows `Invalid .env file` only when `O` returns nothing; otherwise it adds the rows and closes. Its title is `Add from .env`, and its description reads "Paste your .env contents to add multiple environment variables at once. Read the docs for correct syntax.", with `docs` linking `/docs/configure-environment-variables#adding-in-bulk-from-a-env-file`. Its textarea's placeholder is `KEY_1=VALUE_1`, `KEY_2=VALUE_2`, `KEY_3=VALUE_3` on three lines, and its buttons are `Choose a file`, `Cancel` and `Add variables`.
 
 ### Formatter (`k`) and Export (`VariablesActionButtons-YFeL-feZ.js`, `Cr`, `Tr`)
 
@@ -143,12 +143,13 @@ Both call the same hook, `ht` in `VariablesActionButtons-YFeL-feZ.js` (`Tp` wher
 
 | Field | Rule | Message |
 | --- | --- | --- |
+| Key, file name | `required("Required")`, after trimming; and the row test `key-required`, a blank key on a row with a value or beside other rows | `Required` |
 | Key | `required().trim().matches(/^[-._a-zA-Z][-._a-zA-Z0-9]*$/)` | `Environment variable keys must consist of alphabetic characters,digits, '_', '-', or '.', and must not start with a digit.` |
 | Key | not `_` or `.` after trimming | `Key must not be a single underscore or single period.` |
 | File name | `required().trim().matches(/^[.a-zA-Z][-._a-zA-Z0-9]*$/)` | `File names must consist of alphabetic characters,digits, '_', '-', or '.', and must start with an alphabet or '.'` |
 | Value | non-empty and only whitespace | `Value cannot be only whitespace` |
 | Value | contains `\0` | `Value cannot contain null bytes` |
-| Rows | a trimmed key repeated among rows not deleted | `Duplicate key "<key>" is not allowed.` |
+| Rows | a trimmed key repeated among rows not deleted, variables and files alike | `Duplicate key "<key>" is not allowed.` |
 
 The schema is `envVars: array().of(...)`: every row is checked, a saved row too, and an unrevealed value is `null`, which passes. Only the duplicate test skips deleted rows. Render's public OpenAPI (`render-public-api-1.json`) gives `envVar.key` no `pattern`, so no Render API source on hand enforces the key rule; with no Render account here, whether its server does stays unverified, and no backend follow-up was filed.
 
@@ -158,7 +159,9 @@ The schema is `envVars: array().of(...)`: every row is checked, a saved row too,
 - The import dialog of the service editor, the build source editor, the environment group editor, the create wizard and New Environment Group says `Invalid .env file` only when no line parses. The import still updates a key the editor already holds instead of adding a second row, as before.
 - Each of those editors' Key fields takes a pasted `.env` as Render's does. The variables update a key the editor already holds, so a paste that names the replaced row's own key updates it instead of deleting and re-adding it.
 - Keys, file names and values are checked with the rules above, with Render's messages (a space added after its comma, and "a letter" for "an alphabet"). A name must also stay within the platform's Secret-key bounds (253 characters, never `.` or starting with `..`), with bex's own sentence. Like Render's form, the editors check a saved row's key too; a Blueprint-managed row, which has no key field, is left alone. A value is checked when the editor supplies it, as before.
-- Download .env ends with a newline and Copy env vars does not. The download keeps bex's `<id>.env` file name.
+- Download .env ends with a newline and Copy env vars does not. It saves `<name>.env` (the service's, build source's or group's name, or its id before the name has loaded) and toasts `Downloaded <file>` (w4/771).
+- The import dialog has Render's title, description and placeholder (w4/771). bex's environment variables page has no section on the `.env` syntax, so `docs` opens that page, `https://bex.co/docs/platform/secrets`.
+- A blank key or file name reads `Required` in the service, build source and environment group editors, and in New Environment Group on a row with a value (w4/771). The create wizard still leaves a row with a blank key out of the create, where Render's form says `Required`. A repeated name reads `Duplicate key "<key>" is not allowed.` in every editor; as before, both rows are marked, where Render's test marks each repeat after the first.
 - A service's and a build source's Export menu ends with `Create environment group`, disabled with the role's reason when the role cannot create. It opens New Environment Group (`/new/env-group`) with the variables in the navigation's state and no secret files.
 - The Environment page's own `Create environment group` (w6/211) reads the service's variables and secret files and opens New Environment Group (`/new/env-group`) with both in the navigation's state (`envGroupVariables`, `envGroupSecretFiles`). The page links no service, so nothing deploys. The button is disabled with the role's reason when the role cannot create a group or read values; a list that did not load, or a value that cannot be read, opens nothing and shows Export's error toast. It sits in the Linked Environment Groups card rather than beside the page heading, so the variables stay on a phone's first screen. It replaced w5/m44's create dialog, which opened empty with the service checked, so creating the group linked and deployed the service.
 

@@ -992,9 +992,9 @@ const ptServices: Record<string, TranslationEntry> = {
       "Environment tab button that downloads all service variables as dotenv",
   },
   "services.envExportSuccess": {
-    message: "Ambiente exportado",
+    message: "{file} baixado",
     description:
-      "Toast after every current environment value was safely exported",
+      'Toast after Download .env saved the file, naming it, in Render\'s words ("Downloaded <file>", w4/771); {file} is the file name',
   },
   "services.envExportError": {
     message:
@@ -6287,8 +6287,14 @@ const ptServices: Record<string, TranslationEntry> = {
     description: "Placeholder for an opaque unchanged draft value",
   },
   "services.environmentDuplicateKey": {
-    message: "Cada chave de variável deve ser única.",
-    description: "Draft validation for a duplicate environment key",
+    message: 'A chave duplicada "{key}" não é permitida.',
+    description:
+      "Draft validation for a variable key or secret file name another row repeats, in Render's words (w4/771); {key} is the repeated name",
+  },
+  "services.environmentNameRequired": {
+    message: "Obrigatório",
+    description:
+      "Draft validation for a blank variable key or secret file name, in Render's words (w4/771)",
   },
   "services.environmentValueRequired": {
     message: "Informe um valor para esta nova variável.",
@@ -6508,21 +6514,27 @@ const ptServices: Record<string, TranslationEntry> = {
     description: "Open the dotenv import dialog",
   },
   "services.envImportTitle": {
-    message: "Importar variáveis de ambiente",
-    description: "Dotenv import dialog title",
+    message: "Adicionar de .env",
+    description: "Dotenv import dialog title, Render's (w4/771)",
   },
   "services.envImportDescription": {
     message:
-      "Cole atribuições dotenv ou escolha um arquivo de texto. Os valores importados ficam neste rascunho até você salvar.",
-    description: "Dotenv import dialog explanation",
+      "Cole o conteúdo do seu .env para adicionar várias variáveis de ambiente de uma vez. Leia a {docs} para ver a sintaxe correta.",
+    description:
+      "Dotenv import dialog explanation, Render's sentence (w4/771); {docs} is the envImportDocsLink link to the environment variables docs",
+  },
+  "services.envImportDocsLink": {
+    message: "documentação",
+    description:
+      "Dotenv import dialog: the link text of envImportDescription's {docs}, opening the environment variables docs (w4/771)",
   },
   "services.envImportTextLabel": {
     message: "Conteúdo do dotenv",
     description: "Accessible label for the dotenv import textarea",
   },
   "services.envImportPlaceholder": {
-    message: "API_URL=https://example.com\nSECRET=replace-me",
-    description: "Dotenv import textarea placeholder",
+    message: "KEY_1=VALUE_1\nKEY_2=VALUE_2\nKEY_3=VALUE_3",
+    description: "Dotenv import textarea placeholder, Render's (w4/771)",
   },
   "services.envImportChooseFile": {
     message: "Escolher um arquivo",
@@ -6580,10 +6592,6 @@ const ptServices: Record<string, TranslationEntry> = {
   "services.secretFileSkippedDuplicate": {
     message: "já existe um arquivo com este nome na lista.",
     description: "Secret-file upload: why a file was skipped — duplicate name",
-  },
-  "services.secretFileDuplicateName": {
-    message: "Cada nome de arquivo secreto deve ser único.",
-    description: "Draft validation for a duplicate file name",
   },
   "services.secretFileContentRequired": {
     message: "Adicione o conteúdo deste novo arquivo.",

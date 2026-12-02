@@ -989,9 +989,9 @@ const ruServices: Record<string, TranslationEntry> = {
       "Environment tab button that downloads all service variables as dotenv",
   },
   "services.envExportSuccess": {
-    message: "Окружение экспортировано",
+    message: "Файл {file} скачан",
     description:
-      "Toast after every current environment value was safely exported",
+      'Toast after Download .env saved the file, naming it, in Render\'s words ("Downloaded <file>", w4/771); {file} is the file name',
   },
   "services.envExportError": {
     message: "Не удалось экспортировать окружение целиком. Файл не скачан.",
@@ -6281,8 +6281,14 @@ const ruServices: Record<string, TranslationEntry> = {
     description: "Placeholder for an opaque unchanged draft value",
   },
   "services.environmentDuplicateKey": {
-    message: "Ключ каждой переменной должен быть уникальным.",
-    description: "Draft validation for a duplicate environment key",
+    message: "Повторяющийся ключ «{key}» недопустим.",
+    description:
+      "Draft validation for a variable key or secret file name another row repeats, in Render's words (w4/771); {key} is the repeated name",
+  },
+  "services.environmentNameRequired": {
+    message: "Обязательное поле",
+    description:
+      "Draft validation for a blank variable key or secret file name, in Render's words (w4/771)",
   },
   "services.environmentValueRequired": {
     message: "Введите значение для этой новой переменной.",
@@ -6513,21 +6519,27 @@ const ruServices: Record<string, TranslationEntry> = {
     description: "Open the dotenv import dialog",
   },
   "services.envImportTitle": {
-    message: "Импорт переменных окружения",
-    description: "Dotenv import dialog title",
+    message: "Добавить из .env",
+    description: "Dotenv import dialog title, Render's (w4/771)",
   },
   "services.envImportDescription": {
     message:
-      "Вставьте присваивания в формате dotenv или выберите текстовый файл. Импортированные значения остаются в черновике, пока вы не сохраните.",
-    description: "Dotenv import dialog explanation",
+      "Вставьте содержимое .env, чтобы добавить сразу несколько переменных окружения. Правильный синтаксис описан в {docs}.",
+    description:
+      "Dotenv import dialog explanation, Render's sentence (w4/771); {docs} is the envImportDocsLink link to the environment variables docs",
+  },
+  "services.envImportDocsLink": {
+    message: "документации",
+    description:
+      "Dotenv import dialog: the link text of envImportDescription's {docs}, opening the environment variables docs (w4/771)",
   },
   "services.envImportTextLabel": {
     message: "Содержимое dotenv",
     description: "Accessible label for the dotenv import textarea",
   },
   "services.envImportPlaceholder": {
-    message: "API_URL=https://example.com\nSECRET=replace-me",
-    description: "Dotenv import textarea placeholder",
+    message: "KEY_1=VALUE_1\nKEY_2=VALUE_2\nKEY_3=VALUE_3",
+    description: "Dotenv import textarea placeholder, Render's (w4/771)",
   },
   "services.envImportChooseFile": {
     message: "Выбрать файл",
@@ -6589,10 +6601,6 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.secretFileSkippedDuplicate": {
     message: "файл с таким именем уже есть в списке.",
     description: "Secret-file upload: why a file was skipped — duplicate name",
-  },
-  "services.secretFileDuplicateName": {
-    message: "Имя каждого секретного файла должно быть уникальным.",
-    description: "Draft validation for a duplicate file name",
   },
   "services.secretFileContentRequired": {
     message: "Добавьте содержимое для этого нового файла.",

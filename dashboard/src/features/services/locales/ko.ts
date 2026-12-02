@@ -984,9 +984,9 @@ const koServices: Record<string, TranslationEntry> = {
       "Environment tab button that downloads all service variables as dotenv",
   },
   "services.envExportSuccess": {
-    message: "환경을 내보냈습니다",
+    message: "{file} 다운로드 완료",
     description:
-      "Toast after every current environment value was safely exported",
+      'Toast after Download .env saved the file, naming it, in Render\'s words ("Downloaded <file>", w4/771); {file} is the file name',
   },
   "services.envExportError": {
     message: "전체 환경을 내보내지 못했습니다. 다운로드된 파일이 없습니다.",
@@ -6182,8 +6182,14 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Placeholder for an opaque unchanged draft value",
   },
   "services.environmentDuplicateKey": {
-    message: "각 변수 키는 고유해야 합니다.",
-    description: "Draft validation for a duplicate environment key",
+    message: '중복된 키 "{key}"는 허용되지 않습니다.',
+    description:
+      "Draft validation for a variable key or secret file name another row repeats, in Render's words (w4/771); {key} is the repeated name",
+  },
+  "services.environmentNameRequired": {
+    message: "필수 항목",
+    description:
+      "Draft validation for a blank variable key or secret file name, in Render's words (w4/771)",
   },
   "services.environmentValueRequired": {
     message: "이 새 변수의 값을 입력하세요.",
@@ -6383,21 +6389,27 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Open the dotenv import dialog",
   },
   "services.envImportTitle": {
-    message: "환경 변수 가져오기",
-    description: "Dotenv import dialog title",
+    message: ".env에서 추가",
+    description: "Dotenv import dialog title, Render's (w4/771)",
   },
   "services.envImportDescription": {
     message:
-      "dotenv 할당문을 붙여넣거나 텍스트 파일을 선택하세요. 가져온 값은 저장하기 전까지 이 초안에만 유지됩니다.",
-    description: "Dotenv import dialog explanation",
+      ".env 내용을 붙여넣어 여러 환경 변수를 한 번에 추가하세요. 올바른 구문은 {docs}를 참고하세요.",
+    description:
+      "Dotenv import dialog explanation, Render's sentence (w4/771); {docs} is the envImportDocsLink link to the environment variables docs",
+  },
+  "services.envImportDocsLink": {
+    message: "문서",
+    description:
+      "Dotenv import dialog: the link text of envImportDescription's {docs}, opening the environment variables docs (w4/771)",
   },
   "services.envImportTextLabel": {
     message: "dotenv 내용",
     description: "Accessible label for the dotenv import textarea",
   },
   "services.envImportPlaceholder": {
-    message: "API_URL=https://example.com\nSECRET=replace-me",
-    description: "Dotenv import textarea placeholder",
+    message: "KEY_1=VALUE_1\nKEY_2=VALUE_2\nKEY_3=VALUE_3",
+    description: "Dotenv import textarea placeholder, Render's (w4/771)",
   },
   "services.envImportChooseFile": {
     message: "파일 선택",
@@ -6446,10 +6458,6 @@ const koServices: Record<string, TranslationEntry> = {
   "services.secretFileSkippedDuplicate": {
     message: "같은 이름의 파일이 이미 목록에 있습니다.",
     description: "Secret-file upload: why a file was skipped — duplicate name",
-  },
-  "services.secretFileDuplicateName": {
-    message: "각 시크릿 파일 이름은 고유해야 합니다.",
-    description: "Draft validation for a duplicate file name",
   },
   "services.secretFileContentRequired": {
     message: "이 새 파일의 내용을 추가하세요.",

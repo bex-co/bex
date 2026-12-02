@@ -81,6 +81,7 @@ export function BuildSourceEnvironmentTab() {
   return (
     <GitBuildSourceEnvironment
       buildSourceId={buildSource.id}
+      buildSourceName={buildSource.name}
       dockerBuild={buildSource.git?.runtime === "docker"}
     />
   );
@@ -88,9 +89,11 @@ export function BuildSourceEnvironmentTab() {
 
 function GitBuildSourceEnvironment({
   buildSourceId,
+  buildSourceName,
   dockerBuild,
 }: {
   buildSourceId: string;
+  buildSourceName: string;
   dockerBuild: boolean;
 }) {
   const { t } = useTranslations();
@@ -110,6 +113,7 @@ function GitBuildSourceEnvironment({
         key={buildSourceId}
         headingLevel="h3"
         resourceId={buildSourceId}
+        resourceName={buildSourceName}
         saveOnly
         // Render's build source Export menu offers it too (w4/m739).
         offerCreateEnvGroup

@@ -8,7 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { EnvImportDialog } from "../env-import-dialog";
+import { ENV_IMPORT_DOCS_URL, EnvImportDialog } from "../env-import-dialog";
 
 function paste(text: string) {
   fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
@@ -17,6 +17,24 @@ function paste(text: string) {
 // w4/159: the import accepts a literal multi-line quoted value (a PEM key).
 // w4/m739: it parses as Render's editor does.
 describe("EnvImportDialog", () => {
+  // w4/771: Render's title, sentence and placeholder, with the sentence's docs
+  // link opening bex's environment variables page in a new tab.
+  it("reads as Render's Add from .env dialog", () => {
+    render(<EnvImportDialog open onOpenChange={vi.fn()} onImport={vi.fn()} />);
+    const dialog = screen.getByRole("dialog", { name: "Add from .env" });
+    expect(dialog).toHaveAccessibleDescription(
+      "Paste your .env contents to add multiple environment variables at once. Read the docs for correct syntax.",
+    );
+    const docs = screen.getByRole("link", { name: "docs" });
+    expect(docs).toHaveAttribute("href", ENV_IMPORT_DOCS_URL);
+    expect(docs).toHaveAttribute("target", "_blank");
+    expect(ENV_IMPORT_DOCS_URL).toBe("https://bex.co/docs/platform/secrets");
+    expect(screen.getByRole("textbox")).toHaveAttribute(
+      "placeholder",
+      "KEY_1=VALUE_1\nKEY_2=VALUE_2\nKEY_3=VALUE_3",
+    );
+  });
+
   // w4/497: the real file input is not a second, focusable "Choose File"
   // control beside the visible button.
   it("hides the native file input from the tab order and the accessibility tree", () => {

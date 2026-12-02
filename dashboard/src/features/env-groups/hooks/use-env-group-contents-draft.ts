@@ -28,11 +28,11 @@ interface SecretFileRow {
 
 /** A row nothing was typed into, which a create leaves out: Render's page
  *  opens with one, and it must not block the create (w1/m684). */
-function blankEnvVar(row: EnvVarRow): boolean {
+export function blankEnvVar(row: EnvVarRow): boolean {
   return row.key.trim() === "" && row.value === "" && !row.generateValue;
 }
 
-function blankSecretFile(row: SecretFileRow): boolean {
+export function blankSecretFile(row: SecretFileRow): boolean {
   return row.name.trim() === "" && row.content === "";
 }
 

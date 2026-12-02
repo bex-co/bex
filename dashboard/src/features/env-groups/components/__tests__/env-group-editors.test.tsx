@@ -28,6 +28,9 @@ import {
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import type { EnvGroupView } from "@/features/env-groups/types";
 
+const downloadTextFile = vi.hoisted(() => vi.fn());
+vi.mock("@/common/lib/download-file", () => ({ downloadTextFile }));
+
 const revealEnv = vi.fn();
 const revealFile = vi.fn();
 // The real useEnvGroupEnvironmentPatch runs against this mutation, so these
@@ -120,6 +123,22 @@ beforeEach(() => {
   toastError.mockReset();
   toastSuccess.mockReset();
   refetch.mockReset().mockResolvedValue(null);
+});
+
+// w4/771: Render's Download .env saves a group as `<group name>.env` and its
+// toast names the file.
+describe("EnvGroupEditors Download .env (w4/771)", () => {
+  it("saves <group name>.env and names the file in its toast", async () => {
+    downloadTextFile.mockReset();
+    const user = userEvent.setup();
+    renderEditors();
+    await user.click(await screen.findByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("menuitem", { name: "Download .env" }));
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith("Downloaded shared.env"),
+    );
+    expect(downloadTextFile).toHaveBeenCalledWith("shared.env", "FOO=secret\n");
+  });
 });
 
 describe("EnvGroupEditors — role-gated writes", () => {
@@ -608,9 +627,7 @@ describe("EnvGroupEditors overlapping file uploads (w4/m205)", () => {
       expect(screen.getAllByDisplayValue(/^qa-\d\.txt$/)).toHaveLength(8),
     );
     expect(screen.getAllByDisplayValue("qa-0.txt")).toHaveLength(1);
-    expect(
-      screen.queryByText(/secret file name must be unique/i),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Duplicate key/)).not.toBeInTheDocument();
     // The selection that landed second names the file it left out, and why
     // (w4/628).
     const notice = screen.getByRole("alert");
@@ -649,9 +666,7 @@ describe("EnvGroupEditors generated secret names (w4/286)", () => {
       await screen.findByRole("menuitem", { name: "Generated secret" }),
     );
     expect(screen.getByDisplayValue("NEW_SECRET_2")).toBeInTheDocument();
-    expect(
-      screen.queryByText(/variable key must be unique/i),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Duplicate key/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Save/ })).toBeEnabled();
   });
 });

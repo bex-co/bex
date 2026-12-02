@@ -11,11 +11,19 @@ import {
 import { Button } from "@/common/components/ui/button";
 import { Textarea } from "@/common/components/ui/textarea";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { withNodes } from "@/common/lib/i18n-placeholder";
 import {
   MAX_DOTENV_FILE_BYTES,
   parseDotenv,
   type DotenvEntry,
 } from "@/features/services/lib/dotenv-import";
+
+/**
+ * Where the dialog's "docs" link goes. Render's links its page's "Adding in
+ * bulk from a .env file"; bex's environment variables page has no such
+ * section, so the link opens the page (w4/771).
+ */
+export const ENV_IMPORT_DOCS_URL = "https://bex.co/docs/platform/secrets";
 
 export function EnvImportDialog({
   open,
@@ -104,7 +112,21 @@ function EnvImportForm({
       <DialogHeader>
         <DialogTitle>{t("services.envImportTitle")}</DialogTitle>
         <DialogDescription>
-          {t("services.envImportDescription")}
+          {withNodes(
+            {
+              docs: (
+                <a
+                  href={ENV_IMPORT_DOCS_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-primary hover:underline"
+                >
+                  {t("services.envImportDocsLink")}
+                </a>
+              ),
+            },
+            (values) => t("services.envImportDescription", values),
+          )}
         </DialogDescription>
       </DialogHeader>
       <Textarea

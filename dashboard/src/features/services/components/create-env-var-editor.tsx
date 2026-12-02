@@ -174,7 +174,9 @@ export function CreateEnvVarEditor({
                 >
                   {keyRule
                     ? t(ENV_KEY_MESSAGES[keyRule])
-                    : t("services.environmentDuplicateKey")}
+                    : t("services.environmentDuplicateKey", {
+                        key: row.key.trim(),
+                      })}
                 </p>
               )}
             </div>

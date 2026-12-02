@@ -40,6 +40,7 @@ export function ServiceEnvPage({ serviceId }: { serviceId: string }) {
       </ServiceTabDescription>
       <ServiceEnvironmentEditor
         serviceId={serviceId}
+        serviceName={service?.name}
         suspended={service?.suspended ?? false}
         dockerBuild={!!service && isDockerBuild(service)}
         secretFilesAccess={service ? secretFilesAccess(service) : undefined}

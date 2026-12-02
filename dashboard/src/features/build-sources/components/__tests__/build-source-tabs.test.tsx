@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -31,8 +31,14 @@ const envSaveMock = vi.hoisted(() =>
   vi.fn(async () => ({ refreshFailed: false, rolledOut: false })),
 );
 const envGroupLinkMock = vi.hoisted(() => vi.fn(async () => true));
+const downloadTextFile = vi.hoisted(() => vi.fn());
+const toastSuccess = vi.hoisted(() => vi.fn());
 const envGroupUnlinkMock = vi.hoisted(() => vi.fn(async () => true));
 
+vi.mock("@/common/lib/download-file", () => ({ downloadTextFile }));
+vi.mock("sonner", () => ({
+  toast: { success: toastSuccess, error: vi.fn(), warning: vi.fn() },
+}));
 vi.mock("@apollo/client/react", () => ({
   useApolloClient: () => ({
     refetchQueries: vi.fn(async () => []),
@@ -373,6 +379,22 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       target: "buildSource",
       triggers: null,
     });
+  });
+
+  // w4/771: Render saves a build source's variables as `<name>.env` and its
+  // toast names the file.
+  it("downloads <build source name>.env and names the file in its toast", async () => {
+    const user = userEvent.setup();
+    renderTab(<BuildSourceEnvironmentTab />);
+    await user.click(await screen.findByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("menuitem", { name: "Download .env" }));
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith("Downloaded shared-api.env"),
+    );
+    expect(downloadTextFile).toHaveBeenCalledWith(
+      "shared-api.env",
+      "API_TOKEN=secret-val\n",
+    );
   });
 
   it("gates environment group linking for viewers (canCreate: false)", async () => {

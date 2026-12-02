@@ -990,9 +990,9 @@ const jaServices: Record<string, TranslationEntry> = {
       "Environment tab button that downloads all service variables as dotenv",
   },
   "services.envExportSuccess": {
-    message: "環境変数をエクスポートしました",
+    message: "{file} をダウンロードしました",
     description:
-      "Toast after every current environment value was safely exported",
+      'Toast after Download .env saved the file, naming it, in Render\'s words ("Downloaded <file>", w4/771); {file} is the file name',
   },
   "services.envExportError": {
     message:
@@ -6221,8 +6221,14 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Placeholder for an opaque unchanged draft value",
   },
   "services.environmentDuplicateKey": {
-    message: "各変数のキーは一意である必要があります。",
-    description: "Draft validation for a duplicate environment key",
+    message: "重複したキー「{key}」は使用できません。",
+    description:
+      "Draft validation for a variable key or secret file name another row repeats, in Render's words (w4/771); {key} is the repeated name",
+  },
+  "services.environmentNameRequired": {
+    message: "必須",
+    description:
+      "Draft validation for a blank variable key or secret file name, in Render's words (w4/771)",
   },
   "services.environmentValueRequired": {
     message: "この新しい変数の値を入力してください。",
@@ -6422,21 +6428,27 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Open the dotenv import dialog",
   },
   "services.envImportTitle": {
-    message: "環境変数をインポート",
-    description: "Dotenv import dialog title",
+    message: ".env から追加",
+    description: "Dotenv import dialog title, Render's (w4/771)",
   },
   "services.envImportDescription": {
     message:
-      "dotenv の代入を貼り付けるか、テキストファイルを選択してください。インポートした値は、保存するまでこの下書きに保持されます。",
-    description: "Dotenv import dialog explanation",
+      ".env の内容を貼り付けると、複数の環境変数を一度に追加できます。正しい構文は{docs}をご覧ください。",
+    description:
+      "Dotenv import dialog explanation, Render's sentence (w4/771); {docs} is the envImportDocsLink link to the environment variables docs",
+  },
+  "services.envImportDocsLink": {
+    message: "ドキュメント",
+    description:
+      "Dotenv import dialog: the link text of envImportDescription's {docs}, opening the environment variables docs (w4/771)",
   },
   "services.envImportTextLabel": {
     message: "dotenv の内容",
     description: "Accessible label for the dotenv import textarea",
   },
   "services.envImportPlaceholder": {
-    message: "API_URL=https://example.com\nSECRET=replace-me",
-    description: "Dotenv import textarea placeholder",
+    message: "KEY_1=VALUE_1\nKEY_2=VALUE_2\nKEY_3=VALUE_3",
+    description: "Dotenv import textarea placeholder, Render's (w4/771)",
   },
   "services.envImportChooseFile": {
     message: "ファイルを選択",
@@ -6485,10 +6497,6 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.secretFileSkippedDuplicate": {
     message: "同じ名前のファイルがすでにリストにあります。",
     description: "Secret-file upload: why a file was skipped — duplicate name",
-  },
-  "services.secretFileDuplicateName": {
-    message: "各シークレットファイルの名前は一意である必要があります。",
-    description: "Draft validation for a duplicate file name",
   },
   "services.secretFileContentRequired": {
     message: "この新しいファイルの内容を入力してください。",

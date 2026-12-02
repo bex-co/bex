@@ -992,9 +992,9 @@ const esServices: Record<string, TranslationEntry> = {
       "Environment tab button that downloads all service variables as dotenv",
   },
   "services.envExportSuccess": {
-    message: "Entorno exportado",
+    message: "Se descargó {file}",
     description:
-      "Toast after every current environment value was safely exported",
+      'Toast after Download .env saved the file, naming it, in Render\'s words ("Downloaded <file>", w4/771); {file} is the file name',
   },
   "services.envExportError": {
     message:
@@ -6294,8 +6294,14 @@ const esServices: Record<string, TranslationEntry> = {
     description: "Placeholder for an opaque unchanged draft value",
   },
   "services.environmentDuplicateKey": {
-    message: "Cada clave de variable debe ser única.",
-    description: "Draft validation for a duplicate environment key",
+    message: 'No se permite la clave duplicada "{key}".',
+    description:
+      "Draft validation for a variable key or secret file name another row repeats, in Render's words (w4/771); {key} is the repeated name",
+  },
+  "services.environmentNameRequired": {
+    message: "Obligatorio",
+    description:
+      "Draft validation for a blank variable key or secret file name, in Render's words (w4/771)",
   },
   "services.environmentValueRequired": {
     message: "Introduce un valor para esta variable nueva.",
@@ -6515,21 +6521,27 @@ const esServices: Record<string, TranslationEntry> = {
     description: "Open the dotenv import dialog",
   },
   "services.envImportTitle": {
-    message: "Importar variables de entorno",
-    description: "Dotenv import dialog title",
+    message: "Agregar desde .env",
+    description: "Dotenv import dialog title, Render's (w4/771)",
   },
   "services.envImportDescription": {
     message:
-      "Pega asignaciones dotenv o elige un archivo de texto. Los valores importados permanecen en este borrador hasta que guardes.",
-    description: "Dotenv import dialog explanation",
+      "Pega el contenido de tu .env para agregar varias variables de entorno a la vez. Consulta la {docs} para ver la sintaxis correcta.",
+    description:
+      "Dotenv import dialog explanation, Render's sentence (w4/771); {docs} is the envImportDocsLink link to the environment variables docs",
+  },
+  "services.envImportDocsLink": {
+    message: "documentación",
+    description:
+      "Dotenv import dialog: the link text of envImportDescription's {docs}, opening the environment variables docs (w4/771)",
   },
   "services.envImportTextLabel": {
     message: "Contenido de dotenv",
     description: "Accessible label for the dotenv import textarea",
   },
   "services.envImportPlaceholder": {
-    message: "API_URL=https://example.com\nSECRET=replace-me",
-    description: "Dotenv import textarea placeholder",
+    message: "KEY_1=VALUE_1\nKEY_2=VALUE_2\nKEY_3=VALUE_3",
+    description: "Dotenv import textarea placeholder, Render's (w4/771)",
   },
   "services.envImportChooseFile": {
     message: "Elegir un archivo",
@@ -6587,10 +6599,6 @@ const esServices: Record<string, TranslationEntry> = {
   "services.secretFileSkippedDuplicate": {
     message: "ya hay un archivo con este nombre en la lista.",
     description: "Secret-file upload: why a file was skipped — duplicate name",
-  },
-  "services.secretFileDuplicateName": {
-    message: "Cada nombre de archivo secreto debe ser único.",
-    description: "Draft validation for a duplicate file name",
   },
   "services.secretFileContentRequired": {
     message: "Añade contenido para este archivo nuevo.",

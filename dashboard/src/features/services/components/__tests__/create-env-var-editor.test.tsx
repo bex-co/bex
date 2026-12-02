@@ -85,6 +85,45 @@ describe("CreateEnvVarEditor as Render's card", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  // w4/771: a repeated key names itself, in Render's words, a variable's and
+  // a secret file's alike.
+  it("names a repeated key on each of its rows", () => {
+    render(
+      <CreateEnvVarEditor
+        rows={[
+          { key: "TOKEN", value: "a" },
+          { key: "TOKEN", value: "b" },
+        ]}
+        onChange={() => {}}
+      />,
+    );
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([
+      'Duplicate key "TOKEN" is not allowed.',
+      'Duplicate key "TOKEN" is not allowed.',
+    ]);
+  });
+
+  it("names a repeated secret file name on each of its rows", () => {
+    render(
+      <CreateSecretFileEditor
+        rows={[
+          { name: "cert.pem", content: "a" },
+          { name: "cert.pem", content: "b" },
+        ]}
+        onChange={() => {}}
+        access="default"
+      />,
+    );
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([
+      'Duplicate key "cert.pem" is not allowed.',
+      'Duplicate key "cert.pem" is not allowed.',
+    ]);
+  });
+
   it("refuses a secret file named 1.txt with Render's message", () => {
     render(
       <CreateSecretFileEditor

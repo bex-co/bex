@@ -957,9 +957,9 @@ const zhServices: Record<string, TranslationEntry> = {
       "Environment tab button that downloads all service variables as dotenv",
   },
   "services.envExportSuccess": {
-    message: "环境变量已导出",
+    message: "已下载 {file}",
     description:
-      "Toast after every current environment value was safely exported",
+      'Toast after Download .env saved the file, naming it, in Render\'s words ("Downloaded <file>", w4/771); {file} is the file name',
   },
   "services.envExportError": {
     message: "无法导出完整环境，未下载任何文件。",
@@ -6050,8 +6050,14 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Placeholder for an opaque unchanged draft value",
   },
   "services.environmentDuplicateKey": {
-    message: "每个变量键必须唯一。",
-    description: "Draft validation for a duplicate environment key",
+    message: "不允许重复的键“{key}”。",
+    description:
+      "Draft validation for a variable key or secret file name another row repeats, in Render's words (w4/771); {key} is the repeated name",
+  },
+  "services.environmentNameRequired": {
+    message: "必填",
+    description:
+      "Draft validation for a blank variable key or secret file name, in Render's words (w4/771)",
   },
   "services.environmentValueRequired": {
     message: "请为此新变量输入值。",
@@ -6246,21 +6252,26 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Open the dotenv import dialog",
   },
   "services.envImportTitle": {
-    message: "导入环境变量",
-    description: "Dotenv import dialog title",
+    message: "从 .env 添加",
+    description: "Dotenv import dialog title, Render's (w4/771)",
   },
   "services.envImportDescription": {
-    message:
-      "粘贴 dotenv 赋值或选择文本文件。导入的值会保留在草稿中，直到保存。",
-    description: "Dotenv import dialog explanation",
+    message: "粘贴 .env 内容，一次添加多个环境变量。正确的语法请参阅{docs}。",
+    description:
+      "Dotenv import dialog explanation, Render's sentence (w4/771); {docs} is the envImportDocsLink link to the environment variables docs",
+  },
+  "services.envImportDocsLink": {
+    message: "文档",
+    description:
+      "Dotenv import dialog: the link text of envImportDescription's {docs}, opening the environment variables docs (w4/771)",
   },
   "services.envImportTextLabel": {
     message: "Dotenv 内容",
     description: "Accessible label for the dotenv import textarea",
   },
   "services.envImportPlaceholder": {
-    message: "API_URL=https://example.com\nSECRET=replace-me",
-    description: "Dotenv import textarea placeholder",
+    message: "KEY_1=VALUE_1\nKEY_2=VALUE_2\nKEY_3=VALUE_3",
+    description: "Dotenv import textarea placeholder, Render's (w4/771)",
   },
   "services.envImportChooseFile": {
     message: "选择文件",
@@ -6308,10 +6319,6 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.secretFileSkippedDuplicate": {
     message: "列表中已有同名文件。",
     description: "Secret-file upload: why a file was skipped — duplicate name",
-  },
-  "services.secretFileDuplicateName": {
-    message: "每个机密文件名必须唯一。",
-    description: "Draft validation for a duplicate file name",
   },
   "services.secretFileContentRequired": {
     message: "请为此新文件添加内容。",
