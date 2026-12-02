@@ -503,6 +503,106 @@ func TestDeployStackRefusesInvalidExistingHostTargetBeforeWriting(t *testing.T) 
 	})
 }
 
+// TestBlueprintChecksAndResolvesExistingPortTargets (w4/m742): Render's spec
+// lets port and hostport, like host, name a service the file does not
+// declare when it exists in the workspace. The target is held to the
+// declared-sibling contract (type, network address, a static site's host
+// only), and the reference resolves to the live service's serving port.
+func TestBlueprintChecksAndResolvesExistingPortTargets(t *testing.T) {
+	for _, property := range []string{serviceRefPropertyPort, serviceRefPropertyHostPort} {
+		for _, tc := range []struct {
+			target, refType string
+			want            string // "" = resolves; else the refusal's message fragment
+		}{
+			{target: "ex-web", refType: "web"},
+			{target: "ex-pserv", refType: "pserv"},
+			{target: "ex-default", refType: "web"},
+			{target: "ex-web", refType: "pserv", want: "does not match"},
+			{target: "ex-worker", refType: "worker", want: "fromService " + property + ` references "ex-worker" which has no network address`},
+			{target: "ex-cron", refType: "cron", want: "has no network address"},
+			{target: "ex-static", refType: "web", want: `references static site "ex-static", which has no network address or port`},
+			{target: "ex-missing", refType: "web", want: `fromService references unknown service "ex-missing"`},
+		} {
+			t.Run(property+"/"+tc.target+"/"+tc.refType, func(t *testing.T) {
+				svc := existingHostService(t)
+				manifest := strings.Replace(existingHostManifest(false, tc.refType, tc.target, ""), "property: host", "property: "+property, 1)
+				v, err := svc.ValidateBlueprint(ownershipCtx(), connOwner, manifest, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, applyErr := svc.DeployStack(ownershipCtx(), DeployRequest{OwnerID: connOwner, Manifest: manifest})
+				if tc.want != "" {
+					if v.Valid || len(v.Errors) != 1 || !strings.Contains(v.Errors[0].Error, tc.want) || !strings.HasPrefix(ptrValue(v.Errors[0].Path).(string), "services[0].envVars[0]") {
+						t.Fatalf("validation = %+v, want one located refusal containing %q", v.Errors, tc.want)
+					}
+					if !errors.Is(applyErr, core.ErrBadRequest) || !strings.Contains(applyErr.Error(), tc.want) {
+						t.Fatalf("DeployStack = %v, want a 400 containing %q", applyErr, tc.want)
+					}
+					return
+				}
+				if !v.Valid || applyErr != nil {
+					t.Fatalf("validation %+v, apply %v; want both to accept", v.Errors, applyErr)
+				}
+				want := "3000"
+				if property == serviceRefPropertyHostPort {
+					want = tc.target + "-slug:3000"
+				}
+				var apps appv1alpha1.AppList
+				if err := svc.Client.List(ownershipCtx(), &apps); err != nil {
+					t.Fatal(err)
+				}
+				for i := range apps.Items {
+					if core.AppPublicName(&apps.Items[i]) == "consumer" {
+						if got := specEnv(&apps.Items[i])["UPSTREAM"]; got != want {
+							t.Fatalf("UPSTREAM = %q, want the live %s %q", got, property, want)
+						}
+						return
+					}
+				}
+				t.Fatal("consumer was not created")
+			})
+		}
+	}
+}
+
+// An envVarKey copy of an existing service's Render platform variable
+// resolves from that App at apply, as a sibling's does (w4/m742).
+func TestBlueprintCopiesAnExistingServicesPlatformVariable(t *testing.T) {
+	svc := existingHostService(t)
+	manifest := `services:
+- type: web
+  name: consumer
+  runtime: image
+  image: {url: nginx:1.27}
+  envVars:
+    - key: UPSTREAM_NAME
+      fromService: {type: web, name: ex-web, envVarKey: RENDER_SERVICE_NAME}
+    - key: WORKER_URL
+      fromService: {type: worker, name: ex-worker, envVarKey: RENDER_EXTERNAL_URL}
+`
+	v, err := svc.ValidateBlueprint(ownershipCtx(), connOwner, manifest, "")
+	if err != nil || v.Valid || len(v.Errors) != 1 || ptrValue(v.Errors[0].Path) != "services[0].envVars[1]" || !strings.Contains(v.Errors[0].Error, "copies ex-worker's RENDER_EXTERNAL_URL, which a background_worker does not have") {
+		t.Fatalf("validation = %+v, %v; want the worker's copy refused at its entry", v, err)
+	}
+	manifest = strings.SplitAfter(manifest, "envVarKey: RENDER_SERVICE_NAME}\n")[0]
+	if _, err := svc.DeployStack(ownershipCtx(), DeployRequest{OwnerID: connOwner, Manifest: manifest}); err != nil {
+		t.Fatalf("DeployStack: %v", err)
+	}
+	var apps appv1alpha1.AppList
+	if err := svc.Client.List(ownershipCtx(), &apps); err != nil {
+		t.Fatal(err)
+	}
+	for i := range apps.Items {
+		if core.AppPublicName(&apps.Items[i]) == "consumer" {
+			if got := specEnv(&apps.Items[i])["UPSTREAM_NAME"]; got != "ex-web-slug" {
+				t.Fatalf("UPSTREAM_NAME = %q, want ex-web's RENDER_SERVICE_NAME", got)
+			}
+			return
+		}
+	}
+	t.Fatal("consumer was not created")
+}
+
 // TestHostReferenceRefusalsAgreeAcrossValidationSurfaces: the CLI's REST
 // multipart validation, the dashboard's GraphQL validateBlueprint (legacy
 // errors and errorDetails) and MCP validate_bex_yml return the same located

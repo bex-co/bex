@@ -24,10 +24,12 @@ import (
 )
 
 // EnvCopier writes a service's Blueprint copies of its siblings' generated
-// values into its env store (w1/m175).
+// values into its env store (w1/m175), and of values the apply read itself
+// from what a source runs with (w4/m742).
 type EnvCopier interface {
 	CopyEnvVars(ctx context.Context, to string, copies []core.EnvVarCopy) error
 	CopiedEnvValues(ctx context.Context, copies []core.EnvVarCopy) (map[string]string, error)
+	WriteEnvCopies(ctx context.Context, to string, values map[string]string) error
 }
 
 // envCopier is built from existing verbs, so it carries their authorization
@@ -66,20 +68,23 @@ func (c envCopier) CopyEnvVars(ctx context.Context, to string, copies []core.Env
 	if err != nil {
 		return err
 	}
+	return c.WriteEnvCopies(ctx, to, values)
+}
+
+// WriteEnvCopies writes values, keyed by the receiver's key, into to's store
+// as CopyEnvVars writes the copies it read.
+func (c envCopier) WriteEnvCopies(ctx context.Context, to string, values map[string]string) error {
 	missing := map[string]string{}
-	for _, want := range copies {
-		value, ok := values[want.ToKey]
-		if !ok {
-			continue
-		}
-		current, _, err := c.service.envVarValue(ctx, to, want.ToKey)
+	for _, key := range core.SortedKeys(values) {
+		value := values[key]
+		current, _, err := c.service.envVarValue(ctx, to, key)
 		switch {
 		case errors.Is(err, core.ErrNotFound):
-			missing[want.ToKey] = value
+			missing[key] = value
 		case err != nil:
 			return err
 		case current.Value != value:
-			if _, err := c.service.SetEnvVar(ctx, to, want.ToKey, EnvVarWrite{Value: value}); err != nil {
+			if _, err := c.service.SetEnvVar(ctx, to, key, EnvVarWrite{Value: value}); err != nil {
 				return err
 			}
 		}

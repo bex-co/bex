@@ -105,9 +105,10 @@ services:
 	}
 }
 
-// A service reference never resolves to a same-named database or Key Value.
+// A service reference never resolves to a same-named database or Key Value:
+// it names an existing workspace service, and there is none (w4/m742).
 func TestFromServiceIgnoresOtherKindsOfTheSameName(t *testing.T) {
-	_, err := parseStack(DeployRequest{Manifest: `
+	_, err := workspaceValidator(t).DeployStack(ownershipCtx(), DeployRequest{OwnerID: connOwner, Manifest: `
 databases:
   - {name: store, plan: free}
 services:

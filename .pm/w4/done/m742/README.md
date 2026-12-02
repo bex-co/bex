@@ -1,20 +1,20 @@
 # w4 · m742 — A Blueprint's `fromService` reads an existing service outside the file for `port`, `hostport` and `envVarKey`, as Render's does
 
-**Worker:** worker4 **Goal:** a `render.yaml` that references a workspace service it does not declare, for any `fromService` property or `envVarKey`, validates, plans and syncs with the live service's value, and an in-file `envVarKey` copy of a sibling's derived value resolves. **Status:** todo
+**Worker:** worker4 **Goal:** a `render.yaml` that references a workspace service it does not declare, for any `fromService` property or `envVarKey`, validates, plans and syncs with the live service's value, and an in-file `envVarKey` copy of a sibling's derived value resolves. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record Render's rule and correct the CLI checklist | 20m | — |
-| [t002](t002.md) | `port` and `hostport` resolve against an existing service | 1h15m | t001 |
-| [t003](t003.md) | `envVarKey` copies from an existing service, with credential checks | 1h30m | t001 |
-| [t004](t004.md) | An in-file `envVarKey` copies a sibling's derived value | 1h | t003 |
-| [t005](t005.md) | Validate and plan probes; amend ADR049 and ADR018 | 30m | t002, t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006, t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t001](done/t001.md) | Record Render's rule and correct the CLI checklist | 20m | — — **DONE** |
+| [t002](done/t002.md) | `port` and `hostport` resolve against an existing service | 1h15m | t001 — **DONE** |
+| [t003](done/t003.md) | `envVarKey` copies from an existing service, with credential checks | 1h30m | t001 — **DONE** |
+| [t004](done/t004.md) | An in-file `envVarKey` copies a sibling's derived value | 1h | t003 — **DONE** |
+| [t005](done/t005.md) | Validate and plan probes; amend ADR049 and ADR018 | 30m | t002, t004 — **DONE** |
+| [t006](done/t006.md) | Render parity | 20m | t005 — **DONE** |
+| [t007](done/t007.md) | Simplify | 15m | t006 — **DONE** |
+| [t008](done/t008.md) | Test coverage | 30m | t006, t007 — **DONE** |
+| [t009](done/t009.md) | Closeout | 10m | t008 — **DONE** |
 
 Total: **9 tasks, about 5h50m**.
 
@@ -30,3 +30,7 @@ A Blueprint with `fromService: {type: pserv, name: <an existing service not in t
 - **Expected outcome:** Blueprints that reference shared services sync on bex.
 - **Why now:** the checklist's wrong statement steers later compatibility work, and the new copy path must carry the credential checks that the open w31/346 asks for existing-source copies, so the two are best designed together.
 - **Render parity:** included (validate, plan, sync and deploy on REST, GraphQL, MCP, the CLI and the dashboard's Blueprint pages).
+
+## Closed 2026-12-02 (`/loopx w4`)
+
+Every `fromService` form now reaches an existing workspace service, as Render's spec says, and an `envVarKey` copy takes the value its source runs with. Live on dev-4 (t005): the DoD file validated with the unmodified Render CLI, GraphQL and MCP, and REST and MCP syncs gave the live service's `host:port`, port and variables, re-copied after the source changed; a missing variable and a scoped key without `services.env.view` were refused before any write. Production carries it once a pin includes the change.

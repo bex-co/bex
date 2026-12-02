@@ -74,7 +74,10 @@ func TestRenderExampleBlueprintsCopyTheirGeneratedPasswords(t *testing.T) {
 				}
 			}
 			for _, c := range tc.want {
-				if !slices.Contains(copies, c) {
+				if !slices.ContainsFunc(copies, func(got generatedCopy) bool {
+					got.refType, got.index = "", 0 // where it is authored
+					return got == c
+				}) {
 					t.Fatalf("%s copies = %+v, missing %+v", tc.consumer, copies, c)
 				}
 			}

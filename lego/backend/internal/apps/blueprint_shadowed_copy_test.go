@@ -18,20 +18,17 @@ package apps
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
-
-	"github.com/bex-co/bex/lego/backend/internal/core"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w8/102: a service declaring the same key as a literal and as a reference
 // gets the reference at runtime (it is appended last), but the copy index
 // kept the literal, so a sibling's envVarKey copy silently took the losing
-// value. The shadowed literal is not plainly defined: the copy is refused
-// before any write, like a pure reference chain.
-func TestBlueprintCopyOfAReferenceShadowedLiteralIsRefused(t *testing.T) {
+// value. That copy was refused from then on, like a pure reference chain;
+// since w4/m742 it takes the reference itself, so it resolves to the value
+// the caller runs with, as Render's copy does, never to the shadowed literal.
+func TestBlueprintCopyOfAReferenceTakesTheReferencesValue(t *testing.T) {
 	const image = `"runtime":"image","image":{"url":"nginx:1"}`
 	source := `{"name":"source","type":"web",` + image + `,"envVars":[{"key":"SOURCE_VALUE","value":"source value"}]}`
 	ref := `{"key":"VALUE","fromService":{"type":"web","name":"source","envVarKey":"SOURCE_VALUE"}}`
@@ -42,29 +39,31 @@ func TestBlueprintCopyOfAReferenceShadowedLiteralIsRefused(t *testing.T) {
 	consumer := `{"name":"consumer","type":"web",` + image + `,"envVars":[{"key":"COPY_VALUE","fromService":{"type":"web","name":"caller","envVarKey":"VALUE"}}]}`
 	doc := func(services ...string) string { return `{"services":[` + strings.Join(services, ",") + `]}` }
 
-	refused := map[string]string{
+	referenced := map[string]string{
 		"literal then reference": doc(source, caller(lit("literal value"), ref), consumer),
 		"reference then literal": doc(source, caller(ref, lit("literal value")), consumer),
 		"consumer first":         doc(consumer, source, caller(lit("literal value"), ref)),
 		"empty shadowed literal": doc(source, caller(lit(""), ref), consumer),
 		"pure reference chain":   doc(source, caller(ref), consumer),
 	}
-	for name, manifest := range refused {
+	for name, manifest := range referenced {
 		t.Run(name, func(t *testing.T) {
 			svc, cl := newService(nil)
-			_, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest})
-			if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "no such plainly-defined variable") {
-				t.Fatalf("DeployStack = %v, want the plainly-defined refusal", err)
+			if result, err := svc.ValidateBlueprint(context.Background(), "", manifest, ""); err != nil || !result.Valid {
+				t.Fatalf("validation = %+v, %v; want valid", result, err)
 			}
-			var apps appv1alpha1.AppList
-			if err := cl.List(context.Background(), &apps); err != nil || len(apps.Items) != 0 {
-				t.Fatalf("apps after refusal = %d (err %v), want none", len(apps.Items), err)
+			if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err != nil {
+				t.Fatalf("DeployStack: %v", err)
 			}
-			result, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
-			if err != nil || result.Valid || len(result.Errors) != 1 || result.Errors[0].Path == nil ||
-				!strings.HasSuffix(*result.Errors[0].Path, "envVars[0]") || !strings.Contains(result.Errors[0].Error, `"consumer"`) {
-				t.Fatalf("validation = %+v, %v; want one refusal at the consumer's COPY_VALUE", result, err)
+			for _, e := range getApp(t, cl, "consumer").Spec.Env {
+				if e.Name == "COPY_VALUE" {
+					if e.Value != "source value" {
+						t.Fatalf("COPY_VALUE = %q, want the reference's %q, never the shadowed literal", e.Value, "source value")
+					}
+					return
+				}
 			}
+			t.Fatal("the consumer has no COPY_VALUE")
 		})
 	}
 

@@ -76,6 +76,13 @@ func (c loggingCopier) CopyEnvVars(_ context.Context, to string, copies []core.E
 	return c.err
 }
 
+func (c loggingCopier) WriteEnvCopies(_ context.Context, to string, values map[string]string) error {
+	for _, key := range core.SortedKeys(values) {
+		c.log.calls = append(c.log.calls, "write "+to+"."+key+"="+values[key])
+	}
+	return c.err
+}
+
 func (c loggingCopier) CopiedEnvValues(_ context.Context, copies []core.EnvVarCopy) (map[string]string, error) {
 	for _, cp := range copies {
 		c.log.calls = append(c.log.calls, "read "+cp.From+"."+cp.FromKey)
@@ -118,7 +125,7 @@ func hasEnv(env []appv1alpha1.EnvVar, name string) bool {
 
 func TestGeneratedCopyIsAnApplyTimeCopyNeverASpecLiteral(t *testing.T) {
 	consumer := parsedStackService(t, generatedCopyManifest, "consumer")
-	want := []generatedCopy{{key: "DB_PASSWORD", source: "database", sourceKey: "PASSWORD"}}
+	want := []generatedCopy{{key: "DB_PASSWORD", source: "database", sourceKey: "PASSWORD", refType: "pserv"}}
 	if !slices.Equal(consumer.generatedCopies, want) {
 		t.Fatalf("generatedCopies = %+v, want %+v", consumer.generatedCopies, want)
 	}
@@ -162,16 +169,25 @@ func TestGeneratedCopyTakesASiblingsPromptValue(t *testing.T) {
 	}
 }
 
-func TestGeneratedCopyKeepsRefusingWhatItCannotCopy(t *testing.T) {
-	for _, tc := range []struct{ name, manifest, want string }{
-		{"a copy of a copy", generatedCopyManifest + `  - name: third
+// A copy of a sibling's copy is the value the sibling runs with: the copy
+// follows the sibling's reference to the generated source (w4/m742).
+func TestGeneratedCopyOfACopyFollowsItToTheSource(t *testing.T) {
+	third := parsedStackService(t, generatedCopyManifest+`  - name: third
     type: web
     runtime: image
     image: {url: nginx:1}
     envVars:
       - key: AGAIN
         fromService: {type: web, name: consumer, envVarKey: DB_PASSWORD}
-`, "no such plainly-defined variable"},
+`, "third")
+	want := []generatedCopy{{key: "AGAIN", source: "database", sourceKey: "PASSWORD", refType: "pserv"}}
+	if !slices.Equal(third.generatedCopies, want) || hasEnv(third.req.Env, "AGAIN") {
+		t.Fatalf("third = copies %+v env %+v, want %+v", third.generatedCopies, third.req.Env, want)
+	}
+}
+
+func TestGeneratedCopyKeepsRefusingWhatItCannotCopy(t *testing.T) {
+	for _, tc := range []struct{ name, manifest, want string }{
 		{"the consumer also declares the key", strings.Replace(generatedCopyManifest, "        fromService: {type: pserv, name: database, envVarKey: PASSWORD}", "        fromService: {type: pserv, name: database, envVarKey: PASSWORD}\n      - {key: DB_PASSWORD, value: shadow}", 1), "must be the only declaration of DB_PASSWORD"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -211,7 +227,7 @@ func TestDeployStackSurfacesACopyFailure(t *testing.T) {
 func TestDeployStackRefusesAGeneratedCopyWithoutTheStoreBeforeAnyWrite(t *testing.T) {
 	svc, cl := newBlueprintEnvService(nil, &fakeSeeder{})
 	_, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: generatedCopyManifest})
-	if err == nil || !strings.Contains(err.Error(), "copies a generated value") {
+	if err == nil || !strings.Contains(err.Error(), "copies a value into the env-vars store") {
 		t.Fatalf("err = %v, want the unavailable-store refusal", err)
 	}
 	assertNoApps(t, cl)

@@ -206,6 +206,10 @@ type EnvGroupApplier interface {
 	// LinkedGroupNames is the names of the groups an existing App already links,
 	// in its link order (w8/m64). Group identity only; no values are read.
 	LinkedGroupNames(ctx context.Context, a *appv1alpha1.App) ([]string, error)
+	// GroupEnvValue reads the named group's variable for a Blueprint copy of
+	// it, with the reveal's own checks; ok is false when the group does not
+	// set it (w4/m742).
+	GroupEnvValue(ctx context.Context, name, key string) (value string, ok bool, err error)
 	// LinkEnvGroup links the named group to a service. Idempotent (an already-linked
 	// service is not re-patched, so a re-apply doesn't roll the pod).
 	LinkEnvGroup(ctx context.Context, name, service string) error
@@ -227,10 +231,12 @@ type EnvSeeder interface {
 // the apply mints it, and as a secret it never rides spec.Env (w1/m175).
 // Reading a source is a sensitive reveal, authorized as one; a copy already
 // equal to its source writes nothing and rolls nothing. CopiedEnvValues only
-// reads the sources.
+// reads the sources; WriteEnvCopies writes values the apply read itself
+// (a live copy, w4/m742) the same way.
 type EnvCopier interface {
 	CopyEnvVars(ctx context.Context, to string, copies []core.EnvVarCopy) error
 	CopiedEnvValues(ctx context.Context, copies []core.EnvVarCopy) (map[string]string, error)
+	WriteEnvCopies(ctx context.Context, to string, values map[string]string) error
 }
 
 // BlueprintGroupingStore is the narrow store seam used by Render's canonical
@@ -1057,6 +1063,13 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.preflightBlueprintEnv(ctx, st); err != nil {
 		return StackResult{}, err
 	}
+	// A copy of what a service runs with reads it as the caller, so a caller
+	// who may not is refused here, before any write, not at the copy (w4/m742).
+	if refused, err := s.liveCopyProblems(ctx, st, existingServices, true); err != nil {
+		return StackResult{}, err
+	} else if len(refused) > 0 {
+		return StackResult{}, refused[0].err
+	}
 	// A group this Blueprint applied and someone renamed since is the one the
 	// apply renames back and updates, never a second copy (w8/382). A taken
 	// declared name is refused here, before any write.
@@ -1468,7 +1481,15 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		ref string
 	}
 	targets := make(map[string]appliedTarget, len(st.services))
-	firstEnv, err := s.createdServicesSeedEnv(ctx, st.services, appsByName)
+	// Live copies read after every group the apply writes exists.
+	var groupIDs map[string]string
+	if st.copiesLive() {
+		var err error
+		if groupIDs, err = s.liveCopyGroupIDs(ctx); err != nil {
+			return nil, err
+		}
+	}
+	firstEnv, err := s.createdServicesSeedEnv(ctx, st, appsByName, groupIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -1583,20 +1604,36 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 			return nil, err
 		}
 		copies := make([]core.EnvVarCopy, 0, len(svc.generatedCopies))
+		var liveCopies []generatedCopy
 		for _, c := range svc.generatedCopies {
 			if _, held := firstEnv[svc.req.Name][c.key]; held {
 				continue
 			}
+			if c.live {
+				liveCopies = append(liveCopies, c)
+				continue
+			}
 			copies = append(copies, core.EnvVarCopy{From: targets[c.source].ref, FromKey: c.sourceKey, ToKey: c.key, Optional: c.optional})
 		}
-		if len(copies) == 0 {
-			continue
-		}
-		to := targets[svc.req.Name]
-		if err := s.EnvCopier.CopyEnvVars(to.ctx, to.ref, copies); err != nil {
-			err = fmt.Errorf("copying generated values into %q: %w", svc.req.Name, err)
+		live, err := s.liveCopyValues(ctx, st, svc.req.Name, liveCopies, appsByName, groupIDs)
+		if err != nil {
 			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 			return nil, err
+		}
+		to := targets[svc.req.Name]
+		if len(copies) > 0 {
+			if err := s.EnvCopier.CopyEnvVars(to.ctx, to.ref, copies); err != nil {
+				err = fmt.Errorf("copying generated values into %q: %w", svc.req.Name, err)
+				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
+				return nil, err
+			}
+		}
+		if len(live) > 0 {
+			if err := s.EnvCopier.WriteEnvCopies(to.ctx, to.ref, live); err != nil {
+				err = fmt.Errorf("copying values into %q: %w", svc.req.Name, err)
+				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
+				return nil, err
+			}
 		}
 	}
 	return deferred, nil
@@ -1849,13 +1886,14 @@ func resolveServiceRefs(svc *parsedService, dbRefs map[string]databaseRef, kvCRN
 	return laterRefs, nil
 }
 
-// resolveExistingBlueprintReferences provides the one allowed cross-declaration
-// lookup: a database or Key Value target not declared in this Blueprint may be
+// resolveExistingBlueprintReferences resolves the datastore cross-declaration
+// lookups: a database or Key Value target not declared in this Blueprint may be
 // named only when it resolves uniquely inside the caller's workspace. It runs
 // before group or resource writes and yields only CR/Secret identities, never a
-// credential value. Service envVarKey copying remains same-file-only because
-// its source value is intentionally not a generally readable resource field.
-// snap lists a datastore kind only when a lookup needs it.
+// credential value. An undeclared service target is checked by
+// hostReferenceProblems, and an envVarKey copy of one reads its value as the
+// caller (liveCopyProblems, w4/m742). snap lists a datastore kind only when a
+// lookup needs it.
 func (s *Service) resolveExistingBlueprintReferences(ctx context.Context, st parsedStack, snap *workspaceSnapshot) (map[string]databaseRef, map[string]string, error) {
 	dbRefs := make(map[string]databaseRef, len(st.databases))
 	keyValueIDs := make(map[string]string, len(st.keyValues))
@@ -2151,6 +2189,11 @@ func (s *Service) validateBlueprintServices(ctx context.Context, st parsedStack,
 	if err != nil {
 		return err
 	}
+	live, err := s.liveCopyProblems(ctx, st, appsByName, false)
+	if err != nil {
+		return err
+	}
+	problems = append(problems, live...)
 	for _, svc := range st.services {
 		err := s.validateBlueprintService(ctx, svc, appsByName)
 		if err == nil {
@@ -2188,6 +2231,7 @@ func (s *Service) currentStateCopyProblems(ctx context.Context, st parsedStack, 
 		declared[g.name] = true
 	}
 	known := map[string]map[string]knownValue{} // per existing source
+	currentLinks := map[string][]string{}       // per existing source
 	ownNames := map[string][]string{}           // per existing source, names only
 	var problems blueprintResourceErrors
 	for i := range st.services {
@@ -2215,8 +2259,20 @@ func (s *Service) currentStateCopyProblems(ctx context.Context, st parsedStack, 
 				srcEnv.groupLinks = linked
 				env, _ = knownServiceEnv(srcEnv, st.envGroups)
 				known[c.source] = env
+				currentLinks[c.source] = linked
 			}
 			v, ok := env[c.sourceKey]
+			if !ok && groupsSetting(currentLinks[c.source], st.envGroups, c.sourceKey) > 1 &&
+				!declaredElsewhere(consumer.env, envRef{bexEnvVar: bexEnvVar{Key: c.key}, index: c.index}) {
+				// Its current links add a second group setting the key: the
+				// most recently created wins, read at apply (w4/m742).
+				if !slices.ContainsFunc(consumer.generatedCopies, func(g generatedCopy) bool { return g.key == c.key }) {
+					consumer.req.Env = slices.DeleteFunc(consumer.req.Env, func(e appv1alpha1.EnvVar) bool { return e.Name == c.key && e.ValueFrom == nil })
+					consumer.generatedCopies = append(consumer.generatedCopies, generatedCopy{key: c.key, source: c.source, sourceKey: c.sourceKey, live: true, index: c.index})
+					consumer.req.storeEnvKeys = append(consumer.req.storeEnvKeys, c.key)
+				}
+				continue
+			}
 			if !ok {
 				problems = append(problems, copyRefusal(consumer, c, "which has no such plainly-defined variable in its current links"))
 				continue
@@ -2267,6 +2323,20 @@ func (s *Service) existingGroupLinks(ctx context.Context, source parsedService, 
 		}
 	}
 	return links, "", nil
+}
+
+// groupsSetting counts the distinct linked groups the file declares that set key.
+func groupsSetting(links []string, groups []parsedEnvGroup, key string) int {
+	n := 0
+	for _, g := range groups {
+		if !slices.Contains(links, g.name) {
+			continue
+		}
+		if _, literal := g.literals[key]; literal || slices.Contains(g.generates, key) {
+			n++
+		}
+	}
+	return n
 }
 
 func copyRefusal(consumer *parsedService, c stateCopy, why string) blueprintResourceError {
@@ -2615,7 +2685,7 @@ func (s *Service) preflightBlueprintEnv(ctx context.Context, st parsedStack) err
 		return fmt.Errorf("%w: render.yaml uses sync:false/generateValue but the env-vars store is unavailable (OpenBao not configured)", core.ErrBadRequest)
 	}
 	if usesCopy && s.EnvCopier == nil {
-		return fmt.Errorf("%w: render.yaml copies a generated value with fromService.envVarKey but the env-vars store is unavailable (OpenBao not configured)", core.ErrBadRequest)
+		return fmt.Errorf("%w: render.yaml copies a value into the env-vars store with fromService.envVarKey but the store is unavailable (OpenBao not configured)", core.ErrBadRequest)
 	}
 	// Copying reads the source's value, a sensitive reveal: refuse a caller who
 	// cannot make it before any service is written, not after every one is.
@@ -2985,6 +3055,8 @@ func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSour
 		idx.serviceKnownEnv[req.Name], idx.serviceGenerated[req.Name] = knownServiceEnv(se, st.envGroups)
 		idx.servicePrompts[req.Name] = promptOnly(se)
 		idx.serviceTypes[req.Name] = req.Type
+		idx.serviceRefVars[req.Name] = se.refVars
+		idx.refVarTotal += len(se.refVars)
 		if req.Type == appv1alpha1.TypeWebService || req.Type == appv1alpha1.TypePrivateService {
 			idx.addressableServices[req.Name] = true
 			if tier, err := resolveTierForType(effectiveType(req.Type), req.Plan); err == nil && !core.PaidPlan(tier) {
@@ -3017,14 +3089,18 @@ func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSour
 		}
 		b.svc = svc
 	}
+	// Every service's references are named by slug before any is classified:
+	// a copy of a sibling's reference takes the sibling's entry as it stands.
+	for _, p := range pendings {
+		for i := range p.refVars {
+			slugRefNames(&p.refVars[i].bexEnvVar)
+		}
+	}
 	for _, p := range pendings {
 		if b, ok := parsedBlueprintBuildSource(st, p.svc.req.blueprintBuildSource); ok {
 			if err := checkDeclaredBuildSourceLink(p.svc, b); err != nil {
 				return parsedStack{}, blueprintResourceErrors{{kind: BlueprintResourceService, name: p.svc.req.Name, err: err}}
 			}
-		}
-		for i := range p.refVars {
-			slugRefNames(&p.refVars[i].bexEnvVar)
 		}
 		svc, err := idx.classifyRefs(p.svc, p.refVars)
 		if err != nil {
@@ -3119,6 +3195,14 @@ type stackIndex struct {
 	// serviceTypes: name -> the App type each declared service resolved to, so
 	// a fromService reference's own type can be checked against it (w8/096).
 	serviceTypes map[string]string
+	// serviceRefVars: name -> that service's fromDatabase/fromService
+	// entries. A sibling's envVarKey copy of one takes the same reference,
+	// so it resolves to the value the service runs with (w4/m742).
+	serviceRefVars map[string][]envRef
+	// mirrorDepth counts the copies classifyRef is following through
+	// siblings' references; refVarTotal, every declared reference, bounds an
+	// acyclic chain of them, so a cycle is refused, not followed.
+	mirrorDepth, refVarTotal int
 }
 
 // serviceRefTypes are the fromService.type values that name each App type:
@@ -3142,6 +3226,7 @@ func newStackIndex(serviceCount, databaseCount int) *stackIndex {
 		serviceGenerated:    make(map[string]map[string]bool, serviceCount),
 		servicePrompts:      make(map[string]map[string]bool, serviceCount),
 		serviceTypes:        make(map[string]string, serviceCount),
+		serviceRefVars:      make(map[string][]envRef, serviceCount),
 	}
 }
 
@@ -3176,15 +3261,14 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 		svc.kvRefs = append(svc.kvRefs, r.bexEnvVar)
 		return nil
 	}
-	// One target-existence check for every remaining fromService form
-	// (host/hostport/port/envVarKey), so the message lives in one place.
-	allowExistingServiceHost := ref != nil && ref.EnvVarKey == "" && ref.Property == serviceRefPropertyHost
-	// serviceTypes holds every declared service and nothing else, so a
-	// same-named database or Key Value never satisfies a service reference.
+	// Render's spec lets every fromService form (host, port, hostport,
+	// envVarKey) name a service the file does not declare, provided it
+	// exists in the workspace (w4/m742). Such a reference is checked against
+	// that service before any write (hostReferenceProblems,
+	// liveCopyProblems) and resolved from it at apply. serviceTypes holds
+	// every declared service and nothing else, so a same-named database or
+	// Key Value never satisfies a service reference.
 	declaredService := ref != nil && idx.serviceTypes[ref.Name] != ""
-	if ref != nil && !declaredService && !allowExistingServiceHost {
-		return envRefError(svc.req.Name, r.Key, fmt.Errorf("fromService references unknown service %q (declare it under services: in the same file)", ref.Name))
-	}
 	// A supplied type must describe the declared target, or a reference
 	// meant for a worker silently resolves against a web service (w8/096).
 	if declaredService {
@@ -3201,7 +3285,7 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 	// which only web/private services have; a worker, cron job or static
 	// site has no port to resolve (it would become "0"/"<slug>:0", w8/081).
 	// A static site's host is the exception: its public hostname (w8/303).
-	// An undeclared host target gets the same checks against the existing
+	// An undeclared target gets the same checks against the existing
 	// workspace App (hostReferenceProblems).
 	//
 	// They name the sibling's slug (minted at create, w4/m19) and its serving
@@ -3227,13 +3311,27 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 		recordDep()
 		return nil
 	}
+	if ref == nil || ref.EnvVarKey == "" {
+		return envRefError(svc.req.Name, r.Key, fmt.Errorf("unsupported env reference"))
+	}
+	if !declaredService {
+		return classifyExistingCopy(svc, r)
+	}
+	// A sibling's variable that is itself a reference (fromDatabase, or a
+	// fromService address or copy) is the value that reference resolves to,
+	// which is what the sibling runs with: references win over its literals,
+	// seeds and groups (knownServiceEnv). The copy takes the same reference,
+	// as if this service declared it (w4/m742).
+	if source, ok := lastRefVar(idx.serviceRefVars[ref.Name], ref.EnvVarKey); ok {
+		return idx.classifyMirroredRef(svc, r, source)
+	}
 	// A copy of one of a sibling's Render platform variables (its
 	// RENDER_EXTERNAL_HOSTNAME, say) resolves at apply from the sibling's App,
 	// as Render's templates expect (w5/m148). A variable the sibling defines
 	// itself is copied as written instead. The four RENDER_ names Render's
 	// Blueprint spec excludes are refused, from a sibling as from the service
 	// itself (w6/212).
-	if ref != nil && ref.EnvVarKey != "" && declaredService && renderenv.IsPlatformName(ref.EnvVarKey) {
+	if renderenv.IsPlatformName(ref.EnvVarKey) {
 		if _, defined := idx.serviceKnownEnv[ref.Name][ref.EnvVarKey]; !defined && !idx.serviceGenerated[ref.Name][ref.EnvVarKey] {
 			if renderenv.ExcludedFromBlueprintReferences(ref.EnvVarKey) {
 				return excludedRefError(svc.req.Name, r.Key, ref.Name, ref.EnvVarKey)
@@ -3253,37 +3351,104 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 	// mints the source, then writes the same value into this service's store,
 	// on every sync, as Render re-copies (w1/m175). A sibling's sync:false
 	// value is copied the same way once the user has answered it (w5/170).
-	prompt := ref != nil && idx.servicePrompts[ref.Name][ref.EnvVarKey]
-	if ref != nil && ref.EnvVarKey != "" && (idx.serviceGenerated[ref.Name][ref.EnvVarKey] || prompt) {
-		// The copy lives in this service's store, where any other declaration
-		// of the key would shadow it (container env wins).
-		if declaredElsewhere(svc.env, r) {
-			return envRefError(svc.req.Name, r.Key, fmt.Errorf("copies %s's generated %s, so it must be the only declaration of %s", ref.Name, ref.EnvVarKey, r.Key))
+	prompt := idx.servicePrompts[ref.Name][ref.EnvVarKey]
+	if idx.serviceGenerated[ref.Name][ref.EnvVarKey] || prompt {
+		if err := addStoreCopy(svc, r, generatedCopy{optional: prompt}); err != nil {
+			return err
 		}
-		svc.generatedCopies = append(svc.generatedCopies, generatedCopy{key: r.Key, source: ref.Name, sourceKey: ref.EnvVarKey, optional: prompt})
-		svc.req.storeEnvKeys = append(svc.req.storeEnvKeys, r.Key)
 		recordDep()
 		return nil
 	}
 	// WEB_CONCURRENCY, the fifth excluded name, is not a platform name: a
 	// target that sets it copies its own value like any variable, and a copy
 	// of the platform's default is refused like the other four (w6/212).
-	if ref != nil && ref.EnvVarKey != "" && declaredService && renderenv.ExcludedFromBlueprintReferences(ref.EnvVarKey) {
-		if _, set := idx.serviceKnownEnv[ref.Name][ref.EnvVarKey]; !set {
+	v, known := idx.serviceKnownEnv[ref.Name][ref.EnvVarKey]
+	if !known && renderenv.ExcludedFromBlueprintReferences(ref.EnvVarKey) {
+		return excludedRefError(svc.req.Name, r.Key, ref.Name, ref.EnvVarKey)
+	}
+	// A variable the file gives the sibling no value for may still be one it
+	// runs with: a linked group's (a group's generated value, or a group the
+	// file does not declare), or one set on the existing service outside the
+	// file. The apply copies the value the sibling runs with, as Render's
+	// does; liveCopyProblems refuses, before any write, a variable the
+	// sibling has nowhere (w4/m742).
+	if !known {
+		if err := addStoreCopy(svc, r, generatedCopy{live: true}); err != nil {
+			return err
+		}
+		recordDep()
+		return nil
+	}
+	if v.seed || v.group != "" {
+		svc.stateCopies = append(svc.stateCopies, stateCopy{key: r.Key, index: r.index, source: ref.Name, sourceKey: ref.EnvVarKey})
+	}
+	svc.req.Env = append(svc.req.Env, appv1alpha1.EnvVar{Name: r.Key, Value: v.value})
+	recordDep()
+	return nil
+}
+
+// lastRefVar is the reference refs declare for key, the last one when it
+// repeats: a reference is appended to spec.Env in entry order, so the last
+// is what the process sees.
+func lastRefVar(refs []envRef, key string) (envRef, bool) {
+	for i := len(refs) - 1; i >= 0; i-- {
+		if refs[i].Key == key {
+			return refs[i], true
+		}
+	}
+	return envRef{}, false
+}
+
+// classifyMirroredRef classifies the sibling reference source as r's own: the
+// copy's key and authored entry, the sibling's reference. A chain of such
+// copies is followed to its end; one that comes back on itself is refused.
+func (idx *stackIndex) classifyMirroredRef(svc *parsedService, r envRef, source envRef) error {
+	if idx.mirrorDepth > idx.refVarTotal {
+		return envRefError(svc.req.Name, r.Key, fmt.Errorf("fromService.envVarKey copies %s's %s, whose references copy each other in a cycle", r.FromService.Name, r.FromService.EnvVarKey))
+	}
+	idx.mirrorDepth++
+	defer func() { idx.mirrorDepth-- }()
+	mirrored := envRef{bexEnvVar: source.bexEnvVar, index: r.index}
+	mirrored.Key = r.Key
+	return idx.classifyRef(svc, mirrored)
+}
+
+// classifyExistingCopy files an envVarKey copy of a service the file does not
+// declare. Render's spec lets it name any existing workspace service. One of
+// its Render platform variables resolves from that App at apply, as a
+// sibling's does (hostRef, checked by hostReferenceProblems); any other
+// variable is read at apply from what the service runs with, into this
+// service's store (liveCopyProblems checks it first) (w4/m742).
+func classifyExistingCopy(svc *parsedService, r envRef) error {
+	ref := r.FromService
+	if renderenv.IsPlatformName(ref.EnvVarKey) {
+		if renderenv.ExcludedFromBlueprintReferences(ref.EnvVarKey) {
 			return excludedRefError(svc.req.Name, r.Key, ref.Name, ref.EnvVarKey)
 		}
+		svc.hostRefs = append(svc.hostRefs, hostRef{
+			key: r.Key, target: ref.Name, property: platformEnvRefProperty + ref.EnvVarKey,
+			refType: ref.Type, index: r.index,
+		})
+		return nil
 	}
-	ev, err := resolveRef(r.bexEnvVar, idx.serviceKnownEnv)
-	if err != nil {
-		return envRefError(svc.req.Name, r.Key, err)
-	}
-	if ref != nil && ref.EnvVarKey != "" {
-		if v := idx.serviceKnownEnv[ref.Name][ref.EnvVarKey]; v.seed || v.group != "" {
-			svc.stateCopies = append(svc.stateCopies, stateCopy{key: r.Key, index: r.index, source: ref.Name, sourceKey: ref.EnvVarKey})
+	return addStoreCopy(svc, r, generatedCopy{live: true})
+}
+
+// addStoreCopy files r as a copy into svc's store, the value written at apply
+// (generatedCopy). Any other declaration of the key would shadow the store
+// (container env wins), so the copy must be the only one.
+func addStoreCopy(svc *parsedService, r envRef, c generatedCopy) error {
+	ref := r.FromService
+	if declaredElsewhere(svc.env, r) {
+		what := "generated " + ref.EnvVarKey
+		if c.live {
+			what = ref.EnvVarKey + " at apply"
 		}
+		return envRefError(svc.req.Name, r.Key, fmt.Errorf("copies %s's %s, so it must be the only declaration of %s", ref.Name, what, r.Key))
 	}
-	svc.req.Env = append(svc.req.Env, ev)
-	recordDep()
+	c.key, c.source, c.sourceKey, c.refType, c.index = r.Key, ref.Name, ref.EnvVarKey, ref.Type, r.index
+	svc.generatedCopies = append(svc.generatedCopies, c)
+	svc.req.storeEnvKeys = append(svc.req.storeEnvKeys, r.Key)
 	return nil
 }
 
@@ -3400,11 +3565,13 @@ func atEnvEntry(index int, err error) error { return &envEntryError{index: index
 
 // knownServiceEnv is a service's parse-time-known env as its process sees it,
 // the set a sibling's fromService.envVarKey copy resolves against (w8/099,
-// w8/102). Precedence follows the runtime: linked in-file groups in link order
-// (the later wins, as envFrom), then the service's own literals and seeds,
-// then its references. A value with no parse-time content (a generated value,
-// an unanswered prompt, a reference) masks what it overrides, and a link to a
-// group not declared in the file makes group keys unknowable.
+// w8/102). Precedence follows the runtime: linked in-file groups, then the
+// service's own literals and seeds, then its references. A value with no
+// parse-time content (a generated value, an unanswered prompt, a reference)
+// masks what it overrides, and a link to a group not declared in the file
+// makes group keys unknowable. So does a key two linked groups set: the most
+// recently created group wins (ADR013 § Precedence, w4/m355), which only the
+// apply knows, so the copy reads it then (generatedCopy.live, w4/m742).
 // generated is the set of keys the process gets from the service's own
 // generateValue, decided by the same precedence: a value the copy can take
 // only after the apply mints it (w1/m175).
@@ -3428,6 +3595,7 @@ func knownServiceEnv(se serviceEnv, groups []parsedEnvGroup) (known map[string]k
 	known = map[string]knownValue{}
 	generated = map[string]bool{}
 	seen := map[string]bool{}
+	setBy := map[string]int{} // how many linked groups set each key
 	for _, link := range se.groupLinks {
 		if seen[link] {
 			continue // a repeat link is the first one, as the initial composer keeps it
@@ -3440,8 +3608,15 @@ func knownServiceEnv(se serviceEnv, groups []parsedEnvGroup) (known map[string]k
 		}
 		for k, v := range g.literals {
 			known[k] = knownValue{value: v, group: g.name}
+			setBy[k]++
 		}
 		for _, k := range g.generates {
+			delete(known, k)
+			setBy[k]++
+		}
+	}
+	for k, n := range setBy {
+		if n > 1 {
 			delete(known, k)
 		}
 	}
@@ -3556,6 +3731,16 @@ type generatedCopy struct {
 	// optional: the source is a sync:false value the user may not have
 	// answered yet, so a missing one is skipped rather than refused.
 	optional bool
+	// live: the value is the one the source runs with, read at apply — its
+	// own variables, then its linked groups, the most recently created first
+	// — because the file does not give it: the source is an existing service
+	// the file does not declare, or a declared sibling whose variable comes
+	// from a group or was set outside the file (w4/m742).
+	live bool
+	// refType and index are the authored fromService.type and envVars entry,
+	// which check and locate a live copy (liveCopyProblems).
+	refType string
+	index   int
 }
 
 // stateCopy is an envVarKey copy whose value came from a seed or a linked
@@ -4195,30 +4380,6 @@ func resolveKeyValueRef(e bexEnvVar, kvCRNames map[string]string) (appv1alpha1.E
 	}, nil
 }
 
-// resolveRef turns one fromService envVarKey entry into a concrete EnvVar now
-// that every parse-time-known env is available. Target existence is already
-// checked once by the caller's shared guard; host/hostport/port never reach
-// here (hostRefs, resolved at apply).
-func resolveRef(e bexEnvVar, knownEnv map[string]map[string]knownValue) (appv1alpha1.EnvVar, error) {
-	// envVarKey copies a sibling service's declared var by value (Render's
-	// copy-by-value; re-copied on each sync, not live). Same-file resolution:
-	// the target must be a service (not a database) with a parse-time-known
-	// value (a plain literal or sync:false var — not itself a reference/generate).
-	ref := e.FromService
-	if ref == nil || ref.EnvVarKey == "" {
-		return appv1alpha1.EnvVar{}, fmt.Errorf("unsupported env reference")
-	}
-	env, ok := knownEnv[ref.Name]
-	if !ok {
-		return appv1alpha1.EnvVar{}, fmt.Errorf("fromService.envVarKey references %q, which is not a service", ref.Name)
-	}
-	val, ok := env[ref.EnvVarKey]
-	if !ok {
-		return appv1alpha1.EnvVar{}, fmt.Errorf("fromService.envVarKey references env %q on service %q, which has no such plainly-defined variable", ref.EnvVarKey, ref.Name)
-	}
-	return appv1alpha1.EnvVar{Name: e.Key, Value: val.value}, nil
-}
-
 // manifestType maps a render.yaml-style service type (+ optional runtime) to the
 // App serviceType. Empty/web => web_service; private and Render's "pserv" =>
 // private_service; worker => background_worker; cron => cron_job. A web service
@@ -4449,15 +4610,16 @@ func (s *Service) createFromStack(ctx context.Context, req CreateRequest, desire
 // createdServicesSeedEnv is the env-store content each service the apply
 // creates gets with its first write, as a direct create's env does (w8/296):
 // its sync:false literals, its freshly minted generateValue keys, and its
-// copies of a sibling's such values. A seed or a copy written after the first
+// copies of a sibling's such values or of what a source runs with (live). A seed or a copy written after the first
 // write would open a second deploy that supersedes the first. A service that
 // exists is left to the seed-once pass, and a copy whose source value does not
 // exist yet (a key this apply adds to an existing sibling) to the copy pass.
 // Without the create seeder nothing is written at create.
-func (s *Service) createdServicesSeedEnv(ctx context.Context, services []parsedService, appsByName map[string]*appv1alpha1.App) (map[string]map[string]string, error) {
+func (s *Service) createdServicesSeedEnv(ctx context.Context, st parsedStack, appsByName map[string]*appv1alpha1.App, groupIDs map[string]string) (map[string]map[string]string, error) {
 	if s.CreateSecrets == nil {
 		return nil, nil
 	}
+	services := st.services
 	env := map[string]map[string]string{}
 	for _, svc := range services {
 		if appsByName[svc.req.Name] != nil || (len(svc.seedLiterals) == 0 && len(svc.seedGenerates) == 0) {
@@ -4485,7 +4647,21 @@ func (s *Service) createdServicesSeedEnv(ctx context.Context, services []parsedS
 		if appsByName[svc.req.Name] != nil {
 			continue
 		}
+		// A live copy's sources all exist now (liveCopyValues).
+		live, err := s.liveCopyValues(ctx, st, svc.req.Name, svc.generatedCopies, appsByName, groupIDs)
+		if err != nil {
+			return nil, err
+		}
+		for key, value := range live {
+			if env[svc.req.Name] == nil {
+				env[svc.req.Name] = map[string]string{}
+			}
+			env[svc.req.Name][key] = value
+		}
 		for _, c := range svc.generatedCopies {
+			if c.live {
+				continue
+			}
 			value, ok := env[c.source][c.sourceKey]
 			if source := appsByName[c.source]; source != nil {
 				if err := requireDeployAuthority(ctx, s); err != nil {

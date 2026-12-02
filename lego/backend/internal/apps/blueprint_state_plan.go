@@ -1159,7 +1159,11 @@ func imageOverrideMessage(running, declared string) string {
 func generatedCopyMessage(copies []generatedCopy) string {
 	parts := make([]string, 0, len(copies))
 	for _, c := range copies {
-		parts = append(parts, fmt.Sprintf("%s from %s's generated %s", c.key, c.source, c.sourceKey))
+		what := "generated " + c.sourceKey
+		if c.live {
+			what = c.sourceKey
+		}
+		parts = append(parts, fmt.Sprintf("%s from %s's %s", c.key, c.source, what))
 	}
 	return "copies at apply: " + strings.Join(parts, ", ")
 }

@@ -35,7 +35,8 @@ import (
 // keeps an edited seed, so its effective value can differ from the declared
 // guess. Through the real env-group and secrets services, a copy now equals
 // the source's effective value, or is refused at the caller's entry before
-// any write when that value is not knowable from the Blueprint.
+// any write when that value is not knowable from the Blueprint. A value two
+// groups set is read at apply from the group that wins (w4/m742).
 func TestBlueprintCopiesFollowTheSourcesEffectiveConfiguration(t *testing.T) {
 	const image = `"runtime":"image","image":{"url":"nginx:1"}`
 	groups := `"envVarGroups":[{"name":"a","envVars":[{"key":"VALUE","value":"group a"}]},{"name":"b","envVars":[{"key":"VALUE","value":"group b"}]}]`
@@ -57,8 +58,10 @@ func TestBlueprintCopiesFollowTheSourcesEffectiveConfiguration(t *testing.T) {
 		kv := newMemKV()
 		eg := &envgroups.Service{Base: base, Store: kv, Groups: envgroupstest.New()}
 		sec := &secrets.Service{Base: base, Store: kv}
-		return &Service{Base: base, EnvGroups: eg, EnvSeeder: sec, EnvNames: sec}, eg
+		return &Service{Base: base, EnvGroups: eg, EnvSeeder: sec, EnvNames: sec, EnvCopier: secrets.NewEnvCopier(sec)}, eg
 	}
+	// copyOf is the consumer's COPY: a literal on its spec, or the value the
+	// apply copied into its store from what the source runs with (w4/m742).
 	copyOf := func(t *testing.T, svc *Service) string {
 		t.Helper()
 		for _, e := range getApp(t, svc.Client, core.CRName(core.DefaultTenant, "consumer")).Spec.Env {
@@ -66,8 +69,12 @@ func TestBlueprintCopiesFollowTheSourcesEffectiveConfiguration(t *testing.T) {
 				return e.Value
 			}
 		}
-		t.Fatal("consumer has no COPY")
-		return ""
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
+		stored, err := svc.EnvSeeder.(*secrets.Service).GetEnvVar(ctx, "consumer", "COPY")
+		if err != nil {
+			t.Fatalf("consumer has no COPY: %v", err)
+		}
+		return stored.Value
 	}
 	for _, tc := range []struct {
 		name          string
@@ -76,7 +83,10 @@ func TestBlueprintCopiesFollowTheSourcesEffectiveConfiguration(t *testing.T) {
 	}{
 		{"fresh duplicate links", doc(link("a", "b", "a")), "", "group b"},
 		{"reapply in reverse order keeps current links", doc(link("a", "b")), doc(link("b", "a")), "group b"},
-		{"new link appends after the current one", doc(link("b")), doc(link("a", "b")), "group a"},
+		// Two groups setting VALUE: the most recently created wins, whatever
+		// the link order (ADR013 § Precedence, w4/m355), so b, created after
+		// a, wins even once a is linked after it.
+		{"new link joins the current one", doc(link("b")), doc(link("a", "b")), "group b"},
 		{"omitted link stays linked", doc(link("a", "b")), doc(link("a")), "group b"},
 		{"unchanged links", doc(link("a", "b")), doc(link("a", "b")), "group b"},
 		{"own literal overrides groups", doc(link("a", "b") + `,{"key":"VALUE","value":"own"}`), doc(link("b", "a") + `,{"key":"VALUE","value":"own"}`), "own"},

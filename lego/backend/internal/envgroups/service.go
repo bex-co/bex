@@ -992,18 +992,58 @@ func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVar
 
 // GetEnvGroupVar reveals one variable's value (sensitive read).
 func (s *Service) GetEnvGroupVar(ctx context.Context, gid, key string) (EnvVarView, error) {
-	g, err := s.authorizeGroup(ctx, core.RelCanViewSensitive, gid)
+	v, g, err := s.envGroupVar(ctx, gid, key)
 	if err != nil {
 		return EnvVarView{}, err
+	}
+	s.recordValuesViewed(ctx, g)
+	return v, nil
+}
+
+// GroupEnvValue reads the named group's variable for a Blueprint
+// fromService.envVarKey copy of a service that links it (w4/m742). It is the
+// reveal GetEnvGroupVar makes, held to the same checks (can_view_sensitive,
+// re-asserted uncached, and the Admin role in a protected environment) and to
+// a scoped API key's envgroups.values.view grant, without the view record:
+// the copy shows no one the value. ok is false when the group does not set
+// key; a group the workspace does not have is ErrNotFound.
+func (s *Service) GroupEnvValue(ctx context.Context, name, key string) (string, bool, error) {
+	if err := s.RequireKeyGrant(ctx, core.KeyEnvGroupsValues); err != nil {
+		return "", false, err
+	}
+	ids, err := s.GroupIDsByName(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	gid, ok := ids[name]
+	if !ok {
+		return "", false, core.NotFound("env group")
+	}
+	// The group was just listed, so a missing one is a key it does not set.
+	v, _, err := s.envGroupVar(ctx, gid, key)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return "", false, nil
+	case err != nil:
+		return "", false, err
+	}
+	return v.Value, true, nil
+}
+
+// envGroupVar is GetEnvGroupVar without the view record.
+func (s *Service) envGroupVar(ctx context.Context, gid, key string) (EnvVarView, store.EnvGroup, error) {
+	g, err := s.authorizeGroup(ctx, core.RelCanViewSensitive, gid)
+	if err != nil {
+		return EnvVarView{}, store.EnvGroup{}, err
 	}
 	// codex round-8 #8: per-key reveal — re-assert uncached against the group's
 	// owning workspace so a revocation inside PositiveTTL cannot reveal one last
 	// value.
 	if err := s.authorizeGroupSensitiveFresh(ctx, g); err != nil {
-		return EnvVarView{}, err
+		return EnvVarView{}, store.EnvGroup{}, err
 	}
 	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
-		return EnvVarView{}, err
+		return EnvVarView{}, store.EnvGroup{}, err
 	}
 	var env map[string]string
 	err = s.withGroupContent(ctx, gid, func(ctx context.Context, g store.EnvGroup) error {
@@ -1012,14 +1052,13 @@ func (s *Service) GetEnvGroupVar(ctx context.Context, gid, key string) (EnvVarVi
 		return err
 	})
 	if err != nil {
-		return EnvVarView{}, err
+		return EnvVarView{}, store.EnvGroup{}, err
 	}
 	v, ok := env[key]
 	if !ok {
-		return EnvVarView{}, core.ErrNotFound
+		return EnvVarView{}, store.EnvGroup{}, core.ErrNotFound
 	}
-	s.recordValuesViewed(ctx, g)
-	return EnvVarView{Key: key, Value: v, ValueSet: true}, nil
+	return EnvVarView{Key: key, Value: v, ValueSet: true}, g, nil
 }
 
 // SetEnvGroupVar adds or updates one variable while preserving every other key,

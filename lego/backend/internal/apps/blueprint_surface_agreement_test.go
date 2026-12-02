@@ -27,7 +27,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// w8/098, w8/100, w8/101, w8/102: the CLI's REST validation, the dashboard's
+// w8/098, w8/100, w8/101, w4/m742: the CLI's REST validation, the dashboard's
 // GraphQL validateBlueprint and MCP validate_bex_yml return the same refusal,
 // path and line for each fix's invalid document.
 func TestBlueprintRefusalsAgreeAcrossValidationSurfaces(t *testing.T) {
@@ -39,9 +39,11 @@ func TestBlueprintRefusalsAgreeAcrossValidationSurfaces(t *testing.T) {
   "envVars":[{"key":"PLAIN","value":"ok"},{"key":"DB_URL","fromDatabase":{"name":"db","property":"connectionPoolString"}}]}]}`,
 		"101 static rule": `{"services":[{"name":"site","type":"web","runtime":"static","repo":"https://github.com/acme/site","staticPublishPath":"dist",
   "routes":[{"type":"redirect","source":"/old","destination":"/new"},{"type":"redirect","source":"no-slash","destination":"/new"}]}]}`,
-		"102 shadowed copy": `{"services":[{"name":"source","type":"web",` + image + `,"envVars":[{"key":"SOURCE_VALUE","value":"source value"}]},
-  {"name":"caller","type":"web",` + image + `,"envVars":[{"key":"VALUE","value":"literal"},{"key":"VALUE","fromService":{"type":"web","name":"source","envVarKey":"SOURCE_VALUE"}}]},
-  {"name":"consumer","type":"web",` + image + `,"envVars":[{"key":"COPY_VALUE","fromService":{"type":"web","name":"caller","envVarKey":"VALUE"}}]}]}`,
+		// w4/m742: a copy of a variable the sibling has nowhere (w8/102's
+		// shadowed copy now takes the reference, so it resolves).
+		"m742 copy of a missing variable": `{"envVarGroups":[{"name":"g","envVars":[{"key":"OTHER","value":"x"}]}],"services":[
+  {"name":"source","type":"web",` + image + `,"envVars":[{"fromGroup":"g"}]},
+  {"name":"consumer","type":"web",` + image + `,"envVars":[{"key":"PLAIN","value":"ok"},{"key":"COPY_VALUE","fromService":{"type":"web","name":"source","envVarKey":"VALUE"}}]}]}`,
 	}
 	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default"}}
 	schema := mustSchema(t, svc)

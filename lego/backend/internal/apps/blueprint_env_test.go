@@ -62,6 +62,9 @@ type fakeEnvGroups struct {
 	// stored is each group's variables as ApplyEnvGroup leaves them: literals
 	// re-synced, generates minted once, undeclared keys kept.
 	stored map[string]map[string]string
+	// refuseValues is GroupEnvValue's answer for each named group: a caller
+	// who may not read that group's values.
+	refuseValues map[string]error
 }
 
 func newFakeEnvGroups(preexisting ...string) *fakeEnvGroups {
@@ -192,6 +195,20 @@ func (f *fakeEnvGroups) LinkedGroupNames(_ context.Context, a *appv1alpha1.App) 
 		}
 	}
 	return names, nil
+}
+
+// GroupEnvValue reads stored, the group's variables as ApplyEnvGroup left
+// them or a test set them, refusing a caller in refuseValues.
+func (f *fakeEnvGroups) GroupEnvValue(ctx context.Context, name, key string) (string, bool, error) {
+	if err := f.refuseValues[name]; err != nil {
+		return "", false, err
+	}
+	ids, err := f.GroupIDsByName(ctx)
+	if _, exists := ids[name]; err != nil || !exists {
+		return "", false, core.NotFound("env group")
+	}
+	value, ok := f.stored[name][key]
+	return value, ok, nil
 }
 
 func (f *fakeEnvGroups) SetGroupEnvironment(_ context.Context, name, environmentID string) error {

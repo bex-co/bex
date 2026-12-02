@@ -18,7 +18,6 @@ package apps
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -27,8 +26,9 @@ import (
 // w8/099: a sibling's fromService.envVarKey copy looked only at the source's
 // own declared values, so a literal it inherits from a linked in-file group
 // was refused as "no such plainly-defined variable". The copy now resolves
-// against the env the source's process gets: linked groups in link order,
-// then its own values.
+// against the env the source's process gets: its linked group, then its own
+// values. Two groups setting the key are copied at apply, when the most
+// recently created is known (TestBlueprintCopiesASiblingsGroupValue).
 func TestBlueprintEnvVarKeyCopiesALinkedGroupLiteral(t *testing.T) {
 	const image = `"runtime":"image","image":{"url":"nginx:1"}`
 	doc := func(groups, sourceEnv string) string {
@@ -39,17 +39,12 @@ func TestBlueprintEnvVarKeyCopiesALinkedGroupLiteral(t *testing.T) {
 	group := func(name, env string) string { return `{"name":"` + name + `","envVars":[` + env + `]}` }
 	link := func(name string) string { return `{"fromGroup":"` + name + `"}` }
 	for _, tc := range []struct {
-		name, manifest, want, wantErr string
+		name, manifest, want string
 	}{
-		{"linked literal", doc(group("g", `{"key":"VALUE","value":"source-182"}`), link("g")), "source-182", ""},
-		{"linked zero", doc(group("g", `{"key":"VALUE","value":0}`), link("g")), "0", ""},
-		{"linked empty", doc(group("g", `{"key":"VALUE","value":""}`), link("g")), "", ""},
-		{"local overrides group", doc(group("g", `{"key":"VALUE","value":"group"}`), link("g")+`,{"key":"VALUE","value":"local"}`), "local", ""},
-		{"later group wins", doc(group("a", `{"key":"VALUE","value":"first"}`)+","+group("b", `{"key":"VALUE","value":"second"}`), link("a")+","+link("b")), "second", ""},
-		{"later generated group value masks", doc(group("a", `{"key":"VALUE","value":"first"}`)+","+group("b", `{"key":"VALUE","generateValue":true}`), link("a")+","+link("b")), "", "no such plainly-defined variable"},
-		{"missing key", doc(group("g", `{"key":"OTHER","value":"x"}`), link("g")), "", "no such plainly-defined variable"},
-		{"unlinked group", doc(group("g", `{"key":"VALUE","value":"x"}`), ""), "", "no such plainly-defined variable"},
-		{"undeclared group linked", doc(group("g", `{"key":"VALUE","value":"x"}`), link("g")+","+link("elsewhere")), "", "no such plainly-defined variable"},
+		{"linked literal", doc(group("g", `{"key":"VALUE","value":"source-182"}`), link("g")), "source-182"},
+		{"linked zero", doc(group("g", `{"key":"VALUE","value":0}`), link("g")), "0"},
+		{"linked empty", doc(group("g", `{"key":"VALUE","value":""}`), link("g")), ""},
+		{"local overrides group", doc(group("g", `{"key":"VALUE","value":"group"}`), link("g")+`,{"key":"VALUE","value":"local"}`), "local"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source, ir, problems := CompileBlueprintIR(tc.manifest)
@@ -57,12 +52,6 @@ func TestBlueprintEnvVarKeyCopiesALinkedGroupLiteral(t *testing.T) {
 				t.Fatalf("compile: %+v", problems)
 			}
 			st, err := parseCompiledStack(blueprintParseOverrides{}, source, ir)
-			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("parse = %v, want %q", err, tc.wantErr)
-				}
-				return
-			}
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}

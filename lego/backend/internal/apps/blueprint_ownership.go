@@ -750,15 +750,16 @@ func (s *Service) validateWorkspaceReferences(ctx context.Context, source *Bluep
 	return append(out, blueprintResourceValidationErrors(source, ir, hostReferenceProblems(st, services))...)
 }
 
-// hostReferenceProblems refuses, in document order, each fromService
-// `property: host` reference to a target the manifest does not declare that
-// is no existing workspace service (resolved by manifest name, as the apply
-// resolves them, w5/m133), or an existing App the supplied type does not name
-// or that has no network address (a static site's host is its public
-// hostname, w8/303) — classifyRef's declared-sibling rules
-// applied to the App's actual kind. Each refusal is at its authored envVars
-// entry. Validate reports them all (w8/026); the apply refuses the first
-// before any write (w4/206).
+// hostReferenceProblems refuses, in document order, each fromService host,
+// port or hostport reference, or copy of a Render platform variable, to a
+// target the manifest does not declare that is no existing workspace service
+// (resolved by manifest name, as the apply resolves them, w5/m133), or an
+// existing App the supplied type does not name or that has no network
+// address (a static site's host is its public hostname, w8/303) —
+// classifyRef's declared-sibling rules applied to the App's actual kind.
+// Render's spec allows a reference to any existing workspace service
+// (w4/m742). Each refusal is at its authored envVars entry. Validate reports
+// them all (w8/026); the apply refuses the first before any write (w4/206).
 func hostReferenceProblems(st parsedStack, existing map[string]*appv1alpha1.App) blueprintResourceErrors {
 	declared := make(map[string]bool, len(st.services))
 	for _, svc := range st.services {
@@ -784,14 +785,24 @@ func existingHostTargetError(service string, ref hostRef, target *appv1alpha1.Ap
 	if target == nil {
 		return fmt.Errorf("%w: service %q: fromService references unknown service %q (declare it under services: or create it in this workspace first)", core.ErrBadRequest, service, ref.target)
 	}
-	if err := serviceRefTypeError(service, ref.key, ref.refType, ref.target, effectiveType(target.Spec.Type)); err != nil {
+	targetType := effectiveType(target.Spec.Type)
+	if err := serviceRefTypeError(service, ref.key, ref.refType, ref.target, targetType); err != nil {
 		return err
 	}
-	if takesStaticHost(target.Spec.Type, ref.property) {
+	if name, platform := strings.CutPrefix(ref.property, platformEnvRefProperty); platform {
+		if !platformVarForType(name, targetType) {
+			return envRefError(service, ref.key, fmt.Errorf("copies %s's %s, which a %s does not have", ref.target, name, targetType))
+		}
+		return nil
+	}
+	if takesStaticHost(targetType, ref.property) {
 		return nil // its public hostname, not a private address
 	}
+	if targetType == appv1alpha1.TypeStaticSite {
+		return serviceRefStaticPort(service, ref.key, ref.property, ref.target)
+	}
 	if !target.Spec.InternallyAddressable() {
-		return serviceRefUnaddressable(service, ref.key, serviceRefPropertyHost, ref.target)
+		return serviceRefUnaddressable(service, ref.key, ref.property, ref.target)
 	}
 	if refersToPrivateAddress(ref.property) && !target.Spec.ReceivesPrivateTraffic() {
 		return serviceRefFreePlan(service, ref.key, ref.property, ref.target)
