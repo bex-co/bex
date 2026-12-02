@@ -793,3 +793,137 @@ func TestBlueprintRefusesPrivateAddressOfFreeServices(t *testing.T) {
 		})
 	}
 }
+
+// TestBlueprintCopiesAMissingPlatformVariableAsEmpty: a fromService copy of a
+// platform variable the target instance lacks (a git variable on a repo-less
+// service) validates by type and materializes as an empty literal, as on
+// Render — on a sibling or an existing target, on create and on re-sync, and
+// through a forward reference. Before the fix the apply silently dropped the
+// key, so the consumer ran without a variable the plan had passed.
+func TestBlueprintCopiesAMissingPlatformVariableAsEmpty(t *testing.T) {
+	literalOf := func(app *appv1alpha1.App, key string) (string, bool) {
+		found := false
+		value := ""
+		for _, e := range app.Spec.Env {
+			if e.Name == key && e.ValueFrom == nil {
+				if found {
+					t.Fatalf("spec.Env carries %q twice: %v", key, app.Spec.Env)
+				}
+				found, value = true, e.Value
+			}
+		}
+		return value, found
+	}
+	const imageService = `
+services:
+  - name: img
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+`
+	consumerOf := func(target string) string {
+		return `
+services:
+  - name: consumer
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    envVars:
+      - key: COPY_BRANCH
+        fromService: {type: web, name: ` + target + `, envVarKey: RENDER_GIT_BRANCH}
+      - key: UPSTREAM_NAME
+        fromService: {type: web, name: ` + target + `, envVarKey: RENDER_SERVICE_NAME}
+`
+	}
+	t.Run("existing image service", func(t *testing.T) {
+		svc, _ := newCopyEnvService()
+		ctx := context.Background()
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: imageService}); err != nil {
+			t.Fatalf("source: %v", err)
+		}
+		manifest := consumerOf("img")
+		if v, err := svc.ValidateBlueprint(ctx, "", manifest, ""); err != nil || !v.Valid {
+			t.Fatalf("validation = %+v, %v; want valid", v, err)
+		}
+		for i := 0; i < 2; i++ {
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+				t.Fatalf("deploy %d: %v", i, err)
+			}
+		}
+		consumer := getApp(t, svc.Client, "consumer")
+		if got, found := literalOf(consumer, "COPY_BRANCH"); !found || got != "" {
+			t.Fatalf("COPY_BRANCH = %q, found=%v; want a present empty literal", got, found)
+		}
+		if got, found := literalOf(consumer, "UPSTREAM_NAME"); !found || got == "" {
+			t.Fatalf("UPSTREAM_NAME = %q, found=%v; want the service name", got, found)
+		}
+	})
+	t.Run("sibling image service", func(t *testing.T) {
+		svc, _ := newCopyEnvService()
+		ctx := context.Background()
+		const manifest = `
+services:
+  - name: img
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+  - name: consumer
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    envVars:
+      - key: COPY_BRANCH
+        fromService: {type: web, name: img, envVarKey: RENDER_GIT_BRANCH}
+`
+		if v, err := svc.ValidateBlueprint(ctx, "", manifest, ""); err != nil || !v.Valid {
+			t.Fatalf("validation = %+v, %v; want valid", v, err)
+		}
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("DeployStack: %v", err)
+		}
+		consumer := getApp(t, svc.Client, "consumer")
+		if got, found := literalOf(consumer, "COPY_BRANCH"); !found || got != "" {
+			t.Fatalf("COPY_BRANCH = %q, found=%v; want a present empty literal", got, found)
+		}
+	})
+	t.Run("forward reference in a cycle", func(t *testing.T) {
+		svc, _ := newCopyEnvService()
+		ctx := context.Background()
+		const manifest = `
+services:
+  - name: a
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    envVars:
+      - {key: LITERAL, value: lit}
+      - key: COPY_BRANCH
+        fromService: {type: web, name: b, envVarKey: RENDER_GIT_BRANCH}
+  - name: b
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    envVars:
+      - key: COPY_LIT
+        fromService: {type: web, name: a, envVarKey: LITERAL}
+      - key: COPY_BRANCH
+        fromService: {type: web, name: a, envVarKey: RENDER_GIT_BRANCH}
+`
+		if v, err := svc.ValidateBlueprint(ctx, "", manifest, ""); err != nil || !v.Valid {
+			t.Fatalf("validation = %+v, %v; want valid", v, err)
+		}
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("DeployStack: %v", err)
+		}
+		for _, tc := range []struct{ svc, key, want string }{
+			{"a", "COPY_BRANCH", ""},
+			{"b", "COPY_BRANCH", ""},
+			{"b", "COPY_LIT", "lit"},
+		} {
+			got, found := literalOf(getApp(t, svc.Client, tc.svc), tc.key)
+			if !found || got != tc.want {
+				t.Fatalf("%s %s = %q, found=%v; want %q", tc.svc, tc.key, got, found, tc.want)
+			}
+		}
+	})
+}
