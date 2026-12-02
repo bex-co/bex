@@ -1,6 +1,6 @@
 # w4 · m743 — Coding agents sign in to bex's MCP with Render's client ids (`claude`, `codex`, `cursor`, `pi`), as on Render
 
-**Worker:** worker4 **Goal:** each command and plugin config Render documents for its MCP server signs in to bex when only the URL changes: `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp`, `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex`, Cursor's `"auth": {"CLIENT_ID": "cursor"}`, Pi's `pi`, and a claude.ai custom connector with OAuth client id `claude`. None of them needs Dynamic Client Registration. **Status:** blocked (t001–t006 done; t007 waits until production runs `5685b24c77`)
+**Worker:** worker4 **Goal:** each command and plugin config Render documents for its MCP server signs in to bex when only the URL changes: `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp`, `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex`, Cursor's `"auth": {"CLIENT_ID": "cursor"}`, Pi's `pi`, and a claude.ai custom connector with OAuth client id `claude`. None of them needs Dynamic Client Registration. **Status:** done
 
 ## Tasks (in order)
 
@@ -12,11 +12,11 @@
 | [t004](done/t004.md) | A client that asks for no scope still gets a usable grant — **DONE** | 45m | t003 |
 | [t005](done/t005.md) | The OAuth e2e harness signs in as `claude` and `codex` do — **DONE** | 1h | t001, t003 |
 | [t006](done/t006.md) | ADR012, ADR025, ADR018 and the bex plugin say what works — **DONE** | 1h15m | t003, t004 |
-| [t007](t007.md) | Live: Claude Code, Codex, Cursor and claude.ai sign in to production | 1h30m | t005, t006 |
-| [t008](t008.md) | Render parity | 25m | t007 |
-| [t009](t009.md) | Simplify | 15m | t008 |
-| [t010](t010.md) | Test coverage | 30m | t008 |
-| [t011](t011.md) | Closeout | 10m | t009, t010 |
+| [t007](done/t007.md) | Live: Claude Code, Codex, Cursor and claude.ai sign in to production — **DONE** | 1h30m | t005, t006 |
+| [t008](done/t008.md) | Render parity — **DONE** | 25m | t007 |
+| [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008 |
+| [t011](done/t011.md) | Closeout — **DONE** | 10m | t009, t010 |
 
 Total: **11 tasks, about 11h05m**.
 
@@ -57,3 +57,14 @@ Total: **11 tasks, about 11h05m**.
 
 t001–t006 shipped in `3acf471395` (Render's four client ids, the consent's `resource` and scope rules, the Hydra build recipe) and `5685b24c77` (Hydra pinned to bex's build, the e2e legs, the docs, the plugin's `clientId`). The live check (t007) needs production to run both: the dashboard consent route and the clients `deploy.yml` seeds arrive with the platform pin, and Hydra's values reach Argo from `main`. **Gate:** pin must carry `5685b24c77`. **Next:** run t007 as written (Claude Code with `--client-id claude`, Codex with `--oauth-client-id codex`, Cursor with `CLIENT_ID` `cursor`, a claude.ai connector with client id `claude` where the worker host has one; consent, `list_workspaces`, a call after 15 minutes, revoke in Connected Agents), first confirming `GET /admin/clients/claude` on production and that `oauth.bex.co`'s Hydra reports `0b84568fffccf151dc5e6c7955fdfb738555bf4b-bex.1`; then t008–t011. Upstream offer: [w4/775](../../775.md), waiting on the user.
 
+## Unblocked 2026-12-02
+
+- **Affected:** w4/m743 t007–t011. **Source:** verified evidence (`/loopx w4` worker), not a user decision.
+- **Gate cleared:** the newest pin on `origin/main` is `8bb04210715b` (`3de5d8b625`), and `git merge-base --is-ancestor 5685b24c77 8bb04210715b` succeeds (so does `3acf471395`). bex-api and the dashboard on the production app cluster run that pin's digests.
+- **Hydra on production:** both `auth/hydra` pods run `ghcr.io/bex-co/bex-operator:hydra-26.2.0-bex.1-3acf4713…@sha256:1192c471…`, the ref `deploy/gitops/base/values/hydra.values.yaml` pins. `hydra version` in the pod prints `Version: v26.2.0`, `Git Hash: 0b84568fffccf151dc5e6c7955fdfb738555bf4b-bex.1`. The admin `/version` route reports only `v26.2.0`, so the git hash is the build's mark.
+- **The four clients:** `GET /admin/clients/{claude,codex,cursor,pi}` returns each as a public client (`token_endpoint_auth_method: none`, grants `authorization_code` + `refresh_token`, `skip_consent: false`, no secret) with `audience: ["https://api.bex.co/mcp"]` and Render's redirect URIs (`claude`: `http://localhost/callback`, `http://127.0.0.1/callback`, `https://claude.ai/api/mcp/auth_callback`; `codex`: `/callback/zJSSW76bI-Vn` and `/callback/FsmOuZVSGErV` on both loopback hosts plus ChatGPT's connector callback; `cursor`: `http://localhost:8787/callback` and Cursor's two app callbacks; `pi`: `/callback` on both loopback hosts). `BEX_OAUTH_PLATFORM_CLIENTS` on bex-api and the dashboard names none of them, `OAUTH_TRUSTED_CLIENTS` is empty, `BEX_OAUTH_RESOURCE` is `https://api.bex.co/mcp` and `BEX_OAUTH_REQUIRE_AUDIENCE` is `1`.
+- **Next:** t007's live sign-ins with each client's config isolated under `/tmp`, signed in as the QA user, then t008–t011.
+
+## Closed 2026-12-02
+
+t007–t011 done: Claude Code, Codex and Cursor sign in to production with Render's client ids and only the URL changed, call `list_workspaces` and refresh after the 15-minute token expires. bex's side of the claude.ai connector passed, and Connected Agents revokes each grant. The sign-in from a claude.ai account needs the user (w4/780), and the slow `tools/list` the walk found is w4/779.

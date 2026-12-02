@@ -183,7 +183,7 @@ The dashboard itself never uses OAuth — it authenticates with its Kratos sessi
 
   Render's plugins and agent pages set these ids (`render-oss/render-plugin-claude-code`, `render-codex-plugin`, `render-cursor-plugin`, `render-pi-plugin`, `render.com/agents/*.md`). Render also accepts `factory` and `amp`, but documents neither.
 
-  **What bex does (shipped 2026-12-02, w4/m743; the live sign-in on production is t007).** bex accepts the same four ids as public PKCE clients, seeded by `scripts/auth-bootstrap-client.sh` beside the official Render CLI's id. Each client gets:
+  **What bex does (shipped 2026-12-02, w4/m743; Claude Code, Codex and Cursor signed in on production the same day at pin `8bb04210715b`).** bex accepts the same four ids as public PKCE clients, seeded by `scripts/auth-bootstrap-client.sh` beside the official Render CLI's id. Each client gets:
 
   - the redirect URIs Render accepts for it. Codex's callback path ends in an id derived from the MCP URL, `base64url(sha256(url)[:9])`, so the script computes `zJSSW76bI-Vn` (`/mcp`) and `FsmOuZVSGErV` (`/mcp/cloud-agents`) from `BEX_OAUTH_RESOURCE`;
   - `BEX_OAUTH_RESOURCE` as its one `audience`;

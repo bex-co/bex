@@ -63,10 +63,10 @@ What each client does today:
 
 | Client | Path | Today |
 | --- | --- | --- |
-| Claude Code (MCP TypeScript SDK) | `--client-id claude`, or bex's plugin | signs in (w4/m743): asks for the four `bex.*` scopes and `offline_access` with `prompt=consent` from `http://localhost:<random>/callback` (2.1.322, measured 2026-12-02). With no client id it still stops at step 4: "Incompatible auth server: does not support dynamic client registration" (w31/001, w4/m629) |
-| Codex (rmcp) | `--oauth-client-id codex` | signs in (w4/m743): asks for `offline_access offline openid` from `http://127.0.0.1:<random>/callback/<id>` (0.163.0, measured 2026-12-02), and consent grants the four capabilities. With no client id it stops at step 4: "Dynamic client registration not supported" |
-| Cursor | static `"auth": {"CLIENT_ID": "cursor"}` | signs in (w4/m743): asks as Claude Code does, from `http://localhost:8787/callback` (Cursor CLI 2026.09.18, measured 2026-12-02); the API-key header below also works |
-| claude.ai, Claude Desktop | custom connector with OAuth client id `claude` | signs in (w4/m743) through `https://claude.ai/api/mcp/auth_callback`; not yet checked live (w4/m743 t007) |
+| Claude Code (MCP TypeScript SDK) | `--client-id claude`, or bex's plugin | signs in on production (w4/m743, walked 2026-12-02): asks for the four `bex.*` scopes and `offline_access` with `prompt=consent` from `http://localhost:<random>/callback` (2.1.322, measured 2026-12-02). With no client id it still stops at step 4: "Incompatible auth server: does not support dynamic client registration" (w31/001, w4/m629) |
+| Codex (rmcp) | `--oauth-client-id codex` | signs in on production (w4/m743, walked 2026-12-02): asks for `offline_access offline openid` from `http://127.0.0.1:<random>/callback/<id>` (0.163.0, measured 2026-12-02), and consent grants the four capabilities. With no client id it stops at step 4: "Dynamic client registration not supported" |
+| Cursor | static `"auth": {"CLIENT_ID": "cursor"}` | signs in on production (w4/m743, walked 2026-12-02): asks as Claude Code does, from `http://localhost:8787/callback` (Cursor CLI 2026.09.18, measured 2026-12-02); the API-key header below also works |
+| claude.ai, Claude Desktop | custom connector with OAuth client id `claude` | bex's side checked on production (w4/m743, 2026-12-02): consent names Claude and the destination `https://claude.ai`, and the code exchanges and refreshes as client `claude`. A sign-in from a claude.ai account is not yet walked (w4/780) |
 | Pi (pi-mcp-adapter) | bex's package, client id `pi` | the package loads its 20 skills and the `bex` server in Pi 1.7.0 with pi-mcp-adapter 7.0.1, and asks for `/mcp-auth bex` (w4/m745 t003, measured 2026-12-02); the sign-in on production is w4/m745 t007 |
 | Any client with a bex API key | `Authorization: Bearer <key>` | works |
 

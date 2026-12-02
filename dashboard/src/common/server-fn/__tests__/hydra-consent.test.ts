@@ -163,6 +163,10 @@ const grantReports = (calls: { url: string; init?: RequestInit }[]) =>
   calls.filter((c) => c.url.includes("/v1/oauth/grants"));
 const rejects = (calls: { url: string; init?: RequestInit }[]) =>
   calls.filter((c) => c.url.includes("/consent/reject"));
+const acceptBody = (calls: { url: string; init?: RequestInit }[]) =>
+  JSON.parse(accepts(calls)[0].init?.body as string);
+const rejectBody = (calls: { url: string; init?: RequestInit }[]) =>
+  JSON.parse(rejects(calls)[0].init?.body as string);
 
 beforeEach(() => {
   process.env.HYDRA_ADMIN_URL = ADMIN;
@@ -1806,8 +1810,6 @@ describe("profile-claims clients", () => {
 describe("sign-in stamp (w7/m465)", () => {
   const whoamiCalls = (calls: { url: string; init?: RequestInit }[]) =>
     calls.filter((c) => c.url.includes("/sessions/whoami"));
-  const acceptBody = (calls: { url: string; init?: RequestInit }[]) =>
-    JSON.parse(accepts(calls)[0].init?.body as string);
   const GOOGLE = [
     { method: "password", aal: "aal1" },
     { method: "oidc", provider: "google", aal: "aal1" },
@@ -2000,9 +2002,10 @@ describe("Render's client ids (w4/m743)", () => {
       skip?: boolean;
     } = {},
   ) {
+    const clientId = opts.clientId ?? "claude";
     const authorize = new URL("https://oauth.bex.co/oauth2/auth");
     authorize.searchParams.set("response_type", "code");
-    authorize.searchParams.set("client_id", opts.clientId ?? "claude");
+    authorize.searchParams.set("client_id", clientId);
     authorize.searchParams.set("code_challenge", "abc");
     authorize.searchParams.set("code_challenge_method", "S256");
     authorize.searchParams.set(
@@ -2015,27 +2018,16 @@ describe("Render's client ids (w4/m743)", () => {
     return consentRequest({
       skip: opts.skip ?? false,
       client: {
-        client_id: opts.clientId ?? "claude",
+        client_id: clientId,
         client_name: "Claude",
         skip_consent: false,
         audience: opts.audience ?? [RESOURCE],
       },
-      requested_scope: opts.scope ?? [
-        "bex.read",
-        "bex.write",
-        "bex.sensitive",
-        "bex.cloud_agents",
-        "offline_access",
-      ],
+      requested_scope: opts.scope ?? [...ALL_CAPABILITIES, "offline_access"],
       requested_access_token_audience: [],
       request_url: authorize.toString(),
     });
   }
-
-  const acceptBody = (calls: { url: string; init?: RequestInit }[]) =>
-    JSON.parse(accepts(calls)[0].init?.body as string);
-  const rejectBody = (calls: { url: string; init?: RequestInit }[]) =>
-    JSON.parse(rejects(calls)[0].init?.body as string);
 
   it.each(["claude", "codex", "cursor", "pi"])(
     "grants %s the MCP resource it names as the token's audience (t003)",
@@ -2215,12 +2207,8 @@ describe("Render's client ids (w4/m743)", () => {
   });
 
   it("leaves a registered (DCR) client's resource ungranted, as before", async () => {
-    const consent = agentConsent();
     const calls = mockUpstreams({
-      lookupBody: {
-        ...consent,
-        client: { ...consent.client, client_id: "3f2c1b9e-dcr-client" },
-      },
+      lookupBody: agentConsent({ clientId: "3f2c1b9e-dcr-client" }),
     });
 
     const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
@@ -2233,14 +2221,11 @@ describe("Render's client ids (w4/m743)", () => {
   });
 
   it("leaves a DCR client that asks for no capability without one", async () => {
-    const consent = agentConsent({
-      scope: ["offline_access", "offline", "openid"],
-    });
     const calls = mockUpstreams({
-      lookupBody: {
-        ...consent,
-        client: { ...consent.client, client_id: "3f2c1b9e-dcr-client" },
-      },
+      lookupBody: agentConsent({
+        clientId: "3f2c1b9e-dcr-client",
+        scope: ["offline_access", "offline", "openid"],
+      }),
     });
     await handleConsentDecision(decisionReq(approve));
     expect(acceptBody(calls).grant_scope).toEqual(["offline_access", "openid"]);

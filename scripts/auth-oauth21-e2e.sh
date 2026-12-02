@@ -464,14 +464,21 @@ dashboard_sign_in() { # jar
 # callback (consent was headless) or the consent page (a human must decide).
 # `extra` is appended to the authorize query as given (`&prompt=login`).
 authorize() { # client_id state jar [scope] [extra] -> final url on stdout
-  local client="$1" state="$2" jar="$3" scope="${4:-openid+offline_access+bex.read}" extra="${5:-}" final challenge cont
+  local client="$1" state="$2" jar="$3" scope="${4:-openid+offline_access+bex.read}" extra="${5:-}" final
   final="$(follow "$ISSUER/oauth2/auth?client_id=$client&response_type=code&scope=$scope&redirect_uri=$CALLBACK&state=$state&code_challenge=$CHALLENGE&code_challenge_method=S256&audience=$RESOURCE$extra" "$jar")"
+  login_if_asked "$final" "$jar"
+}
+
+# When Hydra sent the browser to the dashboard's login page, sign in through
+# Kratos and follow on from there (to `callback`, default $CALLBACK).
+login_if_asked() { # url jar [callback] -> final url on stdout
+  local final="$1" jar="$2" callback="${3:-}" challenge cont
   case "$final" in
     "$DASH/auth/login"*)
       challenge="$(qparam "$final" login_challenge)"
       [ -n "$challenge" ] || { echo "error: login page without a login_challenge: $final" >&2; return 1; }
       cont="$(kratos_login "$challenge" "$jar")"
-      final="$(follow "$cont" "$jar")"
+      final="$(follow "$cont" "$jar" "$callback")"
       ;;
   esac
   echo "$final"
@@ -584,19 +591,11 @@ echo "  ✓ claude, codex, cursor and pi are public PKCE clients of $RESOURCE, w
 # on stdout: the authorize request a Render-id client builds (no `audience`),
 # then login if Hydra asks, then wherever consent sends the browser.
 agent_authorize() {
-  local client="$1" redirect="$2" scope="$3" state="$4" jar="$5" extra="${6:-}" url final challenge
+  local client="$1" redirect="$2" scope="$3" state="$4" jar="$5" extra="${6:-}" url
   url="$ISSUER/oauth2/auth?response_type=code&client_id=$client&code_challenge=$CHALLENGE&code_challenge_method=S256"
   url+="&redirect_uri=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$redirect")"
   url+="&state=$state&scope=$scope$extra"
-  final="$(follow "$url" "$jar" "$redirect")"
-  case "$final" in
-    "$DASH/auth/login"*)
-      challenge="$(qparam "$final" login_challenge)"
-      [ -n "$challenge" ] || { echo "error: login page without a login_challenge: $final" >&2; return 1; }
-      final="$(follow "$(kratos_login "$challenge" "$jar")" "$jar" "$redirect")"
-      ;;
-  esac
-  echo "$final"
+  login_if_asked "$(follow "$url" "$jar" "$redirect")" "$jar" "$redirect"
 }
 
 # agent_token <callback url> <client> <redirect> -> the token response's JSON in
