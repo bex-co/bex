@@ -1,6 +1,6 @@
 # w4 · m738 — During a native or static-site build, secret files are in the app's root directory, as Render's are
 
-**Worker:** worker4 **Goal:** a build command finds each secret file in the service's root directory as well as at `/etc/secrets/<name>`, so a repository that builds on Render with a secret `.npmrc` or `.env` builds on bex unchanged. **Status:** blocked (pin must carry `c55ed85495`, then t005's live check in `bex-canary` and t009. t001–t004 and t006–t008 done, shipped in `c55ed85495`)
+**Worker:** worker4 **Goal:** a build command finds each secret file in the service's root directory as well as at `/etc/secrets/<name>`, so a repository that builds on Render with a secret `.npmrc` or `.env` builds on bex unchanged. **Status:** done (t001–t004 and t006–t008 shipped in `c55ed85495`; t005's live check passed on production pin `40fa363c7696` in `bex-canary` on 2026-12-02)
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | [t002](done/t002.md) | A native build's command finds each secret file in the service root — **DONE** | 1h30m | t001 |
 | [t003](done/t003.md) | A static-site build does the same, and the published site never carries the files — **DONE** | 1h | t002 |
 | [t004](done/t004.md) | The Secret Files card says what Render's says for each kind of service — **DONE** | 45m | t001 |
-| [t005](t005.md) | Live: a secret `.npmrc` and a secret `.env` work at build time in `bex-canary`; amend ADR013 and ADR018 | 45m | t002, t003, t004 |
+| [t005](done/t005.md) | Live: a secret `.npmrc` and a secret `.env` work at build time in `bex-canary`; amend ADR013 and ADR018 — **DONE** | 45m | t002, t003, t004 |
 | [t006](done/t006.md) | Render parity — **DONE** | 25m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006, t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 5h50m**.
 
@@ -30,3 +30,10 @@ In `bex-canary`, on disposable fixtures: a native Node web service whose build c
 - **Expected outcome:** builds that read `.npmrc`, `.env` or another secret file from the working directory stop failing on bex.
 - **Why now:** the failure is silent (a failed install or an empty build-time variable), and Render's own dashboard text now contradicts w8/m154's reading.
 - **Render parity:** included (runtime behavior and dashboard copy change).
+
+## Unblock record (2026-12-02, verified evidence)
+
+- **Affected:** t005, t009.
+- **Source:** verified evidence. The newest `chore(deploy): pin platform images to <sha>` on `origin/main` (`c8bba19706`) pins `40fa363c7696`, and `git merge-base --is-ancestor c55ed85495 40fa363c7696` exits 0, so production runs the change.
+- **Remaining gates:** none.
+- **Next:** t005 as its steps say (the QA user, `bex-canary`, disposable Free fixtures deleted afterwards), then t009.
