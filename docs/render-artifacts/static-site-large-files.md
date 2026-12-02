@@ -55,7 +55,7 @@ There was no body, no `content-type`, no `accept-ranges` and no `content-encodin
 - `index.html` (243 br bytes) was asked with `Accept-Encoding: br`. A `Range` inside its br body got a 206 of br bytes, and one past the end got the 416 with `content-range: bytes */243`, the br body's strong tag and no `content-encoding`.
 - `lbk-studio`'s `tour-ai.mp4` sent the site's own header rules on the 416 too: `content-security-policy`, `cross-origin-opener-policy`, `permissions-policy`, `referrer-policy` and `x-frame-options: DENY`.
 
-A malformed `Range` is a different case. On `Home/b4logo.png`, `bytes=abc`, `items=0-9` and `bytes=0-9,abc` got 200 and the whole body, while `bytes=9-2` and `bytes=-0` got the empty 416 with `content-range: bytes */6695`. On `6.mp4`, `bytes=abc` got 200 and all 64,074,101 bytes. The next section has the full reading ([w6/215](../../.pm/w6/blocked/215.md)).
+A malformed `Range` is a different case. On `Home/b4logo.png`, `bytes=abc`, `items=0-9` and `bytes=0-9,abc` got 200 and the whole body, while `bytes=9-2` and `bytes=-0` got the empty 416 with `content-range: bytes */6695`. On `6.mp4`, `bytes=abc` got 200 and all 64,074,101 bytes. The next section has the full reading ([w6/215](../../.pm/w6/done/215.md)).
 
 ### How the edge reads a `Range` (w6/215)
 
