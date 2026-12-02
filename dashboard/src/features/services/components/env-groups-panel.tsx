@@ -1,5 +1,13 @@
 import { useCallback, useMemo, useState } from "react";
-import { Plus, ShieldAlert, AlertTriangle, RotateCw } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
+import {
+  Plus,
+  ShieldAlert,
+  AlertTriangle,
+  Loader2,
+  RotateCw,
+} from "lucide-react";
 import {
   Card,
   CardHeader,
@@ -26,9 +34,17 @@ import {
 } from "@/features/env-groups/components/link-choice-button";
 import type { DeployChoiceTarget } from "@/features/services/lib/deploy-choices";
 import type { EnvGroupView } from "@/features/env-groups/types";
-import { NewEnvGroupDialog } from "@/features/env-groups/components/new-env-group-dialog";
-import { useEnvVarKeys } from "@/features/services/hooks/use-env-vars";
-import { useSecretFileNames } from "@/features/services/hooks/use-secret-files";
+import { newEnvGroupWith } from "@/features/env-groups/hooks/use-handed-env-group-contents";
+import {
+  useEnvVarKeys,
+  useRevealEnvVar,
+} from "@/features/services/hooks/use-env-vars";
+import {
+  useRevealSecretFile,
+  useSecretFileNames,
+} from "@/features/services/hooks/use-secret-files";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useServer } from "@/features/services/hooks/use-server";
 import {
   environmentNameIn,
@@ -92,13 +108,16 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
   // The service's own env-var keys, to flag linked-group keys the service
   // overrides at runtime (w6/067; last envFrom source wins — the service's).
   // Same query the environment editor on this page runs, so Apollo shares it.
-  // Display-only: fail-open to "no markers" while loading or on error.
-  const { keys: serviceEnvKeys } = useEnvVarKeys(serviceId);
+  // The markers fail open to "none" while loading or on error; Create
+  // environment group, which copies these lists, refuses to.
+  const serviceEnv = useEnvVarKeys(serviceId);
+  const serviceEnvKeys = serviceEnv.keys;
   const serviceKeys = new Set(serviceEnvKeys.map((entry) => entry.key));
   // The service's own secret files shadow a linked group's file of the same
   // name, the same rule as env vars — the operator projects the service's own
   // files Secret last into /etc/secrets (w2/m94/t002).
-  const { names: serviceFileNames } = useSecretFileNames(serviceId);
+  const serviceFileList = useSecretFileNames(serviceId);
+  const serviceFileNames = serviceFileList.names;
   const serviceFiles = useMemo(
     () => new Set(serviceFileNames.map((entry) => entry.name)),
     [serviceFileNames],
@@ -152,11 +171,63 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
     scope.retry();
     void readOrder();
   };
-  const [createOpen, setCreateOpen] = useState(false);
+  const navigate = useNavigate();
+  const revealEnv = useRevealEnvVar(serviceId);
+  const revealFile = useRevealSecretFile(serviceId);
+  const capabilities = useCapabilities();
+  const createReasonKey = capabilities.reasonKey("can_create");
+  const sensitiveReasonKey = capabilities.reasonKey("can_view_sensitive");
+  const createGroupReason = createReasonKey
+    ? t(createReasonKey)
+    : sensitiveReasonKey
+      ? t(sensitiveReasonKey)
+      : undefined;
+  const [copying, setCopying] = useState(false);
+  // Render's Environment page button (createEnvironmentGroup with
+  // includeSecretFiles): it reads the service's variables and secret files
+  // and opens New Environment Group filled with them, linking no service, so
+  // nothing deploys. A failed read opens nothing, as Export's does (w6/211).
+  async function createGroupFromService() {
+    // A list that did not load is not the service's whole environment.
+    if (serviceEnv.error || serviceFileList.error) {
+      toast.error(t("services.envExportError"));
+      return;
+    }
+    setCopying(true);
+    try {
+      const [envVars, secretFiles] = await Promise.all([
+        Promise.all(
+          serviceEnvKeys.map(async ({ key }) => ({
+            key,
+            value: await revealEnv(key),
+          })),
+        ),
+        Promise.all(
+          serviceFileNames.map(async ({ name }) => ({
+            name,
+            content: await revealFile(name),
+          })),
+        ),
+      ]);
+      void navigate(newEnvGroupWith({ envVars, secretFiles }));
+    } catch {
+      toast.error(t("services.envExportError"));
+    } finally {
+      setCopying(false);
+    }
+  }
 
   const errorKind = classifySecretStoreError(error);
   const initialLoading = loading && groups.length === 0 && !error;
   const gated = errorKind === "unavailable" || errorKind === "forbidden";
+  // The button waits for the lists it copies, as the cards above do.
+  const createDisabled =
+    gated ||
+    copying ||
+    !capabilities.canCreate ||
+    !capabilities.canViewSensitive ||
+    (serviceEnv.loading && serviceEnvKeys.length === 0) ||
+    (serviceFileList.loading && serviceFileNames.length === 0);
   // Precedence order, not list order. linkedEnvGroupIds is spec.envFromSecrets
   // order, which bex-api keeps oldest-created first, and Kubernetes lets the
   // LAST envFrom source win, so the most recently created group is the one
@@ -283,16 +354,17 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
           </CardDescription>
         </div>
         <CardAction className={cn(ENV_CARD_ACTION_CLASS, "justify-self-start")}>
-          <Button
-            variant="outline"
-            size="sm"
-            aria-haspopup="dialog"
-            aria-expanded={createOpen}
-            disabled={gated || busy}
-            onClick={() => setCreateOpen(true)}
-          >
-            <Plus /> {t("services.envGroupCreate")}
-          </Button>
+          <PermissionTooltip reason={createGroupReason}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={createDisabled}
+              onClick={() => void createGroupFromService()}
+            >
+              {copying ? <Loader2 className="animate-spin" /> : <Plus />}
+              {t("services.envCreateEnvGroup")}
+            </Button>
+          </PermissionTooltip>
         </CardAction>
       </CardHeader>
       <CardContent>
@@ -423,33 +495,6 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
           </div>
         )}
       </CardContent>
-      <NewEnvGroupDialog
-        key={`${scope.ownerId}:${serviceId}`}
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onCreated={() => void refreshMembership()}
-        refetch={refreshMembership}
-        services={service ? [service] : []}
-        servicesLoading={serviceLoading}
-        servicesError={serviceError}
-        initialServiceIds={[currentServiceId]}
-        environments={scope.environments}
-        projects={scope.projects}
-        // Both the compatibility map and the initial scope describe the
-        // resolved current service; a corrected default over the stale map
-        // would drop the pre-checked link (w4/220).
-        serviceEnvironmentById={serviceEnvironmentById}
-        initialEnvironmentId={serviceEnvironmentId ?? null}
-        scopeLoading={scope.loading}
-        scopeReady={compatibilityReady}
-        scopeError={
-          scope.error ??
-          (relationFailed || environmentMissingFailed
-            ? new Error("service environment is unresolved")
-            : undefined)
-        }
-        onRetry={retryCompatibility}
-      />
     </Card>
   );
 }

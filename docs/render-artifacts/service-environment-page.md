@@ -33,6 +33,8 @@ The card explains both access paths: the app root and `/etc/secrets/<filename>`.
 
 The service page calls the section `Linked Environment Groups`. With no available group it says so directly and offers `New Environment Group`; a second `Create environment group` action appears beside the page heading. Render's separate creation page asks for a unique group name and initial environment variables and secret files before `Create Environment Group`.
 
+Render has two entry points that make a group from a service, and both open that page filled in: the page heading's `Create environment group` copies the service's variables and its secret files, and the Export menu's copies the variables only. Neither links the service ([§ Two entry points](#two-entry-points-to-create-environment-group-read-2026-12-02-w6211)).
+
 ### Responsive behavior
 
 At 390 CSS pixels, Render stacks the card description and actions, keeps action labels readable, contains the key/value table inside the card, and preserves the three-card reading order. Nothing creates page-level horizontal overflow.
@@ -122,6 +124,17 @@ The import modal (`K` in the same chunk) calls `O` on submit and shows `Invalid 
 
 The Export menu (`Tr`) is `Copy env vars`, `Download .env` and, when the props carry a `serviceId` (a service, a workflow service or an artifact source, that is a build source; not an environment group), a divider and `Create environment group` (`wr`). That item is disabled with the permission's `noPermissionMessage` tooltip when `permissions.createEnvironmentGroup.hasPermission === false`. Its `createEnvironmentGroup` (`ht` with `includeSecretFiles:!1`) reads every variable with its value and navigates to the New Environment Group URL with `state:{envVars,source:"export_menu"}`. `NewEnvGroup-CYVeGJfb.js` reads `location.state.envVars`, splits variables from files, and opens with them instead of its one blank row; nothing goes in the URL.
 
+### Two entry points to Create environment group (read 2026-12-02, w6/211)
+
+Both call the same hook, `ht` in `VariablesActionButtons-YFeL-feZ.js` (`Tp` where `index-cUtRrPdm.js` imports it), and differ only in `includeSecretFiles` and the analytics `source`:
+
+| Entry point | Where | `includeSecretFiles` | What the new group opens with |
+| --- | --- | --- | --- |
+| `Create environment group` button | the Environment page's heading (`ik` in `index-cUtRrPdm.js`, `source:"page_header"`) | `!0` | every variable and every secret file |
+| `Create environment group` item | the Export menu (`wr`, `source:"export_menu"`) | `!1` | every variable, no files |
+
+`ht` reads the variable keys (`envVarKeys`) and then their values (`envVars` by id), both `fetchPolicy:"no-cache"`. With `includeSecretFiles` it also reads `envFileKeys` and then `envFiles` by id, and appends them to the same list marked `isFile:!0`. It navigates to `B`, which `urls-Lsir2KI9.js` defines as `/new/env-group` (a workspace group), with `state:{envVars,source}`. Each entry point is disabled with `permissions.createEnvironmentGroup.noPermissionMessage` when that permission is refused. The page's `createEnvGroup` takes `name`, `envVarInputs`, `ownerId` and `environmentId` and no service, so the new group links nothing and no service deploys. With nothing handed of a kind, the page opens with no row of it (`F(d)` and `P(d)` split the list); with no state at all it opens with one blank variable row.
+
 ### Paste into a Key field (`N`, used as `Ue` on each row's Key input)
 
 `N` parses the clipboard's text with `O`. With at least one assignment it cancels the paste, dispatches `ADD` for each variable and then `DELETE` for the row pasted into (a new row goes, a saved one is marked deleted with Restore); with none the paste goes through as text. A deleted row's Key field has no handler.
@@ -147,6 +160,7 @@ The schema is `envVars: array().of(...)`: every row is checked, a saved row too,
 - Keys, file names and values are checked with the rules above, with Render's messages (a space added after its comma, and "a letter" for "an alphabet"). A name must also stay within the platform's Secret-key bounds (253 characters, never `.` or starting with `..`), with bex's own sentence. Like Render's form, the editors check a saved row's key too; a Blueprint-managed row, which has no key field, is left alone. A value is checked when the editor supplies it, as before.
 - Download .env ends with a newline and Copy env vars does not. The download keeps bex's `<id>.env` file name.
 - A service's and a build source's Export menu ends with `Create environment group`, disabled with the role's reason when the role cannot create. It opens New Environment Group (`/new/env-group`) with the variables in the navigation's state and no secret files.
+- The Environment page's own `Create environment group` (w6/211) reads the service's variables and secret files and opens New Environment Group (`/new/env-group`) with both in the navigation's state (`envGroupVariables`, `envGroupSecretFiles`). The page links no service, so nothing deploys. The button is disabled with the role's reason when the role cannot create a group or read values; a list that did not load, or a value that cannot be read, opens nothing and shows Export's error toast. It sits in the Linked Environment Groups card rather than beside the page heading, so the variables stay on a phone's first screen. It replaced w5/m44's create dialog, which opened empty with the service checked, so creating the group linked and deployed the service.
 
 ## Explicit exclusion
 

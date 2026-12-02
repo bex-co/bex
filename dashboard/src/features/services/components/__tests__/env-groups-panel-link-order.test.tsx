@@ -32,9 +32,15 @@ vi.mock("@/features/env-groups/hooks/use-env-group-scope-index", () => {
 });
 vi.mock("@/features/services/hooks/use-env-vars", () => ({
   useEnvVarKeys: () => ({ keys: [], loading: false, error: undefined }),
+  useRevealEnvVar: () => vi.fn(),
 }));
 vi.mock("@/features/services/hooks/use-secret-files", () => ({
   useSecretFileNames: () => ({ names: [], loading: false, error: undefined }),
+  useRevealSecretFile: () => vi.fn(),
+}));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  useNavigate: () => vi.fn(),
 }));
 
 import { EnvGroupsPanel } from "@/features/services/components/env-groups-panel";

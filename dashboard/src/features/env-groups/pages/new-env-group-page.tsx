@@ -11,8 +11,10 @@ import {
   EnvGroupContentsInvalid,
 } from "@/features/env-groups/components/env-group-contents-fields";
 import { useEnvGroupContentsDraft } from "@/features/env-groups/hooks/use-env-group-contents-draft";
-import { useHandedEnvGroupVariables } from "@/features/env-groups/hooks/use-handed-env-group-variables";
-import type { DotenvEntry } from "@/features/services/lib/dotenv-import";
+import {
+  useHandedEnvGroupContents,
+  type HandedEnvGroupContents,
+} from "@/features/env-groups/hooks/use-handed-env-group-contents";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import type { EnvironmentScope } from "@/features/environments/lib/environment-path";
 
@@ -24,8 +26,9 @@ import type { EnvironmentScope } from "@/features/environments/lib/environment-p
  * is created in it and the page lands on the environment's section;
  * otherwise it is a workspace group and the page lands on Environment
  * Groups, as Render's does. Services are linked from the group's own page
- * afterwards, as on Render. Opened from a service's Export → Create
- * environment group, it starts with that service's variables (w4/m739).
+ * afterwards, as on Render. Opened from a service's Create environment
+ * group, it starts with that service's variables (its Export menu, w4/m739)
+ * or its variables and secret files (its Environment page, w6/211).
  */
 export function NewEnvGroupPage({
   scope,
@@ -33,14 +36,14 @@ export function NewEnvGroupPage({
   /** The environment the group is created in; none is a workspace group. */
   scope?: EnvironmentScope;
 }) {
-  // The handed variables are known only once the page has hydrated, so the
+  // The handed contents are known only once the page has hydrated, so the
   // form starts again with them if they arrive after a server render.
-  const handed = useHandedEnvGroupVariables();
+  const handed = useHandedEnvGroupContents();
   return (
     <NewEnvGroupForm
       key={handed ? "handed" : "blank"}
       scope={scope}
-      handed={handed ?? []}
+      handed={handed}
     />
   );
 }
@@ -50,7 +53,7 @@ function NewEnvGroupForm({
   handed,
 }: {
   scope?: EnvironmentScope;
-  handed: readonly DotenvEntry[];
+  handed?: HandedEnvGroupContents | null;
 }) {
   const { t } = useTranslations();
   const navigate = useNavigate();
@@ -58,7 +61,8 @@ function NewEnvGroupForm({
   const { currentWorkspaceId } = useWorkspace();
   const draft = useEnvGroupContentsDraft({
     blankRow: true,
-    initialEnvVars: handed,
+    initialEnvVars: handed?.envVars,
+    initialSecretFiles: handed?.secretFiles,
   });
   // The page it lands on reads from a primed cache: re-read the lists the
   // new group joins first, so it is there on arrival.

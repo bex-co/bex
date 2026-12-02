@@ -17,15 +17,6 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     message: "New Environment Group",
     description: "Open the create env-group dialog",
   },
-  "envGroups.createTitle": {
-    message: "Create environment group",
-    description: "Create env-group dialog title",
-  },
-  "envGroups.createDescription": {
-    message:
-      "Add variables, secret files, and service links now or leave them empty.",
-    description: "Create env-group dialog description",
-  },
   "envGroups.createVarsTitle": {
     message: "Environment Variables",
     description: "Initial environment variables section title",
@@ -91,37 +82,9 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     message: "Add Secret File",
     description: "Add an initial secret file row",
   },
-  "envGroups.createServicesTitle": {
-    message: "Linked Services",
-    description: "Initial service links section title",
-  },
-  "envGroups.createServicesDescription": {
-    message: "Selected services receive this group as soon as it is created.",
-    description: "Initial service links section description",
-  },
   "envGroups.servicesLoading": {
     message: "Loading workspace services…",
     description: "Initial service links loading state",
-  },
-  "envGroups.createScopeLoading": {
-    message: "Loading environments and services…",
-    description:
-      "Create dialog waits for a confirmed scope and link candidates",
-  },
-  "envGroups.createScopeError": {
-    message:
-      "Couldn't load the environment or services. Retry before creating the group.",
-    description:
-      "Create dialog blocks submission when scope or service lookup fails",
-  },
-  "envGroups.noServicesToLink": {
-    message: "This workspace has no services to link yet.",
-    description: "Initial service links empty state",
-  },
-  "envGroups.noServicesInScope": {
-    message:
-      "No services live in this Environment. Services can only be linked to a group in their own Environment.",
-    description: "Initial service links empty state for the picked scope",
   },
   "envGroups.invalidInitialContents": {
     message:

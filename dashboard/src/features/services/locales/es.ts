@@ -1250,10 +1250,6 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Algo salió mal. Inténtalo de nuevo.",
     description: "Env-groups generic error body",
   },
-  "services.envGroupCreate": {
-    message: "Crear grupo",
-    description: "Env-groups button to open the create-group form",
-  },
   "services.envGroupCreateSubmit": {
     message: "Crear",
     description: "Env-groups create-group form submit button",
@@ -6721,7 +6717,7 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.envGroupsNoneAvailableCreate": {
     message:
-      "Aún no hay grupos de entorno en el espacio de trabajo. Crea uno con variables, archivos y este servicio ya seleccionados.",
+      "Aún no hay grupos de entorno en el espacio de trabajo. Crea uno a partir de las variables y los archivos secretos de este servicio.",
     description: "Service group create-first empty state",
   },
   "services.cronEveryMinute": {

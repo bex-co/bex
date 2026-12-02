@@ -197,6 +197,26 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     });
   });
 
+  // w6/211: the Environment page's Create environment group hands the files
+  // too. Render's page splits them out and, with no variables, opens no
+  // blank variable row.
+  it("opens with handed secret files, and no blank variable row when no variable came", () => {
+    historyState.current = {
+      envGroupSecretFiles: [{ name: "cert.pem", content: "pem" }, { name: 1 }],
+    };
+    render(<NewEnvGroupPage />);
+    expect(screen.queryByRole("textbox", { name: /key/i })).toBeNull();
+    expect(
+      screen.getByRole("textbox", { name: "File name for secret file 1" }),
+    ).toHaveValue("cert.pem");
+    expect(
+      screen.getByRole("textbox", { name: "Secret file 1 contents" }),
+    ).toHaveValue("pem");
+    expect(
+      screen.queryByRole("textbox", { name: "File name for secret file 2" }),
+    ).toBeNull();
+  });
+
   it("ignores handed state that is not a list of variables", () => {
     historyState.current = { envGroupVariables: [{ key: 1 }, "x"] };
     render(<NewEnvGroupPage />);

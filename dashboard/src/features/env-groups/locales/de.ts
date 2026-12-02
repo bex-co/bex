@@ -18,15 +18,6 @@ const deEnvGroups: Record<string, TranslationEntry> = {
     message: "Neue Umgebungsgruppe",
     description: "Open the create env-group dialog",
   },
-  "envGroups.createTitle": {
-    message: "Umgebungsgruppe erstellen",
-    description: "Create env-group dialog title",
-  },
-  "envGroups.createDescription": {
-    message:
-      "Füge jetzt Variablen, Secret-Dateien und Service-Verknüpfungen hinzu oder lass sie leer.",
-    description: "Create env-group dialog description",
-  },
   "envGroups.createVarsTitle": {
     message: "Umgebungsvariablen",
     description: "Initial environment variables section title",
@@ -93,38 +84,9 @@ const deEnvGroups: Record<string, TranslationEntry> = {
     message: "Secret-Datei hinzufügen",
     description: "Add an initial secret file row",
   },
-  "envGroups.createServicesTitle": {
-    message: "Verknüpfte Services",
-    description: "Initial service links section title",
-  },
-  "envGroups.createServicesDescription": {
-    message:
-      "Ausgewählte Services erhalten diese Gruppe, sobald sie erstellt ist.",
-    description: "Initial service links section description",
-  },
   "envGroups.servicesLoading": {
     message: "Workspace-Services werden geladen…",
     description: "Initial service links loading state",
-  },
-  "envGroups.createScopeLoading": {
-    message: "Umgebungen und Services werden geladen…",
-    description:
-      "Create dialog waits for a confirmed scope and link candidates",
-  },
-  "envGroups.createScopeError": {
-    message:
-      "Die Umgebung oder die Services konnten nicht geladen werden. Versuche es erneut, bevor du die Gruppe erstellst.",
-    description:
-      "Create dialog blocks submission when scope or service lookup fails",
-  },
-  "envGroups.noServicesToLink": {
-    message: "Dieser Workspace hat noch keine Services zum Verknüpfen.",
-    description: "Initial service links empty state",
-  },
-  "envGroups.noServicesInScope": {
-    message:
-      "In dieser Umgebung gibt es keine Services. Services können nur mit einer Gruppe in ihrer eigenen Umgebung verknüpft werden.",
-    description: "Initial service links empty state for the picked scope",
   },
   "envGroups.invalidInitialContents": {
     message:

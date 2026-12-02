@@ -1246,10 +1246,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Что-то пошло не так. Попробуйте ещё раз.",
     description: "Env-groups generic error body",
   },
-  "services.envGroupCreate": {
-    message: "Создать группу",
-    description: "Env-groups button to open the create-group form",
-  },
   "services.envGroupCreateSubmit": {
     message: "Создать",
     description: "Env-groups create-group form submit button",
@@ -6723,7 +6719,7 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.envGroupsNoneAvailableCreate": {
     message:
-      "В рабочем пространстве пока нет групп окружения. Создайте группу с переменными, файлами и уже выбранным этим сервисом.",
+      "В рабочем пространстве пока нет групп окружения. Создайте группу из переменных и секретных файлов этого сервиса.",
     description: "Service group create-first empty state",
   },
   "services.cronEveryMinute": {

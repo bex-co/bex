@@ -1257,10 +1257,6 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
     description: "Env-groups generic error body",
   },
-  "services.envGroupCreate": {
-    message: "Gruppe erstellen",
-    description: "Env-groups button to open the create-group form",
-  },
   "services.envGroupCreateSubmit": {
     message: "Erstellen",
     description: "Env-groups create-group form submit button",
@@ -6705,7 +6701,7 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.envGroupsNoneAvailableCreate": {
     message:
-      "Noch keine Umgebungsgruppen im Workspace. Erstelle eine, wobei Variablen, Dateien und dieser Service bereits ausgewählt sind.",
+      "Noch keine Umgebungsgruppen im Workspace. Erstelle eine aus den Variablen und Secret-Dateien dieses Service.",
     description: "Service group create-first empty state",
   },
   "services.cronEveryMinute": {

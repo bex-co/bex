@@ -25,9 +25,9 @@ function RouteComponent() {
 // The Environment tab (w4/m6.5): a Render-style environment surface over bex-api.
 // Three stacked sections — env vars (keys list + per-key reveal + CRUD), secret
 // files (per-service, same reveal/CRUD shape), and environment groups (reusable
-// bundles linked to this service). Creating a group lives in the groups card,
-// beside the groups it adds to; a second Create group above the variables
-// pushed them below the first screen on a phone.
+// bundles linked to this service). Create environment group, Render's header
+// button, lives in the groups card: above the variables it pushed them below
+// the first screen on a phone.
 export function ServiceEnvPage({ serviceId }: { serviceId: string }) {
   const { t } = useTranslations();
   // Reads the detail layout's cached document; the layout owns polling.

@@ -1252,10 +1252,6 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Algo deu errado. Tente novamente.",
     description: "Env-groups generic error body",
   },
-  "services.envGroupCreate": {
-    message: "Criar grupo",
-    description: "Env-groups button to open the create-group form",
-  },
   "services.envGroupCreateSubmit": {
     message: "Criar",
     description: "Env-groups create-group form submit button",
@@ -6714,7 +6710,7 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.envGroupsNoneAvailableCreate": {
     message:
-      "Ainda não há grupos de ambiente no workspace. Crie um com variáveis, arquivos e este serviço já selecionado.",
+      "Ainda não há grupos de ambiente no workspace. Crie um a partir das variáveis e dos arquivos secretos deste serviço.",
     description: "Service group create-first empty state",
   },
   "services.cronEveryMinute": {

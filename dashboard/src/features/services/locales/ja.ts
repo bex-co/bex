@@ -1247,10 +1247,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "問題が発生しました。もう一度お試しください。",
     description: "Env-groups generic error body",
   },
-  "services.envGroupCreate": {
-    message: "グループを作成",
-    description: "Env-groups button to open the create-group form",
-  },
   "services.envGroupCreateSubmit": {
     message: "作成",
     description: "Env-groups create-group form submit button",
@@ -6618,7 +6614,7 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.envGroupsNoneAvailableCreate": {
     message:
-      "ワークスペースの環境グループはまだありません。変数とファイルを設定し、このサービスを選択済みの状態で作成してください。",
+      "ワークスペースの環境グループはまだありません。このサービスの変数とシークレットファイルから作成できます。",
     description: "Service group create-first empty state",
   },
   "services.cronEveryMinute": {

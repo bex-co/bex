@@ -17,15 +17,6 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     message: "새 환경 그룹",
     description: "Open the create env-group dialog",
   },
-  "envGroups.createTitle": {
-    message: "환경 그룹 생성",
-    description: "Create env-group dialog title",
-  },
-  "envGroups.createDescription": {
-    message:
-      "변수, 시크릿 파일, 서비스 연결을 지금 추가하거나 비워 둘 수 있습니다.",
-    description: "Create env-group dialog description",
-  },
   "envGroups.createVarsTitle": {
     message: "환경 변수",
     description: "Initial environment variables section title",
@@ -91,37 +82,9 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     message: "시크릿 파일 추가",
     description: "Add an initial secret file row",
   },
-  "envGroups.createServicesTitle": {
-    message: "연결된 서비스",
-    description: "Initial service links section title",
-  },
-  "envGroups.createServicesDescription": {
-    message: "선택한 서비스는 그룹이 생성되는 즉시 이 그룹을 받습니다.",
-    description: "Initial service links section description",
-  },
   "envGroups.servicesLoading": {
     message: "워크스페이스 서비스를 불러오는 중…",
     description: "Initial service links loading state",
-  },
-  "envGroups.createScopeLoading": {
-    message: "환경과 서비스를 불러오는 중…",
-    description:
-      "Create dialog waits for a confirmed scope and link candidates",
-  },
-  "envGroups.createScopeError": {
-    message:
-      "환경 또는 서비스를 불러오지 못했습니다. 그룹을 생성하기 전에 다시 시도하세요.",
-    description:
-      "Create dialog blocks submission when scope or service lookup fails",
-  },
-  "envGroups.noServicesToLink": {
-    message: "이 워크스페이스에는 아직 연결할 서비스가 없습니다.",
-    description: "Initial service links empty state",
-  },
-  "envGroups.noServicesInScope": {
-    message:
-      "이 환경에 서비스가 없습니다. 서비스는 자신의 환경에 있는 그룹에만 연결할 수 있습니다.",
-    description: "Initial service links empty state for the picked scope",
   },
   "envGroups.invalidInitialContents": {
     message: "그룹을 생성하기 전에 위에 표시된 변수와 파일을 수정하세요.",

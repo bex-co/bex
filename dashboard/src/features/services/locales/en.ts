@@ -1240,10 +1240,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Something went wrong. Please try again.",
     description: "Env-groups generic error body",
   },
-  "services.envGroupCreate": {
-    message: "Create group",
-    description: "Env-groups button to open the create-group form",
-  },
   "services.envGroupCreateSubmit": {
     message: "Create",
     description: "Env-groups create-group form submit button",
@@ -6616,7 +6612,7 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.envGroupsNoneAvailableCreate": {
     message:
-      "No workspace environment groups yet. Create one with variables, files, and this service already selected.",
+      "No workspace environment groups yet. Create one from this service's variables and secret files.",
     description: "Service group create-first empty state",
   },
   "services.cronEveryMinute": {

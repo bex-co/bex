@@ -1239,10 +1239,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "문제가 발생했습니다. 다시 시도하세요.",
     description: "Env-groups generic error body",
   },
-  "services.envGroupCreate": {
-    message: "그룹 만들기",
-    description: "Env-groups button to open the create-group form",
-  },
   "services.envGroupCreateSubmit": {
     message: "만들기",
     description: "Env-groups create-group form submit button",
@@ -6579,7 +6575,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.envGroupsNoneAvailableCreate": {
     message:
-      "워크스페이스에 환경 그룹이 아직 없습니다. 변수, 파일, 그리고 이 서비스가 미리 선택된 상태로 그룹을 만드세요.",
+      "워크스페이스에 환경 그룹이 아직 없습니다. 이 서비스의 변수와 시크릿 파일로 그룹을 만드세요.",
     description: "Service group create-first empty state",
   },
   "services.cronEveryMinute": {

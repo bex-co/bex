@@ -1208,10 +1208,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "出错了，请重试。",
     description: "Env-groups generic error body",
   },
-  "services.envGroupCreate": {
-    message: "创建组",
-    description: "Env-groups button to open the create-group form",
-  },
   "services.envGroupCreateSubmit": {
     message: "创建",
     description: "Env-groups create-group form submit button",
@@ -6438,8 +6434,7 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Service group empty available state",
   },
   "services.envGroupsNoneAvailableCreate": {
-    message:
-      "工作区中还没有环境组。创建一个包含变量和文件、并预先选择此服务的环境组。",
+    message: "工作区中还没有环境组。可以用此服务的变量和机密文件创建一个。",
     description: "Service group create-first empty state",
   },
   "services.cronEveryMinute": {

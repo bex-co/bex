@@ -17,14 +17,6 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     message: "新建环境组",
     description: "Open the create env-group dialog",
   },
-  "envGroups.createTitle": {
-    message: "创建环境组",
-    description: "Create env-group dialog title",
-  },
-  "envGroups.createDescription": {
-    message: "现在添加变量、机密文件和服务关联，或将它们留空。",
-    description: "Create env-group dialog description",
-  },
   "envGroups.createVarsTitle": {
     message: "环境变量",
     description: "Initial environment variables section title",
@@ -90,35 +82,9 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     message: "添加机密文件",
     description: "Add an initial secret file row",
   },
-  "envGroups.createServicesTitle": {
-    message: "关联服务",
-    description: "Initial service links section title",
-  },
-  "envGroups.createServicesDescription": {
-    message: "选中的服务会在组创建后立即获得这些配置。",
-    description: "Initial service links section description",
-  },
   "envGroups.servicesLoading": {
     message: "正在加载工作区服务…",
     description: "Initial service links loading state",
-  },
-  "envGroups.createScopeLoading": {
-    message: "正在加载环境和服务…",
-    description:
-      "Create dialog waits for a confirmed scope and link candidates",
-  },
-  "envGroups.createScopeError": {
-    message: "无法加载环境或服务。请重试后再创建环境组。",
-    description:
-      "Create dialog blocks submission when scope or service lookup fails",
-  },
-  "envGroups.noServicesToLink": {
-    message: "此工作区还没有可关联的服务。",
-    description: "Initial service links empty state",
-  },
-  "envGroups.noServicesInScope": {
-    message: "该环境中没有服务。服务只能关联到其所在环境中的环境组。",
-    description: "Initial service links empty state for the picked scope",
   },
   "envGroups.invalidInitialContents": {
     message: "请先修正上方标出的变量和文件。",

@@ -39,26 +39,29 @@ function blankSecretFile(row: SecretFileRow): boolean {
 export type EnvGroupContentsDraft = ReturnType<typeof useEnvGroupContentsDraft>;
 
 /**
- * A new env group's name, environment variables and secret files, as the
- * create dialog and Render's New Environment Group page edit them (w1/m684).
+ * A new env group's name, environment variables and secret files, as
+ * Render's New Environment Group page edits them (w1/m684).
  * `contents()` is what the create mutation takes for them; blank rows are
  * left out.
  */
 export function useEnvGroupContentsDraft({
   blankRow = false,
   initialEnvVars = [],
+  initialSecretFiles = [],
 }: {
   /** Open with one empty variable row, as Render's page does. */
   blankRow?: boolean;
   /**
-   * Open with these variables instead, as Render's page does when a
-   * service's Export → Create environment group opened it (w4/m739).
+   * Open with these variables and files instead, as Render's page does when
+   * a service's Create environment group opened it (w4/m739, w6/211).
    */
   initialEnvVars?: readonly DotenvEntry[];
+  initialSecretFiles?: readonly { name: string; content: string }[];
 } = {}) {
+  const handed = initialEnvVars.length > 0 || initialSecretFiles.length > 0;
   const [name, setName] = useState("");
   const [envVars, setEnvVars] = useState<EnvVarRow[]>(() =>
-    initialEnvVars.length > 0
+    handed
       ? initialEnvVars.map(({ key, value }, id) => ({
           id,
           key,
@@ -69,9 +72,15 @@ export function useEnvGroupContentsDraft({
         ? [{ id: 0, key: "", value: "", generateValue: false }]
         : [],
   );
+  const [secretFiles, setSecretFiles] = useState<SecretFileRow[]>(() =>
+    initialSecretFiles.map(({ name, content }, index) => ({
+      id: envVars.length + index,
+      name,
+      content,
+    })),
+  );
   // The first render's rows took ids 0…n-1.
-  const nextRowId = useRef(envVars.length);
-  const [secretFiles, setSecretFiles] = useState<SecretFileRow[]>([]);
+  const nextRowId = useRef(envVars.length + secretFiles.length);
   const [invalid, setInvalid] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const filledVars = envVars.filter((row) => !blankEnvVar(row));

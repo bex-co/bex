@@ -6,7 +6,6 @@ import i18n from "@/i18n/init";
 
 // Control the data/behavior the panel sees by mocking the feature hooks.
 const mockUseEnvGroups = vi.fn();
-const mockCreateGroup = vi.fn();
 const mockDeleteGroup = vi.fn();
 const mockLinkGroup = vi.fn();
 const mockUnlinkGroup = vi.fn();
@@ -52,8 +51,8 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 }));
 
 // The scope index the panel reads to learn which Environment the service lives
-// in, so a create from an in-Environment service opens the dialog in that
-// scope (w4/m111 t002). Mutable so a test can place the service in an env.
+// in, so it offers only the groups that service can link (w4/217). Mutable so
+// a test can place the service in an env.
 const scopeState = {
   projects: [],
   environments: [] as Array<{ id: string; name: string }>,
@@ -72,10 +71,19 @@ vi.mock("@/features/env-groups/hooks/use-env-group-scope-index", () => ({
 
 vi.mock("@/features/services/hooks/use-env-vars", () => ({
   useEnvVarKeys: (...a: unknown[]) => mockUseEnvVarKeys(...a),
+  useRevealEnvVar: () => vi.fn(),
 }));
 
 vi.mock("@/features/services/hooks/use-secret-files", () => ({
   useSecretFileNames: (...a: unknown[]) => mockUseSecretFileNames(...a),
+  useRevealSecretFile: () => vi.fn(),
+}));
+
+// Create environment group navigates; env-groups-panel-create.test.tsx
+// follows it into New Environment Group.
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  useNavigate: () => vi.fn(),
 }));
 
 vi.mock(
@@ -89,7 +97,6 @@ vi.mock(
       ...actual,
       useEnvGroups: (...a: unknown[]) => mockUseEnvGroups(...a),
       useEnvGroupMutations: () => ({
-        createGroup: mockCreateGroup,
         deleteGroup: mockDeleteGroup,
         linkGroup: mockLinkGroup,
         unlinkGroup: mockUnlinkGroup,
@@ -135,7 +142,6 @@ beforeEach(() => {
   serverState.error = undefined;
   serverState.refetch.mockReset().mockResolvedValue([]);
   mockUseEnvGroups.mockReset();
-  mockCreateGroup.mockReset().mockResolvedValue(true);
   mockDeleteGroup.mockReset().mockResolvedValue(true);
   mockLinkGroup.mockReset().mockResolvedValue(true);
   mockUnlinkGroup.mockReset().mockResolvedValue(true);
@@ -413,76 +419,6 @@ describe("EnvGroupsPanel", () => {
       triggers: null,
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-
-  it("creates a group after validating the name", async () => {
-    mockUseEnvGroups.mockReturnValue(groupsResult([]));
-    const user = userEvent.setup();
-    render(<EnvGroupsPanel serviceId="web" />);
-
-    await user.click(screen.getByRole("button", { name: /Create group/ }));
-    const nameInput = screen.getByLabelText("Group name");
-
-    // blank name => no mutation
-    await user.type(nameInput, "   ");
-    expect(
-      screen.getByRole("button", { name: "Create Environment Group" }),
-    ).toBeDisabled();
-    expect(mockCreateGroup).not.toHaveBeenCalled();
-
-    await user.clear(nameInput);
-    await user.type(nameInput, "shared");
-    await user.click(
-      screen.getByRole("button", { name: "Create Environment Group" }),
-    );
-    expect(mockCreateGroup).toHaveBeenCalledWith({
-      name: "shared",
-      envVars: [],
-      secretFiles: [],
-      serviceIds: ["web"],
-      // A workspace-scoped service creates a workspace-scoped group, exactly
-      // as before w4/m111 — the scope is now explicit on the wire.
-      environmentId: null,
-    });
-  });
-
-  // w4/m111 t002: from an in-Environment service, Create group used to
-  // pre-check the ONE link bex-api would refuse — the dialog defaulted to
-  // workspace scope while the only offered service lived in an Environment,
-  // so the create failed with ENV_GROUP_SERVICE_ENVIRONMENT_MISMATCH no matter
-  // what the user clicked. The dialog now opens in the service's own scope.
-  it("creates in the service's own Environment, keeping the pre-checked link", async () => {
-    scopeState.environments = [{ id: "evm-qa", name: "qa-env" }];
-    scopeState.serviceEnvironmentById = new Map([["web", "evm-qa"]]);
-    mockServiceEnvironmentId = "evm-qa";
-    try {
-      mockUseEnvGroups.mockReturnValue(groupsResult([]));
-      mockCreateGroup.mockResolvedValue("evg-1");
-      const user = userEvent.setup();
-      render(<EnvGroupsPanel serviceId="web" />);
-
-      await user.click(screen.getByRole("button", { name: /Create group/ }));
-      await user.type(
-        screen.getByLabelText("Group name"),
-        "qa-20260917-p3-evg2",
-      );
-      // The service is still offered and still checked — it is compatible now.
-      expect(screen.getByRole("checkbox", { name: /web/ })).toBeChecked();
-      await user.click(
-        screen.getByRole("button", { name: "Create Environment Group" }),
-      );
-
-      expect(mockCreateGroup).toHaveBeenCalledWith({
-        name: "qa-20260917-p3-evg2",
-        envVars: [],
-        secretFiles: [],
-        serviceIds: ["web"],
-        environmentId: "evm-qa",
-      });
-    } finally {
-      scopeState.environments = [];
-      scopeState.serviceEnvironmentById = new Map();
-    }
   });
 
   it("marks a linked group's keys that the service's own variables override (w6/067)", () => {
@@ -880,11 +816,10 @@ describe("EnvGroupsPanel authoritative service environment (w4/220)", () => {
     );
   }
 
-  it("offers the staging and workspace groups and creates in staging when Server reports staging", async () => {
+  it("offers the staging and workspace groups when Server reports staging", async () => {
     primeIndexWithoutCurrentService();
     mockServiceEnvironmentId = "evm-staging";
     threeScopes();
-    mockCreateGroup.mockResolvedValue("evg-new");
     const user = userEvent.setup();
     render(<EnvGroupsPanel serviceId="web" />);
 
@@ -902,49 +837,20 @@ describe("EnvGroupsPanel authoritative service environment (w4/220)", () => {
       expect.objectContaining({ groupName: "evg-staging" }),
     );
 
-    await user.click(screen.getByRole("button", { name: /Create group/ }));
-    expect(screen.getByRole("combobox")).toHaveTextContent("staging");
-    expect(screen.getByRole("checkbox", { name: /web/ })).toBeChecked();
-    await user.type(screen.getByLabelText("Group name"), "fresh");
-    await user.click(
-      screen.getByRole("button", { name: "Create Environment Group" }),
-    );
-    expect(mockCreateGroup).toHaveBeenCalledWith({
-      name: "fresh",
-      envVars: [],
-      secretFiles: [],
-      serviceIds: ["web"],
-      environmentId: "evm-staging",
-    });
     expect(scopeState.retry).not.toHaveBeenCalled();
   });
 
-  it("keeps known Workspace behavior even over a stale index entry", async () => {
+  it("keeps known Workspace behavior even over a stale index entry", () => {
     primeIndexWithoutCurrentService();
     // The index still says staging; Server says the service is workspace-scoped.
     scopeState.serviceEnvironmentById = new Map([["web", "evm-staging"]]);
     mockServiceEnvironmentId = null;
     threeScopes();
-    mockCreateGroup.mockResolvedValue("evg-new");
-    const user = userEvent.setup();
     render(<EnvGroupsPanel serviceId="web" />);
 
     expect(screen.getByText("evg-clone")).toBeInTheDocument();
     expect(screen.queryByText("evg-staging")).toBeNull();
     expect(screen.getByText("Available to link (1)")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /Create group/ }));
-    expect(screen.getByRole("combobox")).toHaveTextContent(
-      "Workspace (no Environment)",
-    );
-    expect(screen.getByRole("checkbox", { name: /web/ })).toBeChecked();
-    await user.type(screen.getByLabelText("Group name"), "ws");
-    await user.click(
-      screen.getByRole("button", { name: "Create Environment Group" }),
-    );
-    expect(mockCreateGroup).toHaveBeenCalledWith(
-      expect.objectContaining({ serviceIds: ["web"], environmentId: null }),
-    );
   });
 
   it("waits while the relationship is unresolved, keeping linked rows usable", async () => {
@@ -978,16 +884,6 @@ describe("EnvGroupsPanel authoritative service environment (w4/220)", () => {
       "web",
       expect.objectContaining({ groupName: "evg-linked" }),
     );
-
-    await user.click(screen.getByRole("button", { name: /Create group/ }));
-    expect(
-      screen.getByText("Loading environments and services…"),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.queryByText(/Workspace \(no Environment\)/)).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Create Environment Group" }),
-    ).toBeDisabled();
   });
 
   it("offers a retry when the Server read fails, never a Workspace default", async () => {
@@ -1026,16 +922,5 @@ describe("EnvGroupsPanel authoritative service environment (w4/220)", () => {
     expect(screen.queryByRole("button", { name: /^Link / })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(scopeState.retry).toHaveBeenCalledTimes(2);
-
-    await user.click(screen.getByRole("button", { name: /Create group/ }));
-    expect(
-      screen.getByText(
-        "Couldn't load the environment or services. Retry before creating the group.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Create Environment Group" }),
-    ).toBeDisabled();
   });
 });

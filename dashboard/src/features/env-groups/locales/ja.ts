@@ -17,15 +17,6 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
     message: "新規環境グループ",
     description: "Open the create env-group dialog",
   },
-  "envGroups.createTitle": {
-    message: "環境グループを作成",
-    description: "Create env-group dialog title",
-  },
-  "envGroups.createDescription": {
-    message:
-      "変数、シークレットファイル、サービスのリンクを今すぐ追加することも、空のままにすることもできます。",
-    description: "Create env-group dialog description",
-  },
   "envGroups.createVarsTitle": {
     message: "環境変数",
     description: "Initial environment variables section title",
@@ -91,38 +82,9 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
     message: "シークレットファイルを追加",
     description: "Add an initial secret file row",
   },
-  "envGroups.createServicesTitle": {
-    message: "リンクされたサービス",
-    description: "Initial service links section title",
-  },
-  "envGroups.createServicesDescription": {
-    message:
-      "選択したサービスは、グループの作成と同時にこのグループを受け取ります。",
-    description: "Initial service links section description",
-  },
   "envGroups.servicesLoading": {
     message: "ワークスペースのサービスを読み込み中…",
     description: "Initial service links loading state",
-  },
-  "envGroups.createScopeLoading": {
-    message: "環境とサービスを読み込み中…",
-    description:
-      "Create dialog waits for a confirmed scope and link candidates",
-  },
-  "envGroups.createScopeError": {
-    message:
-      "環境またはサービスを読み込めませんでした。グループを作成する前に再試行してください。",
-    description:
-      "Create dialog blocks submission when scope or service lookup fails",
-  },
-  "envGroups.noServicesToLink": {
-    message: "このワークスペースには、リンクできるサービスがまだありません。",
-    description: "Initial service links empty state",
-  },
-  "envGroups.noServicesInScope": {
-    message:
-      "この環境にサービスはありません。サービスは、自身の環境にあるグループにのみリンクできます。",
-    description: "Initial service links empty state for the picked scope",
   },
   "envGroups.invalidInitialContents": {
     message:

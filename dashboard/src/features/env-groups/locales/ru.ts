@@ -18,15 +18,6 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
     message: "Новая группа окружения",
     description: "Open the create env-group dialog",
   },
-  "envGroups.createTitle": {
-    message: "Создать группу окружения",
-    description: "Create env-group dialog title",
-  },
-  "envGroups.createDescription": {
-    message:
-      "Добавьте переменные, секретные файлы и связи с сервисами сейчас или оставьте их пустыми.",
-    description: "Create env-group dialog description",
-  },
   "envGroups.createVarsTitle": {
     message: "Переменные окружения",
     description: "Initial environment variables section title",
@@ -93,37 +84,9 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
     message: "Добавить секретный файл",
     description: "Add an initial secret file row",
   },
-  "envGroups.createServicesTitle": {
-    message: "Связанные сервисы",
-    description: "Initial service links section title",
-  },
-  "envGroups.createServicesDescription": {
-    message: "Выбранные сервисы получат эту группу сразу после её создания.",
-    description: "Initial service links section description",
-  },
   "envGroups.servicesLoading": {
     message: "Загрузка сервисов рабочего пространства…",
     description: "Initial service links loading state",
-  },
-  "envGroups.createScopeLoading": {
-    message: "Загрузка окружений и сервисов…",
-    description:
-      "Create dialog waits for a confirmed scope and link candidates",
-  },
-  "envGroups.createScopeError": {
-    message:
-      "Не удалось загрузить окружение или сервисы. Повторите попытку, прежде чем создавать группу.",
-    description:
-      "Create dialog blocks submission when scope or service lookup fails",
-  },
-  "envGroups.noServicesToLink": {
-    message: "В этом рабочем пространстве пока нет сервисов для связывания.",
-    description: "Initial service links empty state",
-  },
-  "envGroups.noServicesInScope": {
-    message:
-      "В этом окружении нет сервисов. Сервисы можно связывать только с группой из их собственного окружения.",
-    description: "Initial service links empty state for the picked scope",
   },
   "envGroups.invalidInitialContents": {
     message:

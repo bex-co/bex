@@ -18,15 +18,6 @@ const ptEnvGroups: Record<string, TranslationEntry> = {
     message: "Novo grupo de ambiente",
     description: "Open the create env-group dialog",
   },
-  "envGroups.createTitle": {
-    message: "Criar grupo de ambiente",
-    description: "Create env-group dialog title",
-  },
-  "envGroups.createDescription": {
-    message:
-      "Adicione variáveis, arquivos secretos e vínculos de serviços agora ou deixe tudo vazio.",
-    description: "Create env-group dialog description",
-  },
   "envGroups.createVarsTitle": {
     message: "Variáveis de ambiente",
     description: "Initial environment variables section title",
@@ -93,38 +84,9 @@ const ptEnvGroups: Record<string, TranslationEntry> = {
     message: "Adicionar arquivo secreto",
     description: "Add an initial secret file row",
   },
-  "envGroups.createServicesTitle": {
-    message: "Serviços vinculados",
-    description: "Initial service links section title",
-  },
-  "envGroups.createServicesDescription": {
-    message:
-      "Os serviços selecionados recebem este grupo assim que ele é criado.",
-    description: "Initial service links section description",
-  },
   "envGroups.servicesLoading": {
     message: "Carregando serviços do workspace…",
     description: "Initial service links loading state",
-  },
-  "envGroups.createScopeLoading": {
-    message: "Carregando ambientes e serviços…",
-    description:
-      "Create dialog waits for a confirmed scope and link candidates",
-  },
-  "envGroups.createScopeError": {
-    message:
-      "Não foi possível carregar o ambiente ou os serviços. Tente novamente antes de criar o grupo.",
-    description:
-      "Create dialog blocks submission when scope or service lookup fails",
-  },
-  "envGroups.noServicesToLink": {
-    message: "Este workspace ainda não tem serviços para vincular.",
-    description: "Initial service links empty state",
-  },
-  "envGroups.noServicesInScope": {
-    message:
-      "Nenhum serviço neste ambiente. Os serviços só podem ser vinculados a um grupo do próprio ambiente.",
-    description: "Initial service links empty state for the picked scope",
   },
   "envGroups.invalidInitialContents": {
     message:

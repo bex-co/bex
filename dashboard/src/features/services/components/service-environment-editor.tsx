@@ -124,6 +124,7 @@ import { useSensitiveReveals } from "@/features/services/hooks/use-sensitive-rev
 import { EnvImportDialog } from "./env-import-dialog";
 import { SecretFileContentDialog } from "./secret-file-content-dialog";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
+import { newEnvGroupWith } from "@/features/env-groups/hooks/use-handed-env-group-contents";
 import {
   SECRET_FILES_DESCRIPTION,
   type SecretFilesAccess,
@@ -756,10 +757,7 @@ export function EnvironmentEditor({
       );
       if (kind === "group") {
         // In the navigation's state, never the URL (w4/m739).
-        void navigate({
-          to: "/new/env-group",
-          state: { envGroupVariables: values },
-        });
+        void navigate(newEnvGroupWith({ envVars: values }));
         return;
       }
       const formatted = formatEnvExport(values);
@@ -1277,7 +1275,11 @@ export function EnvironmentEditor({
                           void commit(deployBlockedReason ? "only" : "deploy")
                         }
                       >
-                        {busy ? <Loader2 className="animate-spin" /> : <Check />}
+                        {busy ? (
+                          <Loader2 className="animate-spin" />
+                        ) : (
+                          <Check />
+                        )}
                         {t(
                           deployBlockedReason
                             ? "services.environmentSaveOnly"
