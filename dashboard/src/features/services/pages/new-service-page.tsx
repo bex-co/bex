@@ -60,6 +60,7 @@ import {
   MIN_SERVICE_PORT,
 } from "@/features/services/lib/port";
 import { CreateEnvVarEditor } from "@/features/services/components/create-env-var-editor";
+import { useBlankEnvRowCheck } from "@/features/services/hooks/use-blank-env-row-check";
 import { buildFilterPatternError } from "@/features/services/lib/build-settings-validation";
 import { CreateSecretFileEditor } from "@/features/services/components/create-secret-file-editor";
 import { CreateDiskFields } from "@/features/services/components/create-disk-fields";
@@ -196,6 +197,7 @@ export function NewServicePage({
     !busy &&
     !imageHeld &&
     isSubmittable(form);
+  const envKeys = useBlankEnvRowCheck("svc-env", form.envVars);
   const selectedPlan = instanceTypes.find((it) => it.id === form.plan);
   // Render's Free note follows a Free selection (w4/m727). Free, the first
   // plan a web service is offered, is preselected, so it counts as chosen
@@ -275,7 +277,7 @@ export function NewServicePage({
                       : { reason: t("common.createBlockedFields") };
 
   async function handleSubmit() {
-    if (!canSubmit) return;
+    if (!canSubmit || !envKeys.admits()) return;
     const result = await firstProject.create((environmentId) =>
       create(
         buildCreateServiceInput({
@@ -721,8 +723,10 @@ export function NewServicePage({
               ) : null}
 
               <CreateEnvVarEditor
+                id="svc-env"
                 rows={form.envVars}
                 onChange={(envVars) => set({ envVars })}
+                showRequired={envKeys.showRequired}
               />
 
               {/* Render's Advanced card, in its order (docs/render-artifacts/

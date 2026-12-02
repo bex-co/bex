@@ -118,6 +118,25 @@ export function isNewDraftRow(row: EnvDraftRow | SecretFileDraftRow): boolean {
   return ("originalKey" in row ? row.originalKey : row.originalName) == null;
 }
 
+/**
+ * A row Render's editor calls empty (`S` in `evcommon-*.js`): never saved,
+ * with nothing but whitespace in its name and its value. Import from .env
+ * clears such rows away before it adds (w4/772), and Delete removes one
+ * outright where it strikes any other through with Restore (w4/776).
+ */
+export function isEmptyNewRow(row: EnvDraftRow | SecretFileDraftRow): boolean {
+  const [name, value, generated] =
+    "originalKey" in row
+      ? [row.key, row.value, row.generateValue === true]
+      : [row.name, row.content, false];
+  return (
+    isNewDraftRow(row) &&
+    name.trim() === "" &&
+    (value ?? "").trim() === "" &&
+    !generated
+  );
+}
+
 /** The mask standing in for an unrevealed value, shared by every row renderer. */
 export const MASKED_VALUE = "••••••••••••";
 
@@ -578,10 +597,10 @@ export function environmentDraftPatch(
  */
 /**
  * Why an upload left a selected file out (w4/628): a name outside the allowed
- * characters, a file over the 1 MiB limit, content that is not UTF-8 text (a
- * NUL byte included), or a name already in the draft.
+ * characters, a file over the 1 MiB limit, or content that is not UTF-8 text
+ * (a NUL byte included).
  */
-export type UploadSkipReason = "name" | "size" | "encoding" | "duplicate";
+export type UploadSkipReason = "name" | "size" | "encoding";
 
 export interface SkippedUpload {
   fileName: string;
@@ -622,11 +641,12 @@ export function editDraft(
 }
 
 /**
- * Adds decoded uploads to the draft of the edit that started them. Whether a
- * name is taken is decided here, against the draft as it is now: file reads
- * overlap, so a selection made while another was still decoding must not
- * judge names by the draft it started from (w4/m205). A file already in the
- * draft keeps its contents and the arriving one is skipped.
+ * Adds decoded uploads to the draft of the edit that started them, a name the
+ * draft already holds included: as on Render, whose Upload files adds a row
+ * for every file, the duplicate rule then marks the repeat until one is
+ * renamed or removed (w4/776; w4/628 skipped it). Reads overlap, so each
+ * selection lands when its reads finish, and one that finishes after its edit
+ * ended is dropped (w4/m205).
  */
 export function admitUploadedFiles(
   state: EnvironmentEditState,
@@ -635,28 +655,14 @@ export function admitUploadedFiles(
   skipped: readonly SkippedUpload[],
 ): EnvironmentEditState {
   if (!state.draft || state.session !== session) return state;
-  const names = new Set(
-    state.draft.secretFiles
-      .filter((row) => !row.deleted)
-      .map((row) => row.name.trim()),
-  );
-  const duplicates: SkippedUpload[] = [];
-  const admitted = files.filter((file) => {
-    if (names.has(file.name)) {
-      duplicates.push({ fileName: file.name, reason: "duplicate" });
-      return false;
-    }
-    names.add(file.name);
-    return true;
-  });
   return {
     ...state,
-    draft: admitted.length
+    draft: files.length
       ? {
           ...state.draft,
-          secretFiles: [...state.draft.secretFiles, ...admitted],
+          secretFiles: [...state.draft.secretFiles, ...files],
         }
       : state.draft,
-    uploadSkipped: [...skipped, ...duplicates],
+    uploadSkipped: skipped,
   };
 }

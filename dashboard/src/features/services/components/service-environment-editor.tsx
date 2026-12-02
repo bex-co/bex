@@ -94,6 +94,7 @@ import {
   isDraftValid,
   startEdit,
   type DraftValidation,
+  isEmptyNewRow,
   isNewDraftRow,
   isValidSecretFileName,
   MASKED_VALUE,
@@ -578,8 +579,10 @@ export function EnvironmentEditor({
     setRestoredDraft(false); // a fresh edit, not one recovered from a redirect
   }
 
-  // Deleting a row that was never on the server drops it outright; deleting a
-  // server-backed one only stages it, so the save can send the delete.
+  // Deleting a row that was never saved and has nothing in it drops it
+  // outright. Any other row is only staged, struck through with Undo, as
+  // Render's Delete marks it with Restore (w4/776): the save sends the delete
+  // for a saved row and leaves a new one out.
   function updateRow<K extends "envVars" | "secretFiles">(
     list: K,
     id: string,
@@ -595,7 +598,7 @@ export function EnvironmentEditor({
             ).flatMap((row) =>
               row.id !== id
                 ? [row]
-                : isNewDraftRow(row) && update.deleted
+                : isEmptyNewRow(row) && update.deleted
                   ? []
                   : [{ ...row, ...update }],
             ),
@@ -658,7 +661,7 @@ export function EnvironmentEditor({
         ? {
             ...current,
             envVars: [
-              ...current.envVars.filter((row) => !isBlankNewVariable(row)),
+              ...current.envVars.filter((row) => !isEmptyNewRow(row)),
               ...variableRows(entries),
             ],
           }
@@ -668,7 +671,8 @@ export function EnvironmentEditor({
 
   // A .env pasted into a Key or File name field adds its variables, or files
   // named by their keys, and then deletes the row pasted into as Delete does
-  // (a new row at once, a saved one staged), as on Render (w4/m739, w4/772).
+  // (an empty new row at once, any other staged), as on Render (w4/m739,
+  // w4/772, w4/776).
   function pasteVariables(rowID: string, entries: DotenvEntry[]) {
     if (createDenied) return;
     setDraft((current) =>
@@ -1662,17 +1666,6 @@ function SensitiveViewItem({
   );
 }
 
-// A row Render's Import from .env clears away before it adds (`evcommon-*.js`
-// `S`): never saved, with nothing in its key or its value.
-function isBlankNewVariable(row: EnvDraftRow): boolean {
-  return (
-    isNewDraftRow(row) &&
-    row.key.trim() === "" &&
-    (row.value ?? "").trim() === "" &&
-    !row.generateValue
-  );
-}
-
 /** A row staged for deletion on save, with the Undo affordance that reverts it. */
 function StagedDeleteRow({
   label,
@@ -1749,7 +1742,7 @@ function EnvDraftItem({
   if (row.deleted) {
     return (
       <StagedDeleteRow
-        label={row.originalKey}
+        label={row.originalKey ?? row.key}
         disabled={disabled}
         permissionDescriptionID={permissionDescriptionID}
         onUndo={() => onChange({ deleted: false })}
@@ -1903,7 +1896,7 @@ function FileDraftItem({
   if (row.deleted) {
     return (
       <StagedDeleteRow
-        label={row.originalName}
+        label={row.originalName ?? row.name}
         disabled={disabled}
         permissionDescriptionID={permissionDescriptionID}
         onUndo={() => onChange({ deleted: false })}
@@ -2083,7 +2076,6 @@ const SKIP_REASON_KEYS = {
   name: "services.secretFileSkippedName",
   size: "services.secretFileSkippedSize",
   encoding: "services.secretFileSkippedEncoding",
-  duplicate: "services.secretFileSkippedDuplicate",
 } as const;
 
 /** Each file an upload left out, with its own reason (w4/628). */

@@ -131,6 +131,39 @@ describe("CreateEnvVarEditor as Render's card", () => {
     expect(keys[1]).toHaveAttribute("aria-invalid", "true");
   });
 
+  // w4/776: once the create was submitted, a blank key beside other rows is
+  // Required too, as Render's `key-required` test says; a lone one is not.
+  it("says Required for a blank key beside other rows once submitted", () => {
+    const rows = [
+      { key: "A", value: "1" },
+      { key: "", value: "" },
+    ];
+    const { rerender } = render(
+      <CreateEnvVarEditor rows={rows} onChange={() => {}} />,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    rerender(
+      <CreateEnvVarEditor rows={rows} onChange={() => {}} showRequired />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Required$/);
+    expect(screen.getAllByRole("textbox", { name: /key/i })[1]).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+
+    rerender(
+      <CreateEnvVarEditor
+        rows={[{ key: "", value: "" }]}
+        onChange={() => {}}
+        showRequired
+      />,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    rerender(<CreateEnvVarEditor rows={[]} onChange={() => {}} showRequired />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it.each([
     ["1FOO", "x", /must not start with a digit/],
     ["_", "x", /single underscore or single period/],

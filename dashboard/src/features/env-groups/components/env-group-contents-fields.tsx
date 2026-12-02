@@ -22,6 +22,7 @@ import {
 } from "@/features/services/lib/environment-rule-messages";
 import {
   blankEnvVar,
+  blankEnvVarRefused,
   blankSecretFile,
   type EnvGroupContentsDraft,
 } from "@/features/env-groups/hooks/use-env-group-contents-draft";
@@ -96,13 +97,16 @@ export function EnvGroupContentsFields({
         </div>
         {envVars.map((variable, index) => {
           const key = variable.key.trim();
-          // A rule breaks as it is typed, as in the create wizard; a blank
-          // row is left out of the create, so it breaks none. A blank key on
-          // a row with a value is Required, in Render's words (w4/771).
+          // A rule breaks as it is typed, as in the create wizard; a lone
+          // blank row is left out of the create, so it breaks none. A blank
+          // key on a row with a value is Required, in Render's words
+          // (w4/771), and so, once the create was refused, is a blank row
+          // beside others (w4/776).
           const keyRule = envKeyRuleError(key);
           const keyError =
             key === ""
-              ? blankEnvVar(variable)
+              ? blankEnvVar(variable) &&
+                !(invalid && blankEnvVarRefused(variable, envVars))
                 ? null
                 : t("services.environmentNameRequired")
               : keyRule

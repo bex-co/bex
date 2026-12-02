@@ -6598,10 +6598,6 @@ const ruServices: Record<string, TranslationEntry> = {
       "это не текст в UTF-8. Бинарный файл (keystore, .p12, сертификат DER) загрузите в кодировке base64 и декодируйте при запуске, напр. base64 -d /etc/secrets/keystore.b64 > /tmp/keystore.p12.",
     description: "Secret-file upload: why a file was skipped — not UTF-8 text",
   },
-  "services.secretFileSkippedDuplicate": {
-    message: "файл с таким именем уже есть в списке.",
-    description: "Secret-file upload: why a file was skipped — duplicate name",
-  },
   "services.secretFileContentRequired": {
     message: "Добавьте содержимое для этого нового файла.",
     description: "Draft validation for missing new-file content",

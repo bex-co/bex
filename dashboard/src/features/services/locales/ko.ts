@@ -6455,10 +6455,6 @@ const koServices: Record<string, TranslationEntry> = {
       "UTF-8 텍스트가 아닙니다. 바이너리 파일(keystore, .p12, DER 인증서)은 base64로 인코딩하여 업로드하고 시작할 때 디코딩하세요. 예: base64 -d /etc/secrets/keystore.b64 > /tmp/keystore.p12.",
     description: "Secret-file upload: why a file was skipped — not UTF-8 text",
   },
-  "services.secretFileSkippedDuplicate": {
-    message: "같은 이름의 파일이 이미 목록에 있습니다.",
-    description: "Secret-file upload: why a file was skipped — duplicate name",
-  },
   "services.secretFileContentRequired": {
     message: "이 새 파일의 내용을 추가하세요.",
     description: "Draft validation for missing new-file content",

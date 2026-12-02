@@ -657,7 +657,9 @@ describe("EnvGroupEditors overlapping file uploads (w4/m205)", () => {
     fireEvent.change(input, { target: { files } });
   }
 
-  it("leaves a batch and an overlapping same-name selection unique and saveable", async () => {
+  // w4/776: as Render's Upload files does, a name the draft already holds is
+  // added as a row of its own and marked, where w4/628 skipped it.
+  it("adds an overlapping same-name selection as a row and marks the repeat until one is removed", async () => {
     const user = userEvent.setup();
     const { container } = renderEditors();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
@@ -671,18 +673,31 @@ describe("EnvGroupEditors overlapping file uploads (w4/m205)", () => {
     for (const held of batch) await held.land();
 
     await waitFor(() =>
-      expect(screen.getAllByDisplayValue(/^qa-\d\.txt$/)).toHaveLength(8),
+      expect(screen.getAllByDisplayValue(/^qa-\d\.txt$/)).toHaveLength(9),
     );
-    expect(screen.getAllByDisplayValue("qa-0.txt")).toHaveLength(1);
+    const names = screen.getAllByDisplayValue("qa-0.txt");
+    expect(names).toHaveLength(2);
+    // The selection that landed first holds the name; the batch's copy is
+    // the repeat.
+    expect(names.map((name) => name.getAttribute("aria-invalid"))).toEqual([
+      "false",
+      "true",
+    ]);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      'Duplicate key "qa-0.txt" is not allowed.',
+    );
+    expect(screen.queryByText(/skipped/)).not.toBeInTheDocument();
+    const save = screen.getByRole("button", { name: /^Save/ });
+    expect(save).toBeDisabled();
+
+    await user.click(
+      screen.getAllByRole("button", {
+        name: "Delete secret file qa-0.txt",
+      })[1],
+    );
     expect(screen.queryByText(/Duplicate key/)).not.toBeInTheDocument();
-    // The selection that landed second names the file it left out, and why
-    // (w4/628).
-    const notice = screen.getByRole("alert");
-    expect(notice).toHaveTextContent("1 file was skipped:");
-    expect(notice).toHaveTextContent(
-      "qa-0.txt: a file with this name is already in the list.",
-    );
-    expect(screen.getByRole("button", { name: /^Save/ })).toBeEnabled();
+    expect(screen.getAllByDisplayValue("qa-0.txt")).toHaveLength(1);
+    expect(save).toBeEnabled();
   });
 
   it("drops a read that finishes after the page moved to another group", async () => {

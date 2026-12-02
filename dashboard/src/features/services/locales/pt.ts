@@ -6589,10 +6589,6 @@ const ptServices: Record<string, TranslationEntry> = {
       "ele não é texto UTF-8. Para um arquivo binário (keystore, .p12, certificado DER), envie-o codificado em base64 e decodifique-o na inicialização, ex.: base64 -d /etc/secrets/keystore.b64 > /tmp/keystore.p12.",
     description: "Secret-file upload: why a file was skipped — not UTF-8 text",
   },
-  "services.secretFileSkippedDuplicate": {
-    message: "já existe um arquivo com este nome na lista.",
-    description: "Secret-file upload: why a file was skipped — duplicate name",
-  },
   "services.secretFileContentRequired": {
     message: "Adicione o conteúdo deste novo arquivo.",
     description: "Draft validation for missing new-file content",

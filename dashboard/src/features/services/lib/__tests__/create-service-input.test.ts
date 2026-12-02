@@ -3,6 +3,7 @@ import {
   buildCreateServiceInput,
   buildShape,
   createFormErrors,
+  firstBlankEnvRow,
   isSubmittable,
   type NewServiceForm,
 } from "../create-service-input";
@@ -250,6 +251,41 @@ describe("buildCreateServiceInput", () => {
     );
     expect(input.envVars).toEqual([{ key: "A", value: "1" }]);
     expect(input.secretFiles).toEqual([]);
+  });
+});
+
+// w4/776: Render's `key-required` test refuses a row with no key when the
+// form holds other rows; a lone empty row passes and is left out.
+describe("firstBlankEnvRow", () => {
+  it.each([
+    ["no rows", [], -1],
+    ["a lone empty row", [{ key: "", value: "" }], -1],
+    [
+      "an empty row beside a filled one",
+      [
+        { key: "A", value: "1" },
+        { key: "", value: "" },
+      ],
+      1,
+    ],
+    [
+      "two empty rows",
+      [
+        { key: "", value: "" },
+        { key: "", value: "" },
+      ],
+      0,
+    ],
+    [
+      "filled rows only",
+      [
+        { key: "A", value: "" },
+        { key: "B", value: "2" },
+      ],
+      -1,
+    ],
+  ])("answers %s", (_label, rows, index) => {
+    expect(firstBlankEnvRow(rows)).toBe(index);
   });
 });
 

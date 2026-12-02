@@ -219,6 +219,41 @@ describe("CreateBuildSourcePage", () => {
     expect(router.state.location.pathname).toBe("/build-sources/bds-new");
   });
 
+  // w4/776: Render's create form refuses a variable row with no key beside
+  // other rows once submitted; the card holding it opens to say Required.
+  it("refuses a blank variable row beside others on submit, opening Advanced to mark it", async () => {
+    mockCreate.mockResolvedValue({ id: "bds-new", name: "my-api" });
+    const user = userEvent.setup();
+    renderWizard(<CreateBuildSourcePage initialProjectId="prj-1" />);
+    await screen.findByRole("heading", { name: "New Build Source" });
+    await user.click(screen.getByRole("tab", { name: /Public Git/i }));
+    await user.type(
+      screen.getByLabelText("Repository URL"),
+      "https://github.com/acme/my-api",
+    );
+    await user.type(screen.getByLabelText(/Build Command/i), "npm run build");
+    const advanced = screen.getByRole("button", { name: /Advanced/i });
+    await user.click(advanced);
+    await user.type(screen.getByLabelText("Variable 1 key"), "A");
+    await user.click(screen.getByRole("button", { name: "Add Variable" }));
+    // Folded away, the blank row is still in the draft.
+    await user.click(advanced);
+    expect(screen.queryByLabelText("Variable 2 key")).toBeNull();
+
+    const submit = screen.getByRole("button", { name: "Create Build Source" });
+    await user.click(submit);
+    expect(mockCreate).not.toHaveBeenCalled();
+    const blank = screen.getByLabelText("Variable 2 key");
+    expect(blank).toHaveAccessibleDescription("Required");
+    expect(blank).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Remove variable 2" }));
+    await user.click(submit);
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ envVars: [{ key: "A", value: "" }] }),
+    );
+  });
+
   it("hides git build settings and build-time environment for Docker image sources", async () => {
     mockCreate.mockResolvedValue({ id: "bds-img", name: "nginx" });
     const user = userEvent.setup();

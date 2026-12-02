@@ -6,9 +6,13 @@ import {
   MAX_SECRET_FILES_TOTAL_BYTES,
   RESERVED_PLATFORM_PORTS,
   isValidPortValue,
+  admitUploadedFiles,
   createEnvironmentDraft,
   environmentDraftPatch,
   isDraftValid,
+  isEmptyNewRow,
+  startEdit,
+  NO_ENVIRONMENT_EDIT,
   reidentifyDraft,
   validateEnvironmentDraft,
   VALID_ENV_KEY,
@@ -495,6 +499,100 @@ describe("environment draft", () => {
 // w4/m161: an environment-group draft's base revision is state, not identity.
 // Re-keying a restored draft must keep it — dropping it would leave the save
 // with no base, and the old code borrowed whatever revision the page polled.
+// w4/776: Render's `S` (evcommon) decides which rows its Delete removes
+// outright; it strikes any other through with Restore.
+describe("isEmptyNewRow", () => {
+  const draft = createEnvironmentDraft(["TOKEN"], ["cert.pem"]);
+  const [savedVar] = draft.envVars;
+  const [savedFile] = draft.secretFiles;
+  const newVar = { ...savedVar, id: "new", originalKey: null };
+  const newFile = { ...savedFile, id: "new-file", originalName: null };
+
+  it.each([
+    [
+      "a new variable with nothing in it",
+      { ...newVar, key: " ", value: "" },
+      true,
+    ],
+    [
+      "a new variable with only a key",
+      { ...newVar, key: "A", value: "" },
+      false,
+    ],
+    [
+      "a new variable with only a value",
+      { ...newVar, key: "", value: "x" },
+      false,
+    ],
+    [
+      "a new variable whose value the server generates",
+      { ...newVar, key: "", value: "", generateValue: true },
+      false,
+    ],
+    [
+      "a saved variable cleared out",
+      { ...savedVar, key: "", value: "" },
+      false,
+    ],
+    [
+      "a new file with nothing in it",
+      { ...newFile, name: "", content: " " },
+      true,
+    ],
+    ["a new file with contents", { ...newFile, name: "", content: "x" }, false],
+    ["a saved file", { ...savedFile, name: "" }, false],
+  ])("%s: %s", (_label, row, empty) => {
+    expect(isEmptyNewRow(row)).toBe(empty);
+  });
+});
+
+// w4/776: Render's Upload files adds every file, so a name the draft holds is
+// admitted and the duplicate rule marks the repeat; w4/628 skipped it.
+describe("admitUploadedFiles", () => {
+  const upload = (name: string, content: string) => ({
+    id: `upload:${name}:${content}`,
+    originalName: null,
+    name,
+    content,
+    contentChanged: true,
+    deleted: false,
+  });
+
+  it("admits a name the draft holds and leaves the repeat to validation", () => {
+    const state = startEdit(
+      NO_ENVIRONMENT_EDIT,
+      createEnvironmentDraft([], ["cert.pem"]),
+    );
+    const next = admitUploadedFiles(
+      state,
+      state.session,
+      [upload("cert.pem", "new"), upload("key.pem", "k")],
+      [{ fileName: "big.bin", reason: "size" }],
+    );
+    expect(next.draft!.secretFiles.map((row) => row.name)).toEqual([
+      "cert.pem",
+      "cert.pem",
+      "key.pem",
+    ]);
+    expect(next.uploadSkipped).toEqual([
+      { fileName: "big.bin", reason: "size" },
+    ]);
+    expect(validateEnvironmentDraft(next.draft!).files).toEqual({
+      "upload:cert.pem:new": "duplicate",
+    });
+  });
+
+  it("drops a selection whose edit has ended", () => {
+    const state = startEdit(
+      NO_ENVIRONMENT_EDIT,
+      createEnvironmentDraft([], []),
+    );
+    expect(
+      admitUploadedFiles(state, state.session - 1, [upload("a.txt", "a")], []),
+    ).toBe(state);
+  });
+});
+
 describe("reidentifyDraft", () => {
   it("re-keys rows but keeps the draft's base revision", () => {
     const draft: EnvironmentDraft = {

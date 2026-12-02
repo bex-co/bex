@@ -6596,10 +6596,6 @@ const esServices: Record<string, TranslationEntry> = {
       "no es texto UTF-8. Para un archivo binario (keystore, .p12, certificado DER), súbelo codificado en base64 y decodifícalo al iniciar, p. ej. base64 -d /etc/secrets/keystore.b64 > /tmp/keystore.p12.",
     description: "Secret-file upload: why a file was skipped — not UTF-8 text",
   },
-  "services.secretFileSkippedDuplicate": {
-    message: "ya hay un archivo con este nombre en la lista.",
-    description: "Secret-file upload: why a file was skipped — duplicate name",
-  },
   "services.secretFileContentRequired": {
     message: "Añade contenido para este archivo nuevo.",
     description: "Draft validation for missing new-file content",

@@ -42,6 +42,7 @@ import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
 import { useProjects } from "@/features/projects/hooks/use-projects";
 import { PathList } from "@/features/services/components/build-deploy-section";
 import { CreateEnvVarEditor } from "@/features/services/components/create-env-var-editor";
+import { useBlankEnvRowCheck } from "@/features/services/hooks/use-blank-env-row-check";
 import { CreateSecretFileEditor } from "@/features/services/components/create-secret-file-editor";
 import { CreateSourceSummary } from "@/features/services/components/create-source-summary";
 import { RegistryCredentialSelect } from "@/features/services/components/registry-credential-select";
@@ -149,8 +150,11 @@ export function CreateBuildSourcePage({
     !showNameTaken &&
     isCreateBuildSourceSubmittable(form);
 
+  const envKeys = useBlankEnvRowCheck("bds-env", form.envVars);
+
   const advancedInvalid = Boolean(
-    fieldErrors.buildFilter ||
+    envKeys.blocking ||
+      fieldErrors.buildFilter ||
       fieldErrors.envVarsInvalid ||
       fieldErrors.secretFilesInvalid ||
       fieldErrors.secretFilesLimit,
@@ -224,7 +228,9 @@ export function CreateBuildSourcePage({
         : { reason: t("common.createBlockedFields") };
 
   async function handleSubmit() {
-    if (!submittable || currentWorkspaceId == null) return;
+    if (!submittable || currentWorkspaceId == null || !envKeys.admits()) {
+      return;
+    }
     const created = await create(buildCreateBuildSourceParams(form));
     if (!created) return;
     void navigate({
@@ -655,8 +661,10 @@ export function CreateBuildSourcePage({
                 </CreateField>
 
                 <CreateEnvVarEditor
+                  id="bds-env"
                   rows={form.envVars}
                   onChange={(envVars) => patch({ envVars })}
+                  showRequired={envKeys.showRequired}
                 />
 
                 <CreateSecretFileEditor

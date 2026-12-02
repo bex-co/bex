@@ -29,6 +29,15 @@ export function blankEnvVar(row: EnvVarRow): boolean {
   return row.key.trim() === "" && row.value === "" && !row.generateValue;
 }
 
+/** A blank row beside other rows, whose key Render's create form says is
+ *  Required once submitted (its `key-required` test, w4/776). */
+export function blankEnvVarRefused(
+  row: EnvVarRow,
+  rows: readonly EnvVarRow[],
+): boolean {
+  return rows.length > 1 && blankEnvVar(row);
+}
+
 export function blankSecretFile(row: SecretFileRow): boolean {
   return row.name.trim() === "" && row.content === "";
 }
@@ -94,6 +103,7 @@ export function useEnvGroupContentsDraft({
           envValueError(variable.key.trim(), variable.value) === null),
     ) &&
     filledFiles.every((file) => isValidSecretFileName(file.name)) &&
+    !envVars.some((variable) => blankEnvVarRefused(variable, envVars)) &&
     contentsDistinct;
 
   function addEnvVar() {

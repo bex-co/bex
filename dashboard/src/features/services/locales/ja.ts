@@ -6494,10 +6494,6 @@ const jaServices: Record<string, TranslationEntry> = {
       "UTF-8 のテキストではありません。バイナリファイル（キーストア、.p12、DER 証明書）は、base64 でエンコードしてアップロードし、起動時にデコードしてください。例: base64 -d /etc/secrets/keystore.b64 > /tmp/keystore.p12",
     description: "Secret-file upload: why a file was skipped — not UTF-8 text",
   },
-  "services.secretFileSkippedDuplicate": {
-    message: "同じ名前のファイルがすでにリストにあります。",
-    description: "Secret-file upload: why a file was skipped — duplicate name",
-  },
   "services.secretFileContentRequired": {
     message: "この新しいファイルの内容を入力してください。",
     description: "Draft validation for missing new-file content",

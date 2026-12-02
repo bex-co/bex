@@ -270,6 +270,16 @@ export function submittableEnvVars(rows: EnvVarEntry[]): EnvVarEntry[] {
   return rows.filter((row) => row.key !== "");
 }
 
+/**
+ * The first variable row with no key while the card holds other rows, or -1.
+ * Render's create forms refuse it with `Required` once they are submitted
+ * (the `key-required` test in `index-*.js`, read 2026-12-02, w4/776); a lone
+ * empty row is left out of the create, as there.
+ */
+export function firstBlankEnvRow(rows: EnvVarEntry[]): number {
+  return rows.length > 1 ? rows.findIndex((row) => row.key === "") : -1;
+}
+
 export function submittableSecretFiles(
   rows: SecretFileEntry[],
 ): SecretFileEntry[] {

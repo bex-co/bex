@@ -34,15 +34,25 @@ const EMPTY_ROW: EnvVarEntry = { key: "", value: "" };
  * already holds included, as on Render (w4/772).
  */
 export function CreateEnvVarEditor({
+  id,
   rows,
   onChange,
+  showRequired = false,
 }: {
+  /** Row `i`'s Key field is `${id}-${i}-key`, for the page to focus. */
+  id?: string;
   rows: EnvVarEntry[];
   onChange: (rows: EnvVarEntry[]) => void;
+  /**
+   * The create was submitted: a blank key beside other rows reads Required,
+   * as Render's form says once submitted (w4/776).
+   */
+  showRequired?: boolean;
 }) {
   const { t } = useTranslations();
 
-  const baseId = useId();
+  const generatedId = useId();
+  const baseId = id ?? generatedId;
   const [importOpen, setImportOpen] = useState(false);
   const shown = rows.length > 0 ? rows : [EMPTY_ROW];
   const repeats = repeatedRows(rows, (row) => row.key);
@@ -88,8 +98,11 @@ export function CreateEnvVarEditor({
         {shown.map((row, i) => {
           // Render's create form asks for a key once its row has a value
           // (its `key-required` test), so a typed value is never dropped
-          // from the create unsaid (w4/772).
-          const keyRequired = row.key === "" && row.value !== "";
+          // from the create unsaid (w4/772), and, once submitted, for a
+          // blank key beside other rows (w4/776).
+          const keyRequired =
+            row.key === "" &&
+            (row.value !== "" || (showRequired && shown.length > 1));
           const keyRule = row.key === "" ? null : envKeyRuleError(row.key);
           const keyInvalid =
             keyRequired || keyRule !== null || repeats.has(row);
@@ -104,6 +117,7 @@ export function CreateEnvVarEditor({
             >
               <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2 @2xl:contents">
                 <Input
+                  id={`${baseId}-${i}-key`}
                   value={row.key}
                   onChange={(e) => patchRow(i, { key: e.target.value })}
                   onPaste={(event) => {

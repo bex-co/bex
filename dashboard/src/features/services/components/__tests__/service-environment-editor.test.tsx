@@ -1444,11 +1444,13 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
     return save.mock.calls[0][1].secretFiles;
   }
 
+  // w4/776: Render's Upload files adds a row for every file, so a name the
+  // draft holds is added and marked as a repeat; w4/628 skipped it.
   it.each([
     ["first selection lands first", [0, 1]],
     ["second selection lands first", [1, 0]],
   ])(
-    "keeps one copy of a name selected twice while decoding (%s)",
+    "adds both copies of a name selected twice while decoding and marks the later one (%s)",
     async (_label, order) => {
       const { user, container } = await edit();
       const batches = [
@@ -1463,21 +1465,36 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
 
       await waitFor(() => expect(rows("b.txt")).toHaveLength(1));
       expect(rows("a.txt")).toHaveLength(1);
-      expect(rows("dup.txt")).toHaveLength(1);
-      expect(
-        screen.queryByText(/secret file name must be unique/i),
-      ).not.toBeInTheDocument();
-      expect(skippedNotice()).toBeInTheDocument();
+      const copies = rows("dup.txt");
+      expect(copies.map((row) => row.getAttribute("aria-invalid"))).toEqual([
+        "false",
+        "true",
+      ]);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        'Duplicate key "dup.txt" is not allowed.',
+      );
+      expect(skippedNotice()).not.toBeInTheDocument();
+      expect(saveButton()).toBeDisabled();
+
+      // Removing the repeat saves the copy that reached the draft first.
+      await user.click(
+        screen.getAllByRole("button", {
+          name: "Delete secret file dup.txt",
+        })[1],
+      );
       expect(saveButton()).toBeEnabled();
-      // The copy that reached the draft first keeps its contents.
       const kept = order[0] === 0 ? "from-first" : "from-second";
-      expect(await savedFiles(user)).toEqual(
+      const saved = await savedFiles(user);
+      expect(saved).toEqual(
         expect.arrayContaining([
           { name: "dup.txt", content: kept },
           { name: "a.txt", content: "a" },
           { name: "b.txt", content: "b" },
         ]),
       );
+      expect(
+        saved.filter((file: { name: string }) => file.name === "dup.txt"),
+      ).toHaveLength(1);
     },
   );
 
@@ -1495,28 +1512,34 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
     expect(saveButton()).toBeEnabled();
   });
 
-  it("skips a duplicate selected after the first batch settled, and one repeated inside a batch", async () => {
+  it("marks a duplicate selected after the first batch settled, and one repeated inside a batch", async () => {
     const { container } = await edit();
     const first = heldFile("cert.pem", "first");
     select(container, first.file);
     await first.land();
     await waitFor(() => expect(rows("cert.pem")).toHaveLength(1));
-    expect(skippedNotice()).not.toBeInTheDocument();
 
     const again = heldFile("cert.pem", "second");
     select(container, again.file);
     await again.land();
-    await waitFor(() => expect(skippedNotice()).toBeInTheDocument());
-    expect(rows("cert.pem")).toHaveLength(1);
+    await waitFor(() => expect(rows("cert.pem")).toHaveLength(2));
+    expect(rows("cert.pem")[1]).toHaveAttribute("aria-invalid", "true");
 
     const twin = [heldFile("twin.txt", "x"), heldFile("twin.txt", "y")];
     select(container, ...twin.map((held) => held.file));
     for (const held of twin) await held.land();
-    await waitFor(() => expect(rows("twin.txt")).toHaveLength(1));
-    expect(saveButton()).toBeEnabled();
+    await waitFor(() => expect(rows("twin.txt")).toHaveLength(2));
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([
+      'Duplicate key "cert.pem" is not allowed.',
+      'Duplicate key "twin.txt" is not allowed.',
+    ]);
+    expect(skippedNotice()).not.toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
   });
 
-  it("treats a padded name already in the draft as taken, and a masked saved file too", async () => {
+  it("marks an upload whose name a padded row or a masked saved file holds", async () => {
     const { user, container } = await edit();
     const first = heldFile("cert.pem", "first");
     select(container, first.file);
@@ -1532,10 +1555,15 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
     select(container, padded.file, masked.file);
     await padded.land();
     await masked.land();
-    await waitFor(() => expect(skippedNotice()).toBeInTheDocument());
-    // Only the padded row itself (the matcher trims) — no second key.pem.
-    expect(rows("key.pem")).toHaveLength(1);
-    expect(rows("token.txt")).toHaveLength(1);
+    // The matcher trims, so the padded row counts with the upload.
+    await waitFor(() => expect(rows("key.pem")).toHaveLength(2));
+    expect(rows("token.txt")).toHaveLength(2);
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([
+      'Duplicate key "key.pem" is not allowed.',
+      'Duplicate key "token.txt" is not allowed.',
+    ]);
     expect(revealFile).not.toHaveBeenCalled();
   });
 
@@ -1782,17 +1810,22 @@ describe("ServiceEnvironmentEditor skipped uploads (w4/628)", () => {
       },
     });
 
-    expect(await screen.findByDisplayValue("plain.txt")).toBeInTheDocument();
-    const notice = await screen.findByRole("alert");
-    expect(notice).toHaveTextContent("4 files were skipped:");
+    // A name the list holds is no reason to skip: as on Render, the file is
+    // added and marked as a repeat (w4/776).
+    await waitFor(() =>
+      expect(screen.getAllByDisplayValue("plain.txt")).toHaveLength(2),
+    );
+    const notice = screen.getByText(/files were skipped/).parentElement!;
+    expect(notice).toHaveTextContent("3 files were skipped:");
     expect(notice).toHaveTextContent(
       "my key.pem: the name may use only letters",
     );
     expect(notice).toHaveTextContent("big.txt: it is larger than 1 MiB.");
     expect(notice).toHaveTextContent("bin.p12: it is not UTF-8 text.");
-    expect(notice).toHaveTextContent(
-      "plain.txt: a file with this name is already in the list.",
-    );
+    expect(notice).not.toHaveTextContent("plain.txt");
+    expect(
+      screen.getByText('Duplicate key "plain.txt" is not allowed.'),
+    ).toBeInTheDocument();
   });
 });
 
@@ -1957,6 +1990,71 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
             { key: "PORT", value: "9090" },
             { key: "NEW", value: "x" },
             { key: "OTHER", value: "y" },
+          ],
+          secretFiles: [],
+        },
+        "deploy",
+      ),
+    );
+  });
+
+  // w4/776: Render's Delete, which a paste ends with, removes only a new row
+  // with nothing in it; any other row is struck through with Restore.
+  it("strikes a new row a paste replaces through with Undo when it had text, and drops an empty one", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    let keys = screen.getAllByRole("textbox", { name: "Key" });
+    await user.type(keys[2], "DRAFT");
+    await user.type(
+      screen.getByRole("textbox", { name: "Value for DRAFT" }),
+      "typed",
+    );
+    keys = screen.getAllByRole("textbox", { name: "Key" });
+    await user.click(keys[2]);
+    await user.paste("A=1");
+
+    // The typed row stays in the list, struck through, with Undo.
+    expect(screen.getByText("DRAFT")).toHaveClass("line-through");
+    expect(screen.getByText("Will be removed")).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("textbox", { name: "Key" })
+        .map((key) => (key as HTMLInputElement).value),
+    ).toEqual(["PATH_WIN", "PORT", "A"]);
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(
+      screen.getByRole("textbox", { name: "Value for DRAFT" }),
+    ).toHaveValue("typed");
+    await user.click(screen.getByRole("button", { name: "Delete DRAFT" }));
+    expect(screen.getByText("Will be removed")).toBeInTheDocument();
+
+    // An empty new row goes at once, by Delete or by a paste.
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    keys = screen.getAllByRole("textbox", { name: "Key" });
+    await user.click(keys[keys.length - 1]);
+    await user.paste("B=2");
+    expect(screen.getAllByText("Will be removed")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    await user.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);
+    expect(screen.getAllByText("Will be removed")).toHaveLength(1);
+    expect(
+      screen
+        .getAllByRole("textbox", { name: "Key" })
+        .map((key) => (key as HTMLInputElement).value),
+    ).toEqual(["PATH_WIN", "PORT", "A", "B"]);
+
+    // The struck-through new row is never sent.
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        "web",
+        {
+          envVars: [
+            { key: "A", value: "1" },
+            { key: "B", value: "2" },
           ],
           secretFiles: [],
         },

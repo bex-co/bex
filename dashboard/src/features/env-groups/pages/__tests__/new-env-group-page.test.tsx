@@ -299,6 +299,35 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     expect(createGroup).not.toHaveBeenCalled();
   });
 
+  // w4/776: Render's create form says Required on a blank key beside other
+  // rows once it is submitted; a lone empty row is left out, as above.
+  it("refuses a blank variable row beside others with Required on submit, then creates once it is gone", async () => {
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    await user.type(screen.getByLabelText("Group name"), "shared");
+    await user.type(screen.getByRole("textbox", { name: /key/i }), "TOKEN");
+    await user.click(
+      screen.getByRole("button", { name: "Add Environment Variable" }),
+    );
+    const blank = screen.getByRole("textbox", { name: "Variable 2 key" });
+    // Nothing is marked before a submit, as on Render.
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(submit()).toBeEnabled();
+
+    await user.click(submit());
+    expect(createGroup).not.toHaveBeenCalled();
+    expect(blank).toHaveAttribute("aria-invalid", "true");
+    expect(blank).toHaveAccessibleDescription("Required");
+
+    await user.click(screen.getByRole("button", { name: "Remove variable 2" }));
+    await user.click(submit());
+    expect(createGroup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        envVars: [{ key: "TOKEN", value: "", generateValue: undefined }],
+      }),
+    );
+  });
+
   // Render marks each repeat, not the row that held the key first (w4/772).
   it("names a repeated key on the repeat", async () => {
     const user = userEvent.setup();

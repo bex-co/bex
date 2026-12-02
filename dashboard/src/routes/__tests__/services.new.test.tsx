@@ -1841,6 +1841,49 @@ describe("NewServicePage", () => {
         screen.queryByText(/port field|valid environment variable/i),
       ).not.toBeInTheDocument();
     });
+
+    // w4/776: Render's create form refuses a variable row with no key beside
+    // other rows once it is submitted, and a lone empty row is left out.
+    it("refuses a blank variable row beside others with Required on Deploy, then deploys once it is gone", async () => {
+      const user = userEvent.setup();
+      renderPage();
+      await pickRepo(user);
+      await user.type(screen.getByLabelText("Variable 1 key"), "A");
+      await user.type(screen.getByLabelText("Variable 1 value"), "1");
+      await user.click(screen.getByRole("button", { name: "Add Variable" }));
+      const blank = screen.getByLabelText("Variable 2 key");
+      // Nothing is marked before a submit, as on Render.
+      expect(blank).toHaveAttribute("aria-invalid", "false");
+      const deploy = screen.getByRole("button", { name: /^Deploy / });
+      expect(deploy).toBeEnabled();
+
+      await user.click(deploy);
+      expect(create).not.toHaveBeenCalled();
+      expect(blank).toHaveAttribute("aria-invalid", "true");
+      expect(blank).toHaveAccessibleDescription("Required");
+      expect(blank).toHaveFocus();
+
+      await user.click(
+        screen.getByRole("button", { name: "Remove variable 2" }),
+      );
+      expect(screen.getByLabelText("Variable 1 key")).toHaveAttribute(
+        "aria-invalid",
+        "false",
+      );
+      await user.click(deploy);
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ envVars: [{ key: "A", value: "1" }] }),
+      );
+    });
+
+    it("leaves a lone empty variable row out of the create without a word", async () => {
+      const user = userEvent.setup();
+      renderPage();
+      await pickRepo(user);
+      await user.click(screen.getByRole("button", { name: /^Deploy / }));
+      expect(create).toHaveBeenCalled();
+      expect(create.mock.calls[0][0].envVars ?? []).toEqual([]);
+    });
   });
 
   describe("per-type conditional fields", () => {
