@@ -985,14 +985,16 @@ pathlib.Path(result).write_text(json.dumps({'caught':caught,'handlers_restored':
     def test_corrected_patterns_are_the_exact_closed_reset_and_recursive_set(self):
         patterns = ProfileRoutingControls.sparse_patterns()
         raw = ("\n".join(patterns) + "\n").encode()
-        self.assertEqual(qualification.hashlib.sha256(raw).hexdigest(), "7978c5247be34597ade37289ea4dd07e65ef0081cb4890e4245675aca836f531")
-        self.assertEqual(len(patterns), 25)
+        self.assertEqual(qualification.hashlib.sha256(raw).hexdigest(), "5586bda08e6b9f176a92e1884a31746bd276c9ccd349b743f3e93b7a90e9bab4")
+        self.assertEqual(len(patterns), 26)
+        # 9f1c54c8f0: the build package compiles types/imageplatform through internal/registry.
+        self.assertIn("/lego/types/imageplatform/**", patterns)
         # w32/m576: the build package writes Render's `==>` forms from types/renderlog.
         self.assertIn("/lego/types/renderlog/**", patterns)
         # w6/m163: the qualify job installs Syft with scripts/install-syft.py.
         self.assertIn("/scripts/install-syft.py", patterns)
         self.assertEqual(patterns[0], "!/**")
-        self.assertEqual(sum(p.endswith('/**') and not p.startswith('!') for p in patterns), 16)
+        self.assertEqual(sum(p.endswith('/**') and not p.startswith('!') for p in patterns), 17)
         self.assertIn('/lego/operator/internal/build/**', patterns)
         self.assertFalse(any(p.startswith('/.pm/') for p in patterns))
 
