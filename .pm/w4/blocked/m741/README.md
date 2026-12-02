@@ -1,6 +1,6 @@
 # w4 · m741 — A Blueprint-declared variable can be changed outside the Blueprint until the next sync puts it back, and Generate Blueprint writes `sync: false`, as Render's do
 
-**Worker:** worker4 **Goal:** REST, GraphQL, MCP, the Render CLI and the dashboard can change or delete a variable a connected Blueprint declares, the next sync restores the file's value and its plan says so, and a generated `render.yaml` carries no variable value. **Status:** todo (t001–t006, t008 and t009 done)
+**Worker:** worker4 **Goal:** REST, GraphQL, MCP, the Render CLI and the dashboard can change or delete a variable a connected Blueprint declares, the next sync restores the file's value and its plan says so, and a generated `render.yaml` carries no variable value. **Status:** blocked (t001–t006, t008 and t009 done, shipped in `706e468f8c`; t007 step 1–2's production check and t010 wait for production to run it)
 
 ## Tasks (in order)
 
