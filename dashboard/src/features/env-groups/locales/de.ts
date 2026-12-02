@@ -128,8 +128,9 @@ const deEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.invalidInitialContents": {
     message:
-      "Korrigiere ungültige Variablenschlüssel oder Dateinamen, bevor du die Gruppe erstellst.",
-    description: "Invalid initial env-group contents message",
+      "Korrigiere die oben markierten Variablen und Dateien, bevor du die Gruppe erstellst.",
+    description:
+      "Invalid initial env-group contents message: a row above shows what is wrong",
   },
   "envGroups.nameLabel": {
     message: "Gruppenname",

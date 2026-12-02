@@ -256,9 +256,14 @@ describe("NewEnvGroupDialog", () => {
     );
 
     expect(createGroup).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Fix invalid variable keys or file names",
-    );
+    // The row names Render's rule, and the form says why nothing was sent.
+    const alerts = screen
+      .getAllByRole("alert")
+      .map((alert) => alert.textContent);
+    expect(alerts).toEqual([
+      expect.stringContaining("Environment variable keys must consist of"),
+      "Fix the variables and files marked above before creating the group.",
+    ]);
   });
 
   it("marks duplicate keys on both rows and disables Create (w21/015)", async () => {

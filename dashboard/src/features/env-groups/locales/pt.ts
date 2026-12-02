@@ -128,8 +128,9 @@ const ptEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.invalidInitialContents": {
     message:
-      "Corrija as chaves de variáveis ou os nomes de arquivos inválidos antes de criar o grupo.",
-    description: "Invalid initial env-group contents message",
+      "Corrija as variáveis e os arquivos marcados acima antes de criar o grupo.",
+    description:
+      "Invalid initial env-group contents message: a row above shows what is wrong",
   },
   "envGroups.nameLabel": {
     message: "Nome do grupo",

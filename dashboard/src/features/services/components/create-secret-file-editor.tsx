@@ -7,9 +7,10 @@ import { CreateField } from "@/common/components/create-form";
 import { Textarea } from "@/common/components/ui/textarea";
 import {
   duplicateNames,
-  isValidSecretFileName,
+  secretFileNameRuleError,
   secretFilesOverLimit,
 } from "@/features/services/lib/environment-draft";
+import { SECRET_FILE_NAME_MESSAGES } from "@/features/services/lib/environment-rule-messages";
 import { submittableSecretFiles } from "@/features/services/lib/create-service-input";
 import { removeRow, updateRow } from "@/features/services/lib/row-editor";
 import type { SecretFileEntry } from "@/features/services/hooks/use-create-service";
@@ -55,10 +56,10 @@ export function CreateSecretFileEditor({
       description={t(SECRET_FILES_DESCRIPTION[access])}
     >
       {rows.map((row, i) => {
-        const syntaxInvalid =
-          row.name !== "" && !isValidSecretFileName(row.name);
+        const nameRule =
+          row.name === "" ? null : secretFileNameRuleError(row.name);
         const duplicate = duplicates.has(row.name.trim());
-        const invalid = syntaxInvalid || duplicate;
+        const invalid = nameRule !== null || duplicate;
         return (
           <div key={i} className="space-y-1 rounded-md border p-3">
             <div className="flex items-start gap-2">
@@ -110,8 +111,8 @@ export function CreateSecretFileEditor({
                 role="alert"
                 className="text-xs text-destructive"
               >
-                {syntaxInvalid
-                  ? t("services.createFieldSecretFilesNameError")
+                {nameRule
+                  ? t(SECRET_FILE_NAME_MESSAGES[nameRule])
                   : t("services.secretFileDuplicateName")}
               </p>
             ) : null}

@@ -125,8 +125,9 @@ const enEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.invalidInitialContents": {
     message:
-      "Fix invalid variable keys or file names before creating the group.",
-    description: "Invalid initial env-group contents message",
+      "Fix the variables and files marked above before creating the group.",
+    description:
+      "Invalid initial env-group contents message: a row above shows what is wrong",
   },
   "envGroups.nameLabel": {
     message: "Group name",

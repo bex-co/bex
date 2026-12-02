@@ -88,6 +88,66 @@ The final repository gates passed on 2026-07-17:
 
 The closing simplification review kept one typed environment draft and one save orchestrator rather than separate env-var/file pipelines, centralized dotenv parsing and diff derivation in pure helpers, and reused the complete environment-group creator. No further consolidation was accepted because collapsing opaque-value, projection, and rollout boundaries would make secret preservation or zero/one-roll semantics less explicit.
 
+## Render's editor rules (read 2026-12-01, w4/m739)
+
+Read from Render's dashboard bundle as served on 2026-12-01 (`https://dashboard.render.com/assets/<chunk>`). Chunk hashes change with every Render deploy; the names before the hash do not.
+
+### Parser (`evcommon-BwBiWP9Y.js`, `T`, `E`, `D`, `O`)
+
+```js
+T =
+  /(?:^|^)\s*(?:(?:export|set)\s+)?([^\s=#][^\s=]*)(?:\s*=\s*?|:\s+?)(\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?(?:$|$)/gm;
+E = /^(['"`])([\s\S]*)\1$/gm;
+D = { n: "\n", r: "\r", '"': '"', "\\": "\\" };
+```
+
+`O` replaces `\r\n?` with `\n`, runs `T` over the text, and for each match trims the value, strips one pair of matching quotes with `E`, and, when the value began with `"`, replaces `\\(n|r|"|\\)` through `D`. So:
+
+- a line is an optional `export ` or `set `, a key, then `=` or `: ` (a colon needs a following space), then a single-, double- or backtick-quoted value, which may span lines, or an unquoted value that ends at the first `#` with no space needed (`D=x#y` is `x`);
+- only `\n`, `\r`, `\"` and `\\` are escapes, and only inside double quotes; every other backslash stays (`"C:\Users\me"` is `C:\Users\me`);
+- matching starts only at a line's start, so a line that is not an assignment is skipped, and every match is returned in file order, a repeated key each time;
+- the key is any run of non-space characters without `=` (`1FOO=bar` parses; the editor's rules then refuse it).
+
+The import modal (`K` in the same chunk) calls `O` on submit and shows `Invalid .env file` only when `O` returns nothing; otherwise it adds the rows and closes. Its title is `Add from .env`.
+
+### Formatter (`k`) and Export (`VariablesActionButtons-YFeL-feZ.js`, `Cr`, `Tr`)
+
+`Cr` sorts the variables with the comparator chunk's `Intl.Collator(void 0,{numeric:!0})` and formats them with `k`, which writes one `KEY=value` line each, joined by `\n` with no final newline, and drops a row with no key:
+
+- an empty or null value is `KEY=`;
+- a value with no whitespace (`/\s/`) and none of ``# " ' ` = \`` is bare;
+- otherwise a value holding `\r` is double-quoted with `\` → `\\`, `"` → `\"` and `\r` → `\r`; else one with no `"` and no `\` is double-quoted as is; else one with no `'` is single-quoted; else one with no backtick is backtick-quoted; else it is double-quoted with `\` and `"` escaped.
+
+`Copy env vars` copies that text. `Download .env` saves it plus `"\n"` as `${serviceName||id}.env` and toasts `Downloaded <file>`. The pair is not a perfect inverse: a value ending in a backslash leaves `\'`, `\"` or `` \` `` before its closing quote, and when the next value quoted the same way opens with a line break (or whitespace and a line break, or `#`), `T` runs the first value on to that quote.
+
+The Export menu (`Tr`) is `Copy env vars`, `Download .env` and, when the props carry a `serviceId` (a service, a workflow service or an artifact source, that is a build source; not an environment group), a divider and `Create environment group` (`wr`). That item is disabled with the permission's `noPermissionMessage` tooltip when `permissions.createEnvironmentGroup.hasPermission === false`. Its `createEnvironmentGroup` (`ht` with `includeSecretFiles:!1`) reads every variable with its value and navigates to the New Environment Group URL with `state:{envVars,source:"export_menu"}`. `NewEnvGroup-CYVeGJfb.js` reads `location.state.envVars`, splits variables from files, and opens with them instead of its one blank row; nothing goes in the URL.
+
+### Paste into a Key field (`N`, used as `Ue` on each row's Key input)
+
+`N` parses the clipboard's text with `O`. With at least one assignment it cancels the paste, dispatches `ADD` for each variable and then `DELETE` for the row pasted into (a new row goes, a saved one is marked deleted with Restore); with none the paste goes through as text. A deleted row's Key field has no handler.
+
+### Validation (`VariablesActionButtons-YFeL-feZ.js`, yup schema `vt`)
+
+| Field | Rule | Message |
+| --- | --- | --- |
+| Key | `required().trim().matches(/^[-._a-zA-Z][-._a-zA-Z0-9]*$/)` | `Environment variable keys must consist of alphabetic characters,digits, '_', '-', or '.', and must not start with a digit.` |
+| Key | not `_` or `.` after trimming | `Key must not be a single underscore or single period.` |
+| File name | `required().trim().matches(/^[.a-zA-Z][-._a-zA-Z0-9]*$/)` | `File names must consist of alphabetic characters,digits, '_', '-', or '.', and must start with an alphabet or '.'` |
+| Value | non-empty and only whitespace | `Value cannot be only whitespace` |
+| Value | contains `\0` | `Value cannot contain null bytes` |
+| Rows | a trimmed key repeated among rows not deleted | `Duplicate key "<key>" is not allowed.` |
+
+The schema is `envVars: array().of(...)`: every row is checked, a saved row too, and an unrevealed value is `null`, which passes. Only the duplicate test skips deleted rows. Render's public OpenAPI (`render-public-api-1.json`) gives `envVar.key` no `pattern`, so no Render API source on hand enforces the key rule; with no Render account here, whether its server does stays unverified, and no backend follow-up was filed.
+
+### What bex does (w4/m739)
+
+- `parseDotenv` (`dashboard/src/features/services/lib/dotenv-import.ts`) is `T`/`E`/`D`/`O`; `formatEnvExport` (`env-export.ts`) is `Cr`'s sort and `k`. `__tests__/env-round-trip.test.ts` checks both against Render's code (`__tests__/render-dotenv-oracle.ts`) on generated input, and pins the trailing-backslash case as Render's.
+- The import dialog of the service editor, the build source editor, the environment group editor, the create wizard and New Environment Group says `Invalid .env file` only when no line parses. The import still updates a key the editor already holds instead of adding a second row, as before.
+- Each of those editors' Key fields takes a pasted `.env` as Render's does. The variables update a key the editor already holds, so a paste that names the replaced row's own key updates it instead of deleting and re-adding it.
+- Keys, file names and values are checked with the rules above, with Render's messages (a space added after its comma, and "a letter" for "an alphabet"). A name must also stay within the platform's Secret-key bounds (253 characters, never `.` or starting with `..`), with bex's own sentence. Like Render's form, the editors check a saved row's key too; a Blueprint-managed row, which has no key field, is left alone. A value is checked when the editor supplies it, as before.
+- Download .env ends with a newline and Copy env vars does not. The download keeps bex's `<id>.env` file name.
+- A service's and a build source's Export menu ends with `Create environment group`, disabled with the role's reason when the role cannot create. It opens New Environment Group (`/new/env-group`) with the variables in the navigation's state and no secret files.
+
 ## Explicit exclusion
 
 Render now exposes `Datastore URL`, an inline picker that inserts a managed datastore connection string. `.pm/DO_NOT_DO.md` explicitly forbids building that dashboard picker and records the copy/paste or Blueprint alternatives. The live drift is documented here, but w5/m44 excludes it unless the anti-goal is intentionally reopened.

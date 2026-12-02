@@ -865,7 +865,8 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Scaling page: manual instance-count slider label",
   },
   "services.scalingDiskUnsupported": {
-    message: "ディスクが接続されたサーバーではスケーリングはサポートされていません。",
+    message:
+      "ディスクが接続されたサーバーではスケーリングはサポートされていません。",
     description:
       "Compute page notice replacing Autoscaling and Manual Scaling on a disk-backed service, Render's copy (w4/753)",
   },
@@ -1048,6 +1049,17 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Environment add-variable validation message for an invalid key",
   },
+  "services.envKeyRule": {
+    message:
+      "環境変数のキーには英字、数字、'_'、'-'、'.' のみ使用でき、数字で始めることはできません。",
+    description:
+      "Environment add-variable validation message: Render's key rule (no leading digit), in Render's words (w4/m739)",
+  },
+  "services.envKeySingle": {
+    message: "キーを単独のアンダースコアまたはピリオドにすることはできません。",
+    description:
+      "Environment add-variable validation message: a key that is a lone _ or . (Render's rule, w4/m739)",
+  },
   "services.envDeleteConfirmTitle": {
     message: "{key} を削除しますか？",
     description: "Environment delete-confirmation dialog title",
@@ -1164,11 +1176,11 @@ const jaServices: Record<string, TranslationEntry> = {
       "英数字、ドット、ハイフン、アンダースコアを 253 文字以内で使用してください。「.」や「..」は使えません。",
     description: "Secret-files add-file validation message for an invalid name",
   },
-  "services.secretFileNameHint": {
+  "services.secretFileNameRule": {
     message:
-      "英数字、ドット、ハイフン、アンダースコアを 253 文字以内で使用してください。「.」や「..」は使えません。",
+      "ファイル名には英字、数字、'_'、'-'、'.' のみ使用でき、英字または '.' で始める必要があります。",
     description:
-      "Neutral file-name rule under a new secret-file row before the user types or blurs — same rule as secretFileInvalidName but helper styling, not an error",
+      "Secret-file name rule (starts with a letter or .), in Render's words: the validation message, and the neutral hint under a new row before the user types (w4/m739)",
   },
   "services.secretFileDeleteConfirmTitle": {
     message: "{name} を削除しますか？",
@@ -4207,59 +4219,76 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.imageCheckHelper": {
     message: "Docker レジストリのイメージをデプロイします",
-    description: "Helper line under the Image URL field of the create form's Existing Image tab (Render's 'Deploy an image from a Docker registry', w1/m673)",
+    description:
+      "Helper line under the Image URL field of the create form's Existing Image tab (Render's 'Deploy an image from a Docker registry', w1/m673)",
   },
   "services.imageCheckChecking": {
     message: "イメージを確認しています",
-    description: "Accessible name of the spinner at the end of the Image URL field while bex reads the image from its registry (w1/m673)",
+    description:
+      "Accessible name of the spinner at the end of the Image URL field while bex reads the image from its registry (w1/m673)",
   },
   "services.imageCheckDoesNotExist": {
-    message: "公開イメージが見つかりません。非公開イメージを使用している可能性があります。認証情報を追加するか、イメージ URL に誤りがないか確認してください。",
-    description: "Under the Image URL field: the registry has no public image at this URL and no credential is chosen (Render's does_not_exist, w1/m673)",
+    message:
+      "公開イメージが見つかりません。非公開イメージを使用している可能性があります。認証情報を追加するか、イメージ URL に誤りがないか確認してください。",
+    description:
+      "Under the Image URL field: the registry has no public image at this URL and no credential is chosen (Render's does_not_exist, w1/m673)",
   },
   "services.imageCheckDoesNotExistWithCredential": {
     message: "指定されたイメージ URL とレジストリ認証情報が無効です。",
-    description: "Under the Image URL field: with the chosen credential the registry still has no image at this URL (Render's does_not_exist with a credential, w1/m673)",
+    description:
+      "Under the Image URL field: with the chosen credential the registry still has no image at this URL (Render's does_not_exist with a credential, w1/m673)",
   },
   "services.imageCheckInvalidUrl": {
     message: "指定されたイメージ URL は無効です。",
-    description: "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
+    description:
+      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
   },
   "services.imageCheckInvalidCredential": {
     message: "指定されたレジストリ認証情報は無効です。",
-    description: "Under the Image URL field: the registry refused the chosen credential (Render's invalid_registry_credential, w1/m673)",
+    description:
+      "Under the Image URL field: the registry refused the chosen credential (Render's invalid_registry_credential, w1/m673)",
   },
   "services.imageCheckUnsupportedPlatform": {
-    message: "指定されたイメージ URL のイメージは無効なプラットフォーム向けです。イメージは linux/amd64 プラットフォーム向けにビルドする必要があります。",
-    description: "Under the Image URL field: the image is not built for linux/amd64 (Render's unsupported_platform; keep 'linux/amd64' as is, w1/m673)",
+    message:
+      "指定されたイメージ URL のイメージは無効なプラットフォーム向けです。イメージは linux/amd64 プラットフォーム向けにビルドする必要があります。",
+    description:
+      "Under the Image URL field: the image is not built for linux/amd64 (Render's unsupported_platform; keep 'linux/amd64' as is, w1/m673)",
   },
   "services.imageCheckTooLarge": {
     message: "この Docker イメージの圧縮サイズが上限を超えています。",
-    description: "Under the Image URL field: the image's compressed size is over the 10 GB limit (Render's image_too_large, w1/m673)",
+    description:
+      "Under the Image URL field: the image's compressed size is over the 10 GB limit (Render's image_too_large, w1/m673)",
   },
   "services.imageCheckError": {
     message: "エラーが発生しました。",
-    description: "Under the Image URL field: the image check failed in a way none of the specific messages names (Render's 'An error occurred.', w1/m673)",
+    description:
+      "Under the Image URL field: the image check failed in a way none of the specific messages names (Render's 'An error occurred.', w1/m673)",
   },
   "services.imageCheckPublic": {
     message: "認証情報なしでアクセスできる公開イメージです。",
-    description: "Settings > Update source, under the Image URL field: the image is public and deployable with no credential (w1/m673)",
+    description:
+      "Settings > Update source, under the Image URL field: the image is public and deployable with no credential (w1/m673)",
   },
   "services.imageCheckAuthorized": {
     message: "選択した認証情報でこのイメージへのアクセスを確認できました。",
-    description: "Settings > Update source, under the Image URL field: the chosen credential can pull the image (w1/m673)",
+    description:
+      "Settings > Update source, under the Image URL field: the chosen credential can pull the image (w1/m673)",
   },
   "services.createBlockedImageChecking": {
     message: "イメージを確認しています…",
-    description: "Create-wizard action bar: why Deploy is held while bex checks the image against its registry (w1/m673)",
+    description:
+      "Create-wizard action bar: why Deploy is held while bex checks the image against its registry (w1/m673)",
   },
   "services.createBlockedImage": {
-    message: "このイメージはデプロイできません。イメージ URL と認証情報を確認してください。",
-    description: "Create-wizard action bar: why Deploy is held after the image check failed (w1/m673)",
+    message:
+      "このイメージはデプロイできません。イメージ URL と認証情報を確認してください。",
+    description:
+      "Create-wizard action bar: why Deploy is held after the image check failed (w1/m673)",
   },
   "services.sourceCheckingImage": {
     message: "イメージを確認しています…",
-    description: "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
+    description:
+      "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
   },
   "services.createFieldPort": {
     message: "ポート",
@@ -4657,12 +4686,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "値",
     description: "Placeholder for the env var value input in the create wizard",
   },
-  "services.createFieldEnvVarsKeyError": {
-    message:
-      "英字、数字、ドット、ハイフン、アンダースコアを 253 文字以内で使用してください。'.' のみ、または '..' で始まるキーは使用できません。",
-    description:
-      "Error shown when an env var key is invalid in the create wizard",
-  },
   "services.createFieldSecretFilesTitle": {
     message: "シークレットファイル",
     description: "Section heading for secret files in the create wizard",
@@ -4678,11 +4701,6 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesContentPlaceholder": {
     message: "シークレットの内容を貼り付け",
     description: "Placeholder for secret file contents",
-  },
-  "services.createFieldSecretFilesNameError": {
-    message:
-      "英字、数字、ドット、ハイフン、アンダースコアのみ使用できます。. と .. は使用できません。",
-    description: "Invalid secret file name error",
   },
   "services.createFieldEnvironmentTitle": {
     message: "プロジェクトと環境",
@@ -6135,10 +6153,14 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Draft validation for a new variable without a value",
   },
   "services.environmentValueNul": {
-    message:
-      "値に NUL バイトを含めることはできません。プロセスの環境変数では扱えないためです。バイナリの内容にはシークレットファイルを使用してください。",
+    message: "値に NUL バイトを含めることはできません",
     description:
-      "Draft validation under an environment variable value with a NUL byte (w21/047)",
+      "Draft validation under an environment variable value with a NUL byte, in Render's words (w21/047, w4/m739)",
+  },
+  "services.environmentValueWhitespace": {
+    message: "値を空白文字だけにすることはできません",
+    description:
+      "Draft validation under an environment variable value of only whitespace, in Render's words (w4/m739)",
   },
   "services.environmentValueTooLarge": {
     message:
@@ -6292,6 +6314,11 @@ const jaServices: Record<string, TranslationEntry> = {
     message: ".env をダウンロード",
     description: "Download the complete dotenv export",
   },
+  "services.envCreateEnvGroup": {
+    message: "環境グループを作成",
+    description:
+      "Export menu item: open New Environment Group filled with this service's variables, as Render's does (w4/m739)",
+  },
   "services.envCopySuccess": {
     message: "環境をコピーしました",
     description: "Toast after the complete dotenv export is copied",
@@ -6343,25 +6370,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "変数を追加",
     description: "Stage parsed dotenv variables",
   },
-  "services.envImportLineError": {
-    message: "{line} 行目は KEY=value 形式の代入ではありません。",
-    description: "Line-numbered dotenv parse error",
-  },
-  "services.envImportKeyError": {
-    message:
-      "{line} 行目: 名前は英字、数字、ドット、ハイフン、アンダースコアで 253 文字以内にしてください。",
-    description:
-      "Dotenv import error: the variable name on a line is invalid (w4/159)",
-  },
-  "services.envImportQuoteError": {
-    message: "{line} 行目で開いた引用符が閉じられていません。",
-    description: "Dotenv import error: a quoted value never closes (w4/159)",
-  },
-  "services.envImportTrailingError": {
-    message: "{line} 行目の閉じ引用符の後にテキストがあります。",
-    description:
-      "Dotenv import error: text after a quoted value's closing quote (w4/159)",
-  },
   "services.envImportReading": {
     message: "ファイルを読み込み中…",
     description:
@@ -6370,6 +6378,11 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.envImportFileError": {
     message: "1 MiB 以下の読み取り可能なテキストファイルを選択してください。",
     description: "Dotenv file read or size error",
+  },
+  "services.envImportInvalid": {
+    message: "無効な .env ファイルです",
+    description:
+      "Dotenv import error: no line of the text is an assignment, in Render's words (w4/m739)",
   },
   "services.secretFileUpload": {
     message: "ファイルをアップロード",

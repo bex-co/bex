@@ -124,9 +124,9 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     description: "Initial service links empty state for the picked scope",
   },
   "envGroups.invalidInitialContents": {
-    message:
-      "그룹을 생성하기 전에 올바르지 않은 변수 키 또는 파일 이름을 수정하세요.",
-    description: "Invalid initial env-group contents message",
+    message: "그룹을 생성하기 전에 위에 표시된 변수와 파일을 수정하세요.",
+    description:
+      "Invalid initial env-group contents message: a row above shows what is wrong",
   },
   "envGroups.nameLabel": {
     message: "그룹 이름",

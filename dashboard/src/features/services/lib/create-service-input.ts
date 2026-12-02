@@ -17,11 +17,12 @@ import {
   diskSizeError,
 } from "@/features/services/lib/disk";
 import {
-  VALID_ENV_KEY,
   duplicateNames,
-  envValueRuleError,
+  envValueError,
+  isValidEnvKey,
   isValidSecretFileName,
   secretFilesOverLimit,
+  type EnvValueError,
 } from "@/features/services/lib/environment-draft";
 import type { ServiceType } from "@/features/services/lib/create-context";
 import {
@@ -293,7 +294,7 @@ export interface CreateFormErrors {
   /** An invalid Build Filter pattern in either list holds Submit. */
   buildFilter: boolean;
   /** The row index of an environment variable whose value the server refuses. */
-  envValues: Record<number, "nul" | "tooLarge" | "portInvalid">;
+  envValues: Record<number, EnvValueError>;
   /** The secret files break the Environment editor's quota (w4/658). */
   secretFilesLimit: boolean;
 }
@@ -339,7 +340,7 @@ export function createFormErrors(form: NewServiceForm): CreateFormErrors {
   }
   form.envVars.forEach((row, index) => {
     if (row.key === "") return; // the blank "add" placeholder never ships
-    const rule = envValueRuleError(row.key, row.value);
+    const rule = envValueError(row.key, row.value);
     if (rule) errors.envValues[index] = rule;
   });
   return errors;
@@ -410,9 +411,7 @@ export function isSubmittable(form: NewServiceForm): boolean {
     !fieldErrors.publishPath &&
     !fieldErrors.buildFilter &&
     !fieldErrors.secretFilesLimit &&
-    submittableEnvVars(form.envVars).every((row) =>
-      VALID_ENV_KEY.test(row.key),
-    ) &&
+    submittableEnvVars(form.envVars).every((row) => isValidEnvKey(row.key)) &&
     duplicateNames(form.envVars.map((row) => row.key)).size === 0 &&
     !secretFilesInvalid(form) &&
     // A port the backend would refuse never leaves the browser: the form blocks

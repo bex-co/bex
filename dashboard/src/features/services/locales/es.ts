@@ -1051,6 +1051,17 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Environment add-variable validation message for an invalid key",
   },
+  "services.envKeyRule": {
+    message:
+      "Las claves de las variables de entorno solo pueden contener letras, dígitos, '_', '-' o '.', y no pueden empezar por un dígito.",
+    description:
+      "Environment add-variable validation message: Render's key rule (no leading digit), in Render's words (w4/m739)",
+  },
+  "services.envKeySingle": {
+    message: "La clave no puede ser un solo guion bajo ni un solo punto.",
+    description:
+      "Environment add-variable validation message: a key that is a lone _ or . (Render's rule, w4/m739)",
+  },
   "services.envDeleteConfirmTitle": {
     message: "¿Quitar {key}?",
     description: "Environment delete-confirmation dialog title",
@@ -1168,11 +1179,11 @@ const esServices: Record<string, TranslationEntry> = {
       "Usa hasta 253 letras, dígitos, puntos, guiones y guiones bajos; no “.” ni “..”.",
     description: "Secret-files add-file validation message for an invalid name",
   },
-  "services.secretFileNameHint": {
+  "services.secretFileNameRule": {
     message:
-      "Usa hasta 253 letras, dígitos, puntos, guiones y guiones bajos; no “.” ni “..”.",
+      "Los nombres de archivo solo pueden contener letras, dígitos, '_', '-' o '.', y deben empezar por una letra o '.'.",
     description:
-      "Neutral file-name rule under a new secret-file row before the user types or blurs — same rule as secretFileInvalidName but helper styling, not an error",
+      "Secret-file name rule (starts with a letter or .), in Render's words: the validation message, and the neutral hint under a new row before the user types (w4/m739)",
   },
   "services.secretFileDeleteConfirmTitle": {
     message: "¿Quitar {name}?",
@@ -4241,59 +4252,80 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.imageCheckHelper": {
     message: "Despliega una imagen desde un registro de Docker",
-    description: "Helper line under the Image URL field of the create form's Existing Image tab (Render's 'Deploy an image from a Docker registry', w1/m673)",
+    description:
+      "Helper line under the Image URL field of the create form's Existing Image tab (Render's 'Deploy an image from a Docker registry', w1/m673)",
   },
   "services.imageCheckChecking": {
     message: "Comprobando la imagen",
-    description: "Accessible name of the spinner at the end of the Image URL field while bex reads the image from its registry (w1/m673)",
+    description:
+      "Accessible name of the spinner at the end of the Image URL field while bex reads the image from its registry (w1/m673)",
   },
   "services.imageCheckDoesNotExist": {
-    message: "No se encontró ninguna imagen pública. Parece que estás usando una imagen privada: añade una credencial o revisa si la URL de la imagen tiene errores.",
-    description: "Under the Image URL field: the registry has no public image at this URL and no credential is chosen (Render's does_not_exist, w1/m673)",
+    message:
+      "No se encontró ninguna imagen pública. Parece que estás usando una imagen privada: añade una credencial o revisa si la URL de la imagen tiene errores.",
+    description:
+      "Under the Image URL field: the registry has no public image at this URL and no credential is chosen (Render's does_not_exist, w1/m673)",
   },
   "services.imageCheckDoesNotExistWithCredential": {
-    message: "La URL de la imagen y la credencial de registro indicadas no son válidas.",
-    description: "Under the Image URL field: with the chosen credential the registry still has no image at this URL (Render's does_not_exist with a credential, w1/m673)",
+    message:
+      "La URL de la imagen y la credencial de registro indicadas no son válidas.",
+    description:
+      "Under the Image URL field: with the chosen credential the registry still has no image at this URL (Render's does_not_exist with a credential, w1/m673)",
   },
   "services.imageCheckInvalidUrl": {
     message: "La URL de la imagen indicada no es válida.",
-    description: "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
+    description:
+      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
   },
   "services.imageCheckInvalidCredential": {
     message: "La credencial de registro indicada no es válida.",
-    description: "Under the Image URL field: the registry refused the chosen credential (Render's invalid_registry_credential, w1/m673)",
+    description:
+      "Under the Image URL field: the registry refused the chosen credential (Render's invalid_registry_credential, w1/m673)",
   },
   "services.imageCheckUnsupportedPlatform": {
-    message: "La URL indicada apunta a una imagen con una plataforma no válida. Las imágenes deben compilarse para la plataforma linux/amd64.",
-    description: "Under the Image URL field: the image is not built for linux/amd64 (Render's unsupported_platform; keep 'linux/amd64' as is, w1/m673)",
+    message:
+      "La URL indicada apunta a una imagen con una plataforma no válida. Las imágenes deben compilarse para la plataforma linux/amd64.",
+    description:
+      "Under the Image URL field: the image is not built for linux/amd64 (Render's unsupported_platform; keep 'linux/amd64' as is, w1/m673)",
   },
   "services.imageCheckTooLarge": {
-    message: "El tamaño comprimido de esta imagen de Docker supera el límite permitido.",
-    description: "Under the Image URL field: the image's compressed size is over the 10 GB limit (Render's image_too_large, w1/m673)",
+    message:
+      "El tamaño comprimido de esta imagen de Docker supera el límite permitido.",
+    description:
+      "Under the Image URL field: the image's compressed size is over the 10 GB limit (Render's image_too_large, w1/m673)",
   },
   "services.imageCheckError": {
     message: "Se produjo un error.",
-    description: "Under the Image URL field: the image check failed in a way none of the specific messages names (Render's 'An error occurred.', w1/m673)",
+    description:
+      "Under the Image URL field: the image check failed in a way none of the specific messages names (Render's 'An error occurred.', w1/m673)",
   },
   "services.imageCheckPublic": {
-    message: "Es una imagen pública a la que se puede acceder sin credenciales.",
-    description: "Settings > Update source, under the Image URL field: the image is public and deployable with no credential (w1/m673)",
+    message:
+      "Es una imagen pública a la que se puede acceder sin credenciales.",
+    description:
+      "Settings > Update source, under the Image URL field: the image is public and deployable with no credential (w1/m673)",
   },
   "services.imageCheckAuthorized": {
-    message: "Pudimos autorizar el acceso a esta imagen con la credencial seleccionada.",
-    description: "Settings > Update source, under the Image URL field: the chosen credential can pull the image (w1/m673)",
+    message:
+      "Pudimos autorizar el acceso a esta imagen con la credencial seleccionada.",
+    description:
+      "Settings > Update source, under the Image URL field: the chosen credential can pull the image (w1/m673)",
   },
   "services.createBlockedImageChecking": {
     message: "Comprobando la imagen…",
-    description: "Create-wizard action bar: why Deploy is held while bex checks the image against its registry (w1/m673)",
+    description:
+      "Create-wizard action bar: why Deploy is held while bex checks the image against its registry (w1/m673)",
   },
   "services.createBlockedImage": {
-    message: "Esta imagen no se puede desplegar. Revisa la URL de la imagen y la credencial.",
-    description: "Create-wizard action bar: why Deploy is held after the image check failed (w1/m673)",
+    message:
+      "Esta imagen no se puede desplegar. Revisa la URL de la imagen y la credencial.",
+    description:
+      "Create-wizard action bar: why Deploy is held after the image check failed (w1/m673)",
   },
   "services.sourceCheckingImage": {
     message: "Comprobando la imagen…",
-    description: "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
+    description:
+      "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
   },
   "services.createFieldPort": {
     message: "Puerto",
@@ -4706,12 +4738,6 @@ const esServices: Record<string, TranslationEntry> = {
     message: "valor",
     description: "Placeholder for the env var value input in the create wizard",
   },
-  "services.createFieldEnvVarsKeyError": {
-    message:
-      "Usa hasta 253 letras, dígitos, puntos, guiones y guiones bajos; no '.' ni un nombre que empiece por '..'.",
-    description:
-      "Error shown when an env var key is invalid in the create wizard",
-  },
   "services.createFieldSecretFilesTitle": {
     message: "Archivos secretos",
     description: "Section heading for secret files in the create wizard",
@@ -4727,11 +4753,6 @@ const esServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesContentPlaceholder": {
     message: "Pega el contenido secreto",
     description: "Placeholder for secret file contents",
-  },
-  "services.createFieldSecretFilesNameError": {
-    message:
-      "Usa solo letras, dígitos, puntos, guiones y guiones bajos; no se permiten . ni ..",
-    description: "Invalid secret file name error",
   },
   "services.createFieldEnvironmentTitle": {
     message: "Proyecto y entorno",
@@ -6205,10 +6226,14 @@ const esServices: Record<string, TranslationEntry> = {
     description: "Draft validation for a new variable without a value",
   },
   "services.environmentValueNul": {
-    message:
-      "Un valor no puede contener un byte NUL, que el entorno de un proceso no admite. Usa un archivo secreto para contenido binario.",
+    message: "El valor no puede contener bytes nulos",
     description:
-      "Draft validation under an environment variable value with a NUL byte (w21/047)",
+      "Draft validation under an environment variable value with a NUL byte, in Render's words (w21/047, w4/m739)",
+  },
+  "services.environmentValueWhitespace": {
+    message: "El valor no puede contener solo espacios en blanco",
+    description:
+      "Draft validation under an environment variable value of only whitespace, in Render's words (w4/m739)",
   },
   "services.environmentValueTooLarge": {
     message:
@@ -6382,6 +6407,11 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Descargar .env",
     description: "Download the complete dotenv export",
   },
+  "services.envCreateEnvGroup": {
+    message: "Crear grupo de entorno",
+    description:
+      "Export menu item: open New Environment Group filled with this service's variables, as Render's does (w4/m739)",
+  },
   "services.envCopySuccess": {
     message: "Entorno copiado",
     description: "Toast after the complete dotenv export is copied",
@@ -6433,25 +6463,6 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Añadir variables",
     description: "Stage parsed dotenv variables",
   },
-  "services.envImportLineError": {
-    message: "La línea {line} no es una asignación KEY=value.",
-    description: "Line-numbered dotenv parse error",
-  },
-  "services.envImportKeyError": {
-    message:
-      "Línea {line}: el nombre debe tener hasta 253 letras, dígitos, puntos, guiones y guiones bajos.",
-    description:
-      "Dotenv import error: the variable name on a line is invalid (w4/159)",
-  },
-  "services.envImportQuoteError": {
-    message: "Las comillas abiertas en la línea {line} nunca se cierran.",
-    description: "Dotenv import error: a quoted value never closes (w4/159)",
-  },
-  "services.envImportTrailingError": {
-    message: "La línea {line} tiene texto después de las comillas de cierre.",
-    description:
-      "Dotenv import error: text after a quoted value's closing quote (w4/159)",
-  },
   "services.envImportReading": {
     message: "Leyendo archivo…",
     description:
@@ -6460,6 +6471,11 @@ const esServices: Record<string, TranslationEntry> = {
   "services.envImportFileError": {
     message: "Elige un archivo de texto legible de no más de 1 MiB.",
     description: "Dotenv file read or size error",
+  },
+  "services.envImportInvalid": {
+    message: "Archivo .env no válido",
+    description:
+      "Dotenv import error: no line of the text is an assignment, in Render's words (w4/m739)",
   },
   "services.secretFileUpload": {
     message: "Subir archivos",

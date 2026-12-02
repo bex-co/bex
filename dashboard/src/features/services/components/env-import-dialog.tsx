@@ -12,24 +12,10 @@ import { Button } from "@/common/components/ui/button";
 import { Textarea } from "@/common/components/ui/textarea";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
-  DotenvParseError,
   MAX_DOTENV_FILE_BYTES,
   parseDotenv,
   type DotenvEntry,
 } from "@/features/services/lib/dotenv-import";
-
-const PARSE_ERROR_MESSAGE: Record<
-  DotenvParseError["reason"],
-  | "services.envImportLineError"
-  | "services.envImportKeyError"
-  | "services.envImportQuoteError"
-  | "services.envImportTrailingError"
-> = {
-  assignment: "services.envImportLineError",
-  key: "services.envImportKeyError",
-  quote: "services.envImportQuoteError",
-  trailing: "services.envImportTrailingError",
-};
 
 export function EnvImportDialog({
   open,
@@ -68,11 +54,9 @@ function EnvImportForm({
   const { t } = useTranslations();
   const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
-  // A parse failure keeps its reason, so the message names what is wrong on
-  // that line instead of one catch-all (w4/159).
-  const [errorLine, setErrorLine] = useState<DotenvParseError | "file" | null>(
-    null,
-  );
+  // Render's parser skips a line it cannot read, so only text with no
+  // assignment at all is refused, with Render's "Invalid .env file" (w4/m739).
+  const [errorLine, setErrorLine] = useState<"parse" | "file" | null>(null);
   // The latest file choice or text edit owns the preview. File.text cannot be
   // aborted, so a read that completes after a newer choice or edit is ignored
   // rather than overwriting it (w4/m222).
@@ -88,11 +72,9 @@ function EnvImportForm({
     // The latest file choice owns what is imported: never commit the previous
     // preview while its replacement is being read, or after it failed.
     if (reading || errorLine === "file") return;
-    try {
-      onImport(parseDotenv(text));
-    } catch (error) {
-      setErrorLine(error instanceof DotenvParseError ? error : "file");
-    }
+    const entries = parseDotenv(text);
+    if (entries.length === 0) setErrorLine("parse");
+    else onImport(entries);
   }
 
   async function chooseFile(file: File | undefined) {
@@ -153,9 +135,7 @@ function EnvImportForm({
         <p className="text-destructive text-sm" role="alert">
           {errorLine === "file"
             ? t("services.envImportFileError")
-            : t(PARSE_ERROR_MESSAGE[errorLine.reason], {
-                line: errorLine.line,
-              })}
+            : t("services.envImportInvalid")}
         </p>
       ) : null}
       <input

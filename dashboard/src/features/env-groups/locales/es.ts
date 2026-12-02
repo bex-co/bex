@@ -128,8 +128,9 @@ const esEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.invalidInitialContents": {
     message:
-      "Corrige las claves de variable o los nombres de archivo no válidos antes de crear el grupo.",
-    description: "Invalid initial env-group contents message",
+      "Corrige las variables y los archivos marcados arriba antes de crear el grupo.",
+    description:
+      "Invalid initial env-group contents message: a row above shows what is wrong",
   },
   "envGroups.nameLabel": {
     message: "Nombre del grupo",

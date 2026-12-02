@@ -127,8 +127,9 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.invalidInitialContents": {
     message:
-      "Исправьте недопустимые ключи переменных или имена файлов, прежде чем создавать группу.",
-    description: "Invalid initial env-group contents message",
+      "Исправьте отмеченные выше переменные и файлы, прежде чем создавать группу.",
+    description:
+      "Invalid initial env-group contents message: a row above shows what is wrong",
   },
   "envGroups.nameLabel": {
     message: "Название группы",

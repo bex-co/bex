@@ -7,6 +7,51 @@
 export const VALID_ENV_KEY = /^(?!\.\.)(?!\.$)[-._a-zA-Z0-9]{1,253}$/;
 
 const VALID_SECRET_FILE_NAME = /^[-._a-zA-Z0-9]{1,253}$/;
+
+// Render's editor holds names to its own rules on top (the yup schema in its
+// dashboard chunk `VariablesActionButtons-*.js`, read 2026-12-01; quoted in
+// docs/render-artifacts/service-environment-page.md): a key does not start
+// with a digit and is not a lone "_" or "."; a secret file name starts with a
+// letter or ".". A name that passes them must still be a Kubernetes Secret
+// key, or bex-api would refuse it (w4/m739).
+const RENDER_ENV_KEY = /^[-._a-zA-Z][-._a-zA-Z0-9]*$/;
+const RENDER_SECRET_FILE_NAME = /^[.a-zA-Z][-._a-zA-Z0-9]*$/;
+
+/**
+ * Why a name is refused: Render's character rule (`invalid`), a lone "_" or
+ * "." as a key (`single`), or only the platform's bounds of 253 characters,
+ * never "." and never starting with ".." (`platform`). Each has its own
+ * message. Callers pass the name as it will be sent.
+ */
+export type NameRuleError = "invalid" | "single" | "platform";
+
+export function envKeyRuleError(key: string): NameRuleError | null {
+  if (!RENDER_ENV_KEY.test(key)) return "invalid";
+  if (key === "_" || key === ".") return "single";
+  return VALID_ENV_KEY.test(key) ? null : "platform";
+}
+
+export function isValidEnvKey(key: string): boolean {
+  return envKeyRuleError(key) === null;
+}
+
+export function secretFileNameRuleError(
+  name: string,
+): Exclude<NameRuleError, "single"> | null {
+  if (!RENDER_SECRET_FILE_NAME.test(name)) return "invalid";
+  return isPlatformSecretFileName(name) ? null : "platform";
+}
+
+export function isValidSecretFileName(name: string): boolean {
+  return secretFileNameRuleError(name) === null;
+}
+
+/** The Kubernetes Secret-key rule alone, which bex-api applies to a file name. */
+export function isPlatformSecretFileName(name: string): boolean {
+  return (
+    VALID_SECRET_FILE_NAME.test(name) && name !== "." && !name.startsWith("..")
+  );
+}
 /**
  * bex-api's per-service (and per-environment-group) quotas
  * (`lego/backend/internal/secrets/service.go`, ADR066 #6): 500 entries in
@@ -97,15 +142,12 @@ export interface EnvironmentPatchInput {
 export interface DraftValidation {
   env: Record<
     string,
-    | "invalid"
-    | "duplicate"
-    | "value"
-    | "limit"
-    | "nul"
-    | "tooLarge"
-    | "portInvalid"
+    NameRuleError | "duplicate" | "value" | "limit" | EnvValueError
   >;
-  files: Record<string, "invalid" | "duplicate" | "content" | "limit">;
+  files: Record<
+    string,
+    Exclude<NameRuleError, "single"> | "duplicate" | "content" | "limit"
+  >;
 }
 
 /**
@@ -223,20 +265,24 @@ export function duplicateNames(names: readonly string[]): Set<string> {
   return duplicates;
 }
 
+// Every live row's name is checked, a saved one too, as Render's form checks
+// every row; a read-only row has no name field to fix, so it is left alone.
 function validateRows<
   R extends { id: string; deleted: boolean },
+  N extends string,
   E extends string,
 >(
   rows: readonly R[],
   lens: RowLens<R>,
-  isValidName: (name: string) => boolean,
+  nameError: (name: string) => N | null,
   missingValue: E,
-): Record<string, E | "invalid" | "duplicate"> {
-  const errors: Record<string, E | "invalid" | "duplicate"> = {};
+): Record<string, N | E | "duplicate"> {
+  const errors: Record<string, N | E | "duplicate"> = {};
   const seen = new Map<string, string>();
   for (const row of rows.filter((row) => !row.deleted)) {
     const name = lens.name(row).trim();
-    if (!isValidName(name)) errors[row.id] = "invalid";
+    const problem = lens.readOnly(row) ? null : nameError(name);
+    if (problem) errors[row.id] = problem;
     const prior = seen.get(name);
     if (prior) {
       errors[prior] = "duplicate";
@@ -356,17 +402,33 @@ export function isValidPortValue(value: string): boolean {
   );
 }
 
+/** Why a value is refused; each has its own message. */
+export type EnvValueError = "whitespace" | "nul" | "tooLarge" | "portInvalid";
+
+/**
+ * The rules a value the editor supplies is held to: Render's editor refuses a
+ * value of only whitespace (an empty one is fine), then bex-api's own rules
+ * (`envValueRuleError`). The Edit editors and the create forms share it.
+ */
+export function envValueError(
+  key: string,
+  value: string,
+): EnvValueError | null {
+  if (value !== "" && value.trim() === "") return "whitespace";
+  return envValueRuleError(key, value);
+}
+
 /**
  * The value rules bex-api applies to an environment variable a save or a create
  * newly supplies (core.CheckEnvValue): no NUL byte, one KEY=value entry within
  * the process limit, and a PORT the operator will serve on, in that order, as
- * the server checks them. The Edit editors and the create forms share it
- * (w21/047, w21/050).
+ * the server checks them. Render's editor refuses a NUL byte too. The shared
+ * validation corpus pins these to the server's answers (w21/047, w21/050).
  */
 export function envValueRuleError(
   rawKey: string,
   value: string,
-): "nul" | "tooLarge" | "portInvalid" | null {
+): Exclude<EnvValueError, "whitespace"> | null {
   const key = rawKey.trim();
   if (value.includes("\0")) return "nul";
   if (
@@ -384,14 +446,12 @@ export function envValueRuleError(
  * or did not change, is not supplied by the save, so it is not checked (a legacy
  * stored value stays replaceable and deletable).
  */
-function valueRuleError(
-  row: EnvDraftRow,
-): "nul" | "tooLarge" | "portInvalid" | null {
+function valueRuleError(row: EnvDraftRow): EnvValueError | null {
   const value = row.value;
   if (value == null || (row.originalKey != null && !row.valueChanged)) {
     return null;
   }
-  return envValueRuleError(row.key, value);
+  return envValueError(row.key, value);
 }
 
 export function validateEnvironmentDraft(
@@ -400,23 +460,22 @@ export function validateEnvironmentDraft(
   const env: DraftValidation["env"] = validateRows(
     draft.envVars,
     ENV_LENS,
-    (key) => VALID_ENV_KEY.test(key),
+    envKeyRuleError,
     "value",
   );
   const files: DraftValidation["files"] = validateRows(
     draft.secretFiles,
     FILE_LENS,
-    isValidSecretFileName,
+    secretFileNameRuleError,
     "content",
   );
-  // A specific value rule beats the generic missing-value and limit marks, but
-  // never a bad or duplicate key, which is the row's first problem.
+  // A value rule beats the limit mark (set below), but never a bad or
+  // duplicate key, which is the row's first problem. A row missing its value
+  // has none to break a rule.
   for (const row of draft.envVars) {
-    if (row.deleted || row.readOnly) continue;
+    if (row.deleted || row.readOnly || env[row.id]) continue;
     const rule = valueRuleError(row);
-    if (rule && env[row.id] !== "invalid" && env[row.id] !== "duplicate") {
-      env[row.id] = rule;
-    }
+    if (rule) env[row.id] = rule;
   }
   flagOverLimit(draft.envVars, ENV_LENS, ENV_QUOTA, env);
   flagOverLimit(draft.secretFiles, FILE_LENS, FILES_QUOTA, files);
@@ -608,10 +667,4 @@ export function admitUploadedFiles(
       : state.draft,
     uploadSkipped: [...skipped, ...duplicates],
   };
-}
-
-export function isValidSecretFileName(name: string): boolean {
-  return (
-    VALID_SECRET_FILE_NAME.test(name) && name !== "." && !name.startsWith("..")
-  );
 }

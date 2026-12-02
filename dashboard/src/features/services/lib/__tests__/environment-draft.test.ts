@@ -12,7 +12,10 @@ import {
   reidentifyDraft,
   validateEnvironmentDraft,
   VALID_ENV_KEY,
-  isValidSecretFileName,
+  envKeyRuleError,
+  envValueError,
+  isPlatformSecretFileName,
+  secretFileNameRuleError,
   type EnvironmentDraft,
 } from "../environment-draft";
 import { readRepoVectors, repeated } from "@/test/repo-vectors";
@@ -500,7 +503,8 @@ describe("reidentifyDraft", () => {
 // The one table of environment variable and secret-file names. bex-api's
 // ValidEnvKey and ValidSecretFileName are tested against the same file
 // (lego/backend/internal/core/environmentpatch_test.go), and its answers, which
-// are Kubernetes' own Secret-key rule, are the source of truth (w5/m118).
+// are Kubernetes' own Secret-key rule, are the source of truth (w5/m118) for
+// the platform's bounds. Render's editor rules sit on top (w4/m739).
 const CONFIG_KEY_VECTORS = readRepoVectors<{
   key: string;
   repeat?: number;
@@ -515,7 +519,94 @@ describe("the shared config-key vectors", () => {
     ),
   )("%j is an env key: %s, a secret file name: %s", (key, envVar, file) => {
     expect(VALID_ENV_KEY.test(key)).toBe(envVar);
-    expect(isValidSecretFileName(key)).toBe(file);
+    expect(isPlatformSecretFileName(key)).toBe(file);
+    // A name the platform refuses is refused by the editors too.
+    if (!envVar) expect(envKeyRuleError(key)).not.toBeNull();
+    if (!file) expect(secretFileNameRuleError(key)).not.toBeNull();
+  });
+});
+
+// Render's editor rules, from the yup schema in its chunk
+// `VariablesActionButtons-*.js` (2026-12-01, w4/m739).
+describe("Render's name and value rules", () => {
+  it.each([
+    ["1FOO", "invalid"],
+    ["9", "invalid"],
+    ["BAD KEY", "invalid"],
+    ["KEY$", "invalid"],
+    ["", "invalid"],
+    ["_", "single"],
+    [".", "single"],
+    ["..hidden", "platform"],
+    ["K".repeat(254), "platform"],
+    ["FOO", null],
+    ["_private", null],
+    ["-dash", null],
+    ["app.config.key", null],
+    ["__", null],
+    ["K".repeat(253), null],
+  ] as const)("the key %j is %s", (key, expected) => {
+    expect(envKeyRuleError(key)).toBe(expected);
+  });
+
+  it.each([
+    ["1.txt", "invalid"],
+    ["_x", "invalid"],
+    ["-x", "invalid"],
+    ["bad name", "invalid"],
+    [".", "platform"],
+    ["..x", "platform"],
+    ["f".repeat(254), "platform"],
+    ["cert.pem", null],
+    [".env", null],
+    ["Config-1_2", null],
+  ] as const)("the file name %j is %s", (name, expected) => {
+    expect(secretFileNameRuleError(name)).toBe(expected);
+  });
+
+  it.each([
+    [" ", "whitespace"],
+    ["   \t\n", "whitespace"],
+    ["", null],
+    [" x ", null],
+    ["a\u0000b", "nul"],
+  ] as const)("the value %j is %s", (value, expected) => {
+    expect(envValueError("FOO", value)).toBe(expected);
+  });
+
+  it("blocks Save on each rule with its own mark, and saves dotted keys", () => {
+    const draft = createEnvironmentDraft([], []);
+    addVar(draft, "1FOO", "x");
+    addVar(draft, "_", "x");
+    addVar(draft, "SPACES", "   ");
+    addVar(draft, "app.config", "x");
+    addFile(draft, "1.txt", "x");
+    const validation = validateEnvironmentDraft(draft);
+    expect(validation.env).toEqual({
+      "new:1FOO": "invalid",
+      "new:_": "single",
+      "new:SPACES": "whitespace",
+    });
+    expect(validation.files).toEqual({ "new:1.txt": "invalid" });
+    expect(isDraftValid(validation)).toBe(false);
+  });
+
+  it("checks a saved row's key too, as Render's form checks every row", () => {
+    const draft = createEnvironmentDraft(["1FOO", "OK"], []);
+    expect(validateEnvironmentDraft(draft).env).toEqual({
+      "env:1FOO": "invalid",
+    });
+    // Deleting it, or renaming it, clears the mark.
+    draft.envVars[0].deleted = true;
+    expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
+    draft.envVars[0].deleted = false;
+    draft.envVars[0].key = "FOO_1";
+    expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
+  });
+
+  it("leaves a read-only row's key alone: it has no field to fix", () => {
+    const draft = createEnvironmentDraft(["1FOO"], [], new Set(["1FOO"]));
+    expect(validateEnvironmentDraft(draft).env).toEqual({});
   });
 });
 

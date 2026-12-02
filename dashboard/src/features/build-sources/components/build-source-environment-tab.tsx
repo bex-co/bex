@@ -113,6 +113,8 @@ function GitBuildSourceEnvironment({
         headingLevel="h3"
         resourceId={buildSourceId}
         saveOnly
+        // Render's build source Export menu offers it too (w4/m739).
+        offerCreateEnvGroup
         copy={{
           envDescription: t("buildSources.envVarsDescription"),
           // Render's card for a build source: "during builds" (w4/m738).
@@ -192,8 +194,7 @@ function BuildSourceEnvGroupsPanel({
     [groups],
   );
   const linkedGroups = useMemo(
-    () =>
-      workspaceGroups.filter((g) => g.serviceLinks.includes(buildSourceId)),
+    () => workspaceGroups.filter((g) => g.serviceLinks.includes(buildSourceId)),
     [workspaceGroups, buildSourceId],
   );
   const availableGroups = useMemo(

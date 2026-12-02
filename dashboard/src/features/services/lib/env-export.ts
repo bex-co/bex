@@ -1,31 +1,52 @@
 import { downloadTextFile } from "@/common/lib/download-file";
 
+const KEY_ORDER = new Intl.Collator(undefined, { numeric: true });
+
 /**
- * Serializes a complete service environment as a deterministic dotenv file.
- * Keys sort by code point and every value is JSON-quoted, so whitespace,
- * newlines, quotes, and empty strings remain unambiguous. Callers must supply
- * freshly revealed values for every listed key; this formatter has no masked
- * placeholder or partial-export mode.
+ * Formats a complete environment as Render's Export menu does: the variables
+ * sorted by key with its comparator (an `Intl.Collator` with numeric ordering,
+ * so `KEY_2` sorts before `KEY_10`), one `KEY=value` line each, written by
+ * Render's formatter (`k` in its dashboard chunk `evcommon-*.js`, read
+ * 2026-12-01). There is no trailing newline: Copy env vars copies exactly
+ * this, and Download .env saves it with one.
  *
- * ## Escape contract (the inverse of `parseDotenv`)
+ * A value is bare unless it holds whitespace, a line break or one of
+ * `# " ' ` = \`. Then it is double-quoted as is when it holds no `"` or `\`,
+ * single-quoted when it holds no `'`, backtick-quoted when it holds no
+ * backtick, and otherwise double-quoted with `\` and `"` escaped; a value
+ * holding a carriage return is always double-quoted with `\`, `"` and the
+ * return escaped. An empty value is `KEY=`. `parseDotenv` reads every such
+ * line back to the same value, with one exception Render's own pair shares: a
+ * value ending in a backslash, when the next value quoted the same way opens
+ * with a line break (`__tests__/env-round-trip.test.ts`).
  *
- * `JSON.stringify` is the serializer, so a value leaves as a double-quoted JSON
- * string: `\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t` and `\uXXXX` for every other
- * control character and for lone surrogates. `dotenv-import.ts` decodes exactly
- * that set, which makes Export and Import inverses —
- * `parseDotenv(formatEnvExport(x))` equals `x` for any string, pinned by
- * `__tests__/env-round-trip.test.ts`. Change one side and you must change the
- * other. (U+2028/U+2029 are emitted raw, which is safe here: they are not
- * `\n`, so the importer's line split leaves them inside their value.)
+ * Callers must supply freshly revealed values for every listed key; this
+ * formatter has no masked placeholder or partial-export mode.
  */
 export function formatEnvExport(
   entries: ReadonlyArray<{ key: string; value: string }>,
 ): string {
   return [...entries]
-    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-    .map(({ key, value }) => `${key}=${JSON.stringify(value)}`)
-    .join("\n")
-    .concat(entries.length > 0 ? "\n" : "");
+    .sort((a, b) => KEY_ORDER.compare(a.key, b.key))
+    .filter(({ key }) => key !== "")
+    .map(({ key, value }) => `${key}=${formatValue(value)}`)
+    .join("\n");
+}
+
+function formatValue(value: string): string {
+  if (value === "") return "";
+  if (!/\s|[#"'`=\\]/.test(value)) return value;
+  if (value.includes("\r")) {
+    return `"${escapeDoubleQuoted(value).replace(/\r/g, "\\r")}"`;
+  }
+  if (!value.includes('"') && !value.includes("\\")) return `"${value}"`;
+  if (!value.includes("'")) return `'${value}'`;
+  if (!value.includes("`")) return `\`${value}\``;
+  return `"${escapeDoubleQuoted(value)}"`;
+}
+
+function escapeDoubleQuoted(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
 export function downloadEnvFile(filename: string, contents: string): void {

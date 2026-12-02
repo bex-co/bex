@@ -7,14 +7,19 @@ import { AutoTextarea } from "@/common/components/ui/auto-textarea";
 import { CreateSection } from "@/common/components/create-form";
 import { EnvImportDialog } from "@/features/services/components/env-import-dialog";
 import {
+  takeDotenvPaste,
   upsertDotenvEntries,
   type DotenvEntry,
 } from "@/features/services/lib/dotenv-import";
 import {
   duplicateNames,
-  envValueRuleError,
-  VALID_ENV_KEY,
+  envKeyRuleError,
+  envValueError,
 } from "@/features/services/lib/environment-draft";
+import {
+  ENV_KEY_MESSAGES,
+  ENV_VALUE_MESSAGES,
+} from "@/features/services/lib/environment-rule-messages";
 import { generateEnvValue } from "@/features/services/lib/generate-env-value";
 import { removeRow, updateRow } from "@/features/services/lib/row-editor";
 import type { EnvVarEntry } from "@/features/services/hooks/use-create-service";
@@ -25,7 +30,8 @@ const EMPTY_ROW: EnvVarEntry = { key: "", value: "" };
  * Inline key-value editor for create-time env vars (Render parity, w5/m19):
  * Render's Environment Variables card, which opens on one empty KEY / VALUE
  * row and adds rows or a pasted `.env` below it. The empty row is drawn, not
- * stored, so an untouched card submits nothing.
+ * stored, so an untouched card submits nothing. A `.env` pasted into a Key
+ * field becomes its variables' rows in place of that row, as on Render.
  */
 export function CreateEnvVarEditor({
   rows,
@@ -49,10 +55,10 @@ export function CreateEnvVarEditor({
     onChange(updateRow(shown, i, patch));
   }
 
-  function importEntries(entries: DotenvEntry[]) {
+  function importEntries(entries: DotenvEntry[], source = rows) {
     onChange(
       upsertDotenvEntries(
-        rows.filter((row) => row.key !== "" || row.value !== ""),
+        source.filter((row) => row.key !== "" || row.value !== ""),
         entries,
         (row) => row.key,
         (row, entry) => ({ ...row, value: entry.value }),
@@ -79,15 +85,13 @@ export function CreateEnvVarEditor({
         <span className="hidden @2xl:block" />
         <span className="hidden @2xl:block" />
         {shown.map((row, i) => {
-          const keySyntaxInvalid =
-            row.key !== "" && !VALID_ENV_KEY.test(row.key);
+          const keyRule = row.key === "" ? null : envKeyRuleError(row.key);
           const keyDuplicate = duplicates.has(row.key.trim());
-          const keyInvalid = keySyntaxInvalid || keyDuplicate;
-          // The value rules bex-api refuses at create (a bad PORT, an entry
-          // over the process limit, a NUL) mark the value, as in the Edit
-          // editor (w21/050).
+          const keyInvalid = keyRule !== null || keyDuplicate;
+          // The value rules (only whitespace, a NUL, an entry over the process
+          // limit, a bad PORT) mark the value, as in the Edit editor (w21/050).
           const valueRule =
-            row.key === "" ? null : envValueRuleError(row.key, row.value);
+            row.key === "" ? null : envValueError(row.key, row.value);
           return (
             <div
               key={i}
@@ -97,6 +101,12 @@ export function CreateEnvVarEditor({
                 <Input
                   value={row.key}
                   onChange={(e) => patchRow(i, { key: e.target.value })}
+                  onPaste={(event) => {
+                    const entries = takeDotenvPaste(event);
+                    if (entries.length > 0) {
+                      importEntries(entries, removeRow(shown, i));
+                    }
+                  }}
                   placeholder={t("services.createFieldEnvVarsKeyPlaceholder")}
                   // Named by row so three rows don't read alike (w4/544).
                   aria-label={t("services.envRowKey", { n: String(i + 1) })}
@@ -153,11 +163,7 @@ export function CreateEnvVarEditor({
                   role="alert"
                   className="text-xs text-destructive @2xl:col-span-4"
                 >
-                  {valueRule === "nul"
-                    ? t("services.environmentValueNul")
-                    : valueRule === "tooLarge"
-                      ? t("services.environmentValueTooLarge")
-                      : t("services.environmentPortInvalid")}
+                  {t(ENV_VALUE_MESSAGES[valueRule])}
                 </p>
               )}
               {keyInvalid && (
@@ -166,8 +172,8 @@ export function CreateEnvVarEditor({
                   role="alert"
                   className="text-xs text-destructive @2xl:col-span-4"
                 >
-                  {keySyntaxInvalid
-                    ? t("services.createFieldEnvVarsKeyError")
+                  {keyRule
+                    ? t(ENV_KEY_MESSAGES[keyRule])
                     : t("services.environmentDuplicateKey")}
                 </p>
               )}

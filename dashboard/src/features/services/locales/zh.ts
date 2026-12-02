@@ -1015,6 +1015,16 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Environment add-variable validation message for an invalid key",
   },
+  "services.envKeyRule": {
+    message: "环境变量键只能包含字母、数字、“_”、“-”或“.”，且不能以数字开头。",
+    description:
+      "Environment add-variable validation message: Render's key rule (no leading digit), in Render's words (w4/m739)",
+  },
+  "services.envKeySingle": {
+    message: "键不能只是单个下划线或单个句点。",
+    description:
+      "Environment add-variable validation message: a key that is a lone _ or . (Render's rule, w4/m739)",
+  },
   "services.envDeleteConfirmTitle": {
     message: "删除 {key}？",
     description: "Environment delete-confirmation dialog title",
@@ -1129,11 +1139,10 @@ const zhServices: Record<string, TranslationEntry> = {
       "最多 253 个字符，只能使用字母、数字、点、短横线和下划线；不能为“.”或“..”。",
     description: "Secret-files add-file validation message for an invalid name",
   },
-  "services.secretFileNameHint": {
-    message:
-      "最多 253 个字符，只能使用字母、数字、点、短横线和下划线；不能为“.”或“..”。",
+  "services.secretFileNameRule": {
+    message: "文件名只能包含字母、数字、“_”、“-”或“.”，且必须以字母或“.”开头。",
     description:
-      "Neutral file-name rule under a new secret-file row before the user types or blurs — same rule as secretFileInvalidName but helper styling, not an error",
+      "Secret-file name rule (starts with a letter or .), in Render's words: the validation message, and the neutral hint under a new row before the user types (w4/m739)",
   },
   "services.secretFileDeleteConfirmTitle": {
     message: "删除 {name}？",
@@ -1793,8 +1802,7 @@ const zhServices: Record<string, TranslationEntry> = {
       "Service and cron job plan review: the button that applies a compute plan change (Render's copy, w3/132)",
   },
   "services.reviewPreDeployDisabled": {
-    message:
-      "改用免费计算套餐会停用服务的预部署命令（仅付费计算套餐可用）。",
+    message: "改用免费计算套餐会停用服务的预部署命令（仅付费计算套餐可用）。",
     description:
       "Service plan review: the warning shown when a paid service with a pre-deploy command moves to Free, which clears the command (Render's copy, its ServerUpdatePlan dialog, w4/762)",
   },
@@ -4073,59 +4081,75 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.imageCheckHelper": {
     message: "从 Docker 镜像仓库部署镜像",
-    description: "Helper line under the Image URL field of the create form's Existing Image tab (Render's 'Deploy an image from a Docker registry', w1/m673)",
+    description:
+      "Helper line under the Image URL field of the create form's Existing Image tab (Render's 'Deploy an image from a Docker registry', w1/m673)",
   },
   "services.imageCheckChecking": {
     message: "正在检查镜像",
-    description: "Accessible name of the spinner at the end of the Image URL field while bex reads the image from its registry (w1/m673)",
+    description:
+      "Accessible name of the spinner at the end of the Image URL field while bex reads the image from its registry (w1/m673)",
   },
   "services.imageCheckDoesNotExist": {
-    message: "未找到公开镜像。你可能在使用私有镜像，请添加凭据，或检查镜像 URL 是否有误。",
-    description: "Under the Image URL field: the registry has no public image at this URL and no credential is chosen (Render's does_not_exist, w1/m673)",
+    message:
+      "未找到公开镜像。你可能在使用私有镜像，请添加凭据，或检查镜像 URL 是否有误。",
+    description:
+      "Under the Image URL field: the registry has no public image at this URL and no credential is chosen (Render's does_not_exist, w1/m673)",
   },
   "services.imageCheckDoesNotExistWithCredential": {
     message: "提供的镜像 URL 和镜像仓库凭据无效。",
-    description: "Under the Image URL field: with the chosen credential the registry still has no image at this URL (Render's does_not_exist with a credential, w1/m673)",
+    description:
+      "Under the Image URL field: with the chosen credential the registry still has no image at this URL (Render's does_not_exist with a credential, w1/m673)",
   },
   "services.imageCheckInvalidUrl": {
     message: "提供的镜像 URL 无效。",
-    description: "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
+    description:
+      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
   },
   "services.imageCheckInvalidCredential": {
     message: "提供的镜像仓库凭据无效。",
-    description: "Under the Image URL field: the registry refused the chosen credential (Render's invalid_registry_credential, w1/m673)",
+    description:
+      "Under the Image URL field: the registry refused the chosen credential (Render's invalid_registry_credential, w1/m673)",
   },
   "services.imageCheckUnsupportedPlatform": {
-    message: "提供的镜像 URL 指向的镜像平台无效。镜像必须为 linux/amd64 平台构建。",
-    description: "Under the Image URL field: the image is not built for linux/amd64 (Render's unsupported_platform; keep 'linux/amd64' as is, w1/m673)",
+    message:
+      "提供的镜像 URL 指向的镜像平台无效。镜像必须为 linux/amd64 平台构建。",
+    description:
+      "Under the Image URL field: the image is not built for linux/amd64 (Render's unsupported_platform; keep 'linux/amd64' as is, w1/m673)",
   },
   "services.imageCheckTooLarge": {
     message: "此 Docker 镜像的压缩大小超过了允许的上限。",
-    description: "Under the Image URL field: the image's compressed size is over the 10 GB limit (Render's image_too_large, w1/m673)",
+    description:
+      "Under the Image URL field: the image's compressed size is over the 10 GB limit (Render's image_too_large, w1/m673)",
   },
   "services.imageCheckError": {
     message: "发生错误。",
-    description: "Under the Image URL field: the image check failed in a way none of the specific messages names (Render's 'An error occurred.', w1/m673)",
+    description:
+      "Under the Image URL field: the image check failed in a way none of the specific messages names (Render's 'An error occurred.', w1/m673)",
   },
   "services.imageCheckPublic": {
     message: "这是无需凭据即可访问的公开镜像。",
-    description: "Settings > Update source, under the Image URL field: the image is public and deployable with no credential (w1/m673)",
+    description:
+      "Settings > Update source, under the Image URL field: the image is public and deployable with no credential (w1/m673)",
   },
   "services.imageCheckAuthorized": {
     message: "已通过所选凭据获得此镜像的访问授权。",
-    description: "Settings > Update source, under the Image URL field: the chosen credential can pull the image (w1/m673)",
+    description:
+      "Settings > Update source, under the Image URL field: the chosen credential can pull the image (w1/m673)",
   },
   "services.createBlockedImageChecking": {
     message: "正在检查镜像…",
-    description: "Create-wizard action bar: why Deploy is held while bex checks the image against its registry (w1/m673)",
+    description:
+      "Create-wizard action bar: why Deploy is held while bex checks the image against its registry (w1/m673)",
   },
   "services.createBlockedImage": {
     message: "无法部署此镜像。请检查镜像 URL 和凭据。",
-    description: "Create-wizard action bar: why Deploy is held after the image check failed (w1/m673)",
+    description:
+      "Create-wizard action bar: why Deploy is held after the image check failed (w1/m673)",
   },
   "services.sourceCheckingImage": {
     message: "正在检查镜像…",
-    description: "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
+    description:
+      "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
   },
   "services.createFieldPort": {
     message: "端口",
@@ -4518,12 +4542,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "值",
     description: "Placeholder for the env var value input in the create wizard",
   },
-  "services.createFieldEnvVarsKeyError": {
-    message:
-      "最多 253 个字符，只能使用字母、数字、点、短横线和下划线；不能为“.”或以“..”开头。",
-    description:
-      "Error shown when an env var key is invalid in the create wizard",
-  },
   "services.createFieldSecretFilesTitle": {
     message: "机密文件",
     description: "Section heading for secret files in the create wizard",
@@ -4539,10 +4557,6 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesContentPlaceholder": {
     message: "粘贴机密内容",
     description: "Placeholder for secret file contents",
-  },
-  "services.createFieldSecretFilesNameError": {
-    message: "只能使用字母、数字、点、短横线和下划线；不能使用 . 或 ..。",
-    description: "Invalid secret file name error",
   },
   "services.createFieldEnvironmentTitle": {
     message: "项目和环境",
@@ -5968,10 +5982,14 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Draft validation for a new variable without a value",
   },
   "services.environmentValueNul": {
-    message:
-      "值不能包含 NUL 字节，进程环境无法携带它。二进制内容请使用机密文件。",
+    message: "值不能包含 NUL 字节",
     description:
-      "Draft validation under an environment variable value with a NUL byte (w21/047)",
+      "Draft validation under an environment variable value with a NUL byte, in Render's words (w21/047, w4/m739)",
+  },
+  "services.environmentValueWhitespace": {
+    message: "值不能只包含空白字符",
+    description:
+      "Draft validation under an environment variable value of only whitespace, in Render's words (w4/m739)",
   },
   "services.environmentValueTooLarge": {
     message:
@@ -6120,6 +6138,11 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "下载 .env",
     description: "Download the complete dotenv export",
   },
+  "services.envCreateEnvGroup": {
+    message: "创建环境组",
+    description:
+      "Export menu item: open New Environment Group filled with this service's variables, as Render's does (w4/m739)",
+  },
   "services.envCopySuccess": {
     message: "环境已复制",
     description: "Toast after the complete dotenv export is copied",
@@ -6171,25 +6194,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "添加变量",
     description: "Stage parsed dotenv variables",
   },
-  "services.envImportLineError": {
-    message: "第 {line} 行不是 KEY=value 形式的赋值。",
-    description: "Line-numbered dotenv parse error",
-  },
-  "services.envImportKeyError": {
-    message:
-      "第 {line} 行：变量名最多 253 个字符，只能使用字母、数字、点、短横线和下划线。",
-    description:
-      "Dotenv import error: the variable name on a line is invalid (w4/159)",
-  },
-  "services.envImportQuoteError": {
-    message: "第 {line} 行开始的引号没有闭合。",
-    description: "Dotenv import error: a quoted value never closes (w4/159)",
-  },
-  "services.envImportTrailingError": {
-    message: "第 {line} 行的闭合引号后还有多余文本。",
-    description:
-      "Dotenv import error: text after a quoted value's closing quote (w4/159)",
-  },
   "services.envImportReading": {
     message: "正在读取文件…",
     description:
@@ -6198,6 +6202,11 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.envImportFileError": {
     message: "请选择不超过 1 MiB 的可读文本文件。",
     description: "Dotenv file read or size error",
+  },
+  "services.envImportInvalid": {
+    message: "无效的 .env 文件",
+    description:
+      "Dotenv import error: no line of the text is an assignment, in Render's words (w4/m739)",
   },
   "services.secretFileUpload": {
     message: "上传文件",

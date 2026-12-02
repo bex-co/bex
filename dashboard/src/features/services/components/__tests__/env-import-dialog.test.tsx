@@ -14,8 +14,8 @@ function paste(text: string) {
   fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
 }
 
-// w4/159: the import accepts a literal multi-line quoted value (a PEM key),
-// and a refusal names what is wrong instead of "not a valid assignment".
+// w4/159: the import accepts a literal multi-line quoted value (a PEM key).
+// w4/m739: it parses as Render's editor does.
 describe("EnvImportDialog", () => {
   // w4/497: the real file input is not a second, focusable "Choose File"
   // control beside the visible button.
@@ -39,39 +39,43 @@ describe("EnvImportDialog", () => {
     );
 
     expect(onImport).toHaveBeenCalledWith([
-      { key: "QA_OK", value: "1", line: 1 },
+      { key: "QA_OK", value: "1" },
       {
         key: "QA_PEM",
         value: "-----BEGIN KEY-----\nMIIB\n-----END KEY-----",
-        line: 2,
       },
     ]);
   });
 
-  it("says a quote was never closed, naming the line it opened on", async () => {
-    render(<EnvImportDialog open onOpenChange={vi.fn()} onImport={vi.fn()} />);
+  // w4/m739: Render's parser skips a line it cannot read and imports the rest;
+  // only text with no assignment at all is refused, in Render's words.
+  it("imports the rest of a file with a line it cannot read", async () => {
+    const onImport = vi.fn();
+    render(<EnvImportDialog open onOpenChange={vi.fn()} onImport={onImport} />);
 
-    paste('QA_OK=1\nQA_PEM="-----BEGIN KEY-----\nMIIB');
+    paste('QA_OK=1\nnot an assignment\nBAD KEY=x\nQA_PATH="C:\\Users\\me"');
     await userEvent.click(
       screen.getByRole("button", { name: "Add variables" }),
     );
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "The quote opened on line 2 is never closed.",
-    );
+    expect(onImport).toHaveBeenCalledWith([
+      { key: "QA_OK", value: "1" },
+      { key: "QA_PATH", value: "C:\\Users\\me" },
+    ]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("says when a variable name is invalid", async () => {
-    render(<EnvImportDialog open onOpenChange={vi.fn()} onImport={vi.fn()} />);
+  it("says Invalid .env file when no line parses, and imports nothing", async () => {
+    const onImport = vi.fn();
+    render(<EnvImportDialog open onOpenChange={vi.fn()} onImport={onImport} />);
 
-    paste("BAD/KEY=x");
+    paste("just some words\n# a comment");
     await userEvent.click(
       screen.getByRole("button", { name: "Add variables" }),
     );
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      /Line 1: the name must be up to 253 letters, digits, dots, dashes and underscores/,
-    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Invalid .env file");
+    expect(onImport).not.toHaveBeenCalled();
   });
 
   // w4/273: an uploaded file reaches the parser untouched, so the opening
@@ -96,7 +100,7 @@ describe("EnvImportDialog", () => {
     );
     await user.click(screen.getByRole("button", { name: "Add variables" }));
     expect(onImport).toHaveBeenCalledWith([
-      { key: "QA_V", value: "line1  \nline2", line: 1 },
+      { key: "QA_V", value: "line1  \nline2" },
     ]);
   });
 });
@@ -162,8 +166,8 @@ describe("EnvImportDialog read ownership (w4/m222)", () => {
 
     await user.click(add());
     expect(onImport).toHaveBeenCalledWith([
-      { key: "SOURCE", value: "second", line: 1 },
-      { key: "EMPTY", value: "", line: 2 },
+      { key: "SOURCE", value: "second" },
+      { key: "EMPTY", value: "" },
     ]);
   });
 
@@ -217,9 +221,7 @@ describe("EnvImportDialog read ownership (w4/m222)", () => {
     await second.resolve("SOURCE=second\n");
     expect(add()).toBeEnabled();
     await user.click(add());
-    expect(onImport).toHaveBeenCalledWith([
-      { key: "SOURCE", value: "second", line: 1 },
-    ]);
+    expect(onImport).toHaveBeenCalledWith([{ key: "SOURCE", value: "second" }]);
   });
 
   it("lets a failed later choice win over an earlier pending read", async () => {

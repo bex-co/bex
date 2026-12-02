@@ -7,12 +7,19 @@ import { Textarea } from "@/common/components/ui/textarea";
 import { LabelError } from "@/common/components/label-error";
 import { isInvalidLabel } from "@/common/lib/utils/resource-label";
 import { useTranslations } from "@/common/hooks/use-translations";
-import {
-  isValidEnvGroupName,
-  isValidEnvVarKey,
-  isValidSecretFileName,
-} from "@/features/env-groups/lib/validation";
+import { isValidEnvGroupName } from "@/features/env-groups/lib/validation";
 import { EnvImportDialog } from "@/features/services/components/env-import-dialog";
+import { takeDotenvPaste } from "@/features/services/lib/dotenv-import";
+import {
+  envKeyRuleError,
+  envValueError,
+  secretFileNameRuleError,
+} from "@/features/services/lib/environment-draft";
+import {
+  ENV_KEY_MESSAGES,
+  ENV_VALUE_MESSAGES,
+  SECRET_FILE_NAME_MESSAGES,
+} from "@/features/services/lib/environment-rule-messages";
 import type { EnvGroupContentsDraft } from "@/features/env-groups/hooks/use-env-group-contents-draft";
 
 /**
@@ -82,111 +89,141 @@ export function EnvGroupContentsFields({
             {t("envGroups.createVarsDescription")}
           </p>
         </div>
-        {envVars.map((variable, index) => (
-          <div
-            key={variable.id}
-            className="grid gap-2 sm:grid-cols-[1fr_1fr_auto_auto]"
-          >
-            <div className="space-y-1">
-              <Label htmlFor={`env-group-var-key-${variable.id}`}>
-                {t("envGroups.varKeyLabel")}
-              </Label>
-              <Input
-                id={`env-group-var-key-${variable.id}`}
-                value={variable.key}
-                onChange={(event) => {
-                  const key = event.target.value;
-                  setEnvVars((current) =>
-                    current.map((row) =>
-                      row.id === variable.id ? { ...row, key } : row,
-                    ),
-                  );
-                  setInvalid(false);
-                }}
-                // Named by its row as Remove is (w4/544); the visible label
-                // stays the column's, and the name keeps its word.
-                aria-label={t("services.envRowKey", { n: String(index + 1) })}
-                aria-invalid={
-                  (invalid && !isValidEnvVarKey(variable.key)) ||
-                  duplicateKeys.has(variable.key.trim())
-                }
-                aria-describedby={
-                  duplicateKeys.has(variable.key.trim())
-                    ? `env-group-var-key-${variable.id}-duplicate`
-                    : undefined
-                }
-                placeholder={t("envGroups.varKeyPlaceholder")}
-              />
-              {duplicateKeys.has(variable.key.trim()) ? (
-                <p
-                  id={`env-group-var-key-${variable.id}-duplicate`}
-                  role="alert"
-                  className="text-destructive text-sm"
-                >
-                  {t("services.environmentDuplicateKey")}
-                </p>
-              ) : null}
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor={`env-group-var-value-${variable.id}`}>
-                {t("envGroups.varValueLabel")}
-              </Label>
-              <AutoTextarea
-                id={`env-group-var-value-${variable.id}`}
-                masked
-                value={variable.value}
-                disabled={variable.generateValue}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setEnvVars((current) =>
-                    current.map((row) =>
-                      row.id === variable.id ? { ...row, value } : row,
-                    ),
-                  );
-                }}
-                placeholder={t("envGroups.varValuePlaceholder")}
-                aria-label={t("services.envRowValue", {
+        {envVars.map((variable, index) => {
+          const key = variable.key.trim();
+          // A rule breaks as it is typed, as in the create wizard; a blank
+          // row is left out of the create, so it breaks none.
+          const keyRule = key === "" ? null : envKeyRuleError(key);
+          const keyError = duplicateKeys.has(key)
+            ? t("services.environmentDuplicateKey")
+            : keyRule
+              ? t(ENV_KEY_MESSAGES[keyRule])
+              : null;
+          const valueRule =
+            key === "" || variable.generateValue
+              ? null
+              : envValueError(key, variable.value);
+          const keyErrorId = `env-group-var-key-${variable.id}-error`;
+          const valueErrorId = `env-group-var-value-${variable.id}-error`;
+          return (
+            <div
+              key={variable.id}
+              className="grid gap-2 sm:grid-cols-[1fr_1fr_auto_auto]"
+            >
+              <div className="space-y-1">
+                <Label htmlFor={`env-group-var-key-${variable.id}`}>
+                  {t("envGroups.varKeyLabel")}
+                </Label>
+                <Input
+                  id={`env-group-var-key-${variable.id}`}
+                  value={variable.key}
+                  onChange={(event) => {
+                    const key = event.target.value;
+                    setEnvVars((current) =>
+                      current.map((row) =>
+                        row.id === variable.id ? { ...row, key } : row,
+                      ),
+                    );
+                    setInvalid(false);
+                  }}
+                  // A .env pasted here becomes its variables' rows in place of
+                  // this one, as on Render (w4/m739).
+                  onPaste={(event) => {
+                    const entries = takeDotenvPaste(event);
+                    if (entries.length > 0) {
+                      importEnvVars(entries, variable.id);
+                      setInvalid(false);
+                    }
+                  }}
+                  // Named by its row as Remove is (w4/544); the visible label
+                  // stays the column's, and the name keeps its word.
+                  aria-label={t("services.envRowKey", { n: String(index + 1) })}
+                  aria-invalid={keyError !== null}
+                  aria-describedby={keyError ? keyErrorId : undefined}
+                  placeholder={t("envGroups.varKeyPlaceholder")}
+                />
+                {keyError ? (
+                  <p
+                    id={keyErrorId}
+                    role="alert"
+                    className="text-destructive text-sm"
+                  >
+                    {keyError}
+                  </p>
+                ) : null}
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor={`env-group-var-value-${variable.id}`}>
+                  {t("envGroups.varValueLabel")}
+                </Label>
+                <AutoTextarea
+                  id={`env-group-var-value-${variable.id}`}
+                  masked
+                  value={variable.value}
+                  disabled={variable.generateValue}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setEnvVars((current) =>
+                      current.map((row) =>
+                        row.id === variable.id ? { ...row, value } : row,
+                      ),
+                    );
+                  }}
+                  placeholder={t("envGroups.varValuePlaceholder")}
+                  aria-label={t("services.envRowValue", {
+                    n: String(index + 1),
+                  })}
+                  aria-invalid={valueRule ? true : undefined}
+                  aria-describedby={valueRule ? valueErrorId : undefined}
+                />
+                {valueRule ? (
+                  <p
+                    id={valueErrorId}
+                    role="alert"
+                    className="text-destructive text-sm"
+                  >
+                    {t(ENV_VALUE_MESSAGES[valueRule])}
+                  </p>
+                ) : null}
+              </div>
+              <Button
+                type="button"
+                variant={variable.generateValue ? "secondary" : "outline"}
+                className="self-end"
+                aria-pressed={variable.generateValue}
+                aria-label={t("services.envRowGenerate", {
                   n: String(index + 1),
                 })}
-              />
+                onClick={() =>
+                  setEnvVars((current) =>
+                    current.map((row) =>
+                      row.id === variable.id
+                        ? { ...row, generateValue: !row.generateValue }
+                        : row,
+                    ),
+                  )
+                }
+              >
+                <WandSparkles />
+                {t("envGroups.generateValue")}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="self-end"
+                aria-label={t("services.envRowRemove", { n: index + 1 })}
+                onClick={() =>
+                  setEnvVars((current) =>
+                    current.filter((row) => row.id !== variable.id),
+                  )
+                }
+              >
+                <Trash2 />
+              </Button>
             </div>
-            <Button
-              type="button"
-              variant={variable.generateValue ? "secondary" : "outline"}
-              className="self-end"
-              aria-pressed={variable.generateValue}
-              aria-label={t("services.envRowGenerate", {
-                n: String(index + 1),
-              })}
-              onClick={() =>
-                setEnvVars((current) =>
-                  current.map((row) =>
-                    row.id === variable.id
-                      ? { ...row, generateValue: !row.generateValue }
-                      : row,
-                  ),
-                )
-              }
-            >
-              <WandSparkles />
-              {t("envGroups.generateValue")}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="self-end"
-              aria-label={t("services.envRowRemove", { n: index + 1 })}
-              onClick={() =>
-                setEnvVars((current) =>
-                  current.filter((row) => row.id !== variable.id),
-                )
-              }
-            >
-              <Trash2 />
-            </Button>
-          </div>
-        ))}
+          );
+        })}
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" size="sm" onClick={addEnvVar}>
             <Plus />
@@ -210,83 +247,92 @@ export function EnvGroupContentsFields({
             {t("envGroups.createFilesDescription")}
           </p>
         </div>
-        {secretFiles.map((file, index) => (
-          <div key={file.id} className="grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
-            <div className="space-y-1">
-              <Label htmlFor={`env-group-file-name-${file.id}`}>
-                {t("envGroups.fileNameLabel")}
-              </Label>
-              <Input
-                id={`env-group-file-name-${file.id}`}
-                value={file.name}
-                onChange={(event) => {
-                  const fileName = event.target.value;
-                  setSecretFiles((current) =>
-                    current.map((row) =>
-                      row.id === file.id ? { ...row, name: fileName } : row,
-                    ),
-                  );
-                  setInvalid(false);
-                }}
-                aria-label={t("services.fileRowName", { n: String(index + 1) })}
-                aria-invalid={
-                  (invalid && !isValidSecretFileName(file.name)) ||
-                  duplicateFiles.has(file.name.trim())
-                }
-                aria-describedby={
-                  duplicateFiles.has(file.name.trim())
-                    ? `env-group-file-name-${file.id}-duplicate`
-                    : undefined
-                }
-                placeholder={t("envGroups.fileNamePlaceholder")}
-              />
-              {duplicateFiles.has(file.name.trim()) ? (
-                <p
-                  id={`env-group-file-name-${file.id}-duplicate`}
-                  role="alert"
-                  className="text-destructive text-sm"
-                >
-                  {t("services.secretFileDuplicateName")}
-                </p>
-              ) : null}
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor={`env-group-file-content-${file.id}`}>
-                {t("envGroups.fileContentLabel")}
-              </Label>
-              <Textarea
-                id={`env-group-file-content-${file.id}`}
-                value={file.content}
-                onChange={(event) => {
-                  const content = event.target.value;
-                  setSecretFiles((current) =>
-                    current.map((row) =>
-                      row.id === file.id ? { ...row, content } : row,
-                    ),
-                  );
-                }}
-                placeholder={t("envGroups.fileContentPlaceholder")}
-                aria-label={t("services.fileRowContent", {
-                  n: String(index + 1),
-                })}
-              />
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="self-end"
-              aria-label={t("services.fileRowRemove", { n: index + 1 })}
-              onClick={() =>
-                setSecretFiles((current) =>
-                  current.filter((row) => row.id !== file.id),
-                )
-              }
+        {secretFiles.map((file, index) => {
+          const fileName = file.name.trim();
+          const nameRule =
+            fileName === "" ? null : secretFileNameRuleError(fileName);
+          const nameError = duplicateFiles.has(fileName)
+            ? t("services.secretFileDuplicateName")
+            : nameRule
+              ? t(SECRET_FILE_NAME_MESSAGES[nameRule])
+              : null;
+          const nameErrorId = `env-group-file-name-${file.id}-error`;
+          return (
+            <div
+              key={file.id}
+              className="grid gap-2 sm:grid-cols-[1fr_2fr_auto]"
             >
-              <Trash2 />
-            </Button>
-          </div>
-        ))}
+              <div className="space-y-1">
+                <Label htmlFor={`env-group-file-name-${file.id}`}>
+                  {t("envGroups.fileNameLabel")}
+                </Label>
+                <Input
+                  id={`env-group-file-name-${file.id}`}
+                  value={file.name}
+                  onChange={(event) => {
+                    const fileName = event.target.value;
+                    setSecretFiles((current) =>
+                      current.map((row) =>
+                        row.id === file.id ? { ...row, name: fileName } : row,
+                      ),
+                    );
+                    setInvalid(false);
+                  }}
+                  aria-label={t("services.fileRowName", {
+                    n: String(index + 1),
+                  })}
+                  aria-invalid={nameError !== null}
+                  aria-describedby={nameError ? nameErrorId : undefined}
+                  placeholder={t("envGroups.fileNamePlaceholder")}
+                />
+                {nameError ? (
+                  <p
+                    id={nameErrorId}
+                    role="alert"
+                    className="text-destructive text-sm"
+                  >
+                    {nameError}
+                  </p>
+                ) : null}
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor={`env-group-file-content-${file.id}`}>
+                  {t("envGroups.fileContentLabel")}
+                </Label>
+                <Textarea
+                  id={`env-group-file-content-${file.id}`}
+                  value={file.content}
+                  onChange={(event) => {
+                    const content = event.target.value;
+                    setSecretFiles((current) =>
+                      current.map((row) =>
+                        row.id === file.id ? { ...row, content } : row,
+                      ),
+                    );
+                  }}
+                  placeholder={t("envGroups.fileContentPlaceholder")}
+                  aria-label={t("services.fileRowContent", {
+                    n: String(index + 1),
+                  })}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="self-end"
+                aria-label={t("services.fileRowRemove", { n: index + 1 })}
+                onClick={() =>
+                  setSecretFiles((current) =>
+                    current.filter((row) => row.id !== file.id),
+                  )
+                }
+              >
+                <Trash2 />
+              </Button>
+            </div>
+          );
+        })}
         <Button
           type="button"
           variant="outline"

@@ -1,21 +1,21 @@
 # w4 · m739 — The Environment editor reads, writes and checks a `.env` as Render's does, and Export offers Create environment group
 
-**Worker:** worker4 **Goal:** a `.env` imported into the dashboard keeps every value byte for byte as Render's editor would read it, a downloaded `.env` is written in Render's format, keys and values are checked with Render's rules, and the Export menu offers Render's three items. **Status:** todo
+**Worker:** worker4 **Goal:** a `.env` imported into the dashboard keeps every value byte for byte as Render's editor would read it, a downloaded `.env` is written in Render's format, keys and values are checked with Render's rules, and the Export menu offers Render's three items. **Status:** done (2026-12-01: every task done; the definition of done holds in code and tests)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record Render's editor parser, formatter, paste handler, rules and Export menu | 30m | — |
-| [t002](t002.md) | Import from .env parses as Render's parser does | 1h | t001 |
-| [t003](t003.md) | Download .env and Copy env vars write Render's format | 45m | t002 |
-| [t004](t004.md) | Pasting a `.env` into a Key field adds one row per variable | 45m | t002 |
-| [t005](t005.md) | Keys, file names and values are checked with Render's rules | 45m | t001 |
-| [t006](t006.md) | Export → Create environment group | 1h | t001 |
-| [t007](t007.md) | Render parity | 20m | t003, t004, t005, t006 |
-| [t008](t008.md) | Simplify | 15m | t007 |
-| [t009](t009.md) | Test coverage | 30m | t007, t008 |
-| [t010](t010.md) | Closeout | 10m | t009 |
+| [t001](done/t001.md) | Record Render's editor parser, formatter, paste handler, rules and Export menu — **DONE** | 30m | — |
+| [t002](done/t002.md) | Import from .env parses as Render's parser does — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | Download .env and Copy env vars write Render's format — **DONE** | 45m | t002 |
+| [t004](done/t004.md) | Pasting a `.env` into a Key field adds one row per variable — **DONE** | 45m | t002 |
+| [t005](done/t005.md) | Keys, file names and values are checked with Render's rules — **DONE** | 45m | t001 |
+| [t006](done/t006.md) | Export → Create environment group — **DONE** | 1h | t001 |
+| [t007](done/t007.md) | Render parity — **DONE** | 20m | t003, t004, t005, t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007, t008 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t009 |
 
 Total: **10 tasks, about 6h**.
 

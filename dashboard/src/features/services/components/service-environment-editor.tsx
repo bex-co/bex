@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { useBlocker } from "@tanstack/react-router";
+import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -12,6 +12,7 @@ import {
   FileCode2,
   FilePlus2,
   FileUp,
+  Layers3,
   Loader2,
   Pencil,
   Plus,
@@ -110,9 +111,15 @@ import {
   formatEnvExport,
 } from "@/features/services/lib/env-export";
 import {
+  takeDotenvPaste,
   upsertDotenvEntries,
   type DotenvEntry,
 } from "@/features/services/lib/dotenv-import";
+import {
+  ENV_KEY_MESSAGES,
+  ENV_VALUE_MESSAGES,
+  SECRET_FILE_NAME_MESSAGES,
+} from "@/features/services/lib/environment-rule-messages";
 import { useSensitiveReveals } from "@/features/services/hooks/use-sensitive-reveals";
 import { EnvImportDialog } from "./env-import-dialog";
 import { SecretFileContentDialog } from "./secret-file-content-dialog";
@@ -202,6 +209,7 @@ export function ServiceEnvironmentEditor({
       // The tab's name is the layout's h2; its cards sit under it.
       headingLevel="h3"
       resourceId={serviceId}
+      offerCreateEnvGroup
       copy={{
         secretFilesDescription: t(SECRET_FILES_DESCRIPTION[secretFilesAccess]),
         ...(dockerBuild
@@ -367,6 +375,13 @@ export interface EnvironmentEditorProps {
    * (w8/193, w4/m594).
    */
   refusalBody?: string;
+  /**
+   * The Export menu also offers Create environment group, which opens New
+   * Environment Group filled with these variables (not the secret files), as
+   * a service's and a build source's menu do on Render (w4/m739). An
+   * environment group's own menu does not.
+   */
+  offerCreateEnvGroup?: boolean;
 }
 
 /**
@@ -397,8 +412,10 @@ export function EnvironmentEditor({
   writeBlockedReason,
   revealBlockedReason,
   refusalBody,
+  offerCreateEnvGroup = false,
 }: EnvironmentEditorProps) {
   const { t } = useTranslations();
+  const navigate = useNavigate();
   const envTitle = copy?.envTitle ?? t("services.envTitle");
   const envDescription = copy?.envDescription ?? t("services.envDescription");
   const envEmptyTitle = copy?.envEmptyTitle ?? t("services.envEmptyTitle");
@@ -437,6 +454,9 @@ export function EnvironmentEditor({
   const createReason = createReasonKey
     ? t(createReasonKey)
     : writeBlockedReason;
+  // A new group is the workspace's, so only the role decides, not a block on
+  // writing this resource's values.
+  const createGroupReason = createReasonKey ? t(createReasonKey) : undefined;
   const sensitiveReason = sensitiveReasonKey
     ? t(sensitiveReasonKey)
     : revealBlockedReason;
@@ -647,6 +667,19 @@ export function EnvironmentEditor({
     });
   }
 
+  // A .env pasted into a row's Key field: its variables take that row's place,
+  // as on Render (w4/m739). The row goes as Delete takes it (a new row at
+  // once, a saved one staged), unless the paste names its key, which then
+  // takes the pasted value.
+  function pasteVariables(rowID: string, entries: DotenvEntry[]) {
+    if (createDenied) return;
+    const pasted = draft?.envVars.find((row) => row.id === rowID);
+    if (pasted && !entries.some((entry) => entry.key === pasted.key.trim())) {
+      updateRow("envVars", rowID, { deleted: true });
+    }
+    importVariables(entries);
+  }
+
   function addSecretFile() {
     if (createDenied) return;
     setDraft((current) =>
@@ -714,19 +747,28 @@ export function EnvironmentEditor({
     setEditor((state) => admitUploadedFiles(state, session, decoded, skipped));
   }
 
-  async function exportEnvironment(kind: "copy" | "download") {
-    if (sensitiveDenied) return;
+  async function exportEnvironment(kind: "copy" | "download" | "group") {
+    if (sensitiveDenied || (kind === "group" && !canCreate)) return;
     setExporting(true);
     try {
       const values = await Promise.all(
         envKeys.map(async ({ key }) => ({ key, value: await revealEnv(key) })),
       );
+      if (kind === "group") {
+        // In the navigation's state, never the URL (w4/m739).
+        void navigate({
+          to: "/new/env-group",
+          state: { envGroupVariables: values },
+        });
+        return;
+      }
       const formatted = formatEnvExport(values);
       if (kind === "copy") {
         await navigator.clipboard.writeText(formatted);
         toast.success(t("services.envCopySuccess"));
       } else {
-        downloadEnvFile(`${resourceId}.env`, formatted);
+        // Render's download ends with a newline; its copy does not.
+        downloadEnvFile(`${resourceId}.env`, `${formatted}\n`);
         toast.success(t("services.envExportSuccess"));
       }
     } catch {
@@ -945,6 +987,18 @@ export function EnvironmentEditor({
                 >
                   <Download /> {t("services.envDownload")}
                 </DropdownMenuItem>
+                {offerCreateEnvGroup ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <PermissionMenuItem
+                      permissionReason={createGroupReason}
+                      disabled={exportDisabled || !canCreate}
+                      onSelect={() => void exportEnvironment("group")}
+                    >
+                      <Layers3 /> {t("services.envCreateEnvGroup")}
+                    </PermissionMenuItem>
+                  </>
+                ) : null}
               </DropdownMenuContent>
             </DropdownMenu>
             {!draft ? (
@@ -983,6 +1037,7 @@ export function EnvironmentEditor({
                 disabled={createDenied}
                 permissionDescriptionID={writeReasonID}
                 onChange={(update) => updateRow("envVars", row.id, update)}
+                onPasteEntries={(entries) => pasteVariables(row.id, entries)}
               />
             ))
           : envKeys.map(({ id, key }) => (
@@ -1619,12 +1674,15 @@ function EnvDraftItem({
   disabled,
   permissionDescriptionID,
   onChange,
+  onPasteEntries,
 }: {
   row: EnvDraftRow;
   error?: DraftValidation["env"][string];
   disabled: boolean;
   permissionDescriptionID?: string;
   onChange: (update: Partial<EnvDraftRow>) => void;
+  /** A .env pasted into the Key field, which replaces this row. */
+  onPasteEntries: (entries: DotenvEntry[]) => void;
 }) {
   const { t } = useTranslations();
   const valueErrorId = useId();
@@ -1632,10 +1690,14 @@ function EnvDraftItem({
   // yet: the rule renders as neutral helper text until the user types or
   // leaves the field, as a secret file's name does (w6/057, w4/543).
   const [touched, setTouched] = useState(false);
-  // The value rules (a NUL, an entry over the process limit, a PORT the
-  // operator will not serve on) mark the value, not the key (w21/047).
+  // The value rules (only whitespace, a NUL, an entry over the process limit,
+  // a PORT the operator will not serve on) mark the value, not the key
+  // (w21/047).
   const valueRule =
-    error === "nul" || error === "tooLarge" || error === "portInvalid"
+    error === "whitespace" ||
+    error === "nul" ||
+    error === "tooLarge" ||
+    error === "portInvalid"
       ? error
       : undefined;
   if (row.deleted) {
@@ -1687,6 +1749,10 @@ function EnvDraftItem({
           disabled={disabled}
           aria-describedby={disabled ? permissionDescriptionID : undefined}
           onChange={(event) => onChange({ key: event.target.value })}
+          onPaste={(event) => {
+            const entries = takeDotenvPaste(event);
+            if (entries.length > 0) onPasteEntries(entries);
+          }}
           onBlur={() => setTouched(true)}
           className="min-w-0 font-mono text-sm"
           // Key keeps the generic column name — its own value *is* the
@@ -1704,11 +1770,17 @@ function EnvDraftItem({
                 ? t("services.environmentValueRequired")
                 : error === "limit"
                   ? t("services.environmentLimit")
-                  : t("services.envInvalidKey")}
+                  : t(
+                      ENV_KEY_MESSAGES[
+                        error === "single" || error === "platform"
+                          ? error
+                          : "invalid"
+                      ],
+                    )}
           </p>
         ) : isNewDraftRow(row) && row.key === "" ? (
           <p className="text-muted-foreground text-xs">
-            {t("services.envInvalidKey")}
+            {t("services.envKeyRule")}
           </p>
         ) : null}
       </div>
@@ -1749,11 +1821,7 @@ function EnvDraftItem({
             className="text-destructive text-xs"
             role="alert"
           >
-            {valueRule === "nul"
-              ? t("services.environmentValueNul")
-              : valueRule === "tooLarge"
-                ? t("services.environmentValueTooLarge")
-                : t("services.environmentPortInvalid")}
+            {t(ENV_VALUE_MESSAGES[valueRule])}
           </p>
         ) : null}
       </div>
@@ -1832,11 +1900,15 @@ function FileDraftItem({
                 ? t("services.secretFileContentRequired")
                 : error === "limit"
                   ? t("services.secretFileLimit")
-                  : t("services.secretFileInvalidName")}
+                  : t(
+                      SECRET_FILE_NAME_MESSAGES[
+                        error === "platform" ? error : "invalid"
+                      ],
+                    )}
           </p>
         ) : isNewDraftRow(row) ? (
           <p className="text-muted-foreground text-xs">
-            {t("services.secretFileNameHint")}
+            {t("services.secretFileNameRule")}
           </p>
         ) : null}
       </div>

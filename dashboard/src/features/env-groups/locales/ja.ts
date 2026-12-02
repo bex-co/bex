@@ -126,8 +126,9 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.invalidInitialContents": {
     message:
-      "グループを作成する前に、無効な変数キーまたはファイル名を修正してください。",
-    description: "Invalid initial env-group contents message",
+      "グループを作成する前に、上で示された変数とファイルを修正してください。",
+    description:
+      "Invalid initial env-group contents message: a row above shows what is wrong",
   },
   "envGroups.nameLabel": {
     message: "グループ名",

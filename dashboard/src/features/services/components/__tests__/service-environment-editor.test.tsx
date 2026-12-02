@@ -18,6 +18,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  useRouterState,
 } from "@tanstack/react-router";
 
 const revealEnv = vi.fn();
@@ -74,6 +75,9 @@ vi.mock("@/features/services/hooks/use-trigger-deploy", () => ({
   useTriggerDeploy: () => ({ trigger, deploying: false }),
 }));
 
+const downloadTextFile = vi.hoisted(() => vi.fn());
+vi.mock("@/common/lib/download-file", () => ({ downloadTextFile }));
+
 import { ServiceEnvironmentEditor } from "../service-environment-editor";
 import type { SecretFilesAccess } from "@/features/services/lib/service-type";
 
@@ -99,8 +103,25 @@ function renderEditor({
       />
     ),
   });
+  // Where Export → Create environment group lands (w4/m739): it shows the
+  // URL it was opened at and the variables in the navigation's state.
+  const newGroup = createRoute({
+    getParentRoute: () => root,
+    path: "/new/env-group",
+    component: function HandedVariables() {
+      const location = useRouterState({ select: (s) => s.location });
+      return (
+        <output aria-label="New Environment Group">
+          {JSON.stringify({
+            href: location.href,
+            envGroupVariables: location.state.envGroupVariables,
+          })}
+        </output>
+      );
+    },
+  });
   const router = createRouter({
-    routeTree: root.addChildren([route]),
+    routeTree: root.addChildren([route, newGroup]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
     context: { client: {} as never, session: null },
   });
@@ -131,6 +152,7 @@ beforeEach(() => {
     rolledOut: false,
   });
   trigger.mockReset().mockResolvedValue("dep-1");
+  downloadTextFile.mockReset();
 });
 
 describe("ServiceEnvironmentEditor", () => {
@@ -529,7 +551,7 @@ describe("ServiceEnvironmentEditor", () => {
     const keys = screen.getAllByRole("textbox", { name: "Key" });
     const key = keys[keys.length - 1];
     const rule =
-      "Use up to 253 letters, digits, dots, dashes and underscores; not '.' or starting with '..'.";
+      "Environment variable keys must consist of alphabetic characters, digits, '_', '-', or '.', and must not start with a digit.";
     expect(screen.getAllByText(rule).length).toBeGreaterThan(0);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(key).toHaveAttribute("aria-invalid", "false");
@@ -556,7 +578,7 @@ describe("ServiceEnvironmentEditor", () => {
     const [saved] = screen.getAllByRole("textbox", { name: "Key" });
     await user.clear(saved);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Use up to 253 letters",
+      "Environment variable keys must consist of",
     );
     expect(saved).toHaveAttribute("aria-invalid", "true");
   });
@@ -950,7 +972,7 @@ describe("ServiceEnvironmentEditor", () => {
 
     const nameInput = screen.getByRole("textbox", { name: "File name" });
     const rule =
-      "Use up to 253 letters, digits, dots, dashes and underscores; not '.' or '..'.";
+      "File names must consist of alphabetic characters, digits, '_', '-', or '.', and must start with a letter or '.'.";
     // Pristine: the rule is visible but neutral — no alert, no aria-invalid.
     expect(screen.getByText(rule)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -1778,6 +1800,215 @@ describe("ServiceEnvironmentEditor skipped uploads (w4/628)", () => {
     expect(notice).toHaveTextContent("bin.p12: it is not UTF-8 text.");
     expect(notice).toHaveTextContent(
       "plain.txt: a file with this name is already in the list.",
+    );
+  });
+});
+
+// w4/m739: the Export menu writes Render's format and offers Render's third
+// item, and a .env pasted into a Key field becomes rows, as Render's editor does.
+describe("ServiceEnvironmentEditor as Render's editor", () => {
+  beforeEach(() => {
+    envKeys = [
+      { id: "PATH_WIN", key: "PATH_WIN", managedBy: "" },
+      { id: "PORT", key: "PORT", managedBy: "" },
+    ];
+    const values: Record<string, string> = {
+      PATH_WIN: "C:\\Users\\me",
+      PORT: "8080",
+    };
+    revealEnv.mockImplementation(async (key: string) => values[key]);
+  });
+
+  it("downloads Render's format with a final newline and copies it without one", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("menuitem", { name: "Download .env" }));
+    await waitFor(() =>
+      expect(downloadTextFile).toHaveBeenCalledWith(
+        "web.env",
+        "PATH_WIN='C:\\Users\\me'\nPORT=8080\n",
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByRole("menuitem", { name: "Copy env vars" }));
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith("Environment copied"),
+    );
+    expect(await navigator.clipboard.readText()).toBe(
+      "PATH_WIN='C:\\Users\\me'\nPORT=8080",
+    );
+  });
+
+  it("opens New Environment Group with the variables in the navigation's state, never the URL", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Export" }));
+    const items = screen
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent?.trim());
+    expect(items).toEqual([
+      "Copy env vars",
+      "Download .env",
+      "Create environment group",
+    ]);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Create environment group" }),
+    );
+
+    const page = await screen.findByRole("status", {
+      name: "New Environment Group",
+    });
+    const handed = JSON.parse(page.textContent ?? "{}");
+    expect(handed).toEqual({
+      href: "/new/env-group",
+      envGroupVariables: [
+        { key: "PATH_WIN", value: "C:\\Users\\me" },
+        { key: "PORT", value: "8080" },
+      ],
+    });
+    // The secret files stay behind, as on Render.
+    expect(revealFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps Create environment group from a role that cannot create, with its reason", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
+    );
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Export" }));
+    const item = screen.getByRole("menuitem", {
+      name: "Create environment group",
+    });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    await user.click(item);
+    expect(revealEnv).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("status", { name: "New Environment Group" }),
+    ).toBeNull();
+  });
+
+  it("turns a .env pasted into a new row's Key into one row per variable", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    const keys = screen.getAllByRole("textbox", { name: "Key" });
+    await user.click(keys[keys.length - 1]);
+    await user.paste('A=1\nexport B="two words"\nC: 3');
+
+    expect(
+      screen
+        .getAllByRole("textbox", { name: "Key" })
+        .map((key) => (key as HTMLInputElement).value),
+    ).toEqual(["PATH_WIN", "PORT", "A", "B", "C"]);
+    expect(screen.getByRole("textbox", { name: "Value for B" })).toHaveValue(
+      "two words",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        "web",
+        {
+          envVars: [
+            { key: "A", value: "1" },
+            { key: "B", value: "two words" },
+            { key: "C", value: "3" },
+          ],
+          secretFiles: [],
+        },
+        "deploy",
+      ),
+    );
+  });
+
+  it("stages a saved row a paste replaces for removal, and updates a key the paste names", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const [pathKey] = screen.getAllByRole("textbox", { name: "Key" });
+    await user.click(pathKey);
+    await user.paste("PORT=9090\nNEW=x\nOTHER=y");
+
+    // PATH_WIN is staged for removal (with its Undo), PORT takes the pasted
+    // value, and the others are added.
+    expect(screen.getByText("Will be removed")).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("textbox", { name: "Key" })
+        .map((key) => (key as HTMLInputElement).value),
+    ).toEqual(["PORT", "NEW", "OTHER"]);
+
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        "web",
+        {
+          envVars: [
+            { key: "PATH_WIN", delete: true },
+            { key: "PORT", value: "9090" },
+            { key: "NEW", value: "x" },
+            { key: "OTHER", value: "y" },
+          ],
+          secretFiles: [],
+        },
+        "deploy",
+      ),
+    );
+  });
+
+  it("pastes a plain key name as text", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    const keys = screen.getAllByRole("textbox", { name: "Key" });
+    await user.click(keys[keys.length - 1]);
+    await user.paste("DATABASE_URL");
+    expect(keys[keys.length - 1]).toHaveValue("DATABASE_URL");
+    expect(screen.getAllByRole("textbox", { name: "Key" })).toHaveLength(3);
+  });
+
+  it.each([
+    ["1FOO", "x", "must not start with a digit"],
+    ["_", "x", "Key must not be a single underscore or single period."],
+    [".", "x", "Key must not be a single underscore or single period."],
+    ["SPACES", "   ", "Value cannot be only whitespace"],
+  ])(
+    "refuses %j = %j with Render's message and holds Save",
+    async (key, value, message) => {
+      const user = userEvent.setup();
+      renderEditor();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(screen.getByRole("button", { name: "Add variable" }));
+      const keys = screen.getAllByRole("textbox", { name: "Key" });
+      await user.type(keys[keys.length - 1], key);
+      const field = screen.getAllByRole("textbox", { name: /^Value/ }).at(-1)!;
+      await user.click(field);
+      await user.paste(value);
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(
+        screen.getByRole("button", { name: "Save and deploy" }),
+      ).toBeDisabled();
+    },
+  );
+
+  it("refuses a secret file named 1.txt with Render's message", async () => {
+    fileNames = [];
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(
+      await screen.findByRole("button", { name: "Add secret file" }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "File name" }),
+      "1.txt",
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "must start with a letter or '.'",
     );
   });
 });

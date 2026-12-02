@@ -1047,6 +1047,18 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Environment add-variable validation message for an invalid key",
   },
+  "services.envKeyRule": {
+    message:
+      "Ключи переменных окружения могут содержать только латинские буквы, цифры, '_', '-' или '.' и не должны начинаться с цифры.",
+    description:
+      "Environment add-variable validation message: Render's key rule (no leading digit), in Render's words (w4/m739)",
+  },
+  "services.envKeySingle": {
+    message:
+      "Ключ не может состоять из одного символа подчёркивания или одной точки.",
+    description:
+      "Environment add-variable validation message: a key that is a lone _ or . (Render's rule, w4/m739)",
+  },
   "services.envDeleteConfirmTitle": {
     message: "Удалить {key}?",
     description: "Environment delete-confirmation dialog title",
@@ -1163,11 +1175,11 @@ const ruServices: Record<string, TranslationEntry> = {
       "Используйте до 253 букв, цифр, точек, дефисов и подчёркиваний; не '.' и не '..'.",
     description: "Secret-files add-file validation message for an invalid name",
   },
-  "services.secretFileNameHint": {
+  "services.secretFileNameRule": {
     message:
-      "Используйте до 253 букв, цифр, точек, дефисов и подчёркиваний; не '.' и не '..'.",
+      "Имена файлов могут содержать только латинские буквы, цифры, '_', '-' или '.' и должны начинаться с буквы или '.'.",
     description:
-      "Neutral file-name rule under a new secret-file row before the user types or blurs — same rule as secretFileInvalidName but helper styling, not an error",
+      "Secret-file name rule (starts with a letter or .), in Render's words: the validation message, and the neutral hint under a new row before the user types (w4/m739)",
   },
   "services.secretFileDeleteConfirmTitle": {
     message: "Удалить {name}?",
@@ -4223,59 +4235,77 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.imageCheckHelper": {
     message: "Разверните образ из реестра Docker",
-    description: "Helper line under the Image URL field of the create form's Existing Image tab (Render's 'Deploy an image from a Docker registry', w1/m673)",
+    description:
+      "Helper line under the Image URL field of the create form's Existing Image tab (Render's 'Deploy an image from a Docker registry', w1/m673)",
   },
   "services.imageCheckChecking": {
     message: "Проверяем образ",
-    description: "Accessible name of the spinner at the end of the Image URL field while bex reads the image from its registry (w1/m673)",
+    description:
+      "Accessible name of the spinner at the end of the Image URL field while bex reads the image from its registry (w1/m673)",
   },
   "services.imageCheckDoesNotExist": {
-    message: "Публичный образ не найден. Похоже, вы используете приватный образ: добавьте учётные данные или проверьте URL образа на ошибки.",
-    description: "Under the Image URL field: the registry has no public image at this URL and no credential is chosen (Render's does_not_exist, w1/m673)",
+    message:
+      "Публичный образ не найден. Похоже, вы используете приватный образ: добавьте учётные данные или проверьте URL образа на ошибки.",
+    description:
+      "Under the Image URL field: the registry has no public image at this URL and no credential is chosen (Render's does_not_exist, w1/m673)",
   },
   "services.imageCheckDoesNotExistWithCredential": {
     message: "Указанные URL образа и учётные данные реестра недействительны.",
-    description: "Under the Image URL field: with the chosen credential the registry still has no image at this URL (Render's does_not_exist with a credential, w1/m673)",
+    description:
+      "Under the Image URL field: with the chosen credential the registry still has no image at this URL (Render's does_not_exist with a credential, w1/m673)",
   },
   "services.imageCheckInvalidUrl": {
     message: "Указанный URL образа недействителен.",
-    description: "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
+    description:
+      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
   },
   "services.imageCheckInvalidCredential": {
     message: "Указанные учётные данные реестра недействительны.",
-    description: "Under the Image URL field: the registry refused the chosen credential (Render's invalid_registry_credential, w1/m673)",
+    description:
+      "Under the Image URL field: the registry refused the chosen credential (Render's invalid_registry_credential, w1/m673)",
   },
   "services.imageCheckUnsupportedPlatform": {
-    message: "Указанный URL ведёт к образу для недопустимой платформы. Образы должны быть собраны для платформы linux/amd64.",
-    description: "Under the Image URL field: the image is not built for linux/amd64 (Render's unsupported_platform; keep 'linux/amd64' as is, w1/m673)",
+    message:
+      "Указанный URL ведёт к образу для недопустимой платформы. Образы должны быть собраны для платформы linux/amd64.",
+    description:
+      "Under the Image URL field: the image is not built for linux/amd64 (Render's unsupported_platform; keep 'linux/amd64' as is, w1/m673)",
   },
   "services.imageCheckTooLarge": {
     message: "Сжатый размер этого Docker-образа превышает допустимый лимит.",
-    description: "Under the Image URL field: the image's compressed size is over the 10 GB limit (Render's image_too_large, w1/m673)",
+    description:
+      "Under the Image URL field: the image's compressed size is over the 10 GB limit (Render's image_too_large, w1/m673)",
   },
   "services.imageCheckError": {
     message: "Произошла ошибка.",
-    description: "Under the Image URL field: the image check failed in a way none of the specific messages names (Render's 'An error occurred.', w1/m673)",
+    description:
+      "Under the Image URL field: the image check failed in a way none of the specific messages names (Render's 'An error occurred.', w1/m673)",
   },
   "services.imageCheckPublic": {
     message: "Это публичный образ, доступный без учётных данных.",
-    description: "Settings > Update source, under the Image URL field: the image is public and deployable with no credential (w1/m673)",
+    description:
+      "Settings > Update source, under the Image URL field: the image is public and deployable with no credential (w1/m673)",
   },
   "services.imageCheckAuthorized": {
-    message: "Нам удалось получить доступ к этому образу с выбранными учётными данными.",
-    description: "Settings > Update source, under the Image URL field: the chosen credential can pull the image (w1/m673)",
+    message:
+      "Нам удалось получить доступ к этому образу с выбранными учётными данными.",
+    description:
+      "Settings > Update source, under the Image URL field: the chosen credential can pull the image (w1/m673)",
   },
   "services.createBlockedImageChecking": {
     message: "Проверяем образ…",
-    description: "Create-wizard action bar: why Deploy is held while bex checks the image against its registry (w1/m673)",
+    description:
+      "Create-wizard action bar: why Deploy is held while bex checks the image against its registry (w1/m673)",
   },
   "services.createBlockedImage": {
-    message: "Этот образ нельзя развернуть. Проверьте URL образа и учётные данные.",
-    description: "Create-wizard action bar: why Deploy is held after the image check failed (w1/m673)",
+    message:
+      "Этот образ нельзя развернуть. Проверьте URL образа и учётные данные.",
+    description:
+      "Create-wizard action bar: why Deploy is held after the image check failed (w1/m673)",
   },
   "services.sourceCheckingImage": {
     message: "Проверяем образ…",
-    description: "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
+    description:
+      "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
   },
   "services.createFieldPort": {
     message: "Порт",
@@ -4689,12 +4719,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "значение",
     description: "Placeholder for the env var value input in the create wizard",
   },
-  "services.createFieldEnvVarsKeyError": {
-    message:
-      "Используйте до 253 букв, цифр, точек, дефисов и подчёркиваний; не '.' и не начинайте с '..'.",
-    description:
-      "Error shown when an env var key is invalid in the create wizard",
-  },
   "services.createFieldSecretFilesTitle": {
     message: "Секретные файлы",
     description: "Section heading for secret files in the create wizard",
@@ -4710,11 +4734,6 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesContentPlaceholder": {
     message: "Вставьте содержимое секрета",
     description: "Placeholder for secret file contents",
-  },
-  "services.createFieldSecretFilesNameError": {
-    message:
-      "Используйте только буквы, цифры, точки, дефисы и подчёркивания; . и .. недопустимы.",
-    description: "Invalid secret file name error",
   },
   "services.createFieldEnvironmentTitle": {
     message: "Проект и окружение",
@@ -6194,10 +6213,14 @@ const ruServices: Record<string, TranslationEntry> = {
     description: "Draft validation for a new variable without a value",
   },
   "services.environmentValueNul": {
-    message:
-      "Значение не может содержать байт NUL, который не поддерживается окружением процесса. Для бинарного содержимого используйте секретный файл.",
+    message: "Значение не может содержать нулевые байты",
     description:
-      "Draft validation under an environment variable value with a NUL byte (w21/047)",
+      "Draft validation under an environment variable value with a NUL byte, in Render's words (w21/047, w4/m739)",
+  },
+  "services.environmentValueWhitespace": {
+    message: "Значение не может состоять только из пробельных символов",
+    description:
+      "Draft validation under an environment variable value of only whitespace, in Render's words (w4/m739)",
   },
   "services.environmentValueTooLarge": {
     message:
@@ -6382,6 +6405,11 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Скачать .env",
     description: "Download the complete dotenv export",
   },
+  "services.envCreateEnvGroup": {
+    message: "Создать группу окружения",
+    description:
+      "Export menu item: open New Environment Group filled with this service's variables, as Render's does (w4/m739)",
+  },
   "services.envCopySuccess": {
     message: "Окружение скопировано",
     description: "Toast after the complete dotenv export is copied",
@@ -6433,25 +6461,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Добавить переменные",
     description: "Stage parsed dotenv variables",
   },
-  "services.envImportLineError": {
-    message: "Строка {line} не является присваиванием KEY=value.",
-    description: "Line-numbered dotenv parse error",
-  },
-  "services.envImportKeyError": {
-    message:
-      "Строка {line}: имя может содержать до 253 букв, цифр, точек, дефисов и подчёркиваний.",
-    description:
-      "Dotenv import error: the variable name on a line is invalid (w4/159)",
-  },
-  "services.envImportQuoteError": {
-    message: "Кавычка, открытая в строке {line}, не закрыта.",
-    description: "Dotenv import error: a quoted value never closes (w4/159)",
-  },
-  "services.envImportTrailingError": {
-    message: "В строке {line} есть текст после закрывающей кавычки.",
-    description:
-      "Dotenv import error: text after a quoted value's closing quote (w4/159)",
-  },
   "services.envImportReading": {
     message: "Чтение файла…",
     description:
@@ -6460,6 +6469,11 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.envImportFileError": {
     message: "Выберите читаемый текстовый файл размером не более 1 МиБ.",
     description: "Dotenv file read or size error",
+  },
+  "services.envImportInvalid": {
+    message: "Недопустимый файл .env",
+    description:
+      "Dotenv import error: no line of the text is an assignment, in Render's words (w4/m739)",
   },
   "services.secretFileUpload": {
     message: "Загрузить файлы",

@@ -121,8 +121,9 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     description: "Initial service links empty state for the picked scope",
   },
   "envGroups.invalidInitialContents": {
-    message: "请先修正无效的变量键或文件名。",
-    description: "Invalid initial env-group contents message",
+    message: "请先修正上方标出的变量和文件。",
+    description:
+      "Invalid initial env-group contents message: a row above shows what is wrong",
   },
   "envGroups.nameLabel": {
     message: "组名称",

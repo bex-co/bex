@@ -3,9 +3,19 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const navigate = vi.hoisted(() => vi.fn());
+// The history entry's state, which a service's Export → Create environment
+// group fills (w4/m739).
+const historyState = vi.hoisted(() => ({
+  current: {} as Record<string, unknown>,
+}));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useNavigate: () => navigate,
+  useRouterState: ({
+    select,
+  }: {
+    select: (state: { location: { state: unknown } }) => unknown;
+  }) => select({ location: { state: historyState.current } }),
 }));
 
 const query = vi.hoisted(() => vi.fn(async () => ({ data: {} })));
@@ -37,6 +47,7 @@ const submit = () =>
   screen.getByRole("button", { name: "Create Environment Group" });
 
 beforeEach(() => {
+  historyState.current = {};
   navigate.mockReset();
   query.mockClear();
   createGroup.mockReset().mockResolvedValue("evg-new");
@@ -107,9 +118,13 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     const user = userEvent.setup();
     render(<NewEnvGroupPage />);
     await user.type(screen.getByLabelText("Group name"), "shared");
-    await user.type(screen.getByRole("textbox", { name: /key/i }), "1 BAD");
+    await user.type(screen.getByRole("textbox", { name: /key/i }), "1BAD");
+    // Render's rule shows on the row as it is typed (w4/m739).
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "must not start with a digit",
+    );
     await user.click(submit());
-    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.getAllByRole("alert")).toHaveLength(2);
     expect(createGroup).not.toHaveBeenCalled();
   });
 
@@ -144,5 +159,103 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     rerender(<NewEnvGroupPage />);
     await refetch.current?.();
     expect(query).toHaveBeenCalledOnce();
+  });
+
+  // w4/m739: Render's Export → Create environment group opens this page with
+  // the service's variables in the navigation's state, and no secret files.
+  it("opens with the variables a service's Export handed over, and creates the group with them", async () => {
+    historyState.current = {
+      envGroupVariables: [
+        { key: "DATABASE_URL", value: "postgres://db" },
+        { key: "WIN_PATH", value: "C:\\Users\\me" },
+      ],
+    };
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    const keys = screen.getAllByRole("textbox", { name: /key/i });
+    expect(keys.map((key) => (key as HTMLInputElement).value)).toEqual([
+      "DATABASE_URL",
+      "WIN_PATH",
+    ]);
+    expect(screen.queryByRole("textbox", { name: /file/i })).toBeNull();
+
+    await user.type(screen.getByLabelText("Group name"), "from-service");
+    await user.click(submit());
+    expect(createGroup).toHaveBeenCalledWith({
+      name: "from-service",
+      envVars: [
+        {
+          key: "DATABASE_URL",
+          value: "postgres://db",
+          generateValue: undefined,
+        },
+        { key: "WIN_PATH", value: "C:\\Users\\me", generateValue: undefined },
+      ],
+      secretFiles: [],
+      serviceIds: [],
+      environmentId: null,
+    });
+  });
+
+  it("ignores handed state that is not a list of variables", () => {
+    historyState.current = { envGroupVariables: [{ key: 1 }, "x"] };
+    render(<NewEnvGroupPage />);
+    const keys = screen.getAllByRole("textbox", { name: /key/i });
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toHaveValue("");
+  });
+
+  it("turns a .env pasted into a Key field into one row per variable", async () => {
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    await user.click(screen.getByRole("textbox", { name: /key/i }));
+    await user.paste("A=1\nB=2\nC=3");
+    expect(
+      screen
+        .getAllByRole("textbox", { name: /key/i })
+        .map((key) => (key as HTMLInputElement).value),
+    ).toEqual(["A", "B", "C"]);
+
+    await user.type(screen.getByLabelText("Group name"), "pasted");
+    await user.click(submit());
+    expect(createGroup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        envVars: [
+          { key: "A", value: "1", generateValue: undefined },
+          { key: "B", value: "2", generateValue: undefined },
+          { key: "C", value: "3", generateValue: undefined },
+        ],
+      }),
+    );
+  });
+
+  it("replaces a filled row a .env is pasted into", async () => {
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    const key = screen.getByRole("textbox", { name: /key/i });
+    await user.type(key, "TYPED");
+    await user.paste("A=1\nB=2");
+    expect(
+      screen
+        .getAllByRole("textbox", { name: /key/i })
+        .map((field) => (field as HTMLInputElement).value),
+    ).toEqual(["A", "B"]);
+  });
+
+  it.each([
+    ["_", "x", "Key must not be a single underscore or single period."],
+    ["SPACES", " ", "Value cannot be only whitespace"],
+  ])("refuses %j = %j with Render's message", async (key, value, message) => {
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    await user.type(screen.getByLabelText("Group name"), "shared");
+    await user.type(screen.getByRole("textbox", { name: /key/i }), key);
+    await user.type(
+      screen.getByLabelText(/value/i, { selector: "textarea" }),
+      value,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    await user.click(submit());
+    expect(createGroup).not.toHaveBeenCalled();
   });
 });

@@ -4,7 +4,10 @@ import {
   isValidEnvVarKey,
   isValidSecretFileName,
 } from "@/features/env-groups/lib/validation";
-import { duplicateNames } from "@/features/services/lib/environment-draft";
+import {
+  duplicateNames,
+  envValueError,
+} from "@/features/services/lib/environment-draft";
 import {
   upsertDotenvEntries,
   type DotenvEntry,
@@ -43,15 +46,31 @@ export type EnvGroupContentsDraft = ReturnType<typeof useEnvGroupContentsDraft>;
  */
 export function useEnvGroupContentsDraft({
   blankRow = false,
+  initialEnvVars = [],
 }: {
   /** Open with one empty variable row, as Render's page does. */
   blankRow?: boolean;
+  /**
+   * Open with these variables instead, as Render's page does when a
+   * service's Export → Create environment group opened it (w4/m739).
+   */
+  initialEnvVars?: readonly DotenvEntry[];
 } = {}) {
-  const nextRowId = useRef(blankRow ? 1 : 0);
   const [name, setName] = useState("");
   const [envVars, setEnvVars] = useState<EnvVarRow[]>(() =>
-    blankRow ? [{ id: 0, key: "", value: "", generateValue: false }] : [],
+    initialEnvVars.length > 0
+      ? initialEnvVars.map(({ key, value }, id) => ({
+          id,
+          key,
+          value,
+          generateValue: false,
+        }))
+      : blankRow
+        ? [{ id: 0, key: "", value: "", generateValue: false }]
+        : [],
   );
+  // The first render's rows took ids 0…n-1.
+  const nextRowId = useRef(envVars.length);
   const [secretFiles, setSecretFiles] = useState<SecretFileRow[]>([]);
   const [invalid, setInvalid] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -64,7 +83,12 @@ export function useEnvGroupContentsDraft({
   const contentsDistinct =
     duplicateKeys.size === 0 && duplicateFiles.size === 0;
   const contentsValid =
-    filledVars.every((variable) => isValidEnvVarKey(variable.key)) &&
+    filledVars.every(
+      (variable) =>
+        isValidEnvVarKey(variable.key) &&
+        (variable.generateValue ||
+          envValueError(variable.key.trim(), variable.value) === null),
+    ) &&
     filledFiles.every((file) => isValidSecretFileName(file.name)) &&
     contentsDistinct;
 
@@ -82,10 +106,12 @@ export function useEnvGroupContentsDraft({
     ]);
   }
 
-  function importEnvVars(entries: DotenvEntry[]) {
+  // `replacing`: the row a `.env` was pasted into, which its variables take
+  // the place of, as on Render.
+  function importEnvVars(entries: DotenvEntry[], replacing?: number) {
     setEnvVars((current) =>
       upsertDotenvEntries(
-        current.filter((row) => !blankEnvVar(row)),
+        current.filter((row) => row.id !== replacing && !blankEnvVar(row)),
         entries,
         (row) => row.key,
         (row, entry) => ({

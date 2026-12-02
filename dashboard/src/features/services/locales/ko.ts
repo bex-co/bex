@@ -1042,6 +1042,17 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Environment add-variable validation message for an invalid key",
   },
+  "services.envKeyRule": {
+    message:
+      "환경 변수 키는 영문자, 숫자, '_', '-', '.'로만 구성해야 하며 숫자로 시작할 수 없습니다.",
+    description:
+      "Environment add-variable validation message: Render's key rule (no leading digit), in Render's words (w4/m739)",
+  },
+  "services.envKeySingle": {
+    message: "키는 밑줄 하나 또는 마침표 하나만으로 구성할 수 없습니다.",
+    description:
+      "Environment add-variable validation message: a key that is a lone _ or . (Render's rule, w4/m739)",
+  },
   "services.envDeleteConfirmTitle": {
     message: "{key} 제거",
     description: "Environment delete-confirmation dialog title",
@@ -1157,11 +1168,11 @@ const koServices: Record<string, TranslationEntry> = {
       "영문자, 숫자, 점, 대시, 밑줄을 사용해 최대 253자까지 입력하세요. '.' 또는 '..'은 사용할 수 없습니다.",
     description: "Secret-files add-file validation message for an invalid name",
   },
-  "services.secretFileNameHint": {
+  "services.secretFileNameRule": {
     message:
-      "영문자, 숫자, 점, 대시, 밑줄을 사용해 최대 253자까지 입력하세요. '.' 또는 '..'은 사용할 수 없습니다.",
+      "파일 이름은 영문자, 숫자, '_', '-', '.'로만 구성해야 하며 영문자 또는 '.'로 시작해야 합니다.",
     description:
-      "Neutral file-name rule under a new secret-file row before the user types or blurs — same rule as secretFileInvalidName but helper styling, not an error",
+      "Secret-file name rule (starts with a letter or .), in Render's words: the validation message, and the neutral hint under a new row before the user types (w4/m739)",
   },
   "services.secretFileDeleteConfirmTitle": {
     message: "{name} 제거",
@@ -4181,59 +4192,76 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.imageCheckHelper": {
     message: "Docker 레지스트리의 이미지를 배포합니다",
-    description: "Helper line under the Image URL field of the create form's Existing Image tab (Render's 'Deploy an image from a Docker registry', w1/m673)",
+    description:
+      "Helper line under the Image URL field of the create form's Existing Image tab (Render's 'Deploy an image from a Docker registry', w1/m673)",
   },
   "services.imageCheckChecking": {
     message: "이미지 확인 중",
-    description: "Accessible name of the spinner at the end of the Image URL field while bex reads the image from its registry (w1/m673)",
+    description:
+      "Accessible name of the spinner at the end of the Image URL field while bex reads the image from its registry (w1/m673)",
   },
   "services.imageCheckDoesNotExist": {
-    message: "공개 이미지를 찾을 수 없습니다. 비공개 이미지를 사용하는 것 같습니다. 자격 증명을 추가하거나 이미지 URL에 오류가 없는지 확인하세요.",
-    description: "Under the Image URL field: the registry has no public image at this URL and no credential is chosen (Render's does_not_exist, w1/m673)",
+    message:
+      "공개 이미지를 찾을 수 없습니다. 비공개 이미지를 사용하는 것 같습니다. 자격 증명을 추가하거나 이미지 URL에 오류가 없는지 확인하세요.",
+    description:
+      "Under the Image URL field: the registry has no public image at this URL and no credential is chosen (Render's does_not_exist, w1/m673)",
   },
   "services.imageCheckDoesNotExistWithCredential": {
     message: "입력한 이미지 URL과 레지스트리 자격 증명이 유효하지 않습니다.",
-    description: "Under the Image URL field: with the chosen credential the registry still has no image at this URL (Render's does_not_exist with a credential, w1/m673)",
+    description:
+      "Under the Image URL field: with the chosen credential the registry still has no image at this URL (Render's does_not_exist with a credential, w1/m673)",
   },
   "services.imageCheckInvalidUrl": {
     message: "입력한 이미지 URL이 유효하지 않습니다.",
-    description: "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
+    description:
+      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
   },
   "services.imageCheckInvalidCredential": {
     message: "입력한 레지스트리 자격 증명이 유효하지 않습니다.",
-    description: "Under the Image URL field: the registry refused the chosen credential (Render's invalid_registry_credential, w1/m673)",
+    description:
+      "Under the Image URL field: the registry refused the chosen credential (Render's invalid_registry_credential, w1/m673)",
   },
   "services.imageCheckUnsupportedPlatform": {
-    message: "입력한 이미지 URL이 유효하지 않은 플랫폼의 이미지를 가리킵니다. 이미지는 linux/amd64 플랫폼용으로 빌드해야 합니다.",
-    description: "Under the Image URL field: the image is not built for linux/amd64 (Render's unsupported_platform; keep 'linux/amd64' as is, w1/m673)",
+    message:
+      "입력한 이미지 URL이 유효하지 않은 플랫폼의 이미지를 가리킵니다. 이미지는 linux/amd64 플랫폼용으로 빌드해야 합니다.",
+    description:
+      "Under the Image URL field: the image is not built for linux/amd64 (Render's unsupported_platform; keep 'linux/amd64' as is, w1/m673)",
   },
   "services.imageCheckTooLarge": {
     message: "이 Docker 이미지의 압축 크기가 허용 한도를 초과합니다.",
-    description: "Under the Image URL field: the image's compressed size is over the 10 GB limit (Render's image_too_large, w1/m673)",
+    description:
+      "Under the Image URL field: the image's compressed size is over the 10 GB limit (Render's image_too_large, w1/m673)",
   },
   "services.imageCheckError": {
     message: "오류가 발생했습니다.",
-    description: "Under the Image URL field: the image check failed in a way none of the specific messages names (Render's 'An error occurred.', w1/m673)",
+    description:
+      "Under the Image URL field: the image check failed in a way none of the specific messages names (Render's 'An error occurred.', w1/m673)",
   },
   "services.imageCheckPublic": {
     message: "자격 증명 없이 접근할 수 있는 공개 이미지입니다.",
-    description: "Settings > Update source, under the Image URL field: the image is public and deployable with no credential (w1/m673)",
+    description:
+      "Settings > Update source, under the Image URL field: the image is public and deployable with no credential (w1/m673)",
   },
   "services.imageCheckAuthorized": {
     message: "선택한 자격 증명으로 이 이미지에 대한 접근 권한을 확인했습니다.",
-    description: "Settings > Update source, under the Image URL field: the chosen credential can pull the image (w1/m673)",
+    description:
+      "Settings > Update source, under the Image URL field: the chosen credential can pull the image (w1/m673)",
   },
   "services.createBlockedImageChecking": {
     message: "이미지 확인 중…",
-    description: "Create-wizard action bar: why Deploy is held while bex checks the image against its registry (w1/m673)",
+    description:
+      "Create-wizard action bar: why Deploy is held while bex checks the image against its registry (w1/m673)",
   },
   "services.createBlockedImage": {
-    message: "이 이미지는 배포할 수 없습니다. 이미지 URL과 자격 증명을 확인하세요.",
-    description: "Create-wizard action bar: why Deploy is held after the image check failed (w1/m673)",
+    message:
+      "이 이미지는 배포할 수 없습니다. 이미지 URL과 자격 증명을 확인하세요.",
+    description:
+      "Create-wizard action bar: why Deploy is held after the image check failed (w1/m673)",
   },
   "services.sourceCheckingImage": {
     message: "이미지 확인 중…",
-    description: "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
+    description:
+      "Settings > Update source footer: why Connect is held while bex checks the image against its registry (w1/m673)",
   },
   "services.createFieldPort": {
     message: "포트",
@@ -4630,12 +4658,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "value",
     description: "Placeholder for the env var value input in the create wizard",
   },
-  "services.createFieldEnvVarsKeyError": {
-    message:
-      "영문자, 숫자, 점, 대시, 밑줄을 최대 253자까지 사용할 수 있습니다. '.'이거나 '..'으로 시작하면 안 됩니다.",
-    description:
-      "Error shown when an env var key is invalid in the create wizard",
-  },
   "services.createFieldSecretFilesTitle": {
     message: "시크릿 파일",
     description: "Section heading for secret files in the create wizard",
@@ -4651,11 +4673,6 @@ const koServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesContentPlaceholder": {
     message: "시크릿 내용을 붙여넣으세요",
     description: "Placeholder for secret file contents",
-  },
-  "services.createFieldSecretFilesNameError": {
-    message:
-      "영문자, 숫자, 점, 대시, 밑줄만 사용할 수 있으며 . 와 .. 는 허용되지 않습니다.",
-    description: "Invalid secret file name error",
   },
   "services.createFieldEnvironmentTitle": {
     message: "프로젝트 및 환경",
@@ -6097,10 +6114,14 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Draft validation for a new variable without a value",
   },
   "services.environmentValueNul": {
-    message:
-      "값에는 NUL 바이트를 포함할 수 없습니다. 프로세스 환경은 NUL 바이트를 담을 수 없습니다. 바이너리 내용에는 시크릿 파일을 사용하세요.",
+    message: "값에 NUL 바이트를 포함할 수 없습니다",
     description:
-      "Draft validation under an environment variable value with a NUL byte (w21/047)",
+      "Draft validation under an environment variable value with a NUL byte, in Render's words (w21/047, w4/m739)",
+  },
+  "services.environmentValueWhitespace": {
+    message: "값은 공백만으로 구성할 수 없습니다",
+    description:
+      "Draft validation under an environment variable value of only whitespace, in Render's words (w4/m739)",
   },
   "services.environmentValueTooLarge": {
     message:
@@ -6254,6 +6275,11 @@ const koServices: Record<string, TranslationEntry> = {
     message: ".env 다운로드",
     description: "Download the complete dotenv export",
   },
+  "services.envCreateEnvGroup": {
+    message: "환경 그룹 만들기",
+    description:
+      "Export menu item: open New Environment Group filled with this service's variables, as Render's does (w4/m739)",
+  },
   "services.envCopySuccess": {
     message: "환경을 복사했습니다",
     description: "Toast after the complete dotenv export is copied",
@@ -6305,25 +6331,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "변수 추가",
     description: "Stage parsed dotenv variables",
   },
-  "services.envImportLineError": {
-    message: "{line}번째 줄이 KEY=value 형식의 할당문이 아닙니다.",
-    description: "Line-numbered dotenv parse error",
-  },
-  "services.envImportKeyError": {
-    message:
-      "{line}번째 줄: 이름은 영문자, 숫자, 점, 대시, 밑줄로 최대 253자까지 사용할 수 있습니다.",
-    description:
-      "Dotenv import error: the variable name on a line is invalid (w4/159)",
-  },
-  "services.envImportQuoteError": {
-    message: "{line}번째 줄에서 연 따옴표가 닫히지 않았습니다.",
-    description: "Dotenv import error: a quoted value never closes (w4/159)",
-  },
-  "services.envImportTrailingError": {
-    message: "{line}번째 줄의 닫는 따옴표 뒤에 텍스트가 있습니다.",
-    description:
-      "Dotenv import error: text after a quoted value's closing quote (w4/159)",
-  },
   "services.envImportReading": {
     message: "파일을 읽는 중…",
     description:
@@ -6332,6 +6339,11 @@ const koServices: Record<string, TranslationEntry> = {
   "services.envImportFileError": {
     message: "1 MiB 이하의 읽을 수 있는 텍스트 파일을 선택하세요.",
     description: "Dotenv file read or size error",
+  },
+  "services.envImportInvalid": {
+    message: "잘못된 .env 파일입니다",
+    description:
+      "Dotenv import error: no line of the text is an assignment, in Render's words (w4/m739)",
   },
   "services.secretFileUpload": {
     message: "파일 업로드",

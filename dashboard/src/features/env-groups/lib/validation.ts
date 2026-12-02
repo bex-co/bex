@@ -1,7 +1,7 @@
 import { isValidLabel } from "@/common/lib/utils/resource-label";
 import {
+  isValidEnvKey,
   isValidSecretFileName as isValidServiceSecretFileName,
-  VALID_ENV_KEY,
 } from "@/features/services/lib/environment-draft";
 
 /**
@@ -13,12 +13,12 @@ export function isValidEnvGroupName(name: string): boolean {
   return isValidLabel(name);
 }
 
-/** Matches Kubernetes/Render environment-variable key syntax. */
+/** Render's key rule, within the platform's Secret-key bounds (w4/m739). */
 export function isValidEnvVarKey(key: string): boolean {
-  return VALID_ENV_KEY.test(key.trim());
+  return isValidEnvKey(key.trim());
 }
 
-/** Matches the backend's Kubernetes Secret-key filename validation. */
+/** Render's file-name rule, within the platform's Secret-key bounds. */
 export function isValidSecretFileName(name: string): boolean {
   return isValidServiceSecretFileName(name.trim());
 }

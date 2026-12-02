@@ -1,4 +1,7 @@
-import { graphQLErrorExtensions, refusalReason } from "@/common/lib/graphql-error";
+import {
+  graphQLErrorExtensions,
+  refusalReason,
+} from "@/common/lib/graphql-error";
 import { isValidDockerImageRef } from "@/common/lib/utils/docker-image";
 import { isValidGitUrl, parseGitHubPage } from "@/common/lib/utils/git-url";
 import { isValidLabel } from "@/common/lib/utils/resource-label";
@@ -12,9 +15,9 @@ import {
   submittableSecretFiles,
 } from "@/features/services/lib/create-service-input";
 import {
-  VALID_ENV_KEY,
   duplicateNames,
-  envValueRuleError,
+  envValueError,
+  isValidEnvKey,
   isValidSecretFileName,
   secretFilesOverLimit,
 } from "@/features/services/lib/environment-draft";
@@ -54,7 +57,9 @@ const LINKABLE_SERVICE_TYPES = new Set([
   "cron_job",
 ]);
 
-export function isLinkableServiceType(type: string | null | undefined): boolean {
+export function isLinkableServiceType(
+  type: string | null | undefined,
+): boolean {
   return type != null && LINKABLE_SERVICE_TYPES.has(type);
 }
 
@@ -138,15 +143,16 @@ export function getCreateBuildSourceFieldErrors(
     isDocker && form.dockerContext.trim()
       ? relativePathError(form.dockerContext)
       : null;
-  const buildFilter = [...form.buildFilterPaths, ...form.buildFilterIgnored].some(
-    (p) => p.trim() !== "" && buildFilterPatternError(p) !== null,
-  );
+  const buildFilter = [
+    ...form.buildFilterPaths,
+    ...form.buildFilterIgnored,
+  ].some((p) => p.trim() !== "" && buildFilterPatternError(p) !== null);
   const envDupes = duplicateNames(form.envVars.map((r) => r.key));
   const envVarsInvalid = form.envVars.some((r) => {
     if (r.key === "" && r.value === "") return false;
-    if (r.key === "" || !VALID_ENV_KEY.test(r.key)) return true;
+    if (r.key === "" || !isValidEnvKey(r.key)) return true;
     if (envDupes.has(r.key.trim())) return true;
-    return envValueRuleError(r.key, r.value) !== null;
+    return envValueError(r.key, r.value) !== null;
   });
   const fileDupes = duplicateNames(form.secretFiles.map((r) => r.name));
   const secretFilesInvalid = form.secretFiles.some((r) => {
@@ -289,12 +295,16 @@ export function extractPartiallyLinkedError(
 
 /** Suggests a clean initial Build Source name from a repo name or image reference. */
 export function suggestBuildSourceName(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, "").replace(/\.git$/i, "");
+  const trimmed = raw
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\.git$/i, "");
   if (!trimmed) return "";
   // Strip digest/tag from image references before taking the final path segment.
   const withoutDigest = trimmed.split("@")[0] ?? trimmed;
   const lastSlash = withoutDigest.lastIndexOf("/");
-  const segment = lastSlash >= 0 ? withoutDigest.slice(lastSlash + 1) : withoutDigest;
+  const segment =
+    lastSlash >= 0 ? withoutDigest.slice(lastSlash + 1) : withoutDigest;
   const withoutTag = segment.split(":")[0] ?? segment;
   return withoutTag.slice(0, 100);
 }
