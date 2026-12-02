@@ -1,6 +1,6 @@
 # w4 · m743 — Coding agents sign in to bex's MCP with Render's client ids (`claude`, `codex`, `cursor`, `pi`), as on Render
 
-**Worker:** worker4 **Goal:** each command and plugin config Render documents for its MCP server signs in to bex when only the URL changes: `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp`, `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex`, Cursor's `"auth": {"CLIENT_ID": "cursor"}`, Pi's `pi`, and a claude.ai custom connector with OAuth client id `claude`. None of them needs Dynamic Client Registration. **Status:** todo (t001–t006 done)
+**Worker:** worker4 **Goal:** each command and plugin config Render documents for its MCP server signs in to bex when only the URL changes: `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp`, `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex`, Cursor's `"auth": {"CLIENT_ID": "cursor"}`, Pi's `pi`, and a claude.ai custom connector with OAuth client id `claude`. None of them needs Dynamic Client Registration. **Status:** blocked (t001–t006 done; t007 waits until production runs `5685b24c77`)
 
 ## Tasks (in order)
 
@@ -26,7 +26,7 @@ Total: **11 tasks, about 11h05m**.
 - Codex does the same with `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex`. Cursor (static `CLIENT_ID` `cursor`) and a claude.ai custom connector with OAuth client id `claude` do the same, or the worker host's lack of the client is recorded.
 - Hydra (`GET /admin/clients/<id>`) holds `claude`, `codex`, `cursor` and `pi` as public PKCE clients with Render's redirect URIs and an `audience` of `BEX_OAUTH_RESOURCE`. None of them is in `BEX_OAUTH_PLATFORM_CLIENTS` or `OAUTH_TRUSTED_CLIENTS`, so each sees the consent page, as Render shows its own approval page.
 - Their tokens carry `aud` = `https://api.bex.co/mcp`. A `resource` naming anything else gets no token. `BEX_OAUTH_REQUIRE_AUDIENCE=1` and the w1/m67 F1 rule are unchanged.
-- Hydra accepts `http://localhost:<any port>/<registered path>` for a registered `http://localhost/<path>`, and still refuses an unregistered path. The upstream offer to ory/hydra is linked: [w4/775](../775.md), waiting on the user's go-ahead to open the pull request (amended 2026-12-02: an external pull request needs the user's sign-off).
+- Hydra accepts `http://localhost:<any port>/<registered path>` for a registered `http://localhost/<path>`, and still refuses an unregistered path. The upstream offer to ory/hydra is linked: [w4/775](../../775.md), waiting on the user's go-ahead to open the pull request (amended 2026-12-02: an external pull request needs the user's sign-off).
 - `scripts/auth-oauth21-e2e.sh` has `claude` and `codex` legs, both passing with refresh.
 - ADR012 §7 records the parity decision, ADR025 gives each client's command, ADR018 records the rows, and `plugins/claude-code/bex/.mcp.json` carries `"oauth": {"clientId": "claude"}`.
 
@@ -52,3 +52,8 @@ Total: **11 tasks, about 11h05m**.
 - **Why now:** OAuth sign-in for agents fails on production today. Registration is not discoverable (w31/001), and `resource` is not turned into an audience (w4/m629 t001). This path needs no registration, so Codex, Cursor, Pi and claude.ai work on stock Hydra once t002–t003 ship, and Claude Code works once t001 does. w4/m631 (plugin) and w4/m632 (`agents.md`) wait on agent sign-in. t006 re-points their gates at this milestone's live check.
 - **Relation to w4/m629 and w31/001:** they stay as bex's DCR path for clients with no pre-registered id (VS Code, Zed, generic SDK clients). That path is "bex ahead" in ADR018, kept for compatibility, and the 2026-07-28 MCP spec marks DCR deprecated. t003 and m629 t001 share the consent code, and whichever lands first owns the helper.
 - **Render parity:** included. This changes the OAuth sign-in surface every MCP client meets.
+
+## Parked 2026-12-02
+
+t001–t006 shipped in `3acf471395` (Render's four client ids, the consent's `resource` and scope rules, the Hydra build recipe) and `5685b24c77` (Hydra pinned to bex's build, the e2e legs, the docs, the plugin's `clientId`). The live check (t007) needs production to run both: the dashboard consent route and the clients `deploy.yml` seeds arrive with the platform pin, and Hydra's values reach Argo from `main`. **Gate:** pin must carry `5685b24c77`. **Next:** run t007 as written (Claude Code with `--client-id claude`, Codex with `--oauth-client-id codex`, Cursor with `CLIENT_ID` `cursor`, a claude.ai connector with client id `claude` where the worker host has one; consent, `list_workspaces`, a call after 15 minutes, revoke in Connected Agents), first confirming `GET /admin/clients/claude` on production and that `oauth.bex.co`'s Hydra reports `0b84568fffccf151dc5e6c7955fdfb738555bf4b-bex.1`; then t008–t011. Upstream offer: [w4/775](../../775.md), waiting on the user.
+
