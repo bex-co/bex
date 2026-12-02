@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 2 Dec 2026 04:42:39 -0800
+Subject: [PATCH] fix(fosite): match a localhost loopback redirect on any port
+
+RFC 8252 section 7.3 lets a native client receive the authorization
+response on a loopback redirect with whatever port it listens on, and
+isMatchingAsLoopback skips the port for the IP literals 127.0.0.1 and
+::1. It does not for "localhost", which native clients such as Claude
+Code register and send (http://localhost:<random port>/callback), and
+which the MCP authorization guidance asks servers to treat the same way.
+
+Treat a requested "localhost" host as loopback too. The registered
+hostname must still equal the requested one, and the scheme, path and
+query rules are unchanged, so a client registered with 127.0.0.1 does
+not match localhost, a different path is refused, and https is never
+loopback.
+---
+ fosite/authorize_helper.go      |  9 ++++-
+ fosite/authorize_helper_test.go | 58 +++++++++++++++++++++++++++++++++
+ 2 files changed, 66 insertions(+), 1 deletion(-)
+
+diff --git a/fosite/authorize_helper.go b/fosite/authorize_helper.go
+index fc5b56b..5bafa2c 100644
+--- a/fosite/authorize_helper.go
++++ b/fosite/authorize_helper.go
+@@ -129,8 +129,15 @@ func isMatchingAsLoopback(requested *url.URL, registeredURI string) bool {
+ 	// the loopback IP literal and whatever port the client is listening on.
+ 	//
+ 	// Source: https://tools.ietf.org/html/rfc8252#section-7.3
++	//
++	// RFC 8252 section 8.3 recommends the IP literal over "localhost", but
++	// native clients such as Claude Code register and send
++	// "http://localhost:<port>/callback", and the MCP authorization guidance
++	// asks servers to ignore the port for "localhost" as well. The registered
++	// hostname must still equal the requested one, so a client registered with
++	// 127.0.0.1 does not match localhost, nor the other way around.
+ 	if requested.Scheme == "http" &&
+-		isLoopbackAddress(requested.Hostname()) &&
++		(isLoopbackAddress(requested.Hostname()) || requested.Hostname() == "localhost") &&
+ 		registered.Hostname() == requested.Hostname() &&
+ 		// The port is skipped here - see codedoc above!
+ 		registered.Path == requested.Path &&
+diff --git a/fosite/authorize_helper_test.go b/fosite/authorize_helper_test.go
+index 5fb9e78..f0b4024 100644
+--- a/fosite/authorize_helper_test.go
++++ b/fosite/authorize_helper_test.go
+@@ -200,6 +200,64 @@ func TestDoesClientWhiteListRedirect(t *testing.T) {
+ 			url:     "https://www.ory.sh/cb",
+ 			isError: true,
+ 		},
++		{
++			client:   &fosite.DefaultClient{RedirectURIs: []string{"http://localhost/callback"}},
++			url:      "http://localhost:54321/callback",
++			expected: "http://localhost:54321/callback",
++			isError:  false,
++		},
++		{
++			client:   &fosite.DefaultClient{RedirectURIs: []string{"http://localhost"}},
++			url:      "http://localhost:1024",
++			expected: "http://localhost:1024",
++			isError:  false,
++		},
++		{
++			client:   &fosite.DefaultClient{RedirectURIs: []string{"http://localhost/callback"}},
++			url:      "http://localhost/callback",
++			expected: "http://localhost/callback",
++			isError:  false,
++		},
++		{
++			client:  &fosite.DefaultClient{RedirectURIs: []string{"http://localhost/callback"}},
++			url:     "http://localhost:54321/elsewhere",
++			isError: true,
++		},
++		{
++			client:  &fosite.DefaultClient{RedirectURIs: []string{"http://localhost/callback"}},
++			url:     "http://localhost:54321/callback?foo=bar",
++			isError: true,
++		},
++		{
++			client:  &fosite.DefaultClient{RedirectURIs: []string{"http://127.0.0.1/callback"}},
++			url:     "http://localhost:54321/callback",
++			isError: true,
++		},
++		{
++			client:  &fosite.DefaultClient{RedirectURIs: []string{"http://localhost/callback"}},
++			url:     "http://127.0.0.1:54321/callback",
++			isError: true,
++		},
++		{
++			client:  &fosite.DefaultClient{RedirectURIs: []string{"https://localhost/callback"}},
++			url:     "https://localhost:54321/callback",
++			isError: true,
++		},
++		{
++			client:  &fosite.DefaultClient{RedirectURIs: []string{"http://localhost/callback"}},
++			url:     "https://localhost:54321/callback",
++			isError: true,
++		},
++		{
++			client:  &fosite.DefaultClient{RedirectURIs: []string{"http://test.localhost/callback"}},
++			url:     "http://test.localhost:54321/callback",
++			isError: true,
++		},
++		{
++			client:  &fosite.DefaultClient{RedirectURIs: []string{"http://localhost.example.com/callback"}},
++			url:     "http://localhost.example.com:54321/callback",
++			isError: true,
++		},
+ 		{
+ 			client:   &fosite.DefaultClient{RedirectURIs: []string{"web+application://callback"}},
+ 			url:      "web+application://callback",

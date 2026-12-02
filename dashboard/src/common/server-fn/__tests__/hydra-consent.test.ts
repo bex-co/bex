@@ -1973,3 +1973,276 @@ describe("sign-in stamp (w7/m465)", () => {
     ).toBe(false);
   });
 });
+
+describe("Render's client ids (w4/m743)", () => {
+  const RESOURCE = "https://api.bex.co/mcp";
+  const ALL_CAPABILITIES = [
+    "bex.read",
+    "bex.write",
+    "bex.sensitive",
+    "bex.cloud_agents",
+  ];
+  const approve = {
+    consent_challenge: CHALLENGE,
+    decision: "approve",
+    csrf_token: csrf(),
+  };
+
+  /** A consent as Hydra hands it over for a seeded Render-id client: no
+   * `audience` parameter (no real client sends one), RFC 8707 `resource` in
+   * the authorize URL, and the client's registered audience list. */
+  function agentConsent(
+    opts: {
+      clientId?: string;
+      resources?: string[];
+      scope?: string[];
+      audience?: string[];
+      skip?: boolean;
+    } = {},
+  ) {
+    const authorize = new URL("https://oauth.bex.co/oauth2/auth");
+    authorize.searchParams.set("response_type", "code");
+    authorize.searchParams.set("client_id", opts.clientId ?? "claude");
+    authorize.searchParams.set("code_challenge", "abc");
+    authorize.searchParams.set("code_challenge_method", "S256");
+    authorize.searchParams.set(
+      "redirect_uri",
+      "http://localhost:54321/callback",
+    );
+    for (const r of opts.resources ?? [RESOURCE]) {
+      authorize.searchParams.append("resource", r);
+    }
+    return consentRequest({
+      skip: opts.skip ?? false,
+      client: {
+        client_id: opts.clientId ?? "claude",
+        client_name: "Claude",
+        skip_consent: false,
+        audience: opts.audience ?? [RESOURCE],
+      },
+      requested_scope: opts.scope ?? [
+        "bex.read",
+        "bex.write",
+        "bex.sensitive",
+        "bex.cloud_agents",
+        "offline_access",
+      ],
+      requested_access_token_audience: [],
+      request_url: authorize.toString(),
+    });
+  }
+
+  const acceptBody = (calls: { url: string; init?: RequestInit }[]) =>
+    JSON.parse(accepts(calls)[0].init?.body as string);
+  const rejectBody = (calls: { url: string; init?: RequestInit }[]) =>
+    JSON.parse(rejects(calls)[0].init?.body as string);
+
+  it.each(["claude", "codex", "cursor", "pi"])(
+    "grants %s the MCP resource it names as the token's audience (t003)",
+    async (clientId) => {
+      const calls = mockUpstreams({
+        lookupBody: agentConsent({ clientId }),
+      });
+
+      const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect(view).toMatchObject({ clientId, audiences: [RESOURCE] });
+
+      const res = await handleConsentDecision(decisionReq(approve));
+      expect(res.status).toBe(303);
+      expect(acceptBody(calls).grant_access_token_audience).toEqual([RESOURCE]);
+    },
+  );
+
+  it("grants the resource to a request that names none (claude.ai omits it)", async () => {
+    const calls = mockUpstreams({
+      lookupBody: agentConsent({ resources: [] }),
+    });
+    await handleConsentDecision(decisionReq(approve));
+    expect(acceptBody(calls).grant_access_token_audience).toEqual([RESOURCE]);
+  });
+
+  it("maps the /mcp/cloud-agents path to the same resource", async () => {
+    const calls = mockUpstreams({
+      lookupBody: agentConsent({ resources: [`${RESOURCE}/cloud-agents`] }),
+    });
+    await handleConsentDecision(decisionReq(approve));
+    expect(acceptBody(calls).grant_access_token_audience).toEqual([RESOURCE]);
+  });
+
+  it.each([
+    ["another server", ["https://mcp.render.com/mcp"]],
+    ["a near-match", [`${RESOURCE}/`]],
+    ["an empty value", [""]],
+    ["two resources", [RESOURCE, `${RESOURCE}/cloud-agents`]],
+  ])(
+    "answers invalid_target for %s, on GET, before any page or accept",
+    async (_, resources) => {
+      const calls = mockUpstreams({ lookupBody: agentConsent({ resources }) });
+
+      const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+
+      expect(res).toBeInstanceOf(Response);
+      expect((res as Response).status).toBe(302);
+      expect((res as Response).headers.get("Location")).toBe(
+        "https://oauth.bex.co/denied",
+      );
+      expect(accepts(calls)).toHaveLength(0);
+      expect(rejectBody(calls).error).toBe("invalid_target");
+    },
+  );
+
+  it("answers invalid_target on an approve POST too, never accepting", async () => {
+    const calls = mockUpstreams({
+      lookupBody: agentConsent({ resources: ["https://evil.example/mcp"] }),
+    });
+
+    const res = await handleConsentDecision(decisionReq(approve));
+
+    expect(res.status).toBe(303);
+    expect(accepts(calls)).toHaveLength(0);
+    expect(rejectBody(calls).error).toBe("invalid_target");
+  });
+
+  it("answers invalid_target on a remembered consent instead of re-granting", async () => {
+    const calls = mockUpstreams({
+      lookupBody: agentConsent({
+        skip: true,
+        resources: ["https://evil.example/mcp"],
+      }),
+    });
+    await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+    expect(accepts(calls)).toHaveLength(0);
+    expect(rejectBody(calls).error).toBe("invalid_target");
+  });
+
+  it.each([
+    ["no registered audience", []],
+    ["two registered audiences", [RESOURCE, "https://other.example"]],
+  ])(
+    "refuses a Render id with %s: it was not seeded by bex",
+    async (_, audience) => {
+      const calls = mockUpstreams({
+        lookupBody: agentConsent({ audience }),
+      });
+      await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect(accepts(calls)).toHaveLength(0);
+      expect(rejectBody(calls).error).toBe("invalid_target");
+    },
+  );
+
+  it("grants a remembered consent headlessly with the same audience", async () => {
+    const calls = mockUpstreams({
+      lookupBody: agentConsent({ clientId: "codex", skip: true }),
+    });
+    const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+    expect((res as Response).status).toBe(302);
+    expect(acceptBody(calls).grant_access_token_audience).toEqual([RESOURCE]);
+  });
+
+  it("keeps the PKCE S256 rule for these clients", async () => {
+    const consent = agentConsent();
+    const calls = mockUpstreams({
+      lookupBody: {
+        ...consent,
+        request_url: consent.request_url.replace(
+          "code_challenge_method=S256",
+          "code_challenge_method=plain",
+        ),
+      },
+    });
+    expect(await handleConsent(req(`?consent_challenge=${CHALLENGE}`))).toEqual(
+      { errorCode: "pkce_required" },
+    );
+    expect(accepts(calls)).toHaveLength(0);
+    expect(rejects(calls)).toHaveLength(0);
+  });
+
+  it("grants what Claude Code and Cursor ask for, unchanged (t004)", async () => {
+    const calls = mockUpstreams({ lookupBody: agentConsent() });
+    await handleConsentDecision(decisionReq(approve));
+    expect(acceptBody(calls).grant_scope).toEqual([
+      ...ALL_CAPABILITIES,
+      "offline_access",
+    ]);
+  });
+
+  it("grants Codex the resource's capabilities when it asks for none, and lists them on the page (t004)", async () => {
+    // Codex 0.163.0 asks for the authorization server's scopes_supported.
+    const calls = mockUpstreams({
+      lookupBody: agentConsent({
+        clientId: "codex",
+        scope: ["offline_access", "offline", "openid"],
+      }),
+    });
+
+    const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+    const granted = ["offline_access", "openid", ...ALL_CAPABILITIES];
+    expect(view).toMatchObject({ scopes: granted });
+
+    await handleConsentDecision(decisionReq(approve));
+    expect(acceptBody(calls).grant_scope).toEqual(granted);
+  });
+
+  it("adds offline_access for a request with no scope at all, so it can refresh (t004)", async () => {
+    const calls = mockUpstreams({ lookupBody: agentConsent({ scope: [] }) });
+    await handleConsentDecision(decisionReq(approve));
+    expect(acceptBody(calls).grant_scope).toEqual([
+      "offline_access",
+      ...ALL_CAPABILITIES,
+    ]);
+  });
+
+  it("keeps a narrower capability request as asked", async () => {
+    const calls = mockUpstreams({
+      lookupBody: agentConsent({ scope: ["offline_access", "bex.read"] }),
+    });
+    await handleConsentDecision(decisionReq(approve));
+    expect(acceptBody(calls).grant_scope).toEqual([
+      "offline_access",
+      "bex.read",
+    ]);
+  });
+
+  it("never grants these clients the bex.api platform alias", async () => {
+    const calls = mockUpstreams({
+      lookupBody: agentConsent({ scope: ["offline_access", "bex.api"] }),
+    });
+    await handleConsentDecision(decisionReq(approve));
+    expect(acceptBody(calls).grant_scope).toEqual([
+      "offline_access",
+      ...ALL_CAPABILITIES,
+    ]);
+  });
+
+  it("leaves a registered (DCR) client's resource ungranted, as before", async () => {
+    const consent = agentConsent();
+    const calls = mockUpstreams({
+      lookupBody: {
+        ...consent,
+        client: { ...consent.client, client_id: "3f2c1b9e-dcr-client" },
+      },
+    });
+
+    const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+    expect(view).toMatchObject({ audiences: [] });
+
+    await handleConsentDecision(decisionReq(approve));
+    const body = acceptBody(calls);
+    expect(body.grant_access_token_audience).toEqual([]);
+    expect(body.grant_scope).toEqual([...ALL_CAPABILITIES, "offline_access"]);
+  });
+
+  it("leaves a DCR client that asks for no capability without one", async () => {
+    const consent = agentConsent({
+      scope: ["offline_access", "offline", "openid"],
+    });
+    const calls = mockUpstreams({
+      lookupBody: {
+        ...consent,
+        client: { ...consent.client, client_id: "3f2c1b9e-dcr-client" },
+      },
+    });
+    await handleConsentDecision(decisionReq(approve));
+    expect(acceptBody(calls).grant_scope).toEqual(["offline_access", "openid"]);
+  });
+});

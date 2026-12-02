@@ -290,10 +290,109 @@ function platformClient(consent: OAuth2ConsentRequest): boolean {
   return platformClients().has(consent.client?.client_id ?? "");
 }
 
-function audienceScopeSatisfied(consent: OAuth2ConsentRequest): boolean {
-  const audiences = consent.requested_access_token_audience ?? [];
-  if (audiences.length === 0) return true; // identity-only flow: no API authority
-  return hasGranularCapability(consent.requested_scope ?? []);
+/**
+ * Render's fixed public client ids for coding agents (w4/m743,
+ * docs/ADR012-auth.md §7). Render's MCP authorization server offers no
+ * registration: Claude Code, claude.ai, Codex, Cursor and Pi sign in with one
+ * of these. scripts/auth-bootstrap-client.sh seeds each as a public PKCE
+ * client whose `audience` lists bex's MCP resource, with the consent page
+ * shown. A DCR registrant cannot take one of these ids: Hydra mints a
+ * registered client's id itself.
+ */
+const RENDER_AGENT_CLIENTS = new Set(["claude", "codex", "cursor", "pi"]);
+
+function renderAgentClient(consent: OAuth2ConsentRequest): boolean {
+  return RENDER_AGENT_CLIENTS.has(consent.client?.client_id ?? "");
+}
+
+/** What a consent grants. Both entry points, every gate and the accept read
+ * this one decision, so what is checked is what is granted. */
+type ConsentGrant = { scope: string[]; audience: string[] };
+
+type GrantDecision =
+  | { grant: ConsentGrant }
+  /** RFC 8707 §2: the `resource` names a server this one is not. */
+  | { invalidTarget: true };
+
+/**
+ * The RFC 8707 `resource` values of the authorize request, or null when its
+ * URL cannot be read. Hydra reads only its own `audience` parameter and keeps
+ * `resource` in `request_url` alone.
+ */
+function requestedResources(consent: OAuth2ConsentRequest): string[] | null {
+  try {
+    return consent.request_url
+      ? new URL(consent.request_url).searchParams.getAll("resource")
+      : [];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The audience a Render-id client is granted (w4/m743 t003): bex's MCP
+ * resource, the single entry of the client's registered `audience` list
+ * (BEX_OAUTH_RESOURCE). Hydra re-checks a granted audience against that list
+ * at refresh, so it is also the only one that refreshes. Render requires
+ * `resource`; these clients exist only for bex's MCP server, so a request
+ * without one is granted it too, and so is the `/cloud-agents` path the
+ * protected-resource metadata maps to the same resource. Any other
+ * `resource`, or more than one, is `invalid_target`. A client whose list is
+ * not exactly one resource was not seeded by bex and is refused the same way.
+ */
+function renderAgentAudience(consent: OAuth2ConsentRequest): string[] | null {
+  const registered = consent.client?.audience ?? [];
+  const resource = registered.length === 1 ? registered[0] : "";
+  const resources = requestedResources(consent);
+  if (!resource || !resources || resources.length > 1) return null;
+  const asked = resources[0];
+  if (
+    asked === undefined ||
+    asked === resource ||
+    asked === `${resource}/cloud-agents`
+  ) {
+    return [resource];
+  }
+  return null;
+}
+
+/**
+ * The scopes a Render-id client is granted (w4/m743 t004). Claude Code and
+ * Cursor ask for every capability the protected-resource metadata advertises,
+ * plus offline_access. Codex 0.163.0 asks for the authorization server's
+ * scopes_supported instead (offline_access offline openid), which names no
+ * capability, and bex-api refuses a human token without one. On Render that
+ * token works, so a request naming no capability is granted the four the
+ * resource advertises, and offline_access too when it named no scope at all,
+ * so it can refresh. The consent page lists exactly this grant. A request
+ * that names a capability keeps its own narrower choice.
+ */
+function renderAgentScopes(requested: readonly string[]): string[] {
+  const kept = grantableScopes(requested, false);
+  if (hasGranularCapability(kept)) return kept;
+  return [...(kept.length > 0 ? kept : ["offline_access"]), ...GRANULAR_SCOPES];
+}
+
+function consentGrant(consent: OAuth2ConsentRequest): GrantDecision {
+  const requestedScope = consent.requested_scope ?? [];
+  if (!renderAgentClient(consent)) {
+    return {
+      grant: {
+        scope: grantableScopes(requestedScope, platformClient(consent)),
+        audience: consent.requested_access_token_audience ?? [],
+      },
+    };
+  }
+  const audience = renderAgentAudience(consent);
+  if (!audience) return { invalidTarget: true };
+  return { grant: { scope: renderAgentScopes(requestedScope), audience } };
+}
+
+/** An API audience needs a granular capability (w8/m27). Checked on the
+ * grant: every granular scope a client requests survives into its grant. */
+function audienceScopeSatisfied(grant: ConsentGrant): boolean {
+  if (grant.audience.length === 0) return true; // identity-only flow: no API authority
+  return hasGranularCapability(grant.scope);
 }
 
 /** A consent Hydra remembered (`skip`), or one to a client the operator
@@ -563,7 +662,7 @@ function consentSignIn(
 async function acceptConsent(
   hydra: OAuth2Api,
   consentChallenge: string,
-  consent: OAuth2ConsentRequest,
+  grant: ConsentGrant,
   idToken: IdTokenClaims | undefined,
   signIn: BexSignIn | undefined,
 ): Promise<string> {
@@ -579,12 +678,8 @@ async function acceptConsent(
   const { redirect_to } = await hydra.acceptOAuth2ConsentRequest({
     consentChallenge,
     acceptOAuth2ConsentRequest: {
-      grant_scope: grantableScopes(
-        consent.requested_scope ?? [],
-        platformClient(consent),
-      ),
-      grant_access_token_audience:
-        consent.requested_access_token_audience ?? [],
+      grant_scope: grant.scope,
+      grant_access_token_audience: grant.audience,
       remember: true,
       remember_for: REMEMBER_FOR_SECONDS,
       ...(Object.keys(session).length > 0 ? { session } : {}),
@@ -640,20 +735,35 @@ async function reportGrant(
 }
 
 /** Hydra bounces the agent back to its redirect_uri with `error=access_denied`
- * and the given description (default: the human's own deny). */
+ * (or the given error) and the given description (default: the human's own
+ * deny). */
 async function rejectConsent(
   hydra: OAuth2Api,
   consentChallenge: string,
   errorDescription: string = USER_DENIED_DESCRIPTION,
+  error = "access_denied",
 ): Promise<string> {
   const { redirect_to } = await hydra.rejectOAuth2ConsentRequest({
     consentChallenge,
-    rejectOAuth2Request: {
-      error: "access_denied",
-      error_description: errorDescription,
-    },
+    rejectOAuth2Request: { error, error_description: errorDescription },
   });
   return redirect_to;
+}
+
+/** The RFC 8707 refusal of a `resource` that is not bex's MCP server. */
+const INVALID_TARGET_DESCRIPTION =
+  "The requested resource is not this server's MCP endpoint";
+
+function rejectInvalidTarget(
+  hydra: OAuth2Api,
+  consentChallenge: string,
+): Promise<string> {
+  return rejectConsent(
+    hydra,
+    consentChallenge,
+    INVALID_TARGET_DESCRIPTION,
+    "invalid_target",
+  );
 }
 
 /**
@@ -720,12 +830,27 @@ export async function handleConsent(
     return { errorCode: "pkce_required" };
   }
 
+  // RFC 8707 (w4/m743 t003): a Render-id client asking for another server's
+  // resource is answered at its own redirect, as Render's server does.
+  const granted = consentGrant(consent);
+  if ("invalidTarget" in granted) {
+    try {
+      return Response.redirect(
+        await rejectInvalidTarget(hydra, consentChallenge),
+        302,
+      );
+    } catch {
+      return { errorCode: "headless_accept_failed" };
+    }
+  }
+  const { grant } = granted;
+
   // w8/m27: an audience request without a granular capability is the
   // look-harmless consent this provider must never grant. Applied even on
   // trusted/skip so a skip_consent third-party cannot mint an umbrella token;
   // First-party/public clients are not exempt: an API audience always needs a
   // granular capability, and the native client must reach this explicit gate.
-  if (!audienceScopeSatisfied(consent)) {
+  if (!audienceScopeSatisfied(grant)) {
     return {
       errorCode: "scope_required",
       requiredScopes: [...GRANULAR_SCOPES],
@@ -772,7 +897,7 @@ export async function handleConsent(
       redirectTo = await acceptConsent(
         hydra,
         consentChallenge,
-        consent,
+        grant,
         acceptedIdToken(opsGate, subjectGate),
         signIn,
       );
@@ -805,8 +930,12 @@ export async function handleConsent(
     // renders inert text instead of a hostile link (round-21 finding 5).
     clientUri: safeHttpHref(consent.client?.client_uri),
     redirectOrigin: consentRedirectOrigin(consent),
-    scopes: consent.requested_scope ?? [],
-    audiences: consent.requested_access_token_audience ?? [],
+    // A Render-id client's page lists what it will be granted (w4/m743 t004),
+    // which can be more than it asked for.
+    scopes: renderAgentClient(consent)
+      ? grant.scope
+      : (consent.requested_scope ?? []),
+    audiences: grant.audience,
     csrfToken: consentCsrfToken(consentChallenge, session.id),
     retryAfterFailure: url.searchParams.has(RETRY_PARAM),
   };
@@ -893,7 +1022,19 @@ export async function handleConsentDecision(
       "pkce_required",
     );
   }
-  if (!audienceScopeSatisfied(consent)) {
+  const granted = consentGrant(consent);
+  if ("invalidTarget" in granted) {
+    try {
+      return Response.redirect(
+        await rejectInvalidTarget(hydra, consentChallenge),
+        303,
+      );
+    } catch {
+      return refuse("consent refused: the reject failed upstream");
+    }
+  }
+  const { grant } = granted;
+  if (!audienceScopeSatisfied(grant)) {
     return redirectToConsentError(
       url.origin,
       consentChallenge,
@@ -949,7 +1090,7 @@ export async function handleConsentDecision(
       : await acceptConsent(
           hydra,
           consentChallenge,
-          consent,
+          grant,
           acceptedIdToken(opsGate, subjectGate),
           consentSignIn(consent, session),
         );

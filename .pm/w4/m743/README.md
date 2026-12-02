@@ -1,15 +1,15 @@
 # w4 · m743 — Coding agents sign in to bex's MCP with Render's client ids (`claude`, `codex`, `cursor`, `pi`), as on Render
 
-**Worker:** worker4 **Goal:** each command and plugin config Render documents for its MCP server signs in to bex when only the URL changes: `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp`, `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex`, Cursor's `"auth": {"CLIENT_ID": "cursor"}`, Pi's `pi`, and a claude.ai custom connector with OAuth client id `claude`. None of them needs Dynamic Client Registration. **Status:** todo
+**Worker:** worker4 **Goal:** each command and plugin config Render documents for its MCP server signs in to bex when only the URL changes: `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp`, `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex`, Cursor's `"auth": {"CLIENT_ID": "cursor"}`, Pi's `pi`, and a claude.ai custom connector with OAuth client id `claude`. None of them needs Dynamic Client Registration. **Status:** todo (t002, t003, t004 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](t001.md) | Hydra matches `http://localhost:<any port>` against a registered loopback redirect | 2h30m | — |
-| [t002](t002.md) | Seed the public clients `claude`, `codex`, `cursor` and `pi` with Render's redirect URIs | 1h15m | — |
-| [t003](t003.md) | Consent turns RFC 8707 `resource` into the access-token audience for these clients | 1h30m | t002 |
-| [t004](t004.md) | A client that asks for no scope still gets a usable grant | 45m | t003 |
+| [t002](done/t002.md) | Seed the public clients `claude`, `codex`, `cursor` and `pi` with Render's redirect URIs — **DONE** | 1h15m | — |
+| [t003](done/t003.md) | Consent turns RFC 8707 `resource` into the access-token audience for these clients — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | A client that asks for no scope still gets a usable grant — **DONE** | 45m | t003 |
 | [t005](t005.md) | The OAuth e2e harness signs in as `claude` and `codex` do | 1h | t001, t003 |
 | [t006](t006.md) | ADR012, ADR025, ADR018 and the bex plugin say what works | 1h15m | t003, t004 |
 | [t007](t007.md) | Live: Claude Code, Codex, Cursor and claude.ai sign in to production | 1h30m | t005, t006 |

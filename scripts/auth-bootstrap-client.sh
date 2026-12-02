@@ -2,7 +2,8 @@
 # Seed the permanent platform OAuth2 clients: confidential `bex-bootstrap`, the
 # secretless public client hard-coded by the official Render CLI, the secretless
 # first-party `bex-desktop` editor client (Zed), the secretless first-party
-# `bex-mobile` native client, the confidential `bex-obs` Grafana client
+# `bex-mobile` native client, Render's public agent client ids `claude`,
+# `codex`, `cursor` and `pi` (w4/m743), the confidential `bex-obs` Grafana client
 # (docs/ADR088-platform-observability-ui.md §3), and the confidential
 # `bex-openstatus` client (self-hosted openstatus at openstatus.onbex.co). None
 # is a tenant-created API key. Idempotent: re-running resets every client to
@@ -246,9 +247,12 @@ done
 # (bex-api still enforces per-token granular capabilities, docs/ADR012-auth.md),
 # so this grants no more than the CLI. skip_consent rides every upsert
 # (first-party): the editor bounces straight back after login with no consent
-# screen. Loopback redirects are registered path-only — Hydra accepts any port
-# on 127.0.0.1/localhost (RFC 8252 §7.3, verified on Hydra v26), so the editor's
-# ephemeral callback port always matches.
+# screen. Loopback redirects are registered path-only: Hydra accepts any port on
+# a registered loopback redirect (RFC 8252 §7.3), so the editor's ephemeral
+# callback port always matches. Stock Hydra v26.2.0 skips the port only for the
+# IP literals 127.0.0.1 and ::1; `localhost` matches on any port only in bex's
+# patched build (deploy/hydra, w4/m743), and only against a registered
+# `http://localhost/<path>`, never a 127.0.0.1 one.
 desktop_body="$(printf '{"client_id":"%s","client_name":"bex Desktop (Zed)","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"redirect_uris":["http://127.0.0.1/callback","http://localhost/callback"],"scope":"openid offline_access bex.read bex.write bex.sensitive","token_endpoint_auth_method":"none","subject_type":"public","skip_consent":true,"authorization_code_grant_access_token_lifespan":"%s","refresh_token_grant_access_token_lifespan":"%s"}' \
   "$DESKTOP_CLIENT_ID" "$CLI_TOKEN_LIFESPAN" "$CLI_TOKEN_LIFESPAN")"
 upsert_client "$DESKTOP_CLIENT_ID" "$desktop_body"
@@ -276,6 +280,70 @@ assert_stored "$mobile_stored" '"token_endpoint_auth_method":"none"' \
   "$MOBILE_CLIENT_ID is not a public client"
 assert_stored "$mobile_stored" "\"$MOBILE_AUDIENCE\"" \
   "$MOBILE_CLIENT_ID audience did not round-trip"
+
+# ---- Render's client ids for coding agents (w4/m743, ADR012 §7) ----------
+# Render's MCP server offers no registration: Claude Code (and a claude.ai or
+# Claude Desktop custom connector), Codex, Cursor and Pi sign in with a fixed
+# public client id their Render docs and plugins name. These are the same ids
+# with the redirect URIs Render accepts, so each Render command works with
+# bex's URL. Every one is a public PKCE client (token_endpoint_auth_method
+# none). None carries skip_consent, and none belongs in BEX_OAUTH_PLATFORM_CLIENTS
+# or OAUTH_TRUSTED_CLIENTS: the consent page is shown, as Render shows its own
+# approval page, and the w1/m67 F1 empty-audience exemption never reaches them.
+#
+# `audience` lists the MCP resource because Hydra re-checks a granted audience
+# against the client's list at refresh (fosite/handler/oauth2/flow_refresh.go);
+# the dashboard's consent grants exactly that resource for these ids, from
+# RFC 8707 `resource` (hydra-consent.ts). Codex's callback path ends in an id
+# derived from the MCP URL, base64url(sha256(url)[:9]) (Codex's
+# rmcp-client/src/oauth_callback.rs), so each environment computes its own from
+# BEX_OAUTH_RESOURCE for /mcp and /mcp/cloud-agents.
+AGENT_RESOURCE="${BEX_OAUTH_RESOURCE:-https://api.bex.co/mcp}"
+AGENT_SCOPE="openid offline_access offline bex.read bex.write bex.sensitive bex.cloud_agents"
+
+codex_callback_id() {
+  printf '%s' "$1" | openssl dgst -sha256 -binary | head -c 9 | openssl base64 -A | tr '+/' '-_' | tr -d '='
+}
+codex_mcp_id="$(codex_callback_id "$AGENT_RESOURCE")"
+codex_cloud_agents_id="$(codex_callback_id "$AGENT_RESOURCE/cloud-agents")"
+# 9 bytes are always 12 base64url characters: anything else is a broken
+# openssl pipeline, and a wrong id would refuse every Codex sign-in.
+for id in "$codex_mcp_id" "$codex_cloud_agents_id"; do
+  [[ "$id" =~ ^[A-Za-z0-9_-]{12}$ ]] || { echo "error: computing Codex's callback id failed (got '$id')" >&2; exit 1; }
+done
+
+# provision_agent_client <id> <name> <redirect uri>...
+provision_agent_client() {
+  local id="$1" name="$2" redirects stored uri
+  shift 2
+  redirects="$(printf '"%s",' "$@")"
+  upsert_client "$id" "$(printf '{"client_id":"%s","client_name":"%s","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"redirect_uris":[%s],"audience":["%s"],"scope":"%s","token_endpoint_auth_method":"none","subject_type":"public","skip_consent":false}' \
+    "$id" "$name" "${redirects%,}" "$AGENT_RESOURCE" "$AGENT_SCOPE")"
+
+  stored="$(read_client "$id")"
+  for uri in "$@"; do
+    assert_stored "$stored" "\"$uri\"" "$id redirect URI $uri did not round-trip"
+  done
+  assert_stored "$stored" "\"audience\":[\"$AGENT_RESOURCE\"]" \
+    "$id audience is not exactly [$AGENT_RESOURCE] — its first refresh would fail"
+  assert_stored "$stored" '"token_endpoint_auth_method":"none"' \
+    "$id is not a public client"
+  assert_stored "$stored" '"skip_consent":false' \
+    "$id skips consent — Render shows its approval page to this client"
+}
+
+provision_agent_client claude "Claude" \
+  http://localhost/callback http://127.0.0.1/callback \
+  https://claude.ai/api/mcp/auth_callback
+provision_agent_client codex "Codex" \
+  "http://127.0.0.1/callback/$codex_mcp_id" "http://localhost/callback/$codex_mcp_id" \
+  "http://127.0.0.1/callback/$codex_cloud_agents_id" "http://localhost/callback/$codex_cloud_agents_id" \
+  https://chatgpt.com/connector_platform_oauth_redirect
+provision_agent_client cursor "Cursor" \
+  http://localhost:8787/callback https://www.cursor.com/agents/mcp/oauth/callback \
+  cursor://anysphere.cursor-mcp/oauth/callback
+provision_agent_client pi "Pi" \
+  http://127.0.0.1/callback http://localhost/callback
 
 # ---- First-party sign-in clients (ops-gated relying parties) ----
 # Each signs in against the platform issuer as one more first-party client

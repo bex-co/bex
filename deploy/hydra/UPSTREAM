@@ -1,0 +1,10 @@
+# The Ory Hydra release the bex build patches (w4/m743, docs/ADR012-auth.md
+# §7). The Dockerfile fetches the tag, checks that it names this commit, and
+# applies every patches/*.patch to it. A Hydra bump changes these lines and the
+# Dockerfile's runtime image together (and the chart's image in
+# deploy/gitops/base/values/hydra.values.yaml), and carries each patch forward
+# or drops it once an upstream release holds the fix. BEX_REVISION counts bex
+# builds of one upstream version.
+HYDRA_VERSION=26.2.0
+HYDRA_COMMIT=0b84568fffccf151dc5e6c7955fdfb738555bf4b
+BEX_REVISION=1
