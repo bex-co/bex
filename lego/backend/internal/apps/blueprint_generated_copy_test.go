@@ -324,8 +324,7 @@ func TestGeneratedCopyEndToEndThroughTheEnvStore(t *testing.T) {
 
 // The consumer used to declare the key itself as a literal and now copies it.
 // That literal would stay on spec.Env (an undeclared literal is kept), where
-// the container env would shadow the copy and the copy's write would be
-// refused as manifest-owned, so the apply drops it.
+// the container env would shadow the copy, so the apply drops it.
 func TestGeneratedCopyReplacesTheConsumersEarlierLiteral(t *testing.T) {
 	svc, sec := newCopyEnvService()
 	ctx := context.Background()

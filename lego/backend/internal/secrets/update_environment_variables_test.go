@@ -102,7 +102,13 @@ func TestUpdateEnvironmentVariablesMatchesRender(t *testing.T) {
 		{"a later duplicate key wins", false, vars("CHANGE", "first", "CHANGE", "second"),
 			map[string]string{"KEEP": "k", "CHANGE": "second"}},
 		{"empty merge changes nothing and still deploys", false, vars(), existing},
-		{"empty replace clears the store-owned set", true, vars(), map[string]string{}},
+		{"empty replace clears the whole set", true, vars(), map[string]string{}},
+		// The manifest's MESSAGE is written like any variable, as on Render
+		// (w4/m741): a merge that names it stores the new value.
+		{"merge writes a manifest variable", false, vars("MESSAGE", "changed"),
+			map[string]string{"KEEP": "k", "CHANGE": "old", "MESSAGE": "changed"}},
+		{"replace writes a manifest variable it names", true, vars("MESSAGE", "changed"),
+			map[string]string{"MESSAGE": "changed"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,11 +127,13 @@ func TestUpdateEnvironmentVariablesMatchesRender(t *testing.T) {
 				t.Fatalf("text = %q, want %q", toolText(res), want)
 			}
 			rendertest.AssertRenderMCPResult(t, "update_environment_variables", res)
-			// A Blueprint manifest's literal is not bex's to write, even on replace.
-			for _, v := range getApp(t, r.Client, "web").Spec.Env {
-				if v.Name == "MESSAGE" && v.Value != "hello from bex" {
-					t.Fatalf("manifest literal changed: %+v", v)
-				}
+			// The manifest's literal leaves spec.Env, where it would shadow the
+			// store, when the call names it or replaces the whole set; a merge
+			// that leaves it out leaves it serving.
+			_, named := tc.want["MESSAGE"]
+			_, kept := specEnvNames(getApp(t, r.Client, "web"))["MESSAGE"]
+			if kept != (!named && !tc.replace) {
+				t.Fatalf("spec.Env keeps MESSAGE = %v, want %v", kept, !named && !tc.replace)
 			}
 		})
 	}
@@ -167,7 +175,6 @@ func TestUpdateEnvironmentVariablesRefusesOffContractInput(t *testing.T) {
 		"value is required":              {"serviceId": "web", "envVars": []map[string]any{{"key": "A"}}},
 		"envVars is required":            {"serviceId": "web"},
 		"envVars may not be null":        {"serviceId": "web", "envVars": nil},
-		"a manifest literal is refused":  {"serviceId": "web", "envVars": vars("MESSAGE", "changed")},
 		"unknown item fields are denied": {"serviceId": "web", "envVars": []map[string]any{{"key": "A", "value": "1", "extra": "x"}}},
 	} {
 		t.Run(name, func(t *testing.T) {

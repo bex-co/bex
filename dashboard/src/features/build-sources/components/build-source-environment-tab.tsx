@@ -129,7 +129,6 @@ function GitBuildSourceEnvironment({
             : {}),
         }}
         envKeys={env.keys}
-        envKeysPending={env.loading}
         secretFileNames={files.names}
         loading={
           (env.loading && env.keys.length === 0) ||

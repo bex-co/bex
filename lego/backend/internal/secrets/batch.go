@@ -101,11 +101,6 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 	if err != nil {
 		return EnvironmentPatchResult{}, err
 	}
-	// A manifest-owned key refuses the whole patch before anything is written
-	// (w4/m120) — including the rename source, since a rename deletes it.
-	if err := refuseManifestKeys(a, patchEnvKeys(patch)...); err != nil {
-		return EnvironmentPatchResult{}, err
-	}
 	rebuild := patch.SaveMode == SaveModeRebuild
 	if patch.SaveMode != SaveModeOnly && patch.SaveMode != SaveModeDeploy && !rebuild {
 		return EnvironmentPatchResult{}, fmt.Errorf("%w: saveMode must be %q, %q or %q", core.ErrBadRequest, SaveModeOnly, SaveModeDeploy, SaveModeRebuild)
@@ -214,7 +209,7 @@ func needsLiveRelease(a *appv1alpha1.App, err error) error {
 // envPatchTxn carries what compensation needs to restore the state a failed
 // write already wrote: the App before its projection, each source map's write,
 // and — for a revision-aware patch (cas), whose env write always advances the
-// revision — the projection it claimed. moved is the retained literals (see
+// revision — the projection it claimed. moved is the spec.Env variables (see
 // retained.go) the env write stored, which the App patch removes from spec.Env.
 type envPatchTxn struct {
 	service       string
@@ -253,13 +248,14 @@ func (s *Service) patchEnvironmentCAS(ctx context.Context, service string, a *ap
 	if snapshot.Version != expectedVersion {
 		return EnvironmentPatchResult{}, envRevisionConflict()
 	}
-	// A variable a Blueprint dropped lists as an ordinary one, from spec.Env, at
-	// the revision of the store it is not in yet. This write moves it: the store
+	// A spec.Env variable (one a Blueprint declares, or one it dropped) lists
+	// from spec.Env, at the revision of the store it is not in yet. This write
+	// moves it: the store
 	// takes it with the patch's value in the one compare-and-set below, checked
 	// against the revision the caller listed, and the same App patch removes the
 	// literal (finalizeEnvironmentPatch). Moving it in an earlier write would
 	// advance the revision under the caller (w21/103).
-	moved := retainedForPatch(a, patch)
+	moved := movedForPatch(a, patch)
 	if err := s.resolveManifestRefs(ctx, a, moved); err != nil {
 		return EnvironmentPatchResult{}, err
 	}
@@ -329,9 +325,9 @@ func (s *Service) patchEnvironmentCAS(ctx context.Context, service string, a *ap
 // closing the lost-update race; only patchEnvironmentCAS exposes revisions.
 func (s *Service) patchEnvironmentSparse(ctx context.Context, service string, a *appv1alpha1.App, patch EnvironmentPatch) (EnvironmentPatchResult, error) {
 	var applyErr error
-	// A retained literal the patch names, or every one when it replaces the set,
-	// moves into the store inside this write (see retained.go).
-	moved := retainedForPatch(a, patch)
+	// A spec.Env variable the patch names, or every one when it replaces the
+	// set, moves into the store inside this write (see retained.go).
+	moved := movedForPatch(a, patch)
 	if err := s.resolveManifestRefs(ctx, a, moved); err != nil {
 		return EnvironmentPatchResult{}, err
 	}
@@ -450,9 +446,7 @@ func (s *Service) finalizeEnvironmentPatch(ctx context.Context, a *appv1alpha1.A
 	}
 	err := s.rollApp(appCtx, a, func(a *appv1alpha1.App) error {
 		read := a.DeepCopy()
-		if err := dropMovedRetained(a, txn.moved); err != nil {
-			return err
-		}
+		dropSpecEnvNames(a, txn.moved)
 		if txn.env.changed {
 			a.Spec.EnvFromSecret = envSecretName(a.Name)
 		}

@@ -452,7 +452,8 @@ func TestServiceRefPropagatorRaceOpensOneDeploy(t *testing.T) {
 	ctx := context.Background()
 	target := sampleApp("api")
 	target.Spec.Type, target.Spec.Port = appv1alpha1.TypePrivateService, 8080
-	p, cl, st := propagatorFixture(t, target)
+	p, cl, st := propagatorFixture(t, target,
+		appv1alpha1.EnvVar{Name: "API_HOSTPORT", Value: "api:10000"}, appv1alpha1.EnvVar{Name: "API_PORT", Value: "10000"})
 	stale := getApp(t, cl, "web") // both replicas read this version
 	lookup := func(string) *appv1alpha1.App { return getApp(t, cl, "api") }
 	if wrote, err := p.Svc.propagateServiceRefs(ctx, getApp(t, cl, "web"), lookup); err != nil || !wrote {
@@ -480,5 +481,29 @@ func TestServiceRefPropagatorKeepsTheLastValueForAMissingTarget(t *testing.T) {
 	}
 	if hp, _ := envValue(getApp(t, cl, "web"), "API_HOSTPORT"); hp != "api:9999" || len(st.deployCalls) != 0 {
 		t.Fatalf("missing target rewrote the consumer: %q / %d deploys", hp, len(st.deployCalls))
+	}
+}
+
+// A variable changed or deleted outside the Blueprint has left spec.Env (w4/m741):
+// the propagator leaves it to the next sync instead of writing the file's
+// value back between syncs, while a reference still on spec.Env follows its
+// target as before.
+func TestServiceRefPropagatorLeavesAVariableMovedOffSpecEnv(t *testing.T) {
+	ctx := context.Background()
+	target := sampleApp("api")
+	target.Spec.Type, target.Spec.Port = appv1alpha1.TypePrivateService, 8080
+	p, cl, st := propagatorFixture(t, target, appv1alpha1.EnvVar{Name: "API_PORT", Value: "10000"})
+	if err := p.tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	web := getApp(t, cl, "web")
+	if port, _ := envValue(web, "API_PORT"); port != "8080" {
+		t.Errorf("API_PORT = %q, want the target's 8080", port)
+	}
+	if _, ok := envValue(web, "API_HOSTPORT"); ok {
+		t.Errorf("the propagator wrote API_HOSTPORT back onto spec.Env: %+v", web.Spec.Env)
+	}
+	if len(st.deployCalls) != 1 {
+		t.Errorf("deploys = %d, want 1", len(st.deployCalls))
 	}
 }

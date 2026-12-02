@@ -894,13 +894,13 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.envManifestManaged": {
     message: "由蓝图管理",
     description:
-      "Badge on an environment row whose value the service's render.yaml manifest owns",
+      "Badge on an environment row the service's render.yaml declares with a value, which the next Blueprint sync writes back",
   },
   "services.envManifestManagedBody": {
     message:
-      "该变量在此服务的 render.yaml 清单中声明，其值由清单拥有。请修改清单并同步蓝图来更改它，或将其声明为 `sync: false`，改由控制台拥有。",
+      "该变量在此服务的 render.yaml 中声明。你可以在这里修改它，但下一次蓝图同步会把它恢复为文件中的值。",
     description:
-      "Explanation under a manifest-managed environment row: why it cannot be edited here and what to do instead",
+      "Note under an environment row the service's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
   },
   "services.envShowSecret": {
     message: "显示值",

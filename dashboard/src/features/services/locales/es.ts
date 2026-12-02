@@ -928,13 +928,13 @@ const esServices: Record<string, TranslationEntry> = {
   "services.envManifestManaged": {
     message: "Gestionada por el Blueprint",
     description:
-      "Badge on an environment row whose value the service's render.yaml manifest owns",
+      "Badge on an environment row the service's render.yaml declares with a value, which the next Blueprint sync writes back",
   },
   "services.envManifestManagedBody": {
     message:
-      "Esta variable está declarada en el manifiesto render.yaml del servicio, que controla su valor. Edita el manifiesto y sincroniza el Blueprint para cambiarla, o decláralo con `sync: false` para que la gestione el panel.",
+      "Esta variable está declarada en el render.yaml del servicio. Puedes cambiarla aquí, pero la próxima sincronización del Blueprint la devuelve al valor del archivo.",
     description:
-      "Explanation under a manifest-managed environment row: why it cannot be edited here and what to do instead",
+      "Note under an environment row the service's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
   },
   "services.envShowSecret": {
     message: "Mostrar valor",

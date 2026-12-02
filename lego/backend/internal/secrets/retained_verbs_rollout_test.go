@@ -21,6 +21,8 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +58,9 @@ type retainedVerb struct {
 	mcpTool string
 	mcpArgs map[string]any
 	wantEnv map[string]string // the store after the write
+	// wantSpecEnv is spec.Env after the write: the declared KEEPME stays, but a
+	// whole-set replace moves it too, as Render's PUT replaces it (w4/m741).
+	wantSpecEnv map[string]string
 }
 
 var retainedVerbs = []retainedVerb{
@@ -67,7 +72,7 @@ var retainedVerbs = []retainedVerb{
 		},
 		graphql: `mutation { setEnvVar(serviceId:"bp", key:"MESSAGE", value:"changed") }`,
 		mcpTool: "set_env_var", mcpArgs: map[string]any{"serviceId": "bp", "key": "MESSAGE", "value": "changed"},
-		wantEnv: map[string]string{"MESSAGE": "changed"},
+		wantEnv: map[string]string{"MESSAGE": "changed"}, wantSpecEnv: map[string]string{"KEEPME": "1"},
 	},
 	{
 		name: "DELETE one", method: http.MethodDelete, path: "/v1/services/bp/env-vars/MESSAGE",
@@ -76,7 +81,7 @@ var retainedVerbs = []retainedVerb{
 		},
 		graphql: `mutation { deleteEnvVar(serviceId:"bp", key:"MESSAGE") }`,
 		mcpTool: "delete_env_var", mcpArgs: map[string]any{"serviceId": "bp", "key": "MESSAGE"},
-		wantEnv: map[string]string{},
+		wantEnv: map[string]string{}, wantSpecEnv: map[string]string{"KEEPME": "1"},
 	},
 	{
 		name: "PUT all", method: http.MethodPut, path: "/v1/services/bp/env-vars", body: `[{"key":"MESSAGE","value":"kept"},{"key":"OTHER","value":"2"}]`,
@@ -86,7 +91,7 @@ var retainedVerbs = []retainedVerb{
 		},
 		graphql: `mutation { setEnvVars(serviceId:"bp", envVars:[{key:"MESSAGE", value:"kept"},{key:"OTHER", value:"2"}]) }`,
 		mcpTool: "update_env_vars", mcpArgs: map[string]any{"serviceId": "bp", "envVars": []map[string]any{{"key": "MESSAGE", "value": "kept"}, {"key": "OTHER", "value": "2"}}},
-		wantEnv: map[string]string{"MESSAGE": "kept", "OTHER": "2"},
+		wantEnv: map[string]string{"MESSAGE": "kept", "OTHER": "2"}, wantSpecEnv: map[string]string{},
 	},
 }
 
@@ -105,6 +110,31 @@ func retainedTracked() (*Service, *recordingDeploys, *versionedFakeSecretStore, 
 	}
 	counting := &patchCountingClient{Client: svc.Client}
 	svc.Client = counting
+	return svc, rec, kv, counting
+}
+
+// declaredVerbs is retainedVerbs named for a MESSAGE the Blueprint declares.
+func declaredVerbs() []retainedVerb {
+	verbs := slices.Clone(retainedVerbs)
+	for i := range verbs {
+		verbs[i].name = "declared/" + verbs[i].name
+	}
+	return verbs
+}
+
+// trackedAs is retainedTracked, with MESSAGE still declared by the Blueprint
+// when declared is true: a write to a declared variable moves it as a write to a
+// retained one does (w4/m741).
+func trackedAs(t *testing.T, declared bool) (*Service, *recordingDeploys, *versionedFakeSecretStore, *patchCountingClient) {
+	t.Helper()
+	svc, rec, kv, counting := retainedTracked()
+	if declared {
+		a := getApp(t, svc.Client, "bp")
+		a.Annotations[core.AnnotationBlueprintEnv] = "KEEPME,MESSAGE"
+		if err := counting.Client.Update(context.Background(), a); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return svc, rec, kv, counting
 }
 
@@ -127,9 +157,9 @@ func requireOneWrite(t *testing.T, verb retainedVerb, kv *versionedFakeSecretSto
 // release, and a write of it carries the value the write stored.
 func TestAStagedWriteOfARetainedLiteralOpensNoDeploy(t *testing.T) {
 	ctx := context.Background()
-	for _, verb := range retainedVerbs {
+	for _, verb := range append(slices.Clone(retainedVerbs), declaredVerbs()...) {
 		t.Run(verb.name, func(t *testing.T) {
-			svc, rec, kv, counting := retainedTracked()
+			svc, rec, kv, counting := trackedAs(t, strings.HasPrefix(verb.name, "declared/"))
 			w := serveREST(svc, verb.method, verb.path, verb.body)
 			if w.Code != http.StatusOK && w.Code != http.StatusNoContent {
 				t.Fatalf("%s %s = %d: %s", verb.method, verb.path, w.Code, w.Body.String())
@@ -146,8 +176,8 @@ func TestAStagedWriteOfARetainedLiteralOpensNoDeploy(t *testing.T) {
 			if app.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" {
 				t.Errorf("the literal's removal is not held for the next deploy: %v", app.Annotations)
 			}
-			if got := specEnvNames(app); len(got) != 1 || got["KEEPME"] != "1" {
-				t.Errorf("spec.Env = %v, want only the declared KEEPME", got)
+			if got := specEnvNames(app); !maps.Equal(got, verb.wantSpecEnv) {
+				t.Errorf("spec.Env = %v, want %v", got, verb.wantSpecEnv)
 			}
 			if got := kv.m[envPath("bp")]; !maps.Equal(got, verb.wantEnv) {
 				t.Errorf("the store holds %v, want %v", got, verb.wantEnv)
@@ -205,8 +235,8 @@ func TestADeployingWriteOfARetainedLiteralRollsOnce(t *testing.T) {
 		if held := app.Annotations[appv1alpha1.AnnotationPendingSourceGeneration]; held != "" {
 			t.Errorf("%s left the literal's removal held (pending-source-generation %q) behind the release it rolled", verb.name, held)
 		}
-		if got := specEnvNames(app); len(got) != 1 || got["KEEPME"] != "1" {
-			t.Errorf("spec.Env = %v, want only the declared KEEPME", got)
+		if got := specEnvNames(app); !maps.Equal(got, verb.wantSpecEnv) {
+			t.Errorf("spec.Env = %v, want %v", got, verb.wantSpecEnv)
 		}
 		if got := kv.m[envPath("bp")]; !maps.Equal(got, verb.wantEnv) {
 			t.Errorf("the store holds %v, want %v", got, verb.wantEnv)
@@ -215,16 +245,17 @@ func TestADeployingWriteOfARetainedLiteralRollsOnce(t *testing.T) {
 			t.Errorf("the projected Secret holds %v, want %v", got, verb.wantEnv)
 		}
 	}
-	for _, verb := range retainedVerbs {
+	for _, verb := range append(slices.Clone(retainedVerbs), declaredVerbs()...) {
+		declared := strings.HasPrefix(verb.name, "declared/")
 		t.Run(verb.name+"/service", func(t *testing.T) {
-			svc, rec, kv, counting := retainedTracked()
+			svc, rec, kv, counting := trackedAs(t, declared)
 			if err := verb.call(ctx, svc); err != nil {
 				t.Fatal(err)
 			}
 			check(t, svc, rec, kv, counting, verb)
 		})
 		t.Run(verb.name+"/GraphQL", func(t *testing.T) {
-			svc, rec, kv, counting := retainedTracked()
+			svc, rec, kv, counting := trackedAs(t, declared)
 			schema, err := graphql.NewSchema(graphql.SchemaConfig{
 				Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.Boolean}}}),
 				Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
@@ -238,7 +269,7 @@ func TestADeployingWriteOfARetainedLiteralRollsOnce(t *testing.T) {
 			check(t, svc, rec, kv, counting, verb)
 		})
 		t.Run(verb.name+"/MCP", func(t *testing.T) {
-			svc, rec, kv, counting := retainedTracked()
+			svc, rec, kv, counting := trackedAs(t, declared)
 			res, err := mcpSession(t, svc).CallTool(ctx, &mcp.CallToolParams{Name: verb.mcpTool, Arguments: verb.mcpArgs})
 			if err != nil || res.IsError {
 				t.Fatalf("call %s: err=%v isErr=%v", verb.mcpTool, err, res != nil && res.IsError)
@@ -249,15 +280,15 @@ func TestADeployingWriteOfARetainedLiteralRollsOnce(t *testing.T) {
 }
 
 // A Blueprint sync that re-declares the name after the verb read the App but
-// before the verb's App patch lands is not overwritten, as it is not on the
-// environment patch: the verb is refused and the store write rolled back, the
-// manifest's literal stays what the sync wrote, and nothing is stored beside it
-// that the process would never see. The verb used to drop the literal the
-// manifest had just written. The sync lands in each gap the verb has: right after
-// its read of the store, and (the verbs that write the store before the App) right
-// after the store has taken the write. A DELETE patches the App first and commits
-// the store last, so the second gap does not exist for it.
-func TestAVerbDoesNotDropALiteralTheManifestRedeclaredMeanwhile(t *testing.T) {
+// before the verb's App patch lands does not undo the verb (w4/m741): a
+// declared variable can be changed outside the Blueprint as a retained one
+// can, and the verb is the later write, so the store holds what it wrote and
+// spec.Env no longer carries the literal that would shadow it, until the next
+// sync. The sync lands in each gap the verb has: right after its read of the
+// store, and (the verbs that write the store before the App) right after the
+// store has taken the write. A DELETE patches the App first and commits the
+// store last, so the second gap does not exist for it.
+func TestAVerbOutlastsASyncThatRedeclaredTheNameMeanwhile(t *testing.T) {
 	ctx := context.Background()
 	for _, verb := range retainedVerbs {
 		for _, gap := range []string{"after the read", "after the store write"} {
@@ -270,7 +301,7 @@ func TestAVerbDoesNotDropALiteralTheManifestRedeclaredMeanwhile(t *testing.T) {
 					name = verb.name + "/" + gap + "/staged"
 				}
 				t.Run(name, func(t *testing.T) {
-					svc, rec, kv, _ := retainedTracked()
+					svc, _, kv, _ := retainedTracked()
 					kv.m[envPath("bp")] = map[string]string{"OTHER": "2"}
 					kv.versions[envPath("bp")] = 1
 					sync := func() {
@@ -290,23 +321,16 @@ func TestAVerbDoesNotDropALiteralTheManifestRedeclaredMeanwhile(t *testing.T) {
 					if staged {
 						callCtx = WithStagedWrite(ctx)
 					}
-					err := verb.call(callCtx, svc)
-					var coded *core.CodedError
-					if !errors.As(err, &coded) || coded.Code != CodeEnvVarManifestManaged {
-						t.Fatalf("%s the manifest overtook = %v, want %s", verb.name, err, CodeEnvVarManifestManaged)
+					if err := verb.call(callCtx, svc); err != nil {
+						t.Fatalf("%s the manifest re-declared meanwhile: %v", verb.name, err)
 					}
-					app := getApp(t, svc.Client, "bp")
-					if got := specEnvNames(app); got["MESSAGE"] != "manifest wins" || got["KEEPME"] != "1" {
-						t.Errorf("spec.Env = %v, want the manifest's literals as the sync left them", got)
+					if got := specEnvNames(getApp(t, svc.Client, "bp")); got["MESSAGE"] != "" {
+						t.Errorf("spec.Env = %v: the sync's MESSAGE would shadow what the verb wrote", got)
 					}
-					if app.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] != "" {
-						t.Errorf("the refused write left a saved change waiting for a deploy: %v", app.Annotations)
-					}
-					if got := kv.m[envPath("bp")]; !maps.Equal(got, map[string]string{"OTHER": "2"}) {
-						t.Errorf("the store holds %v, want what it held before the refused write", got)
-					}
-					if len(rec.rows) != 0 {
-						t.Errorf("the refused write opened %d deploys", len(rec.rows))
+					want := map[string]string{"OTHER": "2"}
+					maps.Copy(want, verb.wantEnv)
+					if got := kv.m[envPath("bp")]; !maps.Equal(got, want) {
+						t.Errorf("the store holds %v, want %v", got, want)
 					}
 				})
 			}
@@ -358,22 +382,24 @@ func TestAWriteThatLeavesTheStoredMapAsItWasStillMovesTheLiteral(t *testing.T) {
 		stored map[string]string
 		call   func(svc *Service) error
 		want   map[string]string
+		// replaces is a whole-set replace, which moves the declared KEEPME too.
+		replaces bool
 	}{
 		{"PUT one of the stored value", map[string]string{"MESSAGE": "hello from bex"}, func(svc *Service) error {
 			_, err := svc.SetEnvVar(ctx, "bp", "MESSAGE", EnvVarWrite{Value: "hello from bex"})
 			return err
-		}, map[string]string{"MESSAGE": "hello from bex"}},
+		}, map[string]string{"MESSAGE": "hello from bex"}, false},
 		{"PUT all of the stored set", map[string]string{"MESSAGE": "hello from bex"}, func(svc *Service) error {
 			_, err := svc.SetEnvVars(ctx, "bp", []EnvVarView{{Key: "MESSAGE", Value: "hello from bex"}})
 			return err
-		}, map[string]string{"MESSAGE": "hello from bex"}},
+		}, map[string]string{"MESSAGE": "hello from bex"}, true},
 		{"PUT all of nothing over an empty store", nil, func(svc *Service) error {
 			_, err := svc.SetEnvVars(ctx, "bp", nil)
 			return err
-		}, map[string]string{}},
+		}, map[string]string{}, true},
 		{"DELETE of a name only the literal held", map[string]string{"OTHER": "2"}, func(svc *Service) error {
 			return svc.DeleteEnvVar(ctx, "bp", "MESSAGE")
-		}, map[string]string{"OTHER": "2"}},
+		}, map[string]string{"OTHER": "2"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, _, kv, counting := retainedTracked()
@@ -394,8 +420,12 @@ func TestAWriteThatLeavesTheStoredMapAsItWasStillMovesTheLiteral(t *testing.T) {
 			if got := kv.m[envPath("bp")]; !maps.Equal(got, tc.want) {
 				t.Errorf("the store holds %v, want %v", got, tc.want)
 			}
-			if got := specEnvNames(getApp(t, svc.Client, "bp")); len(got) != 1 || got["KEEPME"] != "1" {
-				t.Errorf("spec.Env = %v, want the literal gone and the declared KEEPME kept", got)
+			wantSpec := map[string]string{"KEEPME": "1"}
+			if tc.replaces {
+				wantSpec = map[string]string{}
+			}
+			if got := specEnvNames(getApp(t, svc.Client, "bp")); !maps.Equal(got, wantSpec) {
+				t.Errorf("spec.Env = %v, want %v: the literal gone, and the declared KEEPME kept unless the set was replaced", got, wantSpec)
 			}
 		})
 	}

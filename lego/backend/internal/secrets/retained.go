@@ -18,7 +18,6 @@ package secrets
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"strings"
 
@@ -31,22 +30,30 @@ import (
 // does, on the service with its value: Render "preserves existing environment
 // variables, even if you omit them from the Blueprint file"
 // (https://render.com/docs/blueprint-spec). The literal stays on spec.Env, but
-// it is no longer the manifest's: reading it as manifest-owned refused every
-// delete and edit of it with "declared in this service's render.yaml
-// manifest", forever (w21/m421, production 2026-11-08 and 2026-11-16). The
-// Blueprint's sync records what it declares (core.AnnotationBlueprintEnv); a
-// literal outside that record is retained, listed as an ordinary variable, and
-// moved into the mutable store when a write names it.
+// it is no longer the manifest's: the Blueprint's sync records what it
+// declares (core.AnnotationBlueprintEnv), and a literal outside that record is
+// retained and listed as an ordinary variable (w21/m421). A reference
+// (fromDatabase, or fromService to a Key Value) is retained the same way, with
+// the value its Secret holds (resolveManifestRefs), and so is every variable
+// of a service no Blueprint manages any longer: a disconnect leaves the
+// resources as ordinary ones, and nothing will sync them again (w8/381,
+// declaredBlueprintEnv).
 //
-// A reference (fromDatabase, or fromService to a Key Value) is retained the
-// same way, with the value its Secret holds (resolveManifestRefs), and so is
-// every variable of a service no Blueprint manages any longer: a disconnect
-// leaves the resources as ordinary ones, and nothing will sync them again
-// (w8/381, declaredBlueprintEnv).
+// Every spec.Env variable, a declared one included, can be changed or deleted
+// outside the Blueprint, as on Render: "You can still make changes to a
+// Blueprint-managed resource via other mechanisms (the Render Dashboard, the
+// Render CLI, and so on). However, if any such changes conflict with
+// Blueprint-defined configuration, the next Blueprint sync overwrites them"
+// (https://render.com/docs/infrastructure-as-code, w4/m741). A write that
+// names one moves it into the mutable store, because the container's `env`
+// beats its `envFrom` and a stored value beside the literal would change
+// nothing the process sees. The next sync writes a declared variable's value
+// to spec.Env again (apps.mergeBlueprintEnv), where it wins over the store's
+// copy at runtime and in every read (mergeManifestEnv).
 //
 // Every write that names one makes that move inside its own write: the store
 // takes the literal with the write's edit, and the same locked App patch removes
-// the literal from spec.Env (dropMovedRetained). The environment patch
+// the literal from spec.Env (dropSpecEnvNames). The environment patch
 // (PatchEnvironment) does it in its compare-and-set revision, so a caller that
 // checked the revision it listed lands its first save (w21/103); the
 // single-variable verbs and the bulk replace do it in their own store write and
@@ -114,7 +121,10 @@ func specEnvVariable(item appv1alpha1.EnvVar) bool {
 }
 
 // dropSpecEnvNames removes the named variables from spec.Env, inside a locked
-// patch that has just stored them.
+// patch that has just stored them. The patch can run again on a re-read App: a
+// variable a Blueprint sync wrote back since the write read the App is removed
+// too, so the write, the later of the two, is what the service runs until the
+// next sync.
 func dropSpecEnvNames(a *appv1alpha1.App, names map[string]string) {
 	a.Spec.Env = slices.DeleteFunc(a.Spec.Env, func(item appv1alpha1.EnvVar) bool {
 		_, drop := names[item.Name]
@@ -125,61 +135,65 @@ func dropSpecEnvNames(a *appv1alpha1.App, names map[string]string) {
 	}
 }
 
-// retainedEnvNamed is retainedEnv narrowed to the named variables.
-func retainedEnvNamed(a *appv1alpha1.App, names ...string) map[string]string {
-	retained := retainedEnv(a)
-	for name := range retained {
-		if !slices.Contains(names, name) {
-			delete(retained, name)
+// specEnv returns every spec.Env variable a write can move into the store, by
+// name, declared or retained: a literal carries its value, a reference ""
+// until resolveManifestRefs fills it in. Names no env verb accepts are the
+// older debris dropInvalidSpecEnv removes, not variables a write moves.
+func specEnv(a *appv1alpha1.App) map[string]string {
+	var vars map[string]string
+	for _, item := range a.Spec.Env {
+		if !specEnvVariable(item) || !core.ValidEnvKey(item.Name) {
+			continue
 		}
+		if vars == nil {
+			vars = map[string]string{}
+		}
+		vars[item.Name] = item.Value
 	}
-	return retained
+	return vars
 }
 
-// retainedForPatch is the retained literals an environment patch moves into the
+// specEnvNamed is specEnv narrowed to the named variables.
+func specEnvNamed(a *appv1alpha1.App, names ...string) map[string]string {
+	vars := specEnv(a)
+	for name := range vars {
+		if !slices.Contains(names, name) {
+			delete(vars, name)
+		}
+	}
+	return vars
+}
+
+// movedForPatch is the spec.Env variables an environment patch moves into the
 // store with its own write: the ones it names (a rename's source included), or
-// every one when it replaces the whole set.
-func retainedForPatch(a *appv1alpha1.App, patch EnvironmentPatch) map[string]string {
+// every one when it replaces the whole set, as Render's whole-set PUT does.
+func movedForPatch(a *appv1alpha1.App, patch EnvironmentPatch) map[string]string {
 	if patch.Replace {
-		return retainedEnv(a)
+		return specEnv(a)
 	}
 	keys := patchEnvKeys(patch)
 	for i, key := range keys {
 		keys[i] = strings.TrimSpace(key)
 	}
-	return retainedEnvNamed(a, keys...)
+	return specEnvNamed(a, keys...)
 }
 
-// dropMovedRetained removes the literals a write moved into the store from
-// spec.Env, inside that write's locked App patch. The patch can run again on a
-// re-read App, so it first refuses a name a Blueprint sync has re-declared since
-// the write read the App: the manifest owns it again, its literal wins at
-// runtime, and a stored edit beside it would change nothing the process sees.
-// The refusal rolls the store write back with the rest of the save.
-func dropMovedRetained(a *appv1alpha1.App, moved map[string]string) error {
-	if len(moved) == 0 {
+// movedEdit is the App edit a verb's write makes inside its own locked patch:
+// removing the variables it moved into the store from spec.Env.
+func movedEdit(moved map[string]string) func(*appv1alpha1.App) error {
+	return func(a *appv1alpha1.App) error {
+		dropSpecEnvNames(a, moved)
 		return nil
 	}
-	if err := refuseManifestKeys(a, slices.Collect(maps.Keys(moved))...); err != nil {
-		return err
-	}
-	dropSpecEnvNames(a, moved)
-	return nil
 }
 
-// retainedEdit is the App edit a verb's write makes inside its own locked patch:
-// removing the literals it moved into the store from spec.Env.
-func retainedEdit(moved map[string]string) func(*appv1alpha1.App) error {
-	return func(a *appv1alpha1.App) error { return dropMovedRetained(a, moved) }
-}
-
-// holdMovedRetained is the context a verb's App patch runs in. Removing a
-// literal from spec.Env changes the pod template, which rolls a release. A staged
+// holdMoved is the context a verb's App patch runs in. Removing a variable
+// from spec.Env changes the pod template, which rolls a release. A staged
 // write (REST: Render's env-var writes "will not be deployed automatically")
 // asks for no rollout, so the removal is held for the next deploy
 // (rollout.WithSaveOnly), which takes it with the stored value; a deploying write
 // (GraphQL, MCP) rolls once, in the patch that carries the removal.
-func holdMovedRetained(ctx context.Context, moved map[string]string) context.Context {
+func holdMoved(ctx context.Context, moved map[string]string) context.Context {
 	if len(moved) > 0 && stagedWrite(ctx) {
 		return rollout.WithSaveOnly(ctx)
 	}

@@ -18,7 +18,6 @@ package secrets
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -133,8 +132,11 @@ func TestADisconnectedServicesVariablesAreOrdinary(t *testing.T) {
 	}
 }
 
-// While the Blueprint is connected its references stay the manifest's, and one
-// its latest sync no longer declares is retained like a literal (w21/m421).
+// While the Blueprint is connected a variable it declares, a reference too,
+// can be changed outside it until the next sync writes the file's value back,
+// as on Render (w4/m741): the write moves it off spec.Env into the store and it
+// still lists as the Blueprint's. One its latest sync no longer declares is
+// retained like a literal (w21/m421).
 func TestAConnectedServicesReferencesFollowItsManifest(t *testing.T) {
 	ctx := context.Background()
 	a := disconnectedApp("web", false)
@@ -142,10 +144,23 @@ func TestAConnectedServicesReferencesFollowItsManifest(t *testing.T) {
 	a.Annotations[core.AnnotationBlueprintEnv] = "DATABASE_URL,MESSAGE"
 	svc := newService(newFakeSecretStore(), a, databaseSecret())
 	for _, key := range []string{"DATABASE_URL", "MESSAGE"} {
-		_, err := svc.SetEnvVar(ctx, "web", key, EnvVarWrite{Value: "x"})
-		var coded *core.CodedError
-		if !errors.As(err, &coded) || coded.Code != CodeEnvVarManifestManaged {
-			t.Errorf("SetEnvVar(%s) on a declared variable = %v, want %s", key, err, CodeEnvVarManifestManaged)
+		if _, err := svc.SetEnvVar(ctx, "web", key, EnvVarWrite{Value: "x"}); err != nil {
+			t.Fatalf("SetEnvVar(%s) on a declared variable: %v", key, err)
+		}
+		if _, still := specEnvNames(getApp(t, svc.Client, "web"))[key]; still {
+			t.Errorf("spec.Env still carries %s, which would shadow the write", key)
+		}
+	}
+	vars, err := svc.ListEnvVars(ctx, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range vars {
+		if v.Key != "DATABASE_URL" && v.Key != "MESSAGE" {
+			continue
+		}
+		if v.Value != "x" || v.ManagedBy != core.ManagedByBlueprint {
+			t.Errorf("%s lists as %q managed by %q, want %q managed by the Blueprint", v.Key, v.Value, v.ManagedBy, "x")
 		}
 	}
 	if err := svc.DeleteEnvVar(ctx, "web", "DB_USER"); err != nil {

@@ -227,10 +227,6 @@ export function ServiceEnvironmentEditor({
         suspended ? t("capabilities.blockedSuspended") : undefined
       }
       envKeys={env.keys}
-      // While the keys read is in flight the manifest flag may not have
-      // arrived yet; the editor fails closed on any row missing it rather than
-      // flashing a manifest-owned variable as editable (w4/m120 t003).
-      envKeysPending={env.loading}
       secretFileNames={files.names}
       loading={
         (env.loading && env.keys.length === 0) ||
@@ -306,13 +302,6 @@ export interface EnvironmentEditorCopy {
 export interface EnvironmentEditorProps {
   resourceId: string;
   envKeys: Array<{ id: string; key: string; managedBy?: string | null }>;
-  /**
-   * The env-key read is still in flight, so `managedBy` may not have arrived on
-   * every row yet. Rows missing the flag are treated as read-only until it
-   * settles (w4/m120 t003) — a manifest variable must never appear editable,
-   * not even for one frame.
-   */
-  envKeysPending?: boolean;
   secretFileNames: Array<{ id: string; name: string }>;
   loading: boolean;
   errorKind: RefusalKind | null;
@@ -394,7 +383,6 @@ export interface EnvironmentEditorProps {
 export function EnvironmentEditor({
   resourceId,
   envKeys,
-  envKeysPending = false,
   secretFileNames,
   loading,
   errorKind,
@@ -429,22 +417,17 @@ export function EnvironmentEditor({
     copy?.secretFilesEmptyTitle ?? t("services.secretFilesEmptyTitle");
   const secretFilesEmptyBody =
     copy?.secretFilesEmptyBody ?? t("services.secretFilesEmptyBody");
-  // The keys the dashboard must not write. A manifest-owned variable is one
-  // (bex-api refuses every write to it with ENV_VAR_MANIFEST_MANAGED); so is a
-  // row whose flag has not arrived yet, because rendering it editable and
-  // taking it away a frame later is exactly the flash t003 forbids.
-  const readOnlyEnvKeys = useMemo(
+  // The variables the service's Blueprint declares with a value. They edit
+  // like any other, as on Render, and say that the next Blueprint sync writes
+  // the file's value back (w4/m741).
+  const blueprintManagedKeys = useMemo(
     () =>
       new Set(
         envKeys
-          .filter(
-            ({ managedBy }) =>
-              isManifestManaged(managedBy) ||
-              (managedBy === undefined && envKeysPending),
-          )
+          .filter(({ managedBy }) => isManifestManaged(managedBy))
           .map(({ key }) => key),
       ),
-    [envKeys, envKeysPending],
+    [envKeys],
   );
   const capabilities = useCapabilities();
   const { canCreate, canViewSensitive } = capabilities;
@@ -564,7 +547,7 @@ export function EnvironmentEditor({
     const fresh = createEnvironmentDraft(
       envKeys.map((entry) => entry.key),
       secretFileNames.map((entry) => entry.name),
-      readOnlyEnvKeys,
+      blueprintManagedKeys,
     );
     // Captured with the names snapshot, in the same click: the draft's base is
     // the state the user saw when they chose Edit, never a later poll (w4/m161).
@@ -590,10 +573,7 @@ export function EnvironmentEditor({
             [list]: (
               current[list] as Array<EnvironmentDraft[K][number]>
             ).flatMap((row) =>
-              row.id !== id ||
-              // A read-only row ignores every update, whatever called this —
-              // a stale handler, a keyboard path, a future control.
-              ("readOnly" in row && row.readOnly === true)
+              row.id !== id
                 ? [row]
                 : isNewDraftRow(row) && update.deleted
                   ? []
@@ -638,16 +618,13 @@ export function EnvironmentEditor({
 
   function importVariables(entries: DotenvEntry[]) {
     if (createDenied) return;
-    // A .env file naming a manifest-owned key must not smuggle in the write
-    // the row's missing controls refuse.
-    const writable = entries.filter((entry) => !readOnlyEnvKeys.has(entry.key));
     setDraft((current) => {
       if (!current) return current;
       return {
         ...current,
         envVars: upsertDotenvEntries(
           current.envVars,
-          writable,
+          entries,
           (row) => (row.deleted ? null : row.key),
           (row, entry) => ({
             ...row,
@@ -1042,7 +1019,7 @@ export function EnvironmentEditor({
               <SensitiveViewItem
                 key={id}
                 name={key}
-                readOnlyNote={readOnlyEnvKeys.has(key)}
+                blueprintNote={blueprintManagedKeys.has(key)}
                 value={sensitiveDenied ? undefined : reveals.value("env", key)}
                 loading={reveals.busy("env", key)}
                 revealDisabled={sensitiveDenied}
@@ -1494,10 +1471,10 @@ function EnvironmentSection({
 }
 
 /**
- * The badge + explanation that names the blueprint manifest as the owner of a
- * value. Rendered wherever a manifest-owned row appears — read mode and the
- * draft — so the reason a row has no controls is always stated, never implied
- * by their absence.
+ * The badge + explanation on a variable the service's Blueprint declares with
+ * a value: it can be changed here, and the next Blueprint sync writes the
+ * file's value back (w4/m741). Rendered on the row in read mode and in the
+ * draft.
  */
 function ManifestManagedNote() {
   const { t } = useTranslations();
@@ -1520,7 +1497,7 @@ function SensitiveViewItem({
   loading,
   revealDisabled,
   revealReason,
-  readOnlyNote = false,
+  blueprintNote = false,
   onToggle,
   onCopy,
 }: {
@@ -1529,8 +1506,8 @@ function SensitiveViewItem({
   loading: boolean;
   revealDisabled: boolean;
   revealReason?: string;
-  /** Name the blueprint manifest as this value's owner (w4/m120). */
-  readOnlyNote?: boolean;
+  /** Say the next Blueprint sync writes the file's value back (w4/m741). */
+  blueprintNote?: boolean;
   onToggle: () => void;
   onCopy: () => Promise<void>;
 }) {
@@ -1538,7 +1515,7 @@ function SensitiveViewItem({
   const visible = value !== undefined;
   return (
     <div className={ENV_ROW_CLASS}>
-      {readOnlyNote ? (
+      {blueprintNote ? (
         <div
           className={cn(
             "flex min-w-0 flex-wrap items-center gap-2",
@@ -1712,30 +1689,6 @@ function EnvDraftItem({
       />
     );
   }
-  // A manifest-owned row has no key field, no value field and no delete — the
-  // draft carries it only so the user can see it is there and why it can't be
-  // changed here. `environmentDraftPatch` skips it too, so even a control
-  // reintroduced by mistake could not produce a write.
-  if (row.readOnly) {
-    return (
-      <div className="grid min-w-0 gap-2 py-4 first:pt-0 last:pb-0 @2xl/page:col-span-full @2xl/page:grid-cols-subgrid @2xl/page:items-start @2xl/page:py-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <code className="min-w-0 text-sm font-medium wrap-anywhere">
-            {row.key}
-          </code>
-          <ManifestManagedNote />
-        </div>
-        <div className={ENV_ROW_VALUE_CLASS}>
-          <code
-            className="min-w-0 break-all text-sm"
-            aria-label={t("services.environmentMaskedValue")}
-          >
-            {MASKED_VALUE}
-          </code>
-        </div>
-      </div>
-    );
-  }
   // A saved row whose key is cleared was gotten wrong at once.
   const showKeyError =
     Boolean(error) &&
@@ -1784,6 +1737,11 @@ function EnvDraftItem({
           <p className="text-muted-foreground text-xs">
             {t("services.envKeyRule")}
           </p>
+        ) : null}
+        {row.blueprintManaged ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-2 pt-1">
+            <ManifestManagedNote />
+          </div>
         ) : null}
       </div>
       <div className="col-span-2 row-start-2 min-w-0 space-y-1 @2xl/page:col-span-1 @2xl/page:row-start-auto">

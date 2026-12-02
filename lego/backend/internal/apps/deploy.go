@@ -3256,8 +3256,7 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 	prompt := ref != nil && idx.servicePrompts[ref.Name][ref.EnvVarKey]
 	if ref != nil && ref.EnvVarKey != "" && (idx.serviceGenerated[ref.Name][ref.EnvVarKey] || prompt) {
 		// The copy lives in this service's store, where any other declaration
-		// of the key would shadow it (container env wins) or be refused as
-		// manifest-owned when the copy is written.
+		// of the key would shadow it (container env wins).
 		if declaredElsewhere(svc.env, r) {
 			return envRefError(svc.req.Name, r.Key, fmt.Errorf("copies %s's generated %s, so it must be the only declaration of %s", ref.Name, ref.EnvVarKey, r.Key))
 		}
@@ -4345,8 +4344,7 @@ func (s *Service) updateStackService(ctx context.Context, req CreateRequest, fie
 		return AppView{}, fmt.Errorf("%w: service %q %w", core.ErrBadRequest, req.Name, err)
 	}
 	// A key this file now copies into the store must not stay on spec.Env from
-	// an earlier apply: the container env would shadow the copy, and the copy's
-	// write would be refused as manifest-owned (w1/m175).
+	// an earlier apply: the container env would shadow the copy (w1/m175).
 	if n := len(final.Spec.Env); len(req.storeEnvKeys) > 0 {
 		final.Spec.Env = slices.DeleteFunc(final.Spec.Env, func(e appv1alpha1.EnvVar) bool { return slices.Contains(req.storeEnvKeys, e.Name) })
 		specChanged = specChanged || len(final.Spec.Env) != n

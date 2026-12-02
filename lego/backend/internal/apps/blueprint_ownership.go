@@ -609,8 +609,8 @@ func (s *Service) clearBlueprintOwnership(ctx context.Context, tenantID, bluepri
 // the manifest set stays, as ordinary settings. So the App records that no
 // manifest declares any of its variables (core.AnnotationBlueprintEnv = ""),
 // and the literals and references its last sync wrote list and edit as the
-// retained variables a sync leaves behind (w21/m421), instead of answering
-// ENV_VAR_MANIFEST_MANAGED for a Blueprint that no longer exists (w8/381). The
+// retained variables a sync leaves behind (w21/m421), not as the variables of
+// a Blueprint that no longer exists (w8/381). The
 // fromService port records go too: ServiceRefPropagator would otherwise keep
 // rewriting those variables, and put back one the owner moved or deleted.
 func releaseBlueprintMarkers(obj client.Object) {

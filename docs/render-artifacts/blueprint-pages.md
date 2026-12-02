@@ -245,6 +245,29 @@ The topbar names the page **Create Blueprint**. Render's Blueprints list (`IACSo
 - **Helpful Resources has one link.** Learn about Blueprints opens bex's Blueprint docs (`bex.co/docs/platform/blueprints`), as See the docs does. Learn about Preview Environments is left out: PR previews are a non-goal (`DO_NOT_DO.md`), and bex has no page to send it to.
 - **A refused export reads its reason** in an error callout where the YAML would be, with Download and Copy disabled, where Render's page shows nothing.
 
+## Variables a Blueprint declares, and generated Blueprints (w4/m741)
+
+Read 2026-12-02 for w4/m741 t001, without sign-in, from Render's docs, its pinned public API, its MCP server and its dashboard bundle.
+
+### What Render says and does
+
+- **A Blueprint-managed resource can be changed elsewhere until the next sync.** `https://render.com/docs/infrastructure-as-code.md`, § Modifying a resource outside of its Blueprint: "You _can_ still make changes to a Blueprint-managed resource via other mechanisms (the Render Dashboard, the Render CLI, and so on). _However_, if any such changes conflict with Blueprint-defined configuration, the next Blueprint sync _overwrites_ them."
+- **A generated Blueprint holds no variable value.** Same page, § Generating a Blueprint from existing services: "The generated `render.yaml` file does _not_ include environment variable values. This is a security precaution. Instead, the generated file sets `sync: false` for all environment variables". A file used to create new services then asks for those values.
+- **The API has no refusal for a declared variable.** Render's pinned OpenAPI (`lego/backend/internal/api/openapi/render-public-api-1.json`) answers `PUT /services/{serviceId}/env-vars` and `PUT /services/{serviceId}/env-vars/{envVarKey}` with 200, 400, 401, 403, 404, 406, 410, 429, 500 or 503, and `DELETE /services/{serviceId}/env-vars/{envVarKey}` with 204, 401, 403, 404, 406, 410, 429, 500 or 503. There is no 409.
+- **Render's MCP `update_environment_variables` writes the whole set.** `render-oss/render-mcp-server@a18ef3e`, `pkg/service/tools.go:945-990`: with `replace` it sends the caller's list, and without it merges the caller's list into `ListEnvVars` (`mergeEnvVars`). Either way it calls `UpdateEnvVars`, the whole-set PUT, then `TriggerDeploy`. A variable the file declares is written like any other, and a `replace` drops it.
+- **Render's editor locks nothing for a Blueprint.** `https://dashboard.render.com/` loads `assets/index-cUtRrPdm.js` (sha256 `ce0b1c4ed64b…`). Its environment editor, `VariablesActionButtons-YFeL-feZ.js` (`f26135460cf8…`), makes a row read-only only outside edit mode or while the row is marked deleted (``v=l!==`editing`||p``), and neither it nor `evcommon-BwBiWP9Y.js` (`b3e0bc24b370…`) mentions a Blueprint. Find them by `VariablesActionButtons` and `evcommon` in the index.
+
+### When the next sync runs
+
+- **Render:** "Each push to the linked branch that modifies your Blueprint file triggers a deploy of any added or modified resources", while auto sync is on ("By default, Render automatically updates affected resources every time you push Blueprint changes to your linked branch"). With auto sync off, "You can then manually trigger a sync by clicking _Manual sync_ on your Blueprint's page".
+- **bex:** the same two triggers. The signed Git webhook queues an auto-sync intent for each connected Blueprint with auto sync on whose branch got the push and whose manifest path is among the changed files (`blueprintAutoSyncTargets` and `blueprintManifestPathChanged`, `lego/backend/internal/apps/webhook.go`; it fails open when the push lists no changed paths). The dashboard's **Manual sync**, REST `POST /v1/blueprints/{id}/syncs` and approve, GraphQL `planBlueprintSync` and `approveBlueprintSync`, and MCP `plan_blueprint` and `approve_blueprint` sync by hand.
+
+### What bex does since w4/m741
+
+- **A write to a declared variable succeeds on every surface:** REST `PUT` and `DELETE` on `/v1/services/{id}/env-vars[/{key}]`, GraphQL, MCP (`update_environment_variables` merges, and its `replace: true` drops declared variables too), the Render CLI, and the dashboard. bex-api has no `ENV_VAR_MANIFEST_MANAGED` refusal any longer. The write moves the variable into the service's own environment store, off the App's `spec.env`, so the container gets the new value with the deploy the write starts. The variable is still listed with `managedBy: blueprint` while the Blueprint declares it.
+- **The next sync puts the file's value back.** The plan lists the service as an update of `envVars`, and the sync writes the file's value to `spec.env` again, which the container reads before the store's copy. A variable the file no longer declares keeps the value it was given elsewhere.
+- **Generate Blueprint writes every service variable as `key` with `sync: false`,** with no value, `fromDatabase` and `fromService` references included. A service listening on a port other than 10000 with no `PORT` variable gets `PORT` with `sync: false` too, where the file used to carry the port as a value (w4/411): a create from the file asks for it, and its answer sets the port. Environment groups are exported as before: Render's docs do not say how a generated file writes a group's variables.
+
 ## Page map (bex, w3/m677)
 
 Every card and control of bex's former single page (`routes/blueprints.$blueprintId.tsx`), moved unchanged to the page Render puts its counterpart on. What has no Render counterpart goes with the page it belongs to.

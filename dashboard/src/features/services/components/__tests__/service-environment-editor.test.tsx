@@ -983,11 +983,12 @@ describe("ServiceEnvironmentEditor", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(rule);
     expect(nameInput).toHaveAttribute("aria-invalid", "true");
   });
-  // w4/m120 t003: a blueprint service's render.yaml literals live on the App
-  // spec, and bex-api refuses every write to them. The row has to say so
-  // *before* anyone reveals its value, and offer no control that would produce
-  // the refused write.
-  it("renders a manifest-managed variable read-only with no edit or delete affordance", async () => {
+  // w4/m741: a variable the service's render.yaml declares can be changed
+  // outside the Blueprint, as on Render, until the next sync writes the file's
+  // value back. The row edits like any other and says so, in read mode and in
+  // the draft, before anyone reveals its value (w4/m120 put the flag on the key
+  // list for that).
+  it("edits a Blueprint-declared variable like any other and notes the next sync restores it", async () => {
     envKeys = [
       { id: "MESSAGE", key: "MESSAGE", managedBy: "blueprint" },
       { id: "BETA", key: "BETA", managedBy: "" },
@@ -995,43 +996,50 @@ describe("ServiceEnvironmentEditor", () => {
     const user = userEvent.setup();
     renderEditor();
 
-    // Read mode names the owner and still allows copying the value.
+    // Read mode: the note is on the declared row only.
+    const note = /next Blueprint sync sets it back to the file's value/;
     expect(await screen.findByText("Managed by blueprint")).toBeInTheDocument();
-    expect(
-      screen.getByText(/declared in the service's render.yaml manifest/),
-    ).toBeInTheDocument();
+    expect(screen.getAllByText(note)).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Copy MESSAGE" })).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: "Edit" }));
 
-    // Draft mode: no key field, no value field, no delete for the flagged row.
-    expect(screen.queryByDisplayValue("MESSAGE")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("textbox", { name: "Value for MESSAGE" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Delete MESSAGE" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText("Managed by blueprint")).toBeInTheDocument();
-
-    // The ordinary row beside it is untouched.
+    // Draft mode: the declared row has its key, value and delete, and its note.
+    expect(screen.getByDisplayValue("MESSAGE")).toBeEnabled();
     expect(screen.getByDisplayValue("BETA")).toBeEnabled();
     expect(
-      screen.getByRole("textbox", { name: "Value for BETA" }),
+      screen.getByRole("button", { name: "Delete MESSAGE" }),
     ).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Delete BETA" })).toBeEnabled();
+    expect(screen.getAllByText("Managed by blueprint")).toHaveLength(1);
+    expect(screen.getAllByText(note)).toHaveLength(1);
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Value for MESSAGE" }),
+      "changed",
+    );
+    await user.click(screen.getByRole("button", { name: "Delete BETA" }));
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0][1]).toEqual({
+      envVars: [
+        { key: "BETA", delete: true },
+        { key: "MESSAGE", value: "changed" },
+      ],
+      secretFiles: [],
+    });
   });
 
-  it("never derives a write for a manifest-managed row from the draft", async () => {
+  it("deletes a Blueprint-declared variable and imports over one from .env", async () => {
     envKeys = [
       { id: "MESSAGE", key: "MESSAGE", managedBy: "blueprint" },
-      { id: "BETA", key: "BETA", managedBy: "" },
+      { id: "KEEPME", key: "KEEPME", managedBy: "blueprint" },
     ];
     const user = userEvent.setup();
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
 
-    // A .env import naming the manifest key must not smuggle the write in.
+    await user.click(screen.getByRole("button", { name: "Delete KEEPME" }));
     await user.click(
       screen.getByRole("button", { name: "More ways to add a variable" }),
     );
@@ -1040,26 +1048,24 @@ describe("ServiceEnvironmentEditor", () => {
     );
     await user.type(
       screen.getByRole("textbox", { name: "Dotenv contents" }),
-      "MESSAGE=hijacked",
+      "MESSAGE=imported",
     );
     await user.click(screen.getByRole("button", { name: "Add variables" }));
-    expect(screen.queryByDisplayValue("hijacked")).not.toBeInTheDocument();
-
-    await user.type(
-      screen.getByRole("textbox", { name: "Value for BETA" }),
-      "replacement",
-    );
+    expect(screen.getByDisplayValue("imported")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save and deploy" }));
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect(save.mock.calls[0][1]).toEqual({
-      envVars: [{ key: "BETA", value: "replacement" }],
+      envVars: [
+        { key: "KEEPME", delete: true },
+        { key: "MESSAGE", value: "imported" },
+      ],
       secretFiles: [],
     });
   });
 
-  it("fails closed on a row whose manifest flag has not arrived yet", async () => {
-    // Old cached data (pre-w4/m120) mid-refetch: the field is absent, not empty.
+  it("shows no note on a row whose flag has not arrived, and keeps it editable", async () => {
+    // Old cached data mid-refetch: the field is absent, not empty.
     envKeys = [{ id: "ALPHA", key: "ALPHA" }];
     envKeysLoading = true;
     const user = userEvent.setup();
@@ -1067,32 +1073,9 @@ describe("ServiceEnvironmentEditor", () => {
 
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     expect(
-      screen.queryByRole("textbox", { name: "Value for ALPHA" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Delete ALPHA" }),
-    ).not.toBeInTheDocument();
-  });
-
-  // The dashboard invents no copy of its own for this refusal — the server names
-  // the manifest and the remedy, and that text is what the user reads
-  // (mutation-error-toast-invariant.test.ts guards the passthrough).
-  it("surfaces the server's manifest refusal verbatim", async () => {
-    const refusal =
-      "BETA is declared in this service's render.yaml manifest, which owns its value — edit the manifest and sync the blueprint, or declare the variable with `sync: false` so the dashboard owns it instead";
-    save.mockRejectedValueOnce(
-      codedGraphQLError("ENV_VAR_MANIFEST_MANAGED", {}, refusal),
-    );
-    const user = userEvent.setup();
-    renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
-      screen.getByRole("textbox", { name: "Value for BETA" }),
-      "replacement",
-    );
-    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
-
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith(refusal));
+      screen.getByRole("textbox", { name: "Value for ALPHA" }),
+    ).toBeEnabled();
+    expect(screen.queryByText("Managed by blueprint")).not.toBeInTheDocument();
   });
 });
 

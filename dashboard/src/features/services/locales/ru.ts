@@ -926,13 +926,13 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.envManifestManaged": {
     message: "Управляется Blueprint",
     description:
-      "Badge on an environment row whose value the service's render.yaml manifest owns",
+      "Badge on an environment row the service's render.yaml declares with a value, which the next Blueprint sync writes back",
   },
   "services.envManifestManagedBody": {
     message:
-      "Эта переменная объявлена в манифесте render.yaml сервиса, который управляет её значением. Измените манифест и синхронизируйте Blueprint, чтобы изменить её, или объявите её с `sync: false`, чтобы значением управляла панель.",
+      "Эта переменная объявлена в render.yaml сервиса. Её можно изменить здесь, но следующая синхронизация Blueprint вернёт значение из файла.",
     description:
-      "Explanation under a manifest-managed environment row: why it cannot be edited here and what to do instead",
+      "Note under an environment row the service's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
   },
   "services.envShowSecret": {
     message: "Показать значение",

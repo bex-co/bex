@@ -19,12 +19,12 @@ package apps
 // blueprint_generate.go: Render's "Generate Blueprint" for bex (w8/m22 +
 // w4/040) — serialize selected live resources back into a render.yaml the
 // platform's own validator accepts. The emit set is exactly what the ADR049
-// capability registry marks translated/equivalent; secret VALUES never appear
-// (env vars backed by secrets emit `sync: false` name-only, or the
-// fromDatabase/fromService/fromGroup reference form when the wiring is
-// derivable and the target is in the same selection; selected env groups emit
-// root envVarGroups with generateValue keys). Every generated manifest is
-// self-checked through the real compiler+parser before it is returned.
+// capability registry marks translated/equivalent; no variable VALUE appears
+// (every service env var emits `sync: false` name-only, as Render's does
+// (w4/m741), and a link to a selected env group emits fromGroup; selected env
+// groups emit root envVarGroups with generateValue keys). Every generated
+// manifest is self-checked through the real compiler+parser before it is
+// returned.
 
 import (
 	"context"
@@ -127,17 +127,6 @@ var blueprintTypeSpelling = map[string]string{
 	appv1alpha1.TypeStaticSite:       "web", // + runtime: static
 }
 
-// reverse property maps for link derivation (the forward maps live in
-// deploy.go's resolve* helpers).
-var dbSecretKeyProperty = map[string]string{
-	"uri": "connectionString", "host": "host", "port": "port",
-	"username": "user", "password": "password", "dbname": "database",
-}
-
-var kvSecretKeyProperty = map[string]string{
-	"uri": "connectionString", "host": "host", "port": "port", "password": "password",
-}
-
 // GenerateBlueprint exports the selected resources as a render.yaml manifest.
 // Requires can_view_sensitive on each resource (env wiring is sensitive
 // metadata, though no secret value is ever read or emitted).
@@ -158,7 +147,6 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 	}
 
 	var databases []*appv1alpha1.Database
-	dbDisplayByID := map[string]string{} // CR name (dpg-…) → display name
 	for _, id := range req.PostgresIDs {
 		d, err := s.AuthorizeDatabase(ctx, core.RelCanViewSensitive, id)
 		if err != nil {
@@ -169,10 +157,8 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 			return GenerateBlueprintResult{}, err
 		}
 		databases = append(databases, d)
-		dbDisplayByID[d.Name] = d.Spec.Name
 	}
 	var keyValues []*appv1alpha1.KeyValue
-	kvDisplayByID := map[string]string{}
 	for _, id := range req.KeyValueIDs {
 		kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewSensitive, id)
 		if err != nil {
@@ -182,7 +168,6 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 			return GenerateBlueprintResult{}, err
 		}
 		keyValues = append(keyValues, kv)
-		kvDisplayByID[kv.Name] = kv.Spec.Name
 	}
 
 	// Selected env groups: explicit EnvGroupIDs only (same contract as
@@ -220,7 +205,7 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 				carriersByID[id] = carrier
 			}
 		}
-		entry, err := s.generateServiceEntry(ctx, a, carrier, dbDisplayByID, kvDisplayByID, selectedGroups, groupCache)
+		entry, err := s.generateServiceEntry(ctx, a, carrier, selectedGroups, groupCache)
 		if err != nil {
 			return GenerateBlueprintResult{}, err
 		}
@@ -250,7 +235,7 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 		scoped := map[string][]map[string]any{}
 		projectNames := map[string]string{} // scope project id -> name
 		for _, name := range slices.Sorted(maps.Keys(carriers)) {
-			entry, err := s.generateBuildSourceEntry(ctx, carriers[name], dbDisplayByID, kvDisplayByID, selectedGroups, groupCache)
+			entry, err := s.generateBuildSourceEntry(ctx, carriers[name], selectedGroups, groupCache)
 			if err != nil {
 				return GenerateBlueprintResult{}, err
 			}
@@ -380,7 +365,7 @@ func generateEnvGroupEntry(eg exportedEnvGroup) map[string]any {
 	return map[string]any{"name": eg.name, "envVars": vars}
 }
 
-func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alpha1.App, dbDisplayByID, kvDisplayByID map[string]string, selectedGroups map[string]exportedEnvGroup, groupCache map[string]exportedEnvGroup) (map[string]any, error) {
+func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alpha1.App, selectedGroups map[string]exportedEnvGroup, groupCache map[string]exportedEnvGroup) (map[string]any, error) {
 	svcType := effectiveType(a.Spec.Type)
 	entry := map[string]any{
 		// The manifest-facing PUBLIC name, never the tenant-prefixed CR object
@@ -500,7 +485,7 @@ func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alp
 		entry["preDeployCommand"] = a.Spec.PreDeployCommand
 	}
 
-	envVars, err := s.generateEnvVars(ctx, a, dbDisplayByID, kvDisplayByID, selectedGroups, groupCache)
+	envVars, err := s.generateEnvVars(ctx, a, selectedGroups, groupCache)
 	if err != nil {
 		return nil, err
 	}
@@ -523,7 +508,7 @@ var buildSourceGitFields = []string{"repo", "branch", "runtime", "buildCommand",
 // env vars in every form a service's export uses (generateEnvVars): literals,
 // datastore references, sync: false for a stored value, and fromGroup for a
 // selected linked env group (ADR097 Blueprints §4, w9/m180 t004).
-func (s *Service) generateBuildSourceEntry(ctx context.Context, carrier *appv1alpha1.App, dbDisplayByID, kvDisplayByID map[string]string, selectedGroups map[string]exportedEnvGroup, groupCache map[string]exportedEnvGroup) (map[string]any, error) {
+func (s *Service) generateBuildSourceEntry(ctx context.Context, carrier *appv1alpha1.App, selectedGroups map[string]exportedEnvGroup, groupCache map[string]exportedEnvGroup) (map[string]any, error) {
 	source := map[string]any{}
 	if err := s.generateServiceSource(ctx, carrier, source, appv1alpha1.TypeBackgroundWorker); err != nil {
 		return nil, err
@@ -539,7 +524,7 @@ func (s *Service) generateBuildSourceEntry(ctx context.Context, carrier *appv1al
 			git[name] = value
 		}
 	}
-	env, err := s.generateEnvVars(core.WithBuildSources(ctx), carrier, dbDisplayByID, kvDisplayByID, selectedGroups, groupCache)
+	env, err := s.generateEnvVars(core.WithBuildSources(ctx), carrier, selectedGroups, groupCache)
 	if err != nil {
 		return nil, err
 	}
@@ -654,14 +639,18 @@ func (s *Service) generateServiceSource(ctx context.Context, a *appv1alpha1.App,
 	return nil
 }
 
-// generateEnvVars classifies an App's env wiring for export: literals keep
-// their value; a SecretKeyRef into a SELECTED datastore's connection Secret
-// becomes the reference form; every other secret-backed var — including the
-// mutable-store vars whose names the EnvNames seam lists — emits
-// `sync: false` name-only. Linked env groups (Spec.EnvFromSecrets) emit
-// fromGroup when selected, else degrade each group key to sync:false (same
-// dangling-free rule as unselected datastores). No secret value is ever read.
-func (s *Service) generateEnvVars(ctx context.Context, a *appv1alpha1.App, dbDisplayByID, kvDisplayByID map[string]string, selectedGroups map[string]exportedEnvGroup, groupCache map[string]exportedEnvGroup) ([]map[string]any, error) {
+// generateEnvVars names each of an App's variables for export, as Render's
+// Generate Blueprint does: "The generated render.yaml file does not include
+// environment variable values ... the generated file sets sync: false for all
+// environment variables" (https://render.com/docs/infrastructure-as-code,
+// w4/m741). spec.Env's literals and references and the mutable store's names
+// (the EnvNames seam) each emit `key` + `sync: false`, so no value, and no
+// reference that would write one, ever leaves the service. A file planned
+// against the services it came from changes nothing: a sync applies no
+// `sync: false` value to a service that exists. Linked env groups
+// (Spec.EnvFromSecrets) emit fromGroup when selected, else degrade each group
+// key to sync:false. No secret value is ever read.
+func (s *Service) generateEnvVars(ctx context.Context, a *appv1alpha1.App, selectedGroups map[string]exportedEnvGroup, groupCache map[string]exportedEnvGroup) ([]map[string]any, error) {
 	var out []map[string]any
 	seen := map[string]bool{}
 	for _, env := range a.Spec.Env {
@@ -669,16 +658,6 @@ func (s *Service) generateEnvVars(ctx context.Context, a *appv1alpha1.App, dbDis
 			continue
 		}
 		seen[env.Name] = true
-		if env.ValueFrom == nil || env.ValueFrom.SecretKeyRef == nil {
-			out = append(out, map[string]any{"key": env.Name, "value": env.Value})
-			continue
-		}
-		ref := env.ValueFrom.SecretKeyRef
-		if entry, ok := datastoreReference(env.Name, ref, dbDisplayByID, kvDisplayByID); ok {
-			out = append(out, entry)
-			continue
-		}
-		// Secret-backed with no portable reference form: name only.
 		out = append(out, map[string]any{"key": env.Name, "sync": false})
 	}
 	if s.EnvNames != nil {
@@ -740,40 +719,6 @@ func envGroupIDFromSecret(secret string) (string, bool) {
 	return gid, true
 }
 
-// datastoreReference reverses deploy.go's resolveDatabaseRef/resolveKeyValueRef
-// secret wiring back to the render.yaml reference form — only when the target
-// datastore is part of the same selection, so the generated file parses.
-func datastoreReference(key string, ref *appv1alpha1.SecretKeySelector, dbDisplayByID, kvDisplayByID map[string]string) (map[string]any, bool) {
-	if display, ok := kvDisplayByID[ref.Name]; ok {
-		property, known := kvSecretKeyProperty[ref.Key]
-		if !known {
-			return nil, false
-		}
-		return map[string]any{
-			"key":         key,
-			"fromService": map[string]any{"name": display, "type": "keyvalue", "property": property},
-		}, true
-	}
-	secretName := ref.Name
-	crName, _ := appv1alpha1.DatabaseIDFromSecretName(secretName)
-	pooler := secretName == appv1alpha1.PoolerSecretName(crName)
-	display, ok := dbDisplayByID[crName]
-	if !ok {
-		return nil, false
-	}
-	property, known := dbSecretKeyProperty[ref.Key]
-	if !known {
-		return nil, false
-	}
-	if pooler && property == "connectionString" {
-		property = "connectionPoolString"
-	}
-	return map[string]any{
-		"key":          key,
-		"fromDatabase": map[string]any{"name": display, "property": property},
-	}, true
-}
-
 // exportedBuilder is the x-bex.builder an export carries: the builder its
 // runtime cannot spell. That is a buildpack build, and a static site built
 // from its Dockerfile, since render.yaml spells every static site runtime:
@@ -821,12 +766,13 @@ func (s *Service) exportedDomains(ctx context.Context, a *appv1alpha1.App) ([]st
 	return out, nil
 }
 
-// generatedPortEnv is the PORT literal a generated manifest needs to
-// reproduce a service listening on a non-default port (w4/411): a create
-// derives its port from a literal PORT (provisionalEnvPort), so without one
-// the copy falls back to 10000 while its process listens elsewhere. A PORT
-// the service already carries exports as today; image-port services take
-// their ports from the image and emit nothing.
+// generatedPortEnv is the PORT a generated manifest names for a service
+// listening on a non-default port (w4/411): a create derives its port from
+// PORT (provisionalEnvPort, a sync: false answer included), so without one the
+// copy falls back to 10000 while its process listens elsewhere. It carries no
+// value, as no generated variable does (w4/m741): a create from the file asks
+// for it. A PORT the service already carries exports as every variable does;
+// image-port services take their ports from the image and emit nothing.
 func generatedPortEnv(a *appv1alpha1.App, envVars []map[string]any) map[string]any {
 	switch effectiveType(a.Spec.Type) {
 	case appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker:
@@ -845,7 +791,7 @@ func generatedPortEnv(a *appv1alpha1.App, envVars []map[string]any) map[string]a
 			return nil
 		}
 	}
-	return map[string]any{"key": "PORT", "value": strconv.Itoa(int(port))}
+	return map[string]any{"key": "PORT", "sync": false}
 }
 
 // dropServedPortEnv removes a literal PORT from a manifest's compiled spec

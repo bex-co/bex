@@ -137,6 +137,18 @@ var blueprintNotExported = map[string]exportGap{
 			return !strings.HasPrefix(buildStrategy(spec), buildNative)
 		},
 	},
+	"Env": {
+		reason: "Render's Generate Blueprint writes no variable value (w4/m741): each variable exports as its key with sync: false, and a create from the file asks for the value",
+		applies: func(spec appv1alpha1.AppSpec) bool {
+			return len(spec.Env) > 0
+		},
+	},
+	"Port": {
+		reason: "a non-default port exports as PORT with sync: false and no value (w4/411, w4/m741): a create from the file asks for it, and the answer sets the port",
+		applies: func(spec appv1alpha1.AppSpec) bool {
+			return spec.Port != 0 && spec.Port != appv1alpha1.DefaultPort
+		},
+	},
 	"RegistryCredentialID": {
 		reason: "render.yaml has no spelling for binding no credential at all: the export reads as unbound, so a pull falls back to a credential matching the image host",
 		applies: func(spec appv1alpha1.AppSpec) bool {
@@ -191,9 +203,9 @@ func exportSpelling(spec appv1alpha1.AppSpec) appv1alpha1.AppSpec {
 	if spec.Type == appv1alpha1.TypeCronJob && spec.Command != "" {
 		spec.StartCommand, spec.Command = spec.Command, ""
 	}
-	// w4/411: a configured port exports as a literal PORT env, and the create
-	// derives the listening port from it — fold it back to spec.Port so the
-	// comparison reads the port, not its spelling.
+	// w4/411: a stored PORT literal is the port the service listens on — fold
+	// it back to spec.Port so the comparison reads the port, not its spelling
+	// (the export names it with sync: false, the Port gap).
 	for i, env := range spec.Env {
 		if env.Name == "PORT" && env.ValueFrom == nil {
 			if port, err := strconv.Atoi(env.Value); err == nil {

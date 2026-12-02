@@ -318,7 +318,7 @@ func TestGenerateBlueprintExportsScopedBuildSourceUnderItsProject(t *testing.T) 
 
 // w9/m180 t004: a build source's export keeps every env form a service's
 // export writes: a selected linked env group as fromGroup, an unselected
-// one's keys as sync: false, and a stored value as sync: false.
+// one's keys as sync: false, and every variable of its own as sync: false.
 func TestBuildSourceExportKeepsEnvGroupAndStoredForms(t *testing.T) {
 	svc, _, ctx := newBuildSourceService(t)
 	src := monorepoSource
@@ -337,7 +337,7 @@ func TestBuildSourceExportKeepsEnvGroupAndStoredForms(t *testing.T) {
 		"evg-other":  {name: "other", keys: []string{"OTHER_KEY"}},
 	}}
 	selected := map[string]exportedEnvGroup{"evg-shared": {name: "shared-config"}}
-	entry, err := svc.generateBuildSourceEntry(ctx, carrier, nil, nil, selected, map[string]exportedEnvGroup{})
+	entry, err := svc.generateBuildSourceEntry(ctx, carrier, selected, map[string]exportedEnvGroup{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func TestBuildSourceExportKeepsEnvGroupAndStoredForms(t *testing.T) {
 		return slices.ContainsFunc(env, func(e map[string]any) bool { return maps.Equal(e, want) })
 	}
 	for _, want := range []map[string]any{
-		{"key": "NODE_ENV", "value": "production"},
+		{"key": "NODE_ENV", "sync": false}, // no value, as on Render (w4/m741)
 		{"fromGroup": "shared-config"},
 		{"key": "OTHER_KEY", "sync": false},
 	} {
@@ -603,7 +603,7 @@ func TestBuildSourceExportKeepsAStagedGroupLink(t *testing.T) {
 		keys []string
 	}{"evg-shared": {name: "shared-config", keys: []string{"API_TOKEN"}}}}
 	selected := map[string]exportedEnvGroup{"evg-shared": {name: "shared-config"}}
-	entry, err := svc.generateBuildSourceEntry(ctx, carrier, nil, nil, selected, map[string]exportedEnvGroup{})
+	entry, err := svc.generateBuildSourceEntry(ctx, carrier, selected, map[string]exportedEnvGroup{})
 	if err != nil {
 		t.Fatal(err)
 	}

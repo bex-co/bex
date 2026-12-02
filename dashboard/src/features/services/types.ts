@@ -458,23 +458,21 @@ export interface EnvVarKey {
   id: string;
   key: string;
   /**
-   * Who owns the value, when it is not the mutable secret store:
-   * `MANAGED_BY_BLUEPRINT` for a literal a blueprint's `render.yaml` manifest
-   * declares (w4/m120). Empty/null for an ordinary editable variable;
-   * `undefined` when the server answer predates the field — the editor treats
-   * that as "not yet known" and fails closed while the read is still in flight.
+   * `MANAGED_BY_BLUEPRINT` for a variable the service's `render.yaml`
+   * declares with a value (w4/m120): editable like any other, and the next
+   * Blueprint sync writes the file's value back (w4/m741). Empty, null or
+   * absent for an ordinary variable.
    */
   managedBy?: string | null;
 }
 
 /**
- * `core.ManagedByBlueprint` on the wire — a `render.yaml` manifest owns this
- * variable's value, so every write path (set/delete/rename/bulk replace) is
- * refused by bex-api with `ENV_VAR_MANIFEST_MANAGED`.
+ * `core.ManagedByBlueprint` on the wire: the service's `render.yaml` declares
+ * this variable with a value, which the next Blueprint sync writes back.
  */
 export const MANAGED_BY_BLUEPRINT = "blueprint";
 
-/** True for a variable whose value a blueprint manifest owns. */
+/** True for a variable the service's Blueprint declares with a value. */
 export function isManifestManaged(
   managedBy: string | null | undefined,
 ): boolean {

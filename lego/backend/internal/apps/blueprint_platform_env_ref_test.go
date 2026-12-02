@@ -245,7 +245,8 @@ services:
 	if err != nil {
 		t.Fatalf("GenerateBlueprint(custom-svc): %v", err)
 	}
-	if !strings.Contains(outCustom.Manifest, "key: RENDER_API_URL") || !strings.Contains(outCustom.Manifest, "https://custom.example/v1") {
-		t.Fatalf("custom-svc export must include user-set RENDER_API_URL:\n%s", outCustom.Manifest)
+	// Named with no value, as every generated variable (w4/m741).
+	if !strings.Contains(outCustom.Manifest, "key: RENDER_API_URL") || strings.Contains(outCustom.Manifest, "https://custom.example/v1") {
+		t.Fatalf("custom-svc export must name user-set RENDER_API_URL without its value:\n%s", outCustom.Manifest)
 	}
 }

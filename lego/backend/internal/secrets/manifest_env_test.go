@@ -86,9 +86,9 @@ func TestManifestEnvIsVisibleOnEveryRead(t *testing.T) {
 		t.Errorf("GetEnvVar = %+v, want the manifest value flagged blueprint", one)
 	}
 
-	// The dashboard seam has to know a row is read-only BEFORE anyone reveals
-	// its value, or it renders an editable field for a variable no write can
-	// change — so the flag rides the key list too.
+	// The dashboard says a row is the Blueprint's (its next sync writes the
+	// file's value back) before anyone reveals its value, so the flag rides
+	// the key list too.
 	keys, err := svc.EnvVarKeys(ctx, "bp")
 	if err != nil {
 		t.Fatalf("EnvVarKeys: %v", err)
@@ -131,29 +131,15 @@ func TestNonBlueprintServiceReadsAreUnchanged(t *testing.T) {
 	}
 }
 
-// TestManifestKeyWritesAreRefused is w4/m120's write half, and the one that
-// matters most: before it, a write to a manifest-owned key SUCCEEDED and did
-// nothing observable. It landed in the store, the store was projected into the
-// <name>-env Secret, and the container read that Secret through envFrom — which
-// the manifest's own `env` entry beats. The API said 200, the Environment tab
-// showed the new value, and the process kept the old one.
-func TestManifestKeyWritesAreRefused(t *testing.T) {
-	assertRefused := func(t *testing.T, err error) {
-		t.Helper()
-		if err == nil {
-			t.Fatal("a write to a manifest-owned key must be refused, not silently shadowed")
-		}
-		if !errors.Is(err, core.ErrConflict) {
-			t.Errorf("refusal = %v, want the conflict class", err)
-		}
-		var coded *core.CodedError
-		if !errors.As(err, &coded) || coded.Code != CodeEnvVarManifestManaged {
-			t.Errorf("refusal must carry the stable %s code, got %v", CodeEnvVarManifestManaged, err)
-		}
-	}
-
-	// A literal (w4/m120) and a Blueprint reference (w8/299): the container's
-	// `env` beats the store's `envFrom` for both, so both shadow a store write.
+// TestDeclaredKeyWritesTakeEffect is w4/m741: a variable a render.yaml
+// declares can be changed or deleted outside the Blueprint, as on Render, and
+// the write must reach the process. w4/m120 refused these writes because a
+// store value beside the manifest's literal changed nothing the container saw
+// (Kubernetes `env` beats `envFrom`). Each write now moves the variable off
+// spec.Env into the store, so the store's value is the one the process gets.
+func TestDeclaredKeyWritesTakeEffect(t *testing.T) {
+	ctx := context.Background()
+	// A literal (w4/m120) and a Blueprint reference (w8/299).
 	for _, tc := range []struct {
 		name, key, value string
 		objs             func() []client.Object
@@ -164,67 +150,107 @@ func TestManifestKeyWritesAreRefused(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// moved reports whether spec.Env lost the variable, so nothing shadows
+			// the store's value.
+			moved := func(t *testing.T, svc *Service) {
+				t.Helper()
+				if _, still := specEnvNames(getApp(t, svc.Client, "bp"))[tc.key]; still {
+					t.Errorf("spec.Env still carries %s, which would shadow the store", tc.key)
+				}
+			}
 			t.Run("SetEnvVar", func(t *testing.T) {
 				store := newFakeSecretStore()
 				svc := newService(store, tc.objs()...)
-				_, err := svc.SetEnvVar(context.Background(), "bp", tc.key, EnvVarWrite{Value: "overwritten"})
-				assertRefused(t, err)
-				if _, wrote := store.m[envPath("bp")][tc.key]; wrote {
-					t.Error("a refused write must leave nothing in the store")
+				if _, err := svc.SetEnvVar(ctx, "bp", tc.key, EnvVarWrite{Value: "overwritten"}); err != nil {
+					t.Fatalf("SetEnvVar(%s): %v", tc.key, err)
 				}
-				// The read still reports what the process actually has.
-				got, err := svc.GetEnvVar(context.Background(), "bp", tc.key)
-				if err != nil || got.Value != tc.value {
-					t.Errorf("after the refusal %s = %+v (err %v), want %q", tc.key, got, err, tc.value)
+				if got := store.m[envPath("bp")][tc.key]; got != "overwritten" {
+					t.Errorf("store %s = %q, want the written value", tc.key, got)
+				}
+				moved(t, svc)
+				got, err := svc.GetEnvVar(ctx, "bp", tc.key)
+				if err != nil || got.Value != "overwritten" {
+					t.Errorf("after the write %s = %+v (err %v), want the written value", tc.key, got, err)
 				}
 			})
 
 			t.Run("DeleteEnvVar", func(t *testing.T) {
 				svc := newService(newFakeSecretStore(), tc.objs()...)
-				assertRefused(t, svc.DeleteEnvVar(context.Background(), "bp", tc.key))
+				if err := svc.DeleteEnvVar(ctx, "bp", tc.key); err != nil {
+					t.Fatalf("DeleteEnvVar(%s): %v", tc.key, err)
+				}
+				moved(t, svc)
+				if _, err := svc.GetEnvVar(ctx, "bp", tc.key); !errors.Is(err, core.ErrNotFound) {
+					t.Errorf("after the delete GetEnvVar(%s) = %v, want ErrNotFound", tc.key, err)
+				}
 			})
 
-			t.Run("SetEnvVars refuses the whole bulk write", func(t *testing.T) {
-				store := newFakeSecretStore()
-				svc := newService(store, tc.objs()...)
-				_, err := svc.SetEnvVars(context.Background(), "bp", []EnvVarView{
-					{Key: "INNOCENT", Value: "fine"},
-					{Key: tc.key, Value: "overwritten"},
-				})
-				assertRefused(t, err)
-				// All-or-nothing: the caller wrote this as one unit, so the innocent
-				// half must not land either.
-				if _, wrote := store.m[envPath("bp")]["INNOCENT"]; wrote {
-					t.Error("a refused bulk write must not apply its innocent half")
+			t.Run("SetEnvVars replaces it with the rest of the set", func(t *testing.T) {
+				for _, named := range []bool{true, false} {
+					store := newFakeSecretStore()
+					svc := newService(store, tc.objs()...)
+					writes := []EnvVarView{{Key: "INNOCENT", Value: "fine"}}
+					if named {
+						writes = append(writes, EnvVarView{Key: tc.key, Value: "overwritten"})
+					}
+					got, err := svc.SetEnvVars(ctx, "bp", writes)
+					if err != nil {
+						t.Fatalf("SetEnvVars (naming %s: %v): %v", tc.key, named, err)
+					}
+					moved(t, svc)
+					// Render's whole-set PUT: a declared variable the request leaves
+					// out is gone until the next sync, and the response is the set.
+					want := map[string]string{"INNOCENT": "fine"}
+					if named {
+						want[tc.key] = "overwritten"
+					}
+					if len(got) != len(want) {
+						t.Errorf("SetEnvVars answered %+v, want %v", got, want)
+					}
+					for _, v := range got {
+						if want[v.Key] != v.Value {
+							t.Errorf("SetEnvVars answered %s=%q, want %v", v.Key, v.Value, want)
+						}
+					}
 				}
 			})
 
 			t.Run("PatchEnvironment", func(t *testing.T) {
-				svc := newService(newFakeSecretStore(), tc.objs()...)
-				_, err := svc.PatchEnvironment(context.Background(), "bp", EnvironmentPatch{
+				store := newFakeSecretStore()
+				svc := newService(store, tc.objs()...)
+				if _, err := svc.PatchEnvironment(ctx, "bp", EnvironmentPatch{
 					SaveMode: SaveModeOnly,
 					EnvVars:  []EnvVarPatch{{Key: tc.key, Value: "overwritten", ValueSet: true}},
-				})
-				assertRefused(t, err)
+				}); err != nil {
+					t.Fatalf("PatchEnvironment(%s): %v", tc.key, err)
+				}
+				if got := store.m[envPath("bp")][tc.key]; got != "overwritten" {
+					t.Errorf("store %s = %q, want the patched value", tc.key, got)
+				}
+				moved(t, svc)
 			})
 
-			t.Run("PatchEnvironment rename away from a manifest key", func(t *testing.T) {
-				// A rename deletes the source key, so naming a manifest key as fromKey
-				// is the same shadowing hazard by another route.
-				svc := newService(newFakeSecretStore(), tc.objs()...)
-				_, err := svc.PatchEnvironment(context.Background(), "bp", EnvironmentPatch{
+			t.Run("PatchEnvironment renames it with its value", func(t *testing.T) {
+				store := newFakeSecretStore()
+				svc := newService(store, tc.objs()...)
+				if _, err := svc.PatchEnvironment(ctx, "bp", EnvironmentPatch{
 					SaveMode: SaveModeOnly,
-					EnvVars:  []EnvVarPatch{{Key: "RENAMED", FromKey: tc.key, ValueSet: true}},
-				})
-				assertRefused(t, err)
+					EnvVars:  []EnvVarPatch{{Key: "RENAMED", FromKey: tc.key}},
+				}); err != nil {
+					t.Fatalf("PatchEnvironment rename from %s: %v", tc.key, err)
+				}
+				moved(t, svc)
+				if got := store.m[envPath("bp")]["RENAMED"]; got != tc.value {
+					t.Errorf("RENAMED = %q, want %s's value %q", got, tc.key, tc.value)
+				}
 			})
 		})
 	}
 }
 
-// TestNonManifestKeysStayWritable is the other regression target: the guard
-// must not cost a blueprint service its ordinary env-var editing, which is how
-// a `sync: false` or generateValue variable is managed.
+// TestNonManifestKeysStayWritable: a blueprint service keeps its ordinary
+// env-var editing, which is how a `sync: false` or generateValue variable is
+// managed.
 func TestNonManifestKeysStayWritable(t *testing.T) {
 	store := newFakeSecretStore()
 	svc := newService(store, blueprintApp("bp"))
@@ -233,10 +259,8 @@ func TestNonManifestKeysStayWritable(t *testing.T) {
 	if _, err := svc.SetEnvVar(ctx, "bp", "TOKEN", EnvVarWrite{Value: "t0ken"}); err != nil {
 		t.Fatalf("a key absent from the manifest must stay writable: %v", err)
 	}
-	// SetEnvVars is Render's whole-set REPLACE, so this drops TOKEN — and
-	// leaves MESSAGE standing, because the manifest holds it on spec.Env where
-	// a store replace cannot reach it. That asymmetry is the point: the
-	// manifest's variables are not the store's to remove.
+	// SetEnvVars is Render's whole-set REPLACE, so this drops TOKEN, and the
+	// manifest's MESSAGE too until the next sync writes it back (w4/m741).
 	if _, err := svc.SetEnvVars(ctx, "bp", []EnvVarView{{Key: "A", Value: "1"}, {Key: "B", Value: "2"}}); err != nil {
 		t.Fatalf("bulk write of non-manifest keys: %v", err)
 	}
@@ -257,10 +281,13 @@ func TestNonManifestKeysStayWritable(t *testing.T) {
 	for _, v := range list {
 		keys[v.Key] = true
 	}
-	for _, want := range []string{"MESSAGE", "B", "C"} {
+	for _, want := range []string{"B", "C"} {
 		if !keys[want] {
 			t.Errorf("%s missing from %+v", want, list)
 		}
+	}
+	if keys["MESSAGE"] {
+		t.Error("MESSAGE was replaced away by the whole-set write and must not be listed")
 	}
 	if keys["A"] {
 		t.Error("A was deleted and must not be listed")

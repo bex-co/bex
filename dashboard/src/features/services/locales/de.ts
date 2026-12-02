@@ -930,13 +930,13 @@ const deServices: Record<string, TranslationEntry> = {
   "services.envManifestManaged": {
     message: "Von Blueprint verwaltet",
     description:
-      "Badge on an environment row whose value the service's render.yaml manifest owns",
+      "Badge on an environment row the service's render.yaml declares with a value, which the next Blueprint sync writes back",
   },
   "services.envManifestManagedBody": {
     message:
-      "Diese Variable ist im render.yaml-Manifest des Service deklariert, das ihren Wert verwaltet. Bearbeite das Manifest und synchronisiere den Blueprint, um sie zu ändern, oder deklariere sie mit `sync: false`, damit stattdessen das Dashboard sie verwaltet.",
+      "Diese Variable ist in der render.yaml des Service deklariert. Du kannst sie hier ändern, aber die nächste Blueprint-Synchronisierung setzt sie auf den Wert aus der Datei zurück.",
     description:
-      "Explanation under a manifest-managed environment row: why it cannot be edited here and what to do instead",
+      "Note under an environment row the service's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
   },
   "services.envShowSecret": {
     message: "Wert anzeigen",

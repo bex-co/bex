@@ -226,7 +226,10 @@ var errServiceRefsCurrent = errors.New("service references already current")
 
 // propagateServiceRefs patches consumer's recorded references to their
 // targets' current values and reports whether it wrote. A target that is
-// missing, or whose port is still unknown, leaves its variable untouched.
+// missing, or whose port is still unknown, leaves its variable untouched, and
+// so does a variable no longer a literal on spec.Env: a write outside the
+// Blueprint moved it into the store or deleted it, and the next sync, not
+// this loop, writes the file's value back (w4/m741).
 func (s *Service) propagateServiceRefs(ctx context.Context, consumer *appv1alpha1.App, lookup func(string) *appv1alpha1.App) (bool, error) {
 	desired := func(a *appv1alpha1.App) (map[string]string, error) {
 		refs, err := serviceRefsOf(a)
@@ -235,6 +238,9 @@ func (s *Service) propagateServiceRefs(ctx context.Context, consumer *appv1alpha
 		}
 		want := map[string]string{}
 		for _, ref := range refs {
+			if !slices.ContainsFunc(a.Spec.Env, func(e appv1alpha1.EnvVar) bool { return e.Name == ref.Key && e.ValueFrom == nil }) {
+				continue
+			}
 			if target := lookup(ref.Target); target != nil {
 				if env, ok := ref.env(target); ok {
 					want[env.Name] = env.Value

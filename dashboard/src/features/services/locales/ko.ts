@@ -921,13 +921,13 @@ const koServices: Record<string, TranslationEntry> = {
   "services.envManifestManaged": {
     message: "Blueprint에서 관리됨",
     description:
-      "Badge on an environment row whose value the service's render.yaml manifest owns",
+      "Badge on an environment row the service's render.yaml declares with a value, which the next Blueprint sync writes back",
   },
   "services.envManifestManagedBody": {
     message:
-      "이 변수는 서비스의 render.yaml 매니페스트에 선언되어 있으며 값은 매니페스트가 관리합니다. 값을 바꾸려면 매니페스트를 수정하고 Blueprint를 동기화하세요. 또는 `sync: false`로 선언하여 대시보드가 관리하도록 할 수 있습니다.",
+      "이 변수는 서비스의 render.yaml에 선언되어 있습니다. 여기서 바꿀 수 있지만, 다음 Blueprint 동기화 때 파일의 값으로 되돌아갑니다.",
     description:
-      "Explanation under a manifest-managed environment row: why it cannot be edited here and what to do instead",
+      "Note under an environment row the service's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
   },
   "services.envShowSecret": {
     message: "값 표시",

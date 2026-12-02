@@ -67,10 +67,10 @@ type EnvVarView struct {
 	Value    string `json:"value"`
 	Generate bool   `json:"generateValue,omitempty"`
 	Revision string `json:"revision,omitempty"`
-	// ManagedBy names the owner of a value bex does not hold the pen for —
-	// core.ManagedByBlueprint for a literal a render.yaml manifest declares.
-	// Omitted (and empty) for the ordinary mutable case, so the Render wire
-	// shape is unchanged for every service that has no manifest (w4/m120).
+	// ManagedBy is core.ManagedByBlueprint for a variable the service's
+	// render.yaml declares with a value, which the next Blueprint sync writes
+	// back. Omitted (and empty) otherwise, so the Render wire shape is
+	// unchanged for every service that has no manifest (w4/m120, w4/m741).
 	ManagedBy string `json:"managedBy,omitempty"`
 }
 
@@ -192,8 +192,8 @@ func scopeApp(ctx context.Context, a *appv1alpha1.App, service string) (context.
 // guard in events/vocabulary_test.go propagates each verb's relation through
 // one hop by matching that exact identifier.
 // scopeForWrite is scope with the allowed-write audit deferred (w4/m122). Every
-// environment write verb refuses or no-ops after authorization — a
-// blueprint-owned key, a malformed key, the aggregate quota, an unknown key on
+// environment write verb refuses or no-ops after authorization — a malformed
+// key, the aggregate quota, an unknown key on
 // delete, a revision conflict, seed-once's "already present" — and the events
 // feed turns an allowed audit row into "Environment variables changed"
 // regardless. The verb records its own row once the write has landed.
@@ -363,19 +363,21 @@ func (s *Service) resolveManifestRefs(ctx context.Context, a *appv1alpha1.App, v
 }
 
 // mergeManifestEnv overlays the manifest's literals and references onto the
-// store's map and reports which keys the manifest owns. withValues resolves
-// the references' values; a keys-only read leaves them "" and reads no Secret.
+// store's map and reports which keys the Blueprint declares (declaredByBlueprint).
+// withValues resolves the references' values; a keys-only read leaves them ""
+// and reads no Secret.
 //
 // The manifest WINS a collision, because the runtime does: Kubernetes `env`
 // beats `envFrom`, so the manifest value is what the process holds. A
-// collision should not exist — the write guards refuse one — but a store write
-// that landed before those guards shipped would otherwise make the read report
-// a value no process ever sees, which is the exact failure this milestone is
-// about.
+// collision is the store's copy of a variable changed outside the Blueprint,
+// after the next sync wrote the file's value back to spec.Env (w4/m741), or a
+// store write that landed before w4/m120 listed manifest variables at all:
+// reading the store's value would report one no process sees.
 func (s *Service) mergeManifestEnv(ctx context.Context, env map[string]string, a *appv1alpha1.App, withValues bool) (map[string]string, map[string]bool, error) {
 	manifest := manifestEnv(a)
 	retained := retainedEnv(a)
-	if len(manifest) == 0 && len(retained) == 0 {
+	declared := declaredByBlueprint(a)
+	if len(manifest) == 0 && len(retained) == 0 && len(declared) == 0 {
 		return env, nil, nil
 	}
 	if withValues {
@@ -388,18 +390,39 @@ func (s *Service) mergeManifestEnv(ctx context.Context, env map[string]string, a
 		merged[k] = v
 	}
 	// A retained variable is what the process holds, so it shows beside the
-	// store's variables, and not as the manifest's (not in owned).
+	// store's variables, and not as the Blueprint's (not declared).
 	for k, v := range retained {
 		merged[k] = v
 	}
-	owned := make(map[string]bool, len(manifest))
 	for k, v := range manifest {
 		merged[k] = v
-		// A name no Blueprint (nor any env verb) accepts is debris from a
-		// create before w8/027, not manifest-owned: listed, but deletable.
-		owned[k] = core.ValidEnvKey(k)
 	}
-	return merged, owned, nil
+	return merged, declared, nil
+}
+
+// declaredByBlueprint is the set of names the service's Blueprint declares
+// with a value of their own, which its next sync writes back: those its last
+// sync recorded (declaredBlueprintEnv), wherever their value lives now, or,
+// on an App no sync has recorded a declaration for, every spec.Env variable.
+// A name no Blueprint (nor any env verb) accepts is debris from a create
+// before w8/027, never declared: listed, but deletable.
+func declaredByBlueprint(a *appv1alpha1.App) map[string]bool {
+	recorded, tracked := declaredBlueprintEnv(a)
+	if !tracked {
+		recorded = map[string]bool{}
+		for name := range manifestEnv(a) {
+			recorded[name] = true
+		}
+	}
+	for name := range recorded {
+		if !core.ValidEnvKey(name) {
+			delete(recorded, name)
+		}
+	}
+	if len(recorded) == 0 {
+		return nil
+	}
+	return recorded
 }
 
 // dropInvalidSpecEnv removes spec.Env literals whose names no env verb accepts
@@ -475,7 +498,7 @@ func (s *Service) recordValuesViewed(ctx context.Context, a *appv1alpha1.App) {
 // test doubles remain compatible.
 //
 // It returns the App alongside the store's map because the store is not the
-// only source of a service's environment: a blueprint manifest owns literals
+// only source of a service's environment: a blueprint manifest writes literals
 // and references on spec.Env that every read must also report (w4/m120,
 // w8/299, see manifestEnv).
 func (s *Service) readAuthorizedEnv(ctx context.Context, service string) (map[string]string, *appv1alpha1.App, string, error) {
@@ -626,61 +649,13 @@ func (s *Service) GetEnvVar(ctx context.Context, service, key string) (EnvVarVie
 	return EnvVarView{Key: key, Value: v, Revision: revision, ManagedBy: managedBy(owned, key)}, nil
 }
 
-// managedBy names a key's owner for the views: the blueprint manifest, or
-// nothing at all when the mutable store holds the pen.
+// managedBy names the Blueprint for the views when it declares the key, so its
+// next sync writes the file's value back, and nothing otherwise.
 func managedBy(owned map[string]bool, key string) string {
 	if owned[key] {
 		return core.ManagedByBlueprint
 	}
 	return ""
-}
-
-// CodeEnvVarManifestManaged is the stable signal for a write aimed at a key a
-// render.yaml manifest owns.
-const CodeEnvVarManifestManaged = "ENV_VAR_MANIFEST_MANAGED"
-
-// refuseManifestKeys refuses a write that names any key the App's manifest
-// owns, and says what to do instead.
-//
-// Without this guard the write SUCCEEDS and does nothing the user can observe:
-// it lands in the mutable store, the store is projected into the `<name>-env`
-// Secret, and the container reads that Secret through `envFrom` — which
-// Kubernetes lets the manifest's own `env` entry beat. So the API reports 200,
-// the Environment tab shows the new value, and the process keeps the old one,
-// forever. That is the hazard takeCreateEnvLiterals already documents for the
-// interactive path (apps/service.go); a blueprint service had no equivalent
-// protection until w4/m120.
-//
-// Bulk writes are all-or-nothing: one manifest key refuses the whole patch,
-// naming every offender, rather than applying the innocent half of a request
-// the caller wrote as one unit.
-func refuseManifestKeys(a *appv1alpha1.App, keys ...string) error {
-	owned := manifestEnv(a)
-	if len(owned) == 0 {
-		return nil
-	}
-	seen := map[string]bool{}
-	var offenders []string
-	for _, key := range keys {
-		key = strings.TrimSpace(key)
-		if key == "" || seen[key] {
-			continue
-		}
-		if _, owns := owned[key]; owns && core.ValidEnvKey(key) {
-			seen[key] = true
-			offenders = append(offenders, key)
-		}
-	}
-	if len(offenders) == 0 {
-		return nil
-	}
-	sort.Strings(offenders)
-	return core.NewConflictError(
-		CodeEnvVarManifestManaged,
-		fmt.Sprintf("%s is declared in this service's render.yaml manifest, which owns its value — edit the manifest and sync the blueprint, or declare the variable with `sync: false` so the dashboard owns it instead",
-			strings.Join(offenders, ", ")),
-		map[string]any{"keys": offenders},
-	)
 }
 
 // SetEnvVars replaces a service's whole env set (Render's PUT semantics) and
@@ -691,13 +666,6 @@ func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarV
 	// One App read: existence check + patch base.
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
-		return nil, err
-	}
-	keys := make([]string, 0, len(vars))
-	for _, v := range vars {
-		keys = append(keys, v.Key)
-	}
-	if err := refuseManifestKeys(a, keys...); err != nil {
 		return nil, err
 	}
 	env := make(map[string]string, len(vars))
@@ -718,10 +686,11 @@ func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarV
 	if err := envMapWithinQuota(env); err != nil {
 		return nil, err
 	}
-	// A whole-set replace decides every variable, so every retained literal moves
-	// into the store with it, inside this write: what the request names is stored
-	// and the rest is replaced away with the literal (see retained.go).
-	moved := retainedEnv(a)
+	// A whole-set replace decides every variable, a Blueprint-declared one too,
+	// so every spec.Env variable moves into the store with it, inside this
+	// write: what the request names is stored and the rest is replaced away
+	// with the literal (see retained.go).
+	moved := specEnv(a)
 	if err := s.resolveManifestRefs(ctx, a, moved); err != nil {
 		return nil, err
 	}
@@ -747,24 +716,23 @@ func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarV
 	// Clearing invalid-name debris from spec.Env is a change of the App even when
 	// the store's map is as it was.
 	if unchanged && !dropInvalidSpecEnv(a.DeepCopy(), func(string) bool { return true }) {
-		return envVarViews(env, "", nil), nil
+		return envVarViews(env, "", declaredByBlueprint(a)), nil
 	}
 	original := a.DeepCopy()
 	// A whole-set replace also clears invalid-name debris from spec.Env, or
 	// `PUT []` answered [] while the list still showed it (w8/027).
-	if err := s.materializeEnvEditing(holdMovedRetained(ctx, moved), a, env, committedAt(envWrite.version), func(a *appv1alpha1.App) error {
-		if err := dropMovedRetained(a, moved); err != nil {
-			return err
-		}
+	if err := s.materializeEnvEditing(holdMoved(ctx, moved), a, env, committedAt(envWrite.version), func(a *appv1alpha1.App) error {
+		dropSpecEnvNames(a, moved)
 		dropInvalidSpecEnv(a, func(string) bool { return true })
 		return nil
 	}); err != nil {
 		return nil, s.compensateEnvironment(ctx, envPatchTxn{service: service, originalApp: original, env: envWrite}, err)
 	}
 	s.RecordEnvVarWrite(ctx, a, core.AuditVerbSetEnvVars, envChanges(envWrite, moved, env), false)
-	// No manifest keys can be present: SetEnvVars refuses a write that names
-	// one, so everything it wrote is store-owned and editable.
-	return envVarViews(env, "", nil), nil
+	// The replace moved every spec.Env variable, so the store's set is the
+	// service's whole set. A name the Blueprint declares is still its: the
+	// next sync writes the file's value back.
+	return envVarViews(env, "", declaredByBlueprint(a)), nil
 }
 
 // resolveValue applies Render's generateValue semantics to one env-var write:
@@ -793,16 +761,14 @@ func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvV
 	if err := core.CheckEnvKey(key); err != nil {
 		return EnvVarView{}, err
 	}
-	if err := refuseManifestKeys(a, key); err != nil {
-		return EnvVarView{}, err
-	}
 	value, err := resolveValue(key, write.Value, write.GenerateValue)
 	if err != nil {
 		return EnvVarView{}, err
 	}
-	// A retained literal of this name moves into the store with this write, and
-	// only when the write is accepted (see retained.go).
-	moved := retainedEnvNamed(a, key)
+	// A spec.Env variable of this name, declared by a Blueprint or retained,
+	// moves into the store with this write, and only when the write is accepted
+	// (see retained.go).
+	moved := specEnvNamed(a, key)
 	if err := s.resolveManifestRefs(ctx, a, moved); err != nil {
 		return EnvVarView{}, err
 	}
@@ -837,7 +803,7 @@ func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvV
 		return EnvVarView{Key: key, Value: value}, nil
 	}
 	original := a.DeepCopy()
-	if err := s.materializeEnvEditing(holdMovedRetained(ctx, moved), a, env, committedAt(envWrite.version), retainedEdit(moved)); err != nil {
+	if err := s.materializeEnvEditing(holdMoved(ctx, moved), a, env, committedAt(envWrite.version), movedEdit(moved)); err != nil {
 		return EnvVarView{}, s.compensateEnvironment(ctx, envPatchTxn{service: service, originalApp: original, env: envWrite}, err)
 	}
 	s.RecordEnvVarWrite(ctx, a, core.AuditVerbSetEnvVar, envChanges(envWrite, moved, env), false)
@@ -853,12 +819,10 @@ func (s *Service) DeleteEnvVar(ctx context.Context, service, key string) error {
 	if err != nil {
 		return err
 	}
-	if err := refuseManifestKeys(a, key); err != nil {
-		return err
-	}
-	// A retained literal of this name is removed with this delete, in the same
-	// App patch that projects the reduced set (see retained.go).
-	moved := retainedEnvNamed(a, key)
+	// A spec.Env variable of this name, declared by a Blueprint or retained, is
+	// removed with this delete, in the same App patch that projects the reduced
+	// set (see retained.go).
+	moved := specEnvNamed(a, key)
 	// An invalid-name literal a pre-w8/027 create left on spec.Env is removed
 	// from the App itself — it was never in the env store. An inadmissible key
 	// that IS in the store (an over-long one stored before the 253-character
@@ -881,7 +845,7 @@ func (s *Service) DeleteEnvVar(ctx context.Context, service, key string) error {
 		}
 	}
 	keyFound, err := s.deleteMapKeyAfterProjection(ctx, a, envProjection, envPath(service), key, len(moved) > 0, func(current map[string]string, revision sourceRevision) error {
-		return s.materializeEnvEditing(holdMovedRetained(ctx, moved), a, admissible(current, core.ValidEnvKey), revision, retainedEdit(moved))
+		return s.materializeEnvEditing(holdMoved(ctx, moved), a, admissible(current, core.ValidEnvKey), revision, movedEdit(moved))
 	})
 	if err != nil {
 		return err

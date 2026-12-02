@@ -604,9 +604,31 @@ describe("Render's name and value rules", () => {
     expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
   });
 
-  it("leaves a read-only row's key alone: it has no field to fix", () => {
-    const draft = createEnvironmentDraft(["1FOO"], [], new Set(["1FOO"]));
-    expect(validateEnvironmentDraft(draft).env).toEqual({});
+  // w4/m741: a variable the service's Blueprint declares is edited like any
+  // other, so its key is checked and its edits reach the patch.
+  it("checks a Blueprint-declared row's key and patches its edits like any other", () => {
+    const draft = createEnvironmentDraft(
+      ["1FOO", "MESSAGE"],
+      [],
+      new Set(["1FOO", "MESSAGE"]),
+    );
+    expect(draft.envVars.map((row) => row.blueprintManaged)).toEqual([
+      true,
+      true,
+    ]);
+    expect(validateEnvironmentDraft(draft).env).toEqual({
+      "env:1FOO": "invalid",
+    });
+    draft.envVars[0].deleted = true;
+    draft.envVars[1].value = "changed";
+    draft.envVars[1].valueChanged = true;
+    expect(environmentDraftPatch(draft)).toEqual({
+      envVars: [
+        { key: "1FOO", delete: true },
+        { key: "MESSAGE", value: "changed" },
+      ],
+      secretFiles: [],
+    });
   });
 });
 

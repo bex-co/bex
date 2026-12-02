@@ -37,8 +37,8 @@ import (
 // manifest still declares. Production, 2026-11-16: DELETE and PUT of such a
 // MESSAGE answered 409 ENV_VAR_MANIFEST_MANAGED ("declared in this service's
 // render.yaml manifest") although the manifest no longer named it, and nothing
-// the caller could do freed it. The Blueprint is still connected (it carries
-// the label).
+// the caller could do freed it (since w4/m741 no declared variable is refused
+// either). The Blueprint is still connected (it carries the label).
 func retainedApp(name string) *appv1alpha1.App {
 	a := sampleApp(name)
 	a.Labels = map[string]string{core.LabelBlueprint: "exs-connected"}
@@ -87,13 +87,16 @@ func TestARetainedLiteralCanBeChangedAndDeleted(t *testing.T) {
 		name  string
 		act   func(t *testing.T, svc *Service) error
 		check func(t *testing.T, svc *Service)
+		// replaces is a whole-set replace, which moves the declared KEEPME off
+		// spec.Env as well (w4/m741).
+		replaces bool
 	}{
 		{"delete", func(t *testing.T, svc *Service) error { return svc.DeleteEnvVar(ctx, "bp", "MESSAGE") },
 			func(t *testing.T, svc *Service) {
 				if _, err := svc.GetEnvVar(ctx, "bp", "MESSAGE"); !errors.Is(err, core.ErrNotFound) {
 					t.Errorf("after the delete GetEnvVar(MESSAGE) = %v, want not found", err)
 				}
-			}},
+			}, false},
 		{"set one", func(t *testing.T, svc *Service) error {
 			_, err := svc.SetEnvVar(ctx, "bp", "MESSAGE", EnvVarWrite{Value: "changed"})
 			return err
@@ -101,7 +104,7 @@ func TestARetainedLiteralCanBeChangedAndDeleted(t *testing.T) {
 			if got, err := svc.GetEnvVar(ctx, "bp", "MESSAGE"); err != nil || got.Value != "changed" {
 				t.Errorf("after the write MESSAGE = %+v (err %v), want %q", got, err, "changed")
 			}
-		}},
+		}, false},
 		{"patch", func(t *testing.T, svc *Service) error {
 			_, err := svc.PatchEnvironment(ctx, "bp", EnvironmentPatch{
 				SaveMode: SaveModeDeploy,
@@ -112,7 +115,7 @@ func TestARetainedLiteralCanBeChangedAndDeleted(t *testing.T) {
 			if got, err := svc.GetEnvVar(ctx, "bp", "MESSAGE"); err != nil || got.Value != "patched" {
 				t.Errorf("after the patch MESSAGE = %+v (err %v), want %q", got, err, "patched")
 			}
-		}},
+		}, false},
 		{"replace all keeps what it names", func(t *testing.T, svc *Service) error {
 			_, err := svc.SetEnvVars(ctx, "bp", []EnvVarView{{Key: "MESSAGE", Value: "kept"}, {Key: "OTHER", Value: "2"}})
 			return err
@@ -120,7 +123,7 @@ func TestARetainedLiteralCanBeChangedAndDeleted(t *testing.T) {
 			if got, err := svc.GetEnvVar(ctx, "bp", "MESSAGE"); err != nil || got.Value != "kept" {
 				t.Errorf("after the replace MESSAGE = %+v (err %v), want %q", got, err, "kept")
 			}
-		}},
+		}, true},
 		{"replace all drops what it omits", func(t *testing.T, svc *Service) error {
 			_, err := svc.SetEnvVars(ctx, "bp", []EnvVarView{{Key: "OTHER", Value: "2"}})
 			return err
@@ -128,7 +131,7 @@ func TestARetainedLiteralCanBeChangedAndDeleted(t *testing.T) {
 			if _, err := svc.GetEnvVar(ctx, "bp", "MESSAGE"); !errors.Is(err, core.ErrNotFound) {
 				t.Errorf("after a replace that omits it GetEnvVar(MESSAGE) = %v, want not found", err)
 			}
-		}},
+		}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := newService(newFakeSecretStore(), retainedApp("bp"))
@@ -140,30 +143,38 @@ func TestARetainedLiteralCanBeChangedAndDeleted(t *testing.T) {
 			if _, still := got["MESSAGE"]; still {
 				t.Errorf("spec.Env still carries MESSAGE (%v): the literal would shadow the store", got)
 			}
-			if got["KEEPME"] != "1" {
-				t.Errorf("the declared KEEPME was touched: %v", got)
+			if _, kept := got["KEEPME"]; kept == tc.replaces {
+				t.Errorf("spec.Env after %s = %v: a replace moves the declared KEEPME too, any other verb leaves it", tc.name, got)
 			}
 		})
 	}
 }
 
-// What the sync still declares stays refused, and an App no sync has recorded
-// a declaration for keeps treating every literal as declared.
-func TestOnlyAnUndeclaredLiteralIsFreed(t *testing.T) {
+// What the sync still declares can be deleted too, as on Render (w4/m741), and
+// so can a literal on an App no sync has recorded a declaration for: the
+// variable leaves spec.Env, so nothing serves it until the next sync.
+func TestADeclaredLiteralCanBeDeletedToo(t *testing.T) {
 	ctx := context.Background()
-	svc := newService(newFakeSecretStore(), retainedApp("bp"))
-	err := svc.DeleteEnvVar(ctx, "bp", "KEEPME")
-	var coded *core.CodedError
-	if !errors.As(err, &coded) || coded.Code != CodeEnvVarManifestManaged {
-		t.Fatalf("deleting the still-declared KEEPME = %v, want %s", err, CodeEnvVarManifestManaged)
-	}
-
-	legacy := retainedApp("old")
-	delete(legacy.Annotations, core.AnnotationBlueprintEnv)
-	svc = newService(newFakeSecretStore(), legacy)
-	err = svc.DeleteEnvVar(ctx, "old", "MESSAGE")
-	if !errors.As(err, &coded) || coded.Code != CodeEnvVarManifestManaged {
-		t.Fatalf("an App with no recorded declaration: delete(MESSAGE) = %v, want %s", err, CodeEnvVarManifestManaged)
+	for _, tc := range []struct{ name, service, key string }{
+		{"declared", "bp", "KEEPME"},
+		{"no recorded declaration", "old", "MESSAGE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := retainedApp(tc.service)
+			if tc.service == "old" {
+				delete(a.Annotations, core.AnnotationBlueprintEnv)
+			}
+			svc := newService(newFakeSecretStore(), a)
+			if err := svc.DeleteEnvVar(ctx, tc.service, tc.key); err != nil {
+				t.Fatalf("deleting %s: %v", tc.key, err)
+			}
+			if _, still := specEnvNames(getApp(t, svc.Client, tc.service))[tc.key]; still {
+				t.Errorf("spec.Env still carries the deleted %s", tc.key)
+			}
+			if _, err := svc.GetEnvVar(ctx, tc.service, tc.key); !errors.Is(err, core.ErrNotFound) {
+				t.Errorf("after the delete GetEnvVar(%s) = %v, want not found", tc.key, err)
+			}
+		})
 	}
 }
 
@@ -443,69 +454,57 @@ func TestASaveOfARetainedLiteralRollsOnlyWhenItDeploys(t *testing.T) {
 	}
 }
 
-// What the manifest declares is still refused before anything is written, and a
-// sync that re-declares the variable after the save read the App but before the
-// App patch lands is not overwritten: the save is refused and rolled back, the
-// literal stays the manifest's, and the store does not hold a value the process
-// would never see. Nothing is half-applied on either protocol.
-func TestARetainedLiteralTheManifestRedeclaresIsNeitherStoredNorDropped(t *testing.T) {
+// A save of a variable the manifest declares moves it as it moves a retained
+// one (w4/m741), whether the manifest declared it when the save read the App
+// or a sync re-declared it before the App patch landed: the save is the later
+// write, so the store holds its value and spec.Env no longer shadows it, on
+// either protocol, until the next sync writes the file's value back.
+func TestASaveOfAVariableTheManifestDeclaresMovesIt(t *testing.T) {
 	ctx := context.Background()
 	for _, protocol := range []string{"revision-checked", "sparse"} {
-		t.Run("declared at the read/"+protocol, func(t *testing.T) {
-			kv := newVersionedFakeSecretStore()
-			app := retainedApp("bp")
-			app.Annotations[core.AnnotationBlueprintEnv] = "KEEPME,MESSAGE"
-			svc := newService(kv, app)
-			var revision *string
-			if protocol == "revision-checked" {
-				listed, err := svc.EnvVarValue(ctx, "bp", "MESSAGE")
-				if err != nil {
-					t.Fatal(err)
+		for _, when := range []string{"declared at the read", "re-declared after the read"} {
+			t.Run(when+"/"+protocol, func(t *testing.T) {
+				kv := newVersionedFakeSecretStore()
+				kv.m[envPath("bp")] = map[string]string{"OTHER": "2"}
+				kv.versions[envPath("bp")] = 1
+				app := retainedApp("bp")
+				if when == "declared at the read" {
+					app.Annotations[core.AnnotationBlueprintEnv] = "KEEPME,MESSAGE"
 				}
-				revision = &listed.Revision
-			}
-			_, err := patchRetained(svc, revision, SaveModeDeploy)
-			var coded *core.CodedError
-			if !errors.As(err, &coded) || coded.Code != CodeEnvVarManifestManaged {
-				t.Fatalf("a save of the declared MESSAGE = %v, want %s", err, CodeEnvVarManifestManaged)
-			}
-			if kv.casCalls != 0 || len(kv.m[envPath("bp")]) != 0 {
-				t.Errorf("the refused save wrote the store (%d writes, %v)", kv.casCalls, kv.m[envPath("bp")])
-			}
-		})
-		t.Run("re-declared after the read/"+protocol, func(t *testing.T) {
-			kv := newVersionedFakeSecretStore()
-			kv.m[envPath("bp")] = map[string]string{"OTHER": "2"}
-			kv.versions[envPath("bp")] = 1
-			svc := newService(kv, retainedApp("bp"))
-			var revision *string
-			if protocol == "revision-checked" {
-				listed, err := svc.EnvVarValue(ctx, "bp", "MESSAGE")
-				if err != nil {
-					t.Fatal(err)
+				svc := newService(kv, app)
+				var revision *string
+				if protocol == "revision-checked" {
+					listed, err := svc.EnvVarValue(ctx, "bp", "MESSAGE")
+					if err != nil {
+						t.Fatal(err)
+					}
+					revision = &listed.Revision
 				}
-				revision = &listed.Revision
-			}
-			// The sync lands as soon as the store has taken the save's write.
-			kv.afterCAS = func(string, uint64) {
-				a := getApp(t, svc.Client, "bp")
-				a.Annotations[core.AnnotationBlueprintEnv] = "KEEPME,MESSAGE"
-				if err := svc.Client.Update(ctx, a); err != nil {
-					t.Error(err)
+				if when == "re-declared after the read" {
+					// The sync lands as soon as the store has taken the save's write.
+					kv.afterCAS = func(string, uint64) {
+						a := getApp(t, svc.Client, "bp")
+						a.Annotations[core.AnnotationBlueprintEnv] = "KEEPME,MESSAGE"
+						if err := svc.Client.Update(ctx, a); err != nil {
+							t.Error(err)
+						}
+					}
 				}
-			}
-			_, err := patchRetained(svc, revision, SaveModeDeploy)
-			if !errors.Is(err, core.ErrConflict) {
-				t.Fatalf("a save the manifest overtook = %v, want a refusal in the conflict class", err)
-			}
-			app := getApp(t, svc.Client, "bp")
-			if got := specEnvNames(app); got["MESSAGE"] != "hello from bex" || got["KEEPME"] != "1" {
-				t.Errorf("spec.Env = %v, want the manifest's literals as the sync left them", got)
-			}
-			if got := kv.m[envPath("bp")]; !maps.Equal(got, map[string]string{"OTHER": "2"}) {
-				t.Errorf("the store holds %v, want what it held before the refused save", got)
-			}
-		})
+				if _, err := patchRetained(svc, revision, SaveModeDeploy); err != nil {
+					t.Fatalf("a save of the declared MESSAGE: %v", err)
+				}
+				if got := kv.m[envPath("bp")]; !maps.Equal(got, map[string]string{"OTHER": "2", "MESSAGE": "edited"}) {
+					t.Errorf("the store holds %v, want the save's MESSAGE beside OTHER", got)
+				}
+				if got := specEnvNames(getApp(t, svc.Client, "bp")); !maps.Equal(got, map[string]string{"KEEPME": "1"}) {
+					t.Errorf("spec.Env = %v, want MESSAGE moved off it and KEEPME untouched", got)
+				}
+				got, err := svc.GetEnvVar(ctx, "bp", "MESSAGE")
+				if err != nil || got.Value != "edited" || got.ManagedBy != core.ManagedByBlueprint {
+					t.Errorf("after the save MESSAGE = %+v (err %v), want the saved value, still the Blueprint's", got, err)
+				}
+			})
+		}
 	}
 }
 
@@ -571,8 +570,13 @@ func TestRESTWritesOfARetainedLiteralStillLand(t *testing.T) {
 			if got := kv.m[envPath("bp")]; !maps.Equal(got, tc.want) {
 				t.Errorf("the store holds %v, want %v", got, tc.want)
 			}
-			if got := specEnvNames(getApp(t, svc.Client, "bp")); len(got) != 1 || got["KEEPME"] != "1" {
-				t.Errorf("spec.Env = %v, want only the declared KEEPME", got)
+			// A whole-set replace moves the declared KEEPME too (w4/m741).
+			wantSpec := map[string]string{"KEEPME": "1"}
+			if tc.path == "/v1/services/bp/env-vars" {
+				wantSpec = map[string]string{}
+			}
+			if got := specEnvNames(getApp(t, svc.Client, "bp")); !maps.Equal(got, wantSpec) {
+				t.Errorf("spec.Env = %v, want %v", got, wantSpec)
 			}
 		})
 	}

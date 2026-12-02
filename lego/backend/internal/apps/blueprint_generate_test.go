@@ -17,8 +17,8 @@ limitations under the License.
 package apps
 
 // blueprint_generate_test.go covers w8/m22: exporting live resources as a
-// render.yaml that bex's own validator accepts, with no secret values, the
-// reference forms where derivable, and byte-identical output across surfaces.
+// render.yaml that bex's own validator accepts, with no variable values
+// (w4/m741), and byte-identical output across surfaces.
 
 import (
 	"context"
@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -126,11 +127,10 @@ func TestGenerateBlueprintRoundTrip(t *testing.T) {
 		t.Fatalf("generated manifest must self-validate: %+v err=%v\n%s", v, err, out.Manifest)
 	}
 
-	// (b) The reference forms and sync:false classification.
+	// (b) The resources, with each of web's variables as Render's Generate
+	// Blueprint writes it: its key with sync: false and no value (w4/m741).
 	for _, want := range []string{
-		"fromDatabase", "app-db", "connectionString",
-		"fromService", "app-cache", "keyvalue",
-		"sync: false", "FOREIGN_SECRET", "SMTP_PASSWORD",
+		"name: app-db", "name: app-cache", "type: keyvalue",
 		"plan: pro plus", "dockerContext: apps/web", "dockerCommand: bin/server",
 		"diskSizeGB: 20", "postgresMajorVersion: \"16\"", "highAvailability",
 		"maxmemoryPolicy: allkeys-lru",
@@ -139,10 +139,42 @@ func TestGenerateBlueprintRoundTrip(t *testing.T) {
 			t.Errorf("generated manifest missing %q:\n%s", want, out.Manifest)
 		}
 	}
-
-	// The literal env var keeps its value; secret-backed ones never carry one.
-	if !strings.Contains(out.Manifest, "value: info") {
-		t.Errorf("literal env value missing:\n%s", out.Manifest)
+	var doc struct {
+		Services []struct {
+			Name    string           `json:"name"`
+			EnvVars []map[string]any `json:"envVars"`
+		} `json:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(out.Manifest), &doc); err != nil {
+		t.Fatal(err)
+	}
+	var webEnv []map[string]any
+	for _, svc := range doc.Services {
+		if svc.Name == "web" {
+			webEnv = svc.EnvVars
+		}
+	}
+	want := []map[string]any{
+		{"key": "LOG_LEVEL", "sync": false},
+		{"key": "DATABASE_URL", "sync": false},
+		{"key": "REDIS_URL", "sync": false},
+		{"key": "FOREIGN_SECRET", "sync": false},
+		{"key": "SMTP_PASSWORD", "sync": false},
+	}
+	if !reflect.DeepEqual(webEnv, want) {
+		t.Errorf("web's envVars = %v, want %v:\n%s", webEnv, want, out.Manifest)
+	}
+	for _, value := range []string{"value: info", "fromDatabase", "fromService"} {
+		if strings.Contains(out.Manifest, value) {
+			t.Errorf("generated manifest writes a variable's value (%q):\n%s", value, out.Manifest)
+		}
+	}
+	// Planned against the services it came from, the file changes nothing: a
+	// sync applies no sync: false value to a service that exists.
+	for _, action := range v.Plan.Actions {
+		if action.Operation != BlueprintPlanNoop {
+			t.Errorf("the export re-plans %s as %s, changing %v", action.Name, action.Operation, fieldPaths(action.ChangedFields))
+		}
 	}
 	for _, secretByte := range []string{"dpg-abc123-app", "some-other-secret", "red-xyz789"} {
 		if strings.Contains(out.Manifest, secretByte) {
@@ -549,8 +581,9 @@ func TestGenerateBlueprintRefusesAMalformedBodyAs400(t *testing.T) {
 }
 
 // TestGenerateBlueprintExportsNonDefaultPort is w4/411: a service listening
-// on a non-default port exports a literal PORT, so the copy a fresh apply
-// creates listens on the same port instead of falling back to 10000.
+// on a non-default port exports PORT, so the copy a fresh apply creates can
+// listen on the same port instead of falling back to 10000. Since w4/m741 it
+// carries no value, as every generated variable: the create asks for it.
 func TestGenerateBlueprintExportsNonDefaultPort(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -575,24 +608,24 @@ func TestGenerateBlueprintExportsNonDefaultPort(t *testing.T) {
 			if !tc.want {
 				return
 			}
-			if !strings.Contains(out.Manifest, `value: "3000"`) {
-				t.Fatalf("manifest must carry the literal port:\n%s", out.Manifest)
+			if strings.Contains(out.Manifest, "3000") || !strings.Contains(out.Manifest, "sync: false") {
+				t.Fatalf("manifest must name PORT with sync: false and no value:\n%s", out.Manifest)
 			}
-			// Compiling the manifest for a fresh workspace yields the PORT
-			// the create path derives the listening port from.
+			// A fresh workspace's create asks for PORT, and the answer is the
+			// value the create derives the listening port from.
 			stack := parseBlueprintStackForTest(t, out.Manifest)
-			parsed, err := specFromCreate(stack.services[0].req)
-			if err != nil {
-				t.Fatalf("specFromCreate: %v", err)
+			if got := stack.services[0].promptKeys; !slices.Equal(got, []string{"PORT"}) {
+				t.Fatalf("the create asks for %v, want PORT", got)
 			}
-			found := false
-			for _, env := range parsed.Env {
-				if env.Name == "PORT" && env.Value == "3000" {
-					found = true
+			// Planned against its source, the file changes nothing.
+			v, err := svc.ValidateBlueprint(ctx, "", out.Manifest, "")
+			if err != nil || !v.Valid {
+				t.Fatalf("validate = %+v, %v", v, err)
+			}
+			for _, action := range v.Plan.Actions {
+				if action.Operation != BlueprintPlanNoop {
+					t.Errorf("the export re-plans %s as %s", action.Name, action.Operation)
 				}
-			}
-			if !found {
-				t.Fatalf("compiled spec env = %+v, want PORT=3000", parsed.Env)
 			}
 		})
 	}

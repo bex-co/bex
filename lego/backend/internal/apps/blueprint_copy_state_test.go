@@ -142,8 +142,8 @@ func TestBlueprintCopiesFollowTheSourcesEffectiveConfiguration(t *testing.T) {
 
 	// t007: the source's own store projects after its groups, so a same-key
 	// variable there, even empty, wins; its value is not read, so the copy is
-	// refused. An unrelated own key keeps the copy. (The store refuses a write to
-	// a manifest-owned key, so a manifest literal cannot be shadowed there.)
+	// refused. An unrelated own key keeps the copy. (A write to a manifest
+	// literal moves it into the store, so no literal shadows a stored value.)
 	for _, tc := range []struct {
 		name, ownKey, ownValue, sourceEnv, want string
 	}{

@@ -927,13 +927,13 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.envManifestManaged": {
     message: "Blueprint で管理",
     description:
-      "Badge on an environment row whose value the service's render.yaml manifest owns",
+      "Badge on an environment row the service's render.yaml declares with a value, which the next Blueprint sync writes back",
   },
   "services.envManifestManagedBody": {
     message:
-      "この変数はサービスの render.yaml マニフェストで宣言されており、値はマニフェストが管理します。変更するにはマニフェストを編集して Blueprint を同期するか、`sync: false` で宣言してダッシュボードで管理するようにしてください。",
+      "この変数はサービスの render.yaml で宣言されています。ここで変更できますが、次の Blueprint 同期でファイルの値に戻ります。",
     description:
-      "Explanation under a manifest-managed environment row: why it cannot be edited here and what to do instead",
+      "Note under an environment row the service's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
   },
   "services.envShowSecret": {
     message: "値を表示",

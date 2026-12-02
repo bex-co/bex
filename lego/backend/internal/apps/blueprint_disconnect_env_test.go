@@ -18,7 +18,6 @@ package apps
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,7 +30,8 @@ import (
 
 // w8/381: after a Blueprint was disconnected, its services' render.yaml
 // variables answered 409 ENV_VAR_MANIFEST_MANAGED to every edit, delete and
-// bulk replace, and reads still said managedBy: blueprint. Disconnect only
+// bulk replace (a refusal w4/m741 removed for connected Blueprints too), and
+// reads still said managedBy: blueprint. Disconnect only
 // dropped the label, so the last sync's record still declared every variable.
 // Render's disconnect "does not _delete_ any services or other resources that
 // were managed by the blueprint"
@@ -47,9 +47,18 @@ func disconnectEnvService(t *testing.T) (*Service, *secrets.Service) {
 	return svc, &secrets.Service{Base: svc.Base, Store: newMemKV()}
 }
 
-func manifestManaged(err error) bool {
-	var coded *core.CodedError
-	return errors.As(err, &coded) && coded.Code == secrets.CodeEnvVarManifestManaged
+// managedByOf reads each listed variable's managedBy.
+func managedByOf(t *testing.T, sec *secrets.Service, service string) map[string]string {
+	t.Helper()
+	list, err := sec.ListEnvVars(ownershipCtx(), service)
+	if err != nil {
+		t.Fatalf("list %s: %v", service, err)
+	}
+	out := map[string]string{}
+	for _, v := range list {
+		out[v.Key] = v.ManagedBy
+	}
+	return out
 }
 
 func serviceApp(t *testing.T, svc *Service, name string) *appv1alpha1.App {
@@ -88,6 +97,28 @@ func TestADisconnectedBlueprintsVariablesAreOrdinary(t *testing.T) {
 			return err
 		}, "KEEPME", map[string]string{"MESSAGE": "bulk"}},
 	} {
+		t.Run(tc.name+"/connected", func(t *testing.T) {
+			// Connected, the verb works too, as on Render (w4/m741), and every
+			// variable is still the Blueprint's: its next sync writes them back.
+			svc, sec := disconnectEnvService(t)
+			ctx := ownershipCtx()
+			if _, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/a", Branch: "main"}); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if err := tc.act(ctx, sec); err != nil {
+				t.Fatalf("%s while connected: %v", tc.name, err)
+			}
+			for _, item := range serviceApp(t, svc, "web").Spec.Env {
+				if item.Name == tc.gone {
+					t.Errorf("spec.Env still carries %s: it would shadow the store", tc.gone)
+				}
+			}
+			for key, owner := range managedByOf(t, sec, "web") {
+				if owner != core.ManagedByBlueprint {
+					t.Errorf("while connected %s reads managedBy %q, want the Blueprint's", key, owner)
+				}
+			}
+		})
 		t.Run(tc.name, func(t *testing.T) {
 			svc, sec := disconnectEnvService(t)
 			ctx := ownershipCtx()
@@ -95,11 +126,6 @@ func TestADisconnectedBlueprintsVariablesAreOrdinary(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
-			// Connected, the manifest owns its variables (w4/m120).
-			if err := tc.act(ctx, sec); !manifestManaged(err) {
-				t.Fatalf("%s while connected = %v, want %s", tc.name, err, secrets.CodeEnvVarManifestManaged)
-			}
-
 			if err := svc.DisconnectBlueprint(ctx, bp.ID, "tea-a"); err != nil {
 				t.Fatalf("disconnect: %v", err)
 			}
@@ -164,18 +190,21 @@ func TestAServiceASyncStopsDeclaringHasOrdinaryVariables(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if err := sec.DeleteEnvVar(ctx, "other", "OTHER"); !manifestManaged(err) {
-		t.Fatalf("delete while declared = %v, want %s", err, secrets.CodeEnvVarManifestManaged)
+	if got := managedByOf(t, sec, "other")["OTHER"]; got != core.ManagedByBlueprint {
+		t.Fatalf("while declared OTHER reads managedBy %q, want the Blueprint's", got)
 	}
 	if _, err := svc.SyncBlueprint(ctx, bp.ID, "tea-a", ownershipEnvManifest, "", nil); err != nil {
 		t.Fatalf("sync without other: %v", err)
+	}
+	if got := managedByOf(t, sec, "other")["OTHER"]; got != "" {
+		t.Errorf("after the sync released other OTHER reads managedBy %q, want none", got)
 	}
 	if err := sec.DeleteEnvVar(ctx, "other", "OTHER"); err != nil {
 		t.Fatalf("delete after the sync released other: %v", err)
 	}
 	// web is still the Blueprint's.
-	if err := sec.DeleteEnvVar(ctx, "web", "MESSAGE"); !manifestManaged(err) {
-		t.Fatalf("delete on the still-managed web = %v, want %s", err, secrets.CodeEnvVarManifestManaged)
+	if got := managedByOf(t, sec, "web")["MESSAGE"]; got != core.ManagedByBlueprint {
+		t.Errorf("on the still-managed web MESSAGE reads managedBy %q, want the Blueprint's", got)
 	}
 }
 

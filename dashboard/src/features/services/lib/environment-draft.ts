@@ -81,13 +81,11 @@ export interface EnvDraftRow {
   /** Server-side generation intent; the literal value remains absent. */
   generateValue?: boolean;
   /**
-   * The row's value belongs to someone other than the dashboard — today a
-   * blueprint's `render.yaml` manifest (w4/m120). A read-only row is rendered
-   * without edit/rename/delete controls *and* contributes no operation to the
-   * patch, so no code path can send a write bex-api would refuse with
-   * `ENV_VAR_MANIFEST_MANAGED`.
+   * The service's Blueprint declares this variable with a value. The row is
+   * edited like any other, as on Render, and says that the next Blueprint
+   * sync writes the file's value back (w4/m741).
    */
-  readOnly?: boolean;
+  blueprintManaged?: boolean;
   deleted: boolean;
 }
 
@@ -193,7 +191,7 @@ export function reidentifyDraft(
 export function createEnvironmentDraft(
   envKeys: readonly string[],
   fileNames: readonly string[],
-  readOnlyEnvKeys: ReadonlySet<string> = new Set(),
+  blueprintManagedKeys: ReadonlySet<string> = new Set(),
 ): EnvironmentDraft {
   return {
     envVars: envKeys.map((key) => ({
@@ -203,7 +201,7 @@ export function createEnvironmentDraft(
       value: null,
       valueChanged: false,
       generateValue: false,
-      readOnly: readOnlyEnvKeys.has(key),
+      blueprintManaged: blueprintManagedKeys.has(key),
       deleted: false,
     })),
     secretFiles: fileNames.map((name) => ({
@@ -227,8 +225,6 @@ interface RowLens<R> {
   value: (row: R) => string | null;
   changed: (row: R) => boolean;
   generated: (row: R) => boolean;
-  /** True when no write may be derived from this row at all. */
-  readOnly: (row: R) => boolean;
 }
 
 const ENV_LENS: RowLens<EnvDraftRow> = {
@@ -237,7 +233,6 @@ const ENV_LENS: RowLens<EnvDraftRow> = {
   value: (row) => row.value,
   changed: (row) => row.valueChanged,
   generated: (row) => row.generateValue === true,
-  readOnly: (row) => row.readOnly === true,
 };
 
 const FILE_LENS: RowLens<SecretFileDraftRow> = {
@@ -246,7 +241,6 @@ const FILE_LENS: RowLens<SecretFileDraftRow> = {
   value: (row) => row.content,
   changed: (row) => row.contentChanged,
   generated: () => false,
-  readOnly: () => false,
 };
 
 /**
@@ -266,7 +260,7 @@ export function duplicateNames(names: readonly string[]): Set<string> {
 }
 
 // Every live row's name is checked, a saved one too, as Render's form checks
-// every row; a read-only row has no name field to fix, so it is left alone.
+// every row.
 function validateRows<
   R extends { id: string; deleted: boolean },
   N extends string,
@@ -281,7 +275,7 @@ function validateRows<
   const seen = new Map<string, string>();
   for (const row of rows.filter((row) => !row.deleted)) {
     const name = lens.name(row).trim();
-    const problem = lens.readOnly(row) ? null : nameError(name);
+    const problem = nameError(name);
     if (problem) errors[row.id] = problem;
     const prior = seen.get(name);
     if (prior) {
@@ -473,7 +467,7 @@ export function validateEnvironmentDraft(
   // duplicate key, which is the row's first problem. A row missing its value
   // has none to break a rule.
   for (const row of draft.envVars) {
-    if (row.deleted || row.readOnly || env[row.id]) continue;
+    if (row.deleted || env[row.id]) continue;
     const rule = valueRuleError(row);
     if (rule) env[row.id] = rule;
   }
@@ -503,10 +497,6 @@ function patchRows<R extends { deleted: boolean }>(
   rows: readonly R[],
   lens: RowLens<R>,
 ): RowPatch[] {
-  // A value the dashboard does not own contributes nothing — not a set, not
-  // a delete, not the delete half of a rename. This is the enforcement the
-  // hidden controls are only the visible half of (w4/m120).
-  const owned = rows.filter((row) => !lens.readOnly(row));
   // Three phases, whatever the stored row order: removals free their names,
   // then opaque renames move values (into a freed name, w4/m195), then writes
   // land (into a name a rename vacated, w4/234). The API applies operations
@@ -515,7 +505,7 @@ function patchRows<R extends { deleted: boolean }>(
   const removals: RowPatch[] = [];
   const moves: RowPatch[] = [];
   const writes: RowPatch[] = [];
-  for (const row of owned) {
+  for (const row of rows) {
     const original = lens.original(row);
     if (row.deleted) {
       if (original) removals.push({ name: original, delete: true });

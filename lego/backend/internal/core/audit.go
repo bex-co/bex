@@ -364,7 +364,7 @@ const (
 	AuditVerbRegenerateDeployHook = "deploys.RegenerateDeployHook"
 	// The environment write verbs (w4/m122). They share one authorize point
 	// (secrets.scope) and every one of them has a refusal or a no-op after it:
-	// a blueprint-owned key, a bad key name, the aggregate quota, an unknown
+	// a bad key name, the aggregate quota, an unknown
 	// key on delete, a revision conflict, and seed-once's "already present".
 	// The env-group link verbs (w4/m122): each is idempotent, so re-linking an
 	// already-linked service wrote nothing and still reported "Env group
