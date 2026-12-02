@@ -760,10 +760,105 @@ func TestGatewayRejectsSCPProtocolBeforeExec(t *testing.T) {
 }
 
 func TestSCPCommandClassifierDoesNotBlockOrdinaryShellCommands(t *testing.T) {
-	for _, command := range []string{"echo scp -t /tmp", "scp --help", "my-scp -t /tmp", "scp /tmp/a /tmp/b"} {
+	for _, command := range []string{
+		"echo scp -t /tmp",
+		"scp --help",
+		"my-scp -t /tmp",
+		"scp /tmp/a /tmp/b",
+		// An option's value is not a mode flag, however it is spelled: the
+		// attached and separate forms of one invocation must agree (w4/768
+		// follow-up). Before the option-argument fix the attached form was
+		// refused while the separate form ran.
+		"scp -oBatchMode=yes /tmp/a host:/tmp/b",
+		"scp -o BatchMode=yes /tmp/a host:/tmp/b",
+		"scp -oStrictHostKeyChecking=no -r src/ host:dst/",
+		"scp -o StrictHostKeyChecking=no -r src/ host:dst/",
+		"scp -c aes256-gcm /tmp/a host:/tmp/b",
+		"scp -P 2222 /tmp/a host:/tmp/b",
+		"scp -i ~/.ssh/id_ed25519 /tmp/a host:/tmp/b",
+	} {
 		if isSCPProtocolCommand(command) {
 			t.Fatalf("ordinary command %q classified as SCP protocol", command)
 		}
+	}
+}
+
+// The classifier parses scp's options the way getopt does: a single-letter
+// mode flag (-t sink, -f source) is protocol wherever it stands among the
+// leading options, while an option that takes an argument (-c -D -F -i -J
+// -l -o -P -S) consumes its value attached or separate, so a t or f inside
+// that value never counts.
+func TestSCPCommandClassifierParsesOptionArguments(t *testing.T) {
+	// Every single-letter flag is protocol exactly for the two mode flags.
+	for r := 'a'; r <= 'z'; r++ {
+		command := "scp -" + string(r) + " /tmp/a host:/tmp/b"
+		if got := isSCPProtocolCommand(command); got != (r == 't' || r == 'f') {
+			t.Errorf("isSCPProtocolCommand(%q) = %v, want %v", command, got, r == 't' || r == 'f')
+		}
+	}
+	// A mode flag clustered with booleans is still protocol (`scp -vt` is a
+	// verbose sink), while an argument-taking flag consumes its attached
+	// value (`-ct` names cipher "t", it is not sink mode).
+	if !isSCPProtocolCommand("scp -vt /tmp/file") {
+		t.Error(`isSCPProtocolCommand("scp -vt /tmp/file") = false, want true`)
+	}
+	if isSCPProtocolCommand("scp -ct /tmp/a host:/tmp/b") {
+		t.Error(`isSCPProtocolCommand("scp -ct /tmp/a host:/tmp/b") = true, want false`)
+	}
+	// Attached and separate spellings of an option argument agree, and a
+	// separate argument is consumed even when it starts with a dash.
+	for _, flag := range []string{"c", "F", "i", "l", "o", "P", "S"} {
+		for _, command := range []string{
+			"scp -" + flag + "value /tmp/a host:/tmp/b",
+			"scp -" + flag + " value /tmp/a host:/tmp/b",
+		} {
+			if isSCPProtocolCommand(command) {
+				t.Errorf("ordinary command %q classified as SCP protocol", command)
+			}
+		}
+	}
+	if isSCPProtocolCommand("scp -o -t /tmp/a host:/tmp/b") {
+		t.Error(`isSCPProtocolCommand("scp -o -t /tmp/a host:/tmp/b") = true, want false (the -t is -o's value)`)
+	}
+	// Boolean flags clustered before an argument-taking flag follow the same
+	// getopt rule: the argument-taking flag consumes the rest of the cluster
+	// or the next field.
+	for _, command := range []string{
+		"scp -voBatchMode=yes /tmp/a host:/tmp/b",
+		"scp -ro -t /tmp/a host:/tmp/b",
+		"scp -vct /tmp/a host:/tmp/b",
+		"scp -vc -t /tmp/a host:/tmp/b",
+		"scp -Xbuffer=65536 /tmp/a host:/tmp/b",
+	} {
+		if isSCPProtocolCommand(command) {
+			t.Errorf("ordinary clustered command %q classified as SCP protocol", command)
+		}
+	}
+}
+
+// An ordinary scp invocation with automation options reaches the executor
+// through the real session path — the refusal gate must not stop it.
+func TestGatewayRunsOrdinarySCPWithOptions(t *testing.T) {
+	const command = "scp -oBatchMode=yes /tmp/a host:/tmp/b"
+	clientSigner := signer(t)
+	executor := &gatewaytest.FakeExecutor{}
+	addr, stop := startGateway(t, &gatewaytest.FakeStore{}, &gatewaytest.FakeResolver{}, executor, clientSigner)
+	defer stop()
+	client, err := dialGateway(addr, "srv-abcdeabcdeabcdeabcde", clientSigner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if err := session.Run(command); err != nil {
+		t.Fatalf("ordinary scp command unexpectedly refused: %v", err)
+	}
+	if !slices.Equal(executor.Command, userShellCommand("exec", command)) {
+		t.Fatalf("executor received unexpected command: %#v", executor.Command)
 	}
 }
 

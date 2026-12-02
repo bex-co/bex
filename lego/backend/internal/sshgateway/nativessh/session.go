@@ -23,6 +23,7 @@ import (
 	"io"
 	"math"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 	"k8s.io/client-go/tools/remotecommand"
@@ -271,10 +272,21 @@ func runExec(ctx context.Context, channel ssh.Channel, requests <-chan *ssh.Requ
 	return nil
 }
 
+// scpOptionArgs are scp's options that take an argument, attached
+// (`-oBatchMode=yes`) or separate (`-o BatchMode=yes`), as getopt parses
+// them. A `t` or `f` in that argument position names the option's value (a
+// cipher, an ssh/sftp option, a port), not sink/source mode.
+const scpOptionArgs = "cDFiJloPSX"
+
 // isSCPProtocolCommand rejects the command shape emitted by the legacy SCP
 // protocol (`scp -t` sink / `scp -f` source). Users still have an ordinary
 // shell and can run a program named scp themselves; the gateway simply does
-// not claim or accidentally provide file-transfer protocol support.
+// not claim or accidentally provide file-transfer protocol support. The
+// leading options parse the way getopt does: a mode flag is protocol
+// wherever it stands among them (`scp -vt` is a verbose sink), while an
+// option that takes an argument consumes its value attached or separate
+// (including after clustered boolean flags like `scp -voBatchMode=yes`), so
+// the attached and separate spellings of one invocation always agree.
 func isSCPProtocolCommand(command string) bool {
 	fields := strings.Fields(command)
 	if len(fields) < 2 {
@@ -287,12 +299,29 @@ func isSCPProtocolCommand(command string) bool {
 	if program != "scp" {
 		return false
 	}
+	skipNext := false
 	for _, field := range fields[1:] {
-		if field == "--" || !strings.HasPrefix(field, "-") {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if field == "--" || field == "-" || !strings.HasPrefix(field, "-") {
 			break
 		}
-		if strings.Contains(strings.TrimPrefix(field, "-"), "t") || strings.Contains(strings.TrimPrefix(field, "-"), "f") {
-			return true
+		cluster := strings.TrimPrefix(field, "-")
+		if strings.HasPrefix(cluster, "-") {
+			continue
+		}
+		for i, r := range cluster {
+			if strings.ContainsRune(scpOptionArgs, r) {
+				if i+utf8.RuneLen(r) == len(cluster) {
+					skipNext = true
+				}
+				break
+			}
+			if r == 't' || r == 'f' {
+				return true
+			}
 		}
 	}
 	return false
