@@ -17,7 +17,9 @@ limitations under the License.
 package envgroups
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -25,21 +27,23 @@ import (
 	"time"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// Render: "That's it! Render kicks off a new deploy of your service to
-// incorporate the values from the linked environment group"
-// (render.com/docs/configure-environment-variables § Linking a group to a
-// service, read 2026-11-16). Render names no Auto-Deploy condition for a link;
-// only a change to the group, "including deleting it", waits for a service
-// with autodeploys off. w4/m239 had read the modify rule as the link rule, so
-// bex held a link on an Auto-Deploy-off service until its owner deployed
-// (w32/m423).
+// Render: "Use the Link dropdown to choose how to apply the change… If you
+// select Link only, your service uses the group's values on its next
+// deploy" (render.com/docs/configure-environment-variables, read
+// 2026-12-01). Its dashboard sends the choice as deployMode on
+// addEnvGroupToServiceV2 and removeEnvGroupFromServiceV2, preselecting the
+// first choice with Auto-Deploy on and "Link only" with it off (w4/m740).
+// w32/m423 had read the 2026-11-16 wording, which named no choice, as "a link
+// deploys whatever the Auto-Deploy setting".
 
 // trackedRepoApp is repoApp with the control-plane labels that give a service
 // deploy history, so a test can count the deploy rows a write opens.
@@ -57,6 +61,13 @@ func trackedStaticSite(name string, autoDeploy bool) *appv1alpha1.App {
 	return a
 }
 
+// trackedBuildSource is a store-managed git build source carrier.
+func trackedBuildSource(name string) *appv1alpha1.App {
+	a := trackedRepoApp(name, true)
+	a.Spec.Type = appv1alpha1.TypeBuildSource
+	return a
+}
+
 // recordedService is a service over apps whose rollouts land in rec.
 func recordedService(rec *recordingDeploys, apps ...*appv1alpha1.App) *Service {
 	objs := make([]client.Object, len(apps))
@@ -66,6 +77,20 @@ func recordedService(rec *recordingDeploys, apps ...*appv1alpha1.App) *Service {
 	svc := newService(newFakeStore(), objs...)
 	svc.Rollout = &rollout.Tracker{Store: rec}
 	return svc
+}
+
+// rebuilds records each rebuild and build-source build the service starts.
+func rebuilds(svc *Service) *[]string {
+	var started []string
+	svc.RebuildService = func(_ context.Context, id string) error {
+		started = append(started, "rebuild "+id)
+		return nil
+	}
+	svc.BuildBuildSource = func(_ context.Context, id string) error {
+		started = append(started, "build "+id)
+		return nil
+	}
+	return &started
 }
 
 // wantRunsGroup fails unless the service's running spec mounts gid, with
@@ -80,55 +105,307 @@ func wantRunsGroup(t *testing.T, a *appv1alpha1.App, gid string) {
 	}
 }
 
-// An owner's link deploys a repo-backed web service and static site whose
-// Auto-Deploy is off: the refs and spec.restartedAt move in one recorded
-// rollout. The unlink that follows still waits for the owner's next deploy.
-func TestAnOwnersLinkDeploysAnAutoDeployOffService(t *testing.T) {
-	for name, app := range map[string]*appv1alpha1.App{
-		"web service": trackedRepoApp("off", false),
-		"static site": trackedStaticSite("off", false),
+// wantStaged fails unless a still runs its release while the link (linked) or
+// unlink of gid waits for the next one, which carries it.
+func wantStaged(t *testing.T, before, a *appv1alpha1.App, gid string, linked bool) {
+	t.Helper()
+	if a.Spec.RestartedAt != before.Spec.RestartedAt || !slices.Equal(a.Spec.EnvFromSecrets, before.Spec.EnvFromSecrets) {
+		t.Fatalf("the change reached the running release: before %+v, after %+v", before.Spec, a.Spec)
+	}
+	if mountsGroup(a, gid) != linked {
+		t.Fatalf("mountsGroup = %v, want the staged change to read as %v", !linked, linked)
+	}
+	next := a.DeepCopy()
+	rollout.PrepareGroupRefsForRelease(next)
+	if slices.Contains(next.Spec.EnvFromSecrets, envSecretName(gid)) != linked {
+		t.Fatalf("the next release's refs %v do not carry the change", next.Spec.EnvFromSecrets)
+	}
+}
+
+// An owner's link applies the mode chosen, on a repo-backed web service and
+// static site whose Auto-Deploy is off: "Link only" opens nothing and the
+// next deploy carries the group, "Link and deploy" rolls the served build in
+// one recorded deploy, and "Link, rebuild, and deploy" starts a rebuild whose
+// release carries the staged link.
+func TestAnOwnersLinkAppliesTheChosenMode(t *testing.T) {
+	for name, app := range map[string]func() *appv1alpha1.App{
+		"web service": func() *appv1alpha1.App { return trackedRepoApp("off", false) },
+		"static site": func() *appv1alpha1.App { return trackedStaticSite("off", false) },
 	} {
 		t.Run(name, func(t *testing.T) {
+			for _, mode := range []DeployMode{DeployModeNoDeploy, DeployModeDeployOnly, DeployModeBuildAndDeploy} {
+				t.Run(string(mode), func(t *testing.T) {
+					ctx := testCtx()
+					rec := &recordingDeploys{}
+					svc := recordedService(rec, app())
+					started := rebuilds(svc)
+					group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{
+						Name: "shared", EnvVars: []CreateEnvVarInput{{Key: "MESSAGE", Value: "grp-v1", ValueSet: true}},
+					})
+					if err != nil {
+						t.Fatalf("create group: %v", err)
+					}
+					before := getApp(t, svc.Client, "off")
+
+					if err := svc.LinkService(ctx, group.ID, "off", mode); err != nil {
+						t.Fatalf("link: %v", err)
+					}
+					linked := getApp(t, svc.Client, "off")
+					switch mode {
+					case DeployModeNoDeploy:
+						if len(rec.rows) != 0 || len(*started) != 0 {
+							t.Fatalf("Link only deployed: rows %+v, builds %v", rec.rows, *started)
+						}
+						wantStaged(t, before, linked, group.ID, true)
+					case DeployModeDeployOnly:
+						if len(rec.rows) != 1 || rec.rows[0].Trigger != store.TriggerConfigChange || rec.rows[0].AppID != "srv-off" || len(*started) != 0 {
+							t.Fatalf("Link and deploy opened rows %+v, builds %v; want one config_change deploy of srv-off", rec.rows, *started)
+						}
+						wantRunsGroup(t, linked, group.ID)
+						if got := linked.Annotations[appv1alpha1.AnnotationReleaseGeneration]; got != strconv.FormatInt(rec.rows[0].Generation, 10) {
+							t.Fatalf("release generation %q, row generation %d: the row must name the release the operator adopts", got, rec.rows[0].Generation)
+						}
+					case DeployModeBuildAndDeploy:
+						if len(rec.rows) != 0 || !slices.Equal(*started, []string{"rebuild srv-off"}) {
+							t.Fatalf("Link, rebuild, and deploy: rows %+v, builds %v; want one rebuild of srv-off and no roll of its own", rec.rows, *started)
+						}
+						wantStaged(t, before, linked, group.ID, true)
+					}
+					if !slices.Contains(getGroup(t, svc, group.ID).ServiceLinks, "srv-off") {
+						t.Fatal("the group does not list the linked service")
+					}
+				})
+			}
+		})
+	}
+}
+
+// An owner's unlink applies its mode the same way, on a service running the
+// group.
+func TestAnOwnersUnlinkAppliesTheChosenMode(t *testing.T) {
+	for _, mode := range []DeployMode{DeployModeNoDeploy, DeployModeDeployOnly, DeployModeBuildAndDeploy} {
+		t.Run(string(mode), func(t *testing.T) {
 			ctx := testCtx()
 			rec := &recordingDeploys{}
-			svc := recordedService(rec, app)
-			group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{
-				Name: "shared", EnvVars: []CreateEnvVarInput{{Key: "MESSAGE", Value: "grp-v1", ValueSet: true}},
-			})
+			svc := recordedService(rec, trackedRepoApp("on", true))
+			started := rebuilds(svc)
+			group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
 			if err != nil {
 				t.Fatalf("create group: %v", err)
 			}
-
-			if err := svc.LinkService(ctx, group.ID, "off"); err != nil {
+			if err := svc.LinkService(ctx, group.ID, "on", DeployModeDeployOnly); err != nil {
 				t.Fatalf("link: %v", err)
 			}
-			linked := getApp(t, svc.Client, "off")
-			wantRunsGroup(t, linked, group.ID)
-			if linked.Spec.RestartedAt == "" {
-				t.Fatal("the link did not roll the service: spec.restartedAt unset")
-			}
-			if len(rec.rows) != 1 || rec.rows[0].Trigger != store.TriggerConfigChange || rec.rows[0].AppID != "srv-off" {
-				t.Fatalf("link opened rows %+v, want one config_change row for srv-off", rec.rows)
-			}
-			if got := linked.Annotations[appv1alpha1.AnnotationReleaseGeneration]; got != strconv.FormatInt(rec.rows[0].Generation, 10) {
-				t.Fatalf("release generation %q, row generation %d: the row must name the release the operator adopts", got, rec.rows[0].Generation)
-			}
+			before := getApp(t, svc.Client, "on")
+			rec.rows = nil
 
-			// Unlink is not Render's link rule; it keeps the Auto-Deploy gate.
-			if err := svc.UnlinkService(ctx, group.ID, "off"); err != nil {
+			if err := svc.UnlinkService(ctx, group.ID, "on", mode); err != nil {
 				t.Fatalf("unlink: %v", err)
 			}
-			unlinked := getApp(t, svc.Client, "off")
-			if len(rec.rows) != 1 {
-				t.Fatalf("unlink opened %d more deploy rows, want none", len(rec.rows)-1)
+			after := getApp(t, svc.Client, "on")
+			switch mode {
+			case DeployModeNoDeploy:
+				if len(rec.rows) != 0 || len(*started) != 0 {
+					t.Fatalf("Unlink only deployed: rows %+v, builds %v", rec.rows, *started)
+				}
+				wantStaged(t, before, after, group.ID, false)
+			case DeployModeDeployOnly:
+				if len(rec.rows) != 1 || rec.rows[0].AppID != "srv-on" || len(*started) != 0 || mountsGroup(after, group.ID) {
+					t.Fatalf("Unlink and deploy: rows %+v, builds %v, spec %+v", rec.rows, *started, after.Spec)
+				}
+			case DeployModeBuildAndDeploy:
+				if len(rec.rows) != 0 || !slices.Equal(*started, []string{"rebuild srv-on"}) {
+					t.Fatalf("Unlink, rebuild, and deploy: rows %+v, builds %v", rec.rows, *started)
+				}
+				wantStaged(t, before, after, group.ID, false)
 			}
-			if unlinked.Spec.RestartedAt != linked.Spec.RestartedAt || !slices.Contains(unlinked.Spec.EnvFromSecrets, envSecretName(group.ID)) {
-				t.Fatalf("unlink changed the running release: %+v", unlinked.Spec)
-			}
-			if mountsGroup(unlinked, group.ID) {
-				t.Fatal("a staged unlink must read as unmounted")
+			if slices.Contains(getGroup(t, svc, group.ID).ServiceLinks, "srv-on") {
+				t.Fatal("the group still lists the unlinked service")
 			}
 		})
+	}
+}
+
+// With no mode, a link and an unlink follow Render's dashboard default: the
+// first choice for the service's kind with Auto-Deploy on, "Link only" with
+// it off. REST always does, since Render's REST link and unlink take no mode.
+func TestAnOmittedModeFollowsRendersDefault(t *testing.T) {
+	builtFromSource := managedApp("off")
+	builtFromSource.Spec.BuildSource = &appv1alpha1.BuildSourceLink{Name: "bds-carrier", Image: "registry/bds:1"}
+	suspended := trackedRepoApp("off", true)
+	suspended.Spec.Suspended = true
+	for _, tc := range []struct {
+		name string
+		app  *appv1alpha1.App
+		// rows is the deploys the link rolls itself, started the builds it
+		// starts.
+		rows    int
+		started []string
+		staged  bool
+	}{
+		{"repo-backed, auto-deploy on: rebuild", trackedRepoApp("off", true), 0, []string{"rebuild srv-off"}, true},
+		{"static site, auto-deploy on: rebuild", trackedStaticSite("off", true), 0, []string{"rebuild srv-off"}, true},
+		{"repo-backed, auto-deploy off: link only", trackedRepoApp("off", false), 0, nil, true},
+		{"image-backed: deploy", managedApp("off"), 1, nil, false},
+		{"built from a build source: deploy", builtFromSource, 1, nil, false},
+		{"suspended: link only", suspended, 0, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &recordingDeploys{}
+			svc := recordedService(rec, tc.app)
+			started := rebuilds(svc)
+			group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
+			if err != nil {
+				t.Fatalf("create group: %v", err)
+			}
+			before := getApp(t, svc.Client, "off")
+			if res := serveREST(svc, http.MethodPost, "/v1/env-groups/"+group.ID+"/services/off", ""); res.Code != http.StatusOK {
+				t.Fatalf("POST link = %d %s", res.Code, res.Body)
+			}
+			if len(rec.rows) != tc.rows || !slices.Equal(*started, tc.started) {
+				t.Fatalf("rows %+v, builds %v; want %d rows and builds %v", rec.rows, *started, tc.rows, tc.started)
+			}
+			after := getApp(t, svc.Client, "off")
+			if tc.staged {
+				wantStaged(t, before, after, group.ID, true)
+			} else {
+				wantRunsGroup(t, after, group.ID)
+			}
+		})
+	}
+}
+
+// The rule as a table: the mode each kind of service gets, asked for or not,
+// and the gate a change nobody chose a mode for keeps.
+func TestWhichModeALinkApplies(t *testing.T) {
+	buildSource := appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Repo: "r", AutoDeploy: true}
+	off := appv1alpha1.AppSpec{Repo: "r"}
+	on := appv1alpha1.AppSpec{Repo: "r", AutoDeploy: true}
+	image := appv1alpha1.AppSpec{Image: "nginx"}
+	fromSource := appv1alpha1.AppSpec{Image: "nginx", BuildSource: &appv1alpha1.BuildSourceLink{Name: "bds"}}
+	asleep := appv1alpha1.AppSpec{Repo: "r", AutoDeploy: true, Suspended: true}
+	const (
+		build  = DeployModeBuildAndDeploy
+		deploy = DeployModeDeployOnly
+		none   = DeployModeNoDeploy
+	)
+	for _, tc := range []struct {
+		name      string
+		spec      appv1alpha1.AppSpec
+		requested DeployMode
+		want      DeployMode
+	}{
+		{"auto-deploy on, default", on, "", build},
+		{"auto-deploy off, default", off, "", none},
+		{"auto-deploy off, deploy asked", off, deploy, deploy},
+		{"auto-deploy off, rebuild asked", off, build, build},
+		{"auto-deploy on, link only asked", on, none, none},
+		{"image-backed, default", image, "", deploy},
+		{"image-backed, link only asked", image, none, none},
+		{"built from a build source, default", fromSource, "", deploy},
+		{"build source, default", buildSource, "", none},
+		{"build source, rebuild asked", buildSource, build, build},
+		{"build source, deploy asked", buildSource, deploy, none},
+		{"suspended, default", asleep, "", none},
+		{"suspended, rebuild asked", asleep, build, none},
+	} {
+		if got := ownerMode(&appv1alpha1.App{Spec: tc.spec}, tc.requested); got != tc.want {
+			t.Errorf("%s: ownerMode = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		spec appv1alpha1.AppSpec
+		want DeployMode
+	}{
+		{"auto-deploy off", off, none},
+		{"auto-deploy on", on, deploy},
+		{"image-backed", image, deploy},
+		{"build source", buildSource, none},
+	} {
+		if got := gatedMode(&appv1alpha1.App{Spec: tc.spec}); got != tc.want {
+			t.Errorf("%s: gatedMode = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A build source links for its next build unless the owner asks to rebuild
+// it ("Link and rebuild"), which builds the source itself (w2/m254).
+func TestABuildSourceLinksForItsNextBuildOrRebuilds(t *testing.T) {
+	for _, mode := range []DeployMode{"", DeployModeNoDeploy, DeployModeDeployOnly, DeployModeBuildAndDeploy} {
+		t.Run(string(mode), func(t *testing.T) {
+			rec := &recordingDeploys{}
+			svc := recordedService(rec, trackedBuildSource("bds"))
+			started := rebuilds(svc)
+			group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
+			if err != nil {
+				t.Fatalf("create group: %v", err)
+			}
+			before := getApp(t, svc.Client, "bds")
+			if err := svc.LinkService(core.WithBuildSources(testCtx()), group.ID, "bds", mode); err != nil {
+				t.Fatalf("link: %v", err)
+			}
+			var want []string
+			if mode == DeployModeBuildAndDeploy {
+				want = []string{"build srv-bds"}
+			}
+			if len(rec.rows) != 0 || !slices.Equal(*started, want) {
+				t.Fatalf("rows %+v, builds %v; want no roll and builds %v", rec.rows, *started, want)
+			}
+			wantStaged(t, before, getApp(t, svc.Client, "bds"), group.ID, true)
+		})
+	}
+}
+
+// A rebuild the deploys verb refuses comes back as the link's error after the
+// link is recorded, as Render's dashboard reports "Linked …" and then "We
+// weren't able to trigger a deploy": the service takes the group at its next
+// deploy.
+func TestARefusedRebuildLeavesTheLinkForTheNextDeploy(t *testing.T) {
+	svc := recordedService(&recordingDeploys{}, trackedRepoApp("on", true))
+	refused := errors.New("billing refused")
+	svc.RebuildService = func(context.Context, string) error { return refused }
+	group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	before := getApp(t, svc.Client, "on")
+	if err := svc.LinkService(testCtx(), group.ID, "on", ""); !errors.Is(err, refused) {
+		t.Fatalf("link = %v, want the rebuild's refusal", err)
+	}
+	if !slices.Contains(getGroup(t, svc, group.ID).ServiceLinks, "srv-on") {
+		t.Fatal("the link must stay recorded")
+	}
+	wantStaged(t, before, getApp(t, svc.Client, "on"), group.ID, true)
+
+	// A create names such a service pending instead of failing the create.
+	created, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "created", ServiceIDs: []string{"on"}})
+	if err != nil {
+		t.Fatalf("create with serviceIds: %v", err)
+	}
+	if !slices.Equal(created.PendingServiceIDs, []string{"srv-on"}) {
+		t.Fatalf("pendingServiceIds = %v, want the service whose rebuild was refused", created.PendingServiceIDs)
+	}
+}
+
+// A mode Render does not have is refused before anything is read or written.
+func TestAnUnknownModeIsRefused(t *testing.T) {
+	svc := recordedService(&recordingDeploys{}, trackedRepoApp("on", true))
+	group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	for name, call := range map[string]func() error{
+		"link":   func() error { return svc.LinkService(testCtx(), group.ID, "on", "deploy") },
+		"unlink": func() error { return svc.UnlinkService(testCtx(), group.ID, "on", "BUILD") },
+	} {
+		var coded *core.CodedError
+		if err := call(); !errors.As(err, &coded) || coded.Code != "ENV_GROUP_DEPLOY_MODE_INVALID" || !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("%s = %v, want ENV_GROUP_DEPLOY_MODE_INVALID (400)", name, err)
+		}
+	}
+	if links := getGroup(t, svc, group.ID).ServiceLinks; len(links) != 0 {
+		t.Fatalf("a refused link wrote links %v", links)
 	}
 }
 
@@ -139,12 +416,17 @@ func TestGroupDeleteStillWaitsOnAnAutoDeployOffService(t *testing.T) {
 	ctx := testCtx()
 	rec := &recordingDeploys{}
 	svc := recordedService(rec, trackedRepoApp("off", false), trackedRepoApp("on", true))
-	group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared", ServiceIDs: []string{"off", "on"}})
+	group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
+	for _, name := range []string{"off", "on"} {
+		if err := svc.LinkService(ctx, group.ID, name, DeployModeDeployOnly); err != nil {
+			t.Fatalf("link %s: %v", name, err)
+		}
+	}
 	if len(rec.rows) != 2 {
-		t.Fatalf("create with both services opened %d rows, want one each", len(rec.rows))
+		t.Fatalf("linking both services opened %d rows, want one each", len(rec.rows))
 	}
 	before := getApp(t, svc.Client, "off")
 
@@ -165,17 +447,20 @@ func TestGroupDeleteStillWaitsOnAnAutoDeployOffService(t *testing.T) {
 }
 
 // An owner who unlinks a group from an Auto-Deploy-off service and then links
-// it again gets the group, deployed: the staged unlink must not ride the
-// link's release and drop the group it just linked.
+// it again with "Link and deploy" gets the group, deployed: the staged unlink
+// must not ride the link's release and drop the group it just linked.
 func TestRelinkingAfterAStagedUnlinkKeepsTheGroup(t *testing.T) {
 	ctx := testCtx()
 	rec := &recordingDeploys{}
 	svc := recordedService(rec, trackedRepoApp("off", false))
-	group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared", ServiceIDs: []string{"off"}})
+	group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
-	if err := svc.UnlinkService(ctx, group.ID, "off"); err != nil {
+	if err := svc.LinkService(ctx, group.ID, "off", DeployModeDeployOnly); err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	if err := svc.UnlinkService(ctx, group.ID, "off", ""); err != nil {
 		t.Fatalf("unlink: %v", err)
 	}
 	if staged := getApp(t, svc.Client, "off").Annotations[appv1alpha1.AnnotationPendingGroupLinks]; staged == "" {
@@ -183,16 +468,16 @@ func TestRelinkingAfterAStagedUnlinkKeepsTheGroup(t *testing.T) {
 	}
 
 	svc.Base.Clock = func() time.Time { return time.Unix(2_000_000, 0).UTC() } // a later request
-	if err := svc.LinkService(ctx, group.ID, "off"); err != nil {
+	if err := svc.LinkService(ctx, group.ID, "off", DeployModeDeployOnly); err != nil {
 		t.Fatalf("relink: %v", err)
 	}
 	wantRunsGroup(t, getApp(t, svc.Client, "off"), group.ID)
 	if len(rec.rows) != 2 {
-		t.Fatalf("deploy rows = %d, want the create's and the relink's", len(rec.rows))
+		t.Fatalf("deploy rows = %d, want the link's and the relink's", len(rec.rows))
 	}
 }
 
-// Another group's staged change still rides the link's release, as it rides
+// Another group's staged change still rides a link's release, as it rides
 // any release the owner starts.
 func TestALinksReleaseCarriesOtherStagedGroupChanges(t *testing.T) {
 	ctx := testCtx()
@@ -201,7 +486,7 @@ func TestALinksReleaseCarriesOtherStagedGroupChanges(t *testing.T) {
 	if err := svc.LinkEnvGroup(ctx, "a", "off"); err != nil { // a Blueprint sync's link waits
 		t.Fatalf("sync link: %v", err)
 	}
-	if err := svc.LinkService(ctx, newer, "off"); err != nil {
+	if err := svc.LinkService(ctx, newer, "off", DeployModeDeployOnly); err != nil {
 		t.Fatalf("link: %v", err)
 	}
 	a := getApp(t, svc.Client, "off")
@@ -235,9 +520,9 @@ func TestABlueprintSyncLinkStillWaitsOnAnAutoDeployOffService(t *testing.T) {
 	}
 }
 
-// A suspended service deploys nothing (w4/m234): an owner's link is held for
-// its resume and next deploy, whatever its Auto-Deploy setting, and a create
-// names it pending.
+// A suspended service deploys nothing (w4/m234): an owner's link waits for
+// its next deploy, whatever its Auto-Deploy setting, and a create names it
+// pending.
 func TestALinkOnASuspendedServiceWaitsAndIsReportedPending(t *testing.T) {
 	for name, app := range map[string]*appv1alpha1.App{
 		"auto-deploy off": trackedRepoApp("asleep", false),
@@ -248,7 +533,8 @@ func TestALinkOnASuspendedServiceWaitsAndIsReportedPending(t *testing.T) {
 			ctx := testCtx()
 			app.Spec.Suspended = true
 			rec := &recordingDeploys{}
-			svc := recordedService(rec, app, trackedRepoApp("awake", false))
+			svc := recordedService(rec, app, managedApp("awake"))
+			started := rebuilds(svc)
 
 			group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared", ServiceIDs: []string{"asleep", "awake"}})
 			if err != nil {
@@ -257,8 +543,8 @@ func TestALinkOnASuspendedServiceWaitsAndIsReportedPending(t *testing.T) {
 			if !slices.Equal(group.PendingServiceIDs, []string{"srv-asleep"}) {
 				t.Fatalf("pendingServiceIds = %v, want only the suspended service", group.PendingServiceIDs)
 			}
-			if len(rec.rows) != 1 || rec.rows[0].AppID != "srv-awake" {
-				t.Fatalf("rows %+v, want one, for the running service only", rec.rows)
+			if len(rec.rows) != 1 || rec.rows[0].AppID != "srv-awake" || len(*started) != 0 {
+				t.Fatalf("rows %+v, builds %v; want one deploy, of the running service only", rec.rows, *started)
 			}
 			asleep := getApp(t, svc.Client, "asleep")
 			if asleep.Annotations[appv1alpha1.AnnotationReleaseGeneration] != "" {
@@ -271,71 +557,25 @@ func TestALinkOnASuspendedServiceWaitsAndIsReportedPending(t *testing.T) {
 	}
 }
 
-// A link to a build source waits for its next build (w2/m254), on the owner's
-// link path too.
-func TestALinkToABuildSourceWaits(t *testing.T) {
-	carrier := trackedRepoApp("bds", true)
-	carrier.Spec.Type = appv1alpha1.TypeBuildSource
-	rec := &recordingDeploys{}
-	svc := recordedService(rec, carrier)
-	before := getApp(t, svc.Client, "bds")
-
-	pending, err := svc.rollLinked(testCtx(), before.DeepCopy(), "stamp", "evg-1", ownerLink)
-	if err != nil || !pending {
-		t.Fatalf("rollLinked = (%v, %v), want the link to wait", pending, err)
-	}
-	after := getApp(t, svc.Client, "bds")
-	if len(rec.rows) != 0 || after.Spec.RestartedAt != before.Spec.RestartedAt || len(after.Spec.EnvFromSecrets) != 0 {
-		t.Fatalf("a build source link rolled: rows %d, spec %+v", len(rec.rows), after.Spec)
-	}
-}
-
-// The rule as a table: which link writes wait for the service's next deploy.
-func TestWhichGroupLinkWritesWait(t *testing.T) {
-	buildSource := appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Repo: "r", AutoDeploy: true}
-	off := appv1alpha1.AppSpec{Repo: "r"}
-	on := appv1alpha1.AppSpec{Repo: "r", AutoDeploy: true}
-	image := appv1alpha1.AppSpec{Image: "nginx"}
-	for _, tc := range []struct {
-		name  string
-		write groupLinkWrite
-		spec  appv1alpha1.AppSpec
-		waits bool
-	}{
-		{"owner link, auto-deploy off", ownerLink, off, false},
-		{"owner link, auto-deploy on", ownerLink, on, false},
-		{"owner link, image-backed", ownerLink, image, false},
-		{"owner link, build source", ownerLink, buildSource, true},
-		{"sync link, auto-deploy off", syncLink, off, true},
-		{"sync link, auto-deploy on", syncLink, on, false},
-		{"sync link, image-backed", syncLink, image, false},
-		{"sync link, build source", syncLink, buildSource, true},
-		{"unlink, auto-deploy off", unlinkGroup, off, true},
-		{"unlink, auto-deploy on", unlinkGroup, on, false},
-		{"unlink, image-backed", unlinkGroup, image, false},
-		{"unlink, build source", unlinkGroup, buildSource, true},
-	} {
-		if got := tc.write.waits(&appv1alpha1.App{Spec: tc.spec}); got != tc.waits {
-			t.Errorf("%s: waits = %v, want %v", tc.name, got, tc.waits)
-		}
-	}
-}
-
-// Every surface shares the one link path: REST's link and create, GraphQL's
-// link mutation and MCP's link and create tools each deploy an Auto-Deploy-off
-// service once, and no create names it pending.
-func TestEveryLinkSurfaceDeploysAnAutoDeployOffService(t *testing.T) {
+// Every surface shares the one link path. REST takes Render's default (no
+// mode), GraphQL and MCP the mode a caller sends, and an omitted one the same
+// default: on an Auto-Deploy-off service the link waits, and a create names
+// it pending.
+func TestEveryLinkSurfaceAppliesTheMode(t *testing.T) {
 	for _, surface := range []struct {
 		name string
-		link func(t *testing.T, svc *Service, gid string) (pending []string)
+		// deploys is whether the call should deploy the Auto-Deploy-off
+		// service; pending is what a create reports.
+		deploys bool
+		link    func(t *testing.T, svc *Service, gid string) (pending []string)
 	}{
-		{"REST link", func(t *testing.T, svc *Service, gid string) []string {
+		{"REST link", false, func(t *testing.T, svc *Service, gid string) []string {
 			if rec := serveREST(svc, http.MethodPost, "/v1/env-groups/"+gid+"/services/off", ""); rec.Code != http.StatusOK {
 				t.Fatalf("POST link = %d %s", rec.Code, rec.Body)
 			}
-			return nil
+			return []string{"srv-off"}
 		}},
-		{"REST create", func(t *testing.T, svc *Service, _ string) []string {
+		{"REST create", false, func(t *testing.T, svc *Service, _ string) []string {
 			rec := serveREST(svc, http.MethodPost, "/v1/env-groups", `{"name":"created","serviceIds":["off"]}`)
 			if rec.Code != http.StatusCreated {
 				t.Fatalf("POST create = %d %s", rec.Code, rec.Body)
@@ -348,21 +588,23 @@ func TestEveryLinkSurfaceDeploysAnAutoDeployOffService(t *testing.T) {
 			}
 			return body.PendingServiceIDs
 		}},
-		{"GraphQL link", func(t *testing.T, svc *Service, gid string) []string {
-			res := graphql.Do(graphql.Params{
-				Schema: *envGroupSchema(t, svc), Context: testCtx(),
-				RequestString: `mutation { linkEnvGroup(id: "` + gid + `", serviceId: "off") }`,
-			})
-			if len(res.Errors) > 0 {
-				t.Fatalf("linkEnvGroup: %v", res.Errors)
-			}
+		{"GraphQL link, no mode", false, func(t *testing.T, svc *Service, gid string) []string {
+			gqlLink(t, svc, `linkEnvGroup(id: "`+gid+`", serviceId: "off")`)
+			return []string{"srv-off"}
+		}},
+		{"GraphQL link, DEPLOY_ONLY", true, func(t *testing.T, svc *Service, gid string) []string {
+			gqlLink(t, svc, `linkEnvGroup(id: "`+gid+`", serviceId: "off", deployMode: DEPLOY_ONLY)`)
 			return nil
 		}},
-		{"MCP link", func(t *testing.T, svc *Service, gid string) []string {
+		{"MCP link, no mode", false, func(t *testing.T, svc *Service, gid string) []string {
 			callTool(t, mcpSession(t, svc), "link_env_group", map[string]any{"id": gid, "serviceId": "off"}, nil)
+			return []string{"srv-off"}
+		}},
+		{"MCP link, DEPLOY_ONLY", true, func(t *testing.T, svc *Service, gid string) []string {
+			callTool(t, mcpSession(t, svc), "link_env_group", map[string]any{"id": gid, "serviceId": "off", "deployMode": "DEPLOY_ONLY"}, nil)
 			return nil
 		}},
-		{"MCP create", func(t *testing.T, svc *Service, _ string) []string {
+		{"MCP create", false, func(t *testing.T, svc *Service, _ string) []string {
 			var created EnvGroupView
 			callTool(t, mcpSession(t, svc), "create_env_group", map[string]any{"name": "created", "serviceIds": []string{"off"}}, &created)
 			return created.PendingServiceIDs
@@ -375,15 +617,149 @@ func TestEveryLinkSurfaceDeploysAnAutoDeployOffService(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create group: %v", err)
 			}
-			if pending := surface.link(t, svc, group.ID); len(pending) != 0 {
-				t.Fatalf("pendingServiceIds = %v, want none", pending)
-			}
-			if len(rec.rows) != 1 || rec.rows[0].AppID != "srv-off" {
-				t.Fatalf("rows %+v, want one deploy of srv-off", rec.rows)
-			}
+			pending := surface.link(t, svc, group.ID)
 			a := getApp(t, svc.Client, "off")
-			if a.Annotations[appv1alpha1.AnnotationPendingGroupLinks] != "" || len(a.Spec.EnvFromSecrets) != 1 {
-				t.Fatalf("the link was staged instead of deployed: %+v %v", a.Spec, a.Annotations)
+			if surface.deploys {
+				if len(rec.rows) != 1 || rec.rows[0].AppID != "srv-off" {
+					t.Fatalf("rows %+v, want one deploy of srv-off", rec.rows)
+				}
+				wantRunsGroup(t, a, group.ID)
+				return
+			}
+			if len(rec.rows) != 0 || len(a.Spec.EnvFromSecrets) != 0 || a.Annotations[appv1alpha1.AnnotationPendingGroupLinks] == "" {
+				t.Fatalf("the link deployed instead of waiting: rows %+v, spec %+v %v", rec.rows, a.Spec, a.Annotations)
+			}
+			if !slices.Equal(pending, []string{"srv-off"}) {
+				t.Fatalf("pendingServiceIds = %v, want the Auto-Deploy-off service", pending)
+			}
+		})
+	}
+}
+
+// Every surface's unlink takes the mode too, and each refuses a mode Render
+// does not have the way it refuses any bad argument.
+func TestEveryUnlinkSurfaceAppliesTheModeAndRefusesAnUnknownOne(t *testing.T) {
+	setup := func(t *testing.T) (*Service, *recordingDeploys, string) {
+		t.Helper()
+		rec := &recordingDeploys{}
+		svc := recordedService(rec, trackedRepoApp("off", false))
+		group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
+		if err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+		if err := svc.LinkService(testCtx(), group.ID, "off", DeployModeDeployOnly); err != nil {
+			t.Fatalf("link: %v", err)
+		}
+		rec.rows = nil
+		return svc, rec, group.ID
+	}
+	t.Run("GraphQL DEPLOY_ONLY", func(t *testing.T) {
+		svc, rec, gid := setup(t)
+		gqlLink(t, svc, `unlinkEnvGroup(id: "`+gid+`", serviceId: "off", deployMode: DEPLOY_ONLY)`)
+		if len(rec.rows) != 1 || mountsGroup(getApp(t, svc.Client, "off"), gid) {
+			t.Fatalf("rows %+v: the unlink did not deploy", rec.rows)
+		}
+	})
+	t.Run("MCP DEPLOY_ONLY", func(t *testing.T) {
+		svc, rec, gid := setup(t)
+		callTool(t, mcpSession(t, svc), "unlink_env_group", map[string]any{"id": gid, "serviceId": "off", "deployMode": "DEPLOY_ONLY"}, nil)
+		if len(rec.rows) != 1 || mountsGroup(getApp(t, svc.Client, "off"), gid) {
+			t.Fatalf("rows %+v: the unlink did not deploy", rec.rows)
+		}
+	})
+	t.Run("REST waits on an Auto-Deploy-off service", func(t *testing.T) {
+		svc, rec, gid := setup(t)
+		if res := serveREST(svc, http.MethodDelete, "/v1/env-groups/"+gid+"/services/off", ""); res.Code != http.StatusNoContent {
+			t.Fatalf("DELETE link = %d %s", res.Code, res.Body)
+		}
+		a := getApp(t, svc.Client, "off")
+		if len(rec.rows) != 0 || !slices.Contains(a.Spec.EnvFromSecrets, envSecretName(gid)) || mountsGroup(a, gid) {
+			t.Fatalf("rows %+v, spec %+v: the unlink should wait for the next deploy", rec.rows, a.Spec)
+		}
+	})
+	t.Run("GraphQL refuses an unknown mode", func(t *testing.T) {
+		svc, _, gid := setup(t)
+		for _, field := range []string{"linkEnvGroup", "unlinkEnvGroup"} {
+			res := graphql.Do(graphql.Params{
+				Schema: *envGroupSchema(t, svc), Context: testCtx(),
+				RequestString: `mutation { ` + field + `(id: "` + gid + `", serviceId: "off", deployMode: REBUILD) }`,
+			})
+			if len(res.Errors) == 0 {
+				t.Fatalf("%s took deployMode REBUILD", field)
+			}
+		}
+	})
+	t.Run("MCP refuses an unknown mode", func(t *testing.T) {
+		svc, rec, gid := setup(t)
+		for _, tool := range []string{"link_env_group", "unlink_env_group"} {
+			res, err := mcpSession(t, svc).CallTool(testCtx(), &mcp.CallToolParams{
+				Name: tool, Arguments: map[string]any{"id": gid, "serviceId": "off", "deployMode": "deploy"},
+			})
+			if err == nil && (res == nil || !res.IsError) {
+				t.Fatalf("%s took deployMode deploy", tool)
+			}
+		}
+		if len(rec.rows) != 0 || !mountsGroup(getApp(t, svc.Client, "off"), gid) {
+			t.Fatal("a refused call changed the link")
+		}
+	})
+}
+
+// gqlLink runs one link or unlink mutation and fails on any error.
+func gqlLink(t *testing.T, svc *Service, field string) {
+	t.Helper()
+	res := graphql.Do(graphql.Params{Schema: *envGroupSchema(t, svc), Context: testCtx(), RequestString: `mutation { ` + field + ` }`})
+	if len(res.Errors) > 0 {
+		t.Fatalf("%s: %v", field, res.Errors)
+	}
+}
+
+// getGroup reads group gid back, failing the test on an error.
+func getGroup(t *testing.T, svc *Service, gid string) EnvGroupView {
+	t.Helper()
+	g, err := svc.GetEnvGroup(testCtx(), gid)
+	if err != nil {
+		t.Fatalf("get group %s: %v", gid, err)
+	}
+	return g
+}
+
+// A group deleted between a link's App write and its link commit leaves no
+// link behind, and the undo rolls only a link that rolled: a staged link is
+// unstaged without restarting the service.
+func TestALinkRacedByAGroupDeleteUndoesInItsOwnMode(t *testing.T) {
+	for _, tc := range []struct {
+		mode DeployMode
+		rows int // the link's roll and, for a link that rolled, the undo's
+	}{
+		{DeployModeNoDeploy, 0},
+		{DeployModeBuildAndDeploy, 0},
+		{DeployModeDeployOnly, 2},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			ctx := testCtx()
+			rec := &recordingDeploys{}
+			svc := recordedService(rec, trackedRepoApp("on", true))
+			started := rebuilds(svc)
+			group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
+			if err != nil {
+				t.Fatalf("create group: %v", err)
+			}
+			before := getApp(t, svc.Client, "on")
+			svc.fakeGroups().UpdateErr = func(store.EnvGroup) error { return core.ErrNotFound }
+
+			if err := svc.LinkService(ctx, group.ID, "on", tc.mode); !errors.Is(err, core.ErrNotFound) {
+				t.Fatalf("link = %v, want the group gone", err)
+			}
+			after := getApp(t, svc.Client, "on")
+			if mountsGroup(after, group.ID) || after.Annotations[appv1alpha1.AnnotationPendingGroupLinks] != "" {
+				t.Fatalf("the undo left the group linked: %+v %v", after.Spec, after.Annotations)
+			}
+			if len(rec.rows) != tc.rows || len(*started) != 0 {
+				t.Fatalf("rows %+v, builds %v; want %d rows and no build", rec.rows, *started, tc.rows)
+			}
+			if tc.rows == 0 && after.Spec.RestartedAt != before.Spec.RestartedAt {
+				t.Fatal("undoing a staged link restarted the service")
 			}
 		})
 	}

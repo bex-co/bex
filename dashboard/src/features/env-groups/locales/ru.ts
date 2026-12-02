@@ -352,8 +352,14 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.deleteDescription": {
     message:
-      "Это действие нельзя отменить. Вы уверены, что хотите удалить эту группу окружения? Она будет отвязана от всех сервисов.",
+      "Это действие нельзя отменить. Вы уверены, что хотите удалить эту группу окружения?",
     description: "Delete env-group dialog warning (Render-style copy)",
+  },
+  "envGroups.deleteDescriptionLinked": {
+    message:
+      "Это действие нельзя отменить. После удаления группы все привязанные сервисы потеряют к ней доступ. Для привязанных сервисов с включенным автодеплоем также будет запущено развертывание. Вы уверены, что хотите удалить эту группу окружения?",
+    description:
+      "Env-group delete dialog when the group has linked services: Render's text (w4/m740)",
   },
   "envGroups.deletePrompt": {
     message: "Введите {phrase} ниже для подтверждения.",
@@ -415,7 +421,7 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.servicesDescription": {
     message:
-      "Связывание сразу разворачивает сервис со значениями группы, независимо от настройки автодеплоя. Отвязывание меняет конфигурацию сервиса: сервис из репозитория с отключённым автодеплоем применит изменение при следующем деплое; остальные сервисы развернутся сейчас.",
+      "Привязка или отвязка меняет конфигурацию сервиса: сервис из репозитория с отключённым автодеплоем применит изменение при следующем деплое; остальные сервисы развернутся сейчас.",
     description: "Env-group linked-services card description",
   },
   "envGroups.selectService": {
@@ -496,7 +502,7 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.linkChangeNote": {
     message:
-      "Сервис разворачивается сейчас со значениями группы, независимо от настройки автодеплоя.",
+      "Конфигурация сервиса изменена. Сервис из репозитория с отключённым автодеплоем применит её при следующем деплое; любой другой сервис развернётся сейчас.",
     description: "Env-group link success toast detail",
   },
   "envGroups.unlinkChangeNote": {
@@ -543,6 +549,36 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.unlinkError": {
     message: "Не удалось отвязать сервис",
     description: "Env-group unlink error toast",
+  },
+  "envGroups.linkedToService": {
+    message: "{name} привязана к этому сервису.",
+    description:
+      "Toast after a link from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.linkedToBuildSource": {
+    message: "{name} привязана к этому источнику сборки.",
+    description:
+      "Toast after a link from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromService": {
+    message: "{name} отвязана от этого сервиса.",
+    description:
+      "Toast after an unlink from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromBuildSource": {
+    message: "{name} отвязана от этого источника сборки.",
+    description:
+      "Toast after an unlink from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.triggeringDeploy": {
+    message: "Запускаем развертывание.",
+    description:
+      "Second line of a link or unlink toast when the choice deploys, Render's (w4/m740)",
+  },
+  "envGroups.triggeringBuild": {
+    message: "Запускаем сборку.",
+    description:
+      "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
   "envGroups.varSaveSuccess": {
     message: "Сохранено: {key}",

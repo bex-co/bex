@@ -180,10 +180,20 @@ mutation DeleteEnvGroupSecretFile($id: String!, $name: String!) {
   deleteEnvGroupSecretFile(id: $id, name: $name)
 }
 
-mutation LinkEnvGroup($id: String!, $serviceId: String!) {
-  linkEnvGroup(id: $id, serviceId: $serviceId)
+# deployMode is Render's DeployMode, the choice of the Link control and the
+# Unlink dialog (w4/m740); omitted, bex-api applies Render's default.
+mutation LinkEnvGroup(
+  $id: String!
+  $serviceId: String!
+  $deployMode: DeployMode
+) {
+  linkEnvGroup(id: $id, serviceId: $serviceId, deployMode: $deployMode)
 }
 
-mutation UnlinkEnvGroup($id: String!, $serviceId: String!) {
-  unlinkEnvGroup(id: $id, serviceId: $serviceId)
+mutation UnlinkEnvGroup(
+  $id: String!
+  $serviceId: String!
+  $deployMode: DeployMode
+) {
+  unlinkEnvGroup(id: $id, serviceId: $serviceId, deployMode: $deployMode)
 }

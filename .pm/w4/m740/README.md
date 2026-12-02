@@ -1,20 +1,20 @@
 # w4 · m740 — An environment group's link, unlink, save and delete deploy linked services as Render's do
 
-**Worker:** worker4 **Goal:** linking or unlinking a group offers Render's apply choices (Link, rebuild, and deploy / Link and deploy / Link only) with Render's default, a group's save rebuilds only services with Auto-Deploy on, and the delete dialog warns as Render's does. **Status:** todo
+**Worker:** worker4 **Goal:** linking or unlinking a group offers Render's apply choices (Link, rebuild, and deploy / Link and deploy / Link only) with Render's default, a group's save rebuilds only services with Auto-Deploy on, and the delete dialog warns as Render's does. **Status:** in progress (t001–t006, t008 and t009 done; t007 waits for production to carry the change)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record Render's link and unlink control and delete warning | 30m | — |
-| [t002](t002.md) | Core link and unlink take Render's deploy mode | 1h30m | t001 |
-| [t003](t003.md) | GraphQL, MCP and REST carry the mode | 1h | t002 |
-| [t004](t004.md) | The dashboard's Link and Unlink offer Render's choices and confirmation | 1h30m | t002, w1/m700/t002 |
-| [t005](t005.md) | A group's "Save, rebuild, and deploy" rebuilds only services with Auto-Deploy on | 45m | t001 |
-| [t006](t006.md) | The delete dialog warns as Render's does; amend ADR013 and ADR018 | 30m | t004, t005 |
+| [t001](done/t001.md) | Record Render's link and unlink control and delete warning — **DONE** | 30m | — |
+| [t002](done/t002.md) | Core link and unlink take Render's deploy mode — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | GraphQL, MCP and REST carry the mode — **DONE** | 1h | t002 |
+| [t004](done/t004.md) | The dashboard's Link and Unlink offer Render's choices and confirmation — **DONE** | 1h30m | t002, w1/m700/t002 |
+| [t005](done/t005.md) | A group's "Save, rebuild, and deploy" rebuilds only services with Auto-Deploy on — **DONE** | 45m | t001 |
+| [t006](done/t006.md) | The delete dialog warns as Render's does; amend ADR013 and ADR018 — **DONE** | 30m | t004, t005 |
 | [t007](t007.md) | Render parity | 25m | t003, t006 |
-| [t008](t008.md) | Simplify | 15m | t007 |
-| [t009](t009.md) | Test coverage | 30m | t007, t008 |
+| [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007, t008 |
 | [t010](t010.md) | Closeout | 10m | t009 |
 
 Total: **10 tasks, about 7h05m**.

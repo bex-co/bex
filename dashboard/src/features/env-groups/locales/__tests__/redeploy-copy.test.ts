@@ -22,10 +22,11 @@ import zh from "../zh";
  * from the behavior for as long as the gate had existed.
  *
  * w4/176's link restart copy was superseded by w4/m239: gated links are
- * staged until the owner's next deploy, so LINK_KEYS state that rule
- * (w4/390). w32/m423 then split the rule as Render documents it: a link
- * deploys the service whatever its auto-deploy setting, and only an unlink
- * waits for an auto-deploy-off service's next deploy.
+ * staged until the owner's next deploy, so the link copy stated that rule
+ * (w4/390). w32/m423 then had a link deploy whatever the auto-deploy
+ * setting, and w4/m740 brought back Render's choice: the group page links
+ * and unlinks in Render's default mode, which waits for an auto-deploy-off
+ * service's next deploy, so link and unlink copy state the same rule.
  */
 const REDEPLOY_KEYS = [
   "envGroups.varDeleteConfirmBody",
@@ -35,15 +36,11 @@ const REDEPLOY_KEYS = [
   "envGroups.rolloutNote",
 ] as const;
 
-// Copy that describes a link: the card description and the link toast.
+// Copy that describes a default-mode link or unlink: the group page's card
+// description and its link and unlink toasts.
 const LINK_KEYS = [
   "envGroups.servicesDescription",
   "envGroups.linkChangeNote",
-] as const;
-
-// Copy that describes an unlink: the card description and the unlink toast.
-const UNLINK_KEYS = [
-  "envGroups.servicesDescription",
   "envGroups.unlinkChangeNote",
 ] as const;
 
@@ -116,43 +113,13 @@ describe("env-group redeploy copy names the auto-deploy gate", () => {
   });
 });
 
-// Render: "Render kicks off a new deploy of your service to incorporate the
-// values from the linked environment group", with no auto-deploy condition
-// (render.com/docs/configure-environment-variables, read 2026-11-16). So link
-// copy says the service deploys now, whatever its auto-deploy setting
-// (w32/m423), and never that the link waits for a next deploy.
-describe("env-group link copy says a link deploys now", () => {
+// A link or unlink with no chosen mode takes Render's default (w4/m740): a
+// repo-backed service with auto-deploy off waits for its next deploy, and
+// every other service deploys now, an image-backed one included though its
+// auto-deploy reads off (w4/554).
+describe("env-group link and unlink copy states the staged-deploy rule", () => {
   describe.each(CATALOGS)("$name", ({ name, catalog }) => {
-    it.each(LINK_KEYS)("%s says the link deploys now", (key) => {
-      const message = catalog[key]?.message;
-      expect(message, `${name} is missing ${key}`).toBeTruthy();
-      const states =
-        name === "en"
-          ? /deploys (it )?now/i.test(message!) &&
-            /whatever its auto-deploy setting/i.test(message!)
-          : /无论自动部署设置如何/.test(message!) && /立即/.test(message!);
-      expect(states, `${name} ${key} does not say a link deploys now`).toBe(
-        true,
-      );
-    });
-
-    it("the link toast does not say the link waits", () => {
-      const message = catalog["envGroups.linkChangeNote"]!.message;
-      const waits =
-        name === "en"
-          ? /next deploy/i.test(message)
-          : /下一次部署/.test(message);
-      expect(waits, `${name} link toast says the link waits`).toBe(false);
-    });
-  });
-});
-
-// An unlink keeps the auto-deploy gate (w4/m239): Render documents no deploy
-// for it. The gate is only a repo-backed service's: an image-backed one
-// deploys the change now, though its auto-deploy reads off (w4/554).
-describe("env-group unlink copy states the staged-deploy rule", () => {
-  describe.each(CATALOGS)("$name", ({ name, catalog }) => {
-    it.each(UNLINK_KEYS)("%s states the next-deploy rule", (key) => {
+    it.each(LINK_KEYS)("%s states the next-deploy rule", (key) => {
       const message = catalog[key]?.message;
       expect(message, `${name} is missing ${key}`).toBeTruthy();
       const states =
@@ -164,8 +131,10 @@ describe("env-group unlink copy states the staged-deploy rule", () => {
             /下一次部署/.test(message!) &&
             /立即部署/.test(message!);
       expect(states, `${name} ${key} does not state the rule`).toBe(true);
-      const stale = /restart/i.test(message!) || /重启/.test(message!);
-      expect(stale, `${name} ${key} still warns of a restart`).toBe(false);
+      const stale =
+        /restart|whatever its auto-deploy setting/i.test(message!) ||
+        /重启|无论自动部署设置如何/.test(message!);
+      expect(stale, `${name} ${key} still states a retired rule`).toBe(false);
     });
   });
 });

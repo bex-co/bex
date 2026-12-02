@@ -265,6 +265,12 @@ describe("EnvGroupsPanel link order after a membership write (w4/322)", () => {
     await user.click(
       within(linkedSection()).getAllByRole("button", { name: /Unlink/ })[1],
     );
+    // Unlink asks first (w4/m740); its face runs the preselected choice.
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /: \w+$/,
+      }),
+    );
     await waitFor(() =>
       expect(within(linkedSection()).getAllByRole("link")).toHaveLength(1),
     );

@@ -1295,6 +1295,12 @@ func NewServer(base *core.Base, d Deps) *Server {
 		return err
 	}
 	envGroupsSvc.RebuildService = rebuildForConfig
+	// A build source's "Link and rebuild" (w4/m740) is one build of the
+	// source, as its own Trigger build is.
+	envGroupsSvc.BuildBuildSource = func(ctx context.Context, buildSourceID string) error {
+		_, err := deploysSvc.TriggerBuild(ctx, buildSourceID, "")
+		return err
+	}
 	secretsSvc.RebuildService = func(ctx context.Context, serviceID string) (json.RawMessage, error) {
 		d, err := deploysSvc.Rebuild(ctx, serviceID)
 		if err != nil {

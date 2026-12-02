@@ -348,8 +348,14 @@ const esEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.deleteDescription": {
     message:
-      "Esta acción no se puede deshacer. ¿Seguro que quieres eliminar este grupo de entorno? Se desvinculará de todos los servicios.",
+      "Esta acción no se puede deshacer. ¿Seguro que quieres eliminar este grupo de entorno?",
     description: "Delete env-group dialog warning (Render-style copy)",
+  },
+  "envGroups.deleteDescriptionLinked": {
+    message:
+      "Esta acción no se puede deshacer. Si eliminas este grupo, todos los servicios vinculados perderán el acceso a él. También se iniciará un despliegue en los servicios vinculados que tengan activado el despliegue automático. ¿Seguro que quieres eliminar este grupo de entorno?",
+    description:
+      "Env-group delete dialog when the group has linked services: Render's text (w4/m740)",
   },
   "envGroups.deletePrompt": {
     message: "Escribe {phrase} a continuación para confirmar.",
@@ -412,7 +418,7 @@ const esEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.servicesDescription": {
     message:
-      "Vincular un servicio lo despliega ahora con los valores del grupo, sea cual sea su configuración de despliegue automático. Desvincularlo cambia su configuración: un servicio basado en repositorio con el despliegue automático desactivado lo aplica con su próximo despliegue; los demás servicios lo despliegan ahora.",
+      "Vincular o desvincular un servicio cambia su configuración: un servicio basado en repositorio con el despliegue automático desactivado lo aplica con su próximo despliegue; los demás servicios lo despliegan ahora.",
     description: "Env-group linked-services card description",
   },
   "envGroups.selectService": {
@@ -493,7 +499,7 @@ const esEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.linkChangeNote": {
     message:
-      "El servicio se despliega ahora con los valores del grupo, sea cual sea su configuración de despliegue automático.",
+      "La configuración del servicio cambió. Un servicio basado en repositorio con el despliegue automático desactivado la aplica con su próximo despliegue; cualquier otro servicio la despliega ahora.",
     description: "Env-group link success toast detail",
   },
   "envGroups.unlinkChangeNote": {
@@ -540,6 +546,36 @@ const esEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.unlinkError": {
     message: "No se pudo desvincular el servicio",
     description: "Env-group unlink error toast",
+  },
+  "envGroups.linkedToService": {
+    message: "{name} se vinculó a este servicio.",
+    description:
+      "Toast after a link from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.linkedToBuildSource": {
+    message: "{name} se vinculó a esta fuente de compilación.",
+    description:
+      "Toast after a link from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromService": {
+    message: "{name} se desvinculó de este servicio.",
+    description:
+      "Toast after an unlink from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromBuildSource": {
+    message: "{name} se desvinculó de esta fuente de compilación.",
+    description:
+      "Toast after an unlink from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.triggeringDeploy": {
+    message: "Iniciando un despliegue.",
+    description:
+      "Second line of a link or unlink toast when the choice deploys, Render's (w4/m740)",
+  },
+  "envGroups.triggeringBuild": {
+    message: "Iniciando una compilación.",
+    description:
+      "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
   "envGroups.varSaveSuccess": {
     message: "{key} guardada",

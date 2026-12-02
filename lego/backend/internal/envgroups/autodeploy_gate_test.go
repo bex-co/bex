@@ -18,6 +18,8 @@ package envgroups
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"slices"
 	"testing"
 
@@ -158,7 +160,7 @@ func TestGroupWriteStillDeploysAnImageBackedService(t *testing.T) {
 // the group's Secret refs are release identity, so writing them would make the
 // operator ship a release no deploy row records (w4/m239). The link reaches the
 // spec with the owner's next release, and an unlink before then cancels it. An
-// owner's link deploys instead (w32/m423, link_deploys_test.go).
+// owner's link applies the mode the owner chose (w4/m740, link_deploys_test.go).
 func TestASyncLinkAndUnlinkLeaveAnAutoDeployOffServicesSpecAlone(t *testing.T) {
 	ctx := testCtx()
 	svc := newService(newFakeStore(), repoApp("off", false))
@@ -183,7 +185,7 @@ func TestASyncLinkAndUnlinkLeaveAnAutoDeployOffServicesSpecAlone(t *testing.T) {
 		t.Fatal("a staged link must read as mounted so unlink and group writes still find the service")
 	}
 
-	if err := svc.UnlinkService(ctx, group.ID, "off"); err != nil {
+	if err := svc.UnlinkService(ctx, group.ID, "off", ""); err != nil {
 		t.Fatalf("unlink: %v", err)
 	}
 	unlinked := getApp(t, svc.Client, "off")
@@ -222,27 +224,39 @@ func TestUnlinkAndGroupDeleteOnARunningGatedServiceAreStaged(t *testing.T) {
 	}
 }
 
-// Create-with-services is an owner's link (w32/m423): it deploys every service
-// it links, Auto-Deploy on or off, and names only a suspended one pending. Its
-// result is the group view rather than a patch result.
-func TestCreateWithServicesDeploysEveryLinkedService(t *testing.T) {
+// Create-with-services links each service as a link with no deployMode does
+// (w4/m740): an Auto-Deploy-on repo-backed service rebuilds, an image-backed
+// one deploys, and an Auto-Deploy-off or suspended one waits and is named
+// pending. Its result is the group view rather than a patch result.
+func TestCreateWithServicesLinksEachServiceInItsDefaultMode(t *testing.T) {
 	ctx := testCtx()
 	asleep := repoApp("asleep", true)
 	asleep.Spec.Suspended = true
-	svc := newService(newFakeStore(), repoApp("on", true), repoApp("off", false), asleep)
+	svc := newService(newFakeStore(), repoApp("on", true), repoApp("off", false), asleep, sampleApp("image"))
+	var rebuilt []string
+	svc.RebuildService = func(_ context.Context, id string) error {
+		rebuilt = append(rebuilt, id)
+		return nil
+	}
 
 	group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{
-		Name: "shared", ServiceIDs: []string{"on", "off", "asleep"},
+		Name: "shared", ServiceIDs: []string{"on", "off", "asleep", "image"},
 	})
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
-	if !slices.Equal(group.PendingServiceIDs, []string{"asleep"}) {
-		t.Fatalf("create pendingServiceIds = %v, want [asleep]", group.PendingServiceIDs)
+	if !slices.Equal(group.PendingServiceIDs, []string{"off", "asleep"}) {
+		t.Fatalf("create pendingServiceIds = %v, want [off asleep]", group.PendingServiceIDs)
 	}
-	for _, name := range []string{"on", "off"} {
-		if restartedAt(t, svc, name) == "" {
-			t.Fatalf("create-with-services should roll %s", name)
+	if !slices.Equal(rebuilt, []string{"on"}) {
+		t.Fatalf("rebuilt %v, want only the Auto-Deploy-on repo-backed service", rebuilt)
+	}
+	if restartedAt(t, svc, "image") == "" {
+		t.Fatal("create-with-services should roll the image-backed service")
+	}
+	for _, name := range []string{"on", "off", "asleep"} {
+		if restartedAt(t, svc, name) != "" {
+			t.Fatalf("create-with-services rolled %s itself", name)
 		}
 	}
 	// A read of the group must not carry the write-only field.
@@ -255,10 +269,9 @@ func TestCreateWithServicesDeploysEveryLinkedService(t *testing.T) {
 	}
 }
 
-// The explicit save-mode callers (REST /contents, GraphQL, MCP, the dashboard
-// editor) are a caller's deliberate choice and stay ungated — the control that
-// proves the gate is scoped to Render's implicit fan-out.
-func TestExplicitSaveModeIsNotGated(t *testing.T) {
+// "Save only" never rolls anything, so it names no service pending, gate or
+// no gate.
+func TestSaveOnlyReportsNothingPending(t *testing.T) {
 	ctx := testCtx()
 	svc := newService(newFakeStore(), repoApp("off", false))
 	group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{
@@ -379,5 +392,86 @@ func TestAGroupSaveRacedBySuspendReportsThePendingService(t *testing.T) {
 	}
 	if !raced || !slices.Equal(result.PendingServiceIDs, []string{"racer"}) || len(result.FailedServiceIDs) != 0 {
 		t.Fatalf("raced %v, pending %v, failed %v; want the suspended service pending", raced, result.PendingServiceIDs, result.FailedServiceIDs)
+	}
+}
+
+// Render: "If you make changes to an environment group (including deleting
+// it), Render kicks off a new deploy for every linked service that has
+// autodeploys enabled". A group's "Save, rebuild, and deploy" is such a
+// change: it rebuilds the Auto-Deploy-on service and the image-backed one
+// (which has no Auto-Deploy toggle), and leaves the Auto-Deploy-off service
+// on its release, named pending, on every surface (w4/m740). Before, the
+// rebuild was ungated and rebuilt the Auto-Deploy-off service too.
+func TestARebuildSaveRebuildsOnlyServicesWithAutoDeployOn(t *testing.T) {
+	for _, surface := range []struct {
+		name string
+		save func(t *testing.T, svc *Service, gid string) (pending []string)
+	}{
+		{"REST", func(t *testing.T, svc *Service, gid string) []string {
+			rec := serveREST(svc, http.MethodPatch, "/v1/env-groups/"+gid+"/contents",
+				`{"envVars":[{"key":"MESSAGE","value":"v2"}],"saveMode":"rebuild"}`)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("PATCH contents = %d %s", rec.Code, rec.Body)
+			}
+			var res EnvironmentPatchResult
+			if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+				t.Fatal(err)
+			}
+			return res.PendingServiceIDs
+		}},
+		{"GraphQL", func(t *testing.T, svc *Service, gid string) []string {
+			res := graphql.Do(graphql.Params{
+				Schema: *envGroupSchema(t, svc), Context: testCtx(),
+				RequestString: `mutation { patchEnvGroupEnvironment(id: "` + gid + `",
+					envVars: [{key: "MESSAGE", value: "v2"}], saveMode: "rebuild") { pendingServiceIds } }`,
+			})
+			if len(res.Errors) > 0 {
+				t.Fatalf("mutation: %v", res.Errors)
+			}
+			var pending []string
+			for _, id := range res.Data.(map[string]any)["patchEnvGroupEnvironment"].(map[string]any)["pendingServiceIds"].([]any) {
+				pending = append(pending, id.(string))
+			}
+			return pending
+		}},
+		{"MCP", func(t *testing.T, svc *Service, gid string) []string {
+			var res EnvironmentPatchResult
+			callTool(t, mcpSession(t, svc), "patch_env_group_environment", map[string]any{
+				"id": gid, "envVars": []map[string]any{{"key": "MESSAGE", "value": "v2"}}, "saveMode": "rebuild",
+			}, &res)
+			return res.PendingServiceIDs
+		}},
+	} {
+		t.Run(surface.name, func(t *testing.T) {
+			ctx := testCtx()
+			svc := newService(newFakeStore(), repoApp("on", true), repoApp("off", false), sampleApp("image"))
+			group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
+			if err != nil {
+				t.Fatalf("create group: %v", err)
+			}
+			for _, name := range []string{"on", "off", "image"} {
+				if err := svc.LinkService(ctx, group.ID, name, DeployModeDeployOnly); err != nil {
+					t.Fatalf("link %s: %v", name, err)
+				}
+			}
+			before := getApp(t, svc.Client, "off")
+			var rebuilt []string
+			svc.RebuildService = func(_ context.Context, id string) error {
+				rebuilt = append(rebuilt, id)
+				return nil
+			}
+
+			pending := surface.save(t, svc, group.ID)
+			if !slices.Equal(pending, []string{"off"}) {
+				t.Fatalf("pendingServiceIds = %v, want [off]", pending)
+			}
+			slices.Sort(rebuilt)
+			if !slices.Equal(rebuilt, []string{"image", "on"}) {
+				t.Fatalf("rebuilt %v, want the Auto-Deploy-on and image-backed services only", rebuilt)
+			}
+			if after := getApp(t, svc.Client, "off"); !apiequality.Semantic.DeepEqual(before.Spec, after.Spec) {
+				t.Fatalf("the rebuild save changed the Auto-Deploy-off service: %+v -> %+v", before.Spec, after.Spec)
+			}
+		})
 	}
 }

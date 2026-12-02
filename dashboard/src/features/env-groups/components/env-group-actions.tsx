@@ -337,7 +337,13 @@ export function EnvGroupActions({
         open={dialog === "delete"}
         onOpenChange={(isOpen) => !isOpen && setDialog(null)}
         title={t("envGroups.deleteTitle", { name: group.name })}
-        description={t("envGroups.deleteDescription")}
+        // Render warns about linked services only when there are some
+        // (w4/m740).
+        description={t(
+          group.serviceLinks.length > 0
+            ? "envGroups.deleteDescriptionLinked"
+            : "envGroups.deleteDescription",
+        )}
         confirmLabel={
           <>
             {busy ? <Loader2 className="animate-spin" /> : null}

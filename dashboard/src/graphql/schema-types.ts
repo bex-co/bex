@@ -1917,6 +1917,12 @@ export type DeployHook = {
   url: Maybe<Scalars['String']['output']>;
 };
 
+export enum DeployMode {
+  BuildAndDeploy = 'BUILD_AND_DEPLOY',
+  DeployOnly = 'DEPLOY_ONLY',
+  NoDeploy = 'NO_DEPLOY'
+}
+
 export type DeployReason = {
   __typename: 'DeployReason';
   code: Scalars['String']['output'];
@@ -3624,6 +3630,7 @@ export type MutationLinkBuildSourceArgs = {
 
 
 export type MutationLinkEnvGroupArgs = {
+  deployMode?: InputMaybe<DeployMode>;
   id: Scalars['String']['input'];
   serviceId: Scalars['String']['input'];
 };
@@ -4488,6 +4495,7 @@ export type MutationUnarchiveAgentSessionArgs = {
 
 
 export type MutationUnlinkEnvGroupArgs = {
+  deployMode?: InputMaybe<DeployMode>;
   id: Scalars['String']['input'];
   serviceId: Scalars['String']['input'];
 };

@@ -1,13 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import {
-  Plus,
-  ShieldAlert,
-  AlertTriangle,
-  Loader2,
-  Link2,
-  Link2Off,
-  RotateCw,
-} from "lucide-react";
+import { Plus, ShieldAlert, AlertTriangle, RotateCw } from "lucide-react";
 import {
   Card,
   CardHeader,
@@ -26,7 +18,13 @@ import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import {
   useEnvGroups,
   useEnvGroupMutations,
+  type LinkChoice,
 } from "@/features/env-groups/hooks/use-env-groups";
+import {
+  LinkChoiceButton,
+  UnlinkGroupButton,
+} from "@/features/env-groups/components/link-choice-button";
+import type { DeployChoiceTarget } from "@/features/services/lib/deploy-choices";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import { NewEnvGroupDialog } from "@/features/env-groups/components/new-env-group-dialog";
 import { useEnvVarKeys } from "@/features/services/hooks/use-env-vars";
@@ -88,6 +86,9 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
   }, [readOrder, refetch]);
   const { linkGroup, unlinkGroup, busy } =
     useEnvGroupMutations(refreshMembership);
+  // Render's Link control and Unlink dialog offer this service's kind its
+  // own choices, preselected from its Auto-Deploy setting (w4/m740).
+  const linkTarget: DeployChoiceTarget = { ...service, kind: "service" };
   // The service's own env-var keys, to flag linked-group keys the service
   // overrides at runtime (w6/067; last envFrom source wins — the service's).
   // Same query the environment editor on this page runs, so Apollo shares it.
@@ -355,6 +356,7 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
                       shadowedKeys={shadowed.get(group.id)?.keys}
                       shadowedFiles={shadowed.get(group.id)?.files}
                       outOfScopeNotice={outOfScopeNotice(group)}
+                      linkTarget={linkTarget}
                       onLink={linkGroup}
                       onUnlink={unlinkGroup}
                       busy={busy}
@@ -409,6 +411,7 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
                       serviceId={currentServiceId}
                       serviceKeys={serviceKeys}
                       serviceFiles={serviceFiles}
+                      linkTarget={linkTarget}
                       onLink={linkGroup}
                       onUnlink={unlinkGroup}
                       busy={busy}
@@ -460,6 +463,7 @@ function EnvGroupItem({
   shadowedKeys,
   shadowedFiles,
   outOfScopeNotice,
+  linkTarget,
   onLink,
   onUnlink,
   busy,
@@ -481,8 +485,18 @@ function EnvGroupItem({
    *  service; rendered next to Unlink. Undefined while the scope read is
    *  pending and for in-scope links. */
   outOfScopeNotice?: string;
-  onLink: (id: string, serviceId: string) => Promise<boolean>;
-  onUnlink: (id: string, serviceId: string) => Promise<boolean>;
+  /** The service the Link and Unlink choices are built for. */
+  linkTarget: DeployChoiceTarget;
+  onLink: (
+    id: string,
+    serviceId: string,
+    choice: LinkChoice,
+  ) => Promise<boolean>;
+  onUnlink: (
+    id: string,
+    serviceId: string,
+    choice: LinkChoice,
+  ) => Promise<boolean>;
   busy: boolean;
 }) {
   const { t } = useTranslations();
@@ -600,33 +614,22 @@ function EnvGroupItem({
         )}
       </div>
       <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-1">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          // Each row's control names its group (w4/537); the visible text
-          // stays "Link"/"Unlink".
-          aria-label={t(
-            linked
-              ? "services.envGroupUnlinkAria"
-              : "services.envGroupLinkAria",
-            { name: group.name },
-          )}
-          onClick={() =>
-            void (linked
-              ? onUnlink(group.id, serviceId)
-              : onLink(group.id, serviceId))
-          }
-        >
-          {busy ? (
-            <Loader2 className="animate-spin" />
-          ) : linked ? (
-            <Link2Off />
-          ) : (
-            <Link2 />
-          )}
-          {linked ? t("services.envGroupUnlink") : t("services.envGroupLink")}
-        </Button>
+        {linked ? (
+          <UnlinkGroupButton
+            target={linkTarget}
+            groupName={group.name}
+            busy={busy}
+            onUnlink={(choice) => onUnlink(group.id, serviceId, choice)}
+          />
+        ) : (
+          <LinkChoiceButton
+            verb="link"
+            target={linkTarget}
+            groupName={group.name}
+            busy={busy}
+            onPick={(choice) => void onLink(group.id, serviceId, choice)}
+          />
+        )}
       </div>
     </li>
   );

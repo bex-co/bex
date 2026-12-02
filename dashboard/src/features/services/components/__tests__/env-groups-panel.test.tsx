@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import i18n from "@/i18n/init";
@@ -22,6 +22,10 @@ let mockLinkedEnvGroupIds: string[] | undefined;
 // The resolved Server relationship (w4/220): undefined = unresolved, null =
 // known Workspace, a string = that Environment. Defaults to known Workspace.
 let mockServiceEnvironmentId: string | null | undefined;
+// The service's kind and Auto-Deploy setting, which pick the Link control's
+// choices and default (w4/m740). Defaults to a repo-backed web service with
+// Auto-Deploy off.
+let serviceKind: Record<string, unknown>;
 // Server read state; `service: false` models a read with no service yet.
 const serverState = {
   present: true,
@@ -38,6 +42,7 @@ vi.mock("@/features/services/hooks/use-server", () => ({
           name: id,
           linkedEnvGroupIds: mockLinkedEnvGroupIds,
           environmentId: mockServiceEnvironmentId,
+          ...serviceKind,
         }
       : null,
     loading: serverState.loading,
@@ -110,6 +115,14 @@ function groupsResult(
 }
 
 beforeEach(() => {
+  serviceKind = {
+    type: "web_service",
+    repo: "https://github.com/acme/web",
+    imagePath: null,
+    buildSourceId: null,
+    autoDeploy: false,
+    suspended: false,
+  };
   scopeState.ready = true;
   scopeState.error = undefined;
   scopeState.serviceEnvironmentById = new Map();
@@ -175,9 +188,9 @@ describe("EnvGroupsPanel", () => {
     expect(screen.getByText("BAR")).toBeInTheDocument();
     expect(screen.getByText("cert.pem")).toBeInTheDocument();
     // not linked to "web" => shows Link, not the Linked badge; the control
-    // names its group (w4/537)
+    // names its group (w4/537) after the choice it shows (w4/m740)
     expect(
-      screen.getByRole("button", { name: "Link shared" }),
+      screen.getByRole("button", { name: "Link only: shared" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Linked")).not.toBeInTheDocument();
   });
@@ -228,8 +241,178 @@ describe("EnvGroupsPanel", () => {
 
     await user.click(screen.getByRole("button", { name: /^Link / }));
     await waitFor(() =>
-      expect(mockLinkGroup).toHaveBeenCalledWith("eg1", "web"),
+      expect(mockLinkGroup).toHaveBeenCalledWith("eg1", "web", {
+        deployMode: "NO_DEPLOY",
+        groupName: "shared",
+        target: "service",
+        triggers: null,
+      }),
     );
+  });
+
+  // Render's Link control (w4/m740): each kind of service gets its own
+  // choices, preselected from its Auto-Deploy setting, and a choice from the
+  // menu links at once with its DeployMode.
+  describe("the Link control", () => {
+    const oneGroup = () =>
+      mockUseEnvGroups.mockReturnValue(
+        groupsResult([
+          {
+            id: "eg1",
+            name: "shared",
+            ownerId: "tea-1",
+            environmentId: null,
+            createdAt: null,
+            updatedAt: null,
+            revision: null,
+            availability: null,
+            serviceLinks: [],
+            envVarKeys: [],
+            secretFileNames: [],
+          },
+        ]),
+      );
+    const menuItems = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(
+        screen.getByRole("button", { name: "More ways to link shared" }),
+      );
+      return screen.getAllByRole("menuitem").map((item) => item.textContent);
+    };
+
+    it("preselects Link, rebuild, and deploy with Auto-Deploy on and links with the picked choice", async () => {
+      serviceKind.autoDeploy = true;
+      oneGroup();
+      const user = userEvent.setup();
+      render(<EnvGroupsPanel serviceId="web" />);
+
+      expect(
+        screen.getByRole("button", {
+          name: "Link, rebuild, and deploy: shared",
+        }),
+      ).toBeInTheDocument();
+      expect(await menuItems(user)).toEqual([
+        "Link, rebuild, and deploy",
+        "Link and deploy",
+        "Link only",
+      ]);
+      await user.click(
+        screen.getByRole("menuitem", { name: "Link and deploy" }),
+      );
+      expect(mockLinkGroup).toHaveBeenCalledWith("eg1", "web", {
+        deployMode: "DEPLOY_ONLY",
+        groupName: "shared",
+        target: "service",
+        triggers: "deploy",
+      });
+    });
+
+    it.each([
+      {
+        kind: "an image-backed web service",
+        fields: { repo: null, imagePath: "nginx:1", autoDeploy: null },
+        face: "Link and deploy",
+        items: ["Link and deploy", "Link only"],
+      },
+      {
+        kind: "a service built from a build source",
+        fields: { repo: null, buildSourceId: "bds-1", autoDeploy: null },
+        face: "Link and deploy",
+        items: ["Link and deploy", "Link only"],
+      },
+      {
+        kind: "a static site with Auto-Deploy on",
+        fields: { type: "static_site", autoDeploy: true },
+        face: "Link and deploy",
+        items: ["Link and deploy", "Link only"],
+      },
+      {
+        kind: "a repo-built cron job with Auto-Deploy off",
+        fields: { type: "cron_job" },
+        face: "Link only",
+        items: [
+          "Link, rebuild, and apply on next run",
+          "Link and apply on next run",
+          "Link only",
+        ],
+      },
+    ])("offers $kind Render's choices", async ({ fields, face, items }) => {
+      Object.assign(serviceKind, fields);
+      oneGroup();
+      const user = userEvent.setup();
+      render(<EnvGroupsPanel serviceId="web" />);
+
+      expect(
+        screen.getByRole("button", { name: `${face}: shared` }),
+      ).toBeInTheDocument();
+      expect(await menuItems(user)).toEqual(items);
+    });
+
+    it("gives a suspended service one plain Link, which links only", async () => {
+      serviceKind.suspended = true;
+      serviceKind.autoDeploy = true;
+      oneGroup();
+      const user = userEvent.setup();
+      render(<EnvGroupsPanel serviceId="web" />);
+
+      expect(
+        screen.queryByRole("button", { name: "More ways to link shared" }),
+      ).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Link: shared" }));
+      expect(mockLinkGroup).toHaveBeenCalledWith(
+        "eg1",
+        "web",
+        expect.objectContaining({ deployMode: "NO_DEPLOY" }),
+      );
+    });
+  });
+
+  // Render's Unlink asks first, with the unlink's choices beside Cancel.
+  it("asks before unlinking and unlinks with the chosen mode", async () => {
+    serviceKind.autoDeploy = true;
+    mockUseEnvGroups.mockReturnValue(
+      groupsResult([
+        {
+          id: "eg1",
+          name: "shared",
+          ownerId: "tea-1",
+          environmentId: null,
+          createdAt: null,
+          updatedAt: null,
+          revision: null,
+          availability: null,
+          serviceLinks: ["web"],
+          envVarKeys: [],
+          secretFileNames: [],
+        },
+      ]),
+    );
+    const user = userEvent.setup();
+    render(<EnvGroupsPanel serviceId="web" />);
+
+    await user.click(screen.getByRole("button", { name: "Unlink shared" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("Unlink Environment Group");
+    expect(dialog).toHaveTextContent("Are you sure you want to unlink shared?");
+    expect(mockUnlinkGroup).not.toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole("button", { name: "More ways to unlink shared" }),
+    );
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual([
+      "Unlink, rebuild, and deploy",
+      "Unlink and deploy",
+      "Unlink only",
+    ]);
+    await user.click(screen.getByRole("menuitem", { name: "Unlink only" }));
+    expect(mockUnlinkGroup).toHaveBeenCalledWith("eg1", "web", {
+      deployMode: "NO_DEPLOY",
+      groupName: "shared",
+      target: "service",
+      triggers: null,
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("creates a group after validating the name", async () => {
@@ -713,7 +896,11 @@ describe("EnvGroupsPanel authoritative service environment (w4/220)", () => {
     const link = screen.getAllByRole("button", { name: /^Link / })[0];
     expect(link).toBeEnabled();
     await user.click(link);
-    expect(mockLinkGroup).toHaveBeenCalledWith("evg-staging", "web");
+    expect(mockLinkGroup).toHaveBeenCalledWith(
+      "evg-staging",
+      "web",
+      expect.objectContaining({ groupName: "evg-staging" }),
+    );
 
     await user.click(screen.getByRole("button", { name: /Create group/ }));
     expect(screen.getByRole("combobox")).toHaveTextContent("staging");
@@ -781,7 +968,16 @@ describe("EnvGroupsPanel authoritative service environment (w4/220)", () => {
     expect(screen.queryByRole("button", { name: /^Link / })).toBeNull();
     // The linked row and its Unlink stay available during the gate.
     await user.click(screen.getByRole("button", { name: /Unlink/ }));
-    expect(mockUnlinkGroup).toHaveBeenCalledWith("evg-linked", "web");
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /: evg-linked$/,
+      }),
+    );
+    expect(mockUnlinkGroup).toHaveBeenCalledWith(
+      "evg-linked",
+      "web",
+      expect.objectContaining({ groupName: "evg-linked" }),
+    );
 
     await user.click(screen.getByRole("button", { name: /Create group/ }));
     expect(

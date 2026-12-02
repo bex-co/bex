@@ -385,13 +385,16 @@ func (s *Service) rollLink(ctx context.Context, gid, serviceID string, saveMode 
 	if a.Spec.Suspended {
 		return true, nil
 	}
+	// Render: "If you make changes to an environment group (including
+	// deleting it), Render kicks off a new deploy for every linked service
+	// that has autodeploys enabled". That holds for "Save, rebuild, and
+	// deploy" too: a service whose owner turned Auto-Deploy off takes the
+	// group's values at its next deploy (w4/m740).
+	if autoDeployGated(a) {
+		return true, nil
+	}
 	if saveMode == SaveModeRebuild {
-		// An explicit rebuild is the caller's deliberate choice, not the
-		// implicit fan-out Render gates on Auto-Deploy, so it is ungated.
-		if s.RebuildService == nil {
-			return false, core.ErrDeploysUnavailable
-		}
-		return false, s.RebuildService(ctx, serviceID)
+		return false, s.rebuildLinked(ctx, a)
 	}
 	return s.rollOne(ctx, a, s.now(), trigger)
 }

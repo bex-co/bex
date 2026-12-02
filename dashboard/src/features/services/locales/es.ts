@@ -1331,15 +1331,95 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Env-groups button: detach this group from the current service",
   },
-  "services.envGroupLinkAria": {
-    message: "Vincular {name}",
-    description:
-      "Accessible name of an env-group row's Link button on the service Environment tab, naming the group (w4/537)",
-  },
   "services.envGroupUnlinkAria": {
     message: "Desvincular {name}",
     description:
       "Accessible name of an env-group row's Unlink button on the service Environment tab, naming the group (w4/537)",
+  },
+  "services.envGroupLinkChoiceAria": {
+    message: "{choice}: {name}",
+    description:
+      "Accessible name of the Link control's face and of a suspended service's plain Link/Unlink button: the choice it shows, then the group it acts on (w4/m740, w4/537)",
+  },
+  "services.envGroupLinkOptionsAria": {
+    message: "Más formas de vincular {name}",
+    description:
+      "Accessible name of the chevron that opens the Link control's other choices (w4/m740)",
+  },
+  "services.envGroupUnlinkOptionsAria": {
+    message: "Más formas de desvincular {name}",
+    description:
+      "Accessible name of the chevron that opens the Unlink dialog's other choices (w4/m740)",
+  },
+  "services.envGroupUnlinkConfirmTitle": {
+    message: "Desvincular grupo de entorno",
+    description:
+      'Title of the dialog an Unlink opens first, Render\'s "Unlink Environment Group" (w4/m740)',
+  },
+  "services.envGroupUnlinkConfirmBody": {
+    message: "¿Seguro que quieres desvincular {name}?",
+    description:
+      "Body of the Unlink dialog, Render's; {name} is the group, shown bold (w4/m740)",
+  },
+  "services.linkChoiceRebuildDeploy": {
+    message: "Vincular, recompilar y desplegar",
+    description:
+      "Link control choice, Render's: links (or unlinks) the group, rebuilds the service and deploys it (w4/m740)",
+  },
+  "services.linkChoiceDeploy": {
+    message: "Vincular y desplegar",
+    description:
+      "Link control choice, Render's: links (or unlinks) the group and deploys the build the service serves (a static site rebuilds) (w4/m740)",
+  },
+  "services.linkChoiceRebuild": {
+    message: "Vincular y recompilar",
+    description:
+      "Link control choice, Render's: a build source's choice: links (or unlinks) the group and builds the source (w4/m740)",
+  },
+  "services.linkChoiceRebuildApply": {
+    message: "Vincular, recompilar y aplicar en la próxima ejecución",
+    description:
+      "Link control choice, Render's: a cron job's choice: links (or unlinks) the group, rebuilds, and the next run uses it (w4/m740)",
+  },
+  "services.linkChoiceApply": {
+    message: "Vincular y aplicar en la próxima ejecución",
+    description:
+      "Link control choice, Render's: a cron job's choice: links (or unlinks) the group and the next run uses it (w4/m740)",
+  },
+  "services.linkChoiceOnly": {
+    message: "Solo vincular",
+    description:
+      "Link control choice, Render's: links (or unlinks) the group with no deploy; the service takes it at its next deploy (w4/m740)",
+  },
+  "services.unlinkChoiceRebuildDeploy": {
+    message: "Desvincular, recompilar y desplegar",
+    description:
+      "Unlink dialog choice, Render's: links (or unlinks) the group, rebuilds the service and deploys it (w4/m740)",
+  },
+  "services.unlinkChoiceDeploy": {
+    message: "Desvincular y desplegar",
+    description:
+      "Unlink dialog choice, Render's: links (or unlinks) the group and deploys the build the service serves (a static site rebuilds) (w4/m740)",
+  },
+  "services.unlinkChoiceRebuild": {
+    message: "Desvincular y recompilar",
+    description:
+      "Unlink dialog choice, Render's: a build source's choice: links (or unlinks) the group and builds the source (w4/m740)",
+  },
+  "services.unlinkChoiceRebuildApply": {
+    message: "Desvincular, recompilar y aplicar en la próxima ejecución",
+    description:
+      "Unlink dialog choice, Render's: a cron job's choice: links (or unlinks) the group, rebuilds, and the next run uses it (w4/m740)",
+  },
+  "services.unlinkChoiceApply": {
+    message: "Desvincular y aplicar en la próxima ejecución",
+    description:
+      "Unlink dialog choice, Render's: a cron job's choice: links (or unlinks) the group and the next run uses it (w4/m740)",
+  },
+  "services.unlinkChoiceOnly": {
+    message: "Solo desvincular",
+    description:
+      "Unlink dialog choice, Render's: links (or unlinks) the group with no deploy; the service takes it at its next deploy (w4/m740)",
   },
   "services.envGroupDelete": {
     message: "Eliminar",

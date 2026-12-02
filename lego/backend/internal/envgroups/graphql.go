@@ -237,14 +237,28 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 // GraphQLMutation returns the env-group write mutations.
 func (s *Service) GraphQLMutation() graphql.Fields {
 	// A build source's bds- id links its build-time groups through these
-	// serviceId verbs (ADR097); a carrier's links are always staged.
+	// serviceId verbs (ADR097); a carrier's links are staged unless the
+	// caller asks to rebuild it.
 	return gqlutil.ScopeArg(s.graphQLMutation(), "serviceId", s.ScopeBuildSourceID)
 }
 
+// deployModeGQLEnum is Render's DeployMode, which its dashboard sends on
+// addEnvGroupToServiceV2 and removeEnvGroupFromServiceV2 (w4/m740).
+var deployModeGQLEnum = func() *graphql.Enum {
+	values := graphql.EnumValueConfigMap{}
+	for _, mode := range DeployModes {
+		values[mode] = &graphql.EnumValueConfig{Value: mode}
+	}
+	return graphql.NewEnum(graphql.EnumConfig{Name: "DeployMode", Values: values})
+}()
+
 func (s *Service) graphQLMutation() graphql.Fields {
-	idService := graphql.FieldConfigArgument{
-		"id":        gqlutil.ReqArg(graphql.String),
-		"serviceId": gqlutil.ReqArg(graphql.String),
+	// linkArgs are a link's and an unlink's: the group, the service and the
+	// optional deployMode (omitted, Render's default).
+	linkArgs := graphql.FieldConfigArgument{
+		"id":         gqlutil.ReqArg(graphql.String),
+		"serviceId":  gqlutil.ReqArg(graphql.String),
+		"deployMode": gqlutil.Arg(deployModeGQLEnum),
 	}
 	return graphql.Fields{
 		"createEnvGroup": &graphql.Field{
@@ -381,17 +395,17 @@ func (s *Service) graphQLMutation() graphql.Fields {
 		},
 		"linkEnvGroup": &graphql.Field{
 			Type: graphql.Boolean,
-			Args: idService,
+			Args: linkArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				err := s.LinkService(p.Context, p.Args["id"].(string), p.Args["serviceId"].(string))
+				err := s.LinkService(p.Context, p.Args["id"].(string), p.Args["serviceId"].(string), DeployMode(gqlutil.Str(p.Args, "deployMode")))
 				return err == nil, err
 			},
 		},
 		"unlinkEnvGroup": &graphql.Field{
 			Type: graphql.Boolean,
-			Args: idService,
+			Args: linkArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				err := s.UnlinkService(p.Context, p.Args["id"].(string), p.Args["serviceId"].(string))
+				err := s.UnlinkService(p.Context, p.Args["id"].(string), p.Args["serviceId"].(string), DeployMode(gqlutil.Str(p.Args, "deployMode")))
 				return err == nil, err
 			},
 		},

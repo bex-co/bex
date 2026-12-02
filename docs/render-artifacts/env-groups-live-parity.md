@@ -70,3 +70,55 @@ REST JSON and GraphQL `EnvGroup.availability` expose `busy` / `repair_required`.
 The acceptance runner deleted each source/clone group, both synthetic services and their App projections, both Environments, the Project, Workspace, Ory identity, and generated tenant namespaces in a `finally` path. A post-run cluster check found no `tea-da1*` namespace. The test-only OpenBao Helm release and `secrets` namespace were removed, its short-lived JWT/config files were deleted, and `bex-controller-manager` was restored and verified at `1/1` Ready. No screenshots or browser profile were retained because the matrix and network assertions are sufficient and carry less secret-handling risk.
 
 The CAPD recovery performed during the pass replaced unhealthy worker Machines; any local-path volumes formerly tied to those disposable workers are not production evidence and were not treated as durable state.
+
+## Link, unlink and delete (read 2026-12-01, w4/m740)
+
+Read from Render's public dashboard bundle on 2026-12-01 without signing in (`https://dashboard.render.com/assets/<chunk>`). Chunk hashes change with every Render deploy; the names before the hash do not.
+
+| chunk | sha256 | what it holds |
+| --- | --- | --- |
+| `index-cUtRrPdm.js` | `ce0b1c4ed64b8bc9e67cdda36386bd3e19d792f088f15c68a782aa8ee0454259` | the Link control (`wpe`, `Epe`) and the Unlink dialog (`Ope`) |
+| `VariablesActionButtons-YFeL-feZ.js` | `f26135460cf8388b46c1256684517d2f4628751be966486c893d80f8c4a81704` | the choice builder `xt`, its relabeling `At`/`jt`, the default `St`, the mode map `Dt`, the toast verb `bt`, the split button `Mt` |
+| `envgroup-Cad5OroS.js` | `988d2a3c8945c12c4db7f27f4d9e4cee57eee7352ac123155c817fe89cd3769b` | the `addEnvGroupToServiceV2` and `removeEnvGroupFromServiceV2` mutations |
+| `EditableEnvGroup-D6WQZnOj.js` | `5d8990d2f647c20c4b5cb0777bf07733a650f05246211ac8ff7d68cc479f658a` | the group delete dialog |
+| `evcommon-BwBiWP9Y.js` | `b3e0bc24b370f174a31c03bd69068a29dd8316e0ff2c7a5c3ba692385f030047` | the kind noun the toasts use |
+| `envs-BxsWq9h_.js` | `2bbca4b2299e51745232e0578b062b438dbfeff6c57400324daff96dbc5b6c98` | the static (`p`) and image (`v`) runtime tests `xt` reads |
+
+### The choices (`xt`, relabeled by `At`)
+
+`xt({service, allowDeployOnSave})` builds the save button's choices; the Link control calls `At({service, allowDeployOnSave, verb: "Link"})` and the Unlink dialog `At({…, verb: "Unlink"})`, which replace the leading `Save` of each label with the verb (`jt`). `allowDeployOnSave` is `!(state === "Suspended")` (`Ot`).
+
+| kind | choices (id: label) |
+| --- | --- |
+| suspended service | none: one plain `Link` / `Unlink` button |
+| build source (`ArtifactSource`) | `deploy`: Link and rebuild · `no-deploy`: Link only |
+| static site (`env` static) | `deploy`: Link and deploy · `no-deploy`: Link only |
+| cron job | `deploy`: Link, rebuild, and apply on next run (only when buildable) · `deploy-no-build`: Link and apply on next run · `no-deploy`: Link only |
+| any other service | `deploy`: Link, rebuild, and deploy (only when buildable) · `deploy-no-build`: Link and deploy · `no-deploy`: Link only |
+
+Buildable is not image-backed (`env` image) and no `artifactSourceID`. A workflow's "Link, rebuild, and register" is left out: `.pm/DO_NOT_DO.md` rules workflows out.
+
+### The default and the mode
+
+`St`: `autoDeploy ? choices[0].id : "no-deploy"`, with `autoDeploy: "autoDeploy" in service && service.autoDeploy === true`; a build source's fragment has no `autoDeploy`, so it starts on Link only, as a suspended service (no choices) does. `Dt` maps `deploy` → `BUILD_AND_DEPLOY`, `deploy-no-build` → `DEPLOY_ONLY`, `no-deploy` → `NO_DEPLOY`, sent as `deployMode` on `addEnvGroupToServiceV2` / `removeEnvGroupFromServiceV2` (and the `…ArtifactSourceV2` pair). The split button (`Mt`) runs the selected choice from its face and any other at once from its menu.
+
+### The Unlink dialog and the toasts
+
+Unlink is a `critical-ghost` button that opens a modal: title `Unlink Environment Group`, body `Are you sure you want to unlink <strong>name</strong>?`, footer `Cancel` and the critical split button. After a link: `Linked <name> to this <kind>.` then `Triggering a <deploy|build>.` when the chosen label says deploy or build (`bt`); after an unlink `Unlinked <name> from this <kind>.`. The kind is the service type lowercased (`web service`, `cron job`, …) or `build source`. A deploy the server refuses after the link: `We weren't able to trigger a <deploy|build>. <reason>`.
+
+### The delete dialog
+
+`This action cannot be undone.` then, only when the group has linked services, `Deleting this group will result in all linked services losing access to this group. This will also trigger a deploy for linked services, if auto-deploy is enabled for those services.`, then `Are you sure you want to delete this environment group?`. Render's docs say the same ("Render kicks off a new deploy for every linked service that has autodeploys enabled", render.com/docs/configure-environment-variables, read 2026-12-01).
+
+### Unverified
+
+- What Render's REST link and unlink deploy: `POST`/`DELETE /env-groups/{envGroupId}/services/{serviceId}` take no body and no mode in the public OpenAPI (`render-public-api-1.json`, fetched 2026-12-01), and the docs say nothing. bex applies the dashboard's default there.
+- What `autoDeploy` Render stores for an image-backed service, which decides its dashboard default. bex treats an image-backed service as Auto-Deploy on (its `false` is a default for want of a branch), so it starts on `Link and deploy`.
+- A group's "Save, rebuild, and deploy" on an Auto-Deploy-off service rests on the docs' sentence above, not on an observed Render save.
+
+### What bex does (w4/m740)
+
+- REST, GraphQL `linkEnvGroup`/`unlinkEnvGroup(deployMode: DeployMode)` and MCP `link_env_group`/`unlink_env_group` (`deployMode`) apply the mode; REST and an omitted mode take the dashboard's default for the service. `NO_DEPLOY` stages the change for the next deploy, `DEPLOY_ONLY` rolls the served build, `BUILD_AND_DEPLOY` stages it and starts a rebuild (a build of a build source) whose release carries it. A create with `serviceIds` links each service in its default mode.
+- The service Environment page and the build source's Environment tab show the split button with Render's choices and default, and Unlink asks first with the same choices. The toasts say "service" for every kind of service, where Render names the type.
+- A group's "Save, rebuild, and deploy" no longer rebuilds an Auto-Deploy-off service; it is listed in `pendingServiceIds`.
+- The delete dialog carries Render's text, the linked-services sentence only when the group has links.

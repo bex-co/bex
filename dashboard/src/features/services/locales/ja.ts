@@ -1329,15 +1329,95 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Env-groups button: detach this group from the current service",
   },
-  "services.envGroupLinkAria": {
-    message: "{name} をリンク",
-    description:
-      "Accessible name of an env-group row's Link button on the service Environment tab, naming the group (w4/537)",
-  },
   "services.envGroupUnlinkAria": {
     message: "{name} のリンクを解除",
     description:
       "Accessible name of an env-group row's Unlink button on the service Environment tab, naming the group (w4/537)",
+  },
+  "services.envGroupLinkChoiceAria": {
+    message: "{choice}：{name}",
+    description:
+      "Accessible name of the Link control's face and of a suspended service's plain Link/Unlink button: the choice it shows, then the group it acts on (w4/m740, w4/537)",
+  },
+  "services.envGroupLinkOptionsAria": {
+    message: "{name} をリンクするその他の方法",
+    description:
+      "Accessible name of the chevron that opens the Link control's other choices (w4/m740)",
+  },
+  "services.envGroupUnlinkOptionsAria": {
+    message: "{name} のリンクを解除するその他の方法",
+    description:
+      "Accessible name of the chevron that opens the Unlink dialog's other choices (w4/m740)",
+  },
+  "services.envGroupUnlinkConfirmTitle": {
+    message: "環境グループのリンク解除",
+    description:
+      'Title of the dialog an Unlink opens first, Render\'s "Unlink Environment Group" (w4/m740)',
+  },
+  "services.envGroupUnlinkConfirmBody": {
+    message: "{name} のリンクを解除してもよろしいですか？",
+    description:
+      "Body of the Unlink dialog, Render's; {name} is the group, shown bold (w4/m740)",
+  },
+  "services.linkChoiceRebuildDeploy": {
+    message: "リンク、再ビルド、デプロイ",
+    description:
+      "Link control choice, Render's: links (or unlinks) the group, rebuilds the service and deploys it (w4/m740)",
+  },
+  "services.linkChoiceDeploy": {
+    message: "リンクしてデプロイ",
+    description:
+      "Link control choice, Render's: links (or unlinks) the group and deploys the build the service serves (a static site rebuilds) (w4/m740)",
+  },
+  "services.linkChoiceRebuild": {
+    message: "リンクして再ビルド",
+    description:
+      "Link control choice, Render's: a build source's choice: links (or unlinks) the group and builds the source (w4/m740)",
+  },
+  "services.linkChoiceRebuildApply": {
+    message: "リンク、再ビルドして次回の実行で適用",
+    description:
+      "Link control choice, Render's: a cron job's choice: links (or unlinks) the group, rebuilds, and the next run uses it (w4/m740)",
+  },
+  "services.linkChoiceApply": {
+    message: "リンクして次回の実行で適用",
+    description:
+      "Link control choice, Render's: a cron job's choice: links (or unlinks) the group and the next run uses it (w4/m740)",
+  },
+  "services.linkChoiceOnly": {
+    message: "リンクのみ",
+    description:
+      "Link control choice, Render's: links (or unlinks) the group with no deploy; the service takes it at its next deploy (w4/m740)",
+  },
+  "services.unlinkChoiceRebuildDeploy": {
+    message: "リンク解除、再ビルド、デプロイ",
+    description:
+      "Unlink dialog choice, Render's: links (or unlinks) the group, rebuilds the service and deploys it (w4/m740)",
+  },
+  "services.unlinkChoiceDeploy": {
+    message: "リンク解除してデプロイ",
+    description:
+      "Unlink dialog choice, Render's: links (or unlinks) the group and deploys the build the service serves (a static site rebuilds) (w4/m740)",
+  },
+  "services.unlinkChoiceRebuild": {
+    message: "リンク解除して再ビルド",
+    description:
+      "Unlink dialog choice, Render's: a build source's choice: links (or unlinks) the group and builds the source (w4/m740)",
+  },
+  "services.unlinkChoiceRebuildApply": {
+    message: "リンク解除、再ビルドして次回の実行で適用",
+    description:
+      "Unlink dialog choice, Render's: a cron job's choice: links (or unlinks) the group, rebuilds, and the next run uses it (w4/m740)",
+  },
+  "services.unlinkChoiceApply": {
+    message: "リンク解除して次回の実行で適用",
+    description:
+      "Unlink dialog choice, Render's: a cron job's choice: links (or unlinks) the group and the next run uses it (w4/m740)",
+  },
+  "services.unlinkChoiceOnly": {
+    message: "リンク解除のみ",
+    description:
+      "Unlink dialog choice, Render's: links (or unlinks) the group with no deploy; the service takes it at its next deploy (w4/m740)",
   },
   "services.envGroupDelete": {
     message: "削除",

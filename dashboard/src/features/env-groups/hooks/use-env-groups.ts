@@ -40,6 +40,11 @@ import type {
   EnvGroupView,
 } from "@/features/env-groups/types";
 import type { EnvVarKey, SecretFileName } from "@/features/services/types";
+import { DeployMode } from "@/graphql/schema-types";
+import type {
+  DeployChoice,
+  DeployChoiceTarget,
+} from "@/features/services/lib/deploy-choices";
 import type { EnvironmentPatchInput } from "@/features/services/lib/environment-draft";
 
 type RawGroup = NonNullable<EnvGroupQuery["envGroup"]>;
@@ -174,12 +179,44 @@ async function bestEffortRefetch(refetch: Refetch | undefined) {
   }
 }
 
+/**
+ * The Link control's or Unlink dialog's choice (w4/m740): the DeployMode it
+ * sends, and what Render's toast then says ("Linked shared to this service.
+ * Triggering a deploy.").
+ */
+export interface LinkChoice {
+  deployMode: DeployMode;
+  groupName: string;
+  target: DeployChoiceTarget["kind"];
+  triggers: DeployChoice["triggers"];
+}
+
+const CHANGED_TITLE = {
+  true: {
+    service: "envGroups.linkedToService",
+    buildSource: "envGroups.linkedToBuildSource",
+  },
+  false: {
+    service: "envGroups.unlinkedFromService",
+    buildSource: "envGroups.unlinkedFromBuildSource",
+  },
+} as const;
+
 export interface UseEnvGroupMutationsResult {
   createGroup: (input: CreateEnvGroupInput) => Promise<string | null>;
   renameGroup: (id: string, name: string) => Promise<boolean>;
   deleteGroup: (id: string) => Promise<boolean>;
-  linkGroup: (id: string, serviceId: string) => Promise<boolean>;
-  unlinkGroup: (id: string, serviceId: string) => Promise<boolean>;
+  /** With no choice, bex-api applies Render's default mode. */
+  linkGroup: (
+    id: string,
+    serviceId: string,
+    choice?: LinkChoice,
+  ) => Promise<boolean>;
+  unlinkGroup: (
+    id: string,
+    serviceId: string,
+    choice?: LinkChoice,
+  ) => Promise<boolean>;
   moveGroup: (id: string, environmentId: string | null) => Promise<boolean>;
   cloneGroup: (
     id: string,
@@ -306,44 +343,78 @@ export function useEnvGroupMutations(
     [client, deleteEnvGroup, refetch, t],
   );
 
-  const linkGroup = useCallback(
-    async (id: string, serviceId: string) => {
+  // One body for a link and an unlink. With a choice, Render's toast: what was
+  // linked or unlinked, then what the choice starts. With none, the group
+  // page's toast states bex-api's default rule.
+  const changeLink = useCallback(
+    async (
+      linked: boolean,
+      id: string,
+      serviceId: string,
+      choice?: LinkChoice,
+    ) => {
       setBusy(true);
       try {
-        await linkEnvGroup({ variables: { id, serviceId } });
+        const variables = { id, serviceId, deployMode: choice?.deployMode };
+        await (linked ? linkEnvGroup : unlinkEnvGroup)({ variables });
         await bestEffortRefetch(refetch);
-        toast.success(t("envGroups.linkSuccess"), {
-          description: t("envGroups.linkChangeNote"),
-        });
+        if (!choice) {
+          toast.success(
+            t(linked ? "envGroups.linkSuccess" : "envGroups.unlinkSuccess"),
+            {
+              description: t(
+                linked
+                  ? "envGroups.linkChangeNote"
+                  : "envGroups.unlinkChangeNote",
+              ),
+            },
+          );
+        } else {
+          toast.success(
+            t(CHANGED_TITLE[`${linked}`][choice.target], {
+              name: choice.groupName,
+            }),
+            {
+              description: choice.triggers
+                ? t(
+                    choice.triggers === "build"
+                      ? "envGroups.triggeringBuild"
+                      : "envGroups.triggeringDeploy",
+                  )
+                : undefined,
+            },
+          );
+        }
         return true;
       } catch (err) {
-        toast.error(adminOnlyErrorMessage(err, t("envGroups.linkError"), t));
+        toast.error(
+          adminOnlyErrorMessage(
+            err,
+            t(linked ? "envGroups.linkError" : "envGroups.unlinkError"),
+            t,
+          ),
+        );
+        // bex-api writes the link before it rebuilds, so a refused rebuild
+        // (asked for, or bex-api's default) leaves it written: read again.
+        if (!choice || choice.deployMode === DeployMode.BuildAndDeploy) {
+          await bestEffortRefetch(refetch);
+        }
         return false;
       } finally {
         setBusy(false);
       }
     },
-    [linkEnvGroup, refetch, t],
+    [linkEnvGroup, refetch, t, unlinkEnvGroup],
   );
-
+  const linkGroup = useCallback(
+    (id: string, serviceId: string, choice?: LinkChoice) =>
+      changeLink(true, id, serviceId, choice),
+    [changeLink],
+  );
   const unlinkGroup = useCallback(
-    async (id: string, serviceId: string) => {
-      setBusy(true);
-      try {
-        await unlinkEnvGroup({ variables: { id, serviceId } });
-        await bestEffortRefetch(refetch);
-        toast.success(t("envGroups.unlinkSuccess"), {
-          description: t("envGroups.unlinkChangeNote"),
-        });
-        return true;
-      } catch (err) {
-        toast.error(adminOnlyErrorMessage(err, t("envGroups.unlinkError"), t));
-        return false;
-      } finally {
-        setBusy(false);
-      }
-    },
-    [refetch, t, unlinkEnvGroup],
+    (id: string, serviceId: string, choice?: LinkChoice) =>
+      changeLink(false, id, serviceId, choice),
+    [changeLink],
   );
 
   const moveGroup = useCallback(

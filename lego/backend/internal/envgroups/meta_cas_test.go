@@ -158,7 +158,7 @@ func TestConcurrentLinksPreserveBothMemberships(t *testing.T) {
 		serviceID := targets[i]
 		go func() {
 			<-start
-			errs <- svc.LinkService(ctx, group.ID, serviceID)
+			errs <- svc.LinkService(ctx, group.ID, serviceID, "")
 		}()
 	}
 	close(start)
@@ -220,7 +220,7 @@ func TestPruneStaleLinksPreservesConcurrentLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	linker := newService(kv, web, worker)
-	if err := linker.LinkService(ctx, group.ID, "worker"); err != nil {
+	if err := linker.LinkService(ctx, group.ID, "worker", ""); err != nil {
 		t.Fatalf("concurrent link: %v", err)
 	}
 	close(proceed)

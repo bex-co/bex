@@ -340,8 +340,14 @@ const enEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.deleteDescription": {
     message:
-      "This action cannot be undone. Are you sure you want to delete this environment group? It will be unlinked from every service.",
+      "This action cannot be undone. Are you sure you want to delete this environment group?",
     description: "Delete env-group dialog warning (Render-style copy)",
+  },
+  "envGroups.deleteDescriptionLinked": {
+    message:
+      "This action cannot be undone. Deleting this group will result in all linked services losing access to this group. This will also trigger a deploy for linked services, if auto-deploy is enabled for those services. Are you sure you want to delete this environment group?",
+    description:
+      "Env-group delete dialog when the group has linked services: Render's text (w4/m740)",
   },
   "envGroups.deletePrompt": {
     message: "Type {phrase} below to confirm.",
@@ -401,7 +407,7 @@ const enEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.servicesDescription": {
     message:
-      "Linking a service deploys it now with the group's values, whatever its auto-deploy setting. Unlinking changes its configuration: a repo-backed service with auto-deploy off picks that up with its next deploy; every other service deploys it now.",
+      "Linking or unlinking a service changes its configuration: a repo-backed service with auto-deploy off picks that up with its next deploy; every other service deploys it now.",
     description: "Env-group linked-services card description",
   },
   "envGroups.selectService": {
@@ -482,7 +488,7 @@ const enEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.linkChangeNote": {
     message:
-      "The service deploys now with the group's values, whatever its auto-deploy setting.",
+      "The service's configuration changed. A repo-backed service with auto-deploy off picks it up with its next deploy; any other service deploys it now.",
     description: "Env-group link success toast detail",
   },
   "envGroups.unlinkChangeNote": {
@@ -529,6 +535,36 @@ const enEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.unlinkError": {
     message: "Couldn't unlink the service",
     description: "Env-group unlink error toast",
+  },
+  "envGroups.linkedToService": {
+    message: "Linked {name} to this service.",
+    description:
+      "Toast after a link from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.linkedToBuildSource": {
+    message: "Linked {name} to this build source.",
+    description:
+      "Toast after a link from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromService": {
+    message: "Unlinked {name} from this service.",
+    description:
+      "Toast after an unlink from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromBuildSource": {
+    message: "Unlinked {name} from this build source.",
+    description:
+      "Toast after an unlink from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.triggeringDeploy": {
+    message: "Triggering a deploy.",
+    description:
+      "Second line of a link or unlink toast when the choice deploys, Render's (w4/m740)",
+  },
+  "envGroups.triggeringBuild": {
+    message: "Triggering a build.",
+    description:
+      "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
   "envGroups.varSaveSuccess": {
     message: "Saved {key}",

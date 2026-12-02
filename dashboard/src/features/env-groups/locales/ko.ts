@@ -333,9 +333,14 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     description: "Delete env-group dialog title",
   },
   "envGroups.deleteDescription": {
-    message:
-      "이 작업은 되돌릴 수 없습니다. 이 환경 그룹을 삭제하시겠습니까? 모든 서비스에서 연결이 해제됩니다.",
+    message: "이 작업은 되돌릴 수 없습니다. 이 환경 그룹을 삭제하시겠습니까?",
     description: "Delete env-group dialog warning (Render-style copy)",
+  },
+  "envGroups.deleteDescriptionLinked": {
+    message:
+      "이 작업은 되돌릴 수 없습니다. 이 그룹을 삭제하면 연결된 모든 서비스가 이 그룹에 더 이상 접근할 수 없습니다. 자동 배포가 켜진 연결된 서비스에는 배포도 시작됩니다. 이 환경 그룹을 삭제하시겠습니까?",
+    description:
+      "Env-group delete dialog when the group has linked services: Render's text (w4/m740)",
   },
   "envGroups.deletePrompt": {
     message: "확인하려면 아래에 {phrase}을(를) 입력하세요.",
@@ -395,7 +400,7 @@ const koEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.servicesDescription": {
     message:
-      "연결하면 자동 배포 설정과 관계없이 서비스가 그룹의 값으로 지금 배포됩니다. 연결을 해제하면 서비스 구성이 변경됩니다. 자동 배포가 꺼진 저장소 기반 서비스는 다음 배포 때 변경 사항을 적용하고, 그 외 모든 서비스는 지금 배포됩니다.",
+      "연결하거나 연결을 해제하면 서비스 구성이 변경됩니다. 자동 배포가 꺼진 저장소 기반 서비스는 다음 배포 때 변경 사항을 적용하고, 그 외 모든 서비스는 지금 배포됩니다.",
     description: "Env-group linked-services card description",
   },
   "envGroups.selectService": {
@@ -476,7 +481,7 @@ const koEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.linkChangeNote": {
     message:
-      "자동 배포 설정과 관계없이 서비스가 그룹의 값으로 지금 배포됩니다.",
+      "서비스 구성이 변경되었습니다. 자동 배포가 꺼진 저장소 기반 서비스는 다음 배포 때 적용하고, 그 외 서비스는 지금 배포됩니다.",
     description: "Env-group link success toast detail",
   },
   "envGroups.unlinkChangeNote": {
@@ -523,6 +528,36 @@ const koEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.unlinkError": {
     message: "서비스 연결을 해제하지 못했습니다",
     description: "Env-group unlink error toast",
+  },
+  "envGroups.linkedToService": {
+    message: "{name}을(를) 이 서비스에 연결했습니다.",
+    description:
+      "Toast after a link from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.linkedToBuildSource": {
+    message: "{name}을(를) 이 빌드 소스에 연결했습니다.",
+    description:
+      "Toast after a link from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromService": {
+    message: "{name}을(를) 이 서비스에서 연결 해제했습니다.",
+    description:
+      "Toast after an unlink from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromBuildSource": {
+    message: "{name}을(를) 이 빌드 소스에서 연결 해제했습니다.",
+    description:
+      "Toast after an unlink from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.triggeringDeploy": {
+    message: "배포를 시작합니다.",
+    description:
+      "Second line of a link or unlink toast when the choice deploys, Render's (w4/m740)",
+  },
+  "envGroups.triggeringBuild": {
+    message: "빌드를 시작합니다.",
+    description:
+      "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
   "envGroups.varSaveSuccess": {
     message: "{key} 저장 완료",

@@ -338,8 +338,14 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.deleteDescription": {
     message:
-      "この操作は元に戻せません。この環境グループを削除してもよろしいですか？すべてのサービスからのリンクが解除されます。",
+      "この操作は元に戻せません。この環境グループを削除してもよろしいですか？",
     description: "Delete env-group dialog warning (Render-style copy)",
+  },
+  "envGroups.deleteDescriptionLinked": {
+    message:
+      "この操作は元に戻せません。このグループを削除すると、リンクされたすべてのサービスがこのグループにアクセスできなくなります。自動デプロイが有効なリンク済みサービスでは、デプロイも開始されます。この環境グループを削除してもよろしいですか？",
+    description:
+      "Env-group delete dialog when the group has linked services: Render's text (w4/m740)",
   },
   "envGroups.deletePrompt": {
     message: "確認のため、下に {phrase} と入力してください。",
@@ -401,7 +407,7 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.servicesDescription": {
     message:
-      "リンクすると、自動デプロイの設定にかかわらず、サービスはグループの値ですぐにデプロイされます。リンクを解除するとサービスの設定が変更されます。自動デプロイがオフのリポジトリ連携サービスには次回のデプロイで反映され、それ以外のサービスはすぐにデプロイされます。",
+      "リンクまたはリンク解除するとサービスの設定が変更されます。自動デプロイがオフのリポジトリ連携サービスには次回のデプロイで反映され、それ以外のサービスはすぐにデプロイされます。",
     description: "Env-group linked-services card description",
   },
   "envGroups.selectService": {
@@ -482,7 +488,7 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.linkChangeNote": {
     message:
-      "自動デプロイの設定にかかわらず、サービスはグループの値ですぐにデプロイされます。",
+      "サービスの設定が変更されました。自動デプロイがオフのリポジトリ連携サービスには次回のデプロイで反映され、それ以外のサービスはすぐにデプロイされます。",
     description: "Env-group link success toast detail",
   },
   "envGroups.unlinkChangeNote": {
@@ -529,6 +535,36 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.unlinkError": {
     message: "サービスのリンクを解除できませんでした",
     description: "Env-group unlink error toast",
+  },
+  "envGroups.linkedToService": {
+    message: "{name} をこのサービスにリンクしました。",
+    description:
+      "Toast after a link from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.linkedToBuildSource": {
+    message: "{name} をこのビルドソースにリンクしました。",
+    description:
+      "Toast after a link from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromService": {
+    message: "{name} とこのサービスのリンクを解除しました。",
+    description:
+      "Toast after an unlink from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromBuildSource": {
+    message: "{name} とこのビルドソースのリンクを解除しました。",
+    description:
+      "Toast after an unlink from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.triggeringDeploy": {
+    message: "デプロイを開始しています。",
+    description:
+      "Second line of a link or unlink toast when the choice deploys, Render's (w4/m740)",
+  },
+  "envGroups.triggeringBuild": {
+    message: "ビルドを開始しています。",
+    description:
+      "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
   "envGroups.varSaveSuccess": {
     message: "{key} を保存しました",

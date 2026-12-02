@@ -234,26 +234,28 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 
 	// Link / unlink a service to the group.
 	// Render answers a link with the updated envGroup (200), read back after
-	// the write commits (w8/063); unlink stays a bare 204.
+	// the write commits (w8/063); unlink stays a bare 204. Render's REST link
+	// and unlink take no body and no deployMode, so both apply its dashboard's
+	// default (ownerMode, w4/m740).
 	mux.HandleFunc("POST /v1/env-groups/{id}/services/{serviceId}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
-		if err := s.LinkService(r.Context(), r.PathValue("id"), r.PathValue("serviceId")); err != nil {
+		if err := s.LinkService(r.Context(), r.PathValue("id"), r.PathValue("serviceId"), ""); err != nil {
 			return nil, err
 		}
 		return s.committedRevealed(r.Context())(s.GetEnvGroup(r.Context(), r.PathValue("id")))
 	}))
 	mux.HandleFunc("DELETE /v1/env-groups/{id}/services/{serviceId}", core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
-		return s.UnlinkService(r.Context(), r.PathValue("id"), r.PathValue("serviceId"))
+		return s.UnlinkService(r.Context(), r.PathValue("id"), r.PathValue("serviceId"), "")
 	}))
 	// A build source's group links (Render's link-env-group-to-build-source,
-	// w2/m254 t004): the service link on the carrier, staged rather than
-	// rolled out (autoDeployGated), resolved through BuildSourceScope so the
-	// route never reaches a service.
+	// w2/m254 t004): the service link on the carrier, staged for its next
+	// build (ownerMode's default for a build source), resolved through
+	// BuildSourceScope so the route never reaches a service.
 	mux.HandleFunc("POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		ctx, err := s.BuildSourceScope(r.Context(), r.PathValue("buildSourceId"))
 		if err != nil {
 			return nil, err
 		}
-		if err := s.LinkService(ctx, r.PathValue("envGroupId"), r.PathValue("buildSourceId")); err != nil {
+		if err := s.LinkService(ctx, r.PathValue("envGroupId"), r.PathValue("buildSourceId"), ""); err != nil {
 			return nil, err
 		}
 		return s.committedRevealed(ctx)(s.GetEnvGroup(ctx, r.PathValue("envGroupId")))
@@ -263,6 +265,6 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if err != nil {
 			return err
 		}
-		return s.UnlinkService(ctx, r.PathValue("envGroupId"), r.PathValue("buildSourceId"))
+		return s.UnlinkService(ctx, r.PathValue("envGroupId"), r.PathValue("buildSourceId"), "")
 	}))
 }

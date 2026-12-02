@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { uncodedGraphQLError } from "@/test/mocks/apollo";
+import { DeployMode } from "@/graphql/schema-types";
 
 const mockUseQuery = vi.fn();
 const mockUseMutation = vi.fn();
@@ -325,9 +326,9 @@ describe("useEnvGroupMutations", () => {
     expect(toastError).toHaveBeenCalledWith("Couldn't create shared");
   });
 
-  // A link deploys the service whatever its auto-deploy setting, as on
-  // Render; an unlink keeps the auto-deploy-off hold (w32/m423).
-  it("links a service with the deploys-now link copy", async () => {
+  // With no choice (the group page), bex-api applies Render's default mode,
+  // and the toast states that rule for a link as for an unlink (w4/m740).
+  it("links and unlinks a service in the default mode with its rule", async () => {
     const mutate = vi.fn().mockResolvedValue({});
     mockUseMutation.mockImplementation(() => [mutate]);
 
@@ -337,37 +338,99 @@ describe("useEnvGroupMutations", () => {
     await act(async () => {
       await result.current.linkGroup("eg1", "web");
     });
-
     expect(mutate).toHaveBeenCalledWith({
-      variables: { id: "eg1", serviceId: "web" },
+      variables: { id: "eg1", serviceId: "web", deployMode: undefined },
     });
+    const rule =
+      "The service's configuration changed. A repo-backed service with auto-deploy off picks it up with its next deploy; any other service deploys it now.";
     expect(toastSuccess).toHaveBeenCalledWith(
       "Service linked",
-      expect.objectContaining({
-        description:
-          "The service deploys now with the group's values, whatever its auto-deploy setting.",
-      }),
+      expect.objectContaining({ description: rule }),
     );
-  });
 
-  it("unlinks a service with the auto-deploy-off hold", async () => {
-    const mutate = vi.fn().mockResolvedValue({});
-    mockUseMutation.mockImplementation(() => [mutate]);
-
-    const { result } = renderHook(() =>
-      useEnvGroupMutations(vi.fn().mockResolvedValue([])),
-    );
     await act(async () => {
       await result.current.unlinkGroup("eg1", "web");
     });
-
     expect(toastSuccess).toHaveBeenCalledWith(
       "Service unlinked",
-      expect.objectContaining({
-        description:
-          "The service's configuration changed. A repo-backed service with auto-deploy off picks it up with its next deploy; any other service deploys it now.",
-      }),
+      expect.objectContaining({ description: rule }),
     );
+  });
+
+  // The Link control and the Unlink dialog send their choice's DeployMode and
+  // toast as Render's: what was linked, then what the choice starts.
+  it("sends the chosen mode and toasts what it starts", async () => {
+    const mutate = vi.fn().mockResolvedValue({});
+    mockUseMutation.mockImplementation(() => [mutate]);
+    const { result } = renderHook(() =>
+      useEnvGroupMutations(vi.fn().mockResolvedValue([])),
+    );
+
+    await act(async () => {
+      await result.current.linkGroup("eg1", "web", {
+        deployMode: DeployMode.BuildAndDeploy,
+        groupName: "shared",
+        target: "service",
+        triggers: "deploy",
+      });
+    });
+    expect(mutate).toHaveBeenLastCalledWith({
+      variables: {
+        id: "eg1",
+        serviceId: "web",
+        deployMode: "BUILD_AND_DEPLOY",
+      },
+    });
+    expect(toastSuccess).toHaveBeenLastCalledWith(
+      "Linked shared to this service.",
+      { description: "Triggering a deploy." },
+    );
+
+    await act(async () => {
+      await result.current.linkGroup("eg1", "bds-1", {
+        deployMode: DeployMode.BuildAndDeploy,
+        groupName: "shared",
+        target: "buildSource",
+        triggers: "build",
+      });
+    });
+    expect(toastSuccess).toHaveBeenLastCalledWith(
+      "Linked shared to this build source.",
+      { description: "Triggering a build." },
+    );
+
+    await act(async () => {
+      await result.current.unlinkGroup("eg1", "web", {
+        deployMode: DeployMode.NoDeploy,
+        groupName: "shared",
+        target: "service",
+        triggers: null,
+      });
+    });
+    expect(mutate).toHaveBeenLastCalledWith({
+      variables: { id: "eg1", serviceId: "web", deployMode: "NO_DEPLOY" },
+    });
+    expect(toastSuccess).toHaveBeenLastCalledWith(
+      "Unlinked shared from this service.",
+      { description: undefined },
+    );
+  });
+
+  // bex-api links before it rebuilds, so a refused rebuild still left the
+  // link: the list is read again before the error is shown.
+  it("re-reads the groups when a link is refused", async () => {
+    const mutate = vi.fn().mockRejectedValue(new Error("billing refused"));
+    mockUseMutation.mockImplementation(() => [mutate]);
+    const refetch = vi.fn().mockResolvedValue([]);
+    const { result } = renderHook(() => useEnvGroupMutations(refetch));
+
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.linkGroup("eg1", "web");
+    });
+    expect(ok).toBe(false);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(toastError).toHaveBeenCalled();
   });
 
   it("evicts cached Environment memberships after moving a group", async () => {

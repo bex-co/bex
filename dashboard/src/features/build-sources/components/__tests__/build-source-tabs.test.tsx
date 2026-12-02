@@ -275,10 +275,9 @@ beforeEach(() => {
 describe("BuildSourceServicesTab (w2/m614/t005)", () => {
   it("lists linked services and gates Link existing service on canCreate", async () => {
     renderTab(<BuildSourceServicesTab />);
-    expect(await screen.findByRole("link", { name: "api-web" })).toHaveAttribute(
-      "href",
-      "/services/srv-linked",
-    );
+    expect(
+      await screen.findByRole("link", { name: "api-web" }),
+    ).toHaveAttribute("href", "/services/srv-linked");
     expect(screen.getByText("Auto-deploy on")).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: /Change source/i }),
@@ -349,23 +348,38 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     await user.click(screen.getByRole("button", { name: /Add variable/i }));
     const saveBtn = screen.getByRole("button", { name: /Save changes/i });
     expect(saveBtn).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Save and deploy/i })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Save and deploy/i }),
+    ).toBeNull();
     expect(
       screen.queryByRole("button", { name: /Save, rebuild, and deploy/i }),
     ).toBeNull();
 
-    // Link available workspace env group.
+    // Link available workspace env group: Render's build source choices are
+    // "Link and rebuild" and "Link only", preselecting "Link only" (w4/m740).
     await user.click(
-      screen.getByRole("button", { name: /Link extra-build/i }),
+      screen.getByRole("button", { name: "More ways to link extra-build" }),
     );
-    expect(envGroupLinkMock).toHaveBeenCalledWith("evg-ws-avail", "bds-git-1");
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Link and rebuild", "Link only"]);
+    await user.keyboard("{Escape}");
+    await user.click(
+      screen.getByRole("button", { name: "Link only: extra-build" }),
+    );
+    expect(envGroupLinkMock).toHaveBeenCalledWith("evg-ws-avail", "bds-git-1", {
+      deployMode: "NO_DEPLOY",
+      groupName: "extra-build",
+      target: "buildSource",
+      triggers: null,
+    });
   });
 
   it("gates environment group linking for viewers (canCreate: false)", async () => {
     capabilitiesState.canCreate = false;
     renderTab(<BuildSourceEnvironmentTab />);
     expect(
-      await screen.findByRole("button", { name: /Link extra-build/i }),
+      await screen.findByRole("button", { name: "Link only: extra-build" }),
     ).toBeDisabled();
     expect(
       screen.getByRole("button", { name: /Unlink shared-build/i }),
@@ -458,9 +472,7 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
         'A build source named "shared-api" already exists in this workspace.',
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Save changes" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 
   it("updates Docker image build sources without git fields", async () => {

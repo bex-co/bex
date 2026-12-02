@@ -102,7 +102,9 @@ func callVerbResult(cv reflect.Value, m reflect.Method, ctx context.Context, nam
 				}
 				return outs
 			}))
-		case at.Kind() == reflect.String:
+		case at == reflect.TypeFor[string]():
+			// A named string type (envgroups.DeployMode) is an option, not
+			// a resource: it stays zero, its default, below.
 			args = append(args, reflect.ValueOf(name))
 		default:
 			args = append(args, reflect.Zero(at))

@@ -349,8 +349,14 @@ const ptEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.deleteDescription": {
     message:
-      "Esta ação não pode ser desfeita. Tem certeza de que deseja excluir este grupo de ambiente? Ele será desvinculado de todos os serviços.",
+      "Esta ação não pode ser desfeita. Tem certeza de que deseja excluir este grupo de ambiente?",
     description: "Delete env-group dialog warning (Render-style copy)",
+  },
+  "envGroups.deleteDescriptionLinked": {
+    message:
+      "Esta ação não pode ser desfeita. Ao excluir este grupo, todos os serviços vinculados perdem o acesso a ele. Isso também inicia um deploy nos serviços vinculados que têm o deploy automático ativado. Tem certeza de que deseja excluir este grupo de ambiente?",
+    description:
+      "Env-group delete dialog when the group has linked services: Render's text (w4/m740)",
   },
   "envGroups.deletePrompt": {
     message: "Digite {phrase} abaixo para confirmar.",
@@ -413,7 +419,7 @@ const ptEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.servicesDescription": {
     message:
-      "Vincular um serviço faz o deploy dele agora com os valores do grupo, qualquer que seja sua configuração de deploy automático. Desvincular altera a configuração do serviço: um serviço baseado em repositório com deploy automático desativado aplica a mudança no próximo deploy; os demais serviços fazem o deploy agora.",
+      "Vincular ou desvincular um serviço altera a configuração dele: um serviço baseado em repositório com deploy automático desativado aplica a mudança no próximo deploy; os demais serviços fazem o deploy agora.",
     description: "Env-group linked-services card description",
   },
   "envGroups.selectService": {
@@ -494,7 +500,7 @@ const ptEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.linkChangeNote": {
     message:
-      "O serviço faz o deploy agora com os valores do grupo, qualquer que seja sua configuração de deploy automático.",
+      "A configuração do serviço mudou. Um serviço baseado em repositório com deploy automático desativado a aplica no próximo deploy; qualquer outro serviço faz o deploy agora.",
     description: "Env-group link success toast detail",
   },
   "envGroups.unlinkChangeNote": {
@@ -541,6 +547,36 @@ const ptEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.unlinkError": {
     message: "Não foi possível desvincular o serviço",
     description: "Env-group unlink error toast",
+  },
+  "envGroups.linkedToService": {
+    message: "{name} foi vinculado a este serviço.",
+    description:
+      "Toast after a link from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.linkedToBuildSource": {
+    message: "{name} foi vinculado a esta fonte de build.",
+    description:
+      "Toast after a link from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromService": {
+    message: "{name} foi desvinculado deste serviço.",
+    description:
+      "Toast after an unlink from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromBuildSource": {
+    message: "{name} foi desvinculado desta fonte de build.",
+    description:
+      "Toast after an unlink from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.triggeringDeploy": {
+    message: "Iniciando um deploy.",
+    description:
+      "Second line of a link or unlink toast when the choice deploys, Render's (w4/m740)",
+  },
+  "envGroups.triggeringBuild": {
+    message: "Iniciando um build.",
+    description:
+      "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
   "envGroups.varSaveSuccess": {
     message: "{key} salvo",

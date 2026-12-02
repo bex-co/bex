@@ -91,7 +91,7 @@ func TestEnvGroup_LinkingStoresTheServiceID(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ref := range []string{"web", webID} {
-		if err := svc.LinkService(ctx, g.ID, ref); err != nil {
+		if err := svc.LinkService(ctx, g.ID, ref, ""); err != nil {
 			t.Fatalf("LinkService(%s): %v", ref, err)
 		}
 	}
@@ -99,7 +99,7 @@ func TestEnvGroup_LinkingStoresTheServiceID(t *testing.T) {
 		t.Fatalf("links = %v, want web's id once", got.ServiceLinks)
 	}
 	// Unlinking by name removes the id entry.
-	if err := svc.UnlinkService(ctx, g.ID, "web"); err != nil {
+	if err := svc.UnlinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := svc.GetEnvGroup(ctx, g.ID); len(got.ServiceLinks) != 0 {
@@ -122,7 +122,7 @@ func TestWorkspacePurger_UnlinkAppLeavesNoGroupListingIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, service := range []string{"web", "api"} {
-			if err := svc.LinkService(ctx, g.ID, service); err != nil {
+			if err := svc.LinkService(ctx, g.ID, service, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -169,7 +169,7 @@ func TestEnvGroup_ALinkSurvivesARename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.LinkService(ctx, g.ID, "api"); err != nil {
+	if err := svc.LinkService(ctx, g.ID, "api", ""); err != nil {
 		t.Fatalf("LinkService by display name: %v", err)
 	}
 	var renamed appv1alpha1.App
@@ -205,7 +205,7 @@ func TestEnvGroup_PatchPrunesAListedServiceThatDoesNotMountTheGroup(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.LinkService(ctx, g.ID, "web"); err != nil {
+	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatal(err)
 	}
 	unmount(t, svc, "web")
@@ -238,7 +238,7 @@ func TestEnvGroup_DeleteDetachesOnlyServicesThatMountTheGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.LinkService(ctx, g.ID, "web"); err != nil {
+	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatal(err)
 	}
 	unmount(t, svc, "web")
@@ -277,7 +277,7 @@ func TestWorkspacePurger_UnlinkAppSkipsAnotherWorkspacesGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.LinkService(ctx, g.ID, "web"); err != nil {
+	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatal(err)
 	}
 	setLinks(t, store, g.ID, "web")

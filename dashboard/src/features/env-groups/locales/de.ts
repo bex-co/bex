@@ -347,8 +347,14 @@ const deEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.deleteDescription": {
     message:
-      "Diese Aktion kann nicht rückgängig gemacht werden. Möchtest du diese Umgebungsgruppe wirklich löschen? Sie wird von jedem Service getrennt.",
+      "Diese Aktion kann nicht rückgängig gemacht werden. Möchtest du diese Umgebungsgruppe wirklich löschen?",
     description: "Delete env-group dialog warning (Render-style copy)",
+  },
+  "envGroups.deleteDescriptionLinked": {
+    message:
+      "Diese Aktion kann nicht rückgängig gemacht werden. Wenn du diese Gruppe löschst, verlieren alle verknüpften Services den Zugriff darauf. Für verknüpfte Services mit aktivem Auto-Deploy wird außerdem ein Deploy gestartet. Möchtest du diese Umgebungsgruppe wirklich löschen?",
+    description:
+      "Env-group delete dialog when the group has linked services: Render's text (w4/m740)",
   },
   "envGroups.deletePrompt": {
     message: "Gib unten {phrase} ein, um zu bestätigen.",
@@ -411,7 +417,7 @@ const deEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.servicesDescription": {
     message:
-      "Das Verknüpfen deployt den Service sofort mit den Werten der Gruppe, unabhängig von seiner Auto-Deploy-Einstellung. Das Trennen ändert seine Konfiguration: Ein Repository-basierter Service mit deaktiviertem Auto-Deploy übernimmt das bei seinem nächsten Deployment; jeder andere Service deployt es sofort.",
+      "Das Verknüpfen oder Trennen ändert die Konfiguration des Services: Ein Repository-basierter Service mit deaktiviertem Auto-Deploy übernimmt das bei seinem nächsten Deployment; jeder andere Service deployt es sofort.",
     description: "Env-group linked-services card description",
   },
   "envGroups.selectService": {
@@ -492,7 +498,7 @@ const deEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.linkChangeNote": {
     message:
-      "Der Service wird jetzt mit den Werten der Gruppe deployt, unabhängig von seiner Auto-Deploy-Einstellung.",
+      "Die Konfiguration des Services hat sich geändert. Ein Repository-basierter Service mit deaktiviertem Auto-Deploy übernimmt sie bei seinem nächsten Deployment; jeder andere Service deployt sie sofort.",
     description: "Env-group link success toast detail",
   },
   "envGroups.unlinkChangeNote": {
@@ -539,6 +545,37 @@ const deEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.unlinkError": {
     message: "Der Service konnte nicht getrennt werden",
     description: "Env-group unlink error toast",
+  },
+  "envGroups.linkedToService": {
+    message: "{name} ist jetzt mit diesem Service verknüpft.",
+    description:
+      "Toast after a link from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.linkedToBuildSource": {
+    message: "{name} ist jetzt mit dieser Build-Quelle verknüpft.",
+    description:
+      "Toast after a link from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromService": {
+    message: "Die Verknüpfung von {name} mit diesem Service ist aufgehoben.",
+    description:
+      "Toast after an unlink from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromBuildSource": {
+    message:
+      "Die Verknüpfung von {name} mit dieser Build-Quelle ist aufgehoben.",
+    description:
+      "Toast after an unlink from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.triggeringDeploy": {
+    message: "Ein Deploy wird gestartet.",
+    description:
+      "Second line of a link or unlink toast when the choice deploys, Render's (w4/m740)",
+  },
+  "envGroups.triggeringBuild": {
+    message: "Ein Build wird gestartet.",
+    description:
+      "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
   "envGroups.varSaveSuccess": {
     message: "{key} gespeichert",

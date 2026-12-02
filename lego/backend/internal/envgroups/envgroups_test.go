@@ -458,7 +458,7 @@ func TestEnvGroup_RenamePreservesIdentityContentsAndLinks(t *testing.T) {
 
 	g, _ := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
 	_, _ = svc.SetEnvGroupVar(ctx, g.ID, "TOKEN", "secret")
-	_ = svc.LinkService(ctx, g.ID, "web")
+	_ = svc.LinkService(ctx, g.ID, "web", "")
 	before := getApp(t, svc.Client, "web").Spec.RestartedAt
 
 	renamed, err := svc.RenameEnvGroup(ctx, g.ID, "shared-production")
@@ -484,7 +484,7 @@ func TestEnvGroup_SetAndDeleteOneVarPreservesSiblings(t *testing.T) {
 	ctx := testCtx()
 	g, _ := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
 	_, _ = svc.SetEnvGroupVars(ctx, g.ID, []EnvVarView{{Key: "A", Value: "one"}, {Key: "B", Value: "two"}})
-	_ = svc.LinkService(ctx, g.ID, "web")
+	_ = svc.LinkService(ctx, g.ID, "web", "")
 
 	if _, err := svc.SetEnvGroupVar(ctx, g.ID, "A", "updated"); err != nil {
 		t.Fatalf("SetEnvGroupVar: %v", err)
@@ -822,7 +822,7 @@ func TestEnvGroup_LinkProjectsAndUnlink(t *testing.T) {
 	}
 
 	// Link to web: the App spec gains the group's env + files Secret refs and rolls.
-	if err := svc.LinkService(ctx, g.ID, "web"); err != nil {
+	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatalf("LinkService: %v", err)
 	}
 	web := getApp(t, svc.Client, "web")
@@ -841,7 +841,7 @@ func TestEnvGroup_LinkProjectsAndUnlink(t *testing.T) {
 	}
 
 	// Link is idempotent (no duplicate refs).
-	if err := svc.LinkService(ctx, g.ID, "web"); err != nil {
+	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatalf("re-link: %v", err)
 	}
 	web = getApp(t, svc.Client, "web")
@@ -860,7 +860,7 @@ func TestEnvGroup_LinkProjectsAndUnlink(t *testing.T) {
 	}
 
 	// Unlink drops the refs and rolls.
-	if err := svc.UnlinkService(ctx, g.ID, "web"); err != nil {
+	if err := svc.UnlinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatalf("UnlinkService: %v", err)
 	}
 	web = getApp(t, svc.Client, "web")
@@ -878,7 +878,7 @@ func TestEnvGroup_DeleteUnlinksAndCleansUp(t *testing.T) {
 	ctx := testCtx()
 
 	g, _ := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
-	if err := svc.LinkService(ctx, g.ID, "web"); err != nil {
+	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatalf("LinkService: %v", err)
 	}
 
@@ -1104,7 +1104,7 @@ func TestEnvGroup_LinkRefusesForeignWorkspaceGroupEvenForDualMember(t *testing.T
 	if err != nil {
 		t.Fatalf("create bravo group: %v", err)
 	}
-	if err := svc.LinkService(ctx, groupB.ID, "web"); !errors.Is(err, core.ErrForbidden) {
+	if err := svc.LinkService(ctx, groupB.ID, "web", ""); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("link tea-b's group into tea-a's service: want ErrForbidden, got %v", err)
 	}
 	if got, _ := svc.GetEnvGroup(ctx, groupB.ID); len(got.ServiceLinks) != 0 {
@@ -1115,7 +1115,7 @@ func TestEnvGroup_LinkRefusesForeignWorkspaceGroupEvenForDualMember(t *testing.T
 	if err != nil {
 		t.Fatalf("create alpha group: %v", err)
 	}
-	if err := svc.LinkService(ctx, groupA.ID, "web"); err != nil {
+	if err := svc.LinkService(ctx, groupA.ID, "web", ""); err != nil {
 		t.Errorf("link tea-a's own group into tea-a's service: %v", err)
 	}
 }
@@ -1138,7 +1138,7 @@ func TestEnvGroup_UnlinkRefusesForeignWorkspaceGroupEvenForDualMember(t *testing
 	row.ServiceLinks = []string{"web"} // a link keyed by the object name, in tea-b
 	svc.fakeGroups().Set(row)
 
-	if err := svc.UnlinkService(ctx, groupB.ID, "web"); !errors.Is(err, core.ErrForbidden) {
+	if err := svc.UnlinkService(ctx, groupB.ID, "web", ""); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("unlink tea-b's group via tea-a's same-named service = %v, want ErrForbidden", err)
 	}
 	got, err := svc.GetEnvGroup(ctx, groupB.ID)
@@ -1465,7 +1465,7 @@ func TestEnvGroup_UnlinkDropsALinkWhoseServiceWasDeleted(t *testing.T) {
 	svc := newService(newFakeStore(), apiApp("web", appID))
 	ctx := testCtx()
 	g, _ := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
-	if err := svc.LinkService(ctx, g.ID, "web"); err != nil {
+	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatalf("LinkService: %v", err)
 	}
 	if got, _ := svc.GetEnvGroup(ctx, g.ID); !slices.Equal(got.ServiceLinks, []string{appID}) {
@@ -1475,7 +1475,7 @@ func TestEnvGroup_UnlinkDropsALinkWhoseServiceWasDeleted(t *testing.T) {
 		t.Fatalf("delete service: %v", err)
 	}
 
-	if err := svc.UnlinkService(ctx, g.ID, appID); err != nil {
+	if err := svc.UnlinkService(ctx, g.ID, appID, ""); err != nil {
 		t.Fatalf("UnlinkService after the service was deleted = %v, want nil", err)
 	}
 	if got, _ := svc.GetEnvGroup(ctx, g.ID); len(got.ServiceLinks) != 0 {
@@ -1483,7 +1483,7 @@ func TestEnvGroup_UnlinkDropsALinkWhoseServiceWasDeleted(t *testing.T) {
 	}
 	// A service the group never linked still reports not found.
 	for _, never := range []string{id.New(id.Service), "never-linked"} {
-		if err := svc.UnlinkService(ctx, g.ID, never); !errors.Is(err, core.ErrNotFound) {
+		if err := svc.UnlinkService(ctx, g.ID, never, ""); !errors.Is(err, core.ErrNotFound) {
 			t.Fatalf("unlink of %q, never linked = %v, want ErrNotFound", never, err)
 		}
 	}
@@ -1496,7 +1496,7 @@ func TestEnvGroup_StaleUnlinkKeepsALinkWhoseServiceStillExists(t *testing.T) {
 	svc := newService(newFakeStore(), sampleApp("web"))
 	ctx := testCtx()
 	g, _ := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
-	if err := svc.LinkService(ctx, g.ID, "web"); err != nil {
+	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatalf("LinkService: %v", err)
 	}
 
@@ -1592,7 +1592,7 @@ func TestAGroupWriteJudgesARecreatedLinkedServiceAgain(t *testing.T) {
 	t.Run("a delete", func(t *testing.T) {
 		svc := newService(newFakeStore(), sampleApp("web"))
 		g, _ := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
-		if err := svc.LinkService(ctx, g.ID, "web"); err != nil {
+		if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 			t.Fatal(err)
 		}
 		recreateBeforeFirstAppPatch(t, svc, g.ID, true)
@@ -1606,7 +1606,7 @@ func TestAGroupWriteJudgesARecreatedLinkedServiceAgain(t *testing.T) {
 	t.Run("a save", func(t *testing.T) {
 		svc := newService(newFakeStore(), sampleApp("web"))
 		g, _ := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
-		if err := svc.LinkService(ctx, g.ID, "web"); err != nil {
+		if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 			t.Fatal(err)
 		}
 		g, _ = svc.GetEnvGroup(ctx, g.ID)
@@ -1625,7 +1625,7 @@ func TestAGroupWriteJudgesARecreatedLinkedServiceAgain(t *testing.T) {
 	t.Run("a save whose namesake does not mount the group", func(t *testing.T) {
 		svc := newService(newFakeStore(), sampleApp("web"))
 		g, _ := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
-		if err := svc.LinkService(ctx, g.ID, "web"); err != nil {
+		if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 			t.Fatal(err)
 		}
 		g, _ = svc.GetEnvGroup(ctx, g.ID)

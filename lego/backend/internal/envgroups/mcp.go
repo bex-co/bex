@@ -105,8 +105,9 @@ type envGroupFileArgs struct {
 }
 
 type linkEnvGroupArgs struct {
-	ID        string `json:"id" jsonschema:"the env group id (evg-...)"`
-	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name) to link/unlink"`
+	ID         string     `json:"id" jsonschema:"the env group id (evg-...)"`
+	ServiceID  string     `json:"serviceId" jsonschema:"the service id (bex App name) to link/unlink"`
+	DeployMode DeployMode `json:"deployMode,omitempty" jsonschema:"how the change reaches the service, as Render's DeployMode: BUILD_AND_DEPLOY rebuilds and deploys (a build source: rebuilds it), DEPLOY_ONLY deploys the build it serves, NO_DEPLOY waits for its next deploy. Omitted: BUILD_AND_DEPLOY for a service built from its own repo, DEPLOY_ONLY for any other, NO_DEPLOY when Auto-Deploy is off on a repo-backed service, the service is suspended, or it is a build source"`
 }
 
 type listEnvGroupsResult struct {
@@ -201,7 +202,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "patch_env_group_environment",
-		Description: "Apply one revision-aware sparse patch to an environment group's variables and files, then optionally deploy or rebuild each linked service once.",
+		Description: "Apply one revision-aware sparse patch to an environment group's variables and files, then optionally deploy or rebuild each linked service once. A repo-backed service with Auto-Deploy off, a suspended service and a build source take the change at their next deploy instead, listed in pendingServiceIds.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in patchEnvGroupEnvironmentArgs) (*mcp.CallToolResult, EnvironmentPatchResult, error) {
 		result, err := s.PatchEnvironment(ctx, in.ID, EnvironmentPatch{
 			EnvVars: in.EnvVars, SecretFiles: in.SecretFiles, SaveMode: in.SaveMode, ExpectedRevision: in.ExpectedRevision,
@@ -261,19 +262,22 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		return nil, f, err
 	})
 
+	deployModeEnum := mcputil.PropEnum("deployMode", DeployModes...)
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "link_env_group",
-		Description: "Link an environment group to a service: the service gains the group's env vars + secret files and deploys, whatever its Auto-Deploy setting.",
+		Description: "Link an environment group to a service: the service gains the group's env vars + secret files, applied as deployMode says.",
+		InputSchema: mcputil.InputSchema[linkEnvGroupArgs](deployModeEnum),
 	}, mcputil.Scoped(s.ScopeBuildSourceID, func(in linkEnvGroupArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in linkEnvGroupArgs) (*mcp.CallToolResult, okResult, error) {
-		err := s.LinkService(ctx, in.ID, in.ServiceID)
+		err := s.LinkService(ctx, in.ID, in.ServiceID, in.DeployMode)
 		return nil, okResult{OK: err == nil}, err
 	}))
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "unlink_env_group",
-		Description: "Unlink an environment group from a service: the group's vars + files are removed from the service and it rolls, except a repo-backed service with Auto-Deploy off, which drops them at its next deploy.",
+		Description: "Unlink an environment group from a service: the group's vars + files are removed from the service, applied as deployMode says.",
+		InputSchema: mcputil.InputSchema[linkEnvGroupArgs](deployModeEnum),
 	}, mcputil.Scoped(s.ScopeBuildSourceID, func(in linkEnvGroupArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in linkEnvGroupArgs) (*mcp.CallToolResult, okResult, error) {
-		err := s.UnlinkService(ctx, in.ID, in.ServiceID)
+		err := s.UnlinkService(ctx, in.ID, in.ServiceID, in.DeployMode)
 		return nil, okResult{OK: err == nil}, err
 	}))
 }

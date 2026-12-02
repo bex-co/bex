@@ -1,0 +1,130 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package envgroups
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// DeployMode is how an owner's link or unlink reaches the service's running
+// release: Render's GraphQL DeployMode, which its dashboard sends on
+// addEnvGroupToServiceV2 and removeEnvGroupFromServiceV2 from the Link
+// control's choices and the Unlink dialog's (w4/m740,
+// docs/render-artifacts/env-groups-live-parity.md § Link, unlink and delete).
+// "" asks for Render's default (ownerMode).
+type DeployMode string
+
+const (
+	// DeployModeBuildAndDeploy is "Link, rebuild, and deploy" (a build
+	// source's "Link and rebuild", a static site's "Link and deploy"): the
+	// change ships with a new build.
+	DeployModeBuildAndDeploy DeployMode = "BUILD_AND_DEPLOY"
+	// DeployModeDeployOnly is "Link and deploy": the change ships now on the
+	// build the service serves.
+	DeployModeDeployOnly DeployMode = "DEPLOY_ONLY"
+	// DeployModeNoDeploy is "Link only": the service keeps its release and
+	// takes the change at its next deploy.
+	DeployModeNoDeploy DeployMode = "NO_DEPLOY"
+)
+
+// DeployModes are the values a caller may send, in Render's order.
+var DeployModes = []string{string(DeployModeBuildAndDeploy), string(DeployModeDeployOnly), string(DeployModeNoDeploy)}
+
+// validate refuses a mode Render does not have; "" is the default.
+func (m DeployMode) validate() error {
+	if m == "" || slices.Contains(DeployModes, string(m)) {
+		return nil
+	}
+	return core.NewBadRequestError(
+		"ENV_GROUP_DEPLOY_MODE_INVALID",
+		"deployMode must be one of "+strings.Join(DeployModes, ", "),
+		map[string]any{"deployMode": string(m)},
+	)
+}
+
+// ownerMode is the mode an owner's link or unlink of a applies: the one
+// requested, or Render's dashboard default when none is. Render's dashboard
+// offers each kind of service its own choices (VariablesActionButtons `xt`,
+// relabeled by `At`) and preselects the first when the service has
+// Auto-Deploy on, "Link only" when it is off (`St`). Render's REST link and
+// unlink take no mode and its docs are silent on what they deploy, so an
+// omitted mode follows the dashboard's default.
+//
+// "Auto-Deploy off" is autoDeployGated's: a repo-backed service with the
+// toggle off. An image-backed service defaults spec.autoDeploy to false only
+// for want of a branch, never by its owner's choice, so it keeps deploying
+// as it did before modes existed.
+func ownerMode(a *appv1alpha1.App, requested DeployMode) DeployMode {
+	switch {
+	case a.Spec.Suspended:
+		// A suspended service deploys nothing (w4/m234). Render offers it
+		// one plain "Link", which sends NO_DEPLOY.
+		return DeployModeNoDeploy
+	case core.IsBuildSource(a):
+		// A build source has nothing to deploy: "Link and rebuild" builds
+		// it, and anything else waits for its next build (w2/m254).
+		if requested == DeployModeBuildAndDeploy {
+			return requested
+		}
+		return DeployModeNoDeploy
+	case requested != "":
+		return requested
+	case autoDeployGated(a):
+		return DeployModeNoDeploy
+	case buildable(a):
+		return DeployModeBuildAndDeploy
+	default:
+		return DeployModeDeployOnly
+	}
+}
+
+// gatedMode is the mode a change nobody chose one for applies, a Blueprint
+// sync's link and a group delete's unlink: Render's modify rule, which
+// deploys only a service with Auto-Deploy on (autoDeployGated).
+func gatedMode(a *appv1alpha1.App) DeployMode {
+	if autoDeployGated(a) {
+		return DeployModeNoDeploy
+	}
+	return DeployModeDeployOnly
+}
+
+// buildable is Render's test for offering a rebuild: the service builds its
+// own repository, so it is neither image-backed nor built from a build
+// source.
+func buildable(a *appv1alpha1.App) bool {
+	return a.Spec.Repo != "" && a.Spec.BuildSource == nil
+}
+
+// rebuildLinked starts the build a BUILD_AND_DEPLOY link or unlink asks for,
+// once the change is staged: the release that build mints carries it
+// (rollout.PrepareGroupRefsForRelease). A build source builds itself; any
+// other service rebuilds through the same verb a group's rebuild save uses.
+func (s *Service) rebuildLinked(ctx context.Context, a *appv1alpha1.App) error {
+	start := s.RebuildService
+	if core.IsBuildSource(a) {
+		start = s.BuildBuildSource
+	}
+	if start == nil {
+		return core.ErrDeploysUnavailable
+	}
+	return start(ctx, core.AppPublicID(a))
+}

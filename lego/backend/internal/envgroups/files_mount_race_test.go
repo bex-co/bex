@@ -68,7 +68,7 @@ func TestALinkThatLosesTheAppRaceKeepsTheServicesFilesMount(t *testing.T) {
 				a.Spec.FilesFromSecrets = append(a.Spec.FilesFromSecrets, "web-files")
 			}}
 
-			if err := svc.LinkService(ctx, group.ID, "web"); err != nil {
+			if err := svc.LinkService(ctx, group.ID, "web", ""); err != nil {
 				t.Fatalf("link: %v", err)
 			}
 			// Both links deploy, as on Render (w32/m423); read what the

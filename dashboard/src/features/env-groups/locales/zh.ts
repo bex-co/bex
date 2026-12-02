@@ -328,8 +328,14 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     description: "Delete env-group dialog title",
   },
   "envGroups.deleteDescription": {
-    message: "此操作无法撤销。确定要删除此环境组吗？它将从所有服务取消关联。",
+    message: "此操作无法撤销。确定要删除此环境组吗？",
     description: "Delete env-group dialog warning (Render-style copy)",
+  },
+  "envGroups.deleteDescriptionLinked": {
+    message:
+      "此操作无法撤销。删除此组后，所有关联的服务都将无法再访问它。对于开启了自动部署的关联服务，这还会触发一次部署。确定要删除此环境组吗？",
+    description:
+      "Env-group delete dialog when the group has linked services: Render's text (w4/m740)",
   },
   "envGroups.deletePrompt": {
     message: "在下方输入 {phrase} 以确认。",
@@ -388,7 +394,7 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.servicesDescription": {
     message:
-      "关联后，无论自动部署设置如何，服务都会立即使用该组的值进行部署。取消关联会更改服务配置：基于代码仓库且已关闭自动部署的服务会在下一次部署时应用更改；其他服务会立即部署此更改。",
+      "关联或取消关联会更改服务配置：基于代码仓库且已关闭自动部署的服务会在下一次部署时应用更改；其他服务会立即部署此更改。",
     description: "Env-group linked-services card description",
   },
   "envGroups.selectService": {
@@ -466,7 +472,8 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     description: "Env-group write rollout toast detail",
   },
   "envGroups.linkChangeNote": {
-    message: "无论自动部署设置如何，服务都会立即使用该组的值进行部署。",
+    message:
+      "服务配置已更改。基于代码仓库且已关闭自动部署的服务会在下一次部署时应用更改；其他服务会立即部署此更改。",
     description: "Env-group link success toast detail",
   },
   "envGroups.unlinkChangeNote": {
@@ -513,6 +520,36 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.unlinkError": {
     message: "无法取消关联服务",
     description: "Env-group unlink error toast",
+  },
+  "envGroups.linkedToService": {
+    message: "已将 {name} 关联到此服务。",
+    description:
+      "Toast after a link from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.linkedToBuildSource": {
+    message: "已将 {name} 关联到此构建源。",
+    description:
+      "Toast after a link from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromService": {
+    message: "已取消 {name} 与此服务的关联。",
+    description:
+      "Toast after an unlink from a service's Environment page, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromBuildSource": {
+    message: "已取消 {name} 与此构建源的关联。",
+    description:
+      "Toast after an unlink from a build source's Environment tab, Render's; {name} is the group (w4/m740)",
+  },
+  "envGroups.triggeringDeploy": {
+    message: "正在触发部署。",
+    description:
+      "Second line of a link or unlink toast when the choice deploys, Render's (w4/m740)",
+  },
+  "envGroups.triggeringBuild": {
+    message: "正在触发构建。",
+    description:
+      "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
   "envGroups.varSaveSuccess": {
     message: "已保存 {key}",

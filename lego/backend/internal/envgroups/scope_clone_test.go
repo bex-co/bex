@@ -53,7 +53,7 @@ func TestEnvGroupScopeConstrainsLinksAndMoveIsAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.LinkService(ctx, group.ID, "standalone"); !errors.Is(err, core.ErrConflict) {
+	if err := svc.LinkService(ctx, group.ID, "standalone", ""); !errors.Is(err, core.ErrConflict) {
 		t.Fatalf("cross-scope link = %v", err)
 	}
 	if _, err := svc.MoveEnvGroup(ctx, group.ID, "env-b"); !errors.Is(err, core.ErrConflict) {
@@ -93,7 +93,7 @@ func TestWorkspaceEnvGroupLinksServicesInAnyEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.LinkService(ctx, group.ID, "in-env"); err != nil {
+	if err := svc.LinkService(ctx, group.ID, "in-env", ""); err != nil {
 		t.Fatalf("workspace group → environment service = %v", err)
 	}
 	// Scoping the group into an environment still requires every link to be in it.
@@ -104,7 +104,7 @@ func TestWorkspaceEnvGroupLinksServicesInAnyEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.LinkService(ctx, scoped.ID, "in-env"); !errors.Is(err, core.ErrConflict) {
+	if err := svc.LinkService(ctx, scoped.ID, "in-env", ""); !errors.Is(err, core.ErrConflict) {
 		t.Fatalf("env-b group → env-a service = %v", err)
 	}
 }

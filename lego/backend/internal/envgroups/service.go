@@ -43,6 +43,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
@@ -83,6 +84,11 @@ type Service struct {
 	// configuration change (w4/347); nil makes only the explicit
 	// rebuild save mode unavailable while save_only/deploy continue to work.
 	RebuildService func(ctx context.Context, serviceID string) error
+	// BuildBuildSource starts one build of a build source, for a link or
+	// unlink that asks for "Link and rebuild" (DeployModeBuildAndDeploy,
+	// w4/m740). The composition root wires deploys.Service.TriggerBuild; nil
+	// makes only that mode unavailable on a build source.
+	BuildBuildSource func(ctx context.Context, buildSourceID string) error
 	// ExitGuards authorizes a move out of the group's current environment: an
 	// ACL-bearing one needs a fresh can_manage (w4/m232). The composition root
 	// wires environments.ExitGuards; nil (environments unwired) has no
@@ -621,6 +627,11 @@ func (s *Service) findCreateService(ctx context.Context, serviceID, workspace st
 // included — triggers compensation. A crash before the insert leaves only
 // unreferenced maps, which no read reaches.
 //
+// Each service is linked in the mode an omitted deployMode gives it
+// (ownerMode). Rebuilds start only once the row is in; a refused one leaves
+// its link staged for the service's next deploy and names the service
+// pending.
+//
 // It returns the ids of services the link did not deploy (rollLinked), so the
 // caller can name them on the create result, and the inserted row.
 func (s *Service) persistCreate(
@@ -682,14 +693,19 @@ func (s *Service) persistCreate(
 		return nil, store.EnvGroup{}, rollback(err)
 	}
 	stamp := s.now()
+	var rebuild []*appv1alpha1.App
 	for _, a := range services {
 		before := a.DeepCopy()
-		skipped, err := s.rollLinked(ctx, a, stamp, gid, ownerLink)
+		mode := ownerMode(a, "")
+		skipped, err := s.rollLinked(ctx, a, stamp, gid, true, mode)
 		if err != nil {
 			return nil, store.EnvGroup{}, rollback(err)
 		}
 		if skipped {
 			pending = append(pending, core.AppPublicID(a))
+		}
+		if mode == DeployModeBuildAndDeploy {
+			rebuild = append(rebuild, a)
 		}
 		patched = append(patched, before)
 	}
@@ -700,6 +716,13 @@ func (s *Service) persistCreate(
 			err = envGroupNameExists(g.Name, g.TenantID)
 		}
 		return nil, store.EnvGroup{}, rollback(err)
+	}
+	for _, a := range rebuild {
+		if err := s.rebuildLinked(ctx, a); err != nil {
+			logf.FromContext(ctx).Info("env group create: a linked service's rebuild was refused; its link waits for its next deploy",
+				"group", gid, "service", core.AppPublicID(a), "reason", err.Error())
+			pending = append(pending, core.AppPublicID(a))
+		}
 	}
 	return pending, inserted, nil
 }
@@ -1135,7 +1158,13 @@ func (s *Service) GetEnvGroupFile(ctx context.Context, gid, name string) (Secret
 // own workspace could inject another workspace's group (and its secret values)
 // into their own service's Secrets; refused with ErrForbidden, never a silent
 // cross-workspace materialization.
-func (s *Service) LinkService(ctx context.Context, gid, service string) error {
+//
+// mode is how the link reaches the service's running release, Render's
+// DeployMode ("" for its default, ownerMode).
+func (s *Service) LinkService(ctx context.Context, gid, service string, mode DeployMode) error {
+	if err := mode.validate(); err != nil {
+		return err
+	}
 	// Deferred audit (w4/m122): linking is idempotent, so a re-link wrote
 	// nothing and still reported "Env group linked" — and the environment-scope
 	// check below refuses after authorization. linkFetched records the row once
@@ -1144,16 +1173,17 @@ func (s *Service) LinkService(ctx context.Context, gid, service string) error {
 	if err != nil {
 		return err
 	}
-	return s.linkFetched(ctx, gid, a, ownerLink)
+	return s.linkFetched(ctx, gid, a, true, ownerMode(a, mode))
 }
 
 // linkFetched is LinkService's post-authorize body, shared with LinkEnvGroup (the
 // blueprint seam) so the two link paths authorize + audit exactly once each. It
-// appends the group's Secret refs to the already-fetched App, rolls it as w
-// says (rollLinked), and records the service in the group's link set by
+// appends the group's Secret refs to the already-fetched App, rolls it in mode
+// (rollLinked), and records the service in the group's link set by
 // compare-and-set so a concurrent link to another service is preserved
-// (w4/m97).
-func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.App, w groupLinkWrite) error {
+// (w4/m97). owner is whether an owner made the link (REST, GraphQL, MCP, the
+// dashboard) rather than a Blueprint sync.
+func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.App, owner bool, mode DeployMode) error {
 	g, err := s.fetchGroup(ctx, core.RelCanCreate, gid)
 	if err != nil {
 		return err
@@ -1192,13 +1222,13 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	}
 	// A link adds the group's values to the service's environment variables,
 	// which a protected environment keeps to Admins (w4/m594). A Blueprint's
-	// own link is the render.yaml's to make (syncLink).
-	if w == ownerLink {
+	// own link is the render.yaml's to make.
+	if owner {
 		if err := s.requireEnvironmentAdmin(ctx, g.TenantID, serviceEnv, core.VerbEnvironmentVariables); err != nil {
 			return err
 		}
 	}
-	if _, err := s.rollLinked(ctx, a, s.now(), gid, w); err != nil {
+	if _, err := s.rollLinked(ctx, a, s.now(), gid, true, mode); err != nil {
 		return err
 	}
 	_, err = s.mutateGroup(ctx, gid, func(cur *store.EnvGroup) error {
@@ -1215,14 +1245,25 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	if err != nil {
 		// Group deleted between App patch and the link commit: detach so the
 		// App is not left referencing a group that no longer exists.
+		// The undo rolls only a link that rolled; a staged one is unstaged.
 		if errors.Is(err, core.ErrNotFound) {
-			_ = s.detachFetched(context.WithoutCancel(ctx), gid, a)
+			undo := DeployModeNoDeploy
+			if mode == DeployModeDeployOnly {
+				undo = DeployModeDeployOnly
+			}
+			_ = s.detachFetched(context.WithoutCancel(ctx), gid, a, undo)
 		}
 		return err
 	}
 	// A link that actually happened: past the already-linked return, past the
 	// environment-scope check, and both the App patch and the link commit stuck.
 	s.RecordEnvGroupLinkChanged(ctx, a, core.AuditVerbLinkService, g.ID, g.Name)
+	// The rebuild comes last, so a refused one leaves the link in place for
+	// the service's next deploy, as Render's dashboard reports "Linked …" and
+	// then "We weren't able to trigger a deploy".
+	if mode == DeployModeBuildAndDeploy {
+		return s.rebuildLinked(ctx, a)
+	}
 	return nil
 }
 
@@ -1301,50 +1342,20 @@ func autoDeployGated(a *appv1alpha1.App) bool {
 	return a.Spec.Repo != "" && !a.Spec.AutoDeploy
 }
 
-// groupLinkWrite is the change rollLinked makes to a service's group refs and
-// who asked for it, which decides whether it deploys now or waits.
-type groupLinkWrite int
-
-const (
-	// ownerLink is a link an owner made: REST, GraphQL, MCP and the
-	// dashboard, and a create with serviceIds. Render: "That's it! Render
-	// kicks off a new deploy of your service to incorporate the values from
-	// the linked environment group" (render.com/docs/configure-environment-variables
-	// § Linking a group to a service, read 2026-11-16). Render names no
-	// Auto-Deploy condition, so the link deploys the service whatever its
-	// Auto-Deploy setting (w32/m423). Only a build source waits (w2/m254).
-	ownerLink groupLinkWrite = iota
-	// syncLink is a link a Blueprint sync made (LinkEnvGroup). Render
-	// documents nothing for it, so it keeps the Auto-Deploy gate (w4/m239).
-	syncLink
-	// unlinkGroup drops the group, for an unlink or a group delete. Render's
-	// modify rule covers a delete ("including deleting it": only services
-	// with autodeploys enabled deploy) and documents nothing for an unlink,
-	// so both keep the Auto-Deploy gate.
-	unlinkGroup
-)
-
-// waits reports whether w on a waits for a's next deploy instead of deploying.
-func (w groupLinkWrite) waits(a *appv1alpha1.App) bool {
-	if w == ownerLink {
-		return core.IsBuildSource(a)
-	}
-	return autoDeployGated(a)
-}
-
-// rollLinked links or unlinks group gid on an already-fetched service, as w
-// says. A change that waits is only staged (rollout.StageGroupLink): the
-// group's Secret refs are release identity, so writing them would make the
-// operator ship a release no deploy row records. The pod keeps serving its
-// current release, and the owner's next deploy mints the release that carries
-// the change. Otherwise the service gets the refs and spec.restartedAt in one
-// recorded rollout, which the rollout tracker holds for the next deploy on a
-// suspended service (w4/m234). It reports whether the change did not deploy,
-// so callers can name those services back to the API client.
-func (s *Service) rollLinked(ctx context.Context, a *appv1alpha1.App, stamp, gid string, w groupLinkWrite) (bool, error) {
-	link := w != unlinkGroup
-	if w.waits(a) {
-		return true, rollout.PatchAppLocked(ctx, s.Client, a, func(a *appv1alpha1.App) error {
+// rollLinked links (link) or unlinks group gid on an already-fetched service
+// in mode. DEPLOY_ONLY gives the service the refs and spec.restartedAt in one
+// recorded rollout of the build it serves, which the rollout tracker holds for
+// the next deploy on a suspended service (w4/m234). Any other mode only
+// stages the change (rollout.StageGroupLink): the group's Secret refs are
+// release identity, so writing them would make the operator ship a release no
+// deploy row records. The pod keeps serving its current release, and the next
+// deploy mints the release that carries the change: the owner's for
+// NO_DEPLOY, the build the caller starts once the link is recorded for
+// BUILD_AND_DEPLOY (rebuildLinked). It reports whether the change waits for
+// the next deploy, so callers can name those services back to the API client.
+func (s *Service) rollLinked(ctx context.Context, a *appv1alpha1.App, stamp, gid string, link bool, mode DeployMode) (bool, error) {
+	if mode != DeployModeDeployOnly {
+		return mode == DeployModeNoDeploy, rollout.PatchAppLocked(ctx, s.Client, a, func(a *appv1alpha1.App) error {
 			rollout.StageGroupLink(a, envSecretName(gid), filesSecretName(gid), link)
 			return nil
 		})
@@ -1368,9 +1379,13 @@ func (s *Service) rollLinked(ctx context.Context, a *appv1alpha1.App, stamp, gid
 }
 
 // UnlinkService reverses LinkService: drop the group's Secret refs from the
-// service, roll it, and remove it from the group's link set. Idempotent: a
-// service the group neither lists nor mounts is left alone, and not restarted.
-func (s *Service) UnlinkService(ctx context.Context, gid, service string) error {
+// service, roll it in mode (as LinkService's, "" for Render's default), and
+// remove it from the group's link set. Idempotent: a service the group neither
+// lists nor mounts is left alone, and not restarted.
+func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode DeployMode) error {
+	if err := mode.validate(); err != nil {
+		return err
+	}
 	// Authorize+fetch against the service's OWN workspace (w6/m17) — reused
 	// below via detachFetched, so this is the only fetch of `service` UnlinkService
 	// makes. detach (DeleteEnvGroup's bulk-unlink path over every linked service,
@@ -1409,8 +1424,9 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string) error 
 	if err := s.requireEnvironmentAdmin(ctx, g.TenantID, serviceEnv, core.VerbEnvironmentVariables); err != nil {
 		return err
 	}
+	mode = ownerMode(a, mode)
 	if mounted {
-		if err := s.detachFetched(ctx, gid, a); err != nil {
+		if err := s.detachFetched(ctx, gid, a, mode); err != nil {
 			return err
 		}
 	}
@@ -1420,6 +1436,11 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string) error 
 	}
 	// A group deleted meanwhile leaves the App detach as the durable outcome.
 	s.RecordEnvGroupLinkChanged(ctx, a, core.AuditVerbUnlinkService, g.ID, g.Name)
+	// Last, as a link's: a refused rebuild leaves the unlink for the next
+	// deploy.
+	if mounted && mode == DeployModeBuildAndDeploy {
+		return s.rebuildLinked(ctx, a)
+	}
 	return nil
 }
 
@@ -1469,7 +1490,9 @@ func (s *Service) detachOnce(ctx context.Context, gid, service string) (*appv1al
 	if !mountsGroup(a, gid) {
 		return nil, nil // whatever the link named, this service does not mount the group
 	}
-	if err := s.detachFetched(ctx, gid, a); err != nil {
+	// A group delete is Render's modify rule ("including deleting it"): only
+	// a service with Auto-Deploy on deploys.
+	if err := s.detachFetched(ctx, gid, a, gatedMode(a)); err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -1477,9 +1500,9 @@ func (s *Service) detachOnce(ctx context.Context, gid, service string) (*appv1al
 
 // detachFetched is detach's second half, for a caller (UnlinkService) that
 // already holds the App it authorized — reusing it rather than fetching (and
-// authorizing, and auditing) a second time.
-func (s *Service) detachFetched(ctx context.Context, gid string, a *appv1alpha1.App) error {
-	_, err := s.rollLinked(ctx, a, s.now(), gid, unlinkGroup)
+// authorizing, and auditing) a second time. It unlinks in mode (rollLinked).
+func (s *Service) detachFetched(ctx context.Context, gid string, a *appv1alpha1.App, mode DeployMode) error {
+	_, err := s.rollLinked(ctx, a, s.now(), gid, false, mode)
 	return err
 }
 
@@ -1857,7 +1880,9 @@ func (s *Service) LinkEnvGroup(ctx context.Context, name, service string) error 
 	if !found {
 		return fmt.Errorf("%w: env group %q does not exist", core.ErrBadRequest, name)
 	}
-	return s.linkFetched(ctx, g.ID, a, syncLink)
+	// Render documents no deploy for a Blueprint's own link, so it keeps
+	// the Auto-Deploy gate (w4/m239).
+	return s.linkFetched(ctx, g.ID, a, false, gatedMode(a))
 }
 
 // findGroupByName resolves an env group by its display name WITHIN THE ACTING

@@ -1,13 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  AlertTriangle,
-  Link2,
-  Link2Off,
-  Loader2,
-  RotateCw,
-  ShieldAlert,
-} from "lucide-react";
+import { AlertTriangle, RotateCw, ShieldAlert } from "lucide-react";
 import { PanelCenteredState } from "@/common/components/panel-states";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
@@ -27,7 +20,12 @@ import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
 import {
   useEnvGroupMutations,
   useEnvGroups,
+  type LinkChoice,
 } from "@/features/env-groups/hooks/use-env-groups";
+import {
+  LinkChoiceButton,
+  UnlinkGroupButton,
+} from "@/features/env-groups/components/link-choice-button";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import {
   ENV_CARD_DESCRIPTION_CLASS,
@@ -170,8 +168,9 @@ function GitBuildSourceEnvironment({
 }
 
 /**
- * Workspace-level environment groups linked to this Build Source (save-only,
- * never triggers a build). Environment-scoped groups are ineligible on Render.
+ * Workspace-level environment groups linked to this Build Source. A link or
+ * unlink waits for the next build unless the owner picks "Link and rebuild"
+ * (w4/m740). Environment-scoped groups are ineligible on Render.
  */
 function BuildSourceEnvGroupsPanel({
   buildSourceId,
@@ -246,7 +245,9 @@ function BuildSourceEnvGroupsPanel({
                       canCreate={canCreate}
                       createReason={createReason}
                       busy={busy}
-                      onToggle={() => void unlinkGroup(group.id, buildSourceId)}
+                      onToggle={(choice) =>
+                        unlinkGroup(group.id, buildSourceId, choice)
+                      }
                     />
                   ))}
                 </ul>
@@ -273,7 +274,9 @@ function BuildSourceEnvGroupsPanel({
                       canCreate={canCreate}
                       createReason={createReason}
                       busy={busy}
-                      onToggle={() => void linkGroup(group.id, buildSourceId)}
+                      onToggle={(choice) =>
+                        linkGroup(group.id, buildSourceId, choice)
+                      }
                     />
                   ))}
                 </ul>
@@ -285,6 +288,8 @@ function BuildSourceEnvGroupsPanel({
     </Card>
   );
 }
+
+const BUILD_SOURCE_TARGET = { kind: "buildSource" } as const;
 
 function BuildSourceEnvGroupRow({
   group,
@@ -299,7 +304,8 @@ function BuildSourceEnvGroupRow({
   canCreate: boolean;
   createReason?: string;
   busy: boolean;
-  onToggle: () => void;
+  /** Links the group, or unlinks a linked one, with the owner's choice. */
+  onToggle: (choice: LinkChoice) => Promise<boolean>;
 }) {
   const { t } = useTranslations();
 
@@ -339,28 +345,27 @@ function BuildSourceEnvGroupRow({
       </div>
 
       <PermissionTooltip reason={createReason}>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={!canCreate || busy}
-          aria-label={t(
-            linked
-              ? "services.envGroupUnlinkAria"
-              : "services.envGroupLinkAria",
-            { name: group.name },
-          )}
-          onClick={onToggle}
-        >
-          {busy ? (
-            <Loader2 className="animate-spin" aria-hidden="true" />
-          ) : linked ? (
-            <Link2Off aria-hidden="true" />
+        {/* The tooltip takes one element; both controls render fragments. */}
+        <div>
+          {linked ? (
+            <UnlinkGroupButton
+              target={BUILD_SOURCE_TARGET}
+              groupName={group.name}
+              busy={busy}
+              disabled={!canCreate}
+              onUnlink={onToggle}
+            />
           ) : (
-            <Link2 aria-hidden="true" />
+            <LinkChoiceButton
+              verb="link"
+              target={BUILD_SOURCE_TARGET}
+              groupName={group.name}
+              busy={busy}
+              disabled={!canCreate}
+              onPick={(choice) => void onToggle(choice)}
+            />
           )}
-          {linked ? t("services.envGroupUnlink") : t("services.envGroupLink")}
-        </Button>
+        </div>
       </PermissionTooltip>
     </li>
   );

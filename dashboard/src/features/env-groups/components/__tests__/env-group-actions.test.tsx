@@ -241,3 +241,26 @@ describe("EnvGroupActions — a protected group's Delete and Clone", () => {
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
   });
 });
+
+// Render's delete dialog warns about linked services only when there are
+// some: they lose the group, and those with auto-deploy on deploy (w4/m740).
+describe("EnvGroupActions — the delete warning", () => {
+  it.each([
+    { links: ["srv-web"], warns: true },
+    { links: [], warns: false },
+  ])("with links $links, warns: $warns", async ({ links, warns }) => {
+    const user = userEvent.setup();
+    renderActions({ ...WORKSPACE_GROUP, serviceLinks: links });
+    await user.click(screen.getByRole("button", { name: /manage/i }));
+    await user.click(screen.getByRole("menuitem", { name: /delete/i }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("This action cannot be undone.");
+    expect(dialog).toHaveTextContent(
+      "Are you sure you want to delete this environment group?",
+    );
+    const warning =
+      "Deleting this group will result in all linked services losing access to this group. This will also trigger a deploy for linked services, if auto-deploy is enabled for those services.";
+    if (warns) expect(dialog).toHaveTextContent(warning);
+    else expect(dialog).not.toHaveTextContent(/linked services/);
+  });
+});
