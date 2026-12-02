@@ -42,12 +42,24 @@ import (
 // group is a create; an existing one is an update only when the apply would
 // write one of its variables, which the plan learns without reading the
 // values out (planEnvGroupVars).
+//
+// It first turns st's copies as current state does (currentStateCopyProblems),
+// so the plan a create or a sync records names a copy the apply reads live,
+// as validate's does (w4/778). The turn's refusals are left to
+// validateBlueprintServices, which every validation and apply runs.
 func (s *Service) blueprintActionPlan(ctx context.Context, ir BlueprintIR, st parsedStack, blueprintID string, snap *workspaceSnapshot) (BlueprintPlan, bool, error) {
 	if s.Client == nil || (len(st.envGroups) > 0 && s.EnvGroups == nil) {
 		if err := checkBlueprintDatabaseCreates(st); err != nil {
 			return BlueprintPlan{}, false, err
 		}
 		return BlueprintPlan{}, false, checkBlueprintEnvGroupCreates(st)
+	}
+	services, err := snap.services(ctx)
+	if err != nil {
+		return BlueprintPlan{}, false, err
+	}
+	if _, err := s.currentStateCopyProblems(ctx, st, services); err != nil {
+		return BlueprintPlan{}, false, err
 	}
 	resolver, err := newBlueprintActionResolver(ctx, s, st, snap)
 	if err != nil {

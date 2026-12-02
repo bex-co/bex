@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -29,6 +30,22 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	"github.com/bex-co/bex/lego/backend/internal/secrets"
 )
+
+// planRecordingBlueprints is the fake Blueprint store keeping the plan each
+// admitted sync records, as the real store's plan_actions does (w3/m678).
+type planRecordingBlueprints struct {
+	*fakeBlueprintStore
+	recorded [][]BlueprintPlanAction
+}
+
+func (p *planRecordingBlueprints) RecordBlueprintSyncPlan(_ context.Context, _ string, raw json.RawMessage) error {
+	var actions []BlueprintPlanAction
+	if err := json.Unmarshal(raw, &actions); err != nil {
+		return err
+	}
+	p.recorded = append(p.recorded, actions)
+	return nil
+}
 
 // w8/m64: the envVarKey copy index assumed a first create. An existing
 // source keeps its current group links and appends newly declared ones, and
@@ -118,24 +135,58 @@ func TestBlueprintCopiesFollowTheSourcesEffectiveConfiguration(t *testing.T) {
 	// match the current value of the referenced property on each Blueprint
 	// sync": validation is valid, the plan names the copy, and the sync
 	// writes the live value into the consumer's store, never its spec.
+	//
+	// w4/778: the plan a Blueprint's create and its sync record, and the one
+	// an approval reviews, name the copy as validate's plan does.
 	liveCopied := func(t *testing.T, svc *Service, ctx context.Context, manifest, want string) {
 		t.Helper()
+		const copies = "copies at apply: COPY from source's VALUE"
 		v, err := svc.ValidateBlueprint(ctx, "", manifest, "")
 		if err != nil || !v.Valid || v.Plan == nil {
 			t.Fatalf("validation = %+v, %v; want valid", v, err)
 		}
-		if action := planAction(t, v.Plan.Actions, "consumer"); action.Message != "copies at apply: COPY from source's VALUE" {
+		if action := planAction(t, v.Plan.Actions, "consumer"); action.Message != copies {
 			t.Fatalf("plan = %+v, want the consumer's action to name the copy", action)
 		}
-		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
-			t.Fatalf("reapply: %v", err)
+		applied := func(step string) {
+			t.Helper()
+			if hasEnv(getApp(t, svc.Client, core.CRName(core.DefaultTenant, "consumer")).Spec.Env, "COPY") {
+				t.Fatalf("%s: COPY is on the consumer's spec.Env: a live copy rides its store", step)
+			}
+			if got := copyOf(t, svc); got != want {
+				t.Fatalf("%s: COPY = %q, want the value the source runs with, %q", step, got, want)
+			}
 		}
-		if hasEnv(getApp(t, svc.Client, core.CRName(core.DefaultTenant, "consumer")).Spec.Env, "COPY") {
-			t.Fatal("COPY is on the consumer's spec.Env: a live copy rides its store")
+		blueprints := &planRecordingBlueprints{fakeBlueprintStore: newFakeBlueprintStore()}
+		svc.Blueprints, svc.GitFetcher = blueprints, fakeBlueprintFetcher{contents: manifest}
+		recorded := func(step string) {
+			t.Helper()
+			if len(blueprints.recorded) == 0 {
+				t.Fatalf("%s recorded no plan", step)
+			}
+			if action := planAction(t, blueprints.recorded[len(blueprints.recorded)-1], "consumer"); action.Message != copies {
+				t.Fatalf("%s recorded %+v, want the consumer's action to name the copy as validate's plan does", step, action)
+			}
 		}
-		if got := copyOf(t, svc); got != want {
-			t.Fatalf("COPY = %q, want the value the source runs with, %q", got, want)
+		// A Blueprint created over the existing services adopts them.
+		created, err := svc.CreateBlueprint(ctx, "", CreateBlueprintRequest{Repo: "https://github.com/bex-co/copies", Branch: "main"})
+		if err != nil {
+			t.Fatalf("create the Blueprint: %v", err)
 		}
+		recorded("the create")
+		applied("the create")
+		planned, err := svc.PlanBlueprint(ctx, created.ID, "")
+		if err != nil || planned.Sync == nil {
+			t.Fatalf("plan = %+v, %v; want a planned sync", planned, err)
+		}
+		if action := planAction(t, planned.Sync.Actions, "consumer"); action.Message != copies {
+			t.Fatalf("the plan an approval reviews = %+v, want the consumer's action to name the copy", action)
+		}
+		if _, err := svc.SyncBlueprint(ctx, created.ID, "", "", "", nil); err != nil {
+			t.Fatalf("sync: %v", err)
+		}
+		recorded("the sync")
+		applied("the sync")
 	}
 	setOwn := func(t *testing.T, svc *Service, ctx context.Context, key, value string) {
 		t.Helper()
