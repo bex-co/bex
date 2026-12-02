@@ -25,7 +25,6 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
-	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -570,11 +569,15 @@ func (s *Service) requireAutoscalingPlan(ctx context.Context, tenantID string, n
 // maintenance and downgrade.
 // It returns the resolved tier so the setter writes exactly what was checked.
 func (s *Service) checkPlan(ctx context.Context, a *appv1alpha1.App, plan string) (string, error) {
-	t, ok := tiers.Compute.ByRenderPlan(plan)
-	if !ok {
+	// Resolve the full catalog spelling family — bex tier ids ("pro-plus"),
+	// Render's Blueprint space spellings ("pro plus") and spec ids — exactly
+	// as create does (normalizeTierOrPlan), so an update refuses precisely
+	// what a create refuses. An explicit empty plan stays unknown: only an
+	// omitted create plan defaults the tier.
+	tier, err := normalizeTierOrPlan(plan)
+	if err != nil || plan == "" {
 		return "", errUnknownPlanForType(a.Spec.Type, plan)
 	}
-	tier := t.ID
 	if err := errPausedTier(tier, a.Spec.Tier); err != nil {
 		return "", err
 	}

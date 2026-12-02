@@ -18,6 +18,7 @@ package keyvalue
 
 import (
 	"context"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -28,8 +29,30 @@ import (
 )
 
 // mcpKeyValuePlans is create_key_value's advertised plan enum: every catalog
-// Valkey tier plus Render's size-named plan aliases.
-var mcpKeyValuePlans = mcputil.MergeEnums(tiers.Valkey.IDs(), renderSizePlans)
+// Valkey tier, Render's size-named plan aliases, and the Blueprint space
+// spellings the Service accepts (CanonicalID) — one source
+// (tiers.SpaceVariants) with the REST gate, so the two cannot drift apart.
+var mcpKeyValuePlans = mcputil.MergeEnums(tiers.Valkey.IDs(), renderSizePlans, tiers.SpaceVariants(tiers.Valkey.IDs()))
+
+// mcpMaxmemoryPolicies / mcpPersistenceModes are create_key_value's advertised
+// setting enums: the Service accepts either separator (renderToCRD), as do
+// REST's gate, GraphQL and update_key_value, so the create schema admits the
+// hyphenated spellings Render's own Blueprint schema uses instead of refusing
+// them before the verb runs.
+var mcpMaxmemoryPolicies = mcputil.MergeEnums(validMaxmemoryPolicies, hyphenatedSpellings(validMaxmemoryPolicies))
+var mcpPersistenceModes = mcputil.MergeEnums(validPersistenceModes, hyphenatedSpellings(validPersistenceModes))
+
+// hyphenatedSpellings returns every value's hyphenated sibling — the CRD-side
+// separator for a Render underscore value — for the values that carry one.
+func hyphenatedSpellings(vals []string) []string {
+	var out []string
+	for _, v := range vals {
+		if hyphenated := strings.ReplaceAll(v, "_", "-"); hyphenated != v {
+			out = append(out, hyphenated)
+		}
+	}
+	return out
+}
 
 // mcp.go is the MCP fragment for managed key-value. Tool names track Render's
 // official MCP server (render-oss/render-mcp-server): list_key_value /
@@ -137,8 +160,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "create_key_value",
 		Description: "Create a managed key-value (Valkey/Redis) store; a new store runs Valkey 8. name is required; plan, region, storageGB, public, ipAllowList, maxmemoryPolicy and persistenceMode are optional. A free store is Render's: 25 MB in memory with no disk, so persistenceMode is off and a restart or an upgrade to a paid plan deletes its data. Pass dryRun:true to preview the resolved spec without any writes.",
 		InputSchema: mcputil.InputSchema[createKeyValueArgs](
-			mcputil.PropEnum("maxmemoryPolicy", validMaxmemoryPolicies...),
-			mcputil.PropEnum("persistenceMode", validPersistenceModes...),
+			mcputil.PropEnum("maxmemoryPolicy", mcpMaxmemoryPolicies...),
+			mcputil.PropEnum("persistenceMode", mcpPersistenceModes...),
 			mcputil.PropEnum("plan", mcpKeyValuePlans...),
 			mcputil.PropEnum("region", resourcemeta.RenderRegions...),
 		),

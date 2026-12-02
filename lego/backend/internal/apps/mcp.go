@@ -40,6 +40,10 @@ var (
 	mcpComputePlans     = mcputil.MergeEnums(
 		tiers.Compute.RenderPlans(),
 		tiers.Compute.IDs(),
+		// Render's Blueprint space spellings ("pro plus"), which the Service
+		// accepts (normalizeTierOrPlan) — one source (tiers.SpaceVariants)
+		// with the REST-accepted family, so the schema cannot drift apart.
+		tiers.SpaceVariants(tiers.Compute.RenderPlans()),
 		[]string{
 			"0.5c-512mb", "1c-2g", "2c-4g", "2c-8g", "2c-16g",
 			"4c-8g", "4c-16g", "4c-32g", "8c-16g", "8c-32g", "8c-64g",

@@ -126,7 +126,13 @@ func TestUnknownKeyValueSettingsListRenderSpellings(t *testing.T) {
 				} else if !strings.Contains(got, setting.want) {
 					t.Errorf("refusal = %q, want it to contain %q", got, setting.want)
 				}
-				if strings.Contains(got, "journal-snapshot") || strings.Contains(got, "allkeys-lru") {
+				// The MCP create schema admits both separators (w31/376: the
+				// Service accepts hyphenated values, as Render's own
+				// Blueprint schema spells them), so the SDK's enum listing
+				// names the hyphenated siblings too. Every service-level
+				// sentence still lists Render's spellings only.
+				if surface != "MCP create_key_value" &&
+					(strings.Contains(got, "journal-snapshot") || strings.Contains(got, "allkeys-lru")) {
 					t.Errorf("refusal = %q lists the CRD's hyphenated spellings", got)
 				}
 			})
