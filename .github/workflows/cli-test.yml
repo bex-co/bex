@@ -28,6 +28,7 @@ on:
       - "deploy/gitops/base/prometheus.yaml"
       - "deploy/gitops/base/values/grafana.values.yaml"
       - "lego/operator/config/api/deployment.yaml"
+      - "scripts/auth-bootstrap-client.sh"
   pull_request:
     paths:
       - "lego/cli/**"
@@ -54,6 +55,7 @@ on:
       - "deploy/gitops/base/prometheus.yaml"
       - "deploy/gitops/base/values/grafana.values.yaml"
       - "lego/operator/config/api/deployment.yaml"
+      - "scripts/auth-bootstrap-client.sh"
 
 permissions:
   contents: read

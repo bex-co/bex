@@ -917,6 +917,8 @@ func configureServerAuthOptions(srv *api.Server, cfg *Config) {
 	// metadata endpoint, no audience check — behavior identical to before.
 	srv.OAuthIssuer = cfg.OAuthIssuer
 	srv.OAuthResource = cfg.OAuthResource
+	// The agent setup documents (w4/m632) send a human here for an API key.
+	srv.DashboardURL = cfg.DashboardURL
 	// w1/m67 F1: narrow the empty-audience token exception to bex-provisioned
 	// OAuth clients from the operator-owned registry — see docs/ADR012-auth.md §7.
 	srv.OAuthRequireAudience = cfg.OAuthRequireAudience

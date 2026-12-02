@@ -115,6 +115,8 @@ func TestWebhookRateLimiterShedsBeforeHandler(t *testing.T) {
 var alwaysPublicInventory = map[string]string{
 	"GET /healthz":                              "liveness probe; no credential; constant-cost, unmetered",
 	"GET /pricing":                              "public price sheet (pricing.yaml's customer-facing rates, for bex.co); no credential; constant bytes built at init, unmetered",
+	"GET /agents.md":                            "agent setup procedure (w4/m632, Render's render.com/agents.md); no credential; embedded markdown rendered once at mux build, unmetered",
+	"GET /agents/{doc}":                         "agent setup contracts and task routing (w4/m632, Render's render.com/agents/*.md); no credential; embedded markdown rendered once at mux build, a map lookup, unmetered",
 	"POST /v1/device-grant":                     "RFC 8628 device flow; IP-keyed DeviceRateLimiter (OAuth slow_down 429) + post-admission body cap",
 	"POST /v1/device-token":                     "RFC 8628 device flow; IP-keyed DeviceRateLimiter + post-admission body cap",
 	"POST /v1/token/refresh/":                   "RFC 8628 device flow; IP-keyed DeviceRateLimiter + post-admission body cap",

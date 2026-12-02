@@ -1,19 +1,19 @@
 # w4 · m632 — An agent told to set up bex follows `https://api.bex.co/agents.md`, as Render's agents follow `render.com/agents.md`
 
-**Worker:** worker4 **Goal:** any coding agent given one URL can configure bex's MCP server and skills for itself and verify the connection, with a per-agent setup contract for Claude Code, Cursor, Codex, OpenCode, Pi, Claude Desktop and Codex Desktop. **Status:** todo
+**Worker:** worker4 **Goal:** any coding agent given one URL can configure bex's MCP server and skills for itself and verify the connection, with a per-agent setup contract for Claude Code, Cursor, Codex, OpenCode, Pi, Claude Desktop and Codex Desktop. **Status:** todo (t001–t003 and t005–t008 done; t004 waits for the deploy)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Write `agents.md`, the seven setup contracts and `tasks.md` | 1h30m | w4/m743/t007, w4/m631/t005, w4/729 |
-| [t002](t002.md) | bex-api serves them at `https://api.bex.co/agents.md` and `/agents/<tool>.md` | 45m | t001 |
-| [t003](t003.md) | A test keeps the contracts true | 45m | t002 |
+| [t001](done/t001.md) | Write `agents.md`, the seven setup contracts and `tasks.md` — **DONE** | 1h30m | w4/m743/t007, w4/m631/t005, w4/729 |
+| [t002](done/t002.md) | bex-api serves them at `https://api.bex.co/agents.md` and `/agents/<tool>.md` — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | A test keeps the contracts true — **DONE** | 45m | t002 |
 | [t004](t004.md) | Live: an agent sets bex up from `https://api.bex.co/agents.md` alone | 1h | t003 |
-| [t005](t005.md) | File the bex.co pointer as a follow-up | 15m | t004 |
-| [t006](t006.md) | Render parity | 25m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006, t007 |
+| [t005](done/t005.md) | File the bex.co pointer as a follow-up — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 25m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006, t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
 Total: **9 tasks, about 5h35m**.

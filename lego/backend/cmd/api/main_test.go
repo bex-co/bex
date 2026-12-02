@@ -47,6 +47,17 @@ func TestConfiguredWebhookRequiresDurableReplayStore(t *testing.T) {
 	}
 }
 
+// BEX_OAUTH_RESOURCE and BEX_DASHBOARD_URL reach the agent setup documents
+// (w4/m632), so a self-hosted install's /agents.md names its own MCP server
+// and sends a human to its own dashboard for an API key.
+func TestAgentSetupUsesTheConfiguredURLs(t *testing.T) {
+	srv := &api.Server{}
+	configureServerAuthOptions(srv, &Config{OAuthResource: "https://api.example.test/mcp", DashboardURL: "https://console.example.test"})
+	if srv.OAuthResource != "https://api.example.test/mcp" || srv.DashboardURL != "https://console.example.test" {
+		t.Fatalf("server OAuthResource %q, DashboardURL %q: the configured URLs did not reach it", srv.OAuthResource, srv.DashboardURL)
+	}
+}
+
 // Every sandbox template's writable layer must fit the sandbox namespace's
 // LimitRange ceiling, or the pod is refused at admission; the base template
 // carries Render's 40 GB (w22/008).

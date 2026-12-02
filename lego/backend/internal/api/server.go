@@ -48,6 +48,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/accounts"
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
+	"github.com/bex-co/bex/lego/backend/internal/agentsetup"
 	"github.com/bex-co/bex/lego/backend/internal/apikeys"
 	"github.com/bex-co/bex/lego/backend/internal/appearance"
 	"github.com/bex-co/bex/lego/backend/internal/apps"
@@ -251,6 +252,9 @@ type Server struct {
 	// WWW-Authenticate, no audience/issuer check).
 	OAuthIssuer   string
 	OAuthResource string
+	// DashboardURL (BEX_DASHBOARD_URL) is where the agent setup documents send
+	// a human for an API key; empty keeps production's dashboard.
+	DashboardURL string
 	// OAuthRequireAudience (BEX_OAUTH_REQUIRE_AUDIENCE=1) narrows the empty-audience
 	// token exception to bex-provisioned OAuth clients (w1/m67 F1).
 	OAuthRequireAudience bool
@@ -1820,6 +1824,14 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 		w.Header().Set("Cache-Control", "public, max-age=300")
 		_, _ = w.Write(pricing.Default.PublicJSON())
 	})
+	// The agent setup procedure, its seven setup contracts and the task routing
+	// page (w4/m632): bex's render.com/agents.md, unauthenticated markdown as
+	// Render's, carrying this install's MCP URL. Without a configured MCP URL
+	// there is no server to point an agent at, so nothing mounts.
+	if setup, err := agentsetup.New(s.OAuthResource, s.DashboardURL); err == nil {
+		mux.Handle("GET /agents.md", setup)
+		mux.Handle("GET /agents/{doc}", setup)
+	}
 	// The official Render CLI starts unauthenticated and speaks Render's wrapper
 	// endpoints rather than Hydra's RFC 8628 paths directly. Mount only those
 	// exact protocol routes outside the gate; they can mint tokens but cannot

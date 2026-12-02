@@ -49,6 +49,19 @@ on:
       - "scripts/test_stripe_customer_names.py"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/migration_order_guard.py"
+      # The agent setup contracts' check (w4/m632) reads the plugins, their
+      # marketplaces, the skills pack (by directory) and the client seeding.
+      - ".claude-plugin/marketplace.json"
+      - ".agents/plugins/marketplace.json"
+      - ".cursor-plugin/marketplace.json"
+      - "plugins/claude-code/bex/.mcp.json"
+      - "plugins/codex/bex/.mcp.json"
+      - "plugins/cursor/bex/.mcp.json"
+      - "package.json"
+      - "scripts/auth-bootstrap-client.sh"
+      - "lego/cli/internal/skills/skills.go"
+      - "lego/cli/internal/skills/pack/skills/**"
+      - "lego/.dockerignore"
       - ".github/workflows/backend-test.yml"
   push:
     branches: [main]
@@ -91,6 +104,17 @@ on:
       - "scripts/test_stripe_customer_names.py"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/migration_order_guard.py"
+      - ".claude-plugin/marketplace.json"
+      - ".agents/plugins/marketplace.json"
+      - ".cursor-plugin/marketplace.json"
+      - "plugins/claude-code/bex/.mcp.json"
+      - "plugins/codex/bex/.mcp.json"
+      - "plugins/cursor/bex/.mcp.json"
+      - "package.json"
+      - "scripts/auth-bootstrap-client.sh"
+      - "lego/cli/internal/skills/skills.go"
+      - "lego/cli/internal/skills/pack/skills/**"
+      - "lego/.dockerignore"
       - ".github/workflows/backend-test.yml"
   workflow_call: {}
 

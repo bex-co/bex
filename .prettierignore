@@ -38,6 +38,11 @@ plugins/codex/bex/
 plugins/cursor/bex/
 plugins/pi/bex/skills/
 
+# bex's agent setup documents (w4/m632), served by bex-api as raw markdown in
+# the line shape of Render's render.com/agents/*.md: prettier's proseWrap
+# would join each task cluster's Triggers/Skill/MCP/Docs lines into one
+lego/backend/internal/agentsetup/docs/
+
 # vendored third-party skill (don't reformat upstream — tracked by skills-lock.json)
 .claude/skills/security-audit/
 .agents/skills/security-audit/

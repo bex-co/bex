@@ -4,6 +4,12 @@ bex-api serves a Render-compatible MCP server at `/mcp` (streamable-HTTP), the s
 
 ![How a coding agent signs in to bex's MCP server, as shipped on 2026-12-02 (w4/m743): (1) the agent's POST /mcp without a token gets a 401 naming the protected-resource metadata; (2) that metadata names oauth.bex.co and the bex.* scopes; (3) Hydra's authorization-server metadata lists its endpoints and PKCE S256 but no registration_endpoint; (4) the agent uses Render's public client id (claude, codex, cursor or pi), which bex accepts; only a client without one would need dynamic client registration, which is not discoverable yet (w31/001); (5) the browser authorizes with PKCE and resource on a loopback callback with any port, signs in at the dashboard with a Kratos session and approves consent, which grants the MCP resource as the audience; (6) the token endpoint returns a 15-minute access token and a rotated refresh token; (7) bex-api introspects the bearer at Hydra's admin API, checks the audience, a bex.* scope and OpenFGA, and answers](assets/ADR025-connect-an-agent.svg)
 
+## One URL for an agent: `https://api.bex.co/agents.md` (w4/m632)
+
+Render tells a coding agent to read `render.com/agents.md` and set itself up. bex's equivalent is `https://api.bex.co/agents.md`: the same six-step procedure (identify the agent, have a human authenticate, apply the preferred setup, fill only the missing MCP server and skills, verify with `list_workspaces`, report), with bex's names. Each step points at a setup contract, one per agent, at `https://api.bex.co/agents/<tool>.md` for `claude`, `cursor`, `codex`, `opencode`, `pi`, `claude-desktop` and `codex-desktop`, with Render's field names (preferred setup command, manual OAuth command, OAuth client ID, API key fallback, skills command and directory, restart, verify) and the sections below as their values. `https://api.bex.co/agents/tasks.md` routes common requests to the `bex-*` skills and MCP tools, as `render.com/agents/tasks.md` does.
+
+bex-api serves them, unauthenticated, as `text/markdown; charset=utf-8` (`lego/backend/internal/agentsetup`). They are written with production's URLs and served with the install's own: the MCP URL is `BEX_OAUTH_RESOURCE`, the guides' origin is that URL's, and the API key link uses `BEX_DASHBOARD_URL`. Without `BEX_OAUTH_RESOURCE` nothing mounts. Render serves its files from its marketing host. `bex.co/agents.md` is not there yet because bex.co's source is not in this repository. `TestAgentSetupContractsNameWhatBexShips` fails when a contract names an MCP URL, MCP tool, skill, plugin, marketplace, Pi source, OAuth client ID or `bex skills install --tool` value bex does not ship, or drops one of Render's fields.
+
 ## What happens on first connect (RFC 9728 + DCR + PKCE)
 
 1. The agent calls `POST/GET https://api.bex.co/mcp` with no credential and gets **401** with `WWW-Authenticate: Bearer resource_metadata="https://api.bex.co/.well-known/oauth-protected-resource"` — only present when the deployment sets `BEX_OAUTH_ISSUER`/`BEX_OAUTH_RESOURCE` (see [Troubleshooting](#troubleshooting) if it isn't).
@@ -184,6 +190,30 @@ pi install https://github.com/bex-co/bex
 ```
 
 Pi installs a git source whole and reads only the root `package.json`, which points at `plugins/pi/bex`. `bex-co/bex` is large, so the first install clones about 1 GB (about a minute), where Render's package is a repository of its own. Restart Pi to load the package: it brings the 20 skills as `/skill:bex-*` and the MCP server `bex` at `https://api.bex.co/mcp` through `pi-mcp-adapter`, lazy, with Render's public client id `pi`. Run `/mcp-auth bex` in a session to sign in on bex's consent page; until then the first session reports one 401, as Render's does. In the session that ran `/mcp-auth bex`, a bex tool call still reports that the server needs authentication until the server reconnects (`mcp({ connect: "bex" })`), with pi-mcp-adapter 7.0.1 (w4/781). For CI, or headless Linux with no unlocked credential store, set `BEX_API_KEY` to a bex [API key](#the-api-key-alternative-headless--ci-any-client) before starting Pi, as Render's package reads `RENDER_API_KEY`: the adapter sends it as the bearer.
+
+## OpenCode
+
+Render's OpenCode setup is an installer script that writes its MCP server, with an API key, into `~/.config/opencode/opencode.json` and installs its skills (`render.com/agents/opencode.md`: "OAuth: Not supported yet"). bex has no OpenCode installer. Merge the same entry with bex's URL and key by hand, keeping the servers already there, then install the skills with `npx skills add bex-co/bex`, and restart OpenCode:
+
+```json
+{
+  "mcp": {
+    "bex": {
+      "type": "remote",
+      "url": "https://api.bex.co/mcp",
+      "enabled": true,
+      "oauth": false,
+      "headers": {
+        "Authorization": "Bearer {env:BEX_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+## Codex Desktop
+
+Codex in the ChatGPT desktop app shares Codex CLI's `~/.codex/config.toml`. With Codex CLI installed, `codex plugin marketplace add bex-co/bex` makes bex's plugin appear under Plugins, and `codex mcp add` (with `--oauth-client-id codex`, or `--bearer-token-env-var BEX_API_KEY`) configures both clients, as `render.com/agents/codex-desktop.md` says for Render.
 
 ## The API-key alternative (headless / CI, any client)
 

@@ -18,7 +18,8 @@
 # Re-include embedded assets the build needs (bex-api control-plane migrations,
 # the branded-email HTML layout, the instance-tier catalog, the usage price
 # sheet, the pinned Render API/Blueprint schemas, the pinned official MCP tool
-# list and result shapes, and the operator's build-toolchain freshness inventory)
+# list and result shapes, the agent setup documents, and the operator's
+# build-toolchain freshness inventory)
 !**/*.sql
 !**/*.tmpl
 !types/tiers/tiers.yaml
@@ -28,6 +29,8 @@
 !backend/internal/api/openapi/render-mcp-results.json
 !backend/internal/apps/schema/*.json
 !backend/internal/agentsession/agent-profiles.json
+!backend/internal/agentsetup/docs/*.md
+!backend/internal/agentsetup/docs/agents/*.md
 !operator/internal/build/toolchain-freshness.json
 !operator/internal/build/nativenodepython.py
 
