@@ -797,18 +797,25 @@ func TestUnresolvedHostStaysHeaderless(t *testing.T) {
 // w4/581: an origin type that says nothing (none, application/octet-stream,
 // or the store's binary/octet-stream for an upload with no type) gives way to
 // the extension's IANA type, including the web types Go's table lacks; a
-// specific origin type still wins, and an unknown extension stays
-// application/octet-stream. binary/octet-stream is served only where Render
-// serves it (w8/326, TestRenderExtensionTypes).
+// specific origin type still wins. A file no table types (an unknown
+// extension, LICENSE, .nojekyll) is served Render's binary/octet-stream
+// (w6/209), as is .webmanifest (w8/326, TestRenderExtensionTypes).
 func TestContentTypeForUntypedObjects(t *testing.T) {
 	for ext, want := range map[string]string{
 		".webp": "image/webp", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf",
 		".map": "application/json", ".yaml": "application/yaml", ".yml": "application/yaml",
-		".ogg": "audio/ogg", ".TTF": "font/ttf", ".unknownext": "application/octet-stream",
+		".ogg": "audio/ogg", ".TTF": "font/ttf",
 	} {
 		for _, origin := range []string{"", "application/octet-stream", "binary/octet-stream"} {
 			if got := contentType("/assets/f"+ext, origin); got != want {
 				t.Errorf("contentType(f%s, %q) = %q, want %q", ext, origin, got, want)
+			}
+		}
+	}
+	for _, file := range []string{"/LICENSE", "/.nojekyll", "/docs/CNAME", "/assets/f.unknownext"} {
+		for _, origin := range []string{"", "application/octet-stream", "binary/octet-stream"} {
+			if got := contentType(file, origin); got != "binary/octet-stream" {
+				t.Errorf("contentType(%s, %q) = %q, want Render's binary/octet-stream", file, origin, got)
 			}
 		}
 	}

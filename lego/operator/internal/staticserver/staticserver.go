@@ -1402,10 +1402,11 @@ func hostOnly(host string) string {
 
 // contentType serves Render's type for the extensions renderExtensionTypes
 // names, else prefers the origin's content type, else infers from the
-// extension, else falls back to octet-stream. An unknown origin type in either
-// spelling counts as none: the publish upload sets no type for an extension
-// the AWS CLI doesn't know, and the store then reports binary/octet-stream
-// (w4/581).
+// extension, else falls back to binary/octet-stream. An unknown origin type in
+// either spelling counts as none: the publish upload sets no type for an
+// extension the AWS CLI doesn't know, and the store then reports
+// binary/octet-stream (w4/581). The fallback is Render's answer for a file it
+// has no type for (LICENSE, .nojekyll; w6/209, captured 2026-12-01).
 func contentType(servedPath, originType string) string {
 	ext := strings.ToLower(path.Ext(servedPath))
 	if ct := renderExtensionTypes[ext]; ct != "" {
@@ -1420,7 +1421,7 @@ func contentType(servedPath, originType string) string {
 	if ct := mime.TypeByExtension(ext); ct != "" {
 		return ct
 	}
-	return "application/octet-stream"
+	return "binary/octet-stream"
 }
 
 // staticExtensionTypes are the IANA types of web extensions Go's built-in

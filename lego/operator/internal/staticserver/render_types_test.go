@@ -94,3 +94,33 @@ func TestRenderExtensionTypesServed(t *testing.T) {
 		}
 	}
 }
+
+// w6/209: a published file no table types (LICENSE, .nojekyll) is served
+// Render's binary/octet-stream, buffered or streamed from the store past the
+// in-memory bound, for GET and HEAD and identity whatever the client accepts.
+func TestUntypedFilesServedAsRendersOctetStream(t *testing.T) {
+	license := repeated("Permission is hereby granted, free of charge.\n")
+	stream := &fakeStream{data: largeFile()}
+	h, _ := newTestHandler(t, Site{}, map[string]Object{
+		key("LICENSE"):     {Body: license, ContentType: "binary/octet-stream"},
+		key(".nojekyll"):   {Body: []byte{}, ContentType: "binary/octet-stream"},
+		key("dataset"):     stream.object("binary/octet-stream", largeStoreTag),
+		key("fonts/a.ttf"): {Body: []byte("x"), ContentType: "binary/octet-stream"},
+	})
+	for path, body := range map[string][]byte{"/LICENSE": license, "/.nojekyll": {}, "/dataset": largeFile()} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			rec := doWith(h, method, path, brHeader("br, gzip"))
+			label, want := method+" "+path, body
+			if method == http.MethodHead {
+				want = nil
+			}
+			assertIdentity(t, label, rec, want)
+			if got := rec.Header().Get("Content-Type"); got != "binary/octet-stream" {
+				t.Errorf("%s Content-Type = %q, want Render's binary/octet-stream", label, got)
+			}
+		}
+	}
+	if got := do(h, http.MethodGet, "/fonts/a.ttf").Header().Get("Content-Type"); got != "font/ttf" {
+		t.Errorf("GET /fonts/a.ttf Content-Type = %q, want w4/581's font/ttf", got)
+	}
+}
