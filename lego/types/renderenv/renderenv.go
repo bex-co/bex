@@ -90,6 +90,27 @@ var names = map[string]bool{
 // RENDER_-prefixed name is an ordinary user variable.
 func IsPlatformName(name string) bool { return names[name] }
 
+// UnprefixedWebConcurrency is Render's WEB_CONCURRENCY, the recommended
+// worker count that Gunicorn, Uvicorn and Puma read. Unlike the names above,
+// a service's own value of it wins, so it is not a platform name.
+const UnprefixedWebConcurrency = "WEB_CONCURRENCY"
+
+// excludedFromBlueprintReferences is the five default variables Render's
+// Blueprint spec excludes from self-reference (render.com/docs/blueprint-spec
+// § Self-referencing environment variables, read 2026-12-01): the per-deploy
+// commit, the per-instance id and the three plan-derived counts. Each is just
+// as per-deploy, per-instance or plan-derived on a sibling, so bex refuses a
+// sibling's copy too.
+var excludedFromBlueprintReferences = map[string]bool{
+	CPUCount: true, GitCommit: true, InstanceID: true, WebConcurrency: true, UnprefixedWebConcurrency: true,
+}
+
+// ExcludedFromBlueprintReferences reports a default variable that a Blueprint
+// may not copy with fromService.envVarKey.
+func ExcludedFromBlueprintReferences(name string) bool {
+	return excludedFromBlueprintReferences[name]
+}
+
 // ServiceTypeOf is Render's short type name: web, pserv, cron, worker or static.
 func ServiceTypeOf(t string) string {
 	switch t {

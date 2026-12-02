@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -72,22 +73,99 @@ services:
 	}
 }
 
-func TestDeployStackRefusesCopyingAPerDeployPlatformVariable(t *testing.T) {
-	manifest := `
-services:
-  - name: frontend
+// excludedRefManifest declares caller and api; caller's second entry copies
+// key from target (caller itself or api) on line 8.
+func excludedRefManifest(target, key, apiEnv string) string {
+	return `services:
+  - name: caller
     type: web
     runtime: image
-    image: {url: nginx}
+    image: {url: "nginx:1"}
     envVars:
-      - {key: API_SHA, fromService: {name: api, type: web, envVarKey: RENDER_GIT_COMMIT}}
-  - {name: api, type: web, runtime: image, image: {url: nginx}}
+      - {key: PLAIN, value: ok}
+      - {key: COPIED, fromService: {name: ` + target + `, type: web, envVarKey: ` + key + `}}
+  - {name: api, type: web, runtime: image, image: {url: "nginx:1"}` + apiEnv + `}
 `
-	svc, _ := newTenantService(fakeWorkspace{"identity-a": "tea-a"})
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "identity-a", Method: "session"})
-	_, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: manifest})
-	if err == nil || !strings.Contains(err.Error(), "differs per deploy or instance") {
-		t.Fatalf("DeployStack error = %v, want the per-deploy refusal", err)
+}
+
+// Render's Blueprint spec: "A service can self-reference most default
+// environment variables ... except for the following: RENDER_CPU_COUNT,
+// RENDER_GIT_COMMIT, RENDER_INSTANCE_ID, RENDER_WEB_CONCURRENCY,
+// WEB_CONCURRENCY" (render.com/docs/blueprint-spec § Self-referencing
+// environment variables, read 2026-12-01). bex refuses a copy of each, from
+// the service itself and from a sibling, at validate, plan, sync and a direct
+// deploy, located at the copying entry (w6/212).
+func TestBlueprintRefusesCopyingTheDefaultVariablesRenderExcludes(t *testing.T) {
+	for _, key := range []string{"RENDER_CPU_COUNT", "RENDER_GIT_COMMIT", "RENDER_INSTANCE_ID", "RENDER_WEB_CONCURRENCY", "WEB_CONCURRENCY"} {
+		for _, target := range []string{"caller", "api"} {
+			t.Run(key+"/"+target, func(t *testing.T) {
+				const path = "services[0].envVars[1]"
+				want := "copies " + target + "'s " + key + ", which Render's Blueprint spec excludes from references"
+				svc, _ := ownershipService(t)
+				ctx := ownershipCtx()
+				svc.GitFetcher = fakeBlueprintFetcher{contents: excludedRefManifest("api", "PLAIN", ", envVars: [{key: PLAIN, value: ok}]")}
+				bp, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/excluded-refs", Branch: "main"})
+				if err != nil {
+					t.Fatalf("create: %v", err)
+				}
+				manifest := excludedRefManifest(target, key, "")
+				svc.GitFetcher = fakeBlueprintFetcher{contents: manifest}
+
+				v, err := svc.ValidateBlueprint(ctx, "", manifest, bp.ID)
+				if err != nil || v.Valid || len(v.Errors) != 1 {
+					t.Fatalf("validate = %+v, %v; want one refusal", v, err)
+				}
+				if e := v.Errors[0]; ptrValue(e.Path) != path || ptrValue(e.Line) != 8 || !strings.Contains(e.Error, want) {
+					t.Fatalf("validate refusal at %v line %v: %s; want %q at %s line 8", ptrValue(e.Path), ptrValue(e.Line), e.Error, want, path)
+				}
+
+				planned, err := svc.PlanBlueprint(ctx, bp.ID, "tea-a")
+				if err != nil || planned.PlanningOutcome != PlanningFailed || len(planned.Notices) != 1 {
+					t.Fatalf("plan = %+v, %v; want failed with one notice", planned, err)
+				}
+				if n := planned.Notices[0]; ptrValue(n.Path) != path || !strings.Contains(n.Message, want) {
+					t.Fatalf("plan notice at %v: %s; want %q at %s", ptrValue(n.Path), n.Message, want, path)
+				}
+
+				_, err = svc.SyncBlueprint(ctx, bp.ID, "tea-a", "", "", nil)
+				if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), `envVars["COPIED"]`) || !strings.Contains(err.Error(), want) {
+					t.Fatalf("sync = %v; want %q naming envVars[\"COPIED\"]", err, want)
+				}
+
+				_, err = svc.DeployStack(ctx, DeployRequest{Manifest: manifest})
+				if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), want) {
+					t.Fatalf("deploy = %v; want %q", err, want)
+				}
+			})
+		}
+	}
+}
+
+// WEB_CONCURRENCY is not a platform name: a target that sets it itself, as a
+// literal, a generated value or a sync:false answer, copies that value like any
+// declared variable (w6/212).
+func TestBlueprintCopiesAWebConcurrencyTheTargetSetsItself(t *testing.T) {
+	for _, tc := range []struct{ name, target, apiEnv, callerEnv string }{
+		{"sibling literal", "api", ", envVars: [{key: WEB_CONCURRENCY, value: \"4\"}]", ""},
+		{"sibling generated", "api", ", envVars: [{key: WEB_CONCURRENCY, generateValue: true}]", ""},
+		{"sibling sync:false", "api", ", envVars: [{key: WEB_CONCURRENCY, sync: false}]", ""},
+		{"self literal", "caller", "", "\n      - {key: WEB_CONCURRENCY, value: \"4\"}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest := strings.Replace(excludedRefManifest(tc.target, "WEB_CONCURRENCY", tc.apiEnv), "value: ok}", "value: ok}"+tc.callerEnv, 1)
+			svc, _ := newService(nil)
+			if v, err := svc.ValidateBlueprint(context.Background(), "", manifest, ""); err != nil || !v.Valid {
+				t.Fatalf("validate = %+v, %v; want valid", v, err)
+			}
+		})
+	}
+	svc, cl := newService(nil)
+	manifest := excludedRefManifest("api", "WEB_CONCURRENCY", ", envVars: [{key: WEB_CONCURRENCY, value: \"4\"}]")
+	if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err != nil {
+		t.Fatalf("DeployStack: %v", err)
+	}
+	if got := findEnv(t, getApp(t, cl, "caller").Spec.Env, "COPIED").Value; got != "4" {
+		t.Fatalf("COPIED = %q, want api's own WEB_CONCURRENCY 4", got)
 	}
 }
 

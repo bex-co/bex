@@ -3230,12 +3230,13 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 	// A copy of one of a sibling's Render platform variables (its
 	// RENDER_EXTERNAL_HOSTNAME, say) resolves at apply from the sibling's App,
 	// as Render's templates expect (w5/m148). A variable the sibling defines
-	// itself is copied as written instead, and the per-deploy commit and
-	// per-instance id have no single value to copy.
+	// itself is copied as written instead. The four RENDER_ names Render's
+	// Blueprint spec excludes are refused, from a sibling as from the service
+	// itself (w6/212).
 	if ref != nil && ref.EnvVarKey != "" && declaredService && renderenv.IsPlatformName(ref.EnvVarKey) {
 		if _, defined := idx.serviceKnownEnv[ref.Name][ref.EnvVarKey]; !defined && !idx.serviceGenerated[ref.Name][ref.EnvVarKey] {
-			if ref.EnvVarKey == renderenv.GitCommit || ref.EnvVarKey == renderenv.InstanceID {
-				return envRefError(svc.req.Name, r.Key, fmt.Errorf("copies %s's %s, which differs per deploy or instance, so it has no single value to copy", ref.Name, ref.EnvVarKey))
+			if renderenv.ExcludedFromBlueprintReferences(ref.EnvVarKey) {
+				return excludedRefError(svc.req.Name, r.Key, ref.Name, ref.EnvVarKey)
 			}
 			if !platformVarForType(ref.EnvVarKey, idx.serviceTypes[ref.Name]) {
 				return envRefError(svc.req.Name, r.Key, fmt.Errorf("copies %s's %s, which a %s does not have", ref.Name, ref.EnvVarKey, idx.serviceTypes[ref.Name]))
@@ -3264,6 +3265,14 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 		svc.req.storeEnvKeys = append(svc.req.storeEnvKeys, r.Key)
 		recordDep()
 		return nil
+	}
+	// WEB_CONCURRENCY, the fifth excluded name, is not a platform name: a
+	// target that sets it copies its own value like any variable, and a copy
+	// of the platform's default is refused like the other four (w6/212).
+	if ref != nil && ref.EnvVarKey != "" && declaredService && renderenv.ExcludedFromBlueprintReferences(ref.EnvVarKey) {
+		if _, set := idx.serviceKnownEnv[ref.Name][ref.EnvVarKey]; !set {
+			return excludedRefError(svc.req.Name, r.Key, ref.Name, ref.EnvVarKey)
+		}
 	}
 	ev, err := resolveRef(r.bexEnvVar, idx.serviceKnownEnv)
 	if err != nil {
@@ -3475,6 +3484,13 @@ func serviceRefTypeError(service, key, refType, target, targetType string) error
 	}
 	return fmt.Errorf("%w: service %q: envVars[%q] fromService.type %q does not match %q (want type %s)",
 		core.ErrBadRequest, service, key, refType, target, strings.Join(serviceRefTypes[targetType], " or "))
+}
+
+// excludedRefError refuses a fromService.envVarKey copy of one of the five
+// default variables Render's Blueprint spec excludes from references
+// (renderenv.ExcludedFromBlueprintReferences).
+func excludedRefError(service, key, target, name string) error {
+	return envRefError(service, key, fmt.Errorf("copies %s's %s, which Render's Blueprint spec excludes from references", target, name))
 }
 
 // serviceRefUnaddressable refuses a network-address reference to a target with

@@ -37,7 +37,7 @@ import (
 // paid-plan app migrated from Render runs one worker on the CPUs it pays for.
 // Render sets it at runtime only, on web and private services created after
 // its own cutoff, to the plan's CPU count rounded up (1 on 0.5 CPU, 2 on 2).
-const webConcurrencyEnvName = "WEB_CONCURRENCY"
+const webConcurrencyEnvName = renderenv.UnprefixedWebConcurrency
 
 // webConcurrencyCutoff mirrors Render's: only services created after this
 // shipped get the default, so a running service's worker count (and memory)
