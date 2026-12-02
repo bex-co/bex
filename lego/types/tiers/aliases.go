@@ -105,6 +105,21 @@ func ComputeSpecID(id string) string {
 	return id
 }
 
+// SpaceVariants returns every id's Render Blueprint space spelling — the id
+// with each underscore spelled as a space — for the ids that carry one, so
+// entry surfaces (REST schema gates, MCP input schemas) admit exactly the
+// multi-word spellings the catalog normalization accepts. Derived from the
+// catalog rather than listed, so a new multi-word tier cannot drift apart.
+func SpaceVariants(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if space := strings.ReplaceAll(id, "_", " "); space != id {
+			out = append(out, space)
+		}
+	}
+	return out
+}
+
 // CanonicalID maps a Postgres plan input (bex id or accepted Render alias) to
 // the Database CRD's spec.plan spelling. Unknown inputs are returned unchanged
 // so ByID can still reject them.

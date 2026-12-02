@@ -820,15 +820,11 @@ func withHyphenatedEnum(ref *openapi3.SchemaRef) *openapi3.SchemaRef {
 
 // valkeySpacePlans is every Valkey tier id's Render Blueprint spelling —
 // CanonicalID underscories spaces before lookup, so these are exactly the
-// multi-word spellings the Service accepts beyond the catalog ids.
+// multi-word spellings the Service accepts beyond the catalog ids. One
+// source (tiers.SpaceVariants) with the MCP create schema, so the two gates
+// cannot drift apart.
 func valkeySpacePlans() []string {
-	var out []string
-	for _, id := range tiers.Valkey.IDs() {
-		if space := strings.ReplaceAll(id, "_", " "); space != id {
-			out = append(out, space)
-		}
-	}
-	return out
+	return tiers.SpaceVariants(tiers.Valkey.IDs())
 }
 
 func extendSchemaEnum(schema *openapi3.SchemaRef, values []string) {
