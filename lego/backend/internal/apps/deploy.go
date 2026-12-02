@@ -4448,6 +4448,18 @@ func (s *Service) applyStackService(ctx context.Context, req CreateRequest, fiel
 		return AppView{}, nil, err
 	}
 	if existing == nil {
+		// A service born into a stopped month carries the stop from birth,
+		// assessed here from the apply's shared listing so the write adds no
+		// read per created service (a carrier-only stop still converges on
+		// the next sweep, as before).
+		if req.buildMinutesStop == nil {
+			siblings := make([]*appv1alpha1.App, 0, len(appsByName))
+			for _, sib := range appsByName {
+				siblings = append(siblings, sib)
+			}
+			stop := inheritedBuildMinutesStop(siblings, appv1alpha1.BuildMinutesMonth(s.Now()))
+			req.buildMinutesStop = &stop
+		}
 		return s.createFromStack(ctx, req, desired)
 	}
 	v, err := s.updateStackService(ctx, req, fields, desired, existing)
