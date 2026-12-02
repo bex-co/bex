@@ -3,6 +3,7 @@ import {
   instanceParamFor,
   type ServiceMetricsSearch,
 } from "@/features/metrics/lib/metrics-search";
+import { instanceSuffix } from "@/features/services/lib/shell-instance";
 
 // Render's FailureReasonFragment (`J` in FailureReasonFragment-*.js):
 // Logs opens 1 hour before to 1 minute after the failure; Metrics opens
@@ -31,8 +32,8 @@ export function debuggableFailedInstance(
 export interface InstanceFailureDebugTargets {
   logsSearch: LogSearch;
   metricsSearch: ServiceMetricsSearch;
-  /** The Shell search when the instance is running, or null when gone. */
-  shellSearch: { instance: string } | null;
+  /** The instance as the Shell's URL names it while it runs, else null. */
+  shellInstance: string | null;
 }
 
 /**
@@ -76,9 +77,9 @@ export function instanceFailureDebugTargets({
       }
     : { i: instanceParam };
 
-  const shellSearch = runningInstances.has(instanceId)
-    ? { instance: instanceId }
+  const shellInstance = runningInstances.has(instanceId)
+    ? instanceSuffix(instanceId)
     : null;
 
-  return { logsSearch, metricsSearch, shellSearch };
+  return { logsSearch, metricsSearch, shellInstance };
 }

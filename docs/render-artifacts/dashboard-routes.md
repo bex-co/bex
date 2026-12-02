@@ -38,7 +38,7 @@ Render's service route table (its `v0` in `index-D5V4ZgbE.js`, read 2026-11-27) 
 | `env` | Environment | `services.$serviceId.env.tsx` | match |
 | `headers`, `redirects` | a static site's Headers and Redirects/Rewrites | `…headers.tsx`, `…redirects.tsx` | match |
 | `shell` | Shell | `services.$serviceId.shell.tsx` | match (w2/m55) |
-| `shell/:instanceId` | Shell on that instance, named by its id's last segment | `/shell?instance=<service id>-<suffix>` | match (w3/m707): bex's `?instance=` takes the whole id |
+| `shell/:instanceId` | Shell on that instance, named by its id's last segment | `services.$serviceId.shell.$instance.tsx` | match (w1/m691, [shell-page.md](shell-page.md)): `?instance=<instance id>`, bex's form until then, moves into the path |
 | `metrics` | Metrics | `services.$serviceId.metrics.tsx` | match; `?t=` [below](#renders-deep-link-queries) |
 | `metrics/:period` | Metrics, its path rewritten to `?t=<range>` from the period table below | `/metrics?range=<range>` | match (w3/m707) |
 | `settings` | Settings | `services.$serviceId.settings.tsx` | match |
@@ -53,7 +53,7 @@ Render's service route table (its `v0` in `index-D5V4ZgbE.js`, read 2026-11-27) 
 | `pulls`, `previews` | Previews | the service's root | non-goal (DO_NOT_DO: PR preview environments) |
 | `sharing` | Render's deprecated per-resource sharing | the service's root | flagged (`grandfather-owners-into-sharing`) |
 
-The aliases copy the sub-path, `/web/{srv-id}/<rest>` (and `worker`, `pserv`, `cron`) → `/services/{srv-id}/<rest>` with the query and hash, and the canonical tree maps the names that are not bex's: `services.$serviceId.$` and `static.$serviceId.$` land Render's `disks`, `metrics/:period`, `shell/:instanceId` and a deploy's sub-paths on bex's pages (`serviceSubpathLanding`), as a datastore's tree does (w3/m641, w3/m649). Until w3/m707 the alias relied on the names agreeing, and those four reached bex's not-found page. Render serves the same table under `/static/<id>`; bex's static-site tree has Events, Deploys, Environment, Headers, Redirects, Metrics and Settings, so `static.$serviceId.$` opens `metrics/:period` and a deploy's sub-paths there and lands any other page on the static site's Events, while a service of another type under `/static/` goes to its page under `/services`.
+The aliases copy the sub-path, `/web/{srv-id}/<rest>` (and `worker`, `pserv`, `cron`) → `/services/{srv-id}/<rest>` with the query and hash, and the canonical tree maps the names that are not bex's: `services.$serviceId.$` and `static.$serviceId.$` land Render's `disks`, `metrics/:period` and a deploy's sub-paths on bex's pages (`serviceSubpathLanding`; `shell/:instanceId` is a page of its own since w1/m691), as a datastore's tree does (w3/m641, w3/m649). Until w3/m707 the alias relied on the names agreeing, and those three and `shell/:instanceId` reached bex's not-found page. Render serves the same table under `/static/<id>`; bex's static-site tree has Events, Deploys, Environment, Headers, Redirects, Metrics and Settings, so `static.$serviceId.$` opens `metrics/:period` and a deploy's sub-paths there and lands any other page on the static site's Events, while a service of another type under `/static/` goes to its page under `/services`.
 
 ### Render's legacy Metrics periods
 
@@ -342,7 +342,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/pserv/:param/settings` | `pserv.$` → `/services/$serviceId/settings` | matched | `services.$serviceId.settings.tsx` |
 | `/pserv/:param/sharing` | `pserv.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | flagged | Render's deprecated per-resource sharing, `grandfather-owners-into-sharing` |
 | `/pserv/:param/shell` | `pserv.$` → `/services/$serviceId/shell` | matched | `services.$serviceId.shell.tsx` (w2/m55) |
-| `/pserv/:param/shell/:param` | `pserv.$` → `services.$serviceId.$` → `/services/$serviceId/shell?instance=<service id>-<suffix>` | matched | `serviceSubpathLanding` (w3/m707): Render names the instance by its id's last segment |
+| `/pserv/:param/shell/:param` | `pserv.$` → `/services/$serviceId/shell/$instance` | matched | `services.$serviceId.shell.$instance.tsx` (w1/m691, [shell-page.md](shell-page.md): Render names the instance by its id's last segment) |
 | `/pserv/new` | `/pserv/new` | matched | `routes/_serviceCreate.pserv.new.tsx` (w1/m45) |
 | `/r/:param` | `r.$` → `/keyvalue/$keyValueId` | matched | w5/m39 alias; w3/m649 |
 | `/r/:param/*` | `r.$` → `/keyvalue/$keyValueId/…` | matched | w5/m39 alias; w3/m649 |
@@ -477,7 +477,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/web/:param/settings` | `web.$` → `/services/$serviceId/settings` | matched | `services.$serviceId.settings.tsx` |
 | `/web/:param/sharing` | `web.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | flagged | Render's deprecated per-resource sharing, `grandfather-owners-into-sharing` |
 | `/web/:param/shell` | `web.$` → `/services/$serviceId/shell` | matched | `services.$serviceId.shell.tsx` (w2/m55) |
-| `/web/:param/shell/:param` | `web.$` → `services.$serviceId.$` → `/services/$serviceId/shell?instance=<service id>-<suffix>` | matched | `serviceSubpathLanding` (w3/m707): Render names the instance by its id's last segment |
+| `/web/:param/shell/:param` | `web.$` → `/services/$serviceId/shell/$instance` | matched | `services.$serviceId.shell.$instance.tsx` (w1/m691, [shell-page.md](shell-page.md): Render names the instance by its id's last segment) |
 | `/web/new` | `/web/new` | matched | `routes/_serviceCreate.web.new.tsx` (w1/m45) |
 | `/webhook/:param` | `/webhook/$webhookId` | matched | `routes/webhook.$webhookId.tsx` |
 | `/webhook/:param/*` | `/webhook/$webhookId/…` | matched | `routes/webhook.$webhookId*.tsx` |
@@ -520,6 +520,6 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/worker/:param/settings` | `worker.$` → `/services/$serviceId/settings` | matched | `services.$serviceId.settings.tsx` |
 | `/worker/:param/sharing` | `worker.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | flagged | Render's deprecated per-resource sharing, `grandfather-owners-into-sharing` |
 | `/worker/:param/shell` | `worker.$` → `/services/$serviceId/shell` | matched | `services.$serviceId.shell.tsx` (w2/m55) |
-| `/worker/:param/shell/:param` | `worker.$` → `services.$serviceId.$` → `/services/$serviceId/shell?instance=<service id>-<suffix>` | matched | `serviceSubpathLanding` (w3/m707): Render names the instance by its id's last segment |
+| `/worker/:param/shell/:param` | `worker.$` → `/services/$serviceId/shell/$instance` | matched | `services.$serviceId.shell.$instance.tsx` (w1/m691, [shell-page.md](shell-page.md): Render names the instance by its id's last segment) |
 | `/worker/new` | `/worker/new` | matched | `routes/_serviceCreate.worker.new.tsx` (w1/m45) |
 | `/workflow/new` | — | non-goal | DO_NOT_DO: workflows & tasks |

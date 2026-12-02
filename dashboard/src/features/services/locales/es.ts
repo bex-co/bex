@@ -143,8 +143,8 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.shellSessionLifecycle": {
     message:
-      "El comando selecciona una instancia lista. Reiniciar, volver a desplegar o suspender el servicio cierra la sesión.",
-    description: "SSH session selection and lifecycle guidance",
+      "Reiniciar, volver a desplegar o suspender el servicio cierra la sesión.",
+    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "El acceso a shell no está disponible",
@@ -241,14 +241,21 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Instancia",
     description: "Label for the web shell instance picker",
   },
-  "services.shellInstanceAny": {
-    message: "Cualquier instancia lista",
+  "services.shellInstanceOnlyOne": {
+    message:
+      "Este servicio solo tiene una instancia. Si lo escalas, podrás conectarte por SSH a distintas instancias.",
     description:
-      "Web shell instance picker option that selects a random ready replica",
+      "Tooltip on the Web Shell's read-only instance picker when the service runs one instance (Render's words)",
   },
-  "services.shellInstanceSelect": {
-    message: "Selecciona una instancia",
-    description: "Placeholder for the web shell instance picker",
+  "services.shellInstanceUnavailable": {
+    message: "{instance} no está disponible.",
+    description:
+      "Toast title when the instance the Shell was asked for, or was on, is gone; {instance} is the instance id's last part (Render's words)",
+  },
+  "services.shellInstanceConnected": {
+    message: "La conexión ahora es con {instance}.",
+    description:
+      "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
   },
   "services.shellSshFallback": {
     message: "¿Prefieres tu propio terminal? Usa el comando SSH de abajo.",

@@ -528,6 +528,44 @@ func TestResolveSSHSessionDuringDeployTargetsTheServingRelease(t *testing.T) {
 	}
 }
 
+// w1/m691: the Shell page opens on an instance serviceInstances says accepts a
+// shell, so the two answer the same rule. During a rollout the newest pods are
+// Ready, and "running", before their release serves: offered first, each would
+// be refused in turn.
+func TestAcceptsShellIsWhatTheResolverOpens(t *testing.T) {
+	app := sshApp()
+	app.Status.Phase = appv1alpha1.PhaseDeploying
+	serving := sshPod("web-rs-pod01", "example/web:v2", true)
+	notReady := sshPod("web-rs-wait1", "example/web:v2", false)
+	otherImage := sshPod("web-rs-img01", "example/web:v1", true)
+	newRevision := sshPod("web-rs-new01", "example/web:v3", true)
+	newRevision.Labels[core.PodLabelRevision] = "rev-3"
+	pods := []*corev1.Pod{serving, notReady, otherImage, newRevision}
+	service := &Service{Base: &core.Base{Client: fakeClient(app, serving, notReady, otherImage, newRevision), Namespace: "default"}}
+
+	instances, err := service.ListInstanceDeploys(context.Background(), sshServiceID)
+	if err != nil || len(instances) != len(pods) {
+		t.Fatalf("instances = %+v, %v; want %d", instances, err, len(pods))
+	}
+	byID := map[string]ServiceInstanceDeployView{}
+	for _, instance := range instances {
+		byID[instance.ID] = instance
+	}
+	for _, pod := range pods {
+		instance := byID[ids.ServiceInstanceID(sshServiceID, pod.Name)]
+		_, err := service.ResolveSSHSession(context.Background(), instance.ID)
+		if instance.AcceptsShell != (err == nil) {
+			t.Errorf("%s: acceptsShell = %v, but the resolver answers %v", pod.Name, instance.AcceptsShell, err)
+		}
+		if want := pod == serving; instance.AcceptsShell != want {
+			t.Errorf("%s: acceptsShell = %v, want %v", pod.Name, instance.AcceptsShell, want)
+		}
+	}
+	if status := byID[ids.ServiceInstanceID(sshServiceID, newRevision.Name)].Status; status != "running" {
+		t.Errorf("the new release's Ready pod is %q; acceptsShell must not change what the Scaling fact counts", status)
+	}
+}
+
 // With no Ready pod of the serving release left — the instance stopped — the
 // resolver refuses as instance_gone, which is what ends a live session.
 func TestResolveSSHSessionWithoutAReadyServingPodIsInstanceGone(t *testing.T) {

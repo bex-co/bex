@@ -143,8 +143,8 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.shellSessionLifecycle": {
     message:
-      "Команда выбирает готовый инстанс. Перезапуск, повторный деплой или приостановка сервиса закрывают сессию.",
-    description: "SSH session selection and lifecycle guidance",
+      "Перезапуск, повторный деплой или приостановка сервиса закрывают сессию.",
+    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "Доступ к оболочке недоступен",
@@ -240,14 +240,21 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Инстанс",
     description: "Label for the web shell instance picker",
   },
-  "services.shellInstanceAny": {
-    message: "Любой готовый инстанс",
+  "services.shellInstanceOnlyOne": {
+    message:
+      "У этого сервиса только один инстанс. Если масштабировать сервис, по SSH можно будет подключаться к разным инстансам.",
     description:
-      "Web shell instance picker option that selects a random ready replica",
+      "Tooltip on the Web Shell's read-only instance picker when the service runs one instance (Render's words)",
   },
-  "services.shellInstanceSelect": {
-    message: "Выберите инстанс",
-    description: "Placeholder for the web shell instance picker",
+  "services.shellInstanceUnavailable": {
+    message: "{instance} недоступен.",
+    description:
+      "Toast title when the instance the Shell was asked for, or was on, is gone; {instance} is the instance id's last part (Render's words)",
+  },
+  "services.shellInstanceConnected": {
+    message: "Теперь вы подключены к {instance}.",
+    description:
+      "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
   },
   "services.shellSshFallback": {
     message: "Предпочитаете свой терминал? Используйте команду SSH ниже.",

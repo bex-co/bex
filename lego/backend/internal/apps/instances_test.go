@@ -363,12 +363,14 @@ func TestInstanceStatusIsThePodPhaseOnceReady(t *testing.T) {
 	}
 }
 
-// GraphQL serviceInstances answers deployId (null for no deploy) and status
-// beside id and createdAt, under the same authorization as REST.
+// GraphQL serviceInstances answers deployId (null for no deploy), status and
+// acceptsShell beside id and createdAt, under the same authorization as REST.
 func TestGraphQLServiceInstancesDeployAndStatus(t *testing.T) {
 	app := instanceTestApp()
+	app.Status.Image, app.Status.ActiveRevision = "example/web:v9", "rev-9"
 	created := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	live := revisionPod("web-live", app.Name, "rev-9", corev1.PodRunning, created)
+	live.Spec.Containers = []corev1.Container{{Name: core.AppContainer, Image: "example/web:v9"}}
 	untracked := revisionPod("web-untracked", app.Name, "rev-10", starting, created.Add(time.Minute))
 	svc := instanceService(app, live, untracked)
 	svc.Store = &recordingStore{releaseDeploys: map[releaseKey]string{{testServiceID, 9}: "dep-live"}}
@@ -378,15 +380,15 @@ func TestGraphQLServiceInstancesDeployAndStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	query := `{ serviceInstances(id: "` + testServiceID + `") { id createdAt deployId status } }`
+	query := `{ serviceInstances(id: "` + testServiceID + `") { id createdAt deployId status acceptsShell } }`
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: query})
 	if len(res.Errors) > 0 {
 		t.Fatalf("gql: %v", res.Errors)
 	}
 	got, _ := json.Marshal(res.Data)
 	want := `{"serviceInstances":[` +
-		`{"createdAt":"2026-11-26T09:01:00Z","deployId":null,"id":"` + ids.ServiceInstanceID(testServiceID, untracked.Name) + `","status":"pending"},` +
-		`{"createdAt":"2026-11-26T09:00:00Z","deployId":"dep-live","id":"` + ids.ServiceInstanceID(testServiceID, live.Name) + `","status":"running"}]}`
+		`{"acceptsShell":false,"createdAt":"2026-11-26T09:01:00Z","deployId":null,"id":"` + ids.ServiceInstanceID(testServiceID, untracked.Name) + `","status":"pending"},` +
+		`{"acceptsShell":true,"createdAt":"2026-11-26T09:00:00Z","deployId":"dep-live","id":"` + ids.ServiceInstanceID(testServiceID, live.Name) + `","status":"running"}]}`
 	if string(got) != want {
 		t.Fatalf("serviceInstances =\n%s\nwant\n%s", got, want)
 	}

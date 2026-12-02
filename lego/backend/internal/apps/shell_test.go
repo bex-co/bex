@@ -26,6 +26,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/shellticket"
@@ -122,6 +124,75 @@ func TestCreateShellSessionForeignInstanceIsBadRequest(t *testing.T) {
 	svc := shellService()
 	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "srv-someoneelse-pod9"); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("foreign instance => %v, want ErrBadRequest", err)
+	}
+}
+
+// shellServiceBeside is shellService with a second service of the same
+// workspace, "other", and its own Ready pod: what a browser could name
+// instead of this service's instance. It answers that pod's instance id.
+func shellServiceBeside() (svc *Service, otherInstance string) {
+	const otherID = "srv-d5t5d4v8g3c73f5m9pf0"
+	other := sshApp()
+	other.Name = "other"
+	other.Labels[core.LabelAppID] = otherID
+	otherPod := sshPod("other-rs-pod09", "example/web:v2", true)
+	otherPod.Labels[core.PodLabelApp] = "other"
+	svc = shellService()
+	svc.Client = fakeClient(sshApp(), sshPod("web-rs-pod01", "example/web:v2", true), other, otherPod)
+	return svc, ids.ServiceInstanceID(otherID, otherPod.Name)
+}
+
+// w1/m691: the Shell page names the instance it opens, so the server decides
+// whether it is the service's. A running instance of another service of the
+// same workspace, which the caller may open a shell on under its own service,
+// is refused through this one on every surface that mints a ticket.
+func TestCreateShellSessionRefusesAnotherServicesInstance(t *testing.T) {
+	svc, otherInstance := shellServiceBeside()
+	if target, err := svc.ResolveSSHSession(operatorCtx(), otherInstance); err != nil || target.PodName != "other-rs-pod09" {
+		t.Fatalf("precondition: the other service's instance should open under its own id: %+v, %v", target, err)
+	}
+
+	if view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, otherInstance); !errors.Is(err, core.ErrBadRequest) || view.Ticket != "" {
+		t.Errorf("service verb = %+v, %v; want ErrBadRequest and no ticket", view, err)
+	}
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/v1/services/"+sshServiceID+"/shell-ticket?instance="+otherInstance, nil)
+	validated(t, mux).ServeHTTP(rec, req.WithContext(operatorCtx()))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "instance does not belong to this service") {
+		t.Errorf("REST = %d %s; want 400 and the refusal", rec.Code, rec.Body)
+	}
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	res := graphql.Do(graphql.Params{Schema: schema, Context: operatorCtx(), RequestString: `mutation {
+		createShellSession(id: "` + sshServiceID + `", instanceId: "` + otherInstance + `") { ticket }
+	}`})
+	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "instance does not belong to this service") {
+		t.Errorf("GraphQL = %v, %v; want the refusal", res.Data, res.Errors)
+	}
+}
+
+// The mint checks only the id's service, as it lists no pods. An id that puts
+// another service's suffix under this one's passes it and opens nothing: the
+// gateway's resolver matches this service's own pods alone.
+func TestAnotherServicesSuffixResolvesToNoInstance(t *testing.T) {
+	svc, otherInstance := shellServiceBeside()
+	spliced := sshServiceID + otherInstance[strings.LastIndex(otherInstance, "-"):]
+	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, spliced); err != nil {
+		t.Fatalf("precondition: the mint lists no pods: %v", err)
+	}
+	target, err := svc.ResolveSSHSession(operatorCtx(), spliced)
+	var refusal *ShellRefusal
+	if !errors.Is(err, core.ErrNotFound) || !errors.As(err, &refusal) || refusal.Reason != ShellRefusalInstanceGone || target.PodName != "" {
+		t.Fatalf("spliced id = %+v, %v; want an instance_gone not-found and no target", target, err)
 	}
 }
 

@@ -17,20 +17,19 @@ import { Route as ServiceSubpath } from "../services.$serviceId.$";
 import { Route as StaticSubpath } from "../static.$serviceId.$";
 import { Route as LogsRoute } from "../services.$serviceId.logs";
 import { Route as MetricsRoute } from "../services.$serviceId.metrics";
-import { Route as ShellRoute } from "../services.$serviceId.shell";
 import { Route as EventsRoute } from "../services.$serviceId.events";
 import { Route as StaticMetricsRoute } from "../static.$serviceId.metrics";
 
 // w3/m707: a link Render's dashboard builds into a service's sub-page opens
-// the same bex page in the same state. The real alias routes, sub-path
+// the same bex page in the same state (the Shell's:
+// service-shell-instance-routes.test.tsx). The real alias routes, sub-path
 // landings and search validators run; each page is a stub naming itself, and
 // the router client answers the service's type.
 
-const SERVICE_PAGES = ["disk", "logs", "metrics", "shell", "events", "deploys"];
+const SERVICE_PAGES = ["disk", "logs", "metrics", "events", "deploys"];
 const VALIDATORS: Record<string, AnyRoute> = {
   logs: LogsRoute as unknown as AnyRoute,
   metrics: MetricsRoute as unknown as AnyRoute,
-  shell: ShellRoute as unknown as AnyRoute,
   events: EventsRoute as unknown as AnyRoute,
 };
 
@@ -106,13 +105,6 @@ describe("a service's Render sub-page links (w3/m707)", () => {
     const location = await land("/worker/srv-a/metrics/1w");
     expect(location.pathname).toBe("/services/srv-a/metrics");
     expect(location.search).toEqual({ range: "7d" });
-  });
-
-  it("opens Shell on the instance the link names", async () => {
-    const location = await land("/pserv/srv-a/shell/lqtnn");
-    expect(location.pathname).toBe("/services/srv-a/shell");
-    expect(location.search).toEqual({ instance: "srv-a-lqtnn" });
-    expect(await screen.findByText("page:shell")).toBeVisible();
   });
 
   it("opens a deploy's page for its sub-path", async () => {

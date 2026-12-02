@@ -592,7 +592,7 @@ describe("serviceLineShell (w3/m528)", () => {
 
   it("opens the Shell on a running instance", () => {
     expect(shell(line("srv-a-up"))).toEqual({
-      href: "/services/srv-a/shell?instance=srv-a-up",
+      href: "/services/srv-a/shell/up",
     });
   });
 

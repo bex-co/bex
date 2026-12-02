@@ -330,6 +330,64 @@ describe("WebShellTerminal", () => {
     expect(screen.getByText("Session ended")).toBeInTheDocument();
   });
 
+  // w1/m691: the page moves to another instance, whether the shell could not
+  // open on this one or it stopped under an open one.
+  it.each([
+    ["at connect", false],
+    ["under an open session", true],
+  ])("reports its instance gone %s, once", async (_, open) => {
+    const onInstanceGone = vi.fn();
+    render(
+      <WebShellTerminal
+        serviceId="srv-x"
+        instanceId="srv-x-pod01"
+        onInstanceGone={onInstanceGone}
+      />,
+    );
+    const ws = open
+      ? await openSocket()
+      : await waitFor(() => {
+          expect(FakeWebSocket.instances).toHaveLength(1);
+          return FakeWebSocket.instances[0]!;
+        });
+    act(() => {
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: "error",
+          reason: "instance_gone",
+          message: "gone",
+        }),
+      });
+      ws.onclose?.();
+    });
+    expect(onInstanceGone).toHaveBeenCalledExactlyOnceWith("srv-x-pod01");
+  });
+
+  it.each([
+    ["another end", "srv-x-pod01", { reason: "revoked" }],
+    ["a refusal with no reason", "srv-x-pod01", {}],
+    ["a shell that names no instance", undefined, { reason: "instance_gone" }],
+  ])("reports none gone for %s", async (_, instanceId, frame) => {
+    const onInstanceGone = vi.fn();
+    render(
+      <WebShellTerminal
+        serviceId="srv-x"
+        instanceId={instanceId}
+        onInstanceGone={onInstanceGone}
+      />,
+    );
+    const ws = await openSocket();
+    act(() =>
+      ws.onmessage?.({
+        data: JSON.stringify({ type: "error", message: "why", ...frame }),
+      }),
+    );
+    expect(
+      await screen.findByRole("button", { name: /reconnect/i }),
+    ).toBeInTheDocument();
+    expect(onInstanceGone).not.toHaveBeenCalled();
+  });
+
   it("still shows Connection error for a transport failure", async () => {
     render(<WebShellTerminal serviceId="srv-x" />);
     const ws = await openSocket();

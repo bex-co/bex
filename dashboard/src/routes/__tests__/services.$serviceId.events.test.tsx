@@ -1941,6 +1941,7 @@ describe("Instance failed Debug menu (w3/162)", () => {
             serviceInstances: runningIds.map((id) => ({
               id,
               createdAt: "2026-11-27T14:00:00Z",
+              acceptsShell: true,
             })),
           },
           loading: false,
@@ -2014,9 +2015,10 @@ describe("Instance failed Debug menu (w3/162)", () => {
 
     const sshLink = screen.getByRole("menuitem", { name: "SSH" });
     expect(sshLink).not.toHaveAttribute("aria-disabled", "true");
-    const sshHref = sshLink.getAttribute("href") ?? "";
-    expect(sshHref.startsWith(`/services/${serviceId}/shell?`)).toBe(true);
-    expect(queryParamsFromHref(sshHref)).toEqual({ instance: instanceId });
+    expect(sshLink).toHaveAttribute(
+      "href",
+      `/services/${serviceId}/shell/${instanceId.split("-").at(-1)}`,
+    );
   });
 
   it("disables SSH with Render's tooltip when the failed instance is no longer running", async () => {

@@ -198,8 +198,7 @@ export async function redirectServiceSubpath(
       location,
     );
   }
-  const { page, deployId = "", search } =
-    serviceSubpathLanding(serviceId, splat);
+  const { page, deployId = "", search } = serviceSubpathLanding(splat);
   if (!page || (base === "/static" && !STATIC_SUBPATH_PAGES.has(page))) {
     redirectServiceRoot(serviceId, type);
   }

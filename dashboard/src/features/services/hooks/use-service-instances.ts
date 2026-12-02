@@ -1,4 +1,6 @@
+import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useLastAnswer } from "@/common/hooks/use-last-answer";
 import { ServiceInstancesDocument } from "@/graphql/definitions";
 import {
   RESOURCE_POLL_INTERVAL_MS,
@@ -7,14 +9,20 @@ import {
 
 export interface ServiceInstance {
   id: string;
-  createdAt: string;
+  /** Whether a shell opens on it: a Ready instance of the release that
+   *  serves. The SSH gateway refuses any other, a new release's included. */
+  acceptsShell: boolean;
 }
 
 /**
- * Reads bex-api's `serviceInstances(id)` query — the running instances of a
- * service ({id, createdAt}), Render's per-service instance list. Backs the Web
- * Shell instance picker (w2/m55). Presentation only; the same ListInstances
- * verb REST exposes at GET /v1/services/{id}/instances.
+ * A service's instances, from bex-api's `serviceInstances(id)`. `instances`
+ * are the running ones, which a shell opens on (w1/m691): Render's Shell,
+ * Logs, Metrics and Events share one list of those. `listed` also has the
+ * ones still starting, and those that stopped accepting a shell.
+ *
+ * A read that fails keeps the last list, as Render's does: the Shell's open
+ * session is on one of these, and a failed read says nothing about it.
+ * `answered` turns true with the first read, even one that failed.
  */
 export function useServiceInstances(
   id: string,
@@ -30,9 +38,33 @@ export function useServiceInstances(
     skipPollAttempt: skipPollWhenHidden,
   });
 
-  const instances: ServiceInstance[] = (data?.serviceInstances ?? [])
-    .filter((i): i is NonNullable<typeof i> => Boolean(i?.id))
-    .map((i) => ({ id: i.id ?? "", createdAt: i.createdAt ?? "" }));
+  // Null when the read failed, which keeps the last list. It changes only
+  // when its instances do, whatever array holds them.
+  const read = useLastAnswer(
+    id,
+    data?.serviceInstances?.flatMap<ServiceInstance>((instance) =>
+      instance?.id
+        ? { id: instance.id, acceptsShell: instance.acceptsShell }
+        : [],
+    ) ?? null,
+    sameInstance,
+  );
+  const listed = read ?? NO_INSTANCES;
+  const instances = useMemo(
+    () => listed.filter((instance) => instance.acceptsShell),
+    [listed],
+  );
 
-  return { instances, loading, refetch };
+  return {
+    instances,
+    listed,
+    answered: read !== null || (!skip && !loading),
+    refetch,
+  };
+}
+
+const NO_INSTANCES: ServiceInstance[] = [];
+
+function sameInstance(a: ServiceInstance, b: ServiceInstance) {
+  return a.id === b.id && a.acceptsShell === b.acceptsShell;
 }

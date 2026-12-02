@@ -157,6 +157,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "project.$projectId._overview.index.tsx",
     "project.$projectId._overview.tsx",
     "services.$serviceId.index.tsx",
+    "services.$serviceId.shell.$instance.tsx",
     "static.$serviceId.index.tsx",
     "webhook.$webhookId.activity.tsx",
     "webhook.$webhookId.index.tsx",

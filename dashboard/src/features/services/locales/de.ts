@@ -143,8 +143,8 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.shellSessionLifecycle": {
     message:
-      "Der Befehl wählt eine bereite Instanz aus. Ein Neustart, erneutes Deployen oder Pausieren des Service beendet die Sitzung.",
-    description: "SSH session selection and lifecycle guidance",
+      "Ein Neustart, erneutes Deployen oder Pausieren des Service beendet die Sitzung.",
+    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "Shell-Zugriff ist nicht verfügbar",
@@ -241,14 +241,21 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Instanz",
     description: "Label for the web shell instance picker",
   },
-  "services.shellInstanceAny": {
-    message: "Beliebige bereite Instanz",
+  "services.shellInstanceOnlyOne": {
+    message:
+      "Dieser Service hat nur eine Instanz. Wenn er hochskaliert, kannst du dich per SSH mit verschiedenen Instanzen verbinden.",
     description:
-      "Web shell instance picker option that selects a random ready replica",
+      "Tooltip on the Web Shell's read-only instance picker when the service runs one instance (Render's words)",
   },
-  "services.shellInstanceSelect": {
-    message: "Instanz auswählen",
-    description: "Placeholder for the web shell instance picker",
+  "services.shellInstanceUnavailable": {
+    message: "{instance} ist nicht verfügbar.",
+    description:
+      "Toast title when the instance the Shell was asked for, or was on, is gone; {instance} is the instance id's last part (Render's words)",
+  },
+  "services.shellInstanceConnected": {
+    message: "Du bist jetzt mit {instance} verbunden.",
+    description:
+      "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
   },
   "services.shellSshFallback": {
     message: "Lieber dein eigenes Terminal? Nutze den SSH-Befehl unten.",

@@ -176,15 +176,19 @@ function serviceNavGroupsForType(
  * The nav label of the tab `pathname` is exactly on — the tab's heading in
  * the detail layout, so every tab names itself with the same words as its
  * sidebar entry (on a phone the sidebar is in a drawer, and nothing else on
- * the page said which tab was open). Null below a tab (a deploy's detail
- * page carries its own title) or off the service tree.
+ * the page said which tab was open). The Shell on one instance is still the
+ * Shell tab (w1/m691). Null below any other tab (a deploy's detail page
+ * carries its own title) or off the service tree.
  */
 export function serviceTabLabelKey(
   pathname: string,
   serviceId: string,
   base: ServiceBase = "/services",
 ): SidebarNavItem["labelKey"] | null {
-  const path = pathname.replace(/\/+$/, "");
+  const trimmed = pathname.replace(/\/+$/, "");
+  const shell = `${base}/${serviceId}/shell`;
+  const onInstance = trimmed.slice(0, trimmed.lastIndexOf("/")) === shell;
+  const path = onInstance ? shell : trimmed;
   for (const type of ["web", "cron", "static"] as const) {
     for (const group of serviceNavGroups(type, base)) {
       for (const item of group.items) {
@@ -234,7 +238,7 @@ export function serviceHeaderHidden(
   const prefix = `${base}/${serviceId}/`;
   const path = pathname.replace(/\/+$/, "");
   if (!path.startsWith(prefix)) return false;
-  return /^(?:logs|metrics|shell|deploys\/[^/]+(?:\/rollback)?)$/.test(
+  return /^(?:logs|metrics|shell(?:\/[^/]+)?|deploys\/[^/]+(?:\/rollback)?)$/.test(
     path.slice(prefix.length),
   );
 }

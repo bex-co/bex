@@ -143,8 +143,8 @@ Grouped by product area, then sorted by name.
 | `serviceSuspension` | subscription | matched | ADR018 § Services & lifecycle: Get service; List services |
 | `serviceTimelineEvents` | query | matched | ADR018 § Services & lifecycle: Service events / activity feed |
 | `serviceUpdated` | subscription | matched | ADR018 § Services & lifecycle: Get service; List services |
-| `serviceWithShellURL` | query | matched | ADR018 § Services & lifecycle: SSH into a running instance (the dashboard Shell) |
-| `startShell` | mutation | matched | ADR018 § Services & lifecycle: SSH into a running instance (the dashboard Shell) |
+| `serviceWithShellURL` | query | matched | ADR018 § Services & lifecycle: SSH into a running instance (the dashboard Shell, [shell-page.md](shell-page.md)) |
+| `startShell` | mutation | matched | ADR018 § Services & lifecycle: SSH into a running instance (the dashboard Shell, [shell-page.md](shell-page.md)) |
 | `statusQuery` | query | matched | ADR018 § Services & lifecycle: Get service (status badge and live state) |
 | `statusStateQuery` | query | matched | ADR018 § Services & lifecycle: Get service (status badge and live state) |
 | `statusSubscription` | subscription | matched | ADR018 § Services & lifecycle: Get service (status badge and live state) |

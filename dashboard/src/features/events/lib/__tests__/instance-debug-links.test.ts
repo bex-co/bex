@@ -70,7 +70,7 @@ describe("instanceFailureDebugTargets", () => {
       rangeStart: "2026-11-27T14:30:00.000Z",
       rangeEnd: "2026-11-27T15:45:00.000Z",
     });
-    expect(targets.shellSearch).toEqual({ instance: instanceId });
+    expect(targets.shellInstance).toBe(instanceId.split("-").at(-1));
 
     // Both search objects round-trip through the destination routes' validators.
     const parsedLogs = parseLogSearch(
@@ -93,7 +93,7 @@ describe("instanceFailureDebugTargets", () => {
     expect(parsedMetrics.rangeEnd).toBe("2026-11-27T15:45:00.000Z");
   });
 
-  it("returns shellSearch: null when the instance is no longer running", () => {
+  it("returns shellInstance: null when the instance is no longer running", () => {
     const targets = instanceFailureDebugTargets({
       serviceId,
       serviceSlug: "my-api",
@@ -102,7 +102,7 @@ describe("instanceFailureDebugTargets", () => {
       runningInstances: new Set(["srv-web-other"]),
     });
 
-    expect(targets.shellSearch).toBeNull();
+    expect(targets.shellInstance).toBeNull();
   });
 
   it("falls back to the full instance id on Metrics when slug is absent and omits bounds when timestamp is invalid", () => {
@@ -116,6 +116,6 @@ describe("instanceFailureDebugTargets", () => {
 
     expect(targets.logsSearch).toEqual({ instance: instanceId });
     expect(targets.metricsSearch).toEqual({ i: instanceId });
-    expect(targets.shellSearch).toBeNull();
+    expect(targets.shellInstance).toBeNull();
   });
 });

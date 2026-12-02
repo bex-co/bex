@@ -204,15 +204,18 @@ type serverControl struct {
 	// Reason classifies an error frame that ENDED a live session (w4/m352), one
 	// of the end* codes, so the dashboard can name it in the reader's language;
 	// Message stays the English fallback. It also names why a Terminal's wait
-	// for an agent session's sandbox ended without one (w10/m615). Empty for a
-	// refusal before the shell started and for a transport failure.
+	// for an agent session's sandbox ended without one (w10/m615), and that
+	// the instance a service's ticket names is gone when the shell would open
+	// on it (w1/m691). Empty for any other refusal before the shell started
+	// and for a transport failure.
 	Reason string `json:"reason,omitempty"`
 	// Elapsed is how long a Terminal has waited for its sandbox, in seconds,
 	// on a "starting" frame after the first (w10/m615).
 	Elapsed int `json:"elapsed,omitempty"`
 }
 
-// The reasons a live session ended, sent as serverControl.Reason (w4/m352).
+// The reasons a live session ended, or one was refused for a cause it names
+// (serverControl.Reason, w4/m352).
 const (
 	endRevoked      = "revoked"
 	endSuspended    = apps.ShellRefusalSuspended
@@ -346,7 +349,7 @@ func (s *Server) runWebSocketSession(ctx context.Context, ws *wsConn, claims she
 			cancelResolve()
 			log.Printf("web shell target resolution failed: %v", err)
 			s.Metrics.Authentication("rejected_target")
-			ws.fail(t.refusal(err))
+			t.refuse(ws, err)
 			return
 		}
 	}

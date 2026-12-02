@@ -135,8 +135,8 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Link from a service shell page to account SSH key settings",
   },
   "services.shellSessionLifecycle": {
-    message: "该命令会选择一个就绪实例。重启、重新部署或暂停服务会关闭会话。",
-    description: "SSH session selection and lifecycle guidance",
+    message: "重启、重新部署或暂停服务会关闭会话。",
+    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "Shell 访问不可用",
@@ -227,14 +227,20 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "实例",
     description: "Label for the web shell instance picker",
   },
-  "services.shellInstanceAny": {
-    message: "任意就绪实例",
+  "services.shellInstanceOnlyOne": {
+    message: "此服务只有一个实例。扩容后，你可以通过 SSH 连接到不同的实例。",
     description:
-      "Web shell instance picker option that selects a random ready replica",
+      "Tooltip on the Web Shell's read-only instance picker when the service runs one instance (Render's words)",
   },
-  "services.shellInstanceSelect": {
-    message: "选择实例",
-    description: "Placeholder for the web shell instance picker",
+  "services.shellInstanceUnavailable": {
+    message: "{instance} 不可用。",
+    description:
+      "Toast title when the instance the Shell was asked for, or was on, is gone; {instance} is the instance id's last part (Render's words)",
+  },
+  "services.shellInstanceConnected": {
+    message: "现已连接到 {instance}。",
+    description:
+      "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
   },
   "services.shellSshFallback": {
     message: "想用自己的终端？请使用下方的 SSH 命令。",

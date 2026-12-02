@@ -4791,6 +4791,7 @@ const SERVICE_ROUTE_SKELETON_BY_ID = {
   "/services/$serviceId/runs": "cron-runs",
   "/services/$serviceId/settings": "settings",
   "/services/$serviceId/shell": "shell",
+  "/services/$serviceId/shell/$instance": "shell",
   "/static/$serviceId": "events",
   "/static/$serviceId/": "events",
   "/static/$serviceId/deploys/": "deploys",

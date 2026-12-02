@@ -113,7 +113,7 @@ function renderServiceRootSkeleton(
 
 function renderServiceTabParentSkeleton(
   serviceType: string | null,
-  tab: "compute" | "metrics" | "shell" = "compute",
+  tab: "compute" | "metrics" | "shell" | "shell/$instance" = "compute",
   props: Partial<ComponentProps<typeof ServiceRouteContentSkeleton>> = {},
 ) {
   const rootRoute = createRootRoute({ component: Outlet });
@@ -138,7 +138,7 @@ function renderServiceTabParentSkeleton(
       resourceRoute.addChildren([computeRoute]),
     ]),
     history: createMemoryHistory({
-      initialEntries: [`/services/srv-1/${tab}`],
+      initialEntries: [`/services/srv-1/${tab.replace("$instance", "lqtnn")}`],
     }),
     context: {},
   });
@@ -1283,6 +1283,25 @@ describe("service shell frame (w3/124)", () => {
       ).not.toBeNull(),
     );
     expect(regions(container)).toEqual(["page-header", "ssh-connection"]);
+  });
+
+  // w1/m691: a URL on one instance is the same page, not the Deploys fallback.
+  it("previews the Shell at its URL on an instance", async () => {
+    const { container } = renderServiceTabParentSkeleton(
+      "web_service",
+      "shell/$instance",
+      { shellAccess: { eligible: true } },
+    );
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-route-skeleton="service-shell"]'),
+      ).not.toBeNull(),
+    );
+    expect(regions(container)).toEqual([
+      "page-header",
+      "web-terminal",
+      "ssh-connection",
+    ]);
   });
 });
 

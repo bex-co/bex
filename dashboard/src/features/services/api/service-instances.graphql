@@ -1,9 +1,11 @@
-# serviceInstances lists a service's running instances ({id, createdAt}) —
-# Render's per-service instance list, the source for the Web Shell instance
-# picker (w2/m55). Mirrors REST GET /v1/services/{id}/instances.
+# serviceInstances lists a service's instances ({id, createdAt}) — Render's
+# per-service instance list, the source for the Web Shell instance picker
+# (w2/m55). Mirrors REST GET /v1/services/{id}/instances. acceptsShell keeps
+# the ones a shell opens on (w1/m691).
 query ServiceInstances($id: String!) {
   serviceInstances(id: $id) {
     id
     createdAt
+    acceptsShell
   }
 }

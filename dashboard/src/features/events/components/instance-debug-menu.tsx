@@ -43,7 +43,7 @@ export function InstanceDebugMenu({
 }: InstanceDebugMenuProps) {
   const { t } = useTranslations();
   const reasonId = useId();
-  const { logsSearch, metricsSearch, shellSearch } =
+  const { logsSearch, metricsSearch, shellInstance } =
     instanceFailureDebugTargets({
       serviceId,
       serviceSlug,
@@ -85,12 +85,11 @@ export function InstanceDebugMenu({
             <span>{t("services.navMetrics")}</span>
           </Link>
         </DropdownMenuItem>
-        {shellSearch ? (
+        {shellInstance ? (
           <DropdownMenuItem asChild>
             <Link
-              to="/services/$serviceId/shell"
-              params={{ serviceId }}
-              search={shellSearch}
+              to="/services/$serviceId/shell/$instance"
+              params={{ serviceId, instance: shellInstance }}
             >
               <SquareTerminal aria-hidden="true" />
               <span>{t("services.eventsDebugSsh")}</span>

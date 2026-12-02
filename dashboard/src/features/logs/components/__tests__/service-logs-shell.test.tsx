@@ -88,7 +88,7 @@ describe("ServiceLogsPage SSH into instance (w3/m528)", () => {
     expect(instancesSpy).toHaveBeenLastCalledWith("srv-web", { skip: false });
     expect(await sshItem(0)).toHaveAttribute(
       "href",
-      "/services/srv-web/shell?instance=srv-web-up",
+      "/services/srv-web/shell/up",
     );
     await userEvent.keyboard("{Escape}");
     expect(await sshItem(1)).toHaveAttribute("aria-disabled", "true");

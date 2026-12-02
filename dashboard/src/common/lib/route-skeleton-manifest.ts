@@ -1023,6 +1023,12 @@ export const ROUTE_SKELETON_MANIFEST = {
     shape: "service-shell",
     regions: ["page-header", "web-terminal", "ssh-connection"],
   },
+  "/services/$serviceId/shell/$instance": {
+    kind: "render",
+    owner: "routes/services.$serviceId.shell.tsx",
+    shape: "service-shell",
+    regions: ["page-header", "web-terminal", "ssh-connection"],
+  },
   "/static/$serviceId/env": {
     kind: "render",
     owner: "routes/static.$serviceId.env.tsx",

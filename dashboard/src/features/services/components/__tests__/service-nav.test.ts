@@ -241,10 +241,25 @@ describe("serviceTabLabelKey (the detail layout's tab heading)", () => {
     ).toBe("services.navHeaders");
   });
 
+  // w1/m691: the Shell's URL names its instance, so a switch of URL must not
+  // take the tab's heading away.
+  it("names the Shell tab on one of its instances", () => {
+    for (const path of ["/shell", "/shell/lqtnn", "/shell/srv-1-lqtnn/"]) {
+      expect(serviceTabLabelKey(`/services/srv-1${path}`, "srv-1")).toBe(
+        "services.navShell",
+      );
+    }
+    expect(serviceTabLabelKey("/services/srv-2/shell/lqtnn", "srv-1")).toBe(
+      null,
+    );
+    expect(serviceTabLabelKey("/services/srv-1/shell/a/b", "srv-1")).toBe(null);
+  });
+
   it("names nothing below a tab, off the tree, or for another service", () => {
     expect(serviceTabLabelKey("/services/srv-1/deploys/dep-1", "srv-1")).toBe(
       null,
     );
+    expect(serviceTabLabelKey("/services/srv-1/logs/x", "srv-1")).toBe(null);
     expect(serviceTabLabelKey("/services/srv-1", "srv-1")).toBe(null);
     expect(serviceTabLabelKey("/services/srv-2/logs", "srv-1")).toBe(null);
   });
@@ -305,6 +320,8 @@ describe("serviceHeaderHidden (Render's hideResourceHeader)", () => {
     "/services/srv-1/logs/",
     "/services/srv-1/metrics",
     "/services/srv-1/shell",
+    // Render's `/:type/:serverId/shell/*` (w1/m691).
+    "/services/srv-1/shell/lqtnn",
     "/services/srv-1/deploys/dep-1",
     // The deploy's Confirm Rollback page is the deploy page (w1/m646).
     "/services/srv-1/deploys/dep-1/rollback",
@@ -332,6 +349,7 @@ describe("serviceHeaderHidden (Render's hideResourceHeader)", () => {
     "/services/srv-1/compute",
     "/services/srv-1/disk",
     "/services/srv-1/logsx",
+    "/services/srv-1/shell/lqtnn/extra",
     "/services/srv-1/deploys/dep-1/extra",
     "/services/srv-2/logs",
     "/static/srv-1/logs",

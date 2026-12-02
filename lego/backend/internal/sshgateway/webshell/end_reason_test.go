@@ -27,6 +27,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/shellticket"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
@@ -175,4 +176,80 @@ func TestWebSocketTerminatedTargetEndsTheShellNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantEnd(t, readErrorFrame(t, conn), endInstanceGone)
+}
+
+// openRefused dials a shell the gateway refuses at connect and returns its
+// error frame, failing unless nothing ran and no session was recorded.
+func openRefused(t *testing.T, resolver sshgateway.TargetResolver, claims shellticket.Claims) serverControl {
+	t.Helper()
+	st := &gatewaytest.FakeStore{}
+	exec := &gatewaytest.FakeExecutor{Started: make(chan struct{}, 1)}
+	srv := httptest.NewServer(newWSGateway(t, st, resolver, exec).Handler())
+	defer srv.Close()
+	conn, _, err := dialWS(t, srv, mintWS(t, claims))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	frame := readErrorFrame(t, conn)
+	select {
+	case <-exec.Started:
+		t.Fatalf("a refused shell ran in %+v", exec.Target)
+	default:
+	}
+	if started := st.StartedSessions(); len(started) != 0 {
+		t.Fatalf("a refused shell recorded a session: %+v", started)
+	}
+	return frame
+}
+
+// w1/m691: a shell that would open on a gone instance is refused as
+// instance_gone, so the Shell page moves to another. That covers an instance
+// that stopped, and another service's suffix under this service's id: the
+// gateway matches this service's own pods alone.
+func TestWebSocketGoneInstanceIsNamedAtConnect(t *testing.T) {
+	serving := gatewaytest.NewServingApp(t)
+	for name, podName := range map[string]string{
+		"a stopped instance":         "web-rs-gone1",
+		"another service's instance": "other-rs-pod09",
+	} {
+		t.Run(name, func(t *testing.T) {
+			frame := openRefused(t, serving.Resolver, shellticket.Claims{
+				Subject: "user-1", ServiceID: gatewaytest.ServingAppID,
+				InstanceID: ids.ServiceInstanceID(gatewaytest.ServingAppID, podName),
+			})
+			if frame.Reason != endInstanceGone || frame.Message != "this service has no instance available for a shell right now" {
+				t.Fatalf("frame = %+v, want instance_gone with the refusal's own words", frame)
+			}
+		})
+	}
+}
+
+// Every other refusal at connect stays bare: a ticket that names no instance
+// has none to move from, and one the caller may not open says nothing about
+// the instance, even when the ticket names one.
+func TestWebSocketOtherRefusalsAtConnectNameNoReason(t *testing.T) {
+	gone := gatewaytest.NewServingApp(t)
+	gone.DeletePod(t)
+	suspended := gatewaytest.NewServingApp(t)
+	suspended.Update(t, func(a *appv1alpha1.App) { a.Spec.Suspended = true })
+	pinned := ids.ServiceInstanceID(gatewaytest.ServingAppID, "web-rs-pod01")
+	for name, tc := range map[string]struct {
+		resolver sshgateway.TargetResolver
+		instance string
+	}{
+		"no instance named, none running":  {gone.Resolver, ""},
+		"an instance named, not permitted": {&gatewaytest.FakeResolver{Err: core.ErrForbidden}, pinned},
+		"an instance named, no service":    {&gatewaytest.FakeResolver{Err: core.ErrNotFound}, pinned},
+		"an instance named, suspended":     {suspended.Resolver, pinned},
+	} {
+		t.Run(name, func(t *testing.T) {
+			frame := openRefused(t, tc.resolver, shellticket.Claims{
+				Subject: "user-1", ServiceID: gatewaytest.ServingAppID, InstanceID: tc.instance,
+			})
+			if frame.Reason != "" || frame.Message != "this service has no instance available for a shell right now" {
+				t.Fatalf("frame = %+v, want the bare refusal", frame)
+			}
+		})
+	}
 }

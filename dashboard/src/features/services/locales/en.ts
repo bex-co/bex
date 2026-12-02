@@ -141,8 +141,8 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.shellSessionLifecycle": {
     message:
-      "The command selects a ready instance. Restarting, redeploying, or suspending the service closes the session.",
-    description: "SSH session selection and lifecycle guidance",
+      "Restarting, redeploying, or suspending the service closes the session.",
+    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "Shell access isn't available",
@@ -237,14 +237,21 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Instance",
     description: "Label for the web shell instance picker",
   },
-  "services.shellInstanceAny": {
-    message: "Any ready instance",
+  "services.shellInstanceOnlyOne": {
+    message:
+      "This service only has one instance. If it scales up, you can SSH into different instances.",
     description:
-      "Web shell instance picker option that selects a random ready replica",
+      "Tooltip on the Web Shell's read-only instance picker when the service runs one instance (Render's words)",
   },
-  "services.shellInstanceSelect": {
-    message: "Select an instance",
-    description: "Placeholder for the web shell instance picker",
+  "services.shellInstanceUnavailable": {
+    message: "{instance} is not available.",
+    description:
+      "Toast title when the instance the Shell was asked for, or was on, is gone; {instance} is the instance id's last part (Render's words)",
+  },
+  "services.shellInstanceConnected": {
+    message: "Now connected to {instance}.",
+    description:
+      "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
   },
   "services.shellSshFallback": {
     message: "Prefer your own terminal? Use the SSH command below.",

@@ -5,6 +5,7 @@ import {
   type RangePresetID,
 } from "@/features/metrics/lib/range";
 import { defaultStringifySearch } from "@tanstack/react-router";
+import { shellPath } from "@/features/services/lib/shell-instance";
 import {
   EMPTY_LOG_FILTERS,
   LOG_TYPE_APP,
@@ -258,11 +259,7 @@ export function serviceInstanceShellHref(
   instanceId: string,
   running: ReadonlySet<string>,
 ): string | null {
-  return running.has(instanceId)
-    ? searchHref(`/services/${serviceId}/shell`, {
-        instance: instanceId,
-      })
-    : null;
+  return running.has(instanceId) ? shellPath(serviceId, instanceId) : null;
 }
 
 /** A service's Logs tab pre-filtered to one instance (w4/717). */

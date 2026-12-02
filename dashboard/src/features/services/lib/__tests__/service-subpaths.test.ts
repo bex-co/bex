@@ -4,7 +4,7 @@ import { serviceSubpathLanding } from "../service-subpaths";
 // w3/m707: Render's service sub-paths whose name or shape is not bex's.
 describe("serviceSubpathLanding", () => {
   it("opens Render's /disks on bex's Disk page", () => {
-    expect(serviceSubpathLanding("srv-a", "disks")).toEqual({ page: "/disk" });
+    expect(serviceSubpathLanding("disks")).toEqual({ page: "/disk" });
   });
 
   it.each([
@@ -20,7 +20,7 @@ describe("serviceSubpathLanding", () => {
   ])(
     "opens Render's /metrics/%s on the window its period table names (%s)",
     (period, range) => {
-      expect(serviceSubpathLanding("srv-a", `metrics/${period}`)).toEqual({
+      expect(serviceSubpathLanding(`metrics/${period}`)).toEqual({
         page: "/metrics",
         search: { range },
       });
@@ -29,29 +29,15 @@ describe("serviceSubpathLanding", () => {
 
   it("opens Metrics on its default window for a period Render's table lacks", () => {
     for (const period of ["7d", "14d", "forever", "constructor"]) {
-      expect(serviceSubpathLanding("srv-a", `metrics/${period}`)).toEqual({
+      expect(serviceSubpathLanding(`metrics/${period}`)).toEqual({
         page: "/metrics",
         search: undefined,
       });
     }
   });
 
-  it("opens Shell on the instance Render names by its id's last segment", () => {
-    expect(serviceSubpathLanding("srv-a", "shell/lqtnn")).toEqual({
-      page: "/shell",
-      search: { instance: "srv-a-lqtnn" },
-    });
-  });
-
-  it("keeps a whole instance id as it is", () => {
-    expect(serviceSubpathLanding("srv-a", "/shell/srv-a-lqtnn/")).toEqual({
-      page: "/shell",
-      search: { instance: "srv-a-lqtnn" },
-    });
-  });
-
   it("opens a deploy's page for any of its sub-paths, as Render's deploys/:deployId/* does", () => {
-    expect(serviceSubpathLanding("srv-a", "deploys/dep-b/logs")).toEqual({
+    expect(serviceSubpathLanding("deploys/dep-b/logs")).toEqual({
       page: "/deploys/$deployId",
       deployId: "dep-b",
     });
@@ -69,6 +55,6 @@ describe("serviceSubpathLanding", () => {
     "shell/lqtnn/extra",
     "logs/extra",
   ])("sends %j to the service's root, as Render's * route does", (splat) => {
-    expect(serviceSubpathLanding("srv-a", splat)).toEqual({ page: null });
+    expect(serviceSubpathLanding(splat)).toEqual({ page: null });
   });
 });

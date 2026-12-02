@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import type { Terminal as XTerminal } from "@xterm/xterm";
 import { RotateCw } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
@@ -71,16 +77,21 @@ export function ShellTerminal({
   mint,
   mintErrorMessage,
   copy,
+  onEnd,
   fill = false,
 }: {
   mint: () => Promise<ShellTicket>;
   mintErrorMessage: (err: unknown) => string;
   copy: ShellTerminalCopy;
+  /** Called with the reason the gateway gave for ending the session, or for
+   *  not opening it. Never called for an end it gave no reason for. */
+  onEnd?: (reason: string) => void;
   /** Fill the parent's height (a sheet) instead of a fixed 24rem. */
   fill?: boolean;
 }) {
   const { t, i18n } = useTranslations();
   const language = i18n.language;
+  const ended = useEffectEvent((reason: string) => onEnd?.(reason));
   const containerRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<Status>("connecting");
   const [detail, setDetail] = useState<string>("");
@@ -247,7 +258,8 @@ export function ShellTerminal({
           setStatus("connected");
           setDetail("");
         } else if (msg.type === "error") {
-          // A reason means the server ended a live session, not a failure.
+          // A reason means the server ended a live session, or refused one for
+          // a cause it names. Anything else is a failure.
           const key =
             msg.reason && Object.hasOwn(copy.endReasons, msg.reason)
               ? copy.endReasons[msg.reason]
@@ -255,6 +267,7 @@ export function ShellTerminal({
           finalized = true;
           setStatus(msg.reason ? "ended" : "error");
           setDetail((key && t(key)) || msg.message || t(copy.errorGeneric));
+          if (msg.reason) ended(msg.reason);
         } else if (msg.type === "exit") {
           finalized = true;
           setStatus("closed");

@@ -52,7 +52,8 @@ vi.mock("@/features/logs/hooks/use-log-label-values", () => ({
 vi.mock("@/features/services/hooks/use-service-instances", () => ({
   useServiceInstances: vi.fn(() => ({
     instances: [],
-    loading: false,
+    listed: [],
+    answered: true,
     refetch: vi.fn(),
   })),
 }));
@@ -156,7 +157,8 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
     });
     vi.mocked(useServiceInstances).mockReturnValue({
       instances: [],
-      loading: false,
+      listed: [],
+      answered: true,
       refetch: vi.fn(),
     });
     vi.mocked(useServiceEvents).mockReturnValue({

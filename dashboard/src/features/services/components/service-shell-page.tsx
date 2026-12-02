@@ -18,6 +18,8 @@ import { useServer } from "@/features/services/hooks/use-server";
 import { sshRemedy } from "@/features/services/lib/ssh-remedy";
 import { WebShellPanel } from "@/features/services/components/web-shell-panel";
 import { useShellGate } from "@/features/services/hooks/use-shell-gate";
+import { useShellInstance } from "@/features/services/hooks/use-shell-instance";
+import { shellPath, sshCommand } from "@/features/services/lib/shell-instance";
 
 /**
  * Render's Shell page hosts an in-browser terminal alongside the copy-ready SSH
@@ -33,15 +35,17 @@ import { useShellGate } from "@/features/services/hooks/use-shell-gate";
  */
 export function ServiceShellPage({
   serviceId,
-  instance,
+  instance: param,
+  onInstanceChange,
 }: {
   serviceId: string;
-  /** The instance to open on, from a log line's SSH into instance. */
-  instance?: string;
+  /** The instance the URL names, by its id's last segment (w1/m691). */
+  instance: string | undefined;
+  /** Replaces the URL with the one naming this instance, or none. */
+  onInstanceChange: (instance: string | undefined) => void;
 }) {
   const { service, loading } = useServer(serviceId, { poll: false });
   const { t } = useTranslations();
-  const command = service?.sshAddress ? `ssh ${service.sshAddress}` : "";
   const eligible = Boolean(service?.sshAddress);
   const unavailable = !loading && !eligible;
   // A suspended or Free service says exactly why, and links to that remedy.
@@ -54,6 +58,16 @@ export function ServiceShellPage({
   const sshRefused =
     eligible &&
     (shell.gate.kind === "denied" || shell.gate.kind === "blocked");
+  const instance = useShellInstance({
+    serviceId,
+    param,
+    skip: !eligible,
+    announce: shell.gate.kind === "ready",
+    onParamChange: onInstanceChange,
+  });
+  const command = service?.sshAddress
+    ? sshCommand(service.sshAddress, instance.named)
+    : "";
 
   return (
     <div className="space-y-6">
@@ -77,7 +91,7 @@ export function ServiceShellPage({
           <CardContent className="space-y-3">
             <WebShellPanel
               serviceId={serviceId}
-              initialInstance={instance}
+              instance={instance}
               shell={shell}
             />
             {sshRefused ? null : (
@@ -122,7 +136,7 @@ export function ServiceShellPage({
                 fallback={
                   <AddSshKeyCta
                     surface="service-shell"
-                    returnTo={`/services/${serviceId}/shell`}
+                    returnTo={shellPath(serviceId, instance.named)}
                   />
                 }
               >

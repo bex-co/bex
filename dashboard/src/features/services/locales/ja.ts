@@ -142,8 +142,8 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.shellSessionLifecycle": {
     message:
-      "このコマンドは準備完了のインスタンスを選択します。サービスを再起動、再デプロイ、または一時停止すると、セッションは終了します。",
-    description: "SSH session selection and lifecycle guidance",
+      "サービスを再起動、再デプロイ、または一時停止すると、セッションは終了します。",
+    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "シェルアクセスは利用できません",
@@ -239,14 +239,21 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "インスタンス",
     description: "Label for the web shell instance picker",
   },
-  "services.shellInstanceAny": {
-    message: "準備完了のインスタンスのいずれか",
+  "services.shellInstanceOnlyOne": {
+    message:
+      "このサービスにはインスタンスが 1 つしかありません。スケールアップすると、別のインスタンスにも SSH 接続できます。",
     description:
-      "Web shell instance picker option that selects a random ready replica",
+      "Tooltip on the Web Shell's read-only instance picker when the service runs one instance (Render's words)",
   },
-  "services.shellInstanceSelect": {
-    message: "インスタンスを選択",
-    description: "Placeholder for the web shell instance picker",
+  "services.shellInstanceUnavailable": {
+    message: "{instance} は利用できません。",
+    description:
+      "Toast title when the instance the Shell was asked for, or was on, is gone; {instance} is the instance id's last part (Render's words)",
+  },
+  "services.shellInstanceConnected": {
+    message: "現在は {instance} に接続しています。",
+    description:
+      "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
   },
   "services.shellSshFallback": {
     message:

@@ -89,7 +89,9 @@ var sessionEndMessages = map[string]string{
 // exactly as before, or an agent session's sandbox, through AgentSessions.
 // The ticket's field decides, never the id's prefix.
 type ticketTarget struct {
-	session   bool
+	session bool
+	// pinned is whether the ticket names one of the service's instances.
+	pinned    bool
 	username  string
 	subject   string
 	keyAction string
@@ -99,7 +101,7 @@ type ticketTarget struct {
 
 func (s *Server) ticketTarget(claims shellticket.Claims) ticketTarget {
 	t := ticketTarget{username: claims.Username(), subject: claims.Subject, keyAction: claims.KeyAction,
-		keyGrants: s.KeyGrants, resolver: s.Apps}
+		keyGrants: s.KeyGrants, resolver: s.Apps, pinned: claims.InstanceID != ""}
 	if claims.SessionID != "" {
 		t.session, t.resolver = true, s.AgentSessions
 	}
@@ -157,8 +159,8 @@ func (t ticketTarget) sandboxState(err error) string {
 	return state
 }
 
-// refusal is what the terminal shows when the first resolution refused: a
-// service's shell says only that no instance is available, as before. An
+// refusal is the sentence the terminal shows when the first resolution
+// refused: a service's shell says only that no instance is available. An
 // agent session's names why its sandbox cannot open (canceled, archived),
 // which the resolver says only after can_view_sensitive passed, so no more
 // than the caller's own read of the session would.
@@ -170,6 +172,21 @@ func (t ticketTarget) refusal(err error) string {
 		return refusal.Error()
 	}
 	return "this agent session's sandbox can't be opened right now"
+}
+
+// refuse tells the terminal the first resolution refused, in refusal's words.
+// When the instance the ticket names is the one that is gone, it adds the
+// instance_gone reason, so the Shell page moves to another (w1/m691). The
+// resolver says that only after its fresh authorization passed, and what it
+// means for the caller's own service is what serviceInstances already shows.
+// A ticket that names no instance has none to move from, and keeps the bare
+// refusal.
+func (t ticketTarget) refuse(ws *wsConn, err error) {
+	if t.pinned && watchdogEndReason(err) == endInstanceGone {
+		ws.endWith(endInstanceGone, t.refusal(err))
+		return
+	}
+	ws.fail(t.refusal(err))
 }
 
 // endReason classifies the error the revalidation watchdog ended a live

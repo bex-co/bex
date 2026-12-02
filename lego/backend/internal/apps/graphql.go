@@ -728,15 +728,17 @@ var instanceTypeGQLType = graphql.NewObject(graphql.ObjectConfig{
 // and Render's own instance-selection UX. Mirrors REST GET /v1/services/{id}/instances,
 // plus the two facts Render's dashboard reads for a deploy page's Scaling
 // fact (w1/m661): the deploy the instance runs (null when no deploy row
-// records its release) and its status. Render's public serviceInstance has
-// neither, so REST and MCP do not either.
+// records its release) and its status. acceptsShell is bex's: the Web Shell's
+// picker offers only an instance the gateway opens (w1/m691). Render's public
+// serviceInstance has none of the three, so REST and MCP do not either.
 var serviceInstanceGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "ServiceInstance",
 	Fields: graphql.Fields{
-		"id":        gqlutil.StrField(func(v ServiceInstanceDeployView) any { return v.ID }),
-		"createdAt": gqlutil.TimeField(func(v ServiceInstanceDeployView) any { return v.CreatedAt }),
-		"deployId":  gqlutil.OptionalStrField(func(v ServiceInstanceDeployView) any { return v.DeployID }),
-		"status":    gqlutil.StrField(func(v ServiceInstanceDeployView) any { return v.Status }),
+		"id":           gqlutil.StrField(func(v ServiceInstanceDeployView) any { return v.ID }),
+		"createdAt":    gqlutil.TimeField(func(v ServiceInstanceDeployView) any { return v.CreatedAt }),
+		"deployId":     gqlutil.OptionalStrField(func(v ServiceInstanceDeployView) any { return v.DeployID }),
+		"status":       gqlutil.StrField(func(v ServiceInstanceDeployView) any { return v.Status }),
+		"acceptsShell": gqlutil.ReqBoolField(func(v ServiceInstanceDeployView) any { return v.AcceptsShell }),
 	},
 })
 
@@ -1431,8 +1433,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		},
 		// serviceInstances: Render's per-service instance list ({id, createdAt}) —
 		// the source for the Web Shell instance picker (w2/m55). Mirrors REST
-		// GET /v1/services/{id}/instances, with each instance's deploy and
-		// status beside them (ListInstanceDeploys, w1/m661).
+		// GET /v1/services/{id}/instances, with each instance's deploy, status
+		// and whether a shell opens on it beside them (ListInstanceDeploys,
+		// w1/m661, w1/m691).
 		"serviceInstances": gqlutil.IDVerb(graphql.NewList(serviceInstanceGQLType), s.ListInstanceDeploys),
 		// serviceNameAvailable: the create form's debounced availability check
 		// (w4/m19), a bex extension backing the "Name is already in use" +

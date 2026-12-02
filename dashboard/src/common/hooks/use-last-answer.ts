@@ -5,22 +5,21 @@ import { useState } from "react";
  * failed — the last answer that key gave. Never another key's: a resource or
  * label change starts with nothing. Adjusted during render, React's pattern
  * for state derived from props; an identical answer does not churn state.
+ * `same` compares two values, such as objects read anew each time.
  */
-export function useLastAnswer(
+export function useLastAnswer<T>(
   key: string,
-  answered: string[] | null,
-): string[] | null {
-  const [last, setLast] = useState<{ key: string; values: string[] } | null>(
-    null,
-  );
+  answered: T[] | null,
+  same: (a: T, b: T) => boolean = Object.is,
+): T[] | null {
+  const [last, setLast] = useState<{ key: string; values: T[] } | null>(null);
   const kept = last?.key === key ? last.values : null;
-  if (answered && !(kept && sameValues(kept, answered))) {
-    setLast({ key, values: answered });
-  }
-  if (answered) return kept && sameValues(kept, answered) ? kept : answered;
-  return kept;
+  if (!answered) return kept;
+  if (kept && sameValues(kept, answered, same)) return kept;
+  setLast({ key, values: answered });
+  return answered;
 }
 
-function sameValues(a: string[], b: string[]): boolean {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
+function sameValues<T>(a: T[], b: T[], same: (a: T, b: T) => boolean): boolean {
+  return a.length === b.length && a.every((v, i) => same(v, b[i]!));
 }

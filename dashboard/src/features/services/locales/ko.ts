@@ -142,8 +142,8 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.shellSessionLifecycle": {
     message:
-      "이 명령은 준비된 인스턴스 하나를 선택합니다. 서비스를 다시 시작하거나 재배포하거나 일시 중지하면 세션이 종료됩니다.",
-    description: "SSH session selection and lifecycle guidance",
+      "서비스를 다시 시작하거나 재배포하거나 일시 중지하면 세션이 종료됩니다.",
+    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "셸 액세스를 사용할 수 없습니다",
@@ -238,14 +238,21 @@ const koServices: Record<string, TranslationEntry> = {
     message: "인스턴스",
     description: "Label for the web shell instance picker",
   },
-  "services.shellInstanceAny": {
-    message: "준비된 아무 인스턴스",
+  "services.shellInstanceOnlyOne": {
+    message:
+      "이 서비스에는 인스턴스가 하나뿐입니다. 서비스를 확장하면 여러 인스턴스에 SSH로 접속할 수 있습니다.",
     description:
-      "Web shell instance picker option that selects a random ready replica",
+      "Tooltip on the Web Shell's read-only instance picker when the service runs one instance (Render's words)",
   },
-  "services.shellInstanceSelect": {
-    message: "인스턴스 선택",
-    description: "Placeholder for the web shell instance picker",
+  "services.shellInstanceUnavailable": {
+    message: "{instance} 인스턴스를 사용할 수 없습니다.",
+    description:
+      "Toast title when the instance the Shell was asked for, or was on, is gone; {instance} is the instance id's last part (Render's words)",
+  },
+  "services.shellInstanceConnected": {
+    message: "이제 {instance}에 연결되었습니다.",
+    description:
+      "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
   },
   "services.shellSshFallback": {
     message: "사용 중인 터미널을 선호하시나요? 아래 SSH 명령을 사용하세요.",

@@ -24,7 +24,8 @@ vi.mock("@/features/metrics/hooks/use-metrics-filter-values", () => ({
 vi.mock("@/features/services/hooks/use-service-instances", () => ({
   useServiceInstances: vi.fn(() => ({
     instances: [],
-    loading: false,
+    listed: [],
+    answered: true,
     refetch: vi.fn(),
   })),
 }));
@@ -131,7 +132,8 @@ describe("ApplicationMetricsCard", () => {
     mockUseServiceInstances.mockReset();
     mockUseServiceInstances.mockReturnValue({
       instances: [],
-      loading: false,
+      listed: [],
+      answered: true,
       refetch: vi.fn(),
     });
   });
@@ -836,9 +838,11 @@ describe("ApplicationMetricsCard instance shell actions (w4/717)", () => {
     mockFilterValues.mockReset();
     mockFilterValues.mockReturnValue([]);
     mockUseServiceInstances.mockReset();
+    const running = { id: RUNNING, acceptsShell: true };
     mockUseServiceInstances.mockReturnValue({
-      instances: [{ id: RUNNING, createdAt: "2026-11-23T00:00:00Z" }],
-      loading: false,
+      instances: [running],
+      listed: [running],
+      answered: true,
       refetch: vi.fn(),
     });
   });
@@ -900,7 +904,7 @@ describe("ApplicationMetricsCard instance shell actions (w4/717)", () => {
     });
     expect(sshLink).toHaveAttribute(
       "href",
-      `/services/srv-web/shell?instance=${RUNNING}`,
+      `/services/srv-web/shell/${RUNNING.slice("srv-web-".length)}`,
     );
     expect(sshLink).toHaveAttribute("target", "_blank");
     const logsLink = screen.getByRole("menuitem", {
@@ -963,7 +967,7 @@ describe("ApplicationMetricsCard instance shell actions (w4/717)", () => {
     const sshLink = screen.getByRole("link", { name: "SSH into instance" });
     expect(sshLink).toHaveAttribute(
       "href",
-      `/services/srv-web/shell?instance=${RUNNING}`,
+      `/services/srv-web/shell/${RUNNING.slice("srv-web-".length)}`,
     );
     expect(sshLink).toHaveAttribute("target", "_blank");
 

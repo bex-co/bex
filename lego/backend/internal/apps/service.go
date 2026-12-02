@@ -532,7 +532,7 @@ type ServiceInstanceView struct {
 // ServiceInstanceDeployView is a service instance as GraphQL answers it
 // (w1/m661): Render's two public fields, plus the deploy the instance runs and
 // its status, which Render's dashboard reads (`serverInstances`) to count a
-// deploy page's Scaling fact. REST and MCP keep Render's public two fields
+// deploy page's Scaling fact, and whether a shell opens on it (w1/m691). REST and MCP keep Render's public two fields
 // (ListInstances).
 type ServiceInstanceDeployView struct {
 	ID        string
@@ -543,6 +543,10 @@ type ServiceInstanceDeployView struct {
 	// Status is Render's instance status, pending, running, succeeded, failed
 	// or unknown (instanceStatus).
 	Status string
+	// AcceptsShell reports whether a shell can open on the instance: the rule
+	// ResolveSSHSession picks its targets by (readyCurrentAppPod), so a
+	// running pod of a release that does not serve yet takes none (w1/m691).
+	AcceptsShell bool
 	// revision is the pod's release revision (rev-<generation>), which names
 	// DeployID.
 	revision string
@@ -1829,9 +1833,10 @@ func (s *Service) ListInstances(ctx context.Context, name string) ([]ServiceInst
 }
 
 // ListInstanceDeploys is ListInstances with each instance's deploy and status
-// (w1/m661), GraphQL's serviceInstances. The deploy is the row of the release
-// generation the pod's revision label names; a release no deploy row records
-// answers no deploy rather than a guess.
+// (w1/m661), and whether a shell opens on it (w1/m691): GraphQL's
+// serviceInstances. The deploy is the row of the release generation the pod's
+// revision label names; a release no deploy row records answers no deploy
+// rather than a guess.
 func (s *Service) ListInstanceDeploys(ctx context.Context, name string) ([]ServiceInstanceDeployView, error) {
 	a, instances, err := s.listInstances(ctx, name)
 	if err != nil {
@@ -1895,10 +1900,11 @@ func (s *Service) listInstances(ctx context.Context, name string) (*appv1alpha1.
 			continue
 		}
 		out = append(out, ServiceInstanceDeployView{
-			ID:        instanceIDs[pod.Name],
-			CreatedAt: pod.CreationTimestamp.Time,
-			Status:    instanceStatus(pod),
-			revision:  pod.Labels[core.PodLabelRevision],
+			ID:           instanceIDs[pod.Name],
+			CreatedAt:    pod.CreationTimestamp.Time,
+			Status:       instanceStatus(pod),
+			AcceptsShell: readyCurrentAppPod(pod, a.Status.Image, a.Status.ActiveRevision),
+			revision:     pod.Labels[core.PodLabelRevision],
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

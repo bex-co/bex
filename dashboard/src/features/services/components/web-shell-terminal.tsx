@@ -10,6 +10,9 @@ import {
   useShellSession,
 } from "@/features/services/hooks/use-shell-session";
 
+/** The gateway's reason for an instance that is gone. */
+const INSTANCE_GONE = "instance_gone";
+
 /** A service's Shell words (w4/m352): instances, and why a session ended. */
 const SERVICE_SHELL_COPY: ShellTerminalCopy = {
   connecting: "services.shellConnecting",
@@ -23,7 +26,7 @@ const SERVICE_SHELL_COPY: ShellTerminalCopy = {
     revoked: "services.shellEndRevoked",
     suspended: "services.shellEndSuspended",
     ineligible: "services.shellEndIneligible",
-    instance_gone: "services.shellEndInstanceGone",
+    [INSTANCE_GONE]: "services.shellEndInstanceGone",
     timeout: "services.shellEndTimeout",
     unverified: "services.shellEndUnverified",
   },
@@ -32,14 +35,18 @@ const SERVICE_SHELL_COPY: ShellTerminalCopy = {
 /**
  * A service's Browser Web Shell terminal (w2/m55, docs/ADR035-ssh.md
  * § Browser Web Shell): the shared `ShellTerminal` over the service's
- * `createShellSession` ticket, on one instance or any ready one.
+ * `createShellSession` ticket, on one instance. With none listed it names
+ * none, as Render's does, and the server opens one or says why it can't.
  */
 export function WebShellTerminal({
   serviceId,
   instanceId,
+  onInstanceGone,
 }: {
   serviceId: string;
   instanceId?: string;
+  /** The instance is gone: the shell could not open on it, or it stopped. */
+  onInstanceGone?: (instanceId: string) => void;
 }) {
   const { t } = useTranslations();
   const { createShellSession } = useShellSession();
@@ -63,6 +70,11 @@ export function WebShellTerminal({
       mint={mint}
       mintErrorMessage={mintErrorMessage}
       copy={SERVICE_SHELL_COPY}
+      onEnd={(reason) => {
+        if (reason === INSTANCE_GONE && instanceId) {
+          onInstanceGone?.(instanceId);
+        }
+      }}
     />
   );
 }

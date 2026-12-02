@@ -318,22 +318,6 @@ describe("a service URL's sub-path with no page of its own (w3/m707)", () => {
     ).toMatchObject({ options: { href: "/services/srv-1/metrics?range=7d" } });
   });
 
-  it("opens Shell on the named instance", async () => {
-    expect(
-      await thrown(
-        redirectServiceSubpath(
-          clientFor("private_service"),
-          "srv-1",
-          "shell/lqtnn",
-          "/services",
-          at("/services/srv-1/shell/lqtnn"),
-        ),
-      ),
-    ).toMatchObject({
-      options: { href: "/services/srv-1/shell?instance=srv-1-lqtnn" },
-    });
-  });
-
   it("sends anything else to the type's primary tab", async () => {
     expect(
       await thrown(

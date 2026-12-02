@@ -3603,6 +3603,7 @@ type ServiceEventDetails {
 }
 
 type ServiceInstance {
+  acceptsShell: Boolean!
   createdAt: String
   deployId: String
   id: String
