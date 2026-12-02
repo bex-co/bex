@@ -537,7 +537,9 @@ func runHook(t *testing.T, script, bin, payload string) (stdout, stderr string) 
 	return out.String(), errOut.String()
 }
 
-// jqOnly is a PATH holding nothing but a jq that logs each run to log.
+// jqOnly is a PATH whose one real tool is a jq that logs each run to log.
+// bex and render are stubs that log their arguments there too and succeed, so
+// a hook that ran either is caught even when it silences the command.
 func jqOnly(t *testing.T) (bin, log string) {
 	t.Helper()
 	jq, err := exec.LookPath("jq")
@@ -546,17 +548,23 @@ func jqOnly(t *testing.T) (bin, log string) {
 	}
 	bin = t.TempDir()
 	log = filepath.Join(t.TempDir(), "runs")
-	shim := "#!/bin/sh\necho jq >> '" + log + "'\nexec '" + jq + "' \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(bin, "jq"), []byte(shim), 0o755); err != nil {
-		t.Fatal(err)
+	shims := map[string]string{
+		"jq":     "#!/bin/sh\necho jq >> '" + log + "'\nexec '" + jq + "' \"$@\"\n",
+		"bex":    "#!/bin/sh\necho bex \"$@\" >> '" + log + "'\n",
+		"render": "#!/bin/sh\necho render \"$@\" >> '" + log + "'\n",
+	}
+	for name, shim := range shims {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(shim), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return bin, log
 }
 
 // Each hook only suggests `bex blueprints validate` for a Blueprint, as
 // Render's Claude Code hook suggests `render blueprints validate` (w4/m631
-// t002, w4/m745 t002). It runs nothing but jq: with nothing else on PATH, any
-// other command would fail.
+// t002, w4/m745 t002). It runs jq once per edit and nothing else: neither bex
+// nor render, and no other command, which would fail on this PATH.
 func TestRenderYAMLHookSuggestsValidation(t *testing.T) {
 	shared := []hookCase{
 		// Claude Code's PostToolUse, and Cursor's postToolUse on Write.
@@ -589,8 +597,8 @@ func TestRenderYAMLHookSuggestsValidation(t *testing.T) {
 				}
 			}
 			runs, err := os.ReadFile(log)
-			if err != nil || strings.Count(string(runs), "jq\n") != len(cases) {
-				t.Errorf("jq ran %q, want once per edit: %v", runs, err)
+			if err != nil || string(runs) != strings.Repeat("jq\n", len(cases)) {
+				t.Errorf("the hook ran %q, want jq once per edit and nothing else: %v", runs, err)
 			}
 		})
 	}
@@ -599,8 +607,8 @@ func TestRenderYAMLHookSuggestsValidation(t *testing.T) {
 func TestRenderYAMLHookIgnoresOtherInput(t *testing.T) {
 	for name, h := range hooks {
 		t.Run(name, func(t *testing.T) {
-			bin, _ := jqOnly(t)
-			for _, payload := range []string{
+			bin, log := jqOnly(t)
+			payloads := []string{
 				`{"tool_input":{"file_path":"/repo/main.go"}}`,
 				`{"tool_input":{"file_path":"/repo/render.yaml.bak"}}`,
 				`{"tool_input":{"file_path":"/repo/myrender.yaml"}}`,
@@ -616,10 +624,14 @@ func TestRenderYAMLHookIgnoresOtherInput(t *testing.T) {
 				`[{"tool_input":{"file_path":"render.yaml"}}]`,
 				`not json`,
 				``,
-			} {
+			}
+			for _, payload := range payloads {
 				if stdout, stderr := runHook(t, h.script, bin, payload); stdout != "" || stderr != "" {
 					t.Errorf("%q: stdout %q, stderr %q; want nothing", payload, stdout, stderr)
 				}
+			}
+			if runs, err := os.ReadFile(log); err != nil || string(runs) != strings.Repeat("jq\n", len(payloads)) {
+				t.Errorf("the hook ran %q, want jq once per payload and nothing else: %v", runs, err)
 			}
 		})
 	}

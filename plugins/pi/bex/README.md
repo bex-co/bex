@@ -21,7 +21,7 @@ MCP is lazy and proxy-only. On a clean first run, the adapter makes one best-eff
 
 ## Auth
 
-- **OAuth (recommended, interactive):** run `/mcp-auth bex` in a session, sign in to bex in the browser and approve Pi on bex's consent page. No API key needed.
+- **OAuth (recommended, interactive):** run `/mcp-auth bex` in a session, sign in to bex in the browser and approve Pi on bex's consent page. No API key needed. In that same session, a bex tool call still reports that the server needs authentication until it reconnects: ask the agent to run `mcp({ connect: "bex" })` (pi-mcp-adapter 7.0.1, w4/781).
 - **`BEX_API_KEY` (CI, non-interactive):** set it to a bex API key (dashboard **Settings → API Keys**) before starting Pi. The adapter reads it only when it connects and sends it as the bearer, as Render's package does with `RENDER_API_KEY`.
 
 The bex server is configured by this package rather than read from your MCP config, so it stays apart from MCP servers you set up yourself: `/mcp setup`, `/mcp enable` and `/mcp disable` do not apply to it.

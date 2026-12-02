@@ -1,6 +1,6 @@
 # w4 · m745 — Codex, Cursor and Pi each install bex's plugin from `bex-co/bex` and sign in with Render's client id, as Render's plugins do
 
-**Worker:** worker4 **Goal:** a user who set Render up in Codex, Cursor or Pi with Render's plugin sets bex up the same way, with one install that brings bex's skills and the bex MCP server signed in with that client's Render id (`codex`, `cursor`, `pi`), as Claude Code's does since w4/m631 and w4/m743. **Status:** blocked (t001–t004 done; t005–t007's live installs wait until production runs `5685b24c77` and w4/m743 t007 has signed in)
+**Worker:** worker4 **Goal:** a user who set Render up in Codex, Cursor or Pi with Render's plugin sets bex up the same way, with one install that brings bex's skills and the bex MCP server signed in with that client's Render id (`codex`, `cursor`, `pi`), as Claude Code's does since w4/m631 and w4/m743. **Status:** blocked (t001–t005 and t007–t010 done; t006's Cursor session needs a Cursor account, then t011)
 
 ## Tasks (in order)
 
@@ -10,12 +10,12 @@
 | [t002](done/t002.md) | packgen emits bex's Cursor plugin and the repository's Cursor marketplace — **DONE** | 1h15m | — |
 | [t003](done/t003.md) | packgen emits bex's Pi package, and `pi install` takes it from `bex-co/bex` — **DONE** | 1h30m | — |
 | [t004](done/t004.md) | Docs make each plugin its client's preferred bex setup — **DONE** | 30m | t001, t002, t003 |
-| [t005](t005.md) | Live: a fresh Codex installs bex's plugin and reaches production | 30m | t001, t004, w4/m743/t007 |
-| [t006](t006.md) | Live: a fresh Cursor installs bex's plugin and reaches production | 30m | t002, t004, w4/m743/t007 |
-| [t007](t007.md) | Live: a fresh Pi installs bex's package and reaches production | 30m | t003, t004, w4/m743/t007 |
-| [t008](t008.md) | Render parity | 25m | t005, t006, t007 |
-| [t009](t009.md) | Simplify | 15m | t008 |
-| [t010](t010.md) | Test coverage | 30m | t008, t009 |
+| [t005](done/t005.md) | Live: a fresh Codex installs bex's plugin and reaches production — **DONE** | 30m | t001, t004, w4/m743/t007 |
+| [t006](t006.md) | Live: a fresh Cursor installs bex's plugin and reaches production — **BLOCKED** (install and sign-in walked; the Cursor session needs a Cursor account) | 30m | t002, t004, w4/m743/t007 |
+| [t007](done/t007.md) | Live: a fresh Pi installs bex's package and reaches production — **DONE** | 30m | t003, t004, w4/m743/t007 |
+| [t008](done/t008.md) | Render parity — **DONE** | 25m | t005, t006, t007 |
+| [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008, t009 |
 | [t011](t011.md) | Closeout | 10m | t010 |
 
 Total: **11 tasks, about 7h20m**.
@@ -59,3 +59,28 @@ Choices made while implementing, each in its task file:
 - The Pi source is `bex-co/bex` itself: a full clone is about 1 GB and a minute, where Render's is a repository of its own. t008 records the difference and files the lighter source as a note for the user.
 
 **Gate:** pin must carry `5685b24c77`, then w4/m743 t007's live sign-in on production. **Next:** t005–t007 as written, from `origin/main`. Codex and Pi work from this host as measured in t001 and t003 (Pi needs Node 22.19 or newer, in a temporary prefix). For t006, `cursor-agent -p` answered "Authentication required. Please run 'agent login'" on the worker host on 2026-12-02: confirm `cursor-agent status` first, and if Cursor's own login is gone, that sign-in is a gate for the user. Then t008–t011.
+
+## Unblocked 2026-12-02
+
+- **Affected:** t005, t006, t007 (and t008–t011 after them).
+- **Source:** verified evidence, by `/loopx w4`. The newest `chore(deploy): pin platform images to 8bb04210715b` on `origin/main` (`3de5d8b625`) contains `5685b24c77` (`git merge-base --is-ancestor`). w4/m743 t007's live sign-in passed on that pin and m743 closed (`bd282e6c02`): Claude Code 2.1.322, Codex 0.163.0 and Cursor CLI 2026.09.18 each signed in with Render's client id and got a token whose `aud` is `https://api.bex.co/mcp`.
+- **Remaining gates:** none known before the live runs. Cursor's own account login on the worker host (an agent turn) is checked in t006; if it is needed and absent, that leg is a gate for the user.
+- **Next:** t005–t007 as written, from `origin/main`, each client's config isolated under `/tmp` and removed afterwards, signed in as the QA user, with each grant revoked in Connected Agents afterwards. Then t008–t011.
+
+## Parked again 2026-12-02
+
+Walked on production pin `8bb04210715b`, as the QA user, from `origin/main`. Each client's home was a throwaway directory under `/tmp`, removed afterwards. Each client ran under a sandbox profile that refuses LaunchServices opens, so nothing opened the host's browser. A headless Chromium holding the QA session approved bex's consent page. Model turns went to a local stand-in endpoint. Every grant was revoked in Connected Agents, which ended empty, and the QA session was logged out. Each task's `done/` file has the evidence.
+
+- **Codex 0.163.0 (t005, done):** the full marketplace add took 33 s and 1.0 GB, the sparse form 4 s and 32 MB. `/plugins` installed bex with its 20 skills and the server `bex`, and no `codex mcp add`. Codex does not open the sign-in by itself: at startup it warns "The bex MCP server is not logged in. Run `codex mcp login bex`.", as it does for Render's plugin installed the same way. ADR025 and the plugin's README now say so. After `codex mcp login bex` (consent as `codex`), `codex exec` called `list_workspaces` through the plugin. After the revoke, Codex got `AuthRequired`.
+- **Pi 1.7.0 (t007, done):** `pi install https://github.com/bex-co/bex` took 42 s and 1.1 GB, and loaded the 20 `/skill:bex-*` and `/mcp-auth`. `/mcp-auth bex` signed in as `pi` from `http://127.0.0.1:19876/callback`. Once the server reconnected, `list_workspaces` answered. After the revoke, the refresh got `invalid_grant`. The same session's first call before a reconnect answers "requires OAuth authentication" (w4/781).
+- **Cursor CLI 2026.09.18 (t006, partly walked):** the documented local install took 1 s. The plugin's `.mcp.json` signed in as `cursor`, its token answered `list_workspaces`, and the revoke ended it. Loading the plugin in a Cursor session (its skills, rules, agent, commands, the server from the plugin, and the hook after a `render.yaml` edit) needs a Cursor account. `cursor-agent` answered "Authentication required. Please run 'agent login' first, or set CURSOR_API_KEY environment variable." The worker host has no Cursor editor, and a worker must not use the user's own Cursor login.
+- **t008:** ADR018's agent sign-in row records the plugins and differences (a)–(g), unsigned. Notes filed: w4/781 (worker), and w4/782–785 (each needs the user: the Codex library listing, the Cursor Marketplace listing, a ChatGPT app, a Pi source outside `bex-co/bex`).
+- **t010:** every behavior the task names was reverted and a test failed. The hook tests missed a hook that silently ran `bex blueprints validate`; stubs for `bex` and `render` now catch it.
+
+**Gate (the user):** one of these two.
+
+- Give workers a Cursor login they may use: a Cursor API key as `CURSOR_API_KEY` in `.env`, with the name added to `.env.example`. `cursor-agent` accepts it with a throwaway `HOME`.
+- Or load `plugins/cursor/bex` in your own Cursor, as ADR025 § Cursor says, and report four things: whether its skills, rules, `bex-assistant` agent, two commands and `bex` server appear; whether bex signs in and `list_workspaces` answers; and whether editing a `render.yaml` brings the hook's suggestion to run `bex blueprints validate`.
+
+**Next:** a worker runs t006 steps 2 and 4 with that login (or records the user's report), then closes t011. `/unblock w4`.
+
