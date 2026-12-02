@@ -118,6 +118,20 @@ The same `index-cUtRrPdm.js` (sha256 unchanged) and `urls-Lsir2KI9.js` (`95a45c0
 
 The kind noun (`j` in `evcommon-BwBiWP9Y.js`): the service type's display name lowercased, `service` for one it has no name for, `build source` for an `ArtifactSource`.
 
+### When a link, an unlink or its deploy is refused (read 2026-12-02, w4/777)
+
+The same `index-cUtRrPdm.js` and `VariablesActionButtons-YFeL-feZ.js` (both sha256 unchanged). In the link (`b` in `Epe`) and the unlink (`C` in `Ope`):
+
+| what came back | the toast |
+| --- | --- |
+| an answer with `envGroup` (`removed` for an unlink) | the success toast above, then `JO` |
+| an answer without it, or an error `qp` cannot read | warning, kept until dismissed: `We weren’t able to link <group> to <service name>. Refresh and try again?` (`unlink <group> from <service name>`), both names bold |
+| an error `qp` reads | the control resets and the linked groups are read again; warning, kept until dismissed: `Linked <group> to this <kind>. We weren’t able to trigger a <deploy\|build>. <reason>` (`Unlinked <group> from this <kind>. …`); the noun is `bt`'s, `deploy` when the label names neither |
+
+`qp` is `Et`, which reads only four GitHub refusals and gives Render's own reason for each: `not found: https://api.github.com/repositories/` → `Render can’t find the GitHub repository. It may have been deleted, or Render may have lost access to it.`; `git repository is empty` → `The Git repository is empty. Make a commit, then deploy.`; `failed to fetch commit or branch` → `Render can’t fetch the branch from GitHub. Check that it still exists.`; `access to the git repository was denied` → `Render can’t access the Git repository. Try disconnecting and reconnecting your GitHub account.`. The Unlink dialog closes whatever the outcome (`o(!1)` after the `try`). The group page's Linked Services list (`EditableEnvGroup-D6WQZnOj.js`) only lists services and links none.
+
+bex: GraphQL's link and unlink answer a rebuild refused after the change stood as `rolloutError` beside it, and the dashboard shows the second warning with that refusal as the reason. bex-api names its own refusals (billing, a deploy in flight, a missing build), so every refusal with a public message is read, not only the four. A refusal with no public message stays the call's error and reads as the first warning, as `qp`'s miss does. The first warning carries bex-api's reason beneath it when there is one. REST and MCP answer the refusal as the call's error.
+
 ### The delete dialog
 
 `This action cannot be undone.` then, only when the group has linked services, `Deleting this group will result in all linked services losing access to this group. This will also trigger a deploy for linked services, if auto-deploy is enabled for those services.`, then `Are you sure you want to delete this environment group?`. Render's docs say the same ("Render kicks off a new deploy for every linked service that has autodeploys enabled", render.com/docs/configure-environment-variables, read 2026-12-01).

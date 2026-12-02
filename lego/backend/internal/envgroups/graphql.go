@@ -17,8 +17,11 @@ limitations under the License.
 package envgroups
 
 import (
+	"errors"
+
 	"github.com/graphql-go/graphql"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 )
 
@@ -113,15 +116,44 @@ var envGroupPatchResultGQLType = graphql.NewObject(graphql.ObjectConfig{
 })
 
 // envGroupLinkResultGQLType is what a link or unlink started (LinkStarted),
-// which the dashboard opens as Render's does (w4/773). Each id is null when
-// nothing of its kind started, never "".
+// which the dashboard opens as Render's does (w4/773), and why the rebuild it
+// asked for did not start (w4/777). Each field is null when it has nothing to
+// say, never "".
 var envGroupLinkResultGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "EnvGroupLinkResult",
 	Fields: graphql.Fields{
-		"deployId": gqlutil.OptionalStrField(func(r LinkStarted) any { return r.DeployID }),
-		"buildId":  gqlutil.OptionalStrField(func(r LinkStarted) any { return r.BuildID }),
+		"deployId":     gqlutil.OptionalStrField(func(r linkResult) any { return r.DeployID }),
+		"buildId":      gqlutil.OptionalStrField(func(r linkResult) any { return r.BuildID }),
+		"rolloutError": gqlutil.OptionalStrField(func(r linkResult) any { return r.RolloutError }),
 	},
 })
+
+// linkResult is EnvGroupLinkResult's value.
+type linkResult struct {
+	LinkStarted
+	// RolloutError is the refusal of the rebuild a link or unlink asked for,
+	// once the change itself stood.
+	RolloutError string
+}
+
+// linkAnswer is a link's or unlink's GraphQL answer. A change that stood but
+// whose rebuild was refused answers the change with the refusal beside it, as
+// a rebuild save answers its rolloutError, so the dashboard reads Render's
+// "Linked … We weren't able to trigger a deploy. <reason>" and not a refused
+// link (w4/777). Render's dashboard gives that warning only for a refusal it
+// has a reason for, and "We weren't able to link …" for anything else, so a
+// refusal with no public message stays the call's error. REST and MCP answer
+// the refusal as the error either way.
+func linkAnswer(started LinkStarted, err error) (any, error) {
+	var refused *rebuildRefusedError
+	if errors.As(err, &refused) && core.IsPublicError(refused.err) {
+		return linkResult{LinkStarted: started, RolloutError: refused.Error()}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return linkResult{LinkStarted: started}, nil
+}
 
 func varsFromArgs(raw []any) []EnvVarView {
 	vars := make([]EnvVarView, 0, len(raw))
@@ -406,19 +438,20 @@ func (s *Service) graphQLMutation() graphql.Fields {
 		},
 		// A link and an unlink answer what they started, as Render's
 		// addEnvGroupToServiceV2 and removeEnvGroupFromServiceV2 answer
-		// {build, deploy}, for the dashboard to open (w4/773).
+		// {build, deploy}, for the dashboard to open (w4/773), and a refused
+		// rebuild beside a change that stood (linkAnswer, w4/777).
 		"linkEnvGroup": &graphql.Field{
 			Type: envGroupLinkResultGQLType,
 			Args: linkArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.LinkService(p.Context, p.Args["id"].(string), p.Args["serviceId"].(string), DeployMode(gqlutil.Str(p.Args, "deployMode")))
+				return linkAnswer(s.LinkService(p.Context, p.Args["id"].(string), p.Args["serviceId"].(string), DeployMode(gqlutil.Str(p.Args, "deployMode"))))
 			},
 		},
 		"unlinkEnvGroup": &graphql.Field{
 			Type: envGroupLinkResultGQLType,
 			Args: linkArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.UnlinkService(p.Context, p.Args["id"].(string), p.Args["serviceId"].(string), DeployMode(gqlutil.Str(p.Args, "deployMode")))
+				return linkAnswer(s.UnlinkService(p.Context, p.Args["id"].(string), p.Args["serviceId"].(string), DeployMode(gqlutil.Str(p.Args, "deployMode"))))
 			},
 		},
 	}

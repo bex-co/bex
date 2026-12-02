@@ -1315,9 +1315,9 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	s.RecordEnvGroupLinkChanged(ctx, a, core.AuditVerbLinkService, g.ID, g.Name)
 	// The rebuild comes last, so a refused one leaves the link in place for
 	// the service's next deploy, as Render's dashboard reports "Linked …" and
-	// then "We weren't able to trigger a deploy".
+	// then "We weren't able to trigger a deploy" (w4/777).
 	if mode == DeployModeBuildAndDeploy {
-		return s.rebuildLinked(ctx, a)
+		return s.rebuildChanged(ctx, a)
 	}
 	return LinkStarted{DeployID: opened()}, nil
 }
@@ -1501,7 +1501,7 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 	// Last, as a link's: a refused rebuild leaves the unlink for the next
 	// deploy.
 	if mounted && mode == DeployModeBuildAndDeploy {
-		return s.rebuildLinked(ctx, a)
+		return s.rebuildChanged(ctx, a)
 	}
 	return LinkStarted{DeployID: opened()}, nil
 }

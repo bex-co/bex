@@ -567,6 +567,26 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     description:
       "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
+  "envGroups.linkRefused": {
+    message: "无法将 {name} 关联到 {service}。要刷新后重试吗？",
+    description:
+      "Warning after a link from the Environment page that did not happen, Render's; {name} is the group, {service} the service or build source (w4/777)",
+  },
+  "envGroups.unlinkRefused": {
+    message: "无法取消 {name} 与 {service} 的关联。要刷新后重试吗？",
+    description:
+      "Warning after an unlink from the Environment page that did not happen, Render's; {name} is the group, {service} the service or build source (w4/777)",
+  },
+  "envGroups.deployNotTriggered": {
+    message: "无法触发部署。{reason}",
+    description:
+      "Second line of a link or unlink warning when the change stood but the deploy it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
+  "envGroups.buildNotTriggered": {
+    message: "无法触发构建。{reason}",
+    description:
+      "Second line of a link or unlink warning when the change stood but the build it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
   "envGroups.varSaveSuccess": {
     message: "已保存 {key}",
     description: "Env-group variable save success toast",

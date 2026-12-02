@@ -579,6 +579,28 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     description:
       "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
+  "envGroups.linkRefused": {
+    message:
+      "We weren't able to link {name} to {service}. Refresh and try again?",
+    description:
+      "Warning after a link from the Environment page that did not happen, Render's; {name} is the group, {service} the service or build source (w4/777)",
+  },
+  "envGroups.unlinkRefused": {
+    message:
+      "We weren't able to unlink {name} from {service}. Refresh and try again?",
+    description:
+      "Warning after an unlink from the Environment page that did not happen, Render's; {name} is the group, {service} the service or build source (w4/777)",
+  },
+  "envGroups.deployNotTriggered": {
+    message: "We weren't able to trigger a deploy. {reason}",
+    description:
+      "Second line of a link or unlink warning when the change stood but the deploy it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
+  "envGroups.buildNotTriggered": {
+    message: "We weren't able to trigger a build. {reason}",
+    description:
+      "Second line of a link or unlink warning when the change stood but the build it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
   "envGroups.varSaveSuccess": {
     message: "Saved {key}",
     description: "Env-group variable save success toast",

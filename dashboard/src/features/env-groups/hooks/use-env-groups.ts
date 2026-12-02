@@ -31,6 +31,7 @@ import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   mutationErrorMessage,
+  refusalSentence,
   relayableReason,
 } from "@/common/lib/graphql-error";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
@@ -233,6 +234,9 @@ function changedTitle(linked: boolean, target: DeployChoiceTarget) {
   ];
 }
 
+/** Render's warnings stay until dismissed (`autoDismiss: false`). */
+const UNTIL_DISMISSED = { duration: Infinity, closeButton: true } as const;
+
 export interface UseEnvGroupMutationsResult {
   createGroup: (input: CreateEnvGroupInput) => Promise<string | null>;
   renameGroup: (id: string, name: string) => Promise<boolean>;
@@ -381,7 +385,8 @@ export function useEnvGroupMutations(
   // One body for a link and an unlink. With a choice, Render's toast: what was
   // linked or unlinked, then what the choice starts, and then Render opens
   // what it started. With none, the group page's toast states bex-api's
-  // default rule.
+  // default rule. A change whose rebuild was refused, or one refused itself,
+  // reads as Render's warnings (w4/777).
   const { openStarted } = options;
   const changeLink = useCallback(
     async (
@@ -398,32 +403,40 @@ export function useEnvGroupMutations(
           ? (await linkEnvGroup({ variables })).data?.linkEnvGroup
           : (await unlinkEnvGroup({ variables })).data?.unlinkEnvGroup;
         await bestEffortRefetch(refetch);
+        const title = choice
+          ? t(changedTitle(linked, choice.target), { name: choice.groupName })
+          : t(linked ? "envGroups.linkSuccess" : "envGroups.unlinkSuccess");
+        // The change stood and its rebuild was refused: Render's "Linked …
+        // We weren't able to trigger a deploy. <reason>", which opens
+        // nothing. The list, read again above, shows the change.
+        if (started?.rolloutError != null) {
+          toast.warning(title, {
+            description: t(
+              choice?.triggers === "build"
+                ? "envGroups.buildNotTriggered"
+                : "envGroups.deployNotTriggered",
+              { reason: refusalSentence(started.rolloutError) },
+            ).trim(),
+            ...UNTIL_DISMISSED,
+          });
+          return true;
+        }
         if (!choice) {
-          toast.success(
-            t(linked ? "envGroups.linkSuccess" : "envGroups.unlinkSuccess"),
-            {
-              description: t(
-                linked
-                  ? "envGroups.linkChangeNote"
-                  : "envGroups.unlinkChangeNote",
-              ),
-            },
-          );
+          toast.success(title, {
+            description: t(
+              linked ? "envGroups.linkChangeNote" : "envGroups.unlinkChangeNote",
+            ),
+          });
         } else {
-          toast.success(
-            t(changedTitle(linked, choice.target), {
-              name: choice.groupName,
-            }),
-            {
-              description: choice.triggers
-                ? t(
-                    choice.triggers === "build"
-                      ? "envGroups.triggeringBuild"
-                      : "envGroups.triggeringDeploy",
-                  )
-                : undefined,
-            },
-          );
+          toast.success(title, {
+            description: choice.triggers
+              ? t(
+                  choice.triggers === "build"
+                    ? "envGroups.triggeringBuild"
+                    : "envGroups.triggeringDeploy",
+                )
+              : undefined,
+          });
           const to = startedLocation(
             choice.target,
             serviceId,
@@ -434,15 +447,30 @@ export function useEnvGroupMutations(
         }
         return true;
       } catch (err) {
-        toast.error(
-          adminOnlyErrorMessage(
-            err,
-            t(linked ? "envGroups.linkError" : "envGroups.unlinkError"),
-            t,
-          ),
-        );
-        // bex-api writes the link before it rebuilds, so a refused rebuild
-        // (asked for, or bex-api's default) leaves it written: read again.
+        if (choice) {
+          // Render's "We weren't able to link <group> to <service>. Refresh
+          // and try again?", with bex-api's reason when it gave one.
+          toast.warning(
+            t(linked ? "envGroups.linkRefused" : "envGroups.unlinkRefused", {
+              name: choice.groupName,
+              service: choice.target.name || serviceId,
+            }),
+            {
+              description: adminOnlyErrorMessage(err, "", t) || undefined,
+              ...UNTIL_DISMISSED,
+            },
+          );
+        } else {
+          toast.error(
+            adminOnlyErrorMessage(
+              err,
+              t(linked ? "envGroups.linkError" : "envGroups.unlinkError"),
+              t,
+            ),
+          );
+        }
+        // bex-api writes the link before it rebuilds, and a rebuild refused
+        // for no reason it can name still answers as an error: read again.
         if (!choice || choice.deployMode === DeployMode.BuildAndDeploy) {
           await bestEffortRefetch(refetch);
         }

@@ -149,3 +149,23 @@ func (s *Service) rebuildLinked(ctx context.Context, a *appv1alpha1.App) (LinkSt
 	deploy, err := s.RebuildService(ctx, id)
 	return LinkStarted{DeployID: deploy}, err
 }
+
+// rebuildChanged is rebuildLinked for a link or unlink already recorded: a
+// refusal comes back as a rebuildRefusedError, so GraphQL can answer the
+// change beside it (linkAnswer) while REST and MCP answer the refusal as
+// before.
+func (s *Service) rebuildChanged(ctx context.Context, a *appv1alpha1.App) (LinkStarted, error) {
+	started, err := s.rebuildLinked(ctx, a)
+	if err != nil {
+		return started, &rebuildRefusedError{err: err}
+	}
+	return started, nil
+}
+
+// rebuildRefusedError is a rebuild refused after the link or unlink that
+// asked for it stood. It reads and unwraps as the refusal itself, so every
+// surface that answers the error answers it unchanged.
+type rebuildRefusedError struct{ err error }
+
+func (e *rebuildRefusedError) Error() string { return e.err.Error() }
+func (e *rebuildRefusedError) Unwrap() error { return e.err }

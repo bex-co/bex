@@ -213,8 +213,10 @@ export function UnlinkGroupButton({
               busy={busy}
               variant="destructive"
               size="default"
+              // Render closes the dialog whatever the unlink's outcome, so
+              // its warning is read on the page (`Ope`, w4/777).
               onPick={(choice) =>
-                void onUnlink(choice).then((ok) => ok && setOpen(false))
+                void onUnlink(choice).finally(() => setOpen(false))
               }
             />
           </DialogFooter>

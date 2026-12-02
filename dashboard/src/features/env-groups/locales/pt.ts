@@ -590,6 +590,28 @@ const ptEnvGroups: Record<string, TranslationEntry> = {
     description:
       "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
+  "envGroups.linkRefused": {
+    message:
+      "Não foi possível vincular {name} a {service}. Atualize e tente novamente.",
+    description:
+      "Warning after a link from the Environment page that did not happen, Render's; {name} is the group, {service} the service or build source (w4/777)",
+  },
+  "envGroups.unlinkRefused": {
+    message:
+      "Não foi possível desvincular {name} de {service}. Atualize e tente novamente.",
+    description:
+      "Warning after an unlink from the Environment page that did not happen, Render's; {name} is the group, {service} the service or build source (w4/777)",
+  },
+  "envGroups.deployNotTriggered": {
+    message: "Não foi possível iniciar um deploy. {reason}",
+    description:
+      "Second line of a link or unlink warning when the change stood but the deploy it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
+  "envGroups.buildNotTriggered": {
+    message: "Não foi possível iniciar um build. {reason}",
+    description:
+      "Second line of a link or unlink warning when the change stood but the build it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
   "envGroups.varSaveSuccess": {
     message: "{key} salvo",
     description: "Env-group variable save success toast",

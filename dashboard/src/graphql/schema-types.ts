@@ -2017,6 +2017,7 @@ export type EnvGroupLinkResult = {
   __typename: 'EnvGroupLinkResult';
   buildId: Maybe<Scalars['String']['output']>;
   deployId: Maybe<Scalars['String']['output']>;
+  rolloutError: Maybe<Scalars['String']['output']>;
 };
 
 export type EnvGroupSecretFile = {

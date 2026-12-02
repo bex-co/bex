@@ -397,6 +397,110 @@ func TestARefusedRebuildLeavesTheLinkForTheNextDeploy(t *testing.T) {
 	}
 }
 
+// GraphQL answers a rebuild refused after the link or unlink stood beside the
+// change, as Render's dashboard reports "Linked … We weren't able to trigger
+// a deploy. <reason>" (w4/777): the change stays, nothing opened, and the
+// reason is the refusal's own. Render gives that warning only for a refusal
+// it has a reason for, so one with no public message stays the call's error,
+// and REST and MCP answer the refusal as they did.
+func TestARefusedRebuildIsAnsweredBesideTheChange(t *testing.T) {
+	refusal := core.NewBillingEnforcedError()
+	setup := func(t *testing.T, app *appv1alpha1.App, refused error) (*Service, string) {
+		t.Helper()
+		svc := recordedService(&recordingDeploys{}, app)
+		svc.RebuildService = func(context.Context, string) (string, error) { return "", refused }
+		svc.BuildBuildSource = func(context.Context, string) (string, error) { return "", refused }
+		group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
+		if err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+		return svc, group.ID
+	}
+	// answer runs one mutation and returns its errors and what it answered.
+	// The context lets a build source be linked as well.
+	answer := func(t *testing.T, svc *Service, field string) ([]string, map[string]any) {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: *envGroupSchema(t, svc), Context: core.WithBuildSources(testCtx()),
+			RequestString: `mutation { answered: ` + field + ` { deployId buildId rolloutError } }`})
+		var errs []string
+		for _, e := range res.Errors {
+			errs = append(errs, e.Message)
+		}
+		data, _ := res.Data.(map[string]any)
+		answered, _ := data["answered"].(map[string]any)
+		return errs, answered
+	}
+	wantBeside := func(t *testing.T, errs []string, answered map[string]any) {
+		t.Helper()
+		if len(errs) > 0 {
+			t.Fatalf("the call failed with %v, want the change answered", errs)
+		}
+		if answered["rolloutError"] != refusal.Error() || answered["deployId"] != nil || answered["buildId"] != nil {
+			t.Fatalf("answered %v, want rolloutError %q and nothing started", answered, refusal.Error())
+		}
+	}
+
+	t.Run("a link", func(t *testing.T) {
+		svc, gid := setup(t, trackedRepoApp("on", true), refusal)
+		before := getApp(t, svc.Client, "on")
+		errs, answered := answer(t, svc, `linkEnvGroup(id: "`+gid+`", serviceId: "on", deployMode: BUILD_AND_DEPLOY)`)
+		wantBeside(t, errs, answered)
+		if !slices.Contains(getGroup(t, svc, gid).ServiceLinks, "srv-on") {
+			t.Fatal("the link must stay recorded")
+		}
+		wantStaged(t, before, getApp(t, svc.Client, "on"), gid, true)
+	})
+	t.Run("an unlink", func(t *testing.T) {
+		svc, gid := setup(t, trackedRepoApp("on", true), refusal)
+		if _, err := svc.LinkService(testCtx(), gid, "on", DeployModeDeployOnly); err != nil {
+			t.Fatalf("link: %v", err)
+		}
+		before := getApp(t, svc.Client, "on")
+		errs, answered := answer(t, svc, `unlinkEnvGroup(id: "`+gid+`", serviceId: "on", deployMode: BUILD_AND_DEPLOY)`)
+		wantBeside(t, errs, answered)
+		if slices.Contains(getGroup(t, svc, gid).ServiceLinks, "srv-on") {
+			t.Fatal("the unlink must stay recorded")
+		}
+		wantStaged(t, before, getApp(t, svc.Client, "on"), gid, false)
+	})
+	t.Run("a build source's link and rebuild", func(t *testing.T) {
+		svc, gid := setup(t, trackedBuildSource("bds"), refusal)
+		errs, answered := answer(t, svc, `linkEnvGroup(id: "`+gid+`", serviceId: "bds", deployMode: BUILD_AND_DEPLOY)`)
+		wantBeside(t, errs, answered)
+		if !slices.Contains(getGroup(t, svc, gid).ServiceLinks, "srv-bds") {
+			t.Fatal("the link must stay recorded")
+		}
+	})
+	t.Run("a refusal with no public message stays the error", func(t *testing.T) {
+		svc, gid := setup(t, trackedRepoApp("on", true), errors.New("dial tcp: connection refused"))
+		errs, answered := answer(t, svc, `linkEnvGroup(id: "`+gid+`", serviceId: "on", deployMode: BUILD_AND_DEPLOY)`)
+		if len(errs) == 0 || answered != nil {
+			t.Fatalf("answered %v (errors %v), want the error", answered, errs)
+		}
+	})
+	t.Run("a refused link stays the error", func(t *testing.T) {
+		svc, gid := setup(t, trackedRepoApp("on", true), refusal)
+		errs, _ := answer(t, svc, `linkEnvGroup(id: "`+gid+`", serviceId: "nope", deployMode: BUILD_AND_DEPLOY)`)
+		if len(errs) == 0 {
+			t.Fatal("a link to a missing service answered no error")
+		}
+	})
+	t.Run("REST and MCP answer the refusal", func(t *testing.T) {
+		svc, gid := setup(t, trackedRepoApp("on", true), refusal)
+		// REST takes the dashboard's default, a rebuild on this service.
+		rec := serveREST(svc, http.MethodPost, "/v1/env-groups/"+gid+"/services/on", "")
+		if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), refusal.Error()) {
+			t.Fatalf("REST link = %d %s, want the refusal", rec.Code, rec.Body)
+		}
+		res, err := mcpSession(t, svc).CallTool(testCtx(), &mcp.CallToolParams{
+			Name: "unlink_env_group", Arguments: map[string]any{"id": gid, "serviceId": "on", "deployMode": "BUILD_AND_DEPLOY"},
+		})
+		if err == nil && (res == nil || !res.IsError) {
+			t.Fatalf("MCP unlink answered %+v, want the refusal", res)
+		}
+	})
+}
+
 // A mode Render does not have is refused before anything is read or written.
 func TestAnUnknownModeIsRefused(t *testing.T) {
 	svc := recordedService(&recordingDeploys{}, trackedRepoApp("on", true))
@@ -846,16 +950,16 @@ func TestALinkAnswersWhatItStarted(t *testing.T) {
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{"built": &graphql.Field{Type: envGroupLinkResultGQLType, Resolve: func(graphql.ResolveParams) (any, error) {
-			return LinkStarted{BuildID: "bld-1"}, nil
+			return linkAnswer(LinkStarted{BuildID: "bld-1"}, nil)
 		}}},
 	})})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ built { deployId buildId } }`})
+	res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ built { deployId buildId rolloutError } }`})
 	built, _ := res.Data.(map[string]any)["built"].(map[string]any)
-	if built["buildId"] != "bld-1" || built["deployId"] != nil {
-		t.Fatalf("answered %v (errors %v), want buildId bld-1 and no deployId", res.Data, res.Errors)
+	if built["buildId"] != "bld-1" || built["deployId"] != nil || built["rolloutError"] != nil {
+		t.Fatalf("answered %v (errors %v), want buildId bld-1 and nothing else", res.Data, res.Errors)
 	}
 }
 

@@ -28,9 +28,15 @@ function graphQLErrorMessage(err: unknown): string | null {
  * dialogs strip the same prefixes.
  */
 export function refusalReason(err: unknown): string {
-  const detail = (graphQLErrorMessage(err) ?? "")
-    .replace(/^(?:bad request|conflict):\s*/i, "")
-    .trim();
+  return refusalSentence(graphQLErrorMessage(err) ?? "");
+}
+
+/**
+ * refusalReason for a refusal that arrived as data rather than as an error:
+ * a rollout error beside a write that stood (w4/777).
+ */
+export function refusalSentence(message: string): string {
+  const detail = message.replace(/^(?:bad request|conflict):\s*/i, "").trim();
   return detail ? detail.charAt(0).toUpperCase() + detail.slice(1) : "";
 }
 

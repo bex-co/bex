@@ -34,6 +34,7 @@ const envSaveMock = vi.hoisted(() =>
 const envGroupLinkMock = vi.hoisted(() => vi.fn(async () => true));
 const downloadTextFile = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
+const toastWarning = vi.hoisted(() => vi.fn());
 const envGroupUnlinkMock = vi.hoisted(() => vi.fn(async () => true));
 // realGroupMutations runs the real link hook over the GraphQL answer below,
 // for a test that follows a link to what it started (w4/773).
@@ -46,7 +47,7 @@ const graphQLMutate = vi.hoisted(() =>
 
 vi.mock("@/common/lib/download-file", () => ({ downloadTextFile }));
 vi.mock("sonner", () => ({
-  toast: { success: toastSuccess, error: vi.fn(), warning: vi.fn() },
+  toast: { success: toastSuccess, error: vi.fn(), warning: toastWarning },
 }));
 vi.mock("@apollo/client/react", () => ({
   useApolloClient: () => ({
@@ -410,7 +411,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     expect(envGroupLinkMock).toHaveBeenCalledWith("evg-ws-avail", "bds-git-1", {
       deployMode: "NO_DEPLOY",
       groupName: "extra-build",
-      target: { kind: "buildSource" },
+      target: { kind: "buildSource", name: "shared-api" },
       triggers: null,
     });
   });
@@ -445,6 +446,46 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       "Linked extra-build to this build source.",
       { description: "Triggering a build." },
     );
+  });
+
+  // A build the server refused after the link stood reads as Render's
+  // "Linked … We weren't able to trigger a build. <reason>" and opens nothing
+  // (w4/777).
+  it("warns that Link and rebuild linked but started no build", async () => {
+    realGroupMutations.on = true;
+    graphQLMutate.mockResolvedValueOnce({
+      data: {
+        linkEnvGroup: {
+          deployId: null,
+          buildId: null,
+          rolloutError: "workspace billing enforcement is active",
+        },
+      },
+    } as never);
+    const user = userEvent.setup();
+    const { router } = renderTab(<BuildSourceEnvironmentTab />);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "More ways to link extra-build",
+      }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Link and rebuild" }),
+    );
+
+    await waitFor(() =>
+      expect(toastWarning).toHaveBeenCalledWith(
+        "Linked extra-build to this build source.",
+        {
+          description:
+            "We weren't able to trigger a build. Workspace billing enforcement is active",
+          duration: Infinity,
+          closeButton: true,
+        },
+      ),
+    );
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(router.state.location.pathname).toBe("/");
   });
 
   // w4/771: Render saves a build source's variables as `<name>.env` and its

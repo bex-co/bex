@@ -2752,6 +2752,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
           __typename: "EnvGroupLinkResult",
           deployId: null,
           buildId: null,
+          rolloutError: null,
         },
       };
     }
@@ -2769,6 +2770,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
           __typename: "EnvGroupLinkResult",
           deployId: null,
           buildId: null,
+          rolloutError: null,
         },
       };
     }

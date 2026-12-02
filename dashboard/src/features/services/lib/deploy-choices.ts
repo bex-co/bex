@@ -34,12 +34,16 @@ export interface DeployChoice {
   triggers: "deploy" | "build" | null;
 }
 
-/** The service, or build source, the change is applied to. */
+/**
+ * The service, or build source, the change is applied to. Its name is what a
+ * refused change's warning names (w4/777).
+ */
 export type DeployChoiceTarget =
-  | { kind: "buildSource" }
+  | { kind: "buildSource"; name?: string }
   | ({ kind: "service" } & Partial<
       Pick<
         ServiceView,
+        | "name"
         | "type"
         | "repo"
         | "imagePath"

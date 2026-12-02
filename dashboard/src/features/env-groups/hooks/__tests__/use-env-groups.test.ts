@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { uncodedGraphQLError } from "@/test/mocks/apollo";
+import { codedGraphQLError, uncodedGraphQLError } from "@/test/mocks/apollo";
 import { DeployMode } from "@/graphql/schema-types";
 
 const mockUseQuery = vi.fn();
@@ -27,11 +27,13 @@ vi.mock("@apollo/client/react", () => ({
 
 const toastSuccess = vi.fn();
 const toastError = vi.fn();
+const toastWarning = vi.fn();
 
 vi.mock("sonner", () => ({
   toast: {
     success: (...args: unknown[]) => toastSuccess(...args),
     error: (...args: unknown[]) => toastError(...args),
+    warning: (...args: unknown[]) => toastWarning(...args),
   },
 }));
 
@@ -62,6 +64,7 @@ beforeEach(() => {
   mockCacheGC.mockReset();
   toastSuccess.mockReset();
   toastError.mockReset();
+  toastWarning.mockReset();
   currentWorkspaceId = "tea-1";
 });
 
@@ -610,6 +613,157 @@ describe("useEnvGroupMutations", () => {
     expect(ok).toBe(false);
     expect(refetch).toHaveBeenCalledTimes(1);
     expect(toastError).toHaveBeenCalled();
+  });
+
+  // Render's warnings stay until dismissed (`autoDismiss: false`).
+  const untilDismissed = { duration: Infinity, closeButton: true };
+
+  // A change that stood but whose rebuild bex-api refused answers the refusal
+  // beside it, and reads as Render's "Linked … We weren't able to trigger a
+  // deploy. <reason>": the list is read again, and nothing opens (w4/777).
+  it.each([
+    {
+      kind: "a web service's link",
+      linked: true,
+      choice: {
+        deployMode: DeployMode.BuildAndDeploy,
+        groupName: "shared",
+        target: { kind: "service", type: "web_service", name: "web-app" },
+        triggers: "deploy",
+      },
+      title: "Linked shared to this web service.",
+      line: "We weren't able to trigger a deploy. Workspace billing enforcement is active",
+    },
+    {
+      kind: "a cron job's unlink",
+      linked: false,
+      choice: {
+        deployMode: DeployMode.BuildAndDeploy,
+        groupName: "shared",
+        target: { kind: "service", type: "cron_job", name: "nightly" },
+        triggers: "build",
+      },
+      title: "Unlinked shared from this cron job.",
+      line: "We weren't able to trigger a build. Workspace billing enforcement is active",
+    },
+    {
+      kind: "a build source's link and rebuild",
+      linked: true,
+      choice: {
+        deployMode: DeployMode.BuildAndDeploy,
+        groupName: "shared",
+        target: { kind: "buildSource", name: "builder" },
+        triggers: "build",
+      },
+      title: "Linked shared to this build source.",
+      line: "We weren't able to trigger a build. Workspace billing enforcement is active",
+    },
+    {
+      kind: "the group page's link",
+      linked: true,
+      choice: undefined,
+      title: "Service linked",
+      line: "We weren't able to trigger a deploy. Workspace billing enforcement is active",
+    },
+  ] as const)(
+    "warns as Render's when $kind stood and its rebuild was refused",
+    async ({ linked, choice, title, line }) => {
+      const answered = {
+        deployId: null,
+        buildId: null,
+        rolloutError: "workspace billing enforcement is active",
+      };
+      mockUseMutation.mockImplementation(() => [
+        vi.fn().mockResolvedValue({
+          data: { linkEnvGroup: answered, unlinkEnvGroup: answered },
+        }),
+      ]);
+      const refetch = vi.fn().mockResolvedValue([]);
+      const open = vi.fn();
+      const { result } = renderHook(() =>
+        useEnvGroupMutations(refetch, { openStarted: () => open }),
+      );
+
+      let ok = false;
+      await act(async () => {
+        ok = linked
+          ? await result.current.linkGroup("eg1", "srv-1", choice)
+          : await result.current.unlinkGroup("eg1", "srv-1", choice);
+      });
+      // The change stood: the control resets and the dialog closes.
+      expect(ok).toBe(true);
+      expect(refetch).toHaveBeenCalledTimes(1);
+      expect(toastWarning).toHaveBeenCalledWith(title, {
+        description: line,
+        ...untilDismissed,
+      });
+      expect(toastSuccess).not.toHaveBeenCalled();
+      expect(toastError).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+    },
+  );
+
+  // A link or unlink that did not happen reads as Render's "We weren't able to
+  // link <group> to <service>. Refresh and try again?", with bex-api's reason
+  // beneath it when it gave one (w4/777).
+  it("warns as Render's when a link or unlink is refused", async () => {
+    const mutate = vi.fn();
+    mockUseMutation.mockImplementation(() => [mutate]);
+    const refetch = vi.fn().mockResolvedValue([]);
+    const { result } = renderHook(() => useEnvGroupMutations(refetch));
+    const choice = {
+      deployMode: DeployMode.DeployOnly,
+      groupName: "shared",
+      target: { kind: "service", type: "web_service", name: "web-app" },
+      triggers: "deploy",
+    } as const;
+
+    mutate.mockRejectedValueOnce(
+      uncodedGraphQLError(
+        "bad request: environment group shared belongs to another environment",
+      ),
+    );
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.linkGroup("eg1", "srv-1", choice);
+    });
+    expect(ok).toBe(false);
+    expect(toastWarning).toHaveBeenLastCalledWith(
+      "We weren't able to link shared to web-app. Refresh and try again?",
+      {
+        description: "Environment group shared belongs to another environment",
+        ...untilDismissed,
+      },
+    );
+
+    // A protected environment's refusal names it as the disabled control does.
+    mutate.mockRejectedValueOnce(
+      codedGraphQLError("PROTECTED_ENVIRONMENT_ADMIN_REQUIRED"),
+    );
+    await act(async () => {
+      await result.current.unlinkGroup("eg1", "srv-1", choice);
+    });
+    expect(toastWarning).toHaveBeenLastCalledWith(
+      "We weren't able to unlink shared from web-app. Refresh and try again?",
+      { description: "This action is limited to admins.", ...untilDismissed },
+    );
+
+    // A transport failure has no reason to give; a build source is named.
+    mutate.mockRejectedValueOnce(new Error("Failed to fetch"));
+    await act(async () => {
+      await result.current.linkGroup("eg1", "bds-1", {
+        ...choice,
+        deployMode: DeployMode.NoDeploy,
+        target: { kind: "buildSource", name: "builder" },
+        triggers: null,
+      });
+    });
+    expect(toastWarning).toHaveBeenLastCalledWith(
+      "We weren't able to link shared to builder. Refresh and try again?",
+      { description: undefined, ...untilDismissed },
+    );
+    expect(toastError).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
   });
 
   it("evicts cached Environment memberships after moving a group", async () => {

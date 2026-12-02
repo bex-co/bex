@@ -183,7 +183,8 @@ mutation DeleteEnvGroupSecretFile($id: String!, $name: String!) {
 # deployMode is Render's DeployMode, the choice of the Link control and the
 # Unlink dialog (w4/m740); omitted, bex-api applies Render's default. Each
 # answers the deploy or build it started, which the Environment page opens as
-# Render's does (w4/773).
+# Render's does (w4/773), and rolloutError when the change stood but its
+# rebuild was refused (w4/777).
 mutation LinkEnvGroup(
   $id: String!
   $serviceId: String!
@@ -192,6 +193,7 @@ mutation LinkEnvGroup(
   linkEnvGroup(id: $id, serviceId: $serviceId, deployMode: $deployMode) {
     deployId
     buildId
+    rolloutError
   }
 }
 
@@ -203,5 +205,6 @@ mutation UnlinkEnvGroup(
   unlinkEnvGroup(id: $id, serviceId: $serviceId, deployMode: $deployMode) {
     deployId
     buildId
+    rolloutError
   }
 }

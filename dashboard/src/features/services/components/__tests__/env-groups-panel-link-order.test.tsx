@@ -73,6 +73,10 @@ interface FakeServer {
   // image-backed web service, and what a link or unlink answers it started.
   kind: Record<string, unknown>;
   started: { deployId: string | null; buildId: string | null };
+  // A rebuild refused after the change stood (w4/777).
+  rolloutError: string | null;
+  // A link or unlink refused before it happened, with this message (w4/777).
+  refuse: string | null;
 }
 let server: FakeServer;
 
@@ -159,25 +163,32 @@ const link = new ApolloLink(
         }, 0);
       const fail = () =>
         setTimeout(() => sub.error(new Error("503 Service Unavailable")), 0);
+      const refused = () => {
+        send({ data: null, errors: [{ message: server.refuse }] });
+      };
       switch (op.operationName) {
         case "LinkEnvGroup":
+          if (server.refuse) return refused();
           server.linked = [...server.linked.filter((g) => g !== v.id), v.id!];
           send({
             data: {
               linkEnvGroup: {
                 __typename: "EnvGroupLinkResult",
                 ...server.started,
+                rolloutError: server.rolloutError,
               },
             },
           });
           return;
         case "UnlinkEnvGroup":
+          if (server.refuse) return refused();
           server.linked = server.linked.filter((g) => g !== v.id);
           send({
             data: {
               unlinkEnvGroup: {
                 __typename: "EnvGroupLinkResult",
                 ...server.started,
+                rolloutError: server.rolloutError,
               },
             },
           });
@@ -248,10 +259,13 @@ beforeEach(() => {
     held: [],
     kind: {},
     started: { deployId: null, buildId: null },
+    rolloutError: null,
+    refuse: null,
   };
   router.state.location.pathname = "/services/srv-1/env";
   router.navigate.mockReset();
   vi.mocked(toast.success).mockReset();
+  vi.mocked(toast.warning).mockReset();
 });
 
 describe("EnvGroupsPanel link order after a membership write (w4/322)", () => {
@@ -481,5 +495,131 @@ describe("EnvGroupsPanel after a deploying link or unlink (w4/773)", () => {
       ),
     );
     expect(router.navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe("EnvGroupsPanel when a link or its deploy is refused (w4/777)", () => {
+  const repoBacked = {
+    type: "web_service",
+    repo: "https://github.com/acme/web",
+    imagePath: "",
+    runtime: "node",
+    autoDeploy: true,
+    autoDeployTrigger: "commit",
+  };
+  const untilDismissed = { duration: Infinity, closeButton: true };
+  const groupNames = (section: HTMLElement) =>
+    within(section)
+      .getAllByRole("link")
+      .map((link) => link.textContent);
+
+  it("warns that the deploy was not triggered and lists the link", async () => {
+    server.kind = repoBacked;
+    server.rolloutError = "workspace billing enforcement is active";
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: "More ways to link alpha" }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Link, rebuild, and deploy" }),
+    );
+
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(
+        "Linked alpha to this web service.",
+        {
+          description:
+            "We weren't able to trigger a deploy. Workspace billing enforcement is active",
+          ...untilDismissed,
+        },
+      ),
+    );
+    await waitFor(() =>
+      expect(groupNames(linkedSection())).toContain("alpha"),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it("warns that an unlink's deploy was not triggered and closes the dialog", async () => {
+    server.kind = repoBacked;
+    server.rolloutError = "workspace billing enforcement is active";
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: "Unlink zeta" }),
+    );
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "More ways to unlink zeta",
+      }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Unlink, rebuild, and deploy" }),
+    );
+
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(
+        "Unlinked zeta from this web service.",
+        {
+          description:
+            "We weren't able to trigger a deploy. Workspace billing enforcement is active",
+          ...untilDismissed,
+        },
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it("warns that a refused link did not happen, and keeps the group available", async () => {
+    server.kind = repoBacked;
+    server.refuse = "a deploy is already starting";
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: "More ways to link alpha" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Link and deploy" }));
+
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(
+        "We weren't able to link alpha to web. Refresh and try again?",
+        { description: "A deploy is already starting", ...untilDismissed },
+      ),
+    );
+    expect(groupNames(linkedSection())).not.toContain("alpha");
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it("warns that a refused unlink did not happen, and closes the dialog as Render's does", async () => {
+    server.kind = repoBacked;
+    server.refuse = "a deploy is already starting";
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: "Unlink zeta" }),
+    );
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "More ways to unlink zeta",
+      }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Unlink only" }));
+
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(
+        "We weren't able to unlink zeta from web. Refresh and try again?",
+        { description: "A deploy is already starting", ...untilDismissed },
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(groupNames(linkedSection())).toContain("zeta");
   });
 });

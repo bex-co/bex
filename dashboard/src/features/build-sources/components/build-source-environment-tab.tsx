@@ -28,6 +28,7 @@ import {
 } from "@/features/env-groups/components/link-choice-button";
 import { useOpenStarted } from "@/features/env-groups/hooks/use-open-started";
 import type { EnvGroupView } from "@/features/env-groups/types";
+import type { DeployChoiceTarget } from "@/features/services/lib/deploy-choices";
 import {
   ENV_CARD_DESCRIPTION_CLASS,
   ENV_CARD_HEADER_CLASS,
@@ -166,7 +167,10 @@ function GitBuildSourceEnvironment({
         retryRollout={async () => true}
       />
 
-      <BuildSourceEnvGroupsPanel buildSourceId={buildSourceId} />
+      <BuildSourceEnvGroupsPanel
+        buildSourceId={buildSourceId}
+        buildSourceName={buildSourceName}
+      />
     </div>
   );
 }
@@ -178,8 +182,10 @@ function GitBuildSourceEnvironment({
  */
 function BuildSourceEnvGroupsPanel({
   buildSourceId,
+  buildSourceName,
 }: {
   buildSourceId: string;
+  buildSourceName: string;
 }) {
   const { t } = useTranslations();
   const capabilities = useCapabilities();
@@ -192,6 +198,11 @@ function BuildSourceEnvGroupsPanel({
   const { linkGroup, unlinkGroup, busy } = useEnvGroupMutations(refetch, {
     openStarted,
   });
+  // A refused change's warning names the build source (w4/777).
+  const target = useMemo<DeployChoiceTarget>(
+    () => ({ kind: "buildSource", name: buildSourceName }),
+    [buildSourceName],
+  );
 
   const errorKind = classifySecretStoreError(error);
   const initialLoading = loading && groups.length === 0 && !error;
@@ -249,6 +260,7 @@ function BuildSourceEnvGroupsPanel({
                     <BuildSourceEnvGroupRow
                       key={group.id}
                       group={group}
+                      target={target}
                       linked
                       canCreate={canCreate}
                       createReason={createReason}
@@ -278,6 +290,7 @@ function BuildSourceEnvGroupsPanel({
                     <BuildSourceEnvGroupRow
                       key={group.id}
                       group={group}
+                      target={target}
                       linked={false}
                       canCreate={canCreate}
                       createReason={createReason}
@@ -297,10 +310,9 @@ function BuildSourceEnvGroupsPanel({
   );
 }
 
-const BUILD_SOURCE_TARGET = { kind: "buildSource" } as const;
-
 function BuildSourceEnvGroupRow({
   group,
+  target,
   linked,
   canCreate,
   createReason,
@@ -308,6 +320,7 @@ function BuildSourceEnvGroupRow({
   onToggle,
 }: {
   group: EnvGroupView;
+  target: DeployChoiceTarget;
   linked: boolean;
   canCreate: boolean;
   createReason?: string;
@@ -357,7 +370,7 @@ function BuildSourceEnvGroupRow({
         <div>
           {linked ? (
             <UnlinkGroupButton
-              target={BUILD_SOURCE_TARGET}
+              target={target}
               groupName={group.name}
               busy={busy}
               disabled={!canCreate}
@@ -366,7 +379,7 @@ function BuildSourceEnvGroupRow({
           ) : (
             <LinkChoiceButton
               verb="link"
-              target={BUILD_SOURCE_TARGET}
+              target={target}
               groupName={group.name}
               busy={busy}
               disabled={!canCreate}

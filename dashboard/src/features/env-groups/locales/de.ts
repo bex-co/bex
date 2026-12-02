@@ -593,6 +593,28 @@ const deEnvGroups: Record<string, TranslationEntry> = {
     description:
       "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
+  "envGroups.linkRefused": {
+    message:
+      "{name} konnte nicht mit {service} verknüpft werden. Lade die Seite neu und versuch es noch einmal.",
+    description:
+      "Warning after a link from the Environment page that did not happen, Render's; {name} is the group, {service} the service or build source (w4/777)",
+  },
+  "envGroups.unlinkRefused": {
+    message:
+      "Die Verknüpfung von {name} mit {service} konnte nicht aufgehoben werden. Lade die Seite neu und versuch es noch einmal.",
+    description:
+      "Warning after an unlink from the Environment page that did not happen, Render's; {name} is the group, {service} the service or build source (w4/777)",
+  },
+  "envGroups.deployNotTriggered": {
+    message: "Ein Deploy konnte nicht gestartet werden. {reason}",
+    description:
+      "Second line of a link or unlink warning when the change stood but the deploy it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
+  "envGroups.buildNotTriggered": {
+    message: "Ein Build konnte nicht gestartet werden. {reason}",
+    description:
+      "Second line of a link or unlink warning when the change stood but the build it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
   "envGroups.varSaveSuccess": {
     message: "{key} gespeichert",
     description: "Env-group variable save success toast",
