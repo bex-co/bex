@@ -116,7 +116,7 @@ func TestGitMetadataPathsMatchNoRuleOnAnyMethod(t *testing.T) {
 		t.Errorf("a git-metadata path reached the rewrite destination %d times, want never", hits.Load())
 	}
 	for k, n := range origin.gets {
-		if n != 0 && hasGitSegment(strings.TrimPrefix(string(k), key(""))) {
+		if n != 0 && hasGitSegment(strings.TrimPrefix(k, key(""))) {
 			t.Errorf("%s was read from the origin %d times, want never", k, n)
 		}
 	}
