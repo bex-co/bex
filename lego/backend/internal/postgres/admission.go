@@ -61,7 +61,7 @@ func CheckDatabaseAdmission(current *appv1alpha1.Database, desired appv1alpha1.D
 	if current != nil {
 		highWater = DatabaseStorageHighWater(current)
 		if storageChanged {
-			if err := validateDatabaseStorageResize(current, &desired.StorageGB); err != nil {
+			if err := validateDatabaseStorageResize(current, desired.Plan, &desired.StorageGB); err != nil {
 				return err
 			}
 		}
@@ -200,7 +200,7 @@ func planChoices() string {
 }
 
 func checkPostgresPatchAdmission(current *appv1alpha1.Database, patch PostgresPatch) error {
-	if err := validateDatabaseStorageResize(current, patch.DiskSizeGB); err != nil {
+	if err := validateDatabaseStorageResize(current, patchPlanID(current, patch), patch.DiskSizeGB); err != nil {
 		return err
 	}
 	if err := checkHighAvailabilityPatch(current, patch.Plan, patch.EnableHighAvailability); err != nil {
