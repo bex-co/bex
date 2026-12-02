@@ -17,7 +17,7 @@
 | [t009](t009.md) | Test coverage | 30m | t007 |
 | [t010](t010.md) | Closeout | 10m | t008, t009 |
 
-Total: **10 tasks, about 6h50m**. Starts after [w1/m691](../m691/README.md): a reconnect to an instance that has gone follows m691's not-available rule.
+Total: **10 tasks, about 6h50m**. Starts after [w1/m691](../blocked/m691/README.md): a reconnect to an instance that has gone follows m691's not-available rule.
 
 ## Definition of done
 
