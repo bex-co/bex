@@ -9,11 +9,15 @@ on:
       - "docs/bex-cli.md"
       - "docs/cli-compatibility-checklist.md"
       - ".github/workflows/cli-test.yml"
-      # The Claude Code plugin packgen generates from the skills pack, and
-      # the marketplace that lists it (w4/m631): the launcher test compares
-      # them with what it generates, and the validate step reads them.
+      # The agent plugins packgen generates from the skills pack, the
+      # marketplaces that list them, and the root package.json that points
+      # `pi install` at Pi's (w4/m631, w4/m745): the launcher test compares
+      # them with what it generates, and the validate steps read them.
       - "plugins/**"
       - ".claude-plugin/**"
+      - ".agents/plugins/**"
+      - ".cursor-plugin/**"
+      - "package.json"
       # The Bex adapter step runs the cliauth and api packages' tests, which
       # walk every non-test source under lego/backend/internal and the client
       # GraphQL documents, and read these files.
@@ -31,11 +35,15 @@ on:
       - "docs/bex-cli.md"
       - "docs/cli-compatibility-checklist.md"
       - ".github/workflows/cli-test.yml"
-      # The Claude Code plugin packgen generates from the skills pack, and
-      # the marketplace that lists it (w4/m631): the launcher test compares
-      # them with what it generates, and the validate step reads them.
+      # The agent plugins packgen generates from the skills pack, the
+      # marketplaces that list them, and the root package.json that points
+      # `pi install` at Pi's (w4/m631, w4/m745): the launcher test compares
+      # them with what it generates, and the validate steps read them.
       - "plugins/**"
       - ".claude-plugin/**"
+      - ".agents/plugins/**"
+      - ".cursor-plugin/**"
+      - "package.json"
       # The Bex adapter step runs the cliauth and api packages' tests, which
       # walk every non-test source under lego/backend/internal and the client
       # GraphQL documents, and read these files.
@@ -100,6 +108,39 @@ jobs:
         run: |
           npx --yes @anthropic-ai/claude-code@2.1.322 plugin validate --strict .claude-plugin/marketplace.json
           npx --yes @anthropic-ai/claude-code@2.1.322 plugin validate --strict plugins/claude-code/bex
+      # The Codex plugin installs from the checkout's marketplace into a
+      # pinned Codex with a home of its own, which then lists the plugin, its
+      # skills and the MCP server bex (w4/m745 t001).
+      - name: install the Codex plugin from the checkout
+        env:
+          CODEX_HOME: ${{ runner.temp }}/codex-home
+        run: |
+          mkdir -p "$CODEX_HOME"
+          codex() { npx --yes @openai/codex@0.163.0 "$@"; }
+          codex plugin marketplace add ./
+          codex plugin add bex@bex-plugins
+          codex plugin list --json | jq -e '[.installed[] | select(.pluginId == "bex@bex-plugins" and .enabled)] | length == 1'
+          codex mcp get bex --json | jq -e '.transport.url == "https://api.bex.co/mcp"'
+          ls "$CODEX_HOME"/plugins/cache/bex-plugins/bex/*/skills/bex-deploy/SKILL.md
+      # Cursor's own template validator (cursor/plugin-template), pinned by
+      # commit and digest, over the marketplace and the plugin (w4/m745 t002).
+      - name: validate the Cursor plugin and marketplace
+        run: |
+          validator="$RUNNER_TEMP/validate-template.mjs"
+          curl -fsSL -o "$validator" https://raw.githubusercontent.com/cursor/plugin-template/46216072ac5750f782f95bb325b4d12b7c3ae9c9/scripts/validate-template.mjs
+          echo "826f55f546ce59500a6e3d7d32a15d90f3373cecc3b41486e75ae28b60647a4a  $validator" | sha256sum -c -
+          node "$validator"
+      # Pi's package on the Node its engines floor names: typecheck, lint,
+      # its tests, and a real Pi installing the checkout through the root
+      # package.json (w4/m745 t003).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: plugins/pi/bex/.nvmrc
+      - name: test the Pi package
+        working-directory: plugins/pi/bex
+        run: |
+          npm ci --no-audit --no-fund
+          npm run verify
       # The launcher test contains a complete local device-grant → token →
       # forced refresh → revoke lifecycle. These backend packages verify the
       # complementary Bex adapter still accepts the upstream Render CLI wire

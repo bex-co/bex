@@ -1,7 +1,7 @@
 {
   "name": "bex",
   "description": "Deploy, debug, and monitor applications on bex. Includes skills, an agent, slash commands, a render.yaml validation hook, and the bex MCP server preconfigured over OAuth.",
-  "version": "1.0.0+2c7075c9cf92",
+  "version": "1.0.0+edefa36db694",
   "author": {
     "name": "bex",
     "url": "https://bex.co"

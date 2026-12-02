@@ -1,0 +1,27 @@
+{
+  "name": "@bex/pi-bex",
+  "version": "1.0.0",
+  "private": true,
+  "description": "bex for the Pi coding agent: `pi install https://github.com/bex-co/bex` loads plugins/pi/bex; the rest of the repository is not part of the package.",
+  "keywords": [
+    "pi-package"
+  ],
+  "license": "MIT",
+  "pi": {
+    "extensions": [
+      "./plugins/pi/bex/src/index.ts"
+    ],
+    "skills": [
+      "./plugins/pi/bex/skills"
+    ]
+  },
+  "dependencies": {
+    "pi-mcp-adapter": "7.0.1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  }
+}

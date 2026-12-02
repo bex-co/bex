@@ -139,12 +139,15 @@ SUITES = {
         "docs/ADR079-security-review-round18.md": "named in env-file.sh's permission error",
         "docs/cli-compatibility-checklist.md": "named in render-schema-drift.sh's drift report",
         "docs/runbooks/main-history-rewrite.md": "named in the repository security drift report",
+        "package.json": "a marker name in rt-pre-pr-check.sh's nearest-package lookup (the root, with no eslint, is "
+                        "skipped) and a word in github-actions-validate.test.sh's message about tools/eas/package.json",
     }, runs=True),
     ".github/workflows/clusterapi-validate.yml": Suite(
         ("infra/clusterapi/overlays/hetzner-caph", "infra/packer"), (), {}, runs=True),
     ".github/workflows/docs.yml": Suite((), (), {}, runs=True, board=True),
     ".github/workflows/cli-test.yml": Suite(
-        ("lego/cli", "lego/backend/internal/cliauth", "lego/backend/internal/api"), ("_test.go",), {}, runs=True),
+        ("lego/cli", "lego/backend/internal/cliauth", "lego/backend/internal/api", "plugins/pi/bex"),
+        ("_test.go", ".test.ts"), {}, runs=True),
     ".github/workflows/references.yml": Suite(("docs", ".pm"), (), {}, runs=True, board=True),
     ".github/workflows/s3-contract.yml": Suite(
         ("lego/backend/internal/s3gw", "lego/backend/internal/objectstorage", "lego/cli/internal/s3"), (), {},

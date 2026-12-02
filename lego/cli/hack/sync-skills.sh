@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerates lego/cli/internal/skills/pack from render-oss/skills at the
-# commit pinned in internal/skills/packgen (w8/m143), and the Claude Code
-# plugin that carries it (w4/m631). Re-run after changing the pin or the
+# commit pinned in internal/skills/packgen (w8/m143), and the agent plugins
+# that carry it (w4/m631, w4/m745). Re-run after changing the pin or the
 # rewrite rules, then review the diff.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,4 +11,4 @@ trap 'rm -rf "$src"' EXIT
 git clone -q https://github.com/render-oss/skills.git "$src"
 git -C "$src" checkout -q "$commit"
 go run ./hack/skillspack "$src" internal/skills/pack
-go run ./hack/claudeplugin
+go run ./hack/plugins

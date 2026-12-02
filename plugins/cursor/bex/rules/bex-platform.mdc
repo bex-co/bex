@@ -1,0 +1,14 @@
+---
+description: bex platform constraints for writing and configuring applications
+alwaysApply: true
+---
+
+bex-platform:
+
+- Bind HTTP servers to `0.0.0.0:$PORT`. A server bound to `localhost` or `127.0.0.1` cannot be reached by bex's proxy.
+- The filesystem is ephemeral: local writes are lost on every deploy, restart, or spin-down. Use a database, object storage, or a persistent disk mounted at a path instead.
+- Free web services spin down after 15 minutes without inbound traffic and wake on the next request. Free Postgres databases expire 30 days after creation.
+- bex runs Linux, so file paths are case-sensitive. Code that works on macOS or Windows may break if paths are cased incorrectly.
+- Deploy one application per service.
+- For a failed deploy, read the build and deploy logs first (`bex logs`, or the **bex-debug** skill).
+- bex runs Render's service types and `render.yaml` Blueprints, so Render's documentation (https://render.com/docs) describes the same behavior.

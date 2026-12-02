@@ -28,4 +28,4 @@ The `bex blueprints validate` suggestion needs the bex CLI (https://bex.co/docs/
 
 ## Maintainers
 
-This directory is generated: edit `lego/cli/internal/skills/packgen/plugin/` and the skills pack in `lego/cli/internal/skills/`, then run `go run ./hack/claudeplugin` from `lego/cli`.
+This directory is generated: edit `lego/cli/internal/skills/packgen/plugin/` and the skills pack in `lego/cli/internal/skills/`, then run `go run ./hack/plugins` from `lego/cli`.

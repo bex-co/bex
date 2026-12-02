@@ -1,0 +1,20 @@
+{
+  "name": "bex-plugins",
+  "owner": {
+    "name": "bex",
+    "email": "hello@bex.co",
+    "url": "https://bex.co"
+  },
+  "metadata": {
+    "description": "Cursor plugins for deploying, debugging, and monitoring applications on bex",
+    "version": "1.0.0+f437968a698b"
+  },
+  "plugins": [
+    {
+      "name": "bex",
+      "source": "plugins/cursor/bex",
+      "description": "Deploy, debug, and monitor applications on bex",
+      "category": "infrastructure"
+    }
+  ]
+}

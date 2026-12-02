@@ -1,0 +1,16 @@
+---
+description: Validation checklist for render.yaml Blueprint files on bex
+alwaysApply: false
+globs:
+  - "**/render.yaml"
+---
+
+render-yaml-checklist:
+
+- Every service must have `name`, `type`, and `runtime` (or `dockerfilePath` for Docker). See the [Blueprint spec](https://render.com/docs/blueprint-spec), which bex follows.
+- Mark secrets with `sync: false`: never commit plaintext secret values.
+- `fromDatabase` references must match a `databases` entry by name.
+- Build commands must be non-interactive (`npm ci`, not `npm install`).
+- Web services should set `healthCheckPath`.
+- Services that need to communicate must be in the same region.
+- Validate the file with `bex blueprints validate` before you push it.

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "bex": {
+      "url": "https://api.bex.co/mcp",
+      "auth": {
+        "CLIENT_ID": "cursor"
+      }
+    }
+  }
+}

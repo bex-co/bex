@@ -26,9 +26,9 @@ Render's MCP server offers no registration. Its authorization server publishes n
 | --- | --- | --- |
 | Claude Code | `claude mcp add --transport http --client-id claude render https://mcp.render.com/mcp`; the plugin sets `"oauth": {"clientId": "claude"}` | `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp` |
 | claude.ai, Claude Desktop | custom connector, OAuth Client ID `claude` under Advanced settings | the same, with URL `https://api.bex.co/mcp` |
-| Codex | `codex mcp add render --url https://mcp.render.com/mcp --oauth-client-id codex` | `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex` |
-| Cursor | plugin `.mcp.json` with `"auth": {"CLIENT_ID": "cursor"}` | the same, with URL `https://api.bex.co/mcp` (example [below](#cursor)) |
-| Pi | plugin with client id `pi` | the same, with URL `https://api.bex.co/mcp` |
+| Codex | the plugin, from `/plugins`; its `.mcp.json` sets `"oauth": {"client_id": "codex"}`. Without it, `codex mcp add render --url https://mcp.render.com/mcp --oauth-client-id codex` | bex's plugin, after `codex plugin marketplace add bex-co/bex` ([below](#codex)); without it, `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex` |
+| Cursor | the plugin (`/add-plugin render`), whose `.mcp.json` sets `"auth": {"CLIENT_ID": "cursor"}` | bex's plugin, a local copy or a team marketplace import until it is in Cursor's marketplace ([below](#cursor)); without it, the same `mcp.json` with URL `https://api.bex.co/mcp` |
+| Pi | `pi install https://github.com/render-oss/render-pi-plugin`, whose extension sets client id `pi` | `pi install https://github.com/bex-co/bex` ([below](#pi)) |
 
 The consent page still asks you to approve each client, as Render's authorization page does. It lists what the client will be granted: Codex asks for no `bex.*` scope, so its page lists the four capabilities it gets. Each client keeps its own grant in Connected Agents, so revoking `claude` signs out every Claude Code and claude.ai connection of yours at once. Clients without a Render id (VS Code, Zed, generic SDK clients) use registration instead.
 
@@ -67,6 +67,7 @@ What each client does today:
 | Codex (rmcp) | `--oauth-client-id codex` | signs in (w4/m743): asks for `offline_access offline openid` from `http://127.0.0.1:<random>/callback/<id>` (0.163.0, measured 2026-12-02), and consent grants the four capabilities. With no client id it stops at step 4: "Dynamic client registration not supported" |
 | Cursor | static `"auth": {"CLIENT_ID": "cursor"}` | signs in (w4/m743): asks as Claude Code does, from `http://localhost:8787/callback` (Cursor CLI 2026.09.18, measured 2026-12-02); the API-key header below also works |
 | claude.ai, Claude Desktop | custom connector with OAuth client id `claude` | signs in (w4/m743) through `https://claude.ai/api/mcp/auth_callback`; not yet checked live (w4/m743 t007) |
+| Pi (pi-mcp-adapter) | bex's package, client id `pi` | the package loads its 20 skills and the `bex` server in Pi 1.7.0 with pi-mcp-adapter 7.0.1, and asks for `/mcp-auth bex` (w4/m745 t003, measured 2026-12-02); the sign-in on production is w4/m745 t007 |
 | Any client with a bex API key | `Authorization: Bearer <key>` | works |
 
 ## Claude Code
@@ -101,6 +102,25 @@ The same id serves a claude.ai or Claude Desktop custom connector: Settings → 
 
 ## Codex
 
+### The bex plugin (preferred)
+
+Render's preferred Codex setup is its plugin (`render.com/agents/codex.md`: "In Codex: /plugins → install Render"), and so is bex's (w4/m745). Until bex is in Codex's plugin library, add the repository's marketplace first:
+
+```bash
+codex plugin marketplace add bex-co/bex
+codex plugin add bex@bex-plugins
+```
+
+Or, after `codex plugin marketplace add`, open `/plugins` in Codex and install bex from the bex marketplace. Codex reads `.agents/plugins/marketplace.json`, which lists `plugins/codex/bex`, before the repository's Claude Code and Cursor marketplaces. A sparse checkout fetches only the marketplace and the plugin:
+
+```bash
+codex plugin marketplace add bex-co/bex --sparse .agents/plugins --sparse plugins/codex
+```
+
+The plugin configures the MCP server `bex` at `https://api.bex.co/mcp` with `"oauth": {"client_id": "codex"}`, as Render's plugin does, so the first bex tool call opens bex's sign-in and consent pages with no `codex mcp add` (`codex mcp login bex` does it ahead of time). It also brings the 20 `bex-*` skills and `scripts/validate-render-yaml.sh`, which runs `bex blueprints validate`. Render's plugin also maps a ChatGPT app (`.app.json`); bex's has none yet.
+
+### Without the plugin
+
 ```bash
 codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex
 codex mcp login bex
@@ -108,14 +128,34 @@ codex mcp login bex
 
 Render's own command with bex's URL. Codex signs in with the public client id `codex` on a `127.0.0.1` callback whose path ends in an id derived from the server URL; bex registers both paths, for `/mcp` and `/mcp/cloud-agents`.
 
-For CI or another headless caller, skip OAuth entirely and pass a static [API key](#the-api-key-alternative-headless--ci-any-client) as a bearer header instead:
+For CI or another headless caller, skip OAuth and send a bex [API key](#the-api-key-alternative-headless--ci-any-client) from the environment as the bearer, as Render's page does with `RENDER_API_KEY`:
 
 ```bash
-claude mcp add --transport http bex-api https://api.bex.co/mcp \
-  --header "Authorization: Bearer ${BEX_TOKEN}"
+codex mcp add bex --url https://api.bex.co/mcp --bearer-token-env-var BEX_API_KEY
 ```
 
 ## Cursor
+
+### The bex plugin (preferred)
+
+Render's preferred Cursor setup is its plugin (`render.com/agents/cursor.md`: `/add-plugin render`), and so is bex's (w4/m745). `plugins/cursor/bex` carries the 20 `bex-*` skills, two rules (bex's platform constraints and a `render.yaml` checklist), the `bex-assistant` agent, the `deploy-to-bex` and `check-bex-status` commands, a hook that suggests `bex blueprints validate` after the agent edits a `render.yaml`, and the MCP server `bex` at `https://api.bex.co/mcp` with `"auth": {"CLIENT_ID": "cursor"}`. bex is not in Cursor's marketplace yet, so `/add-plugin bex` does not find it. Until it is, install the plugin one of two ways:
+
+- **A local plugin.** Copy `plugins/cursor/bex` to `~/.cursor/plugins/local/bex` (a copy: Cursor skips a symlink that leaves that folder), then run **Developer: Reload Window**:
+
+  ```bash
+  git clone --depth 1 --filter=blob:none --sparse https://github.com/bex-co/bex /tmp/bex-plugin
+  git -C /tmp/bex-plugin sparse-checkout set plugins/cursor
+  mkdir -p ~/.cursor/plugins/local
+  cp -R /tmp/bex-plugin/plugins/cursor/bex ~/.cursor/plugins/local/bex
+  ```
+
+  `cursor-agent --plugin-dir ~/.cursor/plugins/local/bex` loads it for one CLI session.
+
+- **A team marketplace** (Teams and Enterprise). An admin imports `https://github.com/bex-co/bex` under Dashboard → Plugins & MCPs → New marketplace → Import from a repository; Cursor reads `.cursor-plugin/marketplace.json`, which lists the plugin.
+
+Cursor opens bex's sign-in and consent pages the first time a bex tool runs, or when you select Connect for bex in its MCP settings (`cursor-agent mcp login bex` from the CLI). Render's hook runs `render blueprints validate` on `afterFileEdit`, whose output Cursor does not pass to the agent; bex's runs on `postToolUse` for the `Write` tool and only suggests the command, as its Claude Code hook does.
+
+### Without the plugin
 
 Render's Cursor plugin signs in with the static client id `cursor`, and so does this `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (project):
 
@@ -132,7 +172,18 @@ Render's Cursor plugin signs in with the static client id `cursor`, and so does 
 }
 ```
 
-Cursor opens the dashboard login and the consent page on first use (`cursor-agent mcp login bex` from the CLI), with its callback on `http://localhost:8787/callback`. For a headless setup, a header with a bex [API key](#the-api-key-alternative-headless--ci-any-client), which is a bearer and does not expire, works instead of `auth`: `"headers": {"Authorization": "Bearer ${env:BEX_TOKEN}"}`.
+Cursor opens the dashboard login and the consent page on first use (`cursor-agent mcp login bex` from the CLI), with its callback on `http://localhost:8787/callback`. For a headless setup, a header with a bex [API key](#the-api-key-alternative-headless--ci-any-client), which is a bearer and does not expire, works instead of `auth`: `"headers": {"Authorization": "Bearer ${env:BEX_API_KEY}"}`.
+
+## Pi
+
+Render's preferred Pi setup is its package (`render.com/agents/pi.md`: `pi install https://github.com/render-oss/render-pi-plugin`), and so is bex's (w4/m745):
+
+```bash
+npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+pi install https://github.com/bex-co/bex
+```
+
+Pi installs a git source whole and reads only the root `package.json`, which points at `plugins/pi/bex`. `bex-co/bex` is large, so the first install clones about 1 GB (about a minute), where Render's package is a repository of its own. Restart Pi to load the package: it brings the 20 skills as `/skill:bex-*` and the MCP server `bex` at `https://api.bex.co/mcp` through `pi-mcp-adapter`, lazy, with Render's public client id `pi`. Run `/mcp-auth bex` in a session to sign in on bex's consent page; until then the first session reports one 401, as Render's does. For CI, or headless Linux with no unlocked credential store, set `BEX_API_KEY` to a bex [API key](#the-api-key-alternative-headless--ci-any-client) before starting Pi, as Render's package reads `RENDER_API_KEY`: the adapter sends it as the bearer.
 
 ## The API-key alternative (headless / CI, any client)
 

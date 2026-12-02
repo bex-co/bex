@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "postToolUse": [
+      {
+        "command": "./scripts/validate-render-yaml-hook.sh",
+        "matcher": "Write",
+        "timeout": 15
+      }
+    ]
+  }
+}

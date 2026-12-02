@@ -1,0 +1,47 @@
+{
+  "name": "bex",
+  "version": "1.0.0+8267c37eeb35",
+  "description": "Skills for deploying, debugging, monitoring, and migrating apps on bex.",
+  "author": {
+    "name": "bex",
+    "email": "hello@bex.co",
+    "url": "https://bex.co"
+  },
+  "homepage": "https://github.com/bex-co/bex/tree/main/plugins/codex/bex",
+  "repository": "https://github.com/bex-co/bex",
+  "license": "MIT",
+  "keywords": [
+    "bex",
+    "render",
+    "deploy",
+    "cloud",
+    "blueprint",
+    "monitoring",
+    "debugging"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "bex",
+    "shortDescription": "Deploy and manage bex apps",
+    "longDescription": "Provides skills for deploying apps with Blueprints, debugging failed deploys, monitoring service health and metrics, and migrating from Heroku, with the bex MCP server signed in over OAuth.",
+    "developerName": "bex",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://bex.co/",
+    "supportURL": "https://github.com/bex-co/bex/issues",
+    "privacyPolicyURL": "https://bex.co/privacy-policy",
+    "termsOfServiceURL": "https://bex.co/terms-of-service",
+    "brandColor": "#000000",
+    "defaultPrompt": [
+      "How are my bex services doing?",
+      "Help me validate my render.yaml for bex.",
+      "Debug a failed bex deployment."
+    ],
+    "composerIcon": "./assets/logo.svg",
+    "logo": "./assets/logo.svg"
+  }
+}

@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -30,48 +31,80 @@ import (
 // repoRoot is the repository root, seen from this package.
 const repoRoot = "../../../../.."
 
-// The plugin in the repository is exactly what the pack and packgen/plugin
-// generate (w4/m631): a skill changed in the pack but not in the plugin, a
-// hand edit to the plugin, or a stale version fails here.
-func TestPluginMatchesPack(t *testing.T) {
+// generate runs GeneratePlugins from the pack at pack into a new root, which
+// holds the repository's Pi package.json as its only input.
+func generate(t *testing.T, pack string) string {
+	t.Helper()
 	root := t.TempDir()
-	if err := GeneratePlugin("../pack", root); err != nil {
+	pkg, err := os.ReadFile(filepath.Join(repoRoot, PiDir, "package.json"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, problem := range diffTrees(t, root, repoRoot, PluginDir, MarketplaceFile) {
+	if err := writeFile(filepath.Join(root, PiDir, "package.json"), pkg); err != nil {
+		t.Fatal(err)
+	}
+	if err := GeneratePlugins(pack, root); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// The plugins in the repository are exactly what the pack and packgen's
+// trees generate (w4/m631, w4/m745): a skill changed in the pack but not in a
+// plugin, a hand edit to a generated file, or a stale version fails here.
+func TestPluginsMatchPack(t *testing.T) {
+	for _, problem := range diffTrees(t, generate(t, "../pack"), repoRoot, Generated()...) {
 		t.Error(problem)
 	}
 	if t.Failed() {
-		t.Log("regenerate with `go run ./hack/claudeplugin` from lego/cli")
+		t.Log("regenerate with `go run ./hack/plugins` from lego/cli")
+	}
+}
+
+func TestGeneratedCoversEveryPluginAndIndex(t *testing.T) {
+	want := []string{
+		ClaudeCodeDir, ClaudeCodeMarketplace, CodexDir, CodexMarketplace, CursorDir, CursorMarketplace,
+		PiDir + "/skills", PiDir + "/LICENSE", PiPackage,
+	}
+	got := Generated()
+	for _, p := range want {
+		if !slices.Contains(got, p) {
+			t.Errorf("Generated() = %v, missing %s", got, p)
+		}
+	}
+	// Pi's own sources and tests are not generated, so the drift test leaves
+	// them alone.
+	if slices.Contains(got, PiDir) {
+		t.Errorf("Generated() names all of %s; only its skills and LICENSE are generated", PiDir)
 	}
 }
 
 func TestPluginDiffNamesEveryDrift(t *testing.T) {
-	want, got := t.TempDir(), t.TempDir()
-	for _, dir := range []string{want, got} {
-		if err := GeneratePlugin("../pack", dir); err != nil {
+	want, got := generate(t, "../pack"), generate(t, "../pack")
+	for _, drift := range []struct{ path, content string }{
+		{ClaudeCodeDir + "/skills/bex-deploy/SKILL.md", "stale"},
+		{CodexDir + "/extra.md", ""},
+		{PiDir + "/skills/bex-debug/SKILL.md", "stale"},
+		{PiPackage, "{}"},
+	} {
+		if err := os.WriteFile(filepath.Join(got, drift.path), []byte(drift.content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	skill := filepath.Join(got, PluginDir, "skills", "bex-deploy", "SKILL.md")
-	if err := os.WriteFile(skill, []byte("stale"), 0o644); err != nil {
+	if err := os.Remove(filepath.Join(got, CursorDir, "agents", "bex-assistant.md")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(got, PluginDir, "agents", "bex-assistant.md")); err != nil {
+	if err := os.Chmod(filepath.Join(got, CursorDir, "scripts", "validate-render-yaml-hook.sh"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(got, PluginDir, "extra.md"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(filepath.Join(got, PluginDir, "scripts", "validate-render-yaml-hook.sh"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	problems := strings.Join(diffTrees(t, want, got, PluginDir, MarketplaceFile), "\n")
+	problems := strings.Join(diffTrees(t, want, got, Generated()...), "\n")
 	for _, drift := range []string{
-		"skills/bex-deploy/SKILL.md differs",
-		"agents/bex-assistant.md is missing",
-		"extra.md is not generated",
-		"validate-render-yaml-hook.sh is not executable",
+		ClaudeCodeDir + "/skills/bex-deploy/SKILL.md differs",
+		CodexDir + "/extra.md is not generated",
+		CursorDir + "/agents/bex-assistant.md is missing",
+		CursorDir + "/scripts/validate-render-yaml-hook.sh is not executable",
+		PiDir + "/skills/bex-debug/SKILL.md differs",
+		PiPackage + " differs",
 	} {
 		if !strings.Contains(problems, drift) {
 			t.Errorf("drift %q not reported in:\n%s", drift, problems)
@@ -131,62 +164,6 @@ func diffTrees(t *testing.T, want, got string, paths ...string) []string {
 	return problems
 }
 
-// The plugin carries the pack's 20 skills, bex's agent and commands, the
-// MCP server with no fixed OAuth client (bex registers clients dynamically),
-// and a version that follows its contents.
-func TestPluginContents(t *testing.T) {
-	root := t.TempDir()
-	if err := GeneratePlugin("../pack", root); err != nil {
-		t.Fatal(err)
-	}
-	plugin := filepath.Join(root, PluginDir)
-	skills, err := filepath.Glob(filepath.Join(plugin, "skills", "*", "SKILL.md"))
-	if err != nil || len(skills) != 20 {
-		t.Errorf("plugin has %d skills, want the pack's 20: %v", len(skills), err)
-	}
-	for _, file := range []string{"agents/bex-assistant.md", "commands/deploy-to-bex.md", "commands/check-bex-status.md", "hooks/hooks.json", "README.md"} {
-		if _, err := os.Stat(filepath.Join(plugin, file)); err != nil {
-			t.Error(err)
-		}
-	}
-	var mcp struct {
-		MCPServers map[string]map[string]any `json:"mcpServers"`
-	}
-	readJSON(t, filepath.Join(plugin, ".mcp.json"), &mcp)
-	server := mcp.MCPServers["bex"]
-	if len(mcp.MCPServers) != 1 || server["type"] != "http" || server["url"] != "https://api.bex.co/mcp" {
-		t.Errorf(".mcp.json = %v, want one server bex at https://api.bex.co/mcp", mcp.MCPServers)
-	}
-	// Render's plugin signs in with its fixed public client id `claude`, and
-	// bex seeds the same one (w4/m743, scripts/auth-bootstrap-client.sh).
-	if oauth, _ := server["oauth"].(map[string]any); len(oauth) != 1 || oauth["clientId"] != "claude" {
-		t.Errorf("server bex oauth = %v, want exactly {clientId: claude}, as Render's plugin", server["oauth"])
-	}
-	var index marketplace
-	readJSON(t, filepath.Join(root, MarketplaceFile), &index)
-	if index.Name != "bex-plugins" || len(index.Plugins) != 1 || index.Plugins[0].Name != "bex" || index.Plugins[0].Source != "./"+PluginDir {
-		t.Errorf("marketplace = %+v, want bex-plugins listing bex at ./%s", index, PluginDir)
-	}
-
-	var before pluginManifest
-	readJSON(t, filepath.Join(plugin, ".claude-plugin", "plugin.json"), &before)
-	pack := t.TempDir()
-	if err := os.CopyFS(pack, os.DirFS("../pack")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(pack, "skills", "bex-deploy", "SKILL.md"), []byte("changed"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := GeneratePlugin(pack, root); err != nil {
-		t.Fatal(err)
-	}
-	var after pluginManifest
-	readJSON(t, filepath.Join(plugin, ".claude-plugin", "plugin.json"), &after)
-	if before.Name != "bex" || !strings.HasPrefix(before.Version, "1.0.0+") || after.Version == before.Version {
-		t.Errorf("version %q → %q after a skill changed; want bex's 1.0.0+<digest>, changing with the contents", before.Version, after.Version)
-	}
-}
-
 func readJSON(t *testing.T, file string, v any) {
 	t.Helper()
 	data, err := os.ReadFile(file)
@@ -198,16 +175,350 @@ func readJSON(t *testing.T, file string, v any) {
 	}
 }
 
-const hook = "plugin/scripts/validate-render-yaml-hook.sh"
+// mcpServer reads a plugin's .mcp.json and returns its one server, bex.
+func mcpServer(t *testing.T, plugin string) map[string]any {
+	t.Helper()
+	var mcp struct {
+		MCPServers map[string]map[string]any `json:"mcpServers"`
+	}
+	readJSON(t, filepath.Join(plugin, ".mcp.json"), &mcp)
+	server := mcp.MCPServers["bex"]
+	if len(mcp.MCPServers) != 1 || server["url"] != MCPURL {
+		t.Errorf("%s/.mcp.json = %v, want one server bex at %s", plugin, mcp.MCPServers, MCPURL)
+	}
+	return server
+}
 
-// runHook runs the render.yaml hook with only the commands in bin on PATH.
-func runHook(t *testing.T, bin, payload string) (stdout, stderr string) {
+// skillCount is the number of the pack's skills a plugin carries.
+func skillCount(t *testing.T, plugin string) int {
+	t.Helper()
+	skills, err := filepath.Glob(filepath.Join(plugin, "skills", "*", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(skills)
+}
+
+// versions generates the plugins from the pack and from the pack with one
+// skill changed, and returns the version manifest reads from each.
+func versions(t *testing.T, manifest string) (before, after string) {
+	t.Helper()
+	var m struct {
+		Version string `json:"version"`
+	}
+	readJSON(t, filepath.Join(generate(t, "../pack"), manifest), &m)
+	before = m.Version
+	pack := t.TempDir()
+	if err := os.CopyFS(pack, os.DirFS("../pack")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pack, "skills", "bex-deploy", "SKILL.md"), []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	readJSON(t, filepath.Join(generate(t, pack), manifest), &m)
+	return before, m.Version
+}
+
+// The Claude Code plugin carries the pack's 20 skills, bex's agent and
+// commands, the MCP server with Render's client id `claude`, and a version
+// that follows its contents.
+func TestClaudeCodePluginContents(t *testing.T) {
+	root := generate(t, "../pack")
+	plugin := filepath.Join(root, ClaudeCodeDir)
+	if n := skillCount(t, plugin); n != 20 {
+		t.Errorf("plugin has %d skills, want the pack's 20", n)
+	}
+	for _, file := range []string{"agents/bex-assistant.md", "commands/deploy-to-bex.md", "commands/check-bex-status.md", "hooks/hooks.json", "README.md"} {
+		if _, err := os.Stat(filepath.Join(plugin, file)); err != nil {
+			t.Error(err)
+		}
+	}
+	server := mcpServer(t, plugin)
+	// Render's plugin signs in with its fixed public client id `claude`, and
+	// bex seeds the same one (w4/m743, scripts/auth-bootstrap-client.sh).
+	if oauth, _ := server["oauth"].(map[string]any); server["type"] != "http" || len(oauth) != 1 || oauth["clientId"] != "claude" {
+		t.Errorf("server bex = %v, want type http and exactly oauth {clientId: claude}, as Render's plugin", server)
+	}
+	var index claudeMarketplace
+	readJSON(t, filepath.Join(root, ClaudeCodeMarketplace), &index)
+	if index.Name != "bex-plugins" || len(index.Plugins) != 1 || index.Plugins[0].Name != "bex" || index.Plugins[0].Source != "./"+ClaudeCodeDir {
+		t.Errorf("marketplace = %+v, want bex-plugins listing bex at ./%s", index, ClaudeCodeDir)
+	}
+	before, after := versions(t, ClaudeCodeDir+"/.claude-plugin/plugin.json")
+	if !strings.HasPrefix(before, "1.0.0+") || after == before {
+		t.Errorf("version %q → %q after a skill changed; want bex's 1.0.0+<digest>, changing with the contents", before, after)
+	}
+}
+
+// The Codex plugin is Render's render-codex-plugin with bex's values: the
+// skills, the MCP server with Render's client id `codex`, the validation
+// helper and the interface block, with no ChatGPT app (bex registers none).
+// The repository's .agents/plugins/marketplace.json lists it, which Codex
+// reads before the Claude Code and Cursor marketplaces.
+func TestCodexPluginContents(t *testing.T) {
+	root := generate(t, "../pack")
+	plugin := filepath.Join(root, CodexDir)
+	if n := skillCount(t, plugin); n != 20 {
+		t.Errorf("plugin has %d skills, want the pack's 20", n)
+	}
+	server := mcpServer(t, plugin)
+	if oauth, _ := server["oauth"].(map[string]any); server["type"] != "http" || len(oauth) != 1 || oauth["client_id"] != "codex" {
+		t.Errorf("server bex = %v, want type http and exactly oauth {client_id: codex}, as Render's plugin", server)
+	}
+	var manifest map[string]any
+	readJSON(t, filepath.Join(plugin, ".codex-plugin", "plugin.json"), &manifest)
+	if _, ok := manifest["apps"]; ok {
+		t.Error("manifest names a ChatGPT app; bex registers none")
+	}
+	if manifest["name"] != "bex" || manifest["skills"] != "./skills/" || manifest["mcpServers"] != "./.mcp.json" {
+		t.Errorf("manifest = %v, want bex with ./skills/ and ./.mcp.json", manifest)
+	}
+	ui, _ := manifest["interface"].(map[string]any)
+	for _, key := range []string{"composerIcon", "logo"} {
+		rel, _ := ui[key].(string)
+		if !strings.HasPrefix(rel, "./") {
+			t.Errorf("interface.%s = %q, want a ./ path, as Codex requires", key, rel)
+		} else if _, err := os.Stat(filepath.Join(plugin, rel)); err != nil {
+			t.Errorf("interface.%s: %v", key, err)
+		}
+	}
+	if prompts, _ := ui["defaultPrompt"].([]any); ui["displayName"] != "bex" || len(prompts) != 3 {
+		t.Errorf("interface = %v, want displayName bex and three default prompts (Codex keeps at most three)", ui)
+	}
+	for _, url := range []string{"websiteURL", "privacyPolicyURL", "termsOfServiceURL"} {
+		if v, _ := ui[url].(string); !strings.HasPrefix(v, "https://bex.co/") {
+			t.Errorf("interface.%s = %q, want a bex.co page", url, v)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(plugin, "scripts", "validate-render-yaml.sh")); err != nil || info.Mode()&0o111 == 0 {
+		t.Errorf("scripts/validate-render-yaml.sh is missing or not executable: %v", err)
+	}
+
+	var index map[string]any
+	readJSON(t, filepath.Join(root, CodexMarketplace), &index)
+	want := `{"interface":{"displayName":"bex"},"name":"bex-plugins","plugins":[{"category":"Developer Tools","name":"bex",` +
+		`"policy":{"authentication":"ON_INSTALL","installation":"AVAILABLE"},"source":{"path":"./plugins/codex/bex","source":"local"}}]}`
+	if got, _ := json.Marshal(index); string(got) != want {
+		t.Errorf("Codex marketplace = %s\nwant %s", got, want)
+	}
+	before, after := versions(t, CodexDir+"/.codex-plugin/plugin.json")
+	if !strings.HasPrefix(before, "1.0.0+") || after == before {
+		t.Errorf("version %q → %q after a skill changed; want 1.0.0+<digest>, changing with the contents", before, after)
+	}
+}
+
+// frontmatter returns the keys of a markdown file's YAML frontmatter.
+func frontmatter(t *testing.T, file string) map[string]string {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, ok := strings.CutPrefix(string(data), "---\n")
+	block, _, closed := strings.Cut(body, "\n---\n")
+	if !ok || !closed {
+		t.Errorf("%s has no frontmatter", file)
+		return nil
+	}
+	keys := map[string]string{}
+	for _, line := range strings.Split(block, "\n") {
+		if k, v, ok := strings.Cut(line, ":"); ok && !strings.HasPrefix(line, " ") {
+			keys[k] = strings.TrimSpace(v)
+		}
+	}
+	return keys
+}
+
+// The Cursor plugin is Render's render-cursor-plugin plugins/render/ with
+// bex's names: skills, rules, the agent, the two commands, the render.yaml
+// hook, and the MCP server with Render's client id `cursor`. Every
+// component keeps the frontmatter Cursor's submission checklist asks for,
+// and every manifest path exists, as Cursor's template validator checks.
+func TestCursorPluginContents(t *testing.T) {
+	root := generate(t, "../pack")
+	plugin := filepath.Join(root, CursorDir)
+	if n := skillCount(t, plugin); n != 20 {
+		t.Errorf("plugin has %d skills, want the pack's 20", n)
+	}
+	server := mcpServer(t, plugin)
+	if auth, _ := server["auth"].(map[string]any); len(server) != 2 || len(auth) != 1 || auth["CLIENT_ID"] != "cursor" {
+		t.Errorf("server bex = %v, want url and exactly auth {CLIENT_ID: cursor}, as Render's plugin", server)
+	}
+	var manifest cursorManifest
+	readJSON(t, filepath.Join(plugin, ".cursor-plugin", "plugin.json"), &manifest)
+	for field, rel := range map[string]string{
+		"logo": manifest.Logo, "skills": manifest.Skills, "rules": manifest.Rules, "agents": manifest.Agents,
+		"commands": manifest.Commands, "hooks": manifest.Hooks, "mcpServers": manifest.MCPServers,
+	} {
+		if _, err := os.Stat(filepath.Join(plugin, rel)); rel == "" || err != nil {
+			t.Errorf("manifest %s = %q: %v", field, rel, err)
+		}
+	}
+	required := map[string][]string{"rules": {"description"}, "agents": {"name", "description"}, "commands": {"name", "description"}}
+	for dir, keys := range required {
+		files, _ := filepath.Glob(filepath.Join(plugin, dir, "*.md*"))
+		if len(files) == 0 {
+			t.Errorf("no %s", dir)
+		}
+		for _, file := range files {
+			fm := frontmatter(t, file)
+			for _, key := range keys {
+				if fm[key] == "" {
+					t.Errorf("%s: frontmatter has no %s", file, key)
+				}
+			}
+		}
+	}
+	if rules, _ := filepath.Glob(filepath.Join(plugin, "rules", "*.mdc")); len(rules) != 2 {
+		t.Errorf("rules = %v, want Render's two: the platform rule and the render.yaml checklist", rules)
+	}
+	var hooks struct {
+		Version int `json:"version"`
+		Hooks   map[string][]struct {
+			Command string `json:"command"`
+			Matcher string `json:"matcher"`
+		} `json:"hooks"`
+	}
+	readJSON(t, filepath.Join(plugin, "hooks", "hooks.json"), &hooks)
+	if post := hooks.Hooks["postToolUse"]; hooks.Version != 1 || len(hooks.Hooks) != 1 || len(post) != 1 ||
+		post[0].Matcher != "Write" || post[0].Command != "./scripts/validate-render-yaml-hook.sh" {
+		t.Errorf("hooks.json = %+v, want version 1 and one postToolUse hook on Write running the script", hooks)
+	}
+
+	var index cursorMarketplace
+	readJSON(t, filepath.Join(root, CursorMarketplace), &index)
+	if index.Name != "bex-plugins" || index.Owner.Name != "bex" || len(index.Plugins) != 1 || index.Plugins[0].Name != manifest.Name ||
+		index.Plugins[0].Source != CursorDir || index.Metadata.Version != manifest.Version {
+		t.Errorf("Cursor marketplace = %+v, want bex-plugins listing bex at %s with the plugin's version", index, CursorDir)
+	}
+	before, after := versions(t, CursorDir+"/.cursor-plugin/plugin.json")
+	if !strings.HasPrefix(before, "1.0.0+") || after == before {
+		t.Errorf("version %q → %q after a skill changed; want 1.0.0+<digest>, changing with the contents", before, after)
+	}
+}
+
+// Pi installs a git source whole and reads only its root package.json, so
+// the root manifest points Pi at PiDir's extension and skills and installs
+// its runtime dependencies, copied from PiDir/package.json; the skills and
+// LICENSE are generated beside Pi's own sources, which stay untouched.
+func TestPiPackage(t *testing.T) {
+	root := generate(t, "../pack")
+	if n := skillCount(t, filepath.Join(root, PiDir)); n != 20 {
+		t.Errorf("Pi package has %d skills, want the pack's 20", n)
+	}
+	var pkg, rootPkg map[string]any
+	readJSON(t, filepath.Join(repoRoot, PiDir, "package.json"), &pkg)
+	readJSON(t, filepath.Join(root, PiPackage), &rootPkg)
+	pi, _ := json.Marshal(rootPkg["pi"])
+	if string(pi) != `{"extensions":["./plugins/pi/bex/src/index.ts"],"skills":["./plugins/pi/bex/skills"]}` {
+		t.Errorf("root pi = %s, want PiDir's extension and skills", pi)
+	}
+	for _, key := range []string{"name", "version", "license", "keywords", "dependencies", "peerDependencies"} {
+		a, _ := json.Marshal(pkg[key])
+		b, _ := json.Marshal(rootPkg[key])
+		if !bytes.Equal(a, b) || string(a) == "null" {
+			t.Errorf("root %s = %s, want Pi's %s", key, b, a)
+		}
+	}
+	for _, key := range []string{"type", "scripts", "devDependencies", "engines"} {
+		if _, ok := rootPkg[key]; ok {
+			t.Errorf("root package.json sets %s; it would apply to the whole repository", key)
+		}
+	}
+	if rootPkg["private"] != true {
+		t.Error("root package.json is not private")
+	}
+	license, err := os.ReadFile(filepath.Join(root, PiDir, "LICENSE"))
+	if err != nil || !bytes.Contains(license, []byte("https://github.com/render-oss/render-pi-plugin at commit 570cdd6")) ||
+		!bytes.Contains(license, []byte("MIT License")) {
+		t.Errorf("Pi LICENSE = %q (%v), want Render's attribution and the MIT license", license, err)
+	}
+	// A skill the pack drops leaves Pi's copy too.
+	stale := filepath.Join(root, PiDir, "skills", "bex-gone", "SKILL.md")
+	if err := writeFile(stale, []byte("gone")); err != nil {
+		t.Fatal(err)
+	}
+	if err := GeneratePlugins("../pack", root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("a skill the pack does not have survived regeneration: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, PiDir, "package.json")); err != nil {
+		t.Errorf("regeneration removed Pi's own package.json: %v", err)
+	}
+}
+
+// Every plugin's MCP server and hook script names bex only: a Render URL or
+// command left in a template would send users to Render.
+func TestPluginsPointAtBexOnly(t *testing.T) {
+	root := generate(t, "../pack")
+	for _, dir := range []string{ClaudeCodeDir, CodexDir, CursorDir} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(file string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || strings.Contains(file, string(filepath.Separator)+"skills"+string(filepath.Separator)) ||
+				filepath.Base(file) == "LICENSE" {
+				return err
+			}
+			data, err := os.ReadFile(file)
+			for _, render := range []string{"mcp.render.com", "dashboard.render.com", "render blueprints", "RENDER_API_KEY"} {
+				if bytes.Contains(data, []byte(render)) {
+					t.Errorf("%s names %q", file, render)
+				}
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A hookCase is a payload naming a Blueprint, the path the suggestion names
+// and that path quoted for the shell.
+type hookCase struct{ payload, path, quoted string }
+
+// A hook is one plugin's render.yaml hook script, how to read the suggestion
+// it prints, and the payload shapes only its client sends.
+type hook struct {
+	script string
+	// context returns the suggestion a hook's output carries, and false
+	// when the output is not the client's shape.
+	context func(stdout string) (string, bool)
+	own     []hookCase
+}
+
+var hooks = map[string]hook{
+	"claude-code": {"plugin/scripts/validate-render-yaml-hook.sh", func(stdout string) (string, bool) {
+		var out struct {
+			HookSpecificOutput struct {
+				HookEventName     string `json:"hookEventName"`
+				AdditionalContext string `json:"additionalContext"`
+			} `json:"hookSpecificOutput"`
+		}
+		err := json.Unmarshal([]byte(stdout), &out)
+		return out.HookSpecificOutput.AdditionalContext, err == nil && out.HookSpecificOutput.HookEventName == "PostToolUse"
+	}, []hookCase{
+		{`{"tool_input":{"filePath":"C:\\repo\\render.yaml"}}`, `C:\repo\render.yaml`, `'C:\repo\render.yaml'`},
+	}},
+	// Cursor's postToolUse output: additional_context reaches the agent.
+	"cursor": {"cursor/scripts/validate-render-yaml-hook.sh", func(stdout string) (string, bool) {
+		var out map[string]string
+		err := json.Unmarshal([]byte(stdout), &out)
+		return out["additional_context"], err == nil && len(out) == 1
+	}, []hookCase{
+		// Cursor's afterFileEdit payload names the file at the top.
+		{`{"hook_event_name":"afterFileEdit","file_path":"/repo/render.yaml","edits":[]}`, "/repo/render.yaml", "'/repo/render.yaml'"},
+	}},
+}
+
+// runHook runs a render.yaml hook with only the commands in bin on PATH.
+func runHook(t *testing.T, script, bin, payload string) (stdout, stderr string) {
 	t.Helper()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("no bash")
 	}
-	script, err := filepath.Abs(hook)
+	script, err = filepath.Abs(script)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,77 +553,116 @@ func jqOnly(t *testing.T) (bin, log string) {
 	return bin, log
 }
 
-// The hook only suggests `bex blueprints validate` for a Blueprint, as
-// Render's suggests `render blueprints validate` (w4/m631 t002). It runs
-// nothing but jq: with nothing else on PATH, any other command would fail.
+// Each hook only suggests `bex blueprints validate` for a Blueprint, as
+// Render's Claude Code hook suggests `render blueprints validate` (w4/m631
+// t002, w4/m745 t002). It runs nothing but jq: with nothing else on PATH, any
+// other command would fail.
 func TestRenderYAMLHookSuggestsValidation(t *testing.T) {
-	bin, log := jqOnly(t)
-	for _, tc := range []struct{ payload, path, quoted string }{
+	shared := []hookCase{
+		// Claude Code's PostToolUse, and Cursor's postToolUse on Write.
 		{`{"tool_name":"Edit","tool_input":{"file_path":"/repo/render.yaml"}}`, "/repo/render.yaml", "'/repo/render.yaml'"},
-		{`{"tool_name":"Write","tool_input":{"file_path":"/repo/svc/render.yml"}}`, "/repo/svc/render.yml", "'/repo/svc/render.yml'"},
+		{`{"tool_name":"Write","tool_input":{"file_path":"/repo/svc/render.yml","content":"services: []"}}`, "/repo/svc/render.yml", "'/repo/svc/render.yml'"},
 		{`{"tool_name":"MultiEdit","tool_input":{"file_path":"bex.yml"}}`, "bex.yml", "'bex.yml'"},
-		{`{"tool_input":{"filePath":"C:\\repo\\render.yaml"}}`, `C:\repo\render.yaml`, `'C:\repo\render.yaml'`},
 		// Odd characters stay data: the suggestion quotes the path for the
 		// shell, and the hook itself never evaluates it.
 		{`{"tool_input":{"file_path":"/a b/$(touch pwned)/it's \"x\"\n/render.yaml"}}`,
 			"/a b/$(touch pwned)/it's \"x\"\n/render.yaml", `'/a b/$(touch pwned)/it'\''s "x"` + "\n" + `/render.yaml'`},
-	} {
-		stdout, stderr := runHook(t, bin, tc.payload)
-		var out struct {
-			HookSpecificOutput struct {
-				HookEventName     string `json:"hookEventName"`
-				AdditionalContext string `json:"additionalContext"`
-			} `json:"hookSpecificOutput"`
-		}
-		if err := json.Unmarshal([]byte(stdout), &out); err != nil {
-			t.Errorf("%s: output %q is not JSON: %v (stderr %q)", tc.payload, stdout, err, stderr)
-			continue
-		}
-		ctx := out.HookSpecificOutput.AdditionalContext
-		if out.HookSpecificOutput.HookEventName != "PostToolUse" ||
-			!strings.HasPrefix(ctx, "[bex plugin] "+tc.path+" changed.") ||
-			!strings.Contains(ctx, "`bex blueprints validate "+tc.quoted+"`") ||
-			!strings.Contains(ctx, "https://bex.co/docs/cli#install-bex") {
-			t.Errorf("%s: context %q", tc.payload, ctx)
-		}
-		if stderr != "" {
-			t.Errorf("%s: stderr %q", tc.payload, stderr)
-		}
 	}
-	runs, err := os.ReadFile(log)
-	if err != nil || strings.Count(string(runs), "jq\n") != 5 {
-		t.Errorf("jq ran %q, want once per edit: %v", runs, err)
+	for name, h := range hooks {
+		t.Run(name, func(t *testing.T) {
+			cases := append(slices.Clone(shared), h.own...)
+			bin, log := jqOnly(t)
+			for _, tc := range cases {
+				stdout, stderr := runHook(t, h.script, bin, tc.payload)
+				ctx, ok := h.context(stdout)
+				if !ok {
+					t.Errorf("%s: output %q is not the client's hook output (stderr %q)", tc.payload, stdout, stderr)
+					continue
+				}
+				if !strings.HasPrefix(ctx, "[bex plugin] "+tc.path+" changed.") ||
+					!strings.Contains(ctx, "`bex blueprints validate "+tc.quoted+"`") ||
+					!strings.Contains(ctx, "https://bex.co/docs/cli#install-bex") {
+					t.Errorf("%s: context %q", tc.payload, ctx)
+				}
+				if stderr != "" {
+					t.Errorf("%s: stderr %q", tc.payload, stderr)
+				}
+			}
+			runs, err := os.ReadFile(log)
+			if err != nil || strings.Count(string(runs), "jq\n") != len(cases) {
+				t.Errorf("jq ran %q, want once per edit: %v", runs, err)
+			}
+		})
 	}
 }
 
 func TestRenderYAMLHookIgnoresOtherInput(t *testing.T) {
-	bin, _ := jqOnly(t)
-	for _, payload := range []string{
-		`{"tool_input":{"file_path":"/repo/main.go"}}`,
-		`{"tool_input":{"file_path":"/repo/render.yaml.bak"}}`,
-		`{"tool_input":{"file_path":"/repo/myrender.yaml"}}`,
-		`{"tool_input":{"file_path":"/repo/render.yaml/notes.md"}}`,
-		`{"tool_input":{"file_path":"/repo/Render.yaml"}}`,
-		// bex.yaml is no Blueprint name; deploy/gitops/base/bex.yaml is a
-		// platform manifest (ADR049 D1).
-		`{"tool_input":{"file_path":"/repo/deploy/gitops/base/bex.yaml"}}`,
-		`{"tool_input":{"file_path":42}}`,
-		`{"tool_input":"render.yaml"}`,
-		`{"tool_name":"Edit"}`,
-		`[{"tool_input":{"file_path":"render.yaml"}}]`,
-		`not json`,
-		``,
-	} {
-		if stdout, stderr := runHook(t, bin, payload); stdout != "" || stderr != "" {
-			t.Errorf("%q: stdout %q, stderr %q; want nothing", payload, stdout, stderr)
+	for name, h := range hooks {
+		t.Run(name, func(t *testing.T) {
+			bin, _ := jqOnly(t)
+			for _, payload := range []string{
+				`{"tool_input":{"file_path":"/repo/main.go"}}`,
+				`{"tool_input":{"file_path":"/repo/render.yaml.bak"}}`,
+				`{"tool_input":{"file_path":"/repo/myrender.yaml"}}`,
+				`{"tool_input":{"file_path":"/repo/render.yaml/notes.md"}}`,
+				`{"tool_input":{"file_path":"/repo/Render.yaml"}}`,
+				// bex.yaml is no Blueprint name; deploy/gitops/base/bex.yaml is a
+				// platform manifest (ADR049 D1).
+				`{"tool_input":{"file_path":"/repo/deploy/gitops/base/bex.yaml"}}`,
+				`{"file_path":"/repo/deploy/gitops/base/bex.yaml"}`,
+				`{"tool_input":{"file_path":42}}`,
+				`{"tool_input":"render.yaml"}`,
+				`{"tool_name":"Edit"}`,
+				`[{"tool_input":{"file_path":"render.yaml"}}]`,
+				`not json`,
+				``,
+			} {
+				if stdout, stderr := runHook(t, h.script, bin, payload); stdout != "" || stderr != "" {
+					t.Errorf("%q: stdout %q, stderr %q; want nothing", payload, stdout, stderr)
+				}
+			}
+		})
+	}
+}
+
+// Without jq a hook stays silent and never blocks the edit.
+func TestRenderYAMLHookWithoutJQ(t *testing.T) {
+	for name, h := range hooks {
+		stdout, stderr := runHook(t, h.script, t.TempDir(), `{"tool_input":{"file_path":"/repo/render.yaml"}}`)
+		if stdout != "" || stderr != "" {
+			t.Errorf("%s: stdout %q, stderr %q; want nothing", name, stdout, stderr)
 		}
 	}
 }
 
-// Without jq the hook stays silent and never blocks the edit.
-func TestRenderYAMLHookWithoutJQ(t *testing.T) {
-	stdout, stderr := runHook(t, t.TempDir(), `{"tool_input":{"file_path":"/repo/render.yaml"}}`)
-	if stdout != "" || stderr != "" {
-		t.Errorf("stdout %q, stderr %q; want nothing", stdout, stderr)
+// Codex's validation helper runs `bex blueprints validate` with the caller's
+// arguments, or says how to install bex when it is missing, and never fails.
+func TestCodexValidateHelper(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	run := func(bin string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(bash, append([]string{"codex/scripts/validate-render-yaml.sh"}, args...)...)
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("helper exited %v: %s", err, out)
+		}
+		return string(out)
+	}
+	if out := run(t.TempDir()); !strings.Contains(out, "bex CLI not found") || !strings.Contains(out, "https://bex.co/docs/cli#install-bex") {
+		t.Errorf("without bex: %q", out)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "bex"), []byte("#!/bin/sh\necho \"bex $*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(bin, "svc/render.yaml"); out != "bex blueprints validate svc/render.yaml\n" {
+		t.Errorf("with bex: %q, want bex blueprints validate svc/render.yaml", out)
+	}
+	if out := run(bin); out != "bex blueprints validate\n" {
+		t.Errorf("with bex and no argument: %q", out)
 	}
 }

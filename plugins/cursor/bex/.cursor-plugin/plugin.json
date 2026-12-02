@@ -1,0 +1,29 @@
+{
+  "name": "bex",
+  "displayName": "bex",
+  "version": "1.0.0+f437968a698b",
+  "description": "Deploy, debug, and monitor applications on bex. Includes skills, rules, commands, an agent, MCP config, and hooks for the full bex workflow.",
+  "author": {
+    "name": "bex",
+    "email": "hello@bex.co",
+    "url": "https://bex.co"
+  },
+  "license": "MIT",
+  "keywords": [
+    "bex",
+    "render",
+    "deploy",
+    "cloud",
+    "blueprint",
+    "mcp",
+    "monitoring",
+    "debugging"
+  ],
+  "logo": "assets/logo.svg",
+  "skills": "skills",
+  "rules": "rules",
+  "agents": "agents",
+  "commands": "commands",
+  "hooks": "hooks/hooks.json",
+  "mcpServers": ".mcp.json"
+}
