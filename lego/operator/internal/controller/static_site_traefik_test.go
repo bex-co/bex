@@ -120,4 +120,16 @@ func TestStaticSiteOnTheDeployedTraefik(t *testing.T) {
 				i, tc.path, resp.Header.Get("Cf-Cache-Status"), resp.Header.Get("Rndr-Id"), resp.Header.Get("Cf-Ray"), tc.status)
 		}
 	}
+
+	// Content-Length reaches the client where Render's edge sends it (w6/214):
+	// none on a short text body's identity form, which Traefik must not frame
+	// on its way through, and the length on its br form.
+	resp, body = get("/stored.txt", "identity")
+	if _, framed := resp.Header["Content-Length"]; framed || resp.ContentLength != -1 || string(body) != "stored" {
+		t.Errorf("text offered identity: length %d %v (%q), want no Content-Length", resp.ContentLength, resp.Header, body)
+	}
+	resp, body = get("/stored.txt", "br")
+	if resp.Header.Get("Content-Encoding") != "br" || resp.ContentLength != int64(len(body)) {
+		t.Errorf("text offered br: CE %q length %d for %d bytes, want br framed with its length", resp.Header.Get("Content-Encoding"), resp.ContentLength, len(body))
+	}
 }

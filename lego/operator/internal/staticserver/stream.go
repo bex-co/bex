@@ -70,6 +70,7 @@ func (h *Handler) streamNotFoundPage(w http.ResponseWriter, r *http.Request, sit
 	if r.Method != http.MethodHead && !s.failed {
 		_, _ = io.CopyN(s, s.body, body.Size)
 	}
+	s.abortIfShort()
 }
 
 func (h *Handler) newStreamWriter(w http.ResponseWriter, r *http.Request, site Site, obj Object, requestPath string) *streamWriter {
@@ -93,6 +94,8 @@ type streamBody struct {
 	size   int64
 	offset int64
 	rc     io.ReadCloser
+	// left counts the opened bytes not yet read.
+	left int64
 }
 
 func (b *streamBody) Seek(offset int64, whence int) (int64, error) {
@@ -116,7 +119,9 @@ func (b *streamBody) Read(p []byte) (int, error) {
 	if b.rc == nil {
 		return 0, errStreamNotOpen
 	}
-	return b.rc.Read(p)
+	n, err := b.rc.Read(p)
+	b.left -= int64(n)
+	return n, err
 }
 
 // streamWriter is the response writer of a streamed object. It opens the
@@ -171,8 +176,19 @@ func (s *streamWriter) open(code int) error {
 		release()
 		return err
 	}
-	s.release, s.body.rc = release, rc
+	s.release, s.body.rc, s.body.left = release, rc, end-start+1
 	return nil
+}
+
+// abortIfShort aborts a response whose copy stopped short of the bytes it
+// opened: the store dropped, or the client left or stalled. A body sent
+// without Content-Length (w6/214) would otherwise end its chunks as if
+// complete, and a framed one is cut off the same way, so the client sees a
+// truncated body. http.ErrAbortHandler closes the connection unlogged.
+func (s *streamWriter) abortIfShort() {
+	if s.body.rc != nil && s.body.left > 0 {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (s *streamWriter) Write(p []byte) (int, error) {

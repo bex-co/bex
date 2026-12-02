@@ -82,9 +82,10 @@ func decodeBody(t *testing.T, coding string, encoded []byte) []byte {
 }
 
 // assertEncoded checks a coding response decodes to want, varies by
-// Accept-Encoding, is honestly framed whatever its size against identity's
-// (w8/359), and carries a strong tag on br and a weak one on gzip, as Render's
-// edge sends them (w8/361).
+// Accept-Encoding, carries a strong tag on br and a weak one on gzip, as
+// Render's edge sends them (w8/361), and is framed with its own length
+// whatever its size against identity's (w8/359) where Render frames it: on a
+// br body a Range addresses, and on no other (w6/214).
 func assertEncoded(t *testing.T, label string, rec *httptest.ResponseRecorder, coding string, want []byte) {
 	t.Helper()
 	if rec.Code != http.StatusOK {
@@ -96,8 +97,12 @@ func assertEncoded(t *testing.T, label string, rec *httptest.ResponseRecorder, c
 	if !hasVaryAcceptEncoding(rec.Header()) {
 		t.Fatalf("%s Vary = %q, want Accept-Encoding", label, rec.Header().Values("Vary"))
 	}
-	if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(rec.Body.Len()) {
-		t.Fatalf("%s Content-Length = %q, want the encoded length %d", label, got, rec.Body.Len())
+	wantLength := ""
+	if coding == codingBrotli && rec.Body.Len() <= maxRangedBrotliBytes {
+		wantLength = strconv.Itoa(rec.Body.Len())
+	}
+	if got := rec.Header().Get("Content-Length"); got != wantLength {
+		t.Fatalf("%s Content-Length = %q, want %q for %d %s bytes", label, got, wantLength, rec.Body.Len(), coding)
 	}
 	if !bytes.Equal(decodeBody(t, coding, rec.Body.Bytes()), want) {
 		t.Fatalf("%s %s body does not decode to the published bytes", label, coding)
@@ -713,10 +718,11 @@ func TestBrotliPreconditionsAndHead(t *testing.T) {
 	}
 }
 
-// TestBrotliFramingOverHTTP exercises real connections: full br responses are
-// Content-Length framed, a range addresses the small br body's bytes and an
-// unsatisfiable one is a plain 416, an identity range gets the whole framed
-// identity body (w8/362), and HEAD/304 carry no body bytes.
+// TestBrotliFramingOverHTTP exercises real connections: full responses of a
+// small br body are Content-Length framed, a range addresses its bytes and an
+// unsatisfiable one is a plain 416, an identity range gets the whole identity
+// body (w8/362), chunked as Render sends it (w6/214), and HEAD/304 carry no
+// body bytes.
 func TestBrotliFramingOverHTTP(t *testing.T) {
 	body := repeated("console.log('framed');\n")
 	h, _ := newTestHandler(t, Site{}, map[string]Object{key("app.js"): {Body: body, ContentType: "text/javascript"}})
@@ -750,9 +756,10 @@ func TestBrotliFramingOverHTTP(t *testing.T) {
 	}
 
 	res, got = roundTrip(http.MethodGet, http.Header{"Accept-Encoding": {"identity"}, "Range": {"bytes=0-9"}})
-	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Encoding") != "" || res.ContentLength != int64(len(body)) ||
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Encoding") != "" || !unframed(res) ||
 		res.Header.Get("Content-Range") != "" || !bytes.Equal(got, body) {
-		t.Fatalf("identity range => %d %q %q length %d, want 200 with the whole identity body", res.StatusCode, res.Header.Get("Content-Encoding"), res.Header.Get("Content-Range"), res.ContentLength)
+		t.Fatalf("identity range => %d %q %q length %d TE %v, want 200 with the whole identity body chunked",
+			res.StatusCode, res.Header.Get("Content-Encoding"), res.Header.Get("Content-Range"), res.ContentLength, res.TransferEncoding)
 	}
 
 	res, _ = roundTrip(http.MethodGet, http.Header{"Accept-Encoding": {"br"}, "Range": {fmt.Sprintf("bytes=%d-", len(body)*2)}})

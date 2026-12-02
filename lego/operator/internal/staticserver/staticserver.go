@@ -536,10 +536,14 @@ func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Sit
 	hdr := w.Header()
 	setFileHeaders(hdr, site, requestPath, contentType("/404.html", obj.ContentType), obj)
 	// Render sends the page br to a br client but identity to a gzip one
-	// (captured 2026-11-20, w8/359).
-	body, _, release := h.encodeBody(r, hdr, site, "/404.html", obj, false)
+	// (captured 2026-11-20, w8/359). Its length goes with the bodies a file's
+	// does: Render framed a 2,511-byte br page, and sent the identity page
+	// unframed (captured 2026-12-02, w6/214).
+	body, framed, release := h.encodeBody(r, hdr, site, "/404.html", obj, false)
 	defer release()
-	hdr.Set("Content-Length", strconv.FormatInt(body.size(), 10))
+	if framed {
+		hdr.Set("Content-Length", strconv.FormatInt(body.size(), 10))
+	}
 	if body.Open != nil {
 		h.streamNotFoundPage(w, r, site, body, requestPath)
 		return
@@ -547,6 +551,9 @@ func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Sit
 	w.WriteHeader(http.StatusNotFound)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(body.Body)
+	}
+	if !framed {
+		flushUnframed(w)
 	}
 }
 
@@ -563,21 +570,27 @@ var (
 
 // serveBareNotFound is Render's answer to a miss on a site with no 404.html
 // (w8/322): text/plain "Not Found" with nosniff and none of the site's rules,
-// varying by Accept-Encoding like every file it serves (w8/359).
+// varying by Accept-Encoding like every file it serves (w8/359), with a
+// Content-Length on its br form only (captured 2026-12-02, w6/214).
 func serveBareNotFound(w http.ResponseWriter, r *http.Request) {
 	hdr := w.Header()
 	hdr.Set("Content-Type", "text/plain; charset=utf-8")
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Vary", "Accept-Encoding")
+	enc := bareNotFoundBrotli()
+	framed := enc != nil && negotiateCoding(r.Header) == codingBrotli
 	body := bareNotFoundBody
-	if enc := bareNotFoundBrotli(); enc != nil && negotiateCoding(r.Header) == codingBrotli {
+	if framed {
 		body = enc
 		hdr.Set("Content-Encoding", codingBrotli)
+		hdr.Set("Content-Length", strconv.Itoa(len(body)))
 	}
-	hdr.Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusNotFound)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(body)
+	}
+	if !framed {
+		flushUnframed(w)
 	}
 }
 
@@ -657,23 +670,31 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// its whole body, since a multipart answer would read the object from the
 	// store once per part.
 	var content io.ReadSeeker
+	var stream *streamWriter
 	honorRange := ranged
 	if body.Open != nil {
-		s := h.newStreamWriter(w, r, site, body, requestPath)
-		defer s.close()
-		w, content = s, s.body
+		stream = h.newStreamWriter(w, r, site, body, requestPath)
+		defer stream.close()
+		w, content = stream, stream.body
 		honorRange = ranged && !strings.Contains(r.Header.Get("Range"), ",")
 	} else {
 		content = bytes.NewReader(body.Body)
 	}
-	w = &fileResponseWriter{ResponseWriter: w, size: body.size(), etag: tag, lastModified: lastModified, cacheControl: hdr.Values("Cache-Control"), ranged: ranged}
+	fw := &fileResponseWriter{ResponseWriter: w, size: body.size(), etag: tag, lastModified: lastModified, cacheControl: hdr.Values("Cache-Control"), ranged: ranged}
 
 	// ServeContent answers a matching If-None-Match with a bodyless 304 (RFC
 	// 9110 §13) and serves byte ranges; HEAD gets headers only. The zero
 	// modtime keeps If-Modified-Since from ever answering 304, and
 	// If-Unmodified-Since 412, as on Render, which sends a Last-Modified in
 	// its own form (setFileHeaders) and still answers 200 (w6/208).
-	http.ServeContent(w, edgeRequest(r, honorRange, lastModified), servedPath, time.Time{}, content)
+	http.ServeContent(fw, edgeRequest(r, honorRange, lastModified), servedPath, time.Time{}, content)
+	// A streamed body is past Go's chunking buffer, so only a buffered one
+	// needs the flush, and a failed stream's error answer keeps its framing.
+	if stream != nil {
+		stream.abortIfShort()
+	} else if fw.unframed {
+		flushUnframed(fw)
+	}
 }
 
 // leaseBody holds a live-body lease on a buffered obj for the whole write:

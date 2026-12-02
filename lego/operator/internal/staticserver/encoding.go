@@ -404,9 +404,14 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 
 // fileResponseWriter finishes the file response http.ServeContent writes for
 // the size-byte body encodeBody chose.
-//   - A 200 sends the exact length. ServeContent omits Content-Length on a full
-//     response whenever Content-Encoding is set (it assumes an on-the-fly
-//     compressing wrapper), but an encoded body here is encoded up front.
+//   - A 200 sends the exact length on a body a Range addresses (ranged), and
+//     no Content-Length on any other, GET and HEAD alike, as Render's edge
+//     frames them (captured 2026-12-02 on two sites, w6/214): a compressible
+//     file's identity and gzip bodies and its br body over
+//     maxRangedBrotliBytes go unframed, and an icon's br and gzip bodies too.
+//     ServeContent sets the length on an identity body only (it assumes a
+//     compressing wrapper behind Content-Encoding), so it is set or dropped
+//     here, and serveObject flushes an unframed body (flushUnframed).
 //   - A status other than 200/206 carries no encoded body, so the coding is
 //     dropped (304 and 416 already strip it).
 //   - A 304 carries etag, the tag before encodeBody weakened it, whatever the
@@ -435,6 +440,8 @@ type fileResponseWriter struct {
 	ranged       bool
 	// bodyless drops what ServeContent writes after a 416's header.
 	bodyless bool
+	// unframed records a 200 sent without Content-Length.
+	unframed bool
 }
 
 func (w *fileResponseWriter) WriteHeader(code int) {
@@ -444,7 +451,12 @@ func (w *fileResponseWriter) WriteHeader(code int) {
 	}
 	switch code {
 	case http.StatusOK:
-		hdr.Set("Content-Length", strconv.FormatInt(w.size, 10))
+		if w.ranged {
+			hdr.Set("Content-Length", strconv.FormatInt(w.size, 10))
+		} else {
+			hdr.Del("Content-Length")
+			w.unframed = true
+		}
 	case http.StatusPartialContent:
 		// ServeContent sets the range's own Content-Length.
 	case http.StatusRequestedRangeNotSatisfiable:
@@ -474,6 +486,14 @@ func (w *fileResponseWriter) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	return w.ResponseWriter.Write(p)
+}
+
+// flushUnframed sends a response written without Content-Length before its
+// handler returns. Go's server would otherwise frame a body that fits its
+// chunking buffer (2 KiB) with its length; flushed, the body goes chunked, as
+// Render's edge sends it (w6/214). A larger body is chunked anyway.
+func flushUnframed(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).Flush()
 }
 
 // Unwrap exposes the underlying writer to http.ResponseController.

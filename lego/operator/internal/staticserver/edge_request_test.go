@@ -43,7 +43,8 @@ func hexText(n int) []byte {
 // each with Accept-Ranges. A compressible file's identity and gzip bodies, and
 // its br body from 4,573 bytes up, answer with 200, the whole body and no
 // Accept-Ranges, If-Range or not. If-Match is ignored on every file and
-// coding: a stale tag gets 200 and the body.
+// coding: a stale tag gets 200 and the body. Content-Length goes with
+// Accept-Ranges, on GET and HEAD (captured 2026-12-02 on two sites, w6/214).
 func TestRangesAndIfMatchFollowRendersEdge(t *testing.T) {
 	h, _ := newTestHandler(t, Site{}, map[string]Object{
 		key("small.js"): {Body: repeated("console.log('small');\n"), ContentType: "text/javascript"},
@@ -70,12 +71,12 @@ func TestRangesAndIfMatchFollowRendersEdge(t *testing.T) {
 		if tc.path == "/large.js" && tc.offer == "br" && full.Body.Len() <= maxRangedBrotliBytes {
 			t.Fatalf("%s: br body %d bytes, want past %d", label, full.Body.Len(), maxRangedBrotliBytes)
 		}
-		wantAcceptRanges := ""
+		wantAcceptRanges, wantLength := "", ""
 		if tc.ranged {
-			wantAcceptRanges = "bytes"
+			wantAcceptRanges, wantLength = "bytes", strconv.Itoa(full.Body.Len())
 		}
-		if got := full.Header().Get("Accept-Ranges"); full.Code != http.StatusOK || got != wantAcceptRanges {
-			t.Errorf("%s => %d Accept-Ranges %q, want 200 with %q", label, full.Code, got, wantAcceptRanges)
+		if got := full.Header().Get("Accept-Ranges"); full.Code != http.StatusOK || got != wantAcceptRanges || full.Header().Get("Content-Length") != wantLength {
+			t.Errorf("%s => %d Accept-Ranges %q Content-Length %q, want 200 with %q and %q", label, full.Code, got, full.Header().Get("Content-Length"), wantAcceptRanges, wantLength)
 		}
 		tag := full.Header().Get("ETag")
 		for _, req := range []struct {
@@ -110,7 +111,7 @@ func TestRangesAndIfMatchFollowRendersEdge(t *testing.T) {
 					wantBody = wantBody[:10]
 				default:
 					if rec.Code != http.StatusOK || rec.Header().Get("Content-Range") != "" ||
-						rec.Header().Get("Content-Length") != strconv.Itoa(full.Body.Len()) ||
+						rec.Header().Get("Content-Length") != wantLength ||
 						rec.Header().Get("Content-Encoding") != full.Header().Get("Content-Encoding") ||
 						rec.Header().Get("ETag") != tag || rec.Header().Get("Accept-Ranges") != wantAcceptRanges {
 						t.Errorf("%s => %d Content-Range %q Content-Length %q CE %q ETag %q Accept-Ranges %q, want the 200 a plain GET gets",

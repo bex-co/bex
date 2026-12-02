@@ -166,7 +166,9 @@ func TestHealthPathErrorsKeepTheSiteContract(t *testing.T) {
 
 // TestStartupServerServesBrotli: through the startup server construction over a
 // real connection, an eligible published asset is br-encoded for a br offer
-// (decoding to the exact bytes) and identity otherwise (w8/m79).
+// (decoding to the exact bytes) and identity otherwise (w8/m79). The small br
+// body carries its length and the identity body none, as Render's edge frames
+// them (w6/214).
 func TestStartupServerServesBrotli(t *testing.T) {
 	script := strings.Repeat("console.log('w8/m79 startup');\n", 2048)
 	origin := publishedSite(map[string]string{"app.js": script})
@@ -202,7 +204,11 @@ func TestStartupServerServesBrotli(t *testing.T) {
 		} else if res.Header.Get("Content-Encoding") != "" {
 			t.Fatalf("identity offer => Content-Encoding %q", res.Header.Get("Content-Encoding"))
 		}
-		if res.StatusCode != http.StatusOK || string(body) != script || res.ContentLength != int64(len(raw)) {
+		wantLength := int64(len(raw))
+		if offer == "identity" {
+			wantLength = -1
+		}
+		if res.StatusCode != http.StatusOK || string(body) != script || res.ContentLength != wantLength {
 			t.Fatalf("%s offer => %d length %d, body differs from the published asset", offer, res.StatusCode, res.ContentLength)
 		}
 		if res.Header.Get("Vary") != "Accept-Encoding" {

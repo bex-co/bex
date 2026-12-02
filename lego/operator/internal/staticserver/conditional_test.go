@@ -146,10 +146,11 @@ func TestGeneratedETagValidatesWithoutASavedRule(t *testing.T) {
 	}
 }
 
-// Over a real connection: a 304 carries no body bytes and a 200 is framed with
-// the object's exact length. A stale If-Match and a byte range get that 200
-// too, since Render's edge ignores If-Match and a Range on a compressible
-// file's identity body (captured 2026-11-21, w8/362).
+// Over a real connection: a 304 carries no body bytes and a compressible
+// file's identity 200 goes chunked with no Content-Length, as Render's edge
+// sends it (captured 2026-12-02, w6/214), short as the body is. A stale
+// If-Match and a byte range get that 200 too, since Render's edge ignores
+// If-Match and a Range on that body (captured 2026-11-21, w8/362).
 func TestConditionalFramingOverHTTP(t *testing.T) {
 	server := httptest.NewServer(conditionalSite(t))
 	defer server.Close()
@@ -162,8 +163,8 @@ func TestConditionalFramingOverHTTP(t *testing.T) {
 	}
 
 	res, body := get(http.Header{})
-	if res.StatusCode != http.StatusOK || body != versionBytes || res.ContentLength != int64(len(versionBytes)) {
-		t.Fatalf("plain GET => %d len %d %q, want 200 framed body", res.StatusCode, res.ContentLength, body)
+	if res.StatusCode != http.StatusOK || body != versionBytes || !unframed(res) {
+		t.Fatalf("plain GET => %d len %d TE %v %q, want 200 and the body chunked", res.StatusCode, res.ContentLength, res.TransferEncoding, body)
 	}
 	res, body = get(http.Header{"If-None-Match": {savedETag}})
 	if res.StatusCode != http.StatusNotModified || body != "" || res.Header.Get("ETag") != savedETag {
@@ -175,10 +176,10 @@ func TestConditionalFramingOverHTTP(t *testing.T) {
 		"If-Range":       {"Range": {"bytes=0-6"}, "If-Range": {savedETag}},
 	} {
 		res, body = get(header)
-		if res.StatusCode != http.StatusOK || body != versionBytes || res.ContentLength != int64(len(versionBytes)) ||
+		if res.StatusCode != http.StatusOK || body != versionBytes || !unframed(res) ||
 			res.Header.Get("Content-Range") != "" || res.Header.Get("Accept-Ranges") != "" {
-			t.Fatalf("%s => %d len %d %q Content-Range %q Accept-Ranges %q, want 200 framed body offering no ranges",
-				name, res.StatusCode, res.ContentLength, body, res.Header.Get("Content-Range"), res.Header.Get("Accept-Ranges"))
+			t.Fatalf("%s => %d len %d TE %v %q Content-Range %q Accept-Ranges %q, want 200 and the body chunked, offering no ranges",
+				name, res.StatusCode, res.ContentLength, res.TransferEncoding, body, res.Header.Get("Content-Range"), res.Header.Get("Accept-Ranges"))
 		}
 	}
 }

@@ -25,7 +25,6 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -217,8 +216,8 @@ func (f *variantFixture) tag() string {
 // assertCompressibleFileAnswersAsRenders holds the captures' table for a
 // compressible file (docs/render-artifacts/static-site-large-files.md § A
 // compressible file over 32 MiB): br with the strong tag, gzip and identity
-// with the weak one, no ranges in any coding, a 304 with the strong tag for
-// either form, and HEAD's length of the coded body.
+// with the weak one, no ranges and no Content-Length in any coding, HEAD
+// included (w6/214), and a 304 with the strong tag for either form.
 func assertCompressibleFileAnswersAsRenders(t *testing.T, f *variantFixture) {
 	t.Helper()
 	strong := f.tag()
@@ -272,12 +271,8 @@ func assertCompressibleFileAnswersAsRenders(t *testing.T, f *variantFixture) {
 		if !hasVaryAcceptEncoding(hdr) {
 			t.Errorf("%s: %s lacks Vary: Accept-Encoding", f.path, tc.name)
 		}
-		want := f.file.identity
-		if tc.coding != "" {
-			want = f.file.variants[tc.coding]
-		}
-		if got := hdr.Get("Content-Length"); got != strconv.Itoa(len(want)) {
-			t.Errorf("%s: %s Content-Length = %q, want %d", f.path, tc.name, got, len(want))
+		if got, framed := hdr["Content-Length"]; framed {
+			t.Errorf("%s: %s Content-Length = %q, want none", f.path, tc.name, got)
 		}
 		if tc.method == http.MethodHead {
 			if rec.Body.Len() != 0 {
@@ -479,7 +474,8 @@ func TestABufferedVariantWithoutLiveBodyRoomServesIdentity(t *testing.T) {
 }
 
 // A 404.html above the in-memory bound sends its stored br variant to a br
-// client, as a small page sends its br body (w8/359).
+// client, as a small page sends its br body (w8/359), and with no
+// Content-Length, as a file's br body that large goes (w6/214).
 func TestALargeNotFoundPageSendsItsStoredBrVariant(t *testing.T) {
 	file := mustFile(t, wasmFile)
 	page := &fakeStream{data: file.identity}
@@ -494,8 +490,8 @@ func TestALargeNotFoundPageSendsItsStoredBrVariant(t *testing.T) {
 	if !bytes.Equal(decodeBody(t, codingBrotli, rec.Body.Bytes()), file.identity) {
 		t.Error("the br 404 page does not decode to the published page")
 	}
-	if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(len(file.variants[codingBrotli])) {
-		t.Errorf("Content-Length = %q, want the br body's %d", got, len(file.variants[codingBrotli]))
+	if got, framed := rec.Header()["Content-Length"]; framed {
+		t.Errorf("Content-Length = %q, want none on a %d-byte br body", got, len(file.variants[codingBrotli]))
 	}
 	gz := doWith(h, http.MethodGet, "/missing", offerHeader("gzip"))
 	if gz.Code != http.StatusNotFound || gz.Header().Get("Content-Encoding") != "" || !bytes.Equal(gz.Body.Bytes(), file.identity) {

@@ -357,6 +357,53 @@ func TestAStoreErrorMidStreamTruncatesTheResponse(t *testing.T) {
 	waitForNoStreams(t, h)
 }
 
+// A compressible file's identity body streams with no Content-Length
+// (w6/214), so a store connection that drops mid-object aborts the response:
+// the client still sees a truncated body, never a complete chunked one.
+// The same holds for a 404.html page that large.
+func TestAStoreErrorMidStreamTruncatesAnUnframedResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name, path string
+		site       Site
+		status     int
+	}{
+		{"file", "/big.wasm", Site{}, http.StatusOK},
+		{"404 page", "/missing", Site{NoSPAFallback: true}, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			z := newZeroStream(64 << 20)
+			z.failAfter = 1 << 20
+			obj := z.object()
+			obj.ContentType = "application/wasm"
+			if tc.status == http.StatusNotFound {
+				obj.ContentType = "text/html"
+			}
+			h, _ := newTestHandler(t, tc.site, map[string]Object{key("big.wasm"): obj, key("404.html"): obj})
+			server := httptest.NewServer(h)
+			t.Cleanup(server.Close)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+tc.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Host = testHost
+			req.Header.Set("Accept-Encoding", "identity")
+			res, err := server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = res.Body.Close() }()
+			if res.StatusCode != tc.status || !unframed(res) {
+				t.Fatalf("GET => %d with Content-Length %d TE %v, want %d chunked", res.StatusCode, res.ContentLength, res.TransferEncoding, tc.status)
+			}
+			if n, err := io.Copy(io.Discard, res.Body); err == nil || n >= z.size {
+				t.Fatalf("read %d bytes with error %v, want a truncated body and an error", n, err)
+			}
+			waitFor(t, z.closed, "the store body to close")
+			waitForNoStreams(t, h)
+		})
+	}
+}
+
 // The per-write deadline replaces the server's whole-response WriteTimeout
 // (120 s in cmd/staticserver), so a download that takes longer than it over a
 // slow link still completes.

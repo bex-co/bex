@@ -56,9 +56,10 @@ func TestMissServes404HTMLWithStatus404(t *testing.T) {
 			t.Errorf("GET %s headers = %v, want the site's rules, HSTS, the cache policy, nosniff and the page's ETag", p, hdr)
 		}
 	}
+	// Render sends the identity page with no Content-Length (w6/214).
 	head := do(h, http.MethodHead, "/no-such-page")
-	if head.Code != http.StatusNotFound || head.Body.Len() != 0 || head.Header().Get("Content-Length") != "10" {
-		t.Errorf("HEAD => %d body %q Content-Length %q", head.Code, head.Body, head.Header().Get("Content-Length"))
+	if _, framed := head.Header()["Content-Length"]; head.Code != http.StatusNotFound || head.Body.Len() != 0 || framed {
+		t.Errorf("HEAD => %d body %q Content-Length %q, want 404 with neither", head.Code, head.Body, head.Header().Get("Content-Length"))
 	}
 	// The published page itself is an ordinary file.
 	if rec := do(h, http.MethodGet, "/404.html"); rec.Code != http.StatusOK || rec.Body.String() != "custom 404" {
@@ -70,8 +71,9 @@ func TestMissServes404HTMLWithStatus404(t *testing.T) {
 }
 
 // The 404.html page takes the site's rules as a file does: one replaces its
-// cache policy or type, its length stays its own, and on the platform host
-// Render's HSTS replaces the site's (w6/206).
+// cache policy or type, its length stays its own (sent on its br body only,
+// w6/214), and on the platform host Render's HSTS replaces the site's
+// (w6/206).
 func TestThe404PageTakesTheSitesRulesAsAFileDoes(t *testing.T) {
 	h, _ := newTestHandler(t, Site{NoSPAFallback: true, Headers: []appv1alpha1.StaticHeader{
 		{Path: "/*", Name: "Cache-Control", Value: "no-store"},
@@ -81,9 +83,12 @@ func TestThe404PageTakesTheSitesRulesAsAFileDoes(t *testing.T) {
 	}}, map[string]Object{key("404.html"): {Body: []byte("custom 404"), ContentType: "text/html"}})
 	rec := do(h, http.MethodGet, "/missing")
 	hdr := rec.Header()
-	if rec.Code != http.StatusNotFound || rec.Body.String() != "custom 404" || hdr.Get("Cache-Control") != "no-store" ||
-		hdr.Get("Strict-Transport-Security") != defaultStrictTransportSecurity || hdr.Get("Content-Type") != "text/plain; charset=utf-8" || hdr.Get("Content-Length") != "10" {
-		t.Fatalf("miss = %d %q %v, want the page with the rules' cache policy and type, Render's HSTS, and its own length", rec.Code, rec.Body, hdr)
+	if _, framed := hdr["Content-Length"]; rec.Code != http.StatusNotFound || rec.Body.String() != "custom 404" || hdr.Get("Cache-Control") != "no-store" ||
+		hdr.Get("Strict-Transport-Security") != defaultStrictTransportSecurity || hdr.Get("Content-Type") != "text/plain; charset=utf-8" || framed {
+		t.Fatalf("miss = %d %q %v, want the page with the rules' cache policy and type, Render's HSTS, and no length", rec.Code, rec.Body, hdr)
+	}
+	if br := doWith(h, http.MethodGet, "/missing", brHeader("br")); br.Header().Get("Content-Length") != strconv.Itoa(br.Body.Len()) {
+		t.Fatalf("br miss Content-Length = %q, want its own %d", br.Header().Get("Content-Length"), br.Body.Len())
 	}
 	// Its tag follows the rule's type, as the file's does (w5/182, w8/360),
 	// in the weak form identity sends (w8/361).
@@ -98,7 +103,8 @@ func TestThe404PageTakesTheSitesRulesAsAFileDoes(t *testing.T) {
 // request's preconditions or Range say: never 304, 412 or 206 (captured
 // 2026-11-20 on mentorship-guide, buzz-docs, breadcrumbs-wiki and wc3v,
 // w8/360). The page goes identity to a gzip-only client (w8/359), so that
-// client gets identity's tag.
+// client gets identity's tag. Its Content-Length is the file's too: on a br
+// body a Range addresses and on no other (w6/214).
 func TestThe404PageSendsItsOwnETagAndStaysA404(t *testing.T) {
 	page := repeated("<p>custom 404</p>\n")
 	h, _ := newTestHandler(t, Site{NoSPAFallback: true}, map[string]Object{key("404.html"): {Body: page, ContentType: "text/html"}})
@@ -133,8 +139,9 @@ func TestThe404PageSendsItsOwnETagAndStaysA404(t *testing.T) {
 				if method == http.MethodHead {
 					want = nil
 				}
-				if !bytes.Equal(rec.Body.Bytes(), want) || got.Get("Content-Length") != strconv.Itoa(file.Body.Len()) {
-					t.Fatalf("%s %s offered %q => %d body bytes, Content-Length %q, want the file's %d", method, name, offer, rec.Body.Len(), got.Get("Content-Length"), file.Body.Len())
+				if !bytes.Equal(rec.Body.Bytes(), want) || got.Get("Content-Length") != file.Header().Get("Content-Length") {
+					t.Fatalf("%s %s offered %q => %d body bytes, Content-Length %q, want the file's %d bytes and Content-Length %q",
+						method, name, offer, rec.Body.Len(), got.Get("Content-Length"), file.Body.Len(), file.Header().Get("Content-Length"))
 				}
 			}
 		}

@@ -23,6 +23,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -127,6 +128,19 @@ func roundTripTo(t *testing.T, base, method, path string, header http.Header) (*
 		t.Fatal(err)
 	}
 	return res, body
+}
+
+// unframed reports whether res arrived with no Content-Length, as Render's
+// edge sends a body no Range addresses (w6/214): chunked on a GET, and with
+// neither header on a HEAD.
+func unframed(res *http.Response) bool {
+	if _, ok := res.Header["Content-Length"]; ok || res.ContentLength != -1 {
+		return false
+	}
+	if res.Request.Method == http.MethodHead {
+		return len(res.TransferEncoding) == 0
+	}
+	return slices.Equal(res.TransferEncoding, []string{"chunked"})
 }
 
 func TestServesIndexAtRoot(t *testing.T) {

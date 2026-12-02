@@ -275,7 +275,8 @@ func TestLargeFileFollowsTheSiteHeaderRulesAndRoutes(t *testing.T) {
 }
 
 // A 404.html above the in-memory bound streams with the small page's rules:
-// its identity body sends the weak form of its tag (w8/361, w6/m744).
+// its identity body sends the weak form of its tag (w8/361, w6/m744) and no
+// Content-Length (w6/214).
 func TestLargeNotFoundPageStreamsWith404(t *testing.T) {
 	stream := &fakeStream{data: largeFile()}
 	h, _ := newTestHandler(t, Site{NoSPAFallback: true}, map[string]Object{
@@ -285,8 +286,8 @@ func TestLargeNotFoundPageStreamsWith404(t *testing.T) {
 	if rec.Code != http.StatusNotFound || !bytes.Equal(rec.Body.Bytes(), largeFile()) {
 		t.Fatalf("miss => %d with %d bytes, want 404 and the whole 404.html", rec.Code, rec.Body.Len())
 	}
-	if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(largeFileBytes) {
-		t.Errorf("Content-Length = %q, want %d", got, largeFileBytes)
+	if got, framed := rec.Header()["Content-Length"]; framed {
+		t.Errorf("Content-Length = %q, want none", got)
 	}
 	if got := rec.Header().Get("Etag"); got != "W/"+streamETag(largeStoreTag, "text/html; charset=utf-8") {
 		t.Errorf("Etag = %q, want the weak form of the page's tag", got)
