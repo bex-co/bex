@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +59,19 @@ func (f *fakeEffectsStore) GetOrganization(_ context.Context, id string) (store.
 		return store.Organization{}, store.ErrNotFound
 	}
 	return o, nil
+}
+
+// ListOrganizationWorkspaces answers the org's workspaces from the tenants
+// table, so an org-preserving move can aggregate usage across all of them.
+func (f *fakeEffectsStore) ListOrganizationWorkspaces(_ context.Context, orgID string) ([]store.Tenant, error) {
+	var out []store.Tenant
+	for _, t := range f.tenants {
+		if t.OrganizationID == orgID {
+			out = append(out, t)
+		}
+	}
+	slices.SortFunc(out, func(a, b store.Tenant) int { return strings.Compare(a.ID, b.ID) })
+	return out, nil
 }
 func (f *fakeEffectsStore) ListWebhookEndpoints(_ context.Context, tenantIDs []string, _ time.Time, _ string, _ int) ([]store.WebhookEndpoint, error) {
 	var out []store.WebhookEndpoint
@@ -533,4 +548,80 @@ func TestPlanChangeEffectsCustomDomainsBoundaries(t *testing.T) {
 	if !sawAtBoundary || !sawPastBoundary {
 		t.Fatalf("matrix missed a boundary: at=%v past=%v", sawAtBoundary, sawPastBoundary)
 	}
+}
+
+// TestPlanChangeEffectsEnterpriseToScaleCountsOrgDomains pins the org-wide
+// invariant: an Enterprise to Scale move retargets every workspace in the org
+// (ChangeOrganizationPlan moves each one), so metered custom domains are
+// summed across all of them. A secondary's excess must list the effect even
+// when the primary alone fits its allowance, and the From count names the
+// org-wide total the meter will bill.
+func TestPlanChangeEffectsEnterpriseToScaleCountsOrgDomains(t *testing.T) {
+	setup := func(t *testing.T, primaryVerified, secondaryVerified int) (*Service, string) {
+		t.Helper()
+		st := newFakeEffectsStore()
+		dst := &domainFakeStore{fakeEffectsStore: st, domains: map[string][]store.CustomDomainUsage{}}
+		svc := allowSvc(dst, &fakeGranter{}, nil, nil)
+		primary, err := svc.Create(ctxAs("user-a"), "acme", store.PlanScale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secondary, err := svc.Create(ctxAs("user-a"), "beta", store.PlanScale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, wid := range []string{primary.ID, secondary.ID} {
+			ten := st.tenants[wid]
+			ten.OrganizationID = "org-1"
+			ten.Plan = store.PlanEnterprise
+			st.tenants[wid] = ten
+		}
+		st.orgs["org-1"] = store.Organization{
+			ID:                 "org-1",
+			Name:               "Acme Org",
+			PrimaryWorkspaceID: primary.ID,
+			Plan:               store.PlanEnterprise,
+		}
+		verified := func(id string, n int) {
+			at := make([]time.Time, n)
+			for i := range at {
+				at[i] = time.Date(2026, time.October, 1+i, 12, 0, 0, 0, time.UTC)
+			}
+			if n > 0 {
+				dst.domains[id] = []store.CustomDomainUsage{{WorkspaceID: id, Plan: store.PlanEnterprise, VerifiedAt: at}}
+			}
+		}
+		verified(primary.ID, primaryVerified)
+		verified(secondary.ID, secondaryVerified)
+		return svc, primary.ID
+	}
+
+	t.Run("secondary excess lists the org-wide total", func(t *testing.T) {
+		svc, primaryID := setup(t, 10, 30)
+		got, err := svc.PlanChangeEffects(ctxAs("user-a"), primaryID, store.PlanScale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []PlanChangeEffect{
+			{Kind: EffectCustomDomainsMetered, Items: []string{}, From: 40, To: 25},
+			{Kind: EffectAgentIdleTimeout, Items: []string{}},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("effects =\n%+v\nwant:\n%+v", got, want)
+		}
+	})
+
+	t.Run("org-wide total inside the allowance lists nothing", func(t *testing.T) {
+		svc, primaryID := setup(t, 10, 5)
+		got, err := svc.PlanChangeEffects(ctxAs("user-a"), primaryID, store.PlanScale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []PlanChangeEffect{
+			{Kind: EffectAgentIdleTimeout, Items: []string{}},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("effects =\n%+v\nwant:\n%+v", got, want)
+		}
+	})
 }

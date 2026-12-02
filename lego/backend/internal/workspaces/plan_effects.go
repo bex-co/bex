@@ -96,8 +96,10 @@ type planEffectDomainStore interface {
 }
 
 // PlanChangeEffects lists each effect moving workspace id to plan applies to
-// this workspace: empty for an upgrade or the same plan. Admin only and
-// GraphQL-only, like ChangePlan and PlanChangeBlockers.
+// this workspace: empty for an upgrade or the same plan. On an org-preserving
+// move (Enterprise to Scale) the usage spans every workspace in the org, since
+// the move retargets each one. Admin only and GraphQL-only, like ChangePlan
+// and PlanChangeBlockers.
 func (s *Service) PlanChangeEffects(ctx context.Context, id, plan string) ([]PlanChangeEffect, error) {
 	id, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, id)
 	if err != nil {
@@ -123,7 +125,26 @@ func (s *Service) PlanChangeEffects(ctx context.Context, id, plan string) ([]Pla
 		return effects, nil
 	}
 
-	usage, err := s.planEffectUsage(ctx, id, t.Plan, plan)
+	// An org-preserving move retargets every workspace in the org
+	// (ChangeOrganizationPlan writes each one), so its usage spans them all.
+	// A dissolve or a standalone move touches only this workspace: a dissolve
+	// refuses while a secondary exists, and a Hobby target never preserves
+	// the org, so the billing-email read below still names this workspace.
+	touched := []string{id}
+	if org != nil && core.OrganizationPlan(plan) {
+		if orgs, ok := s.organizations(); ok {
+			ws, err := orgs.ListOrganizationWorkspaces(ctx, org.ID)
+			if err != nil {
+				return nil, mapStoreErr(err)
+			}
+			touched = touched[:0]
+			for _, w := range ws {
+				touched = append(touched, w.ID)
+			}
+		}
+	}
+
+	usage, err := s.planEffectUsage(ctx, id, touched, t.Plan, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -266,40 +287,44 @@ type planEffectUsageData struct {
 	hasCustomBillingEmail bool
 }
 
-func (s *Service) planEffectUsage(ctx context.Context, workspaceID, fromPlan, toPlan string) (planEffectUsageData, error) {
+func (s *Service) planEffectUsage(ctx context.Context, id string, workspaceIDs []string, fromPlan, toPlan string) (planEffectUsageData, error) {
 	var u planEffectUsageData
 	if s.Client != nil {
-		var apps appv1alpha1.AppList
-		if err := s.ListByTenant(ctx, &apps, workspaceID); err != nil {
-			return u, fmt.Errorf("listing services: %w", err)
-		}
-		for _, a := range core.ServiceApps(apps.Items) {
-			if !a.DeletionTimestamp.IsZero() {
-				continue
+		for _, workspaceID := range workspaceIDs {
+			var apps appv1alpha1.AppList
+			if err := s.ListByTenant(ctx, &apps, workspaceID); err != nil {
+				return u, fmt.Errorf("listing services: %w", err)
 			}
-			name := core.DisplayedAppName(&a)
-			if a.Spec.Autoscaling != nil && a.Spec.Autoscaling.Enabled {
-				u.autoscaledServices = append(u.autoscaledServices, name)
+			for _, a := range core.ServiceApps(apps.Items) {
+				if !a.DeletionTimestamp.IsZero() {
+					continue
+				}
+				name := core.DisplayedAppName(&a)
+				if a.Spec.Autoscaling != nil && a.Spec.Autoscaling.Enabled {
+					u.autoscaledServices = append(u.autoscaledServices, name)
+				}
+				if a.Status.ManagedOIDC != nil && len(a.Status.ManagedOIDC.Mounted()) > 0 {
+					u.oidcServices = append(u.oidcServices, name)
+				}
+				u.customDomainCount += len(core.AppCustomDomains(&a))
 			}
-			if a.Status.ManagedOIDC != nil && len(a.Status.ManagedOIDC.Mounted()) > 0 {
-				u.oidcServices = append(u.oidcServices, name)
-			}
-			u.customDomainCount += len(core.AppCustomDomains(&a))
 		}
 		slices.Sort(u.autoscaledServices)
 		slices.Sort(u.oidcServices)
 
 		if core.PITRRetention(fromPlan) > core.PITRRetention(toPlan) {
-			var dbs appv1alpha1.DatabaseList
-			if err := s.ListByTenant(ctx, &dbs, workspaceID); err != nil {
-				return u, fmt.Errorf("listing databases: %w", err)
-			}
-			for _, d := range dbs.Items {
-				if !d.DeletionTimestamp.IsZero() {
-					continue
+			for _, workspaceID := range workspaceIDs {
+				var dbs appv1alpha1.DatabaseList
+				if err := s.ListByTenant(ctx, &dbs, workspaceID); err != nil {
+					return u, fmt.Errorf("listing databases: %w", err)
 				}
-				if d.Status.BackupsEnabled || core.PaidPlan(d.Spec.Plan) {
-					u.pitrDatabases = append(u.pitrDatabases, cmp.Or(d.Spec.Name, d.Name))
+				for _, d := range dbs.Items {
+					if !d.DeletionTimestamp.IsZero() {
+						continue
+					}
+					if d.Status.BackupsEnabled || core.PaidPlan(d.Spec.Plan) {
+						u.pitrDatabases = append(u.pitrDatabases, cmp.Or(d.Spec.Name, d.Name))
+					}
 				}
 			}
 			slices.Sort(u.pitrDatabases)
@@ -314,20 +339,22 @@ func (s *Service) planEffectUsage(ctx context.Context, workspaceID, fromPlan, to
 	// since its answer is unused otherwise.
 	if st, ok := s.Store.(planEffectDomainStore); ok {
 		if _, unlimited := core.IncludedCustomDomains(toPlan); !unlimited {
-			counted, err := st.CountedCustomDomains(ctx, time.Now(), workspaceID)
-			if err != nil {
-				return u, mapStoreErr(err)
-			}
 			u.customDomainCount = 0
-			for _, ws := range counted {
-				u.customDomainCount += len(ws.VerifiedAt)
+			for _, workspaceID := range workspaceIDs {
+				counted, err := st.CountedCustomDomains(ctx, time.Now(), workspaceID)
+				if err != nil {
+					return u, mapStoreErr(err)
+				}
+				for _, ws := range counted {
+					u.customDomainCount += len(ws.VerifiedAt)
+				}
 			}
 		}
 	}
 
 	if core.WebhookDestinationLimit(fromPlan) > core.WebhookDestinationLimit(toPlan) {
 		if st, ok := s.Store.(planEffectWebhookStore); ok {
-			eps, err := st.ListWebhookEndpoints(ctx, []string{workspaceID}, time.Time{}, "", store.MaxWebhookEndpointsPerWorkspace)
+			eps, err := st.ListWebhookEndpoints(ctx, workspaceIDs, time.Time{}, "", store.MaxWebhookEndpointsPerWorkspace)
 			if err != nil {
 				return u, mapStoreErr(err)
 			}
@@ -340,7 +367,7 @@ func (s *Service) planEffectUsage(ctx context.Context, workspaceID, fromPlan, to
 
 	if toPlan == store.PlanHobby {
 		if st, ok := s.Store.(BillingEmailStore); ok {
-			_, storedEmail, err := st.WorkspaceBillingEmail(ctx, workspaceID)
+			_, storedEmail, err := st.WorkspaceBillingEmail(ctx, id)
 			if err != nil {
 				return u, mapStoreErr(err)
 			}
