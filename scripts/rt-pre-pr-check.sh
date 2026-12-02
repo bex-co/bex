@@ -51,6 +51,19 @@ is_non_prod_fixture() {
   esac
 }
 
+is_test_source() {
+  local p="$1"
+  local base_name
+  base_name="$(basename "$p")"
+  case "$p" in
+    */__tests__/* | __tests__/* | */test/* | test/* | */tests/* | tests/*) return 0 ;;
+  esac
+  case "$base_name" in
+    *_test.* | *.test.* | *.spec.* | test_*.*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 changed="$(collect_changed_files)"
 if [ -z "$changed" ]; then
   echo "rt-pre-pr-check: no changed files relative to $base — nothing to ship (valid empty run)." >&2
@@ -215,6 +228,43 @@ if command -v gitleaks >/dev/null 2>&1 && [ -f "$root/scripts/gitleaks.sh" ] && 
       fail=1
     fi
   fi
+fi
+
+# 6. Catch mangled agent-redactor artifacts (e.g. muse's case-insensitive Bearer
+# regex rewriting ordinary prose like "bearer token." into a redacted token).
+redacted_needle="Bearer "'[REDACTED]'
+
+check_redacted_artifact() {
+  local path="$1"
+  if git ls-files --error-unmatch "$path" >/dev/null 2>&1 && git rev-parse --verify --quiet "$base" >/dev/null 2>&1; then
+    local merge_base
+    merge_base="$(git merge-base "$base" HEAD 2>/dev/null || printf '%s' "$base")"
+    git diff -U0 "$merge_base" -- "$path" 2>/dev/null \
+      | awk '/^\+[^+]/ { print substr($0, 2) }' \
+      | grep -F "$redacted_needle" || true
+  else
+    grep -F "$redacted_needle" "$path" || true
+  fi
+}
+
+redacted_hits=()
+while IFS= read -r path; do
+  case "$path" in
+    *.go | *.ts | *.tsx | *.js | *.jsx | *.mjs | *.cjs | *.py | *.sh | *.rs)
+      if [ -f "$path" ] && ! is_non_prod_fixture "$path" && ! is_test_source "$path"; then
+        if [ -n "$(check_redacted_artifact "$path")" ]; then
+          redacted_hits+=("$path")
+        fi
+      fi
+      ;;
+  esac
+done <<<"$changed"
+
+if [ "${#redacted_hits[@]}" -gt 0 ]; then
+  printf "rt-pre-pr-check: FAIL — literal '%s' found in added production source lines:\n" "$redacted_needle" >&2
+  printf '  %s\n' "${redacted_hits[@]}" >&2
+  printf '%s\n' "  Upstream agent redactors (e.g. muse's (?i)\\bBearer\\s+[^\\s,;]+) rewrite ordinary English like 'bearer token.' into '${redacted_needle}'. Rephrase the comment/string before pushing." >&2
+  fail=1
 fi
 
 if [ "$fail" -ne 0 ]; then

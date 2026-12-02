@@ -5,7 +5,8 @@
 // fetched for one resource (or workspace) answers nothing about another.
 //
 // Projection ids, not new verbs: each maps onto an existing execution path
-// whose own guards still run at dispatch. A snapshot is never a Bearer [REDACTED]
+// whose own guards still run at dispatch. A snapshot never substitutes for the
+// verb's live check.
 
 export const RESOURCE_ACTION_IDS = [
   "restart",

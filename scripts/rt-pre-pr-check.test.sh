@@ -95,3 +95,15 @@ LINT
 chmod +x "$d6/bin/fail-lint"
 (cd "$d6" && BEX_GOLANGCI_LINT="$d6/bin/fail-lint" bash scripts/rt-pre-pr-check.sh main >/dev/null)
 echo "PASS [examples and testdata skipped by linter]"
+
+# 7. Mangled 'Bearer [REDACTED]' in added production source lines is rejected.
+d7="$tmp/redacted-prod"
+init_repo "$d7"
+printf 'package types\n\n// A snapshot is never a Bearer [REDACTED]\nconst X = 2\n' >"$d7/lego/types/x.go"
+assert_rc "Bearer [REDACTED] in prod source rejected" 1 "$d7" "Bearer [REDACTED]"
+
+# 8. Test files legitimately asserting 'Bearer [REDACTED]' are allowed.
+d8="$tmp/redacted-test"
+init_repo "$d8"
+printf 'package types\n\nconst want = "Bearer [REDACTED]"\n' >"$d8/lego/types/x_test.go"
+assert_rc "Bearer [REDACTED] in test source allowed" 0 "$d8" "rt-pre-pr-check: OK"
