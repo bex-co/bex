@@ -1,6 +1,6 @@
 # w6 · m744 — A compressible static file over 8 MiB is served br or gzip, as on Render
 
-**Worker:** worker6 **Goal:** a static site's compressible file of any size answers a br client with br and a gzip client with gzip, with Render's weak identity tag and no ranges, while the shared static server spends no encode CPU on it and holds no more memory than today. **Status:** todo (t001–t003, t006 and t007 done; t004 waits for production to run them)
+**Worker:** worker6 **Goal:** a static site's compressible file of any size answers a br client with br and a gzip client with gzip, with Render's weak identity tag and no ranges, while the shared static server spends no encode CPU on it and holds no more memory than today. **Status:** blocked (t001–t003, t006 and t007 done in `b110f20cc7`; pin must carry `b110f20cc7` before t004 checks production)
 
 ## Tasks (in order)
 
@@ -17,7 +17,7 @@
 
 ## Definition of done
 
-- On production, a disposable static site in `bex-canary` publishes a compressible file of 8–32 MiB (JSON) and one over 32 MiB (`.wasm`), and each answers as Render's `WebBuild.wasm` and 15 MB JSON file do in [static-site-large-files](../../../docs/render-artifacts/static-site-large-files.md#a-compressible-file-over-32-mib): `Accept-Encoding: br, gzip` gets `Content-Encoding: br` and the strong ETag, `gzip` gets `gzip` and the weak ETag, identity gets the weak ETag, a `Range` (also one past the end) gets the whole body with 200 in every coding, and `If-None-Match` gets a 304 with the strong ETag. Each body decodes to the published file's sha256.
+- On production, a disposable static site in `bex-canary` publishes a compressible file of 8–32 MiB (JSON) and one over 32 MiB (`.wasm`), and each answers as Render's `WebBuild.wasm` and 15 MB JSON file do in [static-site-large-files](../../../../docs/render-artifacts/static-site-large-files.md#a-compressible-file-over-32-mib): `Accept-Encoding: br, gzip` gets `Content-Encoding: br` and the strong ETag, `gzip` gets `gzip` and the weak ETag, identity gets the weak ETag, a `Range` (also one past the end) gets the whole body with 200 in every coding, and `If-None-Match` gets a 304 with the strong ETag. Each body decodes to the published file's sha256.
 - A `.mp4` over 32 MiB on the same site keeps one representation: strong ETag, `Accept-Ranges`, 206 and 416, as before.
 - The static server encodes nothing above `maxBrotliBytes` at request time. While 20 concurrent br downloads of the `.wasm` run, the static-server pods stay within their 500m CPU and 2 GiB memory limits, with no throttling beyond today's baseline for the same number of identity downloads.
 - A site published before this ships, or a file a header rule retypes as compressible, still answers 200 in identity with the weak tag, never an error.
@@ -25,7 +25,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w6/210](../done/210.md) 2026-12-01 by `/loopx w6` (filed by w6/m737 t006). Render captures: [static-site-large-files](../../../docs/render-artifacts/static-site-large-files.md) (2026-12-02 UTC).
+- **Source:** promoted from [w6/210](../../done/210.md) 2026-12-01 by `/loopx w6` (filed by w6/m737 t006). Render captures: [static-site-large-files](../../../../docs/render-artifacts/static-site-large-files.md) (2026-12-02 UTC).
 - **bex today (read at `308bda1d13`):**
   - `encodingCandidate` (`lego/operator/internal/staticserver/encoding.go`) returns `uncompressed` for a body over `maxBrotliBytes` (8 MiB), so such a file is identity with a strong tag and ranges.
   - Since w6/m737, a file over `maxOriginObjectBytes` (32 MiB) streams from the store (`stream.go`), always identity, with `streamETag`'s strong tag and ranges.
@@ -36,7 +36,7 @@
   - The server's store identity is read-only (`bex-static-read-s3`, `lego/operator/AGENTS.md`), so it cannot write a variant it encodes back to the store.
   - The site's own publish Job already holds write credentials, 1 CPU and 512 Mi (`modestResources`, `internal/publish/publish.go`). Encoding there costs a few seconds once per deploy. The server then reads a variant like any other object: buffered and cached up to 32 MiB, streamed above. Encode CPU at request time drops to zero above 8 MiB.
   - At or below 8 MiB nothing changes: the server keeps encoding once per key into its cache.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). A visitor downloads about a quarter of the bytes of such a file on Render, and Unity and Godot web builds ship `.wasm` and `.data` files of tens of MB.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). A visitor downloads about a quarter of the bytes of such a file on Render, and Unity and Godot web builds ship `.wasm` and `.data` files of tens of MB.
 - **Expected outcome:** large `.wasm`, JSON, JS and text files arrive br-encoded, about 4× smaller, with the same tags and ranges Render sends. Static-server CPU and memory stay flat.
 - **Why now:** m737 made files over 32 MiB servable, so a large compressible file now reaches visitors at full size where it used to fail. The capture showing Render compresses it was taken this week, and the static-server files are fresh in the board's context.
 - **Render parity:** included. The static site's HTTP answers are tenant-facing. No REST, GraphQL, MCP or dashboard field changes; t005 checks the captures row by row and the deploy log.
