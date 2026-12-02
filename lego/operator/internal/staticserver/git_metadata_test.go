@@ -17,7 +17,11 @@ limitations under the License.
 package staticserver
 
 import (
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -68,5 +72,52 @@ func TestGitMetadataIsNeverServed(t *testing.T) {
 	}, objs)
 	if rec := do(h, http.MethodGet, "/head"); rec.Code != http.StatusNotFound {
 		t.Errorf("GET /head (rewritten to /.git/HEAD) => %d %q, want 404", rec.Code, rec.Body)
+	}
+}
+
+// A git-metadata path matches no rule on any method: on GET and HEAD it is a
+// 404 without an origin read, and on every other method it is Render's bare
+// 200 — never a redirect, a local rewrite, or a proxied upstream answer.
+// Every cell serves through the real handler at an upstream that counts hits.
+func TestGitMetadataPathsMatchNoRuleOnAnyMethod(t *testing.T) {
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("upstream"))
+	}))
+	defer upstream.Close()
+	host := strings.TrimPrefix(upstream.URL, "http://")
+	site := Site{
+		NoSPAFallback: true,
+		Routes: []appv1alpha1.StaticRoute{
+			{Type: "rewrite", Source: "/*", Destination: "http://" + host + "/v1/*"},
+			{Type: "redirect", Source: "/redir/*", Destination: "https://elsewhere.example/next/*"},
+		},
+	}
+	h, origin := newTestHandler(t, site, nil)
+	h.external = newExternalProxy(func(net.IP) bool { return false }) // the test dials loopback
+
+	for _, p := range []string{"/.git/config", "/sub/.git/HEAD", "/x/../.git/config", "/redir/.git/config"} {
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete} {
+			rec := do(h, method, p)
+			switch method {
+			case http.MethodGet, http.MethodHead:
+				if rec.Code != http.StatusNotFound {
+					t.Errorf("%s %s => %d %q, want 404", method, p, rec.Code, rec.Body)
+				}
+			default:
+				if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+					t.Errorf("%s %s => %d %q, want Render's bare 200", method, p, rec.Code, rec.Body)
+				}
+			}
+		}
+	}
+	if hits.Load() != 0 {
+		t.Errorf("a git-metadata path reached the rewrite destination %d times, want never", hits.Load())
+	}
+	for k, n := range origin.gets {
+		if n != 0 && hasGitSegment(strings.TrimPrefix(k, key(""))) {
+			t.Errorf("%s was read from the origin %d times, want never", k, n)
+		}
 	}
 }
