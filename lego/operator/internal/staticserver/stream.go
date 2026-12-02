@@ -17,11 +17,14 @@ limitations under the License.
 package staticserver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/edgecache"
@@ -36,7 +39,8 @@ import (
 // (variants.go, w6/m744). It is never held in memory (codex-security #10): the
 // origin returns its metadata, which the cache keeps, and each response copies
 // the bytes it sends from the store through one fixed-size buffer. A range
-// reads only its own bytes from the store.
+// reads only its own bytes from the store, and several ranges answer a
+// multipart 206 that reads them in at most maxStoreSpans store requests.
 //
 // A copy holds a slot of the replica's, its site's and its client's stream
 // caps until it ends, so memory stays flat however many large downloads run.
@@ -55,9 +59,23 @@ const (
 // cut off and gives its slot back. A var so a test can shorten it.
 var streamWriteTimeout = 30 * time.Second
 
+// A multipart 206 of a streamed body (w6/216) reads its ranges from the store
+// in spans (storeSpans): ranges at most storeSpanGap apart share one ranged
+// GET, which reads through the bytes between them, and past maxStoreSpans the
+// narrowest gaps left are read through too. A response therefore costs at
+// most maxStoreSpans store requests and never more bytes than the whole
+// object, so it costs the store no more than a 200 does, plus 15 requests. A
+// gap of up to 1 MiB is read through rather than paid for with another
+// request's round trip.
+const (
+	maxStoreSpans = 16
+	storeSpanGap  = 1 << 20
+)
+
 var (
 	errStreamNotOpen = errors.New("staticserver: streamed body read before it was opened")
 	errStreamFailed  = errors.New("staticserver: streamed body replaced by an error response")
+	errStreamStopped = errors.New("staticserver: streamed body read after its response ended")
 )
 
 // streamNotFoundPage writes a 404.html body above maxOriginObjectBytes,
@@ -70,10 +88,11 @@ func (h *Handler) streamNotFoundPage(w http.ResponseWriter, r *http.Request, sit
 	if r.Method != http.MethodHead && !s.failed {
 		_, _ = io.CopyN(s, s.body, body.Size)
 	}
-	s.abortIfShort()
+	s.finish()
 }
 
 func (h *Handler) newStreamWriter(w http.ResponseWriter, r *http.Request, site Site, obj Object, requestPath string) *streamWriter {
+	ctx, cancel := context.WithCancel(r.Context())
 	return &streamWriter{
 		ResponseWriter: w,
 		rc:             http.NewResponseController(w),
@@ -81,24 +100,45 @@ func (h *Handler) newStreamWriter(w http.ResponseWriter, r *http.Request, site S
 		r:              r,
 		site:           site,
 		requestPath:    requestPath,
-		body:           &streamBody{open: obj.Open, size: obj.Size},
+		body:           &streamBody{open: obj.Open, size: obj.Size, ctx: ctx, cancel: cancel},
 	}
 }
 
 // streamBody is the io.ReadSeeker http.ServeContent reads a streamed object
 // through. Seeking only moves its position: ServeContent learns the length and
-// settles the range without a store request, and streamWriter opens the bytes
-// the response sends.
+// settles the status and the ranges without a store request. Once
+// streamWriter has opened the spans of the store the response sends (begin),
+// a read takes its bytes from the span that holds the position, read forward
+// through any bytes between two ranges in it, and opens the next span when the
+// position passes the end of the open one.
+//
+// ServeContent reads a multipart 206 from a goroutine of its own, which may
+// still be inside a read when the response ends, so mu holds each read
+// against stop, which first cancels ctx so that a read waiting on the store
+// returns at once.
 type streamBody struct {
 	open   func(ctx context.Context, start, end int64) (io.ReadCloser, error)
 	size   int64
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu     sync.Mutex
 	offset int64
-	rc     io.ReadCloser
-	// left counts the opened bytes not yet read.
-	left int64
+	// spans are the store spans the response reads, and next the index of
+	// the one to open after the open one.
+	spans []byteRange
+	next  int
+	// rc reads the open span, whose last byte is end, from at.
+	rc      io.ReadCloser
+	at, end int64
+	// left counts the bytes of the response's ranges not yet read.
+	left    int64
+	stopped bool
 }
 
 func (b *streamBody) Seek(offset int64, whence int) (int64, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	switch whence {
 	case io.SeekStart:
 	case io.SeekCurrent:
@@ -108,7 +148,7 @@ func (b *streamBody) Seek(offset int64, whence int) (int64, error) {
 	default:
 		return 0, fmt.Errorf("staticserver: seek whence %d", whence)
 	}
-	if offset < 0 || b.rc != nil {
+	if offset < 0 {
 		return 0, fmt.Errorf("staticserver: seek to %d of a streamed body", offset)
 	}
 	b.offset = offset
@@ -116,17 +156,123 @@ func (b *streamBody) Seek(offset int64, whence int) (int64, error) {
 }
 
 func (b *streamBody) Read(p []byte) (int, error) {
-	if b.rc == nil {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case b.stopped:
+		return 0, errStreamStopped
+	case b.spans == nil:
 		return 0, errStreamNotOpen
 	}
+	if err := b.reach(); err != nil {
+		return 0, err
+	}
 	n, err := b.rc.Read(p)
+	b.at += int64(n)
+	b.offset += int64(n)
 	b.left -= int64(n)
 	return n, err
 }
 
+// begin opens the first of the store spans a response of ranges reads; the
+// rest open as the reads reach them.
+func (b *streamBody) begin(ranges []byteRange) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.spans = storeSpans(ranges)
+	if err := b.openSpan(); err != nil {
+		b.spans = nil
+		return err
+	}
+	for _, r := range ranges {
+		b.left += r.last - r.first + 1
+	}
+	return nil
+}
+
+// reach moves the store's read to offset: through the bytes before it in the
+// open span, or to the span that holds it, which it opens.
+func (b *streamBody) reach() error {
+	if b.rc != nil && b.offset > b.end {
+		_ = b.rc.Close()
+		b.rc = nil
+	}
+	if b.rc == nil {
+		for b.next < len(b.spans) && b.spans[b.next].last < b.offset {
+			b.next++
+		}
+		if b.next == len(b.spans) || b.spans[b.next].first > b.offset {
+			return fmt.Errorf("staticserver: read at %d of a streamed body outside the spans it opened", b.offset)
+		}
+		if err := b.openSpan(); err != nil {
+			return err
+		}
+	}
+	if b.offset < b.at {
+		return fmt.Errorf("staticserver: read at %d of a streamed body behind its store read at %d", b.offset, b.at)
+	}
+	n, err := io.CopyN(io.Discard, b.rc, b.offset-b.at)
+	b.at += n
+	return err
+}
+
+// openSpan opens spans[next].
+func (b *streamBody) openSpan() error {
+	span := b.spans[b.next]
+	rc, err := b.open(b.ctx, span.first, span.last)
+	if err != nil {
+		return err
+	}
+	b.next++
+	b.rc, b.at, b.end = rc, span.first, span.last
+	return nil
+}
+
+// stop ends the store's reads for good: what a read is waiting on is
+// cancelled, the open body is closed, and no read after it reaches the store.
+// It reports whether the response's ranges were read short.
+func (b *streamBody) stop() (short bool) {
+	b.cancel()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.stopped = true
+	if b.rc != nil {
+		_ = b.rc.Close()
+		b.rc = nil
+	}
+	return b.left > 0
+}
+
+// storeSpans is the spans of the store a response of ranges, ascending and
+// apart as edgeRanges reads them, reads: one span for each run of ranges no
+// more than storeSpanGap apart, and at most maxStoreSpans, cut at the widest
+// gaps (the earlier of two as wide).
+func storeSpans(ranges []byteRange) []byteRange {
+	gap := func(i int) int64 { return ranges[i].first - ranges[i-1].last - 1 }
+	// cuts holds the index of each range that starts a span after the first.
+	var cuts []int
+	for i := 1; i < len(ranges); i++ {
+		if gap(i) > storeSpanGap {
+			cuts = append(cuts, i)
+		}
+	}
+	if len(cuts) >= maxStoreSpans {
+		slices.SortStableFunc(cuts, func(i, j int) int { return cmp.Compare(gap(j), gap(i)) })
+		cuts = cuts[:maxStoreSpans-1]
+		slices.Sort(cuts)
+	}
+	spans := make([]byteRange, 0, len(cuts)+1)
+	first := 0
+	for _, next := range append(cuts, len(ranges)) {
+		spans = append(spans, byteRange{ranges[first].first, ranges[next-1].last})
+		first = next
+	}
+	return spans
+}
+
 // streamWriter is the response writer of a streamed object. It opens the
 // store's bytes when the response's status is written, once ServeContent has
-// settled the status and the range and before anything is sent, so a refused
+// settled the status and the ranges and before anything is sent, so a refused
 // slot or a failed store request still answers its own class (503 or 502)
 // rather than a truncated 200. Each write extends the connection's write
 // deadline by streamWriteTimeout.
@@ -138,8 +284,11 @@ type streamWriter struct {
 	site        Site
 	requestPath string
 	body        *streamBody
-	release     func()
-	failed      bool
+	// ranges are the ranges the request ServeContent read names, as
+	// edgeRequest wrote them: what a 206 sends.
+	ranges  []byteRange
+	release func()
+	failed  bool
 }
 
 func (s *streamWriter) WriteHeader(code int) {
@@ -157,36 +306,37 @@ func (s *streamWriter) WriteHeader(code int) {
 }
 
 // open takes a stream slot and opens the bytes a code response sends: the
-// range ServeContent wrote into Content-Range for a 206, else the whole object.
+// ranges of a 206, one or a multipart answer's, else the whole object. One
+// slot covers every span a multipart answer reads, one after the other.
 func (s *streamWriter) open(code int) error {
-	start, end := int64(0), s.body.size-1
+	ranges := []byteRange{{0, s.body.size - 1}}
 	if code == http.StatusPartialContent {
-		var size int64
-		if _, err := fmt.Sscanf(s.Header().Get("Content-Range"), "bytes %d-%d/%d", &start, &end, &size); err != nil {
-			return fmt.Errorf("staticserver: streamed range: %w", err)
+		if len(s.ranges) == 0 {
+			return errors.New("staticserver: streamed 206 for a request that names no range")
 		}
+		ranges = s.ranges
 	}
 	ctx := s.r.Context()
 	release, ok := s.h.admitTo(ctx, s.h.clientStreams, s.h.streams, s.site.AppID, clientFrom(ctx))
 	if !ok {
 		return ErrOverloaded
 	}
-	rc, err := s.body.open(ctx, start, end)
-	if err != nil {
+	if err := s.body.begin(ranges); err != nil {
 		release()
 		return err
 	}
-	s.release, s.body.rc, s.body.left = release, rc, end-start+1
+	s.release = release
 	return nil
 }
 
-// abortIfShort aborts a response whose copy stopped short of the bytes it
-// opened: the store dropped, or the client left or stalled. A body sent
-// without Content-Length (w6/214) would otherwise end its chunks as if
-// complete, and a framed one is cut off the same way, so the client sees a
-// truncated body. http.ErrAbortHandler closes the connection unlogged.
-func (s *streamWriter) abortIfShort() {
-	if s.body.rc != nil && s.body.left > 0 {
+// finish ends the response's store reads and aborts a response whose copy
+// stopped short of the bytes it opened: the store dropped, or the client left
+// or stalled. A body sent without Content-Length (w6/214) would otherwise end
+// its chunks as if complete, and a framed one is cut off the same way, so the
+// client sees a truncated body. http.ErrAbortHandler closes the connection
+// unlogged.
+func (s *streamWriter) finish() {
+	if s.body.stop() {
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -203,9 +353,7 @@ func (s *streamWriter) Write(p []byte) (int, error) {
 // close ends the copy: the store's body is closed, which cancels what is left
 // of its read, and the stream slot is given back.
 func (s *streamWriter) close() {
-	if s.body.rc != nil {
-		_ = s.body.rc.Close()
-	}
+	s.body.stop()
 	if s.release != nil {
 		s.release()
 	}

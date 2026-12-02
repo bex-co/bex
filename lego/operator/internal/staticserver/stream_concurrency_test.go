@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -104,6 +105,12 @@ func newZeroStreamServer(t *testing.T, z *zeroStream) (*Handler, *httptest.Serve
 
 func getFrom(t *testing.T, ctx context.Context, server *httptest.Server, client string) (*http.Response, error) {
 	t.Helper()
+	return getRangeFrom(t, ctx, server, client, "")
+}
+
+// getRangeFrom is getFrom with a Range header, when rng is set.
+func getRangeFrom(t *testing.T, ctx context.Context, server *httptest.Server, client, rng string) (*http.Response, error) {
+	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/big.bin", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +119,36 @@ func getFrom(t *testing.T, ctx context.Context, server *httptest.Server, client 
 	if client != "" {
 		req.Header.Set("True-Client-IP", client)
 	}
+	if rng != "" {
+		req.Header.Set("Range", rng)
+	}
 	return server.Client().Do(req)
+}
+
+// farParts is a Range of two large parts of a zeroStream of 1 GiB, far enough
+// apart that each is a span of the store of its own.
+const farParts = "bytes=0-268435455,900000000-900000099"
+
+func getMultipart(t *testing.T, ctx context.Context, server *httptest.Server) *http.Response {
+	t.Helper()
+	res, err := getRangeFrom(t, ctx, server, "", farParts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type")); res.StatusCode != http.StatusPartialContent || mediaType != "multipart/byteranges" {
+		_ = res.Body.Close()
+		t.Fatalf("GET %s => %d %q, want a multipart 206", farParts, res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	return res
+}
+
+// assertOneSpanOpened checks that a multipart answer cut off in its first part
+// never opened its second.
+func assertOneSpanOpened(t *testing.T, z *zeroStream) {
+	t.Helper()
+	if n := len(z.opened); n != 1 {
+		t.Errorf("the store was opened %d times, want once: no span opens after the response ends", n)
+	}
 }
 
 func waitFor(t *testing.T, ch <-chan struct{}, what string) {
@@ -333,6 +369,89 @@ func TestAClientThatGoesAwayClosesTheStoreBody(t *testing.T) {
 	_ = res.Body.Close()
 	waitFor(t, z.closed, "the store body to close after the client left")
 	waitForNoStreams(t, h)
+}
+
+// ServeContent reads a multipart answer's parts from a goroutine of its own
+// (w6/216). A client that stops reading is cut off at the write deadline as
+// for one range: the response ends while that goroutine may still be reading
+// the store, which stops at once, closes its body and opens no later span.
+func TestASlowClientOfAMultipartAnswerIsCutOff(t *testing.T) {
+	saved := streamWriteTimeout
+	streamWriteTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { streamWriteTimeout = saved })
+	z := newZeroStream(1 << 30)
+	h, server := newZeroStreamServer(t, z)
+	res := getMultipart(t, t.Context(), server)
+	defer func() { _ = res.Body.Close() }()
+	waitFor(t, z.closed, "the store body to close after the write deadline")
+	waitForNoStreams(t, h)
+	assertOneSpanOpened(t, z)
+}
+
+func TestAClientThatLeavesAMultipartAnswerClosesTheStoreBody(t *testing.T) {
+	z := newZeroStream(1 << 30)
+	h, server := newZeroStreamServer(t, z)
+	ctx, cancel := context.WithCancel(t.Context())
+	res := getMultipart(t, ctx, server)
+	if _, err := io.CopyN(io.Discard, res.Body, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	_ = res.Body.Close()
+	waitFor(t, z.closed, "the store body to close after the client left")
+	waitForNoStreams(t, h)
+	assertOneSpanOpened(t, z)
+}
+
+// stalledBody is a store body whose read waits for its request's context,
+// as a store that stopped sending does; reading is closed once a read waits.
+type stalledBody struct {
+	ctx     context.Context
+	reading chan struct{}
+}
+
+func (b stalledBody) Read([]byte) (int, error) {
+	close(b.reading)
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func (stalledBody) Close() error { return nil }
+
+// ServeContent may still be inside a read of a multipart answer's store when
+// the response ends (w6/216). stop cancels that read rather than waiting on
+// the store for it, and reports the response's ranges read short.
+func TestStreamBodyStopCancelsAReadWaitingOnTheStore(t *testing.T) {
+	reading := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	b := &streamBody{size: 100, ctx: ctx, cancel: cancel, open: func(ctx context.Context, _, _ int64) (io.ReadCloser, error) {
+		return stalledBody{ctx: ctx, reading: reading}, nil
+	}}
+	if err := b.begin([]byteRange{{0, 99}}); err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan error, 1)
+	go func() {
+		_, err := b.Read(make([]byte, 10))
+		read <- err
+	}()
+	waitFor(t, reading, "the read to wait on the store")
+	stopped := make(chan bool, 1)
+	go func() { stopped <- b.stop() }()
+	select {
+	case short := <-stopped:
+		if !short {
+			t.Error("stop reported the ranges read in full, want short")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop waited on the store's read")
+	}
+	if err := <-read; err == nil {
+		t.Error("the read waiting on the store returned no error")
+	}
+	if _, err := b.Read(make([]byte, 10)); !errors.Is(err, errStreamStopped) {
+		t.Errorf("a read after stop = %v, want %v", err, errStreamStopped)
+	}
 }
 
 // A store connection that drops mid-object ends the response short of its

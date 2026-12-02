@@ -172,10 +172,9 @@ func capturedPNG() []byte {
 }
 
 // TestARangeIsReadAsRendersEdgeReadsIt sends each captured form to a buffered
-// image and a streamed video of the same size, by GET and HEAD. A streamed
-// body answers one range, so a form the edge answers with several gets the
-// whole streamed body, as every request naming more than one range did
-// before w6/215.
+// image and a streamed video of the same size, by GET and HEAD. Both answer
+// alike, a streamed body's several ranges with a multipart 206 too (w6/216),
+// which on this small a body reads all its parts in one span of the store.
 func TestARangeIsReadAsRendersEdgeReadsIt(t *testing.T) {
 	data := capturedPNG()
 	stream := &fakeStream{data: data}
@@ -185,26 +184,21 @@ func TestARangeIsReadAsRendersEdgeReadsIt(t *testing.T) {
 	})
 	for _, form := range edgeRangeForms {
 		for _, path := range []string{"/logo.png", "/clip.mp4"} {
-			want := form
-			streamed := path == "/clip.mp4"
-			if streamed && len(want.spans) > 1 {
-				want = rangeForm{whole: true}
-			}
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
 				before := len(stream.reads())
 				rec := doWith(h, method, path, http.Header{"Range": form.header})
 				label := fmt.Sprintf("%s %s Range %.60q", method, path, form.header)
-				checkRangeAnswer(t, label, rec, method, data, want)
-				if !streamed {
+				checkRangeAnswer(t, label, rec, method, data, form)
+				if path != "/clip.mp4" {
 					continue
 				}
 				var wantReads []string
 				switch {
 				case method == http.MethodHead:
-				case want.whole:
+				case form.whole:
 					wantReads = []string{fmt.Sprintf("0-%d", len(data)-1)}
-				case len(want.spans) == 1:
-					wantReads = []string{fmt.Sprintf("%d-%d", want.spans[0].first, want.spans[0].last)}
+				case len(form.spans) > 0:
+					wantReads = []string{fmt.Sprintf("%d-%d", form.spans[0].first, form.spans[len(form.spans)-1].last)}
 				}
 				if got := stream.reads()[before:]; !slices.Equal(got, wantReads) {
 					t.Errorf("%s read %v from the store, want %v", label, got, wantReads)
@@ -296,6 +290,9 @@ func checkRangeAnswer(t *testing.T, label string, rec *httptest.ResponseRecorder
 		}
 		if head {
 			return
+		}
+		if got := hdr.Get("Content-Length"); got != strconv.Itoa(rec.Body.Len()) {
+			t.Errorf("%s multipart Content-Length = %q, want the %d bytes sent", label, got, rec.Body.Len())
 		}
 		parts := multipart.NewReader(rec.Body, params["boundary"])
 		for i, r := range want.spans {

@@ -21,7 +21,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -188,6 +192,79 @@ func TestS3OriginOpenRefusesOtherBytes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A multipart answer of a streamed object reads each span of the store as a
+// single range does (w6/216): a ranged GET held to the tag with If-Match. So
+// an object replaced between two parts cuts the response off, never sending a
+// part of other bytes under the headers of the first.
+func TestS3OriginReadsEachSpanOfAMultipartAnswerHeldToTheTag(t *testing.T) {
+	store := &fakeS3Object{size: maxOriginObjectBytes + 1, tag: `"multipart"`, contentType: "video/mp4"}
+	var mu sync.Mutex
+	replaced, ranged := false, 0
+	origin := newTestS3Origin(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if r.Header.Get("Range") != "" {
+			ranged++
+		}
+		stale := replaced && ranged > 1
+		mu.Unlock()
+		if stale {
+			r.Header.Set("If-Match", `"before-the-replace"`)
+		}
+		store.ServeHTTP(w, r)
+	}))
+	h := New(staticResolver{host: testHost, site: Site{AppID: "site", Revision: "rev-1", PlatformHost: true}}, origin, 1<<20)
+	server := httptest.NewServer(h)
+	t.Cleanup(server.Close)
+	far := []byteRange{{0, 9}, {30000000, 30000009}}
+	header := http.Header{"Range": {formatRanges(far, store.size)}}
+
+	res, body := roundTripTo(t, server.URL, http.MethodGet, "/big.txt", header)
+	mediaType, params, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if res.StatusCode != http.StatusPartialContent || err != nil || mediaType != "multipart/byteranges" {
+		t.Fatalf("GET => %d %q, want a multipart 206", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	parts := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	for _, r := range far {
+		p, err := parts.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := io.ReadAll(p); !bytes.Equal(got, store.bytes(r.first, r.last)) {
+			t.Errorf("part %d-%d = %q, want the store's bytes", r.first, r.last, got)
+		}
+	}
+	held := func(rng string) string { return rng + "|" + store.tag }
+	want := []string{"|", held("bytes=0-9"), held("bytes=30000000-30000009")}
+	if got := store.requests(); !slices.Equal(got, want) {
+		t.Errorf("store GETs (Range|If-Match) = %q, want the metadata GET then one GET per span, each held to the tag", got)
+	}
+
+	mu.Lock()
+	replaced, ranged = true, 0
+	mu.Unlock()
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/big.txt", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host, req.Header = testHost, header
+	// A new connection: Go's transport retries a GET whose reused
+	// connection closes before the response starts, as this one does.
+	transport := &http.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
+	if res, err := transport.RoundTrip(req); err == nil {
+		got, err := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if err == nil {
+			t.Fatalf("GET after the object was replaced => %d with %d bytes, want the response cut off", res.StatusCode, len(got))
+		}
+	}
+	want = slices.Concat(want, []string{held("bytes=0-9"), `bytes=30000000-30000009|"before-the-replace"`})
+	if got := store.requests(); !slices.Equal(got, want) {
+		t.Errorf("store GETs (Range|If-Match) = %q, want the second span refused and nothing after it", got)
+	}
+	waitForNoStreams(t, h)
 }
 
 func TestS3OriginLeavesAStreamedTypeWithInvalidTextAsSent(t *testing.T) {

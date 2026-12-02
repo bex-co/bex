@@ -666,20 +666,20 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	defer release()
 
 	// A body past maxOriginObjectBytes, identity or a stored variant, streams
-	// from the store (stream.go). A request it answers with more than one
-	// range gets its whole body, since a multipart answer would read the
-	// object from the store once per part.
-	var content io.ReadSeeker
-	var stream *streamWriter
+	// from the store (stream.go), and answers several ranges with a multipart
+	// 206 as a buffered body does (w6/216).
 	maxRanges := 0
 	if ranged {
 		maxRanges = maxEdgeRangeSpecs
 	}
+	edge := edgeRequest(r, body.size(), maxRanges, lastModified)
+	var content io.ReadSeeker
+	var stream *streamWriter
 	if body.Open != nil {
 		stream = h.newStreamWriter(w, r, site, body, requestPath)
 		defer stream.close()
+		stream.ranges, _ = edgeRanges(edge.Header.Get("Range"), body.size())
 		w, content = stream, stream.body
-		maxRanges = min(maxRanges, 1)
 	} else {
 		content = bytes.NewReader(body.Body)
 	}
@@ -690,11 +690,11 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// modtime keeps If-Modified-Since from ever answering 304, and
 	// If-Unmodified-Since 412, as on Render, which sends a Last-Modified in
 	// its own form (setFileHeaders) and still answers 200 (w6/208).
-	http.ServeContent(fw, edgeRequest(r, body.size(), maxRanges, lastModified), servedPath, time.Time{}, content)
+	http.ServeContent(fw, edge, servedPath, time.Time{}, content)
 	// A streamed body is past Go's chunking buffer, so only a buffered one
 	// needs the flush, and a failed stream's error answer keeps its framing.
 	if stream != nil {
-		stream.abortIfShort()
+		stream.finish()
 	} else if fw.unframed {
 		flushUnframed(fw)
 	}
