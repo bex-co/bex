@@ -871,7 +871,8 @@ func TestAgentModelChargeCreditsPayFirst(t *testing.T) {
 // any invoice has billed the meter, the window opens at the Subscription's
 // start.
 func TestAgentModelMeterCredit(t *testing.T) {
-	start, periodEnd := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
+	start, periodEnd := now.Add(-24*time.Hour), now.Add(30*24*time.Hour)
 	grant := func(id string, expires time.Time, voided bool) string {
 		exp, void := "null", "null"
 		if !expires.IsZero() {
@@ -1046,7 +1047,8 @@ func (f *creditRecordingState) RecordAgentModelCredits(_ context.Context, ws str
 // metered balance less grants expiring by the period end), so the mint and the
 // agent environment count it before the first crossing.
 func TestBillingReadRecordsTheAgentModelCredit(t *testing.T) {
-	start, periodEnd := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
+	start, periodEnd := now.Add(-24*time.Hour), now.Add(30*24*time.Hour)
 	var stub *stripeStub
 	c, stub := newStripeTest(t, func(method, path string) (int, string) {
 		switch path {
