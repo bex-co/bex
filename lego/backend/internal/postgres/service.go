@@ -1668,26 +1668,50 @@ func CheckNewDatabase(spec appv1alpha1.DatabaseSpec) error {
 	return CheckDatabaseAdmission(nil, spec)
 }
 
-func validateDatabaseStorageResize(d *appv1alpha1.Database, requested *int32) error {
+// DatabaseStorageBaseline is the size a requested diskSizeGB is judged
+// against: the plan floor in effect after the write, the current requested
+// size, and the operator-allocated high-water, whichever is largest. A plan
+// change that raises the plan's included storage is a plan change, not a
+// caller-requested resize (SetPlan neither gates nor stamps it), so the
+// grow-only floor, the step rule, the 6-hour wait and the increase stamp all
+// measure only what the caller asked beyond the new floor. With the plan
+// unchanged it is exactly DatabaseStorageHighWater.
+func DatabaseStorageBaseline(d *appv1alpha1.Database, planID string) int32 {
+	return tiers.Postgres.EffectiveStorageGB(tiers.Postgres.CanonicalID(planID), d.Spec.StorageGB, d.Status.AllocatedStorageGB)
+}
+
+// patchPlanID is the plan a patch leaves the database on: the patch's plan,
+// or the stored one when the patch names none.
+func patchPlanID(d *appv1alpha1.Database, patch PostgresPatch) string {
+	if patch.Plan != nil {
+		return *patch.Plan
+	}
+	return d.Spec.Plan
+}
+
+func validateDatabaseStorageResize(d *appv1alpha1.Database, planID string, requested *int32) error {
 	if requested == nil {
 		return nil
 	}
-	current := DatabaseStorageHighWater(d)
-	if *requested < current {
-		return fmt.Errorf("%w: Postgres storage is grow-only: requested %d GB is below the allocated %d GB", core.ErrBadRequest, *requested, current)
+	baseline := DatabaseStorageBaseline(d, planID)
+	if *requested < baseline {
+		return fmt.Errorf("%w: Postgres storage is grow-only: requested %d GB is below the allocated %d GB", core.ErrBadRequest, *requested, baseline)
 	}
 	// Only an increase takes the step: an unchanged legacy size still syncs.
-	if *requested > current && *requested%storageStepGB != 0 {
-		return storageStepError(fmt.Sprintf("diskSizeGB must be a multiple of %d GB greater than the current %d GB, got %d", storageStepGB, current, *requested), *requested)
+	if *requested > baseline && *requested%storageStepGB != 0 {
+		return storageStepError(fmt.Sprintf("diskSizeGB must be a multiple of %d GB greater than the current %d GB, got %d", storageStepGB, baseline, *requested), *requested)
 	}
 	return nil
 }
 
 // CheckStorageIncreaseWait refuses an increase within StorageIncreaseWait of
 // the database's last storage increase, manual or autoscaled, naming when the
-// next one is allowed. Anything but an increase passes.
-func CheckStorageIncreaseWait(d *appv1alpha1.Database, requested int32, now time.Time) error {
-	if requested <= DatabaseStorageHighWater(d) {
+// next one is allowed. Anything but an increase passes. planID is the plan in
+// effect after the write, so a combined plan-and-disk update judges only what
+// the caller asked beyond the new floor — exactly what a plan change followed
+// by a resize would judge.
+func CheckStorageIncreaseWait(d *appv1alpha1.Database, planID string, requested int32, now time.Time) error {
+	if requested <= DatabaseStorageBaseline(d, planID) {
 		return nil
 	}
 	last := d.LastStorageIncrease()
@@ -1923,14 +1947,16 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 		return PostgresView{}, err
 	}
 	before := d.Spec
-	highWater := DatabaseStorageHighWater(d)
 	plan := d.Spec.Plan
 	if patch.Plan != nil {
 		plan = tiers.Postgres.CanonicalID(*patch.Plan)
 	}
+	// The stamp measures only what the caller asked beyond the plan floor in
+	// effect after the write, like the wait check below.
+	baseline := DatabaseStorageBaseline(d, plan)
 	view, err := s.patchDatabaseToPlan(ctx, d, plan, func(d *appv1alpha1.Database) {
 		patch.apply(d)
-		if patch.DiskSizeGB != nil && *patch.DiskSizeGB > highWater {
+		if patch.DiskSizeGB != nil && *patch.DiskSizeGB > baseline {
 			StampStorageIncrease(d, s.Now())
 		}
 	}, dryRun)
@@ -2037,7 +2063,7 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 		return err
 	}
 	if patch.DiskSizeGB != nil {
-		if err := CheckStorageIncreaseWait(d, *patch.DiskSizeGB, s.Now()); err != nil {
+		if err := CheckStorageIncreaseWait(d, patchPlanID(d, patch), *patch.DiskSizeGB, s.Now()); err != nil {
 			return err
 		}
 	}

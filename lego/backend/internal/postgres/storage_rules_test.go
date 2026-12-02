@@ -100,7 +100,7 @@ func TestStorageIncreaseRulesMatchAcrossSurfaces(t *testing.T) {
 func TestStorageIncreaseTooSoonNamesTheNextTime(t *testing.T) {
 	db := &appv1alpha1.Database{Spec: appv1alpha1.DatabaseSpec{Plan: "basic-256mb", StorageGB: 10}}
 	db.Annotations = map[string]string{appv1alpha1.AnnotationStorageIncreasedAt: "2026-11-10T08:00:00Z"}
-	err := CheckStorageIncreaseWait(db, 15, storageRulesNow)
+	err := CheckStorageIncreaseWait(db, db.Spec.Plan, 15, storageRulesNow)
 	if err == nil || err.Error() == "" {
 		t.Fatal("an increase 4 hours after the last was accepted")
 	}
@@ -111,7 +111,7 @@ func TestStorageIncreaseTooSoonNamesTheNextTime(t *testing.T) {
 	if coded.Code != "POSTGRES_STORAGE_INCREASE_TOO_SOON" || coded.Params["nextIncreaseAt"] != "2026-11-10T14:00:00Z" {
 		t.Fatalf("refusal = %+v", coded)
 	}
-	if err := CheckStorageIncreaseWait(db, 10, storageRulesNow); err != nil {
+	if err := CheckStorageIncreaseWait(db, db.Spec.Plan, 10, storageRulesNow); err != nil {
 		t.Fatalf("an unchanged size is not an increase: %v", err)
 	}
 }
