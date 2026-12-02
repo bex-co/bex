@@ -17,10 +17,10 @@ import {
   diskSizeError,
 } from "@/features/services/lib/disk";
 import {
-  duplicateNames,
   envValueError,
   isValidEnvKey,
   isValidSecretFileName,
+  repeatedRows,
   secretFilesOverLimit,
   type EnvValueError,
 } from "@/features/services/lib/environment-draft";
@@ -383,12 +383,17 @@ export function nativeCommandsMissing(
   return false;
 }
 
-/** A secret file the server would refuse: a bad name or a repeated one. */
+/**
+ * A secret file the server would refuse: a bad name or a repeated one, or
+ * contents with no name, which the files card says is Required (w4/772).
+ */
 export function secretFilesInvalid(form: NewServiceForm): boolean {
   return (
+    form.secretFiles.some((file) => file.name === "" && file.content !== "") ||
     !submittableSecretFiles(form.secretFiles).every((file) =>
       isValidSecretFileName(file.name),
-    ) || duplicateNames(form.secretFiles.map((file) => file.name)).size > 0
+    ) ||
+    repeatedRows(form.secretFiles, (file) => file.name).size > 0
   );
 }
 
@@ -412,7 +417,10 @@ export function isSubmittable(form: NewServiceForm): boolean {
     !fieldErrors.buildFilter &&
     !fieldErrors.secretFilesLimit &&
     submittableEnvVars(form.envVars).every((row) => isValidEnvKey(row.key)) &&
-    duplicateNames(form.envVars.map((row) => row.key)).size === 0 &&
+    // A value with no key reads Required, as on Render, rather than being
+    // left out of the create (w4/772).
+    !form.envVars.some((row) => row.key === "" && row.value !== "") &&
+    repeatedRows(form.envVars, (row) => row.key).size === 0 &&
     !secretFilesInvalid(form) &&
     // A port the backend would refuse never leaves the browser: the form blocks
     // Submit (w4/m121/t003). Types that bind no port never read the field at

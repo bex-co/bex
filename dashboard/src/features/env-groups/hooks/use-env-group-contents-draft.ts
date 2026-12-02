@@ -5,13 +5,10 @@ import {
   isValidSecretFileName,
 } from "@/features/env-groups/lib/validation";
 import {
-  duplicateNames,
   envValueError,
+  repeatedRows,
 } from "@/features/services/lib/environment-draft";
-import {
-  upsertDotenvEntries,
-  type DotenvEntry,
-} from "@/features/services/lib/dotenv-import";
+import type { DotenvEntry } from "@/features/services/lib/dotenv-import";
 
 interface EnvVarRow {
   id: number;
@@ -85,12 +82,10 @@ export function useEnvGroupContentsDraft({
   const [importOpen, setImportOpen] = useState(false);
   const filledVars = envVars.filter((row) => !blankEnvVar(row));
   const filledFiles = secretFiles.filter((row) => !blankSecretFile(row));
-  const duplicateKeys = duplicateNames(
-    filledVars.map((variable) => variable.key),
-  );
-  const duplicateFiles = duplicateNames(filledFiles.map((file) => file.name));
-  const contentsDistinct =
-    duplicateKeys.size === 0 && duplicateFiles.size === 0;
+  // The rows a name repeats on, after its first (w4/772).
+  const repeatedKeys = repeatedRows(envVars, (variable) => variable.key);
+  const repeatedFiles = repeatedRows(secretFiles, (file) => file.name);
+  const contentsDistinct = repeatedKeys.size === 0 && repeatedFiles.size === 0;
   const contentsValid =
     filledVars.every(
       (variable) =>
@@ -115,27 +110,35 @@ export function useEnvGroupContentsDraft({
     ]);
   }
 
-  // `replacing`: the row a `.env` was pasted into, which its variables take
-  // the place of, as on Render.
-  function importEnvVars(entries: DotenvEntry[], replacing?: number) {
-    setEnvVars((current) =>
-      upsertDotenvEntries(
-        current.filter((row) => row.id !== replacing && !blankEnvVar(row)),
-        entries,
-        (row) => row.key,
-        (row, entry) => ({
-          ...row,
-          value: entry.value,
-          generateValue: false,
-        }),
-        (entry) => ({
-          id: nextRowId.current++,
-          key: entry.key,
-          value: entry.value,
-          generateValue: false,
-        }),
+  // Every variable becomes a row of its own, a key the page already holds
+  // included, as Render's page adds them (w4/772).
+  function envVarRows(entries: readonly DotenvEntry[]): EnvVarRow[] {
+    return entries.map(({ key, value }) => ({
+      id: nextRowId.current++,
+      key,
+      value,
+      generateValue: false,
+    }));
+  }
+
+  // Render's import first drops the rows nothing was typed into (its `Z`).
+  function importEnvVars(entries: DotenvEntry[]) {
+    setEnvVars((current) => [
+      ...current.filter(
+        (row) =>
+          row.key.trim() !== "" || row.value.trim() !== "" || row.generateValue,
       ),
-    );
+      ...envVarRows(entries),
+    ]);
+  }
+
+  // A `.env` pasted into a Key field: its variables take the place of the row
+  // it was pasted into, as on Render.
+  function pasteEnvVars(replacing: number, entries: DotenvEntry[]) {
+    setEnvVars((current) => [
+      ...current.filter((row) => row.id !== replacing),
+      ...envVarRows(entries),
+    ]);
   }
 
   return {
@@ -150,13 +153,14 @@ export function useEnvGroupContentsDraft({
     setInvalid,
     importOpen,
     setImportOpen,
-    duplicateKeys,
-    duplicateFiles,
+    repeatedKeys,
+    repeatedFiles,
     contentsDistinct,
     contentsValid,
     addEnvVar,
     addSecretFile,
     importEnvVars,
+    pasteEnvVars,
     contents: () => ({
       name: name.trim(),
       envVars: filledVars.map((variable) => ({

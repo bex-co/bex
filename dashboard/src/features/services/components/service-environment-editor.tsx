@@ -112,7 +112,6 @@ import {
 } from "@/features/services/lib/env-export";
 import {
   takeDotenvPaste,
-  upsertDotenvEntries,
   type DotenvEntry,
 } from "@/features/services/lib/dotenv-import";
 import {
@@ -627,46 +626,73 @@ export function EnvironmentEditor({
     });
   }
 
-  function importVariables(entries: DotenvEntry[]) {
-    if (createDenied) return;
-    setDraft((current) => {
-      if (!current) return current;
-      return {
-        ...current,
-        envVars: upsertDotenvEntries(
-          current.envVars,
-          entries,
-          (row) => (row.deleted ? null : row.key),
-          (row, entry) => ({
-            ...row,
-            value: entry.value,
-            valueChanged: true,
-            generateValue: false,
-          }),
-          (entry) => ({
-            id: `import-env:${nextID.current++}`,
-            originalKey: null,
-            key: entry.key,
-            value: entry.value,
-            valueChanged: true,
-            deleted: false,
-          }),
-        ),
-      };
-    });
+  // Every entry becomes a row of its own, a key the draft already holds
+  // included, as Render's editor adds them (w4/772); the duplicate rule then
+  // marks each repeat until one is removed.
+  function variableRows(entries: DotenvEntry[]): EnvDraftRow[] {
+    return entries.map((entry) => ({
+      id: `import-env:${nextID.current++}`,
+      originalKey: null,
+      key: entry.key,
+      value: entry.value,
+      valueChanged: true,
+      deleted: false,
+    }));
   }
 
-  // A .env pasted into a row's Key field: its variables take that row's place,
-  // as on Render (w4/m739). The row goes as Delete takes it (a new row at
-  // once, a saved one staged), unless the paste names its key, which then
-  // takes the pasted value.
+  // Render's `ADD_MANY` first drops the new rows nothing was typed into.
+  function importVariables(entries: DotenvEntry[]) {
+    if (createDenied) return;
+    setDraft((current) =>
+      current
+        ? {
+            ...current,
+            envVars: [
+              ...current.envVars.filter((row) => !isBlankNewVariable(row)),
+              ...variableRows(entries),
+            ],
+          }
+        : current,
+    );
+  }
+
+  // A .env pasted into a Key or File name field adds its variables, or files
+  // named by their keys, and then deletes the row pasted into as Delete does
+  // (a new row at once, a saved one staged), as on Render (w4/m739, w4/772).
   function pasteVariables(rowID: string, entries: DotenvEntry[]) {
     if (createDenied) return;
-    const pasted = draft?.envVars.find((row) => row.id === rowID);
-    if (pasted && !entries.some((entry) => entry.key === pasted.key.trim())) {
-      updateRow("envVars", rowID, { deleted: true });
-    }
-    importVariables(entries);
+    setDraft((current) =>
+      current
+        ? {
+            ...current,
+            envVars: [...current.envVars, ...variableRows(entries)],
+          }
+        : current,
+    );
+    updateRow("envVars", rowID, { deleted: true });
+  }
+
+  function pasteFiles(rowID: string, entries: DotenvEntry[]) {
+    if (createDenied) return;
+    setDraft((current) =>
+      current
+        ? {
+            ...current,
+            secretFiles: [
+              ...current.secretFiles,
+              ...entries.map((entry) => ({
+                id: `import-file:${nextID.current++}`,
+                originalName: null,
+                name: entry.key,
+                content: entry.value,
+                contentChanged: true,
+                deleted: false,
+              })),
+            ],
+          }
+        : current,
+    );
+    updateRow("secretFiles", rowID, { deleted: true });
   }
 
   function addSecretFile() {
@@ -1164,6 +1190,7 @@ export function EnvironmentEditor({
                 disabled={createDenied}
                 permissionDescriptionID={writeReasonID}
                 onChange={(update) => updateRow("secretFiles", row.id, update)}
+                onPasteEntries={(entries) => pasteFiles(row.id, entries)}
                 onContent={() => {
                   if (!createDenied) setContentRowID(row.id);
                 }}
@@ -1619,6 +1646,17 @@ function SensitiveViewItem({
   );
 }
 
+// A row Render's Import from .env clears away before it adds (`evcommon-*.js`
+// `S`): never saved, with nothing in its key or its value.
+function isBlankNewVariable(row: EnvDraftRow): boolean {
+  return (
+    isNewDraftRow(row) &&
+    row.key.trim() === "" &&
+    (row.value ?? "").trim() === "" &&
+    !row.generateValue
+  );
+}
+
 /** A row staged for deletion on save, with the Undo affordance that reverts it. */
 function StagedDeleteRow({
   label,
@@ -1829,6 +1867,7 @@ function FileDraftItem({
   disabled,
   permissionDescriptionID,
   onChange,
+  onPasteEntries,
   onContent,
 }: {
   row: SecretFileDraftRow;
@@ -1836,6 +1875,8 @@ function FileDraftItem({
   disabled: boolean;
   permissionDescriptionID?: string;
   onChange: (update: Partial<SecretFileDraftRow>) => void;
+  /** A .env pasted into the File name field, which replaces this row. */
+  onPasteEntries: (entries: DotenvEntry[]) => void;
   onContent: () => void;
 }) {
   const { t } = useTranslations();
@@ -1866,6 +1907,10 @@ function FileDraftItem({
           disabled={disabled}
           aria-describedby={disabled ? permissionDescriptionID : undefined}
           onChange={(event) => onChange({ name: event.target.value })}
+          onPaste={(event) => {
+            const entries = takeDotenvPaste(event);
+            if (entries.length > 0) onPasteEntries(entries);
+          }}
           onBlur={() => setTouched(true)}
           className="min-w-0 font-mono text-sm"
           // File name keeps the generic column name, same decision as Key.

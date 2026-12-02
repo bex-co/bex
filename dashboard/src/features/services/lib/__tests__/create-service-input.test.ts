@@ -272,6 +272,17 @@ describe("isSubmittable duplicates (w21/015)", () => {
     ).toBe(false);
   });
 
+  // w4/772: a value or contents typed under no name read Required on the
+  // card, as Render's form says, instead of being left out of the create.
+  it("refuses a value with no key and contents with no file name", () => {
+    expect(
+      isSubmittable(form({ envVars: [{ key: "", value: "typed" }] })),
+    ).toBe(false);
+    expect(
+      isSubmittable(form({ secretFiles: [{ name: "", content: "typed" }] })),
+    ).toBe(false);
+  });
+
   it("keeps case-different keys and blank placeholders submittable", () => {
     expect(
       isSubmittable(
@@ -1215,16 +1226,13 @@ describe("Disk at create (w4/m652)", () => {
     ["a 256-byte path", `/${"b".repeat(255)}`],
     // 129 characters but 257 UTF-8 bytes: bex-api counts bytes, not characters.
     ["a path over 255 bytes in multibyte", `/${"é".repeat(128)}`],
-  ])(
-    "holds Submit on %s, as bex-api would refuse it",
-    (_name, mountPath) => {
-      const f = form({ disk: { mountPath, sizeGB: 10 } });
-      expect(createFormErrors(f).diskMountPath).toBe(
-        "services.diskMountPathTooLong",
-      );
-      expect(isSubmittable(f)).toBe(false);
-    },
-  );
+  ])("holds Submit on %s, as bex-api would refuse it", (_name, mountPath) => {
+    const f = form({ disk: { mountPath, sizeGB: 10 } });
+    expect(createFormErrors(f).diskMountPath).toBe(
+      "services.diskMountPathTooLong",
+    );
+    expect(isSubmittable(f)).toBe(false);
+  });
 
   it.each([0, 1.5, Number.NaN])(
     "holds Submit on the size %s GB, not a whole number of at least 1",

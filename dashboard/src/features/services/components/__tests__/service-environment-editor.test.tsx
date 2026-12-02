@@ -1035,7 +1035,7 @@ describe("ServiceEnvironmentEditor", () => {
     });
   });
 
-  it("deletes a Blueprint-declared variable and imports over one from .env", async () => {
+  it("deletes a Blueprint-declared variable and replaces one with an imported row", async () => {
     envKeys = [
       { id: "MESSAGE", key: "MESSAGE", managedBy: "blueprint" },
       { id: "KEEPME", key: "KEEPME", managedBy: "blueprint" },
@@ -1057,6 +1057,11 @@ describe("ServiceEnvironmentEditor", () => {
     );
     await user.click(screen.getByRole("button", { name: "Add variables" }));
     expect(screen.getByDisplayValue("imported")).toBeInTheDocument();
+    // The import adds a row beside the declared one (w4/772); deleting the
+    // declared one leaves the import's.
+    await user.click(
+      screen.getAllByRole("button", { name: "Delete MESSAGE" })[0],
+    );
     await user.click(screen.getByRole("button", { name: "Save and deploy" }));
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
@@ -1911,7 +1916,9 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
     );
   });
 
-  it("stages a saved row a paste replaces for removal, and updates a key the paste names", async () => {
+  // w4/772: as on Render, the paste adds a row for every variable, the key
+  // the editor holds included, and marks the repeat until one is removed.
+  it("stages a saved row a paste replaces for removal, and adds a key the editor holds as a repeat", async () => {
     const user = userEvent.setup();
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
@@ -1919,16 +1926,27 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
     await user.click(pathKey);
     await user.paste("PORT=9090\nNEW=x\nOTHER=y");
 
-    // PATH_WIN is staged for removal (with its Undo), PORT takes the pasted
-    // value, and the others are added.
+    // PATH_WIN is staged for removal (with its Undo), and every pasted
+    // variable is added after the saved PORT.
     expect(screen.getByText("Will be removed")).toBeInTheDocument();
-    expect(
-      screen
-        .getAllByRole("textbox", { name: "Key" })
-        .map((key) => (key as HTMLInputElement).value),
-    ).toEqual(["PORT", "NEW", "OTHER"]);
+    const keys = screen.getAllByRole("textbox", { name: "Key" });
+    expect(keys.map((key) => (key as HTMLInputElement).value)).toEqual([
+      "PORT",
+      "PORT",
+      "NEW",
+      "OTHER",
+    ]);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      'Duplicate key "PORT" is not allowed.',
+    );
+    expect(keys[0]).toHaveAttribute("aria-invalid", "false");
+    expect(keys[1]).toHaveAttribute("aria-invalid", "true");
+    const submit = screen.getByRole("button", { name: "Save and deploy" });
+    expect(submit).toBeDisabled();
 
-    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await user.click(screen.getAllByRole("button", { name: "Delete PORT" })[0]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(submit);
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith(
         "web",
@@ -1943,6 +1961,123 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
         },
         "deploy",
       ),
+    );
+  });
+
+  // w4/772: Render's Import from .env drops the new rows nothing was typed
+  // into, then adds every variable as a row of its own, a key the editor
+  // holds and one the file repeats included.
+  it("imports a key the editor holds as a second row, marked until one is removed", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    await user.click(
+      screen.getByRole("button", { name: "More ways to add a variable" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Import from .env" }),
+    );
+    await user.click(screen.getByRole("textbox", { name: "Dotenv contents" }));
+    await user.paste("PORT=9090\nX=1\nX=2");
+    await user.click(screen.getByRole("button", { name: "Add variables" }));
+
+    const keys = screen.getAllByRole("textbox", { name: "Key" });
+    expect(keys.map((key) => (key as HTMLInputElement).value)).toEqual([
+      "PATH_WIN",
+      "PORT",
+      "PORT",
+      "X",
+      "X",
+    ]);
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([
+      'Duplicate key "PORT" is not allowed.',
+      'Duplicate key "X" is not allowed.',
+    ]);
+    expect(
+      keys.map((key) => key.getAttribute("aria-invalid") === "true"),
+    ).toEqual([false, false, true, false, true]);
+    const submit = screen.getByRole("button", { name: "Save and deploy" });
+    expect(submit).toBeDisabled();
+
+    await user.click(screen.getAllByRole("button", { name: "Delete PORT" })[0]);
+    await user.click(screen.getAllByRole("button", { name: "Delete X" })[0]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(submit);
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        "web",
+        {
+          envVars: [
+            { key: "PORT", value: "9090" },
+            { key: "X", value: "2" },
+          ],
+          secretFiles: [],
+        },
+        "deploy",
+      ),
+    );
+  });
+
+  // w4/772: Render's File name field takes a pasted .env as the Key field
+  // does: a file row for every variable, named by its key, in place of the
+  // row pasted into.
+  it("turns a .env pasted into a File name into one secret file per variable", async () => {
+    fileNames = [{ id: "token.txt", name: "token.txt" }];
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Add secret file" }));
+    const names = screen.getAllByRole("textbox", { name: "File name" });
+    await user.click(names[names.length - 1]);
+    await user.paste('cert.pem="line one\nline two"\ntoken.txt=fresh');
+
+    const files = screen.getAllByRole("textbox", { name: "File name" });
+    expect(files.map((name) => (name as HTMLInputElement).value)).toEqual([
+      "token.txt",
+      "cert.pem",
+      "token.txt",
+    ]);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      'Duplicate key "token.txt" is not allowed.',
+    );
+
+    await user.click(
+      screen.getAllByRole("button", {
+        name: "Delete secret file token.txt",
+      })[0],
+    );
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        "web",
+        {
+          envVars: [],
+          secretFiles: [
+            { name: "cert.pem", content: "line one\nline two" },
+            { name: "token.txt", content: "fresh" },
+          ],
+        },
+        "deploy",
+      ),
+    );
+  });
+
+  it("pastes a plain file name as text", async () => {
+    fileNames = [];
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(
+      await screen.findByRole("button", { name: "Add secret file" }),
+    );
+    const name = screen.getByRole("textbox", { name: "File name" });
+    await user.click(name);
+    await user.paste("cert.pem");
+    expect(name).toHaveValue("cert.pem");
+    expect(screen.getAllByRole("textbox", { name: "File name" })).toHaveLength(
+      1,
     );
   });
 
@@ -2031,7 +2166,8 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
     );
   });
 
-  it("names a repeated key on its rows, and Save waits", async () => {
+  // Render marks each repeat, not the row that held the key first (w4/772).
+  it("names a repeated key on the repeat, and Save waits", async () => {
     const user = userEvent.setup();
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
@@ -2042,8 +2178,9 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
     const alerts = await screen.findAllByRole("alert");
     expect(alerts.map((alert) => alert.textContent)).toEqual([
       'Duplicate key "ALPHA" is not allowed.',
-      'Duplicate key "ALPHA" is not allowed.',
     ]);
+    expect(keys[0]).toHaveAttribute("aria-invalid", "false");
+    expect(keys[keys.length - 1]).toHaveAttribute("aria-invalid", "true");
     expect(
       screen.getByRole("button", { name: "Save and deploy" }),
     ).toBeDisabled();
@@ -2061,8 +2198,8 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
     const alerts = await screen.findAllByRole("alert");
     expect(alerts.map((alert) => alert.textContent)).toEqual([
       'Duplicate key "token.txt" is not allowed.',
-      'Duplicate key "token.txt" is not allowed.',
     ]);
+    expect(names[0]).toHaveAttribute("aria-invalid", "false");
 
     await user.clear(added);
     await user.tab();

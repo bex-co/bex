@@ -244,23 +244,29 @@ const FILE_LENS: RowLens<SecretFileDraftRow> = {
 };
 
 /**
- * The trimmed non-empty names that appear on more than one row. The create
- * forms and the Edit editors share this one comparison (w21/015).
+ * The rows whose trimmed, non-empty name an earlier row already holds. These
+ * are the repeats Render's `no-dup-keys` test marks `Duplicate key "<key>" is
+ * not allowed.`, and the first row with the name is left unmarked (w4/772).
+ * The create forms and the Edit editors share this one comparison (w21/015).
  */
-export function duplicateNames(names: readonly string[]): Set<string> {
+export function repeatedRows<R>(
+  rows: readonly R[],
+  nameOf: (row: R) => string,
+): Set<R> {
   const seen = new Set<string>();
-  const duplicates = new Set<string>();
-  for (const raw of names) {
-    const name = raw.trim();
+  const repeats = new Set<R>();
+  for (const row of rows) {
+    const name = nameOf(row).trim();
     if (name === "") continue;
-    if (seen.has(name)) duplicates.add(name);
+    if (seen.has(name)) repeats.add(row);
     else seen.add(name);
   }
-  return duplicates;
+  return repeats;
 }
 
 // Every live row's name is checked, a saved one too, as Render's form checks
-// every row.
+// every row. A row's own name rule comes before its being a repeat, as in
+// Render's form, where each row's errors are listed ahead of the list's.
 function validateRows<
   R extends { id: string; deleted: boolean },
   N extends string,
@@ -272,16 +278,12 @@ function validateRows<
   missingValue: E,
 ): Record<string, N | E | "duplicate"> {
   const errors: Record<string, N | E | "duplicate"> = {};
-  const seen = new Map<string, string>();
-  for (const row of rows.filter((row) => !row.deleted)) {
-    const name = lens.name(row).trim();
-    const problem = nameError(name);
+  const live = rows.filter((row) => !row.deleted);
+  const repeats = repeatedRows(live, lens.name);
+  for (const row of live) {
+    const problem = nameError(lens.name(row).trim());
     if (problem) errors[row.id] = problem;
-    const prior = seen.get(name);
-    if (prior) {
-      errors[prior] = "duplicate";
-      errors[row.id] = "duplicate";
-    } else seen.set(name, row.id);
+    else if (repeats.has(row)) errors[row.id] = "duplicate";
     if (
       lens.original(row) == null &&
       lens.value(row) == null &&

@@ -6,7 +6,7 @@ import { Input } from "@/common/components/ui/input";
 import { CreateField } from "@/common/components/create-form";
 import { Textarea } from "@/common/components/ui/textarea";
 import {
-  duplicateNames,
+  repeatedRows,
   secretFileNameRuleError,
   secretFilesOverLimit,
 } from "@/features/services/lib/environment-draft";
@@ -35,7 +35,7 @@ export function CreateSecretFileEditor({
 }) {
   const { t } = useTranslations();
   const baseId = useId();
-  const duplicates = duplicateNames(rows.map((row) => row.name));
+  const repeats = repeatedRows(rows, (row) => row.name);
   // The Environment editor's quota, checked before Submit (w4/658).
   const overLimit = secretFilesOverLimit(submittableSecretFiles(rows));
   const limitId = `${baseId}-limit`;
@@ -56,10 +56,13 @@ export function CreateSecretFileEditor({
       description={t(SECRET_FILES_DESCRIPTION[access])}
     >
       {rows.map((row, i) => {
+        // A file with contents needs its name, as Render's Secret File
+        // dialog asks for one, so typed contents are never dropped from the
+        // create unsaid (w4/772).
+        const nameRequired = row.name === "" && row.content !== "";
         const nameRule =
           row.name === "" ? null : secretFileNameRuleError(row.name);
-        const duplicate = duplicates.has(row.name.trim());
-        const invalid = nameRule !== null || duplicate;
+        const invalid = nameRequired || nameRule !== null || repeats.has(row);
         return (
           <div key={i} className="space-y-1 rounded-md border p-3">
             <div className="flex items-start gap-2">
@@ -111,11 +114,13 @@ export function CreateSecretFileEditor({
                 role="alert"
                 className="text-xs text-destructive"
               >
-                {nameRule
-                  ? t(SECRET_FILE_NAME_MESSAGES[nameRule])
-                  : t("services.environmentDuplicateKey", {
-                      key: row.name.trim(),
-                    })}
+                {nameRequired
+                  ? t("services.environmentNameRequired")
+                  : nameRule
+                    ? t(SECRET_FILE_NAME_MESSAGES[nameRule])
+                    : t("services.environmentDuplicateKey", {
+                        key: row.name.trim(),
+                      })}
               </p>
             ) : null}
           </div>

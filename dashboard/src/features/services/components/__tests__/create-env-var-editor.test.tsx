@@ -42,7 +42,9 @@ describe("CreateEnvVarEditor as Render's card", () => {
     expect(screen.getAllByRole("textbox", { name: /key/i })).toHaveLength(3);
   });
 
-  it("replaces a filled row a .env is pasted into, keeping the others", async () => {
+  // w4/772: the variables take the pasted row's place and are added after
+  // the others, a key the card holds included, which then reads as a repeat.
+  it("replaces a filled row a .env is pasted into, adding a held key as a repeat", async () => {
     const onRows = vi.fn();
     const user = userEvent.setup();
     render(
@@ -50,6 +52,7 @@ describe("CreateEnvVarEditor as Render's card", () => {
         initial={[
           { key: "KEEP", value: "k" },
           { key: "TYPED", value: "t" },
+          { key: "", value: "" },
         ]}
         onRows={onRows}
       />,
@@ -59,9 +62,73 @@ describe("CreateEnvVarEditor as Render's card", () => {
     await user.paste("KEEP=updated\nNEW=n");
 
     expect(onRows).toHaveBeenLastCalledWith([
+      { key: "KEEP", value: "k" },
+      { key: "", value: "" },
       { key: "KEEP", value: "updated" },
       { key: "NEW", value: "n" },
     ]);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      'Duplicate key "KEEP" is not allowed.',
+    );
+    const after = screen.getAllByRole("textbox", { name: /key/i });
+    expect(after[0]).toHaveAttribute("aria-invalid", "false");
+    expect(after[2]).toHaveAttribute("aria-invalid", "true");
+  });
+
+  // w4/772: Render's import drops the rows nothing was typed into, then adds
+  // every variable, a key the card holds and one the file repeats included.
+  it("imports every variable as a row of its own after dropping the blank rows", async () => {
+    const onRows = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <Harness
+        initial={[
+          { key: "A", value: "1" },
+          { key: "", value: "" },
+          { key: "", value: "kept" },
+        ]}
+        onRows={onRows}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Import from .env" }));
+    await user.click(screen.getByRole("textbox", { name: "Dotenv contents" }));
+    await user.paste("A=2\nB=1\nB=2");
+    await user.click(screen.getByRole("button", { name: "Add variables" }));
+
+    expect(onRows).toHaveBeenLastCalledWith([
+      { key: "A", value: "1" },
+      { key: "", value: "kept" },
+      { key: "A", value: "2" },
+      { key: "B", value: "1" },
+      { key: "B", value: "2" },
+    ]);
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([
+      "Required",
+      'Duplicate key "A" is not allowed.',
+      'Duplicate key "B" is not allowed.',
+    ]);
+  });
+
+  // w4/771 left a value typed under no key out of the create; Render's form
+  // says Required (w4/772).
+  it("says Required for a value with no key, and nothing for a blank row", () => {
+    render(
+      <CreateEnvVarEditor
+        rows={[
+          { key: "", value: "" },
+          { key: "", value: "typed" },
+        ]}
+        onChange={() => {}}
+      />,
+    );
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual(["Required"]);
+    const keys = screen.getAllByRole("textbox", { name: /key/i });
+    expect(keys[0]).toHaveAttribute("aria-invalid", "false");
+    expect(keys[1]).toHaveAttribute("aria-invalid", "true");
   });
 
   it.each([
@@ -86,8 +153,9 @@ describe("CreateEnvVarEditor as Render's card", () => {
   });
 
   // w4/771: a repeated key names itself, in Render's words, a variable's and
-  // a secret file's alike.
-  it("names a repeated key on each of its rows", () => {
+  // a secret file's alike. Render marks each repeat, not the first row with
+  // the name (w4/772).
+  it("names a repeated key on the repeat", () => {
     render(
       <CreateEnvVarEditor
         rows={[
@@ -99,13 +167,13 @@ describe("CreateEnvVarEditor as Render's card", () => {
     );
     expect(
       screen.getAllByRole("alert").map((alert) => alert.textContent),
-    ).toEqual([
-      'Duplicate key "TOKEN" is not allowed.',
-      'Duplicate key "TOKEN" is not allowed.',
-    ]);
+    ).toEqual(['Duplicate key "TOKEN" is not allowed.']);
+    const keys = screen.getAllByRole("textbox", { name: /key/i });
+    expect(keys[0]).toHaveAttribute("aria-invalid", "false");
+    expect(keys[1]).toHaveAttribute("aria-invalid", "true");
   });
 
-  it("names a repeated secret file name on each of its rows", () => {
+  it("names a repeated secret file name on the repeat", () => {
     render(
       <CreateSecretFileEditor
         rows={[
@@ -118,10 +186,26 @@ describe("CreateEnvVarEditor as Render's card", () => {
     );
     expect(
       screen.getAllByRole("alert").map((alert) => alert.textContent),
-    ).toEqual([
-      'Duplicate key "cert.pem" is not allowed.',
-      'Duplicate key "cert.pem" is not allowed.',
-    ]);
+    ).toEqual(['Duplicate key "cert.pem" is not allowed.']);
+    const names = screen.getAllByRole("textbox", { name: /file name/i });
+    expect(names[0]).toHaveAttribute("aria-invalid", "false");
+    expect(names[1]).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("says Required for a secret file's contents with no name", () => {
+    render(
+      <CreateSecretFileEditor
+        rows={[
+          { name: "", content: "" },
+          { name: "", content: "pem" },
+        ]}
+        onChange={() => {}}
+        access="default"
+      />,
+    );
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual(["Required"]);
   });
 
   it("refuses a secret file named 1.txt with Render's message", () => {

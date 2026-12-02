@@ -47,11 +47,12 @@ export function EnvGroupContentsFields({
     setInvalid,
     importOpen,
     setImportOpen,
-    duplicateKeys,
-    duplicateFiles,
+    repeatedKeys,
+    repeatedFiles,
     addEnvVar,
     addSecretFile,
     importEnvVars,
+    pasteEnvVars,
   } = draft;
   return (
     <>
@@ -104,10 +105,10 @@ export function EnvGroupContentsFields({
               ? blankEnvVar(variable)
                 ? null
                 : t("services.environmentNameRequired")
-              : duplicateKeys.has(key)
-                ? t("services.environmentDuplicateKey", { key })
-                : keyRule
-                  ? t(ENV_KEY_MESSAGES[keyRule])
+              : keyRule
+                ? t(ENV_KEY_MESSAGES[keyRule])
+                : repeatedKeys.has(variable)
+                  ? t("services.environmentDuplicateKey", { key })
                   : null;
           const valueRule =
             key === "" || variable.generateValue
@@ -141,7 +142,7 @@ export function EnvGroupContentsFields({
                   onPaste={(event) => {
                     const entries = takeDotenvPaste(event);
                     if (entries.length > 0) {
-                      importEnvVars(entries, variable.id);
+                      pasteEnvVars(variable.id, entries);
                       setInvalid(false);
                     }
                   }}
@@ -265,10 +266,10 @@ export function EnvGroupContentsFields({
               ? blankSecretFile(file)
                 ? null
                 : t("services.environmentNameRequired")
-              : duplicateFiles.has(fileName)
-                ? t("services.environmentDuplicateKey", { key: fileName })
-                : nameRule
-                  ? t(SECRET_FILE_NAME_MESSAGES[nameRule])
+              : nameRule
+                ? t(SECRET_FILE_NAME_MESSAGES[nameRule])
+                : repeatedFiles.has(file)
+                  ? t("services.environmentDuplicateKey", { key: fileName })
                   : null;
           const nameErrorId = `env-group-file-name-${file.id}-error`;
           return (

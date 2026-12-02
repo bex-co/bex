@@ -8,12 +8,11 @@ import { CreateSection } from "@/common/components/create-form";
 import { EnvImportDialog } from "@/features/services/components/env-import-dialog";
 import {
   takeDotenvPaste,
-  upsertDotenvEntries,
   type DotenvEntry,
 } from "@/features/services/lib/dotenv-import";
 import {
-  duplicateNames,
   envKeyRuleError,
+  repeatedRows,
   envValueError,
 } from "@/features/services/lib/environment-draft";
 import {
@@ -30,8 +29,9 @@ const EMPTY_ROW: EnvVarEntry = { key: "", value: "" };
  * Inline key-value editor for create-time env vars (Render parity, w5/m19):
  * Render's Environment Variables card, which opens on one empty KEY / VALUE
  * row and adds rows or a pasted `.env` below it. The empty row is drawn, not
- * stored, so an untouched card submits nothing. A `.env` pasted into a Key
- * field becomes its variables' rows in place of that row, as on Render.
+ * stored, so an untouched card submits nothing. Import from .env and a `.env`
+ * pasted into a Key field add a row for every variable, a key the card
+ * already holds included, as on Render (w4/772).
  */
 export function CreateEnvVarEditor({
   rows,
@@ -45,7 +45,7 @@ export function CreateEnvVarEditor({
   const baseId = useId();
   const [importOpen, setImportOpen] = useState(false);
   const shown = rows.length > 0 ? rows : [EMPTY_ROW];
-  const duplicates = duplicateNames(rows.map((row) => row.key));
+  const repeats = repeatedRows(rows, (row) => row.key);
 
   function addRow() {
     onChange([...shown, { key: "", value: "" }]);
@@ -55,16 +55,17 @@ export function CreateEnvVarEditor({
     onChange(updateRow(shown, i, patch));
   }
 
-  function importEntries(entries: DotenvEntry[], source = rows) {
-    onChange(
-      upsertDotenvEntries(
-        source.filter((row) => row.key !== "" || row.value !== ""),
-        entries,
-        (row) => row.key,
-        (row, entry) => ({ ...row, value: entry.value }),
-        (entry) => ({ key: entry.key, value: entry.value }),
-      ),
-    );
+  // Render's import first drops the rows nothing was typed into (its `Z`); a
+  // paste only takes the place of the row it was pasted into.
+  function importEntries(entries: DotenvEntry[]) {
+    onChange([
+      ...rows.filter((row) => row.key.trim() !== "" || row.value.trim() !== ""),
+      ...entries,
+    ]);
+  }
+
+  function pasteEntries(i: number, entries: DotenvEntry[]) {
+    onChange([...removeRow(shown, i), ...entries]);
   }
 
   return (
@@ -85,9 +86,13 @@ export function CreateEnvVarEditor({
         <span className="hidden @2xl:block" />
         <span className="hidden @2xl:block" />
         {shown.map((row, i) => {
+          // Render's create form asks for a key once its row has a value
+          // (its `key-required` test), so a typed value is never dropped
+          // from the create unsaid (w4/772).
+          const keyRequired = row.key === "" && row.value !== "";
           const keyRule = row.key === "" ? null : envKeyRuleError(row.key);
-          const keyDuplicate = duplicates.has(row.key.trim());
-          const keyInvalid = keyRule !== null || keyDuplicate;
+          const keyInvalid =
+            keyRequired || keyRule !== null || repeats.has(row);
           // The value rules (only whitespace, a NUL, an entry over the process
           // limit, a bad PORT) mark the value, as in the Edit editor (w21/050).
           const valueRule =
@@ -103,9 +108,7 @@ export function CreateEnvVarEditor({
                   onChange={(e) => patchRow(i, { key: e.target.value })}
                   onPaste={(event) => {
                     const entries = takeDotenvPaste(event);
-                    if (entries.length > 0) {
-                      importEntries(entries, removeRow(shown, i));
-                    }
+                    if (entries.length > 0) pasteEntries(i, entries);
                   }}
                   placeholder={t("services.createFieldEnvVarsKeyPlaceholder")}
                   // Named by row so three rows don't read alike (w4/544).
@@ -172,11 +175,13 @@ export function CreateEnvVarEditor({
                   role="alert"
                   className="text-xs text-destructive @2xl:col-span-4"
                 >
-                  {keyRule
-                    ? t(ENV_KEY_MESSAGES[keyRule])
-                    : t("services.environmentDuplicateKey", {
-                        key: row.key.trim(),
-                      })}
+                  {keyRequired
+                    ? t("services.environmentNameRequired")
+                    : keyRule
+                      ? t(ENV_KEY_MESSAGES[keyRule])
+                      : t("services.environmentDuplicateKey", {
+                          key: row.key.trim(),
+                        })}
                 </p>
               )}
             </div>

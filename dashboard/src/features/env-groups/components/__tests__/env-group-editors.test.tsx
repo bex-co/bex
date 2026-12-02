@@ -174,6 +174,53 @@ describe("EnvGroupEditors — role-gated writes", () => {
     await user.paste("first\nsecond\nthird");
     expect((value as HTMLTextAreaElement).value).toBe("first\nsecond\nthird");
   });
+
+  // w4/772: the group editor adds an imported or pasted key it holds as a row
+  // of its own, as Render's does, and marks the repeat until one is removed.
+  it("imports a key the group holds as a second row, marked on the repeat", async () => {
+    const user = userEvent.setup();
+    renderEditors();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(
+      screen.getByRole("button", { name: "More ways to add a variable" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Import from .env" }),
+    );
+    await user.click(screen.getByRole("textbox", { name: "Dotenv contents" }));
+    await user.paste("FOO=2");
+    await user.click(screen.getByRole("button", { name: "Add variables" }));
+
+    const keys = screen.getAllByRole("textbox", { name: "Key" });
+    expect(keys.map((key) => (key as HTMLInputElement).value)).toEqual([
+      "FOO",
+      "FOO",
+    ]);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      'Duplicate key "FOO" is not allowed.',
+    );
+    expect(keys[0]).toHaveAttribute("aria-invalid", "false");
+    expect(keys[1]).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: /^Save/ })).toBeDisabled();
+
+    await user.click(screen.getAllByRole("button", { name: "Delete FOO" })[0]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Save/ })).toBeEnabled();
+  });
+
+  it("turns a .env pasted into a File name into one secret file per variable", async () => {
+    const user = userEvent.setup();
+    renderEditors();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Add secret file" }));
+    await user.click(screen.getByRole("textbox", { name: "File name" }));
+    await user.paste("a.txt=1\nb.txt=2");
+    expect(
+      screen
+        .getAllByRole("textbox", { name: "File name" })
+        .map((name) => (name as HTMLInputElement).value),
+    ).toEqual(["a.txt", "b.txt"]);
+  });
 });
 
 // w4/139's pass-5 retest reproduced the same coupled rows on an environment

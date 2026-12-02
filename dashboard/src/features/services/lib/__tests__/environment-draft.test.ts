@@ -330,15 +330,34 @@ describe("environment draft", () => {
     });
   });
 
-  it("blocks invalid and duplicate names", () => {
-    const draft = createEnvironmentDraft(["ONE", "TWO"], []);
+  // w4/772: Render's no-dup-keys test marks each repeat, never the first row
+  // with the name, and a deleted row repeats nothing.
+  it("blocks a repeated name on the repeats only", () => {
+    const draft = createEnvironmentDraft(["ONE", "TWO", "THREE"], ["a.txt"]);
     draft.envVars[0].key = "DUP";
-    draft.envVars[1].key = "DUP";
+    draft.envVars[1].key = " DUP ";
+    draft.envVars[2].key = "DUP";
+    draft.secretFiles.push({
+      id: "new-file:1",
+      originalName: null,
+      name: "a.txt",
+      content: "x",
+      contentChanged: true,
+      deleted: false,
+    });
     const validation = validateEnvironmentDraft(draft);
     expect(isDraftValid(validation)).toBe(false);
     expect(validation.env).toEqual({
-      "env:ONE": "duplicate",
       "env:TWO": "duplicate",
+      "env:THREE": "duplicate",
+    });
+    expect(validation.files).toEqual({ "new-file:1": "duplicate" });
+
+    draft.envVars[0].deleted = true;
+    draft.secretFiles[0].deleted = true;
+    expect(validateEnvironmentDraft(draft)).toEqual({
+      env: { "env:THREE": "duplicate" },
+      files: {},
     });
   });
 
@@ -749,8 +768,20 @@ describe("environment value rules (w21/047)", () => {
     addVar(dup, "PORT", "abc");
     dup.envVars.push({ ...dup.envVars[0], id: "new:PORT-2" });
     const env = validateEnvironmentDraft(dup).env;
-    expect(env["new:PORT"]).toBe("duplicate");
+    expect(env["new:PORT"]).toBe("portInvalid");
     expect(env["new:PORT-2"]).toBe("duplicate");
+  });
+
+  // Render lists each row's own errors ahead of its list's, so a repeated key
+  // that breaks the key rule reads the rule (w4/772).
+  it("gives a repeat that breaks the key rule the rule, not the duplicate", () => {
+    const draft = createEnvironmentDraft([], []);
+    addVar(draft, "1FOO", "a");
+    draft.envVars.push({ ...draft.envVars[0], id: "new:1FOO-2" });
+    expect(validateEnvironmentDraft(draft).env).toEqual({
+      "new:1FOO": "invalid",
+      "new:1FOO-2": "invalid",
+    });
   });
 
   it("holds Save for a marked value", () => {

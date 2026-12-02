@@ -15,10 +15,10 @@ import {
   submittableSecretFiles,
 } from "@/features/services/lib/create-service-input";
 import {
-  duplicateNames,
   envValueError,
   isValidEnvKey,
   isValidSecretFileName,
+  repeatedRows,
   secretFilesOverLimit,
 } from "@/features/services/lib/environment-draft";
 import type {
@@ -147,18 +147,18 @@ export function getCreateBuildSourceFieldErrors(
     ...form.buildFilterPaths,
     ...form.buildFilterIgnored,
   ].some((p) => p.trim() !== "" && buildFilterPatternError(p) !== null);
-  const envDupes = duplicateNames(form.envVars.map((r) => r.key));
+  const envRepeats = repeatedRows(form.envVars, (r) => r.key);
   const envVarsInvalid = form.envVars.some((r) => {
     if (r.key === "" && r.value === "") return false;
     if (r.key === "" || !isValidEnvKey(r.key)) return true;
-    if (envDupes.has(r.key.trim())) return true;
+    if (envRepeats.has(r)) return true;
     return envValueError(r.key, r.value) !== null;
   });
-  const fileDupes = duplicateNames(form.secretFiles.map((r) => r.name));
+  const fileRepeats = repeatedRows(form.secretFiles, (r) => r.name);
   const secretFilesInvalid = form.secretFiles.some((r) => {
     if (r.name === "" && r.content === "") return false;
     if (r.name === "" || !isValidSecretFileName(r.name)) return true;
-    return fileDupes.has(r.name.trim());
+    return fileRepeats.has(r);
   });
   const secretFilesLimit = secretFilesOverLimit(
     submittableSecretFiles(form.secretFiles),

@@ -299,7 +299,8 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     expect(createGroup).not.toHaveBeenCalled();
   });
 
-  it("names a repeated key on each of its rows", async () => {
+  // Render marks each repeat, not the row that held the key first (w4/772).
+  it("names a repeated key on the repeat", async () => {
     const user = userEvent.setup();
     render(<NewEnvGroupPage />);
     await user.type(screen.getByLabelText("Group name"), "shared");
@@ -313,12 +314,76 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     );
     expect(
       screen.getAllByRole("alert").map((alert) => alert.textContent),
-    ).toEqual([
-      'Duplicate key "TOKEN" is not allowed.',
-      'Duplicate key "TOKEN" is not allowed.',
-    ]);
+    ).toEqual(['Duplicate key "TOKEN" is not allowed.']);
+    expect(
+      screen.getByRole("textbox", { name: "Variable 1 key" }),
+    ).toHaveAttribute("aria-invalid", "false");
+    expect(
+      screen.getByRole("textbox", { name: "Variable 2 key" }),
+    ).toHaveAttribute("aria-invalid", "true");
     await user.click(submit());
     expect(createGroup).not.toHaveBeenCalled();
+  });
+
+  // w4/772: Render's page adds every imported or pasted variable as a row of
+  // its own, a key the page holds included, and the repeat blocks the create
+  // until one is removed.
+  it("imports a key the page holds as a second row, marked until one is removed", async () => {
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    await user.type(screen.getByLabelText("Group name"), "shared");
+    await user.type(screen.getByRole("textbox", { name: /key/i }), "A");
+    await user.type(
+      screen.getByLabelText(/value/i, { selector: "textarea" }),
+      "1",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Add Environment Variable" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Import from .env" }));
+    await user.click(screen.getByRole("textbox", { name: "Dotenv contents" }));
+    await user.paste("A=2");
+    await user.click(screen.getByRole("button", { name: "Add variables" }));
+
+    // The blank row the import found is gone, and A is there twice.
+    expect(
+      screen
+        .getAllByRole("textbox", { name: /key/i })
+        .map((key) => (key as HTMLInputElement).value),
+    ).toEqual(["A", "A"]);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      'Duplicate key "A" is not allowed.',
+    );
+    await user.click(submit());
+    expect(createGroup).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Remove variable 1" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(submit());
+    expect(createGroup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        envVars: [{ key: "A", value: "2", generateValue: undefined }],
+      }),
+    );
+  });
+
+  it("adds a pasted key the page holds as a repeat", async () => {
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    await user.type(screen.getByRole("textbox", { name: /key/i }), "A");
+    await user.click(
+      screen.getByRole("button", { name: "Add Environment Variable" }),
+    );
+    await user.click(screen.getByRole("textbox", { name: "Variable 2 key" }));
+    await user.paste("A=2\nB=3");
+    expect(
+      screen
+        .getAllByRole("textbox", { name: /key/i })
+        .map((key) => (key as HTMLInputElement).value),
+    ).toEqual(["A", "A", "B"]);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      'Duplicate key "A" is not allowed.',
+    );
   });
 
   it("gives a secret file name the same two messages", async () => {
@@ -343,9 +408,9 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     );
     expect(
       screen.getAllByRole("alert").map((alert) => alert.textContent),
-    ).toEqual([
-      'Duplicate key "cert.pem" is not allowed.',
-      'Duplicate key "cert.pem" is not allowed.',
-    ]);
+    ).toEqual(['Duplicate key "cert.pem" is not allowed.']);
+    expect(
+      screen.getByRole("textbox", { name: "File name for secret file 2" }),
+    ).toHaveAttribute("aria-invalid", "true");
   });
 });
