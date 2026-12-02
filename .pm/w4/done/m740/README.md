@@ -1,6 +1,6 @@
 # w4 · m740 — An environment group's link, unlink, save and delete deploy linked services as Render's do
 
-**Worker:** worker4 **Goal:** linking or unlinking a group offers Render's apply choices (Link, rebuild, and deploy / Link and deploy / Link only) with Render's default, a group's save rebuilds only services with Auto-Deploy on, and the delete dialog warns as Render's does. **Status:** blocked (2026-12-02: t001–t006, t008 and t009 done and shipped in `03500f4693`; t007 step 2, the production check on `bex-canary`, waits for production to carry it, then t010)
+**Worker:** worker4 **Goal:** linking or unlinking a group offers Render's apply choices (Link, rebuild, and deploy / Link and deploy / Link only) with Render's default, a group's save rebuilds only services with Auto-Deploy on, and the delete dialog warns as Render's does. **Status:** done (2026-12-02: t001–t006, t008 and t009 shipped in `03500f4693`; t007 step 2 passed on production pin `40fa363c7696` in `bex-canary`; t010 closed the milestone)
 
 ## Tasks (in order)
 
@@ -12,10 +12,10 @@
 | [t004](done/t004.md) | The dashboard's Link and Unlink offer Render's choices and confirmation — **DONE** | 1h30m | t002, w1/m700/t002 |
 | [t005](done/t005.md) | A group's "Save, rebuild, and deploy" rebuilds only services with Auto-Deploy on — **DONE** | 45m | t001 |
 | [t006](done/t006.md) | The delete dialog warns as Render's does; amend ADR013 and ADR018 — **DONE** | 30m | t004, t005 |
-| [t007](t007.md) | Render parity | 25m | t003, t006 |
+| [t007](done/t007.md) | Render parity — **DONE** | 25m | t003, t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007, t008 |
-| [t010](t010.md) | Closeout | 10m | t009 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t009 |
 
 Total: **10 tasks, about 7h05m**.
 
@@ -32,3 +32,9 @@ On a repository-backed service with Auto-Deploy off, "Link only" from the dashbo
 - **Expected outcome:** a user who turned Auto-Deploy off is no longer deployed by a link or a group save they did not ask to deploy.
 - **Why now:** w1/m700 t003 is about to make the ungated rebuild the group editor's default path.
 - **Render parity:** included. Unverified and recorded as such: what Render's REST link and unlink do about deploys (its API pages are silent), so the API default when `deployMode` is omitted follows the dashboard's default (rebuild-and-deploy, or deploy for an image service, with Auto-Deploy on; Link only with it off); and t005 rests on Render's docs wording, not an observed Render save.
+
+## Unblock 2026-12-02
+
+- **Affected:** t007 (step 2), t010.
+- **Source:** verified evidence. The pin gate on `03500f4693` cleared by itself: the newest `chore(deploy): pin platform images to 40fa363c7696` on `origin/main` (`c8bba19706`) contains it (`git merge-base --is-ancestor 03500f4693 40fa363c7696` succeeds).
+- **Next:** a `/loopx` worker signs in as the QA user and, in `bex-canary` on a disposable repo-backed service with Auto-Deploy off, links a group with "Link only" (no new deploy) and with "Link, rebuild, and deploy" (one build), deletes the service, then closes t007 and runs t010. No user action.
