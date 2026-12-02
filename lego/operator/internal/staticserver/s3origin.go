@@ -118,7 +118,7 @@ func (o *S3Origin) Get(ctx context.Context, key string) (Object, error) {
 		}
 		_ = out.Body.Close()
 		storeTag := aws.ToString(out.ETag)
-		return Object{ContentType: ct, Size: size, StoreETag: storeTag, Open: o.opener(key, storeTag)}, nil
+		return Object{ContentType: ct, Size: size, StoreETag: storeTag, LastModified: aws.ToTime(out.LastModified), Open: o.opener(key, storeTag)}, nil
 	}
 	body, err := drain(out.Body)
 	if err != nil {
@@ -127,7 +127,7 @@ func (o *S3Origin) Get(ctx context.Context, key string) (Object, error) {
 	if identity {
 		ct = declareUTF8Text(ct, body)
 	}
-	return Object{Body: body, ContentType: ct}, nil
+	return Object{Body: body, ContentType: ct, LastModified: aws.ToTime(out.LastModified)}, nil
 }
 
 // utf8PrefixBytes is how much of a streamed object's text is read to judge

@@ -26,13 +26,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const bigObjectPath = "/bex-static/site/rev-1/big.txt"
 
 // fakeS3Object serves one object of size bytes (byte i is 'a'+i%26) at
-// bigObjectPath with tag as its ETag, honoring a single closed Range and
-// If-Match as S3 does. It records each GET's Range and If-Match.
+// bigObjectPath with tag as its ETag and lastModified as its Last-Modified,
+// honoring a single closed Range and If-Match as S3 does. It records each
+// GET's Range and If-Match.
 type fakeS3Object struct {
 	size        int64
 	tag         string
@@ -40,6 +42,8 @@ type fakeS3Object struct {
 	// ignoreRange answers a ranged GET with the whole object, as a store
 	// without range support would.
 	ignoreRange bool
+	// lastModified, when set, is sent as the object's Last-Modified.
+	lastModified time.Time
 
 	mu   sync.Mutex
 	gets []string
@@ -72,6 +76,9 @@ func (f *fakeS3Object) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Etag", f.tag)
 	w.Header().Set("Content-Type", f.contentType)
+	if !f.lastModified.IsZero() {
+		w.Header().Set("Last-Modified", f.lastModified.UTC().Format(http.TimeFormat))
+	}
 	start, end := int64(0), f.size-1
 	status := http.StatusOK
 	if rng != "" && !f.ignoreRange {

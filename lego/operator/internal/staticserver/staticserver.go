@@ -120,6 +120,11 @@ type Object struct {
 	// StoreETag is the store's entity tag of a streamed object, from which
 	// its served ETag is derived (streamETag); empty when the store sent none.
 	StoreETag string
+	// LastModified is the store's upload time of the object, sent as its
+	// Last-Modified (setFileHeaders). A deploy writes every file under a new
+	// revision prefix, so it is the file's own upload time in that deploy, as
+	// on Render (w6/208). Zero when the store sent none.
+	LastModified time.Time
 	// etag is the strong validator over Body, set by Handler.get when the
 	// object is fetched (w4/341); a cached object is hashed once for all its
 	// revalidations.
@@ -514,7 +519,7 @@ func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Sit
 		defer h.liveBodies.Release(lease)
 	}
 	hdr := w.Header()
-	setFileHeaders(hdr, site, requestPath, contentType("/404.html", obj.ContentType), obj.etag)
+	setFileHeaders(hdr, site, requestPath, contentType("/404.html", obj.ContentType), obj)
 	// Render sends the page br to a br client but identity to a gzip one
 	// (captured 2026-11-20, w8/359).
 	body, _, release := h.encodeBody(r, hdr, site, "/404.html", obj.Body, false)
@@ -557,20 +562,29 @@ func serveBareNotFound(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// setFileHeaders gives a published file's response its headers: its type,
-// the default cache policy, nosniff (w8/194) and its generated ETag, then the
-// site's rules matching the request path, which win over each (last write for
-// a key), so a saved ETag rule replaces the generated one (w4/272). The
-// platform host then gets Render's HSTS default over any HSTS rule, and a
-// custom domain keeps only the site's rule (w6/206). Vary: Accept-Encoding is
-// merged in last: Render sends it on every file it serves, images included
-// (captured 2026-11-20, w8/359).
-func setFileHeaders(hdr http.Header, site Site, requestPath, servedType, etag string) {
+// lastModifiedLayout is Render's Last-Modified form: RFC 9110's IMF-fixdate
+// with a literal UTC where the RFC writes GMT, the same instant (captured
+// 2026-12-01 on six sites, w6/208).
+const lastModifiedLayout = "Mon, 02 Jan 2006 15:04:05 UTC"
+
+// setFileHeaders gives a published file obj's response its headers: its type,
+// the default cache policy, nosniff (w8/194), its generated ETag and its
+// upload time as Last-Modified (w6/208), then the site's rules matching the
+// request path, which win over each (last write for a key), so a saved ETag
+// rule replaces the generated one (w4/272). The platform host then gets
+// Render's HSTS default over any HSTS rule, and a custom domain keeps only the
+// site's rule (w6/206). Vary: Accept-Encoding is merged in last: Render sends
+// it on every file it serves, images included (captured 2026-11-20, w8/359).
+func setFileHeaders(hdr http.Header, site Site, requestPath, servedType string, obj Object) {
 	hdr.Set("Content-Type", servedType)
 	hdr.Set("Cache-Control", defaultCacheControl)
 	hdr.Set("X-Content-Type-Options", "nosniff")
+	etag := obj.etag
 	if etag != "" {
 		hdr.Set("Etag", etag)
+	}
+	if !obj.LastModified.IsZero() {
+		hdr.Set("Last-Modified", obj.LastModified.UTC().Format(lastModifiedLayout))
 	}
 	applyHeaders(hdr, site.Headers, requestPath)
 	if site.PlatformHost {
@@ -625,37 +639,47 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 
 	hdr := w.Header()
 	servedType := contentType(servedPath, obj.ContentType)
-	setFileHeaders(hdr, site, requestPath, servedType, obj.etag)
+	setFileHeaders(hdr, site, requestPath, servedType, obj)
 	hdr.Set(edgecache.StatusHeader, fileCacheStatus(obj.cached, hdr))
 
 	// Automatic Brotli and gzip (w8/m79, w8/m132, w8/359). The representation
 	// and its tag (w8/361) are chosen before ServeContent, so its
 	// preconditions and byte ranges apply to the bytes actually sent.
-	tag := hdr.Get("Etag")
+	tag, lastModified := hdr.Get("Etag"), hdr.Get("Last-Modified")
 	body, ranged, release := h.encodeBody(r, hdr, site, servedPath, obj.Body, true)
 	defer release()
-	w = &fileResponseWriter{ResponseWriter: w, size: int64(len(body)), notModifiedETag: tag, ranged: ranged}
+	w = &fileResponseWriter{ResponseWriter: w, size: int64(len(body)), notModifiedETag: tag, lastModified: lastModified, ranged: ranged}
 
 	// ServeContent answers a matching If-None-Match with a bodyless 304 (RFC
 	// 9110 §13) and serves byte ranges; HEAD gets headers only. The zero
-	// modtime keeps it from inventing a Last-Modified validator (w4/272).
-	http.ServeContent(w, edgeRequest(r, ranged), servedPath, time.Time{}, bytes.NewReader(body))
+	// modtime keeps If-Modified-Since from ever answering 304, and
+	// If-Unmodified-Since 412, as on Render, which sends a Last-Modified in
+	// its own form (setFileHeaders) and still answers 200 (w6/208).
+	http.ServeContent(w, edgeRequest(r, ranged, lastModified), servedPath, time.Time{}, bytes.NewReader(body))
 }
 
-// edgeRequest is r without the request headers Render's static-site edge
-// ignores (captured 2026-11-21 on seven sites, w8/362): If-Match on every
-// file, so a stale tag still gets 200 and the file, and Range on a body no
-// Range addresses (ranged false), so a range gets 200 and the whole body; an
-// If-Range then has nothing to apply to. It copies r only when it drops one.
-func edgeRequest(r *http.Request, ranged bool) *http.Request {
+// edgeRequest is r as Render's static-site edge reads it. It drops the
+// request headers that edge ignores (captured 2026-11-21 on seven sites,
+// w8/362): If-Match on every file, so a stale tag still gets 200 and the file,
+// and Range on a body no Range addresses (ranged false), so a range gets 200
+// and the whole body; an If-Range then has nothing to apply to. It also drops
+// an If-Range that is exactly the response's lastModified, which that edge
+// takes as a match and answers with the range, where any other date gets the
+// whole body (captured 2026-12-02, w6/208): ServeContent's zero modtime reads
+// every date as a mismatch. It copies r only when it drops one.
+func edgeRequest(r *http.Request, ranged bool, lastModified string) *http.Request {
 	_, ifMatch := r.Header["If-Match"]
 	_, rangeReq := r.Header["Range"]
-	if !ifMatch && (ranged || !rangeReq) {
+	ifRangeDate := lastModified != "" && r.Header.Get("If-Range") == lastModified
+	if !ifMatch && !ifRangeDate && (ranged || !rangeReq) {
 		return r
 	}
 	r = r.WithContext(r.Context())
 	r.Header = r.Header.Clone()
 	r.Header.Del("If-Match")
+	if ifRangeDate {
+		r.Header.Del("If-Range")
+	}
 	if !ranged {
 		r.Header.Del("Range")
 	}

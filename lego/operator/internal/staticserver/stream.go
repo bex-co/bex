@@ -32,8 +32,8 @@ import (
 // Objects larger than maxOriginObjectBytes (w6/m737, ADR029 § Files above the
 // in-memory bound). Render documents no per-file limit for a static site, so
 // such an object is served like any other file: its type, the cache policy,
-// the security defaults, the site's header rules, its ETag, HEAD, a byte range
-// and If-None-Match. It is never held in memory (codex-security #10): the
+// the security defaults, the site's header rules, its ETag and Last-Modified,
+// HEAD, a byte range and If-None-Match. It is never held in memory (codex-security #10): the
 // origin returns its metadata, which the cache keeps, and each response copies
 // the bytes it sends from the store through one fixed-size buffer. A range
 // reads only its own bytes from the store.
@@ -67,20 +67,21 @@ var (
 // the object from the store once per part.
 func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, site Site, obj Object, servedPath, requestPath string) {
 	hdr := w.Header()
-	setFileHeaders(hdr, site, requestPath, contentType(servedPath, obj.ContentType), obj.etag)
+	setFileHeaders(hdr, site, requestPath, contentType(servedPath, obj.ContentType), obj)
 	hdr.Set(edgecache.StatusHeader, fileCacheStatus(obj.cached, hdr))
 	s := h.newStreamWriter(w, r, site, obj, requestPath)
 	defer s.close()
 	singleRange := !strings.Contains(r.Header.Get("Range"), ",")
-	fw := &fileResponseWriter{ResponseWriter: s, size: obj.Size, notModifiedETag: hdr.Get("Etag"), ranged: true}
-	http.ServeContent(fw, edgeRequest(r, singleRange), servedPath, time.Time{}, s.body)
+	lastModified := hdr.Get("Last-Modified")
+	fw := &fileResponseWriter{ResponseWriter: s, size: obj.Size, notModifiedETag: hdr.Get("Etag"), lastModified: lastModified, ranged: true}
+	http.ServeContent(fw, edgeRequest(r, singleRange, lastModified), servedPath, time.Time{}, s.body)
 }
 
 // streamNotFoundPage is serveNotFound for a 404.html above
 // maxOriginObjectBytes: the page's headers and its whole identity body.
 func (h *Handler) streamNotFoundPage(w http.ResponseWriter, r *http.Request, site Site, obj Object, requestPath string) {
 	hdr := w.Header()
-	setFileHeaders(hdr, site, requestPath, contentType("/404.html", obj.ContentType), obj.etag)
+	setFileHeaders(hdr, site, requestPath, contentType("/404.html", obj.ContentType), obj)
 	hdr.Set("Content-Length", strconv.FormatInt(obj.Size, 10))
 	s := h.newStreamWriter(w, r, site, obj, requestPath)
 	defer s.close()

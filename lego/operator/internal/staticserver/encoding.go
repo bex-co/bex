@@ -410,7 +410,9 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 //     dropped (304 and 416 already strip it).
 //   - A 304 carries notModifiedETag, the tag before encodeBody weakened it,
 //     whatever the coding: Render's edge answers every revalidation with the
-//     strong tag (captured 2026-11-21, w8/361).
+//     strong tag (captured 2026-11-21, w8/361). It keeps lastModified too,
+//     which ServeContent drops beside an ETag: Render's 304 carries the
+//     file's Last-Modified (captured 2026-12-02 on four sites, w6/208).
 //   - Accept-Ranges, which ServeContent sets on every 200 and 206, goes only
 //     on a 200 whose body a Range addresses (ranged), as on Render's edge:
 //     none on the other 200s (w8/362) and none on a 206 (captured 2026-11-21
@@ -419,6 +421,7 @@ type fileResponseWriter struct {
 	http.ResponseWriter
 	size            int64
 	notModifiedETag string
+	lastModified    string
 	ranged          bool
 }
 
@@ -435,6 +438,9 @@ func (w *fileResponseWriter) WriteHeader(code int) {
 	case http.StatusNotModified:
 		if w.notModifiedETag != "" {
 			hdr.Set("Etag", w.notModifiedETag)
+		}
+		if w.lastModified != "" {
+			hdr.Set("Last-Modified", w.lastModified)
 		}
 		fallthrough
 	default:
