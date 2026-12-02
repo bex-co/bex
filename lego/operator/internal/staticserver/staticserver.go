@@ -666,17 +666,20 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	defer release()
 
 	// A body past maxOriginObjectBytes, identity or a stored variant, streams
-	// from the store (stream.go). A request naming more than one range gets
-	// its whole body, since a multipart answer would read the object from the
-	// store once per part.
+	// from the store (stream.go). A request it answers with more than one
+	// range gets its whole body, since a multipart answer would read the
+	// object from the store once per part.
 	var content io.ReadSeeker
 	var stream *streamWriter
-	honorRange := ranged
+	maxRanges := 0
+	if ranged {
+		maxRanges = maxEdgeRangeSpecs
+	}
 	if body.Open != nil {
 		stream = h.newStreamWriter(w, r, site, body, requestPath)
 		defer stream.close()
 		w, content = stream, stream.body
-		honorRange = ranged && !strings.Contains(r.Header.Get("Range"), ",")
+		maxRanges = min(maxRanges, 1)
 	} else {
 		content = bytes.NewReader(body.Body)
 	}
@@ -687,7 +690,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// modtime keeps If-Modified-Since from ever answering 304, and
 	// If-Unmodified-Since 412, as on Render, which sends a Last-Modified in
 	// its own form (setFileHeaders) and still answers 200 (w6/208).
-	http.ServeContent(fw, edgeRequest(r, honorRange, lastModified), servedPath, time.Time{}, content)
+	http.ServeContent(fw, edgeRequest(r, body.size(), maxRanges, lastModified), servedPath, time.Time{}, content)
 	// A streamed body is past Go's chunking buffer, so only a buffered one
 	// needs the flush, and a failed stream's error answer keeps its framing.
 	if stream != nil {
@@ -719,20 +722,22 @@ func (h *Handler) leaseBody(w http.ResponseWriter, r *http.Request, site Site, o
 	return func() { h.liveBodies.Release(lease) }, true
 }
 
-// edgeRequest is r as Render's static-site edge reads it. It drops the
-// request headers that edge ignores (captured 2026-11-21 on seven sites,
-// w8/362): If-Match on every file, so a stale tag still gets 200 and the file,
-// and Range on a body no Range addresses (ranged false), so a range gets 200
-// and the whole body; an If-Range then has nothing to apply to. It also drops
-// an If-Range that is exactly the response's lastModified, which that edge
-// takes as a match and answers with the range, where any other date gets the
-// whole body (captured 2026-12-02, w6/208): ServeContent's zero modtime reads
-// every date as a mismatch. It copies r only when it drops one.
-func edgeRequest(r *http.Request, ranged bool, lastModified string) *http.Request {
+// edgeRequest is r as Render's static-site edge reads it, for a body of size
+// bytes that answers at most maxRanges ranges. It drops the request headers
+// that edge ignores (captured 2026-11-21 on seven sites, w8/362): If-Match on
+// every file, so a stale tag still gets 200 and the file, and Range on a body
+// no Range addresses (maxRanges 0), so a range gets 200 and the whole body; an
+// If-Range then has nothing to apply to. On a body that takes ranges the Range
+// is the one the edge reads (edgeRangeHeader, w6/215). It also drops an
+// If-Range that is exactly the response's lastModified, which that edge takes
+// as a match and answers with the range, where any other date gets the whole
+// body (captured 2026-12-02, w6/208): ServeContent's zero modtime reads every
+// date as a mismatch. It copies r only when it changes one.
+func edgeRequest(r *http.Request, size int64, maxRanges int, lastModified string) *http.Request {
 	_, ifMatch := r.Header["If-Match"]
-	_, rangeReq := r.Header["Range"]
 	ifRangeDate := lastModified != "" && r.Header.Get("If-Range") == lastModified
-	if !ifMatch && !ifRangeDate && (ranged || !rangeReq) {
+	rangeValue, rangeChanged := edgeRangeHeader(r.Header, size, maxRanges)
+	if !ifMatch && !ifRangeDate && !rangeChanged {
 		return r
 	}
 	r = r.WithContext(r.Context())
@@ -741,8 +746,10 @@ func edgeRequest(r *http.Request, ranged bool, lastModified string) *http.Reques
 	if ifRangeDate {
 		r.Header.Del("If-Range")
 	}
-	if !ranged {
+	if rangeValue == "" {
 		r.Header.Del("Range")
+	} else {
+		r.Header.Set("Range", rangeValue)
 	}
 	return r
 }

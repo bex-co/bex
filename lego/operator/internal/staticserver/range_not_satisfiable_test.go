@@ -92,8 +92,10 @@ func TestARangePastTheEndOfAStoredBrVariantAnswersItsHeadersWithNoBody(t *testin
 	assertEmpty416(t, server.URL, "/data.json", "br", codingBrotli)
 }
 
-// assertEmpty416 asks path, offered offer, for a range past the end of the
-// body a HEAD reports in coding, by GET and HEAD over a real connection.
+// assertEmpty416 asks path, offered offer, by GET and HEAD over a real
+// connection, for the ranges of the body a HEAD reports in coding that Render
+// refuses: one past the end, and the empty set, a zero suffix and a last byte
+// before the first (captured 2026-12-02, w6/215).
 func assertEmpty416(t *testing.T, base, path, offer, coding string) {
 	t.Helper()
 	ref, _ := roundTripTo(t, base, http.MethodHead, path, offerHeader(offer))
@@ -104,32 +106,35 @@ func assertEmpty416(t *testing.T, base, path, offer, coding string) {
 	if err != nil {
 		t.Fatalf("HEAD %s Content-Length: %v", path, err)
 	}
+	refused := []string{fmt.Sprintf("bytes=%d-", size+10), "bytes=", "bytes=-0", "bytes=9-2"}
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		label := fmt.Sprintf("%s %s offered %q", method, path, offer)
-		res, body := roundTripTo(t, base, method, path, offerHeader(offer, "Range", fmt.Sprintf("bytes=%d-", size+10)))
-		if res.StatusCode != http.StatusRequestedRangeNotSatisfiable {
-			t.Errorf("%s past the end => %d, want 416", label, res.StatusCode)
-			continue
-		}
-		if got, want := res.Header.Get("Content-Range"), fmt.Sprintf("bytes */%d", size); got != want {
-			t.Errorf("%s Content-Range = %q, want %q", label, got, want)
-		}
-		if res.Header.Get("Content-Length") != "0" || res.ContentLength != 0 || len(res.TransferEncoding) != 0 || len(body) != 0 {
-			t.Errorf("%s => Content-Length %q TE %v and %d body bytes (%q), want Content-Length 0 and no body",
-				label, res.Header.Get("Content-Length"), res.TransferEncoding, len(body), body)
-		}
-		for _, name := range []string{"Content-Type", "Content-Encoding", "Accept-Ranges"} {
-			if v, ok := res.Header[name]; ok {
-				t.Errorf("%s carries %s %q, want none", label, name, v)
+		for _, value := range refused {
+			label := fmt.Sprintf("%s %s offered %q Range %q", method, path, offer, value)
+			res, body := roundTripTo(t, base, method, path, offerHeader(offer, "Range", value))
+			if res.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+				t.Errorf("%s => %d, want 416", label, res.StatusCode)
+				continue
 			}
-		}
-		for _, name := range fileHeaders {
-			if got, want := res.Header.Values(name), ref.Header.Values(name); len(want) == 0 || !slices.Equal(got, want) {
-				t.Errorf("%s %s = %q, want the file's %q", label, name, got, want)
+			if got, want := res.Header.Get("Content-Range"), fmt.Sprintf("bytes */%d", size); got != want {
+				t.Errorf("%s Content-Range = %q, want %q", label, got, want)
 			}
-		}
-		if tag := res.Header.Get("Etag"); strings.HasPrefix(tag, "W/") {
-			t.Errorf("%s Etag = %q, want the strong tag of the body the Range addresses", label, tag)
+			if res.Header.Get("Content-Length") != "0" || res.ContentLength != 0 || len(res.TransferEncoding) != 0 || len(body) != 0 {
+				t.Errorf("%s => Content-Length %q TE %v and %d body bytes (%q), want Content-Length 0 and no body",
+					label, res.Header.Get("Content-Length"), res.TransferEncoding, len(body), body)
+			}
+			for _, name := range []string{"Content-Type", "Content-Encoding", "Accept-Ranges"} {
+				if v, ok := res.Header[name]; ok {
+					t.Errorf("%s carries %s %q, want none", label, name, v)
+				}
+			}
+			for _, name := range fileHeaders {
+				if got, want := res.Header.Values(name), ref.Header.Values(name); len(want) == 0 || !slices.Equal(got, want) {
+					t.Errorf("%s %s = %q, want the file's %q", label, name, got, want)
+				}
+			}
+			if tag := res.Header.Get("Etag"); strings.HasPrefix(tag, "W/") {
+				t.Errorf("%s Etag = %q, want the strong tag of the body the Range addresses", label, tag)
+			}
 		}
 	}
 }

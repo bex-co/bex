@@ -200,7 +200,7 @@ func TestEdgeRequestLeavesTheCallersRequest(t *testing.T) {
 	}
 	r.Header.Set("If-Match", `"stale"`)
 	r.Header.Set("Range", "bytes=0-9")
-	got := edgeRequest(r, false, "")
+	got := edgeRequest(r, 4096, 0, "")
 	if got.Header.Get("If-Match") != "" || got.Header.Get("Range") != "" {
 		t.Errorf("edge request kept If-Match %q Range %q", got.Header.Get("If-Match"), got.Header.Get("Range"))
 	}

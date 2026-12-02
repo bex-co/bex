@@ -1,0 +1,355 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package staticserver
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Each Range form below was sent to Render's static sites on 2026-12-02
+// (w6/215, docs/render-artifacts/static-site-large-files.md): to
+// freelance-euradicle.onrender.com's Home/b4logo.png (6,695 bytes) and
+// Testimonial/6.mp4 (64,074,101 bytes), which answered every form alike, and
+// a subset to sveltekit-static.onrender.com's favicon.png. The spans are the
+// ones b4logo.png's 206 sent, so the bodies here are 6,695 bytes too.
+const capturedPNGBytes = 6695
+
+type rangeForm struct {
+	header []string    // the Range header lines sent
+	spans  []byteRange // the ranges a 206 sends
+	whole  bool        // 200 and the whole body
+}
+
+func ignoredRange(value string) rangeForm { return rangeForm{header: []string{value}, whole: true} }
+func refusedRange(value string) rangeForm { return rangeForm{header: []string{value}} }
+func servedRange(value string, spans ...byteRange) rangeForm {
+	return rangeForm{header: []string{value}, spans: spans}
+}
+
+// rangeSpecs is a Range of n one-byte specs, 0-0 to n-1 - n-1, then extra.
+func rangeSpecs(n int, extra ...string) string {
+	specs := make([]string, 0, n+len(extra))
+	for i := range n {
+		specs = append(specs, fmt.Sprintf("%d-%d", i, i))
+	}
+	return "bytes=" + strings.Join(append(specs, extra...), ",")
+}
+
+func oneByteSpans(n int) []byteRange {
+	spans := make([]byteRange, n)
+	for i := range spans {
+		spans[i] = byteRange{int64(i), int64(i)}
+	}
+	return spans
+}
+
+var (
+	firstTen   = byteRange{0, 9}
+	twentieths = byteRange{20, 29}
+	wholePNG   = byteRange{0, capturedPNGBytes - 1}
+	zeros      = strings.Repeat("0", 3000)
+)
+
+var edgeRangeForms = []rangeForm{
+	// The edge ignores these and sends the whole body.
+	ignoredRange("bytes=abc"),
+	ignoredRange("items=0-9"),
+	ignoredRange("bytes=0-9,abc"),
+	ignoredRange("bytes=0 - 9"),
+	ignoredRange("bytes =0-9"),
+	ignoredRange("bytes = 0-9"),
+	ignoredRange("bytes=0-9 20-29"),
+	ignoredRange("bytes=Bytes=0-9"),
+	ignoredRange("bytes"),
+	ignoredRange(""),
+	ignoredRange("bytes=,"),
+	ignoredRange("bytes=0-9,"),
+	ignoredRange("bytes=,0-9"),
+	ignoredRange("bytes=0-9,,20-29"),
+	ignoredRange("bytes=0-9,20-29,"),
+	ignoredRange("bytes=--1"),
+	ignoredRange("bytes=1-a"),
+	ignoredRange("bytes=a-9"),
+	ignoredRange("bytes=+0-9"),
+	ignoredRange("bytes=0-+9"),
+	ignoredRange("bytes=0x0-9"),
+	ignoredRange("bytes=0-9;x"),
+	ignoredRange("bytes=0-0,0-0"),
+	ignoredRange("bytes=0-9,0-9"),
+	ignoredRange("bytes=0-9,5-14"),
+	ignoredRange("bytes=0-9,9-19"),
+	ignoredRange("bytes=20-29,0-9"),
+	ignoredRange("bytes=0-9,20-29,10-15"),
+	ignoredRange("bytes=-10,0-9"),
+	ignoredRange("bytes=6000-,0-9"),
+	ignoredRange("bytes=0-6690,-10"),
+	ignoredRange("bytes=-5,-10"),
+	ignoredRange(rangeSpecs(maxEdgeRangeSpecs + 1)),
+	ignoredRange(rangeSpecs(maxEdgeRangeSpecs, "99999999-")),
+
+	// It refuses these with the empty 416.
+	refusedRange("bytes="),
+	refusedRange("bytes= "),
+	refusedRange("bytes=\t"),
+	refusedRange("bytes=-"),
+	refusedRange("bytes=-0"),
+	refusedRange("bytes=9-2"),
+	refusedRange("bytes=99999999-"),
+	refusedRange("bytes=6695-6695"),
+	refusedRange("bytes=99999999999999999999-"),
+	refusedRange("bytes=-99999999999999999999"),
+
+	// It reads these.
+	servedRange("bytes=0-9", firstTen),
+	servedRange(" bytes=0-9", firstTen),
+	servedRange("bytes= 0-9", firstTen),
+	servedRange("bytes=0-9 ", firstTen),
+	servedRange("bytes=\t0-9", firstTen),
+	servedRange("bytes=0-9\t", firstTen),
+	servedRange("Bytes=0-9", firstTen),
+	servedRange("BYTES=0-9", firstTen),
+	servedRange("bytes=00-09", firstTen),
+	servedRange("bytes=9-9", byteRange{9, 9}),
+	servedRange("bytes=6694-6694", byteRange{6694, 6694}),
+	servedRange("bytes=-10", byteRange{6685, 6694}),
+	servedRange("bytes=0-", wholePNG),
+	servedRange("bytes=-6695", wholePNG),
+	servedRange("bytes=-6696", wholePNG),
+	servedRange("bytes=-99999999", wholePNG),
+	servedRange("bytes=0-99999999", wholePNG),
+	servedRange("bytes=0-99999999999999999999", wholePNG),
+	servedRange("bytes=0-9,9-2", firstTen),
+	servedRange("bytes=0-9,-0", firstTen),
+	servedRange("bytes=0-9,99999999-", firstTen),
+	servedRange("bytes=99999999-,0-9", firstTen),
+	servedRange("bytes=0-9,20-29", firstTen, twentieths),
+	servedRange("bytes=0-9, 20-29", firstTen, twentieths),
+	servedRange("bytes=0-9 ,20-29", firstTen, twentieths),
+	servedRange("bytes=0-9 , 20-29", firstTen, twentieths),
+	servedRange("bytes=0-9,9-2,20-29", firstTen, twentieths),
+	servedRange("bytes=0-9,-0,20-29", firstTen, twentieths),
+	servedRange("bytes="+zeros+"0-"+zeros+"9,"+zeros+"20-"+zeros+"29", firstTen, twentieths),
+	servedRange("bytes=0-9,10-19", firstTen, byteRange{10, 19}),
+	servedRange("bytes=0-9,11-19", firstTen, byteRange{11, 19}),
+	servedRange("bytes=0-9,10-", firstTen, byteRange{10, 6694}),
+	servedRange("bytes=0-9,-10", firstTen, byteRange{6685, 6694}),
+	servedRange(rangeSpecs(maxEdgeRangeSpecs), oneByteSpans(maxEdgeRangeSpecs)...),
+	// Two Range lines: the edge reads the first, over HTTP/2 and HTTP/1.1.
+	{header: []string{"bytes=0-9", "bytes=20-29"}, spans: []byteRange{firstTen}},
+}
+
+// capturedPNG is capturedPNGBytes of distinct bytes, so a wrong span shows.
+func capturedPNG() []byte {
+	b := make([]byte, capturedPNGBytes)
+	for i := range b {
+		b[i] = byte(i*7 + i>>8)
+	}
+	return b
+}
+
+// TestARangeIsReadAsRendersEdgeReadsIt sends each captured form to a buffered
+// image and a streamed video of the same size, by GET and HEAD. A streamed
+// body answers one range, so a form the edge answers with several gets the
+// whole streamed body, as every request naming more than one range did
+// before w6/215.
+func TestARangeIsReadAsRendersEdgeReadsIt(t *testing.T) {
+	data := capturedPNG()
+	stream := &fakeStream{data: data}
+	h, _ := newTestHandler(t, Site{}, map[string]Object{
+		key("logo.png"): {Body: data, ContentType: "image/png"},
+		key("clip.mp4"): stream.object("video/mp4", largeStoreTag),
+	})
+	for _, form := range edgeRangeForms {
+		for _, path := range []string{"/logo.png", "/clip.mp4"} {
+			want := form
+			streamed := path == "/clip.mp4"
+			if streamed && len(want.spans) > 1 {
+				want = rangeForm{whole: true}
+			}
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				before := len(stream.reads())
+				rec := doWith(h, method, path, http.Header{"Range": form.header})
+				label := fmt.Sprintf("%s %s Range %.60q", method, path, form.header)
+				checkRangeAnswer(t, label, rec, method, data, want)
+				if !streamed {
+					continue
+				}
+				var wantReads []string
+				switch {
+				case method == http.MethodHead:
+				case want.whole:
+					wantReads = []string{fmt.Sprintf("0-%d", len(data)-1)}
+				case len(want.spans) == 1:
+					wantReads = []string{fmt.Sprintf("%d-%d", want.spans[0].first, want.spans[0].last)}
+				}
+				if got := stream.reads()[before:]; !slices.Equal(got, wantReads) {
+					t.Errorf("%s read %v from the store, want %v", label, got, wantReads)
+				}
+			}
+		}
+	}
+	if got := len(h.streams.slots); got != 0 {
+		t.Errorf("%d stream slots still held", got)
+	}
+}
+
+// Render read malformed and empty ranges the same way on its 243-byte br
+// index.html (captured 2026-12-02): a br body a Range addresses takes the
+// edge's reading of it in br bytes.
+func TestARangeOnABrBodyIsReadAsRendersEdgeReadsIt(t *testing.T) {
+	h, _ := newTestHandler(t, Site{}, map[string]Object{
+		key("app.js"): {Body: []byte(strings.Repeat("console.log('range');\n", 64)), ContentType: "text/javascript"},
+	})
+	full := doWith(h, http.MethodGet, "/app.js", offerHeader("br"))
+	br := full.Body.Bytes()
+	if full.Header().Get("Content-Encoding") != codingBrotli || len(br) > maxRangedBrotliBytes || len(br) < 30 {
+		t.Fatalf("app.js => CE %q, %d bytes, want a br body a Range addresses", full.Header().Get("Content-Encoding"), len(br))
+	}
+	for _, form := range []rangeForm{
+		ignoredRange("bytes=abc"),
+		ignoredRange("bytes=20-29,0-9"),
+		refusedRange("bytes="),
+		refusedRange("bytes=-0"),
+		servedRange("Bytes=0-9", firstTen),
+		servedRange("bytes=0-9,-0", firstTen),
+		servedRange("bytes=0-9,20-29", firstTen, twentieths),
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			rec := doWith(h, method, "/app.js", offerHeader("br", "Range", form.header[0]))
+			label := fmt.Sprintf("%s /app.js br Range %q", method, form.header)
+			checkRangeAnswer(t, label, rec, method, br, form)
+			wantCoding := codingBrotli
+			if rec.Code == http.StatusRequestedRangeNotSatisfiable {
+				wantCoding = ""
+			}
+			if got := rec.Header().Get("Content-Encoding"); got != wantCoding {
+				t.Errorf("%s => %d Content-Encoding %q, want %q", label, rec.Code, got, wantCoding)
+			}
+		}
+	}
+}
+
+// checkRangeAnswer checks rec against want for a body of data.
+func checkRangeAnswer(t *testing.T, label string, rec *httptest.ResponseRecorder, method string, data []byte, want rangeForm) {
+	t.Helper()
+	hdr := rec.Header()
+	size := len(data)
+	head := method == http.MethodHead
+	switch {
+	case want.whole:
+		if rec.Code != http.StatusOK || hdr.Get("Content-Range") != "" ||
+			hdr.Get("Content-Length") != strconv.Itoa(size) || hdr.Get("Accept-Ranges") != "bytes" {
+			t.Errorf("%s => %d Content-Range %q Content-Length %q Accept-Ranges %q, want the whole body's 200",
+				label, rec.Code, hdr.Get("Content-Range"), hdr.Get("Content-Length"), hdr.Get("Accept-Ranges"))
+			return
+		}
+		if !head && !bytes.Equal(rec.Body.Bytes(), data) {
+			t.Errorf("%s sent %d body bytes, want the whole %d", label, rec.Body.Len(), size)
+		}
+	case len(want.spans) == 0:
+		if rec.Code != http.StatusRequestedRangeNotSatisfiable || hdr.Get("Content-Range") != fmt.Sprintf("bytes */%d", size) ||
+			hdr.Get("Content-Length") != "0" || hdr.Get("Content-Type") != "" || rec.Body.Len() != 0 {
+			t.Errorf("%s => %d Content-Range %q Content-Length %q Content-Type %q and %d body bytes, want the empty 416",
+				label, rec.Code, hdr.Get("Content-Range"), hdr.Get("Content-Length"), hdr.Get("Content-Type"), rec.Body.Len())
+		}
+	case len(want.spans) == 1:
+		r := want.spans[0]
+		part := data[r.first : r.last+1]
+		if rec.Code != http.StatusPartialContent || hdr.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", r.first, r.last, size) ||
+			hdr.Get("Content-Length") != strconv.Itoa(len(part)) {
+			t.Errorf("%s => %d Content-Range %q Content-Length %q, want 206 of bytes %d-%d",
+				label, rec.Code, hdr.Get("Content-Range"), hdr.Get("Content-Length"), r.first, r.last)
+			return
+		}
+		if !head && !bytes.Equal(rec.Body.Bytes(), part) {
+			t.Errorf("%s sent %d body bytes, want bytes %d-%d", label, rec.Body.Len(), r.first, r.last)
+		}
+	default:
+		mediaType, params, err := mime.ParseMediaType(hdr.Get("Content-Type"))
+		if rec.Code != http.StatusPartialContent || err != nil || mediaType != "multipart/byteranges" {
+			t.Errorf("%s => %d Content-Type %q, want a multipart 206", label, rec.Code, hdr.Get("Content-Type"))
+			return
+		}
+		if head {
+			return
+		}
+		parts := multipart.NewReader(rec.Body, params["boundary"])
+		for i, r := range want.spans {
+			p, err := parts.NextPart()
+			if err != nil {
+				t.Errorf("%s part %d: %v", label, i, err)
+				return
+			}
+			got, _ := io.ReadAll(p)
+			if cr := p.Header.Get("Content-Range"); cr != fmt.Sprintf("bytes %d-%d/%d", r.first, r.last, size) || !bytes.Equal(got, data[r.first:r.last+1]) {
+				t.Errorf("%s part %d = %q with %d bytes, want bytes %d-%d", label, i, cr, len(got), r.first, r.last)
+				return
+			}
+		}
+		if _, err := parts.NextPart(); err != io.EOF {
+			t.Errorf("%s has more than %d parts (%v)", label, len(want.spans), err)
+		}
+	}
+}
+
+// FuzzEdgeRanges holds every reading to what ServeContent answers exactly:
+// ranges inside the body, ascending without overlap, at most
+// maxEdgeRangeSpecs of them, and a header that reads back to the same ranges.
+func FuzzEdgeRanges(f *testing.F) {
+	for _, form := range edgeRangeForms {
+		f.Add(form.header[0], int64(capturedPNGBytes))
+	}
+	f.Add("bytes=0-9", int64(0))
+	f.Add("bytes=-1", int64(1))
+	f.Fuzz(func(t *testing.T, value string, size int64) {
+		if size < 0 {
+			size = -(size + 1)
+		}
+		ranges, ok := edgeRanges(value, size)
+		if !ok {
+			if ranges != nil {
+				t.Fatalf("edgeRanges(%q, %d) ignored the header with ranges %v", value, size, ranges)
+			}
+			return
+		}
+		if len(ranges) > maxEdgeRangeSpecs {
+			t.Fatalf("edgeRanges(%q, %d) = %d ranges, past %d", value, size, len(ranges), maxEdgeRangeSpecs)
+		}
+		prev := int64(-1)
+		for _, r := range ranges {
+			if r.first <= prev || r.last < r.first || r.last >= size {
+				t.Fatalf("edgeRanges(%q, %d) = %v: %v is outside the body or out of order", value, size, ranges, r)
+			}
+			prev = r.last
+		}
+		header := formatRanges(ranges, size)
+		again, ok := edgeRanges(header, size)
+		if !ok || !slices.Equal(again, ranges) {
+			t.Fatalf("formatRanges(%v) = %q reads back as %v, %v", ranges, header, again, ok)
+		}
+	})
+}

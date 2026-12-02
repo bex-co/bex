@@ -55,7 +55,47 @@ There was no body, no `content-type`, no `accept-ranges` and no `content-encodin
 - `index.html` (243 br bytes) was asked with `Accept-Encoding: br`. A `Range` inside its br body got a 206 of br bytes, and one past the end got the 416 with `content-range: bytes */243`, the br body's strong tag and no `content-encoding`.
 - `lbk-studio`'s `tour-ai.mp4` sent the site's own header rules on the 416 too: `content-security-policy`, `cross-origin-opener-policy`, `permissions-policy`, `referrer-policy` and `x-frame-options: DENY`.
 
-A malformed `Range` is a different case. On `Home/b4logo.png`, `bytes=abc`, `items=0-9` and `bytes=0-9,abc` got 200 and the whole body, while `bytes=9-2` and `bytes=-0` got the empty 416 with `content-range: bytes */6695`. On `6.mp4`, `bytes=abc` got 200 and all 64,074,101 bytes ([w6/215](../../.pm/w6/215.md)).
+A malformed `Range` is a different case. On `Home/b4logo.png`, `bytes=abc`, `items=0-9` and `bytes=0-9,abc` got 200 and the whole body, while `bytes=9-2` and `bytes=-0` got the empty 416 with `content-range: bytes */6695`. On `6.mp4`, `bytes=abc` got 200 and all 64,074,101 bytes. The next section has the full reading ([w6/215](../../.pm/w6/215.md)).
+
+### How the edge reads a `Range` (w6/215)
+
+Read with `curl` on 2026-12-02 between 12:50 and 13:00 UTC, about 200 read-only requests. `freelance-euradicle`'s `Home/b4logo.png` (6,695 bytes) and `Testimonial/6.mp4` (64,074,101 bytes) each got the same 50 forms and answered every one alike, and the PNG got about 50 more. Most were edge `HIT`s. Fourteen of the site's other files got one form each as their first request, each a `MISS`, and answered as the `HIT`s did. The 243-byte br `index.html` and `sveltekit-static`'s `favicon.png` (1,408 bytes) got a subset, with the same answers. Each answer was one of three:
+
+- **200 and the whole body**, with `content-length` and `accept-ranges: bytes`, as with no `Range`. This is how the edge **ignores** a header.
+- **The empty 416** with `content-range: bytes */<size>`, as for a range past the end. This is how it **refuses** one.
+- **206** of the ranges it **reads**: one range with `content-range`, or several as `multipart/byteranges`, on the 64 MB file too.
+
+The forms, on the 6,695-byte PNG:
+
+| Form | Answer |
+| --- | --- |
+| `bytes=abc`, `items=0-9`, `bytes`, an empty value, `bytes=Bytes=0-9` | ignored |
+| `bytes =0-9`, `bytes = 0-9`, `bytes=0 - 9`, `bytes=0-9 20-29` | ignored |
+| `bytes=,`, `bytes=0-9,`, `bytes=,0-9`, `bytes=0-9,,20-29`, `bytes=0-9,20-29,` | ignored |
+| `bytes=--1`, `bytes=1-a`, `bytes=a-9`, `bytes=+0-9`, `bytes=0-+9`, `bytes=0x0-9`, `bytes=0-9;x`, `bytes=0-9,abc` | ignored |
+| `bytes=0-0,0-0`, `bytes=0-9,0-9`, `bytes=0-9,5-14`, `bytes=0-9,9-19`, `bytes=0-6690,-10`, `bytes=-5,-10` | ignored |
+| `bytes=20-29,0-9`, `bytes=-10,0-9`, `bytes=6000-,0-9`, `bytes=0-9,20-29,10-15` | ignored |
+| 500 or 600 one-byte specs, or 499 and one past the end | ignored |
+| `bytes=`, `bytes= `, `bytes=<tab>`, `bytes=-`, `bytes=-0`, `bytes=9-2` | refused |
+| `bytes=99999999-`, `bytes=6695-6695`, `bytes=99999999999999999999-`, `bytes=-99999999999999999999` | refused |
+| `bytes=0-9`, ` bytes=0-9`, `bytes= 0-9`, `bytes=0-9 `, a tab either side, `Bytes=0-9`, `BYTES=0-9`, `bytes=00-09` | 206 `bytes 0-9/6695` |
+| `bytes=0-`, `bytes=-6695`, `bytes=-6696`, `bytes=-99999999`, `bytes=0-99999999`, `bytes=0-99999999999999999999` | 206 `bytes 0-6694/6695` |
+| `bytes=0-9,9-2`, `bytes=0-9,-0`, `bytes=0-9,99999999-`, `bytes=99999999-,0-9` | 206 `bytes 0-9/6695` |
+| `bytes=0-9,20-29`, `bytes=0-9, 20-29`, `bytes=0-9 ,20-29`, `bytes=0-9 , 20-29`, `bytes=0-9,9-2,20-29`, `bytes=0-9,-0,20-29` | 206 multipart, two parts |
+| `bytes=0-9,10-19`, `bytes=0-9,11-19`, `bytes=0-9,10-`, `bytes=0-9,-10`, a 12,017-byte header of two ranges with 3,000 leading zeros | 206 multipart, two parts |
+| 10, 50, 100, 200, 400 or 499 one-byte specs | 206 multipart, one part each |
+| Two `Range` lines, `bytes=0-9` then `bytes=20-29`, over HTTP/2 and HTTP/1.1 | 206 `bytes 0-9/6695` |
+
+So the edge reads a `Range` like this:
+
+- **Unit.** The unit is `bytes` in any case, followed at once by `=`.
+- **Space.** Space and tab may surround the value, the set after `=` and each spec, but not sit inside a spec.
+- **Specs.** Each spec is decimal digits only, in the form `first-last`, `first-` or `-suffix`. An empty spec makes the edge ignore the header, but an empty set is refused.
+- **Specs no byte satisfies** are dropped. These are a first byte past the end, a last byte before the first, a zero suffix, a bare `-`, and a first byte or suffix too large for 64 bits. A last byte past the end, even one too large for 64 bits, is read as the last byte. A suffix longer than the body is the whole body. When no spec is left, the header is refused.
+- **Order.** The ranges left must ascend without overlapping. Adjacent ranges are allowed and are not merged.
+- **Count.** A header may name at most 499 specs. Satisfiable or not, 500 is ignored. The 12,017-byte header shows the limit counts specs, not bytes.
+
+A `HEAD` got the same status and headers as a `GET`. An ignored form's 200 carried the same headers as a plain `GET`, and a refused form's 416 the same as the range past the end above. On the br `index.html`, a 206 and a multipart 206 came in br bytes with `content-encoding: br`, and the 416 named the br length.
 
 ## A compressible file over 32 MiB
 
