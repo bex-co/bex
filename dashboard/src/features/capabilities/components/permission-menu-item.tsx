@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { DropdownMenuItem } from "@/common/components/ui/dropdown-menu";
 import { cn } from "@/common/lib/utils/utils";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -6,11 +6,12 @@ import { PermissionTooltip } from "@/features/capabilities/components/permission
 type DropdownItemProps = ComponentProps<typeof DropdownMenuItem>;
 
 export interface PermissionMenuItemProps extends DropdownItemProps {
-  /** A definitive reason the action cannot run: an authorization denial or a
-   *  blocked precondition such as a suspended service (`gateAction`). The item
-   *  stays focusable so keyboard users can discover this explanation, but
-   *  selection is suppressed. */
-  permissionReason?: string;
+  /** A definitive reason the action cannot run: an authorization denial, a
+   *  blocked precondition such as a suspended service (`gateAction`), or a
+   *  rich notice such as the pipeline-minutes one. The item stays focusable
+   *  so keyboard users can discover this explanation, but selection is
+   *  suppressed. */
+  permissionReason?: ReactNode;
 }
 
 /**
