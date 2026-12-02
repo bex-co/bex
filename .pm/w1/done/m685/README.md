@@ -1,6 +1,6 @@
 # w1 · m685 — Moving resources into an environment is Render's Move Services modal
 
-**Worker:** worker1 **Goal:** an environment's Move existing services opens Render's Move Services modal, and bex's Manage resources checklist is retired where Render's controls cover it. **Status:** blocked (pin must carry `dd1a6cc289`: t004 § Next on production, then t008; t001–t003 and t005–t007 done; on pin `9765d92f31df` DoD 1 and 2 held, and DoD 3 held apart from one defect, which that commit fixes)
+**Worker:** worker1 **Goal:** an environment's Move existing services opens Render's Move Services modal, and bex's Manage resources checklist is retired where Render's controls cover it. **Status:** done (2026-12-01: DoD 1 and 2 walked on production on pin `9765d92f31df`, and DoD 2 and 3 on pin `0b7a51ed161d`, which carries the fix for the one defect the first walk found)
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | [t001](done/t001.md) | Render's Move Services modal — **DONE** | 1h45m | w1/m682 t001 |
 | [t002](done/t002.md) | Open it from the empty state and the New menu; move with the admin checks and refresh both sections — **DONE** | 1h | t001, w1/m682 t004, w1/m684 t001 |
 | [t003](done/t003.md) | Retire Manage resources where each of its jobs has a Render home — **DONE** | 45m | t002 |
-| [t004](t004.md) | Walk moving resources into an environment on dev-1 and production | 45m | t003 |
+| [t004](done/t004.md) | Walk moving resources into an environment on dev-1 and production — **DONE** | 45m | t003 |
 | [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
-| [t008](t008.md) | Closeout | 10m | t006, t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t006, t007 |
 
 Total: **8 tasks, about 5h30m**.
 
@@ -88,7 +88,7 @@ So the dialog, its checklist and its strings are gone. The toolbar's workspace i
     - The web service's and the Key Value's row menus still have Move, with Remove from project and the other project under it (seen, not clicked). A sandbox group still has no row menu. w3/m721 had changed these menus since the local walk.
     - The toolbar's Move offered `bex-canary`, then `Production`. At each width, moving to `bex-canary` really took out all four (`Moved 4 services out of qa-20261130-m685-one.`). In the end, both sections were empty, nothing was under Unassigned, and the server agreed. In between, the defect below showed.
   - **Not checked:**
-    - **Frames.** Neither the definition of done nor the Production steps ask for any. w1/m682 measured the project page's frames, and [w1/m683](../m683/README.md) its settings page's frames, on `2b53f15d5bfa`, which carries m685. They were not measured again on this pin. Later commits changed the shared table and its frame (w3/m721).
+    - **Frames.** Neither the definition of done nor the Production steps ask for any. w1/m682 measured the project page's frames, and [w1/m683](../../blocked/m683/README.md) its settings page's frames, on `2b53f15d5bfa`, which carries m685. They were not measured again on this pin. Later commits changed the shared table and its frame (w3/m721).
     - **Languages.** This walk was in English only.
     - **A lost answer, a failed first read and other roles.** For these there is still only the local walk and the tests.
   - **Runs that do not count.** There was no `429` or `AUTH_OVERLOADED`, and the request budget never fell below 485 of 500. Each of these was discarded and redone from the start:
@@ -97,6 +97,28 @@ So the dialog, its checklist and its strings are gone. The toolbar's workspace i
     - **The first refusal run at 390 px.** It should not have started: the reset before it had failed (next point), but the commands did not stop there. That was a mistake in how the walk was run. The run's own check of the starting placement stopped it before it wrote anything. One more reset then ran, on this run's resources only. After that, the steps were chained so that a failure stops them.
   - **One real server error, in a reset between runs.** `setEnvironmentKeyValues` answered `INTERNAL` once and left the Key Value in the target's project but in none of its environments. Putting a datastore in an environment is several separate writes, and a conflicting one is not retried, which fits. That conflict was not confirmed, because production's logs were not read. [w31/329](../../../w31/329.md) covers it.
   - **Clean-up.** The two services, the Key Value, the sandbox group and both projects were deleted by their recorded ids, after checking each name. Those ids and the three environments' now answer not found (`SANDBOX_GROUP_NOT_FOUND` for the sandbox group, `NOT_FOUND` for the rest), and no list shows them. One service that this walk never touched left the workspace during it. The session is logged out: `whoami` answered 200 before and 401 after. The account's language was never changed.
+
+- **Production, 2026-12-01 (2026-12-02 05:31–05:44Z), pin `0b7a51ed161d`: t004 § Next holds at 1440 and 390 px. No Unassigned section appeared at any moment, and DoD 2 and 3 hold.** Walked as the QA user, an Admin, in `bex-canary` (Scale), in English.
+  - **Fixtures (all disposable, all free):** the project `qa-20261201-m685-one`, with a web service in Production and an empty Staging; the project `qa-20261201-m685-two`, with a Key Value and a sandbox group in Ops; and a web service in no project. The workspace's one sandbox group was its default, so this one was not and could be deleted.
+  - **One pin.** Every run read the newest pin and checked the page's files against the pinned image, at its start and its end. All 28 files were in it, and 25 of them were not in the previous pin's image. The pin stayed `0b7a51ed161d` from the first run to after the clean-up. Writes were fenced as in the first walk: only the page's own membership writes, and only this run's ids, could leave the browser. None had to be stopped. Each selection was checked by name before it was submitted.
+  - **How the page was watched.** Each run installed its watch at document start, before the page's own code. A MutationObserver on the whole document recorded every time a section headed `Unassigned` appeared or went, with its time and rows. It applies the same test as the observer that caught the 476 and 579 ms flash on `9765d92f31df`. A per-frame sampler counted the frames painted with such a section. It also recorded each section's position in its scroll container, the run's rows each section listed, and whether a dialog was open. Layout shifts were logged too. A run wrote nothing unless the watch was running. Offline, the watch caught a 500 ms flash and a one-frame (17 ms) flash. The old sequence could not be replayed, because production no longer serves that code. So at each width, a control run showed the watch catching a real `Unassigned` section on this pin: a project-only resource was listed there at mount and left 1.3 s after a real move from Staging's empty state, over 218 to 228 frames.
+  - **DoD 3, three sweeps, two runs each.** The page was opened directly in a new browser, so no session answer could be reused. Move to `bex-canary` (the toolbar offered `bex-canary`, then `Production`) took all four resources out of Staging: `Moved 4 services out of qa-20261201-m685-one.` Both sections ended empty, the server agreed, and each run was one page load.
+    - The page was watched from document start until the loader's rerun had answered (`/sessions/whoami`) and the network was idle. No `Unassigned` section appeared in any of the 422 to 684 frames of a run, and no row was in two sections.
+    - In one run of each pair the session check was not touched. In the other, the browser held it until the page had shown the move, then let the real answer through. The check answered 372 to 1,886 ms after Staging emptied. In that window the old code listed the moved resources under `Unassigned`. In five of the six runs it was longer than the old flash.
+  - **DoD 2, one real move from each entry in each sweep.** From Staging's empty state, all four moved in: one from Production, two from the other project and one from no project. From Production's New menu, the other three moved in.
+    - The toast had Render's words, with the project linked. Both sections changed. The other project, opened through the page's switcher, read `Ops is empty`. Each run was one page load, and the server agreed.
+    - Watched from document start through the visit to the other project: no `Unassigned` section in either project, in 358 to 597 frames a run. The New menu has no Manage resources.
+  - **The loading frame, apart from movement after mounting.**
+    - **Frame against the finished page.** On a direct load, the first frame painted is the pending frame: 46 skeleton blocks, and `Build Sources` as the only headed section, at 616 px at 1440 and 720 px at 390. The finished page draws both environments in one step. `Build Sources` then sits lower, by however tall the environments' rows are: 900 to 1,040 px at 1440, and 1,092 to 1,256 px at 390. That step's layout shift scored 0.023 to 0.085. That frame is w1/m682's. Its own test, the first section's heading and switcher row at the same height, was not repeated here.
+    - **After mounting.** Moving to the workspace took the rows out in two steps (the sandbox group first), and the sections only moved up. At 390 px, Staging grew 52 px as soon as Move was clicked, and shrank when the rows left. That shift followed the click, so it is not scored.
+    - **Behind the open modal.** Moving into Staging from its empty state filled Staging as each write answered. Production lost its web service only at the read afterwards. So for 0.9 to 1.7 s at 1440 and 1.2 s at 390, the web service was listed in both sections. That was always behind the open modal, which by design stays open until that read. After it closed, no row was in two sections.
+    - The window never scrolled sideways, in any of the twelve DoD runs.
+  - **DoD 1 and the simulated refusal were not rerun.** The modal's files (`move-services-dialog.tsx`, `move-services-select.tsx`, `use-move-services.ts`, `move-candidates.ts`) did not change between `9765d92f31df` and `0b7a51ed161d`, so their results stay on `9765d92f31df`. The refusal there was simulated. Both entries still opened the modal and used its search, chips and counted button in the DoD 2 runs above.
+  - **Runs that do not count.** There was no `429` or `AUTH_OVERLOADED`, and the request budget never fell below 485 of 500. Each of these was discarded and its sweep redone from the reset:
+    - **The first DoD 2 run at 1440 px.** Its watch never started: the observer threw at document start, before the document had a root element. Its own summary then failed. Its move was real and right. The watch now observes the document itself, as the offline test above shows.
+    - **The first DoD 2 run at 390 px.** The modal's real `setEnvironmentKeyValues` failed for the Key Value moving in from the other project, between 05:36:30 and 05:36:50Z. The modal stayed open with its refusal. The server had the Key Value in `qa-20261201-m685-one` but in none of its environments. That is the state the first walk's reset left, and it fits [w31/329](../../../w31/329.md): that move is `SetProjectID`, then `SetEnvironmentID`, and neither retries a conflict. The error code was not captured, because the script did not yet record answers. Every later run recorded each failed write with its code and request id, and none failed. The next reset put the Key Value back, and it would have stopped the sweep had it failed.
+  - **Not checked:** other languages (English only); w1/m682's own frame test; the Developer and Viewer roles, a lost answer and a failed first read, which still have only the local walk and the tests; and an environment's ••• menu on this pin.
+  - **Clean-up.** Both services, the Key Value, the sandbox group and both projects were deleted by their recorded ids, after each name was checked. Those ids and the three environments' now answer not found (`SANDBOX_GROUP_NOT_FOUND` for the sandbox group, `NOT_FOUND` for the rest), and no list shows them. Everything the workspace held before the walk is still there. The session is logged out: `whoami` answered 200 before and 401 after. The account's language was never changed.
 
 ## Found by the production walk, and fixed
 
@@ -108,6 +130,7 @@ So the dialog, its checklist and its strings are gone. The toolbar's workspace i
 - **Test:** `project-page-ungroup.test.tsx` runs the real page, its route's real loader, the sections, the toolbar and the cache over the placement server, with the loader's rerun held. It checks what Unassigned lists after every change to the page. It passes with the fix. With only that line reverted, it fails with the list production showed.
 - **In a real browser, on the local stub and not production,** at 1440 and 390 px, with the session check held until the page had shown the move: with the fix, Unassigned only ever listed the stub's own two project-only resources. With only that line reverted, it also listed the two that had just moved out, as on production. The layout shift on load was 0.0749 with the fix and 0.0737 without it at 1440 px, and 0.1419 both times at 390 px, on the dev server. There were no page errors.
 - **Checks:** `/simplify` found nothing to change. `yarn lint` passed, and so did `yarn test` (13,673 tests), before two comments were reworded. The tests for the changed files passed again after that.
+- **On production, pin `0b7a51ed161d` (2026-12-01):** in six real moves to the workspace at 1440 and 390 px, three with the session check held until the page had shown the move, no `Unassigned` section appeared at any moment ([Walks](#walks-t004)).
 
 ## Production (t004 step 2)
 
@@ -136,4 +159,19 @@ Once a pin carries the commit, as the QA user in `bex-canary`, on disposable fix
 
 ## Parked again (2026-11-30)
 
-**Gate:** pin must carry `dd1a6cc289`, the fix for [the defect the walk found](#found-by-the-production-walk-and-fixed). Production serves pin `9765d92f31df`, which does not carry it. Nothing is needed from the user. Then a worker runs [t004 § Next](t004.md#next-once-a-pin-carries-the-fix) and t008. That walk needs new fixtures, because this walk's are deleted. Until then, the fix has only been checked by its test and on the local stub, and neither is a production result.
+**Gate:** pin must carry `dd1a6cc289`, the fix for [the defect the walk found](#found-by-the-production-walk-and-fixed). Production serves pin `9765d92f31df`, which does not carry it. Nothing is needed from the user. Then a worker runs [t004 § Next](done/t004.md#next-once-a-pin-carries-the-fix) and t008. That walk needs new fixtures, because this walk's are deleted. Until then, the fix has only been checked by its test and on the local stub, and neither is a production result.
+
+## Unblock (2026-12-01, pin `0b7a51ed161d`)
+
+- **Affects:** t004 ([§ Next](done/t004.md#next-once-a-pin-carries-the-fix)), then t008.
+- **Source:** verified evidence.
+  - **The pin carries the fix.** Production's newest pin, `chore(deploy): pin platform images to 0b7a51ed161d` (`40c90a6318`, 2026-12-02 03:32:17Z), carries `dd1a6cc289` (`git merge-base --is-ancestor dd1a6cc289 0b7a51ed161d` exits 0). So the gate `pin must carry dd1a6cc289` holds.
+  - **Its `deploy.yml` run (46799865654) deployed it.** The `deploy` job ran and succeeded, rolled the dashboard at 03:38:17Z and finished at 03:38:20Z. The six runs that started after it finished skipped their `build` and `deploy` jobs, although they are all green.
+  - **Production serves this pin's dashboard.** The live sign-in page's 11 files are byte for byte the ones in the pinned image (`bex-dashboard@sha256:4104af6e…`, read from its index digest through its amd64 manifest to its last layer). Eight of them are not in the previous pin's image (`sha256:6cbcbc00…`).
+- **Changed on the page since `9765d92f31df`:** only `dd1a6cc289`, plus two Key Value recovery states in the table's status sort (w6/m731, `e41a214ab5`). The modal's files (`move-services-dialog.tsx`, `move-services-select.tsx`, `use-move-services.ts`, `move-candidates.ts`) are unchanged, so DoD 1 and the simulated refusal keep their results on `9765d92f31df`, as t004 § Next step 5 says. No decision was needed and none was made.
+- **Remaining gates:** none. No user action is needed.
+- **Next:** t004 § Next as the QA user in `bex-canary` on new disposable fixtures, every result tied to one pin. Then the fixtures are deleted by id, the session is logged out, and t008 runs.
+
+## Closed (2026-12-01)
+
+The definition of done holds on production. DoD 1 and 2 hold on pin `9765d92f31df`, with the protected refusal simulated. DoD 2 and 3 hold on pin `0b7a51ed161d`, which carries `dd1a6cc289`, with no `Unassigned` section at any moment ([Walks](#walks-t004)). Follow-ups stay open as w1/176, w1/177 and w1/191.
