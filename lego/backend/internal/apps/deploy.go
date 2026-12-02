@@ -1778,6 +1778,13 @@ func (s *Service) patchDeferredStackServices(ctx context.Context, deferred []def
 			}
 			value, written := d.provisional[ref.key]
 			env, ok := ref.env(target, s.BaseDomain)
+			if !ok && strings.HasPrefix(ref.property, platformEnvRefProperty) {
+				// A copied platform variable the created sibling lacks (a
+				// git variable on a repo-less service) copies as empty, as
+				// on Render, like the first pass materializes it (w4/m742).
+				env = appv1alpha1.EnvVar{Name: ref.key}
+				ok = true
+			}
 			switch {
 			case !ok && written:
 				d.req.Env = slices.DeleteFunc(slices.Clone(d.req.Env), func(e appv1alpha1.EnvVar) bool { return e.Name == ref.key })
@@ -1879,7 +1886,18 @@ func resolveServiceRefs(svc *parsedService, dbRefs map[string]databaseRef, kvCRN
 		// default 10000 before first promotion (w6/188); serviceRefsAnnotation
 		// records port-carrying refs so ServiceRefPropagator updates them if
 		// the target later promotes a different port.
-		if env, ok := ref.env(target, baseDomain); ok {
+		env, ok := ref.env(target, baseDomain)
+		if !ok && strings.HasPrefix(ref.property, platformEnvRefProperty) {
+			// A copied platform variable the target instance lacks (a
+			// git variable on a repo-less service) copies as empty, as
+			// on Render: the validation passed it by type, so the apply
+			// materializes the key rather than dropping it (w4/m742).
+			// A host reference with no address still drops, as pinned
+			// for a subdomain-disabled static site (w8/303).
+			env = appv1alpha1.EnvVar{Name: ref.key}
+			ok = true
+		}
+		if ok {
 			svc.req.Env = append(svc.req.Env, env)
 		}
 	}
