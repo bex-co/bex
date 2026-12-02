@@ -96,24 +96,67 @@ func TestExternalRewriteProxiesAnyMethodAtTheOriginalPath(t *testing.T) {
 	}
 }
 
-// A published file wins over the rule, and the root path is not rewritten.
-func TestExternalRewriteNeverShadowsAFileOrTheRoot(t *testing.T) {
+// A published file wins over the rule, at "/" (its index.html) as on any path.
+func TestExternalRewriteNeverShadowsAFile(t *testing.T) {
 	var hits atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
 	defer upstream.Close()
 	host := strings.TrimPrefix(upstream.URL, "http://")
 	site := Site{Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: "http://" + host + "/*"}}}
-	h, _ := newTestHandler(t, site, map[string]Object{key("app.js"): {Body: []byte("JS")}})
+	h, _ := newTestHandler(t, site, map[string]Object{
+		key("app.js"):     {Body: []byte("JS")},
+		key("index.html"): {Body: []byte("HOME")},
+	})
 	h.external = newExternalProxy(func(net.IP) bool { return false })
 
-	if rec := do(h, http.MethodGet, "/app.js"); rec.Body.String() != "JS" {
-		t.Errorf("/app.js = %d %q, want the published file", rec.Code, rec.Body)
-	}
-	if rec := do(h, http.MethodGet, "/"); rec.Code != http.StatusNotFound {
-		t.Errorf("/ = %d, want 404 (the root is not rewritten)", rec.Code)
+	for path, want := range map[string]string{"/app.js": "JS", "/": "HOME"} {
+		if rec := do(h, http.MethodGet, path); rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Errorf("GET %s = %d %q, want the published file", path, rec.Code, rec.Body)
+		}
+		if rec := do(h, http.MethodHead, path); rec.Code != http.StatusOK {
+			t.Errorf("HEAD %s = %d, want the published file's 200", path, rec.Code)
+		}
 	}
 	if hits.Load() != 0 {
 		t.Errorf("upstream saw %d requests", hits.Load())
+	}
+}
+
+// w6/207: Render names "/" as a valid source ("such as /blog, or even /",
+// render.com/docs/redirects-rewrites) and applies its rules there, so on a site
+// with no /index.html an external rewrite claiming "/" proxies it for every
+// method, whether the rule's source is "/" itself or a catch-all.
+func TestExternalRewriteAppliesAtTheRoot(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Upstream-Path", r.URL.RequestURI())
+		w.Header().Set("X-Upstream-Method", r.Method)
+		_, _ = w.Write([]byte("upstream home"))
+	}))
+	defer upstream.Close()
+	for source, wantPath := range map[string]string{"/": "/landing", "/*": "/landing/"} {
+		route := appv1alpha1.StaticRoute{Type: "rewrite", Source: source, Destination: upstream.URL + "/landing"}
+		if source == "/*" {
+			route.Destination += "/*"
+		}
+		h, _ := newTestHandler(t, Site{Routes: []appv1alpha1.StaticRoute{route}}, nil)
+		h.external = newExternalProxy(func(net.IP) bool { return false }) // the test dials loopback
+
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+			rec := do(h, method, "/")
+			if rec.Code != http.StatusOK || rec.Header().Get("X-Upstream-Method") != method ||
+				rec.Header().Get("X-Upstream-Path") != wantPath {
+				t.Errorf("%s %s / = %d (upstream %s %q), want the destination %q",
+					source, method, rec.Code, rec.Header().Get("X-Upstream-Method"),
+					rec.Header().Get("X-Upstream-Path"), wantPath)
+			}
+			wantBody := "upstream home"
+			if method == http.MethodHead {
+				wantBody = ""
+			}
+			if rec.Body.String() != wantBody {
+				t.Errorf("%s %s / body = %q, want %q", source, method, rec.Body, wantBody)
+			}
+		}
 	}
 }
 

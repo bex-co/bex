@@ -375,12 +375,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	fallbackPath := requestPath
 	if isExternalRewrite(act, target) {
-		// An external rewrite serves the destination URL's content here; Render
-		// does not rewrite the root path.
-		if requestPath == "/" {
-			h.serveNotFound(w, r, site, requestPath)
-			return
-		}
+		// An external rewrite serves the destination URL's content here, "/"
+		// included: Render names "/" as a valid source and applies its rules
+		// there (w6/207). Only a published object, matched above, wins.
 		h.serveExternalRewrite(w, r, site, requestPath, target)
 		return
 	}
@@ -433,8 +430,7 @@ func (h *Handler) serveOtherMethod(w http.ResponseWriter, r *http.Request, site 
 	case err == nil && isExternalRedirect(act, target) && !hasGitSegment(requestPath):
 		serveRedirect(w, r, site, requestPath, target, nil)
 		return
-	case err == nil && isExternalRewrite(act, target) && requestPath != "/":
-		// The root path is never rewritten, as on the GET path.
+	case err == nil && isExternalRewrite(act, target):
 		h.serveExternalRewrite(w, r, site, requestPath, target)
 		return
 	}
