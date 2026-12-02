@@ -2270,6 +2270,13 @@ type CreateRequest struct {
 	// the same Blueprint apply's first pass already wrote, and recorded: it
 	// only adds the references, so it records no setting change (w9/092).
 	referencePass bool
+	// buildMinutesStop is a pre-assessed stop mark for the write tail: the
+	// month ("2006-01") when a sibling already carries this month's
+	// build-minutes stop, "" when the assessor found none. nil means no
+	// assessor ran and the tail lists the tenant itself. Only the stack
+	// apply sets it, from its shared listing, so a sync creating many
+	// services adds no read per service; every other create lists once.
+	buildMinutesStop *string
 	// implicitRepo marks a Git-backed Blueprint service whose repository is
 	// the enclosing one a read-only validation does not know
 	// (blueprintReadSpec); only that projection sets it.
@@ -3418,6 +3425,14 @@ func (s *Service) materializeNewAppLocked(ctx context.Context, req CreateRequest
 		return AppView{}, rollbackStoreRow(err)
 	}
 	a.Spec.ExternalRegistryPullSecret = pullSecretName
+	// A service born into a workspace whose builds the sweeper stopped this
+	// month carries the stop from birth: otherwise its first build starts
+	// before the next sweep marks it, and a started build runs to completion.
+	// Covers every create funnel — the interactive create, build-source
+	// carriers, and the stack upsert — which all share this write tail. The
+	// stack apply seeds the assessment from its shared listing (adding no
+	// read); every other caller lists the tenant here.
+	s.stampInheritedBuildMinutesStop(ctx, a, tenantID, req.buildMinutesStop)
 	// Every other deploy-opening path stamps this; create was the one that left
 	// the operator to infer the release from whatever metadata generation it
 	// read first — so a write racing its first reconcile made it report a
