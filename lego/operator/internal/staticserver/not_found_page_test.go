@@ -70,7 +70,8 @@ func TestMissServes404HTMLWithStatus404(t *testing.T) {
 }
 
 // The 404.html page takes the site's rules as a file does: one replaces its
-// cache policy, HSTS or type, and its length stays its own.
+// cache policy or type, its length stays its own, and on the platform host
+// Render's HSTS replaces the site's (w6/206).
 func TestThe404PageTakesTheSitesRulesAsAFileDoes(t *testing.T) {
 	h, _ := newTestHandler(t, Site{NoSPAFallback: true, Headers: []appv1alpha1.StaticHeader{
 		{Path: "/*", Name: "Cache-Control", Value: "no-store"},
@@ -81,8 +82,8 @@ func TestThe404PageTakesTheSitesRulesAsAFileDoes(t *testing.T) {
 	rec := do(h, http.MethodGet, "/missing")
 	hdr := rec.Header()
 	if rec.Code != http.StatusNotFound || rec.Body.String() != "custom 404" || hdr.Get("Cache-Control") != "no-store" ||
-		hdr.Get("Strict-Transport-Security") != "max-age=60" || hdr.Get("Content-Type") != "text/plain; charset=utf-8" || hdr.Get("Content-Length") != "10" {
-		t.Fatalf("miss = %d %q %v, want the page with the rules' cache policy, HSTS and type, and its own length", rec.Code, rec.Body, hdr)
+		hdr.Get("Strict-Transport-Security") != defaultStrictTransportSecurity || hdr.Get("Content-Type") != "text/plain; charset=utf-8" || hdr.Get("Content-Length") != "10" {
+		t.Fatalf("miss = %d %q %v, want the page with the rules' cache policy and type, Render's HSTS, and its own length", rec.Code, rec.Body, hdr)
 	}
 	// Its tag follows the rule's type, as the file's does (w5/182, w8/360),
 	// in the weak form identity sends (w8/361).

@@ -85,10 +85,11 @@ func key(p string) string { return appID + "/" + rev + "/" + p }
 // cachedKey is the cache's key for key(p) on the test site.
 func cachedKey(p string) string { return Site{AppID: appID, Revision: rev}.cacheKey(p) }
 
+// newTestHandler serves site at testHost, its platform host.
 func newTestHandler(t *testing.T, site Site, objs map[string]Object) (*Handler, *fakeOrigin) {
 	t.Helper()
 	origin := newFakeOrigin(objs)
-	site.AppID, site.Revision = appID, rev
+	site.AppID, site.Revision, site.PlatformHost = appID, rev, true
 	return New(staticResolver{host: testHost, site: site}, origin, 1<<20), origin
 }
 

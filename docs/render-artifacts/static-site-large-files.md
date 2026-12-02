@@ -60,4 +60,4 @@ None of these are in m737's scope.
 - `.data` files are served `binary/octet-stream` (w6/209).
 - A query string does not bypass the edge cache: `?cb=<random>` still answered `HIT` with the same `age`.
 - Compressible responses carried `vary: Accept-Encoding` twice, the `.mp4` responses once.
-- `lbk-studio`'s `render.yaml` sets `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, yet its responses carried only Render's `max-age=315360000…`, while its other custom headers (`x-frame-options: DENY`, CSP, COOP) came through. **Not verified:** the live service's header rules may differ from the repository's `render.yaml`.
+- `lbk-studio`'s `render.yaml` sets `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, yet its responses carried only Render's `max-age=315360000…`, while its other custom headers (`x-frame-options: DENY`, CSP, COOP) came through. **Verified 2026-12-01 (w6/206):** on its `onrender.com` host Render's HSTS replaces a site's own HSTS rule, and a custom domain carries the rule, as `delsol-clock.onrender.com` and `delsol.markgarrison.io` answer ([ADR029](../ADR029-static-sites.md) § Security headers).

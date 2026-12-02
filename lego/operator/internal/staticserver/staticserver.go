@@ -169,6 +169,12 @@ type Site struct {
 	// created with (ADR029 § Default SPA fallback); the resolver sets it for
 	// sites created on or after SPAFallbackCutoff.
 	NoSPAFallback bool
+	// PlatformHost marks the site's own `<slug>.<BEX_BASE_DOMAIN>` host, as
+	// against a custom domain. Render sends its static-site HSTS default only
+	// on the onrender.com host, where it replaces the site's own HSTS rule; a
+	// custom domain carries the site's rule or no HSTS (w6/206). The resolver
+	// sets it per host.
+	PlatformHost bool
 }
 
 // SPAFallbackCutoff is when the static server stopped serving a site's root
@@ -556,21 +562,24 @@ func serveBareNotFound(w http.ResponseWriter, r *http.Request) {
 }
 
 // setFileHeaders gives a published file's response its headers: its type,
-// the default cache policy, Render's static-site security defaults (w8/194)
-// and its generated ETag, then the site's rules matching the request path,
-// which win over each (last write for a key), so a saved ETag rule replaces
-// the generated one (w4/272). Vary: Accept-Encoding is merged in last: Render
-// sends it on every file it serves, images included (captured 2026-11-20,
-// w8/359).
+// the default cache policy, nosniff (w8/194) and its generated ETag, then the
+// site's rules matching the request path, which win over each (last write for
+// a key), so a saved ETag rule replaces the generated one (w4/272). The
+// platform host then gets Render's HSTS default over any HSTS rule, and a
+// custom domain keeps only the site's rule (w6/206). Vary: Accept-Encoding is
+// merged in last: Render sends it on every file it serves, images included
+// (captured 2026-11-20, w8/359).
 func setFileHeaders(hdr http.Header, site Site, requestPath, servedType, etag string) {
 	hdr.Set("Content-Type", servedType)
 	hdr.Set("Cache-Control", defaultCacheControl)
-	hdr.Set("Strict-Transport-Security", defaultStrictTransportSecurity)
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	if etag != "" {
 		hdr.Set("Etag", etag)
 	}
 	applyHeaders(hdr, site.Headers, requestPath)
+	if site.PlatformHost {
+		hdr.Set("Strict-Transport-Security", defaultStrictTransportSecurity)
+	}
 	// A Content-Type rule changes the representation, so the generated tag
 	// follows it: a 304 carries no Content-Type, and a browser holding the
 	// old tag would keep the old type (w5/182).
@@ -1434,8 +1443,9 @@ var renderExtensionTypes = map[string]string{
 const defaultCacheControl = "public, max-age=0, s-maxage=300"
 
 // defaultStrictTransportSecurity is what Render's static sites send on every
-// successful response and the 404.html page (w8/194, w8/322): HTTPS only, ten
-// years, subdomains, preloadable.
+// successful response and the 404.html page (w8/194, w8/322) on the
+// onrender.com host, whatever the site's own HSTS rule says, and never on a
+// custom domain (w6/206): HTTPS only, ten years, subdomains, preloadable.
 const defaultStrictTransportSecurity = "max-age=315360000; includeSubdomains; preload"
 
 // errUnboundedBody is drain's answer to a body past maxOriginObjectBytes whose

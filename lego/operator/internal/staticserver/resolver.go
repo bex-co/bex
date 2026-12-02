@@ -107,8 +107,14 @@ func (c *CachedResolver) Refresh(ctx context.Context) error {
 			// Render's miss handling for sites created after the cutoff (w8/183).
 			NoSPAFallback: !app.CreationTimestamp.Time.Before(SPAFallbackCutoff),
 		}
+		platformHost := ""
+		if app.Spec.UsesPlatformHost(c.baseDomain) {
+			platformHost = strings.ToLower(app.Spec.PlatformSubdomain(app.Name) + "." + c.baseDomain)
+		}
 		for _, h := range app.Spec.EffectiveHosts(app.Name, c.baseDomain) {
-			next[strings.ToLower(h)] = site
+			h = strings.ToLower(h)
+			site.PlatformHost = h == platformHost
+			next[h] = site
 		}
 	}
 	c.mu.Lock()
