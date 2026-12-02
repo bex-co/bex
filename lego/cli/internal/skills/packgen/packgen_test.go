@@ -18,6 +18,7 @@ package packgen
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -155,6 +156,37 @@ func TestBexTextSendsTheAPIKeyAsTheBearer(t *testing.T) {
 			if strings.Contains(string(out), word) {
 				t.Errorf("%s contains %q", path, word)
 			}
+		}
+	}
+}
+
+// The bex-mcp skill signs Claude Code in with Render's public client id
+// `claude`, which bex seeds (w4/m743): without `--client-id` Claude Code
+// tries dynamic registration, which production does not offer. It also names
+// the plugin's server, because with bex's plugin `claude mcp login bex`
+// answers "No MCP server named "bex"" (Claude Code 2.1.322, w4/m631 t005).
+func TestMCPSkillSignsClaudeCodeInAsClaude(t *testing.T) {
+	add := regexp.MustCompile(`(?m)^claude mcp add .*https://api\.bex\.co/mcp.*$`)
+	for path, oauthAdds := range map[string]int{"render-mcp/SKILL.md": 1, "render-mcp/references/troubleshooting.md": 0} {
+		_, out, keep, err := Rewrite(path, []byte("<!-- shared:render-access -->\n<!-- /shared:render-access -->\n"))
+		if err != nil || !keep {
+			t.Fatalf("Rewrite(%s) = %v, %v", path, keep, err)
+		}
+		if !strings.Contains(string(out), "`claude mcp login plugin:bex:bex`") {
+			t.Errorf("%s does not name the plugin's server for claude mcp login", path)
+		}
+		oauth := 0
+		for _, line := range add.FindAllString(string(out), -1) {
+			if strings.Contains(line, "--header") {
+				continue
+			}
+			oauth++
+			if !strings.Contains(line, "--client-id claude") {
+				t.Errorf("%s: %q signs in without Render's client id claude", path, line)
+			}
+		}
+		if oauth != oauthAdds {
+			t.Errorf("%s has %d OAuth claude mcp add commands, want %d", path, oauth, oauthAdds)
 		}
 	}
 }

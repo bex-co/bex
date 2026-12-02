@@ -41,10 +41,10 @@ If the user has not identified their AI tool, ask which tool they use before giv
 ### Claude Code
 
 ```bash
-claude mcp add --transport http bex https://api.bex.co/mcp
+claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp
 ```
 
-Claude Code discovers bex's OAuth server from the endpoint's 401. Sign in from a session with `/mcp`, or ahead of time with `claude mcp login bex`; both open the bex dashboard login in a browser. Verify with `list_services()`. To replace a stale configuration, run `claude mcp remove bex` before adding it again.
+Claude Code discovers bex's OAuth server from the endpoint's 401 and signs in with the public client ID `claude`, as for Render. Sign in from a session with `/mcp`, or ahead of time with `claude mcp login bex` (`claude mcp login plugin:bex:bex` when the server came from bex's Claude Code plugin, which configures it already); both open the bex dashboard login in a browser. Verify with `list_services()`. To replace a stale configuration, run `claude mcp remove bex` before adding it again.
 
 For a headless Claude Code, pass a bex API key (see `references/bex-access.md`) as the bearer token instead:
 

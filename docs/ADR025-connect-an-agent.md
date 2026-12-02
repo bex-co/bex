@@ -88,7 +88,7 @@ claude plugin marketplace add bex-co/bex --sparse .claude-plugin plugins
 claude plugin install bex@bex-plugins
 ```
 
-The plugin configures the MCP server `bex` at `https://api.bex.co/mcp` with `"oauth": {"clientId": "claude"}`, as Render's plugin does (w4/m743), so Claude Code signs in on first use (`/mcp`, or `claude mcp login bex`) and you approve Claude on bex's consent page. The plugin also brings the 20 `bex:bex-*` skills, the `bex-assistant` agent, `/deploy-to-bex`, `/check-bex-status`, and a hook that suggests `bex blueprints validate` after Claude edits a `render.yaml` ([bex-cli.md](bex-cli.md#compatibility-and-branding-limits)).
+The plugin configures the MCP server `bex` at `https://api.bex.co/mcp` with `"oauth": {"clientId": "claude"}`, as Render's plugin does (w4/m743), so Claude Code signs in on first use (`/mcp`, or `claude mcp login plugin:bex:bex`, since Claude Code names a plugin's server `plugin:<plugin>:<server>` and `claude mcp login bex` finds none) and you approve Claude on bex's consent page. Walked on production on 2026-12-02 (w4/m631 t005, Claude Code 2.1.322): it signed in as client `claude` on a consent page naming `https://api.bex.co/mcp` as where the token works, `list_workspaces` answered before and after the token refreshed, and Connected Agents' revoke ended it. The plugin also brings the 20 `bex:bex-*` skills, the `bex-assistant` agent, `/deploy-to-bex`, `/check-bex-status`, and a hook that suggests `bex blueprints validate` after Claude edits a `render.yaml` ([bex-cli.md](bex-cli.md#compatibility-and-branding-limits)).
 
 ### Without the plugin
 

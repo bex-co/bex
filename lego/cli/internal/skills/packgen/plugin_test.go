@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -471,6 +472,93 @@ func TestPluginsPointAtBexOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// Every skill a command, the agent or a rule tells the client to follow is one
+// the same plugin carries. In Claude Code 2.1.322, /deploy-to-bex loaded
+// bex:bex-deploy this way (w4/m631 t005), so a skill renamed in the pack would
+// leave the command naming nothing.
+func TestPluginSkillReferencesResolve(t *testing.T) {
+	named := regexp.MustCompile(`\*\*(bex-[a-z-]+)\*\*`)
+	root := generate(t, "../pack")
+	for _, dir := range []string{ClaudeCodeDir, CursorDir} {
+		plugin := filepath.Join(root, dir)
+		found := 0
+		for _, sub := range []string{"commands", "agents", "rules"} {
+			files, err := filepath.Glob(filepath.Join(plugin, sub, "*"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range files {
+				data, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, m := range named.FindAllSubmatch(data, -1) {
+					found++
+					if _, err := os.Stat(filepath.Join(plugin, "skills", string(m[1]), "SKILL.md")); err != nil {
+						t.Errorf("%s/%s/%s names skill %s, which the plugin does not carry", dir, sub, filepath.Base(file), m[1])
+					}
+				}
+			}
+		}
+		if found == 0 {
+			t.Errorf("%s: no command, agent or rule names a skill, want /deploy-to-bex naming bex-deploy at least", dir)
+		}
+	}
+}
+
+// Each plugin's hook command runs an executable script inside the plugin:
+// Claude Code runs "${CLAUDE_PLUGIN_ROOT}"/scripts/…, Cursor runs ./scripts/…
+// from the plugin's root. A missing or non-executable script makes the hook
+// fail after every edit instead of suggesting validation, which Claude Code
+// 2.1.322 showed working in w4/m631 t005. The repository's copies are
+// checked too, since git keeps the executable bit apart from the contents.
+func TestPluginHookCommandsResolve(t *testing.T) {
+	root := generate(t, "../pack")
+	for dir, prefix := range map[string]string{ClaudeCodeDir: `"${CLAUDE_PLUGIN_ROOT}"/`, CursorDir: "./"} {
+		var config any
+		readJSON(t, filepath.Join(root, dir, "hooks", "hooks.json"), &config)
+		commands := hookCommands(config)
+		if len(commands) == 0 {
+			t.Errorf("%s/hooks/hooks.json runs no command", dir)
+		}
+		for _, command := range commands {
+			script, ok := strings.CutPrefix(command, prefix)
+			if !ok {
+				t.Errorf("%s hook command %q does not start at the plugin root (%s)", dir, command, prefix)
+				continue
+			}
+			for _, base := range []string{root, repoRoot} {
+				info, err := os.Stat(filepath.Join(base, dir, filepath.FromSlash(script)))
+				if err != nil {
+					t.Errorf("%s hook command %q: %v", dir, command, err)
+				} else if info.Mode().Perm()&0o111 == 0 {
+					t.Errorf("%s hook script %s in %s is not executable (%v)", dir, script, base, info.Mode())
+				}
+			}
+		}
+	}
+}
+
+// hookCommands returns every "command" string in a decoded hooks.json.
+func hookCommands(v any) []string {
+	var commands []string
+	switch v := v.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if s, ok := value.(string); ok && key == "command" {
+				commands = append(commands, s)
+			} else {
+				commands = append(commands, hookCommands(value)...)
+			}
+		}
+	case []any:
+		for _, value := range v {
+			commands = append(commands, hookCommands(value)...)
+		}
+	}
+	return commands
 }
 
 // A hookCase is a payload naming a Blueprint, the path the suggestion names
