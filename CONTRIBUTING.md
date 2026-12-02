@@ -4,7 +4,7 @@ Thanks for helping build the open-source Render alternative. Issues and PRs welc
 
 ## Prerequisites
 
-- Go 1.25.x (see `operator/go.mod` for the exact toolchain)
+- Go 1.26.11 or newer (the `go` line of `lego/operator/go.mod`, the Go the platform image builds with)
 - Docker (OrbStack works), `kubectl`, `kind`, `clusterctl`, `yq`
 
 ## Dev loop (all from `operator/`)

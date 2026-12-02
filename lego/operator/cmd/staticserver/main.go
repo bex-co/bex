@@ -14,6 +14,14 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+// Render's edge answers a Range of up to 499 specs, and the server reads one
+// as it does (staticserver.edgeRanges, w6/215). Go reads at most 200 in
+// http.ServeContent from 1.26.10 and 1.27.2 and answers more with the whole
+// body, so the server raises Go's cap to the edge's (w6/217). The go line of
+// go.mod keeps an older Go, which refuses this setting, from building it.
+//
+//go:debug httpservecontentmaxranges=499
+
 // Command staticserver is the shared static-site origin proxy (w1/m21): the
 // always-on serving half of the static_site service type. It watches static_site
 // Apps for the host→revision mapping and their edge rules, and serves their

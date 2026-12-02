@@ -90,9 +90,12 @@ jobs:
     env:
       # GOWORK=off: the operator module resolves standalone via its
       # `replace …/lego/types => ../types` directive — exactly how the release
-      # image (lego/Dockerfile golang:1.26, no go.work) compiles it — so test
-      # with the workspace off, matching prod. Go version follows
-      # lego/operator/go.mod (the 1.26 line); setup-go pins GOTOOLCHAIN=local.
+      # image (lego/Dockerfile, no go.work) compiles it — so test with the
+      # workspace off, matching prod. Go version is lego/operator/go.mod's go
+      # line, which TestTheModuleIsTestedOnTheGoTheImageBuildsItWith holds to
+      # the Go of lego/Dockerfile's builder image: on Go 1.26.0 the suite
+      # passed a range cap the image's 1.26.11 had (w6/217). setup-go pins
+      # GOTOOLCHAIN=local.
       GOWORK: "off"
       # Exercise persistence conversion with the pinned Valkey 7/8 images.
       BEX_TEST_VALKEY: "1"

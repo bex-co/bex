@@ -14,6 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+// The static server's own cap on the ranges http.ServeContent reads
+// (cmd/staticserver/main.go, w6/217), so this package's tests serve a Range
+// as the binary does.
+//
+//go:debug httpservecontentmaxranges=499
+
 package staticserver
 
 import (

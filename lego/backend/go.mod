@@ -1,6 +1,6 @@
 module github.com/bex-co/bex/lego/backend
 
-go 1.26.0
+go 1.26.11
 
 // CVE-2026-98432: Go 1.24+ listeners default to MPTCP, the listener type the
 // claimed remote-root chain needs. Off until every node runs a fixed kernel.

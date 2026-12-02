@@ -37,6 +37,7 @@ on:
       # internal/apps reads every CRD by directory (crdValidatingClient, w6/183).
       - "lego/operator/config/crd/bases/*.yaml"
       - "lego/operator/config/s3gw/deployment.yaml"
+      - "lego/Dockerfile"
       - "scripts/stripe-billing-*.sh"
       - "scripts/stripe-billing-setup.py"
       - "scripts/stripe_billing_*.py"
@@ -78,6 +79,7 @@ on:
       - "lego/operator/config/api/deployment.yaml"
       - "lego/operator/config/crd/bases/*.yaml"
       - "lego/operator/config/s3gw/deployment.yaml"
+      - "lego/Dockerfile"
       - "scripts/stripe-billing-*.sh"
       - "scripts/stripe-billing-setup.py"
       - "scripts/stripe_billing_*.py"
@@ -112,9 +114,11 @@ jobs:
     env:
       # GOWORK=off, same as operator-test.yml: the backend module resolves
       # standalone via `replace …/lego/types => ../types` — exactly how the
-      # release image (lego/Dockerfile golang:1.26, no go.work) compiles it —
-      # so test with the workspace off, matching prod. Go version follows
-      # lego/backend/go.mod (the 1.26 line); setup-go pins GOTOOLCHAIN=local.
+      # release image (lego/Dockerfile, no go.work) compiles it — so test with
+      # the workspace off, matching prod. Go version is lego/backend/go.mod's
+      # go line, which TestTheModuleIsTestedOnTheGoTheImageBuildsItWith holds
+      # to the Go of lego/Dockerfile's builder image (w6/217); setup-go pins
+      # GOTOOLCHAIN=local.
       GOWORK: "off"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
