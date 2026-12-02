@@ -1,6 +1,6 @@
 # w4 · m632 — An agent told to set up bex follows `https://api.bex.co/agents.md`, as Render's agents follow `render.com/agents.md`
 
-**Worker:** worker4 **Goal:** any coding agent given one URL can configure bex's MCP server and skills for itself and verify the connection, with a per-agent setup contract for Claude Code, Cursor, Codex, OpenCode, Pi, Claude Desktop and Codex Desktop. **Status:** todo (t001–t003 and t005–t008 done; t004 waits for the deploy)
+**Worker:** worker4 **Goal:** any coding agent given one URL can configure bex's MCP server and skills for itself and verify the connection, with a per-agent setup contract for Claude Code, Cursor, Codex, OpenCode, Pi, Claude Desktop and Codex Desktop. **Status:** blocked (t001–t003 and t005–t008 done; t004 waits for production to run `26ddc02ff5`, then t009)
 
 ## Tasks (in order)
 
@@ -30,3 +30,16 @@ Total: **9 tasks, about 5h35m**.
 - **Expected outcome:** an agent sets bex up from one URL, as it sets Render up.
 - **Why now:** it ties w4/m629 (OAuth), w4/m631 (plugin) and w4/729 (`npx skills add`) into one entry point, so it comes after them.
 - **Render parity:** included. The proposal's recommendation, not a user decision: serve from `api.bex.co` because the dashboard's `/agents/*` is taken by cloud-agent sessions and bex.co's source is unavailable (w21/blocked/008); Render serves its files from its marketing host, and the bex.co pointer is filed as a gated follow-up (t005).
+
+## Parked 2026-12-02
+
+t001–t003 and t005–t008 shipped in `26ddc02ff5`. bex-api serves `GET /agents.md`, `GET /agents/{claude,cursor,codex,opencode,pi,claude-desktop,codex-desktop}.md` and `GET /agents/tasks.md` without a credential as `text/markdown; charset=utf-8` (`lego/backend/internal/agentsetup`), rendered with the install's `BEX_OAUTH_RESOURCE` and `BEX_DASHBOARD_URL`. `TestAgentSetupContractsNameWhatBexShips` checks every MCP URL, tool, skill, plugin, marketplace, Pi source, client ID and `--tool` value against its source of truth, and `TestAgentSetupContractCheckCatchesDrift` shows each check fires. ADR025 § One URL for an agent, § OpenCode and § Codex Desktop; the ADR018 row "Agent setup from one URL" records differences (a)–(i), unsigned. Filed w4/788 (bex.co pointer, t005), w4/789, w4/790 and w4/791. Each task's `done/` file has the evidence; t005–t008 were done ahead of t004 because none needs the live run.
+
+Choices made while implementing, each in its task file:
+
+- The contracts carry Render's OAuth client ID field (`claude`, `cursor`, `codex`), where the milestone text predates w4/m743 and said bex has none (DCR).
+- Cursor's preferred setup is the local plugin copy and Reload Window, so its `Restart required` is Yes; Codex's adds `codex mcp login bex`, since its plugin does not open the sign-in.
+- OpenCode's preferred setup is merging the API-key config by hand and `npx skills add bex-co/bex`: bex has no OpenCode installer (w4/789).
+- Each contract's Fallback reference is ADR025 on GitHub, because `bex.co/docs/mcp-server` is stale (w4/788).
+
+**Gate:** pin must carry `26ddc02ff5`; nothing is needed from the user. **Next:** confirm `curl -s -o /dev/null -w '%{http_code} %{content_type}' https://api.bex.co/agents.md` answers `200 text/markdown; charset=utf-8` (and each `/agents/<tool>.md` and `/agents/tasks.md`), then run t004 as written (Claude Code from the URL with a minted QA key, OpenCode's config, revoke the key), update the ADR018 row's first sentence with the walk, then t009.
