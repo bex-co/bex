@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -407,6 +408,57 @@ func TestAnUnknownModeIsRefused(t *testing.T) {
 	if links := getGroup(t, svc, group.ID).ServiceLinks; len(links) != 0 {
 		t.Fatalf("a refused link wrote links %v", links)
 	}
+}
+
+// Authorization runs before deployMode validation, on both verbs: a caller
+// who may not touch the service or the group learns that (403/404), not that
+// their mode string is unknown (400). The mode check stays where an
+// authorized caller still meets it — before anything is read or written
+// (TestAnUnknownModeIsRefused) — it just stops masking the authz answer.
+func TestAnUnknownModeStillAuthorizesFirst(t *testing.T) {
+	resolver := coretest.Members{"dana": {"tea-a", "tea-b"}}
+	newSvc := func(objs ...client.Object) *Service {
+		return withGroups(&Service{
+			Base:  &core.Base{Client: fakeClient(objs...), Namespace: "default", Workspace: resolver},
+			Store: newFakeStore(),
+		})
+	}
+	ctx := core.WithIdentity(testCtx(), core.Identity{Subject: "dana", Method: "session"})
+
+	t.Run("unknown service", func(t *testing.T) {
+		svc := newSvc(ownedApp("web", "tea-a"))
+		group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "alpha-secrets", OwnerID: "tea-a"})
+		if err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+		if err := svc.LinkService(ctx, group.ID, "no-such-service", "BOGUS"); !errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("link an unknown service with a bad mode = %v, want ErrNotFound", err)
+		}
+		if err := svc.UnlinkService(ctx, group.ID, "no-such-service", "BOGUS"); !errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("unlink an unknown service with a bad mode = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("foreign group", func(t *testing.T) {
+		svc := newSvc(ownedApp("web", "tea-a"))
+		group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "bravo-secrets", OwnerID: "tea-b"})
+		if err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+		if err := svc.LinkService(ctx, group.ID, "web", "BOGUS"); !errors.Is(err, core.ErrForbidden) {
+			t.Fatalf("link a foreign group with a bad mode = %v, want ErrForbidden", err)
+		}
+		if err := svc.UnlinkService(ctx, group.ID, "web", "BOGUS"); !errors.Is(err, core.ErrForbidden) {
+			t.Fatalf("unlink a foreign group with a bad mode = %v, want ErrForbidden", err)
+		}
+		got, err := svc.GetEnvGroup(ctx, group.ID)
+		if err != nil {
+			t.Fatalf("read the group back: %v", err)
+		}
+		if len(got.ServiceLinks) != 0 {
+			t.Fatalf("a refused link wrote links %v", got.ServiceLinks)
+		}
+	})
 }
 
 // A group delete is Render's modify rule ("including deleting it"): a linked

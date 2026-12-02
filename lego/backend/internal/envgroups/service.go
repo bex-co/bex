@@ -246,10 +246,13 @@ type EnvGroupView struct {
 	Availability string `json:"availability,omitempty"`
 	// PendingServiceIDs is set ONLY on the create-with-services result, naming
 	// the services the link did not deploy: a suspended service, whose link
-	// waits for its resume and next deploy (w4/m234). A link deploys every
-	// other service, whatever its Auto-Deploy setting (w32/m423). It is a
-	// write-result field, never part of a group read, so a list or get always
-	// omits it. Same meaning as EnvironmentPatchResult.PendingServiceIDs.
+	// waits for its resume and next deploy (w4/m234), a repo-backed service
+	// with Auto-Deploy off, whose link waits for its next deploy (w4/m740),
+	// and one whose rebuild was refused, whose staged link waits too. A
+	// create links each service in the omitted deployMode (ownerMode), so only
+	// a service that rolls at once stays off this list. It is a write-result
+	// field, never part of a group read, so a list or get always omits it.
+	// Same meaning as EnvironmentPatchResult.PendingServiceIDs.
 	PendingServiceIDs []string `json:"pendingServiceIds,omitempty"`
 	// writtenContents carries the exact contents a create just wrote, so its
 	// REST response can reveal them without re-reading the store (w4/m242):
@@ -1162,13 +1165,11 @@ func (s *Service) GetEnvGroupFile(ctx context.Context, gid, name string) (Secret
 // mode is how the link reaches the service's running release, Render's
 // DeployMode ("" for its default, ownerMode).
 func (s *Service) LinkService(ctx context.Context, gid, service string, mode DeployMode) error {
-	if err := mode.validate(); err != nil {
-		return err
-	}
 	// Deferred audit (w4/m122): linking is idempotent, so a re-link wrote
 	// nothing and still reported "Env group linked" — and the environment-scope
 	// check below refuses after authorization. linkFetched records the row once
-	// the link is real.
+	// the link is real. The mode is validated there, after both objects
+	// authorize, so an unauthorized caller reads 403/404, not 400.
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, service)
 	if err != nil {
 		return err
@@ -1197,6 +1198,14 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	// Secret refs; a write-only OAuth grant or a freshly revoked developer must
 	// not turn App control into indirect secret disclosure.
 	if err := s.authorizeGroupSensitiveFresh(ctx, g); err != nil {
+		return err
+	}
+	// Guard order: both objects authorized above (the service by the caller,
+	// the group here), so the mode is judged only now. Judging it first would
+	// answer an unauthorized caller with 400 instead of 403/404. The resolved
+	// mode carries the caller's string through (ownerMode passes an unknown
+	// request on), so this refuses exactly what the old top-of-verb check did.
+	if err := mode.validate(); err != nil {
 		return err
 	}
 	if err = s.withGroupContent(ctx, gid, func(_ context.Context, fresh store.EnvGroup) error {
@@ -1383,9 +1392,6 @@ func (s *Service) rollLinked(ctx context.Context, a *appv1alpha1.App, stamp, gid
 // remove it from the group's link set. Idempotent: a service the group neither
 // lists nor mounts is left alone, and not restarted.
 func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode DeployMode) error {
-	if err := mode.validate(); err != nil {
-		return err
-	}
 	// Authorize+fetch against the service's OWN workspace (w6/m17) — reused
 	// below via detachFetched, so this is the only fetch of `service` UnlinkService
 	// makes. detach (DeleteEnvGroup's bulk-unlink path over every linked service,
@@ -1409,6 +1415,13 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 	// one workspace's App while mutating another workspace's group metadata.
 	if a.Labels[core.LabelTenant] != g.TenantID {
 		return core.ErrForbidden
+	}
+	// Guard order, as in linkFetched: both objects authorized above, so the
+	// mode is judged only now — an unauthorized caller reads 403/404, not 400.
+	// It stays before the idempotent early return below, so an authorized
+	// caller with a bad mode still meets the refusal (and writes nothing).
+	if err := mode.validate(); err != nil {
+		return err
 	}
 	key := core.AppPublicID(a)
 	mounted := mountsGroup(a, gid)
