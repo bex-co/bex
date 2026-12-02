@@ -135,6 +135,10 @@ var scopeClassOverrides = map[string]string{
 	"MCP list_postgres_processes":         core.OpClassSensitive,
 	"MCP list_postgres_top_queries":       core.OpClassSensitive,
 	"MCP query_render_postgres":           core.OpClassSensitive,
+	// The GraphQL twin of the console query above (w6/m732 sibling): it runs
+	// the same arbitrary SQL through the same verb, so it holds the same
+	// sensitive class as the REST and MCP projections.
+	"GQL Mutation.executeDatabaseQuery": core.OpClassSensitive,
 
 	// Blueprint preview/generate can include env values.
 	"REST POST /v1/blueprints/preview":  core.OpClassSensitive,

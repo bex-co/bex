@@ -212,7 +212,8 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 		strings.Contains(op, "preview_blueprint") || strings.Contains(op, "generate_blueprint") ||
 		op == "REST POST /v1/blueprints/preview" || op == "REST POST /v1/blueprints/generate":
 		return core.OpClassSensitive, true
-	case strings.Contains(op, "query_render_postgres") || op == "REST POST /v1/postgres/{id}/query":
+	case strings.Contains(op, "query_render_postgres") || strings.Contains(op, "executeDatabaseQuery") ||
+		op == "REST POST /v1/postgres/{id}/query":
 		return core.OpClassSensitive, true
 	case op == "REST GET /v1/postgres/{id}/export" ||
 		strings.Contains(op, "databaseExports") || strings.Contains(op, "list_postgres_exports"):
