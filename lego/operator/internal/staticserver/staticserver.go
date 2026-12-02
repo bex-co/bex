@@ -430,7 +430,10 @@ func (h *Handler) serveOtherMethod(w http.ResponseWriter, r *http.Request, site 
 	case err == nil && isExternalRedirect(act, target) && !hasGitSegment(requestPath):
 		serveRedirect(w, r, site, requestPath, target, nil)
 		return
-	case err == nil && isExternalRewrite(act, target):
+	case err == nil && isExternalRewrite(act, target) && !hasGitSegment(requestPath):
+		// As on the GET path and the redirect arm above, a git-metadata path
+		// matches no rule: it must not reach a destination on any method
+		// (w4/565).
 		h.serveExternalRewrite(w, r, site, requestPath, target)
 		return
 	}
