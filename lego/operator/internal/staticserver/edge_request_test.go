@@ -22,6 +22,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -173,6 +174,54 @@ func TestIconRangesGetTheIdentityBytes(t *testing.T) {
 		if rec.Code != http.StatusPartialContent || rec.Header().Get("Accept-Ranges") != "" {
 			t.Errorf("%s offered %q Range => %d Accept-Ranges %q, want 206 without Accept-Ranges",
 				tc.path, tc.offer, rec.Code, rec.Header().Get("Accept-Ranges"))
+		}
+	}
+}
+
+// TestIgnoredRangeAnswersAsThePlainGet: a Range Render's edge ignores (bad
+// unit, space in a spec, overlapping or unordered ranges, past the spec cap;
+// edgeRanges ok=false, w6/215) changes nothing, GET and HEAD alike. The
+// response — status, body, Content-Encoding, ETag, Content-Length and
+// Accept-Ranges — is the plain GET's. An icon's gzip body is the cell that
+// caught this: encodeBody read the raw header and served the framed identity
+// bytes instead of the negotiated body.
+func TestIgnoredRangeAnswersAsThePlainGet(t *testing.T) {
+	ico := favicon()
+	h, _ := newTestHandler(t, Site{}, map[string]Object{
+		key("favicon.ico"): {Body: ico, ContentType: "image/vnd.microsoft.icon"},
+		key("small.js"):    {Body: repeated("console.log('small');\n"), ContentType: "text/javascript"},
+		key("logo.png"):    {Body: repeated("\x89PNG\r\n"), ContentType: "image/png"},
+	})
+	many := "bytes=" + strings.Repeat("0-1,", maxEdgeRangeSpecs)
+	many = many[:len(many)-1]
+	ignored := []string{"items=0-9", "bytes=0 - 9", "bytes=0-9,0-5", "bytes=20-29,0-9", many}
+	for _, tc := range []struct{ path, offer string }{
+		{"/favicon.ico", "gzip"},
+		{"/favicon.ico", "br"},
+		{"/favicon.ico", ""},
+		{"/small.js", "gzip"},
+		{"/small.js", "br"},
+		{"/logo.png", "gzip"},
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			plain := doWith(h, method, tc.path, offerHeader(tc.offer))
+			for _, rg := range ignored {
+				rec := doWith(h, method, tc.path, offerHeader(tc.offer, "Range", rg))
+				label := fmt.Sprintf("%s %s offered %q Range %q", method, tc.path, tc.offer, rg)
+				wantBody := plain.Body.Bytes()
+				if rec.Code != plain.Code || !bytes.Equal(rec.Body.Bytes(), wantBody) ||
+					rec.Header().Get("Content-Encoding") != plain.Header().Get("Content-Encoding") ||
+					rec.Header().Get("ETag") != plain.Header().Get("ETag") ||
+					rec.Header().Get("Content-Length") != plain.Header().Get("Content-Length") ||
+					rec.Header().Get("Accept-Ranges") != plain.Header().Get("Accept-Ranges") ||
+					rec.Header().Get("Content-Range") != "" {
+					t.Errorf("%s => %d CE %q ETag %q CL %q AR %q CR %q (%d bytes), want the plain GET %d CE %q ETag %q CL %q AR %q (%d bytes)",
+						label, rec.Code, rec.Header().Get("Content-Encoding"), rec.Header().Get("ETag"),
+						rec.Header().Get("Content-Length"), rec.Header().Get("Accept-Ranges"), rec.Header().Get("Content-Range"), rec.Body.Len(),
+						plain.Code, plain.Header().Get("Content-Encoding"), plain.Header().Get("ETag"),
+						plain.Header().Get("Content-Length"), plain.Header().Get("Accept-Ranges"), len(wantBody))
+				}
+			}
 		}
 	}
 }
