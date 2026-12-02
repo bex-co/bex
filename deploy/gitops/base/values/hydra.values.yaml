@@ -6,6 +6,18 @@
 # management, token introspection — consumed by bex-api in w4/m2) stays
 # cluster-internal (no ingress).
 
+# bex's build of Hydra v26.2.0 (deploy/hydra, w4/m743): the release plus one
+# fosite patch that matches a registered http://localhost/<path> redirect on
+# any port, as the release already does for 127.0.0.1, so Claude Code's
+# `--client-id claude` callback (http://localhost:<random>/callback) works.
+# Published by .github/workflows/hydra-image.yml; the deployment and the
+# migration job both run it. Production, the local overlay and every dev-N
+# stack layer over this file. scripts/gitops-validate.sh pins the same ref.
+image:
+  registry: ghcr.io
+  repository: bex-co/bex-operator
+  tag: hydra-26.2.0-bex.1-3acf471395cfadc0467932fbef47e9b326800fe5@sha256:1192c4716e185266d23065615cb0ffb65b347b00516bcf3746c0b93c1695bcee
+
 secret:
   enabled: false # do NOT let the chart render a Secret into git/Argo state
   nameOverride: hydra # created out-of-band by scripts/auth-secrets.sh

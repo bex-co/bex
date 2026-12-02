@@ -157,8 +157,10 @@ func TestPluginContents(t *testing.T) {
 	if len(mcp.MCPServers) != 1 || server["type"] != "http" || server["url"] != "https://api.bex.co/mcp" {
 		t.Errorf(".mcp.json = %v, want one server bex at https://api.bex.co/mcp", mcp.MCPServers)
 	}
-	if _, fixed := server["oauth"]; fixed {
-		t.Errorf("server bex fixes an OAuth client (%v); bex clients register dynamically", server["oauth"])
+	// Render's plugin signs in with its fixed public client id `claude`, and
+	// bex seeds the same one (w4/m743, scripts/auth-bootstrap-client.sh).
+	if oauth, _ := server["oauth"].(map[string]any); len(oauth) != 1 || oauth["clientId"] != "claude" {
+		t.Errorf("server bex oauth = %v, want exactly {clientId: claude}, as Render's plugin", server["oauth"])
 	}
 	var index marketplace
 	readJSON(t, filepath.Join(root, MarketplaceFile), &index)

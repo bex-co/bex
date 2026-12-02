@@ -6,7 +6,7 @@
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Write `agents.md`, the seven setup contracts and `tasks.md` | 1h30m | w4/m629/t005, w4/m631/t005, w4/729 |
+| [t001](t001.md) | Write `agents.md`, the seven setup contracts and `tasks.md` | 1h30m | w4/m743/t007, w4/m631/t005, w4/729 |
 | [t002](t002.md) | bex-api serves them at `https://api.bex.co/agents.md` and `/agents/<tool>.md` | 45m | t001 |
 | [t003](t003.md) | A test keeps the contracts true | 45m | t002 |
 | [t004](t004.md) | Live: an agent sets bex up from `https://api.bex.co/agents.md` alone | 1h | t003 |

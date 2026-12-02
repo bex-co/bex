@@ -43,7 +43,7 @@ Docs live here — one file per topic. Root [AGENTS.md](../AGENTS.md) points her
 - [ADR086-account-deletion.md](ADR086-account-deletion.md) — durable self-delete, workspace offboarding, credential cleanup
 - [ADR026-github-integration.md](ADR026-github-integration.md) — self-hosted GitHub App, deploy keys
 - [ADR078-github-workspace-connections.md](ADR078-github-workspace-connections.md) — workspace↔installation is N:N, each binding separately proved; why per-user credentials stay rejected
-- [ADR025-connect-an-agent.md](ADR025-connect-an-agent.md) — Claude/Cursor → `/mcp` over OAuth 2.1
+- [ADR025-connect-an-agent.md](ADR025-connect-an-agent.md) — Claude Code/Codex/Cursor → `/mcp` over OAuth 2.1: the connect flow (diagram), Render's client ids (`claude`, `codex`, `cursor`, `pi`; shipped in w4/m743 with bex's Hydra build), each client's command, conformance to MCP authorization 2026-07-28 requirement by requirement, and what still breaks for a client with no Render id (registration: w31/001; `resource` → audience: w4/m629)
 
 ### App lifecycle & hosting types
 

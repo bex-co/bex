@@ -37,6 +37,18 @@
 # asks for a fresh login (`prompt=login`) or a recent one (`max_age`) still gets
 # Kratos's form.
 #
+# Since w4/m743: legs agent/claude and agent/codex sign in exactly as Claude
+# Code 2.1.322 and Codex 0.163.0 do with Render's client ids (`--client-id
+# claude`, `--oauth-client-id codex`): no registration, the clients seeded by
+# scripts/auth-bootstrap-client.sh, a loopback callback on a random port
+# (`localhost` for Claude Code, which only bex's patched Hydra matches, and
+# 127.0.0.1 plus a URL-derived path for Codex), RFC 8707 `resource` and no
+# `audience`, each client's own scope request, the consent page, then
+# introspection, /mcp, a refresh and /mcp again. Two refusals follow: a
+# `resource` naming another server (invalid_target) and an unregistered path.
+# bex-api runs production's audience rule (BEX_OAUTH_REQUIRE_AUDIENCE=1), so a
+# token without the resource as its audience fails at /mcp.
+#
 # Since w7/m426: a leg after the test user exists proves an API key is a bearer
 # token against a real Hydra (docs/ADR012-auth.md §8e). A signed-in person mints
 # a key through bex-api, and that one string authenticates REST, GraphQL and
@@ -66,6 +78,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 NET=bexoauth-e2e
+# bex's patched Hydra build (deploy/hydra, w4/m743): production's image.
+# HYDRA_IMAGE=oryd/hydra:v26.2.0 runs the stock release, whose loopback
+# matching refuses Claude Code's localhost callback (agent/claude then fails at
+# authorize).
+HYDRA_IMAGE=${HYDRA_IMAGE:-ghcr.io/bex-co/bex-operator:hydra-26.2.0-bex.1-3acf471395cfadc0467932fbef47e9b326800fe5@sha256:1192c4716e185266d23065615cb0ffb65b347b00516bcf3746c0b93c1695bcee}
 HYDRA=bexoauth-e2e-hydra
 KRATOS=bexoauth-e2e-kratos
 DB=bexoauth-e2e-db
@@ -133,7 +150,7 @@ wait_http() { # url [attempts]
 }
 
 echo "-> 1/14 hydra (in-memory, DCR on, login/consent -> dashboard :$DASH_PORT)..."
-# Production's Hydra, v26.2.0 (ADR012 §8d). Not v2.2.0, the earlier pin
+# Production's Hydra, bex's build of v26.2.0 (ADR012 §8d). Not v2.2.0, the earlier pin
 # (w7/065): its in-memory store answers a read or write that overlaps another
 # with 400 "Unable to serialize access due to a concurrent update", which
 # reached bex-api's key list as a 500 in about one run in three.
@@ -149,7 +166,7 @@ docker run -d --name "$HYDRA" --network "$NET" --network-alias hydra \
   -e URLS_DEVICE_SUCCESS=$DASH/auth/device/success \
   -e OIDC_DYNAMIC_CLIENT_REGISTRATION_ENABLED=true \
   -e SECRETS_SYSTEM=e2e-only-system-secret-32-chars-x \
-  oryd/hydra:v26.2.0 serve all --dev >/dev/null
+  "$HYDRA_IMAGE" serve all --dev >/dev/null
 wait_http "$HYDRA_ADM/health/ready"
 
 echo "-> 2/14 kratos (in-memory, native oauth2_provider -> hydra admin)..."
@@ -238,8 +255,12 @@ else
   # address is never verified, and the gate would refuse every human caller.
   # BEX_ALLOW_INSECURE_AUTHZ=1: no OpenFGA here, and the store refuses to start
   # without it otherwise; the one test user is its workspace's only member.
+  # BEX_OAUTH_REQUIRE_AUDIENCE=1 and the platform registry are production's
+  # (lego/operator/config/api/deployment.yaml): a human token without the
+  # resource as its audience passes only for the official Render CLI.
   launch "$TMP/bexapi.log" lego/backend env BEX_HYDRA_ADMIN_URL="$HYDRA_ADM" BEX_KRATOS_URL="$KRATOS_PUB" \
     BEX_OAUTH_ISSUER="$ISSUER" BEX_OAUTH_RESOURCE="$RESOURCE" BEX_REQUIRE_VERIFIED_EMAIL=0 \
+    BEX_OAUTH_REQUIRE_AUDIENCE=1 BEX_OAUTH_PLATFORM_CLIENTS=429024F5E608930E2A65EF92591A25CC \
     BEX_CP_DB_URI="postgres://postgres:pw@127.0.0.1:$DB_PORT/postgres?sslmode=disable" \
     BEX_CP_ADDR=":$CP_PORT" BEX_CP_TOKEN="e2e-cp-$(python3 -c 'import secrets; print(secrets.token_hex(16))')" \
     BEX_ALLOW_INSECURE_AUTHZ=1 BEX_API_ADDR=":$API_PORT" "$TMP/bex-api"
@@ -346,10 +367,10 @@ print(parse_qs(urlparse('$1').query).get('$2', [''])[0])
 # renders (login page, consent page). The final URL lands on stdout; the last
 # fetched body in $TMP/page.html. Every URL fetched is appended to
 # $TMP/follow.chain, so a leg can assert a hop the browser passed through.
-follow() { # url jar -> final url on stdout
-  local url="$1" jar="$2" loc
+follow() { # url jar [callback] -> final url on stdout
+  local url="$1" jar="$2" callback="${3:-$CALLBACK}" loc
   for _ in $(seq 1 8); do
-    case "$url" in "$CALLBACK"*) break ;; esac
+    case "$url" in "$callback"*) break ;; esac
     echo "$url" >>"$TMP/follow.chain"
     curl -s -o "$TMP/page.html" -D "$TMP/page.head" -c "$jar" -b "$jar" "$url"
     loc="$(grep -i '^location:' "$TMP/page.head" | tr -d '\r' | cut -d' ' -f2 | tail -1)"
@@ -467,8 +488,8 @@ print(m.group(1) if m else '')
 "
 }
 
-consent_decide() { # decision jar -> final url on stdout (page.html must hold the consent page)
-  local decision="$1" jar="$2" challenge csrf loc
+consent_decide() { # decision jar [callback] -> final url on stdout (page.html must hold the consent page)
+  local decision="$1" jar="$2" callback="${3:-$CALLBACK}" challenge csrf loc
   challenge="$(form_field consent_challenge)"
   csrf="$(form_field csrf_token)"
   [ -n "$challenge" ] && [ -n "$csrf" ] || { echo "error: consent page carried no challenge/csrf form fields" >&2; return 1; }
@@ -480,7 +501,7 @@ consent_decide() { # decision jar -> final url on stdout (page.html must hold th
     "$DASH/auth/consent"
   loc="$(grep -i '^location:' "$TMP/decide.head" | tr -d '\r' | cut -d' ' -f2 | tail -1)"
   [ -n "$loc" ] || { echo "error: consent decision did not redirect: $(head -1 "$TMP/decide.head")" >&2; return 1; }
-  follow "$loc" "$jar"
+  follow "$loc" "$jar" "$callback"
 }
 
 expect_at() { # expected-url-prefix actual-url what-went-wrong
@@ -539,6 +560,140 @@ curl -sf -X POST -H 'Content-Type: application/json' -d '{
   "credentials": { "password": { "config": { "password": "'"$USER_PASSWORD"'" } } }
 }' "$KRATOS_ADM/admin/identities" >/dev/null
 echo "  ✓ $TRUSTED_CLIENT trusted, identity created"
+
+echo "-> agent/seed Render's client ids via scripts/auth-bootstrap-client.sh (w4/m743 t002)..."
+# Every secret is set, so the script never reads .env.
+HYDRA_ADMIN_URL=$HYDRA_ADM BEX_OAUTH_RESOURCE="$RESOURCE" \
+  BEX_BOOTSTRAP_CLIENT_SECRET=e2e-only-bootstrap-secret \
+  BEX_OBS_OAUTH_CLIENT_SECRET=e2e-only-obs-secret \
+  BEX_OPENSTATUS_OAUTH_CLIENT_SECRET=e2e-only-openstatus-secret \
+  bash scripts/auth-bootstrap-client.sh >"$TMP/bootstrap.log" 2>&1 ||
+  { echo "error: seeding the platform clients failed: $(tail -3 "$TMP/bootstrap.log")" >&2; exit 1; }
+for client in claude codex cursor pi; do
+  curl -sf "$HYDRA_ADM/admin/clients/$client" | python3 -c "
+import sys, json
+c = json.load(sys.stdin)
+assert c['audience'] == ['$RESOURCE'], c['audience']
+assert c['token_endpoint_auth_method'] == 'none', c
+assert c['skip_consent'] is False, c
+" || { echo "error: $client is not a public, consented client of $RESOURCE" >&2; exit 1; }
+done
+echo "  ✓ claude, codex, cursor and pi are public PKCE clients of $RESOURCE, with consent shown"
+
+# agent_authorize <client> <redirect> <scope> <state> <jar> [extra] -> final url
+# on stdout: the authorize request a Render-id client builds (no `audience`),
+# then login if Hydra asks, then wherever consent sends the browser.
+agent_authorize() {
+  local client="$1" redirect="$2" scope="$3" state="$4" jar="$5" extra="${6:-}" url final challenge
+  url="$ISSUER/oauth2/auth?response_type=code&client_id=$client&code_challenge=$CHALLENGE&code_challenge_method=S256"
+  url+="&redirect_uri=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$redirect")"
+  url+="&state=$state&scope=$scope$extra"
+  final="$(follow "$url" "$jar" "$redirect")"
+  case "$final" in
+    "$DASH/auth/login"*)
+      challenge="$(qparam "$final" login_challenge)"
+      [ -n "$challenge" ] || { echo "error: login page without a login_challenge: $final" >&2; return 1; }
+      final="$(follow "$(kratos_login "$challenge" "$jar")" "$jar" "$redirect")"
+      ;;
+  esac
+  echo "$final"
+}
+
+# agent_token <callback url> <client> <redirect> -> the token response's JSON in
+# $TMP/agent-token.json; the code exchange carries `resource` as the clients do.
+agent_token() {
+  local code
+  code="$(qparam "$1" code)"
+  [ -n "$code" ] || { echo "error: the callback carries no code: error=$(qparam "$1" error) ($(qparam "$1" error_description))" >&2; return 1; }
+  curl -s -X POST --data-urlencode grant_type=authorization_code --data-urlencode "code=$code" \
+    --data-urlencode "redirect_uri=$3" --data-urlencode "client_id=$2" \
+    --data-urlencode "code_verifier=$VERIFIER" --data-urlencode "resource=$RESOURCE" \
+    "$ISSUER/oauth2/token" >"$TMP/agent-token.json"
+  python3 -c "import json,sys; t=json.load(open('$TMP/agent-token.json')); sys.exit(0 if t.get('access_token') and t.get('refresh_token') else 'token response: '+json.dumps(t))"
+}
+token_field() { python3 -c "import json; print(json.load(open('$TMP/agent-token.json'))['$1'])"; }
+
+# assert_agent_token <access token> <what>: Hydra introspects it as bound to
+# the resource with every bex.* capability, and an MCP list_workspaces call
+# answers 200 with a result (no 401, no insufficient_token_scope).
+assert_agent_token() {
+  local status
+  curl -sf -X POST --data-urlencode "token=$1" "$HYDRA_ADM/admin/oauth2/introspect" | python3 -c "
+import sys, json
+t = json.load(sys.stdin)
+assert t.get('active'), t
+assert '$RESOURCE' in (t.get('aud') or []), 'aud: %r' % t.get('aud')
+assert {'bex.read', 'bex.write', 'bex.sensitive', 'bex.cloud_agents'} <= set(t.get('scope', '').split()), t.get('scope')
+" || { echo "error: $2: the token is not bound to $RESOURCE with every bex.* capability" >&2; return 1; }
+  status="$(curl -s -o "$TMP/agent-mcp.out" -w '%{http_code}' -H "Authorization: Bearer $1" \
+    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}' "$RESOURCE")"
+  [ "$status" = "200" ] && ! grep -q '"isError":true' "$TMP/agent-mcp.out" ||
+    { echo "error: $2: /mcp list_workspaces answered $status: $(head -c 300 "$TMP/agent-mcp.out")" >&2; return 1; }
+}
+
+# agent_refresh <client> -> a new access token in $TMP/agent-token.json, after
+# Hydra re-checks the granted audience against the client's list.
+agent_refresh() {
+  curl -s -X POST --data-urlencode grant_type=refresh_token --data-urlencode "refresh_token=$(token_field refresh_token)" \
+    --data-urlencode "client_id=$1" --data-urlencode "resource=$RESOURCE" \
+    "$ISSUER/oauth2/token" >"$TMP/agent-refresh.json"
+  python3 -c "import json,sys; t=json.load(open('$TMP/agent-refresh.json')); sys.exit(0 if t.get('access_token') else 'refresh response: '+json.dumps(t))" ||
+    { echo "error: $1's refresh failed" >&2; return 1; }
+  mv "$TMP/agent-refresh.json" "$TMP/agent-token.json"
+}
+
+# A random port each, as each client listens on one.
+loopback_port() { python3 -c 'import random; print(random.randint(49152, 65535))'; }
+
+echo "-> agent/claude as Claude Code: --client-id claude, http://localhost:<random>/callback..."
+CLAUDE_REDIRECT="http://localhost:$(loopback_port)/callback"
+JAR_CLAUDE="$TMP/claude.jar"
+final="$(agent_authorize claude "$CLAUDE_REDIRECT" "bex.read+bex.write+bex.sensitive+bex.cloud_agents+offline_access" \
+  state-claude-code "$JAR_CLAUDE" "&prompt=consent&resource=$RESOURCE")"
+expect_at "$DASH/auth/consent" "$final" "Claude Code's authorize did not reach the consent page (a stock Hydra refuses its localhost callback)"
+grep -q 'Claude' "$TMP/page.html" || { echo "error: the consent page does not name Claude" >&2; exit 1; }
+final="$(consent_decide approve "$JAR_CLAUDE" "$CLAUDE_REDIRECT")"
+expect_at "$CLAUDE_REDIRECT" "$final" "approve did not reach Claude Code's callback"
+agent_token "$final" claude "$CLAUDE_REDIRECT"
+assert_agent_token "$(token_field access_token)" "claude"
+agent_refresh claude
+assert_agent_token "$(token_field access_token)" "claude after a refresh"
+echo "  ✓ consent -> token bound to $RESOURCE -> /mcp 200 -> refresh -> /mcp 200"
+
+echo "-> agent/codex as Codex: --oauth-client-id codex, http://127.0.0.1:<random>/callback/<id>..."
+CODEX_ID="$(printf '%s' "$RESOURCE" | openssl dgst -sha256 -binary | head -c 9 | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
+CODEX_REDIRECT="http://127.0.0.1:$(loopback_port)/callback/$CODEX_ID"
+JAR_CODEX="$TMP/codex.jar"
+# Codex 0.163.0 asks for the authorization server's scopes_supported, which
+# names no bex.* capability; the consent page lists the four it is granted.
+final="$(agent_authorize codex "$CODEX_REDIRECT" "offline_access+offline+openid" state-codex "$JAR_CODEX" "&resource=$RESOURCE")"
+expect_at "$DASH/auth/consent" "$final" "Codex's authorize did not reach the consent page"
+grep -q 'bex.sensitive' "$TMP/page.html" || { echo "error: Codex's consent page does not list the capabilities it is granted" >&2; exit 1; }
+final="$(consent_decide approve "$JAR_CODEX" "$CODEX_REDIRECT")"
+expect_at "$CODEX_REDIRECT" "$final" "approve did not reach Codex's callback"
+agent_token "$final" codex "$CODEX_REDIRECT"
+assert_agent_token "$(token_field access_token)" "codex"
+agent_refresh codex
+assert_agent_token "$(token_field access_token)" "codex after a refresh"
+echo "  ✓ consent lists bex.* -> token bound to $RESOURCE -> /mcp 200 -> refresh -> /mcp 200"
+
+echo "-> agent/refusals: another server's resource, an unregistered callback path..."
+# The browser is signed in and claude's consent is not remembered for this
+# resource request: the consent route answers it at the callback.
+final="$(agent_authorize claude "$CLAUDE_REDIRECT" "bex.read+offline_access" state-wrong-resource "$JAR_CLAUDE" \
+  "&prompt=consent&resource=https://mcp.render.com/mcp")"
+expect_at "$CLAUDE_REDIRECT" "$final" "a foreign resource did not come back to the callback"
+[ "$(qparam "$final" error)" = "invalid_target" ] && [ -z "$(qparam "$final" code)" ] ||
+  { echo "error: a foreign resource was not refused with invalid_target: $final" >&2; exit 1; }
+WRONG_PATH="http://localhost:$(loopback_port)/elsewhere"
+final="$(agent_authorize claude "$WRONG_PATH" "bex.read+offline_access" state-wrong-path "$TMP/wrong-path.jar" "&resource=$RESOURCE")"
+case "$final" in
+  "$ISSUER/oauth2/fallbacks/error"*) ;;
+  *) echo "error: an unregistered callback path was not refused at authorize: $final" >&2; exit 1 ;;
+esac
+[ "$(qparam "$final" error)" = "invalid_request" ] || { echo "error: an unregistered path was refused for another reason: $final" >&2; exit 1; }
+echo "  ✓ invalid_target for another server's resource; Hydra refuses /elsewhere before any login"
 
 echo "-> extra/w7-m426 an API key is a bearer token: mint -> REST, GraphQL, MCP -> wrong key -> exchange -> revoke..."
 API="http://localhost:$API_PORT"
@@ -823,13 +978,8 @@ echo "-> extra/w7-079 signed in at the dashboard only: bex login (RFC 8628) asks
 # The official Render CLI's `bex login`: the device page's Authorize click is
 # the decision, and the login behind it must not ask again.
 DEVICE_GRANT=urn:ietf:params:oauth:grant-type:device_code
+# Seeded with production's registration by agent/seed (auth-bootstrap-client.sh).
 CLI_CLIENT=429024F5E608930E2A65EF92591A25CC # hydra-device.ts RENDER_CLI_CLIENT_ID
-curl -sf -X POST -H 'Content-Type: application/json' -d '{
-  "client_id": "'"$CLI_CLIENT"'", "client_name": "bex CLI (e2e)",
-  "grant_types": ["'"$DEVICE_GRANT"'", "refresh_token"],
-  "scope": "openid offline_access bex.read", "token_endpoint_auth_method": "none",
-  "skip_consent": true
-}' "$HYDRA_ADM/admin/clients" >/dev/null
 JAR_CLI="$TMP/cli.jar"
 dashboard_sign_in "$JAR_CLI"
 curl -sf -X POST -d "client_id=$CLI_CLIENT&scope=openid+offline_access+bex.read" "$ISSUER/oauth2/device/auth" >"$TMP/device.json"

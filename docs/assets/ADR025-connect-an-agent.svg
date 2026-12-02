@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="1000" viewBox="0 0 1180 1000" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>ADR025 — How a coding agent signs in to bex's MCP server over OAuth 2.1 with Render's client ids (w4/m743)</title>
+  <desc>Sequence across five parties: the coding agent (Claude Code, Codex, Cursor), the user's browser, bex-api at api.bex.co, Ory Hydra at oauth.bex.co, and the dashboard with Kratos at dashboard.bex.co, as shipped on 2026-12-02 (w4/m743). 1 Probe: POST /mcp without a token returns 401 with WWW-Authenticate resource_metadata. 2 Find the authorization server: the protected-resource metadata names oauth.bex.co and the bex.* scopes. 3 Authorization-server metadata: Hydra lists its endpoints and PKCE S256 but no registration_endpoint. 4 Client id: the agent uses Render's public client id (claude, codex, cursor or pi), which bex seeds; only a client without one needs dynamic client registration, which is not discoverable yet (w31/001). 5 Authorize: the browser opens Hydra's authorize URL with PKCE S256 and resource on a loopback callback with any port, which bex's Hydra build matches for localhost too, signs in at the dashboard with a Kratos session and approves consent; for Render's ids the consent accept turns resource into the audience. 6 Token: the token endpoint returns a 15-minute access token and a rotated refresh token. 7 Call: bex-api introspects the bearer at Hydra's admin API, checks the audience, a bex.* scope and OpenFGA, and answers.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <marker id="arrowRet" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrowBad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/>
+    </marker>
+    <style>
+      .h { font-size: 15px; font-weight: 600; fill: #111827; text-anchor: middle; }
+      .s { font-size: 12px; fill: #6b7280; text-anchor: middle; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; fill: #4b5563; text-anchor: middle; }
+      .life { stroke: #cbd5e1; stroke-width: 1.2; stroke-dasharray: 4 4; }
+      .req { stroke: #334155; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .ret { stroke: #94a3b8; stroke-width: 1.4; stroke-dasharray: 5 4; fill: none; marker-end: url(#arrowRet); }
+      .bad { stroke: #dc2626; stroke-width: 1.8; stroke-dasharray: 6 4; fill: none; marker-end: url(#arrowBad); }
+      .badsolid { stroke: #dc2626; stroke-width: 1.8; fill: none; marker-end: url(#arrowBad); }
+      .lbl { font-size: 12.5px; fill: #1f2937; text-anchor: middle; paint-order: stroke; stroke: #ffffff; stroke-width: 5px; stroke-linejoin: round; }
+      .lblret { font-size: 12px; fill: #64748b; text-anchor: middle; paint-order: stroke; stroke: #ffffff; stroke-width: 5px; stroke-linejoin: round; }
+      .lblbad { font-size: 12.5px; font-weight: 600; fill: #b91c1c; text-anchor: middle; paint-order: stroke; stroke: #ffffff; stroke-width: 5px; stroke-linejoin: round; }
+      .red { fill: #b91c1c; font-weight: 600; }
+      .num { font-size: 12px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+      .stepname { font-size: 12.5px; font-weight: 600; fill: #374151; }
+      .client { fill: #f5f3ff; stroke: #7c3aed; stroke-width: 1.6; }
+      .browser { fill: #f8fafc; stroke: #64748b; stroke-width: 1.6; }
+      .api { fill: #eff6ff; stroke: #2563eb; stroke-width: 1.6; }
+      .hydra { fill: #fffbeb; stroke: #d97706; stroke-width: 1.6; }
+      .dash { fill: #ecfdf5; stroke: #059669; stroke-width: 1.6; }
+      .badge { fill: #fef2f2; stroke: #fca5a5; stroke-width: 1.2; }
+      .badgetxt { font-size: 12px; fill: #b91c1c; }
+      .okbadge { fill: #f0fdf4; stroke: #86efac; stroke-width: 1.2; }
+      .okbadgetxt { font-size: 12px; fill: #15803d; }
+      .note { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.2; }
+      .notetxt { font-size: 12px; fill: #374151; text-anchor: middle; }
+      .foot { font-size: 12px; fill: #6b7280; }
+    </style>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="1179" height="999" rx="14" fill="#ffffff" stroke="#e5e7eb"/>
+
+  <text x="40" y="46" font-size="22" font-weight="700" fill="#111827">How a coding agent signs in to bex's MCP server</text>
+  <text x="40" y="70" font-size="13" fill="#4b5563">MCP authorization 2026-07-28 over OAuth 2.1, as shipped on 2026-12-02 with Render's client ids (w4/m743). Red marks what still breaks for a client with no Render id.</text>
+
+  <!-- Parties -->
+  <rect class="client" x="105" y="92" width="190" height="62" rx="10"/>
+  <text class="h" x="200" y="118">Coding agent</text>
+  <text class="s" x="200" y="140">Claude Code · Codex · Cursor</text>
+
+  <rect class="browser" x="305" y="92" width="190" height="62" rx="10"/>
+  <text class="h" x="400" y="118">Your browser</text>
+  <text class="s" x="400" y="140">opened by the agent</text>
+
+  <rect class="api" x="515" y="92" width="190" height="62" rx="10"/>
+  <text class="h" x="610" y="118">bex-api</text>
+  <text class="m" x="610" y="140">api.bex.co</text>
+
+  <rect class="hydra" x="735" y="92" width="190" height="62" rx="10"/>
+  <text class="h" x="830" y="118">Ory Hydra</text>
+  <text class="m" x="830" y="140">oauth.bex.co</text>
+
+  <rect class="dash" x="945" y="92" width="190" height="62" rx="10"/>
+  <text class="h" x="1040" y="118">Dashboard + Kratos</text>
+  <text class="m" x="1040" y="140">dashboard.bex.co</text>
+
+  <!-- Lifelines -->
+  <line class="life" x1="200" y1="154" x2="200" y2="905"/>
+  <line class="life" x1="400" y1="154" x2="400" y2="905"/>
+  <line class="life" x1="610" y1="154" x2="610" y2="905"/>
+  <line class="life" x1="830" y1="154" x2="830" y2="905"/>
+  <line class="life" x1="1040" y1="154" x2="1040" y2="905"/>
+
+  <!-- Step column -->
+  <circle cx="40" cy="192" r="11" fill="#111827"/><text class="num" x="40" y="196">1</text>
+  <text class="stepname" x="58" y="196">Probe</text>
+  <circle cx="40" cy="260" r="11" fill="#111827"/><text class="num" x="40" y="264">2</text>
+  <text class="stepname" x="58" y="264">Find the AS</text>
+  <circle cx="40" cy="330" r="11" fill="#111827"/><text class="num" x="40" y="334">3</text>
+  <text class="stepname" x="58" y="334">AS metadata</text>
+  <circle cx="40" cy="400" r="11" fill="#111827"/><text class="num" x="40" y="404">4</text>
+  <text class="stepname" x="58" y="404">Client id</text>
+  <circle cx="40" cy="446" r="11" fill="#111827"/><text class="num" x="40" y="450">5</text>
+  <text class="stepname" x="58" y="450">Authorize</text>
+  <circle cx="40" cy="708" r="11" fill="#111827"/><text class="num" x="40" y="712">6</text>
+  <text class="stepname" x="58" y="712">Token</text>
+  <circle cx="40" cy="780" r="11" fill="#111827"/><text class="num" x="40" y="784">7</text>
+  <text class="stepname" x="58" y="784">Call</text>
+
+  <!-- 1 Probe -->
+  <path class="req" d="M203,196 L607,196"/>
+  <text class="lbl" x="405" y="189">POST /mcp (no token)</text>
+  <path class="ret" d="M607,224 L203,224"/>
+  <text class="lblret" x="405" y="217">401 + WWW-Authenticate: resource_metadata=…</text>
+
+  <!-- 2 Protected-resource metadata (RFC 9728) -->
+  <path class="req" d="M203,264 L607,264"/>
+  <text class="lbl" x="405" y="257">GET /.well-known/oauth-protected-resource</text>
+  <path class="ret" d="M607,292 L203,292"/>
+  <text class="lblret" x="405" y="285">authorization_servers: oauth.bex.co · scopes_supported: bex.*</text>
+
+  <!-- 3 Authorization-server metadata (RFC 8414) -->
+  <path class="req" d="M203,334 L827,334"/>
+  <text class="lbl" x="515" y="327">GET /.well-known/oauth-authorization-server</text>
+  <path class="ret" d="M827,362 L203,362"/>
+  <text class="lblret" x="515" y="355">endpoints, PKCE S256 — <tspan class="red">no registration_endpoint</tspan></text>
+
+  <!-- 4 Register (RFC 7591) -->
+  <path class="req" d="M203,404 L827,404"/>
+  <text class="lbl" x="515" y="397">client_id=claude · codex · cursor · pi (Render's ids)</text>
+  <rect class="okbadge" x="848" y="382" width="300" height="44" rx="8"/>
+  <text class="okbadgetxt" x="860" y="400" font-weight="600">✓ Render's ids are seeded (w4/m743)</text>
+  <text class="badgetxt" x="860" y="417">✗ no Render id: DCR not discoverable (w31/001)</text>
+
+  <!-- 5 Authorize (OAuth 2.1 code + PKCE, RFC 8707 resource) -->
+  <path class="req" d="M203,450 L397,450"/>
+  <text class="lbl" x="300" y="443">open the authorize URL</text>
+  <path class="req" d="M403,478 L827,478"/>
+  <text class="lbl" x="615" y="471">GET /oauth2/auth · PKCE S256 · resource=…/mcp · localhost:&lt;any port&gt;</text>
+  <path class="ret" d="M827,506 L403,506"/>
+  <text class="lblret" x="615" y="499">redirect to the dashboard login</text>
+  <path class="req" d="M403,534 L1037,534"/>
+  <text class="lbl" x="720" y="527">sign in (Kratos session), then approve the consent screen</text>
+  <path class="ret" d="M1037,562 L833,562"/>
+  <text class="lblret" x="935" y="555">accept: aud = …/mcp, the bex.* grant</text>
+  <rect class="okbadge" x="848" y="574" width="300" height="44" rx="8"/>
+  <text class="okbadgetxt" x="860" y="592" font-weight="600">✓ resource= becomes aud for Render's ids</text>
+  <text class="badgetxt" x="860" y="609">✗ registered clients: ignored (w4/m629 t001)</text>
+  <path class="ret" d="M827,640 L403,640"/>
+  <text class="lblret" x="615" y="633">redirect with the authorization code</text>
+  <path class="ret" d="M397,668 L203,668"/>
+  <text class="lblret" x="300" y="661">code → localhost callback</text>
+
+  <!-- 6 Token -->
+  <path class="req" d="M203,712 L827,712"/>
+  <text class="lbl" x="515" y="705">POST /oauth2/token · code_verifier · resource</text>
+  <path class="ret" d="M827,740 L203,740"/>
+  <text class="lblret" x="515" y="733">access token (15 min) + refresh token (rotated)</text>
+
+  <!-- 7 Call -->
+  <path class="req" d="M203,784 L607,784"/>
+  <text class="lbl" x="405" y="777">MCP call · Authorization: Bearer &lt;token&gt;</text>
+  <path class="req" d="M613,812 L827,812"/>
+  <text class="lbl" x="720" y="805">introspect (admin :4445)</text>
+  <rect class="note" x="455" y="826" width="310" height="40" rx="8"/>
+  <text class="notetxt" x="610" y="843">aud must include BEX_OAUTH_RESOURCE,</text>
+  <text class="notetxt" x="610" y="859">a bex.* scope, then OpenFGA decides the call</text>
+  <path class="ret" d="M607,890 L203,890"/>
+  <text class="lblret" x="405" y="883">200 · a token without that aud: 401</text>
+
+  <!-- Legend -->
+  <path class="req" d="M40,940 L82,940"/>
+  <text class="foot" x="92" y="944">request</text>
+  <path class="ret" d="M170,940 L212,940"/>
+  <text class="foot" x="222" y="944">response</text>
+  <path class="bad" d="M310,940 L352,940"/>
+  <text class="foot" x="362" y="944">breaks for a client with no Render id</text>
+  <text class="foot" x="40" y="974">Specs: MCP authorization 2026-07-28 · OAuth 2.1 draft-13 · RFC 9728 · RFC 8414 · RFC 8707 · RFC 7591 (DCR, deprecated). Details: ADR025 § Spec conformance; rules: ADR012 §7.</text>
+</svg>

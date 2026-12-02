@@ -6,7 +6,7 @@ Deploy, debug, and monitor applications on [bex](https://bex.co) from Claude Cod
 - the `bex-assistant` agent;
 - the `/deploy-to-bex` and `/check-bex-status` commands;
 - a hook that, after Claude edits a `render.yaml`, suggests validating it with `bex blueprints validate` (it never runs the CLI itself);
-- bex's MCP server `bex` at `https://api.bex.co/mcp`, which signs you in through Claude Code's own OAuth on first use (`/mcp`): no client ID or API key to configure.
+- bex's MCP server `bex` at `https://api.bex.co/mcp`, which signs you in through Claude Code's own OAuth on first use (`/mcp`) with the public client ID `claude`, as Render's plugin does: no API key to configure, and bex's consent page asks you to approve Claude.
 
 ## Install
 

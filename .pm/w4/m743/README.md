@@ -1,17 +1,17 @@
 # w4 · m743 — Coding agents sign in to bex's MCP with Render's client ids (`claude`, `codex`, `cursor`, `pi`), as on Render
 
-**Worker:** worker4 **Goal:** each command and plugin config Render documents for its MCP server signs in to bex when only the URL changes: `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp`, `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex`, Cursor's `"auth": {"CLIENT_ID": "cursor"}`, Pi's `pi`, and a claude.ai custom connector with OAuth client id `claude`. None of them needs Dynamic Client Registration. **Status:** todo (t002, t003, t004 done)
+**Worker:** worker4 **Goal:** each command and plugin config Render documents for its MCP server signs in to bex when only the URL changes: `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp`, `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex`, Cursor's `"auth": {"CLIENT_ID": "cursor"}`, Pi's `pi`, and a claude.ai custom connector with OAuth client id `claude`. None of them needs Dynamic Client Registration. **Status:** todo (t001–t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Hydra matches `http://localhost:<any port>` against a registered loopback redirect | 2h30m | — |
+| [t001](done/t001.md) | Hydra matches `http://localhost:<any port>` against a registered loopback redirect — **DONE** | 2h30m | — |
 | [t002](done/t002.md) | Seed the public clients `claude`, `codex`, `cursor` and `pi` with Render's redirect URIs — **DONE** | 1h15m | — |
 | [t003](done/t003.md) | Consent turns RFC 8707 `resource` into the access-token audience for these clients — **DONE** | 1h30m | t002 |
 | [t004](done/t004.md) | A client that asks for no scope still gets a usable grant — **DONE** | 45m | t003 |
-| [t005](t005.md) | The OAuth e2e harness signs in as `claude` and `codex` do | 1h | t001, t003 |
-| [t006](t006.md) | ADR012, ADR025, ADR018 and the bex plugin say what works | 1h15m | t003, t004 |
+| [t005](done/t005.md) | The OAuth e2e harness signs in as `claude` and `codex` do — **DONE** | 1h | t001, t003 |
+| [t006](done/t006.md) | ADR012, ADR025, ADR018 and the bex plugin say what works — **DONE** | 1h15m | t003, t004 |
 | [t007](t007.md) | Live: Claude Code, Codex, Cursor and claude.ai sign in to production | 1h30m | t005, t006 |
 | [t008](t008.md) | Render parity | 25m | t007 |
 | [t009](t009.md) | Simplify | 15m | t008 |
@@ -26,7 +26,7 @@ Total: **11 tasks, about 11h05m**.
 - Codex does the same with `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex`. Cursor (static `CLIENT_ID` `cursor`) and a claude.ai custom connector with OAuth client id `claude` do the same, or the worker host's lack of the client is recorded.
 - Hydra (`GET /admin/clients/<id>`) holds `claude`, `codex`, `cursor` and `pi` as public PKCE clients with Render's redirect URIs and an `audience` of `BEX_OAUTH_RESOURCE`. None of them is in `BEX_OAUTH_PLATFORM_CLIENTS` or `OAUTH_TRUSTED_CLIENTS`, so each sees the consent page, as Render shows its own approval page.
 - Their tokens carry `aud` = `https://api.bex.co/mcp`. A `resource` naming anything else gets no token. `BEX_OAUTH_REQUIRE_AUDIENCE=1` and the w1/m67 F1 rule are unchanged.
-- Hydra accepts `http://localhost:<any port>/<registered path>` for a registered `http://localhost/<path>`, and still refuses an unregistered path. The upstream ory/hydra pull request is linked.
+- Hydra accepts `http://localhost:<any port>/<registered path>` for a registered `http://localhost/<path>`, and still refuses an unregistered path. The upstream offer to ory/hydra is linked: [w4/775](../775.md), waiting on the user's go-ahead to open the pull request (amended 2026-12-02: an external pull request needs the user's sign-off).
 - `scripts/auth-oauth21-e2e.sh` has `claude` and `codex` legs, both passing with refresh.
 - ADR012 §7 records the parity decision, ADR025 gives each client's command, ADR018 records the rows, and `plugins/claude-code/bex/.mcp.json` carries `"oauth": {"clientId": "claude"}`.
 

@@ -1,16 +1,73 @@
-# Connect an agent — Claude Code / Cursor → bex `/mcp` over OAuth 2.1
+# Connect an agent — Claude Code / Codex / Cursor → bex `/mcp` over OAuth 2.1
 
-bex-api serves a Render-compatible MCP server at `/mcp` (streamable-HTTP), the same one-core-three-adapters surface as REST/GraphQL ([ADR006-bex-api.md](ADR006-bex-api.md)). Its POST transport is replica-independent: a load balancer may send every request to a different bex-api pod, while selected-workspace state remains shared and identity-scoped in the control-plane store. No session-affinity configuration is required. w4/m9 added the OAuth 2.1 provider side ([ADR012-auth.md §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)) so a real MCP client — Claude Code, Cursor, or your own agent — can hold its own revocable, user-consented credential instead of a shared secret. This page is the connect recipe: what the discovery/token dance looks like, config snippets for both clients, the API-key path for headless use, and what to check when it doesn't come up clean.
+bex-api serves a Render-compatible MCP server at `/mcp` (streamable-HTTP), the same one-core-three-adapters surface as REST/GraphQL ([ADR006-bex-api.md](ADR006-bex-api.md)). Its POST transport is replica-independent: a load balancer may send every request to a different bex-api pod, while selected-workspace state remains shared and identity-scoped in the control-plane store. No session-affinity configuration is required. w4/m9 added the OAuth 2.1 provider side ([ADR012-auth.md §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)) so a real MCP client — Claude Code, Codex, Cursor, or your own agent — can hold its own revocable, user-consented credential instead of a shared secret. This page is the connect recipe: what the discovery/token dance looks like, where bex stands against the MCP authorization spec requirement by requirement, config snippets for each client, the API-key path for headless use, and what to check when it doesn't come up clean. The rules behind the flow (consent, audience, scopes) are decided in [ADR012 §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9).
+
+![How a coding agent signs in to bex's MCP server, as shipped on 2026-12-02 (w4/m743): (1) the agent's POST /mcp without a token gets a 401 naming the protected-resource metadata; (2) that metadata names oauth.bex.co and the bex.* scopes; (3) Hydra's authorization-server metadata lists its endpoints and PKCE S256 but no registration_endpoint; (4) the agent uses Render's public client id (claude, codex, cursor or pi), which bex accepts; only a client without one would need dynamic client registration, which is not discoverable yet (w31/001); (5) the browser authorizes with PKCE and resource on a loopback callback with any port, signs in at the dashboard with a Kratos session and approves consent, which grants the MCP resource as the audience; (6) the token endpoint returns a 15-minute access token and a rotated refresh token; (7) bex-api introspects the bearer at Hydra's admin API, checks the audience, a bex.* scope and OpenFGA, and answers](assets/ADR025-connect-an-agent.svg)
 
 ## What happens on first connect (RFC 9728 + DCR + PKCE)
 
 1. The agent calls `POST/GET https://api.bex.co/mcp` with no credential and gets **401** with `WWW-Authenticate: Bearer resource_metadata="https://api.bex.co/.well-known/oauth-protected-resource"` — only present when the deployment sets `BEX_OAUTH_ISSUER`/`BEX_OAUTH_RESOURCE` (see [Troubleshooting](#troubleshooting) if it isn't).
-2. It fetches that metadata URL and gets back `{resource, authorization_servers: ["<issuer>"], bearer_methods_supported: ["header"]}` — the RFC 9728 hint that points it at Hydra as the authorization server.
-3. It **self-registers** as an OAuth2 client via Hydra's public Dynamic Client Registration (`POST /oauth2/register`) — no manual client setup on either side.
-4. It opens a browser for an **authorization-code + PKCE (S256)** flow. The login screen is bex's own dashboard, backed by Kratos. Then you see a **consent screen** naming the agent and the scopes it asked for; approve it and the flow continues, deny it and the agent gets `error=access_denied` (w4/m16, [ADR012-auth.md §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)). The approval is remembered for an hour, so a re-authorization inside that window is a redirect with no UI. Clients the platform operator has blessed (`skip_consent`, or listed in `OAUTH_TRUSTED_CLIENTS`) skip the screen entirely — that's an optional convenience for first-party agents, **not** a prerequisite for connecting.
-5. The agent exchanges the code for an access + refresh token at Hydra's public `/oauth2/token` and attaches `Authorization: Bearer <token>` to every `/mcp` call from then on. bex-api introspects it at Hydra (cached ≤30s), checks the audience when present, and authorizes the call through OpenFGA exactly like a REST/GraphQL caller — same identity, same permissions.
+2. It fetches that metadata URL and gets back `{resource, authorization_servers: ["<issuer>"], bearer_methods_supported: ["header"], scopes_supported: [...]}` — the RFC 9728 hint that points it at Hydra as the authorization server. The 401 carries no `scope`, so the client asks for every scope in `scopes_supported` (`bex.read`, `bex.write`, `bex.sensitive`, `bex.cloud_agents`), as the spec's scope selection says. Claude Code and Cursor do; Codex 0.163.0 asks for the authorization server's `scopes_supported` instead, and bex's consent grants Render's ids the four capabilities when they ask for none ([ADR012 §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)).
+3. It reads Hydra's authorization-server metadata (RFC 8414, `https://oauth.bex.co/.well-known/oauth-authorization-server`, or the OpenID `/.well-known/openid-configuration`) for the authorize, token and registration endpoints, and checks that `code_challenge_methods_supported` lists `S256`.
+4. It gets a client id, by one of two routes:
+   - **A pre-registered id, the client's first choice.** Render's agent docs and plugins give each client a fixed public id: `claude`, `codex`, `cursor` or `pi` ([Render's client ids](#renders-client-ids-w4m743)). bex accepts the same ids (w4/m743), so this is the route Render's commands take.
+   - **Dynamic Client Registration (RFC 7591), the fallback for a client with no such id.** The client self-registers at the metadata's `registration_endpoint`, with no manual client setup on either side. Hydra serves `POST https://oauth.bex.co/oauth2/register`, but neither metadata document lists `registration_endpoint`, so a client without a client id stops here ([Troubleshooting](#troubleshooting), w31/001).
+5. It opens a browser for an **authorization-code + PKCE (S256)** flow and sends `resource=https://api.bex.co/mcp` (RFC 8707) on the authorize and token requests, with a loopback callback on whatever port it listens on: bex's Hydra matches `http://localhost:<port>/<path>` as well as `http://127.0.0.1:<port>/<path>` against a registered redirect (w4/m743 t001). The login screen is bex's own dashboard, backed by Kratos. Then you see a **consent screen** naming the agent and the scopes it will be granted; approve it and the flow continues, deny it and the agent gets `error=access_denied` (w4/m16, [ADR012-auth.md §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)). The approval is remembered for an hour, so a re-authorization inside that window is a redirect with no UI. Clients the platform operator has blessed (`skip_consent`, or listed in `OAUTH_TRUSTED_CLIENTS`) skip the screen entirely — that's an optional convenience for first-party agents, **not** a prerequisite for connecting. **The audience:** Hydra reads only its own `audience` parameter, never `resource`. For Render's ids the consent grants `https://api.bex.co/mcp` from `resource` (or with none), and answers another server's `resource` with `error=invalid_target` (w4/m743 t003). A registered client's `resource` is still ignored, so its token carries no audience (w4/m629 t001).
+6. The agent exchanges the code for an access + refresh token at Hydra's public `/oauth2/token`. The access token lasts 15 minutes; the refresh token rotates on every use.
+7. It attaches `Authorization: Bearer <token>` to every `/mcp` call from then on. bex-api introspects it at Hydra (cached ≤30s), checks the audience and the token's `bex.*` scope ([ADR012 §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)), and authorizes the call through OpenFGA exactly like a REST/GraphQL caller — same identity, same permissions. With `BEX_OAUTH_REQUIRE_AUDIENCE=1`, which production runs, an audience-less token from step 5 (a registered client's, today) is refused here with 401.
 
-None of this is bex-specific glue: it's the standard MCP authorization spec's discovery flow, so any MCP client that implements it (not just the two below) connects the same way.
+None of this is bex-specific glue: it's the standard MCP authorization spec's discovery flow, so any MCP client that implements it should connect the same way. With Render's client ids every step holds as shipped in w4/m743; the sign-in on production is checked in w4/m743 t007. A client with no Render id still stops at step 4 or 5 until w31/001 and w4/m629 ship registration; connect it with an [API key](#the-api-key-alternative-headless--ci-any-client). [Spec conformance](#spec-conformance-mcp-authorization-2026-07-28) lists every requirement and the item that owns each gap.
+
+## Render's client ids (w4/m743)
+
+Render's MCP server offers no registration. Its authorization server publishes no `registration_endpoint`, and every agent signs in with a fixed public client id, then approves Render's authorization page. bex accepts the same ids, seeded as public PKCE clients by `scripts/auth-bootstrap-client.sh`, so each Render command works with bex's URL ([ADR012 §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)). Shipped on 2026-12-02 and proven end to end by `scripts/auth-oauth21-e2e.sh`'s `agent/claude` and `agent/codex` legs; the sign-in on production is w4/m743 t007.
+
+| Client | Render's command or config | bex |
+| --- | --- | --- |
+| Claude Code | `claude mcp add --transport http --client-id claude render https://mcp.render.com/mcp`; the plugin sets `"oauth": {"clientId": "claude"}` | `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp` |
+| claude.ai, Claude Desktop | custom connector, OAuth Client ID `claude` under Advanced settings | the same, with URL `https://api.bex.co/mcp` |
+| Codex | `codex mcp add render --url https://mcp.render.com/mcp --oauth-client-id codex` | `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex` |
+| Cursor | plugin `.mcp.json` with `"auth": {"CLIENT_ID": "cursor"}` | the same, with URL `https://api.bex.co/mcp` (example [below](#cursor)) |
+| Pi | plugin with client id `pi` | the same, with URL `https://api.bex.co/mcp` |
+
+The consent page still asks you to approve each client, as Render's authorization page does. It lists what the client will be granted: Codex asks for no `bex.*` scope, so its page lists the four capabilities it gets. Each client keeps its own grant in Connected Agents, so revoking `claude` signs out every Claude Code and claude.ai connection of yours at once. Clients without a Render id (VS Code, Zed, generic SDK clients) use registration instead.
+
+## Spec conformance (MCP authorization 2026-07-28)
+
+bex targets the current MCP authorization spec, [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization). It builds on OAuth 2.1 ([draft-ietf-oauth-v2-1-13](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-13), still an IETF draft) plus RFC 6750, RFC 9728, RFC 8414, RFC 8707, RFC 9207 and the Client ID Metadata Documents draft. It ranks a client's ways to get a client id as a pre-registered id first, then a Client ID Metadata Document (SHOULD), then Dynamic Client Registration, which it marks **deprecated** and keeps only for backwards compatibility. Clients built against the earlier specs take the same steps:
+
+- [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) has DCR as MAY, not yet deprecated, and no RFC 9207 requirement.
+- [2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization) made DCR a SHOULD and had no Client ID Metadata Documents. The **bex** column was read on production on 2026-12-01 (`curl` against `api.bex.co` and `oauth.bex.co`).
+
+| Requirement (spec level) | Party | bex | Gap owner |
+| --- | --- | --- | --- |
+| Protected-resource metadata with `authorization_servers` (RFC 9728, MUST) | bex-api | ✅ `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp/cloud-agents`, both naming `https://api.bex.co/mcp` | — |
+| A 401 names that metadata in `WWW-Authenticate: Bearer resource_metadata=…` (one of the two discovery options, MUST) | bex-api | ✅ on `/mcp` and `/mcp/cloud-agents`. The path form `/.well-known/oauth-protected-resource/mcp` answers 404, which only a client that ignores the header would ask for | — |
+| `scope` in the 401 challenge (SHOULD) | bex-api | ◐ not sent; clients fall back to `scopes_supported` and ask for all four `bex.*` scopes, and consent shows each one | no item yet |
+| Authorization-server metadata: RFC 8414 or OpenID Connect Discovery (MUST, at least one) | Hydra | ✅ both served | — |
+| `code_challenge_methods_supported` lists `S256` (a client MUST refuse to proceed without it) | Hydra | ✅ `plain` and `S256`; the consent route refuses an authorization-code grant without exactly one `S256` challenge, on the headless and the human path alike (w6/003, w1/m66 F8) | — |
+| Pre-registered client (the client's first choice when it has one) | Hydra | ✅ Render's ids `claude`, `codex`, `cursor` and `pi`, public PKCE clients with Render's redirect URIs and the consent page shown, beside the platform clients (the official Render CLI, bex-mobile, bex-desktop) | — |
+| A loopback redirect matches on any port, for `127.0.0.1` and `localhost` alike (RFC 8252 §7.3; Anthropic's connector docs require it for `localhost`) | Hydra | ✅ bex's Hydra build carries a one-line fosite patch, so Claude Code's `http://localhost:<random port>/callback` matches a registered `http://localhost/callback` and an unregistered path is still refused (stock v26.2.0 skips the port only for IP literals; the upstream offer waits on the user, w4/775) | — |
+| Client ID Metadata Documents (SHOULD) | Hydra | ✖ not offered: no `client_id_metadata_document_supported`. Deferred: Render does not use them, and open-source Hydra cannot serve them ([ADR012 §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)) | deferred |
+| Dynamic Client Registration advertised as `registration_endpoint` (RFC 7591: deprecated in 2026-07-28, MAY in 2025-11-25, SHOULD in 2025-06-18) | Hydra | ◐ `POST /oauth2/register` works, but neither metadata document lists it. Kept as the fallback for clients without a Render id | w31/001 |
+| `resource` on the authorize and token requests (RFC 8707: the client MUST send it; the server binds the audience when it supports it) | Hydra + dashboard consent | ◐ Hydra reads only its own `audience`. For Render's ids the consent grants `https://api.bex.co/mcp` from `resource` (its `/cloud-agents` path or none count too), which is on each client's `audience` list so it refreshes, and answers any other `resource` with `invalid_target`. A registered client's `resource` is still ignored | w4/m629 t001 (registered clients) |
+| A client that registers without `scope` can still be granted a `bex.*` scope | Hydra | ✖ Hydra allows such a client only its default scopes (`offline_access offline openid`); the MCP TypeScript SDK v1 registers that way | w4/m629 t002 |
+| `iss` in the authorization response, advertised as `authorization_response_iss_parameter_supported` (RFC 9207, SHOULD) | Hydra | ◐ not advertised. Render's metadata says `false`, so a client treats both servers alike | — |
+| The MCP server accepts only tokens issued for it (MUST) | bex-api | ✅ a non-empty `aud` must include `BEX_OAUTH_RESOURCE`; an empty `aud` passes only for API keys and operator-registered platform clients (`BEX_OAUTH_REQUIRE_AUDIENCE=1`, w1/m67 F1) | — |
+| Short-lived access tokens (SHOULD); refresh tokens rotate for public clients (MUST) | Hydra | ✅ 15-minute access tokens; refresh tokens rotate, with a 60 s grace period for a concurrent refresh | — |
+| The bearer travels in the `Authorization` header only (MUST) | bex-api | ✅ `bearer_methods_supported: ["header"]` | — |
+| `offline_access` stays out of the resource's `scopes_supported` (SHOULD NOT list it) | bex-api | ✅ only the four `bex.*` scopes are listed | — |
+| No implicit grant (OAuth 2.1 removed it) | Hydra | ◐ Hydra still lists `implicit` in `grant_types_supported`. An implicit request carries no PKCE challenge, so the consent route refuses it | no item yet |
+
+What each client does today:
+
+| Client | Path | Today |
+| --- | --- | --- |
+| Claude Code (MCP TypeScript SDK) | `--client-id claude`, or bex's plugin | signs in (w4/m743): asks for the four `bex.*` scopes and `offline_access` with `prompt=consent` from `http://localhost:<random>/callback` (2.1.322, measured 2026-12-02). With no client id it still stops at step 4: "Incompatible auth server: does not support dynamic client registration" (w31/001, w4/m629) |
+| Codex (rmcp) | `--oauth-client-id codex` | signs in (w4/m743): asks for `offline_access offline openid` from `http://127.0.0.1:<random>/callback/<id>` (0.163.0, measured 2026-12-02), and consent grants the four capabilities. With no client id it stops at step 4: "Dynamic client registration not supported" |
+| Cursor | static `"auth": {"CLIENT_ID": "cursor"}` | signs in (w4/m743): asks as Claude Code does, from `http://localhost:8787/callback` (Cursor CLI 2026.09.18, measured 2026-12-02); the API-key header below also works |
+| claude.ai, Claude Desktop | custom connector with OAuth client id `claude` | signs in (w4/m743) through `https://claude.ai/api/mcp/auth_callback`; not yet checked live (w4/m743 t007) |
+| Any client with a bex API key | `Authorization: Bearer <key>` | works |
 
 ## Claude Code
 
@@ -30,15 +87,26 @@ claude plugin marketplace add bex-co/bex --sparse .claude-plugin plugins
 claude plugin install bex@bex-plugins
 ```
 
-The plugin configures the MCP server `bex` at `https://api.bex.co/mcp` with no OAuth client ID. Render's plugin fixes `oauth.clientId: "claude"` because Render's server has no dynamic registration; Claude Code registers itself with bex (step 3 above) and signs in on first use (`/mcp`, or `claude mcp login bex`). The plugin also brings the 20 `bex:bex-*` skills, the `bex-assistant` agent, `/deploy-to-bex`, `/check-bex-status`, and a hook that suggests `bex blueprints validate` after Claude edits a `render.yaml` ([bex-cli.md](bex-cli.md#compatibility-and-branding-limits)).
+The plugin configures the MCP server `bex` at `https://api.bex.co/mcp` with `"oauth": {"clientId": "claude"}`, as Render's plugin does (w4/m743), so Claude Code signs in on first use (`/mcp`, or `claude mcp login bex`) and you approve Claude on bex's consent page. The plugin also brings the 20 `bex:bex-*` skills, the `bex-assistant` agent, `/deploy-to-bex`, `/check-bex-status`, and a hook that suggests `bex blueprints validate` after Claude edits a `render.yaml` ([bex-cli.md](bex-cli.md#compatibility-and-branding-limits)).
 
 ### Without the plugin
 
 ```bash
-claude mcp add --transport http bex-api https://api.bex.co/mcp
+claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp
 ```
 
-Claude Code auto-discovers OAuth from the 401's `resource_metadata` hint — no extra flags. Trigger the login from inside a session with `/mcp`, or ahead of time with `claude mcp login bex-api`; both open a browser to the dashboard login (a headless shell prints the URL to open elsewhere and paste the redirect back).
+Render's own command with bex's URL. Claude Code auto-discovers OAuth from the 401's `resource_metadata` hint and signs in with the public client id `claude`. Trigger the login from inside a session with `/mcp`, or ahead of time with `claude mcp login bex`; both open a browser to the dashboard login and then the consent page (`--no-browser`, or a headless shell, prints the URL to open elsewhere and paste the redirect back). Without `--client-id` Claude Code tries to register itself, which stops at step 4 until w31/001 ships.
+
+The same id serves a claude.ai or Claude Desktop custom connector: Settings → Connectors → Add custom connector, URL `https://api.bex.co/mcp`, and under Advanced settings the OAuth Client ID `claude`, as `render.com/agents/claude-desktop.md` says for Render.
+
+## Codex
+
+```bash
+codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex
+codex mcp login bex
+```
+
+Render's own command with bex's URL. Codex signs in with the public client id `codex` on a `127.0.0.1` callback whose path ends in an id derived from the server URL; bex registers both paths, for `/mcp` and `/mcp/cloud-agents`.
 
 For CI or another headless caller, skip OAuth entirely and pass a static [API key](#the-api-key-alternative-headless--ci-any-client) as a bearer header instead:
 
@@ -49,22 +117,22 @@ claude mcp add --transport http bex-api https://api.bex.co/mcp \
 
 ## Cursor
 
-Cursor's MCP client doesn't do RFC 9728 auto-discovery — it takes a credential at config time. Edit `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (project):
+Render's Cursor plugin signs in with the static client id `cursor`, and so does this `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (project):
 
 ```json
 {
   "mcpServers": {
-    "bex-api": {
+    "bex": {
       "url": "https://api.bex.co/mcp",
-      "headers": {
-        "Authorization": "Bearer ${env:BEX_TOKEN}"
+      "auth": {
+        "CLIENT_ID": "cursor"
       }
     }
   }
 }
 ```
 
-`BEX_TOKEN` here is a bex [API key](#the-api-key-alternative-headless--ci-any-client), which is a bearer and does not expire. bex's side of the OAuth dance is complete (discovery → DCR → login → consent screen), but Cursor's MCP config is header-based rather than discovery-driven, so it never starts that flow — the API-key path stays the practical one for this client until it does.
+Cursor opens the dashboard login and the consent page on first use (`cursor-agent mcp login bex` from the CLI), with its callback on `http://localhost:8787/callback`. For a headless setup, a header with a bex [API key](#the-api-key-alternative-headless--ci-any-client), which is a bearer and does not expire, works instead of `auth`: `"headers": {"Authorization": "Bearer ${env:BEX_TOKEN}"}`.
 
 ## The API-key alternative (headless / CI, any client)
 
@@ -112,7 +180,11 @@ claude mcp add bex-cloud-agents -- api mcp-stdio --toolset cloud-agents   # or B
 ## Troubleshooting
 
 - **401 with a bare `WWW-Authenticate: Bearer` (no `resource_metadata`), or the `.well-known` URL 404s** — this deployment hasn't set `BEX_OAUTH_ISSUER`/`BEX_OAUTH_RESOURCE`, so there's nothing for a discovery-driven client to find. Nothing to fix agent-side: either ask the platform operator to set both, or use the [API-key path](#the-api-key-alternative-headless--ci-any-client) instead, which needs neither.
-- **Claude Code says "Incompatible auth server: does not support dynamic client registration"** — the authorization server's metadata (`curl -s https://oauth.bex.co/.well-known/oauth-authorization-server`) has no `registration_endpoint`, so a discovery-driven client cannot register (w31/001). The operator sets Hydra's `webfinger.oidc_discovery.client_registration_url`. Until then, connect with an [API key](#the-api-key-alternative-headless--ci-any-client) in a server of your own (`claude mcp add … --header`, above): the plugin's `bex` server takes no header.
+- **Claude Code says "Incompatible auth server: does not support dynamic client registration", or Codex says "Dynamic client registration not supported"** — the client was added without a client id, so it tried to register, and the authorization server's metadata (`curl -s https://oauth.bex.co/.well-known/oauth-authorization-server`) has no `registration_endpoint` (w31/001). Add it with Render's id instead: `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp`, or `codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex` ([Render's client ids](#renders-client-ids-w4m743)).
+- **`invalid_client` after `claude mcp add … --client-id claude`, `codex mcp add … --oauth-client-id codex`, or Cursor's `CLIENT_ID: "cursor"`** — the deployment has not run `scripts/auth-bootstrap-client.sh` since w4/m743, so Hydra has no such client. Operator fix: run it (production's deploy does on every rollout).
+- **Hydra's error page says `invalid_request` about the redirect URI after `--client-id claude`** — the Hydra running is the stock release, which matches `localhost` callbacks only on the registered port. bex's build (`deploy/hydra`, pinned in `deploy/gitops/base/values/hydra.values.yaml`) matches any port; an operator fix.
+- **`error=invalid_target` back at the agent** — the client asked for a `resource` that is not this server's MCP endpoint (`https://api.bex.co/mcp`, or its `/cloud-agents` path). Check the URL the client was given.
+- **401 on every `/mcp` call right after a successful OAuth sign-in, from a client that registered itself** — it sent RFC 8707 `resource`, which Hydra ignores, so the token carries no audience and production's `BEX_OAUTH_REQUIRE_AUDIENCE=1` refuses it (w4/m629 t001). Render's ids are not affected: their consent grants the audience. A client that registers and authorizes with Hydra's own `audience=https://api.bex.co/mcp`, as `scripts/auth-oauth21-e2e.sh`'s DCR legs do, gets a working token; otherwise use Render's id or an API key.
 - **503 on `/mcp` (or any route)** — Hydra or Kratos is unreachable; bex-api fails closed rather than falling through to an unauthenticated response ([ADR012-auth.md](ADR012-auth.md)). This is an operational outage, not a client misconfiguration — retry once the platform is back.
 - **`404 session not found` after a successful initialize** — this identifies a pre-w2/m58 bex-api replica still serving the old stateful transport. Current releases accept the session id on any replica and share selected-workspace state through Postgres; upgrade every pod in the rollout rather than adding sticky routing.
 - **`error=access_denied` back at the agent** — the consent screen was denied (by you, or by someone closing the tab on it). Re-run the connect and approve it; nothing needs fixing platform-side. Note the flow also denies when the browser that answers consent isn't the one that logged in (the session must own the authorization) — if you signed in as a different user mid-flow, sign out and start over.
