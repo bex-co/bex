@@ -1,6 +1,6 @@
 # w6 · m737 — A static site serves files larger than 32 MiB instead of answering 413
 
-**Worker:** worker6 **Goal:** a static site serves every published file whatever its size, as Render documents no per-file limit, and the static server streams a file above its in-memory bound from the object store, so its memory does not grow with file size. **Status:** in progress (t001–t004 and t006–t008 done; t005 checks production once its pin carries the change)
+**Worker:** worker6 **Goal:** a static site serves every published file whatever its size, as Render documents no per-file limit, and the static server streams a file above its in-memory bound from the object store, so its memory does not grow with file size. **Status:** blocked (t001–t004 and t006–t008 done; pin must carry `689068f4b2`, then t005 and t009)
 
 ## Tasks (in order)
 
@@ -32,10 +32,16 @@ Total: **9 tasks, about 5h30m**.
 - **bex today:**
   - `maxOriginObjectBytes = 32 << 20` (`lego/operator/internal/staticserver/staticserver.go:74`) bounds an object read into memory.
   - `S3Origin.Get` refuses a larger one with `ErrObjectTooLarge` before reading it (`s3origin.go:107-109`), and `serveOriginError` answers `413 object too large` (`staticserver.go:564-570`).
-  - The bound came from a security review (codex-security #10, [w1/m65 t008](../../w1/done/m65/done/t008.md) F12): a cache miss buffered a whole object with no aggregate budget. That task's step 2 already says "stream/spill large objects where feasible". Streaming keeps the review's point, never buffer a whole object, and drops the refusal.
+  - The bound came from a security review (codex-security #10, [w1/m65 t008](../../../w1/done/m65/done/t008.md) F12): a cache miss buffered a whole object with no aggregate budget. That task's step 2 already says "stream/spill large objects where feasible". Streaming keeps the review's point, never buffer a whole object, and drops the refusal.
   - ADR018 does not record the 413 as a divergence.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); [ADR029](../../../docs/ADR029-static-sites.md).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); [ADR029](../../../../docs/ADR029-static-sites.md).
 - **Expected outcome:** a static site with a video, a WebAssembly bundle, a dataset or a large archive works on bex as published, instead of answering 413 for those files.
 - **Why now:** it is the one place where a bex static site refuses content Render serves, and nothing records or owns it. w6's other open items are all parked on the user, Stripe or Hetzner, so the queue has room. The work is confined to the static server.
 - **Recommendations, not user decisions:** no bex-specific per-file limit (Render documents none), and no compression of a streamed body unless t001 finds Render compresses large files.
 - **Render parity task:** included (t006). No REST, GraphQL, MCP or dashboard field changes, but every request to a static site's hosts is tenant-facing, and the Static site row of ADR018 has to say what bex serves.
+
+## Parked 2026-12-01
+
+- **Shipped:** `689068f4b2` streams every file over 32 MiB from the object store and drops the 413 (t001–t004, t006–t008). The handler, origin, concurrency and memory tests and the operator suite passed; the evidence is in ADR029 § Files above the in-memory bound and [static-site-large-files](../../../../docs/render-artifacts/static-site-large-files.md).
+- **Gate:** pin must carry `689068f4b2`. Nothing is needed from the user.
+- **Next:** run t005 on production as the QA user in `bex-canary` with a disposable static site, including the bandwidth read t004 moved there. Delete the site, then run t009.
