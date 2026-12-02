@@ -132,6 +132,8 @@ import {
   adminOnlyErrorMessage,
   isAdminOnlyRefusal,
 } from "@/features/capabilities/lib/admin-only";
+import { PipelineMinutesReason } from "@/features/usage/components/pipeline-minutes-reason";
+import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
 
 type SaveChoice = "only" | "deploy" | "rebuild";
 
@@ -448,6 +450,14 @@ export function EnvironmentEditor({
   const createReason = createReasonKey
     ? t(createReasonKey)
     : writeBlockedReason;
+  // A rebuild forces a source build, which the operator refuses while the
+  // workspace's pipeline minutes are spent (w3/108): the item is disabled
+  // with Render's notice ahead of any other reason, as Manual Build, Manual
+  // Deploy and Trigger Build are. Save and deploy reruns the served build
+  // without a source build, so it stays available, as does Save only. The
+  // gate is wholesale, like Render's menu rule and Manual Deploy's: an
+  // image-backed rebuild would not build, but it is still held.
+  const minutesSpent = usePipelineMinutesExceeded();
   // A new group is the workspace's, so only the role decides, not a block on
   // writing this resource's values.
   const createGroupReason = createReasonKey ? t(createReasonKey) : undefined;
@@ -1317,7 +1327,13 @@ export function EnvironmentEditor({
                   <DropdownMenuContent align="end">
                     <PermissionMenuItem
                       disabled={saveDisabled}
-                      permissionReason={deployBlockedReason}
+                      permissionReason={
+                        minutesSpent ? (
+                          <PipelineMinutesReason />
+                        ) : (
+                          deployBlockedReason
+                        )
+                      }
                       onSelect={() => void commit("rebuild")}
                     >
                       {t("services.environmentSaveRebuild")}

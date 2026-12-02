@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
+import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -2205,5 +2206,62 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
     await user.tab();
     expect(await screen.findByRole("alert")).toHaveTextContent(/^Required$/);
     expect(added).toHaveAttribute("aria-invalid", "true");
+  });
+
+  // The editor's rebuild forces a source build (RebuildService), which the
+  // operator refuses while the workspace's pipeline minutes are spent — the
+  // save stands with a rollout error. Like Manual Build, Manual Deploy and
+  // Trigger Build (w3/108), the rebuild item is disabled with Render's notice
+  // ahead of any other reason. Save only and Save and deploy, which rerun the
+  // served build, stay available.
+  describe("pipeline minutes spent", () => {
+    it("disables Save, rebuild, and deploy with Render's notice", async () => {
+      vi.mocked(usePipelineMinutesExceeded).mockReturnValue(true);
+      const user = userEvent.setup();
+      renderEditor();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.type(
+        screen.getAllByRole("textbox", { name: /Value for / })[0],
+        "replacement",
+      );
+      await user.click(
+        screen.getByRole("button", { name: "Environment save options" }),
+      );
+      const rebuild = screen.getByRole("menuitem", {
+        name: "Save, rebuild, and deploy",
+      });
+      expect(rebuild).toHaveAttribute("aria-disabled", "true");
+      await user.hover(rebuild);
+      const notice = await screen.findByRole("tooltip");
+      expect(notice).toHaveTextContent(
+        "You’ve used up the maximum number of pipeline minutes specified by your spend limit.Learn more.",
+      );
+      expect(
+        within(notice).getByRole("link", { name: "pipeline minutes" }),
+      ).toHaveAttribute("href", "/workspace/settings#build-pipeline");
+      expect(
+        within(notice).getByRole("link", { name: "Learn more" }),
+      ).toHaveAttribute(
+        "href",
+        "https://render.com/docs/build-pipeline#pipeline-minutes",
+      );
+      // A click on the disabled item selects nothing; the menu stays open.
+      await user.click(rebuild);
+      expect(save).not.toHaveBeenCalled();
+      // The first Escape closes the reason's tooltip, the second the menu.
+      await user.keyboard("{Escape}{Escape}");
+      // Save and deploy reruns the served build, so it stays available.
+      await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+      await waitFor(() =>
+        expect(save).toHaveBeenCalledWith(
+          "web",
+          {
+            envVars: [{ key: "ALPHA", value: "replacement" }],
+            secretFiles: [],
+          },
+          "deploy",
+        ),
+      );
+    });
   });
 });
