@@ -181,9 +181,9 @@ These notes come from the second `/pm-brainstorm one aspect of render parity for
 - **Scope:** how Render's dashboard and Blueprint spec treat a service's variables and environment groups.
 - **Already filed elsewhere, so not filed here:** a parallel w4 run on the same aspect filed three of the five items while this one was verifying.
   - Link and unlink offer Render's choices, and "Link only" no longer deploys: [w4/m740](../w4/m740/README.md).
-  - The editors check keys, file names and values with Render's rules: [w4/m739 t005](../w4/m739/t005.md).
-  - Pasting a `.env` into a Key field adds one row per variable: [w4/m739 t004](../w4/m739/t004.md).
-  - The Export menu's Create environment group: [w4/m739 t006](../w4/m739/t006.md).
+  - The editors check keys, file names and values with Render's rules: [w4/m739 t005](../w4/done/m739/done/t005.md).
+  - Pasting a `.env` into a Key field adds one row per variable: [w4/m739 t004](../w4/done/m739/done/t004.md).
+  - The Export menu's Create environment group: [w4/m739 t006](../w4/done/m739/done/t006.md).
 - **Recommendation, not a user decision** (ADR008 Render parity first): 212 also refuses a sibling's copy, where Render writes the exclusion for self-reference only.
 
 1. **[211](211.md)** — the service page's Create environment group copies the service's variables and secret files, and links nothing (~1h, after w4/m739 t006).
