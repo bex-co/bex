@@ -772,6 +772,11 @@ func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvV
 	if err := s.resolveManifestRefs(ctx, a, moved); err != nil {
 		return EnvVarView{}, err
 	}
+	// A name the Blueprint declares keeps managedBy: blueprint wherever its
+	// value lives (w4/m741) — the write's own answer included. Read before the
+	// App patch below strips spec.Env: on an App whose last sync recorded no
+	// declaration, the pre-write spec.Env is what still names it declared.
+	owned := declaredByBlueprint(a)
 	// Round-11 #6: enforce the aggregate quota inside the CAS mutate so it is
 	// re-checked against the fresh map on every retry; a quota breach mutates
 	// nothing (changed=false) and surfaces after the loop.
@@ -800,14 +805,14 @@ func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvV
 		return EnvVarView{}, err
 	}
 	if unchanged {
-		return EnvVarView{Key: key, Value: value}, nil
+		return EnvVarView{Key: key, Value: value, ManagedBy: managedBy(owned, key)}, nil
 	}
 	original := a.DeepCopy()
 	if err := s.materializeEnvEditing(holdMoved(ctx, moved), a, env, committedAt(envWrite.version), movedEdit(moved)); err != nil {
 		return EnvVarView{}, s.compensateEnvironment(ctx, envPatchTxn{service: service, originalApp: original, env: envWrite}, err)
 	}
 	s.RecordEnvVarWrite(ctx, a, core.AuditVerbSetEnvVar, envChanges(envWrite, moved, env), false)
-	return EnvVarView{Key: key, Value: value}, nil
+	return EnvVarView{Key: key, Value: value, ManagedBy: managedBy(owned, key)}, nil
 }
 
 // DeleteEnvVar removes one variable (Render's DELETE .../env-vars/{key}),
