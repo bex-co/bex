@@ -128,12 +128,11 @@ var envGroupLinkResultGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
-// linkResult is EnvGroupLinkResult's value.
+// linkResult is EnvGroupLinkResult's value: LinkStarted's ids and
+// RolloutError, the refusal of the rebuild a link or unlink asked for once
+// the change itself stood.
 type linkResult struct {
-	LinkStarted
-	// RolloutError is the refusal of the rebuild a link or unlink asked for,
-	// once the change itself stood.
-	RolloutError string
+	DeployID, BuildID, RolloutError string
 }
 
 // linkAnswer is a link's or unlink's GraphQL answer. A change that stood but
@@ -145,14 +144,16 @@ type linkResult struct {
 // refusal with no public message stays the call's error. REST and MCP answer
 // the refusal as the error either way.
 func linkAnswer(started LinkStarted, err error) (any, error) {
+	answer := linkResult{DeployID: started.DeployID, BuildID: started.BuildID}
 	var refused *rebuildRefusedError
 	if errors.As(err, &refused) && core.IsPublicError(refused.err) {
-		return linkResult{LinkStarted: started, RolloutError: refused.Error()}, nil
+		answer.RolloutError = refused.Error()
+		return answer, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return linkResult{LinkStarted: started}, nil
+	return answer, nil
 }
 
 func varsFromArgs(raw []any) []EnvVarView {
