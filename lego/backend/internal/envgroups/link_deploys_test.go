@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,13 +84,13 @@ func recordedService(rec *recordingDeploys, apps ...*appv1alpha1.App) *Service {
 // rebuilds records each rebuild and build-source build the service starts.
 func rebuilds(svc *Service) *[]string {
 	var started []string
-	svc.RebuildService = func(_ context.Context, id string) error {
+	svc.RebuildService = func(_ context.Context, id string) (string, error) {
 		started = append(started, "rebuild "+id)
-		return nil
+		return "dep-rebuild-" + id, nil
 	}
-	svc.BuildBuildSource = func(_ context.Context, id string) error {
+	svc.BuildBuildSource = func(_ context.Context, id string) (string, error) {
 		started = append(started, "build "+id)
-		return nil
+		return "bld-" + id, nil
 	}
 	return &started
 }
@@ -148,7 +149,7 @@ func TestAnOwnersLinkAppliesTheChosenMode(t *testing.T) {
 					}
 					before := getApp(t, svc.Client, "off")
 
-					if err := svc.LinkService(ctx, group.ID, "off", mode); err != nil {
+					if _, err := svc.LinkService(ctx, group.ID, "off", mode); err != nil {
 						t.Fatalf("link: %v", err)
 					}
 					linked := getApp(t, svc.Client, "off")
@@ -194,13 +195,13 @@ func TestAnOwnersUnlinkAppliesTheChosenMode(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create group: %v", err)
 			}
-			if err := svc.LinkService(ctx, group.ID, "on", DeployModeDeployOnly); err != nil {
+			if _, err := svc.LinkService(ctx, group.ID, "on", DeployModeDeployOnly); err != nil {
 				t.Fatalf("link: %v", err)
 			}
 			before := getApp(t, svc.Client, "on")
 			rec.rows = nil
 
-			if err := svc.UnlinkService(ctx, group.ID, "on", mode); err != nil {
+			if _, err := svc.UnlinkService(ctx, group.ID, "on", mode); err != nil {
 				t.Fatalf("unlink: %v", err)
 			}
 			after := getApp(t, svc.Client, "on")
@@ -343,15 +344,22 @@ func TestABuildSourceLinksForItsNextBuildOrRebuilds(t *testing.T) {
 				t.Fatalf("create group: %v", err)
 			}
 			before := getApp(t, svc.Client, "bds")
-			if err := svc.LinkService(core.WithBuildSources(testCtx()), group.ID, "bds", mode); err != nil {
+			got, err := svc.LinkService(core.WithBuildSources(testCtx()), group.ID, "bds", mode)
+			if err != nil {
 				t.Fatalf("link: %v", err)
 			}
 			var want []string
+			var wantStarted LinkStarted
 			if mode == DeployModeBuildAndDeploy {
 				want = []string{"build srv-bds"}
+				wantStarted = LinkStarted{BuildID: "bld-srv-bds"}
 			}
 			if len(rec.rows) != 0 || !slices.Equal(*started, want) {
 				t.Fatalf("rows %+v, builds %v; want no roll and builds %v", rec.rows, *started, want)
+			}
+			// The dashboard opens the build a "Link and rebuild" started (w4/773).
+			if got != wantStarted {
+				t.Fatalf("the link answered it started %+v, want %+v", got, wantStarted)
 			}
 			wantStaged(t, before, getApp(t, svc.Client, "bds"), group.ID, true)
 		})
@@ -365,13 +373,13 @@ func TestABuildSourceLinksForItsNextBuildOrRebuilds(t *testing.T) {
 func TestARefusedRebuildLeavesTheLinkForTheNextDeploy(t *testing.T) {
 	svc := recordedService(&recordingDeploys{}, trackedRepoApp("on", true))
 	refused := errors.New("billing refused")
-	svc.RebuildService = func(context.Context, string) error { return refused }
+	svc.RebuildService = func(context.Context, string) (string, error) { return "", refused }
 	group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
 	before := getApp(t, svc.Client, "on")
-	if err := svc.LinkService(testCtx(), group.ID, "on", ""); !errors.Is(err, refused) {
+	if _, err := svc.LinkService(testCtx(), group.ID, "on", ""); !errors.Is(err, refused) {
 		t.Fatalf("link = %v, want the rebuild's refusal", err)
 	}
 	if !slices.Contains(getGroup(t, svc, group.ID).ServiceLinks, "srv-on") {
@@ -397,8 +405,14 @@ func TestAnUnknownModeIsRefused(t *testing.T) {
 		t.Fatalf("create group: %v", err)
 	}
 	for name, call := range map[string]func() error{
-		"link":   func() error { return svc.LinkService(testCtx(), group.ID, "on", "deploy") },
-		"unlink": func() error { return svc.UnlinkService(testCtx(), group.ID, "on", "BUILD") },
+		"link": func() error {
+			_, err := svc.LinkService(testCtx(), group.ID, "on", "deploy")
+			return err
+		},
+		"unlink": func() error {
+			_, err := svc.UnlinkService(testCtx(), group.ID, "on", "BUILD")
+			return err
+		},
 	} {
 		var coded *core.CodedError
 		if err := call(); !errors.As(err, &coded) || coded.Code != "ENV_GROUP_DEPLOY_MODE_INVALID" || !errors.Is(err, core.ErrBadRequest) {
@@ -431,10 +445,10 @@ func TestAnUnknownModeStillAuthorizesFirst(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create group: %v", err)
 		}
-		if err := svc.LinkService(ctx, group.ID, "no-such-service", "BOGUS"); !errors.Is(err, core.ErrNotFound) {
+		if _, err := svc.LinkService(ctx, group.ID, "no-such-service", "BOGUS"); !errors.Is(err, core.ErrNotFound) {
 			t.Fatalf("link an unknown service with a bad mode = %v, want ErrNotFound", err)
 		}
-		if err := svc.UnlinkService(ctx, group.ID, "no-such-service", "BOGUS"); !errors.Is(err, core.ErrNotFound) {
+		if _, err := svc.UnlinkService(ctx, group.ID, "no-such-service", "BOGUS"); !errors.Is(err, core.ErrNotFound) {
 			t.Fatalf("unlink an unknown service with a bad mode = %v, want ErrNotFound", err)
 		}
 	})
@@ -445,10 +459,10 @@ func TestAnUnknownModeStillAuthorizesFirst(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create group: %v", err)
 		}
-		if err := svc.LinkService(ctx, group.ID, "web", "BOGUS"); !errors.Is(err, core.ErrForbidden) {
+		if _, err := svc.LinkService(ctx, group.ID, "web", "BOGUS"); !errors.Is(err, core.ErrForbidden) {
 			t.Fatalf("link a foreign group with a bad mode = %v, want ErrForbidden", err)
 		}
-		if err := svc.UnlinkService(ctx, group.ID, "web", "BOGUS"); !errors.Is(err, core.ErrForbidden) {
+		if _, err := svc.UnlinkService(ctx, group.ID, "web", "BOGUS"); !errors.Is(err, core.ErrForbidden) {
 			t.Fatalf("unlink a foreign group with a bad mode = %v, want ErrForbidden", err)
 		}
 		got, err := svc.GetEnvGroup(ctx, group.ID)
@@ -473,7 +487,7 @@ func TestGroupDeleteStillWaitsOnAnAutoDeployOffService(t *testing.T) {
 		t.Fatalf("create group: %v", err)
 	}
 	for _, name := range []string{"off", "on"} {
-		if err := svc.LinkService(ctx, group.ID, name, DeployModeDeployOnly); err != nil {
+		if _, err := svc.LinkService(ctx, group.ID, name, DeployModeDeployOnly); err != nil {
 			t.Fatalf("link %s: %v", name, err)
 		}
 	}
@@ -509,10 +523,10 @@ func TestRelinkingAfterAStagedUnlinkKeepsTheGroup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
-	if err := svc.LinkService(ctx, group.ID, "off", DeployModeDeployOnly); err != nil {
+	if _, err := svc.LinkService(ctx, group.ID, "off", DeployModeDeployOnly); err != nil {
 		t.Fatalf("link: %v", err)
 	}
-	if err := svc.UnlinkService(ctx, group.ID, "off", ""); err != nil {
+	if _, err := svc.UnlinkService(ctx, group.ID, "off", ""); err != nil {
 		t.Fatalf("unlink: %v", err)
 	}
 	if staged := getApp(t, svc.Client, "off").Annotations[appv1alpha1.AnnotationPendingGroupLinks]; staged == "" {
@@ -520,7 +534,7 @@ func TestRelinkingAfterAStagedUnlinkKeepsTheGroup(t *testing.T) {
 	}
 
 	svc.Base.Clock = func() time.Time { return time.Unix(2_000_000, 0).UTC() } // a later request
-	if err := svc.LinkService(ctx, group.ID, "off", DeployModeDeployOnly); err != nil {
+	if _, err := svc.LinkService(ctx, group.ID, "off", DeployModeDeployOnly); err != nil {
 		t.Fatalf("relink: %v", err)
 	}
 	wantRunsGroup(t, getApp(t, svc.Client, "off"), group.ID)
@@ -538,7 +552,7 @@ func TestALinksReleaseCarriesOtherStagedGroupChanges(t *testing.T) {
 	if err := svc.LinkEnvGroup(ctx, "a", "off"); err != nil { // a Blueprint sync's link waits
 		t.Fatalf("sync link: %v", err)
 	}
-	if err := svc.LinkService(ctx, newer, "off", DeployModeDeployOnly); err != nil {
+	if _, err := svc.LinkService(ctx, newer, "off", DeployModeDeployOnly); err != nil {
 		t.Fatalf("link: %v", err)
 	}
 	a := getApp(t, svc.Client, "off")
@@ -699,7 +713,7 @@ func TestEveryUnlinkSurfaceAppliesTheModeAndRefusesAnUnknownOne(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create group: %v", err)
 		}
-		if err := svc.LinkService(testCtx(), group.ID, "off", DeployModeDeployOnly); err != nil {
+		if _, err := svc.LinkService(testCtx(), group.ID, "off", DeployModeDeployOnly); err != nil {
 			t.Fatalf("link: %v", err)
 		}
 		rec.rows = nil
@@ -734,10 +748,10 @@ func TestEveryUnlinkSurfaceAppliesTheModeAndRefusesAnUnknownOne(t *testing.T) {
 		for _, field := range []string{"linkEnvGroup", "unlinkEnvGroup"} {
 			res := graphql.Do(graphql.Params{
 				Schema: *envGroupSchema(t, svc), Context: testCtx(),
-				RequestString: `mutation { ` + field + `(id: "` + gid + `", serviceId: "off", deployMode: REBUILD) }`,
+				RequestString: `mutation { ` + field + `(id: "` + gid + `", serviceId: "off", deployMode: REBUILD) { deployId } }`,
 			})
-			if len(res.Errors) == 0 {
-				t.Fatalf("%s took deployMode REBUILD", field)
+			if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "REBUILD") {
+				t.Fatalf("%s took deployMode REBUILD: %v", field, res.Errors)
 			}
 		}
 	})
@@ -757,13 +771,112 @@ func TestEveryUnlinkSurfaceAppliesTheModeAndRefusesAnUnknownOne(t *testing.T) {
 	})
 }
 
-// gqlLink runs one link or unlink mutation and fails on any error.
-func gqlLink(t *testing.T, svc *Service, field string) {
+// A link and an unlink answer what they started, which the dashboard opens
+// as Render's does (w4/773: Render's addEnvGroupToServiceV2 answers {build
+// deploy envGroup} and its Environment page opens that deploy): the deploy a
+// "Link and deploy" roll opened, the rebuild a "Link, rebuild, and deploy"
+// started, and nothing for "Link only", a suspended service or a link already
+// in place.
+func TestALinkAnswersWhatItStarted(t *testing.T) {
+	suspended := func() *appv1alpha1.App {
+		a := trackedRepoApp("off", true)
+		a.Spec.Suspended = true
+		return a
+	}
+	for _, tc := range []struct {
+		name string
+		app  func() *appv1alpha1.App
+		mode string
+		// deployID is what the link answers; "" reads as null.
+		deployID string
+	}{
+		{"link only", func() *appv1alpha1.App { return trackedRepoApp("off", false) }, "NO_DEPLOY", ""},
+		{"link and deploy", func() *appv1alpha1.App { return trackedRepoApp("off", false) }, "DEPLOY_ONLY", "dep-test"},
+		{"link, rebuild, and deploy", func() *appv1alpha1.App { return trackedRepoApp("off", false) }, "BUILD_AND_DEPLOY", "dep-rebuild-srv-off"},
+		{"a static site's link and deploy", func() *appv1alpha1.App { return trackedStaticSite("off", false) }, "BUILD_AND_DEPLOY", "dep-rebuild-srv-off"},
+		{"an image-backed service's link and deploy", func() *appv1alpha1.App { return managedApp("off") }, "DEPLOY_ONLY", "dep-test"},
+		{"a suspended service deploys nothing", suspended, "DEPLOY_ONLY", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := recordedService(&recordingDeploys{}, tc.app())
+			rebuilds(svc)
+			group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
+			if err != nil {
+				t.Fatalf("create group: %v", err)
+			}
+			link := `linkEnvGroup(id: "` + group.ID + `", serviceId: "off", deployMode: ` + tc.mode + `)`
+			started := gqlLink(t, svc, link)
+			if want := nullable(tc.deployID); started["deployId"] != want || started["buildId"] != nil {
+				t.Fatalf("link answered %v, want deployId %v and no buildId", started, want)
+			}
+			// A link already in place starts nothing.
+			if again := gqlLink(t, svc, link); again["deployId"] != nil || again["buildId"] != nil {
+				t.Fatalf("a repeated link answered %v, want nothing started", again)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		mode     string
+		deployID string
+	}{
+		{"NO_DEPLOY", ""},
+		{"DEPLOY_ONLY", "dep-test"},
+		{"BUILD_AND_DEPLOY", "dep-rebuild-srv-on"},
+	} {
+		t.Run("unlink "+tc.mode, func(t *testing.T) {
+			svc := recordedService(&recordingDeploys{}, trackedRepoApp("on", true))
+			rebuilds(svc)
+			group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
+			if err != nil {
+				t.Fatalf("create group: %v", err)
+			}
+			if _, err := svc.LinkService(testCtx(), group.ID, "on", DeployModeDeployOnly); err != nil {
+				t.Fatalf("link: %v", err)
+			}
+			unlink := `unlinkEnvGroup(id: "` + group.ID + `", serviceId: "on", deployMode: ` + tc.mode + `)`
+			if started := gqlLink(t, svc, unlink); started["deployId"] != nullable(tc.deployID) || started["buildId"] != nil {
+				t.Fatalf("unlink answered %v, want deployId %q", started, tc.deployID)
+			}
+			if again := gqlLink(t, svc, unlink); again["deployId"] != nil {
+				t.Fatalf("a repeated unlink answered %v, want nothing started", again)
+			}
+		})
+	}
+	// A build source's build reaches GraphQL as buildId.
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{"built": &graphql.Field{Type: envGroupLinkResultGQLType, Resolve: func(graphql.ResolveParams) (any, error) {
+			return LinkStarted{BuildID: "bld-1"}, nil
+		}}},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ built { deployId buildId } }`})
+	built, _ := res.Data.(map[string]any)["built"].(map[string]any)
+	if built["buildId"] != "bld-1" || built["deployId"] != nil {
+		t.Fatalf("answered %v (errors %v), want buildId bld-1 and no deployId", res.Data, res.Errors)
+	}
+}
+
+// nullable is GraphQL's reading of an optional id: null for "".
+func nullable(id string) any {
+	if id == "" {
+		return nil
+	}
+	return id
+}
+
+// gqlLink runs one link or unlink mutation, fails on any error, and returns
+// what it answered it started: {deployId, buildId}.
+func gqlLink(t *testing.T, svc *Service, field string) map[string]any {
 	t.Helper()
-	res := graphql.Do(graphql.Params{Schema: *envGroupSchema(t, svc), Context: testCtx(), RequestString: `mutation { ` + field + ` }`})
+	res := graphql.Do(graphql.Params{Schema: *envGroupSchema(t, svc), Context: testCtx(), RequestString: `mutation { started: ` + field + ` { deployId buildId } }`})
 	if len(res.Errors) > 0 {
 		t.Fatalf("%s: %v", field, res.Errors)
 	}
+	started, _ := res.Data.(map[string]any)["started"].(map[string]any)
+	return started
 }
 
 // getGroup reads group gid back, failing the test on an error.
@@ -800,7 +913,7 @@ func TestALinkRacedByAGroupDeleteUndoesInItsOwnMode(t *testing.T) {
 			before := getApp(t, svc.Client, "on")
 			svc.fakeGroups().UpdateErr = func(store.EnvGroup) error { return core.ErrNotFound }
 
-			if err := svc.LinkService(ctx, group.ID, "on", tc.mode); !errors.Is(err, core.ErrNotFound) {
+			if _, err := svc.LinkService(ctx, group.ID, "on", tc.mode); !errors.Is(err, core.ErrNotFound) {
 				t.Fatalf("link = %v, want the group gone", err)
 			}
 			after := getApp(t, svc.Client, "on")

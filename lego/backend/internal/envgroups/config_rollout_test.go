@@ -88,7 +88,7 @@ func TestEnvGroupWritesOpenDeployHistory(t *testing.T) {
 		t.Fatalf("deploy rows = %d before any service is linked, want none", len(rec.rows))
 	}
 
-	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
+	if _, err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatalf("LinkService: %v", err)
 	}
 	if len(rec.rows) != 1 {
@@ -105,7 +105,7 @@ func TestEnvGroupWritesOpenDeployHistory(t *testing.T) {
 	}
 
 	// Re-linking is idempotent and changes no spec field, so it is not a rollout.
-	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
+	if _, err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatalf("re-link: %v", err)
 	}
 	if len(rec.rows) != 1 {
@@ -121,7 +121,7 @@ func TestEnvGroupWritesOpenDeployHistory(t *testing.T) {
 		t.Fatalf("a group-value change opened %d rows total, want 2", len(rec.rows))
 	}
 
-	if err := svc.UnlinkService(ctx, g.ID, "web", ""); err != nil {
+	if _, err := svc.UnlinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatalf("UnlinkService: %v", err)
 	}
 	if len(rec.rows) != 3 {
@@ -138,7 +138,7 @@ func TestEnvGroupWritesWithoutTrackerStillApply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateEnvGroup: %v", err)
 	}
-	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
+	if _, err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatalf("LinkService with no rollout tracker: %v", err)
 	}
 	if got := getApp(t, svc.Client, "web").Spec.RestartedAt; got == "" {
@@ -194,7 +194,7 @@ func TestEnvGroupRollsKeepTheServedImage(t *testing.T) {
 					t.Fatalf("%s: releaseConfig %+v, row %+v; want the served %s for the release opened", step, ref, last, tc.want)
 				}
 			}
-			if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
+			if _, err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 				t.Fatal(err)
 			}
 			check("link")
@@ -208,7 +208,7 @@ func TestEnvGroupRollsKeepTheServedImage(t *testing.T) {
 				t.Fatal(err)
 			}
 			check("secret file write")
-			if err := svc.UnlinkService(ctx, g.ID, "web", ""); err != nil {
+			if _, err := svc.UnlinkService(ctx, g.ID, "web", ""); err != nil {
 				t.Fatal(err)
 			}
 			check("unlink")
@@ -283,7 +283,7 @@ func TestEnvGroupDeploysRerunTheServedBuildOfAGitBackedService(t *testing.T) {
 			t.Fatalf("%s: row %+v, want a config_change of the served build %s at %s", step, last, servedBuild.ResolvedImage, servedBuild.Commit)
 		}
 	}
-	if err := svc.LinkService(ctx, g.ID, "web", DeployModeDeployOnly); err != nil {
+	if _, err := svc.LinkService(ctx, g.ID, "web", DeployModeDeployOnly); err != nil {
 		t.Fatal(err)
 	}
 	check("link", 1)
@@ -305,7 +305,7 @@ func TestEnvGroupDeploysRerunTheServedBuildOfAGitBackedService(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("secret file write", 4)
-	if err := svc.UnlinkService(ctx, g.ID, "web", DeployModeDeployOnly); err != nil {
+	if _, err := svc.UnlinkService(ctx, g.ID, "web", DeployModeDeployOnly); err != nil {
 		t.Fatal(err)
 	}
 	check("unlink", 5)
@@ -320,14 +320,14 @@ func TestEnvGroupRebuildStillBuildsAGitBackedService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.LinkService(ctx, g.ID, "web", DeployModeDeployOnly); err != nil {
+	if _, err := svc.LinkService(ctx, g.ID, "web", DeployModeDeployOnly); err != nil {
 		t.Fatal(err)
 	}
 	linked := getApp(t, svc.Client, "web")
 	var rebuilt []string
-	svc.RebuildService = func(_ context.Context, serviceID string) error {
+	svc.RebuildService = func(_ context.Context, serviceID string) (string, error) {
 		rebuilt = append(rebuilt, serviceID)
-		return nil
+		return "", nil
 	}
 	res, err := svc.PatchEnvironment(ctx, g.ID, EnvironmentPatch{
 		EnvVars: []EnvVarPatch{{Key: "MESSAGE", Value: "v2", ValueSet: true}}, SaveMode: SaveModeRebuild,
@@ -364,7 +364,7 @@ func TestEnvGroupDeploysStillBuildWithNothingToRerun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := svc.LinkService(ctx, g.ID, "web", DeployModeDeployOnly); err != nil {
+			if _, err := svc.LinkService(ctx, g.ID, "web", DeployModeDeployOnly); err != nil {
 				t.Fatalf("link: %v", err)
 			}
 			svc.Base.Clock = func() time.Time { return time.Unix(2_000_000, 0).UTC() }

@@ -57,7 +57,7 @@ func TestGroupSaveSkipsALinkedBuildSource(t *testing.T) {
 	carrier.Spec = appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Repo: "r", EnvFromSecrets: []string{envSecretName("evg-1")}}
 	s := newService(nil, carrier)
 	rebuilt := false
-	s.RebuildService = func(context.Context, string) error { rebuilt = true; return nil }
+	s.RebuildService = func(context.Context, string) (string, error) { rebuilt = true; return "", nil }
 	for _, mode := range []SaveMode{SaveModeDeploy, SaveModeRebuild} {
 		skipped, err := s.rollLink(context.Background(), "evg-1", "bds-1", mode, store.TriggerConfigChange)
 		if err != nil || !skipped {

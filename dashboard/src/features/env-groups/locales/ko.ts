@@ -495,7 +495,32 @@ const koEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.linkedToService": {
     message: "{name}을(를) 이 서비스에 연결했습니다.",
     description:
-      "Toast after a link from a service's Environment page, Render's; {name} is the group (w4/m740)",
+      "Toast after a link from the Environment page of a service whose type is unknown, Render's fallback; {name} is the group (w4/m740)",
+  },
+  "envGroups.linkedToWebService": {
+    message: "{name}을(를) 이 Web Service에 연결했습니다.",
+    description:
+      "Toast after a link from a web service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToPrivateService": {
+    message: "{name}을(를) 이 Private Service에 연결했습니다.",
+    description:
+      "Toast after a link from a private service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToBackgroundWorker": {
+    message: "{name}을(를) 이 Background Worker에 연결했습니다.",
+    description:
+      "Toast after a link from a background worker's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToCronJob": {
+    message: "{name}을(를) 이 Cron Job에 연결했습니다.",
+    description:
+      "Toast after a link from a cron job's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToStaticSite": {
+    message: "{name}을(를) 이 Static Site에 연결했습니다.",
+    description:
+      "Toast after a link from a static site's Environment page, Render's; {name} is the group (w4/773)",
   },
   "envGroups.linkedToBuildSource": {
     message: "{name}을(를) 이 빌드 소스에 연결했습니다.",
@@ -505,7 +530,32 @@ const koEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.unlinkedFromService": {
     message: "{name}을(를) 이 서비스에서 연결 해제했습니다.",
     description:
-      "Toast after an unlink from a service's Environment page, Render's; {name} is the group (w4/m740)",
+      "Toast after an unlink from the Environment page of a service whose type is unknown, Render's fallback; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromWebService": {
+    message: "{name}을(를) 이 Web Service에서 연결 해제했습니다.",
+    description:
+      "Toast after an unlink from a web service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromPrivateService": {
+    message: "{name}을(를) 이 Private Service에서 연결 해제했습니다.",
+    description:
+      "Toast after an unlink from a private service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromBackgroundWorker": {
+    message: "{name}을(를) 이 Background Worker에서 연결 해제했습니다.",
+    description:
+      "Toast after an unlink from a background worker's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromCronJob": {
+    message: "{name}을(를) 이 Cron Job에서 연결 해제했습니다.",
+    description:
+      "Toast after an unlink from a cron job's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromStaticSite": {
+    message: "{name}을(를) 이 Static Site에서 연결 해제했습니다.",
+    description:
+      "Toast after an unlink from a static site's Environment page, Render's; {name} is the group (w4/773)",
   },
   "envGroups.unlinkedFromBuildSource": {
     message: "{name}을(를) 이 빌드 소스에서 연결 해제했습니다.",

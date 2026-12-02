@@ -32,6 +32,7 @@ import {
   LinkChoiceButton,
   UnlinkGroupButton,
 } from "@/features/env-groups/components/link-choice-button";
+import { useOpenStarted } from "@/features/env-groups/hooks/use-open-started";
 import type { DeployChoiceTarget } from "@/features/services/lib/deploy-choices";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import { newEnvGroupWith } from "@/features/env-groups/hooks/use-handed-env-group-contents";
@@ -100,8 +101,13 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
       await order;
     }
   }, [readOrder, refetch]);
-  const { linkGroup, unlinkGroup, busy } =
-    useEnvGroupMutations(refreshMembership);
+  // A deploying link or unlink opens the deploy it started, as Render's
+  // Environment page does (w4/773).
+  const openStarted = useOpenStarted();
+  const { linkGroup, unlinkGroup, busy } = useEnvGroupMutations(
+    refreshMembership,
+    { openStarted },
+  );
   // Render's Link control and Unlink dialog offer this service's kind its
   // own choices, preselected from its Auto-Deploy setting (w4/m740).
   const linkTarget: DeployChoiceTarget = { ...service, kind: "service" };

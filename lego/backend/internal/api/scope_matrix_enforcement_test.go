@@ -217,7 +217,7 @@ func TestScopeClassEnforcementWriteToken(t *testing.T) {
 	assertRESTInsufficientScope(t, do(t, h, http.MethodGet, "/v1/services/web/env-vars", testToken, ""), core.ScopeSensitive)
 	assertRESTInsufficientScope(t, do(t, h, http.MethodPost, "/v1/env-groups/evg-test/services/web", testToken, ""), core.ScopeSensitive)
 	assertGQLInsufficientScope(t, do(t, h, http.MethodPost, "/graphql", testToken,
-		`{"query":"mutation { linkEnvGroup(id:\"evg-test\", serviceId:\"web\") }"}`), core.ScopeSensitive)
+		`{"query":"mutation { linkEnvGroup(id:\"evg-test\", serviceId:\"web\") { deployId } }"}`), core.ScopeSensitive)
 	// Write does not imply sensitive: nested envVar under a write mutation
 	// still demands bex.sensitive.
 	assertGQLInsufficientScope(t, do(t, h, http.MethodPost, "/graphql", testToken,

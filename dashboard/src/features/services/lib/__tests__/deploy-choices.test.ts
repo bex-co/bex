@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   defaultDeployChoice,
   deployChoices,
+  startedLocation,
   type DeployChoiceTarget,
+  type StartedLocation,
 } from "@/features/services/lib/deploy-choices";
+import { DeployMode } from "@/graphql/schema-types";
 import en from "@/features/services/locales/en";
 
 // Render's choices per kind of service, the DeployMode each sends and its
@@ -150,5 +153,100 @@ describe("defaultDeployChoice", () => {
     expect(defaultDeployChoice(target, deployChoices(target, "link"))).toBe(
       want,
     );
+  });
+});
+
+// Where Render's dashboard lands after a choice started something (`JO`,
+// w4/773): a service's deploy, a cron job's rebuild only, a build source's
+// build, and nowhere when nothing started.
+describe("startedLocation", () => {
+  const deploy = (base: "/services" | "/static"): StartedLocation => ({
+    to: `${base}/$serviceId/deploys/$deployId`,
+    params: { serviceId: "srv-1", deployId: "dep-1" },
+  });
+  it.each<
+    [
+      string,
+      DeployChoiceTarget,
+      DeployMode,
+      { deployId?: string | null; buildId?: string | null } | null,
+      StartedLocation | null,
+    ]
+  >([
+    [
+      "a web service's rebuild opens its deploy",
+      repoWeb,
+      DeployMode.BuildAndDeploy,
+      { deployId: "dep-1" },
+      deploy("/services"),
+    ],
+    [
+      "a private service's deploy opens it",
+      { ...repoWeb, type: "private_service" },
+      DeployMode.DeployOnly,
+      { deployId: "dep-1" },
+      deploy("/services"),
+    ],
+    [
+      "a background worker's deploy opens it",
+      { ...repoWeb, type: "background_worker" },
+      DeployMode.DeployOnly,
+      { deployId: "dep-1" },
+      deploy("/services"),
+    ],
+    [
+      "a static site's deploy opens under /static",
+      { ...repoWeb, type: "static_site" },
+      DeployMode.BuildAndDeploy,
+      { deployId: "dep-1" },
+      deploy("/static"),
+    ],
+    [
+      "a cron job's rebuild opens it",
+      { ...repoWeb, type: "cron_job" },
+      DeployMode.BuildAndDeploy,
+      { deployId: "dep-1" },
+      deploy("/services"),
+    ],
+    [
+      "a cron job's apply on next run stays",
+      { ...repoWeb, type: "cron_job" },
+      DeployMode.DeployOnly,
+      { deployId: "dep-1" },
+      null,
+    ],
+    [
+      "Link only stays",
+      repoWeb,
+      DeployMode.NoDeploy,
+      { deployId: null, buildId: null },
+      null,
+    ],
+    [
+      "an answer with nothing started stays",
+      repoWeb,
+      DeployMode.BuildAndDeploy,
+      null,
+      null,
+    ],
+    [
+      "a build source's rebuild opens its build",
+      { kind: "buildSource" },
+      DeployMode.BuildAndDeploy,
+      { buildId: "bld-1" },
+      {
+        to: "/build-sources/$buildSourceId/builds/$buildId",
+        params: { buildSourceId: "srv-1", buildId: "bld-1" },
+      },
+    ],
+    [
+      "a build source's Link only stays",
+      { kind: "buildSource" },
+      DeployMode.NoDeploy,
+      { buildId: null },
+      null,
+    ],
+  ])("%s", (_, target, mode, started, want) => {
+    expect(startedLocation(target, "srv-1", mode, started)).toEqual(want);
   });
 });

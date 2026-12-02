@@ -415,7 +415,10 @@ describe("local-bex.mjs service environment groups", () => {
       "UnlinkEnvGroup",
       `
         mutation UnlinkEnvGroup($id: String!, $serviceId: String!) {
-          unlinkEnvGroup(id: $id, serviceId: $serviceId)
+          unlinkEnvGroup(id: $id, serviceId: $serviceId) {
+            deployId
+            buildId
+          }
         }
       `,
       { id, serviceId: "eden-cms-v2" },
@@ -429,7 +432,10 @@ describe("local-bex.mjs service environment groups", () => {
       "LinkEnvGroup",
       `
         mutation LinkEnvGroup($id: String!, $serviceId: String!) {
-          linkEnvGroup(id: $id, serviceId: $serviceId)
+          linkEnvGroup(id: $id, serviceId: $serviceId) {
+            deployId
+            buildId
+          }
         }
       `,
       { id, serviceId: "eden-cms-v2" },

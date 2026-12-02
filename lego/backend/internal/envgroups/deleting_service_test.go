@@ -43,7 +43,7 @@ func TestADeletingServiceCannotJoinAGroup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create a group linking a live service: %v", err)
 	}
-	if err := svc.LinkService(ctx, g.ID, "gone", ""); !errors.Is(err, core.ErrNotFound) {
+	if _, err := svc.LinkService(ctx, g.ID, "gone", ""); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("link a deleting service = %v, want core.ErrNotFound", err)
 	}
 	if got, err := svc.GetEnvGroup(ctx, g.ID); err != nil || len(got.ServiceLinks) != 1 {

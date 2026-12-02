@@ -512,7 +512,32 @@ const esEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.linkedToService": {
     message: "{name} se vinculó a este servicio.",
     description:
-      "Toast after a link from a service's Environment page, Render's; {name} is the group (w4/m740)",
+      "Toast after a link from the Environment page of a service whose type is unknown, Render's fallback; {name} is the group (w4/m740)",
+  },
+  "envGroups.linkedToWebService": {
+    message: "{name} se vinculó a este Web Service.",
+    description:
+      "Toast after a link from a web service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToPrivateService": {
+    message: "{name} se vinculó a este Private Service.",
+    description:
+      "Toast after a link from a private service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToBackgroundWorker": {
+    message: "{name} se vinculó a este Background Worker.",
+    description:
+      "Toast after a link from a background worker's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToCronJob": {
+    message: "{name} se vinculó a este Cron Job.",
+    description:
+      "Toast after a link from a cron job's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToStaticSite": {
+    message: "{name} se vinculó a este Static Site.",
+    description:
+      "Toast after a link from a static site's Environment page, Render's; {name} is the group (w4/773)",
   },
   "envGroups.linkedToBuildSource": {
     message: "{name} se vinculó a esta fuente de compilación.",
@@ -522,7 +547,32 @@ const esEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.unlinkedFromService": {
     message: "{name} se desvinculó de este servicio.",
     description:
-      "Toast after an unlink from a service's Environment page, Render's; {name} is the group (w4/m740)",
+      "Toast after an unlink from the Environment page of a service whose type is unknown, Render's fallback; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromWebService": {
+    message: "{name} se desvinculó de este Web Service.",
+    description:
+      "Toast after an unlink from a web service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromPrivateService": {
+    message: "{name} se desvinculó de este Private Service.",
+    description:
+      "Toast after an unlink from a private service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromBackgroundWorker": {
+    message: "{name} se desvinculó de este Background Worker.",
+    description:
+      "Toast after an unlink from a background worker's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromCronJob": {
+    message: "{name} se desvinculó de este Cron Job.",
+    description:
+      "Toast after an unlink from a cron job's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromStaticSite": {
+    message: "{name} se desvinculó de este Static Site.",
+    description:
+      "Toast after an unlink from a static site's Environment page, Render's; {name} is the group (w4/773)",
   },
   "envGroups.unlinkedFromBuildSource": {
     message: "{name} se desvinculó de esta fuente de compilación.",

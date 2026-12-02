@@ -38,7 +38,7 @@ func TestGroupLifecycleWritesOnlyWorkspaceValueMaps(t *testing.T) {
 	if _, err := svc.RenameEnvGroup(ctx, g.ID, "renamed"); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
+	if _, err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.PatchEnvironment(ctx, g.ID, EnvironmentPatch{
@@ -51,7 +51,7 @@ func TestGroupLifecycleWritesOnlyWorkspaceValueMaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.UnlinkService(ctx, g.ID, "web", ""); err != nil {
+	if _, err := svc.UnlinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, gid := range []string{g.ID, clone.ID} {

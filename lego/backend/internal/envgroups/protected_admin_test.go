@@ -140,10 +140,12 @@ func TestProtectedEnvGroupVerbsNeedAnAdmin(t *testing.T) {
 			return err
 		}},
 		{"link a service", func(s *Service, ctx context.Context, gid string) error {
-			return s.LinkService(ctx, gid, "api", "")
+			_, err := s.LinkService(ctx, gid, "api", "")
+			return err
 		}},
 		{"unlink a service", func(s *Service, ctx context.Context, gid string) error {
-			return s.UnlinkService(ctx, gid, "web", "")
+			_, err := s.UnlinkService(ctx, gid, "web", "")
+			return err
 		}},
 		{"delete the group", func(s *Service, ctx context.Context, gid string) error {
 			return s.DeleteEnvGroup(ctx, gid)

@@ -511,7 +511,32 @@ const deEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.linkedToService": {
     message: "{name} ist jetzt mit diesem Service verknüpft.",
     description:
-      "Toast after a link from a service's Environment page, Render's; {name} is the group (w4/m740)",
+      "Toast after a link from the Environment page of a service whose type is unknown, Render's fallback; {name} is the group (w4/m740)",
+  },
+  "envGroups.linkedToWebService": {
+    message: "{name} ist jetzt mit diesem Web Service verknüpft.",
+    description:
+      "Toast after a link from a web service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToPrivateService": {
+    message: "{name} ist jetzt mit diesem Private Service verknüpft.",
+    description:
+      "Toast after a link from a private service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToBackgroundWorker": {
+    message: "{name} ist jetzt mit diesem Background Worker verknüpft.",
+    description:
+      "Toast after a link from a background worker's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToCronJob": {
+    message: "{name} ist jetzt mit diesem Cron Job verknüpft.",
+    description:
+      "Toast after a link from a cron job's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToStaticSite": {
+    message: "{name} ist jetzt mit dieser Static Site verknüpft.",
+    description:
+      "Toast after a link from a static site's Environment page, Render's; {name} is the group (w4/773)",
   },
   "envGroups.linkedToBuildSource": {
     message: "{name} ist jetzt mit dieser Build-Quelle verknüpft.",
@@ -521,7 +546,36 @@ const deEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.unlinkedFromService": {
     message: "Die Verknüpfung von {name} mit diesem Service ist aufgehoben.",
     description:
-      "Toast after an unlink from a service's Environment page, Render's; {name} is the group (w4/m740)",
+      "Toast after an unlink from the Environment page of a service whose type is unknown, Render's fallback; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromWebService": {
+    message:
+      "Die Verknüpfung von {name} mit diesem Web Service ist aufgehoben.",
+    description:
+      "Toast after an unlink from a web service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromPrivateService": {
+    message:
+      "Die Verknüpfung von {name} mit diesem Private Service ist aufgehoben.",
+    description:
+      "Toast after an unlink from a private service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromBackgroundWorker": {
+    message:
+      "Die Verknüpfung von {name} mit diesem Background Worker ist aufgehoben.",
+    description:
+      "Toast after an unlink from a background worker's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromCronJob": {
+    message: "Die Verknüpfung von {name} mit diesem Cron Job ist aufgehoben.",
+    description:
+      "Toast after an unlink from a cron job's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromStaticSite": {
+    message:
+      "Die Verknüpfung von {name} mit dieser Static Site ist aufgehoben.",
+    description:
+      "Toast after an unlink from a static site's Environment page, Render's; {name} is the group (w4/773)",
   },
   "envGroups.unlinkedFromBuildSource": {
     message:

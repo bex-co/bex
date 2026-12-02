@@ -1670,6 +1670,11 @@ type EnvGroupEnvironmentPatchResult {
   secretFileNames: [String]
 }
 
+type EnvGroupLinkResult {
+  buildId: String
+  deployId: String
+}
+
 type EnvGroupSecretFile {
   content: String
   name: String
@@ -2260,7 +2265,7 @@ type Mutation {
   joinWorkspaceAsAdmin(workspaceId: String!): JoinedWorkspace
   leaveWorkspace(workspaceId: String!): Boolean
   linkBuildSource(buildSourceId: String!, deploy: Boolean = false, dryRun: Boolean, serviceId: String!, startCommand: String): Service
-  linkEnvGroup(deployMode: DeployMode, id: String!, serviceId: String!): Boolean
+  linkEnvGroup(deployMode: DeployMode, id: String!, serviceId: String!): EnvGroupLinkResult
   markPushNotificationRead(id: String!, ownerId: String): Boolean!
   moveEnvGroup(confirm: String, environmentId: String!, id: String!): EnvGroup
   moveQueuedAgentSessionMessage(id: String!, messageId: String!, position: Int!): [AgentSessionQueuedMessage!]!
@@ -2386,7 +2391,7 @@ type Mutation {
   triggerBuild(buildSourceId: String!, clearCache: String, deploy: BuildDeployScopeInput): Build
   triggerDeploy(buildId: String, clearCache: String, commitId: String, confirm: String, deployMode: String, disableAutoDeploy: Boolean = false, imageUrl: String, serviceId: String!): Deploy
   unarchiveAgentSession(id: String!): AgentSession
-  unlinkEnvGroup(deployMode: DeployMode, id: String!, serviceId: String!): Boolean
+  unlinkEnvGroup(deployMode: DeployMode, id: String!, serviceId: String!): EnvGroupLinkResult
   unregisterNotificationDeviceSubscription(deviceId: String!, ownerId: String): Boolean
   unregisterNotificationWebPushSubscription(browserId: String!): Boolean
   updateAgentAutomation(id: String!, input: AgentAutomationInput!, ownerId: String): AgentAutomation!

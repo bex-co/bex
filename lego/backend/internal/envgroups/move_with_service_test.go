@@ -49,7 +49,7 @@ func TestGroupMoveFollowsTheStoredServiceEnvironment(t *testing.T) {
 				t.Fatalf("create: %v", err)
 			}
 			// Linked while the service was in env-alpha (label and store agree).
-			if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
+			if _, err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 				t.Fatalf("link: %v", err)
 			}
 			// The label still says env-alpha; the store holds tc.stored.

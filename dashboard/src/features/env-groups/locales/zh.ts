@@ -490,7 +490,32 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.linkedToService": {
     message: "已将 {name} 关联到此服务。",
     description:
-      "Toast after a link from a service's Environment page, Render's; {name} is the group (w4/m740)",
+      "Toast after a link from the Environment page of a service whose type is unknown, Render's fallback; {name} is the group (w4/m740)",
+  },
+  "envGroups.linkedToWebService": {
+    message: "已将 {name} 关联到此 Web 服务。",
+    description:
+      "Toast after a link from a web service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToPrivateService": {
+    message: "已将 {name} 关联到此私有服务。",
+    description:
+      "Toast after a link from a private service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToBackgroundWorker": {
+    message: "已将 {name} 关联到此后台工作进程。",
+    description:
+      "Toast after a link from a background worker's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToCronJob": {
+    message: "已将 {name} 关联到此定时任务。",
+    description:
+      "Toast after a link from a cron job's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.linkedToStaticSite": {
+    message: "已将 {name} 关联到此静态站点。",
+    description:
+      "Toast after a link from a static site's Environment page, Render's; {name} is the group (w4/773)",
   },
   "envGroups.linkedToBuildSource": {
     message: "已将 {name} 关联到此构建源。",
@@ -500,7 +525,32 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.unlinkedFromService": {
     message: "已取消 {name} 与此服务的关联。",
     description:
-      "Toast after an unlink from a service's Environment page, Render's; {name} is the group (w4/m740)",
+      "Toast after an unlink from the Environment page of a service whose type is unknown, Render's fallback; {name} is the group (w4/m740)",
+  },
+  "envGroups.unlinkedFromWebService": {
+    message: "已取消 {name} 与此 Web 服务的关联。",
+    description:
+      "Toast after an unlink from a web service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromPrivateService": {
+    message: "已取消 {name} 与此私有服务的关联。",
+    description:
+      "Toast after an unlink from a private service's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromBackgroundWorker": {
+    message: "已取消 {name} 与此后台工作进程的关联。",
+    description:
+      "Toast after an unlink from a background worker's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromCronJob": {
+    message: "已取消 {name} 与此定时任务的关联。",
+    description:
+      "Toast after an unlink from a cron job's Environment page, Render's; {name} is the group (w4/773)",
+  },
+  "envGroups.unlinkedFromStaticSite": {
+    message: "已取消 {name} 与此静态站点的关联。",
+    description:
+      "Toast after an unlink from a static site's Environment page, Render's; {name} is the group (w4/773)",
   },
   "envGroups.unlinkedFromBuildSource": {
     message: "已取消 {name} 与此构建源的关联。",

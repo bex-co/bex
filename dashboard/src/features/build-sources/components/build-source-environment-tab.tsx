@@ -26,6 +26,7 @@ import {
   LinkChoiceButton,
   UnlinkGroupButton,
 } from "@/features/env-groups/components/link-choice-button";
+import { useOpenStarted } from "@/features/env-groups/hooks/use-open-started";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import {
   ENV_CARD_DESCRIPTION_CLASS,
@@ -186,7 +187,11 @@ function BuildSourceEnvGroupsPanel({
   const createReasonKey = capabilities.reasonKey("can_create");
   const createReason = createReasonKey ? t(createReasonKey) : undefined;
   const { groups, loading, error, refetch } = useEnvGroups();
-  const { linkGroup, unlinkGroup, busy } = useEnvGroupMutations(refetch);
+  // "Link and rebuild" opens the build it started, as Render's does (w4/773).
+  const openStarted = useOpenStarted();
+  const { linkGroup, unlinkGroup, busy } = useEnvGroupMutations(refetch, {
+    openStarted,
+  });
 
   const errorKind = classifySecretStoreError(error);
   const initialLoading = loading && groups.length === 0 && !error;

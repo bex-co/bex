@@ -138,9 +138,9 @@ func TestPGLinkOnlyWaitsForTheNextDeployAndARebuildLinkShipsIt(t *testing.T) {
 	groups := &envgroups.Service{
 		Base: base, Store: &linkKV{data: map[string]map[string]string{}, versions: map[string]uint64{}}, Groups: st,
 		Rollout: &rollout.Tracker{Store: st},
-		RebuildService: func(ctx context.Context, id string) error {
-			_, err := deploys.Rebuild(ctx, id)
-			return err
+		RebuildService: func(ctx context.Context, id string) (string, error) {
+			d, err := deploys.Rebuild(ctx, id)
+			return d.ID, err
 		},
 	}
 	group, err := groups.CreateEnvGroup(ctx, envgroups.CreateEnvGroupRequest{
@@ -168,7 +168,7 @@ func TestPGLinkOnlyWaitsForTheNextDeployAndARebuildLinkShipsIt(t *testing.T) {
 	}
 
 	before := app("waiting")
-	if err := groups.LinkService(ctx, group.ID, waitingID, envgroups.DeployModeNoDeploy); err != nil {
+	if _, err := groups.LinkService(ctx, group.ID, waitingID, envgroups.DeployModeNoDeploy); err != nil {
 		t.Fatalf("Link only: %v", err)
 	}
 	if n := deployCount(waitingID); n != 1 {
@@ -188,7 +188,7 @@ func TestPGLinkOnlyWaitsForTheNextDeployAndARebuildLinkShipsIt(t *testing.T) {
 		t.Fatalf("the next deploy did not carry the group: %+v %v", got.Spec, got.Annotations)
 	}
 
-	if err := groups.LinkService(ctx, group.ID, rebuiltID, envgroups.DeployModeBuildAndDeploy); err != nil {
+	if _, err := groups.LinkService(ctx, group.ID, rebuiltID, envgroups.DeployModeBuildAndDeploy); err != nil {
 		t.Fatalf("Link, rebuild, and deploy: %v", err)
 	}
 	rows, err := st.ListDeploys(ctx, rebuiltID, store.DeployFilter{})

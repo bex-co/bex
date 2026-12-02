@@ -70,7 +70,7 @@ export function LinkChoiceButton({
     onPick({
       deployMode: choice?.id ?? DeployMode.NoDeploy,
       groupName,
-      target: target.kind,
+      target,
       triggers: choice?.triggers ?? null,
     });
   const face = current

@@ -112,6 +112,17 @@ var envGroupPatchResultGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+// envGroupLinkResultGQLType is what a link or unlink started (LinkStarted),
+// which the dashboard opens as Render's does (w4/773). Each id is null when
+// nothing of its kind started, never "".
+var envGroupLinkResultGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "EnvGroupLinkResult",
+	Fields: graphql.Fields{
+		"deployId": gqlutil.OptionalStrField(func(r LinkStarted) any { return r.DeployID }),
+		"buildId":  gqlutil.OptionalStrField(func(r LinkStarted) any { return r.BuildID }),
+	},
+})
+
 func varsFromArgs(raw []any) []EnvVarView {
 	vars := make([]EnvVarView, 0, len(raw))
 	for _, r := range raw {
@@ -393,20 +404,21 @@ func (s *Service) graphQLMutation() graphql.Fields {
 				return err == nil, err
 			},
 		},
+		// A link and an unlink answer what they started, as Render's
+		// addEnvGroupToServiceV2 and removeEnvGroupFromServiceV2 answer
+		// {build, deploy}, for the dashboard to open (w4/773).
 		"linkEnvGroup": &graphql.Field{
-			Type: graphql.Boolean,
+			Type: envGroupLinkResultGQLType,
 			Args: linkArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				err := s.LinkService(p.Context, p.Args["id"].(string), p.Args["serviceId"].(string), DeployMode(gqlutil.Str(p.Args, "deployMode")))
-				return err == nil, err
+				return s.LinkService(p.Context, p.Args["id"].(string), p.Args["serviceId"].(string), DeployMode(gqlutil.Str(p.Args, "deployMode")))
 			},
 		},
 		"unlinkEnvGroup": &graphql.Field{
-			Type: graphql.Boolean,
+			Type: envGroupLinkResultGQLType,
 			Args: linkArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				err := s.UnlinkService(p.Context, p.Args["id"].(string), p.Args["serviceId"].(string), DeployMode(gqlutil.Str(p.Args, "deployMode")))
-				return err == nil, err
+				return s.UnlinkService(p.Context, p.Args["id"].(string), p.Args["serviceId"].(string), DeployMode(gqlutil.Str(p.Args, "deployMode")))
 			},
 		},
 	}

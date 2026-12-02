@@ -394,7 +394,8 @@ func (s *Service) rollLink(ctx context.Context, gid, serviceID string, saveMode 
 		return true, nil
 	}
 	if saveMode == SaveModeRebuild {
-		return false, s.rebuildLinked(ctx, a)
+		_, err := s.rebuildLinked(ctx, a)
+		return false, err
 	}
 	return s.rollOne(ctx, a, s.now(), trigger)
 }

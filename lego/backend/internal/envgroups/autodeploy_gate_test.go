@@ -185,7 +185,7 @@ func TestASyncLinkAndUnlinkLeaveAnAutoDeployOffServicesSpecAlone(t *testing.T) {
 		t.Fatal("a staged link must read as mounted so unlink and group writes still find the service")
 	}
 
-	if err := svc.UnlinkService(ctx, group.ID, "off", ""); err != nil {
+	if _, err := svc.UnlinkService(ctx, group.ID, "off", ""); err != nil {
 		t.Fatalf("unlink: %v", err)
 	}
 	unlinked := getApp(t, svc.Client, "off")
@@ -234,9 +234,9 @@ func TestCreateWithServicesLinksEachServiceInItsDefaultMode(t *testing.T) {
 	asleep.Spec.Suspended = true
 	svc := newService(newFakeStore(), repoApp("on", true), repoApp("off", false), asleep, sampleApp("image"))
 	var rebuilt []string
-	svc.RebuildService = func(_ context.Context, id string) error {
+	svc.RebuildService = func(_ context.Context, id string) (string, error) {
 		rebuilt = append(rebuilt, id)
-		return nil
+		return "", nil
 	}
 
 	group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{
@@ -450,15 +450,15 @@ func TestARebuildSaveRebuildsOnlyServicesWithAutoDeployOn(t *testing.T) {
 				t.Fatalf("create group: %v", err)
 			}
 			for _, name := range []string{"on", "off", "image"} {
-				if err := svc.LinkService(ctx, group.ID, name, DeployModeDeployOnly); err != nil {
+				if _, err := svc.LinkService(ctx, group.ID, name, DeployModeDeployOnly); err != nil {
 					t.Fatalf("link %s: %v", name, err)
 				}
 			}
 			before := getApp(t, svc.Client, "off")
 			var rebuilt []string
-			svc.RebuildService = func(_ context.Context, id string) error {
+			svc.RebuildService = func(_ context.Context, id string) (string, error) {
 				rebuilt = append(rebuilt, id)
-				return nil
+				return "", nil
 			}
 
 			pending := surface.save(t, svc, group.ID)

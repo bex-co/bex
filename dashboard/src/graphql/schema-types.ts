@@ -2013,6 +2013,12 @@ export type EnvGroupEnvironmentPatchResult = {
   secretFileNames: Maybe<Array<Maybe<Scalars['String']['output']>>>;
 };
 
+export type EnvGroupLinkResult = {
+  __typename: 'EnvGroupLinkResult';
+  buildId: Maybe<Scalars['String']['output']>;
+  deployId: Maybe<Scalars['String']['output']>;
+};
+
 export type EnvGroupSecretFile = {
   __typename: 'EnvGroupSecretFile';
   content: Maybe<Scalars['String']['output']>;
@@ -2674,7 +2680,7 @@ export type Mutation = {
   joinWorkspaceAsAdmin: Maybe<JoinedWorkspace>;
   leaveWorkspace: Maybe<Scalars['Boolean']['output']>;
   linkBuildSource: Maybe<Service>;
-  linkEnvGroup: Maybe<Scalars['Boolean']['output']>;
+  linkEnvGroup: Maybe<EnvGroupLinkResult>;
   markPushNotificationRead: Scalars['Boolean']['output'];
   moveEnvGroup: Maybe<EnvGroup>;
   /** Moves a pending message to a place in the queue (1 runs next; past the end is last) and returns the queue. Send now is interruptAgentSession, then a move to 1. */
@@ -2816,7 +2822,7 @@ export type Mutation = {
   triggerBuild: Maybe<Build>;
   triggerDeploy: Maybe<Deploy>;
   unarchiveAgentSession: Maybe<AgentSession>;
-  unlinkEnvGroup: Maybe<Scalars['Boolean']['output']>;
+  unlinkEnvGroup: Maybe<EnvGroupLinkResult>;
   unregisterNotificationDeviceSubscription: Maybe<Scalars['Boolean']['output']>;
   unregisterNotificationWebPushSubscription: Maybe<Scalars['Boolean']['output']>;
   /** Change an automation (its creator only). */

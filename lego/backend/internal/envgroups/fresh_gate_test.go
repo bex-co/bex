@@ -114,7 +114,8 @@ func TestEnvGroupLinksRequireSensitiveCapability(t *testing.T) {
 		link func(*Service, context.Context, string) error
 	}{
 		{name: "direct", link: func(s *Service, ctx context.Context, gid string) error {
-			return s.LinkService(ctx, gid, "web", "")
+			_, err := s.LinkService(ctx, gid, "web", "")
+			return err
 		}},
 		{name: "blueprint", link: func(s *Service, ctx context.Context, _ string) error {
 			return s.LinkEnvGroup(ctx, "shared", "web")
@@ -171,7 +172,8 @@ func TestEnvGroupLinksFailClosedOnFreshSensitiveRevocation(t *testing.T) {
 		link func(*Service, context.Context, string) error
 	}{
 		{name: "direct", link: func(s *Service, ctx context.Context, gid string) error {
-			return s.LinkService(ctx, gid, "web", "")
+			_, err := s.LinkService(ctx, gid, "web", "")
+			return err
 		}},
 		{name: "blueprint", link: func(s *Service, ctx context.Context, _ string) error {
 			return s.LinkEnvGroup(ctx, "shared", "web")

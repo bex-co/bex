@@ -370,7 +370,7 @@ describe("useEnvGroupMutations", () => {
       await result.current.linkGroup("eg1", "web", {
         deployMode: DeployMode.BuildAndDeploy,
         groupName: "shared",
-        target: "service",
+        target: { kind: "service", type: "web_service" },
         triggers: "deploy",
       });
     });
@@ -382,7 +382,7 @@ describe("useEnvGroupMutations", () => {
       },
     });
     expect(toastSuccess).toHaveBeenLastCalledWith(
-      "Linked shared to this service.",
+      "Linked shared to this web service.",
       { description: "Triggering a deploy." },
     );
 
@@ -390,7 +390,7 @@ describe("useEnvGroupMutations", () => {
       await result.current.linkGroup("eg1", "bds-1", {
         deployMode: DeployMode.BuildAndDeploy,
         groupName: "shared",
-        target: "buildSource",
+        target: { kind: "buildSource" },
         triggers: "build",
       });
     });
@@ -403,7 +403,7 @@ describe("useEnvGroupMutations", () => {
       await result.current.unlinkGroup("eg1", "web", {
         deployMode: DeployMode.NoDeploy,
         groupName: "shared",
-        target: "service",
+        target: { kind: "service", type: "web_service" },
         triggers: null,
       });
     });
@@ -411,9 +411,188 @@ describe("useEnvGroupMutations", () => {
       variables: { id: "eg1", serviceId: "web", deployMode: "NO_DEPLOY" },
     });
     expect(toastSuccess).toHaveBeenLastCalledWith(
-      "Unlinked shared from this service.",
+      "Unlinked shared from this web service.",
       { description: undefined },
     );
+  });
+
+  // Render's toast names the kind of service it changed (`j` in its evcommon
+  // chunk), and its Environment page then opens what the choice started
+  // (`JO`): a service's deploy, a cron job's rebuild, a build source's build
+  // (w4/773).
+  it.each([
+    {
+      kind: "a web service",
+      target: { kind: "service", type: "web_service" },
+      mode: DeployMode.BuildAndDeploy,
+      started: { deployId: "dep-1", buildId: null },
+      linked: "Linked shared to this web service.",
+      unlinked: "Unlinked shared from this web service.",
+      to: {
+        to: "/services/$serviceId/deploys/$deployId",
+        params: { serviceId: "srv-1", deployId: "dep-1" },
+      },
+    },
+    {
+      kind: "a private service",
+      target: { kind: "service", type: "private_service" },
+      mode: DeployMode.DeployOnly,
+      started: { deployId: "dep-1", buildId: null },
+      linked: "Linked shared to this private service.",
+      unlinked: "Unlinked shared from this private service.",
+      to: {
+        to: "/services/$serviceId/deploys/$deployId",
+        params: { serviceId: "srv-1", deployId: "dep-1" },
+      },
+    },
+    {
+      kind: "a background worker",
+      target: { kind: "service", type: "background_worker" },
+      mode: DeployMode.DeployOnly,
+      started: { deployId: "dep-1", buildId: null },
+      linked: "Linked shared to this background worker.",
+      unlinked: "Unlinked shared from this background worker.",
+      to: {
+        to: "/services/$serviceId/deploys/$deployId",
+        params: { serviceId: "srv-1", deployId: "dep-1" },
+      },
+    },
+    {
+      kind: "a static site",
+      target: { kind: "service", type: "static_site" },
+      mode: DeployMode.BuildAndDeploy,
+      started: { deployId: "dep-1", buildId: null },
+      linked: "Linked shared to this static site.",
+      unlinked: "Unlinked shared from this static site.",
+      to: {
+        to: "/static/$serviceId/deploys/$deployId",
+        params: { serviceId: "srv-1", deployId: "dep-1" },
+      },
+    },
+    {
+      kind: "a cron job's rebuild",
+      target: { kind: "service", type: "cron_job" },
+      mode: DeployMode.BuildAndDeploy,
+      started: { deployId: "dep-1", buildId: null },
+      linked: "Linked shared to this cron job.",
+      unlinked: "Unlinked shared from this cron job.",
+      to: {
+        to: "/services/$serviceId/deploys/$deployId",
+        params: { serviceId: "srv-1", deployId: "dep-1" },
+      },
+    },
+    {
+      kind: "a cron job's apply on next run",
+      target: { kind: "service", type: "cron_job" },
+      mode: DeployMode.DeployOnly,
+      started: { deployId: "dep-1", buildId: null },
+      linked: "Linked shared to this cron job.",
+      unlinked: "Unlinked shared from this cron job.",
+      to: null,
+    },
+    {
+      kind: "a web service's Link only",
+      target: { kind: "service", type: "web_service" },
+      mode: DeployMode.NoDeploy,
+      started: { deployId: null, buildId: null },
+      linked: "Linked shared to this web service.",
+      unlinked: "Unlinked shared from this web service.",
+      to: null,
+    },
+    {
+      kind: "a service of a type Render does not name",
+      target: { kind: "service", type: "" },
+      mode: DeployMode.DeployOnly,
+      started: { deployId: "dep-1", buildId: null },
+      linked: "Linked shared to this service.",
+      unlinked: "Unlinked shared from this service.",
+      to: {
+        to: "/services/$serviceId/deploys/$deployId",
+        params: { serviceId: "srv-1", deployId: "dep-1" },
+      },
+    },
+    {
+      kind: "a build source",
+      target: { kind: "buildSource" },
+      mode: DeployMode.BuildAndDeploy,
+      started: { deployId: null, buildId: "bld-1" },
+      linked: "Linked shared to this build source.",
+      unlinked: "Unlinked shared from this build source.",
+      to: {
+        to: "/build-sources/$buildSourceId/builds/$buildId",
+        params: { buildSourceId: "srv-1", buildId: "bld-1" },
+      },
+    },
+  ] as const)(
+    "names $kind and opens what it started",
+    async ({ target, mode, started, linked, unlinked, to }) => {
+      mockUseMutation.mockImplementation(() => [
+        vi.fn().mockResolvedValue({
+          data: { linkEnvGroup: started, unlinkEnvGroup: started },
+        }),
+      ]);
+      const open = vi.fn();
+      const openStarted = vi.fn(() => open);
+      const { result } = renderHook(() =>
+        useEnvGroupMutations(vi.fn().mockResolvedValue([]), { openStarted }),
+      );
+      const choice = {
+        deployMode: mode,
+        groupName: "shared",
+        target,
+        triggers: null,
+      };
+
+      await act(async () => {
+        await result.current.linkGroup("eg1", "srv-1", choice);
+      });
+      expect(toastSuccess).toHaveBeenLastCalledWith(linked, {
+        description: undefined,
+      });
+      // The page is captured as the change is sent (Render's
+      // captureStartPath), and opens only what was started.
+      expect(openStarted).toHaveBeenCalledTimes(1);
+      if (to) expect(open).toHaveBeenCalledWith(to);
+      else expect(open).not.toHaveBeenCalled();
+
+      open.mockClear();
+      await act(async () => {
+        await result.current.unlinkGroup("eg1", "srv-1", choice);
+      });
+      expect(toastSuccess).toHaveBeenLastCalledWith(unlinked, {
+        description: undefined,
+      });
+      if (to) expect(open).toHaveBeenCalledWith(to);
+      else expect(open).not.toHaveBeenCalled();
+    },
+  );
+
+  // The group page links with no choice and stays where it is, and a refused
+  // link opens nothing.
+  it("opens nothing for a link with no choice or a refused one", async () => {
+    const mutate = vi.fn().mockResolvedValue({
+      data: { linkEnvGroup: { deployId: "dep-1", buildId: null } },
+    });
+    mockUseMutation.mockImplementation(() => [mutate]);
+    const open = vi.fn();
+    const { result } = renderHook(() =>
+      useEnvGroupMutations(vi.fn().mockResolvedValue([]), {
+        openStarted: () => open,
+      }),
+    );
+    await act(async () => {
+      await result.current.linkGroup("eg1", "srv-1");
+    });
+    mutate.mockRejectedValueOnce(new Error("billing refused"));
+    await act(async () => {
+      await result.current.linkGroup("eg1", "srv-1", {
+        deployMode: DeployMode.BuildAndDeploy,
+        groupName: "shared",
+        target: { kind: "service", type: "web_service" },
+        triggers: "deploy",
+      });
+    });
+    expect(open).not.toHaveBeenCalled();
   });
 
   // bex-api links before it rebuilds, so a refused rebuild still left the

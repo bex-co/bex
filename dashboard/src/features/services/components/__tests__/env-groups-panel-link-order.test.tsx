@@ -10,6 +10,12 @@ import { mockWorkspaceContext } from "@/test/mocks/workspace";
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }));
+// The page the panel is on; a deploying link opens what it started from here
+// (w4/773).
+const router = vi.hoisted(() => ({
+  state: { location: { pathname: "/services/srv-1/env" } },
+  navigate: vi.fn(),
+}));
 vi.mock("@/features/workspaces/context/hooks", () =>
   mockWorkspaceContext("tea-1"),
 );
@@ -41,8 +47,10 @@ vi.mock("@/features/services/hooks/use-secret-files", () => ({
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useNavigate: () => vi.fn(),
+  useRouter: () => router,
 }));
 
+import { toast } from "sonner";
 import { EnvGroupsPanel } from "@/features/services/components/env-groups-panel";
 
 /**
@@ -61,6 +69,10 @@ interface FakeServer {
   holdServer: boolean;
   failServerReads: number;
   held: Array<() => void>;
+  // The service's kind (type, source, Auto-Deploy) over serverData's
+  // image-backed web service, and what a link or unlink answers it started.
+  kind: Record<string, unknown>;
+  started: { deployId: string | null; buildId: string | null };
 }
 let server: FakeServer;
 
@@ -132,6 +144,7 @@ function serverData(id: string) {
     ipAllowListProxiedDomains: [],
     outboundIps: { __typename: "OutboundIPs", type: "shared", ips: [] },
     disk: null,
+    ...server.kind,
   };
 }
 
@@ -149,11 +162,25 @@ const link = new ApolloLink(
       switch (op.operationName) {
         case "LinkEnvGroup":
           server.linked = [...server.linked.filter((g) => g !== v.id), v.id!];
-          send({ data: { linkEnvGroup: true } });
+          send({
+            data: {
+              linkEnvGroup: {
+                __typename: "EnvGroupLinkResult",
+                ...server.started,
+              },
+            },
+          });
           return;
         case "UnlinkEnvGroup":
           server.linked = server.linked.filter((g) => g !== v.id);
-          send({ data: { unlinkEnvGroup: true } });
+          send({
+            data: {
+              unlinkEnvGroup: {
+                __typename: "EnvGroupLinkResult",
+                ...server.started,
+              },
+            },
+          });
           return;
         case "EnvGroups":
           send({
@@ -219,7 +246,12 @@ beforeEach(() => {
     holdServer: false,
     failServerReads: 0,
     held: [],
+    kind: {},
+    started: { deployId: null, buildId: null },
   };
+  router.state.location.pathname = "/services/srv-1/env";
+  router.navigate.mockReset();
+  vi.mocked(toast.success).mockReset();
 });
 
 describe("EnvGroupsPanel link order after a membership write (w4/322)", () => {
@@ -318,5 +350,136 @@ describe("EnvGroupsPanel link order after a membership write (w4/322)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     // The retry re-read; it did not repeat the link.
     expect(server.linked).toEqual(["evg-z", "evg-a"]);
+  });
+});
+
+// Render's Environment page names the kind of service in its toast and opens
+// the deploy a link or unlink started, a cron job's only when it rebuilds
+// (`JO` and `j` in its dashboard bundle, w4/773). Real panel, hooks and Apollo
+// cache; the network answers what each choice started.
+describe("EnvGroupsPanel after a deploying link or unlink (w4/773)", () => {
+  const repoBacked = {
+    repo: "https://github.com/acme/web",
+    imagePath: "",
+    runtime: "node",
+    autoDeploy: true,
+    autoDeployTrigger: "commit",
+  };
+  const deployPage = (base: string) => ({
+    to: `${base}/$serviceId/deploys/$deployId`,
+    params: { serviceId: "srv-1", deployId: "dep-1" },
+  });
+
+  it.each([
+    {
+      kind: "a web service's rebuild",
+      service: { ...repoBacked, type: "web_service" },
+      choice: "Link, rebuild, and deploy",
+      toast: "Linked alpha to this web service.",
+      to: deployPage("/services"),
+    },
+    {
+      kind: "a private service's deploy",
+      service: { type: "private_service" },
+      choice: "Link and deploy",
+      toast: "Linked alpha to this private service.",
+      to: deployPage("/services"),
+    },
+    {
+      kind: "a background worker's deploy",
+      service: { ...repoBacked, type: "background_worker" },
+      choice: "Link and deploy",
+      toast: "Linked alpha to this background worker.",
+      to: deployPage("/services"),
+    },
+    {
+      kind: "a static site's deploy",
+      service: { ...repoBacked, type: "static_site", publishPath: "dist" },
+      choice: "Link and deploy",
+      toast: "Linked alpha to this static site.",
+      to: deployPage("/static"),
+    },
+    {
+      kind: "a cron job's rebuild",
+      service: { ...repoBacked, type: "cron_job", schedule: "0 * * * *" },
+      choice: "Link, rebuild, and apply on next run",
+      toast: "Linked alpha to this cron job.",
+      to: deployPage("/services"),
+    },
+    {
+      kind: "a cron job's apply on next run",
+      service: { ...repoBacked, type: "cron_job", schedule: "0 * * * *" },
+      choice: "Link and apply on next run",
+      toast: "Linked alpha to this cron job.",
+      to: null,
+    },
+    {
+      kind: "a web service's Link only",
+      service: { ...repoBacked, type: "web_service" },
+      choice: "Link only",
+      toast: "Linked alpha to this web service.",
+      to: null,
+    },
+  ])("$kind", async ({ service, choice, toast: title, to }) => {
+    server.kind = service;
+    if (choice !== "Link only") server.started.deployId = "dep-1";
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: "More ways to link alpha" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: choice }));
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(title, expect.anything()),
+    );
+    if (to) {
+      await waitFor(() => expect(router.navigate).toHaveBeenCalledWith(to));
+    } else {
+      expect(router.navigate).not.toHaveBeenCalled();
+    }
+  });
+
+  it("opens the deploy an unlink started, and nothing once the owner has left", async () => {
+    server.kind = { ...repoBacked, type: "web_service" };
+    server.started.deployId = "dep-1";
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: "Unlink zeta" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "More ways to unlink zeta" }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Unlink and deploy" }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Unlinked zeta from this web service.",
+        { description: "Triggering a deploy." },
+      ),
+    );
+    expect(router.navigate).toHaveBeenCalledWith(deployPage("/services"));
+
+    // Left the page while the link was in flight: Render's isSamePath.
+    router.navigate.mockReset();
+    server.holdServer = true;
+    await user.click(
+      screen.getByRole("button", { name: "More ways to link alpha" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Link and deploy" }));
+    router.state.location.pathname = "/services/srv-1/logs";
+    await act(async () => {
+      server.held.splice(0).forEach((respond) => respond());
+    });
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Linked alpha to this web service.",
+        expect.anything(),
+      ),
+    );
+    expect(router.navigate).not.toHaveBeenCalled();
   });
 });

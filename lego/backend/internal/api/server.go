@@ -1289,17 +1289,17 @@ func NewServer(base *core.Base, d Deps) *Server {
 		EnvGroupIDsByName: envGroupsSvc.GroupIDsByName,
 	}
 	// An environment save's rebuild is a configuration change, not a Manual
-	// Deploy, for a group and a service alike (w4/347).
-	rebuildForConfig := func(ctx context.Context, serviceID string) error {
-		_, err := deploysSvc.Rebuild(ctx, serviceID)
-		return err
+	// Deploy, for a group and a service alike (w4/347). A link's rebuild
+	// answers its deploy, which the dashboard opens (w4/773).
+	envGroupsSvc.RebuildService = func(ctx context.Context, serviceID string) (string, error) {
+		d, err := deploysSvc.Rebuild(ctx, serviceID)
+		return d.ID, err
 	}
-	envGroupsSvc.RebuildService = rebuildForConfig
 	// A build source's "Link and rebuild" (w4/m740) is one build of the
 	// source, as its own Trigger build is.
-	envGroupsSvc.BuildBuildSource = func(ctx context.Context, buildSourceID string) error {
-		_, err := deploysSvc.TriggerBuild(ctx, buildSourceID, "")
-		return err
+	envGroupsSvc.BuildBuildSource = func(ctx context.Context, buildSourceID string) (string, error) {
+		build, err := deploysSvc.TriggerBuild(ctx, buildSourceID, "")
+		return build.ID, err
 	}
 	secretsSvc.RebuildService = func(ctx context.Context, serviceID string) (json.RawMessage, error) {
 		d, err := deploysSvc.Rebuild(ctx, serviceID)

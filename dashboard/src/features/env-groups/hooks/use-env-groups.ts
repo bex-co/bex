@@ -41,11 +41,16 @@ import type {
 } from "@/features/env-groups/types";
 import type { EnvVarKey, SecretFileName } from "@/features/services/types";
 import { DeployMode } from "@/graphql/schema-types";
-import type {
-  DeployChoice,
-  DeployChoiceTarget,
+import {
+  startedLocation,
+  type DeployChoice,
+  type DeployChoiceTarget,
 } from "@/features/services/lib/deploy-choices";
+import { deriveServiceType } from "@/features/services/lib/service-type";
+import type { ServiceTypeKey } from "@/features/services/types";
 import type { EnvironmentPatchInput } from "@/features/services/lib/environment-draft";
+import type { OpenStarted } from "@/features/env-groups/hooks/use-open-started";
+import type { en } from "@/i18n";
 
 type RawGroup = NonNullable<EnvGroupQuery["envGroup"]>;
 
@@ -181,26 +186,52 @@ async function bestEffortRefetch(refetch: Refetch | undefined) {
 
 /**
  * The Link control's or Unlink dialog's choice (w4/m740): the DeployMode it
- * sends, and what Render's toast then says ("Linked shared to this service.
- * Triggering a deploy.").
+ * sends, and what Render's toast then says ("Linked shared to this web
+ * service. Triggering a deploy."). The target names the kind of service the
+ * toast says, and where what the choice started opens (w4/773).
  */
 export interface LinkChoice {
   deployMode: DeployMode;
   groupName: string;
-  target: DeployChoiceTarget["kind"];
+  target: DeployChoiceTarget;
   triggers: DeployChoice["triggers"];
 }
 
-const CHANGED_TITLE = {
+type ChangedTitle = Record<ServiceTypeKey | "buildSource", keyof typeof en>;
+
+/**
+ * Render's toast names the kind of service it changed, lowercased (`j` in its
+ * `evcommon` chunk): "web service", "cron job", "build source", and "service"
+ * for a type it has no name for.
+ */
+const CHANGED_TITLE: Record<"true" | "false", ChangedTitle> = {
   true: {
-    service: "envGroups.linkedToService",
+    web: "envGroups.linkedToWebService",
+    private: "envGroups.linkedToPrivateService",
+    worker: "envGroups.linkedToBackgroundWorker",
+    cron: "envGroups.linkedToCronJob",
+    static: "envGroups.linkedToStaticSite",
+    unknown: "envGroups.linkedToService",
     buildSource: "envGroups.linkedToBuildSource",
   },
   false: {
-    service: "envGroups.unlinkedFromService",
+    web: "envGroups.unlinkedFromWebService",
+    private: "envGroups.unlinkedFromPrivateService",
+    worker: "envGroups.unlinkedFromBackgroundWorker",
+    cron: "envGroups.unlinkedFromCronJob",
+    static: "envGroups.unlinkedFromStaticSite",
+    unknown: "envGroups.unlinkedFromService",
     buildSource: "envGroups.unlinkedFromBuildSource",
   },
-} as const;
+};
+
+function changedTitle(linked: boolean, target: DeployChoiceTarget) {
+  return CHANGED_TITLE[`${linked}`][
+    target.kind === "buildSource"
+      ? "buildSource"
+      : deriveServiceType(target.type ?? "")
+  ];
+}
 
 export interface UseEnvGroupMutationsResult {
   createGroup: (input: CreateEnvGroupInput) => Promise<string | null>;
@@ -227,10 +258,14 @@ export interface UseEnvGroupMutationsResult {
   busy: boolean;
 }
 
-/** Group lifecycle and service-link mutations shared by both dashboard surfaces. */
+/**
+ * Group lifecycle and service-link mutations shared by both dashboard
+ * surfaces. With `openStarted`, a link or unlink made with a choice opens the
+ * deploy or build it started, as Render's Environment page does (w4/773).
+ */
 export function useEnvGroupMutations(
   refetch?: Refetch,
-  options: { skipRenameRefetch?: boolean } = {},
+  options: { skipRenameRefetch?: boolean; openStarted?: OpenStarted } = {},
 ): UseEnvGroupMutationsResult {
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
@@ -344,8 +379,10 @@ export function useEnvGroupMutations(
   );
 
   // One body for a link and an unlink. With a choice, Render's toast: what was
-  // linked or unlinked, then what the choice starts. With none, the group
-  // page's toast states bex-api's default rule.
+  // linked or unlinked, then what the choice starts, and then Render opens
+  // what it started. With none, the group page's toast states bex-api's
+  // default rule.
+  const { openStarted } = options;
   const changeLink = useCallback(
     async (
       linked: boolean,
@@ -356,7 +393,10 @@ export function useEnvGroupMutations(
       setBusy(true);
       try {
         const variables = { id, serviceId, deployMode: choice?.deployMode };
-        await (linked ? linkEnvGroup : unlinkEnvGroup)({ variables });
+        const open = choice ? openStarted?.() : undefined;
+        const started = linked
+          ? (await linkEnvGroup({ variables })).data?.linkEnvGroup
+          : (await unlinkEnvGroup({ variables })).data?.unlinkEnvGroup;
         await bestEffortRefetch(refetch);
         if (!choice) {
           toast.success(
@@ -371,7 +411,7 @@ export function useEnvGroupMutations(
           );
         } else {
           toast.success(
-            t(CHANGED_TITLE[`${linked}`][choice.target], {
+            t(changedTitle(linked, choice.target), {
               name: choice.groupName,
             }),
             {
@@ -384,6 +424,13 @@ export function useEnvGroupMutations(
                 : undefined,
             },
           );
+          const to = startedLocation(
+            choice.target,
+            serviceId,
+            choice.deployMode,
+            started,
+          );
+          if (to) open?.(to);
         }
         return true;
       } catch (err) {
@@ -404,7 +451,7 @@ export function useEnvGroupMutations(
         setBusy(false);
       }
     },
-    [linkEnvGroup, refetch, t, unlinkEnvGroup],
+    [linkEnvGroup, openStarted, refetch, t, unlinkEnvGroup],
   );
   const linkGroup = useCallback(
     (id: string, serviceId: string, choice?: LinkChoice) =>

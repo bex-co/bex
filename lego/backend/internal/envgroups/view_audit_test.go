@@ -106,13 +106,13 @@ func TestEveryLinkChangeRecordsANamedRow(t *testing.T) {
 	named(t, links(core.AuditVerbLinkService), g.ID, "shared", 2)
 
 	sink.events = nil
-	if err := svc.UnlinkService(ctx, g.ID, "web", ""); err != nil {
+	if _, err := svc.UnlinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatal(err)
 	}
 	named(t, links(core.AuditVerbUnlinkService), g.ID, "shared", 1)
 
 	sink.events = nil
-	if err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
+	if _, err := svc.LinkService(ctx, g.ID, "web", ""); err != nil {
 		t.Fatal(err)
 	}
 	named(t, links(core.AuditVerbLinkService), g.ID, "shared", 1)

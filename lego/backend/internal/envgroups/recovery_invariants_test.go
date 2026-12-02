@@ -53,7 +53,7 @@ func TestValueConsumersRefuseAnActiveGroupSaveBeforeReadingOrLinking(t *testing.
 			case "file reveal":
 				_, err = svc.GetEnvGroupFile(ctx, g.ID, "cert.pem")
 			case "link":
-				err = svc.LinkService(ctx, g.ID, "web", "")
+				_, err = svc.LinkService(ctx, g.ID, "web", "")
 			case "initial blueprint links":
 				err = svc.WithInitialEnvGroups(ctx, []string{"shared"}, sampleApp("new"), func() error {
 					t.Fatal("an unavailable group reached App creation")

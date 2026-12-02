@@ -9,6 +9,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { mockCapabilities } from "@/test/mocks/capabilities";
+import { mockWorkspaceContext } from "@/test/mocks/workspace";
 import type { BuildSourceView } from "@/features/build-sources/types";
 import { BuildSourceDetailContext } from "../build-source-detail-context";
 import { BuildSourceServicesTab } from "../build-source-services-tab";
@@ -34,6 +35,14 @@ const envGroupLinkMock = vi.hoisted(() => vi.fn(async () => true));
 const downloadTextFile = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
 const envGroupUnlinkMock = vi.hoisted(() => vi.fn(async () => true));
+// realGroupMutations runs the real link hook over the GraphQL answer below,
+// for a test that follows a link to what it started (w4/773).
+const realGroupMutations = vi.hoisted(() => ({ on: false }));
+const graphQLMutate = vi.hoisted(() =>
+  vi.fn(async () => ({
+    data: { linkEnvGroup: { deployId: null, buildId: "bld-1" } },
+  })),
+);
 
 vi.mock("@/common/lib/download-file", () => ({ downloadTextFile }));
 vi.mock("sonner", () => ({
@@ -43,7 +52,11 @@ vi.mock("@apollo/client/react", () => ({
   useApolloClient: () => ({
     refetchQueries: vi.fn(async () => []),
   }),
+  useMutation: () => [graphQLMutate],
 }));
+vi.mock("@/features/workspaces/context/hooks", () =>
+  mockWorkspaceContext("tea-1"),
+);
 vi.mock("@/features/capabilities/hooks/use-capabilities", () => ({
   useCapabilities: () =>
     mockCapabilities({
@@ -125,47 +138,62 @@ vi.mock("@/features/build-sources/hooks/use-build-source-env", () => ({
   useRevealBuildSourceEnvVar: () => vi.fn(async () => "secret-val"),
   useRevealBuildSourceSecretFile: () => vi.fn(async () => "file-content"),
 }));
-vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
-  useEnvGroups: () => ({
-    groups: [
-      {
-        id: "evg-ws-linked",
-        name: "shared-build",
-        ownerId: "tea-1",
-        environmentId: null,
-        serviceLinks: ["bds-git-1"],
-        envVarKeys: ["NPM_TOKEN"],
-        secretFileNames: [],
-      },
-      {
-        id: "evg-ws-avail",
-        name: "extra-build",
-        ownerId: "tea-1",
-        environmentId: null,
-        serviceLinks: [],
-        envVarKeys: ["CACHE_KEY"],
-        secretFileNames: [],
-      },
-      {
-        id: "evg-env-scoped",
-        name: "prod-only",
-        ownerId: "tea-1",
-        environmentId: "evm-1",
-        serviceLinks: [],
-        envVarKeys: ["SECRET"],
-        secretFileNames: [],
-      },
-    ],
-    loading: false,
-    error: undefined,
-    refetch: vi.fn(async () => []),
-  }),
-  useEnvGroupMutations: () => ({
-    linkGroup: envGroupLinkMock,
-    unlinkGroup: envGroupUnlinkMock,
-    busy: false,
-  }),
-}));
+vi.mock(
+  "@/features/env-groups/hooks/use-env-groups",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("@/features/env-groups/hooks/use-env-groups")
+      >();
+    const stub = {
+      useEnvGroupMutations: () => ({
+        linkGroup: envGroupLinkMock,
+        unlinkGroup: envGroupUnlinkMock,
+        busy: false,
+      }),
+    };
+    return {
+      useEnvGroups: () => ({
+        groups: [
+          {
+            id: "evg-ws-linked",
+            name: "shared-build",
+            ownerId: "tea-1",
+            environmentId: null,
+            serviceLinks: ["bds-git-1"],
+            envVarKeys: ["NPM_TOKEN"],
+            secretFileNames: [],
+          },
+          {
+            id: "evg-ws-avail",
+            name: "extra-build",
+            ownerId: "tea-1",
+            environmentId: null,
+            serviceLinks: [],
+            envVarKeys: ["CACHE_KEY"],
+            secretFileNames: [],
+          },
+          {
+            id: "evg-env-scoped",
+            name: "prod-only",
+            ownerId: "tea-1",
+            environmentId: "evm-1",
+            serviceLinks: [],
+            envVarKeys: ["SECRET"],
+            secretFileNames: [],
+          },
+        ],
+        loading: false,
+        error: undefined,
+        refetch: vi.fn(async () => []),
+      }),
+      useEnvGroupMutations: (
+        ...args: Parameters<typeof actual.useEnvGroupMutations>
+      ) =>
+        (realGroupMutations.on ? actual : stub).useEnvGroupMutations(...args),
+    };
+  },
+);
 vi.mock("@/features/projects/hooks/use-projects", () => ({
   useProjects: () => ({ projects: [{ id: "prj-1", name: "Core" }] }),
 }));
@@ -243,6 +271,11 @@ function renderTab(ui: React.ReactNode, source: BuildSourceView = GIT_SOURCE) {
     }),
     createRoute({
       getParentRoute: () => rootRoute,
+      path: "/build-sources/$buildSourceId/builds/$buildId",
+      component: () => <div data-testid="build-route">Build</div>,
+    }),
+    createRoute({
+      getParentRoute: () => rootRoute,
       path: "/project/$projectId",
       component: () => null,
     }),
@@ -272,6 +305,7 @@ function renderTab(ui: React.ReactNode, source: BuildSourceView = GIT_SOURCE) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  realGroupMutations.on = false;
   capabilitiesState.canCreate = true;
   capabilitiesState.canViewSensitive = true;
   updateState.nameTaken = false;
@@ -376,9 +410,41 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     expect(envGroupLinkMock).toHaveBeenCalledWith("evg-ws-avail", "bds-git-1", {
       deployMode: "NO_DEPLOY",
       groupName: "extra-build",
-      target: "buildSource",
+      target: { kind: "buildSource" },
       triggers: null,
     });
+  });
+
+  // Render's "Link and rebuild" opens the build it started and names the
+  // build source in its toast (w4/773).
+  it("opens the build Link and rebuild started", async () => {
+    realGroupMutations.on = true;
+    const user = userEvent.setup();
+    const { router } = renderTab(<BuildSourceEnvironmentTab />);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "More ways to link extra-build",
+      }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Link and rebuild" }),
+    );
+
+    expect(await screen.findByTestId("build-route")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(
+      "/build-sources/bds-git-1/builds/bld-1",
+    );
+    expect(graphQLMutate).toHaveBeenCalledWith({
+      variables: {
+        id: "evg-ws-avail",
+        serviceId: "bds-git-1",
+        deployMode: "BUILD_AND_DEPLOY",
+      },
+    });
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Linked extra-build to this build source.",
+      { description: "Triggering a build." },
+    );
   });
 
   // w4/771: Render saves a build source's variables as `<name>.env` and its

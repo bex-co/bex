@@ -250,7 +250,11 @@ describe("EnvGroupsPanel", () => {
       expect(mockLinkGroup).toHaveBeenCalledWith("eg1", "web", {
         deployMode: "NO_DEPLOY",
         groupName: "shared",
-        target: "service",
+        target: expect.objectContaining({
+          kind: "service",
+          id: "web",
+          type: "web_service",
+        }),
         triggers: null,
       }),
     );
@@ -307,7 +311,11 @@ describe("EnvGroupsPanel", () => {
       expect(mockLinkGroup).toHaveBeenCalledWith("eg1", "web", {
         deployMode: "DEPLOY_ONLY",
         groupName: "shared",
-        target: "service",
+        target: expect.objectContaining({
+          kind: "service",
+          id: "web",
+          type: "web_service",
+        }),
         triggers: "deploy",
       });
     });
@@ -415,7 +423,11 @@ describe("EnvGroupsPanel", () => {
     expect(mockUnlinkGroup).toHaveBeenCalledWith("eg1", "web", {
       deployMode: "NO_DEPLOY",
       groupName: "shared",
-      target: "service",
+      target: expect.objectContaining({
+        kind: "service",
+        id: "web",
+        type: "web_service",
+      }),
       triggers: null,
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

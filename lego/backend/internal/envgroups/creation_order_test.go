@@ -61,7 +61,7 @@ func TestLinkServiceKeepsGroupsInCreationOrder(t *testing.T) {
 	older, newer := twoGroups(t, svc)
 	link := func(gid string) {
 		t.Helper()
-		if err := svc.LinkService(ctx, gid, "web", ""); err != nil {
+		if _, err := svc.LinkService(ctx, gid, "web", ""); err != nil {
 			t.Fatalf("link %s: %v", gid, err)
 		}
 	}
@@ -71,7 +71,7 @@ func TestLinkServiceKeepsGroupsInCreationOrder(t *testing.T) {
 	a := getApp(t, svc.Client, "web")
 	wantCreationOrder(t, a.Spec.EnvFromSecrets, a.Spec.FilesFromSecrets, older, newer)
 
-	if err := svc.UnlinkService(ctx, older, "web", ""); err != nil {
+	if _, err := svc.UnlinkService(ctx, older, "web", ""); err != nil {
 		t.Fatalf("unlink: %v", err)
 	}
 	link(older)
@@ -126,7 +126,7 @@ func TestLinkingLeavesTheServicesOwnSecretsAlone(t *testing.T) {
 	svc := newService(newFakeStore(), app)
 	older, newer := twoGroups(t, svc)
 	for _, gid := range []string{newer, older} {
-		if err := svc.LinkService(ctx, gid, "web", ""); err != nil {
+		if _, err := svc.LinkService(ctx, gid, "web", ""); err != nil {
 			t.Fatalf("link %s: %v", gid, err)
 		}
 	}

@@ -1,5 +1,6 @@
 import { DeployMode } from "@/graphql/schema-types";
 import type en from "@/features/services/locales/en";
+import { serviceBaseForType } from "@/features/services/lib/service-base";
 import {
   isCronType,
   isStaticSiteType,
@@ -135,4 +136,54 @@ export function defaultDeployChoice(
   if (target.kind === "buildSource") return DeployMode.NoDeploy;
   const autoDeployOn = target.autoDeploy === true || !target.repo;
   return (autoDeployOn && choices[0]?.id) || DeployMode.NoDeploy;
+}
+
+/** What a change answered it started: GraphQL's EnvGroupLinkResult. */
+export interface DeployChoiceStarted {
+  deployId?: string | null;
+  buildId?: string | null;
+}
+
+/** The page a started deploy or build opens on. */
+export type StartedLocation =
+  | {
+      to:
+        | "/services/$serviceId/deploys/$deployId"
+        | "/static/$serviceId/deploys/$deployId";
+      params: { serviceId: string; deployId: string };
+    }
+  | {
+      to: "/build-sources/$buildSourceId/builds/$buildId";
+      params: { buildSourceId: string; buildId: string };
+    };
+
+/**
+ * Where Render's dashboard lands after a choice started something (`JO` in its
+ * `index` chunk, read 2026-12-02, w4/773): a service opens the deploy the
+ * change returned; a cron job only its rebuild ("Link, rebuild, and apply on
+ * next run"), never "Link and apply on next run"; a build source its build.
+ * Nothing started ("Link only", a suspended service) stays on the page.
+ */
+export function startedLocation(
+  target: DeployChoiceTarget,
+  id: string,
+  mode: DeployMode,
+  started: DeployChoiceStarted | null | undefined,
+): StartedLocation | null {
+  if (target.kind === "buildSource") {
+    return started?.buildId
+      ? {
+          to: "/build-sources/$buildSourceId/builds/$buildId",
+          params: { buildSourceId: id, buildId: started.buildId },
+        }
+      : null;
+  }
+  const deployId = started?.deployId;
+  if (!deployId) return null;
+  const type = target.type ?? "";
+  if (isCronType(type) && mode !== DeployMode.BuildAndDeploy) return null;
+  return {
+    to: `${serviceBaseForType(type)}/$serviceId/deploys/$deployId`,
+    params: { serviceId: id, deployId },
+  };
 }

@@ -268,7 +268,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Link an environment group to a service: the service gains the group's env vars + secret files, applied as deployMode says.",
 		InputSchema: mcputil.InputSchema[linkEnvGroupArgs](deployModeEnum),
 	}, mcputil.Scoped(s.ScopeBuildSourceID, func(in linkEnvGroupArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in linkEnvGroupArgs) (*mcp.CallToolResult, okResult, error) {
-		err := s.LinkService(ctx, in.ID, in.ServiceID, in.DeployMode)
+		_, err := s.LinkService(ctx, in.ID, in.ServiceID, in.DeployMode)
 		return nil, okResult{OK: err == nil}, err
 	}))
 
@@ -277,7 +277,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Unlink an environment group from a service: the group's vars + files are removed from the service, applied as deployMode says.",
 		InputSchema: mcputil.InputSchema[linkEnvGroupArgs](deployModeEnum),
 	}, mcputil.Scoped(s.ScopeBuildSourceID, func(in linkEnvGroupArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in linkEnvGroupArgs) (*mcp.CallToolResult, okResult, error) {
-		err := s.UnlinkService(ctx, in.ID, in.ServiceID, in.DeployMode)
+		_, err := s.UnlinkService(ctx, in.ID, in.ServiceID, in.DeployMode)
 		return nil, okResult{OK: err == nil}, err
 	}))
 }

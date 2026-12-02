@@ -114,17 +114,38 @@ func buildable(a *appv1alpha1.App) bool {
 	return a.Spec.Repo != "" && a.Spec.BuildSource == nil
 }
 
+// LinkStarted is what an owner's link or unlink started, which the dashboard
+// opens as Render's does (w4/773): Render's addEnvGroupToServiceV2 answers
+// {build {id} deploy {id} envGroup} and removeEnvGroupFromServiceV2 {build
+// deploy removed}, and its Environment page then opens that deploy, a cron
+// job's rebuild, or a build source's build. Both are empty when nothing
+// started: a staged change ("Link only"), a suspended service, a link
+// already in place.
+type LinkStarted struct {
+	// DeployID is the deploy a service's change opened: the roll of its
+	// served build (DEPLOY_ONLY) or its rebuild (BUILD_AND_DEPLOY).
+	DeployID string
+	// BuildID is the build a build source's "Link and rebuild" started.
+	BuildID string
+}
+
 // rebuildLinked starts the build a BUILD_AND_DEPLOY link or unlink asks for,
 // once the change is staged: the release that build mints carries it
 // (rollout.PrepareGroupRefsForRelease). A build source builds itself; any
 // other service rebuilds through the same verb a group's rebuild save uses.
-func (s *Service) rebuildLinked(ctx context.Context, a *appv1alpha1.App) error {
-	start := s.RebuildService
+// It reports the deploy or build it started.
+func (s *Service) rebuildLinked(ctx context.Context, a *appv1alpha1.App) (LinkStarted, error) {
+	id := core.AppPublicID(a)
 	if core.IsBuildSource(a) {
-		start = s.BuildBuildSource
+		if s.BuildBuildSource == nil {
+			return LinkStarted{}, core.ErrDeploysUnavailable
+		}
+		build, err := s.BuildBuildSource(ctx, id)
+		return LinkStarted{BuildID: build}, err
 	}
-	if start == nil {
-		return core.ErrDeploysUnavailable
+	if s.RebuildService == nil {
+		return LinkStarted{}, core.ErrDeploysUnavailable
 	}
-	return start(ctx, core.AppPublicID(a))
+	deploy, err := s.RebuildService(ctx, id)
+	return LinkStarted{DeployID: deploy}, err
 }

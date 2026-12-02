@@ -106,6 +106,18 @@ Buildable is not image-backed (`env` image) and no `artifactSourceID`. A workflo
 
 Unlink is a `critical-ghost` button that opens a modal: title `Unlink Environment Group`, body `Are you sure you want to unlink <strong>name</strong>?`, footer `Cancel` and the critical split button. After a link: `Linked <name> to this <kind>.` then `Triggering a <deploy|build>.` when the chosen label says deploy or build (`bt`); after an unlink `Unlinked <name> from this <kind>.`. The kind is the service type lowercased (`web service`, `cron job`, …) or `build source`. A deploy the server refuses after the link: `We weren't able to trigger a <deploy|build>. <reason>`.
 
+### Where the page lands (read 2026-12-02, w4/773)
+
+The same `index-cUtRrPdm.js` (sha256 unchanged) and `urls-Lsir2KI9.js` (`95a45c09f41924a068ede935071d512f2b4938e5258a683fc5b3e98f46641316`). The link (`b` in `Epe`) and the unlink (`C` in `Ope`) call `captureStartPath()` before the mutation, toast, and then, only if `isSamePath()`, call `JO` with what the mutation answered (`addEnvGroupToServiceV2 { build deploy envGroup }`, `removeEnvGroupFromServiceV2 { build deploy removed }`):
+
+| `__typename` | lands on |
+| --- | --- |
+| `Server` (web, private, worker, static) | `/<userFacingTypeSlug>/<id>/deploys/<deploy.id>` when a deploy came back |
+| `CronJob` | `/cron/<id>/builds/<build.id>` only when the choice was `deploy` (the rebuild) and a build came back |
+| `ArtifactSource` | `/build-sources/<id>/builds?build=<artifact.id>`, or `/build-sources/<id>` for a build with no artifact yet |
+
+The kind noun (`j` in `evcommon-BwBiWP9Y.js`): the service type's display name lowercased, `service` for one it has no name for, `build source` for an `ArtifactSource`.
+
 ### The delete dialog
 
 `This action cannot be undone.` then, only when the group has linked services, `Deleting this group will result in all linked services losing access to this group. This will also trigger a deploy for linked services, if auto-deploy is enabled for those services.`, then `Are you sure you want to delete this environment group?`. Render's docs say the same ("Render kicks off a new deploy for every linked service that has autodeploys enabled", render.com/docs/configure-environment-variables, read 2026-12-01).
@@ -119,6 +131,7 @@ Unlink is a `critical-ghost` button that opens a modal: title `Unlink Environmen
 ### What bex does (w4/m740)
 
 - REST, GraphQL `linkEnvGroup`/`unlinkEnvGroup(deployMode: DeployMode)` and MCP `link_env_group`/`unlink_env_group` (`deployMode`) apply the mode; REST and an omitted mode take the dashboard's default for the service. `NO_DEPLOY` stages the change for the next deploy, `DEPLOY_ONLY` rolls the served build, `BUILD_AND_DEPLOY` stages it and starts a rebuild (a build of a build source) whose release carries it. A create with `serviceIds` links each service in its default mode.
-- The service Environment page and the build source's Environment tab show the split button with Render's choices and default, and Unlink asks first with the same choices. The toasts say "service" for every kind of service, where Render names the type.
+- The service Environment page and the build source's Environment tab show the split button with Render's choices and default, and Unlink asks first with the same choices. The toasts name the kind of service as Render's do (w4/773).
+- GraphQL `linkEnvGroup`/`unlinkEnvGroup` answer `{deployId, buildId}`: the deploy a `DEPLOY_ONLY` roll or a rebuild opened, or a build source's build. The page opens it as `JO` does, while the owner is still on it: `/services/<id>/deploys/<dep>` (a static site's under `/static`), a cron job's only for its rebuild, `/build-sources/<id>/builds/<bld>` for a build source (bex's page for Render's `?build=`). A cron job's build is its deploy row, as w3/m554 maps `/cron/<id>/builds/<dep>`. REST and MCP answer as before.
 - A group's "Save, rebuild, and deploy" no longer rebuilds an Auto-Deploy-off service; it is listed in `pendingServiceIds`.
 - The delete dialog carries Render's text, the linked-services sentence only when the group has links.

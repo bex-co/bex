@@ -2746,7 +2746,14 @@ function resolveGraphQL({ operationName, variables = {} }) {
         group.serviceLinks.push(variables.serviceId);
         group.updatedAt = new Date().toISOString();
       }
-      return { linkEnvGroup: true };
+      // Nothing deploys offline, so the link starts nothing (w4/773).
+      return {
+        linkEnvGroup: {
+          __typename: "EnvGroupLinkResult",
+          deployId: null,
+          buildId: null,
+        },
+      };
     }
     case "UnlinkEnvGroup": {
       const group = ENV_GROUPS.find(
@@ -2757,7 +2764,13 @@ function resolveGraphQL({ operationName, variables = {} }) {
         (serviceId) => serviceId !== variables.serviceId,
       );
       group.updatedAt = new Date().toISOString();
-      return { unlinkEnvGroup: true };
+      return {
+        unlinkEnvGroup: {
+          __typename: "EnvGroupLinkResult",
+          deployId: null,
+          buildId: null,
+        },
+      };
     }
     // Workspace lifecycle (w6/m1 verbs, w6/m3 dashboard UX) — an interactive
     // in-memory store so the switcher/create/rename/delete flow is exercisable

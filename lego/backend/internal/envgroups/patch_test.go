@@ -390,12 +390,12 @@ func TestPatchEnvironmentReportsPartialRebuildForRolloutOnlyRetry(t *testing.T) 
 		t.Fatal(err)
 	}
 	var calls []string
-	svc.RebuildService = func(_ context.Context, serviceID string) error {
+	svc.RebuildService = func(_ context.Context, serviceID string) (string, error) {
 		calls = append(calls, serviceID)
 		if serviceID == "worker" {
-			return errors.New("rebuild unavailable")
+			return "", errors.New("rebuild unavailable")
 		}
-		return nil
+		return "", nil
 	}
 	result, err := svc.PatchEnvironment(ctx, group.ID, EnvironmentPatch{
 		ExpectedRevision: &group.Revision, SaveMode: SaveModeRebuild,
@@ -406,9 +406,9 @@ func TestPatchEnvironmentReportsPartialRebuildForRolloutOnlyRetry(t *testing.T) 
 		t.Fatalf("partial rebuild result=%+v calls=%v err=%v", result, calls, err)
 	}
 	calls = nil
-	svc.RebuildService = func(_ context.Context, serviceID string) error {
+	svc.RebuildService = func(_ context.Context, serviceID string) (string, error) {
 		calls = append(calls, serviceID)
-		return nil
+		return "", nil
 	}
 	retry, err := svc.PatchEnvironment(ctx, group.ID, EnvironmentPatch{
 		ExpectedRevision: &result.Revision, SaveMode: SaveModeRebuild,
@@ -475,9 +475,9 @@ func TestPatchEnvironmentDistinguishesDeletedServiceFromGenuineFailure(t *testin
 	// web still exists but its rebuild genuinely fails; worker was deleted, so its
 	// rebuild surfaces core.ErrNotFound through the faithful client-consulting stub.
 	rebuild := rebuildStub(svc.Client)
-	svc.RebuildService = func(ctx context.Context, serviceID string) error {
+	svc.RebuildService = func(ctx context.Context, serviceID string) (string, error) {
 		if serviceID == "web" {
-			return errors.New("rebuild unavailable")
+			return "", errors.New("rebuild unavailable")
 		}
 		return rebuild(ctx, serviceID)
 	}
