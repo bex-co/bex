@@ -1,6 +1,6 @@
 # w4 · m738 — During a native or static-site build, secret files are in the app's root directory, as Render's are
 
-**Worker:** worker4 **Goal:** a build command finds each secret file in the service's root directory as well as at `/etc/secrets/<name>`, so a repository that builds on Render with a secret `.npmrc` or `.env` builds on bex unchanged. **Status:** todo (t001–t004 and t006–t008 done; t005's live check waits for production to carry the build change)
+**Worker:** worker4 **Goal:** a build command finds each secret file in the service's root directory as well as at `/etc/secrets/<name>`, so a repository that builds on Render with a secret `.npmrc` or `.env` builds on bex unchanged. **Status:** blocked (pin must carry `c55ed85495`, then t005's live check in `bex-canary` and t009. t001–t004 and t006–t008 done, shipped in `c55ed85495`)
 
 ## Tasks (in order)
 
