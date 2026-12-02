@@ -1,6 +1,6 @@
 # w4 · m740 — An environment group's link, unlink, save and delete deploy linked services as Render's do
 
-**Worker:** worker4 **Goal:** linking or unlinking a group offers Render's apply choices (Link, rebuild, and deploy / Link and deploy / Link only) with Render's default, a group's save rebuilds only services with Auto-Deploy on, and the delete dialog warns as Render's does. **Status:** in progress (t001–t006, t008 and t009 done; t007 waits for production to carry the change)
+**Worker:** worker4 **Goal:** linking or unlinking a group offers Render's apply choices (Link, rebuild, and deploy / Link and deploy / Link only) with Render's default, a group's save rebuilds only services with Auto-Deploy on, and the delete dialog warns as Render's does. **Status:** blocked (2026-12-02: t001–t006, t008 and t009 done and shipped in `03500f4693`; t007 step 2, the production check on `bex-canary`, waits for production to carry it, then t010)
 
 ## Tasks (in order)
 
