@@ -559,14 +559,24 @@ func TestBrotliEncodeSlotsAreFairAcrossSites(t *testing.T) {
 }
 
 // TestBrotliSkipsObjectsPastTheEncodeBound: an eligible object larger than
-// maxBrotliBytes is served identity rather than spending CPU/memory on it.
+// maxBrotliBytes is never encoded by the server, which spends no CPU or
+// memory on it. With no variant stored by its publish (variants_test.go) it
+// is served identity, with the weak tag a compressible identity body sends.
 func TestBrotliSkipsObjectsPastTheEncodeBound(t *testing.T) {
 	big := bytes.Repeat([]byte("a"), maxBrotliBytes+1)
 	h, _ := newTestHandler(t, Site{}, map[string]Object{key("big.txt"): {Body: big, ContentType: "text/plain"}})
-	rec := doWith(h, http.MethodGet, "/big.txt", brHeader("br"))
-	assertIdentity(t, "oversize", rec, big)
-	if !hasVaryAcceptEncoding(rec.Header()) {
-		t.Fatal("oversize identity lacks Vary: Accept-Encoding")
+	for _, offer := range []string{"br", "gzip"} {
+		rec := doWith(h, http.MethodGet, "/big.txt", brHeader(offer))
+		assertIdentity(t, "oversize "+offer, rec, big)
+		if !hasVaryAcceptEncoding(rec.Header()) {
+			t.Fatal("oversize identity lacks Vary: Accept-Encoding")
+		}
+		if got := rec.Header().Get("Etag"); !strings.HasPrefix(got, `W/"`) {
+			t.Errorf("oversize %s Etag = %q, want the weak form", offer, got)
+		}
+		if _, encoded := h.cache.get(variantKey(offer, cachedKey("big.txt"))); encoded {
+			t.Errorf("the server encoded the oversize body in %s", offer)
+		}
 	}
 }
 
@@ -824,7 +834,7 @@ func TestBrotliEncoderStateBound(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	if _, ok := encodeBrotli(src); !ok {
+	if _, ok := encode(codingBrotli, src); !ok {
 		t.Fatal("half-zero input did not compress")
 	}
 	runtime.ReadMemStats(&after)

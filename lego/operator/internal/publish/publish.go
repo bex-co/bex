@@ -77,6 +77,34 @@ const Component = "publish"
 const outVolume = "out"
 const outMount = "/out"
 
+// The variants step (w6/m744, docs/ADR029-static-sites.md § Files above the
+// in-memory bound): after the site is staged, bex's own image writes a br and
+// a gzip variant of each compressible file larger than the static server's
+// encode bound (staticserver.Precompressed) into its own emptyDir, and the
+// upload stores them beside the revision (identity.StaticVariantPrefix), so the
+// shared server never encodes such a file. The step never fails the publish:
+// past its byte or time budget, a file has no variant and is served identity.
+const (
+	variantsStep   = "variants"
+	variantsVolume = "variants"
+	variantsMount  = "/variants"
+	// variantsTree holds the finished variants, laid out as
+	// staticserver.VariantPath; variantsStaging holds the one being written.
+	variantsTree    = variantsMount + "/encoded"
+	variantsStaging = variantsMount + "/partial"
+	// VariantsBinary is the step's entrypoint in bex's image (lego/Dockerfile).
+	VariantsBinary = "/static-variants"
+	// variantsMaxBytes bounds the variants one publish writes, within
+	// variantsEmptyDirLimit with room for filesystem overhead, and the upload
+	// container's ephemeral-storage limit grows by that limit, so a site that
+	// publishes today still fits beside its variants.
+	variantsMaxBytes      = 512 << 20
+	variantsEmptyDirLimit = "576Mi"
+	// variantsTimeout bounds the step's encoding time; the Job's deadline
+	// grows by it, so a publish that fits its deadline today still does.
+	variantsTimeout = 2 * time.Minute
+)
+
 // Store is the operator's static-site object-store target: the S3-compatible
 // bucket + endpoint (deployment-time config, BEX_STATIC_S3_ENDPOINT/BUCKET) and
 // the name of a k8s Secret holding AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY
@@ -145,6 +173,10 @@ type Options struct {
 	VerifyImage bool
 	// AWSCLIImage overrides the uploader image (tests / air-gapped).
 	AWSCLIImage string
+	// VariantsImage is bex's own image, whose VariantsBinary writes the br
+	// and gzip variants of the site's large compressible files (w6/m744).
+	// Empty skips the step: such a file is then served identity.
+	VariantsImage string
 	// PullSecret names an imagePullSecret (in Namespace) that authenticates the
 	// extract initContainer's pull of o.Image from an auth-enabled registry
 	// (w7/m8). The publish Job runs in the build namespace, so this Secret must
@@ -175,6 +207,11 @@ func (s Store) envFrom() []corev1.EnvFromSource {
 // destURI is the s3:// sync target for this publish.
 func (o Options) destURI() string {
 	return o.Store.uri(o.Prefix())
+}
+
+// variantsURI is the s3:// sync target of this publish's variants.
+func (o Options) variantsURI() string {
+	return o.Store.uri(identity.StaticVariantPrefix(o.Prefix()))
 }
 
 // ownsPrefix reports whether prefix lies under this App's current or legacy
@@ -460,6 +497,8 @@ func stepFailureFallback(container string) string {
 		return "the built image's publish directory could not be staged for publishing"
 	case "fetch":
 		return "the retained publication could not be staged for restoring"
+	case variantsStep:
+		return "the compressed copies of the site's large files could not be prepared; this is a platform fault, not a problem with your site"
 	case "upload":
 		return "the site was built but could not be uploaded to the static-site store; this is a platform fault, not a problem with your site"
 	default:
@@ -536,12 +575,14 @@ func validate(o Options) error {
 //
 // initContainer "extract" runs the built image and copies PublishPath's contents
 // into a shared emptyDir (PublishPath is passed via env, never interpolated into
-// the shell string, so a hostile spec.publishPath can't inject). Container
-// "upload" runs aws-cli, syncing that emptyDir to the object store under
-// <appID>/<revision>/ with --delete (the revision prefix is exclusively this
-// publish's, so --delete only prunes a re-publish of the same revision). The S3
-// credentials come from the Store.Secret via envFrom; the endpoint/bucket are
-// explicit args from operator config.
+// the shell string, so a hostile spec.publishPath can't inject). With
+// o.VariantsImage set, initContainer "variants" then writes the large
+// compressible files' variants into a second emptyDir. Container "upload" runs
+// aws-cli, syncing the site to the object store under <appID>/<revision>/ with
+// --delete (the revision prefix is exclusively this publish's, so --delete only
+// prunes a re-publish of the same revision), then the variants beside it. The
+// S3 credentials come from the Store.Secret via envFrom; the endpoint/bucket
+// are explicit args from operator config.
 func PublishJob(o Options) *batchv1.Job {
 	awsImage := o.AWSCLIImage
 	if awsImage == "" {
@@ -583,6 +624,24 @@ func PublishJob(o Options) *batchv1.Job {
 	labels["app.bex.co/publish"] = o.AppID
 	podLabels := execution.PodLabels(o.AppID, o.AppUID, Component, o.Workspace, appNamespace, verifyImage)
 	podLabels["app.bex.co/publish"] = o.AppID
+	upload := corev1.Container{
+		Name:  "upload",
+		Image: awsImage,
+		// --no-follow-symlinks prevents tenant-controlled output from
+		// turning /proc or another uploader-local path into an S3 object.
+		Args: []string{
+			"s3", "sync", outMount, o.destURI(),
+			"--endpoint-url", o.Store.Endpoint,
+			"--no-follow-symlinks",
+			"--delete",
+		},
+		Env:     uploadEnv,
+		EnvFrom: o.Store.envFrom(),
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: outVolume, MountPath: outMount, ReadOnly: true},
+		},
+		Resources: modestResources(),
+	}
 	podSpec := corev1.PodSpec{
 		// No legacy Docker-link env vars (w4/m123) — a platform maintenance pod.
 		EnableServiceLinks: new(false),
@@ -593,25 +652,12 @@ func PublishJob(o Options) *batchv1.Job {
 			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: mustSizeLimit(publishEmptyDirLimit)}},
 		}},
 		InitContainers: []corev1.Container{stage},
-		Containers: []corev1.Container{{
-			Name:  "upload",
-			Image: awsImage,
-			// --no-follow-symlinks prevents tenant-controlled output from
-			// turning /proc or another uploader-local path into an S3 object.
-			Args: []string{
-				"s3", "sync", outMount, o.destURI(),
-				"--endpoint-url", o.Store.Endpoint,
-				"--no-follow-symlinks",
-				"--delete",
-			},
-			Env:     uploadEnv,
-			EnvFrom: o.Store.envFrom(),
-			VolumeMounts: []corev1.VolumeMount{
-				{Name: outVolume, MountPath: outMount, ReadOnly: true},
-			},
-			Resources: modestResources(),
-		}},
 	}
+	if o.VariantsImage != "" {
+		addVariantsStep(&podSpec, &upload, o)
+		deadline += int64(variantsTimeout / time.Second)
+	}
+	podSpec.Containers = []corev1.Container{upload}
 	execution.HardenPod(&podSpec)
 
 	return &batchv1.Job{
@@ -632,6 +678,52 @@ func PublishJob(o Options) *batchv1.Job {
 			},
 		},
 	}
+}
+
+// addVariantsStep adds the variants step after the staging step and makes
+// upload store its output beside the revision, after the site itself. The
+// variants are synced with --delete too, and a failure to store them leaves
+// the site published: a file with no variant is served identity. That sync
+// prints only errors, so the publish logs no line Render's would not.
+func addVariantsStep(pod *corev1.PodSpec, upload *corev1.Container, o Options) {
+	pod.Volumes = append(pod.Volumes, corev1.Volume{
+		Name:         variantsVolume,
+		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: mustSizeLimit(variantsEmptyDirLimit)}},
+	})
+	pod.InitContainers = append(pod.InitContainers, corev1.Container{
+		Name:  variantsStep,
+		Image: o.VariantsImage,
+		Command: []string{
+			VariantsBinary, "-site", outMount, "-out", variantsTree, "-staging", variantsStaging,
+			"-max-bytes", strconv.Itoa(variantsMaxBytes), "-max-duration", variantsTimeout.String(),
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: outVolume, MountPath: outMount, ReadOnly: true},
+			{Name: variantsVolume, MountPath: variantsMount},
+		},
+		// Root in the pod's user namespace with no capability reads what the
+		// staging step wrote as root, as the upload does, and nothing more.
+		SecurityContext: &corev1.SecurityContext{
+			RunAsUser:                new(int64(0)),
+			RunAsGroup:               new(int64(0)),
+			AllowPrivilegeEscalation: new(false),
+			ReadOnlyRootFilesystem:   new(true),
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+		},
+		Resources: modestResources(),
+	})
+	// The site's own sync keeps its arguments, as "$@".
+	upload.Command = []string{"sh", "-c", `set -e
+aws "$@"
+aws s3 sync ` + variantsTree + ` "$VARIANTS_URI" --endpoint-url "$ENDPOINT" --no-follow-symlinks --delete --no-guess-mime-type --only-show-errors || true`, "upload"}
+	upload.Env = append(upload.Env,
+		corev1.EnvVar{Name: "VARIANTS_URI", Value: o.variantsURI()},
+		corev1.EnvVar{Name: "ENDPOINT", Value: o.Store.Endpoint},
+	)
+	upload.VolumeMounts = append(upload.VolumeMounts, corev1.VolumeMount{Name: variantsVolume, MountPath: variantsMount, ReadOnly: true})
+	limit := upload.Resources.Limits[corev1.ResourceEphemeralStorage]
+	limit.Add(resource.MustParse(variantsEmptyDirLimit))
+	upload.Resources.Limits[corev1.ResourceEphemeralStorage] = limit
 }
 
 // fetchContainer stages a retained publication (w4/m197): download the

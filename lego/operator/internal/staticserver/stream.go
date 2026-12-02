@@ -22,8 +22,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/edgecache"
@@ -33,7 +31,9 @@ import (
 // in-memory bound). Render documents no per-file limit for a static site, so
 // such an object is served like any other file: its type, the cache policy,
 // the security defaults, the site's header rules, its ETag and Last-Modified,
-// HEAD, a byte range and If-None-Match. It is never held in memory (codex-security #10): the
+// HEAD, a byte range and If-None-Match. A compressible one is sent in the
+// coding the request negotiates, from the variants its publish stored
+// (variants.go, w6/m744). It is never held in memory (codex-security #10): the
 // origin returns its metadata, which the cache keeps, and each response copies
 // the bytes it sends from the store through one fixed-size buffer. A range
 // reads only its own bytes from the store.
@@ -60,34 +60,15 @@ var (
 	errStreamFailed  = errors.New("staticserver: streamed body replaced by an error response")
 )
 
-// serveStream answers a streamed object as serveObject answers a buffered one,
-// through http.ServeContent over the object's length. Its body is identity:
-// encodeBody compresses nothing past maxBrotliBytes either. A request naming
-// more than one range gets the whole body, since a multipart answer would read
-// the object from the store once per part.
-func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, site Site, obj Object, servedPath, requestPath string) {
-	hdr := w.Header()
-	setFileHeaders(hdr, site, requestPath, contentType(servedPath, obj.ContentType), obj)
-	hdr.Set(edgecache.StatusHeader, fileCacheStatus(obj.cached, hdr))
-	s := h.newStreamWriter(w, r, site, obj, requestPath)
-	defer s.close()
-	singleRange := !strings.Contains(r.Header.Get("Range"), ",")
-	lastModified := hdr.Get("Last-Modified")
-	fw := &fileResponseWriter{ResponseWriter: s, size: obj.Size, notModifiedETag: hdr.Get("Etag"), lastModified: lastModified, ranged: true}
-	http.ServeContent(fw, edgeRequest(r, singleRange, lastModified), servedPath, time.Time{}, s.body)
-}
-
-// streamNotFoundPage is serveNotFound for a 404.html above
-// maxOriginObjectBytes: the page's headers and its whole identity body.
-func (h *Handler) streamNotFoundPage(w http.ResponseWriter, r *http.Request, site Site, obj Object, requestPath string) {
-	hdr := w.Header()
-	setFileHeaders(hdr, site, requestPath, contentType("/404.html", obj.ContentType), obj)
-	hdr.Set("Content-Length", strconv.FormatInt(obj.Size, 10))
-	s := h.newStreamWriter(w, r, site, obj, requestPath)
+// streamNotFoundPage writes a 404.html body above maxOriginObjectBytes,
+// identity or a stored variant, whose headers serveNotFound has set: the
+// status and the whole body.
+func (h *Handler) streamNotFoundPage(w http.ResponseWriter, r *http.Request, site Site, body Object, requestPath string) {
+	s := h.newStreamWriter(w, r, site, body, requestPath)
 	defer s.close()
 	s.WriteHeader(http.StatusNotFound)
 	if r.Method != http.MethodHead && !s.failed {
-		_, _ = io.CopyN(s, s.body, obj.Size)
+		_, _ = io.CopyN(s, s.body, body.Size)
 	}
 }
 

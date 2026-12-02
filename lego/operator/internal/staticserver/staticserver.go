@@ -141,6 +141,14 @@ type Object struct {
 	negative bool
 }
 
+// size is the length of obj's bytes, buffered or streamed.
+func (obj Object) size() int64 {
+	if obj.Open != nil {
+		return obj.Size
+	}
+	return int64(len(obj.Body))
+}
+
 // Origin fetches objects from the static-site object store by key.
 type Origin interface {
 	// Get returns the object at key, or ErrNotFound if it does not exist.
@@ -190,8 +198,9 @@ type Site struct {
 // 404s; they opt in by adding the rewrite.
 var SPAFallbackCutoff = time.Date(2026, time.October, 23, 0, 0, 0, 0, time.UTC)
 
-// keyFor is the object-store key for a site-relative request path.
-func (s Site) keyFor(reqPath string) string {
+// revisionPrefix is the object-key prefix of the revision s serves, with its
+// trailing slash.
+func (s Site) revisionPrefix() string {
 	prefix := s.Prefix
 	if prefix == "" {
 		prefix = s.AppID + "/" + s.Revision + "/"
@@ -199,14 +208,24 @@ func (s Site) keyFor(reqPath string) string {
 	if !strings.HasSuffix(prefix, "/") {
 		prefix += "/"
 	}
-	return prefix + strings.TrimPrefix(reqPath, "/")
+	return prefix
+}
+
+// keyFor is the object-store key for a site-relative request path.
+func (s Site) keyFor(reqPath string) string {
+	return s.revisionPrefix() + strings.TrimPrefix(reqPath, "/")
 }
 
 // cacheKey is the cache's key for a site-relative path: the object key under
 // the App's incarnation, so a recreated site never reads its predecessor's
 // cached bytes, misses or encodings for a reused revision key.
 func (s Site) cacheKey(reqPath string) string {
-	return s.Incarnation + "\x00" + s.keyFor(reqPath)
+	return s.cacheKeyOf(s.keyFor(reqPath))
+}
+
+// cacheKeyOf is the cache's key for an object key of s.
+func (s Site) cacheKeyOf(key string) string {
+	return s.Incarnation + "\x00" + key
 }
 
 // legacyServePrefix is the prefix string used for legacy-shape detection /
@@ -506,28 +525,25 @@ func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Sit
 		serveBareNotFound(w, r)
 		return
 	}
-	if obj.Open != nil {
-		h.streamNotFoundPage(w, r, site, obj, requestPath)
+	unlease, ok := h.leaseBody(w, r, site, obj, requestPath)
+	if !ok {
 		return
 	}
-	if r.Method != http.MethodHead {
-		lease := int64(len(obj.Body))
-		if !h.liveBodies.TryAcquire(lease) {
-			serveSiteBusy(w, site, requestPath)
-			return
-		}
-		defer h.liveBodies.Release(lease)
-	}
+	defer unlease()
 	hdr := w.Header()
 	setFileHeaders(hdr, site, requestPath, contentType("/404.html", obj.ContentType), obj)
 	// Render sends the page br to a br client but identity to a gzip one
 	// (captured 2026-11-20, w8/359).
-	body, _, release := h.encodeBody(r, hdr, site, "/404.html", obj.Body, false)
+	body, _, release := h.encodeBody(r, hdr, site, "/404.html", obj, false)
 	defer release()
-	hdr.Set("Content-Length", strconv.Itoa(len(body)))
+	hdr.Set("Content-Length", strconv.FormatInt(body.size(), 10))
+	if body.Open != nil {
+		h.streamNotFoundPage(w, r, site, body, requestPath)
+		return
+	}
 	w.WriteHeader(http.StatusNotFound)
 	if r.Method != http.MethodHead {
-		_, _ = w.Write(body)
+		_, _ = w.Write(body.Body)
 	}
 }
 
@@ -537,7 +553,7 @@ func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Sit
 var (
 	bareNotFoundBody   = []byte("Not Found\n")
 	bareNotFoundBrotli = sync.OnceValue(func() []byte {
-		enc, _ := encodeBrotli(bareNotFoundBody)
+		enc, _ := encode(codingBrotli, bareNotFoundBody)
 		return enc
 	})
 )
@@ -615,27 +631,11 @@ func serveOriginError(w http.ResponseWriter, site Site, requestPath string, err 
 // object) drives content type; requestPath (the visitor's path) drives custom
 // header matching.
 func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site, obj Object, servedPath, requestPath string) {
-	if obj.Open != nil {
-		h.serveStream(w, r, site, obj, servedPath, requestPath)
+	unlease, ok := h.leaseBody(w, r, site, obj, requestPath)
+	if !ok {
 		return
 	}
-	// Hold a live-body lease for the whole write: the body stays allocated
-	// until the response reaches the client, so slow clients must count
-	// against the in-flight memory budget even after the fetch gate released
-	// its reservation. HEAD responses carry no body and need no lease. On
-	// exhaustion shed with 503 (before any success header is written) rather
-	// than buffering past the budget. The lease is taken before ServeContent
-	// evaluates preconditions, so a bodyless 304 briefly holds it too and
-	// is shed with the rest under exhaustion, as the 200 it replaces would
-	// be; matching entity tags here would duplicate ServeContent's parser.
-	if r.Method != http.MethodHead {
-		lease := int64(len(obj.Body))
-		if !h.liveBodies.TryAcquire(lease) {
-			serveSiteBusy(w, site, requestPath)
-			return
-		}
-		defer h.liveBodies.Release(lease)
-	}
+	defer unlease()
 
 	hdr := w.Header()
 	servedType := contentType(servedPath, obj.ContentType)
@@ -646,16 +646,53 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// and its tag (w8/361) are chosen before ServeContent, so its
 	// preconditions and byte ranges apply to the bytes actually sent.
 	tag, lastModified := hdr.Get("Etag"), hdr.Get("Last-Modified")
-	body, ranged, release := h.encodeBody(r, hdr, site, servedPath, obj.Body, true)
+	body, ranged, release := h.encodeBody(r, hdr, site, servedPath, obj, true)
 	defer release()
-	w = &fileResponseWriter{ResponseWriter: w, size: int64(len(body)), notModifiedETag: tag, lastModified: lastModified, ranged: ranged}
+
+	// A body past maxOriginObjectBytes, identity or a stored variant, streams
+	// from the store (stream.go). A request naming more than one range gets
+	// its whole body, since a multipart answer would read the object from the
+	// store once per part.
+	var content io.ReadSeeker
+	honorRange := ranged
+	if body.Open != nil {
+		s := h.newStreamWriter(w, r, site, body, requestPath)
+		defer s.close()
+		w, content = s, s.body
+		honorRange = ranged && !strings.Contains(r.Header.Get("Range"), ",")
+	} else {
+		content = bytes.NewReader(body.Body)
+	}
+	w = &fileResponseWriter{ResponseWriter: w, size: body.size(), notModifiedETag: tag, lastModified: lastModified, ranged: ranged}
 
 	// ServeContent answers a matching If-None-Match with a bodyless 304 (RFC
 	// 9110 §13) and serves byte ranges; HEAD gets headers only. The zero
 	// modtime keeps If-Modified-Since from ever answering 304, and
 	// If-Unmodified-Since 412, as on Render, which sends a Last-Modified in
 	// its own form (setFileHeaders) and still answers 200 (w6/208).
-	http.ServeContent(w, edgeRequest(r, ranged, lastModified), servedPath, time.Time{}, bytes.NewReader(body))
+	http.ServeContent(w, edgeRequest(r, honorRange, lastModified), servedPath, time.Time{}, content)
+}
+
+// leaseBody holds a live-body lease on a buffered obj for the whole write:
+// the body stays allocated until the response reaches the client, so slow
+// clients must count against the in-flight memory budget even after the
+// fetch gate released its reservation. A streamed object holds no body, and
+// HEAD responses carry none. On exhaustion it sheds with 503 (before any
+// success header is written) rather than buffering past the budget, and
+// reports false. The lease is taken before ServeContent evaluates
+// preconditions, so a bodyless 304 briefly holds it too and is shed with the
+// rest under exhaustion, as the 200 it replaces would be; matching entity
+// tags here would duplicate ServeContent's parser.
+func (h *Handler) leaseBody(w http.ResponseWriter, r *http.Request, site Site, obj Object, requestPath string) (unlease func(), ok bool) {
+	if obj.Open != nil || r.Method == http.MethodHead {
+		return func() {}, true
+	}
+	lease := int64(len(obj.Body))
+	if !h.liveBodies.TryAcquire(lease) {
+		serveSiteBusy(w, site, requestPath)
+		return nil, false
+	}
+	return func() { h.liveBodies.Release(lease) }, true
 }
 
 // edgeRequest is r as Render's static-site edge reads it. It drops the
@@ -833,7 +870,20 @@ func (h *Handler) get(ctx context.Context, site Site, reqPath string) (Object, e
 		// No rewrite destination reaches git metadata either.
 		return Object{}, ErrNotFound
 	}
-	key, ck := site.keyFor(reqPath), site.cacheKey(reqPath)
+	key := site.keyFor(reqPath)
+	return h.getKey(ctx, site.AppID, key, site.cacheKeyOf(key), func(obj *Object) {
+		if servedType := contentType(reqPath, obj.ContentType); obj.Open != nil {
+			obj.etag = streamETag(obj.StoreETag, servedType)
+		} else {
+			obj.etag = contentETag(obj.Body, servedType)
+		}
+	})
+}
+
+// getKey is get for an object key of appID's site, cached under ck. tag, when
+// set, gives a fetched object its entity tag before it is cached; a stored
+// variant (storedVariant) has none of its own.
+func (h *Handler) getKey(ctx context.Context, appID, key, ck string, tag func(*Object)) (Object, error) {
 	client := clientFrom(ctx)
 	if obj, ok := h.cache.get(ck); ok {
 		obj.cached = true
@@ -846,7 +896,7 @@ func (h *Handler) get(ctx context.Context, site Site, reqPath string) (Object, e
 			obj.cached = true
 			return obj, nil
 		}
-		release, ok := h.admit(fetchCtx, site.AppID, client)
+		release, ok := h.admit(fetchCtx, appID, client)
 		if !ok {
 			return Object{}, ErrOverloaded
 		}
@@ -858,20 +908,18 @@ func (h *Handler) get(ctx context.Context, site Site, reqPath string) (Object, e
 			// Only ErrNotFound: a denial, timeout, or overload is transient
 			// and must be re-asked.
 			miss := Object{negative: true}
-			h.cache.put(site.AppID, ck, miss)
+			h.cache.put(appID, ck, miss)
 			return miss, nil
 		}
 		if gerr != nil {
 			return Object{}, gerr
 		}
-		if servedType := contentType(reqPath, obj.ContentType); obj.Open != nil {
-			obj.etag = streamETag(obj.StoreETag, servedType)
-		} else {
-			obj.etag = contentETag(obj.Body, servedType)
+		if tag != nil {
+			tag(&obj)
 		}
 		// A streamed object caches its metadata only; its bytes stay in the
 		// store.
-		h.cache.put(site.AppID, ck, obj)
+		h.cache.put(appID, ck, obj)
 		return obj, nil
 	})
 	if err != nil {

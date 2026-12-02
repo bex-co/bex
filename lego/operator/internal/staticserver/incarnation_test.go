@@ -49,7 +49,7 @@ func TestRecreatedSiteNeverServesItsPredecessorsCache(t *testing.T) {
 		t.Fatalf("setup: predecessor miss = %d", rec.Code)
 	}
 
-	oldEncoded, _ := encodeBrotli(old)
+	oldEncoded, _ := encode(codingBrotli, old)
 
 	// Delete + recreate: same key, new object, new incarnation.
 	fresh := bytes.Repeat([]byte("<p>the new site</p>"), 200)

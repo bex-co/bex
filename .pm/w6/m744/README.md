@@ -1,18 +1,18 @@
 # w6 · m744 — A compressible static file over 8 MiB is served br or gzip, as on Render
 
-**Worker:** worker6 **Goal:** a static site's compressible file of any size answers a br client with br and a gzip client with gzip, with Render's weak identity tag and no ranges, while the shared static server spends no encode CPU on it and holds no more memory than today. **Status:** todo
+**Worker:** worker6 **Goal:** a static site's compressible file of any size answers a br client with br and a gzip client with gzip, with Render's weak identity tag and no ranges, while the shared static server spends no encode CPU on it and holds no more memory than today. **Status:** todo (t001–t003, t006 and t007 done; t004 waits for production to run them)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [One contract names which files get publish-time variants and where they live](t001.md) | 45m | — |
-| t002 | [The publish Job writes a br and a gzip variant of each such file beside the revision](t002.md) | 1h30m | t001 |
-| t003 | [The static server serves the stored variant for a file over 8 MiB, buffered or streamed](t003.md) | 2h | t001 |
+| t001 | [One contract names which files get publish-time variants and where they live](done/t001.md) — **DONE** | 45m | — |
+| t002 | [The publish Job writes a br and a gzip variant of each such file beside the revision](done/t002.md) — **DONE** | 1h30m | t001 |
+| t003 | [The static server serves the stored variant for a file over 8 MiB, buffered or streamed](done/t003.md) — **DONE** | 2h | t001 |
 | t004 | [On production, a 20 MiB JSON file and a 60 MiB `.wasm` answer as Render's do](t004.md) | 45m | t002, t003 |
 | t005 | [Render parity](t005.md) | 20m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 30m | t005 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 30m | t005 |
 | t008 | [Closeout](t008.md) | 10m | t006, t007 |
 
 ## Definition of done

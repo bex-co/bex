@@ -170,6 +170,18 @@ func (id Identity) StaticPrefix(revision string) string {
 	return id.StaticAppPrefix() + "/" + revision + "/"
 }
 
+// StaticVariantPrefix is where a publish stores the br and gzip variants of a
+// revision's large compressible files (w6/m744, docs/ADR029-static-sites.md §
+// Brotli bounds): the revision prefix with ".encoded" on its last segment,
+// "tea-x/web/rev-7/" → "tea-x/web/rev-7.encoded/". It sits beside the
+// revision, so no request path can name a variant (the static server builds
+// keys under the revision prefix only), and under the App's prefix, so the
+// delete-time purge removes it. It is no revision prefix, so no rollback
+// copies it as one.
+func StaticVariantPrefix(revisionPrefix string) string {
+	return strings.TrimSuffix(revisionPrefix, "/") + ".encoded/"
+}
+
 // LegacyStaticPrefix is the pre-m75 full prefix for revision.
 func (id Identity) LegacyStaticPrefix(revision string) string {
 	if revision == "" {

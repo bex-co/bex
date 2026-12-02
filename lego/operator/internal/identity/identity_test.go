@@ -19,6 +19,8 @@ package identity
 import (
 	"strings"
 	"testing"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func TestLegacyByteIdentity(t *testing.T) {
@@ -186,5 +188,29 @@ func TestBuildCacheRootIsOneAppLifetime(t *testing.T) {
 	// An empty UID would make the root the workspace, or the whole bucket.
 	if got := ForApp("web", "tea-x").BuildCacheRoot(""); got != "" {
 		t.Errorf("empty UID root = %q, want none", got)
+	}
+}
+
+// A revision's variants sit beside it, under the App's purge prefix, and are
+// no revision prefix (w6/m744).
+func TestStaticVariantPrefixSitsBesideTheRevisionUnderThePurge(t *testing.T) {
+	id := ForApp("web", "tea-x")
+	revision := id.StaticPrefix("rev-7")
+	got := StaticVariantPrefix(revision)
+	if got != "tea-x/web/rev-7.encoded/" {
+		t.Fatalf("StaticVariantPrefix(%q) = %q", revision, got)
+	}
+	if strings.HasPrefix(got, revision) {
+		t.Errorf("%q lies under the revision prefix %q, where a request path could name it", got, revision)
+	}
+	purged := false
+	for _, p := range id.PurgePrefixes(revision) {
+		purged = purged || strings.HasPrefix(got, p)
+	}
+	if !purged {
+		t.Errorf("%q is outside every purge prefix %v", got, id.PurgePrefixes(revision))
+	}
+	if appv1alpha1.ValidStaticPublicationPrefix(got) {
+		t.Errorf("%q has a revision prefix's shape, so a rollback could copy it", got)
 	}
 }

@@ -17,13 +17,13 @@ limitations under the License.
 package staticserver
 
 import (
-	"compress/gzip"
+	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
-	"github.com/andybalholm/brotli"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -53,8 +53,9 @@ const (
 	// 10-byte body as 14 br bytes.
 	minGzipBytes = 48
 	// maxBrotliBytes bounds the input of one encode so a single request cannot
-	// pin a core (or its share of the live-body budget) for long. Larger
-	// eligible objects are served identity.
+	// pin a core (or its share of the live-body budget) for long. A larger
+	// eligible object is never encoded here: its publish stored its variants
+	// (variants.go, w6/m744), and without one it is served identity.
 	maxBrotliBytes = 8 << 20 // 8 MiB
 	// maxRangedBrotliBytes is the largest br body a Range addresses. Render's
 	// edge sends a 206 of br bodies up to 2,641 bytes and the whole br body
@@ -122,13 +123,10 @@ const (
 )
 
 // encodingCandidate reports how the response being prepared in hdr can be
-// encoded: by its media type's compression, when it is at most maxBrotliBytes
-// with no authored Content-Encoding (a precompressed asset is served exactly
-// as published, w4/204) and no Cache-Control: no-transform.
-func encodingCandidate(hdr http.Header, size int) compression {
-	if size > maxBrotliBytes {
-		return uncompressed
-	}
+// encoded: by its media type's compression, whatever its size (w6/m744), with
+// no authored Content-Encoding (a precompressed asset is served exactly as
+// published, w4/204) and no Cache-Control: no-transform.
+func encodingCandidate(hdr http.Header) compression {
 	if _, authored := hdr["Content-Encoding"]; authored {
 		return uncompressed
 	}
@@ -234,11 +232,12 @@ func weakenETag(hdr http.Header) {
 	}
 }
 
-// encodeBody picks the bytes a file response sends for body, whose headers so
+// encodeBody picks the body a file response sends for obj, whose headers so
 // far are in hdr: br for a client that prefers it, at any size; gzip, when
 // gzipOK, from minGzipBytes up; else identity. Anything short of a ready
-// variant within budget is identity. release returns the encoded body's
-// live-body lease once the response is written.
+// variant within budget is identity. out holds the chosen bytes, or opens
+// them from the store when they stream (out.Open, stream.go). release returns
+// the encoded body's live-body lease once the response is written.
 //
 // A compressed file's strong tag names one of its bodies and its other bodies
 // send the weak form, as Render's edge sends them. So one strong validator
@@ -258,13 +257,13 @@ func weakenETag(hdr http.Header) {
 //     client that sent no Accept-Encoding (noAcceptEncodingHeader).
 //
 // ranged reports whether a Range addresses out.
-func (h *Handler) encodeBody(r *http.Request, hdr http.Header, site Site, servedPath string, body []byte, gzipOK bool) (out []byte, ranged bool, release func()) {
-	class := encodingCandidate(hdr, len(body))
+func (h *Handler) encodeBody(r *http.Request, hdr http.Header, site Site, servedPath string, obj Object, gzipOK bool) (out Object, ranged bool, release func()) {
+	class := encodingCandidate(hdr)
 	if class == uncompressed ||
 		class == edgeCompressed && (r.Header.Get("Range") != "" || r.Header.Get(noAcceptEncodingHeader) != "") {
-		return body, true, func() {}
+		return obj, true, func() {}
 	}
-	out, coding, release := h.negotiatedBody(r, site, servedPath, body, gzipOK)
+	out, coding, release := h.negotiatedBody(r, site, servedPath, obj, gzipOK)
 	if coding != "" {
 		hdr.Set("Content-Encoding", coding)
 	}
@@ -277,7 +276,7 @@ func (h *Handler) encodeBody(r *http.Request, hdr http.Header, site Site, served
 	if coding != codingBrotli {
 		weakenETag(hdr)
 	}
-	return out, coding == codingBrotli && len(out) <= maxRangedBrotliBytes, release
+	return out, coding == codingBrotli && out.size() <= maxRangedBrotliBytes, release
 }
 
 // noAcceptEncodingHeader marks a request whose client sent no
@@ -288,29 +287,56 @@ func (h *Handler) encodeBody(r *http.Request, hdr http.Header, site Site, served
 // one. A forged marker only gets its sender the identity body.
 const noAcceptEncodingHeader = "X-Bex-No-Accept-Encoding"
 
-// negotiatedBody is encodeBody's choice of bytes for a candidate: the cached
-// variant in the coding the request negotiates, or body and "" for identity.
-func (h *Handler) negotiatedBody(r *http.Request, site Site, servedPath string, body []byte, gzipOK bool) (out []byte, coding string, release func()) {
+// negotiatedBody is encodeBody's choice of body for a candidate: its variant
+// in the coding the request negotiates, or obj and "" for identity. A body of
+// at most maxBrotliBytes is encoded here once and cached (encodedVariant); a
+// larger one's variant is the one its publish stored (storedVariant), so no
+// request encodes it.
+func (h *Handler) negotiatedBody(r *http.Request, site Site, servedPath string, obj Object, gzipOK bool) (out Object, coding string, release func()) {
 	release = func() {}
 	coding = negotiateCoding(r.Header)
-	if coding == "" || coding == codingGzip && (!gzipOK || len(body) < minGzipBytes) {
-		return body, "", release
+	if coding == "" || coding == codingGzip && (!gzipOK || obj.size() < minGzipBytes) {
+		return obj, "", release
 	}
-	enc, ok := h.encodedVariant(coding, site.AppID, site.cacheKey(servedPath), body)
+	var enc Object
+	var ok bool
+	if obj.Open == nil && len(obj.Body) <= maxBrotliBytes {
+		enc.Body, ok = h.encodedVariant(coding, site.AppID, site.cacheKey(servedPath), obj.Body)
+	} else {
+		enc, ok = h.storedVariant(r.Context(), site, servedPath, coding)
+	}
 	if !ok {
-		return body, "", release
+		return obj, "", release
+	}
+	if enc.Open != nil {
+		// A streamed variant holds a stream slot while it is copied, as a
+		// streamed identity body does (stream.go).
+		return enc, coding, release
 	}
 	// The encoded body leases its own bytes on top of the identity lease (the
 	// identity body stays referenced); HEAD writes none. Without room, serve
 	// identity rather than shed.
-	lease := int64(len(enc))
+	lease := int64(len(enc.Body))
 	if r.Method == http.MethodHead {
 		lease = 0
 	}
 	if !h.liveBodies.TryAcquire(lease) {
-		return body, "", release
+		return obj, "", release
 	}
 	return enc, coding, func() { h.liveBodies.Release(lease) }
+}
+
+// storedVariant is the coding variant of the file served from servedPath
+// that the site's publish stored (variants.go), read through the cache, the
+// fetch gate and the singleflight like the file itself: its bytes up to
+// maxOriginObjectBytes, an opener above. ok=false means serve identity: the
+// publish stored none (a revision published before w6/m744, or a file past
+// the publish's bounds), or the fetch was shed or failed. Only a confirmed
+// miss is cached.
+func (h *Handler) storedVariant(ctx context.Context, site Site, servedPath, coding string) (variant Object, ok bool) {
+	key := site.variantKeyFor(coding, servedPath)
+	variant, err := h.getKey(ctx, site.AppID, key, site.cacheKeyOf(key), nil)
+	return variant, err == nil
 }
 
 // encodedVariant returns the coding encoding of the identity body stored
@@ -336,11 +362,7 @@ func (h *Handler) encodedVariant(coding, appID, key string, body []byte) (encode
 			return nil, errEncodeBusy
 		}
 		defer h.liveBodies.Release(lease)
-		encode := encodeBrotli
-		if coding == codingGzip {
-			encode = encodeGzip
-		}
-		enc, encoded := encode(body)
+		enc, encoded := encode(coding, body)
 		variant := Object{Body: enc, negative: !encoded}
 		h.cache.put(appID, vkey, variant)
 		return variant, nil
@@ -352,38 +374,17 @@ func (h *Handler) encodedVariant(coding, appID, key string, body []byte) (encode
 	return variant.Body, !variant.negative
 }
 
-// encodeBrotli compresses src whatever the result's size: Render serves br
-// even where it is larger than identity (a 27-byte JSON file as 29 br bytes,
-// w8/359). ok=false (and no bytes) means the encode failed or outgrew
-// encodedBound.
-func encodeBrotli(src []byte) (encoded []byte, ok bool) {
+// encode compresses src in coding whatever the result's size: Render serves
+// br even where it is larger than identity (a 27-byte JSON file as 29 br
+// bytes) and gzips a 67-byte robots.txt into 78 bytes (w8/359). ok=false (and
+// no bytes) means the encode failed or outgrew encodedBound.
+func encode(coding string, src []byte) (encoded []byte, ok bool) {
 	out := &cappedBuffer{buf: make([]byte, 0, encodedBound(len(src)))}
-	w := brotli.NewWriterOptions(out, brotli.WriterOptions{Quality: brotliQuality, LGWin: brotliWindowBits})
-	if _, err := w.Write(src); err != nil {
-		return nil, false
-	}
-	if err := w.Close(); err != nil {
+	if err := EncodeVariant(out, bytes.NewReader(src), coding); err != nil {
 		return nil, false
 	}
 	// Copy to an exact-size slice: the cache charges capacity, and the
 	// worst-case buffer would otherwise stay allocated behind a small result.
-	return append([]byte(nil), out.buf...), true
-}
-
-// encodeGzip is encodeBrotli for gzip, with the same bound: Render gzips a
-// 67-byte robots.txt into 78 bytes (w8/359).
-func encodeGzip(src []byte) (encoded []byte, ok bool) {
-	out := &cappedBuffer{buf: make([]byte, 0, encodedBound(len(src)))}
-	w, err := gzip.NewWriterLevel(out, gzipLevel)
-	if err != nil {
-		return nil, false
-	}
-	if _, err := w.Write(src); err != nil {
-		return nil, false
-	}
-	if err := w.Close(); err != nil {
-		return nil, false
-	}
 	return append([]byte(nil), out.buf...), true
 }
 
