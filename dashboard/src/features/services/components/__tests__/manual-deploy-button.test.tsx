@@ -79,11 +79,20 @@ const deniedDeploy: ResourceActionInput[] = [
     precondition: null,
   },
 ];
+const allowedRestart: ResourceActionInput[] = [
+  { action: "restart", outcome: "allowed", reason: null, precondition: null },
+];
 let deployRows = allowedDeploy;
+let serverRows: ResourceActionInput[] = allowedRestart;
 vi.mock("@/features/capabilities/hooks/use-resource-actions", () => ({
   useDeployActions: () => ({
     status: "ready",
     snapshot: toResourceSnapshot(workspaceId, "web", deployRows),
+    refresh,
+  }),
+  useServerActions: () => ({
+    status: "ready",
+    snapshot: toResourceSnapshot(workspaceId, "web", serverRows),
     refresh,
   }),
 }));
@@ -145,11 +154,13 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
 beforeEach(() => {
   workspaceId = "tea-test";
   deployRows = allowedDeploy;
+  serverRows = allowedRestart;
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   refresh.mockReset().mockResolvedValue(undefined);
   apolloQuery.mockReset().mockResolvedValue({
     data: {
       deployActions: allowedDeploy,
+      serverActions: allowedRestart,
       viewerCapabilities: {
         ...mockCapabilities(),
         fresh: true,
@@ -276,6 +287,7 @@ describe("ManualDeployButton permission freshness", () => {
     apolloQuery.mockResolvedValue({
       data: {
         deployActions: allowedDeploy,
+        serverActions: allowedRestart,
         viewerCapabilities: {
           ...mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
           fresh: true,
@@ -315,6 +327,60 @@ describe("ManualDeployButton permission freshness", () => {
         disableAutoDeploy: true,
       }),
     );
+  });
+
+  // A service whose release never went live names no_running_instance on the
+  // restart row while deploys stay allowed: only Restart is held, with the
+  // row's reason, and choosing it opens nothing.
+  it("holds Restart service with the restart row's reason while deploys stay allowed", async () => {
+    serverRows = [
+      {
+        action: "restart",
+        outcome: "allowed",
+        reason: null,
+        precondition: "no_running_instance",
+      },
+    ];
+    const user = userEvent.setup();
+    render(<ManualDeployButton service={svc()} pending={false} />);
+    await user.click(screen.getByRole("button", { name: "Manual Deploy" }));
+    const item = screen.getByRole("menuitem", { name: "Restart service" });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    await user.hover(item);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "The service has no running instance yet",
+    );
+    await user.click(item);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(restart).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("menuitem", { name: "Deploy latest image" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  // The restart confirm rechecks the restart row, not the deploy decision: a
+  // fresh denial dispatches nothing.
+  it("dispatches no restart when the fresh restart decision is denied", async () => {
+    apolloQuery.mockResolvedValue({
+      data: {
+        deployActions: allowedDeploy,
+        serverActions: [
+          {
+            action: "restart",
+            outcome: "denied",
+            reason: "insufficient_permission",
+            precondition: null,
+          },
+        ],
+      },
+    });
+    const user = userEvent.setup();
+    render(<ManualDeployButton service={svc()} pending={false} />);
+    await user.click(screen.getByRole("button", { name: "Manual Deploy" }));
+    await user.click(screen.getByRole("menuitem", { name: "Restart service" }));
+    await user.click(screen.getByRole("button", { name: "Restart" }));
+    expect(restart).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   // A Viewer and a Billing member get no deploy: every entry is held with

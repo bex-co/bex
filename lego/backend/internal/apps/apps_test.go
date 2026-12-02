@@ -846,6 +846,12 @@ type recordingStore struct {
 	// DeployIDByGeneration's answer (w1/m661); a release absent from it has
 	// none.
 	releaseDeploys map[releaseKey]string
+	// liveDeploys seeds ListDeploys' answer, filtered by the requested
+	// statuses as the store filters; listErr fails the list. Empty (the
+	// default) means no deploy rows at all — the state the restart row
+	// must project as no_running_instance.
+	liveDeploys []store.Deploy
+	listErr     error
 }
 
 // releaseKey is one App's release generation.
@@ -955,6 +961,25 @@ func (r *recordingStore) DeployIDByGeneration(_ context.Context, appID string, g
 		return "", r.err
 	}
 	return r.releaseDeploys[releaseKey{appID, generation}], nil
+}
+
+// ListDeploys answers from liveDeploys, honoring the status filter as the
+// store does; listErr fails the list independently of err (a read failure,
+// not a refused write).
+func (r *recordingStore) ListDeploys(_ context.Context, _ string, filter store.DeployFilter) ([]store.Deploy, error) {
+	if r.listErr != nil {
+		return nil, r.listErr
+	}
+	if len(filter.Statuses) == 0 {
+		return r.liveDeploys, nil
+	}
+	var out []store.Deploy
+	for _, d := range r.liveDeploys {
+		if slices.Contains(filter.Statuses, d.Status) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
 }
 
 func (r *recordingStore) DeleteApp(_ context.Context, id string) error {
