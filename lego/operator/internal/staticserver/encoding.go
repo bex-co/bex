@@ -256,11 +256,26 @@ func weakenETag(hdr http.Header) {
 //     request with a Range gets the identity bytes in every coding, as does a
 //     client that sent no Accept-Encoding (noAcceptEncodingHeader).
 //
+// rangeRead reports whether the request names a Range Render's edge reads:
+// present and parsed (edgeRanges ok), whatever it selects. A satisfiable set
+// gets the identity bytes and an unsatisfiable one Render's 416, both under
+// the ranged framing; an ignored header (bad unit, space in a spec,
+// overlapping or unordered ranges, past the spec cap) must not change the
+// encoding — the edge answers it as the plain GET (w6/215).
+func rangeRead(r *http.Request, size int64) bool {
+	raw := r.Header.Get("Range")
+	if raw == "" {
+		return false
+	}
+	_, ok := edgeRanges(raw, size)
+	return ok
+}
+
 // ranged reports whether a Range addresses out.
 func (h *Handler) encodeBody(r *http.Request, hdr http.Header, site Site, servedPath string, obj Object, gzipOK bool) (out Object, ranged bool, release func()) {
 	class := encodingCandidate(hdr)
 	if class == uncompressed ||
-		class == edgeCompressed && (r.Header.Get("Range") != "" || r.Header.Get(noAcceptEncodingHeader) != "") {
+		class == edgeCompressed && (rangeRead(r, obj.size()) || r.Header.Get(noAcceptEncodingHeader) != "") {
 		return obj, true, func() {}
 	}
 	out, coding, release := h.negotiatedBody(r, site, servedPath, obj, gzipOK)
