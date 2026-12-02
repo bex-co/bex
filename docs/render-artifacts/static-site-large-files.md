@@ -49,7 +49,7 @@ Those six were edge `HIT`s: a first `HEAD` had already cached each file, and tha
 
 - **No per-file limit.** Every file was served whole, up to 64,074,101 bytes, where bex answered `413 object too large` above 32 MiB.
 - **An uncompressed type is one representation.** A large file has a strong ETag, `content-length`, `accept-ranges`, 206 ranges, 304 and a 416 past the end, the same as a small one.
-- **A compressible type is compressed whatever its size.** Render's origin compresses a 59 MB `.wasm` and a 15 MB JSON file with br as it does a small one. Their identity bodies follow the small files' rule (w8/361, w8/362): a weak ETag, no ranges, and a strong ETag on the 304. bex sends identity above 8 MiB (`maxBrotliBytes`), which is filed as [w6/210](../../.pm/w6/210.md).
+- **A compressible type is compressed whatever its size.** Render's origin compresses a 59 MB `.wasm` and a 15 MB JSON file with br as it does a small one. Their identity bodies follow the small files' rule (w8/361, w8/362): a weak ETag, no ranges, and a strong ETag on the 304. bex sends identity above 8 MiB (`maxBrotliBytes`), which is filed as [w6/210](../../.pm/w6/done/210.md), promoted to [w6/m744](../../.pm/w6/m744/README.md).
 - **Render's ETag is the object store's.** Files of 5 MiB or less carry a plain MD5. Larger ones carry `<md5>-N` with N = ceil(size / 5,242,880): a 5,755,788-byte file got `-2` and `6.mp4` got `-13`. That is an S3 multipart tag with 5 MiB parts, passed through.
 
 ## Incidental observations
