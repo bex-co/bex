@@ -1077,8 +1077,21 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.secretFilesDescription": {
     message:
-      "개인 키나 .env 파일처럼 비밀 내용을 담은 파일을 저장합니다. 다음 배포 후 서비스는 각 파일을 /etc/secrets/<파일 이름>에서 읽습니다.",
-    description: "Environment tab secret-files section description",
+      "비밀 데이터가 담긴 일반 텍스트 파일(예: .env 파일이나 개인 키)을 저장합니다. 빌드 중과 런타임에 앱의 루트 디렉터리나 /etc/secrets/<파일 이름>에서 읽을 수 있습니다.",
+    description:
+      "Environment tab secret-files section description: Render's Secret Files card for a service that has its files during builds and at runtime (w4/m738)",
+  },
+  "services.secretFilesDescriptionBuild": {
+    message:
+      "비밀 데이터가 담긴 일반 텍스트 파일(예: .env 파일이나 개인 키)을 저장합니다. 빌드 중에 앱의 루트 디렉터리나 /etc/secrets/<파일 이름>에서 읽을 수 있습니다.",
+    description:
+      "Secret Files description for a static site or a build source, which have their files during builds only, as Render's card says (w4/m738)",
+  },
+  "services.secretFilesDescriptionRuntime": {
+    message:
+      "비밀 데이터가 담긴 일반 텍스트 파일(예: .env 파일이나 개인 키)을 저장합니다. 런타임에 앱의 루트 디렉터리나 /etc/secrets/<파일 이름>에서 읽을 수 있습니다.",
+    description:
+      "Secret Files description for an image service or a service a build source builds, which have their files at runtime only, as Render's card says (w4/m738)",
   },
   "services.secretFileColName": {
     message: "파일 이름",
@@ -4626,10 +4639,6 @@ const koServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesTitle": {
     message: "시크릿 파일",
     description: "Section heading for secret files in the create wizard",
-  },
-  "services.createFieldSecretFilesHint": {
-    message: "첫 배포부터 /etc/secrets 아래에 읽기 전용으로 마운트됩니다.",
-    description: "Hint for create-time secret files",
   },
   "services.createFieldSecretFilesAdd": {
     message: "시크릿 파일 추가",

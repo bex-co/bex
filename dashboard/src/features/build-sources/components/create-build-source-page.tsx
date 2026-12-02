@@ -662,6 +662,7 @@ export function CreateBuildSourcePage({
                 <CreateSecretFileEditor
                   rows={form.secretFiles}
                   onChange={(secretFiles) => patch({ secretFiles })}
+                  access="build-time-only"
                 />
 
                 <CreateField

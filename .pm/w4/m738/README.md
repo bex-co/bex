@@ -1,19 +1,19 @@
 # w4 · m738 — During a native or static-site build, secret files are in the app's root directory, as Render's are
 
-**Worker:** worker4 **Goal:** a build command finds each secret file in the service's root directory as well as at `/etc/secrets/<name>`, so a repository that builds on Render with a secret `.npmrc` or `.env` builds on bex unchanged. **Status:** todo
+**Worker:** worker4 **Goal:** a build command finds each secret file in the service's root directory as well as at `/etc/secrets/<name>`, so a repository that builds on Render with a secret `.npmrc` or `.env` builds on bex unchanged. **Status:** todo (t001–t004 and t006–t008 done; t005's live check waits for production to carry the build change)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record Render's Secret Files card for each kind of service | 30m | — |
-| [t002](t002.md) | A native build's command finds each secret file in the service root | 1h30m | t001 |
-| [t003](t003.md) | A static-site build does the same, and the published site never carries the files | 1h | t002 |
-| [t004](t004.md) | The Secret Files card says what Render's says for each kind of service | 45m | t001 |
+| [t001](done/t001.md) | Record Render's Secret Files card for each kind of service — **DONE** | 30m | — |
+| [t002](done/t002.md) | A native build's command finds each secret file in the service root — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | A static-site build does the same, and the published site never carries the files — **DONE** | 1h | t002 |
+| [t004](done/t004.md) | The Secret Files card says what Render's says for each kind of service — **DONE** | 45m | t001 |
 | [t005](t005.md) | Live: a secret `.npmrc` and a secret `.env` work at build time in `bex-canary`; amend ADR013 and ADR018 | 45m | t002, t003, t004 |
-| [t006](t006.md) | Render parity | 25m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006, t007 |
+| [t006](done/t006.md) | Render parity — **DONE** | 25m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006, t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
 Total: **9 tasks, about 5h50m**.

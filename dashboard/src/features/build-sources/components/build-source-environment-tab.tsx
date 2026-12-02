@@ -38,6 +38,7 @@ import { useEnvVarKeys } from "@/features/services/hooks/use-env-vars";
 import { useEnvironmentDraftSave } from "@/features/services/hooks/use-environment-draft-save";
 import { useSecretFileNames } from "@/features/services/hooks/use-secret-files";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
+import { SECRET_FILES_DESCRIPTION } from "@/features/services/lib/service-type";
 import { useBuildSourceDetailContext } from "@/features/build-sources/components/build-source-detail-context";
 import {
   useRevealBuildSourceEnvVar,
@@ -114,7 +115,10 @@ function GitBuildSourceEnvironment({
         saveOnly
         copy={{
           envDescription: t("buildSources.envVarsDescription"),
-          secretFilesDescription: t("buildSources.secretFilesDescription"),
+          // Render's card for a build source: "during builds" (w4/m738).
+          secretFilesDescription: t(
+            SECRET_FILES_DESCRIPTION["build-time-only"],
+          ),
           saveOnlyLabel: t("buildSources.settingsSaveButton"),
           ...(dockerBuild
             ? {

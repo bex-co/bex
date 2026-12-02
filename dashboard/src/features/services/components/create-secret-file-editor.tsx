@@ -13,14 +13,24 @@ import {
 import { submittableSecretFiles } from "@/features/services/lib/create-service-input";
 import { removeRow, updateRow } from "@/features/services/lib/row-editor";
 import type { SecretFileEntry } from "@/features/services/hooks/use-create-service";
+import {
+  SECRET_FILES_DESCRIPTION,
+  type SecretFilesAccess,
+} from "@/features/services/lib/service-type";
 
 /** Create-time files mounted read-only at /etc/secrets from first boot. */
 export function CreateSecretFileEditor({
   rows,
   onChange,
+  access,
 }: {
   rows: SecretFileEntry[];
   onChange: (rows: SecretFileEntry[]) => void;
+  /**
+   * When what is being created has its files, as Render's create form tells
+   * it under Secret Files (w4/m738).
+   */
+  access: SecretFilesAccess;
 }) {
   const { t } = useTranslations();
   const baseId = useId();
@@ -42,7 +52,7 @@ export function CreateSecretFileEditor({
   return (
     <CreateField
       label={t("services.createFieldSecretFilesTitle")}
-      description={t("services.createFieldSecretFilesHint")}
+      description={t(SECRET_FILES_DESCRIPTION[access])}
     >
       {rows.map((row, i) => {
         const syntaxInvalid =

@@ -623,10 +623,6 @@ const jaBuildSources: Record<string, TranslationEntry> = {
     message: "このビルドソースのビルド時に利用されます。変更は次回のビルドから反映されます。",
     description: "Environment Variables card description on Build-time Environment tab",
   },
-  "buildSources.secretFilesDescription": {
-    message: "このビルドソースのビルド時にマウントされます。変更は次回のビルドから反映されます。",
-    description: "Secret Files card description on Build-time Environment tab",
-  },
   "buildSources.envGroupsPanelDescription": {
     message: "ビルド時に連携するワークスペースレベルの環境グループです。変更はデプロイを行わずに次回ビルドから適用されます。",
     description: "Environment Groups card description on Build-time Environment tab",

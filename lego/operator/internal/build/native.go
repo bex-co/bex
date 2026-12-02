@@ -475,7 +475,9 @@ func nativeReleaseRevision(o Options) string {
 // value. required=true makes a missing transport fail the build instead of
 // silently running without the file. A file over BuildKit's 500 KiB secret
 // limit rides in parts and is reassembled on a RUN-only tmpfs instead
-// (nativeFileMounts, w4/699).
+// (nativeFileMounts, w4/699). The loader also links each file into the
+// working directory before anything else reads the tree (nativeBuildFileLinks,
+// w4/m738), so the command finds it in the app's root as on Render.
 // The env-decoding loop lives in its own file, written by a COPY heredoc just
 // before the RUN, so BuildKit's step line and its "process … did not complete"
 // error name only the tenant's command behind one short source line (w8/052)
@@ -513,7 +515,7 @@ func nativeDockerfile(o Options) string {
 	// decoded variable cannot overwrite: a decoded PATH is exported mid-loop
 	// and must reach the command exactly, not stop the next decode (w8/m61).
 	depsMount, depsSeed, depsSave := nativeDepsRecipe(o.depsCache())
-	loader := fmt.Sprintf(": bex-native-env-rev=%s\n: bex-native-release=%s\n", nativeEnvRevision(o), nativeReleaseRevision(o)) + nativeOneStream + depsSeed + assembleFiles + `decoder="$(command -v base64)" || exit 1
+	loader := fmt.Sprintf(": bex-native-env-rev=%s\n: bex-native-release=%s\n", nativeEnvRevision(o), nativeReleaseRevision(o)) + nativeOneStream + depsSeed + assembleFiles + nativeBuildFileLinks(o) + `decoder="$(command -v base64)" || exit 1
 eval "bex_decode() { '$decoder' -d; }"
 while IFS= read -r record; do
   [ -n "$record" ] || continue
@@ -537,7 +539,7 @@ FROM %s
 	if o.StaticSite {
 		// No PORT/CMD: the image only carries the built site for the publish
 		// Job's extract initContainer (ADR029) and never runs as a workload.
-		return base
+		return base + nativeSecretFileUnlinks(o)
 	}
 	base += nativeSecretFileLinks(o)
 	// nativeEntrypoint replaces the toolchain image's ENTRYPOINT (w8/m61).
@@ -554,14 +556,16 @@ FROM %s
 // service root is the image's WORKDIR, the root directory, whether the image
 // holds the whole repository or the root directory alone (nativeSourceCopy).
 //
-// Each file is a link to its /etc/secrets path, made after the build command.
-// The image therefore carries names only, never a secret's bytes, and the
-// build command cannot copy them into its output; the link resolves in every
-// workload that runs this image with the files mounted (the service, its cron
-// runs and its pre-deploy command). A repository file of the same name gives
-// way to the secret file; a directory of that name is left alone, and the file
-// is then at /etc/secrets only. Names are in the Secret-key charset
-// (validNativeFileName), so they need no quoting. No files, no step.
+// Each file is a link to its /etc/secrets path, so the image carries names
+// only, never a secret's bytes; the link resolves in every workload that runs
+// this image with the files mounted (the service, its cron runs and its
+// pre-deploy command). The build command already had the same links
+// (nativeBuildFileLinks); this step puts back any the command removed, as a
+// build that deletes its .npmrc after installing does. A repository file of
+// the same name gives way to the secret file; a directory of that name is left
+// alone, and the file is then at /etc/secrets only. Names are in the
+// Secret-key charset (validNativeFileName), so they need no quoting. No files,
+// no step.
 //
 // A deploy that reruns this image with other files (a group linked or
 // unlinked, a file added to a linked group: w8/348) mounts names the image has
@@ -575,8 +579,47 @@ func nativeSecretFileLinks(o Options) string {
 		return ""
 	}
 	// set -e: a link that cannot be made fails the build, whichever name it is.
-	return fmt.Sprintf("RUN set -e; for name in %s; do [ -d \"./$name\" ] && [ ! -L \"./$name\" ] || ln -sfn \"%s/$name\" \"./$name\"; done\n",
-		strings.Join(o.NativeFiles, " "), nativeSecretFilesDir)
+	return "RUN set -e; " + nativeRootFileLoop(o, nativeRootFileLink) + "\n"
+}
+
+// nativeBuildFileLinks is the env loader's line that links each secret file
+// into the build's working directory, the root directory, before the install
+// step and the build command run: Render's Secret Files card has them "during
+// builds and at runtime from your app's root, or from /etc/secrets/<filename>"
+// (docs/render-artifacts/docker-build-env.md, w4/m738), so an `npm install`
+// reading a secret .npmrc or a Vite build reading a secret .env works
+// unchanged. The rules are the runtime step's (a repository file gives way, a
+// repository directory is left alone), and so is the link: it carries the
+// name only, so no byte reaches a layer, and the link stays for the runtime
+// step to keep. A link is read-only like its target. It runs before the
+// environment is exported, so a tenant PATH cannot hide ln. No files, no line.
+func nativeBuildFileLinks(o Options) string {
+	if len(o.NativeFiles) == 0 {
+		return ""
+	}
+	return nativeRootFileLoop(o, nativeRootFileLink+" || exit 1") + "\n"
+}
+
+// nativeSecretFileUnlinks is a static site's step after its build that takes
+// each secret file's name out of the root directory again, whatever the build
+// left there: the link, or a copy the command made through it. The image is
+// only the publish Job's extract source, so a site published from its root
+// directory never serves a secret file (w4/m738). A directory of that name is
+// left alone, as at link time. No files, no step.
+func nativeSecretFileUnlinks(o Options) string {
+	if len(o.NativeFiles) == 0 {
+		return ""
+	}
+	return "RUN set -e; " + nativeRootFileLoop(o, `rm -f "./$name"`) + "\n"
+}
+
+// nativeRootFileLink links one secret file, $name, from the working directory.
+const nativeRootFileLink = `ln -sfn "` + nativeSecretFilesDir + `/$name" "./$name"`
+
+// nativeRootFileLoop runs action for each of o's secret files in the working
+// directory, except a name a real directory holds there (w8/m154).
+func nativeRootFileLoop(o Options, action string) string {
+	return `for name in ` + strings.Join(o.NativeFiles, " ") + `; do [ -d "./$name" ] && [ ! -L "./$name" ] || ` + action + `; done`
 }
 
 // nativeXDGCacheHome is Render's build cache directory, $XDG_CACHE_HOME on

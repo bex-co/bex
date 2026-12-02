@@ -615,10 +615,6 @@ const zhBuildSources: Record<string, TranslationEntry> = {
     message: "在此构建源执行构建时可用，更改将在下次构建时生效。",
     description: "Environment Variables card description on Build-time Environment tab",
   },
-  "buildSources.secretFilesDescription": {
-    message: "在此构建源执行构建时挂载，更改将在下次构建时生效。",
-    description: "Secret Files card description on Build-time Environment tab",
-  },
   "buildSources.envGroupsPanelDescription": {
     message: "关联到构建时的工作区级环境组。更改将在下次构建时生效，不会触发部署。",
     description: "Environment Groups card description on Build-time Environment tab",

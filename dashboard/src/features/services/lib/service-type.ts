@@ -84,6 +84,35 @@ export function isStaticSiteType(type: string): boolean {
   return type === "static_site";
 }
 
+/**
+ * When a service's secret files are there, as Render's Secret Files card tells
+ * it (its `kind`, docs/render-artifacts/docker-build-env.md, w4/m738): only
+ * during builds for a static site or a build source, only at runtime for an
+ * image service or one a build source builds, and both for every other
+ * service.
+ */
+export type SecretFilesAccess = "default" | "build-time-only" | "run-time-only";
+
+/** The card's kind for a service read. */
+export function secretFilesAccess(s: {
+  type: string;
+  runtime?: string | null;
+  buildSourceId?: string | null;
+}): SecretFilesAccess {
+  if (s.runtime === "image" || s.buildSourceId) return "run-time-only";
+  return isStaticSiteType(s.type) ? "build-time-only" : "default";
+}
+
+/** The Secret Files card's description for each kind, in Render's words. */
+export const SECRET_FILES_DESCRIPTION: Record<
+  SecretFilesAccess,
+  keyof typeof en
+> = {
+  default: "services.secretFilesDescription",
+  "build-time-only": "services.secretFilesDescriptionBuild",
+  "run-time-only": "services.secretFilesDescriptionRuntime",
+};
+
 /** Raw-type form for callers that have not built a ServiceView. */
 export function isWebServiceType(type: string): boolean {
   return type === "web_service";

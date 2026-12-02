@@ -649,10 +649,6 @@ const deBuildSources: Record<string, TranslationEntry> = {
     message: "Während der Builds dieser Build-Quelle verfügbar. Änderungen gelten ab dem nächsten Build.",
     description: "Environment Variables card description on Build-time Environment tab",
   },
-  "buildSources.secretFilesDescription": {
-    message: "Während der Builds dieser Build-Quelle eingebunden. Änderungen gelten ab dem nächsten Build.",
-    description: "Secret Files card description on Build-time Environment tab",
-  },
   "buildSources.envGroupsPanelDescription": {
     message: "Workspace-weite Umgebungsgruppen für die Build-Zeit. Änderungen gelten ab dem nächsten Build ohne Deploy.",
     description: "Environment Groups card description on Build-time Environment tab",

@@ -665,10 +665,6 @@ const ptBuildSources: Record<string, TranslationEntry> = {
     message: "Disponíveis durante os builds desta fonte. As alterações entram em vigor no próximo build.",
     description: "Environment Variables card description on Build-time Environment tab",
   },
-  "buildSources.secretFilesDescription": {
-    message: "Montados durante os builds desta fonte. As alterações entram em vigor no próximo build.",
-    description: "Secret Files card description on Build-time Environment tab",
-  },
   "buildSources.envGroupsPanelDescription": {
     message: "Grupos de ambiente do espaço de trabalho vinculados ao build. As alterações se aplicam no próximo build sem implantar.",
     description: "Environment Groups card description on Build-time Environment tab",

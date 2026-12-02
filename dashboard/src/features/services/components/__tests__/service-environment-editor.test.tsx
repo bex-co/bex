@@ -75,11 +75,17 @@ vi.mock("@/features/services/hooks/use-trigger-deploy", () => ({
 }));
 
 import { ServiceEnvironmentEditor } from "../service-environment-editor";
+import type { SecretFilesAccess } from "@/features/services/lib/service-type";
 
 function renderEditor({
   suspended = false,
   dockerBuild = false,
-}: { suspended?: boolean; dockerBuild?: boolean } = {}) {
+  secretFilesAccess,
+}: {
+  suspended?: boolean;
+  dockerBuild?: boolean;
+  secretFilesAccess?: SecretFilesAccess;
+} = {}) {
   const root = createRootRoute();
   const route = createRoute({
     getParentRoute: () => root,
@@ -89,6 +95,7 @@ function renderEditor({
         serviceId="web"
         suspended={suspended}
         dockerBuild={dockerBuild}
+        secretFilesAccess={secretFilesAccess}
       />
     ),
   });
@@ -1104,6 +1111,27 @@ describe("ServiceEnvironmentEditor secret file dialog for a Docker build (w8/253
       "This file is mounted read-only at /etc/secrets after the next deploy.",
     );
     expect(dialog).not.toHaveTextContent("build context");
+  });
+});
+
+// Render's Secret Files card tells where the files are, by kind of service
+// (index-cUtRrPdm.js, read 2026-12-01): bex's card said only /etc/secrets,
+// after the next deploy (w4/m738).
+describe("ServiceEnvironmentEditor Secret Files card copy (w4/m738)", () => {
+  const lead =
+    "Store plaintext files containing secret data (such as a .env file or a private key).";
+  const where = "from your app's root, or from /etc/secrets/<filename>.";
+  it.each([
+    [undefined, "during builds and at runtime"],
+    ["default", "during builds and at runtime"],
+    ["build-time-only", "during builds"],
+    ["run-time-only", "at runtime"],
+  ] as const)("%s says Access %s", async (access, when) => {
+    renderEditor({ secretFilesAccess: access });
+    const card = (
+      await screen.findByRole("heading", { name: "Secret Files" })
+    ).closest("[data-slot=card]") as HTMLElement;
+    expect(card).toHaveTextContent(`${lead} Access ${when} ${where}`);
   });
 });
 

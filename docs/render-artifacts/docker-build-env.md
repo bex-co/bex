@@ -32,3 +32,26 @@ The env-vars page lists three save choices:
 - **Save only:** no deploy until the next one.
 
 bex's environment editor offers the same three choices (`dashboard/src/features/services/locales/en.ts`, `services.environmentSave*`). A rebuild is a fresh artifact: deploy verbs bump `spec.restartedAt`, which is part of every builder's artifact identity (`lego/operator/internal/controller/release_identity.go`). So a Dockerfile build sees the values saved when it was started, exactly as on Render. No new identity input is needed.
+
+## Where secret files are, by kind of service (the Secret Files card)
+
+Captured 2026-12-01 for `w4/m738` from Render's dashboard bundle. No live Render build was run.
+
+| Source | Fetched | What it settles |
+| --- | --- | --- |
+| `https://dashboard.render.com/assets/index-cUtRrPdm.js` (the bundle `dashboard.render.com` loads) | 2026-12-01 | Which kind of card each service gets, on its Environment page and in the create form |
+| `…/assets/evcommon-BwBiWP9Y.js` (imported by it) | 2026-12-01 | The card's text for each kind |
+| `…/assets/envs-BxsWq9h_.js` (imported by it) | 2026-12-01 | The runtime ids the kind is chosen by (`image`, `static`) |
+| [render.com/docs/configure-environment-variables](https://render.com/docs/configure-environment-variables) § Secret files | 2026-12-01 | What the docs say about the root directory |
+
+The card has two lines. The first is the same for every kind: "Store plaintext files containing secret data (such as a `.env` file or a private key)." The second is "Access _when_ from your app’s root, or from `/etc/secrets/<filename>`.", where _when_ depends on the card's `kind`:
+
+| `kind` | _when_ | Environment page | Create form (Advanced) |
+| --- | --- | --- | --- |
+| `default` | "during builds and at runtime" | every other service | every other service |
+| `build-time-only` | "during builds" | a static site (`env.id === "static"`), and a build source (`__typename === "ArtifactSource"`) | a static site |
+| `run-time-only` | "at runtime" | an image service (`env.id === "image"`) | an image service (`isExternalImage`), and a service a build source builds (`isBuildSourceBacked`) |
+
+- **The docs say less than the card.** The docs page still says only "At runtime, the secret file is available at `/etc/secrets/<filename>`. For non-Docker services, the file is _also_ available in your service's root directory." The card is what a user reads while saving a file, and for a native service and a static site it also promises the files in the app's root during the build. bex follows the card.
+- **"Your app's root" is the build's working directory.** The card does not say whether that is the repository root or the service's Root Directory. Render "runs commands and interacts with files relative to your service's root directory" ([monorepo-support](https://render.com/docs/monorepo-support)), and the runtime copy is "in your service's root directory". _Recommendation, not observed:_ the build-time copy is in the same directory, the Root Directory under `/opt/render/project/src` (or that directory itself when none is set), which is also where bex links the runtime copy (w8/m154). The milestone implements that.
+- **Docker and image services.** For a Docker service the card's `default` text holds for the build: the files are build secrets and are copied into the root of the build context (above). At runtime the docs give a Docker or image service `/etc/secrets` only, so the card's "from your app’s root" is looser than the docs there. The filing of w4/m738 also cites staff answers on community.render.com (`/t/898`, `/t/20531`); that forum's host did not resolve from this checkout on 2026-12-01, so they are not quoted here.

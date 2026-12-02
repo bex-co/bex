@@ -118,6 +118,10 @@ import { EnvImportDialog } from "./env-import-dialog";
 import { SecretFileContentDialog } from "./secret-file-content-dialog";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
 import {
+  SECRET_FILES_DESCRIPTION,
+  type SecretFilesAccess,
+} from "@/features/services/lib/service-type";
+import {
   adminOnlyErrorMessage,
   isAdminOnlyRefusal,
 } from "@/features/capabilities/lib/admin-only";
@@ -158,6 +162,7 @@ export function ServiceEnvironmentEditor({
   serviceId,
   suspended = false,
   dockerBuild = false,
+  secretFilesAccess = "default",
 }: {
   serviceId: string;
   /** From the page's cached service read, so no second deploy-actions query. */
@@ -169,6 +174,11 @@ export function ServiceEnvironmentEditor({
    * names .dockerignore (w8/253).
    */
   dockerBuild?: boolean;
+  /**
+   * When the service has its secret files (secretFilesAccess): the Secret
+   * Files card says so in Render's words (w4/m738).
+   */
+  secretFilesAccess?: SecretFilesAccess;
 }) {
   const env = useEnvVarKeys(serviceId);
   const files = useSecretFileNames(serviceId);
@@ -192,15 +202,16 @@ export function ServiceEnvironmentEditor({
       // The tab's name is the layout's h2; its cards sit under it.
       headingLevel="h3"
       resourceId={serviceId}
-      copy={
-        dockerBuild
+      copy={{
+        secretFilesDescription: t(SECRET_FILES_DESCRIPTION[secretFilesAccess]),
+        ...(dockerBuild
           ? {
               secretFileDialogDescription: t(
                 "services.secretFileContentDialogDescriptionDocker",
               ),
             }
-          : undefined
-      }
+          : {}),
+      }}
       // A suspended service deploys nothing: the deploying save modes wait for
       // Resume, as Manual Deploy does (w4/m234).
       deployBlockedReason={

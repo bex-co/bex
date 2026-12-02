@@ -1078,8 +1078,21 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.secretFilesDescription": {
     message:
-      "Store files with secret contents, such as a private key or a .env file. After the next deploy, your service reads each one at /etc/secrets/<filename>.",
-    description: "Environment tab secret-files section description",
+      "Store plaintext files containing secret data (such as a .env file or a private key). Access during builds and at runtime from your app's root, or from /etc/secrets/<filename>.",
+    description:
+      "Environment tab secret-files section description: Render's Secret Files card for a service that has its files during builds and at runtime (w4/m738)",
+  },
+  "services.secretFilesDescriptionBuild": {
+    message:
+      "Store plaintext files containing secret data (such as a .env file or a private key). Access during builds from your app's root, or from /etc/secrets/<filename>.",
+    description:
+      "Secret Files description for a static site or a build source, which have their files during builds only, as Render's card says (w4/m738)",
+  },
+  "services.secretFilesDescriptionRuntime": {
+    message:
+      "Store plaintext files containing secret data (such as a .env file or a private key). Access at runtime from your app's root, or from /etc/secrets/<filename>.",
+    description:
+      "Secret Files description for an image service or a service a build source builds, which have their files at runtime only, as Render's card says (w4/m738)",
   },
   "services.secretFileColName": {
     message: "File name",
@@ -4623,10 +4636,6 @@ const enServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesTitle": {
     message: "Secret Files",
     description: "Section heading for secret files in the create wizard",
-  },
-  "services.createFieldSecretFilesHint": {
-    message: "Mounted read-only under /etc/secrets from the first deploy.",
-    description: "Hint for create-time secret files",
   },
   "services.createFieldSecretFilesAdd": {
     message: "Add Secret File",

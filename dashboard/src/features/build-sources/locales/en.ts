@@ -640,10 +640,6 @@ const enBuildSources: Record<string, TranslationEntry> = {
     message: "Available during builds of this build source. Changes take effect on the next build.",
     description: "Environment Variables card description on Build-time Environment tab",
   },
-  "buildSources.secretFilesDescription": {
-    message: "Mounted during builds of this build source. Changes take effect on the next build.",
-    description: "Secret Files card description on Build-time Environment tab",
-  },
   "buildSources.envGroupsPanelDescription": {
     message: "Workspace-level environment groups linked into build time. Changes apply on the next build without deploying.",
     description: "Environment Groups card description on Build-time Environment tab",

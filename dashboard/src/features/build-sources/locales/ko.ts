@@ -621,10 +621,6 @@ const koBuildSources: Record<string, TranslationEntry> = {
     message: "이 빌드 소스의 빌드 중에 사용할 수 있습니다. 변경 사항은 다음 빌드에 적용됩니다.",
     description: "Environment Variables card description on Build-time Environment tab",
   },
-  "buildSources.secretFilesDescription": {
-    message: "이 빌드 소스의 빌드 중에 마운트됩니다. 변경 사항은 다음 빌드에 적용됩니다.",
-    description: "Secret Files card description on Build-time Environment tab",
-  },
   "buildSources.envGroupsPanelDescription": {
     message: "빌드 시점에 연결되는 워크스페이스 수준 환경 그룹입니다. 변경 사항은 배포 없이 다음 빌드에 적용됩니다.",
     description: "Environment Groups card description on Build-time Environment tab",

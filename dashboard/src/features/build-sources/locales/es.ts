@@ -666,10 +666,6 @@ const esBuildSources: Record<string, TranslationEntry> = {
     message: "Disponibles durante las compilaciones de esta fuente. Los cambios surten efecto en la próxima compilación.",
     description: "Environment Variables card description on Build-time Environment tab",
   },
-  "buildSources.secretFilesDescription": {
-    message: "Se montan durante las compilaciones de esta fuente. Los cambios surten efecto en la próxima compilación.",
-    description: "Secret Files card description on Build-time Environment tab",
-  },
   "buildSources.envGroupsPanelDescription": {
     message: "Grupos de entorno a nivel de espacio de trabajo vinculados a la compilación. Los cambios se aplican en la siguiente compilación sin desplegar.",
     description: "Environment Groups card description on Build-time Environment tab",

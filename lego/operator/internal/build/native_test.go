@@ -392,8 +392,12 @@ func runNativeBuildShell(t *testing.T, o Options, bundle string) ([]byte, error)
 	return nativeBuildShell(t, o, bundle).CombinedOutput()
 }
 
-// nativeBuildShell is runNativeBuildShell's command, not yet run.
-func nativeBuildShell(t *testing.T, o Options, bundle string) *exec.Cmd {
+// nativeBuildShell is runNativeBuildShell's command, not yet run. It runs in
+// an empty directory of its own, the stand-in for the image's working
+// directory, where the loader links the build's secret files. Each old, new
+// pair in replace is rewritten in the loader, as /etc/secrets to the
+// directory a test holds the files in.
+func nativeBuildShell(t *testing.T, o Options, bundle string, replace ...string) *exec.Cmd {
 	t.Helper()
 	loader := filepath.Join(t.TempDir(), "load-env")
 	var heredoc []string
@@ -404,7 +408,7 @@ func nativeBuildShell(t *testing.T, o Options, bundle string) *exec.Cmd {
 			inHeredoc = true
 		case inHeredoc && line == nativeEnvLoaderEOF:
 			inHeredoc = false
-			script := strings.ReplaceAll(strings.Join(heredoc, "\n")+"\n", nativeEnvSecretPath, bundle)
+			script := strings.NewReplacer(append([]string{nativeEnvSecretPath, bundle}, replace...)...).Replace(strings.Join(heredoc, "\n") + "\n")
 			if err := os.WriteFile(loader, []byte(script), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -419,7 +423,9 @@ func nativeBuildShell(t *testing.T, o Options, bundle string) *exec.Cmd {
 				t.Fatal(err)
 			}
 			args[2] = strings.Replace(args[2], nativeEnvLoaderPath, loader, 1)
-			return exec.Command(args[0], args[1:]...)
+			cmd := exec.Command(args[0], args[1:]...)
+			cmd.Dir = t.TempDir()
+			return cmd
 		}
 	}
 	t.Fatal("missing native RUN")
@@ -619,7 +625,8 @@ func TestNativeSecretFilesPinnedBuildKit(t *testing.T) {
 		}
 		o := nativeOptions()
 		o.StaticSite, o.Runtime, o.StartCommand, o.BuildEnv = true, "", "", nil
-		o.BuildCommand = "cp /etc/secrets/qa-r59.txt index.html && cp /etc/secrets/empty.txt empty.out"
+		// One file read from the root directory (w4/m738), one from /etc/secrets.
+		o.BuildCommand = "cp qa-r59.txt index.html && cp /etc/secrets/empty.txt empty.out"
 		o.NativeEnvRevision = revision
 		o.NativeFilesSecrets, o.NativeFiles = []string{"bld-web-native-files"}, []string{"empty.txt", "qa-r59.txt"}
 		if err := validateNativeOptions(o); err != nil {
@@ -641,9 +648,27 @@ func TestNativeSecretFilesPinnedBuildKit(t *testing.T) {
 		if strings.Contains(string(out), marker) {
 			t.Fatalf("build log carries the file contents:\n%s", out)
 		}
-		config, layer := lastOCILayer(t, filepath.Join(dir, "out", "image.tar"))
+		config, layers := ociLayers(t, filepath.Join(dir, "out", "image.tar"))
 		if strings.Contains(string(config), marker) {
 			t.Fatalf("image config carries the file contents: %s", config)
+		}
+		// The command's RUN, then the step that takes the files' names out of
+		// the site's root directory again.
+		layer, unlinked := layers[len(layers)-2], layers[len(layers)-1]
+		for _, name := range o.NativeFiles {
+			if content, ok := layer["opt/render/project/src/"+name]; !ok || len(content) != 0 {
+				t.Fatalf("the RUN layer's %s = %q present=%v, want the link (a name, no bytes)", name, content, ok)
+			}
+			if _, ok := unlinked["opt/render/project/src/.wh."+name]; !ok {
+				t.Fatalf("the image still has %s in its root: last layer %v", name, slices.Sorted(maps.Keys(unlinked)))
+			}
+		}
+		for i, l := range layers {
+			for name, content := range l {
+				if name != "opt/render/project/src/index.html" && bytes.Contains(content, []byte(marker)) {
+					t.Fatalf("layer %d carries the file contents at %s", i, name)
+				}
+			}
 		}
 		for name := range layer {
 			if strings.HasPrefix(name, "etc/secrets/") || strings.HasPrefix(name, "run/secrets/") {
@@ -674,6 +699,15 @@ func TestNativeSecretFilesPinnedBuildKit(t *testing.T) {
 // lastOCILayer reads an OCI image archive and returns its config blob and the
 // entries (path → regular-file bytes) of its final layer — the native RUN's.
 func lastOCILayer(t *testing.T, archive string) ([]byte, map[string][]byte) {
+	t.Helper()
+	config, layers := ociLayers(t, archive)
+	return config, layers[len(layers)-1]
+}
+
+// ociLayers reads an OCI image archive and returns its config blob and every
+// layer's entries in order (path → regular-file bytes; a link or a whiteout
+// has none).
+func ociLayers(t *testing.T, archive string) ([]byte, []map[string][]byte) {
 	t.Helper()
 	f, err := os.Open(archive)
 	if err != nil {
@@ -718,25 +752,28 @@ func lastOCILayer(t *testing.T, archive string) ([]byte, map[string][]byte) {
 	if err := json.Unmarshal(blob(index.Manifests[0]), &manifest); err != nil || len(manifest.Layers) == 0 {
 		t.Fatalf("manifest: %v", err)
 	}
-	gz, err := gzip.NewReader(bytes.NewReader(blob(manifest.Layers[len(manifest.Layers)-1])))
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries := map[string][]byte{}
-	lr := tar.NewReader(gz)
-	for {
-		hdr, err := lr.Next()
-		if err == io.EOF {
-			break
-		}
+	layers := make([]map[string][]byte, len(manifest.Layers))
+	for i, d := range manifest.Layers {
+		gz, err := gzip.NewReader(bytes.NewReader(blob(d)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if entries[strings.TrimPrefix(hdr.Name, "./")], err = io.ReadAll(lr); err != nil {
-			t.Fatal(err)
+		layers[i] = map[string][]byte{}
+		lr := tar.NewReader(gz)
+		for {
+			hdr, err := lr.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if layers[i][strings.TrimPrefix(hdr.Name, "./")], err = io.ReadAll(lr); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	return blob(manifest.Config), entries
+	return blob(manifest.Config), layers
 }
 
 func TestNativeEnvironmentRejectsInvalidBase64(t *testing.T) {
@@ -1374,8 +1411,20 @@ func TestBuildOnlyNativeBuildNeedsNoStartCommand(t *testing.T) {
 // nativeLinkStep returns the generated Dockerfile's secret-file link step, or
 // "" when there is none.
 func nativeLinkStep(dockerfile string) string {
+	return nativeRootFileStep(dockerfile, "ln -sfn ")
+}
+
+// nativeUnlinkStep returns a static site's step that takes the secret files'
+// names out of its root directory, or "" when there is none.
+func nativeUnlinkStep(dockerfile string) string {
+	return nativeRootFileStep(dockerfile, "rm -f ")
+}
+
+// nativeRootFileStep is the Dockerfile's step over the secret files in the
+// working directory whose action holds verb.
+func nativeRootFileStep(dockerfile, verb string) string {
 	for line := range strings.SplitSeq(dockerfile, "\n") {
-		if strings.HasPrefix(line, "RUN set -e; for name in ") {
+		if strings.HasPrefix(line, "RUN set -e; for name in ") && strings.Contains(line, verb) {
 			return line
 		}
 	}
@@ -1385,8 +1434,10 @@ func nativeLinkStep(dockerfile string) string {
 // w8/m154: Render has a native service's secret files in the service root as
 // well as /etc/secrets ("For non-Docker services, the file is also available
 // in your service's root directory"); bex had them at /etc/secrets only. Every
-// native runtime's image links each file from its working directory, after the
-// build command, by name only.
+// native runtime's image links each file from its working directory, by name
+// only. The build command already has the links (w4/m738,
+// TestNativeBuildCommandFindsSecretFilesInTheRoot); this step after it puts
+// back any the command removed.
 func TestNativeSecretFilesLinkedInServiceRoot(t *testing.T) {
 	const want = `RUN set -e; for name in .env cfg.json; do [ -d "./$name" ] && [ ! -L "./$name" ] || ln -sfn "/etc/secrets/$name" "./$name"; done`
 	for _, runtime := range []string{"node", "python", "ruby", "go", "rust", "elixir"} {
@@ -1400,8 +1451,8 @@ func TestNativeSecretFilesLinkedInServiceRoot(t *testing.T) {
 		if got := nativeLinkStep(dockerfile); got != want {
 			t.Fatalf("%s link step = %q, want %q", runtime, got, want)
 		}
-		// After the build command, so the command cannot copy a secret's bytes
-		// into its output through the link; before the runtime settings.
+		// After the build command, which may have removed a link; before the
+		// runtime settings.
 		build := strings.Index(dockerfile, "RUN --mount=type=secret,id=render-env")
 		link := strings.Index(dockerfile, want)
 		port := strings.Index(dockerfile, "ENV PORT=10000")
@@ -1434,6 +1485,10 @@ func TestNativeSecretFilesLinkedInServiceRoot(t *testing.T) {
 	static.NativeFilesSecrets, static.NativeFiles = []string{"bld-web-native-files"}, []string{".env"}
 	if got := nativeLinkStep(nativeDockerfile(static)); got != "" {
 		t.Fatalf("a static site got the step %q", got)
+	}
+	// And a service's image keeps its links: only a static site unlinks.
+	if got := nativeUnlinkStep(nativeDockerfile(buildOnly)); got != "" {
+		t.Fatalf("a service got the static site's unlink step %q", got)
 	}
 }
 
@@ -1500,5 +1555,141 @@ func TestNativeSecretFileLinkStepRuns(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(root, "confdir", "confdir")); err == nil {
 		t.Fatal("the step created a link inside the directory")
+	}
+}
+
+// w4/m738: Render's Secret Files card has the files "during builds and at
+// runtime from your app's root, or from /etc/secrets/<filename>" (a static
+// site's "during builds"), but a native build command found them at
+// /etc/secrets only, so an `npm install` reading a secret .npmrc or a Vite
+// build reading a secret .env failed. The env loader now links each file into
+// the working directory under the runtime step's rules before anything reads
+// the tree, and before the service's variables are exported, so a PATH of
+// theirs cannot stop it.
+func TestNativeBuildCommandFindsSecretFilesInTheRoot(t *testing.T) {
+	names := []string{"-dash.txt", ".npmrc", "confdir", "existing.env"}
+	for _, static := range []bool{false, true} {
+		o := nativeOptions()
+		if static {
+			// A site published from its root directory: no install step.
+			o.StaticSite, o.Runtime, o.StartCommand, o.StaticPublishPath = true, "", "", "."
+		}
+		o.BuildEnv = []corev1.EnvVar{{Name: "PATH", Value: "/nonexistent"}}
+		bundle := prepareNativeEnv(t, o, nil)
+		o.NativeFilesSecrets, o.NativeFiles = []string{"bld-web-native-files"}, names
+		if err := validateNativeOptions(o); err != nil {
+			t.Fatal(err)
+		}
+		dockerfile := nativeDockerfile(o)
+		link := strings.Index(dockerfile, "for name in -dash.txt .npmrc confdir existing.env; do")
+		decode := strings.Index(dockerfile, `decoder="$(command -v base64)"`)
+		if link < 0 || link > decode || !strings.Contains(dockerfile, nativeBuildFileLinks(o)) {
+			t.Fatalf("static=%v: the loader does not link the files before it exports the environment:\n%s", static, dockerfile)
+		}
+		secrets := t.TempDir()
+		for _, name := range names {
+			must(t, os.WriteFile(filepath.Join(secrets, name), []byte("secret "+name+"\n"), 0o600))
+		}
+		o.BuildCommand = "/bin/cat ./.npmrc ./existing.env ./-dash.txt confdir/keep.txt"
+		cmd := nativeBuildShell(t, o, bundle, nativeSecretFilesDir, secrets)
+		root := cmd.Dir
+		must(t, os.WriteFile(filepath.Join(root, "existing.env"), []byte("repo copy\n"), 0o644))
+		must(t, os.Mkdir(filepath.Join(root, "confdir"), 0o755))
+		must(t, os.WriteFile(filepath.Join(root, "confdir", "keep.txt"), []byte("in dir\n"), 0o644))
+		out, err := cmd.CombinedOutput()
+		// The secret file wins over the repository's existing.env; the
+		// repository's confdir directory is left alone.
+		if want := "secret .npmrc\nsecret existing.env\nsecret -dash.txt\nin dir\n"; err != nil || string(out) != want {
+			t.Fatalf("static=%v: build command read %q (err %v), want %q", static, out, err, want)
+		}
+		// Names only: each is a link the image keeps, never a copy.
+		for _, name := range []string{"-dash.txt", ".npmrc", "existing.env"} {
+			if target, err := os.Readlink(filepath.Join(root, name)); err != nil || target != filepath.Join(secrets, name) {
+				t.Errorf("static=%v: %s -> %q (err %v), want a link to the secret file", static, name, target, err)
+			}
+		}
+		if info, err := os.Lstat(filepath.Join(root, "confdir")); err != nil || !info.IsDir() {
+			t.Fatalf("static=%v: confdir = %v (err %v), want the repository's directory", static, info, err)
+		}
+		if _, err := os.Lstat(filepath.Join(root, "confdir", "confdir")); err == nil {
+			t.Fatalf("static=%v: the loader made a link inside the repository's directory", static)
+		}
+	}
+
+	// A link that cannot be made fails the build before the command runs.
+	if os.Geteuid() != 0 { // root writes through the mode bits
+		o := nativeOptions()
+		o.BuildEnv = nil
+		bundle := prepareNativeEnv(t, o, nil)
+		o.NativeFilesSecrets, o.NativeFiles = []string{"bld-web-native-files"}, []string{".npmrc"}
+		o.BuildCommand = "echo BUILD_RAN"
+		cmd := nativeBuildShell(t, o, bundle)
+		must(t, os.Chmod(cmd.Dir, 0o555))
+		t.Cleanup(func() { _ = os.Chmod(cmd.Dir, 0o755) })
+		if out, err := cmd.CombinedOutput(); err == nil || strings.Contains(string(out), "BUILD_RAN") {
+			t.Fatalf("the build ran in a directory the link could not be made in: err=%v\n%s", err, out)
+		}
+	}
+
+	// No secret files: the loader is what it was.
+	if strings.Contains(nativeDockerfile(nativeOptions()), "for name in") {
+		t.Fatal("a build without secret files got the link line")
+	}
+}
+
+// w4/m738: a static site's image is the publish Job's extract source, and a
+// site published from its root directory must not serve a secret file. After
+// the build, a step takes each file's name out of the root directory again:
+// the link, and a copy the build command made through it. A directory of that
+// name stays, as at link time.
+func TestStaticSiteBuildLeavesNoSecretFileInItsRoot(t *testing.T) {
+	o := nativeOptions()
+	o.StaticSite, o.Runtime, o.StartCommand, o.StaticPublishPath = true, "", "", "."
+	o.NativeFilesSecrets, o.NativeFiles = []string{"bld-web-native-files"}, []string{"-dash.txt", ".env", ".npmrc", "absent", "confdir"}
+	if err := validateNativeOptions(o); err != nil {
+		t.Fatal(err)
+	}
+	dockerfile := nativeDockerfile(o)
+	step := nativeUnlinkStep(dockerfile)
+	if want := `RUN set -e; for name in -dash.txt .env .npmrc absent confdir; do [ -d "./$name" ] && [ ! -L "./$name" ] || rm -f "./$name"; done`; step != want {
+		t.Fatalf("unlink step = %q, want %q", step, want)
+	}
+	// The image's last step, after the build command.
+	if !strings.Contains(dockerfile, "RUN --mount=type=secret,id=render-env") || !strings.HasSuffix(dockerfile, "\n"+step+"\n") {
+		t.Fatalf("the unlink step does not end the static image after its build:\n%s", dockerfile)
+	}
+	script, _ := strings.CutPrefix(step, "RUN ")
+	root := t.TempDir()
+	for _, name := range []string{"-dash.txt", ".env"} {
+		must(t, os.Symlink(filepath.Join(nativeSecretFilesDir, name), filepath.Join(root, name)))
+	}
+	must(t, os.WriteFile(filepath.Join(root, ".npmrc"), []byte("copied secret"), 0o600)) // the build's own copy
+	must(t, os.Mkdir(filepath.Join(root, "confdir"), 0o755))
+	must(t, os.WriteFile(filepath.Join(root, "index.html"), []byte("site"), 0o644))
+	for range 2 { // running it again changes nothing
+		cmd := exec.Command("/bin/sh", "-c", script)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("unlink step failed: %v\n%s", err, out)
+		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		left = append(left, entry.Name())
+	}
+	if want := []string{"confdir", "index.html"}; !slices.Equal(left, want) {
+		t.Fatalf("root after the step = %v, want %v", left, want)
+	}
+
+	// No secret files, no step; a service keeps its links (the step is a
+	// static site's alone).
+	plain := nativeOptions()
+	plain.StaticSite, plain.Runtime, plain.StartCommand = true, "", ""
+	if got := nativeUnlinkStep(nativeDockerfile(plain)); got != "" {
+		t.Fatalf("a static site without secret files got %q", got)
 	}
 }

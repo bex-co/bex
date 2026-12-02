@@ -1087,8 +1087,21 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.secretFilesDescription": {
     message:
-      "Guarda archivos con contenido secreto, como una clave privada o un archivo .env. Tras el próximo despliegue, tu servicio lee cada uno en /etc/secrets/<nombre-de-archivo>.",
-    description: "Environment tab secret-files section description",
+      "Guarda archivos de texto plano con datos secretos (como un archivo .env o una clave privada). Accede a ellos durante las compilaciones y en tiempo de ejecución desde la raíz de tu app o desde /etc/secrets/<nombre-de-archivo>.",
+    description:
+      "Environment tab secret-files section description: Render's Secret Files card for a service that has its files during builds and at runtime (w4/m738)",
+  },
+  "services.secretFilesDescriptionBuild": {
+    message:
+      "Guarda archivos de texto plano con datos secretos (como un archivo .env o una clave privada). Accede a ellos durante las compilaciones desde la raíz de tu app o desde /etc/secrets/<nombre-de-archivo>.",
+    description:
+      "Secret Files description for a static site or a build source, which have their files during builds only, as Render's card says (w4/m738)",
+  },
+  "services.secretFilesDescriptionRuntime": {
+    message:
+      "Guarda archivos de texto plano con datos secretos (como un archivo .env o una clave privada). Accede a ellos en tiempo de ejecución desde la raíz de tu app o desde /etc/secrets/<nombre-de-archivo>.",
+    description:
+      "Secret Files description for an image service or a service a build source builds, which have their files at runtime only, as Render's card says (w4/m738)",
   },
   "services.secretFileColName": {
     message: "Nombre del archivo",
@@ -4702,11 +4715,6 @@ const esServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesTitle": {
     message: "Archivos secretos",
     description: "Section heading for secret files in the create wizard",
-  },
-  "services.createFieldSecretFilesHint": {
-    message:
-      "Se montan en modo de solo lectura en /etc/secrets desde el primer despliegue.",
-    description: "Hint for create-time secret files",
   },
   "services.createFieldSecretFilesAdd": {
     message: "Añadir archivo secreto",

@@ -686,10 +686,6 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message: "Доступны во время сборок этого источника. Изменения вступят в силу при следующей сборке.",
     description: "Environment Variables card description on Build-time Environment tab",
   },
-  "buildSources.secretFilesDescription": {
-    message: "Монтируются во время сборок этого источника. Изменения вступят в силу при следующей сборке.",
-    description: "Secret Files card description on Build-time Environment tab",
-  },
   "buildSources.envGroupsPanelDescription": {
     message: "Группы окружения уровня рабочего пространства для этапа сборки. Изменения применяются при следующей сборке без развёртывания.",
     description: "Environment Groups card description on Build-time Environment tab",

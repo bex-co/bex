@@ -1082,8 +1082,21 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.secretFilesDescription": {
     message:
-      "Храните файлы с секретным содержимым, например закрытый ключ или файл .env. После следующего деплоя сервис читает каждый из них по пути /etc/secrets/<имя-файла>.",
-    description: "Environment tab secret-files section description",
+      "Храните текстовые файлы с секретными данными (например, файл .env или закрытый ключ). Они доступны во время сборки и выполнения из корневого каталога приложения или по пути /etc/secrets/<имя-файла>.",
+    description:
+      "Environment tab secret-files section description: Render's Secret Files card for a service that has its files during builds and at runtime (w4/m738)",
+  },
+  "services.secretFilesDescriptionBuild": {
+    message:
+      "Храните текстовые файлы с секретными данными (например, файл .env или закрытый ключ). Они доступны во время сборки из корневого каталога приложения или по пути /etc/secrets/<имя-файла>.",
+    description:
+      "Secret Files description for a static site or a build source, which have their files during builds only, as Render's card says (w4/m738)",
+  },
+  "services.secretFilesDescriptionRuntime": {
+    message:
+      "Храните текстовые файлы с секретными данными (например, файл .env или закрытый ключ). Они доступны во время выполнения из корневого каталога приложения или по пути /etc/secrets/<имя-файла>.",
+    description:
+      "Secret Files description for an image service or a service a build source builds, which have their files at runtime only, as Render's card says (w4/m738)",
   },
   "services.secretFileColName": {
     message: "Имя файла",
@@ -4685,11 +4698,6 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesTitle": {
     message: "Секретные файлы",
     description: "Section heading for secret files in the create wizard",
-  },
-  "services.createFieldSecretFilesHint": {
-    message:
-      "Монтируются только для чтения в /etc/secrets, начиная с первого деплоя.",
-    description: "Hint for create-time secret files",
   },
   "services.createFieldSecretFilesAdd": {
     message: "Добавить секретный файл",

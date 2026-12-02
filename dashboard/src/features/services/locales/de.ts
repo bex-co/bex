@@ -1089,8 +1089,21 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.secretFilesDescription": {
     message:
-      "Speichere Dateien mit geheimen Inhalten, etwa einen privaten Schlüssel oder eine .env-Datei. Nach dem nächsten Deployment liest dein Service jede unter /etc/secrets/<dateiname>.",
-    description: "Environment tab secret-files section description",
+      "Speichere Klartextdateien mit geheimen Daten (etwa eine .env-Datei oder einen privaten Schlüssel). Du findest sie während der Builds und zur Laufzeit im Stammverzeichnis deiner App oder unter /etc/secrets/<dateiname>.",
+    description:
+      "Environment tab secret-files section description: Render's Secret Files card for a service that has its files during builds and at runtime (w4/m738)",
+  },
+  "services.secretFilesDescriptionBuild": {
+    message:
+      "Speichere Klartextdateien mit geheimen Daten (etwa eine .env-Datei oder einen privaten Schlüssel). Du findest sie während der Builds im Stammverzeichnis deiner App oder unter /etc/secrets/<dateiname>.",
+    description:
+      "Secret Files description for a static site or a build source, which have their files during builds only, as Render's card says (w4/m738)",
+  },
+  "services.secretFilesDescriptionRuntime": {
+    message:
+      "Speichere Klartextdateien mit geheimen Daten (etwa eine .env-Datei oder einen privaten Schlüssel). Du findest sie zur Laufzeit im Stammverzeichnis deiner App oder unter /etc/secrets/<dateiname>.",
+    description:
+      "Secret Files description for an image service or a service a build source builds, which have their files at runtime only, as Render's card says (w4/m738)",
   },
   "services.secretFileColName": {
     message: "Dateiname",
@@ -4700,11 +4713,6 @@ const deServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesTitle": {
     message: "Secret-Dateien",
     description: "Section heading for secret files in the create wizard",
-  },
-  "services.createFieldSecretFilesHint": {
-    message:
-      "Ab dem ersten Deployment schreibgeschützt unter /etc/secrets eingebunden.",
-    description: "Hint for create-time secret files",
   },
   "services.createFieldSecretFilesAdd": {
     message: "Secret-Datei hinzufügen",

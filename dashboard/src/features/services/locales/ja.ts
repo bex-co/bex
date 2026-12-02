@@ -1083,8 +1083,21 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.secretFilesDescription": {
     message:
-      "秘密鍵や .env ファイルなど、シークレットの内容を持つファイルを保存します。次のデプロイ後、サービスは各ファイルを /etc/secrets/<ファイル名> で読み取れます。",
-    description: "Environment tab secret-files section description",
+      "シークレットデータを含むプレーンテキストファイル（.env ファイルや秘密鍵など）を保存します。ビルド時と実行時に、アプリのルートディレクトリまたは /etc/secrets/<ファイル名> から読み取れます。",
+    description:
+      "Environment tab secret-files section description: Render's Secret Files card for a service that has its files during builds and at runtime (w4/m738)",
+  },
+  "services.secretFilesDescriptionBuild": {
+    message:
+      "シークレットデータを含むプレーンテキストファイル（.env ファイルや秘密鍵など）を保存します。ビルド時に、アプリのルートディレクトリまたは /etc/secrets/<ファイル名> から読み取れます。",
+    description:
+      "Secret Files description for a static site or a build source, which have their files during builds only, as Render's card says (w4/m738)",
+  },
+  "services.secretFilesDescriptionRuntime": {
+    message:
+      "シークレットデータを含むプレーンテキストファイル（.env ファイルや秘密鍵など）を保存します。実行時に、アプリのルートディレクトリまたは /etc/secrets/<ファイル名> から読み取れます。",
+    description:
+      "Secret Files description for an image service or a service a build source builds, which have their files at runtime only, as Render's card says (w4/m738)",
   },
   "services.secretFileColName": {
     message: "ファイル名",
@@ -4653,11 +4666,6 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesTitle": {
     message: "シークレットファイル",
     description: "Section heading for secret files in the create wizard",
-  },
-  "services.createFieldSecretFilesHint": {
-    message:
-      "最初のデプロイから /etc/secrets 配下に読み取り専用でマウントされます。",
-    description: "Hint for create-time secret files",
   },
   "services.createFieldSecretFilesAdd": {
     message: "シークレットファイルを追加",

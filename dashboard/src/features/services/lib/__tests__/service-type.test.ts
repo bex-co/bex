@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  secretFilesAccess,
   supportsMaxShutdownDelay,
   supportsScaling,
   supportsScalingType,
@@ -38,5 +39,27 @@ describe("supportsScaling (m101/t002)", () => {
     [null, false],
   ] as const)("type key %s => %s", (type, want) => {
     expect(supportsScalingType(type)).toBe(want);
+  });
+});
+
+// Render's Secret Files card picks its kind from the service: an image
+// service "run-time-only", a static site "build-time-only", every other one
+// the default (index-cUtRrPdm.js, read 2026-12-01; w4/m738). Its create form
+// also counts a service a build source builds as run-time-only.
+describe("secretFilesAccess (w4/m738)", () => {
+  it.each([
+    [{ type: "web_service", runtime: "node" }, "default"],
+    [{ type: "web_service", runtime: "docker" }, "default"],
+    [{ type: "background_worker", runtime: "python" }, "default"],
+    [{ type: "cron_job", runtime: null }, "default"],
+    [{ type: "web_service", runtime: "image" }, "run-time-only"],
+    [{ type: "cron_job", runtime: "image" }, "run-time-only"],
+    [
+      { type: "private_service", runtime: "node", buildSourceId: "bld-1" },
+      "run-time-only",
+    ],
+    [{ type: "static_site", runtime: null }, "build-time-only"],
+  ] as const)("%o => %s", (service, want) => {
+    expect(secretFilesAccess(service)).toBe(want);
   });
 });

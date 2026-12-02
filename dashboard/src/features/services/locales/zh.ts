@@ -1050,8 +1050,21 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.secretFilesDescription": {
     message:
-      "存放包含机密内容的文件，例如私钥或 .env 文件。下次部署后，服务可在 /etc/secrets/<文件名> 读取每个文件。",
-    description: "Environment tab secret-files section description",
+      "存放包含机密数据的纯文本文件（例如 .env 文件或私钥）。在构建期间和运行时，可从应用的根目录或 /etc/secrets/<文件名> 访问。",
+    description:
+      "Environment tab secret-files section description: Render's Secret Files card for a service that has its files during builds and at runtime (w4/m738)",
+  },
+  "services.secretFilesDescriptionBuild": {
+    message:
+      "存放包含机密数据的纯文本文件（例如 .env 文件或私钥）。在构建期间，可从应用的根目录或 /etc/secrets/<文件名> 访问。",
+    description:
+      "Secret Files description for a static site or a build source, which have their files during builds only, as Render's card says (w4/m738)",
+  },
+  "services.secretFilesDescriptionRuntime": {
+    message:
+      "存放包含机密数据的纯文本文件（例如 .env 文件或私钥）。在运行时，可从应用的根目录或 /etc/secrets/<文件名> 访问。",
+    description:
+      "Secret Files description for an image service or a service a build source builds, which have their files at runtime only, as Render's card says (w4/m738)",
   },
   "services.secretFileColName": {
     message: "文件名",
@@ -4514,10 +4527,6 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesTitle": {
     message: "机密文件",
     description: "Section heading for secret files in the create wizard",
-  },
-  "services.createFieldSecretFilesHint": {
-    message: "从首次部署起以只读方式挂载到 /etc/secrets。",
-    description: "Hint for create-time secret files",
   },
   "services.createFieldSecretFilesAdd": {
     message: "添加机密文件",

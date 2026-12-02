@@ -248,7 +248,8 @@ func TestNativeSecretFilesInPartsPinnedBuildKit(t *testing.T) {
 	}
 	o := nativeOptions()
 	o.StaticSite, o.Runtime, o.StartCommand, o.BuildEnv = true, "", "", nil
-	o.BuildCommand = `wc -c < /etc/secrets/qa-build.txt | tr -d " " > check.txt && cat /etc/secrets/qa-build.txt /etc/secrets/.npmrc > joined.bin`
+	// The .npmrc is read from the root directory, through its link (w4/m738).
+	o.BuildCommand = `wc -c < /etc/secrets/qa-build.txt | tr -d " " > check.txt && cat /etc/secrets/qa-build.txt ./.npmrc > joined.bin`
 	o, dir, contents := secretFileFixture(t, o, map[string]int{"qa-build.txt": 614400, ".npmrc": 21})
 	if err := validateNativeOptions(o); err != nil {
 		t.Fatal(err)
@@ -261,10 +262,28 @@ func TestNativeSecretFilesInPartsPinnedBuildKit(t *testing.T) {
 	}
 	must(t, os.WriteFile(filepath.Join(dir, "src", "README"), []byte("fixture\n"), 0o644))
 	runJobBuildctl(t, o, filepath.Join(dir, "src"), dir, filepath.Join(dir, "out"))
-	_, layer := lastOCILayer(t, filepath.Join(dir, "out", "image.tar"))
+	_, layers := ociLayers(t, filepath.Join(dir, "out", "image.tar"))
+	// The command's RUN, then the step that takes the files' names out of the
+	// site's root directory again.
+	layer, unlinked := layers[len(layers)-2], layers[len(layers)-1]
 	for name := range layer {
 		if strings.HasPrefix(name, "etc/secrets") || strings.HasPrefix(name, "run/") {
 			t.Fatalf("secret mount committed into the RUN layer: %s", name)
+		}
+	}
+	for _, name := range o.NativeFiles {
+		if content, ok := layer["opt/render/project/src/"+name]; !ok || len(content) != 0 {
+			t.Fatalf("the RUN layer's %s = %d bytes present=%v, want the link (a name, no bytes)", name, len(content), ok)
+		}
+		if _, ok := unlinked["opt/render/project/src/.wh."+name]; !ok {
+			t.Fatalf("the image still has %s in its root: last layer %v", name, slices.Sorted(maps.Keys(unlinked)))
+		}
+	}
+	for i, l := range layers {
+		for name, content := range l {
+			if name != "opt/render/project/src/joined.bin" && len(content) > 0 && bytes.Contains(content, contents["qa-build.txt"]) {
+				t.Fatalf("layer %d carries the file contents at %s", i, name)
+			}
 		}
 	}
 	if got := string(layer["opt/render/project/src/check.txt"]); got != "614400\n" {

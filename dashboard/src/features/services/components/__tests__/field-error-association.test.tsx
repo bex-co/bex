@@ -35,6 +35,7 @@ describe("create-time editor field errors", () => {
       <CreateSecretFileEditor
         rows={[{ name: "bad/name", content: "" }]}
         onChange={() => undefined}
+        access="default"
       />,
     );
     const input = screen
@@ -55,6 +56,7 @@ describe("create-time editor field errors", () => {
           { name: "b.pem", content: half + "x" },
         ]}
         onChange={() => undefined}
+        access="default"
       />,
     );
     const alert = screen.getByRole("alert");
@@ -76,6 +78,7 @@ describe("create-time editor field errors", () => {
           { name: "b.pem", content: half },
         ]}
         onChange={() => undefined}
+        access="default"
       />,
     );
     expect(screen.queryByRole("alert")).toBeNull();

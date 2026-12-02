@@ -734,6 +734,16 @@ export function NewServicePage({
                 <CreateSecretFileEditor
                   rows={form.secretFiles}
                   onChange={(secretFiles) => set({ secretFiles })}
+                  // Render's create form: an image or a build source's
+                  // service has its files at runtime, a static site during
+                  // builds, any other service both (w4/m738).
+                  access={
+                    shape.isImageSource || shape.isBuildSource
+                      ? "run-time-only"
+                      : shape.isStaticType
+                        ? "build-time-only"
+                        : "default"
+                  }
                 />
 
                 <CreateEnvGroupFields
