@@ -18,6 +18,17 @@ targetRules = ["generic-api-key"]
 regexTarget = "secret"
 regexes = ['''^[a-z]{2,4}-[0-9a-v]{20}$''']
 
+# The official Render CLI's OAuth client id is public: the open-source CLI
+# hard-codes it, and bex registers the same id as a secretless public client
+# (scripts/auth-bootstrap-client.sh, BEX_OAUTH_PLATFORM_CLIENTS). It names a
+# client; no secret goes with it. Matched on the value alone, so any other
+# value under the same key is still reported.
+[[allowlists]]
+description = "the official Render CLI's public OAuth client id is an identifier"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^429024F5E608930E2A65EF92591A25CC$''']
+
 # RFC 6455's Sec-WebSocket-Key is a random per-handshake nonce the client
 # sends in the clear; tests build raw upgrade requests and header setters
 # (Header.Set("Sec-WebSocket-Key", …)) with fixed ones. Matched on the
