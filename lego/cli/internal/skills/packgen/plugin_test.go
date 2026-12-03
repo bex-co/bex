@@ -19,6 +19,7 @@ package packgen
 import (
 	"bytes"
 	"encoding/json"
+	"image/png"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -248,6 +249,26 @@ func TestClaudeCodePluginContents(t *testing.T) {
 	before, after := versions(t, ClaudeCodeDir+"/.claude-plugin/plugin.json")
 	if !strings.HasPrefix(before, "1.0.0+") || after == before {
 		t.Errorf("version %q → %q after a skill changed; want bex's 1.0.0+<digest>, changing with the contents", before, after)
+	}
+}
+
+// The Claude Code plugin carries the icon Anthropic's plugin directory lists
+// it with (w4/786). The directory reads .claude-plugin/icon.png, a square PNG
+// of 512 to 2048 px under 2 MB, only the first time the plugin is saved or
+// submitted in its portal, so the icon has to be in place before that.
+func TestClaudeCodePluginHasDirectoryIcon(t *testing.T) {
+	root := generate(t, "../pack")
+	file := filepath.Join(root, ClaudeCodeDir, ".claude-plugin", "icon.png")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("%s: %v; want a PNG", file, err)
+	}
+	if cfg.Width != cfg.Height || cfg.Width < 512 || cfg.Width > 2048 || len(data) >= 2<<20 {
+		t.Errorf("icon is %dx%d px, %d bytes; want square, 512 to 2048 px, under 2 MB", cfg.Width, cfg.Height, len(data))
 	}
 }
 
