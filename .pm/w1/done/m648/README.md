@@ -61,7 +61,7 @@ The orchestrator checked a Render Pro workspace in a headed browser and Render's
 | Monogram | one character, eight colors, the default resets | the same | match |
 | Defaults | Gravatar (SHA-256, `d=404`, miss kept 5 minutes), else the email's letter on Render's hash of the email; workspace: its name's letter on the hash of its id | the same; a workspace has no email in bex, so the name alone | match |
 | Non-admin view | Edit disabled with the permission message | Edit disabled with "Only workspace admins can set the workspace image." | match |
-| Display sites | menu, switcher, settings, members, org pages, events, cron runs, and "created by" rows, deploy detail, API token header | all but the last three | **drift filed: [w1/159](../../done/159.md), promoted to [w1/m756](../../m756/README.md)** |
+| Display sites | menu, switcher, settings, members, org pages, events, cron runs, and "created by" rows, deploy detail, API token header | all but the last three | **drift filed: [w1/159](../../done/159.md), promoted to [w1/m756](../../blocked/m756/README.md)** |
 | Where the image lives | Render's object store, presigned | bex-api's database, behind a one-time bex-api URL; invisible except the URL's host | recorded in ADR018's row |
 | REST, MCP | none | none | match |
 
@@ -74,5 +74,5 @@ The orchestrator checked a Render Pro workspace in a headed browser and Render's
 
 ## Closed (2026-11-26)
 
-The definition of done holds on production at pin `11695fb886cb`, walked as the QA user ([t005](done/t005.md#production-walk-2026-11-26)): DoD 1 (upload, monogram, reset, each in the account menu without a reload), DoD 2 (`bex-canary`'s avatar set and reset as its admin, shown in the switcher; the non-admin view by component and real-DB tests), DoD 3 (the email's monogram when the Gravatar misses), DoD 4 (a 17 MB PNG and a text file refused with Render's messages, and the server's own 1 MiB and PNG/JPEG bounds), DoD 5 (ADR024 and the family walk rewritten, ADR018's Avatars row now records the production walk). Both avatars were restored to their default. Follow-ups: [w1/159](../../done/159.md), promoted to [w1/m756](../../m756/README.md) (Render's remaining avatar sites) and [w1/161](../../161.md) (the Authenticator App card's Save button at 390 px).
+The definition of done holds on production at pin `11695fb886cb`, walked as the QA user ([t005](done/t005.md#production-walk-2026-11-26)): DoD 1 (upload, monogram, reset, each in the account menu without a reload), DoD 2 (`bex-canary`'s avatar set and reset as its admin, shown in the switcher; the non-admin view by component and real-DB tests), DoD 3 (the email's monogram when the Gravatar misses), DoD 4 (a 17 MB PNG and a text file refused with Render's messages, and the server's own 1 MiB and PNG/JPEG bounds), DoD 5 (ADR024 and the family walk rewritten, ADR018's Avatars row now records the production walk). Both avatars were restored to their default. Follow-ups: [w1/159](../../done/159.md), promoted to [w1/m756](../../blocked/m756/README.md) (Render's remaining avatar sites) and [w1/161](../../161.md) (the Authenticator App card's Save button at 390 px).
 
