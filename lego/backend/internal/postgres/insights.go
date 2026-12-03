@@ -594,18 +594,30 @@ func (s *Service) insightDatabase(ctx context.Context, relation, dbID string) (*
 // requireQueryable refuses SQL on a database that cannot run it right now,
 // naming why, as the dashboard console does (w4/177): a suspended database has
 // no compute, and one being recovered, created, upgraded or restarted accepts no
-// connections yet. Without it the dial fails and the caller reads a redacted
-// 500 "internal error" (w3/060).
+// connections yet. A recovery whose restore failed never serves (w6/m731), and
+// a running database the operator found full that is down serves unavailable
+// with the storage-full reason (w6/m730 t005): both name their served state
+// instead of falling through to a dial that cannot succeed. Without it the
+// dial fails and the caller reads a redacted 500 "internal error" (w3/060).
 func requireQueryable(db *appv1alpha1.Database) error {
 	if db.Spec.Suspended {
 		return fmt.Errorf("%w: database is suspended; resume it to run SQL", core.ErrUnavailable)
+	}
+	status := dbStatus(db)
+	// A failed recovery stays failed until it is deleted: it never becomes
+	// available, so "run SQL once it is available" would be a lie.
+	if status == core.DatastoreRecoveryFailed {
+		return fmt.Errorf("%w: database recovery failed; delete it and start a new recovery", core.ErrUnavailable)
+	}
+	if storageFullDownStatus(db, status) {
+		return fmt.Errorf("%w: database ran out of storage and cannot start; increase its storage to run SQL", core.ErrUnavailable)
 	}
 	state := map[string]string{
 		core.DatastoreCreating:           "still being created",
 		core.DatastoreRecoveryInProgress: "still being recovered",
 		"upgrading":                      "upgrading",
 		core.DatastoreConfigRestart:      "restarting",
-	}[dbStatus(db)]
+	}[status]
 	if state == "" {
 		return nil
 	}
