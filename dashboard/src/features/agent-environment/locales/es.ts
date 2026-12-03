@@ -788,6 +788,11 @@ const esAgentEnvironment: Record<string, TranslationEntry> = {
       "Añade al menos un paso de configuración o una comprobación. Para quitarlos todos, elimina el entorno.",
     description: "Environment with neither setup steps nor checks",
   },
+  "agentEnvironment.repoEnvs.environmentTooLarge": {
+    message:
+      "Los comandos de un entorno suman como máximo 64 KiB. Acorta un comando para guardar.",
+    description: "Environment over the 64 KiB encoded total",
+  },
   "agentEnvironment.repoEnvs.repoInvalid": {
     message: "Introduce el repositorio como owner/name.",
     description:

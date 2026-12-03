@@ -786,6 +786,11 @@ const ruAgentEnvironment: Record<string, TranslationEntry> = {
       "Добавьте хотя бы один шаг настройки или проверку. Чтобы удалить их все, удалите окружение целиком.",
     description: "Environment with neither setup steps nor checks",
   },
+  "agentEnvironment.repoEnvs.environmentTooLarge": {
+    message:
+      "Команды окружения в сумме занимают не более 64 КиБ. Сократите команду, чтобы сохранить.",
+    description: "Environment over the 64 KiB encoded total",
+  },
   "agentEnvironment.repoEnvs.repoInvalid": {
     message: "Введите репозиторий в формате owner/name.",
     description:

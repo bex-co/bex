@@ -769,6 +769,11 @@ const enAgentEnvironment: Record<string, TranslationEntry> = {
       "Add at least one setup step or check. To remove them all, delete the environment instead.",
     description: "Environment with neither setup steps nor checks",
   },
+  "agentEnvironment.repoEnvs.environmentTooLarge": {
+    message:
+      "An environment's commands total at most 64 KiB. Shorten a command to save.",
+    description: "Environment over the 64 KiB encoded total",
+  },
   "agentEnvironment.repoEnvs.repoInvalid": {
     message: "Enter the repository as owner/name.",
     description:

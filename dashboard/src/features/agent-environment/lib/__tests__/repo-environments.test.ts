@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import {
   MAX_REPO_ENVIRONMENTS,
+  MAX_REPO_ENVIRONMENT_BYTES,
   REPO_STEP_LIMITS,
   STEP_NAME_PATTERN,
+  repoEnvironmentBytes,
   repoEnvironmentErrorKey,
   repoEnvironmentProblem,
   repoStepProblems,
@@ -111,6 +113,45 @@ describe("repoEnvironmentProblem", () => {
     expect(repoEnvironmentProblem(many(11), [])).toBe(`${P}setupTooMany`);
     expect(repoEnvironmentProblem([], many(11))).toBe(`${P}checksTooMany`);
   });
+
+  // bex-api also caps the encoded total (maxRepoEnvironmentBytes): per-row
+  // valid rows the card would send but the server refuses (w4/xxx).
+  it("flags a per-row-valid environment past the 64 KiB encoded total", () => {
+    const big = (name: string) => ({ name, run: "x".repeat(8 * 1024) });
+    const nine = Array.from({ length: 9 }, (_, i) => big(`s${i}`));
+    // Every row is within its own caps; only the total is over.
+    expect(
+      repoStepProblems("setup", nine).every(
+        (p) => p.name == null && p.run == null,
+      ),
+    ).toBe(true);
+    expect(repoEnvironmentProblem(nine, [])).toBe(`${P}environmentTooLarge`);
+  });
+
+  it("counts both lists toward the total", () => {
+    const setup = Array.from({ length: 10 }, (_, i) => ({
+      name: `s${i}`,
+      run: "x".repeat(5 * 1024),
+    }));
+    const checks = Array.from({ length: 10 }, (_, i) => ({
+      name: `c${i}`,
+      run: "y".repeat(2 * 1024),
+    }));
+    expect(repoEnvironmentProblem(setup, checks)).toBe(
+      `${P}environmentTooLarge`,
+    );
+  });
+
+  it("allows an environment just under the total", () => {
+    const setup = Array.from({ length: 7 }, (_, i) => ({
+      name: `s${i}`,
+      run: "x".repeat(8 * 1024),
+    }));
+    expect(repoEnvironmentBytes(setup, [])).toBeLessThan(
+      MAX_REPO_ENVIRONMENT_BYTES,
+    );
+    expect(repoEnvironmentProblem(setup, [])).toBeNull();
+  });
 });
 
 describe("trimRepoSteps", () => {
@@ -128,11 +169,114 @@ describe("trimRepoSteps", () => {
   });
 });
 
+describe("repoEnvironmentBytes", () => {
+  // Hand-computed from Go's encoding/json: the JSON text's UTF-8 length,
+  // plus five bytes for each `<`, `>` and `&` Go escapes as \u00XX.
+  it.each([
+    ["empty lists", [], [], 2 + 2],
+    ["one step", [{ name: "a", run: "b" }], [], 24 + 2],
+    [
+      "html characters",
+      [{ name: "a", run: "a<b&c>d" }],
+      [],
+      30 + 3 * 5 + 2,
+    ],
+    ["multibyte run", [{ name: "a", run: "é" }], [], 23 + 2 + 2],
+    [
+      "quotes, backslash and newline",
+      [{ name: "a", run: 'a"b\\c\nd' }],
+      [],
+      23 + 10 + 2,
+    ],
+    [
+      "control character",
+      [{ name: "a", run: "x\x01y" }],
+      [{ name: "c", run: "z" }],
+      31 + 24,
+    ],
+  ])("counts %s as bex-api does", (_label, setup, checks, bytes) => {
+    expect(repoEnvironmentBytes(setup, checks)).toBe(bytes);
+  });
+
+  it("upper-bounds a lone surrogate the transport replaces", () => {
+    // JSON carries the lone surrogate as the 6-byte escape \ud800 …
+    const bytes = repoEnvironmentBytes([{ name: "a", run: "x\ud800y" }], []);
+    expect(bytes).toBe(23 + 8 + 2);
+    // … while bex-api decodes it to U+FFFD (3 bytes) before counting, for
+    // 30 here. The estimate stays above the server's, so the card never
+    // calls valid what the server refuses.
+    expect(bytes).toBeGreaterThanOrEqual(30);
+  });
+
+  // Seeded sweep of per-row-valid environments across the cap: the loop
+  // bound is computed outside the loop, and the counter proves both the
+  // under and the over region were actually hit.
+  it("flags exactly the environments past the cap", () => {
+    let state = 0x12345678;
+    const random = () => {
+      state = (Math.imul(state ^ (state >>> 15), state | 1) + 0x6d2b79f5) | 0;
+      return ((state ^ (state >>> 14)) >>> 0) / 4294967296;
+    };
+    const seen = new Set<string>();
+    const target = 60;
+    for (let i = 0; i < target; i++) {
+      const count = 1 + Math.floor(random() * 10);
+      const runLength = Math.floor(random() * (8 * 1024 + 1));
+      const setup = Array.from({ length: count }, (_, n) => ({
+        name: `s${n}`,
+        run: "x".repeat(runLength),
+      }));
+      const region =
+        repoEnvironmentBytes(setup, []) < MAX_REPO_ENVIRONMENT_BYTES
+          ? "under"
+          : "over";
+      seen.add(region);
+      expect(
+        repoStepProblems("setup", setup).every(
+          (p) => p.name == null && p.run == null,
+        ),
+      ).toBe(true);
+      expect(repoEnvironmentProblem(setup, [])).toBe(
+        region === "over" ? `${P}environmentTooLarge` : null,
+      );
+    }
+    expect(seen.has("under")).toBe(true);
+    expect(seen.has("over")).toBe(true);
+  });
+
+  it("allows exactly at the cap and refuses one byte past it", () => {
+    const base = Array.from({ length: 10 }, (_, i) => ({
+      name: `s${i}`,
+      run: "x".repeat(6500),
+    }));
+    const pad = MAX_REPO_ENVIRONMENT_BYTES - repoEnvironmentBytes(base, []);
+    expect(pad).toBeGreaterThan(0);
+    const last = base[base.length - 1]!;
+    const at = [
+      ...base.slice(0, -1),
+      { ...last, run: `${last.run}${"x".repeat(pad)}` },
+    ];
+    expect(repoEnvironmentBytes(at, [])).toBe(MAX_REPO_ENVIRONMENT_BYTES);
+    expect(
+      repoStepProblems("setup", at).every(
+        (p) => p.name == null && p.run == null,
+      ),
+    ).toBe(true);
+    expect(repoEnvironmentProblem(at, [])).toBeNull();
+    const past = [
+      ...base.slice(0, -1),
+      { ...last, run: `${last.run}${"x".repeat(pad + 1)}` },
+    ];
+    expect(repoEnvironmentProblem(past, [])).toBe(`${P}environmentTooLarge`);
+  });
+});
+
 describe("repoEnvironmentErrorKey", () => {
   it.each([
     [{ field: "repo" }, `${P}repoInvalid`],
     [{ field: "setup", index: 2 }, `${P}setupRefused`],
     [{ field: "checks", name: "test" }, `${P}checksRefused`],
+    [{ field: "environment" }, `${P}environmentTooLarge`],
     [{ field: "other" }, `${P}invalid`],
     [{}, `${P}invalid`],
   ])("words AGENT_REPO_ENVIRONMENT_INVALID on %j", (params, key) => {
@@ -178,6 +322,12 @@ describe("repository environment limits match bex-api", () => {
     });
     expect(goRegexp(source, "repoStepNamePattern")).toBe(
       STEP_NAME_PATTERN.source,
+    );
+  });
+
+  it("has the same encoded-total cap", () => {
+    expect(MAX_REPO_ENVIRONMENT_BYTES).toBe(
+      goIntConstant(source, "maxRepoEnvironmentBytes"),
     );
   });
 });

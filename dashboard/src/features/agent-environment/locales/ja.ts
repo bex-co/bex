@@ -778,6 +778,11 @@ const jaAgentEnvironment: Record<string, TranslationEntry> = {
       "セットアップステップまたはチェックを 1 つ以上追加してください。すべて削除する場合は、代わりに環境を削除してください。",
     description: "Environment with neither setup steps nor checks",
   },
+  "agentEnvironment.repoEnvs.environmentTooLarge": {
+    message:
+      "環境のコマンドは合計で最大 64 KiB までです。コマンドを短くして保存してください。",
+    description: "Environment over the 64 KiB encoded total",
+  },
   "agentEnvironment.repoEnvs.repoInvalid": {
     message: "リポジトリを owner/name の形式で入力してください。",
     description:

@@ -786,6 +786,11 @@ const ptAgentEnvironment: Record<string, TranslationEntry> = {
       "Adicione pelo menos uma etapa de configuração ou verificação. Para remover todas, exclua o ambiente.",
     description: "Environment with neither setup steps nor checks",
   },
+  "agentEnvironment.repoEnvs.environmentTooLarge": {
+    message:
+      "Os comandos de um ambiente totalizam no máximo 64 KiB. Encurte um comando para salvar.",
+    description: "Environment over the 64 KiB encoded total",
+  },
   "agentEnvironment.repoEnvs.repoInvalid": {
     message: "Insira o repositório como owner/name.",
     description:

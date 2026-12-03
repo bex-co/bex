@@ -754,6 +754,10 @@ const zhAgentEnvironment: Record<string, TranslationEntry> = {
     message: "请至少添加一个设置步骤或检查。如需全部移除，请改为删除该环境。",
     description: "Environment with neither setup steps nor checks",
   },
+  "agentEnvironment.repoEnvs.environmentTooLarge": {
+    message: "环境的命令总计最多为 64 KiB。请缩短命令后再保存。",
+    description: "Environment over the 64 KiB encoded total",
+  },
   "agentEnvironment.repoEnvs.repoInvalid": {
     message: "请以 owner/name 的形式输入仓库。",
     description:
