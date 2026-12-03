@@ -172,8 +172,12 @@ func admittedExtensions(major int) []string {
 	list = append(list, "pg_ivm")
 	if major < 16 {
 		list = append(list, "pg_similarity")
-	} else {
-		list = append(list, "pg_duckdb", "pg_repack")
+	}
+	if carriesPgDuckdb(strconv.Itoa(major)) {
+		list = append(list, "pg_duckdb")
+	}
+	if major >= 16 {
+		list = append(list, "pg_repack")
 	}
 	list = append(list, "vector")
 	return append(list, untrustedContribExtensions(major)...)
@@ -230,10 +234,14 @@ func pgExtensionPreloadLibraries(version string) []any {
 }
 
 // carriesPgDuckdb reports whether a major's operand carries pg_duckdb, which
-// Render offers on 16 and later.
+// Render offers on 16 and later. The 19 operand does not: pg_duckdb's only
+// build for PostgreSQL 19 (1.2.2) leaves statement texts in pg_stat_statements
+// that no session can read back once a query ran through DuckDB, which takes
+// query insights down for the whole database under pg_stat_statements.track =
+// all (w3/m748, ADR092 D1 § PostgreSQL 19). Carrying it again is a new digest.
 func carriesPgDuckdb(major string) bool {
 	n, _ := strconv.Atoi(major)
-	return n >= 16
+	return n >= 16 && n <= 18
 }
 
 // carriesTimescaledb reports whether a major's operand carries TimescaleDB,

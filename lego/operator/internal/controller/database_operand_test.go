@@ -85,7 +85,9 @@ func TestPGExtensionAllowlistMatchesTheImageGate(t *testing.T) {
 // for (render.com/docs/postgresql-extensions, read 2026-11-23 and, for 19,
 // 2026-12-03; PostgreSQL 17 removed adminpack and old_snapshot, and
 // TimescaleDB is "Currently not available for PostgreSQL 19"), less
-// TimescaleDB, whose own gate fails (ADR092 D1, D3 property 1). pgvector (`vector`, PostgreSQL 13+) is among
+// TimescaleDB, whose own gate fails (ADR092 D1, D3 property 1), and less
+// pg_duckdb on 19, where its only build breaks pg_stat_statements for the
+// whole database (ADR092 D1 § PostgreSQL 19). pgvector (`vector`, PostgreSQL 13+) is among
 // them since a new database no longer gets it preinstalled (w21/m586), and
 // so is pg_stat_statements, which CloudNativePG still creates in every
 // database: without the allowlist the owner's restore of its own export stops
@@ -106,8 +108,10 @@ func TestAllowlistIsRendersUntrustedListPerMajor(t *testing.T) {
 		major, _ := strconv.Atoi(version)
 		list := pgExtensionAllowlist[version]
 		for name, majors := range render {
-			// TimescaleDB is on Render's list, but its own owner restore fails.
-			want := majors[0] <= major && major <= majors[1] && name != "timescaledb"
+			// TimescaleDB is on Render's list, but its own owner restore fails;
+			// so is pg_duckdb on 19, which bex holds out there.
+			heldOut := name == "timescaledb" || (name == "pg_duckdb" && major == 19)
+			want := majors[0] <= major && major <= majors[1] && !heldOut
 			if slices.Contains(list, name) != want {
 				t.Errorf("PG%s: %s admitted = %t, want %t (Render lists it on %d-%d)", version, name, !want, want, majors[0], majors[1])
 			}
@@ -619,10 +623,11 @@ func ownerTimescaleOnCNPG(t *testing.T, major string, asOwner func(string) (stri
 	t.Helper()
 	if !slices.Contains(pgExtensionAllowlist[major], "timescaledb") {
 		// An image that carries it refuses the owner; one that does not (19)
-		// has no such extension to refuse.
+		// has no such extension, and pgextwlist, which reads the control
+		// file of every CREATE EXTENSION, says so.
 		want := "permission denied to create extension"
 		if !carriesTimescaledb(major) {
-			want = `extension "timescaledb" is not available`
+			want = "could not open extension control file"
 		}
 		if out, err := asOwner("CREATE EXTENSION timescaledb"); err == nil || !strings.Contains(out, want) {
 			t.Fatalf("CREATE EXTENSION timescaledb while not admitted = %v %q, want %q", err, out, want)

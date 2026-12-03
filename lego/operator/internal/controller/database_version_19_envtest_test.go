@@ -65,12 +65,14 @@ var _ = Describe("Database on PostgreSQL 19", func() {
 		// CloudNativePG reads the major from the tag's leading version.
 		Expect(image).To(ContainSubstring(":19."))
 		Expect(image).To(ContainSubstring("@sha256:"))
-		// The 19 image has no TimescaleDB: a preload the server cannot find
-		// would keep it from starting.
+		// The 19 image has no TimescaleDB and no pg_duckdb: a preload the
+		// server cannot find would keep it from starting.
 		Expect(preload).NotTo(ContainElement("timescaledb"))
+		Expect(preload).NotTo(ContainElement("pg_duckdb"))
 		Expect(parameters).NotTo(HaveKey("timescaledb.license"))
+		Expect(parameters).NotTo(HaveKey("duckdb.postgres_role"))
 		if bexOperand {
-			Expect(preload).To(Equal([]string{"pg_stat_statements", "pg_ivm", "pg_duckdb", "pgaudit"}))
+			Expect(preload).To(Equal([]string{"pg_stat_statements", "pg_ivm", "pgaudit"}))
 			Expect(parameters["extwlist.extensions"]).To(Equal(strings.Join(pgExtensionAllowlist["19"], ",")))
 			Expect(parameters["output_plugin_libraries"]).To(Equal("pgoutput,test_decoding,wal2json"))
 		}

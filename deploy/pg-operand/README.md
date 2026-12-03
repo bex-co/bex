@@ -9,7 +9,7 @@
 | pg_ivm | 13–19 | PGDG |
 | pg_similarity (not on 16+) | 13–15 | PGDG |
 | TimescaleDB (Apache features only; Render: not available for PostgreSQL 19) | 13–18 | PGDG (14+, Apache-only `+dfsg` build); Timescale's repository for 13 (2.15.3, its last PG13 line) with the TSL module deleted. PGDG builds none for 19, so that image carries and preloads none |
-| pg_duckdb | 16–19 | `pgduckdb/pgduckdb` v1.1.1 on 16–18 and v1.2.2 on 19, the one upstream builds for it (PGDG-on-bookworm), shared objects copied as built; owner role with bounded resources, external access disabled |
+| pg_duckdb (Render: 16 or later) | 16–18 | `pgduckdb/pgduckdb` v1.1.1 (PGDG-on-bookworm), shared objects copied as built; owner role with bounded resources, external access disabled. Not on 19: upstream's only build for it, v1.2.2, leaves `pg_stat_statements` unreadable after a DuckDB query under `pg_stat_statements.track = all` ([ADR092](../../docs/ADR092-postgres-extension-supply.md) D1 § PostgreSQL 19) |
 | pg_repack (Render: 16 or later) | 16–19 | PGDG |
 | wal2json (an output plugin, not an extension) | 13–19 | PGDG |
 | pgaudit (preloaded; loads from nowhere else) | 13–19 | CNPG's system base |
@@ -32,7 +32,7 @@ Notes on the recipe:
 
 `gate.sh` runs `check.sh` inside the exact digest about to be published, on both platforms every time, each on its own native runner (the workflow's `build` job gates arm64, `gate-amd64` gates the same layout on amd64 hardware, and `publish` pushes only a major that passed both; a failure on one never skips the other). Under QEMU the emulator's own memory pushes two concurrent DuckDB scans past the 256 MiB cgroup, so an emulated leg would say nothing about the image, with networking disabled and the Free plan's 256 MiB; the workflow publishes and signs only an image that passed it, so a failed gate leaves nothing in GHCR. `check.sh` configures a throwaway server the way the operator projects a cluster (`pgExtensionParameters`, with the `admitted` list) and then checks, as a non-superuser database owner:
 
-- the image is an upgrade source: a copy of its bindir, pkglibdir and sharedir made as CloudNativePG's major-upgrade Job makes it starts with the projection, and its postmaster maps every preloaded library (pgaudit, and `libduckdb.so` on 16+) from the copy, none from the original pkglibdir (w3/m702);
+- the image is an upgrade source: a copy of its bindir, pkglibdir and sharedir made as CloudNativePG's major-upgrade Job makes it starts with the projection, and its postmaster maps every preloaded library (pgaudit, and `libduckdb.so` on 16–18) from the copy, none from the original pkglibdir (w3/m702);
 - the owner cannot change `extwlist.extensions` by `SET` or `ALTER ROLE`; an untrusted extension Render does not list (`postgres_fdw`, before and after the owner creates the rest) and every carried extension that is not admitted fail with PostgreSQL's normal permission error, and trusted ones (`hstore`) still work; a non-owner cannot use the allowlist;
 - `pgaudit` is in `shared_preload_libraries`, and a superuser reads an insert through a `wal2json` logical slot;
 - a reload widens the list to every carried extension (as a later admission would in production), and each one is created and does real work: a GiST spatial query, a raster, a topology, address normalization, an incremental view, `pg_partman` partitions and maintenance, a `pg_repack` run by the table's owner (rows unchanged, space returned, another role's table refused), a hypertable, DuckDB scans;
@@ -45,9 +45,9 @@ Notes on the recipe:
 
 Operand exports add `pg_ivm_restore.sql`, captured against the same snapshot as the dump. Metadata/dump failures prevent a successful archive. Restore applies this metadata and proves subsequent writes maintain the original view. A package without the required metadata functions fails explicitly.
 
-Platform recovery of the combined database (every extension at once, restored by the bootstrap superuser) is checked separately. It is a stronger actor and never substitutes for an extension's owner verdict, nor grants tenant catalog privileges. The gate prints the cgroup's `memory.peak` (page cache included) and the largest anonymous memory it sampled. The CNPG test requires the pinned 1.30.1 controller on an isolated loopback API, keeps actual Free 256Mi resources and requires all six image inputs unless `BEX_CNPG_MAJORS` explicitly narrows a diagnostic run. PG13's actual admission/runtime support must be observed, not inferred.
+Platform recovery of the combined database (every extension at once, restored by the bootstrap superuser) is checked separately. It is a stronger actor and never substitutes for an extension's owner verdict, nor grants tenant catalog privileges. The gate prints the cgroup's `memory.peak` (page cache included) and the largest anonymous memory it sampled. The CNPG test requires the pinned 1.30.1 controller on an isolated loopback API, keeps actual Free 256Mi resources and requires an image input for every major unless `BEX_CNPG_MAJORS` explicitly narrows a diagnostic run. PG13's actual admission/runtime support must be observed, not inferred.
 
-DuckDB on 16+ uses the existing owner as `duckdb.postgres_role`,32MB per connection and one thread on Free. The image gate runs with 256Mi,64MB shared buffers and two concurrent real scans, recording backend private pages and cgroup peak. External access and extension auto-install/load are disabled. These settings and source tests are not completed runtime or parity qualification.
+DuckDB on 16–18 uses the existing owner as `duckdb.postgres_role`,32MB per connection and one thread on Free. The image gate runs with 256Mi,64MB shared buffers and two concurrent real scans, recording backend private pages and cgroup peak. External access and extension auto-install/load are disabled. These settings and source tests are not completed runtime or parity qualification.
 
 Locally:
 
