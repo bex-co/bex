@@ -72,6 +72,9 @@ type Service struct {
 	// (IsDeployableImage, w1/m673); nil checks linux/amd64 through the dial
 	// guard.
 	ImageCheck *registryread.Checker
+	// Emails resolves who created each credential (GraphQL's createdByEmail,
+	// w1/m756); nil leaves it null.
+	Emails core.EmailLookup
 }
 
 const (
@@ -101,8 +104,12 @@ type CredentialView struct {
 	// silently let pulls start failing.
 	Status    string
 	CreatedBy string
-	CreatedAt string
-	UpdatedAt string
+	// CreatedByEmail is Render's createdByEmail (w1/m756): CreatedBy's email,
+	// filled for a GraphQL read that asks for it (withCreatorEmails), "" for
+	// no person.
+	CreatedByEmail string
+	CreatedAt      string
+	UpdatedAt      string
 }
 
 // expiringSoonWindow is how far ahead of expiry a credential is flagged

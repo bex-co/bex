@@ -39,10 +39,13 @@ export function ApiKeysTableFrame({
         <TableCell className={API_KEYS_NAME_CELL}>
           <Skeleton className="h-5 w-24 max-w-full" />
           {namesCreator ? (
-            <Skeleton
-              className="h-4 w-28 max-w-full"
+            <div
+              className="flex h-4 items-center gap-1"
               data-testid="api-key-creator-placeholder"
-            />
+            >
+              <Skeleton className="size-4 shrink-0 rounded-full" />
+              <Skeleton className="h-3 w-24 max-w-full" />
+            </div>
           ) : null}
         </TableCell>
         <TableCell>

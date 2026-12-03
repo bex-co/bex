@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
+import type { WorkspaceSubject } from "@/common/hooks/use-workspace-subject-label";
 import { cn } from "@/common/lib/utils/utils";
 import {
   AVATAR_PIXELS,
@@ -183,6 +185,40 @@ export function UserAvatar({
       }
     />
   );
+}
+
+/**
+ * The avatar of a stored subject a row names through the roster (w1/m756): a
+ * current member's, as UserAvatar draws it; while the roster loads, its circle
+ * held so the line does not move; nothing for a subject the roster does not
+ * resolve (a removed member's id), which asks Gravatar nothing.
+ */
+export function SubjectAvatar({
+  subject,
+  size,
+}: {
+  subject: WorkspaceSubject;
+  size: AvatarSize;
+}) {
+  const email = subject.member?.email;
+  if (email) {
+    return (
+      <UserAvatar
+        email={email}
+        imageURL={subject.member?.avatarDownload?.url}
+        size={size}
+      />
+    );
+  }
+  if (subject.pending) {
+    return (
+      <Skeleton
+        className={cn(ROUND, AVATAR_SIZE_CLASS[size])}
+        data-testid="subject-avatar-placeholder"
+      />
+    );
+  }
+  return null;
 }
 
 /**

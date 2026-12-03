@@ -16,6 +16,10 @@ import {
   type BlueprintResourcesShape,
 } from "@/features/blueprints/lib/resource-tables";
 import { WebhooksTableHeader } from "@/features/webhooks/components/webhooks-table-header";
+import {
+  WebhookCreatedByLine,
+  WebhookCreatorFrame,
+} from "@/features/webhooks/components/webhook-created-by-line";
 import { EnvironmentSectionHeader } from "@/features/environments/components/environment-section-header";
 import { EnvironmentSettingsNavigation } from "@/features/environments/components/environment-settings-navigation";
 import { ENVIRONMENT_SETTINGS_ROUTE_ID } from "@/features/environments/lib/settings";
@@ -98,6 +102,7 @@ import {
   KeyValuePolicyPreview,
 } from "@/common/components/datastore-overview-previews";
 import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
+import { formatDateLong } from "@/common/lib/format";
 import { ShellFrame } from "@/common/components/shell-frame";
 import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row";
 import {
@@ -4337,6 +4342,43 @@ export function WebhookSettingsSkeleton() {
   );
 }
 
+// A date and an id of typical width for the frame's header rows; the date is
+// zone-less, so the server and the browser word it alike.
+const PROVENANCE_SAMPLE_DATE = "2026-01-15T12:00:00";
+const PROVENANCE_SAMPLE_WEBHOOK_ID = "whk-0000000000000000000a";
+
+/** The webhook header's id row, invisible under one bar: its label in this
+ *  language, an id (every one is as long), and the copy button's 32 px, so it
+ *  wraps where the ready one does. */
+function WebhookIdFrame() {
+  const { t } = useTranslations();
+  return (
+    <span className="relative flex items-center gap-1">
+      <span className="invisible contents">
+        {t("webhooks.idLabel")}{" "}
+        <code className="font-mono text-xs">
+          {PROVENANCE_SAMPLE_WEBHOOK_ID}
+        </code>
+        <span className="size-8 shrink-0" />
+      </span>
+      <SkeletonSpan />
+    </span>
+  );
+}
+
+/** The webhook header's "Created by" line, invisible under one bar, with a
+ *  20 px avatar's room: it wraps as the ready line does. */
+function WebhookProvenanceFrame() {
+  const { i18n } = useTranslations();
+  return (
+    <WebhookCreatedByLine
+      frame
+      creator={<WebhookCreatorFrame />}
+      date={formatDateLong(PROVENANCE_SAMPLE_DATE, i18n.language) ?? ""}
+    />
+  );
+}
+
 export function WebhookDetailShellSkeleton() {
   const routeId = useRouterState({
     select: (state) => state.matches.at(-1)?.routeId,
@@ -4347,34 +4389,40 @@ export function WebhookDetailShellSkeleton() {
       route="webhook-active-tab"
       className="flex min-h-0 flex-1 flex-col"
     >
+      {/* The ready header's rows at their heights (w1/m756): the kicker's
+          16 px over the name's 28, the id and URL at their copy buttons' 32
+          px, the "Created by" line as it wraps with a 20 px avatar, and one
+          line of 22 px event chips. */}
       <Region
         name="webhook-header"
         className="space-y-3 border-b px-4 py-4 sm:px-6"
       >
         <div className="flex items-center gap-3">
           <Skeleton className="size-9 shrink-0" />
-          <div className="space-y-1.5">
-            <Skeleton className="h-3 w-24" />
-            <div className="flex items-center gap-2">
+          <div>
+            <div className="flex h-4 items-center">
+              <Skeleton className="h-3 w-24" />
+            </div>
+            <div className="flex h-7 items-center gap-2">
               <Skeleton className="h-6 w-48" />
               <Skeleton className="h-5 w-16 rounded-full" />
             </div>
           </div>
         </div>
-        <div className="flex flex-wrap gap-x-6 gap-y-2 pl-12">
-          <Skeleton className="h-4 w-48" />
-          <Skeleton className="h-4 w-64 max-w-full" />
-          <Skeleton className="h-4 w-40" />
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pl-12 text-sm">
+          <WebhookIdFrame />
+          <Skeleton className="h-8 w-48 max-w-full" />
+          <WebhookProvenanceFrame />
         </div>
         <div className="flex flex-wrap gap-2 pl-12">
-          {Array.from({ length: 4 }, (_, index) => (
-            <Skeleton key={index} className="h-5 w-20 rounded-full" />
+          {Array.from({ length: 3 }, (_, index) => (
+            <Skeleton key={index} className="h-[22px] w-20 rounded-full" />
           ))}
         </div>
       </Region>
       <Region name="tabs" className="flex gap-4 border-b px-4 py-2 sm:px-6">
-        <Skeleton className="h-5 w-16" />
-        <Skeleton className="h-5 w-16" />
+        <Skeleton className="h-[21px] w-16" />
+        <Skeleton className="h-[21px] w-16" />
       </Region>
       <PageScroll>
         <Region name="active-tab" className="mx-auto w-full max-w-5xl">

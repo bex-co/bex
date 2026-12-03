@@ -45,6 +45,18 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 //     account, organizations, push devices, the caller's own memberships), so
 //     only a key with All reaches it, and then only past its own gates (I4, I5).
 //
+// A field that names a person by email inside an operation whose entry reads
+// something else answers null, not a refusal, for a key without View
+// workspace members (core.KeyWorkspaceMembers), the permission that lists the
+// workspace's people and their emails (w1/m756). The rest of the read stays
+// the operation's: a deploy's triggerDetails.user under deploy, deploys and
+// the deploy mutations (deploys.withTriggerUsers), and a registry credential's
+// createdByEmail under the registry credential operations
+// (registrycreds.withCreatorEmails). The catalog's Workspaces read level
+// grants View registry credentials and View workspace members together, so
+// every key that lists credentials reads its creators; the deploys
+// permissions grant no members, so a key needs both to read who triggered.
+//
 // A key whose grant is All skips this table entirely; for any other key an
 // operation missing from it is refused (I7).
 var keyPermissionOps = map[string][]core.KeyAction{

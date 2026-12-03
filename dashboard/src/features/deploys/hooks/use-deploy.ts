@@ -90,6 +90,19 @@ export interface DeployView {
   timedOutSeconds?: number | null;
   /** A port bex reserves (18012, 18013, 19099) its instance serves HTTP on. */
   reservedPort?: number | null;
+  /**
+   * Who triggered it (Render's triggerDetails.user, w1/m756): their email and
+   * uploaded avatar. Null when no person did, or the caller may not read
+   * people; the Trigger fact then shows the trigger's label.
+   */
+  triggerUser?: DeployTriggerUser | null;
+}
+
+/** The person who triggered a deploy. */
+export interface DeployTriggerUser {
+  email: string;
+  /** Their uploaded avatar, else null (their Gravatar or monogram shows). */
+  avatarURL: string | null;
 }
 
 export interface UseDeployResult {
@@ -212,5 +225,11 @@ function toDeployView(
     blueprintSyncId: d.blueprintSyncId ?? null,
     timedOutSeconds: d.timedOutSeconds ?? null,
     reservedPort: d.reservedPort ?? null,
+    triggerUser: d.triggerDetails?.user?.email
+      ? {
+          email: d.triggerDetails.user.email,
+          avatarURL: d.triggerDetails.user.avatarDownload?.url ?? null,
+        }
+      : null,
   };
 }

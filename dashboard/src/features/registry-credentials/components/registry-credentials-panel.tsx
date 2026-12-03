@@ -22,7 +22,10 @@ import { isForbiddenError } from "@/common/lib/graphql-error";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useRegistryCredentials } from "@/features/registry-credentials/hooks/use-registry-credentials";
 import { useDeleteRegistryCredential } from "@/features/registry-credentials/hooks/use-delete-registry-credential";
-import { RegistryCredentialRow } from "@/features/registry-credentials/components/registry-credential-row";
+import {
+  CREATED_BY_COLUMN_CLASS,
+  RegistryCredentialRow,
+} from "@/features/registry-credentials/components/registry-credential-row";
 import { CreateRegistryCredentialDialog } from "@/features/registry-credentials/components/create-registry-credential-dialog";
 import { RegistryCredentialsLoadingFrame } from "@/features/registry-credentials/components/registry-credentials-panel-skeleton";
 import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
@@ -35,7 +38,9 @@ import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-nav
  */
 export function RegistryCredentialsPanel() {
   const { t } = useTranslations();
-  const { credentials, loading, error, refetch } = useRegistryCredentials();
+  const { credentials, loading, error, refetch } = useRegistryCredentials({
+    withCreators: true,
+  });
   const { remove, deleting } = useDeleteRegistryCredential();
 
   const forbidden = isForbiddenError(error);
@@ -88,6 +93,9 @@ export function RegistryCredentialsPanel() {
                 <TableHead>{t("registryCredentials.colName")}</TableHead>
                 <TableHead>{t("registryCredentials.colUsername")}</TableHead>
                 <TableHead>{t("registryCredentials.colStatus")}</TableHead>
+                <TableHead className={CREATED_BY_COLUMN_CLASS}>
+                  {t("registryCredentials.colCreatedBy")}
+                </TableHead>
                 <TableHead>{t("registryCredentials.colCreated")}</TableHead>
                 <TableActionsHead />
               </TableRow>

@@ -83,6 +83,14 @@ mutation deleteAvatar($avatarOwnerId: String!, $avatarType: AvatarType!) {
 
 The chunks that render the `Avatar` component: `CancelReasonText` (who canceled a deploy), `Connect`, `EditMonogramModal`, `FailureReasonFragment`, `Members` (team members), `OAuthConsentGate`, `ServiceSharing`, `Settings`, `UserSettings`, `WorkspaceAvatar`, `WorkspaceSettings` (the avatar row, registry credentials' "created by", the 2FA and Google member lists), `Workspaces`, `event-timeline-utils` (who triggered, canceled, suspended or resumed, on the events feed), `index` (the account menu and the workspace switcher) and `page-templates`. `avatarDownload` is also read by `ApiTokenHeader`, `ArtifactDrawer`, `BuildContainer`, `BuildDetails`, `CronJob` and `CronJobDeployContainer` (a cron run's "triggered by") and `NewServiceSourceCode`.
 
+### The bex sites that match (w1/m756)
+
+- **A deploy's Trigger fact** (`DeployDetailsHeader`): GraphQL `Deploy.triggerDetails.user { id email avatarDownload { url } }`, a person only for the triggers Render names one for (manual, API, rollback, environment change). Someone else's deploy is the avatar at `small` and the email, with the action in a tooltip ("Manually deployed via Dashboard"); the viewer's own reads "Manually deployed by you via Dashboard"; any other keeps its label.
+- **The registry credentials list's Created by column** (`WorkspaceSettings`): GraphQL `RegistryCredential.createdByEmail`, the cell the avatar at `small` and the email in a 180 px column; the image is the current member's upload by email, else the Gravatar or monogram; no person reads "—".
+- **A webhook's header** (`page-templates`): "Created by", the avatar at `small` and the email, then "on \<date>".
+- **API Keys' every-member view**, which Render does not have: the creator line carries the avatar at `mini` (16 px), the line's height.
+- A scoped API key reads the person on the first two only with View workspace members (`lego/backend/internal/api/key_permission_ops.go`).
+
 ## REST and MCP
 
 Render's public REST API has no avatar route, and its MCP server no avatar tool.

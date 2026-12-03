@@ -19,7 +19,7 @@ import {
   resourceReadState,
 } from "@/common/lib/resource-read-state";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
+import { useWorkspaceSubject } from "@/common/hooks/use-workspace-subject-label";
 import { WebhookDetailContext } from "@/features/webhooks/components/webhook-detail-context";
 import { WebhookDetailHeader } from "@/features/webhooks/components/webhook-detail-header";
 import { useWebhook } from "@/features/webhooks/hooks/use-webhook";
@@ -106,7 +106,7 @@ function WebhookDetailShell() {
   const atBareUrl = Boolean(
     useMatchRoute()({ to: "/webhook/$webhookId", params: { webhookId } }),
   );
-  const creatorIdentity = useWorkspaceSubjectLabel(endpoint?.createdBy ?? "");
+  const creator = useWorkspaceSubject(endpoint?.createdBy ?? "");
 
   // A dead id keeps its URL and draws Render's Page not found, and a refused
   // read Access denied, both with Go to Webhooks as Render's webhook page
@@ -142,10 +142,7 @@ function WebhookDetailShell() {
     <DashboardLayout>
       {endpoint ? (
         <>
-          <WebhookDetailHeader
-            endpoint={endpoint}
-            creatorIdentity={creatorIdentity}
-          />
+          <WebhookDetailHeader endpoint={endpoint} creator={creator} />
           <nav className="flex gap-4 border-b px-4 sm:px-6">
             {/* Render's Activity entry links `/activity` and is also the bare
                 URL's (w3/m707). */}

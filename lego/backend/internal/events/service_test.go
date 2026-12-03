@@ -114,19 +114,19 @@ func TestViewMapsEverySource(t *testing.T) {
 		name:        "deploy triggered through the API is not manual",
 		row:         store.ServiceEventRow{Key: "dep-2:started", Source: store.EventSourceDeploy, Phase: store.EventPhaseStarted, DeployID: "dep-2", Trigger: store.TriggerAPI, Caller: "user-x"},
 		wantType:    TypeDeployStarted,
-		wantDetails: Details{DeployID: "dep-2", Trigger: &Trigger{User: &UserRef{ID: "user-x"}}, TriggeredByUser: "user-x"},
+		wantDetails: Details{DeployID: "dep-2", Trigger: &Trigger{User: &core.UserRef{ID: "user-x"}}, TriggeredByUser: "user-x"},
 	}, {
 		name:        "manual deploy with cache cleared",
 		row:         store.ServiceEventRow{Key: "dep-4:started", Source: store.EventSourceDeploy, Phase: store.EventPhaseStarted, DeployID: "dep-4", Trigger: store.TriggerManual, ClearCache: true, Caller: "user-x"},
 		wantType:    TypeDeployStarted,
-		wantDetails: Details{DeployID: "dep-4", Trigger: &Trigger{Manual: true, ClearCache: true, User: &UserRef{ID: "user-x"}}, TriggeredByUser: "user-x"},
+		wantDetails: Details{DeployID: "dep-4", Trigger: &Trigger{Manual: true, ClearCache: true, User: &core.UserRef{ID: "user-x"}}, TriggeredByUser: "user-x"},
 	}, {
 		// w4/690: a rollback names the deploy it restores, Render's
 		// trigger.rollbackTargetDeployId.
 		name:        "rollback names its target deploy",
 		row:         store.ServiceEventRow{Key: "dep-rb:started", Source: store.EventSourceDeploy, Phase: store.EventPhaseStarted, DeployID: "dep-rb", Trigger: store.TriggerRollback, RollbackOf: "dep-1", Caller: "user-x"},
 		wantType:    TypeDeployStarted,
-		wantDetails: Details{DeployID: "dep-rb", Trigger: &Trigger{Rollback: true, RollbackTargetDeployID: "dep-1", User: &UserRef{ID: "user-x"}}, TriggeredByUser: "user-x"},
+		wantDetails: Details{DeployID: "dep-rb", Trigger: &Trigger{Rollback: true, RollbackTargetDeployID: "dep-1", User: &core.UserRef{ID: "user-x"}}, TriggeredByUser: "user-x"},
 	}, {
 		// w4/690: a git-push redeploy names its commit, Render's
 		// trigger.newCommit; a manual deploy of a commit does not.
@@ -194,12 +194,12 @@ func TestViewMapsEverySource(t *testing.T) {
 		name:        "suspend names its actor kind and user (w4/391)",
 		row:         store.ServiceEventRow{Key: "aud-1:", Source: store.EventSourceAudit, Verb: "apps.Suspend", Caller: "user-x"},
 		wantType:    TypeSuspenderAdded,
-		wantDetails: Details{Actor: "user", SuspendedByUser: &UserRef{ID: "user-x"}},
+		wantDetails: Details{Actor: "user", SuspendedByUser: &core.UserRef{ID: "user-x"}},
 	}, {
 		name:        "resume names its actor kind and user (w4/391)",
 		row:         store.ServiceEventRow{Key: "aud-2:", Source: store.EventSourceAudit, Verb: "apps.Resume", Caller: "user-x"},
 		wantType:    TypeSuspenderRemoved,
-		wantDetails: Details{Actor: "user", ResumedByUser: &UserRef{ID: "user-x"}},
+		wantDetails: Details{Actor: "user", ResumedByUser: &core.UserRef{ID: "user-x"}},
 	}, {
 		name:        "restart names its actor in Render's field",
 		row:         store.ServiceEventRow{Key: "aud-3:", Source: store.EventSourceAudit, Verb: "apps.Restart", Caller: "user-x"},
@@ -434,13 +434,13 @@ func TestGetReturnsIndexedDatastoreConfigEvents(t *testing.T) {
 			name:     "connection pool",
 			row:      store.ServiceEventRow{Verb: core.AuditVerbPostgresPoolerChanged, ConnectionPoolEnabled: &enabled},
 			wantType: TypePostgresConnectionPoolEnabledChanged,
-			want:     Details{ConnectionPoolEnabled: &enabled, User: &UserRef{ID: "user-x"}},
+			want:     Details{ConnectionPoolEnabled: &enabled, User: &core.UserRef{ID: "user-x"}},
 		},
 		{
 			name:     "disk size",
 			row:      store.ServiceEventRow{Verb: core.AuditVerbPostgresDiskSizeChanged, DiskSizeGB: &sizeGB},
 			wantType: TypePostgresDiskSizeChanged,
-			want:     Details{DiskSizeGB: &sizeGB, User: &UserRef{ID: "user-x"}},
+			want:     Details{DiskSizeGB: &sizeGB, User: &core.UserRef{ID: "user-x"}},
 		},
 		{
 			name:     "key value config restart",

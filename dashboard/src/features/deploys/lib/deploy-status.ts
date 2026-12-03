@@ -214,6 +214,36 @@ export function deployTriggerKey(trigger: string): string | null {
   }
 }
 
+/**
+ * What a person did, for the deploy page's Trigger fact when one triggered
+ * the deploy (w1/m756), as Render's deploy page words it: the action and, for
+ * a dashboard or API trigger, the channel ("Manually deployed via
+ * Dashboard"), for someone else (`other`, the tooltip beside their avatar) or
+ * for the viewer (`you`, "Manually deployed by you via Dashboard"). Null for a
+ * trigger Render names nobody for, which keeps its label. A rollback reads
+ * "via Dashboard" whichever surface started it, as Render's rollback trigger
+ * does: the deploy does not record the surface.
+ */
+export function deployTriggerActions(
+  trigger: string,
+  rollbackOf: string | undefined,
+  t: (key: string) => string,
+): { other: string; you: string } | null {
+  const keys = TRIGGER_ACTION_KEYS[rollbackOf ? "rollback" : trigger] ?? null;
+  return keys ? { other: t(keys[0]), you: t(keys[1]) } : null;
+}
+
+// Someone else's and the viewer's words for each trigger a person causes.
+const TRIGGER_ACTION_KEYS: Record<string, [string, string] | undefined> = {
+  manual: ["deploys.triggerManualBy", "deploys.triggerManualByYou"],
+  api: ["deploys.triggerApiBy", "deploys.triggerApiByYou"],
+  rollback: ["deploys.triggerRollbackBy", "deploys.triggerRollbackByYou"],
+  config_change: [
+    "deploys.triggerConfigChangeBy",
+    "deploys.triggerConfigChangeByYou",
+  ],
+};
+
 /** Locale-backed trigger line shared by list + header (w4/m108/t007). */
 export function deployTriggerLabel(
   trigger: string,

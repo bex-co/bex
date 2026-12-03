@@ -1582,6 +1582,7 @@ type Deploy {
   status: String
   timedOutSeconds: Int
   trigger: String
+  triggerDetails: DeployTriggerDetails!
   updatedAt: String
 }
 
@@ -1618,6 +1619,10 @@ type DeployTrigger {
   newCommit: String
   rollback: Boolean
   rollbackTargetDeployId: String
+  user: EventUser
+}
+
+type DeployTriggerDetails {
   user: EventUser
 }
 
@@ -2984,6 +2989,7 @@ type ReadReplicaView {
 
 type RegistryCredential {
   createdAt: String
+  createdByEmail: String
   expiresAt: String
   host: String
   id: String

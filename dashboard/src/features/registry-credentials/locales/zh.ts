@@ -23,6 +23,11 @@ const zhRegistryCredentials: Record<string, TranslationEntry> = {
     message: "到期状态",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.colCreatedBy": {
+    message: "创建者",
+    description:
+      'Registry Credentials table column header: who added the credential, Render\'s "Created by" (w1/m756)',
+  },
   "registryCredentials.colCreated": {
     message: "创建时间",
     description: "Registry Credentials table column header",

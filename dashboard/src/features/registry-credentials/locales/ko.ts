@@ -23,6 +23,11 @@ const koRegistryCredentials: Record<string, TranslationEntry> = {
     message: "만료",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.colCreatedBy": {
+    message: "만든 사람",
+    description:
+      'Registry Credentials table column header: who added the credential, Render\'s "Created by" (w1/m756)',
+  },
   "registryCredentials.colCreated": {
     message: "생성일",
     description: "Registry Credentials table column header",

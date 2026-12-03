@@ -23,6 +23,11 @@ const enRegistryCredentials: Record<string, TranslationEntry> = {
     message: "Expiry",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.colCreatedBy": {
+    message: "Created by",
+    description:
+      'Registry Credentials table column header: who added the credential, Render\'s "Created by" (w1/m756)',
+  },
   "registryCredentials.colCreated": {
     message: "Created",
     description: "Registry Credentials table column header",

@@ -270,6 +270,7 @@ vi.mock("@/features/webhooks/hooks/use-webhook", () => ({
 }));
 vi.mock("@/common/hooks/use-workspace-subject-label", () => ({
   useWorkspaceSubjectLabel: () => null,
+  useWorkspaceSubject: () => undefined,
 }));
 vi.mock("@/features/webhooks/components/webhook-detail-header", () => ({
   WebhookDetailHeader: ({ endpoint }: { endpoint: { name: string } }) => (

@@ -23,6 +23,11 @@ const jaRegistryCredentials: Record<string, TranslationEntry> = {
     message: "有効期限",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.colCreatedBy": {
+    message: "作成者",
+    description:
+      'Registry Credentials table column header: who added the credential, Render\'s "Created by" (w1/m756)',
+  },
   "registryCredentials.colCreated": {
     message: "作成日時",
     description: "Registry Credentials table column header",

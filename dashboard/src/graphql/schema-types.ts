@@ -1913,6 +1913,7 @@ export type Deploy = {
   status: Maybe<Scalars['String']['output']>;
   timedOutSeconds: Maybe<Scalars['Int']['output']>;
   trigger: Maybe<Scalars['String']['output']>;
+  triggerDetails: DeployTriggerDetails;
   updatedAt: Maybe<Scalars['String']['output']>;
 };
 
@@ -1953,6 +1954,11 @@ export type DeployTrigger = {
   newCommit: Maybe<Scalars['String']['output']>;
   rollback: Maybe<Scalars['Boolean']['output']>;
   rollbackTargetDeployId: Maybe<Scalars['String']['output']>;
+  user: Maybe<EventUser>;
+};
+
+export type DeployTriggerDetails = {
+  __typename: 'DeployTriggerDetails';
   user: Maybe<EventUser>;
 };
 
@@ -6528,6 +6534,7 @@ export type ReadReplicaView = {
 export type RegistryCredential = {
   __typename: 'RegistryCredential';
   createdAt: Maybe<Scalars['String']['output']>;
+  createdByEmail: Maybe<Scalars['String']['output']>;
   expiresAt: Maybe<Scalars['String']['output']>;
   host: Maybe<Scalars['String']['output']>;
   id: Maybe<Scalars['String']['output']>;

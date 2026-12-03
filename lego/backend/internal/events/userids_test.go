@@ -19,6 +19,8 @@ package events
 import (
 	"context"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 type fakeUserIDs map[string]string
@@ -38,11 +40,11 @@ func (f fakeUserIDs) LookupOwnerIDs(_ context.Context, subjects []string) (map[s
 func TestEventUsersCarryTheirUsrID(t *testing.T) {
 	svc := &Service{UserIDs: fakeUserIDs{"kratos-a": "own-00000000000000000007"}}
 	events := []Event{
-		{Details: Details{TriggeredByUser: "kratos-a", Trigger: &Trigger{User: &UserRef{ID: "kratos-a", Email: "a@example.com"}}}},
-		{Details: Details{SuspendedByUser: &UserRef{ID: "kratos-a"}, TriggeredByUser: "client-1"}},
-		{Details: Details{ResumedByUser: &UserRef{ID: "client-1"}}},
+		{Details: Details{TriggeredByUser: "kratos-a", Trigger: &Trigger{User: &core.UserRef{ID: "kratos-a", Email: "a@example.com"}}}},
+		{Details: Details{SuspendedByUser: &core.UserRef{ID: "kratos-a"}, TriggeredByUser: "client-1"}},
+		{Details: Details{ResumedByUser: &core.UserRef{ID: "client-1"}}},
 	}
-	svc.resolveUserIDs(context.Background(), events)
+	svc.resolveUsers(context.Background(), events)
 	const want = "usr-00000000000000000007"
 	if events[0].Details.TriggeredByUser != want || events[0].Details.Trigger.User.ID != want || events[0].Details.Trigger.User.Email != "a@example.com" {
 		t.Errorf("trigger = %+v / %+v", events[0].Details.TriggeredByUser, events[0].Details.Trigger.User)
@@ -53,5 +55,5 @@ func TestEventUsersCarryTheirUsrID(t *testing.T) {
 	if events[2].Details.ResumedByUser.ID != "client-1" {
 		t.Errorf("an API-key client keeps its subject: %+v", events[2].Details.ResumedByUser)
 	}
-	(&Service{}).resolveUserIDs(context.Background(), events) // nil lookup is a no-op
+	(&Service{}).resolveUsers(context.Background(), events) // nil lookup is a no-op
 }

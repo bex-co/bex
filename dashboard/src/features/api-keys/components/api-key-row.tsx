@@ -2,8 +2,9 @@ import { TableRow, TableCell } from "@/common/components/ui/table";
 import { RevokeIconButton } from "@/common/components/revoke-icon-button";
 import { CopyButton } from "@/common/components/copy-button";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
+import { useWorkspaceSubject } from "@/common/hooks/use-workspace-subject-label";
 import { RelativeAge } from "@/common/components/relative-time";
+import { SubjectAvatar } from "@/features/avatars/components/avatar";
 import { EditApiKeyPermissionsDialog } from "@/features/api-keys/components/edit-api-key-permissions-dialog";
 import {
   API_KEYS_ACTIONS_CELL,
@@ -49,7 +50,8 @@ export function ApiKeyRow({
   revoking,
 }: ApiKeyRowProps) {
   const { t } = useTranslations();
-  const createdBy = useWorkspaceSubjectLabel(entry.createdBy ?? "");
+  const creator = useWorkspaceSubject(entry.createdBy ?? "");
+  const createdBy = creator.label;
 
   return (
     <TableRow>
@@ -58,11 +60,16 @@ export function ApiKeyRow({
         <div className="text-sm">{entry.name}</div>
         {namesCreator ? (
           <div
-            className="text-muted-foreground truncate text-xs"
+            className="text-muted-foreground flex min-w-0 items-center gap-1 text-xs"
             title={entry.createdBy ? createdBy : undefined}
           >
             <span className="sr-only">{t("apiKeys.colCreatedBy")} </span>
-            <span>{entry.createdBy ? createdBy : "—"}</span>
+            {/* At the line's 16 px, as every other "created by" draws its
+                person (w1/m756). */}
+            <SubjectAvatar subject={creator} size="mini" />
+            <span className="truncate">
+              {entry.createdBy ? createdBy : "—"}
+            </span>
           </div>
         ) : null}
       </TableCell>

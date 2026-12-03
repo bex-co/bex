@@ -627,6 +627,29 @@ var PresignedDownloadType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+// UserRefType is Render's {id, email} user object (w4/391) with the person's
+// avatarDownload (w1/m648): who triggered, suspended or resumed something on
+// the events feed, and who triggered a deploy (w1/m756). It keeps the name
+// the events feed gave it.
+var UserRefType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "EventUser",
+	Fields: graphql.Fields{
+		"id":             StrField(func(u core.UserRef) any { return u.ID }),
+		"email":          StrField(func(u core.UserRef) any { return u.Email }),
+		"avatarDownload": AvatarDownloadField(func(u core.UserRef) core.AvatarOwner { return core.AccountAvatar(u.ID) }),
+	},
+})
+
+// UserRefField is a user object field of T, null when T names nobody.
+func UserRefField[T any](user func(T) *core.UserRef) *graphql.Field {
+	return &graphql.Field{Type: UserRefType, Resolve: Field(func(v T) any {
+		if u := user(v); u != nil {
+			return *u
+		}
+		return nil
+	})}
+}
+
 // AvatarDownloadField is the `avatarDownload` field of a type whose source T
 // names an avatar owner. Every such field in one document is read in a single
 // store query: the resolver names its owner to the document's batch and

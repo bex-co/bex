@@ -5,6 +5,13 @@ import { Button } from "@/common/components/ui/button";
 import { CopyButton } from "@/common/components/copy-button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useLocalDate } from "@/common/hooks/use-local-date";
+import { formatDateLong } from "@/common/lib/format";
+import type { WorkspaceSubject } from "@/common/hooks/use-workspace-subject-label";
+import { SubjectAvatar } from "@/features/avatars/components/avatar";
+import {
+  WebhookCreatedByLine,
+  WebhookCreatorFrame,
+} from "@/features/webhooks/components/webhook-created-by-line";
 import { WebhookEventChips } from "@/features/webhooks/components/webhook-event-chips";
 import { disabledReasonText } from "@/features/webhooks/lib/disabled-reason";
 import type { WebhookEndpointView } from "@/features/webhooks/types";
@@ -13,21 +20,30 @@ import type { WebhookEndpointView } from "@/features/webhooks/types";
  * The /webhook/$webhookId header, Render's shape
  * (docs/render-artifacts/webhooks-ui.md): kicker, name + enabled badge, id +
  * copy, URL + copy, subscribed-event chips with a show-more expander, and the
- * provenance line (createdBy comes from the API).
+ * provenance line (createdBy comes from the API), the creator drawn with their
+ * avatar as Render's is (w1/m756).
  */
 export function WebhookDetailHeader({
   endpoint,
-  creatorIdentity,
+  creator,
 }: {
   endpoint: WebhookEndpointView;
-  creatorIdentity?: string;
+  /** The stored creator resolved through the roster; without it the line
+   *  names the stored value, with no avatar. */
+  creator?: WorkspaceSubject;
 }) {
-  const { t } = useTranslations();
-  // Deferred to a post-hydration client render (the provenance line simply
-  // appears once the viewer-local date is known) — the SSR container's UTC
-  // clock must never be frozen on screen (w6/m107).
+  const { t, i18n } = useTranslations();
+  // Deferred to a post-hydration client render — the SSR container's UTC
+  // clock must never be frozen on screen (w6/m107). Until then the line
+  // holds its place, invisible, with the creation's UTC calendar day: the
+  // same words on the server and in the browser, about as wide (w1/m756).
   const createdDate = useLocalDate(endpoint.createdAt);
-  const creator = creatorIdentity ?? endpoint.createdBy;
+  const heldDate = createdDate
+    ? null
+    : formatDateLong(utcCalendarDay(endpoint.createdAt), i18n.language);
+  const createdBy = endpoint.createdBy
+    ? (creator ?? { label: endpoint.createdBy, member: null, pending: false })
+    : null;
 
   return (
     <div className="space-y-3 border-b px-4 py-4 sm:px-6">
@@ -96,15 +112,18 @@ export function WebhookDetailHeader({
             errorText={t("webhooks.copyError")}
           />
         </span>
-        {createdDate ? (
-          <span>
-            {creator
-              ? t("webhooks.createdByOn", {
-                  creator,
-                  date: createdDate,
-                })
-              : t("webhooks.createdOn", { date: createdDate })}
-          </span>
+        {createdDate || heldDate ? (
+          <WebhookCreatedByLine
+            creator={
+              !createdBy ? undefined : createdDate ? (
+                <WebhookCreator creator={createdBy} />
+              ) : (
+                <WebhookCreatorFrame />
+              )
+            }
+            date={createdDate ?? heldDate ?? ""}
+            frame={!createdDate}
+          />
         ) : null}
       </div>
       <div className="pl-12">
@@ -116,4 +135,29 @@ export function WebhookDetailHeader({
       </div>
     </div>
   );
+}
+
+/**
+ * Who created the webhook, as Render's header draws them: their avatar at
+ * `small` (20 px) before their email.
+ */
+function WebhookCreator({ creator }: { creator: WorkspaceSubject }) {
+  const email = creator.member?.email;
+  return (
+    <span className="flex min-w-0 items-center gap-1 text-foreground">
+      <SubjectAvatar subject={creator} size="small" />
+      <span className="truncate" title={email ?? undefined}>
+        {creator.label}
+      </span>
+    </span>
+  );
+}
+
+/** An RFC3339 instant's calendar day in UTC at noon, zone-less, so every
+ *  zone reads the same day; null for anything else. */
+function utcCalendarDay(value: string | null | undefined): string | null {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime())
+    ? `${date.toISOString().slice(0, 10)}T12:00:00`
+    : null;
 }

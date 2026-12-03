@@ -202,6 +202,14 @@ type DeployView struct {
 	// deploy's instance serving HTTP on, read from its stall reason while it
 	// is open and its failure reason once it failed (w1/m659); 0 for none.
 	ReservedPort int32
+	// triggeredBy is the identity subject that opened the deploy
+	// (store.Deploy.TriggeredBy), "" for none. Never rendered as is: GraphQL's
+	// triggerDetails.user names the person it resolves to.
+	triggeredBy string
+	// TriggerUser is Render's triggerDetails.user (w1/m756): the person who
+	// triggered the deploy, as withTriggerUsers resolves TriggeredBy; nil
+	// until then, and for a deploy nobody triggered.
+	TriggerUser *core.UserRef
 }
 
 func view(a *appv1alpha1.App, d store.Deploy) DeployView {
@@ -240,6 +248,7 @@ func view(a *appv1alpha1.App, d store.Deploy) DeployView {
 		FreePlanTransition:          d.FreePlanTransition,
 		TimedOutSeconds:             d.End.TimedOutSeconds,
 		ReservedPort:                reservedPort(d),
+		triggeredBy:                 d.TriggeredBy,
 	}
 }
 
@@ -286,6 +295,11 @@ func imageSHA(d store.Deploy) string {
 type Service struct {
 	*core.Base
 	Store DeployStore
+	// Emails and UserIDs name the person who triggered a deploy (GraphQL's
+	// triggerDetails.user, w1/m756) as the events feed names its trigger
+	// user; nil leaves it null.
+	Emails  core.EmailLookup
+	UserIDs core.UserIDLookup
 	// Kick asks the store reconciler for an early pass (store.Reconciler.Kick).
 	// A deploy verb calls it after it opens or cancels a release, so the row's
 	// started time and status follow within a second instead of at the next

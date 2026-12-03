@@ -23,6 +23,11 @@ const ruRegistryCredentials: Record<string, TranslationEntry> = {
     message: "Срок действия",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.colCreatedBy": {
+    message: "Создал(а)",
+    description:
+      'Registry Credentials table column header: who added the credential, Render\'s "Created by" (w1/m756)',
+  },
   "registryCredentials.colCreated": {
     message: "Создано",
     description: "Registry Credentials table column header",

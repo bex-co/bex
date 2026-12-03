@@ -1,11 +1,27 @@
 import { useMemo } from "react";
-import { useWorkspaceRoster } from "@/common/hooks/use-workspace-roster";
+import {
+  useWorkspaceRoster,
+  type RosterMember,
+} from "@/common/hooks/use-workspace-roster";
 
 /**
  * What a subject reads while the member list is still loading (w4/602): a
  * short placeholder, never the raw id it may resolve away from.
  */
 export const SUBJECT_LABEL_PENDING = "…";
+
+/** A stored subject as a row names it: the label, and the member behind it. */
+export interface WorkspaceSubject {
+  /** The member's email (or id), SUBJECT_LABEL_PENDING while the roster
+   *  loads, else the raw subject. */
+  label: string;
+  /** The current member it names, with their email and uploaded avatar; null
+   *  while the roster loads and for a subject it does not resolve (a removed
+   *  member's id), which draws no avatar and asks Gravatar nothing (w1/m756). */
+  member: RosterMember | null;
+  /** True while the roster that may resolve it is still loading. */
+  pending: boolean;
+}
 
 /**
  * Resolve a stored identity subject (audit actor, API-key createdBy, webhook
@@ -15,20 +31,31 @@ export const SUBJECT_LABEL_PENDING = "…";
  * SUBJECT_LABEL_PENDING; once it settles without a match it falls back to the
  * raw subject, a removed member's id (w4/069, w21/014).
  */
+export function useWorkspaceSubject(
+  subject: string,
+  known?: string | null,
+): WorkspaceSubject {
+  const { members, loading } = useWorkspaceRoster(!subject || !!known);
+
+  return useMemo(() => {
+    if (known) return { label: known, member: null, pending: false };
+    const member =
+      members.find(
+        (candidate) =>
+          candidate?.subject === subject || candidate?.userId === subject,
+      ) ?? null;
+    const label = member?.email || member?.userId;
+    if (label) return { label, member, pending: false };
+    return loading
+      ? { label: SUBJECT_LABEL_PENDING, member: null, pending: true }
+      : { label: subject, member: null, pending: false };
+  }, [members, loading, subject, known]);
+}
+
+/** useWorkspaceSubject's label alone. */
 export function useWorkspaceSubjectLabel(
   subject: string,
   known?: string | null,
 ): string {
-  const { members, loading } = useWorkspaceRoster(!subject || !!known);
-
-  return useMemo(() => {
-    if (known) return known;
-    const member = members.find(
-      (candidate) =>
-        candidate?.subject === subject || candidate?.userId === subject,
-    );
-    const label = member?.email || member?.userId;
-    if (label) return label;
-    return loading ? SUBJECT_LABEL_PENDING : subject;
-  }, [members, loading, subject, known]);
+  return useWorkspaceSubject(subject, known).label;
 }

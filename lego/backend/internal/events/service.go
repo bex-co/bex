@@ -638,14 +638,6 @@ const DefaultWindow = time.Hour
 // Trigger is Render's deploy trigger object (deploy_started.details.trigger) —
 // which of the mutually-exclusive causes started this rollout. bex fills the
 // ones its deploys table records and leaves the rest false rather than guessing.
-// UserRef is Render's {id, email} user object on event details (w4/391).
-// ID is the identity subject; Email is resolved at read time and empty when
-// the identity carries none.
-type UserRef struct {
-	ID    string
-	Email string
-}
-
 type Trigger struct {
 	FirstBuild       bool
 	EnvUpdated       bool
@@ -662,7 +654,7 @@ type Trigger struct {
 	NewCommit string
 	// User is the human who triggered the deploy (w4/391), absent for
 	// git-push and deploy-hook triggers.
-	User *UserRef
+	User *core.UserRef
 	// DeployHook is a bex extension: Render's trigger vocabulary has no hook
 	// flag, so a deploy-hook POST used to be reported as Manual — which reads
 	// "somebody clicked Deploy" for a rollout nobody touched, typically a CI
@@ -684,7 +676,7 @@ type Trigger struct {
 // caller changed the plan (w9/088); every other change is the caller's own
 // cache write, which the adapters render manual. The two flags are exclusive.
 type EdgeCacheTrigger struct {
-	User   *UserRef
+	User   *core.UserRef
 	System bool
 }
 
@@ -882,8 +874,8 @@ type Details struct {
 	// ("user" for a human suspend, w4/391); the human rides in
 	// SuspendedByUser / ResumedByUser as Render's {id, email}.
 	Actor           string
-	SuspendedByUser *UserRef
-	ResumedByUser   *UserRef
+	SuspendedByUser *core.UserRef
+	ResumedByUser   *core.UserRef
 	// server_restarted
 	TriggeredByUser string
 	// plan_changed: Render's required from/to plan name strings
@@ -947,7 +939,7 @@ type Details struct {
 	// scheduled run nobody canceled. On postgres_created, postgres_restarted,
 	// postgres_connection_pool_enabled_changed and postgres_disk_size_changed
 	// (w4/m379) it is the caller whose write the event records.
-	User *UserRef
+	User *core.UserRef
 	// JobID is job_run_ended's job-… id, read back from its fact key.
 	JobID    string
 	ExitCode *int32
@@ -1025,9 +1017,9 @@ type Details struct {
 }
 
 // userRefs are the {id, email} user objects an event's details name — the
-// ones resolveUserEmails and resolveUserIDs fill.
-func (d *Details) userRefs() []*UserRef {
-	refs := []*UserRef{d.SuspendedByUser, d.ResumedByUser, d.User}
+// ones resolveUsers fills.
+func (d *Details) userRefs() []*core.UserRef {
+	refs := []*core.UserRef{d.SuspendedByUser, d.ResumedByUser, d.User}
 	if d.Trigger != nil {
 		refs = append(refs, d.Trigger.User)
 	}
@@ -1117,17 +1109,12 @@ func pageLimit(limit int) int { return core.PageLimitOrAbsent(limit) }
 // Service is the events feature. Store nil (BEX_CP_DB_URI unset) ⇒ every read
 // reports core.ErrEventsUnavailable: the feed's sources are control-plane
 // tables, so there is nothing to degrade to.
-// EmailLookup resolves identity subjects to emails for the {id, email}
-// user objects on event details (w4/391); nil leaves emails empty.
-type EmailLookup interface {
-	LookupEmails(ctx context.Context, subjects []string) (map[string]string, error)
-}
-
 type Service struct {
 	*core.Base
 	Store EventStore
-	// Identities resolves suspender/trigger user emails; optional.
-	Identities EmailLookup
+	// Identities resolves suspender/trigger user emails for the {id, email}
+	// user objects on event details (w4/391); nil leaves emails empty.
+	Identities core.EmailLookup
 	// UserIDs answers those users' ids as Render's usr- (w5/m277); optional,
 	// nil leaves the subject.
 	UserIDs core.UserIDLookup
@@ -1193,82 +1180,27 @@ func (s *Service) List(ctx context.Context, service string, filter Filter) ([]Ev
 		withMemoryLimit(&ev, a.Spec.Tier)
 		out = append(out, ev)
 	}
-	s.resolveUserEmails(ctx, out)
-	s.resolveUserIDs(ctx, out)
+	s.resolveUsers(ctx, out)
 	return out, nil
 }
 
-// resolveUserEmails fills the {id, email} user objects' emails from the
-// identity resolver (w4/391). Best-effort: a resolver failure leaves the
-// ids readable and the emails empty, never failing the feed.
-func (s *Service) resolveUserEmails(ctx context.Context, events []Event) {
-	if s.Identities == nil {
-		return
-	}
-	subjects := map[string]struct{}{}
+// resolveUsers fills the {id, email} user objects' emails from the identity
+// resolver (w4/391) and names each person among them, and each triggering
+// user, by the usr- id the members list answers for them (w5/m277), in one
+// read of each (core.ResolveUserRefs). Subjects without a user id (API-key
+// clients) keep their subject, and a lookup failure leaves the feed as it was,
+// never failing it.
+func (s *Service) resolveUsers(ctx context.Context, events []Event) {
+	var refs []*core.UserRef
+	triggered := make([]string, 0, len(events))
 	for i := range events {
-		for _, u := range events[i].Details.userRefs() {
-			if u != nil && u.ID != "" {
-				subjects[u.ID] = struct{}{}
-			}
-		}
+		refs = append(refs, events[i].Details.userRefs()...)
+		triggered = append(triggered, events[i].Details.TriggeredByUser)
 	}
-	if len(subjects) == 0 {
-		return
-	}
-	list := make([]string, 0, len(subjects))
-	for subject := range subjects {
-		list = append(list, subject)
-	}
-	emails, err := s.Identities.LookupEmails(ctx, list)
-	if err != nil {
-		return
-	}
-	for i := range events {
-		for _, u := range events[i].Details.userRefs() {
-			if u != nil {
-				u.Email = emails[u.ID]
-			}
-		}
-	}
-}
-
-// resolveUserIDs replaces the user subjects the feed names (triggering,
-// suspending, resuming user) with the usr- ids the members list answers for
-// them (w5/m277). Subjects without a user id — API-key clients — and a lookup
-// failure leave the feed as it was; emails are resolved first, by subject.
-func (s *Service) resolveUserIDs(ctx context.Context, events []Event) {
-	var subjects []string
-	seen := map[string]struct{}{}
-	collect := func(subject string) {
-		if _, dup := seen[subject]; subject != "" && !dup {
-			seen[subject] = struct{}{}
-			subjects = append(subjects, subject)
-		}
-	}
-	for i := range events {
-		collect(events[i].Details.TriggeredByUser)
-		for _, u := range events[i].Details.userRefs() {
-			if u != nil {
-				collect(u.ID)
-			}
-		}
-	}
-	public, err := core.PublicUserIDs(ctx, s.UserIDs, subjects)
-	if err != nil || len(public) == 0 {
-		return
-	}
+	public := core.ResolveUserRefs(ctx, s.Identities, s.UserIDs, refs, triggered...)
 	for i := range events {
 		if id, ok := public[events[i].Details.TriggeredByUser]; ok {
 			events[i].Details.TriggeredByUser = id
-		}
-		for _, u := range events[i].Details.userRefs() {
-			if u == nil {
-				continue
-			}
-			if id, ok := public[u.ID]; ok {
-				u.ID = id
-			}
 		}
 	}
 }
@@ -1319,8 +1251,7 @@ func (s *Service) Get(ctx context.Context, eventID string) (Event, error) {
 		withMemoryLimit(&event, a.Spec.Tier)
 	}
 	page := []Event{event}
-	s.resolveUserEmails(ctx, page)
-	s.resolveUserIDs(ctx, page)
+	s.resolveUsers(ctx, page)
 	event = page[0]
 	// The trigger indexes every safe source row, while this package owns the
 	// closed public vocabulary. An indexed-but-unmapped audit effect stays hidden
@@ -1442,9 +1373,9 @@ func view(r store.ServiceEventRow, service string) Event {
 			if r.Caller != "" {
 				ev.Details.Actor = "user"
 				if ev.Type == TypeSuspenderAdded {
-					ev.Details.SuspendedByUser = &UserRef{ID: r.Caller}
+					ev.Details.SuspendedByUser = &core.UserRef{ID: r.Caller}
 				} else {
-					ev.Details.ResumedByUser = &UserRef{ID: r.Caller}
+					ev.Details.ResumedByUser = &core.UserRef{ID: r.Caller}
 				}
 			}
 		case TypeServerRestarted, TypeDiskSnapshotRestored:
@@ -1642,9 +1573,9 @@ func deployTrigger(r store.ServiceEventRow) *Trigger {
 
 // callerRef is the {id, email} user a row's caller names, nil when the row
 // records none.
-func callerRef(subject string) *UserRef {
+func callerRef(subject string) *core.UserRef {
 	if subject == "" {
 		return nil
 	}
-	return &UserRef{ID: subject}
+	return &core.UserRef{ID: subject}
 }

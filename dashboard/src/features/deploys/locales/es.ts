@@ -206,6 +206,46 @@ const esDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy header: trigger label for a rollback deploy, naming the restored deploy (id must stay literal — never wrap in CSS capitalize)",
   },
+  "deploys.triggerManualBy": {
+    message: "Desplegado manualmente desde el panel",
+    description:
+      "Deploy page Trigger fact (w1/m756, Render's DeployDetailsHeader): what another person did on a dashboard Manual Deploy, the tooltip beside their avatar and email",
+  },
+  "deploys.triggerManualByYou": {
+    message: "Desplegado manualmente por ti desde el panel",
+    description:
+      "Deploy page Trigger fact (w1/m756): the viewer's own dashboard Manual Deploy",
+  },
+  "deploys.triggerApiBy": {
+    message: "Desplegado mediante la API",
+    description:
+      "Deploy page Trigger fact (w1/m756): what another person did through the API, the tooltip beside their avatar and email",
+  },
+  "deploys.triggerApiByYou": {
+    message: "Desplegado por ti mediante la API",
+    description:
+      "Deploy page Trigger fact (w1/m756): the viewer's own deploy through the API",
+  },
+  "deploys.triggerRollbackBy": {
+    message: "Revertido desde el panel",
+    description:
+      "Deploy page Trigger fact (w1/m756): another person's rollback, the tooltip beside their avatar and email",
+  },
+  "deploys.triggerRollbackByYou": {
+    message: "Revertido por ti desde el panel",
+    description:
+      "Deploy page Trigger fact (w1/m756): the viewer's own rollback",
+  },
+  "deploys.triggerConfigChangeBy": {
+    message: "Entorno actualizado",
+    description:
+      "Deploy page Trigger fact (w1/m756): another person's environment change that deployed, the tooltip beside their avatar and email",
+  },
+  "deploys.triggerConfigChangeByYou": {
+    message: "Entorno actualizado por ti",
+    description:
+      "Deploy page Trigger fact (w1/m756): the viewer's own environment change that deployed",
+  },
   "deploys.triggerDeployHook": {
     message: "Deploy Hook",
     description: "Deploy row: trigger=deploy_hook label (secret-URL trigger)",

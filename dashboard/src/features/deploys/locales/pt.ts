@@ -206,6 +206,46 @@ const ptDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy header: trigger label for a rollback deploy, naming the restored deploy (id must stay literal — never wrap in CSS capitalize)",
   },
+  "deploys.triggerManualBy": {
+    message: "Deploy manual pelo painel",
+    description:
+      "Deploy page Trigger fact (w1/m756, Render's DeployDetailsHeader): what another person did on a dashboard Manual Deploy, the tooltip beside their avatar and email",
+  },
+  "deploys.triggerManualByYou": {
+    message: "Deploy manual feito por você pelo painel",
+    description:
+      "Deploy page Trigger fact (w1/m756): the viewer's own dashboard Manual Deploy",
+  },
+  "deploys.triggerApiBy": {
+    message: "Deploy feito via API",
+    description:
+      "Deploy page Trigger fact (w1/m756): what another person did through the API, the tooltip beside their avatar and email",
+  },
+  "deploys.triggerApiByYou": {
+    message: "Deploy feito por você via API",
+    description:
+      "Deploy page Trigger fact (w1/m756): the viewer's own deploy through the API",
+  },
+  "deploys.triggerRollbackBy": {
+    message: "Rollback feito pelo painel",
+    description:
+      "Deploy page Trigger fact (w1/m756): another person's rollback, the tooltip beside their avatar and email",
+  },
+  "deploys.triggerRollbackByYou": {
+    message: "Rollback feito por você pelo painel",
+    description:
+      "Deploy page Trigger fact (w1/m756): the viewer's own rollback",
+  },
+  "deploys.triggerConfigChangeBy": {
+    message: "Ambiente atualizado",
+    description:
+      "Deploy page Trigger fact (w1/m756): another person's environment change that deployed, the tooltip beside their avatar and email",
+  },
+  "deploys.triggerConfigChangeByYou": {
+    message: "Ambiente atualizado por você",
+    description:
+      "Deploy page Trigger fact (w1/m756): the viewer's own environment change that deployed",
+  },
   "deploys.triggerDeployHook": {
     message: "Deploy Hook",
     description: "Deploy row: trigger=deploy_hook label (secret-URL trigger)",

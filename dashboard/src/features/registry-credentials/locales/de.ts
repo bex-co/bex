@@ -23,6 +23,11 @@ const deRegistryCredentials: Record<string, TranslationEntry> = {
     message: "Ablauf",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.colCreatedBy": {
+    message: "Erstellt von",
+    description:
+      'Registry Credentials table column header: who added the credential, Render\'s "Created by" (w1/m756)',
+  },
   "registryCredentials.colCreated": {
     message: "Erstellt",
     description: "Registry Credentials table column header",

@@ -46,3 +46,66 @@ func PublicUserIDs(ctx context.Context, lookup UserIDLookup, subjects []string) 
 	}
 	return out, nil
 }
+
+// EmailLookup resolves identity subjects to emails; a subject without one is
+// absent.
+type EmailLookup interface {
+	LookupEmails(ctx context.Context, subjects []string) (map[string]string, error)
+}
+
+// UserRef is Render's {id, email} user object (w4/391): who triggered,
+// suspended or resumed something. ID is the identity subject until
+// ResolveUserRefs replaces it with the person's usr- id.
+type UserRef struct {
+	ID    string
+	Email string
+}
+
+// ResolveUserRefs fills each ref's Email from the subject its ID names, then
+// replaces the ID of each subject that has a user id with its usr- spelling
+// (w5/m277): one read of each lookup for every ref and extra subject. It
+// answers the subject → usr- id map, which tells a person (present) from an
+// API-key client or a subject never listed (absent), for callers that name
+// subjects outside a ref too. Best-effort: a lookup that fails or is nil
+// leaves what it would have filled, never failing the caller's read.
+func ResolveUserRefs(ctx context.Context, emails EmailLookup, userIDs UserIDLookup, refs []*UserRef, extra ...string) map[string]string {
+	var subjects []string
+	seen := map[string]struct{}{}
+	collect := func(subject string) {
+		if _, dup := seen[subject]; subject != "" && !dup {
+			seen[subject] = struct{}{}
+			subjects = append(subjects, subject)
+		}
+	}
+	for _, ref := range refs {
+		if ref != nil {
+			collect(ref.ID)
+		}
+	}
+	refSubjects := len(subjects)
+	for _, subject := range extra {
+		collect(subject)
+	}
+	if emails != nil && refSubjects > 0 {
+		if found, err := emails.LookupEmails(ctx, subjects[:refSubjects]); err == nil {
+			for _, ref := range refs {
+				if ref != nil {
+					ref.Email = found[ref.ID]
+				}
+			}
+		}
+	}
+	public, err := PublicUserIDs(ctx, userIDs, subjects)
+	if err != nil {
+		return nil
+	}
+	for _, ref := range refs {
+		if ref == nil {
+			continue
+		}
+		if id, ok := public[ref.ID]; ok {
+			ref.ID = id
+		}
+	}
+	return public
+}

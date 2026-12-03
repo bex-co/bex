@@ -64,7 +64,7 @@ Two sections + delete:
 | Post-create landing | Straight to the detail page | Straight to the detail page; admins read the secret in Settings | **Matched (w3/058, 2026-11-08)** — the in-page secret step is removed now that the secret is re-readable (w3/m282) |
 | `plan_changed` | Named "Instance Type Changed" | bex's plans replace instance types (w1/m8) | Label bex's `plan_changed` as "Plan Changed"; same semantic slot |
 | Per-webhook sidebar | Dedicated sidebar nav on the detail page | In-page tab nav (Activity/Settings), global sidebar retained | Accepted — bex's detail pages (services, env-groups) use in-page navigation |
-| Created-by identity | Email + avatar | Stored subject resolved to the authorized workspace member's email; no avatar field exists in the current member contract | Email gap closed by m70; avatar remains a small presentation divergence rather than exposing the raw subject when resolution succeeds |
+| Created-by identity | Email + avatar | "Created by", the creator's avatar at Render's `small` (20 px) and email, then "on \<date>": the stored subject resolved through the workspace roster, the avatar their upload, else their Gravatar, else their monogram | **Matched (w1/m756, 2026-12-03)**. A subject the roster no longer resolves (a removed member) still reads as its raw subject with no avatar and no Gravatar request, as before (w4/069); Render keeps the creator's email |
 
 ## m70 dashboard verification (2026-08-16)
 

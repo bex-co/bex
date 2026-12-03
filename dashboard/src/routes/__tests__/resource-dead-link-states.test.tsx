@@ -70,6 +70,7 @@ vi.mock("@/features/webhooks/hooks/use-webhook", () => ({
 }));
 vi.mock("@/common/hooks/use-workspace-subject-label", () => ({
   useWorkspaceSubjectLabel: () => null,
+  useWorkspaceSubject: () => undefined,
 }));
 vi.mock("@/features/sandbox-groups/hooks/use-sandbox-groups", () => ({
   useSandboxGroup: () => ({ group: null, ...empty() }),

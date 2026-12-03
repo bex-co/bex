@@ -212,6 +212,7 @@ const PRIVATE_REGISTRY_CREDENTIAL: RegistryCredentialView = {
   username: "robot",
   expiresAt: null,
   status: "active",
+  createdByEmail: null,
   createdAt: null,
 };
 const registryCredentialsState: {

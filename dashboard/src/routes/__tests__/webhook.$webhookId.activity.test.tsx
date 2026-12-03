@@ -32,7 +32,7 @@ vi.mock("@/features/workspaces/hooks/use-adopt-resource-workspace", () => ({
   useAdoptResourceWorkspace: () => false,
 }));
 vi.mock("@/common/hooks/use-workspace-subject-label", () => ({
-  useWorkspaceSubjectLabel: () => null,
+  useWorkspaceSubject: () => undefined,
 }));
 vi.mock("@/common/components/dashboard-layout", () => ({
   DashboardLayout: ({ children }: { children: ReactNode }) => (

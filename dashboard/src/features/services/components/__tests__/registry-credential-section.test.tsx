@@ -77,6 +77,7 @@ const PRIVATE_GHCR: RegistryCredentialView = {
   username: "robot",
   expiresAt: null,
   status: "active",
+  createdByEmail: null,
   createdAt: null,
 };
 const BACKUP_GHCR: RegistryCredentialView = {

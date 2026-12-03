@@ -1054,6 +1054,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		Base: base, Store: d.RegistryCredsStore, Secret: d.Secrets,
 		MaxCredentials: d.MaxRegistryCredentialsPerWorkspace,
 		ImageCheck:     &registryread.Checker{Platform: d.ImagePlatform, Transport: d.ImageRegistryTransport},
+		Emails:         identityEmailLookup{d.Identities},
 	}
 	// The CLI-telemetry ingest service is always non-nil; its verb 503s until
 	// the control-plane store is wired (same convention as rc above).
@@ -1283,6 +1284,8 @@ func NewServer(base *core.Base, d Deps) *Server {
 	deploysSvc := &deploys.Service{
 		Base:              base,
 		Store:             d.DeployStore,
+		Emails:            identityEmailLookup{d.Identities},
+		UserIDs:           userIDLookup(d.EventStore),
 		Kick:              d.WorkspaceKick,
 		Commits:           gh.DeployCommitSource(),
 		BuildNamespace:    d.DeployBuildNamespace,

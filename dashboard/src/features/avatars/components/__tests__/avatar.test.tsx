@@ -5,13 +5,13 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   UserAvatar,
   WorkspaceAvatar,
 } from "@/features/avatars/components/avatar";
 import { sha256Hex } from "@/common/lib/utils/sha256";
-import { forgetGravatars } from "@/features/avatars/lib/avatar-utils";
+import { stubGravatar } from "@/test/gravatar";
 
 // The three cases every avatar site draws (w1/m648): an upload, else (for a
 // person) the Gravatar, else the monogram, and a Gravatar 404 is the monogram
@@ -21,26 +21,7 @@ vi.mock("@/config/config", () => ({
   config: { apiBaseUrl: "https://api.bex.test" },
 }));
 
-/** jsdom loads no images: this one answers each probe as the test says. */
-const probes: string[] = [];
-let gravatarAnswers = (_src: string) => false;
-class ProbeImage {
-  onload: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  set src(value: string) {
-    probes.push(value);
-    const ok = gravatarAnswers(value);
-    queueMicrotask(() => (ok ? this.onload?.() : this.onerror?.()));
-  }
-}
-
-beforeEach(() => {
-  probes.length = 0;
-  gravatarAnswers = () => false;
-  forgetGravatars();
-  vi.stubGlobal("Image", ProbeImage);
-});
-afterEach(() => vi.unstubAllGlobals());
+const { probes, answer } = stubGravatar();
 
 const monogram = (container: HTMLElement) =>
   container.querySelector<HTMLElement>('[data-slot="monogram"]');
@@ -64,7 +45,7 @@ describe("UserAvatar", () => {
   });
 
   it("shows the Gravatar when the email has one", async () => {
-    gravatarAnswers = () => true;
+    answer(true);
     render(<UserAvatar email=" Ada@Example.com" size="large" />);
     const hash = await sha256Hex("ada@example.com");
     const img = await screen.findByRole("img", {

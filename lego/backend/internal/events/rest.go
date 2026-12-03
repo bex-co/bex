@@ -327,7 +327,7 @@ type renderUser struct {
 	Email string `json:"email,omitempty"`
 }
 
-func toRenderUser(u *UserRef) *renderUser {
+func toRenderUser(u *core.UserRef) *renderUser {
 	if u == nil {
 		return nil
 	}

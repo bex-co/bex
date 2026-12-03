@@ -42,6 +42,9 @@ var deployGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"image":      gqlutil.StrField(func(d DeployView) any { return d.Image }),
 		"imageSha":   gqlutil.StrField(func(d DeployView) any { return d.ImageSHA }), // REST's image.sha, flat like commitId (w8/m122)
 		"rollbackOf": gqlutil.StrField(func(d DeployView) any { return d.RollbackOf }),
+		// triggerDetails is Render's, for its user (w1/m756): who triggered
+		// the deploy, null when nobody did (trigger_user.go).
+		"triggerDetails": gqlutil.Typed(graphql.NewNonNull(deployTriggerDetailsGQLType), func(d DeployView) any { return d }),
 		// buildAvailable is false when the registry no longer holds the build
 		// this deploy ran on (w8/m156; Render: "You can only roll back to a
 		// particular deploy if its build artifact is still available"). The
@@ -251,7 +254,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.List(p.Context, p.Args["serviceId"].(string), filter)
+				views, err := s.List(p.Context, p.Args["serviceId"].(string), filter)
+				if err != nil {
+					return nil, err
+				}
+				return s.withSelectedTriggerUsers(p, views), nil
 			},
 		},
 		// deployActions projects the deploy verbs' per-service decisions
@@ -281,7 +288,8 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 			Type: deployGQLType,
 			Args: deployMutationArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.Get(p.Context, p.Args["serviceId"].(string), p.Args["deployId"].(string))
+				d, err := s.Get(p.Context, p.Args["serviceId"].(string), p.Args["deployId"].(string))
+				return s.gqlDeploy(p, d, err)
 			},
 		},
 		// rollbackComparison is Render's read behind its Confirm Rollback page
@@ -374,7 +382,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				disable, _ := p.Args["disableAutoDeploy"].(bool)
-				return s.TriggerManual(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["serviceId"].(string), TriggerParams{
+				d, err := s.TriggerManual(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["serviceId"].(string), TriggerParams{
 					CommitID:          gqlutil.Str(p.Args, "commitId"),
 					DeployMode:        gqlutil.Str(p.Args, "deployMode"),
 					ImageURL:          gqlutil.Str(p.Args, "imageUrl"),
@@ -382,6 +390,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					BuildID:           gqlutil.Str(p.Args, "buildId"),
 					DisableAutoDeploy: disable,
 				})
+				return s.gqlDeploy(p, d, err)
 			},
 		},
 		// restartServer restarts on the running commit (Service.Restart, w1/m148),
@@ -393,14 +402,16 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"serviceId": gqlutil.ReqArg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.Restart(p.Context, p.Args["serviceId"].(string))
+				d, err := s.Restart(p.Context, p.Args["serviceId"].(string))
+				return s.gqlDeploy(p, d, err)
 			},
 		},
 		"cancelDeploy": &graphql.Field{
 			Type: deployGQLType,
 			Args: deployMutationArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.Cancel(p.Context, p.Args["serviceId"].(string), p.Args["deployId"].(string))
+				d, err := s.Cancel(p.Context, p.Args["serviceId"].(string), p.Args["deployId"].(string))
+				return s.gqlDeploy(p, d, err)
 			},
 		},
 		"rollbackService": &graphql.Field{
@@ -417,8 +428,9 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				disable, _ := p.Args["disableAutoDeploy"].(bool)
-				return s.Rollback(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["serviceId"].(string), p.Args["deployId"].(string),
+				d, err := s.Rollback(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["serviceId"].(string), p.Args["deployId"].(string),
 					RollbackOptions{DisableAutoDeploy: disable})
+				return s.gqlDeploy(p, d, err)
 			},
 		},
 	}

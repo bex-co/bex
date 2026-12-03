@@ -36,16 +36,6 @@ import (
 // yesterday passes startTime, exactly as a REST client must — and including
 // `type`'s comma-separated multi-type form ("deploy_ended,server_failed").
 
-// userRefGQLType is Render's {id, email} user object (w4/391).
-var userRefGQLType = graphql.NewObject(graphql.ObjectConfig{
-	Name: "EventUser",
-	Fields: graphql.Fields{
-		"id":             gqlutil.StrField(func(u UserRef) any { return u.ID }),
-		"email":          gqlutil.StrField(func(u UserRef) any { return u.Email }),
-		"avatarDownload": gqlutil.AvatarDownloadField(func(u UserRef) core.AvatarOwner { return core.AccountAvatar(u.ID) }),
-	},
-})
-
 var triggerGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "DeployTrigger",
 	Fields: graphql.Fields{
@@ -60,12 +50,7 @@ var triggerGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"newCommit":              gqlutil.OptionalStrField(func(t Trigger) any { return t.NewCommit }),
 		// bex extension — see Trigger.DeployHook (w4/104).
 		"deployHook": gqlutil.BoolField(func(t Trigger) any { return t.DeployHook }),
-		"user": &graphql.Field{Type: userRefGQLType, Resolve: gqlutil.Field(func(t Trigger) any {
-			if t.User == nil {
-				return nil
-			}
-			return *t.User
-		})},
+		"user":       gqlutil.UserRefField(func(t Trigger) *core.UserRef { return t.User }),
 	},
 })
 
@@ -78,12 +63,7 @@ var edgeCacheTriggerGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// system's (w9/088).
 		"manual": gqlutil.BoolField(func(t EdgeCacheTrigger) any { return !t.System }),
 		"system": gqlutil.BoolField(func(t EdgeCacheTrigger) any { return t.System }),
-		"user": &graphql.Field{Type: userRefGQLType, Resolve: gqlutil.Field(func(t EdgeCacheTrigger) any {
-			if t.User == nil {
-				return nil
-			}
-			return *t.User
-		})},
+		"user":   gqlutil.UserRefField(func(t EdgeCacheTrigger) *core.UserRef { return t.User }),
 	},
 })
 
@@ -176,31 +156,16 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// build_ended / pre_deploy_ended / job_run_ended → succeeded|failed|canceled.
 		"status": gqlutil.StrField(func(d Details) any { return d.Status }),
 		// Deploy enrichment for dashboard Events view (w1/m47): image, commit info, timing
-		"image":         gqlutil.StrField(func(d Details) any { return d.Image }),
-		"commitId":      gqlutil.StrField(func(d Details) any { return d.CommitID }),
-		"commitMessage": gqlutil.StrField(func(d Details) any { return d.CommitMessage }),
-		"startedAt":     gqlutil.StrField(func(d Details) any { return formatTime(d.StartedAt) }),
-		"finishedAt":    gqlutil.StrField(func(d Details) any { return formatTime(d.FinishedAt) }),
-		"actor":         gqlutil.StrField(func(d Details) any { return d.Actor }),
-		"suspendedByUser": &graphql.Field{Type: userRefGQLType, Resolve: gqlutil.Field(func(d Details) any {
-			if d.SuspendedByUser == nil {
-				return nil
-			}
-			return *d.SuspendedByUser
-		})},
-		"resumedByUser": &graphql.Field{Type: userRefGQLType, Resolve: gqlutil.Field(func(d Details) any {
-			if d.ResumedByUser == nil {
-				return nil
-			}
-			return *d.ResumedByUser
-		})},
+		"image":           gqlutil.StrField(func(d Details) any { return d.Image }),
+		"commitId":        gqlutil.StrField(func(d Details) any { return d.CommitID }),
+		"commitMessage":   gqlutil.StrField(func(d Details) any { return d.CommitMessage }),
+		"startedAt":       gqlutil.StrField(func(d Details) any { return formatTime(d.StartedAt) }),
+		"finishedAt":      gqlutil.StrField(func(d Details) any { return formatTime(d.FinishedAt) }),
+		"actor":           gqlutil.StrField(func(d Details) any { return d.Actor }),
+		"suspendedByUser": gqlutil.UserRefField(func(d Details) *core.UserRef { return d.SuspendedByUser }),
+		"resumedByUser":   gqlutil.UserRefField(func(d Details) *core.UserRef { return d.ResumedByUser }),
 		// user is cron_job_run_ended's {id, email} (w4/631).
-		"user": &graphql.Field{Type: userRefGQLType, Resolve: gqlutil.Field(func(d Details) any {
-			if d.User == nil {
-				return nil
-			}
-			return *d.User
-		})},
+		"user": gqlutil.UserRefField(func(d Details) *core.UserRef { return d.User }),
 		"triggeredByUser": &graphql.Field{
 			Type: graphql.String, Resolve: gqlutil.Field(func(d Details) any { return d.TriggeredByUser }),
 		},

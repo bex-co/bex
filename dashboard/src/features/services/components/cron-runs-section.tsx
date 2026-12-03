@@ -13,7 +13,7 @@ import {
 import { InstantTooltip } from "@/common/components/instant-tooltip";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useNow } from "@/common/hooks/use-now";
-import { useRootContext } from "@/common/hooks/use-root-context";
+import { isViewerEmail, useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatDuration, formatTimeAgo } from "@/common/lib/format";
 import { STRETCHED_LINK_CLASS } from "@/common/lib/stretched-link";
@@ -420,13 +420,6 @@ function CronRunList({
   );
 }
 
-// Kratos identity traits: bex's schema is `{ email, name? }`.
-function useViewerEmail(): string | null {
-  const { session } = useRootContext();
-  const traits = session?.identity?.traits as { email?: string } | undefined;
-  return traits?.email ?? null;
-}
-
 function CronRunRow({
   serviceId,
   run,
@@ -461,8 +454,7 @@ function CronRunRow({
     ? t("services.cronRunStartedAgo", { timestamp: ago })
     : null;
   const triggeredByAvatar = useMemberAvatarURL(run.triggeredBy);
-  const isViewer = (email: string | null) =>
-    Boolean(email && viewerEmail && email === viewerEmail);
+  const isViewer = (email: string | null) => isViewerEmail(email, viewerEmail);
   const canceledBy =
     status !== "canceled"
       ? null

@@ -3,7 +3,8 @@ import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
 import {
   RegistryCredentialsDocument,
-  type RegistryCredentialsQuery,
+  RegistryCredentialsWithCreatorsDocument,
+  type RegistryCredentialsWithCreatorsQuery,
 } from "@/graphql/definitions";
 import {
   RESOURCE_POLL_INTERVAL_MS,
@@ -12,9 +13,15 @@ import {
 import type { RegistryCredentialView } from "@/features/registry-credentials/types";
 import { isRenderRegistry } from "@/features/registry-credentials/lib/registries";
 
-type RawCredential = NonNullable<
-  NonNullable<RegistryCredentialsQuery["registryCredentials"]>[number]
->;
+// A row of either list read; one that does not ask for its creator has none.
+type RawCredential = Omit<
+  NonNullable<
+    NonNullable<
+      RegistryCredentialsWithCreatorsQuery["registryCredentials"]
+    >[number]
+  >,
+  "createdByEmail"
+> & { createdByEmail?: string | null };
 
 /** One GraphQL `RegistryCredential` row (list or detail read) as the view. */
 export function toCredentialView(
@@ -28,12 +35,13 @@ export function toCredentialView(
     username: c.username ?? "",
     expiresAt: c.expiresAt ?? null,
     status: c.status ?? "active",
+    createdByEmail: c.createdByEmail ?? null,
     createdAt: c.createdAt ?? null,
   };
 }
 
 function toViews(
-  raw: RegistryCredentialsQuery["registryCredentials"] | undefined,
+  raw: readonly (RawCredential | null)[] | null | undefined,
 ): RegistryCredentialView[] {
   return (raw ?? [])
     .filter((c): c is RawCredential & { id: string } => !!c?.id)
@@ -51,13 +59,19 @@ export interface UseRegistryCredentialsResult {
  * Reads bex-api's `registryCredentials` — the workspace's stored external
  * image-registry credentials (w2/m14). Secrets are never requested (see the
  * feature's `.graphql` file); the server's read queries have no secret field
- * to return in the first place.
+ * to return in the first place. `withCreators` asks who added each one
+ * (Workspace Settings' Created by column, w1/m756); every other reader leaves
+ * it null and costs bex-api no lookup.
  */
-export function useRegistryCredentials(): UseRegistryCredentialsResult {
+export function useRegistryCredentials({
+  withCreators = false,
+}: { withCreators?: boolean } = {}): UseRegistryCredentialsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
   const { data, loading, error, refetch } = useQuery(
-    RegistryCredentialsDocument,
+    withCreators
+      ? RegistryCredentialsWithCreatorsDocument
+      : RegistryCredentialsDocument,
     {
       variables: { ownerId: currentWorkspaceId },
       skip: !resolved,

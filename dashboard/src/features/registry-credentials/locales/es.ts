@@ -23,6 +23,11 @@ const esRegistryCredentials: Record<string, TranslationEntry> = {
     message: "Caducidad",
     description: "Registry Credentials table column header",
   },
+  "registryCredentials.colCreatedBy": {
+    message: "Creada por",
+    description:
+      'Registry Credentials table column header: who added the credential, Render\'s "Created by" (w1/m756)',
+  },
   "registryCredentials.colCreated": {
     message: "Creada",
     description: "Registry Credentials table column header",

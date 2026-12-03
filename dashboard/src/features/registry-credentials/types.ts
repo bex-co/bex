@@ -17,5 +17,8 @@ export interface RegistryCredentialView {
   expiresAt: string | null;
   /** "active" | "expiring_soon" | "expired" (w2/m14/t007). */
   status: string;
+  /** Who added it (Render's createdByEmail, w1/m756); null when no person is
+   *  known (an API key, or a credential from before it was recorded). */
+  createdByEmail: string | null;
   createdAt: string | null;
 }

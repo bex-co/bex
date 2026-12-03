@@ -19,6 +19,7 @@ package registrycreds
 import (
 	"github.com/graphql-go/graphql"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
 )
@@ -39,9 +40,12 @@ var credentialGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"expiresAt": gqlutil.StrField(func(v CredentialView) any { return v.ExpiresAt }),
 		// status is a bex extension (w2/m14/t007) — Render's registryCredential
 		// object has no equivalent expiry-staleness field.
-		"status":    gqlutil.StrField(func(v CredentialView) any { return v.Status }),
-		"createdAt": gqlutil.StrField(func(v CredentialView) any { return v.CreatedAt }),
-		"updatedAt": gqlutil.StrField(func(v CredentialView) any { return v.UpdatedAt }),
+		"status": gqlutil.StrField(func(v CredentialView) any { return v.Status }),
+		// createdByEmail is Render's (w1/m756): who added the credential,
+		// null when no person is known (withCreatorEmails).
+		"createdByEmail": gqlutil.OptionalStrField(func(v CredentialView) any { return v.CreatedByEmail }),
+		"createdAt":      gqlutil.StrField(func(v CredentialView) any { return v.CreatedAt }),
+		"updatedAt":      gqlutil.StrField(func(v CredentialView) any { return v.UpdatedAt }),
 	},
 })
 
@@ -74,6 +78,50 @@ var (
 	})
 )
 
+// withCreatorEmails fills each credential's CreatedByEmail, Render's
+// createdByEmail (w1/m756), from its stored creator in one lookup, when the
+// GraphQL selection reads it. A credential with no recorded creator, one an
+// API key created (its client is no person), one whose creator's account is
+// gone, a failed lookup, and a scoped API key without View workspace members,
+// the permission that reads people's emails (keyPermissionOps), read null;
+// the read itself never fails on it. A former member's credential still names
+// them, as Render's does.
+func (s *Service) withCreatorEmails(p graphql.ResolveParams, views []CredentialView) []CredentialView {
+	if !gqlutil.Selects(p, "createdByEmail") {
+		return views
+	}
+	refs := make([]*core.UserRef, len(views))
+	var asked []*core.UserRef
+	for i, v := range views {
+		if v.CreatedBy != "" {
+			refs[i] = &core.UserRef{ID: v.CreatedBy}
+			asked = append(asked, refs[i])
+		}
+	}
+	if len(asked) == 0 {
+		return views
+	}
+	if granted, err := s.KeyGrantAllows(p.Context, core.KeyWorkspaceMembers); err != nil || !granted {
+		return views
+	}
+	core.ResolveUserRefs(p.Context, s.Emails, nil, asked)
+	for i, ref := range refs {
+		if ref != nil {
+			views[i].CreatedByEmail = ref.Email
+		}
+	}
+	return views
+}
+
+// gqlCredential answers one credential to a GraphQL selection, its creator's
+// email filled when the selection reads it.
+func (s *Service) gqlCredential(p graphql.ResolveParams, v CredentialView, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	return s.withCreatorEmails(p, []CredentialView{v})[0], nil
+}
+
 func optional(s string) any {
 	if s == "" {
 		return nil
@@ -99,14 +147,19 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"ownerId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.List(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				views, err := s.List(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				if err != nil {
+					return nil, err
+				}
+				return s.withCreatorEmails(p, views), nil
 			},
 		},
 		"registryCredential": &graphql.Field{
 			Type: credentialGQLType,
 			Args: idOwnerArgs(),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.Get(gqlutil.OwnerScoped(p), p.Args["id"].(string))
+				v, err := s.Get(gqlutil.OwnerScoped(p), p.Args["id"].(string))
+				return s.gqlCredential(p, v, err)
 			},
 		},
 		"isDeployableImage": &graphql.Field{
@@ -150,11 +203,12 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.Create(p.Context, CreateRequest{
+				v, err := s.Create(p.Context, CreateRequest{
 					OwnerID: gqlutil.Str(p.Args, "ownerId"), Name: gqlutil.Str(p.Args, "name"),
 					Host: host, Username: p.Args["username"].(string),
 					Secret: p.Args["authToken"].(string), ExpiresAt: expiresAt,
 				})
+				return s.gqlCredential(p, v, err)
 			},
 		},
 		"updateRegistryCredential": &graphql.Field{
@@ -180,7 +234,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					req.ExpiresAtSet = true
 					req.ExpiresAt = expiresAt
 				}
-				return s.Update(gqlutil.OwnerScoped(p), p.Args["id"].(string), req)
+				v, err := s.Update(gqlutil.OwnerScoped(p), p.Args["id"].(string), req)
+				return s.gqlCredential(p, v, err)
 			},
 		},
 		"deleteRegistryCredential": &graphql.Field{

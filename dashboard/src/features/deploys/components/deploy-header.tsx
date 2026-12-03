@@ -18,7 +18,6 @@ import { cn } from "@/common/lib/utils/utils";
 import {
   deployStatusKey,
   deployStatusKind,
-  deployTriggerLabel,
   preDeployValueKey,
   type DeployStatusKind,
 } from "@/features/deploys/lib/deploy-status";
@@ -31,6 +30,7 @@ import { repoCommitUrl } from "@/features/services/lib/repo";
 import { CommitSha } from "./commit-sha";
 import { DeployHeaderSkeleton } from "./deploy-page-skeletons";
 import { DeployStatusIcon } from "./deploy-status-icon";
+import { DeployTriggerValue } from "./deploy-trigger";
 import {
   DEPLOY_FACT_CLASS,
   DEPLOY_FACT_ICON_CLASS,
@@ -68,8 +68,9 @@ export interface DeployHeaderProps {
 /**
  * The deploy page's header (w9/m1/t003), laid out as Render's deploy page
  * is: the commit's subject as the page's title with the deploy's actions
- * beside it, then a grid of facts — Status, Duration, Deployed, Trigger,
- * Source, Scaling (w1/m661) and Pre-deploy — each under a small label beside
+ * beside it, then a grid of facts — Status, Duration, Deployed, Trigger (who
+ * triggered it, with their avatar, w1/m756), Source, Scaling (w1/m661) and
+ * Pre-deploy — each under a small label beside
  * an icon tile, and the image across the grid's width. The
  * status words and icon come from the mappings the Deploys list and Events
  * tab use, so the surfaces cannot drift on what a status looks like.
@@ -167,7 +168,7 @@ export function DeployHeader({
           </DeployFact>
         ) : null}
         <DeployFact icon={<Zap />} label={t("deploys.columnTrigger")}>
-          {deployTriggerLabel(deploy.trigger, deploy.rollbackOf, t)}
+          <DeployTriggerValue deploy={deploy} />
         </DeployFact>
         {/* The resolved commit this deploy ran (w9/001 + w2/m42 + w4/m108
             t004), linked to its diff when the repo is browsable. Absent

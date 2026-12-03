@@ -46,7 +46,11 @@ vi.mock("@/features/api-keys/components/create-api-key-dialog", () => ({
 }));
 
 vi.mock("@/common/hooks/use-workspace-subject-label", () => ({
-  useWorkspaceSubjectLabel: (subject: string) => subject,
+  useWorkspaceSubject: (subject: string) => ({
+    label: subject,
+    member: null,
+    pending: false,
+  }),
 }));
 
 beforeEach(() => {

@@ -38,6 +38,18 @@ query Deploy($serviceId: String!, $deployId: String!) {
     blueprintSyncId
     timedOutSeconds
     reservedPort
+    # Who triggered the deploy (w1/m756), Render's triggerDetails.user: the
+    # Trigger fact shows their avatar and email, or "by you". Null when no
+    # person did.
+    triggerDetails {
+      user {
+        id
+        email
+        avatarDownload {
+          url
+        }
+      }
+    }
     # The three sentences by code, worded in the dashboard's language
     # (w4/566, w4/591), a hint's or cause's sentences as parts
     # (w5/m356).

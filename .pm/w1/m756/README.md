@@ -1,21 +1,21 @@
 # w1 · m756 — Who created a webhook or registry credential, and who triggered a deploy, shows with their avatar, as on Render
 
-**Worker:** worker1 **Goal:** the rows that name a person in Render's dashboard with an avatar read the same in bex. A webhook's "Created by" line, the registry credentials list's "Created by" column (which bex does not have yet), and the deploy page's Trigger fact each show the person's upload, else their Gravatar, else their monogram, beside their email, at Render's size and place. The API Keys every-member view, which Render does not have, follows the same rule. **Status:** todo
+**Worker:** worker1 **Goal:** the rows that name a person in Render's dashboard with an avatar read the same in bex. A webhook's "Created by" line, the registry credentials list's "Created by" column (which bex does not have yet), and the deploy page's Trigger fact each show the person's upload, else their Gravatar, else their monogram, beside their email, at Render's size and place. The API Keys every-member view, which Render does not have, follows the same rule. **Status:** todo (t001–t006 and t008–t010 done; t007 walked locally on dev-2)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | GraphQL: a deploy's `triggerDetails { user { id email avatarDownload } }`, under Render's names | 1h15m | — |
-| [t002](t002.md) | Dashboard: the deploy page's Trigger fact names who triggered it with their avatar, or "by you", as Render's does | 1h15m | t001 |
-| [t003](t003.md) | GraphQL: a registry credential's `createdByEmail`, under Render's name | 1h | — |
-| [t004](t004.md) | Dashboard: the registry credentials list gains Render's "Created by" column | 1h | t003 |
-| [t005](t005.md) | Dashboard: the webhook header's "Created by" line carries the creator's avatar | 45m | — |
-| [t006](t006.md) | Dashboard: the API Keys every-member view's creator line carries the creator's avatar | 30m | — |
+| [t001](done/t001.md) | GraphQL: a deploy's `triggerDetails { user { id email avatarDownload } }`, under Render's names — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | Dashboard: the deploy page's Trigger fact names who triggered it with their avatar, or "by you", as Render's does — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | GraphQL: a registry credential's `createdByEmail`, under Render's name — **DONE** | 1h | — |
+| [t004](done/t004.md) | Dashboard: the registry credentials list gains Render's "Created by" column — **DONE** | 1h | t003 |
+| [t005](done/t005.md) | Dashboard: the webhook header's "Created by" line carries the creator's avatar — **DONE** | 45m | — |
+| [t006](done/t006.md) | Dashboard: the API Keys every-member view's creator line carries the creator's avatar — **DONE** | 30m | — |
 | [t007](t007.md) | Verify in a real browser: locally, and on production read-only | 1h | t002, t004, t005, t006 |
-| [t008](t008.md) | Render parity | 30m | t007 |
-| [t009](t009.md) | Simplify | 15m | t008 |
-| [t010](t010.md) | Test coverage | 45m | t008 |
+| [t008](done/t008.md) | Render parity — **DONE** | 30m | t007 |
+| [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 45m | t008 |
 | [t011](t011.md) | Closeout | 10m | t009, t010 |
 
 Total: **11 tasks, about 8h25m**.

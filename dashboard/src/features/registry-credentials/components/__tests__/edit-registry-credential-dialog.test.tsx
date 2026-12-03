@@ -42,6 +42,7 @@ const entry: RegistryCredentialView = {
   username: "alice",
   expiresAt: null,
   status: "active",
+  createdByEmail: null,
   createdAt: null,
 };
 
