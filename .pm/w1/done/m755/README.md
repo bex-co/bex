@@ -1,6 +1,6 @@
 # w1 · m755 — Turning on a login requirement checks the admin first and confirms it in Render's words
 
-**Worker:** worker1 **Goal:** an admin who turns on Workspace Settings' 2FA or Google login requirement meets Render's flow. If they do not meet the requirement themselves, Render's precondition dialog opens instead of the confirmation. Otherwise Render's confirmation opens, with its title, description, count heading, reminder line and "Confirm and enforce", and it stays open while the setting is written. bex's list of the API keys and SSH keys that would stop working stays in it. **Status:** blocked (pin must carry `f6922e4382`; t001–t003 and t005–t007 done; t004 walked locally on dev-2, its production step and t008 wait for the deploy)
+**Worker:** worker1 **Goal:** an admin who turns on Workspace Settings' 2FA or Google login requirement meets Render's flow. If they do not meet the requirement themselves, Render's precondition dialog opens instead of the confirmation. Otherwise Render's confirmation opens, with its title, description, count heading, reminder line and "Confirm and enforce", and it stays open while the setting is written. bex's list of the API keys and SSH keys that would stop working stays in it. **Status:** done (2026-12-03: every task done; t004's production step held at pin `818bc30a9576`)
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | [t001](done/t001.md) | GraphQL: the admin's own answer, as Render's `user.otpEnabled` and `session.hasGoogleLogin` — **DONE** | 1h15m | — |
 | [t002](done/t002.md) | Dashboard: the switch opens Render's precondition dialog when the admin does not meet the requirement — **DONE** | 1h | t001 |
 | [t003](done/t003.md) | Dashboard: the confirmation in Render's words, open until the setting is written — **DONE** | 1h15m | — |
-| [t004](t004.md) | Verify in a real browser: locally with the requirement turned on, and on production only up to Close or Cancel | 1h | t002, t003 |
+| [t004](done/t004.md) | Verify in a real browser: locally with the requirement turned on, and on production only up to Close or Cancel — **DONE** | 1h | t002, t003 |
 | [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005 |
-| [t008](t008.md) | Closeout | 10m | t006, t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t006, t007 |
 
 Total: **8 tasks, about 6h10m**.
 
@@ -65,8 +65,18 @@ Never turn a requirement on in a shared workspace: it can lock real members out.
 
 ## Source + Goal linkage
 
-- **Source:** [w1/158](../../done/158.md), found by w1/m647 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: matching Render's order needs a read of the admin's own state from bex-api, on top of the two dialogs in eight locales.
+- **Source:** [w1/158](../158.md), found by w1/m647 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: matching Render's order needs a read of the admin's own state from bex-api, on top of the two dialogs in eight locales.
 - **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)). Workspace login requirements are ADR012 §9a–9d.
 - **Expected outcome:** the turn-on flow reads as Render's from the switch to the toast. An admin without 2FA learns that before reading a confirmation they cannot complete, and the rest of the flow already matches Render (w1/m647).
 - **Why now:** w1/m647 left this as the last drift in the 2FA row, and the Google row shares it.
 - **Render parity task included:** the milestone adds GraphQL fields and changes the dashboard. Render has no REST or MCP form of either check (its pinned OpenAPI `owner.twoFactorAuthEnabled` is the user's own state on `type=user` owners only, ADR018). So t005 checks GraphQL and the dashboard.
+
+## Unblock (2026-12-03, pin `818bc30a9576`)
+
+- **Affected:** w1/m755 t004 (step 3, production) and t008.
+- **Source:** verified evidence for the pin.
+  - **The pin carries m755.** Production's newest pin, `chore(deploy): pin platform images to 818bc30a9576` (`d5e9a3e0f3`, 2026-12-03 19:46:37Z), carries `f6922e4382` (`git merge-base --is-ancestor f6922e4382 818bc30a9576` exits 0).
+  - **Its `deploy.yml` run (47182854463) deployed it.** The `build` job ran 19:15:38–19:45:13Z and the `deploy` job 19:45:20–19:52:58Z, both successful. The nine `deploy.yml` runs since, up to `2e0630eb2d`, skipped their `build` and `deploy` jobs, and none was in flight.
+  - **Production serves this pin's dashboard.** At 21:45Z the live sign-in page's 11 script and style files were byte for byte those of the pinned image (`bex-dashboard@sha256:7047522e…`, its 297 asset files read from its amd64 layers), 8 of them not in the previous pin's image (`sha256:51ff2a2d…`).
+- **Next:** t004 step 3 as the QA user in `bex-canary`, only as far as the precondition dialog and **Close**, with each requirement read off before and after each dialog and after a reload, then the logout (401), every result tied to one pin. Then t008 if the definition of done holds.
+- **Outcome (2026-12-03):** t004 step 3 held at pin `818bc30a9576` ([t004 § Result so far](done/t004.md#result-so-far-2026-12-03)). As the QA user, an admin of `bex-canary` with no 2FA and a password sign-in, the 2FA switch opened "You do not have two-factor authentication enabled" and the Google switch "You haven't signed in with Google", each in Render's words with Close and its action and no confirmation behind it. Each was closed with **Close**, nothing was written, both requirements read off before and after each dialog and after a reload, and the logout was confirmed (401). The definition of done holds, so t008 closed the milestone.
