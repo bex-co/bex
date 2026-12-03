@@ -180,7 +180,7 @@ func (s *Service) RollbackComparison(ctx context.Context, service, deployID stri
 	if err != nil {
 		return RollbackComparison{}, err
 	}
-	old, err := s.recordedRelease(ctx, a, targetGeneration, groups, previewInstances{selected: true})
+	old, err := s.recordedRelease(ctx, a, targetGeneration, groups, previewInstances{selected: true, freshStamp: true})
 	if err != nil {
 		return RollbackComparison{}, err
 	}
@@ -259,10 +259,18 @@ func (s *Service) workspaceGroupNames(ctx context.Context, a *appv1alpha1.App) (
 // (projectRuntimeApp): a rollback always does; the live side only when the
 // live release is itself a selection. scaledRelease is the release
 // generation an explicit scale must stamp to supersede the record; 0
-// disables the arm.
+// disables the arm, which is also how the target side previews: its future
+// selection generation does not exist yet, so no current stamp can name it.
+// freshStamp is whether the record is still to be written: a selection
+// adopts the target's settings and the operator stamps SavedReplicas with
+// the saved count as it commits (writeRuntimeConfigRecord), so the guard
+// that keeps a moved-on saved count for a live release never fires for it
+// and the record's count runs. The stale SavedReplicas the target's own
+// record carries must not flip the preview to the saved count.
 type previewInstances struct {
 	selected      bool
 	scaledRelease int64
+	freshStamp    bool
 }
 
 // recordedRelease reads generation's record and the service's own env and
@@ -411,8 +419,11 @@ func recordedSnapshot(a *appv1alpha1.App, spec appv1alpha1.ReleaseRecordSpec, pr
 // operator's selection guard (projectRuntimeApp in release_config_selection.go):
 // the record's count runs unless an explicit scale stamped this release, or the
 // saved count moved on since the record was written — then the saved count wins.
-// Legacy records that predate SavedReplicas keep the record's count. Zero is
-// the default: one instance (the operator's effectiveReplicas).
+// A rollback target's record is not written yet: the operator stamps its
+// SavedReplicas with the saved count as the selection commits, so the
+// moved-on arm never fires for it (freshStamp) and the record's historical
+// count runs. Legacy records that predate SavedReplicas keep the record's
+// count. Zero is the default: one instance (the operator's effectiveReplicas).
 func previewInstanceCount(a *appv1alpha1.App, spec appv1alpha1.ReleaseRecordSpec, preview previewInstances) int32 {
 	count := int32(1)
 	if spec.Replicas != nil {
@@ -422,7 +433,7 @@ func previewInstanceCount(a *appv1alpha1.App, spec appv1alpha1.ReleaseRecordSpec
 		a.Annotations[appv1alpha1.AnnotationReleaseConfigScaled] == strconv.FormatInt(preview.scaledRelease, 10) {
 		return max(a.Spec.Replicas, 1)
 	}
-	if spec.SavedReplicas != nil && *spec.SavedReplicas != a.Spec.Replicas {
+	if !preview.freshStamp && spec.SavedReplicas != nil && *spec.SavedReplicas != a.Spec.Replicas {
 		return max(a.Spec.Replicas, 1)
 	}
 	return count
