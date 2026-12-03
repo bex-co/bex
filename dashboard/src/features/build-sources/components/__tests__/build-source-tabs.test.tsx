@@ -14,6 +14,8 @@ import type { BuildSourceView } from "@/features/build-sources/types";
 import { BuildSourceDetailContext } from "../build-source-detail-context";
 import { BuildSourceServicesTab } from "../build-source-services-tab";
 import { BuildSourceEnvironmentTab } from "../build-source-environment-tab";
+import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
+import { FAKE } from "@/features/services/lib/__tests__/oidc-fakes";
 import { BuildSourceSettingsTab } from "../build-source-settings-tab";
 
 const capabilitiesState = vi.hoisted(() => ({
@@ -452,6 +454,29 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       expect(toastSuccess).toHaveBeenCalledWith("Build triggered");
     } else {
       expect(toastSuccess).not.toHaveBeenCalledWith("Build triggered");
+    }
+  });
+
+  // A build source's builds get no OIDC token (ADR116 D12), so its tab
+  // never recommends OIDC, whatever it holds, and reads no provider list
+  // (w1/m701).
+  it("never recommends OIDC", async () => {
+    vi.mocked(useOidcRecommendedProviders).mockReturnValue({
+      providers: ["openai", "anthropic", "aws", "gcp"],
+      loading: false,
+    });
+    const user = userEvent.setup();
+    renderTab(<BuildSourceEnvironmentTab />);
+    await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
+    await user.click(
+      screen.getByRole("textbox", { name: "Value for API_TOKEN" }),
+    );
+    await user.paste(FAKE.openai);
+    expect(
+      screen.queryByText("Use OIDC for more secure authentication"),
+    ).toBeNull();
+    for (const args of vi.mocked(useOidcRecommendedProviders).mock.calls) {
+      expect(args).toEqual([true]);
     }
   });
 

@@ -182,12 +182,37 @@ afterEach(() => {
   }
 });
 
+// The Managed OIDC providers bex may recommend (w1/m701) are read through
+// Apollo's useQuery from every Environment editor, so every test that renders
+// one would otherwise need an ApolloProvider. Default to "none enabled", which
+// draws no recommendation; the recommendation's tests override per file with
+// vi.mocked(useOidcRecommendedProviders).mockReturnValue, which the reset below
+// undoes after each test, and the hook's own test unmocks it.
+vi.mock(
+  "@/features/services/hooks/use-oidc-recommendation",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/features/services/hooks/use-oidc-recommendation")
+    >()),
+    useOidcRecommendedProviders: vi.fn(() => ({
+      providers: [],
+      loading: false,
+    })),
+  }),
+);
+afterEach(() => {
+  if (vi.isMockFunction(useOidcRecommendedProviders)) {
+    vi.mocked(useOidcRecommendedProviders).mockReset();
+  }
+});
+
 import i18n from "@/i18n/init";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import { useInboundIPLevels } from "@/common/hooks/use-inbound-ip-levels";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
+import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
 import zhResources from "@/i18n/resources-zh";
 
 // w9/m60 t003 made non-default locales lazy-loaded in the app (an `import()`

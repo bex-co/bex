@@ -159,6 +159,7 @@ var callerScopedGQLFields = map[string]bool{
 	"Query.isDeployableImage": true,
 	// Static vocabularies / stubs — return a fixed list, read no resource.
 	"Query.webhookEventTypes":                            true, // the webhook event-type vocabulary
+	"Query.managedOidcRecommendedProviders":              true, // the install's fixed provider list (w1/m701), no resource argument
 	"Query.pushNotificationsAvailable":                   true, // caller-scoped transport capability, no resource argument
 	"Query.pushEventUrgencies":                           true, // the push event → urgency vocabulary
 	"Query.webPushAvailable":                             true, // caller-scoped VAPID capability, no resource argument

@@ -59,6 +59,9 @@ export function EnvGroupEditors({
       revealFile={revealFile}
       revision={group.revision}
       saveTarget={{ kind: "envGroup", autoDeploy }}
+      // Render's Managed OIDC recommendation shows on a group's page too
+      // (w1/m701).
+      oidcRecommendation="show"
       saving={patch.saving}
       generateOnServer
       copy={{

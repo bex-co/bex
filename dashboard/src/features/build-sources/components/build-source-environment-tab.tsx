@@ -131,6 +131,9 @@ function GitBuildSourceEnvironment({
         saveTarget={{ kind: "buildSource", name: buildSourceName }}
         // Render's build source Export menu offers it too (w4/m739).
         offerCreateEnvGroup
+        // No Managed OIDC recommendation (oidcRecommendation unset): a build
+        // source's builds get no OIDC token (ADR116 D12), so there is
+        // nothing to switch to (w1/m701).
         copy={{
           envDescription: t("buildSources.envVarsDescription"),
           // Render's card for a build source: "during builds" (w4/m738).

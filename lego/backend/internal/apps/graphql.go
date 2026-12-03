@@ -26,6 +26,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	"github.com/bex-co/bex/lego/backend/internal/managedoidc"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -1404,6 +1405,18 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		// action, from the same predicates the verbs enforce. A bex extension —
 		// mobile gates its controls on it instead of guessing from state.
 		"serverActions": gqlutil.OwnedIDVerb(gqlutil.ActionDecisionsOut, s.ActionCapabilities),
+		// managedOidcRecommendedProviders: the Managed OIDC providers the
+		// dashboard's Environment editor may recommend over a long-lived key,
+		// as Render's editor does (w1/m701, docs/ADR116-managed-oidc.md D8).
+		// None without an issuer, and only those whose delivery passed live.
+		// A bex extension on GraphQL alone: it reads no resource and takes no
+		// argument, so the dashboard asks the same whatever a card holds.
+		"managedOidcRecommendedProviders": &graphql.Field{
+			Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))),
+			Resolve: func(graphql.ResolveParams) (any, error) {
+				return managedoidc.RecommendedProviders(s.ManagedOIDC), nil
+			},
+		},
 		// First-class cron run reads (bex extensions over Render's current public
 		// API, which only exposes trigger/cancel-current). Both delegate to the
 		// same status.runs verbs REST/MCP use.

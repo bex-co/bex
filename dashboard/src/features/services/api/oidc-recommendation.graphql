@@ -1,0 +1,8 @@
+# The Managed OIDC providers bex may recommend in place of a long-lived key
+# (w1/m701, features/services/lib/oidc-recommendation.ts): none without the
+# issuer, and only those whose delivery passed live. The Environment editor
+# asks once, whatever its cards hold, so no request says what a card holds.
+
+query ManagedOidcRecommendedProviders {
+  managedOidcRecommendedProviders
+}

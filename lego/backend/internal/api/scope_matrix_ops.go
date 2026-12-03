@@ -382,6 +382,7 @@ var classifiedOps = map[string]string{
 	"GQL Query.logLabelValues":                                              core.OpClassRead,
 	"GQL Query.logRetention":                                                core.OpClassRead,
 	"GQL Query.logs":                                                        core.OpClassRead,
+	"GQL Query.managedOidcRecommendedProviders":                             core.OpClassRead,
 	"GQL Query.metrics":                                                     core.OpClassRead,
 	"GQL Query.metricsFilters":                                              core.OpClassRead,
 	"GQL Query.metricsPathFilterSuggestions":                                core.OpClassRead,

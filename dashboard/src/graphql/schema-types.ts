@@ -5260,6 +5260,7 @@ export type Query = {
   logLabelValues: Maybe<Array<Scalars['String']['output']>>;
   logRetention: Maybe<LogRetention>;
   logs: Maybe<LogList>;
+  managedOidcRecommendedProviders: Array<Scalars['String']['output']>;
   metrics: Maybe<Array<Maybe<MetricSeries>>>;
   metricsFilters: Maybe<MetricsFiltersResult>;
   metricsPathFilterSuggestions: Maybe<MetricsPathFilterSuggestions>;

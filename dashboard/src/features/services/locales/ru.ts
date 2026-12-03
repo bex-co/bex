@@ -6641,6 +6641,38 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Review fix dialog's confirm button: puts the Internal URL in the draft; the editor's Save writes it",
   },
+  "services.oidcRecommendationTitle": {
+    message: "Используйте OIDC для более надёжной аутентификации",
+    description:
+      "Title of the Managed OIDC recommendation under an Environment card holding long-lived OpenAI, Anthropic, AWS or Google Cloud credentials, Render's words (w1/m701)",
+  },
+  "services.oidcRecommendationBodyApiKeys": {
+    message:
+      "Вы используете долгоживущие API-ключи {providers}. Для большей безопасности рекомендуем перейти на OIDC под управлением bex и использовать краткосрочные учётные данные, которые меняются автоматически.",
+    description:
+      "The recommendation's text when every provider found is OpenAI or Anthropic (Render says \"API keys\" then); {providers} is the providers' names joined in the viewer's language, e.g. \"OpenAI and Anthropic\"; Render's sentence with bex for Render (w1/m701)",
+  },
+  "services.oidcRecommendationBodyKeys": {
+    message:
+      "Вы используете долгоживущие ключи {providers}. Для большей безопасности рекомендуем перейти на OIDC под управлением bex и использовать краткосрочные учётные данные, которые меняются автоматически.",
+    description:
+      "The recommendation's text when an AWS or Google Cloud credential is among those found (Render says \"keys\" then); {providers} is the providers' names joined in the viewer's language, e.g. \"AWS, Google Cloud, and OpenAI\"; Render's sentence with bex for Render (w1/m701)",
+  },
+  "services.oidcRecommendationSetUp": {
+    message: "Настроить OIDC",
+    description:
+      "The recommendation's link to bex's Managed OIDC setup page when one provider is found (w1/m701)",
+  },
+  "services.oidcRecommendationSetUpProvider": {
+    message: "Настроить {provider}",
+    description:
+      "One link per provider to its section of bex's Managed OIDC setup page when several are found; {provider} is the provider's name, e.g. AWS (w1/m701)",
+  },
+  "services.oidcRecommendationDismiss": {
+    message: "Закрыть",
+    description:
+      "Accessible name of the button that dismisses the OIDC recommendation for the providers it names, in this browser (w1/m701)",
+  },
   "services.envImportTitle": {
     message: "Добавить из .env",
     description: "Dotenv import dialog title, Render's (w4/771)",

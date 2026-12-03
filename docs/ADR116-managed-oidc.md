@@ -15,7 +15,7 @@ Render's issuer, probed 2026-11-17 and again 2026-11-18:
 - Any `tea-` id whose 20 characters decode as an xid answers; there is no existence check. `tea-abc`, `tea-d0000000000000000001` (its last character carries bits an xid cannot have), `TEA-…`, `srv-…`, `/`, `/<tea>`, `/<tea>/` and a trailing slash after a document answer Go's `404 page not found` (`text/plain; charset=utf-8`, `X-Content-Type-Options: nosniff`).
 - `POST` and `HEAD` on a document's path answer `405` with `Allow: GET` and an empty body, even for a malformed workspace id (`POST /tea-abc/.well-known/jwks.json` is a 405); `POST /` is a 404.
 
-Render has no REST, GraphQL, MCP, CLI or Blueprint surface for OIDC. Its settings are ordinary environment variables (`AWS_ROLE_ARN`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `ANTHROPIC_FEDERATION_RULE_ID`, `OPENAI_IDENTITY_PROVIDER_ID` and their companions).
+Render has no REST, GraphQL, MCP, CLI or Blueprint surface for OIDC. Its settings are ordinary environment variables (`AWS_ROLE_ARN`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `ANTHROPIC_FEDERATION_RULE_ID`, `OPENAI_IDENTITY_PROVIDER_ID` and their companions). Its dashboard has one OIDC surface, which configures nothing: the Environment editor recommends Managed OIDC when a card holds a long-lived OpenAI, Anthropic, AWS or Google Cloud key, and links render.com/docs/oidc (read 2026-12-03, [service-environment-page.md § OIDC recommendation](render-artifacts/service-environment-page.md#oidc-recommendation-read-2026-12-03-w1m701)).
 
 ## Decisions
 
@@ -93,6 +93,8 @@ Who asks for a token, how it reaches the container, its refresh and the plan gat
 ### D8 — No new surface
 
 bex adds no REST, GraphQL, MCP, dashboard, CLI or Blueprint field for OIDC, as Render has none. The public documents in D1 are the only tenant-facing surface this ADR adds.
+
+**Amendment 2026-12-03 (w1/m701): the dashboard recommends Managed OIDC, as Render's does.** Render's Environment editor shows "Use OIDC for more secure authentication" under a card holding a long-lived OpenAI, Anthropic, AWS or Google Cloud key, with a link to its setup page per provider, dismissible per provider in the browser. bex's editor does the same on a service's Environment Variables and Secret Files and on an environment group's page, never on a static site, and never on a build source, whose builds get no token (D12). The check runs in the browser on what the editor holds; no value, and nothing read from one, leaves it. It configures nothing, so bex still adds no field that sets OIDC up. GraphQL gains one bex-only read, `managedOidcRecommendedProviders`, with no argument: none without the issuer (`BEX_OIDC_ISSUER_URL` unset), otherwise a fixed list in `internal/managedoidc/recommend.go` that holds a provider only once a real provider has accepted its delivery from production (D9–D11's live tests, w2/m477 t006, w2/m478 t004, w2/m479 t003) and bex's setup page (`bex.co/docs/platform/oidc`, w1/m701 t006) has its section. It starts empty, so no workspace sees the banner until w1/m701 t007 widens it; that is the rollout's widening task. REST and MCP have no counterpart: Render serves none, and the list only decides what the dashboard draws. Rules and code: [service-environment-page.md § OIDC recommendation](render-artifacts/service-environment-page.md#oidc-recommendation-read-2026-12-03-w1m701).
 
 ### D9 — Runtime delivery (w2/m477)
 

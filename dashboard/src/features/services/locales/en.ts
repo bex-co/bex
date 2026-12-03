@@ -6545,6 +6545,38 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Review fix dialog's confirm button: puts the Internal URL in the draft; the editor's Save writes it",
   },
+  "services.oidcRecommendationTitle": {
+    message: "Use OIDC for more secure authentication",
+    description:
+      "Title of the Managed OIDC recommendation under an Environment card holding long-lived OpenAI, Anthropic, AWS or Google Cloud credentials, Render's words (w1/m701)",
+  },
+  "services.oidcRecommendationBodyApiKeys": {
+    message:
+      "You're using long-lived {providers} API keys. For better security, we recommend switching to bex-managed OIDC to use short-lived credentials that rotate automatically.",
+    description:
+      "The recommendation's text when every provider found is OpenAI or Anthropic (Render says \"API keys\" then); {providers} is the providers' names joined in the viewer's language, e.g. \"OpenAI and Anthropic\"; Render's sentence with bex for Render (w1/m701)",
+  },
+  "services.oidcRecommendationBodyKeys": {
+    message:
+      "You're using long-lived {providers} keys. For better security, we recommend switching to bex-managed OIDC to use short-lived credentials that rotate automatically.",
+    description:
+      "The recommendation's text when an AWS or Google Cloud credential is among those found (Render says \"keys\" then); {providers} is the providers' names joined in the viewer's language, e.g. \"AWS, Google Cloud, and OpenAI\"; Render's sentence with bex for Render (w1/m701)",
+  },
+  "services.oidcRecommendationSetUp": {
+    message: "Set up OIDC",
+    description:
+      "The recommendation's link to bex's Managed OIDC setup page when one provider is found (w1/m701)",
+  },
+  "services.oidcRecommendationSetUpProvider": {
+    message: "Set up {provider}",
+    description:
+      "One link per provider to its section of bex's Managed OIDC setup page when several are found; {provider} is the provider's name, e.g. AWS (w1/m701)",
+  },
+  "services.oidcRecommendationDismiss": {
+    message: "Dismiss",
+    description:
+      "Accessible name of the button that dismisses the OIDC recommendation for the providers it names, in this browser (w1/m701)",
+  },
   "services.envImportTitle": {
     message: "Add from .env",
     description: "Dotenv import dialog title, Render's (w4/771)",

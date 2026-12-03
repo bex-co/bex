@@ -2870,6 +2870,7 @@ type Query {
   logLabelValues(build: [String!], direction: String, endTime: String, environment: String, filterDocument: JSONObject, host: [String!], instance: [String!], label: String!, level: [String!], method: [String!], path: [String!], project: String, region: String, resource: String, startTime: String, statusCode: [String!], text: String, textMode: String, type: String): [String!]
   logRetention(resource: String!): LogRetention
   logs(build: [String!], deployId: String, direction: String, endTime: String, environment: String, filterDocument: JSONObject, host: [String!], instance: [String!], level: [String!], limit: Int, method: [String!], path: [String!], project: String, region: String, resource: String, startTime: String, statusCode: [String!], text: String, textMode: String, type: String): LogList
+  managedOidcRecommendedProviders: [String!]!
   metrics(query: MetricsQueryInput!): [MetricSeries]
   metricsFilters(query: MetricsFiltersQueryInput!): MetricsFiltersResult
   metricsPathFilterSuggestions(query: MetricsPathFilterSuggestionsInput!): MetricsPathFilterSuggestions

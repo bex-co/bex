@@ -27,6 +27,7 @@ import {
 } from "@/test/mocks/admin-only";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import type { EnvGroupView } from "@/features/env-groups/types";
+import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
 
 const downloadTextFile = vi.hoisted(() => vi.fn());
 vi.mock("@/common/lib/download-file", () => ({ downloadTextFile }));
@@ -850,5 +851,27 @@ describe("EnvGroupEditors — a protected group's values", () => {
     await waitFor(() =>
       expect(toastError).toHaveBeenCalledWith(ADMIN_ONLY_REASON),
     );
+  });
+});
+
+// Render's Managed OIDC recommendation shows on an environment group's page
+// too, for the providers bex-api enables (w1/m701).
+describe("EnvGroupEditors OIDC recommendation (w1/m701)", () => {
+  it("recommends OIDC for a group holding a long-lived key", async () => {
+    vi.mocked(useOidcRecommendedProviders).mockReturnValue({
+      providers: ["anthropic", "openai"],
+      loading: false,
+    });
+    renderEditors({
+      ...GROUP,
+      envVarKeys: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "FOO"],
+    });
+    expect(
+      await screen.findByText(/long-lived Anthropic and OpenAI API keys\./),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(
+      ["Set up Anthropic", "Set up OpenAI"],
+    );
+    expect(vi.mocked(useOidcRecommendedProviders)).toHaveBeenCalledWith(false);
   });
 });

@@ -417,6 +417,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Query.logLabelValues":                                              {core.KeyMonitoringLogs},
 	"GQL Query.logRetention":                                                {core.KeyMonitoringLogs},
 	"GQL Query.logs":                                                        {core.KeyMonitoringLogs},
+	"GQL Query.managedOidcRecommendedProviders":                             {core.KeyAnyGrant}, // describes the platform (w1/m701)
 	"GQL Query.metrics":                                                     {core.KeyMonitoringMetrics},
 	"GQL Query.metricsFilters":                                              {core.KeyMonitoringMetrics},
 	"GQL Query.metricsPathFilterSuggestions":                                {core.KeyMonitoringMetrics},

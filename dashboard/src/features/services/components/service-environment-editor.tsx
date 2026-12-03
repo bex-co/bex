@@ -120,7 +120,10 @@ import {
   ENV_VALUE_MESSAGES,
   SECRET_FILE_NAME_MESSAGES,
 } from "@/features/services/lib/environment-rule-messages";
-import { useSensitiveReveals } from "@/features/services/hooks/use-sensitive-reveals";
+import {
+  useSensitiveReveals,
+  type RevealKind,
+} from "@/features/services/hooks/use-sensitive-reveals";
 import { EnvImportDialog } from "./env-import-dialog";
 import { SecretFileContentDialog } from "./secret-file-content-dialog";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
@@ -140,6 +143,12 @@ import {
   type ExternalUrlScope,
 } from "@/features/services/lib/external-url";
 import { ExternalUrlWarning } from "./external-url-warning";
+import { OidcRecommendation } from "./oidc-recommendation";
+import {
+  detectOidcProviders,
+  type OidcRow,
+} from "@/features/services/lib/oidc-recommendation";
+import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
 import {
   defaultSaveChoice,
   saveChoices,
@@ -148,6 +157,7 @@ import {
   type SaveChoiceTarget,
 } from "@/features/services/lib/deploy-choices";
 import type { ServiceView } from "@/features/services/types";
+import { isStaticSiteType } from "@/features/services/lib/service-type";
 import { DeployMode } from "@/graphql/schema-types";
 
 type SaveChoice = EnvironmentSaveChoice;
@@ -243,6 +253,11 @@ export function ServiceEnvironmentEditor({
       // The tab's name is the layout's h2; its cards sit under it.
       headingLevel="h3"
       externalUrlScope={externalUrlScope}
+      // Render's recommendation shows on a service's cards but never on a
+      // static site's (w1/m701); until the service's kind is known, none.
+      oidcRecommendation={
+        service && !isStaticSiteType(service.type) ? "show" : "hide"
+      }
       resourceId={serviceId}
       resourceName={serviceName}
       offerCreateEnvGroup
@@ -410,6 +425,16 @@ export interface EnvironmentEditorProps {
    * passes its region: an environment group or a build source has none.
    */
   externalUrlScope?: ExternalUrlScope;
+  /**
+   * Render's Managed OIDC recommendation under a card whose rows hold
+   * long-lived OpenAI, Anthropic, AWS or Google Cloud credentials (w1/m701),
+   * for the providers bex-api enables. "show" draws it (a service that is not
+   * a static site, an environment group); "hide" still reads the providers,
+   * so the cards wait for the same read whatever the editor later shows (a
+   * service whose kind is not known yet, a static site). Left unset (a build
+   * source, which Managed OIDC does not reach) reads nothing.
+   */
+  oidcRecommendation?: "show" | "hide";
 }
 
 /**
@@ -441,6 +466,7 @@ export function EnvironmentEditor({
   refusalBody,
   offerCreateEnvGroup = false,
   externalUrlScope,
+  oidcRecommendation,
 }: EnvironmentEditorProps) {
   const { t } = useTranslations();
   const navigate = useNavigate();
@@ -561,6 +587,43 @@ export function EnvironmentEditor({
   );
   const dirty = patch.envVars.length > 0 || patch.secretFiles.length > 0;
   const busy = saving;
+  // Render's OIDC recommendation (w1/m701): each card's rows as the editor
+  // holds them, a value only once typed or revealed, judged here in the
+  // browser and never sent anywhere. A card waits for the enabled providers
+  // with its rows, so the banner arrives with them.
+  const oidc = useOidcRecommendedProviders(oidcRecommendation === undefined);
+  const cardsLoading = loading || oidc.loading;
+  const recommendOidc =
+    oidcRecommendation === "show" && oidc.providers.length > 0;
+  const oidcFound = (rows: readonly OidcRow[], isFile: boolean) =>
+    detectOidcProviders(rows, { isFile }).filter((provider) =>
+      oidc.providers.includes(provider),
+    );
+  const shownValue = (kind: RevealKind, name: string) =>
+    sensitiveDenied ? null : (reveals.value(kind, name) ?? null);
+  const envOidc = recommendOidc
+    ? oidcFound(
+        draft
+          ? draft.envVars
+          : envKeys.map(({ key }) => ({ key, value: shownValue("env", key) })),
+        false,
+      )
+    : [];
+  const filesOidc = recommendOidc
+    ? oidcFound(
+        draft
+          ? draft.secretFiles.map(({ name, content, deleted }) => ({
+              key: name,
+              value: content,
+              deleted,
+            }))
+          : secretFileNames.map(({ name }) => ({
+              key: name,
+              value: shownValue("file", name),
+            })),
+        true,
+      )
+    : [];
   // Menu items mirror their trigger's disabled state; see AddVariableMenu.
   // Nothing to export is not an export: an empty list disables it too.
   const exportDisabled =
@@ -1028,7 +1091,10 @@ export function EnvironmentEditor({
           name: t("services.envColKey"),
           value: t("services.envColValue"),
         }}
-        loading={loading}
+        loading={cardsLoading}
+        after={
+          envOidc.length > 0 ? <OidcRecommendation providers={envOidc} /> : null
+        }
         action={
           <>
             <DropdownMenu>
@@ -1176,7 +1242,12 @@ export function EnvironmentEditor({
           name: t("services.secretFileColName"),
           value: t("services.secretFileColContent"),
         }}
-        loading={loading}
+        loading={cardsLoading}
+        after={
+          filesOidc.length > 0 ? (
+            <OidcRecommendation providers={filesOidc} />
+          ) : null
+        }
         notice={
           editor.uploadSkipped.length ? (
             <SkippedUploadsNotice skipped={editor.uploadSkipped} />
@@ -1464,6 +1535,7 @@ function EnvironmentSection({
   head,
   isEmpty,
   empty,
+  after,
   children,
 }: {
   headingLevel: "h2" | "h3";
@@ -1490,6 +1562,8 @@ function EnvironmentSection({
   head: { name: string; value: string };
   isEmpty: boolean;
   empty: { title: string; body: string; action?: React.ReactNode };
+  /** Under the list, as Render's OIDC recommendation sits under its rows. */
+  after?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const { t } = useTranslations();
@@ -1556,6 +1630,7 @@ function EnvironmentSection({
                 />
               ) : null}
             </div>
+            {after}
           </>
         )}
       </CardContent>
