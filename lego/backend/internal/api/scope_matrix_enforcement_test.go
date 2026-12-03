@@ -30,6 +30,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/cliauth"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/postgres"
 )
 
 func scopedAPI(t *testing.T, sub, clientID, scope string, aud []string, platform map[string]bool) (http.Handler, *Server, *fakeAuditSink) {
@@ -600,6 +601,113 @@ func TestRecoveryInfoIsReadOnEverySurface(t *testing.T) {
 		if strings.Contains(w.Body.String(), core.InsufficientScopeCode) {
 			t.Errorf("%s %s: read token refused with insufficient_token_scope; want the verb's own answer: %s",
 				probe.method, probe.path, w.Body.String())
+		}
+	}
+}
+
+// The SQL console answers on three surfaces that must agree: the REST query
+// endpoint, the GraphQL mutation, and the MCP tool all run the same arbitrary
+// SQL through postgres.ExecuteQuery, whose read half demands
+// can_view_sensitive (bex.sensitive on a scoped OAuth token). The mutation
+// used to classify as Write, so a sensitive-scoped reader was refused on
+// exactly the GraphQL projection of a read its REST twin served, and a
+// write-scoped token slipped past the dispatch gate into the verb (which
+// refused it there, after probing resource existence) instead of getting the
+// dispatch insufficient_scope its twins answer.
+func TestExecuteDatabaseQueryIsSensitiveOnEverySurface(t *testing.T) {
+	for _, op := range []string{
+		"REST POST /v1/postgres/{id}/query",
+		"GQL Mutation.executeDatabaseQuery",
+		"MCP query_render_postgres",
+	} {
+		if got := gateScopeClass(op); got != core.OpClassSensitive {
+			t.Errorf("%s: scope class = %q, want sensitive", op, got)
+		}
+	}
+
+	queryServer := func(t *testing.T, scope string) http.Handler {
+		t.Helper()
+		sink := &fakeAuditSink{}
+		base := &core.Base{
+			Client: fakeClient(
+				sampleApp("web"),
+				conformDatabase("pg-ops"),
+				conformDatastoreSecret("pg-ops-app", map[string]string{
+					"username": "u", "password": "p", "dbname": "d",
+					"uri": "postgresql://u:p@pg-ops-rw.default:5432/d",
+				}),
+			),
+			Namespace: "default",
+			Audit:     sink,
+		}
+		hydra := newClassHydraScoped(t, "identity-1", "dcr-client", "openid "+scope,
+			[]string{bexResource}, map[string]bool{"dcr-client": false})
+		srv := NewServer(base, Deps{})
+		srv.HydraAdminURL = hydra.url
+		srv.OAuthResource = bexResource
+		srv.OAuthRequireAudience = true
+		srv.OAuthPlatformClients = hydra.platformClientIDs
+		srv.Postgres.SetQueryExecutorForTest(func(_ context.Context, _, _ string, _ bool) (postgres.QueryResult, error) {
+			return postgres.QueryResult{Columns: []string{"one"}, Rows: [][]any{{int64(1)}}, RowCount: 1}, nil
+		})
+		h, err := srv.Handler()
+		if err != nil {
+			t.Fatalf("Handler: %v", err)
+		}
+		return h
+	}
+	gqlQuery := func() string {
+		body, err := json.Marshal(map[string]string{
+			"query": `mutation { executeDatabaseQuery(id:"pg-ops", sql:"SELECT 1") { rowCount } }`,
+		})
+		if err != nil {
+			t.Fatalf("marshal gql body: %v", err)
+		}
+		return string(body)
+	}
+
+	// A sensitive-scoped reader runs the same read-only SELECT on both
+	// projections and reads rows back from each.
+	sensitive := queryServer(t, core.ScopeSensitive)
+	if w := do(t, sensitive, http.MethodPost, "/v1/postgres/pg-ops/query", testToken, `{"sql":"SELECT 1"}`); w.Code != http.StatusOK {
+		t.Fatalf("sensitive REST query = %d (%s), want 200 with rows", w.Code, w.Body.String())
+	} else if !strings.Contains(w.Body.String(), `"rowCount":1`) {
+		t.Fatalf("sensitive REST query body = %s, want one row", w.Body.String())
+	}
+	if w := do(t, sensitive, http.MethodPost, "/graphql", testToken, gqlQuery()); w.Code != http.StatusOK ||
+		strings.Contains(w.Body.String(), core.InsufficientScopeCode) {
+		t.Fatalf("sensitive GQL query refused: %d %s, want the row the REST twin serves", w.Code, w.Body.String())
+	} else if !strings.Contains(w.Body.String(), `"rowCount":1`) {
+		t.Fatalf("sensitive GQL query body = %s, want one row", w.Body.String())
+	}
+
+	// A write-scoped token holds no sensitive half: both projections refuse
+	// at the dispatch gate, naming bex.sensitive without a GraphQL path.
+	write := queryServer(t, core.ScopeWrite)
+	assertRESTInsufficientScope(t, do(t, write, http.MethodPost, "/v1/postgres/pg-ops/query", testToken, `{"sql":"SELECT 1"}`), core.ScopeSensitive)
+	gw := do(t, write, http.MethodPost, "/graphql", testToken, gqlQuery())
+	if gw.Code != http.StatusOK {
+		t.Fatalf("write GQL query status = %d, want 200 with dispatch errors", gw.Code)
+	}
+	var gqlErr struct {
+		Data   any `json:"data"`
+		Errors []struct {
+			Path       []any          `json:"path"`
+			Extensions map[string]any `json:"extensions"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal(gw.Body.Bytes(), &gqlErr); err != nil {
+		t.Fatalf("write GQL query body: %v (%s)", err, gw.Body.String())
+	}
+	if len(gqlErr.Errors) == 0 {
+		t.Fatalf("write GQL query must be refused, got %s", gw.Body.String())
+	}
+	for _, e := range gqlErr.Errors {
+		if len(e.Path) != 0 {
+			t.Errorf("write GQL query refused past dispatch (path %v); want the gate's answer: %s", e.Path, gw.Body.String())
+		}
+		if e.Extensions["code"] != core.InsufficientScopeCode || e.Extensions["required"] != core.ScopeSensitive {
+			t.Errorf("write GQL query extensions = %v, want insufficient_token_scope requiring bex.sensitive", e.Extensions)
 		}
 	}
 }

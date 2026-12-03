@@ -115,7 +115,7 @@ var classifiedOps = map[string]string{
 	"GQL Mutation.duplicateSavedSearch":                                     core.OpClassWrite,
 	"GQL Mutation.editQueuedAgentSessionMessage":                            core.OpClassWrite,
 	"GQL Mutation.enableKeyValueInternalAuth":                               core.OpClassWrite,
-	"GQL Mutation.executeDatabaseQuery":                                     core.OpClassWrite,
+	"GQL Mutation.executeDatabaseQuery":                                     core.OpClassSensitive,
 	"GQL Mutation.failoverDatabase":                                         core.OpClassWrite,
 	"GQL Mutation.finalizeWorkspaceCreation":                                core.OpClassWrite,
 	"GQL Mutation.importSandboxImage":                                       core.OpClassWrite,
