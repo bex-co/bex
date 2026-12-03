@@ -22,9 +22,11 @@ function organizationAuditLogsPath(organizationId: string): string {
  */
 export function OrganizationAuditLogsCard({
   organizationId,
+  organizationName,
   isOwner,
 }: {
   organizationId: string;
+  organizationName: string;
   isOwner: boolean;
 }) {
   return (
@@ -41,6 +43,7 @@ export function OrganizationAuditLogsCard({
         )}
         <OrganizationAuditLogKeys
           organizationId={organizationId}
+          organizationName={organizationName}
           canManage={isOwner}
         />
       </CardContent>

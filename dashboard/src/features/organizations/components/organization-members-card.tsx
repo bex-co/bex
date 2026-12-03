@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Loader2, MoreHorizontal } from "lucide-react";
 import { Card, CardContent } from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
@@ -61,7 +61,7 @@ function MemberRow({
   busy: boolean;
   workspaceName: (id: string) => string | undefined;
   onChangeRole: (role: OrganizationRole) => void;
-  onViewDetails: () => void;
+  onViewDetails: (opener: HTMLElement | null) => void;
   onRemove: () => void;
 }) {
   const { t } = useTranslations();
@@ -85,6 +85,10 @@ function MemberRow({
               size="small"
             />
           }
+          details={{
+            href: `#${member.userId || member.subject}`,
+            open: onViewDetails,
+          }}
         />
       </TableCell>
       <TableCell>
@@ -140,16 +144,18 @@ function MemberRowMenu({
   identity: string;
   busy: boolean;
   removable: boolean;
-  onViewDetails: () => void;
+  onViewDetails: (opener: HTMLElement | null) => void;
   onRemove: () => void;
 }) {
   const { t } = useTranslations();
   const [confirming, setConfirming] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
+            ref={trigger}
             variant="ghost"
             size="icon"
             disabled={busy}
@@ -159,7 +165,7 @@ function MemberRowMenu({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={onViewDetails}>
+          <DropdownMenuItem onSelect={() => onViewDetails(trigger.current)}>
             {t("organizations.viewDetails")}
           </DropdownMenuItem>
           {removable ? (
@@ -196,8 +202,8 @@ function MemberRowMenu({
  * Guest with the one workspace they belong to. An Owner invites (as Owner or
  * Member), changes anyone else's role to Owner, Member or Guest, removes people
  * from the org, and revokes pending invites. A Guest is refused the list.
- * Each row's menu opens the member's details (w1/m657): their workspaces and,
- * for an Owner, their login methods and 2FA.
+ * Each row's menu, and its email (w1/160), open the member's details
+ * (w1/m657): their workspaces and, for an Owner, their login methods and 2FA.
  */
 export function OrganizationMembersCard({
   organizationId,
@@ -212,7 +218,12 @@ export function OrganizationMembersCard({
 }) {
   const { t } = useTranslations();
   const isOwner = role === "OWNER";
-  const [details, setDetails] = useState<OrganizationMember | null>(null);
+  // The member whose details are open, and what opened them, which has the
+  // focus back when they close.
+  const [details, setDetails] = useState<{
+    member: OrganizationMember;
+    opener: HTMLElement | null;
+  } | null>(null);
   const { members, invites, loading, forbidden, failed } =
     useOrganizationMembers(organizationId, isOwner);
   const { changeRole, remove, revokeInvite, busy } =
@@ -233,7 +244,7 @@ export function OrganizationMembersCard({
         ) : failed ? (
           <OrganizationMembersFailed />
         ) : loading ? (
-          <OrganizationMembersTableFrame />
+          <OrganizationMembersTableFrame role={role} />
         ) : (
           <>
             <Table>
@@ -254,7 +265,7 @@ export function OrganizationMembersCard({
                       onChangeRole={(next) =>
                         void changeRole(member.subject, identity, next)
                       }
-                      onViewDetails={() => setDetails(member)}
+                      onViewDetails={(opener) => setDetails({ member, opener })}
                       onRemove={() => void remove(member.subject, identity)}
                     />
                   );
@@ -298,9 +309,10 @@ export function OrganizationMembersCard({
       {details ? (
         <OrganizationMemberDetailsDialog
           organizationId={organizationId}
-          member={details}
+          member={details.member}
           canViewAuthStatus={isOwner}
           workspace={workspace}
+          returnFocusTo={details.opener}
           onClose={() => setDetails(null)}
         />
       ) : null}

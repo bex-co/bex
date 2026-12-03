@@ -42,6 +42,30 @@ vi.mock("@/features/organizations/hooks/use-organization", () => ({
   useOrganization: () => orgState,
 }));
 
+// View details asks bex-api for a member's login status only for an Owner.
+const authStatusHook = vi.fn();
+vi.mock("@/features/organizations/hooks/use-org-user-auth-status", () => ({
+  useOrgUserAuthStatus: (...args: [string, string, boolean]) => {
+    authStatusHook(...args);
+    return {
+      status: args[2]
+        ? {
+            __typename: "OrgUserAuthStatus",
+            is2FAEnabled: true,
+            loginMethodStatuses: [
+              {
+                __typename: "LoginMethodStatus",
+                method: "pwd",
+                signedIn: true,
+              },
+            ],
+          }
+        : undefined,
+      loading: false,
+    };
+  },
+}));
+
 let membersState: UseOrganizationMembersResult;
 const membersHook = vi.fn();
 vi.mock("@/features/organizations/hooks/use-organization-members", () => ({
@@ -139,6 +163,7 @@ beforeEach(() => {
   remove.mockClear();
   revokeInvite.mockClear();
   membersHook.mockClear();
+  authStatusHook.mockClear();
   vi.mocked(useOrganizations).mockReturnValue({
     organizations: [],
   });
@@ -154,12 +179,9 @@ async function renderPage(role: OrganizationRole) {
   return view;
 }
 
+/** A member's row, found by the link its email is (w1/160). */
 function row(email: string) {
-  const found = screen.getAllByRole("row").find(
-    (tr) =>
-      // The first span after the avatar (w1/m648).
-      tr.querySelector("td span:not([data-slot])")?.textContent === email,
-  );
+  const found = screen.getByRole("link", { name: email }).closest("tr");
   if (!found) throw new Error(`no row for ${email}`);
   return found;
 }
@@ -240,6 +262,67 @@ describe("OrganizationMembersPage (w7/m464)", () => {
     expect(remove).toHaveBeenCalledWith("sub-bob", "bob@example.com");
   });
 
+  // w1/160: Render draws each member's email as a link (`href="#<member
+  // id>"`) that opens the row menu's View details in place.
+  it("opens a member's details from their email, by click and by keyboard, and gives the focus back", async () => {
+    membersState = members({ members: PEOPLE("OWNER") });
+    await renderPage("OWNER");
+    const user = userEvent.setup();
+    const email = screen.getByRole("link", { name: "bob@example.com" });
+    expect(email).toHaveAttribute("href", "#usr-sub-bob");
+
+    await user.click(email);
+    const dialog = await screen.findByRole("dialog", {
+      name: "bob@example.com",
+    });
+    // An Owner sees the member's login status, as from the row menu.
+    expect(authStatusHook).toHaveBeenLastCalledWith(
+      "org-1",
+      "usr-sub-bob",
+      true,
+    );
+    expect(dialog).toHaveTextContent("Login & Authentication Status");
+    expect(dialog).toHaveTextContent("acme-web");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(email).toHaveFocus());
+
+    await user.keyboard("{Enter}");
+    expect(
+      await screen.findByRole("dialog", { name: "bob@example.com" }),
+    ).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(email).toHaveFocus());
+
+    // The row menu's View details gives the focus back to the menu.
+    const menu = within(row("bob@example.com")).getByRole("button", {
+      name: "Actions for bob@example.com",
+    });
+    await user.click(menu);
+    await user.click(screen.getByRole("menuitem", { name: "View details" }));
+    expect(
+      await screen.findByRole("dialog", { name: "bob@example.com" }),
+    ).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(menu).toHaveFocus());
+  });
+
+  it("opens a Member's view of someone's details from their email, with no login status", async () => {
+    membersState = members({ members: PEOPLE("MEMBER") });
+    await renderPage("MEMBER");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("link", { name: "bob@example.com" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "bob@example.com",
+    });
+    expect(dialog).toHaveTextContent("acme-web");
+    expect(dialog).not.toHaveTextContent("Login & Authentication Status");
+    expect(authStatusHook).toHaveBeenCalled();
+    expect(
+      authStatusHook.mock.calls.every(([, , canView]) => canView === false),
+    ).toBe(true);
+  });
+
   it("shows a Member the roles read-only, without invites or controls", async () => {
     membersState = members({ members: PEOPLE("MEMBER") });
     await renderPage("MEMBER");
@@ -283,6 +366,9 @@ describe("OrganizationMembersPage (w7/m464)", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
+    expect(
+      document.querySelector("[data-slot=member-details-link]"),
+    ).toBeNull();
   });
 
   // The route's pending frame is the ready page's structure: the header, the

@@ -22,6 +22,7 @@ import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { CopyButton } from "@/common/components/copy-button";
 import { RelativeAge } from "@/common/components/relative-time";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { WorkspaceAvatar } from "@/features/avatars/components/avatar";
 import {
   ORGANIZATION_KEYS_EMPTY_CLASS,
   OrganizationApiKeysFrame,
@@ -49,9 +50,11 @@ const LABEL_MAX = 32;
  */
 export function OrganizationAuditLogKeys({
   organizationId,
+  organizationName,
   canManage,
 }: {
   organizationId: string;
+  organizationName: string;
   canManage: boolean;
 }) {
   const { t } = useTranslations();
@@ -66,6 +69,7 @@ export function OrganizationAuditLogKeys({
       action={
         <CreateOrganizationApiKeyDialog
           organizationId={organizationId}
+          organizationName={organizationName}
           disabled={!canManage}
           onCreated={refetch}
         />
@@ -221,16 +225,34 @@ function RevokeOrganizationApiKeyDialog({
 }
 
 /**
+ * Render's eyebrow over an org key dialog's title (w1/160): the org's avatar
+ * and name. Render draws the org as a workspace with no uploaded avatar, so
+ * the avatar is the monogram of its name.
+ */
+function OrganizationEyebrow({ id, name }: { id: string; name: string }) {
+  return (
+    <span className="text-foreground flex min-w-0 items-center gap-2 text-sm">
+      <WorkspaceAvatar id={id} name={name} size="mini" />
+      <span className="min-w-0 flex-1 truncate" title={name}>
+        {name}
+      </span>
+    </span>
+  );
+}
+
+/**
  * Render's create flow: a name, Generate API key, then the key, shown once
- * with Done. The key lives only in this dialog's state (the mutation is not
- * cached) and goes when it closes.
+ * with Done, under the org's name. The key lives only in this dialog's state
+ * (the mutation is not cached) and goes when it closes.
  */
 function CreateOrganizationApiKeyDialog({
   organizationId,
+  organizationName,
   disabled,
   onCreated,
 }: {
   organizationId: string;
+  organizationName: string;
   disabled: boolean;
   onCreated: () => void;
 }) {
@@ -298,6 +320,7 @@ function CreateOrganizationApiKeyDialog({
           }}
         >
           <DialogHeader>
+            <OrganizationEyebrow id={organizationId} name={organizationName} />
             <DialogTitle className="flex items-center gap-2">
               {token ? (
                 <CheckCircle2

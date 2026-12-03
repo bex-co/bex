@@ -67,6 +67,7 @@ import {
 } from "@/features/workspaces/lib/login-requirements";
 import {
   MEMBER_COLUMN_KEYS,
+  ORGANIZATION_ROLE_LABEL_KEYS,
   WORKSPACE_COLUMN_KEYS,
   toOrganizationRole,
   type Organization,
@@ -183,27 +184,41 @@ export function OrganizationWorkspacesCardSkeleton({
 
 /**
  * The member table while it loads: its header and the one row every org's
- * list holds for the caller, their own (the "You" badge, the role as text,
- * and the row menu's box: its View details is the only item, since nobody
- * changes their own role or removes themselves).
+ * list holds for the caller, their own (the avatar and email in the box of
+ * the link that opens their details, the "You" badge, the caller's `role` as
+ * text, Member while it is not known, and the row menu's box: its View
+ * details is the only item, since nobody changes their own role or removes
+ * themselves).
  */
-export function OrganizationMembersTableFrame() {
+export function OrganizationMembersTableFrame({
+  role,
+}: {
+  role: OrganizationRole | null;
+}) {
   const { t } = useTranslations();
   return (
     <PanelTableFrame columns={MEMBER_COLUMN_KEYS.map((key) => t(key))}>
       <TableRow className={MEMBER_ROW_CLASS}>
         <TableCell className="w-full max-w-0">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <Skeleton className="size-5 shrink-0 rounded-full" />
-            <span className="relative min-w-0 max-w-full break-words">
-              <ReservedText>{PLACEHOLDER_EMAIL}</ReservedText>
-            </span>
+            {/* The box of the ready row's link: its avatar and email. */}
+            <div
+              data-slot="member-details-link"
+              className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-sm"
+            >
+              <Skeleton className="size-5 shrink-0 rounded-full" />
+              <span className="relative min-w-0 break-words">
+                <ReservedText>{PLACEHOLDER_EMAIL}</ReservedText>
+              </span>
+            </div>
             <ReservedBadge variant="secondary">{t("team.you")}</ReservedBadge>
           </div>
         </TableCell>
         <TableCell>
           <span className="relative whitespace-nowrap text-sm">
-            <ReservedText>{t("organizations.roleMember")}</ReservedText>
+            <ReservedText>
+              {t(ORGANIZATION_ROLE_LABEL_KEYS[role ?? "MEMBER"])}
+            </ReservedText>
           </span>
         </TableCell>
         <TableCell className="text-right">
@@ -242,7 +257,7 @@ export function OrganizationMembersCardSkeleton({
             <OrganizationMembersForbidden />
           </div>
         ) : (
-          <OrganizationMembersTableFrame />
+          <OrganizationMembersTableFrame role={role} />
         )}
       </CardContent>
     </Card>

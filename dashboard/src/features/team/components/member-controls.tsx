@@ -36,6 +36,7 @@ export function MemberIdentity({
   identity,
   isSelf,
   avatar,
+  details,
   children,
 }: {
   identity: string;
@@ -43,13 +44,36 @@ export function MemberIdentity({
   /** The member's avatar before their name, as Render's members list draws
    *  it (w1/m648). */
   avatar?: ReactNode;
+  /** Render's org Members table: the avatar and the underlined name are one
+   *  link (`href="#<member id>"`) that opens the member's details in place. */
+  details?: { href: string; open: (opener: HTMLElement) => void };
   children?: ReactNode;
 }) {
   const { t } = useTranslations();
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      {avatar}
-      <span className="min-w-0 max-w-full break-words">{identity}</span>
+      {details ? (
+        <a
+          href={details.href}
+          data-slot="member-details-link"
+          className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-sm"
+          onClick={(event) => {
+            event.preventDefault();
+            details.open(event.currentTarget);
+          }}
+        >
+          {/* The name names the link; an avatar's alt would repeat it. */}
+          <span aria-hidden="true" className="flex shrink-0">
+            {avatar}
+          </span>
+          <span className="min-w-0 break-words underline">{identity}</span>
+        </a>
+      ) : (
+        <>
+          {avatar}
+          <span className="min-w-0 max-w-full break-words">{identity}</span>
+        </>
+      )}
       {isSelf ? (
         <Badge variant="secondary" className="shrink-0">
           {t("team.you")}

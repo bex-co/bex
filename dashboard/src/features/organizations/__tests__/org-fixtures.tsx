@@ -222,6 +222,12 @@ export function pageStructure(root: HTMLElement) {
       ),
     ].map((row) => ({
       height: row.className.match(/\bh-\d+\b/)?.[0] ?? null,
+      /** A member's avatar and email, the link to their details (w1/160). */
+      detailsLink:
+        row.querySelector("[data-slot=member-details-link]")?.className ?? null,
+      /** The second column's words (a member's role, a workspace's
+       *  privacy), which a frame reserves invisibly. */
+      secondColumn: row.children[1]?.textContent,
       badges: row.querySelectorAll("[data-slot=badge]").length,
       actions: actionLabels(row.lastElementChild),
     })),

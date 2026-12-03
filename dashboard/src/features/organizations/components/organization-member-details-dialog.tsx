@@ -41,19 +41,22 @@ const STATUS_ROW =
  * to with their role in each, and, for an Owner (Render's
  * viewOrgUserAuthStatus), Login & Authentication Status: each login method
  * Signed in or Not signed in, then Two-factor Authentication. Anyone else
- * sees no status section and asks bex-api nothing.
+ * sees no status section and asks bex-api nothing. Closing it hands the focus
+ * back to `returnFocusTo`, the email or the row menu that opened it.
  */
 export function OrganizationMemberDetailsDialog({
   organizationId,
   member,
   canViewAuthStatus,
   workspace,
+  returnFocusTo,
   onClose,
 }: {
   organizationId: string;
   member: OrganizationMember;
   canViewAuthStatus: boolean;
   workspace: (id: string) => OrganizationWorkspace | undefined;
+  returnFocusTo?: HTMLElement | null;
   onClose: () => void;
 }) {
   const { t } = useTranslations();
@@ -67,7 +70,17 @@ export function OrganizationMemberDetailsDialog({
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)]">
+      <DialogContent
+        className="grid-cols-[minmax(0,1fr)]"
+        onCloseAutoFocus={(event) => {
+          // What opened it, not the dialog's own fallback (the last element
+          // focused outside it): Safari does not focus a clicked link, and the
+          // row menu focuses its trigger again only after this has opened.
+          if (!returnFocusTo?.isConnected) return;
+          event.preventDefault();
+          returnFocusTo.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-left">
             <UserAvatar

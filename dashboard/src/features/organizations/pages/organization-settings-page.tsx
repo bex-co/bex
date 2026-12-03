@@ -38,6 +38,7 @@ export function OrganizationSettingsPage({
           />
           <OrganizationAuditLogsCard
             organizationId={organizationId}
+            organizationName={organization.name}
             isOwner={role === "OWNER"}
           />
         </>

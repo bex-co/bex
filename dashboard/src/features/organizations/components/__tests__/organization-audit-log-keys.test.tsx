@@ -32,6 +32,21 @@ function tokens(...list: ReturnType<typeof apiToken>[]) {
   };
 }
 
+/**
+ * Render's eyebrow over an org key dialog's title (w1/160): the org's avatar
+ * and name, the header's first line, outside the title the dialog is named by.
+ */
+function eyebrow(dialog: HTMLElement) {
+  const header = dialog.querySelector("[data-slot=dialog-header]")!;
+  const first = header.firstElementChild!;
+  return {
+    name: first.querySelector("[title]")?.textContent,
+    avatar: first.querySelector("[data-slot=monogram]")?.textContent,
+    beforeTitle:
+      first.nextElementSibling?.getAttribute("data-slot") === "dialog-title",
+  };
+}
+
 /** What sets the keys list's height: its columns, its rows and its lines. */
 function keysFrame(section: Element) {
   return {
@@ -49,7 +64,11 @@ function renderKeys(
 ) {
   const script = scriptedClient(answers);
   render(
-    <OrganizationAuditLogKeys organizationId="org-1" canManage={canManage} />,
+    <OrganizationAuditLogKeys
+      organizationId="org-1"
+      organizationName="Acme"
+      canManage={canManage}
+    />,
     { wrapper: script.wrapper },
   );
   return { ...script, user: userEvent.setup() };
@@ -92,7 +111,11 @@ describe("OrganizationAuditLogKeys", () => {
       held.link,
     ]);
     const { container } = render(
-      <OrganizationAuditLogKeys organizationId="org-1" canManage />,
+      <OrganizationAuditLogKeys
+        organizationId="org-1"
+        organizationName="Acme"
+        canManage
+      />,
       { wrapper: script.wrapper },
     );
     const section = () =>
@@ -144,6 +167,11 @@ describe("OrganizationAuditLogKeys", () => {
     expect(dialog).toHaveTextContent(
       "Give your API key a unique name, like “agent” or “laptop”.",
     );
+    expect(eyebrow(dialog)).toEqual({
+      name: "Acme",
+      avatar: "A",
+      beforeTitle: true,
+    });
     const generate = within(dialog).getByRole("button", {
       name: "Generate API key",
     });
@@ -159,6 +187,11 @@ describe("OrganizationAuditLogKeys", () => {
     expect(done).toHaveTextContent(
       "Save this API key now. You won’t be able to see it again.",
     );
+    expect(eyebrow(done)).toEqual({
+      name: "Acme",
+      avatar: "A",
+      beforeTitle: true,
+    });
     expect(
       sent.find((op) => op.name === "provisionOrganizationAuditLogToken")
         ?.variables,
