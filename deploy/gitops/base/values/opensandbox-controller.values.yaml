@@ -4,7 +4,7 @@
 controller:
   image:
     repository: ghcr.io/bex-co/opensandbox-controller
-    tag: v0.2.0-bex-snapjobns-terminalpod@sha256:b97f8baa0b591ddda53f915381a34a76ffcfa69097e50701890ab57656296576
+    tag: v0.2.0-bex-snapjobns-terminalpod@sha256:51b3661eb0350b1129a2467c448dfe1b2d1961d9c4d9325ef48bbf4182bd45b9
   # w1/m19 t003: platform pool
   nodeSelector:
     bex.co/pool: platform
