@@ -1893,7 +1893,12 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// slash still reach the hook handler's uniform 404 instead of falling through
 	// to the authenticated /v1 wildcard and becoming a distinguishing 401.
 	if s.Deploys != nil {
-		hook := s.deployHookLookupRateLimitMiddleware()(bodyLimit(s.Deploys.DeployHookHandler()))
+		// The hook opens the same deploy the authenticated trigger verb does
+		// (a token lookup, the billing gate, then the trigger), so it ends a
+		// stalled dependency at the same request budget with an answer
+		// instead of hanging past the write timeout into the edge's 502
+		// (w3/176).
+		hook := s.withRequestBudget(s.deployHookLookupRateLimitMiddleware()(bodyLimit(s.Deploys.DeployHookHandler())))
 		mux.Handle("/v1/deploy-hooks", hook)
 		mux.Handle("/v1/deploy-hooks/", hook)
 	}
