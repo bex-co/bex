@@ -102,7 +102,7 @@ func TestSetVersionValidationAndBackupGuard(t *testing.T) {
 	}{
 		{name: "free upward", plan: "free", target: "17", wantVersion: "17"},
 		{name: "version not observed", plan: "free", target: "17", unobserved: true, wantCode: "POSTGRES_VERSION_NOT_OBSERVED", wantVersion: "16"},
-		{name: "unknown", plan: "free", target: "19", wantCode: "POSTGRES_VERSION_UNKNOWN", wantVersion: "16"},
+		{name: "unknown", plan: "free", target: "20", wantCode: "POSTGRES_VERSION_UNKNOWN", wantVersion: "16"},
 		{name: "same", plan: "free", target: "16", wantCode: "POSTGRES_VERSION_NOT_NEWER", wantVersion: "16"},
 		{name: "downgrade", plan: "free", target: "15", wantCode: "POSTGRES_VERSION_NOT_NEWER", wantVersion: "16"},
 		{name: "13 to 14 below upgrade floor", plan: "free", current: "13", target: "14", wantCode: "POSTGRES_UPGRADE_TARGET_UNSUPPORTED", wantVersion: "13"},
@@ -110,6 +110,8 @@ func TestSetVersionValidationAndBackupGuard(t *testing.T) {
 		{name: "14 to 15 below upgrade floor", plan: "free", current: "14", target: "15", wantCode: "POSTGRES_UPGRADE_TARGET_UNSUPPORTED", wantVersion: "14"},
 		{name: "13 to floor", plan: "free", current: "13", target: "16", wantVersion: "16"},
 		{name: "15 to 18", plan: "free", current: "15", target: "18", wantVersion: "18"},
+		{name: "16 to 19 above the in-place ceiling", plan: "free", target: "19", wantCode: "POSTGRES_UPGRADE_TARGET_UNSUPPORTED", wantVersion: "16"},
+		{name: "18 to 19 above the in-place ceiling", plan: "free", current: "18", target: "19", wantCode: "POSTGRES_UPGRADE_TARGET_UNSUPPORTED", wantVersion: "18"},
 		{name: "durable backup disabled", plan: "basic-1gb", target: "17", wantCode: "POSTGRES_UPGRADE_BACKUP_REQUIRED", wantVersion: "16"},
 		{name: "durable backup pending", plan: "basic-1gb", target: "17", backupsEnabled: true, wantCode: "POSTGRES_UPGRADE_BACKUP_REQUIRED", wantVersion: "16"},
 		{name: "durable completed backup", plan: "basic-1gb", target: "17", backupsEnabled: true, backupObjectServer: "upgrade-db", wantVersion: "17"},
@@ -161,12 +163,15 @@ func TestCheckVersionUpgradeTargetMatrix(t *testing.T) {
 		wantCode string
 	}{
 		{name: "upward", current: "16", spec: "16", target: "17"},
-		{name: "unknown", current: "16", spec: "16", target: "19", wantCode: "POSTGRES_VERSION_UNKNOWN"},
+		{name: "unknown", current: "16", spec: "16", target: "20", wantCode: "POSTGRES_VERSION_UNKNOWN"},
 		{name: "running upgrade blocks a retarget", current: "16", spec: "17", phase: appv1alpha1.DBPhaseUpgrading, target: "18", wantCode: "POSTGRES_UPGRADE_IN_PROGRESS"},
 		{name: "unobserved", current: "", spec: "16", target: "17", wantCode: "POSTGRES_VERSION_NOT_OBSERVED"},
 		{name: "same", current: "16", spec: "16", target: "16", wantCode: "POSTGRES_VERSION_NOT_NEWER"},
 		{name: "downgrade", current: "16", spec: "16", target: "15", wantCode: "POSTGRES_VERSION_NOT_NEWER"},
 		{name: "below floor", current: "14", spec: "14", target: "15", wantCode: "POSTGRES_UPGRADE_TARGET_UNSUPPORTED"},
+		{name: "above the in-place ceiling", current: "18", spec: "18", target: "19", wantCode: "POSTGRES_UPGRADE_TARGET_UNSUPPORTED"},
+		{name: "19 has nowhere newer to go", current: "19", spec: "19", target: "19", wantCode: "POSTGRES_VERSION_NOT_NEWER"},
+		{name: "19 never goes back", current: "19", spec: "19", target: "18", wantCode: "POSTGRES_VERSION_NOT_NEWER"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			db := versionDatabase("upgrade-db", "free", tt.spec, false)
@@ -182,7 +187,7 @@ func TestCheckVersionUpgradeTargetMatrix(t *testing.T) {
 func TestRESTVersionUpgradeNamedErrorsAndPatch(t *testing.T) {
 	svc, cl := newService(versionDatabase("rest-upgrade", "free", "16", false))
 
-	bad := serveREST(svc, "PATCH", "/v1/postgres/rest-upgrade", `{"version":"19"}`)
+	bad := serveREST(svc, "PATCH", "/v1/postgres/rest-upgrade", `{"version":"20"}`)
 	if bad.Code != 400 {
 		t.Fatalf("unknown version = %d: %s", bad.Code, bad.Body.String())
 	}

@@ -51,6 +51,7 @@ const (
 	RowServiceDetails = "Partial serviceDetails projection"
 	RowEvents         = "Service event types and details"
 	RowDryRun         = "Dry-run previews"
+	RowPostgres19     = "PostgreSQL 19 outside the pinned version enum"
 )
 
 // Allowlist maps a Render operationId to its recorded divergences. It only
@@ -83,8 +84,15 @@ var Allowlist = map[string][]Divergence{
 	// Postgres: version is an open question recorded in the RowMetadata row.
 	// Render's 2026-11-23 OpenAPI dropped the nonexistent required "project"
 	// field from postgresDetail (w4/m596), retiring those four entries.
-	"list-postgres":     missing(RowMetadata, SuiteAPI, "version"),
-	"retrieve-postgres": missing(RowMetadata, SuiteAPI, "version"),
+	//
+	// PostgreSQL 19: Render offers it for new databases since 2026-12-02
+	// (its changelog, docs and Blueprint schema), while its public OpenAPI's
+	// postgresVersion enum still ends at 18. A 19 database reads "19", as it
+	// must, on the three operations a new one passes through (w3/m748). The
+	// entries match nothing once the pinned enum lists 19, and go then.
+	"create-postgres":   postgres19(),
+	"list-postgres":     join(missing(RowMetadata, SuiteAPI, "version"), postgres19()),
+	"retrieve-postgres": join(missing(RowMetadata, SuiteAPI, "version"), postgres19()),
 	"recover-postgres":  missing(RowMetadata, SuiteAPI, "version"),
 	"create-key-value":  dryRun(),
 	// Render's deprecated /redis spelling of the same Key Value (w3/m274).
@@ -109,6 +117,12 @@ func eventDetails(suite, eventType string, fields ...string) []Divergence {
 		out = append(out, Divergence{Contains: MissingEventDetail(eventType, field), ADR018: RowEvents, Suite: suite})
 	}
 	return out
+}
+
+// postgres19 excuses version "19", and no other value, where the pinned
+// postgresVersion enum has not caught up with Render's own PostgreSQL 19.
+func postgres19() []Divergence {
+	return []Divergence{{Contains: `version: "19" is not in the documented enum`, ADR018: RowPostgres19, Suite: SuiteAPI}}
 }
 
 // dryRun excuses a create's dry-run preview answering 200 (the bex dryRun

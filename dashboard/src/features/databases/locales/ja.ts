@@ -203,10 +203,6 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "PostgreSQL バージョン",
     description: "Create-database form field label (major version)",
   },
-  "databases.fieldVersionDefault": {
-    message: "デフォルト（最新）",
-    description: "Create-database version select default option",
-  },
   "databases.fieldDisk": {
     message: "ストレージ",
     description: "Create-database form field label (storage size)",

@@ -204,10 +204,6 @@ const esDatabases: Record<string, TranslationEntry> = {
     message: "Versión de PostgreSQL",
     description: "Create-database form field label (major version)",
   },
-  "databases.fieldVersionDefault": {
-    message: "Predeterminada (la más reciente)",
-    description: "Create-database version select default option",
-  },
   "databases.fieldDisk": {
     message: "Almacenamiento",
     description: "Create-database form field label (storage size)",

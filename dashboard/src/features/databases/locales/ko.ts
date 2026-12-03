@@ -202,10 +202,6 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "PostgreSQL 버전",
     description: "Create-database form field label (major version)",
   },
-  "databases.fieldVersionDefault": {
-    message: "기본값 (최신)",
-    description: "Create-database version select default option",
-  },
   "databases.fieldDisk": {
     message: "스토리지",
     description: "Create-database form field label (storage size)",

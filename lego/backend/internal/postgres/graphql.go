@@ -131,7 +131,8 @@ var databaseUpgradeRunGQLType = graphql.NewObject(graphql.ObjectConfig{
 })
 
 // databaseExtensionGQLType is Render's databaseExtensions entry (w3/m676): an
-// installed extension and whether it blocks an upgrade to the latest major.
+// installed extension and whether it blocks an upgrade to the default major,
+// the one an in-place upgrade targets.
 var databaseExtensionGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "DatabaseExtension",
 	Fields: graphql.Fields{

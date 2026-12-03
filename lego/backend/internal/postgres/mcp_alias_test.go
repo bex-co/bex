@@ -88,7 +88,7 @@ func TestMCPCreatePostgresDiskSizeGb(t *testing.T) {
 }
 
 // TestMCPCreatePostgresVersionAcceptsRendersNumber is w5/m145: Render's MCP
-// server types create_postgres' version as a number (13–18), so an agent
+// server types create_postgres' version as a number, so an agent
 // sends 16, not "16". Both reach the same request; a fractional or non-scalar
 // value is refused by name.
 func TestMCPCreatePostgresVersionAcceptsRendersNumber(t *testing.T) {

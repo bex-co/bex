@@ -29,7 +29,7 @@ import (
 
 // RenderBlueprintSchemaSHA256 is the digest of the reviewed Render schema
 // snapshot fetched on 2026-12-03 (w3/m746: postgresMajorVersion gains "19",
-// refused by name until w3/m748, and dockerfilePath, dockerContext and
+// which bex creates since w3/m748, and dockerfilePath, dockerContext and
 // staticPublishPath are described as relative to rootDir, which is how bex
 // already reads them; w3/m367 on 2026-11-13 before it, a cron job's
 // buildSource; w1/m174 and w1/m170 before that). Production never downloads this

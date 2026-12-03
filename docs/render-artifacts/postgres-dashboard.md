@@ -174,3 +174,22 @@ Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D
 
 - Render reads the values once per page and keeps them. bex reads them each time Connect opens and drops them when it closes, as its Info card's Reveal does.
 - Render's network note says "Networking section"; bex names its own card, "Access control section".
+
+## New Postgres form: the version picker (w3/m748)
+
+Read 2026-12-03 from Render's public dashboard bundle, without signing in: `NewDatabase-BzpwgafQ.js` (sha256 `ff06ed5aafb1…`) and the operations in `database-DTOyNJ9G.js` (`1744b660bd52…`). Chunk names change with every deploy, so find the form by its `PostgreSQL Version` label.
+
+- **Where the versions come from.** The form asks the API, `databasesMajorVersionsForNewInstance(ownerId) { version default warnings }`, and holds no list of its own: no chunk names 19, or any other major, as an option.
+- **The picker.** A select labelled "PostgreSQL Version" with one option per returned version, titled with the bare number. It preselects the version marked `default` (the first one when none is), and there is no separate "default" or "latest" entry, so the form always sends the version it shows.
+- **Warnings.** Under the select, a warning notice lists the selected version's `warnings`, as bullets when there are several. The strings come from the API, so what Render shows for 19, if anything, is not in the bundle. Its changelog and docs recommend 18 "for sensitive workloads until PostgreSQL 19's first minor release is published upstream and applied by Render".
+
+### What bex does (w3/m748)
+
+- The picker lists 19, 18, 17, 16, 15, 14 and 13 as "PostgreSQL {n}" with 18 preselected, and the form sends the version shown. Its earlier "Default (latest)" entry, which sent no version, is gone: with 19 offered it would have named the wrong major.
+- The list is the dashboard's own (`features/databases/lib/versions.ts`), held to the CRD's enum and the API's default major by `versions.test.ts`; bex-api has no `databasesMajorVersionsForNewInstance`.
+
+### Still apart
+
+- Render's per-version warnings. bex shows none for 19, because Render's wording is served by its API and was not read (`w3/186`).
+- Render titles an option with the bare number; bex writes "PostgreSQL {n}".
+- Versions 11 and 12, which Render offers a workspace that already runs one, are not offered on bex.

@@ -46,14 +46,31 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-var supportedPostgresVersions = []string{"13", "14", "15", "16", "17", "18"}
+// supportedPostgresVersions are the majors a new database may run, Render's
+// "Major versions 13 through 19 are available for all new instances"
+// (render.com/docs/postgresql-creating-connecting, read 2026-12-03). A create
+// that names none gets appv1alpha1.DefaultPostgresVersion, which is 18 and
+// not the newest, as on Render (w3/m748).
+var supportedPostgresVersions = []string{"13", "14", "15", "16", "17", "18", "19"}
 
 // minPostgresUpgradeTarget is CNPG 1.30's floor for an in-place major upgrade:
 // its admission webhook rejects a higher major below 16 (collation handling for
 // older targets is unimplemented), so an accepted 13→14/15 intent would leave
 // the Database Failed while the old major keeps running (w4/308). Creation is
-// not an upgrade and still offers 13–18.
+// not an upgrade and still offers 13–19.
 const minPostgresUpgradeTarget = 16
+
+// maxPostgresUpgradeTarget is the newest major an in-place upgrade reaches:
+// the default major, as on Render, whose in-place upgrade "always upgrades to
+// Render's default major version (currently 18)" while PostgreSQL 19 is for
+// new databases only ("Until Render supports in-place upgrades to PostgreSQL
+// 19, you can move an existing database to version 19 by migrating to a new
+// instance", render.com/docs/postgresql-upgrading, read 2026-12-03). It moves
+// with the default (w3/m748).
+func maxPostgresUpgradeTarget() int {
+	major, _ := strconv.Atoi(appv1alpha1.DefaultPostgresVersion)
+	return major
+}
 
 func postgresVersionKnown(version string) bool {
 	for _, supported := range supportedPostgresVersions {
@@ -66,6 +83,11 @@ func postgresVersionKnown(version string) bool {
 
 func supportedPostgresVersionText() string {
 	return strings.Join(supportedPostgresVersions, "|")
+}
+
+// SupportedVersions are the majors a new database may name, oldest first.
+func SupportedVersions() []string {
+	return slices.Clone(supportedPostgresVersions)
 }
 
 // Service exposes managed Postgres as Render's "postgres" shape.
@@ -241,7 +263,8 @@ type PostgresView struct {
 	// Render's public REST and MCP have no upgrade verb to record.
 	LastUpgradeRun *UpgradeRunView `json:"-"`
 	// VersionUpgradeAvailable is the major an in-place upgrade targets in the
-	// dashboard, the latest bex runs (Render's versionUpgradeAvailable).
+	// dashboard: the default major, not the newest a new database may run
+	// (Render's versionUpgradeAvailable).
 	VersionUpgradeAvailable string `json:"-"`
 	// storage reads the database's current usage for GraphQL's storage
 	// fields (w3/m656), only when a query selects one; nil without a source.
@@ -788,7 +811,7 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		EnvironmentID:             id.EnvironmentPublicID(d.Labels[core.LabelEnvironment]),
 		BlueprintID:               id.BlueprintPublicID(d.Labels[core.LabelBlueprint]),
 		LastUpgradeRun:            upgradeRunOf(d),
-		VersionUpgradeAvailable:   LatestPostgresVersion(),
+		VersionUpgradeAvailable:   InPlaceUpgradeTarget(),
 	}
 }
 
@@ -1059,7 +1082,7 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 		return PostgresView{}, err
 	}
 	if req.Version != "" && !postgresVersionKnown(req.Version) {
-		return PostgresView{}, unknownPostgresVersionError(req.Version)
+		return PostgresView{}, UnknownVersionError(req.Version)
 	}
 	if err := core.ValidateAllowList(req.IPAllowList); err != nil {
 		return PostgresView{}, err
@@ -1638,7 +1661,7 @@ func (patch PostgresPatch) validate() error {
 		}
 	}
 	if patch.Version != nil && !postgresVersionKnown(*patch.Version) {
-		return unknownPostgresVersionError(*patch.Version)
+		return UnknownVersionError(*patch.Version)
 	}
 	if patch.DiskSizeGB != nil && *patch.DiskSizeGB <= 0 {
 		return fmt.Errorf("%w: diskSizeGB must be greater than zero", core.ErrBadRequest)
@@ -2165,7 +2188,10 @@ func UnsupportedVersionMessage(version string) string {
 	return fmt.Sprintf("PostgreSQL version %q is not supported; choose one of %s", version, supportedPostgresVersionText())
 }
 
-func unknownPostgresVersionError(version string) error {
+// UnknownVersionError refuses a PostgreSQL version bex cannot provision,
+// naming the ones it can. REST's request gate answers it too, in place of its
+// own schema message, so the three surfaces refuse in the same words.
+func UnknownVersionError(version string) error {
 	return core.NewBadRequestError(
 		"POSTGRES_VERSION_UNKNOWN",
 		UnsupportedVersionMessage(version),
@@ -2286,7 +2312,7 @@ func (s *Service) validateVersionUpgrade(ctx context.Context, d *appv1alpha1.Dat
 // extension gates stay I/O-bound in checkVersionUpgrade).
 func CheckVersionUpgradeTarget(db *appv1alpha1.Database, target string) error {
 	if !postgresVersionKnown(target) {
-		return unknownPostgresVersionError(target)
+		return UnknownVersionError(target)
 	}
 	if db.Status.Phase == appv1alpha1.DBPhaseUpgrading {
 		return core.NewConflictError(
@@ -2314,12 +2340,34 @@ func CheckVersionUpgradeTarget(db *appv1alpha1.Database, target string) error {
 	}
 	if targetMajor < minPostgresUpgradeTarget {
 		return core.NewBadRequestError(
-			"POSTGRES_UPGRADE_TARGET_UNSUPPORTED",
+			PostgresUpgradeTargetUnsupportedCode,
 			fmt.Sprintf("upgrading PostgreSQL %s to %s is not supported: major-version upgrades must target version %d or newer", current, target, minPostgresUpgradeTarget),
 			map[string]any{"currentVersion": current, "targetVersion": target, "minimumTargetVersion": strconv.Itoa(minPostgresUpgradeTarget)},
 		)
 	}
+	if targetMajor > maxPostgresUpgradeTarget() {
+		return core.NewBadRequestError(
+			PostgresUpgradeTargetUnsupportedCode,
+			UpgradeBeyondInPlaceMessage(current, target),
+			map[string]any{"currentVersion": current, "targetVersion": target, "maximumTargetVersion": InPlaceUpgradeTarget()},
+		)
+	}
 	return nil
+}
+
+// PostgresUpgradeTargetUnsupportedCode refuses a known, newer major that an
+// in-place upgrade cannot reach: one below CNPG's floor, or one above the
+// default major. Its details name the bound that refused it
+// (minimumTargetVersion or maximumTargetVersion).
+const PostgresUpgradeTargetUnsupportedCode = "POSTGRES_UPGRADE_TARGET_UNSUPPORTED"
+
+// UpgradeBeyondInPlaceMessage is the one sentence for an in-place upgrade to a
+// major that only new databases get (PostgreSQL 19): REST, GraphQL, MCP, a
+// Blueprint's postgresMajorVersion move and the dashboard all answer it. It
+// names the way there Render names, migrating to a new instance.
+func UpgradeBeyondInPlaceMessage(current, target string) string {
+	return fmt.Sprintf("PostgreSQL %s cannot be upgraded in place to %s yet: in-place upgrades go up to PostgreSQL %s. Move this database to PostgreSQL %s by migrating to a new instance.",
+		current, target, InPlaceUpgradeTarget(), target)
 }
 
 func (s *Service) checkVersionUpgrade(ctx context.Context, d *appv1alpha1.Database, target string, patchedPlan *string) error {

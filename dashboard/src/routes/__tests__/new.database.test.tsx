@@ -246,20 +246,21 @@ describe("NewDatabasePage", () => {
     expect(submit).toBeEnabled();
   });
 
-  it('submits with the default plan, omits an unset version (default -> ""), and lands on the new database', async () => {
+  it("submits with the default plan and the default version, 18, and lands on the new database", async () => {
     const user = userEvent.setup();
     const { router } = renderPage();
     await user.type(await screen.findByLabelText("Name"), "shop-db");
     await user.click(submitButton());
 
-    // plan defaults to the catalog's first tier; version "default" maps to "";
-    // an empty disk field becomes 0 (operator applies the plan floor).
+    // plan defaults to the catalog's first tier; the version is the one the
+    // form shows, PostgreSQL 18, though 19 is offered; an empty disk field
+    // becomes 0 (operator applies the plan floor).
     expect(create).toHaveBeenCalledWith({
       name: "shop-db",
       databaseName: "",
       databaseUser: "",
       plan: "free",
-      version: "",
+      version: "18",
       diskSizeGB: 0,
       public: true,
       highAvailability: false,
@@ -267,6 +268,41 @@ describe("NewDatabasePage", () => {
     });
     await waitFor(() =>
       expect(router.state.location.pathname).toBe("/databases/dpg-returned-id"),
+    );
+  });
+
+  // w3/m748: PostgreSQL 19 for new databases, as Render's form offers it:
+  // every version listed newest first, the default one (18) preselected, and
+  // no separate "default" entry.
+  it("lists PostgreSQL 19 above 18 with 18 selected, and creates on 19 when it is chosen", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(await screen.findByLabelText("Name"), "shop-db");
+    const picker = screen.getByRole("combobox", { name: "PostgreSQL Version" });
+    expect(picker).toHaveTextContent("PostgreSQL 18");
+
+    await user.click(picker);
+    const options = (await screen.findAllByRole("option")).map(
+      (option) => option.textContent,
+    );
+    expect(options).toEqual([
+      "PostgreSQL 19",
+      "PostgreSQL 18",
+      "PostgreSQL 17",
+      "PostgreSQL 16",
+      "PostgreSQL 15",
+      "PostgreSQL 14",
+      "PostgreSQL 13",
+    ]);
+    expect(
+      screen.getByRole("option", { name: "PostgreSQL 18" }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    await user.click(screen.getByRole("option", { name: "PostgreSQL 19" }));
+    expect(picker).toHaveTextContent("PostgreSQL 19");
+    await user.click(submitButton());
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "shop-db", version: "19" }),
     );
   });
 

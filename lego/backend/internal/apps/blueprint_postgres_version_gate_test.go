@@ -95,7 +95,9 @@ func TestBlueprintPostgresMajorVersionFollowsTheUpgradeGate(t *testing.T) {
 		{name: "below-floor 16 to 14 is refused", live: versionedLiveDB("16", "16", ""), want: "14", refused: true},
 		{name: "a running upgrade blocks a retarget", live: versionedLiveDB("17", "16", "Upgrading"), want: "18", refused: true},
 		{name: "an unobserved version blocks a move", live: versionedLiveDB("16", "", ""), want: "17", refused: true},
-		{name: "an unknown major is refused", live: versionedLiveDB("16", "16", ""), want: "19", refused: true},
+		{name: "an unknown major is refused", live: versionedLiveDB("16", "16", ""), want: "20", refused: true},
+		{name: "a move from 16 to 19 is not an in-place upgrade", live: versionedLiveDB("16", "16", ""), want: "19", refused: true},
+		{name: "a move from 18 to 19 is not an in-place upgrade", live: versionedLiveDB("18", "18", ""), want: "19", refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

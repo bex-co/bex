@@ -450,7 +450,9 @@ func TestUpgradeRefusedWhileABlockingExtensionIsInstalled(t *testing.T) {
 }
 
 // The blockers are exactly the extensions some bex operand carries that the
-// target major's does not, for every major an upgrade may target.
+// target major's does not, for every major an in-place upgrade may target: 16
+// through the default major. PostgreSQL 19 is not one, so what its operand
+// lacks (TimescaleDB) blocks nothing until an upgrade can reach it.
 func TestUpgradeBlockingExtensionsMatchTheOperands(t *testing.T) {
 	raw, err := os.ReadFile("../../../../deploy/pg-operand/matrix.json")
 	if err != nil {
@@ -468,11 +470,13 @@ func TestUpgradeBlockingExtensionsMatchTheOperands(t *testing.T) {
 			carried[e] = true
 		}
 	}
+	targets := 0
 	for _, version := range supportedPostgresVersions {
 		target, _ := strconv.Atoi(version)
-		if target < minPostgresUpgradeTarget {
+		if target < minPostgresUpgradeTarget || target > maxPostgresUpgradeTarget() {
 			continue
 		}
+		targets++
 		var want []string
 		for e := range carried {
 			if !slices.Contains(matrix[version].Extensions, e) {
@@ -483,5 +487,8 @@ func TestUpgradeBlockingExtensionsMatchTheOperands(t *testing.T) {
 		if got := upgradeBlockingExtensions(target); !slices.Equal(got, want) {
 			t.Errorf("blocking extensions for %d = %v, want %v (matrix.json)", target, got, want)
 		}
+	}
+	if targets != 3 {
+		t.Errorf("checked %d in-place targets, want 16, 17 and 18", targets)
 	}
 }

@@ -1312,15 +1312,15 @@
     "#/definitions/database/properties/postgresMajorVersion/enum": {
       "\"10\"": {
         "state": "unsupported",
-        "reason": "bex supports PostgreSQL 13 through 18; lower upstream versions cannot be provisioned"
+        "reason": "bex supports PostgreSQL 13 through 19; lower upstream versions cannot be provisioned"
       },
       "\"11\"": {
         "state": "unsupported",
-        "reason": "bex supports PostgreSQL 13 through 18; lower upstream versions cannot be provisioned"
+        "reason": "bex supports PostgreSQL 13 through 19; lower upstream versions cannot be provisioned"
       },
       "\"12\"": {
         "state": "unsupported",
-        "reason": "bex supports PostgreSQL 13 through 18; lower upstream versions cannot be provisioned"
+        "reason": "bex supports PostgreSQL 13 through 19; lower upstream versions cannot be provisioned"
       },
       "\"13\"": {
         "state": "translated",
@@ -1359,8 +1359,10 @@
         "reason": "the typed Blueprint adapter maps or rejects the value before any write"
       },
       "\"19\"": {
-        "state": "unsupported",
-        "reason": "bex supports PostgreSQL 13 through 18; PostgreSQL 19 cannot be provisioned yet (Render offers it for new databases since 2026-12-02; w3/m748 adds it)"
+        "state": "translated",
+        "handler": "parseCompiledStack",
+        "fixture": "internal/apps/blueprint_postgres_19_test.go:TestBlueprintPostgres19CreatesADatabase",
+        "reason": "the typed Blueprint adapter maps or rejects the value before any write"
       }
     },
     "#/definitions/databaseEnvVarProperty/enum": {

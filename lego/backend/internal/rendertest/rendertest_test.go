@@ -49,8 +49,13 @@ import (
 // runtime-less buildpack build lacks the block, w9/m473), then to 22
 // (build_ended carries Render's required buildId, w4/710), then to 18
 // (Render's 2026-11-23 OpenAPI dropped postgresDetail's phantom required
-// project field, w4/m596).
-const allowlistSize = 18
+// project field, w4/m596). w3/m748 raised it to 21 for PostgreSQL 19 on
+// create, retrieve and list: not a divergence from Render, whose API offers 19
+// since 2026-12-02 while its public OpenAPI's postgresVersion enum still ends
+// at 18 (ADR018's "PostgreSQL 19 outside the pinned version enum" row). The
+// three entries match nothing once the pin lists 19, and the suite then fails
+// them as unexercised.
+const allowlistSize = 21
 
 func TestAllowlistOnlyShrinks(t *testing.T) {
 	n := 0

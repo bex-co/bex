@@ -101,4 +101,35 @@ describe("useUpdateDatabaseVersion", () => {
     expect(result.current.error).toContain("cdc (no subscriber is connected");
     expect(toastSuccess).not.toHaveBeenCalled();
   });
+
+  // w3/m748: the page never offers PostgreSQL 19, but a stale tab or a
+  // hand-made request can still ask for it; the server's refusal, which says
+  // how to get there, is what the page shows.
+  it("surfaces the refusal of an in-place upgrade to PostgreSQL 19", async () => {
+    const message =
+      "PostgreSQL 18 cannot be upgraded in place to 19 yet: in-place upgrades go up to PostgreSQL 18. Move this database to PostgreSQL 19 by migrating to a new instance.";
+    mockUseMutation.mockReturnValue([
+      vi.fn().mockRejectedValue(
+        codedGraphQLError(
+          "POSTGRES_UPGRADE_TARGET_UNSUPPORTED",
+          {
+            currentVersion: "18",
+            targetVersion: "19",
+            maximumTargetVersion: "18",
+          },
+          message,
+        ),
+      ),
+    ]);
+    const { result } = renderHook(() => useUpdateDatabaseVersion());
+
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.updateVersion("dpg-orders", "19");
+    });
+
+    expect(ok).toBe(false);
+    expect(result.current.error).toBe(message);
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
 });

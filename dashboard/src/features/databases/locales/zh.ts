@@ -206,10 +206,6 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "PostgreSQL 版本",
     description: "Create-database form field label (major version)",
   },
-  "databases.fieldVersionDefault": {
-    message: "默认（最新）",
-    description: "Create-database version select default option",
-  },
   "databases.fieldDisk": {
     message: "存储",
     description: "Create-database form field label (storage size)",

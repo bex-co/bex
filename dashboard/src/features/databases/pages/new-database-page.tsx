@@ -34,7 +34,10 @@ import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
 import { isValidLabel } from "@/common/lib/utils/resource-label";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import { useCreateDatabase } from "@/features/databases/hooks/use-create-database";
-import { POSTGRES_VERSIONS } from "@/features/databases/lib/versions";
+import {
+  DEFAULT_POSTGRES_VERSION,
+  POSTGRES_VERSIONS,
+} from "@/features/databases/lib/versions";
 import {
   isReservedPostgresDatabaseName,
   isReservedPostgresRole,
@@ -43,14 +46,6 @@ import {
 import { planStorageFixed } from "@/features/databases/lib/storage";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
 import { useFirstProject } from "@/features/projects/hooks/use-first-project";
-
-// PostgreSQL major versions bex offers. Keep in sync with the Database CRD's
-// authoritative enum (lego/types/v1alpha1/database_types.go, spec.version
-// `+kubebuilder:validation:Enum="13";…;"18"`) — the apiserver validates against
-// it. "default" is a sentinel (Radix Select forbids an empty-string value),
-// mapped back to "" so the operator/CNPG picks its own default image rather than
-// pinning a tag that may not be pulled.
-const VERSION_DEFAULT = "default";
 
 /**
  * Render's "New Postgres" form, bex's subset: name, project, the optional
@@ -91,7 +86,9 @@ export function NewDatabasePage({
   // catalog's first (default) tier, so no effect is needed to seed it once the
   // async catalog loads (React: "you might not need an effect").
   const [planOverride, setPlanOverride] = useState<string | null>(null);
-  const [version, setVersion] = useState<string>(VERSION_DEFAULT);
+  // Render's form lists the versions and preselects the default one; there is
+  // no separate "default" entry, so the form always sends the major it shows.
+  const [version, setVersion] = useState<string>(DEFAULT_POSTGRES_VERSION);
   const [diskSizeGB, setDiskSizeGB] = useState<string>("");
   // A new database accepts connections from any address until restricted, as
   // on Render (w4/553); switching this off creates it private.
@@ -174,7 +171,7 @@ export function NewDatabasePage({
         databaseName,
         databaseUser,
         plan,
-        version: version === VERSION_DEFAULT ? "" : version,
+        version,
         diskSizeGB: diskFixed ? 0 : Number(diskSizeGB) || 0,
         public: isPublic,
         highAvailability: enableHighAvailability,
@@ -289,9 +286,6 @@ export function NewDatabasePage({
             value={version}
             onValueChange={setVersion}
           >
-            <SelectItem value={VERSION_DEFAULT}>
-              {t("databases.fieldVersionDefault")}
-            </SelectItem>
             {POSTGRES_VERSIONS.map((v) => (
               <SelectItem key={v} value={v}>
                 PostgreSQL {v}

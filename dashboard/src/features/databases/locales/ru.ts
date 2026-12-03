@@ -204,10 +204,6 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message: "Версия PostgreSQL",
     description: "Create-database form field label (major version)",
   },
-  "databases.fieldVersionDefault": {
-    message: "По умолчанию (последняя)",
-    description: "Create-database version select default option",
-  },
   "databases.fieldDisk": {
     message: "Хранилище",
     description: "Create-database form field label (storage size)",

@@ -669,6 +669,16 @@ func applyRenderSchemaCompatibility(operationID string, schema *openapi3.Schema)
 	if operationID == "create-postgres" || operationID == "update-postgres" {
 		extendSchemaEnum(schema.Properties["plan"], tiers.Postgres.IDs())
 	}
+	if operationID == "create-postgres" {
+		// Render's pinned postgresVersion enum ends at 18, behind its own
+		// changelog, docs and Blueprint schema, which offer 19 for new
+		// databases since 2026-12-02 (w3/m748). The create accepts every
+		// major bex provisions; the property is re-declared on a copy, so the
+		// pinned component the responses share keeps Render's list.
+		if version := schema.Properties["version"]; version != nil && version.Value != nil {
+			schema.Properties["version"] = withExtendedEnum(version, postgres.SupportedVersions())
+		}
+	}
 	if operationID == "create-key-value" || operationID == "update-key-value" {
 		// Render's pinned keyValuePlan has no 3g, pro_max, pro_ultra or 50g.
 		// GraphQL and MCP accept every tier, so REST does too, and the Service
@@ -808,16 +818,22 @@ func widenWebhookEventFilter(schema *openapi3.Schema) {
 // GraphQL and MCP accept both, so REST must not refuse the hyphen alone
 // (w8/139). The component is cloned because the Key Value response shares it.
 func withHyphenatedEnum(ref *openapi3.SchemaRef) *openapi3.SchemaRef {
-	widened := *ref.Value
-	widened.Enum = slices.Clone(ref.Value.Enum)
 	var hyphenated []string
 	for _, value := range ref.Value.Enum {
 		if s, ok := value.(string); ok {
 			hyphenated = append(hyphenated, strings.ReplaceAll(s, "_", "-"))
 		}
 	}
+	return withExtendedEnum(ref, hyphenated)
+}
+
+// withExtendedEnum is ref's schema with values added to its enum, on a copy:
+// the pinned component is shared, and its other users keep Render's list.
+func withExtendedEnum(ref *openapi3.SchemaRef, values []string) *openapi3.SchemaRef {
+	widened := *ref.Value
+	widened.Enum = slices.Clone(ref.Value.Enum)
 	clone := &openapi3.SchemaRef{Value: &widened}
-	extendSchemaEnum(clone, hyphenated)
+	extendSchemaEnum(clone, values)
 	return clone
 }
 
@@ -1287,8 +1303,13 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 	},
 	"create-key-value": keyValueEnumRefusals,
 	"update-key-value": keyValueEnumRefusals,
-	"create-postgres":  {"plan": refusePlan(func() error { return postgres.UnsupportedPlanError("") })},
-	"update-postgres":  {"plan": refusePlan(postgres.UnknownPlanError)},
+	"create-postgres": {
+		"plan": refusePlan(func() error { return postgres.UnsupportedPlanError("") }),
+		// A version outside the enum is the Service's refusal, which lists
+		// the majors to choose from, as GraphQL and MCP answer it (w3/m748).
+		"version": refuseUnknownString(postgres.UnknownVersionError),
+	},
+	"update-postgres": {"plan": refusePlan(postgres.UnknownPlanError)},
 }
 
 // keyValueEnumRefusals answer a maxmemoryPolicy or persistenceMode outside

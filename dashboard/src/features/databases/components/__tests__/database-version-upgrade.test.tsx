@@ -190,6 +190,38 @@ describe("the guided version-upgrade page", () => {
     expect(screen.queryByRole("button", { name: /Upgrade to/ })).toBeNull();
   });
 
+  // w3/m748: PostgreSQL 19 is for new databases. The API's one in-place
+  // target stays 18, so an 18 database is offered no 19, and a 19 database,
+  // already past the target, is offered nothing.
+  it("offers a PostgreSQL 18 database no upgrade to 19", () => {
+    page({ version: "18", versionUpgradeAvailable: "18" });
+    expect(screen.queryByText("Steps to upgrade")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Upgrade to/ })).toBeNull();
+    expect(screen.queryByText(/PostgreSQL 19/)).toBeNull();
+  });
+
+  it("offers a PostgreSQL 19 database nothing, and never a move back to 18", () => {
+    page({ version: "19", versionUpgradeAvailable: "18" });
+    expect(screen.getByText("Current version: PostgreSQL 19")).toBeVisible();
+    expect(
+      screen.getByText(
+        "This database is running the latest supported version of PostgreSQL.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("Steps to upgrade")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Upgrade to/ })).toBeNull();
+  });
+
+  it("still targets 18, never 19, from an older major", () => {
+    page({ version: "17", versionUpgradeAvailable: "18" });
+    expect(
+      screen.getByRole("button", { name: "Upgrade to PostgreSQL 18" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Upgrade to PostgreSQL 19" }),
+    ).toBeNull();
+  });
+
   it("offers the clone first, then this database, at the latest major only", () => {
     page();
     const steps = within(screen.getByRole("list", { name: "Upgrade steps" }));

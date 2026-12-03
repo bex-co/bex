@@ -54,6 +54,11 @@ import (
 // source runs an extension library newer than its target's (that run's PGDG
 // packages are newer than the 2026-11-23 18's: pg_partman 5.5.1 for 5.5.0).
 // 13-15 carry no pg_duckdb and keep their digests.
+//
+// 19 adopted 2026-12-03 (w3/m748) from pg-operand-image.yml run 47182854656
+// (818bc30a95), gated on both architectures: PostgreSQL 19.0 with the
+// extensions 18 admits less pg_duckdb, and no TimescaleDB (ADR092 D1). No
+// cluster ran 19 before bex-api offered it, so this adoption restarts none.
 var bexOperandImages = map[string]string{
 	"13": "ghcr.io/bex-co/bex-operator:13.22-postgres-6c11b6b0f678b9db48bcba9fc3c2c8891e073c11@sha256:95f569d5374831da375b3238a36399b9724dbe8a084b694c1ef15bb679a04e1f",
 	"14": "ghcr.io/bex-co/bex-operator:14.25-postgres-6c11b6b0f678b9db48bcba9fc3c2c8891e073c11@sha256:da5906d9eae2658f5505bbf9bf18cf0dd953d8d677395d674176259b13a433d5",
@@ -61,6 +66,7 @@ var bexOperandImages = map[string]string{
 	"16": "ghcr.io/bex-co/bex-operator:16.16-postgres-a884bdf1a03a838fff8d106d8c754eaa30c9a87d@sha256:1ae9dced5ff1683ca83e1a79cf788f827dd626f14a41ca658bedfb1fa11a1096",
 	"17": "ghcr.io/bex-co/bex-operator:17.12-postgres-a884bdf1a03a838fff8d106d8c754eaa30c9a87d@sha256:e998f2b8565c477d5254cedac3aa31e1458de9ea15b17582338ba169ce53c4a6",
 	"18": "ghcr.io/bex-co/bex-operator:18.7-postgres-a884bdf1a03a838fff8d106d8c754eaa30c9a87d@sha256:3b8a707acf3c0e061ac6fde065ff973bf6a91fd790e0c1ed951b8a35be4bd89d",
+	"19": "ghcr.io/bex-co/bex-operator:19.0-postgres-818bc30a9576417a7096629038e4475ee4b0ca76@sha256:0997ea11f60a85f082a4ca2e2cd8c763a5b5728f238fe5673fd08e5cefcd8605",
 }
 
 const (

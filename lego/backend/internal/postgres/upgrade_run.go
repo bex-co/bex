@@ -201,11 +201,12 @@ func (s *Service) AcknowledgeUpgrade(ctx context.Context, name, runID string) (P
 	return s.view(d), nil
 }
 
-// LatestPostgresVersion is the newest major bex runs, and so the one target
-// an in-place upgrade offers in the dashboard, as Render's always targets its
-// latest supported major (Render's versionUpgradeAvailable).
-func LatestPostgresVersion() string {
-	return supportedPostgresVersions[len(supportedPostgresVersions)-1]
+// InPlaceUpgradeTarget is the one target an in-place upgrade offers in the
+// dashboard: the default major, as Render's "always upgrades to Render's
+// default major version (currently 18)" (Render's versionUpgradeAvailable).
+// PostgreSQL 19 is newer and is reached by migrating to a new instance.
+func InPlaceUpgradeTarget() string {
+	return appv1alpha1.DefaultPostgresVersion
 }
 
 // DatabaseExtensionView is one extension installed in the application
@@ -264,7 +265,7 @@ func (s *Service) installedExtensions(ctx context.Context, d *appv1alpha1.Databa
 }
 
 // DatabaseExtensions is Render's databaseExtensions: each extension installed
-// in the database, and whether it blocks an in-place upgrade to the latest
+// in the database, and whether it blocks an in-place upgrade to the default
 // major, the one the dashboard offers.
 func (s *Service) DatabaseExtensions(ctx context.Context, name string) ([]DatabaseExtensionView, error) {
 	d, err := s.fetchLiveDatabase(ctx, core.RelCanView, name)
@@ -282,8 +283,7 @@ func (s *Service) DatabaseExtensions(ctx context.Context, name string) ([]Databa
 		return nil, core.NewUnavailableError(PostgresExtensionsUnreadableCode,
 			"could not read the database's extensions; try again once the database is available", nil)
 	}
-	target, _ := strconv.Atoi(LatestPostgresVersion())
-	blocked := upgradeBlockingExtensions(target)
+	blocked := upgradeBlockingExtensions(maxPostgresUpgradeTarget())
 	out := make([]DatabaseExtensionView, len(names))
 	for i, n := range names {
 		out[i] = DatabaseExtensionView{Name: n, BlocksUpgradeDatabase: slices.Contains(blocked, n)}
