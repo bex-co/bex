@@ -317,3 +317,113 @@ func TestAppearanceOverPostgresPG(t *testing.T) {
 		t.Fatalf("REST GET after both writes = %d %s", got.Code, got.Body)
 	}
 }
+
+// errorCode is the first GraphQL error's code ("" for none).
+func errorCode(result *graphql.Result) string {
+	if len(result.Errors) == 0 {
+		return ""
+	}
+	code, _ := result.Errors[0].Extensions["code"].(string)
+	return code
+}
+
+func signedIn(subject string, how core.SignIn) context.Context {
+	return core.WithIdentity(context.Background(), core.Identity{Subject: subject, Method: core.MethodSession, Human: true, SignIn: how})
+}
+
+// What Workspace Settings asks before it offers to turn a login requirement on
+// (w1/m755): Render's `user { otpEnabled }` and `session { hasGoogleLogin }`.
+const (
+	renderOTPQuery     = `query user { user { id otpEnabled } }`
+	renderSessionQuery = `query session { session { hasGoogleLogin } }`
+)
+
+// Each answer is the caller's own, by the guard the composition root wires
+// (the setters' lock-out guard), and only a selected otpEnabled asks it.
+func TestOwnLoginStateAnswersTheCallerFromTheWiredGuard(t *testing.T) {
+	asked := 0
+	s := newService(newFakeStore())
+	s.OTPEnabled = func(ctx context.Context) (bool, error) {
+		asked++
+		id, _ := core.IdentityFrom(ctx)
+		return id.Subject == "identity-a", nil
+	}
+	s.SignedInWithGoogle = func(ctx context.Context) (bool, error) {
+		id, _ := core.IdentityFrom(ctx)
+		return id.SignIn == core.SignInGoogle, nil
+	}
+	schema := schemaOf(t, s)
+
+	data(t, gql(t, schema, person("identity-a"), renderUserQuery, nil))
+	if asked != 0 {
+		t.Fatalf("the theme read asked the 2FA guard %d times", asked)
+	}
+	if got, want := data(t, gql(t, schema, person("identity-a"), renderOTPQuery, nil)),
+		`{"user":{"id":"`+ownUserID+`","otpEnabled":true}}`; got != want {
+		t.Fatalf("enrolled = %s, want %s", got, want)
+	}
+	if got, want := data(t, gql(t, schema, person("identity-b"), renderOTPQuery, nil)),
+		`{"user":{"id":"usr-d4a5cbbpdc73dcrkvgbb","otpEnabled":false}}`; got != want {
+		t.Fatalf("not enrolled = %s, want %s", got, want)
+	}
+	if got := data(t, gql(t, schema, signedIn("identity-a", core.SignInGoogle), renderSessionQuery, nil)); got != `{"session":{"hasGoogleLogin":true}}` {
+		t.Fatalf("Google sign-in = %s", got)
+	}
+	if got := data(t, gql(t, schema, signedIn("identity-a", core.SignInPassword), renderSessionQuery, nil)); got != `{"session":{"hasGoogleLogin":false}}` {
+		t.Fatalf("password sign-in = %s", got)
+	}
+}
+
+// An API key has no session and no second factor of its own to report: both
+// reads refuse it before any guard is asked.
+func TestOwnLoginStateRefusesAnAPIKey(t *testing.T) {
+	s := newService(newFakeStore())
+	s.OTPEnabled = func(context.Context) (bool, error) {
+		t.Fatal("the 2FA guard was asked for an API key")
+		return true, nil
+	}
+	s.SignedInWithGoogle = func(context.Context) (bool, error) {
+		t.Fatal("the Google guard was asked for an API key")
+		return true, nil
+	}
+	schema := schemaOf(t, s)
+	key := core.WithIdentity(context.Background(), core.Identity{Subject: "rnd-key", ClientID: "rnd-key", Method: core.MethodOAuth2})
+
+	if result := gql(t, schema, key, renderOTPQuery, nil); errorCode(result) != "THEME_SETTINGS_PERSON_REQUIRED" {
+		t.Fatalf("an API key's otpEnabled = %v %v", result.Data, result.Errors)
+	}
+	result := gql(t, schema, key, renderSessionQuery, nil)
+	if errorCode(result) != "SESSION_PERSON_REQUIRED" || result.Data != nil {
+		t.Fatalf("an API key's session = %v %v", result.Data, result.Errors)
+	}
+}
+
+// A deployment that cannot check, or a lookup that fails, answers an error and
+// no value: a wrong false would stop an admin who meets the requirement.
+func TestOwnLoginStateIsAnErrorNeverFalseWhenItCannotBeChecked(t *testing.T) {
+	unwired := schemaOf(t, newService(newFakeStore()))
+	result := gql(t, unwired, person("identity-a"), renderOTPQuery, nil)
+	if errorCode(result) != core.CodeWorkspaceTwoFactorUnavailable || strings.Contains(fmtData(result), "otpEnabled") {
+		t.Fatalf("unwired otpEnabled = %v %v", result.Data, result.Errors)
+	}
+	result = gql(t, unwired, signedIn("identity-a", core.SignInGoogle), renderSessionQuery, nil)
+	if errorCode(result) != core.CodeWorkspaceGoogleLoginUnavailable || result.Data != nil {
+		t.Fatalf("unwired hasGoogleLogin = %v %v", result.Data, result.Errors)
+	}
+
+	s := newService(newFakeStore())
+	s.OTPEnabled = func(context.Context) (bool, error) { return false, core.ErrAuthzUnavailable }
+	s.SignedInWithGoogle = func(context.Context) (bool, error) { return false, core.ErrAuthzUnavailable }
+	failing := schemaOf(t, s)
+	if result := gql(t, failing, person("identity-a"), renderOTPQuery, nil); len(result.Errors) == 0 || strings.Contains(fmtData(result), "otpEnabled") {
+		t.Fatalf("a failed 2FA lookup = %v %v, want an error and no value", result.Data, result.Errors)
+	}
+	if result := gql(t, failing, signedIn("identity-a", core.SignInGoogle), renderSessionQuery, nil); len(result.Errors) == 0 || result.Data != nil {
+		t.Fatalf("a failed Google lookup = %v %v, want an error and no value", result.Data, result.Errors)
+	}
+}
+
+func fmtData(result *graphql.Result) string {
+	out, _ := json.Marshal(result.Data)
+	return string(out)
+}

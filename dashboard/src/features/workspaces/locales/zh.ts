@@ -540,12 +540,6 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Generic message when the 2FA switch fails without a recognised code",
   },
-  "workspaces.twoFactorErrorAdminNotEnrolled": {
-    message:
-      "请先为你自己的账号启用两步验证，再在此工作区中要求使用，否则你会把自己锁在门外。",
-    description:
-      "Refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED: the acting admin has no second factor",
-  },
   "workspaces.twoFactorErrorUnavailable": {
     message: "此部署不支持强制两步验证，因此无法开启。",
     description:
@@ -627,12 +621,6 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Generic message when the Google login switch fails without a recognised code",
   },
-  "workspaces.googleLoginErrorAdminNotSignedIn": {
-    message:
-      "请先使用你的 bex 邮箱对应的 Google 账号登录，再在此工作区中要求使用 Google 登录，否则你会把自己锁在门外。",
-    description:
-      "Refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN: the acting admin is not signed in with Google",
-  },
   "workspaces.googleLoginErrorUnavailable": {
     message: "此部署不支持强制 Google 登录，因此无法开启。",
     description:
@@ -661,32 +649,86 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     message: "登录后你会回到此页面。",
     description: "Hint under the blocked page's Sign in with Google button",
   },
-  "workspaces.requireTwoFactorConfirmTitle": {
-    message: "要在 {workspace} 中要求两步验证吗？",
+  "workspaces.loginPreconditionTitleTwoFactor": {
+    message: "你尚未启用两步验证",
     description:
-      "Title of the confirmation before an admin requires 2FA in the workspace (w7/m471)",
+      "Heading of the dialog shown instead of the confirmation when the admin turning 2FA on has not enabled it themselves (Render's wording, w1/m755)",
   },
-  "workspaces.requireTwoFactorConfirm": {
+  "workspaces.loginPreconditionBodyTwoFactor": {
+    message: "在为自己启用两步验证之前，你无法为团队强制启用两步验证。",
+    description:
+      "Why the admin cannot require 2FA yet; also the refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED (Render's wording, w1/m755)",
+  },
+  "workspaces.loginPreconditionActionTwoFactor": {
+    message: "前往设置",
+    description:
+      "Button in the 2FA precondition dialog that opens account security (Render's wording, w1/m755)",
+  },
+  "workspaces.loginPreconditionTitleGoogleLogin": {
+    message: "你尚未使用 Google 登录",
+    description:
+      "Heading of the dialog shown instead of the confirmation when the admin turning Google login on is not signed in with Google (Render's wording, w1/m755)",
+  },
+  "workspaces.loginPreconditionBodyGoogleLogin": {
+    message: "在使用 Google 登录之前，你无法为团队强制启用单点登录。",
+    description:
+      "Why the admin cannot require Google login yet; also the refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceTitleTwoFactor": {
+    message: "确认在整个团队中要求两步验证",
+    description:
+      "Title of the confirmation before an admin requires 2FA in the workspace (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceTitleGoogleLogin": {
+    message: "确认在整个团队中要求使用 Google 单点登录",
+    description:
+      "Title of the confirmation before an admin requires Google login in the workspace (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLoseTwoFactor": {
+    message: "未启用两步验证的成员将{loseAccess}，无法使用此工作区及其资源。",
+    description:
+      "Description of the 2FA confirmation while members would lose access; {loseAccess} is the bold workspaces.loginEnforceLoseAccess (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLoseGoogleLogin": {
     message:
-      "未启用两步验证的成员将无法访问此工作区，直到他们启用为止，其 API 密钥和 SSH 密钥也将无法在其中使用。",
+      "未使用 Google 登录的成员将{loseAccess}，无法使用此工作区及其资源。",
     description:
-      "Body of the confirmation before an admin requires 2FA in the workspace (w7/m471)",
+      "Description of the Google login confirmation while members would lose access; {loseAccess} is the bold workspaces.loginEnforceLoseAccess (Render's wording, w1/m755)",
   },
-  "workspaces.requireGoogleLoginConfirmTitle": {
-    message: "要在 {workspace} 中要求使用 Google 登录吗？",
+  "workspaces.loginEnforceLoseAccess": {
+    message: "失去访问权限",
     description:
-      "Title of the confirmation before an admin requires Google login in the workspace (w7/m471)",
+      "The bold words in the confirmations' description while members would lose access (Render's wording, w1/m755)",
   },
-  "workspaces.requireGoogleLoginConfirm": {
-    message:
-      "未使用其 bex 邮箱对应的 Google 账号登录的成员将无法访问此工作区，直到他们以这种方式登录为止；以其他方式登录时创建的 API 密钥和 SSH 密钥也将无法在其中使用。",
+  "workspaces.loginEnforceForwardTwoFactor": {
+    message: "今后，成员需要启用两步验证才能访问此团队及其资源。",
     description:
-      "Body of the confirmation before an admin requires Google login in the workspace (w7/m471)",
+      "Description of the 2FA confirmation when nobody would lose access (Render's wording, w1/m755)",
   },
-  "workspaces.requireConfirmAction": {
-    message: "要求",
+  "workspaces.loginEnforceForwardGoogleLogin": {
+    message: "今后，成员需要使用 Google 登录才能访问此团队及其资源。",
     description:
-      "Confirm button of the workspace's require-2FA and require-Google-login confirmations (w7/m471)",
+      "Description of the Google login confirmation when nobody would lose access (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLosing_other": {
+    message: "{count} 名成员将失去对此工作区的访问权限",
+    description:
+      "Heading over the members a login requirement would lock out, in its confirmation (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceErrorTwoFactor": {
+    message: "抱歉，我们无法为此团队强制启用两步验证。要重试吗？",
+    description:
+      "Shown in the 2FA confirmation when turning it on failed without a code that says why (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceErrorGoogleLogin": {
+    message: "抱歉，我们无法为此团队强制启用 Google 单点登录。要重试吗？",
+    description:
+      "Shown in the Google login confirmation when turning it on failed without a code that says why (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceAction": {
+    message: "确认并强制启用",
+    description:
+      "Confirm button of the require-2FA and require-Google-login confirmations (Render's wording, w1/m755)",
   },
   "workspaces.loginImpactRegionLabel": {
     message: "谁将失去访问权限",

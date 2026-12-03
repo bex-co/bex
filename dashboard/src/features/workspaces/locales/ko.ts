@@ -544,12 +544,6 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Generic message when the 2FA switch fails without a recognised code",
   },
-  "workspaces.twoFactorErrorAdminNotEnrolled": {
-    message:
-      "이 워크스페이스에서 2단계 인증을 요구하기 전에 먼저 본인 계정의 2단계 인증을 켜세요. 그렇지 않으면 본인이 접근할 수 없게 됩니다.",
-    description:
-      "Refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED: the acting admin has no second factor",
-  },
   "workspaces.twoFactorErrorUnavailable": {
     message: "이 설치에서는 2단계 인증 강제를 사용할 수 없어 켤 수 없습니다.",
     description:
@@ -631,12 +625,6 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Generic message when the Google login switch fails without a recognised code",
   },
-  "workspaces.googleLoginErrorAdminNotSignedIn": {
-    message:
-      "이 워크스페이스에서 Google 로그인을 요구하기 전에 먼저 bex 이메일 주소의 Google 계정으로 로그인하세요. 그렇지 않으면 본인이 접근할 수 없게 됩니다.",
-    description:
-      "Refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN: the acting admin is not signed in with Google",
-  },
   "workspaces.googleLoginErrorUnavailable": {
     message:
       "이 설치에서는 Google 로그인 강제를 사용할 수 없어 켤 수 없습니다.",
@@ -666,32 +654,93 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     message: "로그인하면 이 페이지로 돌아옵니다.",
     description: "Hint under the blocked page's Sign in with Google button",
   },
-  "workspaces.requireTwoFactorConfirmTitle": {
-    message: "{workspace}에서 2단계 인증을 요구할까요?",
+  "workspaces.loginPreconditionTitleTwoFactor": {
+    message: "2단계 인증을 켜지 않았습니다",
     description:
-      "Title of the confirmation before an admin requires 2FA in the workspace (w7/m471)",
+      "Heading of the dialog shown instead of the confirmation when the admin turning 2FA on has not enabled it themselves (Render's wording, w1/m755)",
   },
-  "workspaces.requireTwoFactorConfirm": {
+  "workspaces.loginPreconditionBodyTwoFactor": {
     message:
-      "2단계 인증을 사용하지 않는 멤버는 2단계 인증을 켜기 전까지 이 워크스페이스에 접근할 수 없게 되며, API 키와 SSH 키도 이 워크스페이스에서 더 이상 작동하지 않습니다.",
+      "직접 2단계 인증을 켜기 전에는 팀에 2단계 인증을 요구할 수 없습니다.",
     description:
-      "Body of the confirmation before an admin requires 2FA in the workspace (w7/m471)",
+      "Why the admin cannot require 2FA yet; also the refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED (Render's wording, w1/m755)",
   },
-  "workspaces.requireGoogleLoginConfirmTitle": {
-    message: "{workspace}에서 Google 로그인을 요구할까요?",
+  "workspaces.loginPreconditionActionTwoFactor": {
+    message: "설정으로 이동",
     description:
-      "Title of the confirmation before an admin requires Google login in the workspace (w7/m471)",
+      "Button in the 2FA precondition dialog that opens account security (Render's wording, w1/m755)",
   },
-  "workspaces.requireGoogleLoginConfirm": {
+  "workspaces.loginPreconditionTitleGoogleLogin": {
+    message: "Google로 로그인하지 않았습니다",
+    description:
+      "Heading of the dialog shown instead of the confirmation when the admin turning Google login on is not signed in with Google (Render's wording, w1/m755)",
+  },
+  "workspaces.loginPreconditionBodyGoogleLogin": {
     message:
-      "bex 이메일 주소의 Google 계정으로 로그인하지 않은 멤버는 그렇게 로그인하기 전까지 이 워크스페이스에 접근할 수 없게 되며, 다른 방법으로 로그인한 상태에서 만든 API 키와 SSH 키도 이 워크스페이스에서 더 이상 작동하지 않습니다.",
+      "Google로 로그인하기 전에는 팀에 싱글 사인온을 요구할 수 없습니다.",
     description:
-      "Body of the confirmation before an admin requires Google login in the workspace (w7/m471)",
+      "Why the admin cannot require Google login yet; also the refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN (Render's wording, w1/m755)",
   },
-  "workspaces.requireConfirmAction": {
-    message: "요구",
+  "workspaces.loginEnforceTitleTwoFactor": {
+    message: "팀 전체 2단계 인증 요구 확인",
     description:
-      "Confirm button of the workspace's require-2FA and require-Google-login confirmations (w7/m471)",
+      "Title of the confirmation before an admin requires 2FA in the workspace (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceTitleGoogleLogin": {
+    message: "팀 전체 Google 싱글 사인온 요구 확인",
+    description:
+      "Title of the confirmation before an admin requires Google login in the workspace (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLoseTwoFactor": {
+    message:
+      "2단계 인증을 켜지 않은 멤버는 워크스페이스와 그 리소스에 대한 {loseAccess}.",
+    description:
+      "Description of the 2FA confirmation while members would lose access; {loseAccess} is the bold workspaces.loginEnforceLoseAccess (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLoseGoogleLogin": {
+    message:
+      "Google로 로그인하지 않은 멤버는 워크스페이스와 그 리소스에 대한 {loseAccess}.",
+    description:
+      "Description of the Google login confirmation while members would lose access; {loseAccess} is the bold workspaces.loginEnforceLoseAccess (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLoseAccess": {
+    message: "접근 권한을 잃습니다",
+    description:
+      "The bold words in the confirmations' description while members would lose access (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceForwardTwoFactor": {
+    message:
+      "앞으로 멤버는 이 팀과 그 리소스에 접근하려면 2단계 인증을 켜야 합니다.",
+    description:
+      "Description of the 2FA confirmation when nobody would lose access (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceForwardGoogleLogin": {
+    message:
+      "앞으로 멤버는 이 팀과 그 리소스에 접근하려면 Google로 로그인해야 합니다.",
+    description:
+      "Description of the Google login confirmation when nobody would lose access (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLosing_other": {
+    message: "멤버 {count}명이 이 워크스페이스에 대한 접근 권한을 잃게 됩니다",
+    description:
+      "Heading over the members a login requirement would lock out, in its confirmation (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceErrorTwoFactor": {
+    message:
+      "죄송합니다. 이 팀에 2단계 인증을 요구하지 못했습니다. 다시 시도하시겠습니까?",
+    description:
+      "Shown in the 2FA confirmation when turning it on failed without a code that says why (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceErrorGoogleLogin": {
+    message:
+      "죄송합니다. 이 팀에 Google 싱글 사인온을 요구하지 못했습니다. 다시 시도하시겠습니까?",
+    description:
+      "Shown in the Google login confirmation when turning it on failed without a code that says why (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceAction": {
+    message: "확인 후 적용",
+    description:
+      "Confirm button of the require-2FA and require-Google-login confirmations (Render's wording, w1/m755)",
   },
   "workspaces.loginImpactRegionLabel": {
     message: "접근 권한을 잃게 될 사용자",

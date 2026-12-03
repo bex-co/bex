@@ -35,14 +35,18 @@ export function LoginRequirementImpactList({
   requirement,
   state,
   showWorkspace = false,
+  membersHeading = null,
   membersNote = null,
 }: {
   requirement: WorkspaceLoginRequirement;
   state: LoginRequirementImpactState;
   /** Name each API key's workspace (an org's list). */
   showWorkspace?: boolean;
-  /** A line under the members' sentence: a workspace's 2FA confirmation
-   *  says the reminders it will send (w1/m647). */
+  /** Render's heading over the members, how many would lose access, on a
+   *  workspace's confirmation (w1/m755). */
+  membersHeading?: string | null;
+  /** A line under the heading: a workspace's 2FA confirmation says the
+   *  reminders it will send (w1/m647). */
   membersNote?: string | null;
 }) {
   const { t } = useTranslations();
@@ -75,14 +79,17 @@ export function LoginRequirementImpactList({
           <div className="divide-y">
             {state.members.length > 0 ? (
               <section className="space-y-1 py-2">
-                <p className="text-muted-foreground px-3 text-xs">
-                  {t(setting.impactMembersKey)}
-                </p>
+                {membersHeading ? (
+                  <p className="px-3 text-sm font-semibold">{membersHeading}</p>
+                ) : null}
                 {membersNote ? (
                   <p className="text-muted-foreground px-3 text-xs">
                     {membersNote}
                   </p>
                 ) : null}
+                <p className="text-muted-foreground px-3 text-xs">
+                  {t(setting.impactMembersKey)}
+                </p>
                 <ul className="divide-y">
                   {state.members.map((member) => (
                     <li key={member.userId} className="space-y-0.5 px-3 py-2">

@@ -554,12 +554,6 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Generic message when the 2FA switch fails without a recognised code",
   },
-  "workspaces.twoFactorErrorAdminNotEnrolled": {
-    message:
-      "Включите двухфакторную аутентификацию для своей учётной записи, прежде чем требовать её в этом рабочем пространстве, иначе вы потеряете к нему доступ.",
-    description:
-      "Refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED: the acting admin has no second factor",
-  },
   "workspaces.twoFactorErrorUnavailable": {
     message:
       "Обязательная двухфакторная аутентификация недоступна в этой установке, поэтому включить её нельзя.",
@@ -644,12 +638,6 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Generic message when the Google login switch fails without a recognised code",
   },
-  "workspaces.googleLoginErrorAdminNotSignedIn": {
-    message:
-      "Войдите через аккаунт Google своего адреса электронной почты в bex, прежде чем требовать вход через Google в этом рабочем пространстве, иначе вы потеряете к нему доступ.",
-    description:
-      "Refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN: the acting admin is not signed in with Google",
-  },
   "workspaces.googleLoginErrorUnavailable": {
     message:
       "Обязательный вход через Google недоступен в этой установке, поэтому включить его нельзя.",
@@ -679,32 +667,110 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     message: "После входа вы вернётесь на эту страницу.",
     description: "Hint under the blocked page's Sign in with Google button",
   },
-  "workspaces.requireTwoFactorConfirmTitle": {
-    message: "Требовать двухфакторную аутентификацию в {workspace}?",
+  "workspaces.loginPreconditionTitleTwoFactor": {
+    message: "У вас не включена двухфакторная аутентификация",
     description:
-      "Title of the confirmation before an admin requires 2FA in the workspace (w7/m471)",
+      "Heading of the dialog shown instead of the confirmation when the admin turning 2FA on has not enabled it themselves (Render's wording, w1/m755)",
   },
-  "workspaces.requireTwoFactorConfirm": {
+  "workspaces.loginPreconditionBodyTwoFactor": {
     message:
-      "Участники без двухфакторной аутентификации потеряют доступ к этому рабочему пространству, пока не включат её, а их API-ключи и SSH-ключи перестанут в нём работать.",
+      "Вы не можете требовать двухфакторную аутентификацию от своей команды, пока не включите её для себя.",
     description:
-      "Body of the confirmation before an admin requires 2FA in the workspace (w7/m471)",
+      "Why the admin cannot require 2FA yet; also the refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED (Render's wording, w1/m755)",
   },
-  "workspaces.requireGoogleLoginConfirmTitle": {
-    message: "Требовать вход через Google в {workspace}?",
+  "workspaces.loginPreconditionActionTwoFactor": {
+    message: "Перейти в настройки",
     description:
-      "Title of the confirmation before an admin requires Google login in the workspace (w7/m471)",
+      "Button in the 2FA precondition dialog that opens account security (Render's wording, w1/m755)",
   },
-  "workspaces.requireGoogleLoginConfirm": {
+  "workspaces.loginPreconditionTitleGoogleLogin": {
+    message: "Вы не вошли через Google",
+    description:
+      "Heading of the dialog shown instead of the confirmation when the admin turning Google login on is not signed in with Google (Render's wording, w1/m755)",
+  },
+  "workspaces.loginPreconditionBodyGoogleLogin": {
     message:
-      "Участники, которые не вошли через аккаунт Google своего адреса электронной почты в bex, потеряют доступ к этому рабочему пространству, пока не войдут так, а API-ключи и SSH-ключи, созданные при входе другим способом, перестанут в нём работать.",
+      "Вы не можете требовать единый вход от своей команды, пока не войдёте через Google.",
     description:
-      "Body of the confirmation before an admin requires Google login in the workspace (w7/m471)",
+      "Why the admin cannot require Google login yet; also the refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN (Render's wording, w1/m755)",
   },
-  "workspaces.requireConfirmAction": {
-    message: "Требовать",
+  "workspaces.loginEnforceTitleTwoFactor": {
+    message:
+      "Подтвердите требование двухфакторной аутентификации для всей команды",
     description:
-      "Confirm button of the workspace's require-2FA and require-Google-login confirmations (w7/m471)",
+      "Title of the confirmation before an admin requires 2FA in the workspace (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceTitleGoogleLogin": {
+    message:
+      "Подтвердите требование единого входа через Google для всей команды",
+    description:
+      "Title of the confirmation before an admin requires Google login in the workspace (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLoseTwoFactor": {
+    message:
+      "Участники без включённой двухфакторной аутентификации {loseAccess} к рабочему пространству и его ресурсам.",
+    description:
+      "Description of the 2FA confirmation while members would lose access; {loseAccess} is the bold workspaces.loginEnforceLoseAccess (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLoseGoogleLogin": {
+    message:
+      "Участники, не вошедшие через Google, {loseAccess} к рабочему пространству и его ресурсам.",
+    description:
+      "Description of the Google login confirmation while members would lose access; {loseAccess} is the bold workspaces.loginEnforceLoseAccess (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLoseAccess": {
+    message: "потеряют доступ",
+    description:
+      "The bold words in the confirmations' description while members would lose access (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceForwardTwoFactor": {
+    message:
+      "Теперь участникам нужно будет включить двухфакторную аутентификацию, чтобы получить доступ к этой команде и её ресурсам.",
+    description:
+      "Description of the 2FA confirmation when nobody would lose access (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceForwardGoogleLogin": {
+    message:
+      "Теперь участникам нужно будет входить через Google, чтобы получить доступ к этой команде и её ресурсам.",
+    description:
+      "Description of the Google login confirmation when nobody would lose access (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLosing_one": {
+    message: "{count} участник потеряет доступ к этому рабочему пространству",
+    description:
+      "Heading over the members a login requirement would lock out, in its confirmation (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLosing_few": {
+    message: "{count} участника потеряют доступ к этому рабочему пространству",
+    description:
+      "Heading over the members a login requirement would lock out, in its confirmation (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLosing_many": {
+    message: "{count} участников потеряют доступ к этому рабочему пространству",
+    description:
+      "Heading over the members a login requirement would lock out, in its confirmation (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLosing_other": {
+    message: "{count} участника потеряют доступ к этому рабочему пространству",
+    description:
+      "Heading over the members a login requirement would lock out, in its confirmation (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceErrorTwoFactor": {
+    message:
+      "Извините, нам не удалось включить обязательную двухфакторную аутентификацию для этой команды. Повторить попытку?",
+    description:
+      "Shown in the 2FA confirmation when turning it on failed without a code that says why (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceErrorGoogleLogin": {
+    message:
+      "Извините, нам не удалось включить обязательный единый вход через Google для этой команды. Повторить попытку?",
+    description:
+      "Shown in the Google login confirmation when turning it on failed without a code that says why (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceAction": {
+    message: "Подтвердить и включить",
+    description:
+      "Confirm button of the require-2FA and require-Google-login confirmations (Render's wording, w1/m755)",
   },
   "workspaces.loginImpactRegionLabel": {
     message: "Кто потеряет доступ",

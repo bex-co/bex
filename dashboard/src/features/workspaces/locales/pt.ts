@@ -555,12 +555,6 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Generic message when the 2FA switch fails without a recognised code",
   },
-  "workspaces.twoFactorErrorAdminNotEnrolled": {
-    message:
-      "Ative a autenticação em duas etapas na sua própria conta antes de exigi-la neste workspace, ou você ficaria sem acesso.",
-    description:
-      "Refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED: the acting admin has no second factor",
-  },
   "workspaces.twoFactorErrorUnavailable": {
     message:
       "A exigência de autenticação em duas etapas não está disponível nesta instalação, então não pode ser ativada.",
@@ -645,12 +639,6 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Generic message when the Google login switch fails without a recognised code",
   },
-  "workspaces.googleLoginErrorAdminNotSignedIn": {
-    message:
-      "Entre com a conta Google do seu e-mail do bex antes de exigir o login com Google neste workspace, ou você ficaria sem acesso.",
-    description:
-      "Refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN: the acting admin is not signed in with Google",
-  },
   "workspaces.googleLoginErrorUnavailable": {
     message:
       "A exigência de login com Google não está disponível nesta instalação, então não pode ser ativada.",
@@ -680,32 +668,105 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     message: "Você voltará para esta página depois de entrar.",
     description: "Hint under the blocked page's Sign in with Google button",
   },
-  "workspaces.requireTwoFactorConfirmTitle": {
-    message: "Exigir autenticação em duas etapas em {workspace}?",
+  "workspaces.loginPreconditionTitleTwoFactor": {
+    message: "Você não ativou a autenticação em duas etapas",
     description:
-      "Title of the confirmation before an admin requires 2FA in the workspace (w7/m471)",
+      "Heading of the dialog shown instead of the confirmation when the admin turning 2FA on has not enabled it themselves (Render's wording, w1/m755)",
   },
-  "workspaces.requireTwoFactorConfirm": {
+  "workspaces.loginPreconditionBodyTwoFactor": {
     message:
-      "Membros sem autenticação em duas etapas perdem o acesso a este workspace até ativá-la, e as chaves de API e chaves SSH deles deixam de funcionar nele.",
+      "Você só pode exigir a autenticação em duas etapas da sua equipe depois de ativá-la para você.",
     description:
-      "Body of the confirmation before an admin requires 2FA in the workspace (w7/m471)",
+      "Why the admin cannot require 2FA yet; also the refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED (Render's wording, w1/m755)",
   },
-  "workspaces.requireGoogleLoginConfirmTitle": {
-    message: "Exigir login com Google em {workspace}?",
+  "workspaces.loginPreconditionActionTwoFactor": {
+    message: "Ir para as configurações",
     description:
-      "Title of the confirmation before an admin requires Google login in the workspace (w7/m471)",
+      "Button in the 2FA precondition dialog that opens account security (Render's wording, w1/m755)",
   },
-  "workspaces.requireGoogleLoginConfirm": {
+  "workspaces.loginPreconditionTitleGoogleLogin": {
+    message: "Você não fez login com o Google",
+    description:
+      "Heading of the dialog shown instead of the confirmation when the admin turning Google login on is not signed in with Google (Render's wording, w1/m755)",
+  },
+  "workspaces.loginPreconditionBodyGoogleLogin": {
     message:
-      "Membros que não entraram com a conta Google do seu e-mail do bex perdem o acesso a este workspace até entrarem dessa forma, e as chaves de API e chaves SSH criadas com outro login deixam de funcionar nele.",
+      "Você só pode exigir o login único da sua equipe depois de fazer login com o Google.",
     description:
-      "Body of the confirmation before an admin requires Google login in the workspace (w7/m471)",
+      "Why the admin cannot require Google login yet; also the refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN (Render's wording, w1/m755)",
   },
-  "workspaces.requireConfirmAction": {
-    message: "Exigir",
+  "workspaces.loginEnforceTitleTwoFactor": {
+    message:
+      "Confirmar a exigência de autenticação em duas etapas em toda a equipe",
     description:
-      "Confirm button of the workspace's require-2FA and require-Google-login confirmations (w7/m471)",
+      "Title of the confirmation before an admin requires 2FA in the workspace (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceTitleGoogleLogin": {
+    message:
+      "Confirmar a exigência de login único com o Google em toda a equipe",
+    description:
+      "Title of the confirmation before an admin requires Google login in the workspace (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLoseTwoFactor": {
+    message:
+      "Os membros que não ativaram a autenticação em duas etapas {loseAccess} ao workspace e aos seus recursos.",
+    description:
+      "Description of the 2FA confirmation while members would lose access; {loseAccess} is the bold workspaces.loginEnforceLoseAccess (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLoseGoogleLogin": {
+    message:
+      "Os membros que não fizeram login com o Google {loseAccess} ao workspace e aos seus recursos.",
+    description:
+      "Description of the Google login confirmation while members would lose access; {loseAccess} is the bold workspaces.loginEnforceLoseAccess (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLoseAccess": {
+    message: "perderão o acesso",
+    description:
+      "The bold words in the confirmations' description while members would lose access (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceForwardTwoFactor": {
+    message:
+      "Daqui em diante, os membros precisarão ativar a autenticação em duas etapas para acessar esta equipe e os seus recursos.",
+    description:
+      "Description of the 2FA confirmation when nobody would lose access (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceForwardGoogleLogin": {
+    message:
+      "Daqui em diante, os membros precisarão fazer login com o Google para acessar esta equipe e os seus recursos.",
+    description:
+      "Description of the Google login confirmation when nobody would lose access (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLosing_one": {
+    message: "{count} membro perderá o acesso a este workspace",
+    description:
+      "Heading over the members a login requirement would lock out, in its confirmation (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLosing_many": {
+    message: "{count} membros perderão o acesso a este workspace",
+    description:
+      "Heading over the members a login requirement would lock out, in its confirmation (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceLosing_other": {
+    message: "{count} membros perderão o acesso a este workspace",
+    description:
+      "Heading over the members a login requirement would lock out, in its confirmation (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceErrorTwoFactor": {
+    message:
+      "Sentimos muito. Não conseguimos exigir a autenticação em duas etapas nesta equipe. Tentar novamente?",
+    description:
+      "Shown in the 2FA confirmation when turning it on failed without a code that says why (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceErrorGoogleLogin": {
+    message:
+      "Sentimos muito. Não conseguimos exigir o login único com o Google nesta equipe. Tentar novamente?",
+    description:
+      "Shown in the Google login confirmation when turning it on failed without a code that says why (Render's wording, w1/m755)",
+  },
+  "workspaces.loginEnforceAction": {
+    message: "Confirmar e exigir",
+    description:
+      "Confirm button of the require-2FA and require-Google-login confirmations (Render's wording, w1/m755)",
   },
   "workspaces.loginImpactRegionLabel": {
     message: "Quem perderia o acesso",

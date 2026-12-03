@@ -13,7 +13,8 @@ import type {
  * the card shows for it: the server's wording is not what the dashboard
  * decides by or shows. `accountFix` marks the lock-out guard, which the acting
  * admin fixes on their own account (enroll a second factor, sign in with
- * Google), so the card offers that next to the message.
+ * Google): a workspace's card opens Render's precondition dialog for it
+ * (w1/m755), and the org Security card offers the fix next to the message.
  */
 interface LoginRequirementRefusal {
   messageKey: string;
@@ -63,10 +64,17 @@ interface LoginRequirementSetting extends LoginRequirementOutcomeCopy {
   blockedBodyKey: string;
   blockedOrganizationTitleKey: string;
   blockedOrganizationBodyKey: string;
-  /** The confirmation before an admin turns it on (w7/m471): its title,
-   *  naming the workspace, and what it does. */
-  confirmTitleKey: string;
-  confirmBodyKey: string;
+  /** Render's precondition dialog, when the admin turning it on does not
+   *  meet it themselves (w1/m755): its heading and why. */
+  preconditionTitleKey: string;
+  preconditionBodyKey: string;
+  /** Render's confirmation before an admin turns it on (w7/m471, w1/m755):
+   *  its title; its description while anyone would lose access (`loseAccess`
+   *  the bold words) and once nobody would; and its apology for a failure. */
+  enforceTitleKey: string;
+  enforceLoseKey: string;
+  enforceForwardKey: string;
+  enforceErrorKey: string;
   /** The confirmation list's sentence above the members it would block, on a
    *  workspace's card and the org Security card alike. */
   impactMembersKey: string;
@@ -96,15 +104,19 @@ export const LOGIN_REQUIREMENT_SETTINGS: Readonly<
     blockedBodyKey: "workspaces.twoFactorBlockedBody",
     blockedOrganizationTitleKey: "workspaces.twoFactorBlockedOrganizationTitle",
     blockedOrganizationBodyKey: "workspaces.twoFactorBlockedOrganizationBody",
-    confirmTitleKey: "workspaces.requireTwoFactorConfirmTitle",
-    confirmBodyKey: "workspaces.requireTwoFactorConfirm",
+    preconditionTitleKey: "workspaces.loginPreconditionTitleTwoFactor",
+    preconditionBodyKey: "workspaces.loginPreconditionBodyTwoFactor",
+    enforceTitleKey: "workspaces.loginEnforceTitleTwoFactor",
+    enforceLoseKey: "workspaces.loginEnforceLoseTwoFactor",
+    enforceForwardKey: "workspaces.loginEnforceForwardTwoFactor",
+    enforceErrorKey: "workspaces.loginEnforceErrorTwoFactor",
     impactMembersKey: "workspaces.loginImpactMembersTwoFactor",
     noticeKey: "workspaces.loginNoticeTwoFactor",
     allCompliantKey: "workspaces.loginNoticeAllTwoFactor",
     nonCompliantTitleKey: "workspaces.loginMembersTitleTwoFactor",
     refusals: {
       WORKSPACE_2FA_ADMIN_NOT_ENROLLED: {
-        messageKey: "workspaces.twoFactorErrorAdminNotEnrolled",
+        messageKey: "workspaces.loginPreconditionBodyTwoFactor",
         accountFix: true,
       },
       WORKSPACE_2FA_UNAVAILABLE: {
@@ -133,15 +145,19 @@ export const LOGIN_REQUIREMENT_SETTINGS: Readonly<
     blockedOrganizationTitleKey:
       "workspaces.googleLoginBlockedOrganizationTitle",
     blockedOrganizationBodyKey: "workspaces.googleLoginBlockedOrganizationBody",
-    confirmTitleKey: "workspaces.requireGoogleLoginConfirmTitle",
-    confirmBodyKey: "workspaces.requireGoogleLoginConfirm",
+    preconditionTitleKey: "workspaces.loginPreconditionTitleGoogleLogin",
+    preconditionBodyKey: "workspaces.loginPreconditionBodyGoogleLogin",
+    enforceTitleKey: "workspaces.loginEnforceTitleGoogleLogin",
+    enforceLoseKey: "workspaces.loginEnforceLoseGoogleLogin",
+    enforceForwardKey: "workspaces.loginEnforceForwardGoogleLogin",
+    enforceErrorKey: "workspaces.loginEnforceErrorGoogleLogin",
     impactMembersKey: "workspaces.loginImpactMembersGoogleLogin",
     noticeKey: "workspaces.loginNoticeGoogleLogin",
     allCompliantKey: "workspaces.loginNoticeAllGoogleLogin",
     nonCompliantTitleKey: "workspaces.loginMembersTitleGoogleLogin",
     refusals: {
       WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN: {
-        messageKey: "workspaces.googleLoginErrorAdminNotSignedIn",
+        messageKey: "workspaces.loginPreconditionBodyGoogleLogin",
         accountFix: true,
       },
       WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE: {

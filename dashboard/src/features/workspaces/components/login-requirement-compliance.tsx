@@ -27,6 +27,7 @@ import {
   type NonCompliantMemberView,
 } from "@/features/workspaces/hooks/use-workspace-non-compliant-members";
 import { LOGIN_REQUIREMENT_SETTINGS } from "@/features/workspaces/lib/login-requirements";
+import { WarningNoticeDialog } from "@/features/workspaces/components/warning-notice-dialog";
 
 /**
  * Under a login requirement the workspace enforces, what Render's Workspace
@@ -305,24 +306,16 @@ function ReminderLimitDialog({
 }) {
   const { t } = useTranslations();
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader className="items-center text-center sm:text-center">
-          <TriangleAlert
-            aria-hidden="true"
-            className="text-destructive size-6"
-          />
-          <DialogTitle>{t("workspaces.twoFactorRemindLimitTitle")}</DialogTitle>
-          <DialogDescription>
-            {t("workspaces.twoFactorRemindLimitBody")}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" onClick={() => onOpenChange(false)}>
-            {t("common.close")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <WarningNoticeDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t("workspaces.twoFactorRemindLimitTitle")}
+      description={t("workspaces.twoFactorRemindLimitBody")}
+      footer={
+        <Button type="button" onClick={() => onOpenChange(false)}>
+          {t("common.close")}
+        </Button>
+      }
+    />
   );
 }

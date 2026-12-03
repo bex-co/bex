@@ -1386,6 +1386,10 @@ func NewServer(base *core.Base, d Deps) *Server {
 		OAuth:      d.AccountOAuth, Kratos: d.AccountKratos,
 		Settler: d.WorkspaceSettler, Mailer: d.Mailer, Emails: identityEmailLookup{d.Identities},
 	}
+	// The User and session reads ask the setters' own lock-out guards whether
+	// the caller meets each login requirement (w1/m755).
+	appearanceSvc := &appearance.Service{Base: base, Store: d.AppearanceStore}
+	appearanceSvc.OTPEnabled, appearanceSvc.SignedInWithGoogle = workspaceSvc.OwnLoginGuards()
 	appsSvc := &apps.Service{Base: base, ProxiedHosts: d.ProxiedHosts, ImageCompatibilityWorkspaces: d.ImageCompatibilityWorkspaces, PrivateImagePortsDisabled: d.PrivateImagePortsDisabled, OutboundIPSet: d.OutboundIPs, Store: d.Store, Placements: d.AppPlacements, EventFacts: d.EventFacts, CronRunHistory: d.CronRunHistory, CronRunActors: d.CronRunActors, ActorEmails: identityEmailLookup{d.Identities}, BaseDomain: d.BaseDomain, DashboardHost: hostOf(d.DashboardURL), PlatformHosts: []string{hostOf(d.DeployHookBaseURL), sshHost}, ReservedDomains: d.ReservedDomains, ACMEDelegationZone: d.ACMEDelegationZone, EdgeIPv4: d.EdgeIPv4, MaxCustomDomainsPerService: d.MaxCustomDomainsPerService, MaxCustomDomainsPerWorkspace: d.MaxCustomDomainsPerWorkspace, SSHHost: sshHost, ShellTicketSecret: d.ShellTicketSecret, ShellWSURL: d.ShellWSURL, DiskSnapshots: d.DiskSnapshots, SnapshotSecret: d.DiskSnapshotSecret, GitHub: gh.DeployTokenSource(), Commits: gh.DeployCommitSource(), Checks: gh.DeployChecksSource(), RegistryCreds: rc.DeployPullSecretSource(), Blueprints: d.BlueprintsStore, GitFetcher: gh.BlueprintFileFetcher(), BlueprintGroups: blueprintGroups, BlueprintGroupsTx: blueprintGroupsTx, MaxGroupings: d.MaxBlueprintGroupings, GroupingReclaim: groupingReclaim, EnvGroups: envGroupApplier, EnvGroupLinks: &envgroups.WorkspacePurger{Service: envGroupsSvc}, EnvSeeder: envSeeder, EnvCopier: envCopier, EnvNames: envNames, EnvGroupExport: envGroupExport, CreateSecrets: createSecrets, Environments: environmentCreateResolver, EnvironmentWorkspace: environmentsSvc.OwnerWorkspace, ExitGuards: environments.ExitGuards(environmentsSvc), Owners: workspaceSvc, Metadata: resourceMetadata, RestartDeploy: restartDeploy, ResumeDeploy: resumeDeploy, TriggerSourceDeploy: triggerSourceDeploy, DeferNewCommit: deferNewCommit, ManagedOIDC: d.OIDCIssuer != nil}
 	wireFreeHoursGate(appsSvc, d)
 	// Environment deletes call the normal service delete (w4/m264); the apps
@@ -1479,7 +1483,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		Accounts:              accountSvc,
 		Router:                &router.Service{Base: base, URL: d.RouterURL, Secret: d.RouterSecret, Members: d.RouterMembers},
 		SSHKeys:               &sshkeys.Service{Base: base, Store: d.SSHKeysStore},
-		Appearance:            &appearance.Service{Base: base, Store: d.AppearanceStore},
+		Appearance:            appearanceSvc,
 		Avatars:               &avatars.Service{Base: base, Store: d.AvatarStore, PublicURL: d.DeployHookBaseURL},
 		Sandbox:               sandboxSvc,
 		AgentSessions:         agentSessionsSvc,

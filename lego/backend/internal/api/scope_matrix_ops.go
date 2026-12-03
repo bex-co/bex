@@ -452,6 +452,7 @@ var classifiedOps = map[string]string{
 	"GQL Query.unreadPushNotificationCount":                                 core.OpClassRead,
 	"GQL Query.usage":                                                       core.OpClassRead,
 	"GQL Query.user":                                                        core.OpClassRead,
+	"GQL Query.session":                                                     core.OpClassRead,
 	"GQL Query.validateBlueprint":                                           core.OpClassRead,
 	"GQL Query.viewerCapabilities":                                          core.OpClassRead,
 	"GQL Query.webPushAvailable":                                            core.OpClassRead,

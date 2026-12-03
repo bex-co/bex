@@ -1462,6 +1462,17 @@ func (s *Service) guardLoginRequirement(ctx context.Context, plan string, settin
 	return nil
 }
 
+// OwnLoginGuards are the two lock-out guards below, for GraphQL's
+// `user { otpEnabled }` and `session { hasGoogleLogin }` (w1/m755): what
+// Workspace Settings asks before it offers to turn a requirement on, answered
+// by the setters' own check so the question and their 409 cannot disagree. A
+// deployment with no lookup, or a lookup that fails, is an error, never false.
+// They answer about the caller alone; the reads that serve them authorize the
+// caller first.
+func (s *Service) OwnLoginGuards() (enrolled, signedInWithGoogle func(context.Context) (bool, error)) {
+	return s.actorEnrolled, s.actorSignedInWithGoogle
+}
+
 // actorEnrolled is the 2FA lock-out guard: the admin or Owner turning the
 // setting on must have a second factor of their own. An API key stands for
 // the member who created it; a caller that cannot enroll at all (a key with no

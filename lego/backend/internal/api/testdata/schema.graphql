@@ -2937,6 +2937,7 @@ type Query {
   serviceInstances(id: String!): [ServiceInstance]
   serviceNameAvailable(name: String!): NameAvailability
   services(cursor: String, limit: Int, ownerId: String): [Service]
+  session: Session!
   sshKeys: [SSHKey]
   unreadPushNotificationCount(ownerId: String): Int!
   usage(ownerId: String, period: String): UsageSummary
@@ -3637,6 +3638,10 @@ type ServiceUsage {
   serviceName: String
 }
 
+type Session {
+  hasGoogleLogin: Boolean!
+}
+
 type ShellSession {
   expiresAt: String
   ticket: String
@@ -3746,6 +3751,7 @@ type User {
   avatarDownload: PresignedDownload
   id: String!
   logThemeSetting: LogThemeSetting!
+  otpEnabled: Boolean!
   themeSetting: ThemeSetting!
 }
 

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Loader2 } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -6,10 +7,16 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
+import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link";
 import { useTranslations } from "@/common/hooks/use-translations";
+import {
+  PLACEHOLDER_SENTINEL,
+  aroundPlaceholder,
+} from "@/common/lib/i18n-placeholder";
+import { cn } from "@/common/lib/utils/utils";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   LoginRequirementRow,
@@ -17,8 +24,10 @@ import {
 } from "@/features/workspaces/components/login-requirement-row";
 import { LoginRequirementCompliance } from "@/features/workspaces/components/login-requirement-compliance";
 import { LoginRequirementImpactList } from "@/features/workspaces/components/login-requirement-impact-list";
+import { LoginRequirementPreconditionDialog } from "@/features/workspaces/components/login-requirement-precondition-dialog";
 import { LoginRequirementRefusalAlert } from "@/features/workspaces/components/login-requirement-refusal-alert";
 import { useWorkspaceLoginRequirementImpact } from "@/features/workspaces/hooks/use-login-requirement-impact";
+import { useOwnLoginRequirement } from "@/features/workspaces/hooks/use-own-login-requirement";
 import { useSetWorkspaceLoginRequirement } from "@/features/workspaces/hooks/use-set-workspace-login-requirement";
 import {
   LOGIN_REQUIREMENT_SETTINGS,
@@ -42,10 +51,7 @@ import {
  * switch does not; the skeleton holds whichever box the card will draw once
  * the role is known (`WorkspaceLoginRequirementCardSkeleton`, w7/089).
  *
- * The enforcement itself is server-side: this switch only writes the setting,
- * and the server's coded 409 refusals (the lock-out guard: the admin does not
- * meet the requirement themselves; or the deployment cannot check it) are
- * shown beside it, the lock-out with the way to fix it.
+ * The enforcement itself is server-side: this switch only writes the setting.
  *
  * Who is an admin comes from the capability check (`can_manage`), as on the
  * sibling settings cards. `workspace.role` cannot decide it: the workspace
@@ -63,10 +69,16 @@ import {
  * which org, with the way to its Settings page for the org's Owners. Turning
  * the org's setting off brings the workspace's own back as it was.
  *
- * Turning it on asks first (w7/m471): the confirmation lists each member who
- * would lose access and each API key and SSH key that would stop working,
- * from bex-api's read of the enforcement gate's own checks, as Render's SSO
- * enforcement lists them. Turning it off writes at once.
+ * Turning it on checks the admin first, as Render's switch does (w1/m755):
+ * one who does not meet the requirement themselves gets Render's
+ * precondition dialog, with the way to meet it; so does the server's lock-out
+ * refusal (409) from Confirm, its guard being the one the read asks. Anyone
+ * else gets Render's confirmation, in Render's words, open until the setting
+ * is written, with a refusal inside it. Below Render's count heading it lists
+ * each member who would lose access and each API key and SSH key that would
+ * stop working, from bex-api's read of the enforcement gate's own checks, as
+ * Render's SSO enforcement lists them (w7/m471). Turning it off writes at
+ * once, and its refusal shows under the switch.
  *
  * While it is enforced, an admin reads Render's notice under the switch
  * (w1/m647): how many members do not meet it, with the list and, for 2FA,
@@ -96,7 +108,29 @@ export function WorkspaceLoginRequirementCard({
   const lockedBy = requiringOrganization(requirement, workspace.organization);
   const belowPro = !proFeaturesPlan(workspace.plan);
   const required = workspaceRequires(requirement, workspace);
+  const canTurnOn = isAdmin && !required && !lockedBy && !belowPro;
+  const meets = useOwnLoginRequirement(requirement, canTurnOn);
   const [confirming, setConfirming] = useState(false);
+  const [confirmFailure, setConfirmFailure] = useState<string | null>(null);
+  const [precondition, setPrecondition] = useState(false);
+
+  // Confirm: written, it closes; the lock-out opens the precondition dialog
+  // instead; any other refusal stays in the confirmation, in Render's apology
+  // unless its code says why (no lookup to enforce it, or the plan).
+  const enforce = async () => {
+    setConfirmFailure(null);
+    const refusal = await setRequired(true);
+    if (!refusal) {
+      setConfirming(false);
+    } else if (refusal.accountFix) {
+      setConfirming(false);
+      setPrecondition(true);
+    } else {
+      setConfirmFailure(
+        refusal.coded ? refusal.text : t(setting.enforceErrorKey),
+      );
+    }
+  };
 
   return (
     <Card>
@@ -115,8 +149,14 @@ export function WorkspaceLoginRequirementCard({
           required={required}
           disabled={busy || lockedBy !== null || (belowPro && !required)}
           onCheckedChange={(next) => {
-            if (next) setConfirming(true);
-            else void setRequired(false);
+            if (!next) {
+              void setRequired(false);
+            } else if (meets === false) {
+              setPrecondition(true);
+            } else {
+              setConfirmFailure(null);
+              setConfirming(true);
+            }
           }}
         />
         {lockedBy ? (
@@ -147,7 +187,7 @@ export function WorkspaceLoginRequirementCard({
             ) : null}
           </p>
         ) : null}
-        {error ? (
+        {error && !error.enabling ? (
           <LoginRequirementRefusalAlert
             requirement={requirement}
             title={t(setting.errorTitleKey)}
@@ -155,32 +195,49 @@ export function WorkspaceLoginRequirementCard({
           />
         ) : null}
         {isAdmin ? (
-          <WorkspaceLoginRequirementConfirm
-            requirement={requirement}
-            workspace={workspace}
-            open={confirming}
-            onOpenChange={setConfirming}
-            onConfirm={() => void setRequired(true)}
-          />
+          <>
+            <WorkspaceLoginRequirementConfirm
+              requirement={requirement}
+              workspace={workspace}
+              open={confirming}
+              onOpenChange={setConfirming}
+              pending={busy}
+              failure={confirmFailure}
+              onConfirm={() => void enforce()}
+            />
+            <LoginRequirementPreconditionDialog
+              requirement={requirement}
+              open={precondition}
+              onOpenChange={setPrecondition}
+            />
+          </>
         ) : null}
       </CardContent>
     </Card>
   );
 }
 
-/** The confirmation before an admin turns `requirement` on, with who it
- *  would block, read while it is open. */
+/**
+ * Render's confirmation before an admin turns `requirement` on, with who it
+ * would block, read while it is open. Confirm stays disabled and spinning
+ * while the setting is written (`pending`); Cancel stays available, as on
+ * Render. `failure` is a refusal that kept it open.
+ */
 function WorkspaceLoginRequirementConfirm({
   requirement,
   workspace,
   open,
   onOpenChange,
+  pending,
+  failure,
   onConfirm,
 }: {
   requirement: WorkspaceLoginRequirement;
   workspace: WorkspaceView;
   open: boolean;
   onOpenChange: (next: boolean) => void;
+  pending: boolean;
+  failure: string | null;
   onConfirm: () => void;
 }) {
   const { t } = useTranslations();
@@ -190,31 +247,97 @@ function WorkspaceLoginRequirementConfirm({
     requirement,
     open,
   );
-  // Turning 2FA on emails each member who loses access a reminder, as
-  // Render's confirmation says (w1/m647).
   const losing =
     impact.status === "ready"
       ? impact.members.filter((member) => member.losesAccess).length
       : 0;
+  // Turning 2FA on emails each member who loses access a reminder, as
+  // Render's confirmation says (w1/m647).
   const reminders =
     requirement === "twoFactor" && losing > 0
       ? t("workspaces.twoFactorConfirmReminder", { count: losing })
       : null;
+
   return (
     <ConfirmDialog
       open={open}
       onOpenChange={onOpenChange}
-      title={t(setting.confirmTitleKey, { workspace: workspace.name })}
-      description={t(setting.confirmBodyKey)}
-      confirmLabel={t("workspaces.requireConfirmAction")}
+      title={t(setting.enforceTitleKey)}
+      description={
+        <EnforceDescription
+          requirement={requirement}
+          // Render's "going forward" form once the list has answered with
+          // nobody losing access; until then, and when it could not answer,
+          // "lose access".
+          nobodyLoses={impact.status === "ready" && losing === 0}
+        />
+      }
+      confirmLabel={
+        <>
+          {pending ? <Loader2 className="animate-spin" /> : null}
+          {t("workspaces.loginEnforceAction")}
+        </>
+      }
+      confirmDisabled={pending}
+      closeOnConfirm={false}
       destructive={false}
       onConfirm={onConfirm}
     >
       <LoginRequirementImpactList
         requirement={requirement}
         state={impact}
+        membersHeading={
+          losing > 0
+            ? t("workspaces.loginEnforceLosing", { count: losing })
+            : null
+        }
         membersNote={reminders}
       />
+      {failure ? (
+        <Alert variant="destructive">
+          <AlertDescription>{failure}</AlertDescription>
+        </Alert>
+      ) : null}
     </ConfirmDialog>
+  );
+}
+
+/**
+ * Render's two descriptions, stacked in one cell with the other invisible, so
+ * the dialog keeps its height when the list answers: members without the
+ * requirement will **lose access**, or, once nobody would, members will need
+ * it going forward.
+ */
+function EnforceDescription({
+  requirement,
+  nobodyLoses,
+}: {
+  requirement: WorkspaceLoginRequirement;
+  nobodyLoses: boolean;
+}) {
+  const { t } = useTranslations();
+  const setting = LOGIN_REQUIREMENT_SETTINGS[requirement];
+  const [before, after] = aroundPlaceholder(
+    t(setting.enforceLoseKey, { loseAccess: PLACEHOLDER_SENTINEL }),
+  );
+  return (
+    <span className="grid">
+      <span
+        aria-hidden={nobodyLoses || undefined}
+        className={cn("col-start-1 row-start-1", nobodyLoses && "invisible")}
+      >
+        {before}
+        <strong className="inline-block font-semibold">
+          {t("workspaces.loginEnforceLoseAccess")}
+        </strong>
+        {after}
+      </span>
+      <span
+        aria-hidden={!nobodyLoses || undefined}
+        className={cn("col-start-1 row-start-1", !nobodyLoses && "invisible")}
+      >
+        {t(setting.enforceForwardKey)}
+      </span>
+    </span>
   );
 }

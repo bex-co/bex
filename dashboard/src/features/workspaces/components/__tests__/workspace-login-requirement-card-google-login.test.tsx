@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -20,15 +20,29 @@ import type { WorkspaceView } from "@/features/workspaces/types";
 
 const mutate = vi.hoisted(() => vi.fn());
 const mutationDocuments = vi.hoisted(() => [] as DocumentNode[]);
-vi.mock("@apollo/client/react", () => ({
-  useMutation: (document: DocumentNode) => {
-    mutationDocuments.push(document);
-    return [mutate, { loading: false }];
-  },
-  // The confirmation's read (w7/m471), pinned in
-  // workspace-login-requirement-confirm.test.tsx.
-  useQuery: () => ({ data: undefined, error: undefined }),
+// What the admin's own read, `session { hasGoogleLogin }` (w1/m755),
+// answers: undefined is a read that has not answered or failed.
+const own = vi.hoisted(() => ({
+  hasGoogleLogin: undefined as boolean | undefined,
 }));
+vi.mock("@apollo/client/react", async () => {
+  const { SessionHasGoogleLoginDocument } =
+    await import("@/graphql/definitions");
+  return {
+    useMutation: (document: DocumentNode) => {
+      mutationDocuments.push(document);
+      return [mutate, { loading: false }];
+    },
+    // The confirmation's read (w7/m471) answers nothing: it is pinned in
+    // workspace-login-requirement-confirm.test.tsx.
+    useQuery: (document: unknown, options?: { skip?: boolean }) =>
+      document === SessionHasGoogleLoginDocument &&
+      !options?.skip &&
+      own.hasGoogleLogin !== undefined
+        ? { data: { session: { hasGoogleLogin: own.hasGoogleLogin } } }
+        : { data: undefined, error: undefined },
+  };
+});
 
 const startGoogleSignIn = vi.hoisted(() => vi.fn());
 vi.mock("@/features/auth/lib/google-sign-in", () => ({ startGoogleSignIn }));
@@ -55,8 +69,9 @@ const WORKSPACE: WorkspaceView = {
   privacy: null,
 };
 
-const LOCK_OUT =
-  "Sign in with the Google account of your bex email address before requiring Google login in this workspace, or you would lock yourself out.";
+const CONFIRM_TITLE =
+  "Confirm single sign-on with Google requirement across team";
+const PRECONDITION_TITLE = "You haven't signed in with Google";
 
 function GoogleLoginCard({ workspace }: { workspace: WorkspaceView }) {
   return (
@@ -71,7 +86,14 @@ function GoogleLoginCard({ workspace }: { workspace: WorkspaceView }) {
 /** Turns the requirement on: the switch, then the confirmation (w7/m471). */
 async function turnOn(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("switch"));
-  await user.click(await screen.findByRole("button", { name: "Require" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Confirm and enforce" }),
+  );
+}
+
+/** The confirmation, open. */
+function confirmation() {
+  return screen.getByRole("alertdialog", { name: CONFIRM_TITLE });
 }
 
 /** The card's 2FA fix is a router link, so it renders under a real router. */
@@ -109,6 +131,7 @@ function operationName(document: DocumentNode): string | undefined {
 
 beforeEach(() => {
   asAdmin();
+  own.hasGoogleLogin = undefined;
   mutate.mockReset();
   mutate.mockResolvedValue({ data: {} });
   mutationDocuments.length = 0;
@@ -148,7 +171,9 @@ describe("WorkspaceLoginRequirementCard — Google login, admin (w7/m465)", () =
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
     expect(mutate).not.toHaveBeenCalled();
-    await user.click(await screen.findByRole("button", { name: "Require" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Confirm and enforce" }),
+    );
 
     expect(mutationDocuments.map(operationName)).toContain(
       "SetWorkspaceRequireGoogleLogin",
@@ -197,44 +222,80 @@ describe("WorkspaceLoginRequirementCard — Google login, admin (w7/m465)", () =
     expect(screen.getByRole("switch")).not.toBeChecked();
   });
 
-  // The lock-out guard is decided by its code, never the server's wording,
-  // and its fix is signing this session in with Google, back to this page.
-  it("shows the lock-out refusal with a way to sign in with Google", async () => {
-    mutate.mockRejectedValue(
-      codedGraphQLError("WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN"),
-    );
+  // w1/m755: Render's switch checks the admin first. One not signed in
+  // with Google reads why they cannot, and the way to: signing this session
+  // in with Google, back to this page (bex's action; Render's signs out).
+  it("opens Render's precondition dialog when the admin is not signed in with Google", async () => {
+    own.hasGoogleLogin = false;
     const user = userEvent.setup();
     await renderCard(<GoogleLoginCard workspace={WORKSPACE} />);
 
-    await turnOn(user);
+    await user.click(screen.getByRole("switch"));
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Couldn't change the Google login setting");
-    expect(alert).toHaveTextContent(LOCK_OUT);
-    expect(alert).not.toHaveTextContent("reworded by the server");
-    // The write did not happen, so the switch still shows the stored value.
-    expect(screen.getByRole("switch")).not.toBeChecked();
-    expect(toastSuccess).not.toHaveBeenCalled();
-    // No 2FA enrollment link: that is the other requirement's fix.
+    const dialog = await screen.findByRole("dialog", {
+      name: PRECONDITION_TITLE,
+    });
+    expect(dialog).toHaveTextContent(
+      "You cannot enforce single sign-on for your team until you've signed in with Google.",
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(mutate).not.toHaveBeenCalled();
+    // No 2FA settings link: that is the other requirement's fix.
     expect(
-      screen.queryByRole("link", { name: "Set up two-factor authentication" }),
+      within(dialog).queryByRole("link", { name: "Go to settings" }),
     ).not.toBeInTheDocument();
-
     await user.click(
-      screen.getByRole("button", { name: "Sign in with Google" }),
+      within(dialog).getByRole("button", { name: "Sign in with Google" }),
     );
     expect(startGoogleSignIn).toHaveBeenCalledWith(window.location.href);
   });
 
-  it("says so when the Google sign-in does not start, and lets the admin retry", async () => {
+  it("opens the confirmation when the admin is signed in with Google", async () => {
+    own.hasGoogleLogin = true;
+    const user = userEvent.setup();
+    await renderCard(<GoogleLoginCard workspace={WORKSPACE} />);
+
+    await user.click(screen.getByRole("switch"));
+
+    expect(
+      await screen.findByRole("alertdialog", { name: CONFIRM_TITLE }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("dialog", { name: PRECONDITION_TITLE }),
+    ).not.toBeInTheDocument();
+  });
+
+  // The lock-out guard is decided by its code, never the server's wording:
+  // its 409 opens the precondition dialog its read would have.
+  it("opens the precondition dialog for the lock-out refusal", async () => {
     mutate.mockRejectedValue(
       codedGraphQLError("WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN"),
     );
-    startGoogleSignIn.mockRejectedValueOnce(new Error("no oidc provider"));
     const user = userEvent.setup();
     await renderCard(<GoogleLoginCard workspace={WORKSPACE} />);
 
     await turnOn(user);
+
+    const dialog = await screen.findByRole("dialog", {
+      name: PRECONDITION_TITLE,
+    });
+    expect(dialog).not.toHaveTextContent("reworded by the server");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(toastSuccess).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    // The write did not happen, so the switch still shows the stored value,
+    // and the card shows no inline lock-out alert.
+    expect(screen.getByRole("switch")).not.toBeChecked();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says so when the Google sign-in does not start, and lets the admin retry", async () => {
+    own.hasGoogleLogin = false;
+    startGoogleSignIn.mockRejectedValueOnce(new Error("no oidc provider"));
+    const user = userEvent.setup();
+    await renderCard(<GoogleLoginCard workspace={WORKSPACE} />);
+
+    await user.click(screen.getByRole("switch"));
     await user.click(
       await screen.findByRole("button", { name: "Sign in with Google" }),
     );
@@ -250,7 +311,7 @@ describe("WorkspaceLoginRequirementCard — Google login, admin (w7/m465)", () =
     expect(startGoogleSignIn).toHaveBeenCalledTimes(2);
   });
 
-  it("shows the unavailable refusal without a sign-in", async () => {
+  it("keeps the unavailable refusal in the confirmation, without a sign-in", async () => {
     mutate.mockRejectedValue(
       codedGraphQLError("WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE"),
     );
@@ -259,7 +320,7 @@ describe("WorkspaceLoginRequirementCard — Google login, admin (w7/m465)", () =
 
     await turnOn(user);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await within(confirmation()).findByRole("alert")).toHaveTextContent(
       "Google login enforcement is unavailable on this installation, so it can't be turned on.",
     );
     expect(
@@ -267,17 +328,17 @@ describe("WorkspaceLoginRequirementCard — Google login, admin (w7/m465)", () =
     ).not.toBeInTheDocument();
   });
 
-  // Each requirement reads only its own codes: a 2FA refusal is not one of
-  // this card's, so it gets the generic line, not the 2FA copy.
-  it("falls back to the generic message for a code that is not its own", async () => {
+  // Each requirement reads only its own codes: a failure with none gets
+  // Render's apology for Google, not the 2FA one.
+  it("shows Render's Google apology for a failure with no code", async () => {
     mutate.mockRejectedValue(new Error("Failed to fetch"));
     const user = userEvent.setup();
     await renderCard(<GoogleLoginCard workspace={WORKSPACE} />);
 
     await turnOn(user);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Couldn't change the Google login setting. Try again.",
+    expect(await within(confirmation()).findByRole("alert")).toHaveTextContent(
+      "We're sorry. We weren't able to enforce single sign-on with Google for this team. Try again?",
     );
   });
 });
@@ -339,7 +400,7 @@ describe("WorkspaceLoginRequirementCard — Google login below Pro (w7/m465)", (
 
     await turnOn(user);
 
-    const alert = await screen.findByRole("alert");
+    const alert = await within(confirmation()).findByRole("alert");
     expect(alert).toHaveTextContent(PLAN_NOTICE);
     expect(alert).not.toHaveTextContent("reworded by the server");
   });

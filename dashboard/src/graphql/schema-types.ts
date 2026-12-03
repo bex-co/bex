@@ -5331,6 +5331,7 @@ export type Query = {
   serviceInstances: Maybe<Array<Maybe<ServiceInstance>>>;
   serviceNameAvailable: Maybe<NameAvailability>;
   services: Maybe<Array<Maybe<Service>>>;
+  session: Session;
   sshKeys: Maybe<Array<Maybe<SshKey>>>;
   unreadPushNotificationCount: Scalars['Int']['output'];
   usage: Maybe<UsageSummary>;
@@ -7242,6 +7243,11 @@ export type ServiceUsage = {
   serviceName: Maybe<Scalars['String']['output']>;
 };
 
+export type Session = {
+  __typename: 'Session';
+  hasGoogleLogin: Scalars['Boolean']['output'];
+};
+
 export type ShellSession = {
   __typename: 'ShellSession';
   expiresAt: Maybe<Scalars['String']['output']>;
@@ -7362,6 +7368,7 @@ export type User = {
   avatarDownload: Maybe<PresignedDownload>;
   id: Scalars['String']['output'];
   logThemeSetting: LogThemeSetting;
+  otpEnabled: Scalars['Boolean']['output'];
   themeSetting: ThemeSetting;
 };
 

@@ -388,6 +388,10 @@ describe("OrganizationSecurityCard — who it would block (w7/m471)", () => {
     expect(dialog).toHaveTextContent(
       "Each workspace's own setting stays as it is.",
     );
+    // The org's confirmation keeps its own words: Render's count heading and
+    // reminder line are a workspace confirmation's (w1/m755).
+    expect(dialog).not.toHaveTextContent(/will be losing access/);
+    expect(dialog).not.toHaveTextContent(/enable 2FA will be sent/);
     expect(sentVariables(sent, "OrganizationLoginRequirementImpact")).toEqual([
       { organizationId: "org-1", requirement: "TWO_FACTOR" },
     ]);

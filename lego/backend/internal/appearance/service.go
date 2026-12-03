@@ -21,12 +21,22 @@ limitations under the License.
 // `user { id themeSetting logThemeSetting }`, `updateUserThemeSetting` and
 // `updateUserLogThemeSetting`; REST serves the same two values as a bex
 // extension. Render's MCP server has no theme tool, so there is none here.
+//
+// The same signed-in person's User answers Render's `otpEnabled`, and Render's
+// `session { hasGoogleLogin }` sits beside it (w1/m755): whether they meet a
+// workspace's 2FA or Google-login requirement themselves, which Workspace
+// Settings asks before it offers to turn one on. Each is the workspaces lock-out
+// guard the setters run, wired in by the composition root, so the question and
+// the setter's 409 cannot disagree.
 package appearance
 
 import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
+
+	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -45,6 +55,15 @@ type Store interface {
 type Service struct {
 	*core.Base
 	Store Store
+	// OTPEnabled and SignedInWithGoogle say whether the caller meets a
+	// workspace's 2FA and Google-login requirement themselves: the workspaces
+	// lock-out guards (workspaces.Service.OwnLoginGuards). An error means they
+	// could not check; nil answers the workspaces' own UNAVAILABLE code.
+	OTPEnabled         func(context.Context) (bool, error)
+	SignedInWithGoogle func(context.Context) (bool, error)
+
+	gqlUserOnce sync.Once
+	gqlUser     *graphql.Object
 }
 
 // Settings is the REST body: the account's two values in Render's names.
@@ -73,18 +92,56 @@ const codeUnavailable = "THEME_SETTINGS_UNAVAILABLE"
 // account's, not a workspace's, so the check is the plain signed-in one. Only
 // a person has a theme: an API key's machine identity is refused.
 func (s *Service) caller(ctx context.Context) (string, error) {
+	subject, err := s.signedInPerson(ctx, core.NewForbiddenError("THEME_SETTINGS_PERSON_REQUIRED",
+		"theme settings belong to a signed-in person, not an API key", nil))
+	if err != nil {
+		return "", err
+	}
+	if s.Store == nil {
+		return "", core.NewUnavailableError(codeUnavailable, "theme settings are not configured", nil)
+	}
+	return subject, nil
+}
+
+// signedInPerson is the plain signed-in check, refusing with notPerson a
+// caller who is not a person (an API key's machine identity).
+func (s *Service) signedInPerson(ctx context.Context, notPerson *core.CodedError) (string, error) {
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return "", err
 	}
 	id, ok := core.IdentityFrom(ctx)
 	if !ok || id.Subject == "" || !id.Human {
-		return "", core.NewForbiddenError("THEME_SETTINGS_PERSON_REQUIRED",
-			"theme settings belong to a signed-in person, not an API key", nil)
-	}
-	if s.Store == nil {
-		return "", core.NewUnavailableError(codeUnavailable, "theme settings are not configured", nil)
+		return "", notPerson
 	}
 	return id.Subject, nil
+}
+
+// Session is Render's `session`: the signed-in person's own sign-in. Render's
+// also lists `loginMethods`, which bex leaves out (w1/m755).
+type Session struct{}
+
+// GetSession authorizes Render's `session`: a signed-in person's, so an API
+// key is refused as it is for `user`.
+func (s *Service) GetSession(ctx context.Context) (Session, error) {
+	_, err := s.signedInPerson(ctx, core.NewForbiddenError("SESSION_PERSON_REQUIRED",
+		"a session belongs to a signed-in person, not an API key", nil))
+	return Session{}, err
+}
+
+// otpEnabled is User.otpEnabled for the caller, the only person a User is.
+func (s *Service) otpEnabled(ctx context.Context) (bool, error) {
+	if s.OTPEnabled == nil {
+		return false, core.NewWorkspaceTwoFactorUnavailableError()
+	}
+	return s.OTPEnabled(ctx)
+}
+
+// hasGoogleLogin is Session.hasGoogleLogin for the caller.
+func (s *Service) hasGoogleLogin(ctx context.Context) (bool, error) {
+	if s.SignedInWithGoogle == nil {
+		return false, core.NewWorkspaceGoogleLoginUnavailableError()
+	}
+	return s.SignedInWithGoogle(ctx)
 }
 
 // Get reads the caller's settings: SYSTEM and MATCH_APP when they never chose.

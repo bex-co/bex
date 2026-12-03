@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -32,12 +32,39 @@ function WorkspaceTwoFactorCardSkeleton() {
 }
 
 const mutate = vi.hoisted(() => vi.fn());
-// The confirmation's read (w7/m471) answers nothing yet: its list is pinned
-// in workspace-login-requirement-confirm.test.tsx.
-vi.mock("@apollo/client/react", () => ({
-  useMutation: () => [mutate, { loading: false }],
-  useQuery: () => ({ data: undefined, error: undefined }),
+// What the admin's own read, `user { otpEnabled }` (w1/m755), answers:
+// undefined is a read that has not answered or failed.
+const own = vi.hoisted(() => ({
+  otpEnabled: undefined as boolean | undefined,
 }));
+// The confirmation's read (w7/m471) answers nothing yet: its list is pinned
+// in workspace-login-requirement-confirm.test.tsx. The mutation reports
+// itself in flight as Apollo's does, so the confirmation's pending state is
+// the card's own.
+vi.mock("@apollo/client/react", async () => {
+  const { useState } = await import("react");
+  const { UserOtpEnabledDocument } = await import("@/graphql/definitions");
+  return {
+    useMutation: () => {
+      const [loading, setLoading] = useState(false);
+      const run = async (options: unknown) => {
+        setLoading(true);
+        try {
+          return await mutate(options);
+        } finally {
+          setLoading(false);
+        }
+      };
+      return [run, { loading }];
+    },
+    useQuery: (document: unknown, options?: { skip?: boolean }) =>
+      document === UserOtpEnabledDocument &&
+      !options?.skip &&
+      own.otpEnabled !== undefined
+        ? { data: { user: { id: "usr-1", otpEnabled: own.otpEnabled } } }
+        : { data: undefined, error: undefined },
+  };
+});
 
 const toastSuccess = vi.hoisted(() => vi.fn());
 const changePlan = vi.fn();
@@ -62,10 +89,21 @@ const WORKSPACE: WorkspaceView = {
   privacy: null,
 };
 
+const CONFIRM_TITLE =
+  "Confirm two-factor authentication requirement across team";
+const PRECONDITION_TITLE = "You do not have two-factor authentication enabled";
+
 /** Turns the requirement on: the switch, then the confirmation (w7/m471). */
 async function turnOn(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("switch"));
-  await user.click(await screen.findByRole("button", { name: "Require" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Confirm and enforce" }),
+  );
+}
+
+/** The confirmation, open. */
+function confirmation() {
+  return screen.getByRole("alertdialog", { name: CONFIRM_TITLE });
 }
 
 /** The card links to account security, so it renders under a real router. */
@@ -99,6 +137,7 @@ function asRole(role: string) {
 
 beforeEach(() => {
   asAdmin();
+  own.otpEnabled = undefined;
   mutate.mockReset();
   mutate.mockResolvedValue({ data: {} });
   toastSuccess.mockReset();
@@ -147,7 +186,9 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
     await user.click(toggle);
     // It asks first, and writes nothing until confirmed.
     expect(mutate).not.toHaveBeenCalled();
-    await user.click(await screen.findByRole("button", { name: "Require" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Confirm and enforce" }),
+    );
 
     expect(mutate).toHaveBeenCalledWith({
       variables: { workspaceId: "tea-acme", enabled: true },
@@ -157,6 +198,99 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
         "Two-factor authentication is now required in Acme",
       ),
     );
+    // Written, the confirmation closes.
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+    );
+  });
+
+  // Render's confirmation stays open while the setting is written, its
+  // Confirm disabled; Cancel stays available, as on Render.
+  it("keeps the confirmation open and pending until the setting is written", async () => {
+    let written!: (value: unknown) => void;
+    mutate.mockReturnValue(
+      new Promise((resolve) => {
+        written = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    await renderCard(
+      <WorkspaceTwoFactorCard
+        workspace={WORKSPACE}
+        onChangePlan={changePlan}
+      />,
+    );
+
+    await turnOn(user);
+
+    const dialog = confirmation();
+    expect(
+      within(dialog).getByRole("button", { name: "Confirm and enforce" }),
+    ).toBeDisabled();
+    expect(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    ).toBeEnabled();
+    written({ data: {} });
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+    );
+  });
+
+  // w1/m755: Render's switch checks the admin first. An admin without 2FA of
+  // their own reads why they cannot, instead of a confirmation they could
+  // not complete, and nothing is written.
+  it("opens Render's precondition dialog when the admin has no second factor", async () => {
+    own.otpEnabled = false;
+    const user = userEvent.setup();
+    await renderCard(
+      <WorkspaceTwoFactorCard
+        workspace={WORKSPACE}
+        onChangePlan={changePlan}
+      />,
+    );
+
+    await user.click(screen.getByRole("switch"));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: PRECONDITION_TITLE,
+    });
+    expect(dialog).toHaveTextContent(
+      "You cannot enforce two-factor authentication for your team until you've enabled it for yourself.",
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("link", { name: "Go to settings" }),
+    ).toHaveAttribute("href", "/settings#security");
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mutate).not.toHaveBeenCalled();
+    expect(screen.getByRole("switch")).not.toBeChecked();
+  });
+
+  // An admin with 2FA gets the confirmation; so does one whose read has not
+  // answered or failed (bex's choice, where Render opens the precondition
+  // dialog): the server's own guard then decides.
+  it.each([
+    ["has a second factor", true],
+    ["has no answer yet", undefined],
+  ])("opens the confirmation when the admin %s", async (_case, otpEnabled) => {
+    own.otpEnabled = otpEnabled;
+    const user = userEvent.setup();
+    await renderCard(
+      <WorkspaceTwoFactorCard
+        workspace={WORKSPACE}
+        onChangePlan={changePlan}
+      />,
+    );
+
+    await user.click(screen.getByRole("switch"));
+
+    expect(
+      await screen.findByRole("alertdialog", { name: CONFIRM_TITLE }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("dialog", { name: PRECONDITION_TITLE }),
+    ).not.toBeInTheDocument();
   });
 
   it("turns it off from the on state", async () => {
@@ -183,8 +317,9 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
   });
 
   // The refusals are decided by their codes: the server's wording
-  // ("reworded by the server") is never what the admin reads.
-  it("shows the admin-not-enrolled refusal with a way to enroll", async () => {
+  // ("reworded by the server") is never what the admin reads. The lock-out
+  // guard's 409 opens the precondition dialog its read would have (w1/m755).
+  it("opens the precondition dialog for the admin-not-enrolled refusal", async () => {
     mutate.mockRejectedValue(
       codedGraphQLError("WORKSPACE_2FA_ADMIN_NOT_ENROLLED"),
     );
@@ -198,21 +333,27 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
 
     await turnOn(user);
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Couldn't change the two-factor setting");
-    expect(alert).toHaveTextContent(
-      "Turn on two-factor authentication for your own account before requiring it in this workspace",
-    );
-    expect(alert).not.toHaveTextContent("reworded by the server");
+    const dialog = await screen.findByRole("dialog", {
+      name: PRECONDITION_TITLE,
+    });
+    expect(dialog).not.toHaveTextContent("reworded by the server");
     expect(
-      screen.getByRole("link", { name: "Set up two-factor authentication" }),
+      within(dialog).getByRole("link", { name: "Go to settings" }),
     ).toHaveAttribute("href", "/settings#security");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    // The card no longer shows its inline lock-out alert.
+    expect(
+      screen.queryByText("Couldn't change the two-factor setting"),
+    ).not.toBeInTheDocument();
     // The write did not happen, so the switch still shows the stored value.
     expect(screen.getByRole("switch")).not.toBeChecked();
     expect(toastSuccess).not.toHaveBeenCalled();
   });
 
-  it("shows the unavailable refusal without an enroll link", async () => {
+  // Any other refusal of turning it on stays in the confirmation: a coded one
+  // in its own words, which say why.
+  it("keeps the unavailable refusal in the confirmation, without an enroll link", async () => {
     mutate.mockRejectedValue(codedGraphQLError("WORKSPACE_2FA_UNAVAILABLE"));
     const user = userEvent.setup();
     await renderCard(
@@ -224,15 +365,15 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
 
     await turnOn(user);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await within(confirmation()).findByRole("alert")).toHaveTextContent(
       "Two-factor enforcement is unavailable on this installation, so it can't be turned on.",
     );
     expect(
-      screen.queryByRole("link", { name: "Set up two-factor authentication" }),
+      screen.queryByRole("link", { name: "Go to settings" }),
     ).not.toBeInTheDocument();
   });
 
-  it("falls back to the generic message for a failure with no answer", async () => {
+  it("shows Render's apology in the confirmation for a failure with no code", async () => {
     mutate.mockRejectedValue(new Error("Failed to fetch"));
     const user = userEvent.setup();
     await renderCard(
@@ -244,9 +385,16 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
 
     await turnOn(user);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Couldn't change the two-factor setting. Try again.",
+    const alert = await within(confirmation()).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "We're sorry. We weren't able to enforce two-factor authentication for this team. Try again?",
     );
+    expect(alert).not.toHaveTextContent("Failed to fetch");
+    expect(
+      within(confirmation()).getByRole("button", {
+        name: "Confirm and enforce",
+      }),
+    ).toBeEnabled();
   });
 
   it("clears a refusal when the next attempt starts", async () => {
@@ -262,12 +410,39 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
     );
 
     await turnOn(user);
-    expect(await screen.findByRole("alert")).toBeInTheDocument();
-    await turnOn(user);
+    expect(
+      await within(confirmation()).findByRole("alert"),
+    ).toBeInTheDocument();
+    await user.click(
+      within(confirmation()).getByRole("button", {
+        name: "Confirm and enforce",
+      }),
+    );
 
     await waitFor(() =>
       expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
     );
+  });
+
+  // Turning it off writes at once, so its refusal stays under the switch.
+  it("keeps a refusal of turning it off under the switch", async () => {
+    mutate.mockRejectedValue(new Error("Failed to fetch"));
+    const user = userEvent.setup();
+    await renderCard(
+      <WorkspaceTwoFactorCard
+        workspace={{ ...WORKSPACE, requireTwoFactor: true }}
+        onChangePlan={changePlan}
+      />,
+    );
+
+    await user.click(screen.getByRole("switch"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't change the two-factor setting");
+    expect(alert).toHaveTextContent(
+      "Couldn't change the two-factor setting. Try again.",
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });
 
@@ -358,7 +533,7 @@ describe("WorkspaceTwoFactorCard — below Pro (w7/070)", () => {
 
     await turnOn(user);
 
-    const alert = await screen.findByRole("alert");
+    const alert = await within(confirmation()).findByRole("alert");
     expect(alert).toHaveTextContent(PLAN_NOTICE);
     expect(alert).not.toHaveTextContent("reworded by the server");
   });

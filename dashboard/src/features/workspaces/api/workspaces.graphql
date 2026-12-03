@@ -292,6 +292,23 @@ query WorkspaceNonCompliantMembers(
   }
 }
 
+# Before Workspace Settings offers to turn a login requirement on (w1/m755):
+# whether the signed-in admin meets it themselves, in Render's own fields
+# (`user { otpEnabled }`, `session { hasGoogleLogin }`). Each is the setters'
+# own lock-out guard; a check that cannot run is an error, never false.
+query UserOtpEnabled {
+  user {
+    id
+    otpEnabled
+  }
+}
+
+query SessionHasGoogleLogin {
+  session {
+    hasGoogleLogin
+  }
+}
+
 # Render's Send reminders (w1/m647): emails each member without 2FA a
 # reminder. Admin only; once per workspace per UTC day, the batch turning 2FA
 # on included (429 WORKSPACE_2FA_REMINDER_LIMIT). Answers how many were sent.

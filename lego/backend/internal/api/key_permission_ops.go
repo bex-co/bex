@@ -485,6 +485,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Query.unreadPushNotificationCount":                                 {core.KeyNoGrant},
 	"GQL Query.usage":                                                       {core.KeyWorkspaceSettings},
 	"GQL Query.user":                                                        {core.KeyNoGrant},
+	"GQL Query.session":                                                     {core.KeyNoGrant},
 	"GQL Query.validateBlueprint":                                           {core.KeyBlueprintsView},
 	"GQL Query.viewerCapabilities":                                          {core.KeyAnyGrant},
 	"GQL Query.webPushAvailable":                                            {core.KeyNoGrant},

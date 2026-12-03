@@ -16,11 +16,16 @@ import { LoginRequirementImpactList } from "@/features/workspaces/components/log
 import { WorkspaceLoginRequirementCard } from "@/features/workspaces/components/workspace-login-requirement-card";
 import type { LoginRequirementImpactState } from "@/features/workspaces/hooks/use-login-requirement-impact";
 import type { WorkspaceView } from "@/features/workspaces/types";
-import { WorkspaceLoginRequirementImpactDocument } from "@/graphql/definitions";
+import {
+  SessionHasGoogleLoginDocument,
+  UserOtpEnabledDocument,
+  WorkspaceLoginRequirementImpactDocument,
+} from "@/graphql/definitions";
 
 // The confirmation before an admin turns a workspace login requirement on
 // (w7/m471, docs/ADR012-auth.md 9c): who it would block, from bex-api's
-// workspaceLoginRequirementImpact, as Render's SSO enforcement lists them.
+// workspaceLoginRequirementImpact, as Render's SSO enforcement lists them,
+// in Render's own words around the list (w1/m755).
 
 const mutate = vi.hoisted(() => vi.fn());
 type QueryResult = { data?: unknown; error?: Error };
@@ -144,10 +149,32 @@ beforeEach(() => {
   mutate.mockResolvedValue({ data: {} });
   answer = {};
   impactQuery.mockReset();
-  impactQuery.mockImplementation((_document, options) =>
-    options.skip ? {} : answer,
+  // The admin's own read (w1/m755) has no answer, so the switch opens the
+  // confirmation; the card tests pin what it does with one.
+  impactQuery.mockImplementation((document, options) =>
+    options.skip || document !== WorkspaceLoginRequirementImpactDocument
+      ? {}
+      : answer,
   );
 });
+
+const TITLE = {
+  twoFactor: "Confirm two-factor authentication requirement across team",
+  googleLogin: "Confirm single sign-on with Google requirement across team",
+};
+
+/** The description's form a reader sees: the other is held invisible. */
+function shownDescription(dialog: HTMLElement): string {
+  const description = document.getElementById(
+    dialog.getAttribute("aria-describedby") ?? "",
+  )!;
+  const forms = description.querySelectorAll(":scope > span > span");
+  expect(forms).toHaveLength(2);
+  const shown = [...forms].filter((form) => !form.hasAttribute("aria-hidden"));
+  expect(shown).toHaveLength(1);
+  expect(shown[0]).not.toHaveClass("invisible");
+  return shown[0].textContent ?? "";
+}
 
 describe("WorkspaceLoginRequirementCard — the enable confirmation (w7/m471)", () => {
   it("lists each member it would block, with their keys, before anything is written", async () => {
@@ -163,7 +190,7 @@ describe("WorkspaceLoginRequirementCard — the enable confirmation (w7/m471)", 
     await user.click(screen.getByRole("switch"));
 
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Require two-factor authentication in Acme?",
+      name: TITLE.twoFactor,
     });
     expect(impactQuery).toHaveBeenLastCalledWith(
       expect.anything(),
@@ -197,7 +224,9 @@ describe("WorkspaceLoginRequirementCard — the enable confirmation (w7/m471)", 
     // 2FA has no sign-in to explain.
     expect(dialog).not.toHaveTextContent(/asked to sign in with Google/);
 
-    await user.click(within(dialog).getByRole("button", { name: "Require" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Confirm and enforce" }),
+    );
     expect(mutate).toHaveBeenCalledWith({
       variables: { workspaceId: "tea-acme", enabled: true },
     });
@@ -228,7 +257,9 @@ describe("WorkspaceLoginRequirementCard — the enable confirmation (w7/m471)", 
     });
     expect(list).toHaveAttribute("aria-busy", "true");
     expect(list).toHaveTextContent("Checking who would lose access…");
-    expect(screen.getByRole("button", { name: "Require" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Confirm and enforce" }),
+    ).toBeEnabled();
   });
 
   // A check that cannot answer is never shown as nobody.
@@ -245,7 +276,9 @@ describe("WorkspaceLoginRequirementCard — the enable confirmation (w7/m471)", 
       "Couldn't check who would lose access. You can still turn it on.",
     );
     expect(list).not.toHaveTextContent(/Nobody would lose access/);
-    await user.click(screen.getByRole("button", { name: "Require" }));
+    await user.click(
+      screen.getByRole("button", { name: "Confirm and enforce" }),
+    );
     expect(mutate).toHaveBeenCalledWith({
       variables: { workspaceId: "tea-acme", enabled: true },
     });
@@ -276,7 +309,7 @@ describe("WorkspaceLoginRequirementCard — the enable confirmation (w7/m471)", 
     await user.click(screen.getByRole("switch"));
 
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Require Google login in Acme?",
+      name: TITLE.googleLogin,
     });
     expect(impactQuery).toHaveBeenLastCalledWith(
       expect.anything(),
@@ -287,6 +320,126 @@ describe("WorkspaceLoginRequirementCard — the enable confirmation (w7/m471)", 
     expect(dialog).toHaveTextContent(
       "Members who meet it but are signed in another way right now will be asked to sign in with Google.",
     );
+  });
+
+  // Render's description: members without it will **lose access**, or, once
+  // the list answers with nobody losing access, they will need it going
+  // forward. Until then, and when it could not answer, "lose access".
+  const LOSE = {
+    twoFactor:
+      "Members who do not have two-factor authentication enabled will lose access to the workspace and its resources.",
+    googleLogin:
+      "Members who have not signed in with Google will lose access to the workspace and its resources.",
+  };
+  const FORWARD = {
+    twoFactor:
+      "Members will need to enable two-factor authentication to access this team and its resources going forward.",
+    googleLogin:
+      "Members will need to sign in with Google to access this team and its resources going forward.",
+  };
+  it.each([
+    ["twoFactor", "checking", {}, LOSE.twoFactor],
+    ["twoFactor", "listed", { data: LISTED }, LOSE.twoFactor],
+    [
+      "twoFactor",
+      "failed",
+      { error: new Error("unavailable") },
+      LOSE.twoFactor,
+    ],
+    ["twoFactor", "nobody", { data: NOBODY }, FORWARD.twoFactor],
+    ["googleLogin", "checking", {}, LOSE.googleLogin],
+    ["googleLogin", "nobody", { data: NOBODY }, FORWARD.googleLogin],
+  ] as const)(
+    "describes %s in Render's words while the list is %s",
+    async (requirement, _state, result, description) => {
+      answer = result;
+      const user = userEvent.setup();
+      await renderCard(card(requirement));
+      await user.click(screen.getByRole("switch"));
+      const dialog = await screen.findByRole("alertdialog", {
+        name: TITLE[requirement],
+      });
+
+      expect(shownDescription(dialog)).toBe(description);
+      if (description === LOSE[requirement]) {
+        expect(
+          within(dialog).getByText("lose access", { selector: "strong" }),
+        ).toBeInTheDocument();
+      }
+    },
+  );
+
+  // Render's count heading over the members who lose access, and for 2FA its
+  // reminder line under it, both above bex's list.
+  it("heads the list with how many lose access, and for 2FA the reminder", async () => {
+    answer = { data: LISTED };
+    const user = userEvent.setup();
+    await renderCard(card("twoFactor"));
+    await user.click(screen.getByRole("switch"));
+    const list = await screen.findByRole("region", {
+      name: "Who would lose access",
+    });
+
+    const heading = within(list).getByText(
+      "1 member will be losing access to this workspace",
+    );
+    const reminder = within(list).getByText(
+      "A reminder to enable 2FA will be sent to this member.",
+    );
+    expect(heading).toHaveClass("font-semibold");
+    expect(
+      heading.compareDocumentPosition(reminder) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      reminder.compareDocumentPosition(within(list).getByText("Two")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("counts every member who loses access, and Google has no reminder", async () => {
+    const [first, second] = LISTED.workspaceLoginRequirementImpact.members;
+    answer = {
+      data: {
+        workspaceLoginRequirementImpact: {
+          ...LISTED.workspaceLoginRequirementImpact,
+          members: [first, { ...second, losesAccess: true }],
+        },
+      },
+    };
+    const user = userEvent.setup();
+    await renderCard(card("googleLogin"));
+    await user.click(screen.getByRole("switch"));
+    const list = await screen.findByRole("region", {
+      name: "Who would lose access",
+    });
+
+    expect(list).toHaveTextContent(
+      "2 members will be losing access to this workspace",
+    );
+    expect(list).not.toHaveTextContent(/enable 2FA/);
+  });
+
+  it("has no count heading when nobody loses access", async () => {
+    const [, keepsAccess] = LISTED.workspaceLoginRequirementImpact.members;
+    answer = {
+      data: {
+        workspaceLoginRequirementImpact: {
+          members: [keepsAccess],
+          unattributedApiKeys: [],
+        },
+      },
+    };
+    const user = userEvent.setup();
+    await renderCard(card("twoFactor"));
+    await user.click(screen.getByRole("switch"));
+    const list = await screen.findByRole("region", {
+      name: "Who would lose access",
+    });
+
+    expect(within(list).getByText("dev@acme.test")).toBeInTheDocument();
+    expect(list).not.toHaveTextContent(/will be losing access/);
+    expect(list).not.toHaveTextContent(/enable 2FA will be sent/);
   });
 
   it.each(["twoFactor", "googleLogin"] as const)(
@@ -311,6 +464,56 @@ describe("WorkspaceLoginRequirementCard — the enable confirmation (w7/m471)", 
         WorkspaceLoginRequirementImpactDocument,
         expect.objectContaining({ skip: false }),
       );
+    },
+  );
+
+  // w1/m755: the admin's own state is read as Render reads it, network-only,
+  // and only where the switch can turn the requirement on.
+  it.each([
+    ["twoFactor", UserOtpEnabledDocument, SessionHasGoogleLoginDocument],
+    ["googleLogin", SessionHasGoogleLoginDocument, UserOtpEnabledDocument],
+  ] as const)(
+    "asks %s's own read only where the switch can turn it on",
+    async (requirement, own, other) => {
+      const asked = (document: unknown) =>
+        impactQuery.mock.calls.some(
+          ([doc, options]) =>
+            doc === document &&
+            options.skip === false &&
+            options.fetchPolicy === "network-only",
+        );
+      const { unmount } = await renderCard(card(requirement));
+      expect(asked(own)).toBe(true);
+      expect(asked(other)).toBe(false);
+      unmount();
+
+      for (const workspace of [
+        { ...WORKSPACE, plan: "hobby" },
+        { ...WORKSPACE, requireTwoFactor: true, requireGoogleLogin: true },
+        {
+          ...WORKSPACE,
+          organization: {
+            id: "org-1",
+            name: "Acme Org",
+            primaryWorkspaceId: "tea-acme",
+            requireTwoFactor: true,
+            requireGoogleLogin: true,
+          },
+        },
+      ]) {
+        impactQuery.mockClear();
+        const { unmount: done } = await renderCard(
+          card(requirement, workspace),
+        );
+        expect(asked(own)).toBe(false);
+        done();
+      }
+      impactQuery.mockClear();
+      vi.mocked(useCapabilities).mockReturnValue(
+        mockCapabilities({ role: "DEVELOPER", canManage: false }),
+      );
+      await renderCard(card(requirement));
+      expect(asked(own)).toBe(false);
     },
   );
 

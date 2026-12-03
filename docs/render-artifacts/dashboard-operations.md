@@ -728,7 +728,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `revokeAPIToken` | mutation | matched | ADR018 § Identity, workspaces & account: API-key management (create · list · revoke · metadata); fine-grained keys (`w9/m496`) |
 | `revokeOAuthConnection` | mutation | matched | [ADR025](../ADR025-connect-an-agent.md): Account Settings → Connected agents lists and revokes OAuth clients |
 | `ScopedApiTokenPermissions` | query | matched | ADR018 § Identity, workspaces & account: API-key management (create · list · revoke · metadata); fine-grained keys (`w9/m496`) |
-| `session` | query | matched | ADR018 § Identity, workspaces & account: Login · sessions · account settings |
+| `session` | query | partial | ADR018 § Identity, workspaces & account: Login · sessions · account settings. `hasGoogleLogin` is served: Workspace-enforced Google login (`w1/m755`, the admin's own check before turning the requirement on). `loginMethods`, which Render's "Sign in with … to access this team" dialog reads, is not: `w1/219` |
 | `sessionCheck` | query | matched | ADR018 § Identity, workspaces & account: Login · sessions · account settings. Render sends it, at most once a minute, when its subscriptions socket is refused, so a browser whose session ended is sent to sign-in by the 401 it gets back. bex has no such socket: every signed-in page polls the workspace list every 25 s while its tab is visible (`dashboard/src/features/workspaces/hooks/use-workspaces.ts`), and a 401 on any request re-checks the session and sends the browser to sign-in with the page as `next` (`dashboard/src/common/apollo/auth-error-link.ts`, `dashboard/src/common/apollo/auth-redirect.ts`, `w3/m80`) |
 | `signIn` | mutation | matched | ADR018 § Identity, workspaces & account: Login · sessions · account settings |
 | `signOut` | mutation | matched | ADR018 § Identity, workspaces & account: Login · sessions · account settings |
@@ -740,7 +740,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `updateUserLogThemeSetting` | mutation | matched | ADR018 § Identity, workspaces & account: Account Appearance: Dashboard Theme, Log Explorer Theme, High Contrast Mode |
 | `updateUserProfile` | mutation | matched | ADR018 § Identity, workspaces & account: Login · sessions · account settings |
 | `updateUserThemeSetting` | mutation | matched | ADR018 § Identity, workspaces & account: Account Appearance: Dashboard Theme, Log Explorer Theme, High Contrast Mode |
-| `user` | query | matched | ADR018 § Identity, workspaces & account: Login · sessions · account settings |
+| `user` | query | matched | ADR018 § Identity, workspaces & account: Login · sessions · account settings. `otpEnabled` is served: Workspace-enforced 2FA (`w1/m755`, the admin's own check before turning the requirement on) |
 | `validateResetToken` | query | matched | ADR018 § Identity, workspaces & account: Login · sessions · account settings (password set and change in `/settings`) |
 | `verifyEmail` | mutation | matched | ADR018 § Identity, workspaces & account: Email recovery / verification |
 | `verifyOneTimePassword` | mutation | matched | ADR018 § Identity, workspaces & account: MFA (TOTP / passkeys) |

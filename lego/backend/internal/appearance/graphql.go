@@ -38,21 +38,43 @@ var (
 	logThemeSettingGQLEnum = enum("LogThemeSetting", store.LogThemeSettings)
 )
 
-// userGQLType is Render's User with the fields bex keeps on the account.
-var userGQLType = graphql.NewObject(graphql.ObjectConfig{
-	Name: "User",
-	Fields: graphql.Fields{
-		"id":              gqlutil.ReqStrField(func(v User) any { return v.ID }),
-		"themeSetting":    gqlutil.Typed(graphql.NewNonNull(themeSettingGQLEnum), func(v User) any { return v.ThemeSetting }),
-		"logThemeSetting": gqlutil.Typed(graphql.NewNonNull(logThemeSettingGQLEnum), func(v User) any { return v.LogThemeSetting }),
-		"avatarDownload":  gqlutil.AvatarDownloadField(func(v User) core.AvatarOwner { return core.AccountAvatar(v.ID) }),
-	},
-})
+// userType is Render's User with the fields bex keeps on the account, built
+// once per Service so the query and the mutations share one User type. Every
+// User is the caller (GetUser, UpdateUser), so otpEnabled is the caller's own:
+// asked only when selected, so the theme reads never reach the lookup.
+func (s *Service) userType() *graphql.Object {
+	s.gqlUserOnce.Do(func() {
+		s.gqlUser = graphql.NewObject(graphql.ObjectConfig{
+			Name: "User",
+			Fields: graphql.Fields{
+				"id":              gqlutil.ReqStrField(func(v User) any { return v.ID }),
+				"themeSetting":    gqlutil.Typed(graphql.NewNonNull(themeSettingGQLEnum), func(v User) any { return v.ThemeSetting }),
+				"logThemeSetting": gqlutil.Typed(graphql.NewNonNull(logThemeSettingGQLEnum), func(v User) any { return v.LogThemeSetting }),
+				"avatarDownload":  gqlutil.AvatarDownloadField(func(v User) core.AvatarOwner { return core.AccountAvatar(v.ID) }),
+				"otpEnabled": &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean), Resolve: func(p graphql.ResolveParams) (any, error) {
+					return s.otpEnabled(p.Context)
+				}},
+			},
+		})
+	})
+	return s.gqlUser
+}
 
 func (s *Service) GraphQLQuery() graphql.Fields {
+	session := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Session",
+		Fields: graphql.Fields{
+			"hasGoogleLogin": &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean), Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.hasGoogleLogin(p.Context)
+			}},
+		},
+	})
 	return graphql.Fields{
-		"user": &graphql.Field{Type: userGQLType, Resolve: func(p graphql.ResolveParams) (any, error) {
+		"user": &graphql.Field{Type: s.userType(), Resolve: func(p graphql.ResolveParams) (any, error) {
 			return s.GetUser(p.Context)
+		}},
+		"session": &graphql.Field{Type: graphql.NewNonNull(session), Resolve: func(p graphql.ResolveParams) (any, error) {
+			return s.GetSession(p.Context)
 		}},
 	}
 }
@@ -60,7 +82,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 func (s *Service) GraphQLMutation() graphql.Fields {
 	return graphql.Fields{
 		"updateUserThemeSetting": &graphql.Field{
-			Type: userGQLType,
+			Type: s.userType(),
 			Args: graphql.FieldConfigArgument{
 				"id":           gqlutil.ReqArg(graphql.String),
 				"themeSetting": gqlutil.ReqArg(themeSettingGQLEnum),
@@ -71,7 +93,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			},
 		},
 		"updateUserLogThemeSetting": &graphql.Field{
-			Type: userGQLType,
+			Type: s.userType(),
 			Args: graphql.FieldConfigArgument{
 				"id":              gqlutil.ReqArg(graphql.String),
 				"logThemeSetting": gqlutil.ReqArg(logThemeSettingGQLEnum),

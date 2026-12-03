@@ -1,18 +1,18 @@
 # w1 · m755 — Turning on a login requirement checks the admin first and confirms it in Render's words
 
-**Worker:** worker1 **Goal:** an admin who turns on Workspace Settings' 2FA or Google login requirement meets Render's flow. If they do not meet the requirement themselves, Render's precondition dialog opens instead of the confirmation. Otherwise Render's confirmation opens, with its title, description, count heading, reminder line and "Confirm and enforce", and it stays open while the setting is written. bex's list of the API keys and SSH keys that would stop working stays in it. **Status:** todo
+**Worker:** worker1 **Goal:** an admin who turns on Workspace Settings' 2FA or Google login requirement meets Render's flow. If they do not meet the requirement themselves, Render's precondition dialog opens instead of the confirmation. Otherwise Render's confirmation opens, with its title, description, count heading, reminder line and "Confirm and enforce", and it stays open while the setting is written. bex's list of the API keys and SSH keys that would stop working stays in it. **Status:** todo (t001–t003 and t005–t007 done; t004 walked locally on dev-2, its production step waits for the deploy)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | GraphQL: the admin's own answer, as Render's `user.otpEnabled` and `session.hasGoogleLogin` | 1h15m | — |
-| [t002](t002.md) | Dashboard: the switch opens Render's precondition dialog when the admin does not meet the requirement | 1h | t001 |
-| [t003](t003.md) | Dashboard: the confirmation in Render's words, open until the setting is written | 1h15m | — |
+| [t001](done/t001.md) | GraphQL: the admin's own answer, as Render's `user.otpEnabled` and `session.hasGoogleLogin` — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | Dashboard: the switch opens Render's precondition dialog when the admin does not meet the requirement — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | Dashboard: the confirmation in Render's words, open until the setting is written — **DONE** | 1h15m | — |
 | [t004](t004.md) | Verify in a real browser: locally with the requirement turned on, and on production only up to Close or Cancel | 1h | t002, t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 Total: **8 tasks, about 6h10m**.

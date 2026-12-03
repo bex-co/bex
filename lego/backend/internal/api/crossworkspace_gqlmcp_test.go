@@ -145,6 +145,9 @@ var callerScopedGQLFields = map[string]bool{
 	"Query.user":                         true,
 	"Mutation.updateUserThemeSetting":    true,
 	"Mutation.updateUserLogThemeSetting": true,
+	// The caller's own sign-in (w1/m755): no argument, the subject from auth
+	// context, answering only whether they signed in with Google.
+	"Query.session": true,
 	// Global compute/plan catalogs — identical for every workspace, no resource.
 	"Query.instanceTypes":         true,
 	"Query.databaseInstanceTypes": true,
