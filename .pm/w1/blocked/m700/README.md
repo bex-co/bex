@@ -1,6 +1,6 @@
 # w1 · m700 — The Environment page's save button offers Render's choices for each kind of service
 
-**Worker:** worker1 **Goal:** every kind of service, the build source and the environment group save their variables with Render's choices, in Render's order and with Render's default. **Status:** in progress (t001–t005 and t007–t009 done; t006 waits for the production walk, then t010)
+**Worker:** worker1 **Goal:** every kind of service, the build source and the environment group save their variables with Render's choices, in Render's order and with Render's default. **Status:** blocked (pin must carry `1af6bf7388`; t001–t005 and t007–t009 done; t006 waits for the production walk, then t010)
 
 ## Tasks (in order)
 
@@ -52,22 +52,22 @@ Total: **10 tasks, about 7h35m**.
 - **Not a duplicate of:**
   - w5/m44, which built the editor and its three choices.
   - w4/m234 (saves on a suspended service) and w4/m180 (what a configuration-only deploy reruns).
-  - ADR018's env-vars row ([environment-config.md](../../../docs/ADR018/environment-config.md)), which claims "the three Render save choices" without Render's rule per kind.
-  - [w10/m375](../../w10/blocked/m375/README.md) (auto-deploy reads what will actually happen) is adjacent: this milestone's default reads the same `autoDeploy`.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+  - ADR018's env-vars row ([environment-config.md](../../../../docs/ADR018/environment-config.md)), which claims "the three Render save choices" without Render's rule per kind.
+  - [w10/m375](../../../w10/blocked/m375/README.md) (auto-deploy reads what will actually happen) is adjacent: this milestone's default reads the same `autoDeploy`.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** the save button never offers a choice that does not apply to the service, and a service whose owner turned auto-deploy off saves without deploying unless the owner picks a deploy, as on Render.
 - **Why now:** bex's main button deploys a service whose owner turned auto-deploy off, where Render's only saves. That changes what one of the dashboard's most-used buttons does, not only its label. The rebuild on an image-backed service and the two identical static-site choices mislead today.
 - **Render parity task:** included (t007). The dashboard's save button changes, and the build source's save gains a rebuild mode on REST, GraphQL and MCP.
 
 ## Progress (2026-12-03, `/loopx w1`)
 
-Triage against `main` at `6cc21b35ee`: the premise held. Every kind offered the same three choices with "Save and deploy" on the main button, and bex-api refused any build source save but `save_only` (`secrets/batch.go`). A fresh read of Render's public bundle (entry `index-cUtRrPdm.js`, 453 chunks) found `xt`, `St`, `Ot` and `kt` as filed, with no flag on them; Build Sources are behind `artifact_reuse`, a documented staged rollout bex already shows everyone, so the build source part was built too. [service-environment-page.md § Save choices](../../../docs/render-artifacts/service-environment-page.md#save-choices-read-2026-12-03-w1m700) has the rules and what bex does.
+Triage against `main` at `6cc21b35ee`: the premise held. Every kind offered the same three choices with "Save and deploy" on the main button, and bex-api refused any build source save but `save_only` (`secrets/batch.go`). A fresh read of Render's public bundle (entry `index-cUtRrPdm.js`, 453 chunks) found `xt`, `St`, `Ot` and `kt` as filed, with no flag on them; Build Sources are behind `artifact_reuse`, a documented staged rollout bex already shows everyone, so the build source part was built too. [service-environment-page.md § Save choices](../../../../docs/render-artifacts/service-environment-page.md#save-choices-read-2026-12-03-w1m700) has the rules and what bex does.
 
 - **Dashboard.** `saveChoices`, `defaultSaveChoice`, `saveModeOf` and `groupDeploysOnChange` in `deploy-choices.ts` (the Link control's builder, with Render's "Save" words) pick each kind's choices, order and main button; a menu pick runs at once and stays on the button. A suspended service, and a service whose read has not arrived, get one plain "Save". The build source's tab offers "Save and rebuild" / "Save only" and its note says what each does. The services list selects `autoDeploy` for an environment group's default. Long labels wrap inside the button on a phone, and the menu keeps inside the page's gutter.
 - **bex-api.** `saveMode: "rebuild"` on a build source saves as `save_only`, then starts one build through `TriggerBuild` (can_operate, billing, audit, the overlapping-deploy policy; an API key also needs the Build sources write permission). A refused build keeps the save and answers `rolloutError`; an empty `rebuild` patch retries only the build. `deploy` is refused, and `rebuild` on an image-backed build source, before anything is written. REST gains `PATCH /v1/build-sources/{buildSourceId}/environment`; GraphQL `patchServiceEnvironment` and MCP `patch_service_environment` take the `bds-` id as before. Render's MCP `update_environment_variables` refuses a build source's id.
 - **Tests.** `deploy-choices.test.ts`, `service-environment-editor.test.tsx` § Render's save choices, `env-group-editors.test.tsx` § save choices, `build-source-tabs.test.tsx`, and in Go `secrets/build_source_rebuild_test.go` (one build after the save, the retry, a refused build, a key without the build permission, deploy and an image source refused before writing) and `api/build_source_rebuild_save_test.go` (a member who may edit variables but not run builds saves and starts no build; the route reaches only build sources).
 - **Docs.** ADR018 (environment-config, services-lifecycle), ADR097, ADR004 § Saves on a suspended service, ADR006 § Coherent Environment save.
-- **Follow-ups filed (t007):** [w1/208](../208.md) (open what a save started) and [w1/209](../209.md) (Render's menu icons). The toast words are [w4/793](../../w4/793.md). The Link control already matches (w4/m740).
+- **Follow-ups filed (t007):** [w1/208](../../208.md) (open what a save started) and [w1/209](../../209.md) (Render's menu icons). The toast words are [w4/793](../../../w4/793.md). The Link control already matches (w4/m740).
 
 ### Local walk (t006, simulated)
 
@@ -75,12 +75,13 @@ On the dashboard's offline stub (`dashboard/scripts/local-bex.mjs`, a scratch co
 
 - Each kind showed Render's choices in Render's order and the main button its rule picks; the suspended service one plain Save.
 - Save bar (112 runs, each after a real hover of the menu button, no refused or retried run): nothing scrolled sideways, and every menu sat inside the 16 px gutter with no label cut. At 1440 px every label fit on one line. At 390 px a long label wraps inside its button: the longest, the Russian repository-built cron job's "Save, rebuild, and apply on next run", takes five lines and a 170 px bar (106 px for one line); twelve label and language pairs need two or more lines.
+- Loading frame (224 runs: every kind, eight languages, 1440 and 390 px, on a direct load and after a real hover of the Environment link, each sampled while the variable reads were confirmed held before and after the sample; two runs that timed out were redone). The page frame is the editor's read state, which this milestone does not change. For the fixture whose variable and file counts match the skeleton's rows (two variables, one file), the Environment Variables and Secret Files cards match the finished page to the pixel at both widths. For the added fixtures, with one variable and no file, the variables card ends 61 px (1440) or 105 px (390) shorter than its frame and the files card moves up with it, the skeleton's representative row count. On every kind the Linked Environment Groups card grows by 82 to 382 px once its groups load. Neither the frame nor these cards are in this milestone's diff; no window scrolled sideways.
 - Not walked on the stub, which serves neither: the build source's tab and an environment group's page. Their save bars are the same component; component tests cover their choices and defaults.
 
 
 ## Production walk (t006, not run yet)
 
-**Gate:** pin must carry `PENDING_SHA`, the commit that shipped t001–t005 and t007–t009.
+**Gate:** pin must carry `1af6bf7388`, the commit that shipped t001–t005 and t007–t009. Production's pin was `97dadfd94331` when it landed, which does not carry it.
 
 **Before:** production must serve the commit. Check that the newest `chore(deploy): pin platform images to <sha>` on `origin/main` contains it, that the `deploy.yml` run which put that pin there ran its `deploy` job and finished, and that the assets `dashboard.bex.co` serves are that image's. Record the pin before and after the walk, tie every result to it, and redo the walk if it moves.
 
