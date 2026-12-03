@@ -215,6 +215,64 @@ func TestTheRequestBudgetEndsAStalledGateOnSandboxAndAttachmentRoutes(t *testing
 	}
 }
 
+// A deploy hook opens the same deploy the authenticated trigger verb does, so
+// it ends a stalled dependency at the same request budget: a store that never
+// answers the hook's token lookup is answered 503 at the budget, not hung
+// past the write timeout into the edge's 502 (w3/176). Before the budget
+// wrapped the deploy-hook mount, this request never ended.
+func TestTheRequestBudgetEndsAStalledDeployHookLookup(t *testing.T) {
+	logged := captureLog(t)
+	var mu sync.Mutex
+	var listEnded error
+	cl := fake.NewClientBuilder().WithScheme(testScheme()).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, apps := list.(*appv1alpha1.AppList); !apps {
+				return c.List(ctx, list, opts...)
+			}
+			<-ctx.Done()
+			mu.Lock()
+			listEnded = ctx.Err()
+			mu.Unlock()
+			return ctx.Err()
+		},
+	}).Build()
+	srv := NewServer(&core.Base{Client: cl, Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	const budget = 200 * time.Millisecond
+	srv.requestBudget = budget
+	h := buildHandler(t, srv)
+
+	// dhk- plus 32 zero bytes: a well-formed token no App holds, so the
+	// request parks in the token lookup itself, ahead of the billing gate
+	// and the trigger.
+	const key = "dhk-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		w, took := answeredWithin(t, 5*time.Second, func() *httptest.ResponseRecorder {
+			return request(h, method, "/v1/deploy-hooks?key="+key, "", nil)
+		})
+		if w == nil {
+			t.Fatalf("%s: no answer within 5s of a token lookup that stalls", method)
+		}
+		if took > budget+2*time.Second {
+			t.Errorf("%s answered after %s, want it at the %s budget", method, took, budget)
+		}
+		if w.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s = %d (%s), want the 503 a stalled dependency is answered with", method, w.Code, w.Body.String())
+		}
+		if body := w.Body.String(); !strings.Contains(body, core.RequestTimeoutCode) {
+			t.Errorf("%s body %q lacks %s", method, body, core.RequestTimeoutCode)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !errors.Is(listEnded, context.DeadlineExceeded) {
+		t.Errorf("the blocked lookup ended with %v, want the budget's deadline", listEnded)
+	}
+	if line := logged.String(); !strings.Contains(line, "GET /v1/deploy-hooks after ") {
+		t.Errorf("log %q does not name the hook that ran out of time", line)
+	}
+}
+
 // answeredWithin runs call and gives up after limit, so a request that never
 // ends fails the test instead of hanging the suite.
 func answeredWithin(t *testing.T, limit time.Duration, call func() *httptest.ResponseRecorder) (*httptest.ResponseRecorder, time.Duration) {
