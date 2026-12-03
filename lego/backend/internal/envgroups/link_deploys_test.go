@@ -249,7 +249,7 @@ func TestAnOmittedModeFollowsRendersDefault(t *testing.T) {
 		{"static site, auto-deploy on: rebuild", trackedStaticSite("off", true), 0, []string{"rebuild srv-off"}, true},
 		{"repo-backed, auto-deploy off: link only", trackedRepoApp("off", false), 0, nil, true},
 		{"image-backed: deploy", managedApp("off"), 1, nil, false},
-		{"built from a build source: deploy", builtFromSource, 1, nil, false},
+		{"built from a build source, auto-deploy off: link only", builtFromSource, 0, nil, true},
 		{"suspended: link only", suspended, 0, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -285,6 +285,7 @@ func TestWhichModeALinkApplies(t *testing.T) {
 	on := appv1alpha1.AppSpec{Repo: "r", AutoDeploy: true}
 	image := appv1alpha1.AppSpec{Image: "nginx"}
 	fromSource := appv1alpha1.AppSpec{Image: "nginx", BuildSource: &appv1alpha1.BuildSourceLink{Name: "bds"}}
+	fromSourceOn := appv1alpha1.AppSpec{Image: "nginx", BuildSource: &appv1alpha1.BuildSourceLink{Name: "bds"}, AutoDeploy: true}
 	asleep := appv1alpha1.AppSpec{Repo: "r", AutoDeploy: true, Suspended: true}
 	const (
 		build  = DeployModeBuildAndDeploy
@@ -304,7 +305,8 @@ func TestWhichModeALinkApplies(t *testing.T) {
 		{"auto-deploy on, link only asked", on, none, none},
 		{"image-backed, default", image, "", deploy},
 		{"image-backed, link only asked", image, none, none},
-		{"built from a build source, default", fromSource, "", deploy},
+		{"built from a build source, default", fromSource, "", none},
+		{"built from a build source, auto-deploy on, default", fromSourceOn, "", deploy},
 		{"build source, default", buildSource, "", none},
 		{"build source, rebuild asked", buildSource, build, build},
 		{"build source, deploy asked", buildSource, deploy, none},
@@ -323,6 +325,8 @@ func TestWhichModeALinkApplies(t *testing.T) {
 		{"auto-deploy off", off, none},
 		{"auto-deploy on", on, deploy},
 		{"image-backed", image, deploy},
+		{"built from a build source, auto-deploy off", fromSource, none},
+		{"built from a build source, auto-deploy on", fromSourceOn, deploy},
 		{"build source", buildSource, none},
 	} {
 		if got := gatedMode(&appv1alpha1.App{Spec: tc.spec}); got != tc.want {
@@ -687,6 +691,74 @@ func TestABlueprintSyncLinkStillWaitsOnAnAutoDeployOffService(t *testing.T) {
 	}
 	if !mountsGroup(after, group.ID) {
 		t.Fatal("the sync link must stay staged for the next deploy")
+	}
+}
+
+// A service built from a build source with Auto-Deploy off opts out of the
+// changes nobody chose a mode for, like a repo-backed service with it off:
+// a Blueprint sync's link and a group delete's unlink stage instead of
+// deploying (gatedMode; the dashboard already defaults these to "only",
+// w1/m700).
+func TestGatedChangesWaitOnABuildSourceBuiltServiceWithAutoDeployOff(t *testing.T) {
+	ctx := testCtx()
+	rec := &recordingDeploys{}
+	fromSource := managedApp("off")
+	fromSource.Spec.BuildSource = &appv1alpha1.BuildSourceLink{Name: "bds-carrier", Image: "registry/bds:1"}
+	svc := recordedService(rec, fromSource)
+	group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	before := getApp(t, svc.Client, "off")
+
+	if err := svc.LinkEnvGroup(ctx, "shared", "off"); err != nil {
+		t.Fatalf("sync link: %v", err)
+	}
+	linked := getApp(t, svc.Client, "off")
+	if len(rec.rows) != 0 || linked.Spec.RestartedAt != before.Spec.RestartedAt || len(linked.Spec.EnvFromSecrets) != 0 {
+		t.Fatalf("a sync link deployed: rows %d, spec %+v", len(rec.rows), linked.Spec)
+	}
+	if !mountsGroup(linked, group.ID) {
+		t.Fatal("the sync link must stay staged for the next deploy")
+	}
+
+	// Editing the group's values with Auto-Deploy off also leaves the service
+	// pending instead of rolling it, matching repo-backed services and the
+	// dashboard's groupDeploysOnChange (w1/m700).
+	patchRes, err := svc.PatchEnvironment(ctx, group.ID, EnvironmentPatch{
+		EnvVars: []EnvVarPatch{{Key: "K", Value: "v", ValueSet: true}}, SaveMode: SaveModeDeploy,
+	})
+	if err != nil {
+		t.Fatalf("group write: %v", err)
+	}
+	if len(rec.rows) != 0 || getApp(t, svc.Client, "off").Spec.RestartedAt != before.Spec.RestartedAt {
+		t.Fatalf("group write rolled the Auto-Deploy-off service: rows %d", len(rec.rows))
+	}
+	if len(patchRes.PendingServiceIDs) != 1 || patchRes.PendingServiceIDs[0] != "srv-off" {
+		t.Fatalf("PendingServiceIDs = %v, want [srv-off]", patchRes.PendingServiceIDs)
+	}
+
+	if err := svc.DeleteEnvGroup(ctx, group.ID); err != nil {
+		t.Fatalf("delete group: %v", err)
+	}
+	after := getApp(t, svc.Client, "off")
+	if len(rec.rows) != 0 {
+		t.Fatalf("a group delete deployed: rows %+v", rec.rows)
+	}
+	if after.Spec.RestartedAt != before.Spec.RestartedAt || mountsGroup(after, group.ID) {
+		t.Fatalf("delete rolled the Auto-Deploy-off service or left it mounted: %+v %v", after.Spec, after.Annotations)
+	}
+
+	// An explicit DEPLOY_ONLY link still deploys when the owner asked for it.
+	group2, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "explicit"})
+	if err != nil {
+		t.Fatalf("create second group: %v", err)
+	}
+	if _, err := svc.LinkService(ctx, group2.ID, "off", DeployModeDeployOnly); err != nil {
+		t.Fatalf("explicit deploy link: %v", err)
+	}
+	if len(rec.rows) != 1 {
+		t.Fatalf("explicit DEPLOY_ONLY link should deploy once, got %d rows", len(rec.rows))
 	}
 }
 

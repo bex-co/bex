@@ -1384,7 +1384,9 @@ func (s *Service) selectServedBuild(ctx context.Context, a *appv1alpha1.App) err
 // default as an opt-out would silently strand every image-backed service on
 // stale group values forever — a far worse bug than the one this gate fixes.
 // So the gate applies only where Auto-Deploy is a real user-facing toggle with
-// Render's on-by-default: a repo-backed service. See the m94 README Decisions.
+// Render's on-by-default: a repo-backed service, or one built from a build
+// source (ADR097, the cell the dashboard's deploysOnChange already counts as
+// off, w1/m700). See the m94 README Decisions.
 func autoDeployGated(a *appv1alpha1.App) bool {
 	if a == nil {
 		return false
@@ -1394,7 +1396,7 @@ func autoDeployGated(a *appv1alpha1.App) bool {
 	if core.IsBuildSource(a) {
 		return true
 	}
-	return a.Spec.Repo != "" && !a.Spec.AutoDeploy
+	return (a.Spec.Repo != "" || a.Spec.BuildSource != nil) && !a.Spec.AutoDeploy
 }
 
 // rollLinked links (link) or unlinks group gid on an already-fetched service
