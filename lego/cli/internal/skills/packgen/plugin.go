@@ -500,7 +500,10 @@ func readFiles(fsys fs.FS, dir, to string) (map[string][]byte, error) {
 			return err
 		}
 		data, err := fs.ReadFile(fsys, p)
-		rel, _ := strings.CutPrefix(p, dir)
+		rel := p // dir "." prefixes nothing, not the dot of .mcp.json
+		if dir != "." {
+			rel, _ = strings.CutPrefix(p, dir)
+		}
 		files[path.Join(to, rel)] = data
 		return err
 	})

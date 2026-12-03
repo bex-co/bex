@@ -24,8 +24,12 @@ claude plugin marketplace add bex-co/bex --sparse .claude-plugin plugins
 claude plugin install bex@bex-plugins
 ```
 
+## Requirements
+
 The `bex blueprints validate` suggestion needs the bex CLI (https://bex.co/docs/cli#install-bex) and `bex login`. The hook needs `jq`; without it, it stays silent.
 
 ## Maintainers
 
 This directory is generated: edit `lego/cli/internal/skills/packgen/plugin/` and the skills pack in `lego/cli/internal/skills/`, then run `go run ./hack/plugins` from `lego/cli`.
+
+`go run ./hack/plugins -claude-code-marketplace <empty dir> -claude-code-source <owner>/<repo>` from `lego/cli` writes this plugin and its marketplace as a GitHub repository of their own holds them, for `/plugin marketplace add <owner>/<repo>` instead of `bex-co/bex` (w4/787): the plugin at the repository's root, or under `-claude-code-dir`, with this README's install steps naming that repository and without this section.

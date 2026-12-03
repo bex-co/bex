@@ -110,6 +110,29 @@ jobs:
         run: |
           npx --yes @anthropic-ai/claude-code@2.1.322 plugin validate --strict .claude-plugin/marketplace.json
           npx --yes @anthropic-ai/claude-code@2.1.322 plugin validate --strict plugins/claude-code/bex
+      # The repository of its own w4/787 asks for, as `go run ./hack/plugins
+      # -claude-code-marketplace` writes it in both of w4/785's layouts: the
+      # same validator over each, then a pinned Claude Code with a config of
+      # its own installs bex from the per-client one and finds its 20 skills
+      # and the MCP server bex.
+      - name: install the Claude Code plugin from a repository of its own
+        env:
+          DISABLE_AUTOUPDATER: "1"
+          CLAUDE_CONFIG_DIR: ${{ runner.temp }}/claude-config
+        run: |
+          own="$RUNNER_TEMP/bex-plugin-claude-code" shared="$RUNNER_TEMP/bex-plugins"
+          (cd lego/cli && go run ./hack/plugins -claude-code-marketplace "$own" -claude-code-source bex-co/bex-plugin-claude-code)
+          (cd lego/cli && go run ./hack/plugins -claude-code-marketplace "$shared" -claude-code-source bex-co/bex-plugins -claude-code-dir plugins/claude-code/bex)
+          claude() { npx --yes @anthropic-ai/claude-code@2.1.322 "$@"; }
+          claude plugin validate --strict "$own/.claude-plugin/marketplace.json"
+          claude plugin validate --strict "$own/.claude-plugin/plugin.json"
+          claude plugin validate --strict "$shared/.claude-plugin/marketplace.json"
+          claude plugin validate --strict "$shared/plugins/claude-code/bex"
+          mkdir -p "$CLAUDE_CONFIG_DIR"
+          claude plugin marketplace add "$own"
+          claude plugin install bex@bex-plugins
+          claude plugin list --json | jq -e '[.[] | select(.id == "bex@bex-plugins" and .enabled and .mcpServers.bex.url == "https://api.bex.co/mcp")] | length == 1'
+          test "$(ls "$CLAUDE_CONFIG_DIR"/plugins/cache/bex-plugins/bex/*/skills/*/SKILL.md | wc -l)" -eq 20
       # The Codex plugin installs from the checkout's marketplace into a
       # pinned Codex with a home of its own, which then lists the plugin, its
       # skills and the MCP server bex (w4/m745 t001).

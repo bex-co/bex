@@ -22,6 +22,12 @@ limitations under the License.
 // With -pi-package DIR -pi-source SOURCE it regenerates nothing and writes
 // the checkout's Pi package into DIR as a source of its own holds it, a
 // repository or an npm package that `pi install SOURCE` fetches (w4/785).
+//
+// With -claude-code-marketplace DIR -claude-code-source OWNER/REPO it writes
+// the checkout's Claude Code plugin and marketplace into DIR as that GitHub
+// repository holds them, for `/plugin marketplace add OWNER/REPO` (w4/787):
+// the plugin at the root, or under -claude-code-dir in a repository shared
+// with other clients' plugins.
 package main
 
 import (
@@ -36,13 +42,22 @@ import (
 func main() {
 	piPackage := flag.String("pi-package", "", "write the Pi package into this empty directory instead of regenerating")
 	piSource := flag.String("pi-source", "", "with -pi-package, what pi install takes: https://github.com/<owner>/<repo> or npm:<name>")
+	ccMarketplace := flag.String("claude-code-marketplace", "", "write the Claude Code plugin and marketplace into this empty directory instead of regenerating")
+	ccSource := flag.String("claude-code-source", "", "with -claude-code-marketplace, what /plugin marketplace add takes: <owner>/<repo>")
+	ccDir := flag.String("claude-code-dir", ".", "with -claude-code-marketplace, the plugin's directory in that repository")
 	flag.Parse()
 	var err error
 	switch {
+	case *piPackage != "" && *ccMarketplace != "":
+		err = errors.New("-pi-package and -claude-code-marketplace write one tree each; run them apart")
 	case *piPackage != "":
 		err = packgen.GeneratePiPackage("../..", *piPackage, *piSource)
+	case *ccMarketplace != "":
+		err = packgen.GenerateClaudeCodeMarketplace("../..", *ccMarketplace, *ccSource, *ccDir)
 	case *piSource != "":
 		err = errors.New("-pi-source needs -pi-package")
+	case *ccSource != "" || *ccDir != ".":
+		err = errors.New("-claude-code-source and -claude-code-dir need -claude-code-marketplace")
 	default:
 		err = packgen.GeneratePlugins("internal/skills/pack", "../..")
 	}

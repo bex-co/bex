@@ -87,7 +87,7 @@ Render's preferred Claude Code setup is its plugin (`render.com/agents/claude.md
 /plugin install bex@bex-plugins
 ```
 
-`/plugin marketplace add` clones the whole `bex-co/bex` repository (about 51 MiB compressed and 206 MiB checked out, against Claude Code's 120-second clone timeout), and each marketplace update that finds new commits clones it again. From a shell, a sparse checkout fetches only the marketplace and the plugin:
+`/plugin marketplace add` clones the whole `bex-co/bex` repository (about 51 MiB compressed and 206 MiB checked out, against Claude Code's 120-second clone timeout), and each marketplace update that finds new commits clones it again, where Render's marketplace is a repository of its own (`render-oss/render-plugin-claude-code`). packgen already writes bex's plugin and marketplace as such a repository holds them (`go run ./hack/plugins -claude-code-marketplace`, a 0.8 MB repository that Claude Code 2.1.322 added and installed from in 1.3 s each when served locally), and the repository itself waits for the user (w4/787). From a shell, a sparse checkout fetches only the marketplace and the plugin:
 
 ```bash
 claude plugin marketplace add bex-co/bex --sparse .claude-plugin plugins

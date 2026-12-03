@@ -59,14 +59,7 @@ func TestPiPackageOfItsOwn(t *testing.T) {
 	out := piPackageOfItsOwn(t, examplePiSource)
 	pi := filepath.Join(repoRoot, PiDir)
 
-	entries, err := os.ReadDir(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
+	names := rootEntries(t, out)
 	if want := []string{"LICENSE", "README.md", "package.json", "skills", "src"}; !slices.Equal(names, want) {
 		t.Errorf("package root holds %v, want %v", names, want)
 	}

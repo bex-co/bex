@@ -51,9 +51,7 @@ var (
 // repository, or npm:<name>, which names the package. out must be empty or
 // absent, because the tree is written whole, never merged into another.
 func GeneratePiPackage(root, out, source string) error {
-	if entries, err := os.ReadDir(out); err == nil && len(entries) > 0 {
-		return fmt.Errorf("%s is not empty", out)
-	} else if err != nil && !os.IsNotExist(err) {
+	if err := emptyOrAbsent(out); err != nil {
 		return err
 	}
 	dir := filepath.Join(root, filepath.FromSlash(PiDir))
@@ -93,26 +91,32 @@ func GeneratePiPackage(root, out, source string) error {
 	if files["README.md"], err = standaloneReadme(string(readme), source); err != nil {
 		return err
 	}
-	for name, data := range files {
-		if err := writeFile(filepath.Join(out, filepath.FromSlash(name)), data); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeFiles(out, files)
 }
 
 // standaloneReadme turns PiDir's README into the one a package of its own
 // carries: Install and every command name source, and Development sends
 // changes to PiDir, where the package is generated and tested.
 func standaloneReadme(readme, source string) ([]byte, error) {
-	sections := strings.Split(readme, "\n## ")
-	replace := map[string]string{
+	readme, err := replaceSections(readme, PiDir, map[string]string{
 		"Install": "```bash\npi install " + source + "\n```\n\n" +
 			"Pi installs the package's runtime dependencies, including its MCP adapter, so there is nothing else to install. " +
 			"Restart Pi so it loads the package's skills and MCP adapter.\n",
 		"Development": "This package is generated from [`" + PiDir + "`](" + homepage(PiDir) + ") in bex's repository, " +
 			"where its tests run. Open issues and pull requests there.\n",
+	})
+	if err != nil {
+		return nil, err
 	}
+	return []byte(piCommand.ReplaceAllString(readme, "${1} "+source)), nil
+}
+
+// replaceSections replaces the body of each `## <heading>` section of dir's
+// README with replace[heading], and fails when one is missing, rather than
+// ship the monorepo's install steps to a source of its own.
+func replaceSections(readme, dir string, replace map[string]string) (string, error) {
+	sections := strings.Split(readme, "\n## ")
+	replace = maps.Clone(replace)
 	for i, section := range sections[1:] {
 		heading, _, _ := strings.Cut(section, "\n")
 		if body, ok := replace[heading]; ok {
@@ -121,7 +125,28 @@ func standaloneReadme(readme, source string) ([]byte, error) {
 		}
 	}
 	for heading := range replace {
-		return nil, fmt.Errorf("%s/README.md has no ## %s section", PiDir, heading)
+		return "", fmt.Errorf("%s/README.md has no ## %s section", dir, heading)
 	}
-	return []byte(piCommand.ReplaceAllString(strings.Join(sections, "\n## "), "${1} "+source)), nil
+	return strings.Join(sections, "\n## "), nil
+}
+
+// emptyOrAbsent refuses an out directory that holds anything: a tree of its
+// own is written whole, never merged into another or over a checkout.
+func emptyOrAbsent(out string) error {
+	if entries, err := os.ReadDir(out); err == nil && len(entries) > 0 {
+		return fmt.Errorf("%s is not empty", out)
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// writeFiles writes files, keyed by slash paths, under out.
+func writeFiles(out string, files map[string][]byte) error {
+	for name, data := range files {
+		if err := writeFile(filepath.Join(out, filepath.FromSlash(name)), data); err != nil {
+			return err
+		}
+	}
+	return nil
 }
