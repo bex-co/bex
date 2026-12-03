@@ -6466,6 +6466,32 @@ const koServices: Record<string, TranslationEntry> = {
     message: ".env에서 가져오기",
     description: "Open the dotenv import dialog",
   },
+  "services.envExternalUrlWarning": {
+    message:
+      "이 변수는 외부 URL을 참조합니다. 외부 URL은 {link}에서만 사용해야 합니다.",
+    description:
+      "Warning under an Environment Variables row whose value holds a bex Postgres or Key Value External URL in the service's own region, Render's sentence with bex for Render (w1/m699); {link} is envExternalUrlOutside, linked to the datastore docs' external connections section",
+  },
+  "services.envExternalUrlOutside": {
+    message: "bex 외부의 서비스",
+    description:
+      "The linked words in envExternalUrlWarning (Render links these two words); in other languages, whatever phrase reads naturally as the link",
+  },
+  "services.envUseInternalUrl": {
+    message: "내부 URL 사용",
+    description:
+      "Button beside the External URL warning: opens Review fix, which offers the datastore's Internal URL (w1/m699)",
+  },
+  "services.envReviewFixTitle": {
+    message: "수정 사항 검토",
+    description:
+      "Title of the dialog showing a variable's current value over the Internal URL that would replace it (w1/m699)",
+  },
+  "services.envReviewFixUpdate": {
+    message: "업데이트",
+    description:
+      "Review fix dialog's confirm button: puts the Internal URL in the draft; the editor's Save writes it",
+  },
   "services.envImportTitle": {
     message: ".env에서 추가",
     description: "Dotenv import dialog title, Render's (w4/771)",

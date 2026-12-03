@@ -1656,10 +1656,14 @@ export type Database = {
   externalCertificate: Maybe<Scalars['String']['output']>;
   externalCertificateReason: Maybe<Scalars['String']['output']>;
   externalHost: Maybe<Scalars['String']['output']>;
+  externalPoolHost: Maybe<Scalars['String']['output']>;
+  externalUrlHost: Maybe<Scalars['String']['output']>;
   highAvailabilityEnabled: Maybe<Scalars['Boolean']['output']>;
   highAvailabilityReady: Maybe<Scalars['Boolean']['output']>;
   highAvailabilityRequested: Maybe<Scalars['Boolean']['output']>;
   id: Maybe<Scalars['String']['output']>;
+  internalHost: Maybe<Scalars['String']['output']>;
+  internalPoolHost: Maybe<Scalars['String']['output']>;
   ipAllowList: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   ipAllowListEntries: Maybe<Array<Maybe<IpAllowListEntry>>>;
   lastUpgradeRun: Maybe<DatabaseUpgradeRun>;
@@ -2295,6 +2299,7 @@ export type KeyValue = {
   externalCertificate: Maybe<Scalars['String']['output']>;
   externalCertificateReason: Maybe<Scalars['String']['output']>;
   externalHost: Maybe<Scalars['String']['output']>;
+  externalUrlHost: Maybe<Scalars['String']['output']>;
   id: Maybe<Scalars['String']['output']>;
   inMemory: Maybe<Scalars['Boolean']['output']>;
   internalAuth: Maybe<Scalars['Boolean']['output']>;

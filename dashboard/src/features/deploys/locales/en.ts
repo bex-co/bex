@@ -1021,8 +1021,7 @@ const enDeploys: Record<string, TranslationEntry> = {
       "A never-started build's cause by its code (bex-api DeployReason part queued_key_value, w6/184): what the build waited on; params are the sentence's values",
   },
   "deploys.reason.queued_service": {
-    message:
-      "Waiting for linked service {service} to go live before building",
+    message: "Waiting for linked service {service} to go live before building",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_service, w6/189): what the build waited on; params are the sentence's values",
   },
@@ -1332,17 +1331,18 @@ const enDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.rollbackChange": {
     message: "Configuration change",
-    description: "Rollback page: accessible name of one before/after change",
+    description:
+      "Rollback page and the Environment editor's Review fix dialog: accessible name of one before/after change",
   },
   "deploys.rollbackRemoved": {
     message: "Removed",
     description:
-      "Rollback page: accessible name of a change's minus line (the live value)",
+      "Rollback page and Review fix: accessible name of a change's minus line (the live or current value)",
   },
   "deploys.rollbackAdded": {
     message: "Added",
     description:
-      "Rollback page: accessible name of a change's plus line (the value after the rollback)",
+      "Rollback page and Review fix: accessible name of a change's plus line (the value after the rollback or the fix)",
   },
   "deploys.rollbackEnvKey": {
     message: "Key",

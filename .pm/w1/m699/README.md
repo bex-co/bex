@@ -1,19 +1,19 @@
 # w1 · m699 — A variable holding a bex datastore's external URL in the service's own region offers "Use Internal URL", as Render's editor does
 
-**Worker:** worker1 **Goal:** while a service's variables are edited, a value holding the external URL of a Postgres or Key Value in the same workspace and region shows Render's warning, and one click rewrites it to the internal URL. **Status:** todo
+**Worker:** worker1 **Goal:** while a service's variables are edited, a value holding the external URL of a Postgres or Key Value in the same workspace and region shows Render's warning, and one click rewrites it to the internal URL. **Status:** todo (t001–t004 and t006–t008 done; t005 has its locales and a local walk, and waits for the production walk)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record Render's External URL warning and bex's URL shapes in `docs/render-artifacts/service-environment-page.md` | 30m | — |
-| [t002](t002.md) | GraphQL gives a Postgres's internal hosts without a secret view | 45m | t001 |
-| [t003](t003.md) | Find a datastore's external URL in a value, and build its internal URL | 1h15m | t002 |
-| [t004](t004.md) | The warning, "Review fix" and Update in the service's editor | 1h | t003 |
+| [t001](done/t001.md) | Record Render's External URL warning and bex's URL shapes in `docs/render-artifacts/service-environment-page.md` — **DONE** | 30m | — |
+| [t002](done/t002.md) | GraphQL gives a Postgres's internal hosts without a secret view — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | Find a datastore's external URL in a value, and build its internal URL — **DONE** | 1h15m | t002 |
+| [t004](done/t004.md) | The warning, "Review fix" and Update in the service's editor — **DONE** | 1h | t003 |
 | [t005](t005.md) | Locales, and a walk with a Postgres and a Key Value on dev-1 and production | 1h15m | t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, about 6h**.
@@ -59,3 +59,20 @@ Total: **9 tasks, about 6h**.
 - **Expected outcome:** a service reaching its own datastore through the public edge gets Render's one-click fix, and stops paying egress and latency for it.
 - **Why now:** the external URL is metered, slower, and refused once the datastore has an IP allowlist. The fix is Render's own and waits on no decision.
 - **Render parity task:** included (t006). The dashboard's editor gains the warning, and GraphQL gains a bex-only field for a Postgres's internal hosts. REST and MCP do not change.
+
+## What changed from the plan (2026-12-03)
+
+- **The lookup reads the workspace's lists, not one datastore by id.** Once a value has held a `postgresql://` or `rediss://` URL for 300 ms, the editor reads the service's workspace's Postgres or Key Value list (`ExternalUrlDatabases`, `ExternalUrlKeyValues`) and matches the host exactly. A pasted id from another workspace is never sent to bex-api, so nothing about another workspace can be learned from the answer, and a refused read shows nothing.
+- **GraphQL gained two more host fields than t002 named.** `externalPoolHost` matches a pool's External URL, and `externalUrlHost` (on `Database` and `KeyValue`) is the host the External URL names whether or not external access is on, as connection info answers it for a private datastore (w9/140). Both are host-only, GraphQL-only bex extensions.
+- **t006 ran before t005's production walk.** The parity check needs no production run. It filed [w1/206](../206.md) (environment isolation, for the user's sign-off) and [w1/207](../207.md) (a saved value is never loaded into bex's draft, so it is checked only once pasted again).
+- **t005's dev-1 walk became a local walk on the dashboard's offline stub**, because dev-1 belongs to another session. Nothing ran against a real datastore or a deployed service, so "it connects from the service" (DoD 3) is left to the production walk.
+
+## Local walk (t005, 2026-12-03, simulated)
+
+Measured on a local dashboard dev server against a scratchpad copy of `dashboard/scripts/local-bex.mjs` with the new fields and the two operations added. This is a stub, not bex-api, and every value typed was fake.
+
+- **The fix:** a Postgres External URL in a web service's variable showed Render's sentence with "services outside" linked to the Postgres docs. Use Internal URL opened Review fix with both values, and Update put the internal URL in the draft without `sslmode=verify-full`. A Key Value URL (internal auth off) became `redis://<id>:6379`. With the list refused (`FORBIDDEN`, answered by the browser) or with an id the workspace does not hold, no warning and no toast appeared.
+- **The loading frame, 32 runs:** eight languages, 1440 and 390 px, a direct load and a real hover-and-click from Settings. `EnvVarKeys` and `SecretFileNames` were held, confirmed before and after each sample. Both cards matched the finished page to 0 px (top and height), nothing shifted after mounting, and the window never scrolled sideways. A first batch of 32 runs held nothing, because the client batches its reads and the hold matched only single requests. Those runs were not counted and were redone.
+- **The warning, 16 runs** (eight languages at 1440 and 390 px): it appeared after the 300 ms wait. The row's key and value fields moved 0 px, and the window neither scrolled nor scrolled sideways. The warning adds its own height under the row and moves what follows by that much, as Render's does: 40 px at 1440 px in every language, and 108 to 156 px at 390 px, where the sentence wraps and the button takes a line of its own. Review fix fit the window at both widths, with no sideways scroll.
+- **Not checked here:** a real Postgres or Key Value, a service connecting through the internal URL, bex-api's permission checks in a browser (the Go tests read the hosts as a member without a secret view; the component tests cover a refused or empty list), and any production build.
+

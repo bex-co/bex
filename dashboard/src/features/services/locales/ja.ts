@@ -6504,6 +6504,32 @@ const jaServices: Record<string, TranslationEntry> = {
     message: ".env からインポート",
     description: "Open the dotenv import dialog",
   },
+  "services.envExternalUrlWarning": {
+    message:
+      "この変数は外部 URL を参照しています。外部 URL は {link}からのみ使用してください。",
+    description:
+      "Warning under an Environment Variables row whose value holds a bex Postgres or Key Value External URL in the service's own region, Render's sentence with bex for Render (w1/m699); {link} is envExternalUrlOutside, linked to the datastore docs' external connections section",
+  },
+  "services.envExternalUrlOutside": {
+    message: "bex の外部にあるサービス",
+    description:
+      "The linked words in envExternalUrlWarning (Render links these two words); in other languages, whatever phrase reads naturally as the link",
+  },
+  "services.envUseInternalUrl": {
+    message: "内部 URL を使用",
+    description:
+      "Button beside the External URL warning: opens Review fix, which offers the datastore's Internal URL (w1/m699)",
+  },
+  "services.envReviewFixTitle": {
+    message: "修正を確認",
+    description:
+      "Title of the dialog showing a variable's current value over the Internal URL that would replace it (w1/m699)",
+  },
+  "services.envReviewFixUpdate": {
+    message: "更新",
+    description:
+      "Review fix dialog's confirm button: puts the Internal URL in the draft; the editor's Save writes it",
+  },
   "services.envImportTitle": {
     message: ".env から追加",
     description: "Dotenv import dialog title, Render's (w4/771)",

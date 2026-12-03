@@ -37,6 +37,10 @@ export const apolloCacheConfig: InMemoryCacheConfig = {
     // setWorkspaceBillingInfo's result refreshes the Billing page's billing
     // info in place (w6/m628).
     WorkspaceBillingInfo: { keyFields: ["workspaceId"] },
+    // A replica's hosts have no id: the database page reads two of them and
+    // the Environment editor's External URL check four (w1/m699), so the two
+    // reads merge instead of each replacing the other's.
+    ReadReplicaConnectionInfo: { merge: true },
     // setWorkspaceIPAllowList full-replaces the workspace's inbound IP rules
     // (w9/m388), so its result replaces the cached list outright.
     Workspace: { fields: { ipAllowList: { merge: false } } },

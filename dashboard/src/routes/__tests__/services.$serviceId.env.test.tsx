@@ -2,8 +2,21 @@ import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/features/services/components/service-environment-editor", () => ({
-  ServiceEnvironmentEditor: ({ suspended }: { suspended?: boolean }) => (
-    <div>environment editor{suspended ? " (suspended)" : ""}</div>
+  ServiceEnvironmentEditor: ({
+    suspended,
+    externalUrlScope,
+  }: {
+    suspended?: boolean;
+    externalUrlScope?: { ownerId: string; region: string };
+  }) => (
+    <div>
+      environment editor{suspended ? " (suspended)" : ""}
+      {externalUrlScope ? (
+        <output aria-label="External URL scope">
+          {JSON.stringify(externalUrlScope)}
+        </output>
+      ) : null}
+    </div>
   ),
 }));
 const createGroup = vi.fn();
@@ -166,5 +179,49 @@ describe("ServiceEnvPage on a suspended service", () => {
     // The resume-first notice is the shared header's (w4/398); the route
     // prints no status of its own.
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+});
+
+// w1/m699: the editor checks variables for a datastore's External URL in the
+// service's own workspace and region. A static site has no runtime to connect
+// from, and a service whose region or workspace is not known yet gets none.
+describe("ServiceEnvPage External URL scope", () => {
+  beforeEach(() => useServer.mockReset());
+
+  it("hands the editor the service's workspace and region", () => {
+    useServer.mockReturnValue({
+      service: { id: "srv-1", type: "web_service", region: "oregon" },
+      ownerId: "tea-a",
+    });
+    render(<ServiceEnvPage serviceId="srv-1" />);
+    expect(
+      screen.getByRole("status", { name: "External URL scope" }),
+    ).toHaveTextContent(JSON.stringify({ ownerId: "tea-a", region: "oregon" }));
+  });
+
+  it("hands none for a static site, a service with no region, or before the owner is known", () => {
+    for (const read of [
+      {
+        service: { id: "srv-1", type: "static_site", region: "oregon" },
+        ownerId: "tea-a",
+      },
+      {
+        service: { id: "srv-1", type: "web_service", region: "" },
+        ownerId: "tea-a",
+      },
+      {
+        service: { id: "srv-1", type: "web_service", region: "oregon" },
+        ownerId: null,
+      },
+      { service: null, ownerId: null },
+    ]) {
+      useServer.mockReturnValue(read);
+      const { unmount } = render(<ServiceEnvPage serviceId="srv-1" />);
+      expect(screen.getByText("environment editor")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("status", { name: "External URL scope" }),
+      ).toBeNull();
+      unmount();
+    }
   });
 });

@@ -178,6 +178,17 @@ type PostgresView struct {
 	UpgradeNotice string `json:"upgradeNotice,omitempty"`
 	ExternalHost  string `json:"externalHost,omitempty"`
 	Public        bool   `json:"public"`
+	// The hosts the connection strings name, without their credentials, so
+	// the dashboard can offer a pasted External URL's internal form without
+	// a secret view (w1/m699). GraphQL only. ExternalURLHost is the host the
+	// External Database URL names, whether or not external access is on
+	// (connection info answers it for a private database too, w9/140); the
+	// pooler's hosts are empty without pooling, its external one also while
+	// private. A replica's are on its ConnectionInfo.
+	InternalHost     string `json:"-"`
+	InternalPoolHost string `json:"-"`
+	ExternalPoolHost string `json:"-"`
+	ExternalURLHost  string `json:"-"`
 	// ExternalCertificate is the certificate the external endpoint presents:
 	// publiclyTrusted, pending or failed (core.ExternalCertificate*, w4/m357).
 	// Omitted without an external endpoint or a managed public certificate.
@@ -762,6 +773,10 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		UpdatedAt:                 resourcemeta.UpdatedAt(d),
 		ExternalHost:              publicExternalHost(d),
 		Public:                    d.Spec.Public,
+		InternalHost:              d.Status.Host,
+		InternalPoolHost:          d.Status.PoolerHost,
+		ExternalPoolHost:          publicPoolerExternalHost(d),
+		ExternalURLHost:           cmp.Or(publicExternalHost(d), d.Status.ReservedExternalHost),
 		ExternalCertificate:       certificate,
 		ExternalCertificateReason: certificateReason,
 		IPAllowList:               core.EffectiveAllowList(d.Spec.Public, d.Spec.IPAllowList),
@@ -1337,10 +1352,10 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 	// Like every routed host it is answered only while public, so a database
 	// turned private stops naming it before the operator's next pass clears
 	// it (w9/140).
-	if d.Spec.Public && d.Status.PoolerExternalHost != "" {
+	if poolHost := publicPoolerExternalHost(d); poolHost != "" {
 		info.ExternalConnectionPoolString = fmt.Sprintf(
 			"postgresql://%s:%s@%s:5432/%s%s",
-			user, pass, d.Status.PoolerExternalHost, dbn, tlsQuery)
+			user, pass, poolHost, dbn, tlsQuery)
 	}
 	// Per-replica read-only connection strings: each replica's own instance
 	// and PgBouncer (w6/m467), inside or through the external SNI.
@@ -1423,6 +1438,15 @@ func publicExternalHost(d *appv1alpha1.Database) string {
 		return ""
 	}
 	return cmp.Or(d.Status.ExternalHost, d.Status.ReservedExternalHost)
+}
+
+// publicPoolerExternalHost is the pooler's routed host while d is public, and
+// empty while it is private or unpooled, as connection info answers it.
+func publicPoolerExternalHost(d *appv1alpha1.Database) string {
+	if !d.Spec.Public {
+		return ""
+	}
+	return d.Status.PoolerExternalHost
 }
 
 // externalCertificateState is d's externalCertificate and its reason: absent

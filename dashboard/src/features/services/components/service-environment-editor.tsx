@@ -135,6 +135,11 @@ import {
 } from "@/features/capabilities/lib/admin-only";
 import { PipelineMinutesReason } from "@/features/usage/components/pipeline-minutes-reason";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
+import {
+  externalUrlKind,
+  type ExternalUrlScope,
+} from "@/features/services/lib/external-url";
+import { ExternalUrlWarning } from "./external-url-warning";
 
 type SaveChoice = "only" | "deploy" | "rebuild";
 
@@ -174,6 +179,7 @@ export function ServiceEnvironmentEditor({
   suspended = false,
   dockerBuild = false,
   secretFilesAccess = "default",
+  externalUrlScope,
 }: {
   serviceId: string;
   /** Download .env saves `<name>.env` (w4/771); until it loads, the id. */
@@ -192,6 +198,11 @@ export function ServiceEnvironmentEditor({
    * Files card says so in Render's words (w4/m738).
    */
   secretFilesAccess?: SecretFilesAccess;
+  /**
+   * The service's workspace and region, when its variables may hold a
+   * datastore's External URL to offer the Internal URL for (w1/m699).
+   */
+  externalUrlScope?: ExternalUrlScope;
 }) {
   const env = useEnvVarKeys(serviceId);
   const files = useSecretFileNames(serviceId);
@@ -214,6 +225,7 @@ export function ServiceEnvironmentEditor({
       key={serviceId}
       // The tab's name is the layout's h2; its cards sit under it.
       headingLevel="h3"
+      externalUrlScope={externalUrlScope}
       resourceId={serviceId}
       resourceName={serviceName}
       offerCreateEnvGroup
@@ -384,6 +396,13 @@ export interface EnvironmentEditorProps {
    * environment group's own menu does not.
    */
   offerCreateEnvGroup?: boolean;
+  /**
+   * Where the resource runs, when a variable holding the External URL of a
+   * datastore there gets Render's warning and Use Internal URL (w1/m699).
+   * Only a service's editor passes it, as only Render's service editor
+   * passes its region: an environment group or a build source has none.
+   */
+  externalUrlScope?: ExternalUrlScope;
 }
 
 /**
@@ -415,6 +434,7 @@ export function EnvironmentEditor({
   revealBlockedReason,
   refusalBody,
   offerCreateEnvGroup = false,
+  externalUrlScope,
 }: EnvironmentEditorProps) {
   const { t } = useTranslations();
   const navigate = useNavigate();
@@ -1064,6 +1084,7 @@ export function EnvironmentEditor({
                 error={validation.env[row.id]}
                 disabled={createDenied}
                 permissionDescriptionID={writeReasonID}
+                externalUrlScope={externalUrlScope}
                 onChange={(update) => updateRow("envVars", row.id, update)}
                 onPasteEntries={(entries) => pasteVariables(row.id, entries)}
               />
@@ -1712,6 +1733,7 @@ function EnvDraftItem({
   error,
   disabled,
   permissionDescriptionID,
+  externalUrlScope,
   onChange,
   onPasteEntries,
 }: {
@@ -1719,6 +1741,7 @@ function EnvDraftItem({
   error?: DraftValidation["env"][string];
   disabled: boolean;
   permissionDescriptionID?: string;
+  externalUrlScope?: ExternalUrlScope;
   onChange: (update: Partial<EnvDraftRow>) => void;
   /** A .env pasted into the Key field, which replaces this row. */
   onPasteEntries: (entries: DotenvEntry[]) => void;
@@ -1866,6 +1889,22 @@ function EnvDraftItem({
       >
         <Trash2 className="text-destructive" />
       </Button>
+      {/* Render's check (`Xt`): an editable row with a key whose value holds
+          a datastore URL; a value not typed or revealed is never read. */}
+      {externalUrlScope &&
+      !disabled &&
+      key !== "" &&
+      row.value != null &&
+      externalUrlKind(row.value) ? (
+        <ExternalUrlWarning
+          envKey={key}
+          value={row.value}
+          scope={externalUrlScope}
+          onUpdate={(value) =>
+            onChange({ value, valueChanged: true, generateValue: false })
+          }
+        />
+      ) : null}
     </div>
   );
 }

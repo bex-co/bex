@@ -69,6 +69,14 @@ var postgresGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"dashboardUrl": gqlutil.StrField(func(v PostgresView) any { return v.DashboardURL }),
 		"externalHost": gqlutil.StrField(func(v PostgresView) any { return v.ExternalHost }),
 		"public":       gqlutil.BoolField(func(v PostgresView) any { return v.Public }),
+		// The hosts the connection strings name, without credentials: the
+		// Environment editor's Use Internal URL builds a pasted External URL's
+		// internal form from them with no secret view (w1/m699, bex
+		// extension). Null when the database has none.
+		"internalHost":     gqlutil.OptionalStrField(func(v PostgresView) any { return v.InternalHost }),
+		"internalPoolHost": gqlutil.OptionalStrField(func(v PostgresView) any { return v.InternalPoolHost }),
+		"externalPoolHost": gqlutil.OptionalStrField(func(v PostgresView) any { return v.ExternalPoolHost }),
+		"externalUrlHost":  gqlutil.OptionalStrField(func(v PostgresView) any { return v.ExternalURLHost }),
 		// upgradeNotice: what the major-version upgrade this mutation started
 		// drops (a publisher's logical slots before PostgreSQL 17, w34/m543);
 		// null on every other answer (bex extension).

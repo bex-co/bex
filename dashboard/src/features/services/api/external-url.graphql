@@ -1,0 +1,39 @@
+# The workspace's datastores a pasted External URL may name, read when an
+# Environment Variables value first takes the shape of one (w1/m699,
+# features/services/lib/external-url.ts). Each list is the workspace's own, as
+# its Databases and Key Value pages read it, and carries hosts only: the
+# Internal URL is built from the credentials the user pasted, so nothing here
+# is a secret view. internalHost, internalPoolHost, externalPoolHost and
+# externalUrlHost (the External URL's host, private or not, so the routed
+# externalHost adds nothing) are bex extensions for this one use.
+
+query ExternalUrlDatabases($ownerId: String) {
+  databases(ownerId: $ownerId) {
+    id
+    ownerId
+    region
+    externalUrlHost
+    externalPoolHost
+    internalHost
+    internalPoolHost
+    readReplicas {
+      id
+      connectionInfo {
+        internalHost
+        externalHost
+        internalPoolHost
+        externalPoolHost
+      }
+    }
+  }
+}
+
+query ExternalUrlKeyValues($ownerId: String) {
+  keyValues(ownerId: $ownerId) {
+    id
+    ownerId
+    region
+    externalUrlHost
+    internalAuth
+  }
+}

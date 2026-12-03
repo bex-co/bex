@@ -44,7 +44,11 @@ var keyValueGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"region":           gqlutil.StrField(func(v KeyValueView) any { return v.Region }),
 		"dashboardUrl":     gqlutil.StrField(func(v KeyValueView) any { return v.DashboardURL }),
 		"externalHost":     gqlutil.StrField(func(v KeyValueView) any { return v.ExternalHost }),
-		"public":           gqlutil.BoolField(func(v KeyValueView) any { return v.Public }),
+		// externalUrlHost: the host the External URL names, private or not;
+		// the Environment editor's Use Internal URL matches a pasted URL on it
+		// (w1/m699, bex extension).
+		"externalUrlHost": gqlutil.OptionalStrField(func(v KeyValueView) any { return v.ExternalURLHost }),
+		"public":          gqlutil.BoolField(func(v KeyValueView) any { return v.Public }),
 		// externalCertificate: publiclyTrusted once the external endpoint is
 		// open, pending or failed before, null for a private store (w4/m357).
 		"externalCertificate":       gqlutil.OptionalStrField(func(v KeyValueView) any { return v.ExternalCertificate }),

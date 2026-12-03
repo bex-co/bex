@@ -6499,6 +6499,32 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Import from .env",
     description: "Open the dotenv import dialog",
   },
+  "services.envExternalUrlWarning": {
+    message:
+      "This variable references an External URL. Those should only be used from {link} of bex.",
+    description:
+      "Warning under an Environment Variables row whose value holds a bex Postgres or Key Value External URL in the service's own region, Render's sentence with bex for Render (w1/m699); {link} is envExternalUrlOutside, linked to the datastore docs' external connections section",
+  },
+  "services.envExternalUrlOutside": {
+    message: "services outside",
+    description:
+      "The linked words in envExternalUrlWarning (Render links these two words); in other languages, whatever phrase reads naturally as the link",
+  },
+  "services.envUseInternalUrl": {
+    message: "Use Internal URL",
+    description:
+      "Button beside the External URL warning: opens Review fix, which offers the datastore's Internal URL (w1/m699)",
+  },
+  "services.envReviewFixTitle": {
+    message: "Review fix",
+    description:
+      "Title of the dialog showing a variable's current value over the Internal URL that would replace it (w1/m699)",
+  },
+  "services.envReviewFixUpdate": {
+    message: "Update",
+    description:
+      "Review fix dialog's confirm button: puts the Internal URL in the draft; the editor's Save writes it",
+  },
   "services.envImportTitle": {
     message: "Add from .env",
     description: "Dotenv import dialog title, Render's (w4/771)",

@@ -1346,10 +1346,14 @@ type Database {
   externalCertificate: String
   externalCertificateReason: String
   externalHost: String
+  externalPoolHost: String
+  externalUrlHost: String
   highAvailabilityEnabled: Boolean
   highAvailabilityReady: Boolean
   highAvailabilityRequested: Boolean
   id: String
+  internalHost: String
+  internalPoolHost: String
   ipAllowList: [String]
   ipAllowListEntries: [IPAllowListEntry]
   lastUpgradeRun: DatabaseUpgradeRun
@@ -1924,6 +1928,7 @@ type KeyValue {
   externalCertificate: String
   externalCertificateReason: String
   externalHost: String
+  externalUrlHost: String
   id: String
   inMemory: Boolean
   internalAuth: Boolean

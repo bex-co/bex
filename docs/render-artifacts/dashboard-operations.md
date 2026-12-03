@@ -280,6 +280,8 @@ Grouped by product area, then sorted by name.
 
 ### Environment variables, secret files and environment groups
 
+Render's External URL warning in the same editor ("This variable references an External URL", with Use Internal URL and Review fix) sends no GraphQL operation, so no row carries it. bex has it since [w1/m699](../../.pm/w1/m699/README.md): [service-environment-page.md § External URL warning](service-environment-page.md#external-url-warning-read-2026-12-03-w1m699).
+
 | Operation | Kind | Disposition | Pointer |
 | --- | --- | --- | --- |
 | `addEnvGroupToService` | mutation | matched | ADR018 § Environment & config: Environment groups (+ link / unlink) |

@@ -115,6 +115,11 @@ type KeyValueView struct {
 
 	// bex-native extras (Render clients ignore unknown keys).
 	ExternalHost string `json:"externalHost,omitempty"`
+	// ExternalURLHost is the host the External Key Value URL names, whether
+	// or not external access is on (keyValueExternalHost), so the dashboard
+	// can offer a pasted External URL's internal form without a secret view
+	// (w1/m699). GraphQL only.
+	ExternalURLHost string `json:"-"`
 	// InternalAuth is true once internal connections require the password
 	// (Render's "Enable Internal Authentication", w5/m268).
 	InternalAuth bool `json:"internalAuth"`
@@ -385,6 +390,7 @@ func kvView(kv *appv1alpha1.KeyValue) KeyValueView {
 		MaxmemoryPolicy:           crdToRender(kv.Spec.MaxmemoryPolicy),
 		PersistenceMode:           viewPersistenceMode(kv),
 		ExternalHost:              publicExternalHost(kv),
+		ExternalURLHost:           keyValueExternalHost(kv),
 		Public:                    kv.Spec.Public,
 		ExternalCertificate:       certificate,
 		ExternalCertificateReason: certificateReason,

@@ -169,8 +169,11 @@ export function RollbackComparisonBody({
   );
 }
 
-/** One change: Render's `-` (the live value) over `+` (the target's). */
-function DiffLines({
+/**
+ * One change: Render's `-` (the live value) over `+` (the target's). Render's
+ * Environment editor shows its "Review fix" with the same Diff (w1/m699).
+ */
+export function DiffLines({
   oldValue,
   newValue,
 }: {
