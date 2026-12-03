@@ -105,6 +105,14 @@ export interface KeyValueHosts {
   region?: string | null;
   externalUrlHost?: string | null;
   internalAuth?: boolean | null;
+  /**
+   * The proxy-cutover status: the served internal URL carries no credentials
+   * exactly while this is set and internalAuth is off
+   * (KeyValue.InternalURLCredentialFree). Absent reads keep the credentials,
+   * the direction that still authenticates on a store the status never
+   * described.
+   */
+  internalAuthOptional?: boolean | null;
 }
 
 function inScope(
@@ -172,8 +180,10 @@ function internalDatabasePath(database: string): string {
  * The value with its External URL replaced by the Internal URL, or null when
  * it holds none of a datastore in scope. Postgres keeps the pasted
  * credentials, database and query on the matching internal host. Key Value is
- * Render's `redis://<id>:<port>`, keeping the pasted credentials when the
- * store's internal authentication is on, as its Internal URL does then.
+ * Render's `redis://<id>:<port>`, keeping the pasted credentials exactly when
+ * the served Internal URL carries them — while internal authentication is on,
+ * or while the Service still routes around the auth-injecting proxy — as its
+ * Internal URL does then.
  */
 export function internalUrlFix(
   value: string,
@@ -200,7 +210,8 @@ export function internalUrlFix(
         inScope(kv, scope) && kv.externalUrlHost?.toLowerCase() === url.host,
     );
     if (store) {
-      const credentials = store.internalAuth ? `${url.credentials}@` : "";
+      const credentialed = Boolean(store.internalAuth) || !store.internalAuthOptional;
+      const credentials = credentialed ? `${url.credentials}@` : "";
       internal = `redis://${credentials}${store.id}:${url.port ?? KEY_VALUE_PORT}`;
     }
   }

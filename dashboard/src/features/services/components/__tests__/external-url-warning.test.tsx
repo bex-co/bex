@@ -102,6 +102,8 @@ const keyValue = {
   region: "oregon",
   externalUrlHost: `${KV}.kv.bex.test`,
   internalAuth: true,
+  // The operator clears the cutover bit while internal auth is on.
+  internalAuthOptional: false,
 };
 
 function renderEditor(scope: ExternalUrlScope | null = SCOPE) {

@@ -36,6 +36,8 @@ const keyValue: KeyValueHosts = {
   region: "oregon",
   externalUrlHost: `${KV}.kv.bex.test`,
   internalAuth: false,
+  // A new store's Service routes through the auth-injecting proxy.
+  internalAuthOptional: true,
 };
 
 const fix = (
@@ -138,6 +140,35 @@ describe("internalUrlFix", () => {
     expect(
       fix(`rediss://${KV}:pw@${KV}.kv.bex.test:6379`, {
         keyValues: [{ ...keyValue, internalAuth: true }],
+      }),
+    ).toBe(`redis://${KV}:pw@${KV}:6379`);
+  });
+
+  it("keeps the credentials for a store whose Service never cut over to the proxy", () => {
+    // internalAuth off but the proxy cutover unrecorded: the served internal
+    // URL still carries the password (w8/204), so the fix must too, or the
+    // reviewed value fails with NOAUTH.
+    expect(
+      fix(`rediss://${KV}:pw@${KV}.kv.bex.test:6379`, {
+        keyValues: [{ ...keyValue, internalAuthOptional: false }],
+      }),
+    ).toBe(`redis://${KV}:pw@${KV}:6379`);
+    // The operator clears the cutover bit while internal auth is on; either
+    // bit keeps the credentials.
+    expect(
+      fix(`rediss://${KV}:pw@${KV}.kv.bex.test:6379`, {
+        keyValues: [
+          { ...keyValue, internalAuth: true, internalAuthOptional: false },
+        ],
+      }),
+    ).toBe(`redis://${KV}:pw@${KV}:6379`);
+    // A read that never described the cutover keeps them too: the direction
+    // that still authenticates.
+    expect(
+      fix(`rediss://${KV}:pw@${KV}.kv.bex.test:6379`, {
+        keyValues: [
+          { ...keyValue, internalAuthOptional: undefined },
+        ],
       }),
     ).toBe(`redis://${KV}:pw@${KV}:6379`);
   });

@@ -1932,6 +1932,7 @@ type KeyValue {
   id: String
   inMemory: Boolean
   internalAuth: Boolean
+  internalAuthOptional: Boolean
   ipAllowList: [String]
   ipAllowListEntries: [IPAllowListEntry]
   maxmemoryPolicy: String
