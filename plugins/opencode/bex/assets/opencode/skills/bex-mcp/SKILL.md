@@ -86,7 +86,23 @@ For a headless Cursor, replace `auth` with a bex API key (see `references/bex-ac
 }
 ```
 
-### Codex and other clients
+### Codex
+
+Codex signs in with the public client ID `codex`, as for Render. bex's Codex plugin configures the server already; without it, add the server with the client ID:
+
+```shell
+codex mcp add bex --url https://api.bex.co/mcp --oauth-client-id codex
+```
+
+Then sign in with `codex mcp login bex`, which opens the bex dashboard login in a browser, and no API key is needed. Verify with `list_services()`.
+
+For a headless Codex, or for CI, send a bex API key (see `references/bex-access.md`) as the bearer instead, where `BEX_API_KEY` holds the key:
+
+```shell
+codex mcp add bex --url https://api.bex.co/mcp --bearer-token-env-var BEX_API_KEY
+```
+
+### Other clients
 
 Follow the current OAuth or API-key configuration fetched through `references/bex-access.md`. If the configuration reads its bearer token from an environment variable, that variable must be set where the client starts; restart the client after changing it.
 

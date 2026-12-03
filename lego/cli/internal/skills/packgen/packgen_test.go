@@ -243,6 +243,96 @@ func TestMCPSkillSignsCursorInAsCursor(t *testing.T) {
 	}
 }
 
+// The bex-mcp skill signs Codex in with Render's public client id `codex`
+// (w4/m743), the same id bex's Codex plugin configures: without a client id
+// Codex stops at "Dynamic client registration not supported" (docs/ADR025),
+// so the generic bex-access.md deferral the section used to carry could not
+// sign a plugin-less Codex in, as w4/790 found for Cursor.
+func TestMCPSkillSignsCodexInAsCodex(t *testing.T) {
+	_, out, keep, err := Rewrite("render-mcp/SKILL.md", []byte("<!-- shared:render-access -->\n<!-- /shared:render-access -->\n"))
+	if err != nil || !keep {
+		t.Fatalf("Rewrite = %v, %v", keep, err)
+	}
+	_, section, ok := strings.Cut(string(out), "\n### Codex\n")
+	if !ok {
+		t.Fatalf("the skill has no Codex section:\n%s", out)
+	}
+	section, _, _ = strings.Cut(section, "\n### ")
+	adds := regexp.MustCompile(`(?m)^codex mcp add .*https://api\.bex\.co/mcp.*$`).FindAllString(section, -1)
+	oauth, headless := 0, false
+	for _, add := range adds {
+		if strings.Contains(add, "--bearer-token-env-var") {
+			headless = true
+			continue
+		}
+		oauth++
+		if !strings.Contains(add, "--oauth-client-id codex") {
+			t.Errorf("%q signs in without Render's client id codex", add)
+		}
+	}
+	if oauth != 1 {
+		t.Errorf("the Codex section has %d OAuth adds, want 1:\n%s", oauth, section)
+	}
+	if !headless {
+		t.Errorf("the Codex section lost its headless API-key add:\n%s", section)
+	}
+	if !strings.Contains(section, "`codex mcp login bex`") {
+		t.Errorf("the Codex section does not say how to sign in:\n%s", section)
+	}
+}
+
+// Every client id the skill tells an agent host to sign in with is seeded by
+// scripts/auth-bootstrap-client.sh: consent denies unknown ids, so an id the
+// seed does not hold cannot sign in. The extraction must keep finding all
+// four seeded agent ids, or it pins nothing; pi is seeded but package-owned
+// (its agentsetup contract names the id), so the skill need not instruct it.
+func TestMCPSkillClientIDsAreSeeded(t *testing.T) {
+	script, err := os.ReadFile("../../../../../scripts/auth-bootstrap-client.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^provision_agent_client ([a-z0-9-]+)`).FindAllStringSubmatch(string(script), -1) {
+		seeded[m[1]] = true
+	}
+	for _, want := range []string{"claude", "codex", "cursor", "pi"} {
+		if !seeded[want] {
+			t.Errorf("seed script no longer provisions agent client %q (found %v)", want, seeded)
+		}
+	}
+	if len(seeded) != 4 {
+		t.Errorf("seed script provisions %d agent clients, want 4 %v: review the skill's OAuth sections", len(seeded), seeded)
+	}
+	_, out, keep, err := Rewrite("render-mcp/SKILL.md", []byte("<!-- shared:render-access -->\n<!-- /shared:render-access -->\n"))
+	if err != nil || !keep {
+		t.Fatalf("Rewrite = %v, %v", keep, err)
+	}
+	skill := string(out)
+	used := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^.*--client-id ([a-z]+).*$`).FindAllStringSubmatch(skill, -1) {
+		if line := string(m[0]); !strings.Contains(line, "--header") {
+			used[m[1]] = true
+		}
+	}
+	for _, m := range regexp.MustCompile(`--oauth-client-id ([a-z]+)`).FindAllStringSubmatch(skill, -1) {
+		used[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`"CLIENT_ID": "([a-z]+)"`).FindAllStringSubmatch(skill, -1) {
+		used[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`"client_id": "([a-z]+)"`).FindAllStringSubmatch(skill, -1) {
+		used[m[1]] = true
+	}
+	if len(used) == 0 {
+		t.Fatalf("the skill names no OAuth client id at all")
+	}
+	for id := range used {
+		if !seeded[id] {
+			t.Errorf("the skill signs a host in as %q, which the seed script does not provision: consent will deny it", id)
+		}
+	}
+}
+
 // bex's Logical Replication section rides a patch on upstream's Postgres
 // skill, so regenerating the pack keeps it, and the checked-in pack carries
 // the same text (w34/m541).

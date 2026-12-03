@@ -26,7 +26,7 @@
 
 **Cause:** OAuth sign-in not completed or expired, or a missing, mistyped, or revoked API key. The bearer token must be the whole key, the one string that starts with `bex_`; the key's secret alone is refused.
 
-**Fix:** For OAuth, sign in again (`/mcp` in Claude Code, or `claude mcp login bex`, `claude mcp login plugin:bex:bex` with bex's plugin; **Connect** in Cursor's MCP settings, or `cursor-agent mcp login bex`). For an API-key setup, check the configured header or environment variable against [bex-access.md](bex-access.md), restart the client, and verify with `list_services()`. If the key was revoked or lost, create a new one in the bex dashboard (**Settings → API Keys**) and replace the configured bearer token.
+**Fix:** For OAuth, sign in again (`/mcp` in Claude Code, or `claude mcp login bex`, `claude mcp login plugin:bex:bex` with bex's plugin; **Connect** in Cursor's MCP settings, or `cursor-agent mcp login bex`; `codex mcp login bex` with bex's plugin or a `--oauth-client-id codex` setup). For an API-key setup, check the configured header or environment variable against [bex-access.md](bex-access.md), restart the client, and verify with `list_services()`. If the key was revoked or lost, create a new one in the bex dashboard (**Settings → API Keys**) and replace the configured bearer token.
 
 ### "Forbidden" or 403
 
@@ -54,6 +54,7 @@ Use the current client-specific setup instructions fetched through [bex-access.m
 
 - If the MCP configuration reads its token from an environment variable, it must be set in the shell or environment where Codex starts.
 - Restart Codex after changing its MCP configuration or credential environment.
+- If Codex reports "Dynamic client registration not supported", the server was added without a client ID; re-add it with `--oauth-client-id codex` as in `SKILL.md`.
 
 ## Workspace Issues
 
