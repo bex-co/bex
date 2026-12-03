@@ -245,6 +245,19 @@
   min-height: 4rem;
   padding: 1rem 1.5rem;
 }
+/* A card's footer is Ory's `justify-between` row of a hint and a button. The
+   body's `overflow-wrap: anywhere` lets every word shrink to one glyph, so the
+   Authenticator App's long hint squeezed its Save button to "S / av / e" at
+   390px (w1/161). The hint takes only the room the button leaves, so a button
+   shrinks only when its own label is wider than the footer, and then wraps
+   between words. The skeleton's footer does the same (`flex-1`). */
+.account-settings-flow
+  form[data-testid^="ory/screen/settings/group/"]
+  > div
+  + div
+  > span:first-child {
+  flex: 1 1 0%;
+}
 @media (min-width: 640px) {
   .ory-elements [data-testid="ory/card"] {
     padding: 2rem; /* sm:p-8 */

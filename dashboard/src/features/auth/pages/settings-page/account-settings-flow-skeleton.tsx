@@ -160,8 +160,9 @@ function FlowCard({
           lastChildFooter ? "min-h-16" : "min-h-[72px]",
         )}
       >
-        {/* Ory keeps the text's span even when it is empty. */}
-        <span className="relative">
+        {/* Ory keeps the text's span even when it is empty. It takes only the
+            room the button leaves, as `style.css` lets the ready one (w1/161). */}
+        <span className="relative flex-1">
           {footerText ? <ReservedText>{footerText}</ReservedText> : null}
         </span>
         {footerButton ? (
