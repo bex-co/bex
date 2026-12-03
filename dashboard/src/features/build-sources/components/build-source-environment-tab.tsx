@@ -1,10 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { AlertTriangle, RotateCw, ShieldAlert } from "lucide-react";
-import { PanelCenteredState } from "@/common/components/panel-states";
 import { Badge } from "@/common/components/ui/badge";
-import { Button } from "@/common/components/ui/button";
 import {
   Card,
   CardContent,
@@ -14,7 +11,6 @@ import {
 } from "@/common/components/ui/card";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
-import type { RefusalKind } from "@/common/lib/graphql-error";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
@@ -34,6 +30,7 @@ import {
   ENV_CARD_DESCRIPTION_CLASS,
   ENV_CARD_HEADER_CLASS,
 } from "@/features/services/components/env-rows-skeleton";
+import { EnvGroupsStatePanel } from "@/features/services/components/env-groups-panel";
 import { EnvironmentEditor } from "@/features/services/components/service-environment-editor";
 import { useEnvVarKeys } from "@/features/services/hooks/use-env-vars";
 import { useEnvironmentDraftSave } from "@/features/services/hooks/use-environment-draft-save";
@@ -255,7 +252,7 @@ function BuildSourceEnvGroupsPanel({
       </CardHeader>
       <CardContent>
         {errorKind ? (
-          <EnvGroupsErrorPanel
+          <EnvGroupsStatePanel
             kind={errorKind}
             onRetry={() => void refetch().catch(() => undefined)}
           />
@@ -411,48 +408,5 @@ function BuildSourceEnvGroupRow({
         </div>
       </PermissionTooltip>
     </li>
-  );
-}
-
-function EnvGroupsErrorPanel({
-  kind,
-  onRetry,
-}: {
-  kind: RefusalKind;
-  onRetry: () => void;
-}) {
-  const { t } = useTranslations();
-  const copy = {
-    unavailable: {
-      icon: <AlertTriangle />,
-      title: t("services.envGroupsUnavailableTitle"),
-      body: t("services.envGroupsUnavailableBody"),
-    },
-    forbidden: {
-      icon: <ShieldAlert />,
-      title: t("services.envGroupsForbiddenTitle"),
-      body: t("services.envGroupsForbiddenBody"),
-    },
-    generic: {
-      icon: <AlertTriangle />,
-      title: t("services.envGroupsErrorTitle"),
-      body: t("services.envGroupsErrorBody"),
-    },
-  }[kind];
-  return (
-    <div role="alert">
-      <PanelCenteredState
-        icon={copy.icon}
-        title={copy.title}
-        body={copy.body}
-        action={
-          kind === "generic" ? (
-            <Button variant="outline" size="sm" onClick={onRetry}>
-              <RotateCw aria-hidden="true" /> {t("common.tryAgain")}
-            </Button>
-          ) : undefined
-        }
-      />
-    </div>
   );
 }

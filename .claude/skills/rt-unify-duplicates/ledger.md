@@ -4,10 +4,21 @@ Earlier runs' **Deferred** and **Skipped** findings, read at the start of every 
 
 ## Deferred
 
-(none open — the 2026-11-18 postgres/keyvalue free-slot quartet unified into `core.FreeSlot*` + `core.FreePlanID` on 2026-11-19)
+- 2026-12-03 dashboard↔mobile capability policy/resource-actions divergence — mobile's narrower vocabulary matches its narrower surface (no shell/maintenance/env-group screens); unifying drags dashboard-only concepts into mobile, needs a product decision first
+- 2026-12-03 pg/kv GraphQL logs/IP-allowlist fragments (`keyvalue/graphql.go` vs `postgres/graphql.go`) — identical small blocks over different query types; a generic helper needs per-kind generics for ~25 stable lines, below the bar until they drift
+
+(none open otherwise — the 2026-11-18 postgres/keyvalue free-slot quartet unified into `core.FreeSlot*` + `core.FreePlanID` on 2026-11-19)
 
 ## Skipped
 
+- 2026-12-03 `EnvGroupsErrorPanel` vs services `StatePanel` — FIXED this run: unified onto exported `EnvGroupsStatePanel` in `env-groups-panel.tsx`; build-source tab imports it
+- 2026-12-03 dashboard↔mobile `ansi.ts` + `display-text-vectors.json` — inherent three-sided (dashboard/mobile/server `logs/display.go`) design WITH the prescribed drift guard: all three read the one fixture, both clients pin the `==>` forms per theme
+- 2026-12-03 dashboard `log-viewer` vs `project-log-viewer` — different screens, already share via `log-viewer` imports (`COMMIT_DELAY_MS`, `StreamDisconnected`, `StreamStatus`); rest is per-scope composition
+- 2026-12-03 dashboard `database-row-actions` vs `key-value-row-actions` — per-kind row menus over different lifecycle hooks/dialogs (w3/m721 Render parity); already diverging APIs, genericizing needs hook generics for ~50 lines
+- 2026-12-03 sshgateway `agentattach`/`sandboxsse` vs `webshell` ticket-auth/default blocks — same-module transport setup idioms, consistent, no drift; kernel (`Revalidator`, `core.WithRevalidation`) already shared
+- 2026-12-03 backend `Sign` (`webhooks/signing.go`) vs `agentsession/signature.go` — different schemes (Standard Webhooks v1/base64 vs internal hex versioned MAC), different domains, not copies
+- 2026-12-03 CLI `agent/api.go` vs `s3/api.go` `apiError`/`decodeAPIError` — drifted on purpose: agent's `RetryAfter`+retry loop serves polling, s3 does single exchanges; unifying forces retry policy on s3
+- 2026-12-03 cross-module `NewClient`/`Check`/`Serve`/`WithBlueprintSync`/`Listening`/`Page`/`CRName`/`Ensure` — each pair verified different domains or already delegating to the shared layer (`core.WithRevalidation`, `core.CRName`, `core.StablePage`, `execution.EnsureOwnedJob`, `procnet.Listening`)
 - 2026-11-30 backend registryread vs operator registry `ParsePlatform` — unified this run in `lego/types/imageplatform` (operator re-exports by alias, backend converts to v1.Platform); not a candidate for re-audit
 - 2026-11-30 `app.bex.co/*` label spellings re-verified — no shared production literals between backend and operator; `lego/types/v1alpha1` aliases hold, test fixtures model external input
 - 2026-11-30 `BEX_*` env names across backend/operator cmds — per-binary config reads at process boundaries, not copies of one rule; renaming needs manifest changes a shared constant cannot cover
