@@ -1,6 +1,6 @@
 # w1 · m691 — A service's Shell always opens on a named instance, picked as Render's picker picks it
 
-**Worker:** worker1 **Goal:** the Shell page attaches to one named instance, chosen, kept in the URL and announced as Render's Shell does, and its `ssh` command names that instance. **Status:** blocked (pin must carry `0a10ed6847`, then the free part of § Production walk; the rest of t006 needs your permission, and t010 follows. t001–t005 and t007–t009 done)
+**Worker:** worker1 **Goal:** the Shell page attaches to one named instance, chosen, kept in the URL and announced as Render's Shell does, and its `ssh` command names that instance. **Status:** blocked (your decision on the paid part of § Production walk, A or B, then the rest of t006 and t010. The free part held on production at pin `97dadfd94331` on 2026-12-03. t001–t005 and t007–t009 done)
 
 ## Tasks (in order)
 
@@ -135,11 +135,11 @@ While this change waited to land, main gained 114 commits. Three of them changed
 - **Layout:** 144 runs, all accepted, in eight languages at 1440 and 390 px, on a direct load, after a hover and with the service's read held; the sources' fingerprint matched before and after. With one or several instances, the frame and the finished page matched to 0 px in all 96 runs, as before the rebase. Movement after the sample: 9 of those runs moved, all at 390 px, with scores up to 0.0148; the held entries never did, and the score still leaves out the first half second after a click. With none, the page is now refused before any terminal and is smaller than its frame in all 48 runs: the Web Shell card by 32 px at 1440 px and 32 to 52 px at 390 px, the SSH card by 130 px at 1440 px and 142 to 182 px at 390 px, by language. That comes from `d93321f1c3`, not from this change, and is filed as [w1/201](../../201.md). It replaces what [w1/200](../../200.md) measured before the rebase for this service. The window never scrolled sideways.
 - **Audit rows:** after every check above, 239 sessions had 239 start rows and 239 end rows. None was still open, and none named another service's instance.
 
-## Production walk (t006, not run yet)
+## Production walk (t006)
 
 The Shell opens only on a paid service, and a worker may not spend money. So the walk has a free part and a part that needs the user's permission. Run both as the QA user in `bex-canary`, at 1440 and 390 px. Create disposable services only, record each id, check that id before every connection, and delete the services at the end. Record the pin before and after. Type nothing but `echo` and `hostname` in a shell.
 
-**Free, once production carries the commit:**
+**Free, once production carries the commit (run on 2026-12-03 at pin `97dadfd94331`, and all three held: [Free part](#free-part-2026-12-03-pin-97dadfd94331)):**
 
 1. Create a disposable Free web service.
 2. Its `/services/{id}/shell`, `/services/{id}/shell/{any suffix}`, `/web/{id}/shell/{any suffix}` and `?instance=` each show the "Shell access isn't available" card. The tab heading stays, the service header stays hidden, and nothing is announced. The loading frames match the page in all eight languages.
@@ -153,3 +153,49 @@ The Shell opens only on a paid service, and a worker may not spend money. So the
 4. **DoD 4:** A's URL with B's suffix opens A's first instance, with the toast. With the Shell open on A's second instance, restart A. The Shell moves to a live instance, with the toast when another instance was listed. A ticket for B's instance through A is refused.
 5. **DoD 5:** the copied command, run with a key the run registers and then removes, reaches the instance it names. B's command names the service alone.
 6. **DoD 6:** repeat steps 1 to 4 in the other seven languages, and compare the loading frames with the page in each: A, B and C, after a real hover, with the read held, and on a direct load. The window never scrolls sideways. Report movement after the frame separately, and count the layout shifts marked `hadRecentInput` too, because the local sweep left those out.
+
+### Free part (2026-12-03, pin `97dadfd94331`)
+
+**Where:** production, as the QA user (an Admin) in `bex-canary` (Scale), in Chromium, 2026-12-03 07:16–07:37Z. Production serves m691 without w1/m692.
+
+**One pin.** It was read before and after each sweep (07:16, 07:18, 07:23, 07:30, 07:34 and 07:36Z) and was `97dadfd94331` every time. Each time, the live sign-in page's 11 script and style files were all in that pin's dashboard image ([Unblock record](#unblock-2026-12-03-pin-97dadfd94331-the-pin-gate-only)).
+
+**The fixture:** `qa-20261203-m691-free` (disposable, `srv-dc8helkucr9c739l3s70`), a Free web service from `docker.io/traefik/whoami:v1.10.3` on port 80, created with GraphQL `createService`. Its first deploy went live within a minute, with one running instance, `…-v9dqj`.
+
+1. **Step 1 holds:** the fixture above.
+2. **Step 2 holds.**
+   - **The URLs (English, 1440 and 390 px, a direct load each, 10 of 10):** `/services/{id}/shell`, `/services/{id}/shell/v9dqj` (its own instance's suffix), `/services/{id}/shell/zzzzz` (a suffix no instance has), `/web/{id}/shell/v9dqj` and `/services/{id}/shell?instance={instance id}`.
+     - Each showed the "Shell access isn't available" card: "SSH needs a paid compute plan. Free services don't include shell access.", with "Change compute plan" linking to the service's Compute page.
+     - The tab heading "Shell" stayed, and the service header stayed hidden.
+     - No toast appeared, and no live region said anything. There was no picker and no terminal, and the page sent no instance-list read and asked for no shell ticket.
+     - `/web/…` and `?instance=` landed on `/services/{id}/shell/v9dqj`. The other URLs kept their paths. The window never scrolled sideways.
+   - **The server agrees:** the service's `sshAddress` is empty, and a ticket for it (`createShellSession`) was refused with "shell access needs a paid compute plan; Free services have no SSH or shell".
+   - **Frames, 64 runs, all accepted.** Eight languages at 1440 and 390 px. Each sample was taken on a visible page, with its read confirmed held before and after. The boxes compared were the tab heading, the description, the card, its header, its button and the whole column.
+     - **On `/services/{id}/shell`, three ways in (48 runs):** a direct load with every read the browser sends held; a real hover over the sidebar's Shell link from Logs, with the hover's `Server` read held, then a click; and an in-app navigation from the Services page with the service's `Server` read held (the router's `navigate`, as the local sweep did).
+     - **On `/services/{id}/shell/v9dqj`, the held navigation (16 runs).**
+     - **The frame against the finished page:** 0 px in all 64 runs. A direct load is drawn on the server with the card, and the click after a hover mounts the page from the cache, so neither shows a loading frame. What those runs sampled is the page itself, before the held reads returned. Only the held navigation shows the route's frame: the card's skeleton, which knows from the Services list's cache that the service is Free.
+     - **Movement after the sample:** none in 62 of the 64 runs, counting the shifts marked `hadRecentInput` too (there were none). The other two moved the top bar, not the Shell page, both on a direct load: 0.0017 in Chinese at 390 px (an element 47.5 px tall at the very top of the window) and 0.0001 in Spanish at 1440 px (the top bar's buttons).
+     - The service header stayed hidden, and the window never scrolled sideways, in all 64.
+3. **Step 3 holds:** GraphQL `serviceInstances` answered one instance, `srv-dc8helkucr9c739l3s70-v9dqj`, with `status: running`, `acceptsShell: true` and its `deployId`. `GET /v1/services/{id}/instances` answered `[{id, createdAt}]` and nothing else.
+
+**Rejected runs.** No request was refused: no `429` and no `AUTH_OVERLOADED`. The only errors were the expected ones: the refused ticket, and `NOT_FOUND` after the delete. Nine frame runs were thrown out for faults in the sweep script itself and redone: it called two helpers its sandbox lacks, and one measure read the outgoing page's hidden copy. Between the Spanish and the Portuguese runs, the browser tab was replaced for a reason not found. No run was in flight then, and the sweep went on in a new tab with the same session.
+
+**Not checked:**
+
+- Anything a Shell does on a paid service. That is the part that needs the user's decision.
+- The frames of `/web/…` and `?instance=`, which redirect to the path whose frame was measured, and a direct load or a hover on `/shell/{suffix}` (the sidebar links to the bare path).
+- The URL checks in any language but English. The other seven were checked for the frames only.
+- Shifts before the sample, while the starting page loaded and, at 390 px, while the sidebar sheet opened and closed. Their sources were not recorded.
+- A suspended service.
+
+**Cleanup:** the fixture was deleted by its recorded id after a name check. Then REST `GET /v1/services/{id}` answered 404, GraphQL `server` answered `NOT_FOUND`, and the workspace no longer listed it. The QA session was logged out (`qa-login.sh --logout`), and Kratos `whoami` and bex-api then answered 401. The browser's language was set back to English.
+
+## Unblock (2026-12-03, pin `97dadfd94331`): the pin gate only
+
+- **Affected:** w1/m691 t006 (the free part of [§ Production walk](#production-walk-t006)) and t010.
+- **Source:** verified evidence for the pin. The user has not chosen A or B for the paid part, and nothing here assumes a choice.
+  - **The pin carries m691.** Production's newest pin, `chore(deploy): pin platform images to 97dadfd94331` (`03e7b9f5e1`, 2026-12-03 06:16:53Z), carries `0a10ed6847` (`git merge-base --is-ancestor 0a10ed6847 97dadfd94331` exits 0). It does not carry w1/m692's `fb1d118078`, so production serves m691 without m692's reconnecting Shell.
+  - **Its `deploy.yml` run (47045369123) deployed it.** The `deploy` job ran and succeeded. It rolled bex-api onto the pushed image (done 06:20:55Z), then the dashboard (done 06:21:13Z). The three runs after it, for `c28b0c2c32`, `fb1d118078` and `6799cf3644`, skipped their `build` and `deploy` jobs.
+  - **Production serves this pin's dashboard.** The live sign-in page loads 11 script and style files. All 11 are in the pinned image (`bex-dashboard@sha256:cf447be7…`, read from its amd64 layer), and 8 of them are not in the previous pin's image (`sha256:50944d70…`). bex-api has no endpoint that names its build, so its version rests on the rollout above.
+- **Next:** the free part of § Production walk as the QA user in `bex-canary`, on a disposable Free web service, with every result tied to one pin. No paid service, no plan or billing change, no payment details. Then park again with the user's A-or-B decision as the only gate, if the free part holds.
+- **Outcome (2026-12-03):** the free part held ([Free part](#free-part-2026-12-03-pin-97dadfd94331)), and it found no defect of m691's own, so nothing waits for a deploy. The milestone stays parked on the user's choice between A and B for the paid part. DoD 6 and t006 are unchanged, and t010 has not run.
