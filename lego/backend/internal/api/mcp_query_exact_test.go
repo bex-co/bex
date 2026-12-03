@@ -78,14 +78,15 @@ func TestComposedMCPQueryKeepsExactNumbers(t *testing.T) {
 		}
 		defer func() { _ = resp.Body.Close() }()
 		raw, _ := io.ReadAll(resp.Body)
-		_, data, ok := strings.Cut(string(raw), "data: ")
-		if resp.StatusCode != http.StatusOK || !ok {
-			t.Fatalf("tools/call => %d %s", resp.StatusCode, raw)
+		// A call that asks for no progress is answered as one JSON body, as
+		// Render's server answers it (w4/779).
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/json" {
+			t.Fatalf("tools/call => %d %s %s", resp.StatusCode, resp.Header.Get("Content-Type"), raw)
 		}
 		var env struct {
 			Result map[string]json.RawMessage `json:"result"`
 		}
-		if err := json.Unmarshal([]byte(strings.TrimSpace(data)), &env); err != nil {
+		if err := json.Unmarshal(raw, &env); err != nil {
 			t.Fatal(err)
 		}
 		if string(env.Result["isError"]) == "true" {

@@ -2661,11 +2661,7 @@ func (s *Server) MCPToolsetServer(name string) *mcp.Server {
 }
 
 func (s *Server) mcpToolsetHTTPHandler(name string) http.Handler {
-	srv := s.MCPToolsetServer(name)
-	return mcp.NewStreamableHTTPHandler(
-		func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{Stateless: true},
-	)
+	return mcpStreamableHandler(s.MCPToolsetServer(name))
 }
 
 // RunStdioToolset serves one toolset over stdio (`api mcp-stdio --toolset X`).
@@ -2680,11 +2676,7 @@ func (s *Server) RunStdioToolset(ctx context.Context, name string) error {
 // mcpHTTPHandler serves the MCP streamable-HTTP transport (mounted at /mcp behind
 // the same auth gate as REST/GraphQL).
 func (s *Server) mcpHTTPHandler() http.Handler {
-	srv := s.MCPServer()
-	return mcp.NewStreamableHTTPHandler(
-		func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{Stateless: true},
-	)
+	return mcpStreamableHandler(s.MCPServer())
 }
 
 // RunStdio serves the MCP adapter over stdio — the transport a local agent

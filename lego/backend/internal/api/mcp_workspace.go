@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -67,6 +68,7 @@ var mcpCallerScopedTools = map[string]struct{}{
 }
 
 func mcpWorkspaceMiddleware(base *core.Base, checkScope func(context.Context, string) error) mcp.Middleware {
+	listing := &mcpToolListing{tools: map[*mcp.Tool]*mcp.Tool{}}
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			switch method {
@@ -79,7 +81,7 @@ func mcpWorkspaceMiddleware(base *core.Base, checkScope func(context.Context, st
 				if !ok {
 					return result, nil
 				}
-				return toolsWithWorkspaceID(listed), nil
+				return listing.list(listed), nil
 			case "tools/call":
 				return mcpBindCallWorkspace(ctx, base, method, req, next, checkScope)
 			default:
@@ -156,20 +158,68 @@ func mcpMarkCloudAgentsToolset(ctx context.Context, tool string) context.Context
 	return core.WithIdentity(ctx, id)
 }
 
-func toolsWithWorkspaceID(in *mcp.ListToolsResult) *mcp.ListToolsResult {
+// mcpToolListing builds each registered tool's listed form once per server
+// and serves it from then on (w4/779). The listing is about 300 tools and
+// 700 KB, and building it on every tools/list (a JSON round trip of each
+// input schema, then the SDK marshalling every *jsonschema.Schema) cost about
+// 40 ms of a fast core and 33 MB of garbage a call. bex-api runs under a 200m
+// CPU limit, and on production the listing's first byte came about a second
+// after a ping's.
+//
+// The key is the *mcp.Tool the SDK lists: it hands out the pointer it
+// registered, so an entry stays right for as long as the registration does,
+// and a tool registered later simply gets its own entry.
+type mcpToolListing struct {
+	mu    sync.Mutex
+	tools map[*mcp.Tool]*mcp.Tool
+}
+
+func (l *mcpToolListing) list(in *mcp.ListToolsResult) *mcp.ListToolsResult {
 	out := *in
 	out.Tools = make([]*mcp.Tool, len(in.Tools))
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	for i, tool := range in.Tools {
 		if tool == nil {
 			continue
 		}
-		clone := *tool
-		if _, callerScoped := mcpCallerScopedTools[clone.Name]; !callerScoped {
-			clone.InputSchema = workspaceInputSchema(clone.InputSchema)
+		listed, ok := l.tools[tool]
+		if !ok {
+			listed = listedTool(tool)
+			l.tools[tool] = listed
 		}
-		out.Tools[i] = &clone
+		out.Tools[i] = listed
 	}
 	return &out
+}
+
+// listedTool is the tool as tools/list shows it: a workspace-scoped tool's
+// input schema takes workspaceId in place of ownerId, and both schemas are
+// encoded once, as the SDK itself encodes a result, so every later listing
+// copies those bytes instead of walking the schema again.
+func listedTool(tool *mcp.Tool) *mcp.Tool {
+	clone := *tool
+	if _, callerScoped := mcpCallerScopedTools[clone.Name]; !callerScoped {
+		clone.InputSchema = workspaceInputSchema(clone.InputSchema)
+	}
+	clone.InputSchema = encodedSchema(clone.InputSchema)
+	if clone.OutputSchema != nil {
+		clone.OutputSchema = encodedSchema(clone.OutputSchema)
+	}
+	return &clone
+}
+
+// encodedSchema encodes a schema the way the SDK's JSON-RPC layer encodes a
+// result (no HTML escaping), so the listed bytes are the ones it would have
+// written. A schema that does not encode is left for the SDK to report.
+func encodedSchema(schema any) any {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(schema); err != nil {
+		return schema
+	}
+	return json.RawMessage(bytes.TrimRight(buf.Bytes(), "\n"))
 }
 
 func workspaceInputSchema(schema any) any {
