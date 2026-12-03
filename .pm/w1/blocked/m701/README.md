@@ -1,6 +1,6 @@
 # w1 · m701 — The Environment page recommends Managed OIDC when it sees long-lived OpenAI, Anthropic, AWS or Google Cloud keys, as Render's does
 
-**Worker:** worker1 **Goal:** a service or environment group holding a long-lived provider key shows Render's dismissible recommendation to switch to Managed OIDC, linking to bex's setup page, for each provider bex's Managed OIDC delivers. **Status:** blocked (pin must carry `c0342d786f`, then § Production check; t006 needs the user's permission to push `bex-co/eden-cms-v2`, and t007 the cloud accounts w2/m477–m479 wait on. t001–t005 and t009–t011 done, and t008's local walk)
+**Worker:** worker1 **Goal:** a service or environment group holding a long-lived provider key shows Render's dismissible recommendation to switch to Managed OIDC, linking to bex's setup page, for each provider bex's Managed OIDC delivers. **Status:** blocked (t006 needs the user's permission to push `bex-co/eden-cms-v2`, and t007 the cloud accounts w2/m477–m479 wait on. t001–t005 and t009–t011 done; t008's local walk done, and its production check held at pin `818bc30a9576` on 2026-12-03)
 
 ## Tasks (in order)
 
@@ -96,9 +96,9 @@ On a local dashboard dev server against a scratchpad copy of `dashboard/scripts/
 - **Two tabs:** dismissing the variables card's banner in one tab hid it in the other at once and after a reload, stored `["openai"]`, and left the Secret Files card's Google Cloud banner; adding an Anthropic-shaped value brought the variables card's banner back, naming OpenAI and Anthropic.
 - **Not walked here:** an environment group's page and a build source's tab (the stub serves neither; component tests cover both), bex-api itself, and any production build.
 
-## Production check (t008, not run yet)
+## Production check (t008, held 2026-12-03 at pin `818bc30a9576`)
 
-**Gate:** pin must carry `c0342d786f`, the commit that shipped t001–t005 and t009–t011. Production's pin was `97dadfd94331` when it landed, which does not carry it.
+**Gate (cleared):** pin must carry `c0342d786f`, the commit that shipped t001–t005 and t009–t011. Production's pin was `97dadfd94331` when it landed, which does not carry it; `818bc30a9576` does ([§ Unblock](#unblock-2026-12-03-pin-818bc30a9576-the-pin-gate-only)).
 
 **Before:** check that the newest `chore(deploy): pin platform images to <sha>` on `origin/main` contains the commit, that the `deploy.yml` run which put that pin there ran its `deploy` job and finished, and that the assets `dashboard.bex.co` serves are that image's. Record the pin before and after, tie every result to it, and redo the check if it moves.
 
@@ -110,6 +110,36 @@ On a local dashboard dev server against a scratchpad copy of `dashboard/scripts/
 
 Then park again on t006 and t007, which need the user.
 
+### Run (2026-12-03, pin `818bc30a9576`)
+
+**Where:** production, as the QA user in `bex-canary`, in headless Chromium (`playwright-core`), 21:28–21:40Z, on `hello-go` (`srv-dbkq3hdhhjfs73eiahe0`), the workspace's standing Free web service: one variable and no secret file. No fixture was created and nothing was written, so nothing was charged. Every run had its own browser context with its language set there; the account's language was not touched. w1/m700 and w1/m755 are on the same pin; neither was walked or touched here.
+
+**One pin.** The newest pin on `origin/main` was `818bc30a9576` (`d5e9a3e0f3`) at all six reads, from 21:27:52Z to 21:40:15Z: before the login, before the trial runs, before and after the sweep, before the diagnostics, and before the logout. No `deploy.yml` run was in flight at any read. At each read the live sign-in page's 11 script and style files were byte for byte those of the pinned dashboard image (`bex-dashboard@sha256:7047522e…`), and after the sweep so were all 42 files its browsers had loaded, 39 of them not in the previous pin's image. One of them, `index-hee_cxy_.js`, carries m701's code (its `bex-oidc-recommendation-dismissed` key).
+
+**No refusal.** No request met a `429`, an `AUTH_OVERLOADED` or a 5xx (the sweep sent at most 72 bex requests in any minute), so no run was refused or redone. Three trial runs before the sweep and eight diagnostic loads after it are not counted; none of them met a refusal either.
+
+1. **Step 1 holds.** GraphQL `managedOidcRecommendedProviders`, asked from the signed-in page, answered `[]`. The Environment page's own `ManagedOidcRecommendedProviders` read answered `[]` in all 32 sweep runs, and no run drew the banner (a `role=status` holding an `/oidc` link) in the frame, on first draw or on the finished page; the finished page had no `/oidc` link and no "OIDC" anywhere.
+2. **Step 2 holds for m701: the providers read changes nothing in the frame, and nothing moved after mounting. The gaps it found are [w1/211](../../211.md), [w1/210](../../210.md) and [w1/213](../../213.md), which predate m701.** 32 runs: eight languages, 1440 and 390 px, a direct load and a real hover-and-click of the Environment link from Settings, with `EnvVarKeys` held and the hold confirmed before and after each sample. The page was measured three times: the frame, the finished page on its first draw (the Edit button drawn, no skeleton left), and the finished page once no bex-api read was in flight (its EventSource ignored).
+   - **The providers read rides the variables read.** In all 32 runs the page sent `ManagedOidcRecommendedProviders` once, with no variables, in the same batched request as `EnvVarKeys` and `SecretFileNames`, so holding the variables held it too and the cards wait for nothing new.
+   - **Movement after mounting: none.** In all 32 runs the first draw and the finished page agreed to 0 px for all three cards, and layout shift after mounting was 0. The whole frame difference happens at the mount.
+   - **Frame difference, Environment Variables and Secret Files ([w1/211](../../211.md)):** in every language and both ways in, the variables card ended 61 px (1440) or 105 px (390) shorter than its frame's two rows, and the empty files card was 67 px (1440) or 52 px (390; 28 px in English) taller than its one frame row. These are w1/211's numbers, measured on production at pin `6b838aba67fc`, which does not carry m701, on services with the same counts.
+   - **Frame difference, Linked Environment Groups ([w1/210](../../210.md)):** the card grew by 126 to 316 px at 1440 and 166 to 356 px at 390 as its groups loaded. The growth followed the clock, not the language or the way in: another session's groups came and went in "Available to link" during the sweep (one more group than later until 21:33:13Z, two more at 21:33:18–21:33:31Z, none from 21:34:03Z), and a later read gave 334 px in Korean and 354 px in English both ways. Each run's frame and finished page were measured in the same minute.
+   - **Sideways ([w1/213](../../213.md)):** at 390 px in Portuguese, Russian and German, both ways in, the page scrolled sideways once its groups had loaded; no other language or width did. A diagnostic direct load of each, with the variables read held, found the finished page's scroller wider than the window by 10, 22 and 3 px, past its edge the Link split button of a group in "Available to link" (its face Render's "Link, rebuild, and deploy" in the page's language), while the window itself and the frame did not overflow. That is w1/213, with its numbers; the Link control is w4/m740's, and m701 draws nothing on this page while the list is empty.
+   - **What the page sent (step 2's network log, all 32 runs):** no `EnvVarValue` or `SecretFileContent` read, so the page held no value to derive anything from. No mutation and no write. No request to any host carried "oidc", "openai", "anthropic", "claude", "aws", "gcp", "gcloud", "google_cloud" or "service_account" in its URL or body beyond the providers read's own operation name, and no console message mentioned OIDC, OpenAI or Anthropic. The only other hosts were the dashboard's analytics (Google, Cloudflare), payment (Stripe), avatar (Gravatar) and IP-lookup scripts.
+3. **Step 3 holds.** The QA session was logged out at 21:40:24Z (`qa-login.sh --logout`), and Kratos `whoami`, REST `/v1/owners` and GraphQL then answered 401 to its old cookie. Its cookie jar and session file were deleted.
+
+**Not checked here:** an environment group's page, a static site's or a build source's tab, and anything with a provider enabled (§ Production walk, after t006 and t007). bex-api's issuer setting was not read; the answer `[]` holds either way.
+
 ## Production walk (t008, after t006 and t007)
 
 Once t007 has enabled a provider and shipped, a worker parks on `pin must carry` that commit, then, with a disposable Free web service, Free static site and environment group `(disposable)` in `bex-canary` and made-up values that match the patterns (assembled in the script, never printed): checks DoD 2–4 at 1440 and 390 px in all eight languages, the frame against the finished page and any movement after mounting, the link opening bex.co/docs/platform/oidc at the provider's anchor, the dismissal in two tabs, and no banner on the static site or a build source; then deletes each fixture by its recorded id after a name check, confirms each answers 404, and logs out (401).
+
+## Unblock (2026-12-03, pin `818bc30a9576`): the pin gate only
+
+- **Affected:** w1/m701 t008 (§ Production check). t006 and t007 still need the user, and nothing here changes them.
+- **Source:** verified evidence for the pin.
+  - **The pin carries m701.** Production's newest pin, `chore(deploy): pin platform images to 818bc30a9576` (`d5e9a3e0f3`, 2026-12-03 19:46:37Z), carries `c0342d786f` (`git merge-base --is-ancestor c0342d786f 818bc30a9576` exits 0).
+  - **Its `deploy.yml` run (47182854463) deployed it.** The `build` job ran 19:15:38–19:45:13Z and the `deploy` job 19:45:20–19:52:58Z, both successful. The seven `deploy.yml` runs since, up to `37a81eadde`, skipped their `build` and `deploy` jobs.
+  - **Production serves this pin's dashboard.** At 21:27Z the live sign-in page's 11 script and style files were byte for byte those of the pinned image (`bex-dashboard@sha256:7047522e…`, its 297 asset files read from its amd64 layers), 8 of them not in the previous pin's image.
+- **Next:** § Production check as the QA user in `bex-canary`, with no fixture and at no cost, every result tied to one pin. Then park again on t006 and t007. A defect of m701's own is fixed and parked on that commit's pin as well.
+- **Outcome (2026-12-03):** the production check held at pin `818bc30a9576` ([§ Run](#run-2026-12-03-pin-818bc30a9576)): the providers list is `[]` (it takes no argument, so it is the same for every workspace), `hello-go`'s Environment page drew no banner in any language, width or way in, the providers read rode the variables read with no variables of its own, nothing moved after mounting, and the page read no value and sent nothing about one. It found no defect of m701's own; the frame gaps and the sideways scroll it met are w1/210, w1/211 and w1/213. The pin gate is dropped, and the milestone is parked again on t006 and t007, which need the user. t008's production walk (§ Production walk) and t012 stay open.
