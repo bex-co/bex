@@ -82,24 +82,25 @@ func TestPGExtensionAllowlistMatchesTheImageGate(t *testing.T) {
 // gate proves a different allowlist than production runs.
 // TestAllowlistIsRendersUntrustedListPerMajor: the owner may create exactly
 // the untrusted extensions Render lists, on exactly the majors it lists them
-// for (render.com/docs/postgresql-extensions, read 2026-11-23; PostgreSQL 17
-// removed adminpack and old_snapshot), less TimescaleDB, whose own gate fails
-// (ADR092 D1, D3 property 1). pgvector (`vector`, PostgreSQL 13+) is among
+// for (render.com/docs/postgresql-extensions, read 2026-11-23 and, for 19,
+// 2026-12-03; PostgreSQL 17 removed adminpack and old_snapshot, and
+// TimescaleDB is "Currently not available for PostgreSQL 19"), less
+// TimescaleDB, whose own gate fails (ADR092 D1, D3 property 1). pgvector (`vector`, PostgreSQL 13+) is among
 // them since a new database no longer gets it preinstalled (w21/m586), and
 // so is pg_stat_statements, which CloudNativePG still creates in every
 // database: without the allowlist the owner's restore of its own export stops
 // at COMMENT ON EXTENSION pg_stat_statements (w21/124). Nothing else gets the
 // allowlist path.
 func TestAllowlistIsRendersUntrustedListPerMajor(t *testing.T) {
-	all := [2]int{13, 18}
+	all := [2]int{13, 19}
 	render := map[string][2]int{
 		"postgis": all, "postgis_raster": all, "postgis_topology": all, "postgis_tiger_geocoder": all,
-		"pg_partman": {14, 18}, "pg_ivm": all, "pg_similarity": {13, 15}, "pg_duckdb": {16, 18}, "pg_repack": {16, 18},
+		"pg_partman": {14, 19}, "pg_ivm": all, "pg_similarity": {13, 15}, "pg_duckdb": {16, 19}, "pg_repack": {16, 19},
 		"amcheck": all, "autoinc": all, "bloom": all, "dblink": all, "dict_xsyn": all, "earthdistance": all,
 		"file_fdw": all, "insert_username": all, "intagg": all, "moddatetime": all, "pageinspect": all,
-		"pg_buffercache": all, "pg_freespacemap": all, "pg_prewarm": all, "pg_stat_statements": all, "pg_surgery": {14, 18}, "pg_visibility": all,
+		"pg_buffercache": all, "pg_freespacemap": all, "pg_prewarm": all, "pg_stat_statements": all, "pg_surgery": {14, 19}, "pg_visibility": all,
 		"pgaudit": all, "pgrowlocks": all, "pgstattuple": all, "refint": all, "sslinfo": all, "xml2": all,
-		"adminpack": {13, 16}, "old_snapshot": {14, 16}, "timescaledb": all, "vector": all,
+		"adminpack": {13, 16}, "old_snapshot": {14, 16}, "timescaledb": {13, 18}, "vector": all,
 	}
 	for _, version := range permittedPostgresVersions(t) {
 		major, _ := strconv.Atoi(version)
@@ -152,16 +153,36 @@ func TestCheckShConfiguresTheProjectedSettings(t *testing.T) {
 // TestEveryOperandMajorPreloadsWhatItCarries: every library the image
 // carries that must be preloaded is preloaded from the start on every major,
 // whether or not its extension is admitted, so admitting one later is a
-// reload, never a restart (ADR092 D4). pgaudit loads from nowhere else.
+// reload, never a restart (ADR092 D4). pgaudit loads from nowhere else. A
+// library the image does not carry is never preloaded, because the server
+// would not start: matrix.json's "extensions" is what each image carries, and
+// the 19 image has no TimescaleDB.
 func TestEveryOperandMajorPreloadsWhatItCarries(t *testing.T) {
+	raw, err := os.ReadFile("../../../../deploy/pg-operand/matrix.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matrix map[string]struct {
+		Extensions []string `json:"extensions"`
+	}
+	if err := json.Unmarshal(raw, &matrix); err != nil {
+		t.Fatal(err)
+	}
+	plan, _ := resolvePlan(appv1alpha1.DatabaseSpec{})
 	for _, v := range permittedPostgresVersions(t) {
 		preload := pgExtensionPreloadLibraries(v)
-		want := []any{"timescaledb", "pg_ivm", "pgaudit"}
-		if major, _ := strconv.Atoi(v); major >= 16 {
-			want = []any{"timescaledb", "pg_ivm", "pg_duckdb", "pgaudit"}
+		var want []any
+		for _, library := range []string{"timescaledb", "pg_ivm", "pg_duckdb", "pgaudit"} {
+			if slices.Contains(matrix[v].Extensions, library) {
+				want = append(want, library)
+			}
 		}
 		if !slices.Equal(preload, want) {
-			t.Errorf("PG%s preloads %v, want %v", v, preload, want)
+			t.Errorf("PG%s preloads %v, want %v (what matrix.json says the image carries)", v, preload, want)
+		}
+		_, licensed := pgExtensionParameters(clusterParams{version: v, plan: plan, owner: "app"})["timescaledb.license"]
+		if carried := slices.Contains(matrix[v].Extensions, "timescaledb"); licensed != carried {
+			t.Errorf("PG%s projects timescaledb.license = %t, want %t: the settings follow the library", v, licensed, carried)
 		}
 		if slices.Contains(preload, any("pg_partman_bgw")) {
 			t.Errorf("PG%s preloads pg_partman's background worker, which Render runs without", v)
@@ -294,11 +315,12 @@ func TestClusterSpecProjectsTheAllowlistOnlyWithABexOperand(t *testing.T) {
 }
 
 // TestExportJobsUseTheServingOperand: pg_dump of a database that uses one of
-// the operand's extensions runs from the same image (ADR092 D1).
+// the operand's extensions runs from the same image (ADR092 D1). A major bex
+// does not offer ("12") and an unknown one take the default client.
 func TestExportJobsUseTheServingOperand(t *testing.T) {
 	const bex = "ghcr.io/bex-co/bex-operator:18.6-postgres-abc@sha256:0123"
 	withBexOperands(t, map[string]string{"18": bex})
-	for _, v := range []string{"18", "", "19"} {
+	for _, v := range []string{"18", "", "12"} {
 		if got := cnpgExportImage(v); got != bex {
 			t.Errorf("cnpgExportImage(%q) = %q, want the PG18 bex operand", v, got)
 		}
@@ -311,6 +333,37 @@ func TestExportJobsUseTheServingOperand(t *testing.T) {
 	}
 	if command := postgresExportCommand("17"); strings.Contains(command, "bex-postgres-export") || !strings.Contains(command, "pg_dump --format=directory") {
 		t.Fatalf("upstream export lost its supported command: %s", command)
+	}
+}
+
+// TestExportClientIsTheSourcesOwnMajor: pg_dump refuses a server newer than
+// itself ("aborting because of server version mismatch"), so an 18 client
+// cannot export a 19 database, and each older major keeps the client it had
+// before 19 was offered. The export Job of a Database on any permitted major
+// runs that major's own image; only a Database whose major is not known yet
+// takes the default major's.
+func TestExportClientIsTheSourcesOwnMajor(t *testing.T) {
+	for _, v := range permittedPostgresVersions(t) {
+		want, _ := cnpgOperandImage(v)
+		if want == "" || !strings.Contains(want, ":"+v+".") && !strings.Contains(want, ":"+v+"@") {
+			t.Fatalf("PG%s has no image of its own major: %q", v, want)
+		}
+		db := &appv1alpha1.Database{Spec: appv1alpha1.DatabaseSpec{Version: v}}
+		db.Name, db.Namespace = "orders", "bex-apps"
+		job := exportJob(db, appv1alpha1.DatabaseExportRequest{ID: "exp-1"}, BackupStore{DestinationPath: "s3://bucket"})
+		if got := job.Spec.Template.Spec.InitContainers[0].Image; got != want {
+			t.Errorf("a PG%s database exports with %q, want its own major's %q", v, got, want)
+		}
+	}
+	// An unversioned Database that reports its major exports with that one.
+	observed := &appv1alpha1.Database{Status: appv1alpha1.DatabaseStatus{CurrentVersion: "19"}}
+	job := exportJob(observed, appv1alpha1.DatabaseExportRequest{ID: "exp-2"}, BackupStore{DestinationPath: "s3://bucket"})
+	if got, want := job.Spec.Template.Spec.InitContainers[0].Image, cnpgExportImage("19"); got != want || !strings.Contains(got, ":19.") {
+		t.Errorf("a database observed on 19 exports with %q, want the 19 client %q", got, want)
+	}
+	unknown := exportJob(&appv1alpha1.Database{}, appv1alpha1.DatabaseExportRequest{ID: "exp-3"}, BackupStore{DestinationPath: "s3://bucket"})
+	if got, want := unknown.Spec.Template.Spec.InitContainers[0].Image, cnpgExportImage(appv1alpha1.DefaultPostgresVersion); got != want {
+		t.Errorf("a database of unknown major exports with %q, want the default major's %q", got, want)
 	}
 }
 
@@ -374,7 +427,7 @@ func TestApplicationDatabaseExtensionsOnCNPG(t *testing.T) {
 			// leaves: a forced DuckDB scan in a database that also has
 			// TimescaleDB segfaults the server (duckdb/pg_duckdb#845, ADR092),
 			// and pg_duckdb created first would take TimescaleDB's time_bucket.
-			if major == "16" || major == "17" || major == "18" {
+			if carriesPgDuckdb(major) {
 				if out, err := asOwner("CREATE EXTENSION pg_duckdb; CREATE TABLE duck_values AS SELECT generate_series(1,100000) AS v; SET duckdb.force_execution=true; SELECT sum(v) FROM duck_values"); err != nil || !strings.HasSuffix(out, "5000050000") {
 					t.Fatalf("actual Free DuckDB execution: %v %s", err, out)
 				}
@@ -565,8 +618,14 @@ func ownerContribOnCNPG(t *testing.T, asOwner func(string) (string, error)) {
 func ownerTimescaleOnCNPG(t *testing.T, major string, asOwner func(string) (string, error)) bool {
 	t.Helper()
 	if !slices.Contains(pgExtensionAllowlist[major], "timescaledb") {
-		if out, err := asOwner("CREATE EXTENSION timescaledb"); err == nil || !strings.Contains(out, "permission denied to create extension") {
-			t.Fatalf("CREATE EXTENSION timescaledb while not admitted = %v %q, want PostgreSQL's permission error", err, out)
+		// An image that carries it refuses the owner; one that does not (19)
+		// has no such extension to refuse.
+		want := "permission denied to create extension"
+		if !carriesTimescaledb(major) {
+			want = `extension "timescaledb" is not available`
+		}
+		if out, err := asOwner("CREATE EXTENSION timescaledb"); err == nil || !strings.Contains(out, want) {
+			t.Fatalf("CREATE EXTENSION timescaledb while not admitted = %v %q, want %q", err, out, want)
 		}
 		return false
 	}

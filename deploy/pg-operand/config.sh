@@ -6,12 +6,16 @@ major=$1
 allowlist=$2
 owner=$3
 memory_mb=$4
-case "$major" in 13|14|15|16|17|18) ;; *) exit 2 ;; esac
+case "$major" in 13|14|15|16|17|18|19) ;; *) exit 2 ;; esac
 case "$memory_mb" in ''|*[!0-9]*) exit 2 ;; esac
 case "$owner" in ''|*[!a-zA-Z0-9_-]*) exit 2 ;; esac
 buffers=$((memory_mb / 4))
 if test "$buffers" -lt 16; then buffers=16; fi
-preloads=pg_stat_statements,timescaledb,pg_ivm
+# The 19 image carries no TimescaleDB (PGDG builds none for it yet), and a
+# server does not start with a preload it cannot find.
+preloads=pg_stat_statements
+if test "$major" -le 18; then preloads=$preloads,timescaledb; fi
+preloads=$preloads,pg_ivm
 if test "$major" -ge 16; then preloads=$preloads,pg_duckdb; fi
 preloads=$preloads,pgaudit
 cat <<EOF
@@ -21,9 +25,13 @@ local_preload_libraries = 'pgextwlist'
 extwlist.extensions = '$allowlist'
 extwlist.restrict_to_database_owner = 'on'
 extwlist.custom_path = '/usr/share/bex/extwlist'
+EOF
+if test "$major" -le 18; then
+  cat <<EOF
 timescaledb.license = 'apache'
 timescaledb.telemetry_level = 'off'
 EOF
+fi
 # PostgreSQL 13 has no output_plugin_libraries; 14+ refuse wal2json without it.
 if test "$major" -ge 14; then echo "output_plugin_libraries = 'pgoutput,test_decoding,wal2json'"; fi
 if test "$major" -ge 16; then

@@ -57,11 +57,19 @@ var cnpgExportImages = map[string]string{
 	"16": "ghcr.io/cloudnative-pg/postgresql:16@sha256:e38d10bb2c7420e62efe9afabf207c005d93cdcf30f19f692d047f7dc660271e",
 	"17": "ghcr.io/cloudnative-pg/postgresql:17@sha256:03cacc5491ebdabf58eeecec2ae401076f1062f14f84af9956fd6ec235082188",
 	"18": "ghcr.io/cloudnative-pg/postgresql:18@sha256:d7a81cb5da3182d95d0da5fabfb9e484e375db899dcd54b684105f1e8966e9ca",
+	// Upstream publishes no bare "19" tag: this is the bookworm system image
+	// the 19 operand is built from (deploy/pg-operand/matrix.json).
+	"19": "ghcr.io/cloudnative-pg/postgresql:19.0-system-bookworm@sha256:1fce13cd63c3a8fe182ba8c61afec0ece18e9d946a00e7fa4011370be0f0349a",
 }
 
 // cnpgExportImage resolves the digest-pinned CNPG client image for a major.
 // Empty/unknown falls back to the pinned logicalExportClientVersion image —
 // never a mutable tag composed from the version string.
+//
+// The client is the source's own major: pg_dump refuses a server newer than
+// itself, so one fixed client could not serve every major once a newer one is
+// offered (an 18 pg_dump cannot dump a 19 server), and each major's archive
+// stays what its own pg_dump writes.
 //
 // A major served by a bex operand (bexOperandImages) exports from that same
 // image, so pg_dump of a database using one of its extensions keeps working.
@@ -74,7 +82,7 @@ func cnpgExportImage(version string) string {
 	}
 	// Unreachable while logicalExportClientVersion stays in the map; kept so a
 	// mis-edit fails closed rather than composing a tag.
-	return cnpgExportImages["18"]
+	return cnpgExportImages[logicalExportClientVersion]
 }
 
 // Operand exports keep pg_ivm's metadata coherent with the directory dump.

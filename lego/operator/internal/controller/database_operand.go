@@ -150,13 +150,15 @@ func preloadRequeue(held bool) time.Duration {
 var pgExtensionAllowlist = map[string][]string{
 	"13": admittedExtensions(13), "14": admittedExtensions(14), "15": admittedExtensions(15),
 	"16": admittedExtensions(16), "17": admittedExtensions(17), "18": admittedExtensions(18),
+	"19": admittedExtensions(19),
 }
 
 // admittedExtensions applies Render's per-major restrictions to the
 // extensions the image carries, less those whose gate failed. TimescaleDB is
-// carried and preloaded but held out: its ordinary owner cannot run
+// carried and preloaded on 13-18 but held out: its ordinary owner cannot run
 // timescaledb_pre_restore() ("permission denied to set parameter
-// timescaledb.restoring"), so property 5 fails on every major. Admitting an
+// timescaledb.restoring"), so property 5 fails on every major. The 19 image
+// carries none (carriesTimescaledb), as Render offers none there. Admitting an
 // extension later is a reload of extwlist.extensions, never a restart
 // (ADR092 D3, D4). pgvector comes with CNPG's base image and is not trusted,
 // so the owner creates and drops it through this list, as Render documents
@@ -210,9 +212,13 @@ func untrustedContribExtensions(major int) []string {
 // later admission needs no restart. pg_partman_bgw is deliberately absent:
 // Render runs pg_partman without its background worker.
 func pgExtensionPreloadLibraries(version string) []any {
+	var libraries []any
+	if carriesTimescaledb(version) {
+		libraries = append(libraries, "timescaledb")
+	}
 	// pg_ivm's preload is required for maintenance even in sessions that did
 	// not themselves CREATE EXTENSION. pgextwlist remains a local preload.
-	libraries := []any{"timescaledb", "pg_ivm"}
+	libraries = append(libraries, "pg_ivm")
 	if carriesPgDuckdb(version) {
 		libraries = append(libraries, "pg_duckdb")
 	}
@@ -226,7 +232,18 @@ func pgExtensionPreloadLibraries(version string) []any {
 // carriesPgDuckdb reports whether a major's operand carries pg_duckdb, which
 // Render offers on 16 and later.
 func carriesPgDuckdb(major string) bool {
-	return major == "16" || major == "17" || major == "18"
+	n, _ := strconv.Atoi(major)
+	return n >= 16
+}
+
+// carriesTimescaledb reports whether a major's operand carries TimescaleDB,
+// and so preloads it. The 19 operand does not: PGDG builds no TimescaleDB for
+// PostgreSQL 19, and Render's extension table says "Currently not available
+// for PostgreSQL 19" (read 2026-12-03, w3/m748). A server does not start with
+// a preload it cannot find, so the library and its settings stay off there.
+// Carrying it later is a new digest and a restart, not a reload (ADR092 D4).
+func carriesTimescaledb(major string) bool {
+	return major != "19"
 }
 
 // pgUpgradeMixedTransactions lets pg_upgrade restore a database that has
@@ -305,13 +322,15 @@ func pgExtensionParameters(p clusterParams) map[string]any {
 		// The image's after-create grants that let the owner use what an
 		// extension created as the bootstrap superuser.
 		"extwlist.custom_path": "/usr/share/bex/extwlist",
+	}
+	if carriesTimescaledb(p.version) {
 		// Render excludes TimescaleDB's Community features. The image carries
 		// no TSL module either; this keeps the server's own refusal explicit.
-		"timescaledb.license":         "apache",
-		"timescaledb.telemetry_level": "off",
+		parameters["timescaledb.license"] = "apache"
+		parameters["timescaledb.telemetry_level"] = "off"
 	}
 	// wal2json is the logical-decoding output plugin Render lists. The minor
-	// releases the 14-18 bases carry refuse any plugin a slot names that is
+	// releases the 14-19 bases carry refuse any plugin a slot names that is
 	// not in output_plugin_libraries (default "pgoutput, test_decoding";
 	// postgres/postgres 4e1252ee56). PostgreSQL 13 has no such setting, and
 	// an unknown one would stop its server.

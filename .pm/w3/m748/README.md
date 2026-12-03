@@ -1,6 +1,6 @@
 # w3 · m748 — PostgreSQL 19 for new databases, as on Render: created on every surface, 18 stays the default, and no in-place upgrade to 19 yet
 
-**Worker:** worker3 **Goal:** a new managed Postgres can be created on PostgreSQL 19 through REST, GraphQL, MCP, the dashboard and a Blueprint, on a bex operand image built for it; a create with no version still gets 18; and an upgrade of an existing database to 19 is refused by name on every surface, as Render refuses it today. **Status:** todo
+**Worker:** worker3 **Goal:** a new managed Postgres can be created on PostgreSQL 19 through REST, GraphQL, MCP, the dashboard and a Blueprint, on a bex operand image built for it; a create with no version still gets 18; and an upgrade of an existing database to 19 is refused by name on every surface, as Render refuses it today. **Status:** todo (t001's recipe and t002's tables shipped; the 19 image awaits its `pg-operand-image.yml` run, then adoption)
 
 ## Tasks (in order)
 
@@ -25,6 +25,20 @@
 4. An in-place upgrade to 19 answers one named refusal on REST `PATCH /v1/postgres/{id}`, GraphQL `updateDatabaseVersion`, MCP `update_postgres`, a Blueprint and the dashboard, and writes nothing.
 5. On production, once the pin carries this milestone, a disposable 19 database created in one of bex's own fixture workspaces reaches `available`, answers `SELECT version()` with 19.x and is deleted; its evidence is recorded here.
 6. ADR018 § Managed Postgres, ADR009, ADR092, the changelog and docs-pages ledgers and the `bex-postgres` skill state 13–19 with 18 the default.
+
+## Progress
+
+**2026-12-03, first ship: the recipe and the operator's tables.** Nothing changes for a tenant yet: bex-api still refuses 19 (t003).
+
+- **t001, the recipe.** `deploy/pg-operand/matrix.json` has a `19` entry, and [ADR092 § D1, PostgreSQL 19](../../../docs/ADR092-postgres-extension-supply.md#d1--one-bex-built-operand-image-per-major) lists what it admits and holds out.
+  - Base `ghcr.io/cloudnative-pg/postgresql:19.0-system-bookworm@sha256:1fce13cd…`, PostgreSQL 19.0. Upstream publishes 19 for bookworm as well as trixie (the filing left that unchecked); bookworm keeps 19 on the distribution of 13–18.
+  - The 32 names 18 admits, each with a `postgresql-19-*` package for both architectures in PGDG's `bookworm-pgdg` suite. `pg_duckdb` is 1.2.2 (`pgduckdb/pgduckdb:19-v1.2.2`): upstream builds no 1.1.1 for 19.
+  - No TimescaleDB: PGDG builds none for 19 and Render's table says "Currently not available for PostgreSQL 19". The 19 image carries no library, so the operator preloads none there.
+  - An arm64 build of the recipe passed `check.sh` locally at 256 MiB with no network: `upgrade_source=PASS` and all 32 `owner_restore_<extension>=PASS`.
+  - **Still open:** the push of this ship starts `pg-operand-image.yml`. Its run id and the published 19 digest are recorded here once both gates pass.
+- **t002, the tables, without the adoption.** The CRD enum, `cnpgExportImages` (upstream's 19.0 bookworm image, which serves a 19 until the bex digest is adopted), `dbArchiveMajors`, the allowlist and the preload are in. `bexOperandImages` gets its `19` entry with t001's digest.
+  - The export client was already the source's own major; only the fallback for a database of unknown major named a literal 18, and it now names the default major.
+  - CloudNativePG 1.30.1 on the local mock cluster ran a throwaway Cluster on the 19.0 base to `Cluster in healthy state` in 78 s, answering `PostgreSQL 19.0` (`server_version_num` 190000); its namespace is deleted. The pooler is checked in t005.
 
 ## Source + Goal linkage
 

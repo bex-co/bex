@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -79,7 +80,7 @@ func qualificationOperands(input, only string) (map[string]string, error) {
 		}
 		images[major] = image
 	}
-	majors := []string{"13", "14", "15", "16", "17", "18"}
+	majors := slices.Sorted(maps.Keys(cnpgExportImages))
 	if only != "" {
 		majors = strings.Split(only, ",")
 	}
@@ -194,7 +195,7 @@ func TestOperandQualificationRejectsOldAvailableControllerDuringRollout(t *testi
 }
 
 func TestOperandQualificationDoesNotSilentlyNarrowMatrix(t *testing.T) {
-	for _, input := range []string{"18=actual", "13=one,13=other", "19=unknown", "13="} {
+	for _, input := range []string{"18=actual", "13=one,13=other", "12=unknown", "13="} {
 		if _, err := qualificationOperands(input, ""); err == nil {
 			t.Errorf("incomplete/ambiguous matrix accepted: %s", input)
 		}

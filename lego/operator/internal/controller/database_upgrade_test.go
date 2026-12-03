@@ -487,6 +487,11 @@ func TestPostUpgradeBackupStartsWhileFirstReadyIsHeld(t *testing.T) {
 // libraries the source's operand carries and sets no parameter the source's
 // server does not know. Once CNPG reports the target's data directory, the
 // projection is the target's own, before its instance is ready.
+//
+// PostgreSQL 19 is not a target: bex-api refuses an in-place upgrade to it, as
+// Render does (w3/m748), and its operand carries no TimescaleDB, which every
+// older major preloads, so the Job's new server could not start with the
+// source's settings. That is checked on its own below.
 func TestPendingMajorUpgradeCarriesTheSourcesOperandSettings(t *testing.T) {
 	versions := permittedPostgresVersions(t)
 	operands := map[string]string{}
@@ -501,11 +506,16 @@ func TestPendingMajorUpgradeCarriesTheSourcesOperandSettings(t *testing.T) {
 		image, _ := spec["imageName"].(string)
 		return image, spec["postgresql"].(map[string]any)
 	}
+	pairs := 0
 	for _, source := range versions {
 		for _, target := range versions {
 			if from, to := mustAtoi(t, source), mustAtoi(t, target); to <= from {
 				continue
 			}
+			if carriesTimescaledb(source) && !carriesTimescaledb(target) {
+				continue
+			}
+			pairs++
 			_, settled := project(source, source, source)
 			_, fresh := project(target, target, target)
 			image, pending := project(target, source, source)
@@ -561,6 +571,10 @@ func TestPendingMajorUpgradeCarriesTheSourcesOperandSettings(t *testing.T) {
 				t.Errorf("%s → %s unreported data major: postgresql = %v, want the source's %v", source, target, unreported, wantPending)
 			}
 		}
+	}
+	// Every pair among 13 through 18.
+	if pairs != 15 {
+		t.Errorf("checked %d source and target pairs, want 15", pairs)
 	}
 	// A source major served by an upstream image carries none of the
 	// operand's libraries, so a pending upgrade projects none of them.

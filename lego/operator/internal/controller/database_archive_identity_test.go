@@ -144,7 +144,9 @@ func TestBackupPurgeTargetsOnlyThisDatabasesPrefixes(t *testing.T) {
 		Name: "dpg-orders", Namespace: defaultAppsNamespace, UID: "uid-2",
 	}}
 	got := strings.Fields(purgeJobEnv(r.dbBackupPurgeJob(legacy))["PREFIXES"])
-	want := []string{"dpg-orders", "dpg-orders-pg13", "dpg-orders-pg14", "dpg-orders-pg15", "dpg-orders-pg16", "dpg-orders-pg17", "dpg-orders-pg18"}
+	// One generation per major a database can ever have archived on, 19 among
+	// them since w3/m748.
+	want := []string{"dpg-orders", "dpg-orders-pg13", "dpg-orders-pg14", "dpg-orders-pg15", "dpg-orders-pg16", "dpg-orders-pg17", "dpg-orders-pg18", "dpg-orders-pg19"}
 	if !slices.Equal(got, want) {
 		t.Errorf("legacy purge set = %v, want %v — legacy behaviour must be unchanged", got, want)
 	}

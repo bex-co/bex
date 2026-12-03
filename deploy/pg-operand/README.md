@@ -4,19 +4,19 @@
 
 | Extension (Render's restriction) | Majors | Source |
 | --- | --- | --- |
-| PostGIS, with `postgis_raster`, `postgis_topology`, `postgis_tiger_geocoder` | 13–18 | PGDG |
-| pg_partman (background worker off) | 14–18 | PGDG |
-| pg_ivm | 13–18 | PGDG |
+| PostGIS, with `postgis_raster`, `postgis_topology`, `postgis_tiger_geocoder` | 13–19 | PGDG |
+| pg_partman (background worker off) | 14–19 | PGDG |
+| pg_ivm | 13–19 | PGDG |
 | pg_similarity (not on 16+) | 13–15 | PGDG |
-| TimescaleDB (Apache features only) | 13–18 | PGDG (14+, Apache-only `+dfsg` build); Timescale's repository for 13 (2.15.3, its last PG13 line) with the TSL module deleted |
-| pg_duckdb | 16–18 | `pgduckdb/pgduckdb` v1.1.1 (PGDG-on-bookworm), shared objects copied as built; owner role with bounded resources, external access disabled |
-| pg_repack (Render: 16 or later) | 16–18 | PGDG |
-| wal2json (an output plugin, not an extension) | 13–18 | PGDG |
-| pgaudit (preloaded; loads from nowhere else) | 13–18 | CNPG's system base |
-| Render's untrusted contrib modules (`dblink`, `earthdistance`, `moddatetime`, `bloom` and the rest; `pg_surgery` 14+, `adminpack` 13–16, `old_snapshot` 14–16) | 13–18 | CNPG's system base (PostgreSQL contrib), admitted with PostgreSQL's own grants |
-| pg_stat_statements (preloaded; CloudNativePG creates it in every database for query insights) | 13–18 | CNPG's system base, admitted so the owner's restore can run `COMMENT ON EXTENSION pg_stat_statements` and the owner can drop and create it |
-| pgvector (`vector`; created on demand, none preinstalled in a new database) | 13–18 | CNPG's system base |
-| pgextwlist v1.20 (the allowlist) | 13–18 | PGDG |
+| TimescaleDB (Apache features only; Render: not available for PostgreSQL 19) | 13–18 | PGDG (14+, Apache-only `+dfsg` build); Timescale's repository for 13 (2.15.3, its last PG13 line) with the TSL module deleted. PGDG builds none for 19, so that image carries and preloads none |
+| pg_duckdb | 16–19 | `pgduckdb/pgduckdb` v1.1.1 on 16–18 and v1.2.2 on 19, the one upstream builds for it (PGDG-on-bookworm), shared objects copied as built; owner role with bounded resources, external access disabled |
+| pg_repack (Render: 16 or later) | 16–19 | PGDG |
+| wal2json (an output plugin, not an extension) | 13–19 | PGDG |
+| pgaudit (preloaded; loads from nowhere else) | 13–19 | CNPG's system base |
+| Render's untrusted contrib modules (`dblink`, `earthdistance`, `moddatetime`, `bloom` and the rest; `pg_surgery` 14+, `adminpack` 13–16, `old_snapshot` 14–16) | 13–19 | CNPG's system base (PostgreSQL contrib), admitted with PostgreSQL's own grants |
+| pg_stat_statements (preloaded; CloudNativePG creates it in every database for query insights) | 13–19 | CNPG's system base, admitted so the owner's restore can run `COMMENT ON EXTENSION pg_stat_statements` and the owner can drop and create it |
+| pgvector (`vector`; created on demand, none preinstalled in a new database) | 13–19 | CNPG's system base |
+| pgextwlist v1.20 (the allowlist) | 13–19 | PGDG |
 
 `matrix.json` is the per-major recipe: the digest-pinned base, the PGDG packages, `extensions` (every untrusted extension on Render's list the image carries, from its packages or its base, each judged by the gate) and `admitted` (the ones whose gate passed, which is production's `extwlist.extensions`). The operator's `pgExtensionAllowlist` must equal `admitted` (`TestPGExtensionAllowlistMatchesTheImageGate`). An extension the image carries but does not admit keeps its preload, so admitting it later is a reload, not a restart ([ADR092](../../docs/ADR092-postgres-extension-supply.md) D3, D4).
 

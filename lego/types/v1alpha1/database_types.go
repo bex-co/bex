@@ -108,6 +108,11 @@ func (s DatabaseSpec) EffectiveDatabaseUser(resourceID string) string {
 // answers the major it will run, as Render's does (w4/m378 t013); the operator
 // uses it for an unversioned Database it creates. Bump it with the CNPG chart
 // when the default major moves.
+//
+// It is not the newest major: PostgreSQL 19 is offered for new databases while
+// 18 stays the default and the one target of an in-place upgrade, as on Render
+// ("PostgreSQL 18 currently remains Render's default version for new databases
+// and in-place upgrades", changelog 2026-12-02; w3/m748).
 const DefaultPostgresVersion = "18"
 
 // DatabaseSpec is the desired state of a managed PostgreSQL — the Render-style
@@ -155,7 +160,7 @@ type DatabaseSpec struct {
 
 	// Version is the major PostgreSQL version (e.g. "16"). Empty => operator default.
 	// +optional
-	// +kubebuilder:validation:Enum="13";"14";"15";"16";"17";"18"
+	// +kubebuilder:validation:Enum="13";"14";"15";"16";"17";"18";"19"
 	Version string `json:"version,omitempty"`
 
 	// StorageGB overrides the plan's default volume size (GB). Storage can only

@@ -101,9 +101,10 @@ const (
 	tenantBackupObjectStoreName = "bex-tenant-postgres"
 	// logicalExportRetention matches Render's documented logical-backup window.
 	logicalExportRetention = 7 * 24 * time.Hour
-	// logicalExportClientVersion is used when Database.spec.version is empty.
-	// A newer pg_dump supports every server version bex currently accepts.
-	logicalExportClientVersion = "18"
+	// logicalExportClientVersion is the pg_dump used when a Database's major
+	// is not known: no spec.version and none observed yet. Such a Database was
+	// created unversioned, so it runs the default major, never a newer one.
+	logicalExportClientVersion = appv1alpha1.DefaultPostgresVersion
 	logicalExportLabel         = "app.bex.co/export"
 	logicalExportDBLabel       = "app.bex.co/database"
 	logicalExportPollInterval  = 5 * time.Second
@@ -350,7 +351,7 @@ func versionedBackupServerName(name, version string) string {
 // dbArchiveMajors are the PostgreSQL majors a per-major archive generation can
 // carry. Deleting a Database must clear every generation it ever wrote, not only
 // the one it happens to be archiving into now.
-var dbArchiveMajors = []string{"13", "14", "15", "16", "17", "18"}
+var dbArchiveMajors = []string{"13", "14", "15", "16", "17", "18", "19"}
 
 // databaseArchiveBase is a Database's UNVERSIONED barman archive identity: the
 // prefix under the shared destination that its WAL and base backups live in,

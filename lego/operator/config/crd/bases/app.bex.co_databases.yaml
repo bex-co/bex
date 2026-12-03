@@ -489,6 +489,7 @@ spec:
                 - "16"
                 - "17"
                 - "18"
+                - "19"
                 type: string
               workspaceIPAllowList:
                 description: |-

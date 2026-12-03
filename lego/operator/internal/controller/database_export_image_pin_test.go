@@ -77,13 +77,13 @@ func TestCNPGExportImagesArePinnedForEveryPermittedVersion(t *testing.T) {
 
 func TestCNPGExportImageNeverComposesAMutableTag(t *testing.T) {
 	withBexOperands(t, map[string]string{})
-	for _, v := range []string{"", "16", "18", "19", "unknown", "latest"} {
+	for _, v := range []string{"", "16", "18", "19", "12", "unknown", "latest"} {
 		got := cnpgExportImage(v)
 		if !strings.Contains(got, "@sha256:") {
 			t.Errorf("cnpgExportImage(%q) = %q — not digest-pinned", v, got)
 		}
 	}
-	if got := cnpgExportImage("19"); got != cnpgExportImages[logicalExportClientVersion] {
+	if got := cnpgExportImage("12"); got != cnpgExportImages[logicalExportClientVersion] {
 		t.Errorf("cnpgExportImage(unrecognized) = %q, want the pinned default client", got)
 	}
 }
