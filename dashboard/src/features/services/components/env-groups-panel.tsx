@@ -375,7 +375,7 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
       </CardHeader>
       <CardContent>
         {errorKind ? (
-          <StatePanel
+          <EnvGroupsStatePanel
             kind={errorKind}
             onRetry={() => void refreshMembership().catch(() => undefined)}
           />
@@ -706,9 +706,10 @@ function ListSkeleton() {
  * The unavailable (503) / forbidden (403) / generic error states, in the same
  * centred shape as the variables and secret-files cards' errors. Only a
  * generic failure offers Try again: a refusal or an unconfigured store does
- * not change by asking twice.
+ * not change by asking twice. Shared with the build-source environment tab,
+ * which links the same groups onto a build source instead of a service.
  */
-function StatePanel({
+export function EnvGroupsStatePanel({
   kind,
   onRetry,
 }: {
@@ -742,7 +743,7 @@ function StatePanel({
         action={
           kind === "generic" ? (
             <Button variant="outline" size="sm" onClick={onRetry}>
-              <RotateCw /> {t("common.tryAgain")}
+              <RotateCw aria-hidden="true" /> {t("common.tryAgain")}
             </Button>
           ) : undefined
         }
