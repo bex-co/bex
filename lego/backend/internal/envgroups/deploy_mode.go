@@ -70,9 +70,11 @@ func (m DeployMode) validate() error {
 // omitted mode follows the dashboard's default.
 //
 // "Auto-Deploy off" is autoDeployGated's: a repo-backed service with the
-// toggle off. An image-backed service defaults spec.autoDeploy to false only
-// for want of a branch, never by its owner's choice, so it keeps deploying
-// as it did before modes existed.
+// toggle off, or one built from a build source with it off (its toggle is
+// its owner's choice, ADR097, the cell the dashboard's deploysOnChange
+// already leads with "only", w1/m700). An image-backed service defaults
+// spec.autoDeploy to false only for want of a branch, never by its owner's
+// choice, so it keeps deploying as it did before modes existed.
 func ownerMode(a *appv1alpha1.App, requested DeployMode) DeployMode {
 	switch {
 	case a.Spec.Suspended:

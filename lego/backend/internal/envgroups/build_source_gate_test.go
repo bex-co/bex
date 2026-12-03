@@ -36,11 +36,13 @@ func TestGroupChangesNeverRollABuildSource(t *testing.T) {
 		spec  appv1alpha1.AppSpec
 		gated bool
 	}{
-		"git build source, auto-deploy on":      {appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Repo: "r", AutoDeploy: true}, true},
-		"image build source":                    {appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Image: "nginx"}, true},
-		"git service, auto-deploy on":           {appv1alpha1.AppSpec{Repo: "r", AutoDeploy: true}, false},
-		"git service, auto-deploy off":          {appv1alpha1.AppSpec{Repo: "r"}, true},
-		"image service (no auto-deploy toggle)": {appv1alpha1.AppSpec{Image: "nginx"}, false},
+		"git build source, auto-deploy on":                 {appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Repo: "r", AutoDeploy: true}, true},
+		"image build source":                               {appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Image: "nginx"}, true},
+		"git service, auto-deploy on":                      {appv1alpha1.AppSpec{Repo: "r", AutoDeploy: true}, false},
+		"git service, auto-deploy off":                     {appv1alpha1.AppSpec{Repo: "r"}, true},
+		"service built from build source, auto-deploy on":  {appv1alpha1.AppSpec{Image: "nginx", BuildSource: &appv1alpha1.BuildSourceLink{Name: "bds"}, AutoDeploy: true}, false},
+		"service built from build source, auto-deploy off": {appv1alpha1.AppSpec{Image: "nginx", BuildSource: &appv1alpha1.BuildSourceLink{Name: "bds"}}, true},
+		"image service (no auto-deploy toggle)":            {appv1alpha1.AppSpec{Image: "nginx"}, false},
 	} {
 		if got := autoDeployGated(&appv1alpha1.App{Spec: tc.spec}); got != tc.gated {
 			t.Errorf("%s: gated = %v, want %v", name, got, tc.gated)
