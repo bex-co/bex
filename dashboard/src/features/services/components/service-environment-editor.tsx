@@ -254,9 +254,11 @@ export function ServiceEnvironmentEditor({
       headingLevel="h3"
       externalUrlScope={externalUrlScope}
       // Render's recommendation shows on a service's cards but never on a
-      // static site's (w1/m701); until the service's kind is known, none.
+      // static site's (w1/m701), which reads nothing. Until the service's
+      // kind is known the editor reads the providers ahead ("hide"), so the
+      // cards wait for the same read whatever the editor later shows.
       oidcRecommendation={
-        service && !isStaticSiteType(service.type) ? "show" : "hide"
+        !service ? "hide" : isStaticSiteType(service.type) ? undefined : "show"
       }
       resourceId={serviceId}
       resourceName={serviceName}
@@ -429,10 +431,11 @@ export interface EnvironmentEditorProps {
    * Render's Managed OIDC recommendation under a card whose rows hold
    * long-lived OpenAI, Anthropic, AWS or Google Cloud credentials (w1/m701),
    * for the providers bex-api enables. "show" draws it (a service that is not
-   * a static site, an environment group); "hide" still reads the providers,
-   * so the cards wait for the same read whatever the editor later shows (a
-   * service whose kind is not known yet, a static site). Left unset (a build
-   * source, which Managed OIDC does not reach) reads nothing.
+   * a static site, an environment group); "hide" still reads the providers
+   * while the service's kind is not known yet, so the cards wait for the
+   * same read whatever the editor later shows. Left unset (a known static
+   * site, which never shows it, or a build source, which Managed OIDC does
+   * not reach) reads nothing.
    */
   oidcRecommendation?: "show" | "hide";
 }
