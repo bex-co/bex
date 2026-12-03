@@ -1,6 +1,6 @@
 # w1 · m755 — Turning on a login requirement checks the admin first and confirms it in Render's words
 
-**Worker:** worker1 **Goal:** an admin who turns on Workspace Settings' 2FA or Google login requirement meets Render's flow. If they do not meet the requirement themselves, Render's precondition dialog opens instead of the confirmation. Otherwise Render's confirmation opens, with its title, description, count heading, reminder line and "Confirm and enforce", and it stays open while the setting is written. bex's list of the API keys and SSH keys that would stop working stays in it. **Status:** todo (t001–t003 and t005–t007 done; t004 walked locally on dev-2, its production step waits for the deploy)
+**Worker:** worker1 **Goal:** an admin who turns on Workspace Settings' 2FA or Google login requirement meets Render's flow. If they do not meet the requirement themselves, Render's precondition dialog opens instead of the confirmation. Otherwise Render's confirmation opens, with its title, description, count heading, reminder line and "Confirm and enforce", and it stays open while the setting is written. bex's list of the API keys and SSH keys that would stop working stays in it. **Status:** blocked (pin must carry `f6922e4382`; t001–t003 and t005–t007 done; t004 walked locally on dev-2, its production step and t008 wait for the deploy)
 
 ## Tasks (in order)
 
@@ -33,7 +33,7 @@ Total: **8 tasks, about 6h10m**.
 
 ## What Render does
 
-Read 2026-11-26 and again 2026-12-03 from Render's public dashboard bundle: the `WorkspaceSettings-*.js` chunk (the Security section) and the `user-*.js` chunk (the queries). Chunk hashes change with every deploy, so find the code by the strings below. The words are also in [render-artifacts/workspace-2fa-reminders.md § Turning it on](../../../docs/render-artifacts/workspace-2fa-reminders.md#turning-it-on).
+Read 2026-11-26 and again 2026-12-03 from Render's public dashboard bundle: the `WorkspaceSettings-*.js` chunk (the Security section) and the `user-*.js` chunk (the queries). Chunk hashes change with every deploy, so find the code by the strings below. The words are also in [render-artifacts/workspace-2fa-reminders.md § Turning it on](../../../../docs/render-artifacts/workspace-2fa-reminders.md#turning-it-on).
 
 - **The admin's own state.** The Security section runs two reads with `fetchPolicy: network-only`, skipped until the user's email is known: `query user { user { ...userFields } }`, whose fragment carries `otpEnabled`, and `query session { session { hasGoogleLogin loginMethods } }`. The members list comes from the team's members' `user.otpEnabled` and `user.hasGoogleId`. The precondition reads the session (`hasGoogleLogin`), not `hasGoogleId`.
 - **The switch.** 2FA: `enforced ? UNENFORCE_2FA : user.otpEnabled ? open the confirmation : open the precondition dialog`. Google: the same with `session.hasGoogleLogin`. A read that has not answered (`null`) opens the precondition dialog.
@@ -57,7 +57,7 @@ Verified 2026-12-03 on main `7801d90b34`.
 - **The list** is `LoginRequirementImpactList` (`login-requirement-impact-list.tsx`), also used by the org Security card (`dashboard/src/features/organizations/components/organization-security-card.tsx`). Inside a fixed-height scrolling region it holds the members (a "Loses access" or "Keeps access" badge, their API keys and SSH keys) and the keys no member created. For 2FA it adds Render's reminder line (`membersNote`). Google adds one line under the region.
 - **The lock-out** is the setters' 409: `WORKSPACE_2FA_ADMIN_NOT_ENROLLED` (`actorEnrolled`) and `WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN` (`actorSignedInWithGoogle`), in `lego/backend/internal/workspaces/service.go:1469-1509`. It is shown only after Require, as `LoginRequirementRefusalAlert` under the switch, in bex's words with a link to set up 2FA or a Sign in with Google button (`login-requirement-refusal-alert.tsx`). Nothing reads the admin's own state before the dialog opens: bex's `User` has `id`, `themeSetting`, `logThemeSetting` and `avatarDownload` (`lego/backend/internal/appearance/graphql.go:41-50`), and there is no `session` query.
 - **A small centred dialog** of Render's shape already exists: `ReminderLimitDialog` in `login-requirement-compliance.tsx`.
-- **ADR018** ([identity-workspaces-account.md](../../../docs/ADR018/identity-workspaces-account.md)) lists the drift in the 2FA row: "the confirmation's title, description and button and the precondition dialog keep w7/m471's words (w1/m755)".
+- **ADR018** ([identity-workspaces-account.md](../../../../docs/ADR018/identity-workspaces-account.md)) lists the drift in the 2FA row: "the confirmation's title, description and button and the precondition dialog keep w7/m471's words (w1/m755)".
 
 ## Safety
 
@@ -65,8 +65,8 @@ Never turn a requirement on in a shared workspace: it can lock real members out.
 
 ## Source + Goal linkage
 
-- **Source:** [w1/158](../done/158.md), found by w1/m647 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: matching Render's order needs a read of the admin's own state from bex-api, on top of the two dialogs in eight locales.
-- **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first)). Workspace login requirements are ADR012 §9a–9d.
+- **Source:** [w1/158](../../done/158.md), found by w1/m647 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: matching Render's order needs a read of the admin's own state from bex-api, on top of the two dialogs in eight locales.
+- **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)). Workspace login requirements are ADR012 §9a–9d.
 - **Expected outcome:** the turn-on flow reads as Render's from the switch to the toast. An admin without 2FA learns that before reading a confirmation they cannot complete, and the rest of the flow already matches Render (w1/m647).
 - **Why now:** w1/m647 left this as the last drift in the 2FA row, and the Google row shares it.
 - **Render parity task included:** the milestone adds GraphQL fields and changes the dashboard. Render has no REST or MCP form of either check (its pinned OpenAPI `owner.twoFactorAuthEnabled` is the user's own state on `type=user` owners only, ADR018). So t005 checks GraphQL and the dashboard.
