@@ -619,6 +619,8 @@ func TestExecuteQueryOnANotReadyDatabaseIsUnavailable(t *testing.T) {
 		phase       appv1alpha1.DatabasePhase
 		provisioned bool
 		recovery    bool
+		condReason  string
+		annotations map[string]string
 		reason      string
 	}{
 		{name: "creating", phase: appv1alpha1.DBPhaseProvisioning, reason: "database is still being created"},
@@ -626,6 +628,16 @@ func TestExecuteQueryOnANotReadyDatabaseIsUnavailable(t *testing.T) {
 		{name: "recovering", recovery: true, reason: "database is still being recovered"},
 		{name: "restarting", phase: appv1alpha1.DBPhaseProvisioning, provisioned: true, reason: "database is restarting"},
 		{name: "upgrading", phase: appv1alpha1.DBPhaseUpgrading, provisioned: true, reason: "database is upgrading"},
+		// w6/m731: a recovery whose restore failed never serves: its SQL
+		// refusal must name the failure, not fall through to a dial 500.
+		{name: "recovery_failed", phase: appv1alpha1.DBPhaseFailed, recovery: true, condReason: appv1alpha1.ReasonRecoveryFailed, reason: "database recovery failed"},
+		// w6/m730 t005: a running database the operator found full that is
+		// down serves unavailable with the storage-full reason; its SQL
+		// refusal must name storage, not a restart that never completes.
+		{name: "storage_full_down", phase: appv1alpha1.DBPhaseProvisioning, provisioned: true, annotations: map[string]string{
+			appv1alpha1.AnnotationStorageFullSince: "2026-12-01T15:10:30Z",
+			appv1alpha1.AnnotationStorageFullGB:    "1",
+		}, reason: "database ran out of storage"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, _ := newService()
@@ -638,6 +650,21 @@ func TestExecuteQueryOnANotReadyDatabaseIsUnavailable(t *testing.T) {
 			db.Status.Phase, db.Status.Provisioned = tc.phase, tc.provisioned
 			if tc.recovery {
 				db.Spec.Recovery = &appv1alpha1.DatabaseRecovery{SourceDatabase: "dpg-source"}
+			}
+			if tc.condReason != "" {
+				db.Status.Conditions = []metav1.Condition{{
+					Type:   appv1alpha1.ConditionReady,
+					Status: metav1.ConditionFalse,
+					Reason: tc.condReason,
+				}}
+			}
+			if tc.annotations != nil {
+				if db.Annotations == nil {
+					db.Annotations = map[string]string{}
+				}
+				for k, v := range tc.annotations {
+					db.Annotations[k] = v
+				}
 			}
 			if err := svc.Client.Update(ctx, &db); err != nil {
 				t.Fatal(err)

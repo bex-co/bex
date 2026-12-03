@@ -590,6 +590,16 @@ func storageFullRecorded(d *appv1alpha1.Database) bool {
 	return false
 }
 
+// storageFullDownStatus is pgView's unhealthy-full predicate, shared with
+// requireQueryable so the SQL refusal names exactly the served state: a
+// running database the operator found full that is down serves unavailable
+// with the storage-full reason (w6/m730 t005), whether its raw status is a
+// restart loop or a failure.
+func storageFullDownStatus(d *appv1alpha1.Database, status string) bool {
+	return !d.Spec.Suspended && storageFullRecorded(d) &&
+		(status == core.DatastoreConfigRestart || status == "unavailable")
+}
+
 // dbStatus maps bex's Database phase onto Render's databaseStatus enum. A
 // restart of a database that has served reads `config_restart`, never
 // `creating` (w4/m137). A recovery that has never served reads
@@ -685,8 +695,7 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 	// A running database the operator found full that is down is unhealthy,
 	// not restarting (w6/m730 t005): CloudNativePG restarts a PostgreSQL that
 	// has no WAL space in a loop.
-	storageFullDown := !d.Spec.Suspended && storageFullRecorded(d) &&
-		(status == core.DatastoreConfigRestart || status == "unavailable")
+	storageFullDown := storageFullDownStatus(d, status)
 	if storageFullDown {
 		status = "unavailable"
 	}
