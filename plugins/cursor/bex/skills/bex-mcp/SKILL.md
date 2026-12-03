@@ -54,7 +54,24 @@ claude mcp add --transport http bex https://api.bex.co/mcp --header "Authorizati
 
 ### Cursor
 
-Cursor's MCP configuration takes a credential rather than starting OAuth discovery. Add this to `~/.cursor/mcp.json`, where `BEX_API_KEY` holds a bex API key, restart Cursor, and verify with `list_services()`:
+Cursor signs in with the public client ID `cursor`, as for Render. bex's Cursor plugin configures the server already; without it, add this to `~/.cursor/mcp.json` (or a project's `.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "bex": {
+      "url": "https://api.bex.co/mcp",
+      "auth": {
+        "CLIENT_ID": "cursor"
+      }
+    }
+  }
+}
+```
+
+Select **Connect** for bex in Cursor's MCP settings, or run `cursor-agent mcp login bex` from the CLI; both open the bex dashboard login in a browser, and no API key is needed. Verify with `list_services()`.
+
+For a headless Cursor, replace `auth` with a bex API key (see `references/bex-access.md`) as the bearer token, where `BEX_API_KEY` holds the key, and restart Cursor:
 
 ```json
 {

@@ -17,7 +17,9 @@ limitations under the License.
 package packgen
 
 import (
+	"encoding/json"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -188,6 +190,56 @@ func TestMCPSkillSignsClaudeCodeInAsClaude(t *testing.T) {
 		if oauth != oauthAdds {
 			t.Errorf("%s has %d OAuth claude mcp add commands, want %d", path, oauth, oauthAdds)
 		}
+	}
+}
+
+// The bex-mcp skill signs Cursor in with Render's public client id `cursor`
+// (w4/m743), with the same server bex's Cursor plugin configures, and keeps
+// the API-key header only as the headless alternative, as
+// render.com/agents/cursor.md does (w4/790).
+func TestMCPSkillSignsCursorInAsCursor(t *testing.T) {
+	_, out, keep, err := Rewrite("render-mcp/SKILL.md", []byte("<!-- shared:render-access -->\n<!-- /shared:render-access -->\n"))
+	if err != nil || !keep {
+		t.Fatalf("Rewrite = %v, %v", keep, err)
+	}
+	_, section, ok := strings.Cut(string(out), "\n### Cursor\n")
+	if !ok {
+		t.Fatalf("the skill has no Cursor section:\n%s", out)
+	}
+	section, _, _ = strings.Cut(section, "\n### ")
+	plugin, err := os.ReadFile("cursor/.mcp.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, headless map[string]any
+	if err := json.Unmarshal(plugin, &want); err != nil {
+		t.Fatal(err)
+	}
+	oauth := 0
+	for _, block := range regexp.MustCompile("(?s)```json\n(.*?)```").FindAllStringSubmatch(section, -1) {
+		var got map[string]any
+		if err := json.Unmarshal([]byte(block[1]), &got); err != nil {
+			t.Fatalf("the Cursor section's JSON does not parse: %v\n%s", err, block[1])
+		}
+		if strings.Contains(block[1], `"headers"`) {
+			headless = got
+			continue
+		}
+		oauth++
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("the Cursor section's OAuth config is %s, want the plugin's .mcp.json:\n%s", block[1], plugin)
+		}
+	}
+	if oauth != 1 {
+		t.Errorf("the Cursor section has %d OAuth configs, want 1:\n%s", oauth, section)
+	}
+	servers, _ := headless["mcpServers"].(map[string]any)
+	server, _ := servers["bex"].(map[string]any)
+	if headers, _ := server["headers"].(map[string]any); headers["Authorization"] != "Bearer ${env:BEX_API_KEY}" {
+		t.Errorf("the Cursor section lost its headless API-key config:\n%s", section)
+	}
+	if !strings.Contains(section, "`cursor-agent mcp login bex`") {
+		t.Errorf("the Cursor section does not say how to sign in from the CLI:\n%s", section)
 	}
 }
 
