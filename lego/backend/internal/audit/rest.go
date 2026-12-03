@@ -278,6 +278,12 @@ func toAuditLogList(events []Event) []auditLogWithCursor {
 // and has no email. A failed or partial email read leaves the missing emails
 // empty and never fails the log: the id still says who acted.
 //
+// A scoped API key without View workspace members (core.KeyWorkspaceMembers),
+// the permission that lists the workspace's people and their emails, reads no
+// email here either — the same rule as a deploy's trigger user or a
+// credential's creator (w1/m756): the log still reads, with ids resolving
+// and emails left empty.
+//
 // A user actor is a person by its method. A token's subject is a person's only
 // when it has a user id and is an identity (the email read found it) or a
 // deleted person's marker (w9/130): a user id alone is not proof, as the
@@ -310,7 +316,9 @@ func (s *Service) resolveActors(ctx context.Context, events []Event) error {
 	})
 	var emails map[string]string
 	if s.Emails != nil && len(identities) > 0 {
-		emails, _ = s.Emails.LookupEmails(ctx, identities)
+		if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceMembers); err == nil && granted {
+			emails, _ = s.Emails.LookupEmails(ctx, identities)
+		}
 	}
 	for i := range events {
 		e := &events[i]
