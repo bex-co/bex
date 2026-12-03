@@ -586,12 +586,17 @@ func TestRollbackComparisonAuthorization(t *testing.T) {
 }
 
 // A rollback keeps the saved instance count when it moved on since the
-// target release: the operator restores the record's count only while the
-// saved count still matches the record's SavedReplicas
-// (TestSelectedReplicaCountAllowsLaterOperationalScale), so the comparison
-// must preview the saved count, not the record's. Here D1 ran on 1 instance,
-// the service was scaled to 4 (D2), and a rollback to D1 keeps 4.
-func TestRollbackComparisonTargetInstancesFollowLaterScale(t *testing.T) {
+// A rollback restores the target release's historical instance count even
+// when the saved count moved on since: the operator stamps the new
+// selection's SavedReplicas with the saved count as it commits
+// (writeRuntimeConfigRecord), so the guard that keeps a moved-on saved count
+// for a live release never fires for it — only an explicit scale stamped on
+// the new selection, or a save moving on after, keeps the saved count
+// (TestSelectedReplicaCountAllowsLaterOperationalScale,
+// TestRollbackSelectionPreservesSavedConfiguration). Here D1 ran on 1
+// instance, the service was scaled to 4 (D2 runs 4), and a rollback to D1
+// runs 1 again, so the comparison must preview that change, not hide it.
+func TestRollbackComparisonTargetInstancesRestoreTheHistoricalCount(t *testing.T) {
 	ctx := context.Background()
 	ds := newFakeStore()
 	d1, _ := ds.CreateDeploy(ctx, "srv-1", "create", "", 1, store.CommitInfo{}, "")
@@ -628,21 +633,24 @@ func TestRollbackComparisonTargetInstancesFollowLaterScale(t *testing.T) {
 	if got.CurrentLiveDeploy == nil || got.CurrentLiveDeploy.Snapshot == nil || got.Deploy.Snapshot == nil {
 		t.Fatalf("live=%v target=%v, want both snapshots", got.CurrentLiveDeploy, got.Deploy.Snapshot)
 	}
-	if n := *got.Deploy.Snapshot.Instances; n != 4 {
-		t.Errorf("target instances = %d, want 4: the rollback keeps the saved count", n)
+	if n := *got.Deploy.Snapshot.Instances; n != 1 {
+		t.Errorf("target instances = %d, want 1: the rollback restores the target's historical count", n)
 	}
 	if n := *got.CurrentLiveDeploy.Snapshot.Instances; n != 4 {
 		t.Errorf("live instances = %d, want 4", n)
 	}
-	if !reflect.DeepEqual(*got.Deploy.Snapshot, *got.CurrentLiveDeploy.Snapshot) {
-		t.Errorf("target compared as %+v against live %+v, want no differences", *got.Deploy.Snapshot, *got.CurrentLiveDeploy.Snapshot)
+	want := *got.CurrentLiveDeploy.Snapshot
+	want.Instances = got.Deploy.Snapshot.Instances
+	if !reflect.DeepEqual(*got.Deploy.Snapshot, want) {
+		t.Errorf("target compared as %+v against live %+v, want only the Instances row to differ", *got.Deploy.Snapshot, *got.CurrentLiveDeploy.Snapshot)
 	}
 }
 
 // The live side shows the count live runs: when live is itself a selected
 // release (a rollback serving) that was explicitly scaled, it runs the
-// saved count, not its record's. A later rollback keeps that count too, so
-// both sides read it and the Instances row stays empty.
+// saved count, not its record's. A later rollback to an older deploy still
+// restores that deploy's historical count (its own selection is stamped
+// fresh), so the Instances row shows the change the rollback will make.
 func TestRollbackComparisonSelectedLiveShowsTheRunningCount(t *testing.T) {
 	ctx := context.Background()
 	ds := newFakeStore()
@@ -684,15 +692,15 @@ func TestRollbackComparisonSelectedLiveShowsTheRunningCount(t *testing.T) {
 	if n := *got.CurrentLiveDeploy.Snapshot.Instances; n != 6 {
 		t.Errorf("live instances = %d, want 6: the scaled selection runs the saved count", n)
 	}
-	if n := *got.Deploy.Snapshot.Instances; n != 6 {
-		t.Errorf("target instances = %d, want 6: the rollback keeps the saved count", n)
+	if n := *got.Deploy.Snapshot.Instances; n != 2 {
+		t.Errorf("target instances = %d, want 2: the rollback restores the target's historical count", n)
 	}
 }
 
 // In-place scaling (apps.Service.Scale) updates spec.replicas without opening
-// a new deploy. When an unselected live deploy was scaled from 2 to 4, both
-// live and the rollback target run 4, so Confirm Rollback must not fabricate
-// a -2/+4 diff.
+// a new deploy. When an unselected live deploy was scaled from 2 to 4, live
+// runs 4 — but a rollback to the older deploy restores its historical 2, so
+// Confirm Rollback must list that 4→2 change, not a no-change row.
 func TestRollbackComparisonUnselectedLiveFollowsInPlaceScale(t *testing.T) {
 	ctx := context.Background()
 	ds := newFakeStore()
@@ -727,18 +735,23 @@ func TestRollbackComparisonUnselectedLiveFollowsInPlaceScale(t *testing.T) {
 	if n := *got.CurrentLiveDeploy.Snapshot.Instances; n != 4 {
 		t.Errorf("live instances = %d, want 4: in-place scale moved live to the saved count", n)
 	}
-	if n := *got.Deploy.Snapshot.Instances; n != 4 {
-		t.Errorf("target instances = %d, want 4: rollback keeps the saved count", n)
+	if n := *got.Deploy.Snapshot.Instances; n != 2 {
+		t.Errorf("target instances = %d, want 2: the rollback restores the target's historical count", n)
 	}
-	if !reflect.DeepEqual(*got.Deploy.Snapshot, *got.CurrentLiveDeploy.Snapshot) {
-		t.Errorf("target compared as %+v against live %+v, want no differences", *got.Deploy.Snapshot, *got.CurrentLiveDeploy.Snapshot)
+	want := *got.CurrentLiveDeploy.Snapshot
+	want.Instances = got.Deploy.Snapshot.Instances
+	if !reflect.DeepEqual(*got.Deploy.Snapshot, want) {
+		t.Errorf("target compared as %+v against live %+v, want only the Instances row to differ", *got.Deploy.Snapshot, *got.CurrentLiveDeploy.Snapshot)
 	}
 }
 
 // previewInstanceCount mirrors the operator's runtime count cell for cell:
 // the record's count runs unless an explicit scale stamped this selected
 // release or the saved count moved on since the record was written (including
-// an in-place Scale on an unselected live deploy).
+// an in-place Scale on an unselected live deploy). A not-yet-written record
+// (freshStamp, the rollback target's future selection) always runs the
+// record's count: the commit stamps SavedReplicas with the saved count, and
+// no current stamp can name its unknown generation.
 func TestPreviewInstanceCountMirrorsTheSelectionGuard(t *testing.T) {
 	app := func(saved int32, scaled string) *appv1alpha1.App {
 		a := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Replicas: saved}}
@@ -766,6 +779,9 @@ func TestPreviewInstanceCountMirrorsTheSelectionGuard(t *testing.T) {
 		{"a scale stamp on another release is ignored", app(4, "3"), record(1, new(int32(4))), previewInstances{selected: true, scaledRelease: 2}, 1},
 		{"a legacy record without saved replicas keeps the record", app(4, ""), record(1, nil), previewInstances{selected: true}, 1},
 		{"a zero record is the one-instance default", app(0, ""), record(0, nil), previewInstances{selected: true}, 1},
+		{"a future selection runs the record despite a stale stamp", app(4, ""), record(1, new(int32(1))), previewInstances{selected: true, freshStamp: true}, 1},
+		{"a future selection ignores a stale scale stamp", app(4, "2"), record(1, new(int32(1))), previewInstances{selected: true, freshStamp: true}, 1},
+		{"a future selection keeps the record while saved matches", app(1, ""), record(1, new(int32(1))), previewInstances{selected: true, freshStamp: true}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := previewInstanceCount(tc.a, tc.spec, tc.preview); got != tc.want {
