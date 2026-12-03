@@ -1,6 +1,6 @@
 # w33 · m571 — A native build's image export takes less than half its 7 minutes
 
-**Worker:** worker33 **Goal:** the time between a native build command's last line and `==> Build successful 🎉` on a 1.4 GB Node image falls from 7m09s–7m42s to under 3m30s. Each build records which part of its export the time went to, so the cut is chosen from measurements, and pulls and cache hits get no worse. **Status:** blocked (t001 done in `9fe2896295`; t002, the measurement, waits for a production pin carrying it)
+**Worker:** worker33 **Goal:** the time between a native build command's last line and `==> Build successful 🎉` on a 1.4 GB Node image falls from 7m09s–7m42s to under 3m30s. Each build records which part of its export the time went to, so the cut is chosen from measurements, and pulls and cache hits get no worse. **Status:** todo (t001 done in `9fe2896295`; unblocked 2026-11-23 on pin `ac882b5f557f`)
 
 ## Tasks (in order)
 
@@ -30,6 +30,10 @@ On production, once the pin carries this milestone's commits, for a rebuild of `
   - the build pod while its Job lives (one hour): `kubectl -n bex-build get pod -l job-name=<job> -o jsonpath='{.items[*].status.initContainerStatuses[?(@.name=="buildkit")].state.terminated.message}'`;
   - the operator's metrics, `bex_build_export_seconds{part}`.
 - **Before (t002):** not yet measured.
+
+## Unblock (2026-11-23)
+
+**Source: verified evidence (loopx w33), no user decision involved. Affects t002.** The release gate cleared: the newest `chore(deploy): pin platform images to <sha>` commit on `origin/main` is `87ea4b0ee5` (`… to ac882b5f557f`, 2026-11-23 11:00 UTC), `git merge-base --is-ancestor 9fe2896295 ac882b5f557f` exits 0, and production's `bex-controller-manager` runs its pinned digest (`sha256:f5d75a7c48d1f58cc2e0d9328a006fd6b315481615b1fa0be35d72978c55a403`) and is already emitting `build export seconds` logs. Next: run t002 (measure the split on a 1 GB+ native Node build, prototype the leading cut, record both splits in this README and the choice in ADR060), then t003–t006.
 
 ## Source + Goal linkage
 
