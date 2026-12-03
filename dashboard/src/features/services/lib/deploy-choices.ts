@@ -141,11 +141,11 @@ export function deployChoices(
 
 /**
  * The preselected choice (Render's `St`): the first with Auto-Deploy on,
- * NO_DEPLOY with it off. Auto-Deploy is off only on a repo-backed service
- * whose owner turned it off: an image-backed service reports it off for want
- * of a branch, never by its owner's choice, so it keeps the first choice, as
- * bex-api's own default does. A build source and a suspended service get
- * NO_DEPLOY.
+ * NO_DEPLOY with it off. Auto-Deploy is off by its owner's choice on a
+ * repo-backed service and on one built from a build source: an image-backed
+ * service reports it off for want of a branch, never by its owner's choice, so
+ * it keeps the first choice, as bex-api's own default does. A build source and
+ * a suspended service get NO_DEPLOY.
  */
 export function defaultDeployChoice(
   target: DeployChoiceTarget,
@@ -158,12 +158,17 @@ export function defaultDeployChoice(
 /**
  * Whether a change to the service deploys it unless its owner picks otherwise
  * (Render's `autoDeploy`): Auto-Deploy on, or an image-backed service, whose
- * off is a default for want of a branch, never its owner's choice.
+ * off is a default for want of a branch, never its owner's choice. A service
+ * built from a build source has no repository of its own either, but its
+ * Auto-Deploy is its owner's choice, which its build source's builds honor
+ * (ADR097), so its off counts (w1/m700's production walk).
  */
 export function deploysOnChange(
-  service: Partial<Pick<ServiceView, "autoDeploy" | "repo">>,
+  service: Partial<Pick<ServiceView, "autoDeploy" | "repo" | "buildSourceId">>,
 ): boolean {
-  return service.autoDeploy === true || !service.repo;
+  return (
+    service.autoDeploy === true || (!service.repo && !service.buildSourceId)
+  );
 }
 
 /**
@@ -183,7 +188,7 @@ export type SaveChoiceTarget =
 export function groupDeploysOnChange(
   services: readonly Pick<
     ServiceView,
-    "id" | "suspended" | "autoDeploy" | "repo"
+    "id" | "suspended" | "autoDeploy" | "repo" | "buildSourceId"
   >[],
   linkedIds: readonly string[],
 ): boolean {

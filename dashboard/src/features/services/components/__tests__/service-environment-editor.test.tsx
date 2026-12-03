@@ -2448,11 +2448,30 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
         "deploy",
       ],
       [
-        "a service built from a build source",
-        { ...IMAGE_SERVICE, imagePath: null, buildSourceId: "bds-1" },
+        "a service built from a build source with Auto-Deploy on",
+        {
+          ...IMAGE_SERVICE,
+          imagePath: null,
+          buildSourceId: "bds-1",
+          autoDeploy: true,
+        },
         "Save and deploy",
         ["Save and deploy", "Save only"],
         "deploy",
+      ],
+      [
+        // It has no repository, but its Auto-Deploy is its owner's choice,
+        // not an image-backed default (w1/m700's production walk).
+        "a service built from a build source with Auto-Deploy off",
+        {
+          ...IMAGE_SERVICE,
+          imagePath: null,
+          buildSourceId: "bds-1",
+          autoDeploy: false,
+        },
+        "Save only",
+        ["Save and deploy", "Save only"],
+        "save_only",
       ],
       [
         // Its deploy rebuilds the site, as Render's BUILD_AND_DEPLOY does.

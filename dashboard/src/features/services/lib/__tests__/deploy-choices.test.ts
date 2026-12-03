@@ -143,6 +143,18 @@ describe("defaultDeployChoice", () => {
       { kind: "service", imagePath: "nginx:1", autoDeploy: null },
       "DEPLOY_ONLY",
     ],
+    // A service built from a build source has no repo, but its Auto-Deploy
+    // is its owner's choice, as on Render (w1/m700's production walk).
+    [
+      "a service built from a build source with auto-deploy on: the first choice",
+      { kind: "service", buildSourceId: "bds-1", repo: "", autoDeploy: true },
+      "DEPLOY_ONLY",
+    ],
+    [
+      "a service built from a build source with auto-deploy off: link only",
+      { kind: "service", buildSourceId: "bds-1", repo: "", autoDeploy: false },
+      "NO_DEPLOY",
+    ],
     [
       "a static site with auto-deploy on: Link and deploy",
       { ...repoWeb, type: "static_site", autoDeploy: true },
@@ -259,12 +271,14 @@ describe("groupDeploysOnChange", () => {
       suspended: boolean;
       autoDeploy: boolean | null;
       repo: string | null;
+      buildSourceId: string | null;
     }>,
   ) => ({
     id,
     suspended: false,
     autoDeploy: true,
     repo: "https://github.com/acme/web",
+    buildSourceId: null,
     ...over,
   });
 
@@ -289,10 +303,17 @@ describe("groupDeploysOnChange", () => {
       service("srv-off", { autoDeploy: false }),
       service("srv-parked", { suspended: true }),
       service("srv-unlinked", {}),
+      // Built from a build source, with its owner's Auto-Deploy off.
+      service("srv-built-off", {
+        repo: "",
+        buildSourceId: "bds-1",
+        autoDeploy: false,
+      }),
     ];
     expect(groupDeploysOnChange(services, ["srv-off", "srv-parked"])).toBe(
       false,
     );
+    expect(groupDeploysOnChange(services, ["srv-built-off"])).toBe(false);
     expect(groupDeploysOnChange(services, [])).toBe(false);
   });
 });

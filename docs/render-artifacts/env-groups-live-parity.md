@@ -139,7 +139,7 @@ bex: GraphQL's link and unlink answer a rebuild refused after the change stood a
 ### Unverified
 
 - What Render's REST link and unlink deploy: `POST`/`DELETE /env-groups/{envGroupId}/services/{serviceId}` take no body and no mode in the public OpenAPI (`render-public-api-1.json`, fetched 2026-12-01), and the docs say nothing. bex applies the dashboard's default there.
-- What `autoDeploy` Render stores for an image-backed service, which decides its dashboard default. bex treats an image-backed service as Auto-Deploy on (its `false` is a default for want of a branch), so it starts on `Link and deploy`.
+- What `autoDeploy` Render stores for an image-backed service, which decides its dashboard default. bex treats an image-backed service as Auto-Deploy on (its `false` is a default for want of a branch), so it starts on `Link and deploy`. A service built from a build source is not treated so: it has no repository either, but its Auto-Deploy is its owner's choice, which its build source's builds honor (ADR097), so with it off the Link control starts on `Link only` (fixed after w1/m700's production walk).
 - A group's "Save, rebuild, and deploy" on an Auto-Deploy-off service rests on the docs' sentence above, not on an observed Render save.
 
 ### What bex does (w4/m740)

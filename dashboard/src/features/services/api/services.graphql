@@ -47,8 +47,10 @@ query Services($ownerId: String) {
     blueprintId
     # An environment group's save button runs "Save, rebuild, and deploy"
     # when a linked service that is not suspended deploys on a change, and
-    # "Save only" otherwise, as Render's does (w1/m700).
+    # "Save only" otherwise, as Render's does (w1/m700). A service built from
+    # a build source has no repo, but its Auto-Deploy off still counts.
     autoDeploy
+    buildSourceId
   }
 }
 

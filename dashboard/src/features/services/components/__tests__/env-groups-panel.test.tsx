@@ -328,9 +328,17 @@ describe("EnvGroupsPanel", () => {
         items: ["Link and deploy", "Link only"],
       },
       {
-        kind: "a service built from a build source",
-        fields: { repo: null, buildSourceId: "bds-1", autoDeploy: null },
+        kind: "a service built from a build source with Auto-Deploy on",
+        fields: { repo: null, buildSourceId: "bds-1", autoDeploy: true },
         face: "Link and deploy",
+        items: ["Link and deploy", "Link only"],
+      },
+      {
+        // No repository, but its Auto-Deploy is its owner's choice, so off
+        // leads with Link only, as Render's `St` (w1/m700's production walk).
+        kind: "a service built from a build source with Auto-Deploy off",
+        fields: { repo: null, buildSourceId: "bds-1", autoDeploy: false },
+        face: "Link only",
         items: ["Link and deploy", "Link only"],
       },
       {
