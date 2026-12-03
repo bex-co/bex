@@ -31,6 +31,29 @@ render.com/docs/sandboxes-creating (read 2026-11-12, 2026-11-14 and 2026-11-26) 
 - **Links by id.** The `ResourceRedirector` maps an `sbx-` id through `resourceTypeBySandboxId` (`sandbox(id) { sandboxGroupId }`) and an `snp-` id through `resourceTypeBySandboxSnapshotId` (`sandboxSnapshot(id) { sandboxGroupId }`) to the group's page.
 - **The flags.** The docs document sandboxes as a public beta ("Render Sandboxes is in public beta."), the dashboard's group create, and custom images (§ Providing a custom image; changelog 2026-11-25, "Use custom base images with Render Sandboxes"), so `sandboxes` and `sandbox_builds` are staged rollouts of documented features and bex builds both pages. Nothing documents an interactive sandbox shell, so `sandbox_shell`'s tab is not built ([dashboard-operations.md](dashboard-operations.md#sandboxes) rows `flagged`).
 
+### Suspend from the dashboard (bundle read 2026-12-02, w3/m749)
+
+Render's bundle `index-cUtRrPdm.js` (read 2026-12-02; the strings below re-read on 2026-12-03 in that day's bundle, `index-MOHDXK0e.js`, unchanged) added two operations to a group's Sandboxes page, `SuspendSandbox` (`mutation SuspendSandbox($id: String!) { suspendSandbox(id: $id) }`) and `SandboxSuspensionPermission` (`sandboxGroup(id) { permissions { suspendSandbox { permissionLevel message } } }`). No feature flag gates them.
+
+- **Who sees it.** The three entry points exist only when `permissionLevel` is `Allowed`; otherwise they are absent, not disabled.
+- **Which sandboxes.** Only a `running` sandbox: a row is selectable, has its menu and offers the drawer's actions only while it runs, and a request filters its sandboxes to the running ones.
+- **Selection bar.** "N sandboxes selected", then **Suspend** (secondary, the Suspend icon) to the left of **Terminate** (critical).
+- **Row menu and drawer.** A menu labelled "Sandbox actions" with **Suspend sandbox** above **Terminate sandbox** (danger), in a trailing `overflow` column of the table and in the drawer's header.
+- **Confirmation.** Title "Suspend 1 sandbox" / "Suspend N sandboxes". Body: "Suspend **<name or id>**? Running commands and shells will disconnect. Each sandbox's state is saved, and its next connection resumes it." (several: "Suspend N sandboxes? …" over a scrolling list of `name (id)` or `id`). Buttons: Cancel, and a primary one worded as the title, loading while it submits; the dialog does not close while it submits.
+- **On confirm.** One `suspendSandbox(id)` per sandbox, each settled on its own. A toast "Suspension requested for N sandboxes." counts the ones accepted. The ones refused stay in the dialog under "N sandboxes couldn't be suspended. <first error>", whose fallback is "Couldn't suspend the sandbox. Try again shortly."; with none refused the dialog closes.
+- **No resume and no stop.** The page has no Resume action (the next connection resumes) and no control that stops a running command.
+
+**What bex does (w3/m749).** The same three entry points, dialog, toast and inline failure, in all eight languages, calling bex-api's `suspendSandbox(id, ownerId)` once per sandbox (`SuspendSandboxesDialog`, `useSuspendSandboxes`). The choices Render's bundle leaves open, and the two places bex differs:
+
+| Question | bex | Basis |
+| --- | --- | --- |
+| Who sees Suspend | A caller whose workspace capability `can_operate` is granted (`useCapabilities().canOperate`: Contributor, Developer, Admin). Anyone else, and anyone while the grant is still being read, sees none of the three entry points. | bex-api's `suspendSandbox` requires `can_operate`; bex has no per-group permission read, so `SandboxSuspensionPermission` has no twin. |
+| The second sentence of the confirmation | "Each sandbox's files are kept and its running commands end; its next connection resumes it." where Render says "Each sandbox's state is saved, and its next connection resumes it." | **A recorded difference.** bex keeps a suspended sandbox's files, not its memory or processes ([ADR018 § What a suspended sandbox keeps](../ADR018/render-operation-omissions.md), awaiting sign-off; `w2/m322`), so Render's sentence would promise more than bex keeps. It returns to Render's wording when the runtime kind ships. |
+| Which rows have a menu | Every sandbox that has not ended: **Suspend sandbox** only while it runs, **Terminate sandbox** always. Render's row has its menu only while the sandbox runs. | bex's selection and drawer already offered Terminate for a sandbox that is suspended or still starting (w1/m658); the row menu follows them. |
+| The selection bar | **Suspend** is disabled when no selected sandbox is running, and takes only the running ones otherwise. | Render's selection holds only running rows, so its button is never offered a row it would skip. |
+| After a suspension | The list is read again at once and then on its 5 s poll, so a row reads Suspending and then Suspended; a selection is cleared; the drawer re-reads its sandbox. | bex polls where Render subscribes (w1/m658). |
+| The row menu's column | A trailing 48 px column in the table and a 32 px slot on a narrow screen's card, kept by the loading frame (`SandboxesListSkeleton`). | The dashboard's skeleton rule. |
+
 ### What bex does (w1/m658)
 
 Each choice the bundle and the docs leave open, with its basis:

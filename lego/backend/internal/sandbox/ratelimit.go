@@ -51,7 +51,8 @@ const (
 	RateClassTerminate RateClass = "terminate"
 	// RateClassExec is "Execute a command": one unit per command, charged at
 	// the single-step exec or at the run connect-token mint, whose token runs
-	// one command once.
+	// one command once. Stopping a command is counted here too (bex's
+	// assignment, w3/m749: Render's table has no stop row).
 	RateClassExec RateClass = "exec"
 	// RateClassFiles is "Upload or download a file or directory", charged at
 	// the file connect-token mint (one token, one transfer).
@@ -113,6 +114,7 @@ var rateClasses = map[string]RateClass{
 	"REST POST /v1/sandboxes/{id}/suspend":                 RateClassTerminate,
 	"REST POST /v1/sandboxes/{id}/exec":                    RateClassExec,
 	"REST POST /v1/sandboxes/{id}/runs/{operation}/token":  RateClassExec,
+	"REST POST /v1/sandboxes/{id}/execs/{execId}/stop":     RateClassExec,
 	"REST POST /v1/sandboxes/{id}/files/{operation}/token": RateClassFiles,
 	"REST POST /v1/sandboxes/{id}/snapshots":               RateClassCapture,
 
@@ -145,6 +147,7 @@ var rateClasses = map[string]RateClass{
 	"GQL Mutation.createSandbox":                 RateClassCreate,
 	"GQL Mutation.suspendSandbox":                RateClassTerminate,
 	"GQL Mutation.terminateSandbox":              RateClassTerminate,
+	"GQL Mutation.stopSandboxExecution":          RateClassExec,
 	"GQL Mutation.createSandboxSnapshot":         RateClassCapture,
 	"GQL Query.sandboxes":                        RateClassRead,
 	"GQL Query.sandbox":                          RateClassRead,
@@ -181,6 +184,7 @@ var rateClasses = map[string]RateClass{
 	"MCP stop_sandbox":                           RateClassTerminate,
 	"MCP suspend_sandbox":                        RateClassTerminate,
 	"MCP sandbox_exec":                           RateClassExec,
+	"MCP stop_sandbox_execution":                 RateClassExec,
 	"MCP create_sandbox_snapshot":                RateClassCapture,
 	"MCP list_sandboxes":                         RateClassRead,
 	"MCP list_sandbox_executions":                RateClassRead,

@@ -1,8 +1,12 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ApolloProvider } from "@apollo/client/react";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { SandboxGroupDetailProvider } from "@/features/sandbox-group-pages/lib/group-detail";
+import { mockCapabilities } from "@/test/mocks/capabilities";
+import { suspendApi } from "./suspend-fixtures";
 
 const toasts = vi.hoisted(() => ({
   success: vi.fn(),
@@ -156,26 +160,51 @@ const EVENTS = [
   },
 ];
 
+// The bex-api the drawer's suspension goes to: the real useSuspendSandboxes
+// runs against it, so a test reads the mutations that left the drawer.
+let api = suspendApi();
+
+function drawer(
+  tab: SandboxDrawerTab,
+  props: Partial<Parameters<typeof SandboxDrawer>[0]> = {},
+) {
+  return (
+    <ApolloProvider client={api.client}>
+      <SandboxGroupDetailProvider value={{ group: GROUP, refetch: vi.fn() }}>
+        <SandboxDrawer
+          sandboxId={SANDBOX.id}
+          tab={tab}
+          onTabChange={vi.fn()}
+          onClose={vi.fn()}
+          onChanged={vi.fn()}
+          {...props}
+        />
+      </SandboxGroupDetailProvider>
+    </ApolloProvider>
+  );
+}
+
 function renderDrawer(tab: SandboxDrawerTab = "events") {
   const onTabChange = vi.fn();
-  const onTerminated = vi.fn();
-  render(
-    <SandboxGroupDetailProvider value={{ group: GROUP, refetch: vi.fn() }}>
-      <SandboxDrawer
-        sandboxId={SANDBOX.id}
-        tab={tab}
-        onTabChange={onTabChange}
-        onClose={vi.fn()}
-        onTerminated={onTerminated}
-      />
-    </SandboxGroupDetailProvider>,
+  const onChanged = vi.fn();
+  render(drawer(tab, { onTabChange, onChanged }));
+  return { onTabChange, onChanged };
+}
+
+/** Opens the drawer's menu and reads its items, in order. */
+async function openMenu() {
+  await userEvent.click(
+    screen.getByRole("button", { name: "Sandbox actions" }),
   );
-  return { onTabChange, onTerminated };
+  return (await screen.findAllByRole("menuitem")).map(
+    (item) => item.textContent,
+  );
 }
 
 describe("SandboxDrawer (w1/m658)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    api = suspendApi();
     state.details = {
       sandbox: SANDBOX,
       loading: false,
@@ -245,7 +274,7 @@ describe("SandboxDrawer (w1/m658)", () => {
   });
 
   it("terminates the sandbox from its menu", async () => {
-    const { onTerminated } = renderDrawer();
+    const { onChanged } = renderDrawer();
     await userEvent.click(
       screen.getByRole("button", { name: "Sandbox actions" }),
     );
@@ -257,7 +286,82 @@ describe("SandboxDrawer (w1/m658)", () => {
       within(dialog).getByRole("button", { name: "Terminate" }),
     );
     expect(state.terminate).toHaveBeenCalledWith([SANDBOX.id]);
-    expect(onTerminated).toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  // Render's drawer (index-cUtRrPdm.js, read 2026-12-02): Suspend sandbox
+  // above Terminate sandbox while the sandbox runs, for a caller who may
+  // suspend (w3/m749).
+  it("offers Suspend sandbox above Terminate sandbox while the sandbox runs", async () => {
+    renderDrawer();
+    expect(await openMenu()).toEqual(["Suspend sandbox", "Terminate sandbox"]);
+  });
+
+  it("offers no Suspend sandbox to a caller bex-api would not let suspend", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "VIEWER", canOperate: false }),
+    );
+    renderDrawer();
+    expect(await openMenu()).toEqual(["Terminate sandbox"]);
+  });
+
+  it.each(["creating", "resuming", "suspending", "suspended"])(
+    "offers no Suspend sandbox for a sandbox that is %s",
+    async (status) => {
+      state.details = { ...state.details, sandbox: { ...SANDBOX, status } };
+      renderDrawer();
+      expect(await openMenu()).toEqual(["Terminate sandbox"]);
+    },
+  );
+
+  it("suspends the sandbox from its menu, then re-reads it and the list", async () => {
+    const { onChanged } = renderDrawer();
+    await openMenu();
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Suspend sandbox" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Suspend 1 sandbox",
+    });
+    // bex keeps a suspended sandbox's files, not its memory or processes.
+    expect(dialog).toHaveTextContent(
+      "Suspend alpha? Running commands and shells will disconnect. Each sandbox's files are kept and its running commands end; its next connection resumes it.",
+    );
+    expect(dialog.textContent).not.toMatch(/state is saved|memory|process/i);
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Suspend 1 sandbox" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(api.sent).toEqual([
+      {
+        name: "SuspendGroupSandbox",
+        variables: { id: SANDBOX.id, ownerId: "tea-a" },
+      },
+    ]);
+    expect(toasts.success).toHaveBeenCalledWith(
+      "Suspension requested for 1 sandbox.",
+    );
+    expect(state.details.refetch).toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it("keeps a suspension that never reached bex-api in the dialog, in its own words", async () => {
+    api.refusals.set(SANDBOX.id, "network");
+    renderDrawer();
+    await openMenu();
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Suspend sandbox" }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Suspend 1 sandbox" }),
+    );
+    // "Failed to fetch" is the browser's English, not a reason to show.
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "1 sandbox couldn't be suspended. Couldn't suspend the sandbox. Try again shortly.",
+    );
+    expect(dialog).toHaveTextContent("Suspend alpha?");
+    expect(toasts.success).not.toHaveBeenCalled();
   });
 
   it("says a sandbox that is gone, or of another group, is not found", () => {
@@ -316,6 +420,7 @@ const LIFECYCLE = (id: string, type: string) => ({
 describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    api = suspendApi();
     state.details = {
       sandbox: SANDBOX,
       loading: false,
@@ -325,20 +430,6 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
     };
     state.snapshots = { snapshots: [], loading: false, error: undefined };
   });
-
-  function drawer(tab: SandboxDrawerTab) {
-    return (
-      <SandboxGroupDetailProvider value={{ group: GROUP, refetch: vi.fn() }}>
-        <SandboxDrawer
-          sandboxId={SANDBOX.id}
-          tab={tab}
-          onTabChange={vi.fn()}
-          onClose={vi.fn()}
-          onTerminated={vi.fn()}
-        />
-      </SandboxGroupDetailProvider>
-    );
-  }
 
   it("holds a new sandbox's two events while they load", () => {
     state.events = { events: [], loading: true, hasMore: false };

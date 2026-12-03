@@ -196,6 +196,7 @@ func TestTheRequestBudgetEndsAStalledGateOnSandboxAndAttachmentRoutes(t *testing
 		{http.MethodPost, "/v1/sandboxes/sbx-1/terminate", ""},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/suspend", ""},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/resume", ""},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/execs/exe-1/stop", ""},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/snapshots", `{"name":"s"}`},
 		{http.MethodPost, "/v1/agent-attachments?ownerId=ws-1&name=a.txt", ""},
 		{http.MethodGet, "/v1/agent-attachments/att-1", ""},

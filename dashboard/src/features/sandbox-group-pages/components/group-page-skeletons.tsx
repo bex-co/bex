@@ -36,14 +36,17 @@ function TablePreview({
   region,
   columns,
   checkbox = false,
+  menu = false,
   twoLine,
   rows = 5,
 }: {
   region: string;
-  /** The ready table's columns after its checkbox column. */
+  /** The ready table's columns between its checkbox and menu columns. */
   columns: number;
   /** A leading select column, as the Sandboxes table has. */
   checkbox?: boolean;
+  /** A trailing column of row menus, as the Sandboxes table has (w3/m749). */
+  menu?: boolean;
   /** The first column shows a name over its id, as Sandboxes and Snapshots do. */
   twoLine: boolean;
   rows?: number;
@@ -64,6 +67,7 @@ function TablePreview({
                   <Skeleton className="h-3.5 w-16" />
                 </TableHead>
               ))}
+              {menu ? <TableHead className="w-12" /> : null}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -97,6 +101,11 @@ function TablePreview({
                     )}
                   </TableCell>
                 ))}
+                {menu ? (
+                  <TableCell>
+                    <Skeleton className="size-8 rounded-md" />
+                  </TableCell>
+                ) : null}
               </TableRow>
             ))}
           </TableBody>
@@ -122,6 +131,9 @@ function TablePreview({
                 </div>
               ) : null}
             </div>
+            {menu ? (
+              <Skeleton className="-mt-1 -mr-1 size-8 shrink-0 rounded-md" />
+            ) : null}
           </div>
         ))}
       </div>
@@ -157,7 +169,9 @@ function ToolbarSkeleton({
 }
 
 export function SandboxesListSkeleton() {
-  return <TablePreview region="sandboxes-table" checkbox columns={6} twoLine />;
+  return (
+    <TablePreview region="sandboxes-table" checkbox menu columns={6} twoLine />
+  );
 }
 
 /** RunSummary's cards and chart, its labels laid out invisibly. */

@@ -506,6 +506,17 @@ func (s *conformSandboxStore) SandboxExecution(_ context.Context, ws, sandboxID,
 	return e, nil
 }
 
+// StopSandboxExecution records an end once, as the PG store does.
+func (s *conformSandboxStore) StopSandboxExecution(_ context.Context, ws, executionID string, at time.Time, exitCode *int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.execs[executionID]; ok && e.WorkspaceID == ws && e.StoppedAt == nil {
+		e.StoppedAt, e.ExitCode = &at, exitCode
+		s.execs[executionID] = e
+	}
+	return nil
+}
+
 func (s *conformSandboxStore) StopOpenSandboxExecutions(context.Context, string, string, time.Time) error {
 	return nil
 }
@@ -993,7 +1004,14 @@ func TestRenderConformanceSandboxes(t *testing.T) {
 		ExecutionID string `json:"executionId"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &runTok)
-	conformDo(t, h, http.MethodPost, "/v1/sandboxes/"+sbx.ID+"/files/upload/token?path=/workspace/a.txt", "", http.StatusCreated)
+	w = conformDo(t, h, http.MethodPost, "/v1/sandboxes/"+sbx.ID+"/files/upload/token?path=/workspace/a.txt", "", http.StatusCreated)
+	var fileTok struct {
+		ExecutionID string `json:"executionId"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &fileTok)
+	if runTok.ExecutionID == "" || fileTok.ExecutionID == "" {
+		t.Fatalf("connect tokens name no execution: run %q, files %q", runTok.ExecutionID, fileTok.ExecutionID)
+	}
 	w = conformDo(t, h, http.MethodGet, "/v1/sandboxes/"+sbx.ID+"/execs?ownerId="+ws, "", http.StatusOK)
 	var execs []struct {
 		Execution struct{ ID string } `json:"execution"`
@@ -1017,6 +1035,33 @@ func TestRenderConformanceSandboxes(t *testing.T) {
 	// Suspend sandbox (202 no body), idempotent when already suspended.
 	conformDo(t, h, http.MethodPost, "/v1/sandboxes/"+sbx.ID+"/suspend?ownerId="+ws, "", http.StatusAccepted)
 	conformDo(t, h, http.MethodPost, "/v1/sandboxes/"+sbx.ID+"/suspend?ownerId="+ws, "", http.StatusAccepted)
+
+	// Stop a command (w3/m749, 204 no body): the suspended sandbox has no
+	// command left to reach, so the open run ends without the gateway, and a
+	// second stop finds it finished. A file transfer is refused (400) with
+	// Render's sentence, an execution the sandbox does not hold is 404, and
+	// so is another sandbox. bex's own codes stay off Render's operations
+	// (renderErrorCodes, w8/411): Render's vocabulary names none for these.
+	stop := func(execution string) string {
+		return "/v1/sandboxes/" + sbx.ID + "/execs/" + execution + "/stop?ownerId=" + ws
+	}
+	for range 2 {
+		if w := conformDo(t, h, http.MethodPost, stop(runTok.ExecutionID), "", http.StatusNoContent); w.Body.Len() != 0 {
+			t.Fatalf("stop-sandbox-execution body = %q, want empty", w.Body.String())
+		}
+	}
+	w = conformDo(t, h, http.MethodGet, "/v1/sandboxes/"+sbx.ID+"/execs/"+runTok.ExecutionID+"?ownerId="+ws, "", http.StatusOK)
+	if !strings.Contains(w.Body.String(), `"stoppedAt"`) {
+		t.Fatalf("the stopped execution reads %s, want it ended", w.Body.String())
+	}
+	if w := conformDo(t, h, http.MethodPost, stop(fileTok.ExecutionID), "", http.StatusBadRequest); strings.Contains(w.Body.String(), `"code"`) ||
+		!strings.Contains(w.Body.String(), `"message":"File-transfer executions cannot be stopped with this endpoint."`) {
+		t.Fatalf("stop of a file transfer = %s, want Render's sentence and no code outside Render's vocabulary", w.Body.String())
+	}
+	if w := conformDo(t, h, http.MethodPost, stop(ids.New(ids.SandboxExecution)), "", http.StatusNotFound); !strings.Contains(w.Body.String(), `"message":"sandbox execution not found"`) {
+		t.Fatalf("stop of an unknown execution = %s", w.Body.String())
+	}
+	conformDo(t, h, http.MethodPost, "/v1/sandboxes/"+ids.New(ids.Sandbox)+"/execs/"+runTok.ExecutionID+"/stop?ownerId="+ws, "", http.StatusNotFound)
 
 	// Terminate sandbox (204).
 	conformDo(t, h, http.MethodPost, "/v1/sandboxes/"+sbx.ID+"/terminate?ownerId="+ws, "", http.StatusNoContent)

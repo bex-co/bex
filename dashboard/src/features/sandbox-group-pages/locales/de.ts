@@ -140,6 +140,65 @@ const de: Record<string, TranslationEntry> = {
     message: "{count} Sandboxes ausgewählt",
     description: "How many rows are selected",
   },
+  "sandboxGroupPages.suspendSelected": {
+    message: "Pausieren",
+    description: "Button: suspend the selected sandboxes that are running",
+  },
+  "sandboxGroupPages.suspendTitle_one": {
+    message: "{count} Sandbox pausieren",
+    description:
+      "Suspend confirmation title, and the label of its confirm button",
+  },
+  "sandboxGroupPages.suspendTitle_other": {
+    message: "{count} Sandboxes pausieren",
+    description:
+      "Suspend confirmation title, and the label of its confirm button",
+  },
+  "sandboxGroupPages.suspendDescriptionNamed": {
+    message:
+      "{name} pausieren? Laufende Befehle und Shells werden getrennt. Die Dateien jeder Sandbox bleiben erhalten, ihre laufenden Befehle enden; die nächste Verbindung setzt sie fort.",
+    description:
+      "Suspend confirmation body for one sandbox; {name} is its name or id, in bold. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendDescription_one": {
+    message:
+      "{count} Sandbox pausieren? Laufende Befehle und Shells werden getrennt. Die Dateien jeder Sandbox bleiben erhalten, ihre laufenden Befehle enden; die nächste Verbindung setzt sie fort.",
+    description:
+      "Suspend confirmation body for several sandboxes, above a list of them. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendDescription_other": {
+    message:
+      "{count} Sandboxes pausieren? Laufende Befehle und Shells werden getrennt. Die Dateien jeder Sandbox bleiben erhalten, ihre laufenden Befehle enden; die nächste Verbindung setzt sie fort.",
+    description:
+      "Suspend confirmation body for several sandboxes, above a list of them. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendRequested_one": {
+    message: "Pausieren für {count} Sandbox angefordert.",
+    description: "Toast: bex-api accepted this many suspensions",
+  },
+  "sandboxGroupPages.suspendRequested_other": {
+    message: "Pausieren für {count} Sandboxes angefordert.",
+    description: "Toast: bex-api accepted this many suspensions",
+  },
+  "sandboxGroupPages.suspendFailed_one": {
+    message: "{count} Sandbox konnte nicht pausiert werden. {reason}",
+    description:
+      "Error in the suspend confirmation, above the sandboxes that stay in it; {reason} is bex-api's refusal or the fallback sentence",
+  },
+  "sandboxGroupPages.suspendFailed_other": {
+    message: "{count} Sandboxes konnten nicht pausiert werden. {reason}",
+    description:
+      "Error in the suspend confirmation, above the sandboxes that stay in it; {reason} is bex-api's refusal or the fallback sentence",
+  },
+  "sandboxGroupPages.suspendErrorFallback": {
+    message:
+      "Die Sandbox konnte nicht pausiert werden. Versuche es gleich noch einmal.",
+    description: "The {reason} of a failed suspension when bex-api gave none",
+  },
+  "sandboxGroupPages.sandboxNameWithId": {
+    message: "{name} ({id})",
+    description: "A sandbox in a list: its name, then its id",
+  },
   "sandboxGroupPages.terminateSelected": {
     message: "Beenden",
     description: "Button: terminate the selected sandboxes",
@@ -184,13 +243,18 @@ const de: Record<string, TranslationEntry> = {
     message: "{count} Sandboxes werden beendet",
     description: "Toast: terminates were accepted",
   },
+  "sandboxGroupPages.suspendSandbox": {
+    message: "Sandbox pausieren",
+    description: "Menu item of a sandbox's row and of its drawer",
+  },
   "sandboxGroupPages.terminateSandbox": {
     message: "Sandbox beenden",
-    description: "Drawer menu item",
+    description: "Menu item of a sandbox's row and of its drawer",
   },
   "sandboxGroupPages.sandboxActions": {
     message: "Sandbox-Aktionen",
-    description: "Accessible name of the drawer's menu",
+    description:
+      "Accessible name of the menu of a sandbox's row and of its drawer",
   },
   "sandboxGroupPages.loadSandboxError": {
     message: "Die Sandbox konnte nicht geladen werden",
@@ -299,6 +363,10 @@ const de: Record<string, TranslationEntry> = {
   "sandboxGroupPages.colSource": {
     message: "Gestartet aus",
     description: "Column: the image or snapshot a sandbox started from",
+  },
+  "sandboxGroupPages.colActions": {
+    message: "Aktionen",
+    description: "Screen-reader name of the column that holds each row's menu",
   },
   "sandboxGroupPages.selectAll": {
     message: "Alle Sandboxes auf dieser Seite auswählen",

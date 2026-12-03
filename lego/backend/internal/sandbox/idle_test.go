@@ -535,6 +535,14 @@ type idleFixture struct {
 	probeExit    int
 	probeAsked   [][]string
 	probeSubject string
+	// The command stop's answer (execution_stop_test.go): its stdout and exit
+	// code, or stopRaw as the gateway's whole event stream; each stop's grace
+	// and execution id, and the subject it ran under.
+	stopOut     string
+	stopExit    int
+	stopRaw     string
+	stopAsked   [][]string
+	stopSubject string
 }
 
 func newIdleFixture(t *testing.T) *idleFixture {
@@ -564,6 +572,20 @@ func newIdleFixture(t *testing.T) *idleFixture {
 			f.mu.Unlock()
 			data, _ := json.Marshal(map[string]string{"stream": "stdout", "data": out})
 			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, "event: output\ndata: %s\n\nevent: exit\ndata: {\"exit_code\":%d}\n\n", data, code)
+			return
+		}
+		if len(claims.Command) > 6 && claims.Command[2] == commandStop {
+			f.stopAsked = append(f.stopAsked, slices.Clone(claims.Command[5:]))
+			f.stopSubject = claims.Subject
+			out, code, raw := f.stopOut, f.stopExit, f.stopRaw
+			f.mu.Unlock()
+			w.Header().Set("Content-Type", "text/event-stream")
+			if raw != "" {
+				_, _ = w.Write([]byte(raw))
+				return
+			}
+			data, _ := json.Marshal(map[string]string{"stream": "stdout", "data": out})
 			_, _ = fmt.Fprintf(w, "event: output\ndata: %s\n\nevent: exit\ndata: {\"exit_code\":%d}\n\n", data, code)
 			return
 		}

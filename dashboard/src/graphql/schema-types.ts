@@ -2824,6 +2824,7 @@ export type Mutation = {
   setWorkspaceRequireGoogleLogin: Maybe<Workspace>;
   setWorkspaceRequireTwoFactor: Maybe<Workspace>;
   steerAgentSession: Maybe<AgentSession>;
+  stopSandboxExecution: Scalars['Boolean']['output'];
   suspendDatabase: Maybe<Database>;
   suspendKeyValue: Maybe<KeyValue>;
   suspendSandbox: Scalars['Boolean']['output'];
@@ -4439,6 +4440,13 @@ export type MutationSteerAgentSessionArgs = {
   secretNames?: InputMaybe<Array<Scalars['String']['input']>>;
   secrets?: InputMaybe<Array<AgentSessionSecretInput>>;
   skills?: InputMaybe<Array<AgentSessionSkillInput>>;
+};
+
+
+export type MutationStopSandboxExecutionArgs = {
+  executionId: Scalars['String']['input'];
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+  sandboxId: Scalars['String']['input'];
 };
 
 

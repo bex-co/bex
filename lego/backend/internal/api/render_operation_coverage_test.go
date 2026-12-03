@@ -65,8 +65,6 @@ var renderOperationOmissions = map[string]string{
 	"retrieve-dedicated-ip":      "ADR018 \u00a7 Render operation omissions \u2014 Dedicated outbound IPs",
 	"retrieve-maintenance":       "ADR018 \u00a7 Render operation omissions \u2014 Maintenance scheduling",
 	"startFlowRun":               "ADR018 \u00a7 Render operation omissions \u2014 Render Workflows",
-	// A gap with an owner, not a non-goal: w3/m749 mounts it and deletes this line.
-	"stop-sandbox-execution":     "ADR018 \u00a7 Render operation omissions \u2014 Render sandbox execution stop (gap, w3/m749)",
 	"streamTaskRunsEvents":       "ADR018 \u00a7 Render operation omissions \u2014 Render Workflows",
 	"trigger-maintenance":        "ADR018 \u00a7 Render operation omissions \u2014 Maintenance scheduling",
 	"update-dedicated-ip":        "ADR018 \u00a7 Render operation omissions \u2014 Dedicated outbound IPs",
@@ -112,11 +110,11 @@ func TestEveryRenderOperationMountedOrDocumented(t *testing.T) {
 	}
 }
 
-// The two operations Render added in round 10 (w3/m746) answer as the
-// omissions they are recorded as. The Workflows signal gets the JSON not_found
-// the other Workflow Flows operations get, whatever its body, and the sandbox
-// execution stop gets the same until w3/m749 mounts it; neither falls through
-// to Go's plain-text 404, which Render's CLI and SDKs cannot read.
+// The Workflows signal Render added in round 10 (w3/m746) answers as the
+// omission it is recorded as: the JSON not_found the other Workflow Flows
+// operations get, whatever its body, never Go's plain-text 404, which Render's
+// CLI and SDKs cannot read. The round's other operation, the sandbox
+// execution stop, is served since w3/m749 (sandbox.StopExecution).
 func TestRound10OmissionsAnswerTheSharedNotFound(t *testing.T) {
 	h, err := newRenderRequestValidator(matrixServer(t).restHandler())
 	if err != nil {
@@ -143,8 +141,5 @@ func TestRound10OmissionsAnswerTheSharedNotFound(t *testing.T) {
 		if status != cancelStatus || got != cancelBody {
 			t.Errorf("deliverFlowRunSignal with body %q = %d %s, want cancelFlowRun's %d %s", body, status, got, cancelStatus, cancelBody)
 		}
-	}
-	if status, got := answer(http.MethodPost, "/v1/sandboxes/sbx-d0hp8fs9c44c73a6f1qg/execs/exc-d0hp8fs9c44c73a6f1qg/stop", ""); status != http.StatusNotFound || got != cancelBody {
-		t.Errorf("stop-sandbox-execution = %d %s, want the shared not_found until w3/m749 serves it", status, got)
 	}
 }

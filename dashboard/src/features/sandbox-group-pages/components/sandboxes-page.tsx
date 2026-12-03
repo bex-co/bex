@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Columns3, Pause, Play } from "lucide-react";
+import {
+  AlertTriangle,
+  CirclePause,
+  Columns3,
+  Pause,
+  Play,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -32,10 +38,12 @@ import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { LocalDateTime } from "@/common/components/local-time";
 import { useDebounce } from "@/common/hooks/use-debounce";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   useCursorPages,
   useGroupSandboxes,
   useRowSelection,
+  useSuspendSandboxes,
   useTerminateSandboxes,
   type SandboxRow,
 } from "@/features/sandbox-group-pages/hooks/use-group-pages";
@@ -55,6 +63,7 @@ import {
 import {
   LoadError,
   PagingControls,
+  SandboxActionsMenu,
   SandboxDuration,
   SandboxStatusBadge,
   SearchBox,
@@ -62,6 +71,10 @@ import {
   TimeRangeSelect,
 } from "./parts";
 import { SandboxDrawer } from "./sandbox-drawer";
+import {
+  SuspendSandboxesDialog,
+  type SuspendTarget,
+} from "./suspend-sandboxes-dialog";
 import type { SandboxDrawerTab } from "@/features/sandbox-group-pages/lib/drawer-tabs";
 import { SandboxesListSkeleton } from "./group-page-skeletons";
 
@@ -87,7 +100,8 @@ export interface SandboxesPageProps {
  * A sandbox group's index, Render's Sandboxes list (w1/m658): search by name,
  * id or status, a time range, Total, Errored and Running over the range above
  * a chart of the runs that ended, live updates that Pause holds still, and
- * Terminate on the selected rows. A row opens the sandbox's drawer.
+ * Suspend and Terminate on the selected rows and in each row's menu (w3/m749).
+ * A row opens the sandbox's drawer.
  */
 export function SandboxesPage({
   openSandboxId,
@@ -102,7 +116,18 @@ export function SandboxesPage({
   const [live, setLive] = useState(true);
   const pages = useCursorPages();
   const [hidden, setHidden] = useState<Set<OptionalColumn>>(new Set());
-  const [confirming, setConfirming] = useState(false);
+  // The terminate confirmation: of one row from its menu, else of the
+  // selection.
+  const [terminateDialog, setTerminateDialog] = useState<{
+    open: boolean;
+    row: string | null;
+  }>({ open: false, row: null });
+  // The suspend confirmation and the sandboxes it names, kept while it closes.
+  const [suspendDialog, setSuspendDialog] = useState<{
+    open: boolean;
+    targets: SuspendTarget[];
+    fromSelection: boolean;
+  }>({ open: false, targets: [], fromSelection: false });
   const query = useDebounce(search);
   const status = statusFromSearch(query, t);
   const list = useGroupSandboxes({
@@ -120,6 +145,12 @@ export function SandboxesPage({
   );
   const selection = useRowSelection(rowIds);
   const { terminate, pending } = useTerminateSandboxes(group.ownerId);
+  const { suspend, pending: suspendPending } = useSuspendSandboxes(
+    group.ownerId,
+  );
+  // bex-api lets a caller with can_operate suspend. The entry points are
+  // absent for anyone else, as on Render, and while the grant is unknown.
+  const { canOperate } = useCapabilities();
   const filtered = search.trim() !== "" || range !== DEFAULT_TIME_RANGE;
 
   // A new question starts again at the first page.
@@ -147,10 +178,20 @@ export function SandboxesPage({
 
   const show = (column: OptionalColumn) => !hidden.has(column);
   const selectedIds = [...selection.selected];
+  // Render takes only the running sandboxes from a selection it suspends.
+  const runningSelected = list.sandboxes.filter(
+    (s) => selection.selected.has(s.id) && s.status === "running",
+  );
+  const terminateIds = terminateDialog.row
+    ? [terminateDialog.row]
+    : selectedIds;
   const runTerminate = async () => {
-    const failed = await terminate(selectedIds);
-    selection.clear();
-    setConfirming(false);
+    const ids = terminateIds;
+    const failed = await terminate(ids);
+    // A row's own Terminate leaves the other rows selected.
+    if (terminateDialog.row) selection.toggle(terminateDialog.row, false);
+    else selection.clear();
+    setTerminateDialog((prev) => ({ ...prev, open: false }));
     void list.refetch();
     if (failed.length > 0) {
       toast.error(
@@ -158,10 +199,16 @@ export function SandboxesPage({
       );
     } else {
       toast.success(
-        t("sandboxGroupPages.terminateStarted", { count: selectedIds.length }),
+        t("sandboxGroupPages.terminateStarted", { count: ids.length }),
       );
     }
   };
+  const askToSuspend = (rows: SandboxRow[], fromSelection: boolean) =>
+    setSuspendDialog({
+      open: true,
+      targets: rows.map((row) => ({ id: row.id, name: row.name })),
+      fromSelection,
+    });
 
   const empty = !list.loading && !list.error && list.sandboxes.length === 0;
   return (
@@ -242,14 +289,32 @@ export function SandboxesPage({
               count: selection.selected.size,
             })}
           </span>
-          <Button
-            size="sm"
-            variant="destructive"
-            onClick={() => setConfirming(true)}
-            disabled={pending}
-          >
-            {t("sandboxGroupPages.terminateSelected")}
-          </Button>
+          {/* One group, so the two buttons wrap together under the count on
+              a narrow screen (Russian's and German's labels are the long
+              ones). */}
+          <div className="ml-auto flex items-center gap-2">
+            {canOperate ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => askToSuspend(runningSelected, true)}
+                disabled={
+                  pending || suspendPending || runningSelected.length === 0
+                }
+              >
+                <CirclePause aria-hidden="true" />
+                {t("sandboxGroupPages.suspendSelected")}
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => setTerminateDialog({ open: true, row: null })}
+              disabled={pending}
+            >
+              {t("sandboxGroupPages.terminateSelected")}
+            </Button>
+          </div>
         </div>
       ) : null}
 
@@ -310,6 +375,9 @@ export function SandboxesPage({
           onToggle={selection.toggle}
           onToggleAll={selection.toggleAll}
           onOpen={(id) => onOpen(id)}
+          canSuspend={canOperate}
+          onSuspend={(row) => askToSuspend([row], false)}
+          onTerminate={(row) => setTerminateDialog({ open: true, row: row.id })}
         />
       )}
       {/* Outside the branches: a page that came back empty can go back. */}
@@ -321,19 +389,37 @@ export function SandboxesPage({
       />
 
       <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
+        open={terminateDialog.open}
+        onOpenChange={(open) =>
+          setTerminateDialog((prev) => ({ ...prev, open }))
+        }
         title={t("sandboxGroupPages.terminateTitle", {
-          count: selectedIds.length,
+          count: terminateIds.length,
         })}
         description={t("sandboxGroupPages.terminateDescription", {
-          count: selectedIds.length,
+          count: terminateIds.length,
         })}
         confirmLabel={t("sandboxGroupPages.terminateConfirm")}
         destructive
         pending={pending}
         closeOnConfirm={false}
         onConfirm={() => void runTerminate()}
+      />
+
+      <SuspendSandboxesDialog
+        open={suspendDialog.open}
+        targets={suspendDialog.targets}
+        suspend={suspend}
+        pending={suspendPending}
+        onOpenChange={(open) => setSuspendDialog((prev) => ({ ...prev, open }))}
+        onTargetsChange={(targets) =>
+          setSuspendDialog((prev) => ({ ...prev, targets }))
+        }
+        onSettled={() => {
+          if (suspendDialog.fromSelection) selection.clear();
+          // The rows then read Suspending, and Suspended on a later poll.
+          void list.refetch();
+        }}
       />
 
       {openSandboxId ? (
@@ -343,7 +429,7 @@ export function SandboxesPage({
           tab={openTab}
           onTabChange={(tab) => onOpen(openSandboxId, tab)}
           onClose={onClose}
-          onTerminated={() => void list.refetch()}
+          onChanged={() => void list.refetch()}
         />
       ) : null}
     </div>
@@ -492,6 +578,9 @@ function SandboxTable({
   onToggle,
   onToggleAll,
   onOpen,
+  canSuspend,
+  onSuspend,
+  onTerminate,
 }: {
   rows: SandboxRow[];
   show: (column: OptionalColumn) => boolean;
@@ -499,6 +588,10 @@ function SandboxTable({
   onToggle: (id: string, on: boolean) => void;
   onToggleAll: (ids: string[]) => void;
   onOpen: (id: string) => void;
+  /** Whether the caller may suspend: a running row's menu then offers it. */
+  canSuspend: boolean;
+  onSuspend: (row: SandboxRow) => void;
+  onTerminate: (row: SandboxRow) => void;
 }) {
   const { t } = useTranslations();
   const selectable = rows.filter((r) => !isEndedSandbox(r.status));
@@ -525,6 +618,11 @@ function SandboxTable({
               {OPTIONAL_COLUMNS.filter(show).map((column) => (
                 <TableHead key={column}>{t(COLUMN_LABEL[column])}</TableHead>
               ))}
+              <TableHead className="w-12">
+                <span className="sr-only">
+                  {t("sandboxGroupPages.colActions")}
+                </span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -582,6 +680,15 @@ function SandboxTable({
                     <SandboxSource row={row} />
                   </TableCell>
                 ) : null}
+                {/* Its clicks stop here: the menu's are not the row's. */}
+                <TableCell onClick={(e) => e.stopPropagation()}>
+                  <SandboxActionsMenu
+                    status={row.status}
+                    canSuspend={canSuspend}
+                    onSuspend={() => onSuspend(row)}
+                    onTerminate={() => onTerminate(row)}
+                  />
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -620,6 +727,16 @@ function SandboxTable({
                 <SandboxDuration sandbox={row} />
               </span>
             </button>
+            {/* The menu's 32 px whether or not the sandbox still has one, so
+                every row's status badge ends at the same edge. */}
+            <div className="-mt-1 -mr-1 size-8 shrink-0">
+              <SandboxActionsMenu
+                status={row.status}
+                canSuspend={canSuspend}
+                onSuspend={() => onSuspend(row)}
+                onTerminate={() => onTerminate(row)}
+              />
+            </div>
           </li>
         ))}
       </ul>

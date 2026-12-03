@@ -189,6 +189,50 @@ describe("local-bex.mjs deploy hooks", () => {
   });
 });
 
+// The stub's sandboxes are what a group's Sandboxes page is walked against
+// offline (w3/m749): a suspension that reads suspending and then suspended, a
+// refusal with bex-api's kind of sentence, and a selection that can hold a
+// sandbox that is not running.
+describe("local-bex.mjs sandbox group pages", () => {
+  const page = () =>
+    graphql("SandboxGroupSandboxesPage", "", {
+      id: "sbg-localdefault",
+      input: { sandboxGroupId: "sbg-localdefault" },
+    });
+  const statusOf = (result, id) =>
+    result.data.sandboxesForGroup.sandboxes.find((s) => s.id === id)?.status;
+
+  it("lists a group's sandboxes in every state the page's actions tell apart", async () => {
+    const result = await page();
+    const statuses = result.data.sandboxesForGroup.sandboxes.map(
+      (s) => s.status,
+    );
+    expect(statuses.filter((s) => s === "running").length).toBeGreaterThan(1);
+    expect(statuses).toEqual(
+      expect.arrayContaining(["suspended", "creating", "terminated"]),
+    );
+    expect(result.data.sandboxGroup.runningSandboxCount).toBe(
+      statuses.filter((s) => s === "running" || s === "creating").length,
+    );
+  });
+
+  it("suspends a running sandbox and refuses the one named for it", async () => {
+    const id = "sbx-localrunning00000001";
+    const accepted = await graphql("SuspendGroupSandbox", "", { id });
+    expect(accepted.data.suspendSandbox).toBe(true);
+    expect(statusOf(await page(), id)).toBe("suspending");
+    const details = await graphql("SandboxDetails", "", { id });
+    expect(details.data.sandbox.status).toBe("suspending");
+
+    const refused = await graphql("SuspendGroupSandbox", "", {
+      id: "sbx-localrefused00000003",
+    });
+    expect(refused.data).toBeUndefined();
+    expect(refused.errors[0].message).toMatch(/cannot be suspended/);
+    expect(statusOf(await page(), "sbx-localrefused00000003")).toBe("running");
+  });
+});
+
 describe("local-bex.mjs Build & Deploy settings", () => {
   it("persists Start Command and Dockerfile Path across a fresh server read", async () => {
     const start = await graphql(

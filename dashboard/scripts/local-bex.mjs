@@ -6,7 +6,9 @@
 //                                 logs (with type/startTime/endTime windowing,
 //                                 w9/m1/t002 parity), a single deploy by id
 //                                 (w9/m1/t001 parity), managed-Postgres databases,
-//                                 managed Key Value stores, and safe empties for
+//                                 managed Key Value stores, a sandbox group's
+//                                 Sandboxes page and drawer with suspend and
+//                                 terminate (w3/m749), and safe empties for
 //                                 the rest)
 //   • GET  /v1/logs/subscribe   — the SSE live-log tail (docs/ADR010-observability.md)
 //   • GET  /sessions/whoami     — Kratos session check, so the auth guard passes
@@ -1574,6 +1576,68 @@ const SANDBOX_GROUPS = [
     updatedAt: "2026-06-25T10:15:00Z",
   },
 ];
+
+// A group's sandboxes (w1/m658 pages; Suspend, w3/m749): two running ones (one
+// named), one suspended, one still starting and one that ended, so the
+// Sandboxes page's selection bar, row menus and drawer have every case. A
+// suspension reads suspending for a few seconds, then suspended, as a real
+// one does; `suspend-refused` in a sandbox's name makes bex-api refuse it.
+const SANDBOX_SUSPEND_MS = 6_000;
+function stubSandbox(id, name, status, minutesAgo) {
+  const createdAt = new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  return {
+    __typename: "Sandbox",
+    id,
+    name,
+    status,
+    createdAt,
+    startedAt: status === "creating" ? null : createdAt,
+    endedAt: status === "terminated" ? new Date().toISOString() : null,
+    errorReason: null,
+    timeoutSeconds: 86400,
+    timeoutAt: null,
+    idleTimeoutSeconds: 900,
+    region: "oregon",
+    image: null,
+    plan: "1c-2g",
+    planSpec: {
+      __typename: "SandboxPlanSpec",
+      name: "1c-2g",
+      cpus: 1,
+      memoryGb: 2,
+    },
+    networkPolicy: {
+      __typename: "SandboxNetworkPolicy",
+      type: "allow-all",
+      rules: null,
+    },
+    sourceSnapshotId: null,
+    sourceBuildId: null,
+    sourceBuild: null,
+    source: null,
+    trigger: "CLI",
+    sandboxGroupId: "sbg-localdefault",
+  };
+}
+const SANDBOXES = [
+  stubSandbox("sbx-localrunning00000001", "build-worker", "running", 42),
+  stubSandbox("sbx-localrunning00000002", null, "running", 18),
+  stubSandbox("sbx-localrefused00000003", "suspend-refused", "running", 7),
+  stubSandbox("sbx-localsuspended000004", "nightly-eval", "suspended", 300),
+  stubSandbox("sbx-localcreating0000005", null, "creating", 0),
+  stubSandbox("sbx-localended0000000006", "old-run", "terminated", 900),
+];
+// A suspension settles on the first read after SANDBOX_SUSPEND_MS.
+function settledSandbox(sandbox) {
+  if (
+    sandbox.status === "suspending" &&
+    Date.now() - sandbox.suspendingSince >= SANDBOX_SUSPEND_MS
+  ) {
+    sandbox.status = "suspended";
+  }
+  const { suspendingSince: _, ...view } = sandbox;
+  return view;
+}
 
 // Workspace audit trail (w4/m10 surface, w6/m14 workspace scoping) — the shape
 // of internal/audit/graphql.go's AuditLog type. Every event is tagged with the
@@ -3377,6 +3441,89 @@ function resolveGraphQL({ operationName, variables = {} }) {
       };
     case "SandboxGroups":
       return { sandboxGroups: byOwner(SANDBOX_GROUPS, variables.ownerId) };
+    case "SandboxGroup":
+      return {
+        sandboxGroup: SANDBOX_GROUPS.find((g) => g.id === variables.id) ?? null,
+      };
+    // A group's Sandboxes page and a sandbox's drawer (w1/m658), enough of
+    // them to walk Suspend and Terminate (w3/m749).
+    case "SandboxesForGroup":
+    case "SandboxGroupSandboxesPage": {
+      const input = variables.input ?? {};
+      const search = (input.search ?? "").toLowerCase();
+      const sandboxes = SANDBOXES.filter(
+        (s) => s.sandboxGroupId === input.sandboxGroupId,
+      )
+        .map(settledSandbox)
+        .filter(
+          (s) =>
+            (!input.statuses?.length || input.statuses.includes(s.status)) &&
+            (!search ||
+              s.id === search ||
+              (s.name ?? "").toLowerCase().includes(search)),
+        );
+      const page = {
+        sandboxesForGroup: {
+          __typename: "SandboxesForGroupPage",
+          cursor: null,
+          hasMore: false,
+          sandboxes,
+        },
+      };
+      if (operationName === "SandboxesForGroup") return page;
+      const active = ["creating", "running", "resuming", "suspending"];
+      return {
+        ...page,
+        sandboxGroupRuns: {
+          __typename: "SandboxGroupRuns",
+          total: 1,
+          errored: 0,
+          succeeded: 1,
+          buckets: [],
+        },
+        sandboxGroup: {
+          __typename: "SandboxGroup",
+          id: variables.id,
+          runningSandboxCount: sandboxes.filter((s) =>
+            active.includes(s.status),
+          ).length,
+        },
+      };
+    }
+    case "SandboxDetails": {
+      const sandbox = SANDBOXES.find((s) => s.id === variables.id);
+      return { sandbox: sandbox ? settledSandbox(sandbox) : null };
+    }
+    case "SandboxEvents":
+      return {
+        sandboxEvents: {
+          __typename: "SandboxEventPage",
+          hasMore: false,
+          events: [],
+        },
+      };
+    case "SuspendGroupSandbox": {
+      const sandbox = SANDBOXES.find((s) => s.id === variables.id);
+      if (!sandbox) throw new Error("sandbox not found");
+      if (sandbox.name === "suspend-refused") {
+        throw new Error(
+          `sandbox ${sandbox.id} cannot be suspended: its workspace is at its sandbox storage limit`,
+        );
+      }
+      if (sandbox.status === "running") {
+        sandbox.status = "suspending";
+        sandbox.suspendingSince = Date.now();
+      }
+      return { suspendSandbox: true };
+    }
+    case "TerminateGroupSandbox": {
+      const sandbox = SANDBOXES.find((s) => s.id === variables.id);
+      if (sandbox) {
+        sandbox.status = "terminated";
+        sandbox.endedAt = new Date().toISOString();
+      }
+      return { terminateSandbox: true };
+    }
     case "SetSandboxGroupEnvironment": {
       const group = SANDBOX_GROUPS.find((g) => g.id === variables.id);
       if (group) group.environmentId = variables.environmentId ?? null;

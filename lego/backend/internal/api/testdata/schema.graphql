@@ -2393,6 +2393,7 @@ type Mutation {
   setWorkspaceRequireGoogleLogin(enabled: Boolean!, workspaceId: String!): Workspace
   setWorkspaceRequireTwoFactor(enabled: Boolean!, workspaceId: String!): Workspace
   steerAgentSession(attachmentIds: [String!], egressAllowlist: [String!], id: String!, idempotencyKey: String, model: String, outputRequired: Boolean, outputSchema: String, prompt: String!, secretNames: [String!], secrets: [AgentSessionSecretInput!], skills: [AgentSessionSkillInput!]): AgentSession
+  stopSandboxExecution(executionId: String!, ownerId: String, sandboxId: String!): Boolean!
   suspendDatabase(confirm: String, id: String!): Database
   suspendKeyValue(confirm: String, id: String!): KeyValue
   suspendSandbox(id: String!, ownerId: String): Boolean!

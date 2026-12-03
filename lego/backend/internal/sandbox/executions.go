@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"time"
@@ -211,13 +212,14 @@ func (s *Service) stopExecutionAt(ctx context.Context, workspace, executionID st
 
 // executionsTarget authorizes a history read exactly as a sandbox read (Get's
 // scope, relation and ownership), without Get's projection: a sandbox the
-// caller cannot Get has no history they can see.
-func (s *Service) executionsTarget(ctx context.Context, sandboxID string) (historyTarget, error) {
+// caller cannot Get has no history they can see. A stop resolves the sandbox
+// the same way under the relation of running a command.
+func (s *Service) executionsTarget(ctx context.Context, sandboxID, relation string) (historyTarget, error) {
 	ctx, err := s.scopeSandbox(ctx, "", sandboxID)
 	if err != nil {
 		return historyTarget{}, err
 	}
-	if err := s.Authorize(ctx, core.RelCanView); err != nil {
+	if err := s.Authorize(ctx, relation); err != nil {
 		return historyTarget{}, err
 	}
 	if !s.enabled() || s.Executions == nil {
@@ -259,7 +261,7 @@ func (s *Service) ListExecutions(ctx context.Context, sandboxID, after string, l
 }
 
 func (s *Service) listExecutionViews(ctx context.Context, sandboxID, after string, limit int) ([]Execution, error) {
-	h, err := s.executionsTarget(ctx, sandboxID)
+	h, err := s.executionsTarget(ctx, sandboxID, core.RelCanView)
 	if err != nil {
 		return nil, err
 	}
@@ -273,15 +275,12 @@ func (s *Service) listExecutionViews(ctx context.Context, sandboxID, after strin
 
 // GetExecution is Render's `GET /sandboxes/{id}/execs/{execId}`.
 func (s *Service) GetExecution(ctx context.Context, sandboxID, executionID string) (Execution, error) {
-	h, err := s.executionsTarget(ctx, sandboxID)
+	h, err := s.executionsTarget(ctx, sandboxID, core.RelCanView)
 	if err != nil {
 		return Execution{}, err
 	}
 	s.closeStaleExecutions(ctx, h)
-	row, err := s.Executions.SandboxExecution(ctx, h.workspace, h.sandboxID, executionID)
-	if errors.Is(err, store.ErrNotFound) {
-		return Execution{}, core.NewNotFoundError("SANDBOX_EXECUTION_NOT_FOUND", "sandbox execution not found", map[string]any{"id": executionID})
-	}
+	row, err := s.executionRecord(ctx, h, executionID)
 	if err != nil {
 		return Execution{}, err
 	}
@@ -290,6 +289,120 @@ func (s *Service) GetExecution(ctx context.Context, sandboxID, executionID strin
 		return Execution{}, err
 	}
 	return views[0], nil
+}
+
+// executionRecord reads one record of the resolved sandbox; an id the sandbox
+// does not hold is the reads' named not-found.
+func (s *Service) executionRecord(ctx context.Context, h historyTarget, executionID string) (store.SandboxExecution, error) {
+	row, err := s.Executions.SandboxExecution(ctx, h.workspace, h.sandboxID, executionID)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.SandboxExecution{}, core.NewNotFoundError("SANDBOX_EXECUTION_NOT_FOUND", "sandbox execution not found", map[string]any{"id": executionID})
+	}
+	return row, err
+}
+
+// CodeSandboxExecutionNotStoppable refuses a stop of an execution the
+// endpoint cannot stop. Render documents the refusal for a file transfer
+// (its OpenAPI of 2026-12-02: "File-transfer executions cannot be stopped
+// with this endpoint") without publishing its code, so the name is bex's.
+const CodeSandboxExecutionNotStoppable = "SANDBOX_EXECUTION_NOT_STOPPABLE"
+
+// CodeSandboxExecutionStopped refuses the start of a command whose execution
+// was stopped before the command began (stoppedBeforeStart).
+const CodeSandboxExecutionStopped = "SANDBOX_EXECUTION_STOPPED"
+
+// StopExecution is Render's `POST /sandboxes/{sandboxId}/execs/{execId}/stop`
+// (w3/m749): "Stop a running command without terminating the sandbox. This
+// operation is idempotent when the command has already finished.
+// File-transfer executions cannot be stopped with this endpoint." It needs
+// what running a command needs, since it decides what runs in the sandbox.
+//
+// An ended record answers nil with nothing changed. An open one is ended
+// through the sandbox's command registry (commandStop) and closes at the end
+// the command logged, with the exit status it reported. A sandbox that is
+// not running has no command to reach, so the record closes with no exit
+// code, and the stop never resumes a suspended sandbox. The same holds for a
+// record the registry does not know: a command that has not started
+// (stoppedBeforeStart then refuses its start) or one that died with its
+// wrapper.
+func (s *Service) StopExecution(ctx context.Context, sandboxID, executionID string) error {
+	h, err := s.executionsTarget(ctx, sandboxID, core.RelCanCreate)
+	if err != nil {
+		return err
+	}
+	row, err := s.executionRecord(ctx, h, executionID)
+	if err != nil {
+		return err
+	}
+	if row.Type != ExecutionTypeRuns {
+		return core.NewBadRequestError(CodeSandboxExecutionNotStoppable,
+			"File-transfer executions cannot be stopped with this endpoint.",
+			map[string]any{"id": row.ID, "type": row.Type})
+	}
+	if row.StoppedAt != nil {
+		return nil
+	}
+	// A command is reached only in a sandbox that runs, or that reads a state
+	// bex cannot tell from running (errored, unknown, not reported yet: the
+	// gateway answers for one that turns out to be gone).
+	status := StatusTerminated
+	if h.live != nil {
+		status = mapOpenSandboxStatus(h.live.Status.State)
+	}
+	if status != StatusRunning && status != StatusErrored {
+		s.stopExecution(ctx, h.workspace, row.ID, nil)
+		return nil
+	}
+	if !idleTracked(*h.live) {
+		// Its commands are not in a registry (agentExecArgv), so there is no
+		// process to find.
+		return core.NewBadRequestError(CodeSandboxExecutionNotStoppable,
+			"Commands in an agent session's sandbox cannot be stopped with this endpoint.",
+			map[string]any{"id": row.ID})
+	}
+	if !s.execEnabled() {
+		return core.ErrSandboxesUnavailable
+	}
+	report, err := s.stopCommand(ctx, h.workspace, *h.live, row.ID)
+	if _, gone := TerminationOf(err); gone {
+		// The sandbox's container ended under the stop, and its commands with it.
+		s.stopExecution(ctx, h.workspace, row.ID, nil)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(report.exited) > 0:
+		// Activity at the command's end, as when the registry is read for the
+		// idle sweeper: the idle window runs from there.
+		s.touchActivityAt(ctx, h.workspace, h.live.ID, s.closeExited(ctx, h.workspace, report.exited[0], s.Now()))
+	case len(report.running) > 0:
+		return unreachable("the command did not end in time")
+	default:
+		s.stopExecution(ctx, h.workspace, row.ID, nil)
+	}
+	return nil
+}
+
+// stoppedBeforeStart refuses the start of a command whose record a stop
+// already closed: a connect token's record exists from its mint, so a stop
+// can arrive before the redeem, or while the redeem waits for a resume, and
+// the command must then never start. A record that cannot be read refuses
+// nothing, as for every history write.
+func (s *Service) stoppedBeforeStart(ctx context.Context, ws, sandboxID, executionID string) error {
+	if s.Executions == nil || executionID == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, executionRecordTimeout)
+	defer cancel()
+	row, err := s.Executions.SandboxExecution(ctx, ws, sandboxID, executionID)
+	if err != nil || row.StoppedAt == nil {
+		return nil
+	}
+	return core.NewConflictError(CodeSandboxExecutionStopped,
+		fmt.Sprintf("sandbox execution %s was stopped before its command started", executionID),
+		map[string]any{"id": executionID})
 }
 
 // executionViews projects records, showing each subject as its Render usr-

@@ -41,6 +41,7 @@ func TestSandboxCallsPassTheRenderGate(t *testing.T) {
 		"POST /v1/sandboxes/{id}/files/{operation}/token",
 		"GET /v1/sandboxes/{id}/execs",
 		"GET /v1/sandboxes/{id}/execs/{execId}",
+		"POST /v1/sandboxes/{id}/execs/{execId}/stop",
 	} {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(299) })
 	}
@@ -65,6 +66,9 @@ func TestSandboxCallsPassTheRenderGate(t *testing.T) {
 		{http.MethodGet, "/v1/sandboxes/" + sbx + "/execs?ownerId=tea-a&cursor=" + ids.New(ids.SandboxExecution), ""},
 		{http.MethodGet, "/v1/sandboxes/" + sbx + "/execs/" + ids.New(ids.SandboxExecution), ""},
 		{http.MethodGet, "/v1/sandboxes/" + sbx + "/execs/" + ids.New(ids.SandboxExecution) + "?ownerId=tea-a", ""},
+		// Render's stop-sandbox-execution (w3/m749) takes no body.
+		{http.MethodPost, "/v1/sandboxes/" + sbx + "/execs/" + ids.New(ids.SandboxExecution) + "/stop", ""},
+		{http.MethodPost, "/v1/sandboxes/" + sbx + "/execs/" + ids.New(ids.SandboxExecution) + "/stop?ownerId=tea-a", ""},
 	} {
 		contentType := ""
 		if c.body != "" {

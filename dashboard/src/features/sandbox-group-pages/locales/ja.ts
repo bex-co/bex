@@ -136,6 +136,45 @@ const ja: Record<string, TranslationEntry> = {
     message: "{count} 個のサンドボックスを選択中",
     description: "How many rows are selected",
   },
+  "sandboxGroupPages.suspendSelected": {
+    message: "一時停止",
+    description: "Button: suspend the selected sandboxes that are running",
+  },
+  "sandboxGroupPages.suspendTitle_other": {
+    message: "{count} 個のサンドボックスを一時停止",
+    description:
+      "Suspend confirmation title, and the label of its confirm button",
+  },
+  "sandboxGroupPages.suspendDescriptionNamed": {
+    message:
+      "{name} を一時停止しますか？実行中のコマンドとシェルは切断されます。各サンドボックスのファイルは保持され、実行中のコマンドは終了します。次回の接続時にサンドボックスが再開されます。",
+    description:
+      "Suspend confirmation body for one sandbox; {name} is its name or id, in bold. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendDescription_other": {
+    message:
+      "{count} 個のサンドボックスを一時停止しますか？実行中のコマンドとシェルは切断されます。各サンドボックスのファイルは保持され、実行中のコマンドは終了します。次回の接続時にサンドボックスが再開されます。",
+    description:
+      "Suspend confirmation body for several sandboxes, above a list of them. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendRequested_other": {
+    message: "{count} 個のサンドボックスの一時停止をリクエストしました。",
+    description: "Toast: bex-api accepted this many suspensions",
+  },
+  "sandboxGroupPages.suspendFailed_other": {
+    message: "{count} 個のサンドボックスを一時停止できませんでした。{reason}",
+    description:
+      "Error in the suspend confirmation, above the sandboxes that stay in it; {reason} is bex-api's refusal or the fallback sentence",
+  },
+  "sandboxGroupPages.suspendErrorFallback": {
+    message:
+      "サンドボックスを一時停止できませんでした。しばらくしてからもう一度お試しください。",
+    description: "The {reason} of a failed suspension when bex-api gave none",
+  },
+  "sandboxGroupPages.sandboxNameWithId": {
+    message: "{name}（{id}）",
+    description: "A sandbox in a list: its name, then its id",
+  },
   "sandboxGroupPages.terminateSelected": {
     message: "終了",
     description: "Button: terminate the selected sandboxes",
@@ -162,13 +201,18 @@ const ja: Record<string, TranslationEntry> = {
     message: "{count} 個のサンドボックスを終了しています",
     description: "Toast: terminates were accepted",
   },
+  "sandboxGroupPages.suspendSandbox": {
+    message: "サンドボックスを一時停止",
+    description: "Menu item of a sandbox's row and of its drawer",
+  },
   "sandboxGroupPages.terminateSandbox": {
     message: "サンドボックスを終了",
-    description: "Drawer menu item",
+    description: "Menu item of a sandbox's row and of its drawer",
   },
   "sandboxGroupPages.sandboxActions": {
     message: "サンドボックスの操作",
-    description: "Accessible name of the drawer's menu",
+    description:
+      "Accessible name of the menu of a sandbox's row and of its drawer",
   },
   "sandboxGroupPages.loadSandboxError": {
     message: "サンドボックスを読み込めませんでした",
@@ -286,6 +330,10 @@ const ja: Record<string, TranslationEntry> = {
   "sandboxGroupPages.colSource": {
     message: "起動元",
     description: "Column: the image or snapshot a sandbox started from",
+  },
+  "sandboxGroupPages.colActions": {
+    message: "操作",
+    description: "Screen-reader name of the column that holds each row's menu",
   },
   "sandboxGroupPages.selectAll": {
     message: "このページのすべてのサンドボックスを選択",

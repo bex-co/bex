@@ -20,7 +20,7 @@ Re-baseline of Render's live public API (`https://api-docs.render.com/openapi/re
 ### 2. Added operation: `POST /v1/sandboxes/{sandboxId}/execs/{execId}/stop` (`stop-sandbox-execution`)
 
 - **Render:** `204`, "Stop a running command without terminating the sandbox. This operation is idempotent when the command has already finished. File-transfer executions cannot be stopped with this endpoint." The public OpenAPI is its only source: Render CLI v2.40.0, SDK v1.12.0 and render.com/docs/sandboxes-executing do not have it (read 2026-12-03).
-- **bex:** a gap with an owner. `w3/m749` serves it on REST, GraphQL and MCP. Until then it is in `renderOperationOmissions` under "Render sandbox execution stop (gap, w3/m749)" and in [ADR018 § Render operation omissions](../ADR018/render-operation-omissions.md), and the call answers the router's 404.
+- **bex:** a gap with an owner at the pin, when the call answered the router's 404 and `renderOperationOmissions` listed it under "Render sandbox execution stop (gap, w3/m749)". **Served since `w3/m749` (2026-12-03)** on REST, GraphQL (`stopSandboxExecution`) and MCP (`stop_sandbox_execution`), with that entry removed: [ADR018 § Render operation omissions](../ADR018/render-operation-omissions.md), [ADR104 D2 § How a command is stopped](../ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension).
 
 ### 3. `POST /v1/sandboxes` (`create-sandbox`): the `idleTimeoutSeconds` description
 

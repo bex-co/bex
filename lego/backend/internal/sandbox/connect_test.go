@@ -97,6 +97,11 @@ type contractExecutor struct {
 }
 
 func (e *contractExecutor) Execute(_ context.Context, _ apps.SSHInstanceTarget, argv []string, _ bool, _ remotecommand.TerminalSizeQueue, _ io.Reader, stdout, stderr io.Writer) (int, error) {
+	if len(argv) > 2 && argv[2] == commandStop {
+		// bex-api's own stop script, not a caller's command: this sandbox's
+		// registry knows no execution, so it reports nothing.
+		return 0, nil
+	}
 	e.calls.Add(1)
 	e.lastArgv.Store(argv)
 	if e.terminated {

@@ -1,14 +1,7 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/common/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/common/components/ui/dropdown-menu";
 import {
   Sheet,
   SheetContent,
@@ -27,10 +20,12 @@ import { LocalDateTime } from "@/common/components/local-time";
 import { formatBytes } from "@/common/lib/format/format-bytes";
 import { regionLabel } from "@/common/lib/region-label";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   useGroupSnapshots,
   useSandboxDetails,
   useSandboxEvents,
+  useSuspendSandboxes,
   useTerminateSandboxes,
   type SandboxEventRow,
   type SandboxRow,
@@ -47,10 +42,15 @@ import {
   DetailRow,
   IdWithCopy,
   LoadError,
+  SandboxActionsMenu,
   SandboxDuration,
   SandboxStatusBadge,
   SnapshotStatusBadge,
 } from "./parts";
+import {
+  SuspendSandboxesDialog,
+  type SuspendTarget,
+} from "./suspend-sandboxes-dialog";
 import {
   EventsFrame,
   SandboxDrawerSkeleton,
@@ -69,22 +69,24 @@ const TAB_LABEL = {
 
 /**
  * Render's sandbox details drawer (w1/m658): the sandbox's name and id, its
- * status, Terminate sandbox in its menu, and the Events, Snapshots and
- * Details tabs. Render's Logs tab waits on the logs API's `sandbox` filter
- * (w1/162), and its Shell tab is behind a flag Render documents nothing of.
+ * status, Suspend sandbox (while it runs, w3/m749) and Terminate sandbox in
+ * its menu, and the Events, Snapshots and Details tabs. Render's Logs tab
+ * waits on the logs API's `sandbox` filter (w1/162), and its Shell tab is
+ * behind a flag Render documents nothing of.
  */
 export function SandboxDrawer({
   sandboxId,
   tab,
   onTabChange,
   onClose,
-  onTerminated,
+  onChanged,
 }: {
   sandboxId: string;
   tab: SandboxDrawerTab;
   onTabChange: (tab: SandboxDrawerTab) => void;
   onClose: () => void;
-  onTerminated: () => void;
+  /** The sandbox was suspended or terminated from here: the list re-reads. */
+  onChanged: () => void;
 }) {
   const { t } = useTranslations();
   const { group } = useSandboxGroupDetail();
@@ -93,7 +95,18 @@ export function SandboxDrawer({
     group.ownerId,
   );
   const { terminate, pending } = useTerminateSandboxes(group.ownerId);
+  const { suspend, pending: suspendPending } = useSuspendSandboxes(
+    group.ownerId,
+  );
+  // bex-api lets a caller with can_operate suspend; the item is absent for
+  // anyone else, as on Render, and while the grant is unknown.
+  const { canOperate } = useCapabilities();
   const [confirming, setConfirming] = useState(false);
+  // The suspend confirmation and the sandbox it names, kept while it closes.
+  const [suspendDialog, setSuspendDialog] = useState<{
+    open: boolean;
+    targets: SuspendTarget[];
+  }>({ open: false, targets: [] });
   const inGroup = sandbox && sandbox.sandboxGroupId === group.id;
 
   const runTerminate = async () => {
@@ -105,7 +118,7 @@ export function SandboxDrawer({
     }
     toast.success(t("sandboxGroupPages.terminateStarted", { count: 1 }));
     void refetch();
-    onTerminated();
+    onChanged();
   };
 
   return (
@@ -145,28 +158,18 @@ export function SandboxDrawer({
                   {sandbox.name ?? sandbox.id}
                 </SheetTitle>
                 <SandboxStatusBadge status={sandbox.status} />
-                {!isEndedSandbox(sandbox.status) ? (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="ml-auto"
-                        aria-label={t("sandboxGroupPages.sandboxActions")}
-                      >
-                        <MoreHorizontal className="size-4" aria-hidden="true" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onSelect={() => setConfirming(true)}
-                      >
-                        {t("sandboxGroupPages.terminateSandbox")}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                ) : null}
+                <SandboxActionsMenu
+                  className="ml-auto"
+                  status={sandbox.status}
+                  canSuspend={canOperate}
+                  onSuspend={() =>
+                    setSuspendDialog({
+                      open: true,
+                      targets: [{ id: sandbox.id, name: sandbox.name }],
+                    })
+                  }
+                  onTerminate={() => setConfirming(true)}
+                />
               </div>
               <SheetDescription asChild>
                 <div>
@@ -217,6 +220,23 @@ export function SandboxDrawer({
           pending={pending}
           closeOnConfirm={false}
           onConfirm={() => void runTerminate()}
+        />
+        <SuspendSandboxesDialog
+          open={suspendDialog.open}
+          targets={suspendDialog.targets}
+          suspend={suspend}
+          pending={suspendPending}
+          onOpenChange={(open) =>
+            setSuspendDialog((prev) => ({ ...prev, open }))
+          }
+          onTargetsChange={(targets) =>
+            setSuspendDialog((prev) => ({ ...prev, targets }))
+          }
+          onSettled={() => {
+            // The drawer then reads Suspending, and the list behind it too.
+            void refetch();
+            onChanged();
+          }}
         />
       </SheetContent>
     </Sheet>

@@ -148,6 +148,105 @@ const ru: Record<string, TranslationEntry> = {
     message: "Выбрано {count} песочницы",
     description: "How many rows are selected",
   },
+  "sandboxGroupPages.suspendSelected": {
+    message: "Приостановить",
+    description: "Button: suspend the selected sandboxes that are running",
+  },
+  "sandboxGroupPages.suspendTitle_one": {
+    message: "Приостановить {count} песочницу",
+    description:
+      "Suspend confirmation title, and the label of its confirm button",
+  },
+  "sandboxGroupPages.suspendTitle_few": {
+    message: "Приостановить {count} песочницы",
+    description:
+      "Suspend confirmation title, and the label of its confirm button",
+  },
+  "sandboxGroupPages.suspendTitle_many": {
+    message: "Приостановить {count} песочниц",
+    description:
+      "Suspend confirmation title, and the label of its confirm button",
+  },
+  "sandboxGroupPages.suspendTitle_other": {
+    message: "Приостановить {count} песочницы",
+    description:
+      "Suspend confirmation title, and the label of its confirm button",
+  },
+  "sandboxGroupPages.suspendDescriptionNamed": {
+    message:
+      "Приостановить {name}? Запущенные команды и оболочки будут отключены. Файлы каждой песочницы сохраняются, а запущенные в ней команды завершаются; следующее подключение возобновит её работу.",
+    description:
+      "Suspend confirmation body for one sandbox; {name} is its name or id, in bold. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendDescription_one": {
+    message:
+      "Приостановить {count} песочницу? Запущенные команды и оболочки будут отключены. Файлы каждой песочницы сохраняются, а запущенные в ней команды завершаются; следующее подключение возобновит её работу.",
+    description:
+      "Suspend confirmation body for several sandboxes, above a list of them. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendDescription_few": {
+    message:
+      "Приостановить {count} песочницы? Запущенные команды и оболочки будут отключены. Файлы каждой песочницы сохраняются, а запущенные в ней команды завершаются; следующее подключение возобновит её работу.",
+    description:
+      "Suspend confirmation body for several sandboxes, above a list of them. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendDescription_many": {
+    message:
+      "Приостановить {count} песочниц? Запущенные команды и оболочки будут отключены. Файлы каждой песочницы сохраняются, а запущенные в ней команды завершаются; следующее подключение возобновит её работу.",
+    description:
+      "Suspend confirmation body for several sandboxes, above a list of them. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendDescription_other": {
+    message:
+      "Приостановить {count} песочницы? Запущенные команды и оболочки будут отключены. Файлы каждой песочницы сохраняются, а запущенные в ней команды завершаются; следующее подключение возобновит её работу.",
+    description:
+      "Suspend confirmation body for several sandboxes, above a list of them. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendRequested_one": {
+    message: "Запрошена приостановка {count} песочницы.",
+    description: "Toast: bex-api accepted this many suspensions",
+  },
+  "sandboxGroupPages.suspendRequested_few": {
+    message: "Запрошена приостановка {count} песочниц.",
+    description: "Toast: bex-api accepted this many suspensions",
+  },
+  "sandboxGroupPages.suspendRequested_many": {
+    message: "Запрошена приостановка {count} песочниц.",
+    description: "Toast: bex-api accepted this many suspensions",
+  },
+  "sandboxGroupPages.suspendRequested_other": {
+    message: "Запрошена приостановка {count} песочницы.",
+    description: "Toast: bex-api accepted this many suspensions",
+  },
+  "sandboxGroupPages.suspendFailed_one": {
+    message: "Не удалось приостановить {count} песочницу. {reason}",
+    description:
+      "Error in the suspend confirmation, above the sandboxes that stay in it; {reason} is bex-api's refusal or the fallback sentence",
+  },
+  "sandboxGroupPages.suspendFailed_few": {
+    message: "Не удалось приостановить {count} песочницы. {reason}",
+    description:
+      "Error in the suspend confirmation, above the sandboxes that stay in it; {reason} is bex-api's refusal or the fallback sentence",
+  },
+  "sandboxGroupPages.suspendFailed_many": {
+    message: "Не удалось приостановить {count} песочниц. {reason}",
+    description:
+      "Error in the suspend confirmation, above the sandboxes that stay in it; {reason} is bex-api's refusal or the fallback sentence",
+  },
+  "sandboxGroupPages.suspendFailed_other": {
+    message: "Не удалось приостановить {count} песочницы. {reason}",
+    description:
+      "Error in the suspend confirmation, above the sandboxes that stay in it; {reason} is bex-api's refusal or the fallback sentence",
+  },
+  "sandboxGroupPages.suspendErrorFallback": {
+    message:
+      "Не удалось приостановить песочницу. Повторите попытку чуть позже.",
+    description: "The {reason} of a failed suspension when bex-api gave none",
+  },
+  "sandboxGroupPages.sandboxNameWithId": {
+    message: "{name} ({id})",
+    description: "A sandbox in a list: its name, then its id",
+  },
   "sandboxGroupPages.terminateSelected": {
     message: "Завершить",
     description: "Button: terminate the selected sandboxes",
@@ -224,13 +323,18 @@ const ru: Record<string, TranslationEntry> = {
     message: "Завершаются {count} песочницы",
     description: "Toast: terminates were accepted",
   },
+  "sandboxGroupPages.suspendSandbox": {
+    message: "Приостановить песочницу",
+    description: "Menu item of a sandbox's row and of its drawer",
+  },
   "sandboxGroupPages.terminateSandbox": {
     message: "Завершить песочницу",
-    description: "Drawer menu item",
+    description: "Menu item of a sandbox's row and of its drawer",
   },
   "sandboxGroupPages.sandboxActions": {
     message: "Действия с песочницей",
-    description: "Accessible name of the drawer's menu",
+    description:
+      "Accessible name of the menu of a sandbox's row and of its drawer",
   },
   "sandboxGroupPages.loadSandboxError": {
     message: "Не удалось загрузить песочницу",
@@ -342,6 +446,10 @@ const ru: Record<string, TranslationEntry> = {
   "sandboxGroupPages.colSource": {
     message: "Источник запуска",
     description: "Column: the image or snapshot a sandbox started from",
+  },
+  "sandboxGroupPages.colActions": {
+    message: "Действия",
+    description: "Screen-reader name of the column that holds each row's menu",
   },
   "sandboxGroupPages.selectAll": {
     message: "Выбрать все песочницы на этой странице",

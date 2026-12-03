@@ -597,10 +597,10 @@ Render's External URL warning in the same editor ("This variable references an E
 | `SandboxSnapshot` | query | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) |
 | `SandboxSnapshots` | query | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) |
 | `SandboxSnapshotsForGroupUpdated` | subscription | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) (bex polls: no GraphQL subscriptions) |
-| `SandboxSuspensionPermission` | query | gap | `w3/m749` (Suspend on a sandbox group's Sandboxes page: the selection bar, a row's menu and the drawer, shown to a member `sandboxGroup.permissions.suspendSandbox` allows; bex's pages only terminate) |
+| `SandboxSuspensionPermission` | query | matched | [sandbox-groups.md § Suspend from the dashboard](sandbox-groups.md#suspend-from-the-dashboard-bundle-read-2026-12-02-w3m749) (w3/m749: bex shows Suspend to a caller with the workspace's `can_operate` grant, the relation its `suspendSandbox` requires, and has no per-group permission read) |
 | `sandboxUpdated` | subscription | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) (bex polls: no GraphQL subscriptions) |
 | `setDefaultSandboxGroup` | mutation | matched | ADR018 § Render operation omissions: Render sandbox groups and snapshots (✅); [ADR104](../ADR104-sandbox-render-parity.md) |
-| `SuspendSandbox` | mutation | gap | `w3/m749` (Suspend on a sandbox group's Sandboxes page: the selection bar, a row's menu and the drawer, shown to a member `sandboxGroup.permissions.suspendSandbox` allows; bex's pages only terminate) |
+| `SuspendSandbox` | mutation | matched | [sandbox-groups.md § Suspend from the dashboard](sandbox-groups.md#suspend-from-the-dashboard-bundle-read-2026-12-02-w3m749) (w3/m749: the selection bar, a row's menu and the drawer; the confirmation's second sentence says what bex keeps, ADR018 § Render operation omissions: Suspend from the dashboard) |
 | `terminateSandbox` | mutation | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) |
 | `updateSandboxGroupName` | mutation | gap | `w1/164` (bex-api's group update takes the concurrency limit alone, so the group's Settings show the name read-only) |
 

@@ -184,6 +184,10 @@ func (s *Service) dialGateway(ctx context.Context, req ExecRequest) (*http.Respo
 	if err != nil {
 		return nil, nil, execTarget{}, err
 	}
+	// A connect token's record a stop already closed never starts (w3/m749).
+	if err := s.stoppedBeforeStart(ctx, ws, canonicalID(raw), req.ExecutionID); err != nil {
+		return nil, nil, execTarget{}, err
+	}
 	release := s.holdActive(ctx, ws, raw)
 	// The ticket binds the SUBSTRATE id, not the caller's: the gateway derives
 	// the pod name as `<id>-0`, and a caller may address the sandbox by its

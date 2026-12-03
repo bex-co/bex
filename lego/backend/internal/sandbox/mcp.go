@@ -98,6 +98,14 @@ type stopSandboxResult struct {
 	Stopped bool `json:"stopped"`
 }
 
+// stopExecutionArgs is the MCP input for stop_sandbox_execution: the sandbox
+// and the execution of it to stop (an exe- id, from list_sandbox_executions).
+type stopExecutionArgs struct {
+	SandboxID   string `json:"sandboxId"`
+	ExecutionID string `json:"executionId"`
+	OwnerID     string `json:"ownerId,omitempty"`
+}
+
 // execSandboxArgs is the MCP input for sandbox_exec: run one command in a
 // sandbox and return its collected output + exit code.
 type execSandboxArgs struct {
@@ -153,6 +161,11 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listExecutionsArgs) (*mcp.CallToolResult, listExecutionsResult, error) {
 			out, err := s.ListExecutions(core.WithWorkspace(ctx, in.OwnerID), in.ID, in.Cursor, core.PageLimitOrDefault(in.Limit))
 			return nil, listExecutionsResult{Executions: out}, err
+		})
+	addTool(s, server, &mcp.Tool{Name: "stop_sandbox_execution", Description: "Stop a running command in a sandbox without terminating the sandbox: its processes get SIGTERM, then SIGKILL after 5 seconds. Takes the sandbox id and the execution id (exe-…, from list_sandbox_executions). Idempotent when the command has already finished. A file transfer cannot be stopped.", Annotations: mcputil.DestructiveAnnotations(true)},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in stopExecutionArgs) (*mcp.CallToolResult, stopSandboxResult, error) {
+			err := s.StopExecution(core.WithWorkspace(ctx, in.OwnerID), in.SandboxID, in.ExecutionID)
+			return nil, stopSandboxResult{Stopped: err == nil}, err
 		})
 	s.registerGroupMCP(server)
 	s.registerCredentialMCP(server)

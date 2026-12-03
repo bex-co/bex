@@ -84,6 +84,8 @@ func TestRequestBudgetExemptsStreamingRoutes(t *testing.T) {
 		{http.MethodPost, "/v1/sandboxes/sbx-1/terminate", false},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/suspend", false},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/resume", false},
+		// A stop takes its grace and no longer (sandbox.stopTimeout).
+		{http.MethodPost, "/v1/sandboxes/sbx-1/execs/exe-1/stop", false},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/snapshots", false},
 		{http.MethodPost, "/v1/sandboxes", false},
 		{http.MethodPost, "/v1/agent-attachments", false},

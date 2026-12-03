@@ -1,8 +1,20 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  MoreHorizontal,
+  Search,
+} from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/common/components/ui/dropdown-menu";
 import { Input } from "@/common/components/ui/input";
 import {
   Select,
@@ -68,6 +80,53 @@ export function SandboxStatusBadge({ status }: { status: string }) {
     <Badge variant={SANDBOX_VARIANT[status] ?? "outline"}>
       {isSandboxStatus(status) ? t(SANDBOX_STATUS_LABEL[status]) : status}
     </Badge>
+  );
+}
+
+/**
+ * Render's "Sandbox actions" menu of a sandbox's row and of its drawer
+ * (w3/m749): Suspend sandbox above Terminate sandbox. A sandbox that has
+ * ended has no menu. Suspend sandbox is there only while the sandbox runs,
+ * and only for a caller bex-api lets suspend (`canSuspend`).
+ */
+export function SandboxActionsMenu({
+  status,
+  canSuspend,
+  onSuspend,
+  onTerminate,
+  className,
+}: {
+  status: string;
+  canSuspend: boolean;
+  onSuspend: () => void;
+  onTerminate: () => void;
+  className?: string;
+}) {
+  const { t } = useTranslations();
+  if (isEndedSandbox(status)) return null;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          className={className}
+          aria-label={t("sandboxGroupPages.sandboxActions")}
+        >
+          <MoreHorizontal className="size-4" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {canSuspend && status === "running" ? (
+          <DropdownMenuItem onSelect={() => onSuspend()}>
+            {t("sandboxGroupPages.suspendSandbox")}
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuItem variant="destructive" onSelect={() => onTerminate()}>
+          {t("sandboxGroupPages.terminateSandbox")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

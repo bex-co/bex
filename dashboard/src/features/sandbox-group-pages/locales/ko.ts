@@ -135,6 +135,44 @@ const ko: Record<string, TranslationEntry> = {
     message: "샌드박스 {count}개 선택됨",
     description: "How many rows are selected",
   },
+  "sandboxGroupPages.suspendSelected": {
+    message: "일시 중지",
+    description: "Button: suspend the selected sandboxes that are running",
+  },
+  "sandboxGroupPages.suspendTitle_other": {
+    message: "샌드박스 {count}개 일시 중지",
+    description:
+      "Suspend confirmation title, and the label of its confirm button",
+  },
+  "sandboxGroupPages.suspendDescriptionNamed": {
+    message:
+      "{name}을(를) 일시 중지하시겠습니까? 실행 중인 명령과 셸의 연결이 끊깁니다. 각 샌드박스의 파일은 유지되고 실행 중인 명령은 종료되며, 다음에 연결하면 샌드박스가 재개됩니다.",
+    description:
+      "Suspend confirmation body for one sandbox; {name} is its name or id, in bold. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendDescription_other": {
+    message:
+      "샌드박스 {count}개를 일시 중지하시겠습니까? 실행 중인 명령과 셸의 연결이 끊깁니다. 각 샌드박스의 파일은 유지되고 실행 중인 명령은 종료되며, 다음에 연결하면 샌드박스가 재개됩니다.",
+    description:
+      "Suspend confirmation body for several sandboxes, above a list of them. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendRequested_other": {
+    message: "샌드박스 {count}개의 일시 중지를 요청했습니다.",
+    description: "Toast: bex-api accepted this many suspensions",
+  },
+  "sandboxGroupPages.suspendFailed_other": {
+    message: "샌드박스 {count}개를 일시 중지하지 못했습니다. {reason}",
+    description:
+      "Error in the suspend confirmation, above the sandboxes that stay in it; {reason} is bex-api's refusal or the fallback sentence",
+  },
+  "sandboxGroupPages.suspendErrorFallback": {
+    message: "샌드박스를 일시 중지하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+    description: "The {reason} of a failed suspension when bex-api gave none",
+  },
+  "sandboxGroupPages.sandboxNameWithId": {
+    message: "{name} ({id})",
+    description: "A sandbox in a list: its name, then its id",
+  },
   "sandboxGroupPages.terminateSelected": {
     message: "종료",
     description: "Button: terminate the selected sandboxes",
@@ -160,13 +198,18 @@ const ko: Record<string, TranslationEntry> = {
     message: "샌드박스 {count}개를 종료하는 중",
     description: "Toast: terminates were accepted",
   },
+  "sandboxGroupPages.suspendSandbox": {
+    message: "샌드박스 일시 중지",
+    description: "Menu item of a sandbox's row and of its drawer",
+  },
   "sandboxGroupPages.terminateSandbox": {
     message: "샌드박스 종료",
-    description: "Drawer menu item",
+    description: "Menu item of a sandbox's row and of its drawer",
   },
   "sandboxGroupPages.sandboxActions": {
     message: "샌드박스 작업",
-    description: "Accessible name of the drawer's menu",
+    description:
+      "Accessible name of the menu of a sandbox's row and of its drawer",
   },
   "sandboxGroupPages.loadSandboxError": {
     message: "샌드박스를 불러올 수 없습니다",
@@ -278,6 +321,10 @@ const ko: Record<string, TranslationEntry> = {
   "sandboxGroupPages.colSource": {
     message: "시작 원본",
     description: "Column: the image or snapshot a sandbox started from",
+  },
+  "sandboxGroupPages.colActions": {
+    message: "작업",
+    description: "Screen-reader name of the column that holds each row's menu",
   },
   "sandboxGroupPages.selectAll": {
     message: "이 페이지의 모든 샌드박스 선택",

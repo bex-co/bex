@@ -148,6 +148,10 @@ mutation TerminateGroupSandbox($id: String!, $ownerId: String) {
   terminateSandbox(id: $id, ownerId: $ownerId)
 }
 
+mutation SuspendGroupSandbox($id: String!, $ownerId: String) {
+  suspendSandbox(id: $id, ownerId: $ownerId)
+}
+
 fragment SandboxSnapshotRowFields on SandboxSnapshot {
   id
   sandboxGroupId

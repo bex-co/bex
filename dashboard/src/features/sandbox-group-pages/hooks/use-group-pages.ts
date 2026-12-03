@@ -10,13 +10,14 @@ import {
   SandboxSnapshotDetailsDocument,
   SandboxSnapshotsForGroupDocument,
   SandboxesForGroupDocument,
+  SuspendGroupSandboxDocument,
   TerminateGroupSandboxDocument,
   type SandboxBuildSourcesQuery,
   type SandboxEventsQuery,
   type SandboxListFieldsFragment,
   type SandboxSnapshotRowFieldsFragment,
 } from "@/graphql/definitions";
-import { isNotFoundError } from "@/common/lib/graphql-error";
+import { isNotFoundError, refusalReason } from "@/common/lib/graphql-error";
 import {
   appendPage,
   joinAppendedPages,
@@ -121,6 +122,23 @@ export function useGroupSandboxes(q: GroupSandboxesQuery) {
   };
 }
 
+/**
+ * Runs one mutation per sandbox, each on its own, and resolves the ones that
+ * failed with their errors, in the order they were asked. A refusal arrives
+ * as a rejection, or beside the data under an error policy that keeps it.
+ */
+async function settleEach(
+  ids: string[],
+  run: (id: string) => Promise<{ error?: unknown }>,
+): Promise<{ id: string; error: unknown }[]> {
+  const results = await Promise.allSettled(ids.map(run));
+  return results.flatMap((result, i) => {
+    const error: unknown =
+      result.status === "rejected" ? result.reason : result.value.error;
+    return error ? [{ id: ids[i], error }] : [];
+  });
+}
+
 /** Terminates sandboxes, each on its own; resolves the ids that failed. */
 export function useTerminateSandboxes(ownerId: string) {
   const [mutate] = useMutation(TerminateGroupSandboxDocument);
@@ -129,15 +147,10 @@ export function useTerminateSandboxes(ownerId: string) {
     async (ids: string[]): Promise<string[]> => {
       setPending(true);
       try {
-        const results = await Promise.allSettled(
-          ids.map((id) => mutate({ variables: { id, ownerId } })),
+        const failures = await settleEach(ids, (id) =>
+          mutate({ variables: { id, ownerId } }),
         );
-        return ids.filter(
-          (_, i) =>
-            results[i].status === "rejected" ||
-            (results[i] as PromiseFulfilledResult<{ error?: unknown }>).value
-              ?.error,
-        );
+        return failures.map((failure) => failure.id);
       } finally {
         setPending(false);
       }
@@ -145,6 +158,44 @@ export function useTerminateSandboxes(ownerId: string) {
     [mutate, ownerId],
   );
   return { terminate, pending };
+}
+
+/** What a round of suspensions came to. */
+export interface SuspendOutcome {
+  /** The ids bex-api did not accept, in the order they were asked. */
+  failed: string[];
+  /**
+   * bex-api's reason for the first of them, or "" when it gave none worth
+   * showing (a transport failure, the redacted internal error).
+   */
+  reason: string;
+}
+
+/**
+ * Suspends sandboxes, each on its own (w3/m749): resolves the ids that
+ * failed and why the first one did, as Render's dialog reports them.
+ */
+export function useSuspendSandboxes(ownerId: string) {
+  const [mutate] = useMutation(SuspendGroupSandboxDocument);
+  const [pending, setPending] = useState(false);
+  const suspend = useCallback(
+    async (ids: string[]): Promise<SuspendOutcome> => {
+      setPending(true);
+      try {
+        const failures = await settleEach(ids, (id) =>
+          mutate({ variables: { id, ownerId } }),
+        );
+        return {
+          failed: failures.map((failure) => failure.id),
+          reason: failures.length > 0 ? refusalReason(failures[0].error) : "",
+        };
+      } finally {
+        setPending(false);
+      }
+    },
+    [mutate, ownerId],
+  );
+  return { suspend, pending };
 }
 
 /**

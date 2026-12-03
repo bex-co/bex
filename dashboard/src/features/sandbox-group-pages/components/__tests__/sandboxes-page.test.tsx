@@ -2,7 +2,11 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ApolloProvider } from "@apollo/client/react";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { SandboxGroupDetailProvider } from "@/features/sandbox-group-pages/lib/group-detail";
+import { mockCapabilities } from "@/test/mocks/capabilities";
+import { suspendApi } from "./suspend-fixtures";
 
 const toasts = vi.hoisted(() => ({
   success: vi.fn(),
@@ -121,19 +125,29 @@ function listState(over: Record<string, unknown> = {}) {
   };
 }
 
+// The bex-api the page's suspensions go to: the real useSuspendSandboxes runs
+// against it, so a test reads the mutations that left the page.
+let api = suspendApi();
+
+function page(props: Partial<Parameters<typeof SandboxesPage>[0]> = {}) {
+  return (
+    <ApolloProvider client={api.client}>
+      <SandboxGroupDetailProvider value={{ group: GROUP, refetch: vi.fn() }}>
+        <SandboxesPage
+          openSandboxId={undefined}
+          openTab="events"
+          onOpen={vi.fn()}
+          onClose={vi.fn()}
+          {...props}
+        />
+      </SandboxGroupDetailProvider>
+    </ApolloProvider>
+  );
+}
+
 function renderPage(props: Partial<Parameters<typeof SandboxesPage>[0]> = {}) {
   const onOpen = vi.fn();
-  render(
-    <SandboxGroupDetailProvider value={{ group: GROUP, refetch: vi.fn() }}>
-      <SandboxesPage
-        openSandboxId={undefined}
-        openTab="events"
-        onOpen={onOpen}
-        onClose={vi.fn()}
-        {...props}
-      />
-    </SandboxGroupDetailProvider>,
-  );
+  render(page({ onOpen, ...props }));
   return { onOpen };
 }
 
@@ -144,6 +158,7 @@ describe("SandboxesPage (w1/m658)", () => {
     state.calls = [];
     state.list = listState();
     state.terminate = vi.fn();
+    api = suspendApi();
     vi.clearAllMocks();
   });
 
@@ -295,6 +310,264 @@ describe("SandboxesPage (w1/m658)", () => {
   });
 });
 
+const ALPHA = "sbx-0000000000000000000a";
+const BRAVO = "sbx-0000000000000000000b";
+const ENDED = "sbx-0000000000000000000c";
+const PAUSED = "sbx-0000000000000000000d";
+
+const SUSPEND_BODY =
+  "Running commands and shells will disconnect. Each sandbox's files are kept and its running commands end; its next connection resumes it.";
+
+const table = () => screen.getAllByRole("table")[0];
+const tableRow = (name: string) =>
+  within(table()).getByRole("button", { name }).closest("tr")!;
+const selectionBar = () => screen.getByText(/ selected$/).parentElement!;
+const barButtons = () =>
+  within(selectionBar())
+    .getAllByRole("button")
+    .map((button) => button.textContent);
+
+async function select(name: string) {
+  await userEvent.click(
+    within(table()).getByRole("checkbox", { name: `Select ${name}` }),
+  );
+}
+
+/** Opens the menu of a sandbox's table row and reads its items, in order. */
+async function openRowMenu(name: string) {
+  await userEvent.click(
+    within(tableRow(name)).getByRole("button", { name: "Sandbox actions" }),
+  );
+  return (await screen.findAllByRole("menuitem")).map(
+    (item) => item.textContent,
+  );
+}
+
+// Render's dashboard bundle (index-cUtRrPdm.js, read 2026-12-02): Suspend
+// beside Terminate on the selection bar and above it in a row's menu, only
+// the running sandboxes of a selection, one suspendSandbox each, and the
+// ones that failed kept in the dialog under the first error.
+describe("Suspend on the Sandboxes page (w3/m749)", () => {
+  beforeEach(() => {
+    state.calls = [];
+    state.list = listState({
+      sandboxes: [
+        row(ALPHA, "running", "alpha"),
+        row(BRAVO, "running"),
+        row(PAUSED, "suspended", "beta"),
+        row(ENDED, "terminated"),
+      ],
+    });
+    state.terminate = vi.fn().mockResolvedValue([]);
+    api = suspendApi();
+    vi.clearAllMocks();
+  });
+
+  it("offers Suspend beside Terminate on the selection bar and above it in a running row's menu", async () => {
+    const { onOpen } = renderPage();
+    await select("alpha");
+    expect(barButtons()).toEqual(["Suspend", "Terminate"]);
+
+    expect(await openRowMenu("alpha")).toEqual([
+      "Suspend sandbox",
+      "Terminate sandbox",
+    ]);
+    await userEvent.keyboard("{Escape}");
+    // A suspended sandbox resumes on its next connection and can still be
+    // terminated; one that has ended has no menu.
+    expect(await openRowMenu("beta")).toEqual(["Terminate sandbox"]);
+    await userEvent.keyboard("{Escape}");
+    expect(
+      within(tableRow(ENDED)).queryByRole("button", {
+        name: "Sandbox actions",
+      }),
+    ).toBeNull();
+    // The table's three menus and the stacked rows' three.
+    expect(
+      screen.getAllByRole("button", { name: "Sandbox actions" }),
+    ).toHaveLength(6);
+    // A menu's clicks are not its row's: the drawer stayed shut.
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("offers no Suspend to a caller bex-api would not let suspend", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "VIEWER", canOperate: false }),
+    );
+    renderPage();
+    await select("alpha");
+    expect(barButtons()).toEqual(["Terminate"]);
+    expect(await openRowMenu("alpha")).toEqual(["Terminate sandbox"]);
+  });
+
+  it("suspends only the running sandboxes of a selection, one suspendSandbox each", async () => {
+    renderPage();
+    await select("alpha");
+    await select("beta");
+    expect(screen.getByText("2 sandboxes selected")).toBeInTheDocument();
+    await userEvent.click(
+      within(selectionBar()).getByRole("button", { name: "Suspend" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Suspend 1 sandbox",
+    });
+    expect(dialog).toHaveTextContent(`Suspend alpha? ${SUSPEND_BODY}`);
+    expect(dialog).not.toHaveTextContent("beta");
+    expect(dialog).not.toHaveTextContent(PAUSED);
+
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Suspend 1 sandbox" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(api.sent).toEqual([
+      {
+        name: "SuspendGroupSandbox",
+        variables: { id: ALPHA, ownerId: "tea-a" },
+      },
+    ]);
+    expect(toasts.success).toHaveBeenCalledWith(
+      "Suspension requested for 1 sandbox.",
+    );
+    // The list re-reads, and the selection the request came from is cleared.
+    expect(state.list.refetch).toHaveBeenCalled();
+    expect(screen.queryByText(/ selected$/)).toBeNull();
+  });
+
+  it("has nothing to suspend in a selection that holds no running sandbox", async () => {
+    renderPage();
+    await select("beta");
+    expect(
+      within(selectionBar()).getByRole("button", { name: "Suspend" }),
+    ).toBeDisabled();
+    expect(
+      within(selectionBar()).getByRole("button", { name: "Terminate" }),
+    ).toBeEnabled();
+  });
+
+  it("keeps a failed suspension in the dialog under bex-api's reason, and counts only the accepted ones", async () => {
+    api.refusals.set(BRAVO, {
+      message: "conflict: sandbox is still starting",
+      code: "CONFLICT",
+    });
+    renderPage();
+    await select("alpha");
+    await select(BRAVO);
+    await userEvent.click(
+      within(selectionBar()).getByRole("button", { name: "Suspend" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Suspend 2 sandboxes",
+    });
+    expect(dialog).toHaveTextContent(`Suspend 2 sandboxes? ${SUSPEND_BODY}`);
+    expect(
+      within(dialog)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([`alpha (${ALPHA})`, BRAVO]);
+
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Suspend 2 sandboxes" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "1 sandbox couldn't be suspended. Sandbox is still starting",
+    );
+    // The accepted one left the dialog; the refused one is what it names now.
+    expect(dialog).toHaveAccessibleName("Suspend 1 sandbox");
+    expect(dialog).toHaveTextContent(`Suspend ${BRAVO}?`);
+    expect(dialog).not.toHaveTextContent("alpha");
+    expect(toasts.success).toHaveBeenCalledTimes(1);
+    expect(toasts.success).toHaveBeenCalledWith(
+      "Suspension requested for 1 sandbox.",
+    );
+    expect(toasts.error).not.toHaveBeenCalled();
+
+    // Trying again sends the one that is left, and closes once it is accepted.
+    api.refusals.clear();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Suspend 1 sandbox" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(api.sent.map((sent) => sent.variables["id"])).toEqual([
+      ALPHA,
+      BRAVO,
+      BRAVO,
+    ]);
+    expect(toasts.success).toHaveBeenCalledTimes(2);
+  });
+
+  // bex keeps a suspended sandbox's files, not its memory or its processes
+  // (ADR018, w2/m322), so Render's "Each sandbox's state is saved" is not
+  // said here, for one sandbox or for several.
+  it("says a suspended sandbox keeps its files, and promises nothing else", async () => {
+    renderPage();
+    const promisesMore = /state is saved|memory|process/i;
+
+    expect(await openRowMenu("alpha")).toContain("Suspend sandbox");
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Suspend sandbox" }),
+    );
+    const one = await screen.findByRole("alertdialog");
+    expect(one).toHaveTextContent("Each sandbox's files are kept");
+    expect(one.textContent).not.toMatch(promisesMore);
+    // Its confirm button is the primary one, not the destructive one.
+    expect(
+      within(one).getByRole("button", { name: "Suspend 1 sandbox" }),
+    ).not.toHaveClass("bg-destructive");
+    await userEvent.click(within(one).getByRole("button", { name: "Cancel" }));
+    expect(api.sent).toEqual([]);
+
+    await select("alpha");
+    await select(BRAVO);
+    await userEvent.click(
+      within(selectionBar()).getByRole("button", { name: "Suspend" }),
+    );
+    const several = await screen.findByRole("alertdialog");
+    expect(several).toHaveTextContent("Each sandbox's files are kept");
+    expect(several.textContent).not.toMatch(promisesMore);
+  });
+
+  it("suspends one sandbox from its row's menu and leaves the selection alone", async () => {
+    const { onOpen } = renderPage();
+    await select(BRAVO);
+    await openRowMenu("alpha");
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Suspend sandbox" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Suspend 1 sandbox",
+    });
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Suspend 1 sandbox" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(api.sent.map((sent) => sent.variables["id"])).toEqual([ALPHA]);
+    expect(state.list.refetch).toHaveBeenCalled();
+    expect(screen.getByText("1 sandbox selected")).toBeInTheDocument();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("terminates one sandbox from its row's menu, through the same confirmation", async () => {
+    renderPage();
+    await select(BRAVO);
+    await openRowMenu("alpha");
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Terminate sandbox" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Terminate 1 sandbox?",
+    });
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Terminate" }),
+    );
+    expect(state.terminate).toHaveBeenCalledWith([ALPHA]);
+    await waitFor(() =>
+      expect(toasts.success).toHaveBeenCalledWith("Terminating 1 sandbox"),
+    );
+    // The row that was selected stays selected.
+    expect(screen.getByText("1 sandbox selected")).toBeInTheDocument();
+  });
+});
+
 /** The summary's boxes as their classes size them: each card's header, label
  *  and value, and the chart's legend line. */
 function summaryShape(root: Element) {
@@ -313,7 +586,9 @@ function summaryShape(root: Element) {
   };
 }
 
-/** The first table row and the first stacked row, as their lines size them. */
+/** The first table row and the first stacked row, as their lines size them,
+ *  and the row menu's column: its head's width and its 32 px box in the table
+ *  row and at the stacked row's end (w3/m749). */
 function rowShape(root: Element) {
   const cells = [...root.querySelector("tbody tr")!.children];
   const stacked = root.querySelector(".md\\:hidden > *")!;
@@ -321,6 +596,11 @@ function rowShape(root: Element) {
     cells: cells.length,
     nameLines: cells[1].children.length,
     stackedLines: stacked.querySelector(".space-y-1")!.children.length,
+    menuHead: root.querySelector("thead tr")!.lastElementChild!.className,
+    menuBoxes: [cells.at(-1)!.firstElementChild, stacked.lastElementChild].map(
+      (box) =>
+        ["size-8", "-mt-1", "-mr-1"].filter((c) => box?.classList.contains(c)),
+    ),
   };
 }
 
@@ -331,6 +611,7 @@ describe("SandboxesPageSkeleton matches the ready page (w1/m658 t009)", () => {
   beforeEach(() => {
     state.calls = [];
     state.list = listState();
+    api = suspendApi();
   });
 
   it("draws the summary's cards and legend and the rows' lines as the page does", () => {
@@ -341,18 +622,17 @@ describe("SandboxesPageSkeleton matches the ready page (w1/m658 t009)", () => {
     };
     pending.unmount();
 
-    const ready = render(
-      <SandboxGroupDetailProvider value={{ group: GROUP, refetch: vi.fn() }}>
-        <SandboxesPage
-          openSandboxId={undefined}
-          openTab="events"
-          onOpen={vi.fn()}
-          onClose={vi.fn()}
-        />
-      </SandboxGroupDetailProvider>,
-    );
+    const ready = render(page());
     expect(summaryShape(ready.container)).toEqual(frame.summary);
     expect(rowShape(ready.container)).toEqual(frame.rows);
-    expect(frame.rows).toEqual({ cells: 7, nameLines: 2, stackedLines: 3 });
+    // The select column, Sandbox, Status, the four optional columns and the
+    // row menu's column.
+    expect(frame.rows).toEqual({
+      cells: 8,
+      nameLines: 2,
+      stackedLines: 3,
+      menuHead: expect.stringContaining("w-12"),
+      menuBoxes: [["size-8"], ["size-8", "-mt-1", "-mr-1"]],
+    });
   });
 });

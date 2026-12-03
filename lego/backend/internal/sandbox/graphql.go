@@ -318,6 +318,22 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				return true, nil
 			},
 		},
+		// Render's stop-sandbox-execution as a bex extension (w3/m749): true
+		// once the command has ended, and when it had already finished.
+		"stopSandboxExecution": &graphql.Field{
+			Type: graphql.NewNonNull(graphql.Boolean),
+			Args: graphql.FieldConfigArgument{
+				"sandboxId":   gqlutil.ReqArg(graphql.String),
+				"executionId": gqlutil.ReqArg(graphql.String),
+				"ownerId":     gqlutil.Arg(graphql.String),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				if err := s.StopExecution(gqlutil.OwnerScoped(p), p.Args["sandboxId"].(string), p.Args["executionId"].(string)); err != nil {
+					return false, err
+				}
+				return true, nil
+			},
+		},
 		"terminateSandbox": &graphql.Field{
 			Type: graphql.NewNonNull(graphql.Boolean),
 			Args: graphql.FieldConfigArgument{

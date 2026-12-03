@@ -145,6 +145,85 @@ const pt: Record<string, TranslationEntry> = {
     message: "{count} sandboxes selecionados",
     description: "How many rows are selected",
   },
+  "sandboxGroupPages.suspendSelected": {
+    message: "Suspender",
+    description: "Button: suspend the selected sandboxes that are running",
+  },
+  "sandboxGroupPages.suspendTitle_one": {
+    message: "Suspender {count} sandbox",
+    description:
+      "Suspend confirmation title, and the label of its confirm button",
+  },
+  "sandboxGroupPages.suspendTitle_many": {
+    message: "Suspender {count} de sandboxes",
+    description:
+      "Suspend confirmation title, and the label of its confirm button",
+  },
+  "sandboxGroupPages.suspendTitle_other": {
+    message: "Suspender {count} sandboxes",
+    description:
+      "Suspend confirmation title, and the label of its confirm button",
+  },
+  "sandboxGroupPages.suspendDescriptionNamed": {
+    message:
+      "Suspender {name}? Os comandos e shells em execução serão desconectados. Os arquivos de cada sandbox são mantidos e seus comandos em execução são encerrados; a próxima conexão o retoma.",
+    description:
+      "Suspend confirmation body for one sandbox; {name} is its name or id, in bold. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendDescription_one": {
+    message:
+      "Suspender {count} sandbox? Os comandos e shells em execução serão desconectados. Os arquivos de cada sandbox são mantidos e seus comandos em execução são encerrados; a próxima conexão o retoma.",
+    description:
+      "Suspend confirmation body for several sandboxes, above a list of them. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendDescription_many": {
+    message:
+      "Suspender {count} de sandboxes? Os comandos e shells em execução serão desconectados. Os arquivos de cada sandbox são mantidos e seus comandos em execução são encerrados; a próxima conexão o retoma.",
+    description:
+      "Suspend confirmation body for several sandboxes, above a list of them. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendDescription_other": {
+    message:
+      "Suspender {count} sandboxes? Os comandos e shells em execução serão desconectados. Os arquivos de cada sandbox são mantidos e seus comandos em execução são encerrados; a próxima conexão o retoma.",
+    description:
+      "Suspend confirmation body for several sandboxes, above a list of them. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendRequested_one": {
+    message: "Suspensão solicitada para {count} sandbox.",
+    description: "Toast: bex-api accepted this many suspensions",
+  },
+  "sandboxGroupPages.suspendRequested_many": {
+    message: "Suspensão solicitada para {count} de sandboxes.",
+    description: "Toast: bex-api accepted this many suspensions",
+  },
+  "sandboxGroupPages.suspendRequested_other": {
+    message: "Suspensão solicitada para {count} sandboxes.",
+    description: "Toast: bex-api accepted this many suspensions",
+  },
+  "sandboxGroupPages.suspendFailed_one": {
+    message: "Não foi possível suspender {count} sandbox. {reason}",
+    description:
+      "Error in the suspend confirmation, above the sandboxes that stay in it; {reason} is bex-api's refusal or the fallback sentence",
+  },
+  "sandboxGroupPages.suspendFailed_many": {
+    message: "Não foi possível suspender {count} de sandboxes. {reason}",
+    description:
+      "Error in the suspend confirmation, above the sandboxes that stay in it; {reason} is bex-api's refusal or the fallback sentence",
+  },
+  "sandboxGroupPages.suspendFailed_other": {
+    message: "Não foi possível suspender {count} sandboxes. {reason}",
+    description:
+      "Error in the suspend confirmation, above the sandboxes that stay in it; {reason} is bex-api's refusal or the fallback sentence",
+  },
+  "sandboxGroupPages.suspendErrorFallback": {
+    message:
+      "Não foi possível suspender o sandbox. Tente novamente em instantes.",
+    description: "The {reason} of a failed suspension when bex-api gave none",
+  },
+  "sandboxGroupPages.sandboxNameWithId": {
+    message: "{name} ({id})",
+    description: "A sandbox in a list: its name, then its id",
+  },
   "sandboxGroupPages.terminateSelected": {
     message: "Encerrar",
     description: "Button: terminate the selected sandboxes",
@@ -204,13 +283,18 @@ const pt: Record<string, TranslationEntry> = {
     message: "Encerrando {count} sandboxes",
     description: "Toast: terminates were accepted",
   },
+  "sandboxGroupPages.suspendSandbox": {
+    message: "Suspender sandbox",
+    description: "Menu item of a sandbox's row and of its drawer",
+  },
   "sandboxGroupPages.terminateSandbox": {
     message: "Encerrar sandbox",
-    description: "Drawer menu item",
+    description: "Menu item of a sandbox's row and of its drawer",
   },
   "sandboxGroupPages.sandboxActions": {
     message: "Ações do sandbox",
-    description: "Accessible name of the drawer's menu",
+    description:
+      "Accessible name of the menu of a sandbox's row and of its drawer",
   },
   "sandboxGroupPages.loadSandboxError": {
     message: "Não foi possível carregar o sandbox",
@@ -319,6 +403,10 @@ const pt: Record<string, TranslationEntry> = {
   "sandboxGroupPages.colSource": {
     message: "Iniciado a partir de",
     description: "Column: the image or snapshot a sandbox started from",
+  },
+  "sandboxGroupPages.colActions": {
+    message: "Ações",
+    description: "Screen-reader name of the column that holds each row's menu",
   },
   "sandboxGroupPages.selectAll": {
     message: "Selecionar todos os sandboxes desta página",

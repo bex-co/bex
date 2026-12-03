@@ -135,6 +135,44 @@ const zh: Record<string, TranslationEntry> = {
     message: "已选择 {count} 个沙箱",
     description: "How many rows are selected",
   },
+  "sandboxGroupPages.suspendSelected": {
+    message: "暂停",
+    description: "Button: suspend the selected sandboxes that are running",
+  },
+  "sandboxGroupPages.suspendTitle_other": {
+    message: "暂停 {count} 个沙箱",
+    description:
+      "Suspend confirmation title, and the label of its confirm button",
+  },
+  "sandboxGroupPages.suspendDescriptionNamed": {
+    message:
+      "暂停 {name}？正在运行的命令和 shell 将断开连接。每个沙箱的文件都会保留，正在运行的命令会结束；下次连接时沙箱会恢复运行。",
+    description:
+      "Suspend confirmation body for one sandbox; {name} is its name or id, in bold. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendDescription_other": {
+    message:
+      "暂停 {count} 个沙箱？正在运行的命令和 shell 将断开连接。每个沙箱的文件都会保留，正在运行的命令会结束；下次连接时沙箱会恢复运行。",
+    description:
+      "Suspend confirmation body for several sandboxes, above a list of them. bex keeps a suspended sandbox's files only, so never say its state, memory or processes are kept",
+  },
+  "sandboxGroupPages.suspendRequested_other": {
+    message: "已请求暂停 {count} 个沙箱。",
+    description: "Toast: bex-api accepted this many suspensions",
+  },
+  "sandboxGroupPages.suspendFailed_other": {
+    message: "{count} 个沙箱无法暂停。{reason}",
+    description:
+      "Error in the suspend confirmation, above the sandboxes that stay in it; {reason} is bex-api's refusal or the fallback sentence",
+  },
+  "sandboxGroupPages.suspendErrorFallback": {
+    message: "无法暂停该沙箱，请稍后重试。",
+    description: "The {reason} of a failed suspension when bex-api gave none",
+  },
+  "sandboxGroupPages.sandboxNameWithId": {
+    message: "{name}（{id}）",
+    description: "A sandbox in a list: its name, then its id",
+  },
   "sandboxGroupPages.terminateSelected": {
     message: "终止",
     description: "Button: terminate the selected sandboxes",
@@ -159,13 +197,18 @@ const zh: Record<string, TranslationEntry> = {
     message: "正在终止 {count} 个沙箱",
     description: "Toast: terminates were accepted",
   },
+  "sandboxGroupPages.suspendSandbox": {
+    message: "暂停沙箱",
+    description: "Menu item of a sandbox's row and of its drawer",
+  },
   "sandboxGroupPages.terminateSandbox": {
     message: "终止沙箱",
-    description: "Drawer menu item",
+    description: "Menu item of a sandbox's row and of its drawer",
   },
   "sandboxGroupPages.sandboxActions": {
     message: "沙箱操作",
-    description: "Accessible name of the drawer's menu",
+    description:
+      "Accessible name of the menu of a sandbox's row and of its drawer",
   },
   "sandboxGroupPages.loadSandboxError": {
     message: "无法加载该沙箱",
@@ -276,6 +319,10 @@ const zh: Record<string, TranslationEntry> = {
   "sandboxGroupPages.colSource": {
     message: "启动来源",
     description: "Column: the image or snapshot a sandbox started from",
+  },
+  "sandboxGroupPages.colActions": {
+    message: "操作",
+    description: "Screen-reader name of the column that holds each row's menu",
   },
   "sandboxGroupPages.selectAll": {
     message: "选择此页上的所有沙箱",

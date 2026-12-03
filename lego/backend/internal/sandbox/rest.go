@@ -160,6 +160,13 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		}
 		core.WriteJSON(w, http.StatusOK, out)
 	})
+	// Render's stop-sandbox-execution (w3/m749): 204 with no body once the
+	// command has ended, and when it had already finished.
+	s.handle(mux, "POST /v1/sandboxes/{id}/execs/{execId}/stop", func(w http.ResponseWriter, r *http.Request) {
+		s.lifecycleREST(w, r, http.StatusNoContent, func(ctx context.Context, id string) error {
+			return s.StopExecution(ctx, id, r.PathValue("execId"))
+		})
+	})
 	// Render CLI `exec` → run one command, stream stdout/stderr + exitCode as SSE.
 	// The CLI POSTs {"command":"…"} and reads the response as an event stream
 	// (docs/render-artifacts/ea-sandbox.md §exec). ownerId is query-or-body.

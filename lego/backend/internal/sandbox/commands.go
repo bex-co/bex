@@ -19,6 +19,7 @@ package sandbox
 import (
 	"context"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,19 +82,21 @@ const commandEnd = `{ d=${reg%/*}
   [ "$size" -lt 1048576 ] || mv -f "$d/exits" "$d/exits.1"
   rm -f "$reg.run"; } 2>/dev/null`
 
-// commandProbe answers `running <id>` for each execution id after the
-// registry ($1) whose command or wrapper is alive, and `exited <id> <exit
-// code> <unix seconds>` for each one whose end is logged, in one pass over the
-// log.
-const commandProbe = `cd "$1" 2>/dev/null || exit 0
-shift
-` + f20 + `alive() {
+// probeFuncs are the functions the probe and the stop share: f20, and alive,
+// which says whether process $1 still has the start time $2.
+const probeFuncs = f20 + `alive() {
   line=
   read -r line 2>/dev/null </proc/$1/stat || return 1
   f20 ${line##*") "}
   [ -n "$2" ] && [ "$f" = "$2" ]
 }
-for id; do
+`
+
+// probeReport answers `running <id>` for each execution id in "$@" whose
+// command or wrapper is alive, and `exited <id> <exit code> <unix seconds>`
+// for each one whose end is logged, in one pass over the log. It runs in the
+// registry directory.
+const probeReport = `for id; do
   pid= start= ppid= pstart=
   read -r pid start ppid pstart 2>/dev/null <"$id.run" || continue
   if alive "$pid" "$start" || alive "$ppid" "$pstart"; then echo "running $id"; fi
@@ -102,6 +105,85 @@ logs=
 for log in exits.1 exits; do [ -f "$log" ] && logs="$logs $log"; done
 [ -z "$logs" ] || awk -v ids=" $* " 'index(ids, " " $1 " ") { last[$1] = $0 } END { for (id in last) print "exited " last[id] }' $logs
 exit 0`
+
+// commandProbe reports on the execution ids after the registry ($1).
+const commandProbe = `cd "$1" 2>/dev/null || exit 0
+shift
+` + probeFuncs + probeReport
+
+// commandStop ends the command of one execution ($3) in the registry ($1)
+// and then reports on it as the probe does (w3/m749, Render's
+// stop-sandbox-execution). Render publishes neither the signal nor what it
+// reaches, so both are bex's: SIGTERM to the command's process group, then
+// SIGKILL after $2 seconds to whatever is left of it.
+//
+// The container runtime starts each exec in a session of its own, so the
+// wrapper leads the process group its command and that command's children
+// run in. Every live member but the wrapper is signalled: the wrapper then
+// sees the command end, logs its exit status and ends the stream itself, so
+// the record and the client both read the status the command reported (143
+// for SIGTERM, 137 for SIGKILL, or its own when it handled the signal). A
+// command that made itself a group leader takes its own group, and one in a
+// group bex did not start (a runtime that shares one) is signalled alone. A
+// process that left the group (setsid, a job-control shell's jobs) is not
+// reached, and one a finished command left behind is not the command.
+//
+// SIGTERM is sent once, since a second one makes many programs skip their
+// cleanup. The grace is counted in whole seconds of the sandbox's clock, so
+// it lasts up to a second longer, never less. Zombies are skipped: a
+// sandbox's PID 1 may never reap an orphan. Last, the wrapper gets up to two
+// seconds to log the end, so the report reads the exit, not a command that
+// looks alive because its wrapper still is.
+const commandStop = `cd "$1" 2>/dev/null || exit 0
+grace=$2
+shift 2
+` + probeFuncs + `pstat() {
+  st= pg= line=
+  read -r line 2>/dev/null </proc/$1/stat || return 1
+  set -- ${line##*") "}
+  st=$1 pg=$3
+}
+members() {
+  m=
+  if [ -z "$group" ]; then
+    alive "$pid" "$start" && pstat "$pid" && [ "$st" != Z ] && m=$pid
+    return 0
+  fi
+  for d in /proc/[0-9]*; do
+    p=${d#/proc/}
+    pstat "$p" || continue
+    [ "$pg" = "$group" ] && [ "$st" != Z ] && [ "$st" != X ] && [ "$p" != "$keep" ] && m="$m $p"
+  done
+  return 0
+}
+nap() { sleep 0.1 2>/dev/null || sleep 1; }
+pid= start= ppid= pstart=
+read -r pid start ppid pstart 2>/dev/null <"$1.run"
+case "$pid$ppid" in *[!0-9]*) pid= ;; esac
+if [ -n "$pid" ]; then
+  if alive "$pid" "$start" && pstat "$pid" && [ "$st" != Z ]; then
+    group=$pg keep=
+    case "$group" in
+      "$ppid") keep=$ppid ;;
+      "$pid") ;;
+      *) group= ;;
+    esac
+    members
+    [ -z "$m" ] || kill -s TERM $m 2>/dev/null
+    end=$(( $(date +%s) + grace + 1 ))
+    while members; [ -n "$m" ]; do
+      now=$(date +%s)
+      if [ "$now" -ge "$end" ]; then
+        [ "$now" -lt $(( end + 3 )) ] || break
+        kill -s KILL $m 2>/dev/null
+      fi
+      nap
+    done
+  fi
+  end=$(( $(date +%s) + 2 ))
+  while [ -e "$1.run" ] && alive "$ppid" "$pstart" && [ "$(date +%s)" -lt "$end" ]; do nap; done
+fi
+` + probeReport
 
 // maxProbedCommands bounds one probe's argv. The newest records are asked
 // about first.
@@ -127,15 +209,39 @@ type commandReport struct {
 	exited  []commandExit
 }
 
-// probeCommands asks the sandbox's registry about ids. It runs as bex-api
-// itself, under the workspace's probe subject (whose authority is the
-// ticket's HMAC), never as the caller whose read triggered it, and holds
-// nothing active.
+// stopGrace is how long a stopped command has to end after SIGTERM before
+// what is left of it gets SIGKILL. Render publishes no figure; five seconds
+// keeps the call well inside the API's 30 s response deadline.
+const stopGrace = 5 * time.Second
+
+// stopTimeout bounds one stop: the grace (up to a second more), the script's
+// 3 s for SIGKILL to land and its 2 s for the wrapper to log the end, and the
+// round trip.
+const stopTimeout = stopGrace + 10*time.Second
+
+// probeCommands asks the sandbox's registry about ids.
 func (s *Service) probeCommands(ctx context.Context, ws string, raw osSandbox, ids []string) (commandReport, error) {
+	return s.askRegistry(ctx, ws, raw, probeTimeout, []string{commandProbe, "bex-probe", commandRegistry}, ids)
+}
+
+// stopCommand ends the command of one execution through the sandbox's
+// registry and reports on it (commandStop). It is not cancelled with the
+// request: a caller that hangs up has still asked for the stop, and the
+// record should read what came of it.
+func (s *Service) stopCommand(ctx context.Context, ws string, raw osSandbox, id string) (commandReport, error) {
+	grace := strconv.Itoa(int(stopGrace / time.Second))
+	return s.askRegistry(context.WithoutCancel(ctx), ws, raw, stopTimeout, []string{commandStop, "bex-stop", commandRegistry, grace}, []string{id})
+}
+
+// askRegistry runs one of the registry's scripts about ids in the sandbox
+// and reads its report. It runs as bex-api itself, under the workspace's
+// probe subject (whose authority is the ticket's HMAC), never as the caller
+// whose request triggered it, and holds nothing active.
+func (s *Service) askRegistry(ctx context.Context, ws string, raw osSandbox, timeout time.Duration, script, ids []string) (commandReport, error) {
 	ctx = core.WithIdentity(ctx, core.Identity{Subject: sandboxexec.ProbeSubjectPrefix + ws, Method: "sandbox-command-probe"})
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	res, err := s.systemExec(ctx, ws, raw.ID, "", append([]string{"/bin/sh", "-c", commandProbe, "bex-probe", commandRegistry}, ids...))
+	res, err := s.systemExec(ctx, ws, raw.ID, "", slices.Concat([]string{"/bin/sh", "-c"}, script, ids))
 	if err != nil {
 		return commandReport{}, err
 	}
@@ -193,12 +299,7 @@ func (s *Service) reconcileCommands(ctx context.Context, ws string, raw osSandbo
 		s.touchExecution(ctx, ws, id)
 	}
 	for _, e := range report.exited {
-		at, code := e.at, e.code
-		if at.After(now) {
-			at = now
-		}
-		s.stopExecutionAt(ctx, ws, e.id, at, &code)
-		if at.After(lastEnd) {
+		if at := s.closeExited(ctx, ws, e, now); at.After(lastEnd) {
 			lastEnd = at
 		}
 	}
@@ -212,6 +313,18 @@ func (s *Service) reconcileCommands(ctx context.Context, ws string, raw osSandbo
 		log.Printf("sandbox: close stale executions of %s: %v", canonicalID(raw), err)
 	}
 	return len(report.running) > 0, lastEnd, nil
+}
+
+// closeExited closes a record at the end its command logged, with its exit
+// code, and returns that instant. The time is the tenant's to write, so it is
+// held to now (the store holds it to the record's start).
+func (s *Service) closeExited(ctx context.Context, ws string, e commandExit, now time.Time) time.Time {
+	at := e.at
+	if at.After(now) {
+		at = now
+	}
+	s.stopExecutionAt(ctx, ws, e.id, at, &e.code)
+	return at
 }
 
 // commandsKeepAwake is the idle sweeper's last check before it pauses a
