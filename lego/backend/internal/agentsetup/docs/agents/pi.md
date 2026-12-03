@@ -39,7 +39,7 @@
    /mcp-auth bex
    ```
 
-   Approve the browser prompt. A single 401 before authentication is expected while the adapter initializes. In the session that ran `/mcp-auth bex`, ask the agent to reconnect with `mcp({ connect: "bex" })` before the first bex tool call.
+   Approve the browser prompt. A single 401 before authentication is expected while the adapter initializes.
 
 4. _Verify the connection._ Ask Pi to run `list_workspaces`, choose a workspace if needed, then try _"Deploy this project to bex."_
 
