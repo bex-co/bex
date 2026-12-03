@@ -123,6 +123,92 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "稼働中のサービスインスタンスのシェルを、ターミナルから開きます。",
     description: "Running-instance SSH connection page description",
   },
+  "services.upgradeShellTitle": {
+    message: "シェルアクセスを有効にする",
+    description:
+      "Title of the upgrade dialog a Free service's Shell tab opens (Render's \"Enable Shell Access\", w1/m693)",
+  },
+  "services.upgradeDiskTitle": {
+    message: "ディスクアクセスを有効にする",
+    description:
+      "Title of the upgrade dialog a Free service's Disk tab opens (Render's \"Enable Disk Access\", w1/m693)",
+  },
+  "services.upgradeDescription": {
+    message: "インスタンスをアップグレードして、bex をさらに活用しましょう。",
+    description:
+      "Description under the upgrade dialog's title on a Free service's Shell and Disk tabs (Render's words with bex's name, w1/m693)",
+  },
+  "services.upgradeShellUnsupported": {
+    message: "無料のコンピュートプランではシェルはサポートされていません。",
+    description:
+      "Why a Free service has no Shell, the first sentence of the Shell's upgrade dialog (Render's words, w1/m693); fills {unsupported} in services.upgradeBody",
+  },
+  "services.upgradeDiskUnsupported": {
+    message: "無料のコンピュートプランではディスクはサポートされていません。",
+    description:
+      "Why a Free service has no disk, the first sentence of the Disk tab's upgrade dialog (Render's words, w1/m693); fills {unsupported} in services.upgradeBody",
+  },
+  "services.upgradeBody": {
+    message:
+      "{unsupported}{plan} コンピュートプランにアップグレードすると、次の機能も利用できます：",
+    description:
+      "The upgrade dialog's sentence above its list (Render's words, w1/m693): {unsupported} is services.upgradeShellUnsupported or services.upgradeDiskUnsupported, {plan} is the plan's name, Starter, in bold",
+  },
+  "services.upgradeIncludesZeroDowntime": {
+    message: "ゼロダウンタイム",
+    description:
+      'List line in the upgrade dialog: a Starter service never spins down (Render\'s "Zero downtime", w1/m693)',
+  },
+  "services.upgradeIncludesShell": {
+    message: "Web シェルと SSH アクセス",
+    description:
+      'List line in the upgrade dialog: Starter has the Shell and SSH (Render\'s "Web shell and SSH access", w1/m693)',
+  },
+  "services.upgradeIncludesDisks": {
+    message: "永続ディスク",
+    description:
+      'List line in the upgrade dialog: Starter can attach a persistent disk (Render\'s "Persistent Disks", w1/m693)',
+  },
+  "services.upgradeIncludesScaling": {
+    message: "スケーリング",
+    description:
+      'List line in the upgrade dialog: Starter scales past one instance (Render\'s "Scaling", w1/m693)',
+  },
+  "services.upgradeReview": {
+    message: "アップグレードオプションを確認",
+    description:
+      "The upgrade dialog's primary button, which opens the service's Compute page (Render's words, w1/m693)",
+  },
+  "services.upgradeBadgeNotice": {
+    message: "この機能を使うには、{link}してください。",
+    description:
+      "Popover of the upgrade badge beside a Free service's Shell and Disk sidebar items (Render's words, w1/m693); {link} is a link whose text is services.upgradeBadgeLink, to the service's Compute page",
+  },
+  "services.upgradeBadgeLink": {
+    message: "コンピュートプランをアップグレード",
+    description:
+      "Link text inside services.upgradeBadgeNotice, opening the service's Compute page (Render's words, w1/m693)",
+  },
+  "services.shellSampleWelcome": {
+    message: "bex Shell へようこそ。",
+    description:
+      "First line of the sample terminal behind a Free service's Shell upgrade dialog, after a green ==> (Render's \"Welcome to Render Shell.\" with bex's name, w1/m693)",
+  },
+  "services.shellSampleIntro": {
+    message: "シェルでは次のようなことができます：",
+    description:
+      "Line of the sample terminal behind a Free service's Shell upgrade dialog (Render's words, w1/m693)",
+  },
+  "services.shellSampleInteract": {
+    message: "サービスをリモートで操作する",
+    description:
+      "Bullet line of the sample terminal behind a Free service's Shell upgrade dialog, after \" - \" (Render's words, w1/m693)",
+  },
+  "services.shellSampleCareful": {
+    message: "気をつけてください、宇宙飛行士！ここは稼働中の本番環境です。",
+    description:
+      "Line of the sample terminal behind a Free service's Shell upgrade dialog, after an astronaut emoji (Render's words, w1/m693)",
+  },
   "services.shellConnectionTitle": {
     message: "SSH で接続",
     description: "SSH connection card title",

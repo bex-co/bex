@@ -12,6 +12,7 @@ import {
   useCachedRunsInstances,
   useCachedServiceName,
   useCachedServiceShellAccess,
+  useCachedUpgradeDialog,
   useCachedServiceSource,
   useCachedServiceType,
 } from "@/features/services/hooks/use-cached-service-type";
@@ -429,6 +430,7 @@ describe("useCachedServiceShellAccess (w3/124)", () => {
     expect(read("srv-ssh")).toEqual({ eligible: true });
     expect(read("srv-none")).toEqual({
       eligible: false,
+      upgrade: false,
       remedy: { reason: "services.sshUnavailableHint", action: null },
     });
   });
@@ -453,14 +455,27 @@ describe("useCachedServiceShellAccess (w3/124)", () => {
       useCachedServiceShellAccess,
     );
     expect(read("srv-paid")).toEqual({ eligible: true });
-    expect(read("srv-free")).toEqual({
-      eligible: false,
-      remedy: {
-        reason: "services.sshUnavailableFree",
-        action: { label: "services.sshRemedyChangePlan", path: "plan" },
-      },
-    });
+    // A Free service's Shell is Render's upgrade dialog (w1/m693).
+    expect(read("srv-free")).toEqual({ eligible: false, upgrade: true });
     expect(read("srv-other")).toBeNull();
+  });
+});
+
+describe("useCachedUpgradeDialog (w1/m693)", () => {
+  it("reads the list's type and plan, and is false until they are known", () => {
+    const read = setup(
+      (cache) =>
+        writeServices(cache, [
+          { id: "srv-free", type: "web_service", plan: "free" },
+          { id: "srv-paid", type: "web_service", plan: "starter" },
+          { id: "srv-cron", type: "cron_job", plan: "free" },
+        ]),
+      useCachedUpgradeDialog,
+    );
+    expect(read("srv-free")).toBe(true);
+    expect(read("srv-paid")).toBe(false);
+    expect(read("srv-cron")).toBe(false);
+    expect(read("srv-other")).toBe(false);
   });
 });
 

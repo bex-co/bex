@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
   createRouter,
@@ -33,13 +34,18 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 
 // What the cache already holds — the workspace's service list after a click
 // from it — which the header's loading frame reads too (w3/119).
-const cached: { name: string | null; type: string | null } = {
+const cached: {
+  name: string | null;
+  type: string | null;
+  upgrade?: boolean;
+} = {
   name: null,
   type: null,
 };
 vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedServiceName: () => cached.name,
   useCachedServiceType: () => cached.type,
+  useCachedUpgradeDialog: () => cached.upgrade ?? false,
 }));
 
 function renderAt(pathname: string) {
@@ -64,7 +70,7 @@ function renderAt(pathname: string) {
     history: createMemoryHistory({ initialEntries: [pathname] }),
     context: { client: {} as never, session: null },
   });
-  return render(<RouterProvider router={router} />);
+  return { router, ...render(<RouterProvider router={router} />) };
 }
 
 beforeEach(() => {
@@ -76,6 +82,7 @@ beforeEach(() => {
   serverState.loading = false;
   cached.name = null;
   cached.type = null;
+  cached.upgrade = false;
 });
 
 // w9/m621, w9/145: Render's role table gives the Billing role neither "View
@@ -432,5 +439,71 @@ describe("ServiceSidebar while the read loads (w3/119)", () => {
     await screen.findByRole("link", { name: "Dashboard" });
     expect(titleText()).toBe("srv-1");
     expect(linkNames()).toEqual(["Dashboard"]);
+  });
+});
+
+// w1/m693: Render's service navigation marks a Free service's Shell and Disk
+// with its upgrade badge, whose popover links to the plan.
+describe("ServiceSidebar's upgrade badge (w1/m693)", () => {
+  const badged = () =>
+    screen
+      .getAllByRole("link")
+      .filter((link) => link.querySelector("[data-upgrade-badge]"))
+      .map((link) => link.textContent);
+
+  it("marks a Free service's Shell and Disk, which keep their names", async () => {
+    serverState.service = {
+      ...serverState.service!,
+      plan: "free",
+    } as ServiceView;
+    renderAt("/services/srv-1/settings");
+
+    await screen.findByRole("link", { name: "Shell" });
+    expect(badged()).toEqual(["Disk", "Shell"]);
+    expect(screen.getByRole("link", { name: "Disk" })).toBeInTheDocument();
+  });
+
+  it("marks nothing on a paid service", async () => {
+    serverState.service = {
+      ...serverState.service!,
+      plan: "starter",
+    } as ServiceView;
+    renderAt("/services/srv-1/settings");
+
+    await screen.findByRole("link", { name: "Shell" });
+    expect(badged()).toEqual([]);
+  });
+
+  it("marks them from the cache while the read loads", async () => {
+    serverState.service = null;
+    serverState.loading = true;
+    cached.type = "web_service";
+    cached.upgrade = true;
+    renderAt("/services/srv-1/settings");
+
+    await screen.findByRole("link", { name: "Shell" });
+    expect(badged()).toEqual(["Disk", "Shell"]);
+  });
+
+  it("opens Render's popover on a resting pointer, and its link opens Compute, not the tab", async () => {
+    serverState.service = {
+      ...serverState.service!,
+      plan: "free",
+    } as ServiceView;
+    const user = userEvent.setup();
+    const { router } = renderAt("/services/srv-1/settings");
+
+    const shell = await screen.findByRole("link", { name: "Shell" });
+    await user.hover(shell.querySelector("[data-upgrade-badge]")!);
+    const popover = await screen.findByRole("dialog", {
+      name: "Upgrade your compute plan to use this feature.",
+    });
+    const link = within(popover).getByRole("link", {
+      name: "Upgrade your compute plan",
+    });
+    expect(link).toHaveAttribute("href", "/services/srv-1/compute");
+
+    await user.click(link);
+    expect(router.state.location.pathname).toBe("/services/srv-1/compute");
   });
 });

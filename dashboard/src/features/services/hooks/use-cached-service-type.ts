@@ -14,6 +14,7 @@ import {
 } from "@/features/services/lib/ssh-remedy";
 import { showsFreeSpinDownNotice } from "@/features/services/lib/idle-timeout";
 import { showsFreeMetricsCard } from "@/features/metrics/lib/free-plan";
+import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
 
 /**
  * The service as already held in Apollo's cache — its own `server(id)` read,
@@ -103,6 +104,16 @@ export function useCachedFreeMetricsCard(serviceId: string): boolean {
   return showsFreeMetricsCard(
     service?.type ? { type: service.type, plan: service.plan } : null,
   );
+}
+
+/**
+ * Whether the service's Shell and Disk tabs open Render's upgrade dialog and
+ * its sidebar marks them, from the cache (w1/m693): its own read or the
+ * services list names its type and plan. False while neither has, so a frame
+ * never leaves out a card its page may have.
+ */
+export function useCachedUpgradeDialog(serviceId: string): boolean {
+  return opensUpgradeDialog(useCachedService(serviceId));
 }
 
 /**

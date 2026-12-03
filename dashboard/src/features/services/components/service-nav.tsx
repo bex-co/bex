@@ -17,6 +17,7 @@ import {
   SquareTerminal,
   Tags,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import type { ServiceTypeKey } from "@/features/services/types";
 import type { ServiceBase } from "@/features/services/lib/service-base";
 import { isCronType } from "@/features/services/lib/service-type";
@@ -68,13 +69,20 @@ const ACTIVITY_TABS = new Set<SidebarNavItem["labelKey"]>([
   "services.navMetrics",
 ]);
 
+/** The items Render marks with its upgrade badge on a Free service. */
+const UPGRADE_TABS = new Set<SidebarNavItem["labelKey"]>([
+  "services.navShell",
+  "services.navDisk",
+]);
+
 /**
  * The service's nav groups. `activityDenied` (w9/m621) is a confirmed
  * can_view_activity denial, a Billing member's, and drops the activity tabs;
  * `logsDenied` (w9/145) is a confirmed can_view_logs denial, a Viewer's or a
  * Billing member's, and drops Logs. Either drops any group it leaves empty.
  * While capabilities are still checking both are false, so an allowed
- * member's nav never shifts.
+ * member's nav never shifts. `upgradeBadge`, given for a Free service, is
+ * drawn beside Shell and Disk, as Render's upgrade badge is (w1/m693).
  */
 export function serviceNavGroups(
   type: ServiceTypeKey | null,
@@ -82,14 +90,26 @@ export function serviceNavGroups(
   {
     activityDenied = false,
     logsDenied = false,
-  }: { activityDenied?: boolean; logsDenied?: boolean } = {},
+    upgradeBadge,
+  }: {
+    activityDenied?: boolean;
+    logsDenied?: boolean;
+    upgradeBadge?: ReactNode;
+  } = {},
 ): SidebarNavGroup[] {
-  return filterNavGroups(
+  const groups = filterNavGroups(
     serviceNavGroupsForType(type, base),
     (item) =>
       !(activityDenied && ACTIVITY_TABS.has(item.labelKey)) &&
       !(logsDenied && item.labelKey === "services.navLogs"),
   );
+  if (!upgradeBadge) return groups;
+  return groups.map((group) => ({
+    ...group,
+    items: group.items.map((item) =>
+      UPGRADE_TABS.has(item.labelKey) ? { ...item, badge: upgradeBadge } : item,
+    ),
+  }));
 }
 
 function serviceNavGroupsForType(

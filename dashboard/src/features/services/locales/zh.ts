@@ -118,6 +118,91 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "从本地终端打开正在运行的服务实例 Shell。",
     description: "Running-instance SSH connection page description",
   },
+  "services.upgradeShellTitle": {
+    message: "启用 Shell 访问",
+    description:
+      "Title of the upgrade dialog a Free service's Shell tab opens (Render's \"Enable Shell Access\", w1/m693)",
+  },
+  "services.upgradeDiskTitle": {
+    message: "启用磁盘访问",
+    description:
+      "Title of the upgrade dialog a Free service's Disk tab opens (Render's \"Enable Disk Access\", w1/m693)",
+  },
+  "services.upgradeDescription": {
+    message: "升级你的实例，充分发挥 bex 的能力。",
+    description:
+      "Description under the upgrade dialog's title on a Free service's Shell and Disk tabs (Render's words with bex's name, w1/m693)",
+  },
+  "services.upgradeShellUnsupported": {
+    message: "免费计算套餐不支持 Shell。",
+    description:
+      "Why a Free service has no Shell, the first sentence of the Shell's upgrade dialog (Render's words, w1/m693); fills {unsupported} in services.upgradeBody",
+  },
+  "services.upgradeDiskUnsupported": {
+    message: "免费计算套餐不支持磁盘。",
+    description:
+      "Why a Free service has no disk, the first sentence of the Disk tab's upgrade dialog (Render's words, w1/m693); fills {unsupported} in services.upgradeBody",
+  },
+  "services.upgradeBody": {
+    message: "{unsupported}升级到 {plan} 计算套餐还包括：",
+    description:
+      "The upgrade dialog's sentence above its list (Render's words, w1/m693): {unsupported} is services.upgradeShellUnsupported or services.upgradeDiskUnsupported, {plan} is the plan's name, Starter, in bold",
+  },
+  "services.upgradeIncludesZeroDowntime": {
+    message: "零停机",
+    description:
+      'List line in the upgrade dialog: a Starter service never spins down (Render\'s "Zero downtime", w1/m693)',
+  },
+  "services.upgradeIncludesShell": {
+    message: "网页 Shell 和 SSH 访问",
+    description:
+      'List line in the upgrade dialog: Starter has the Shell and SSH (Render\'s "Web shell and SSH access", w1/m693)',
+  },
+  "services.upgradeIncludesDisks": {
+    message: "持久磁盘",
+    description:
+      'List line in the upgrade dialog: Starter can attach a persistent disk (Render\'s "Persistent Disks", w1/m693)',
+  },
+  "services.upgradeIncludesScaling": {
+    message: "扩缩容",
+    description:
+      'List line in the upgrade dialog: Starter scales past one instance (Render\'s "Scaling", w1/m693)',
+  },
+  "services.upgradeReview": {
+    message: "查看升级选项",
+    description:
+      "The upgrade dialog's primary button, which opens the service's Compute page (Render's words, w1/m693)",
+  },
+  "services.upgradeBadgeNotice": {
+    message: "{link}即可使用此功能。",
+    description:
+      "Popover of the upgrade badge beside a Free service's Shell and Disk sidebar items (Render's words, w1/m693); {link} is a link whose text is services.upgradeBadgeLink, to the service's Compute page",
+  },
+  "services.upgradeBadgeLink": {
+    message: "升级你的计算套餐",
+    description:
+      "Link text inside services.upgradeBadgeNotice, opening the service's Compute page (Render's words, w1/m693)",
+  },
+  "services.shellSampleWelcome": {
+    message: "欢迎使用 bex Shell。",
+    description:
+      "First line of the sample terminal behind a Free service's Shell upgrade dialog, after a green ==> (Render's \"Welcome to Render Shell.\" with bex's name, w1/m693)",
+  },
+  "services.shellSampleIntro": {
+    message: "你可以用 Shell 做这些事：",
+    description:
+      "Line of the sample terminal behind a Free service's Shell upgrade dialog (Render's words, w1/m693)",
+  },
+  "services.shellSampleInteract": {
+    message: "远程与你的服务交互",
+    description:
+      "Bullet line of the sample terminal behind a Free service's Shell upgrade dialog, after \" - \" (Render's words, w1/m693)",
+  },
+  "services.shellSampleCareful": {
+    message: "小心，宇航员！你现在位于线上生产环境中。",
+    description:
+      "Line of the sample terminal behind a Free service's Shell upgrade dialog, after an astronaut emoji (Render's words, w1/m693)",
+  },
   "services.shellConnectionTitle": {
     message: "通过 SSH 连接",
     description: "SSH connection card title",

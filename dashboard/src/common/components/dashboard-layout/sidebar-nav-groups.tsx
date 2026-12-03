@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { en } from "@/i18n";
 import {
@@ -15,6 +16,8 @@ export interface SidebarNavItem {
   labelKey: keyof typeof en;
   to: string;
   icon?: LucideIcon;
+  /** Drawn after the label, as Render draws its upgrade badge (w1/m693). */
+  badge?: ReactNode;
 }
 
 export interface SidebarNavGroup {
@@ -59,7 +62,15 @@ export function SidebarNavGroups({
                   >
                     <Link to={item.to} params={linkParams}>
                       {item.icon ? <item.icon /> : null}
-                      <span>{t(item.labelKey)}</span>
+                      {item.badge ? (
+                        // The label still truncates, with the badge after it.
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate">{t(item.labelKey)}</span>
+                          {item.badge}
+                        </span>
+                      ) : (
+                        <span>{t(item.labelKey)}</span>
+                      )}
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>

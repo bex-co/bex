@@ -3986,23 +3986,37 @@ export function ServiceComputeSkeleton({
   );
 }
 
-export function ServiceDiskSkeleton() {
+/**
+ * A service's Disk tab: its description, then the disk card, or nothing more
+ * on a Free service (`upgrade`, w1/m693), whose page is the description under
+ * Render's upgrade dialog. The dialog floats over the page, so the frame
+ * leaves it out.
+ */
+export function ServiceDiskSkeleton({
+  upgrade = false,
+}: {
+  upgrade?: boolean;
+}) {
+  const { t } = useTranslations();
   return (
     <PendingFrame route="service-disk" className="space-y-6">
+      {/* The page's own line, laid out invisibly, so it wraps where the
+          ready one does: on Free it is all the page has. */}
       <Region
         name="disk-description"
-        className={cn("space-y-1", SERVICE_TAB_DESCRIPTION_OFFSET)}
+        className={cn("relative", SERVICE_TAB_DESCRIPTION_CLASS)}
       >
-        <Skeleton className="h-4 w-full max-w-xl" />
-        <Skeleton className="h-4 w-2/3 sm:hidden" />
+        <ReservedText>{t("services.diskDescription")}</ReservedText>
       </Region>
-      <Region name="disk-card">
-        <Card>
-          <CardContent>
-            <PanelCenteredStateSkeleton />
-          </CardContent>
-        </Card>
-      </Region>
+      {upgrade ? null : (
+        <Region name="disk-card">
+          <Card>
+            <CardContent>
+              <PanelCenteredStateSkeleton />
+            </CardContent>
+          </Card>
+        </Region>
+      )}
     </PendingFrame>
   );
 }
@@ -4044,9 +4058,21 @@ export function ServiceShellCardsSkeleton({
   access?: ShellAccess | null;
 }) {
   const { t } = useTranslations();
+  if (access && !access.eligible && access.upgrade) {
+    // A Free service's sample terminal, in the box the page draws under its
+    // upgrade dialog (w1/m693). The dialog floats over the page, so the frame
+    // leaves it out.
+    return (
+      <Region name="sample-terminal">
+        <ShellFrame bar={false}>
+          <Skeleton className="absolute inset-2 bg-zinc-800" />
+        </ShellFrame>
+      </Region>
+    );
+  }
   if (access && !access.eligible) {
-    // The ready card names the remedy a Free or suspended service has, and
-    // otherwise the general reason and the SSH keys link.
+    // The ready card names the remedy a suspended service has, and otherwise
+    // the general reason and the SSH keys link.
     const remedy = access.remedy.action ? access.remedy : null;
     return (
       <Region name="ssh-connection">
@@ -4826,6 +4852,7 @@ export function ServiceRouteContentSkeleton({
   runsInstances = null,
   shellAccess = null,
   freeServiceId,
+  diskUpgrade = false,
   deploys,
   events,
 }: {
@@ -4840,6 +4867,8 @@ export function ServiceRouteContentSkeleton({
   /** The service's id when the cache says its Metrics page is the Free one,
    *  with the greyed Application Metrics card (w4/m728). */
   freeServiceId?: string;
+  /** Whether the cache says its Disk tab is Render's upgrade dialog (w1/m693). */
+  diskUpgrade?: boolean;
   /** The deploy history's own pending state, drawn from the cached service
    *  (its auto-deploy-off banner, w3/064), so this frame and the route's
    *  skeleton that replaces it match. */
@@ -4869,7 +4898,7 @@ export function ServiceRouteContentSkeleton({
     case "deploys":
       return deploys ?? <DeploysListSkeleton />;
     case "disk":
-      return <ServiceDiskSkeleton />;
+      return <ServiceDiskSkeleton upgrade={diskUpgrade} />;
     case "environment":
       return <ServiceEnvironmentSkeleton />;
     case "events":

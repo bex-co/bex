@@ -113,7 +113,7 @@ function renderServiceRootSkeleton(
 
 function renderServiceTabParentSkeleton(
   serviceType: string | null,
-  tab: "compute" | "metrics" | "shell" | "shell/$instance" = "compute",
+  tab: "compute" | "disk" | "metrics" | "shell" | "shell/$instance" = "compute",
   props: Partial<ComponentProps<typeof ServiceRouteContentSkeleton>> = {},
 ) {
   const rootRoute = createRootRoute({ component: Outlet });
@@ -1225,13 +1225,13 @@ describe("service shell frame (w3/124)", () => {
 
   it.each([
     [
-      "a Free service",
+      "a suspended service",
       {
-        reason: "services.sshUnavailableFree",
-        label: "services.sshRemedyChangePlan",
+        reason: "services.sshUnavailableSuspended",
+        label: "services.sshRemedyResume",
       },
-      en["services.sshUnavailableFree"],
-      en["services.sshRemedyChangePlan"],
+      en["services.sshUnavailableSuspended"],
+      en["services.sshRemedyResume"],
     ],
     [
       "a service the gateway gives no address",
@@ -1246,6 +1246,7 @@ describe("service shell frame (w3/124)", () => {
         <ServiceShellSkeleton
           access={{
             eligible: false,
+            upgrade: false,
             remedy: {
               reason: remedy.reason,
               action: remedy.label
@@ -1276,6 +1277,7 @@ describe("service shell frame (w3/124)", () => {
       {
         shellAccess: {
           eligible: false,
+          upgrade: false,
           remedy: { reason: "services.sshUnavailableHint", action: null },
         },
       },
@@ -1286,6 +1288,64 @@ describe("service shell frame (w3/124)", () => {
       ).not.toBeNull(),
     );
     expect(regions(container)).toEqual(["page-header", "ssh-connection"]);
+  });
+
+  // w1/m693: a Free service's page is the sample terminal under Render's
+  // upgrade dialog, which floats over it, so the frame has no card.
+  it("draws a Free service's sample terminal box, and no card", () => {
+    const { container } = render(
+      <ServiceShellSkeleton access={{ eligible: false, upgrade: true }} />,
+    );
+    expect(regions(container)).toEqual(["page-header", "sample-terminal"]);
+    const box = region(container, "sample-terminal").querySelector(
+      ".h-\\[430px\\]",
+    );
+    expect(box).not.toBeNull();
+    // The page's sample terminal has no status bar.
+    expect(box?.querySelector('[role="status"]')).toBeNull();
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  // w1/m693: a Free service's Disk tab is its description under Render's
+  // upgrade dialog, with no disk card.
+  it.each([
+    ["a paid service", false, ["disk-description", "disk-card"]],
+    ["a Free service", true, ["disk-description"]],
+  ] as const)(
+    "previews %s's Disk tab from the parent's cache",
+    async (_, diskUpgrade, want) => {
+      const { container } = renderServiceTabParentSkeleton(
+        "web_service",
+        "disk",
+        { diskUpgrade },
+      );
+      await waitFor(() =>
+        expect(
+          container.querySelector('[data-route-skeleton="service-disk"]'),
+        ).not.toBeNull(),
+      );
+      expect(regions(container)).toEqual(want);
+      // The description is the page's own line, wrapping where it does.
+      const description = region(container, "disk-description");
+      expect(description).toHaveClass("relative", "max-w-prose", "-mt-3");
+      expect(description.querySelector("span.invisible")).toHaveTextContent(
+        en["services.diskDescription"],
+      );
+    },
+  );
+
+  it("previews a Free service's Shell from the parent's cached access", async () => {
+    const { container } = renderServiceTabParentSkeleton(
+      "web_service",
+      "shell",
+      { shellAccess: { eligible: false, upgrade: true } },
+    );
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-route-skeleton="service-shell"]'),
+      ).not.toBeNull(),
+    );
+    expect(regions(container)).toEqual(["page-header", "sample-terminal"]);
   });
 
   // w1/m691: a URL on one instance is the same page, not the Deploys fallback.

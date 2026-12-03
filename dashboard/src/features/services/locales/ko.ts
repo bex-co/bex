@@ -123,6 +123,92 @@ const koServices: Record<string, TranslationEntry> = {
     message: "터미널에서 실행 중인 서비스 인스턴스의 셸을 엽니다.",
     description: "Running-instance SSH connection page description",
   },
+  "services.upgradeShellTitle": {
+    message: "셸 액세스 사용 설정",
+    description:
+      "Title of the upgrade dialog a Free service's Shell tab opens (Render's \"Enable Shell Access\", w1/m693)",
+  },
+  "services.upgradeDiskTitle": {
+    message: "디스크 액세스 사용 설정",
+    description:
+      "Title of the upgrade dialog a Free service's Disk tab opens (Render's \"Enable Disk Access\", w1/m693)",
+  },
+  "services.upgradeDescription": {
+    message: "인스턴스를 업그레이드하고 bex를 더 잘 활용하세요.",
+    description:
+      "Description under the upgrade dialog's title on a Free service's Shell and Disk tabs (Render's words with bex's name, w1/m693)",
+  },
+  "services.upgradeShellUnsupported": {
+    message: "무료 컴퓨팅 플랜에서는 셸이 지원되지 않습니다.",
+    description:
+      "Why a Free service has no Shell, the first sentence of the Shell's upgrade dialog (Render's words, w1/m693); fills {unsupported} in services.upgradeBody",
+  },
+  "services.upgradeDiskUnsupported": {
+    message: "무료 컴퓨팅 플랜에서는 디스크가 지원되지 않습니다.",
+    description:
+      "Why a Free service has no disk, the first sentence of the Disk tab's upgrade dialog (Render's words, w1/m693); fills {unsupported} in services.upgradeBody",
+  },
+  "services.upgradeBody": {
+    message:
+      "{unsupported} {plan} 컴퓨팅 플랜으로 업그레이드하면 다음도 포함됩니다:",
+    description:
+      "The upgrade dialog's sentence above its list (Render's words, w1/m693): {unsupported} is services.upgradeShellUnsupported or services.upgradeDiskUnsupported, {plan} is the plan's name, Starter, in bold",
+  },
+  "services.upgradeIncludesZeroDowntime": {
+    message: "다운타임 없음",
+    description:
+      'List line in the upgrade dialog: a Starter service never spins down (Render\'s "Zero downtime", w1/m693)',
+  },
+  "services.upgradeIncludesShell": {
+    message: "웹 셸 및 SSH 액세스",
+    description:
+      'List line in the upgrade dialog: Starter has the Shell and SSH (Render\'s "Web shell and SSH access", w1/m693)',
+  },
+  "services.upgradeIncludesDisks": {
+    message: "영구 디스크",
+    description:
+      'List line in the upgrade dialog: Starter can attach a persistent disk (Render\'s "Persistent Disks", w1/m693)',
+  },
+  "services.upgradeIncludesScaling": {
+    message: "스케일링",
+    description:
+      'List line in the upgrade dialog: Starter scales past one instance (Render\'s "Scaling", w1/m693)',
+  },
+  "services.upgradeReview": {
+    message: "업그레이드 옵션 검토",
+    description:
+      "The upgrade dialog's primary button, which opens the service's Compute page (Render's words, w1/m693)",
+  },
+  "services.upgradeBadgeNotice": {
+    message: "이 기능을 사용하려면 {link}.",
+    description:
+      "Popover of the upgrade badge beside a Free service's Shell and Disk sidebar items (Render's words, w1/m693); {link} is a link whose text is services.upgradeBadgeLink, to the service's Compute page",
+  },
+  "services.upgradeBadgeLink": {
+    message: "컴퓨팅 플랜을 업그레이드하세요",
+    description:
+      "Link text inside services.upgradeBadgeNotice, opening the service's Compute page (Render's words, w1/m693)",
+  },
+  "services.shellSampleWelcome": {
+    message: "bex Shell에 오신 것을 환영합니다.",
+    description:
+      "First line of the sample terminal behind a Free service's Shell upgrade dialog, after a green ==> (Render's \"Welcome to Render Shell.\" with bex's name, w1/m693)",
+  },
+  "services.shellSampleIntro": {
+    message: "셸로 할 수 있는 일은 다음과 같습니다:",
+    description:
+      "Line of the sample terminal behind a Free service's Shell upgrade dialog (Render's words, w1/m693)",
+  },
+  "services.shellSampleInteract": {
+    message: "서비스와 원격으로 상호작용하기",
+    description:
+      "Bullet line of the sample terminal behind a Free service's Shell upgrade dialog, after \" - \" (Render's words, w1/m693)",
+  },
+  "services.shellSampleCareful": {
+    message: "조심하세요, 우주비행사님! 지금 실제 프로덕션 환경에 있습니다.",
+    description:
+      "Line of the sample terminal behind a Free service's Shell upgrade dialog, after an astronaut emoji (Render's words, w1/m693)",
+  },
   "services.shellConnectionTitle": {
     message: "SSH로 연결",
     description: "SSH connection card title",

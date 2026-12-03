@@ -1,6 +1,7 @@
 import type { en } from "@/i18n";
 import type { ServiceView } from "@/features/services/types";
 import { isSuspended } from "@/features/services/lib/status";
+import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
 
 /**
  * Why a service has no SSH address, and what would change that. The gate is
@@ -57,12 +58,16 @@ export function sshRemedy(
 
 /**
  * What a service's Shell page draws (w3/124): the Web Shell and the SSH
- * command when the service has an SSH address, else the "Shell access isn't
- * available" card with its remedy. Its loading frame draws the same, from the
- * service's fields as a cache or the layout's loader holds them.
+ * command when the service has an SSH address; on Free, Render's sample
+ * terminal under the upgrade dialog (`upgrade`, w1/m693); else the "Shell
+ * access isn't available" card with its remedy. Its loading frame draws the
+ * same, from the service's fields as a cache or the layout's loader holds
+ * them.
  */
 export type ShellAccess =
-  { eligible: true } | { eligible: false; remedy: SshRemedy };
+  | { eligible: true }
+  | { eligible: false; upgrade: true }
+  | { eligible: false; upgrade: false; remedy: SshRemedy };
 
 /**
  * The Shell page's shape from a service's raw fields: its `sshAddress` when
@@ -87,6 +92,11 @@ export function shellAccess(
   if (!service?.type) return null;
   const suspended = isSuspended(service.suspended ?? null);
   const plan = service.plan ?? null;
+  // Render checks the plan before whether the service runs: a Free service,
+  // suspended or not, opens the upgrade dialog (w1/m693).
+  if (opensUpgradeDialog({ type: service.type, plan })) {
+    return { eligible: false, upgrade: true };
+  }
   // A known-empty revision means no release has gone live yet, which the
   // shell verbs refuse (instance_gone) even though the SSH address is already
   // advertised. An unknown (unselected) revision keeps the address/type/plan
@@ -102,6 +112,7 @@ export function shellAccess(
   if (eligible) return { eligible: true };
   return {
     eligible: false,
+    upgrade: false,
     remedy: sshRemedy({ type: service.type, plan, suspended }),
   };
 }

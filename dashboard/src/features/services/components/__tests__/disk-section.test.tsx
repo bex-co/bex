@@ -42,6 +42,23 @@ vi.mock("@/features/metrics/hooks/use-metrics-retention", () => ({
 
 import { DiskSection } from "@/features/services/components/disk-section";
 import { formatDateTime } from "@/common/lib/format";
+import type { ReactNode } from "react";
+import {
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+} from "@tanstack/react-router";
+
+/** The dialog's buttons are router links, so the Free tab renders in one. */
+function renderInRouter(ui: ReactNode) {
+  const router = createRouter({
+    routeTree: createRootRoute({ component: () => ui }),
+    history: createMemoryHistory({ initialEntries: ["/services/srv-1/disk"] }),
+    context: { client: {} as never, session: null },
+  });
+  return render(<RouterProvider router={router} />);
+}
 
 const noDisk = { disk: null, loading: false, error: undefined, refetch: vi.fn() };
 const attached = {
@@ -77,10 +94,21 @@ describe("DiskSection", () => {
     expect(screen.queryByText(/\$0\.25/)).not.toBeInTheDocument();
   });
 
-  it("refuses to offer a disk on a free service, and says why", () => {
-    render(<DiskSection serviceId="srv-1" plan="free" serviceType="web_service" />);
-    expect(screen.getByText(/require a paid compute plan/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /add disk/i })).toBeDisabled();
+  // w1/m693: Render's Disk tab on Free is its upgrade dialog alone, before
+  // any disk is read (service-upgrade-dialog.test.tsx covers the dialog).
+  it("opens the upgrade dialog on a free service, with no disk card and no disk read", async () => {
+    renderInRouter(<DiskSection serviceId="srv-1" plan="free" serviceType="web_service" />);
+    expect(await screen.findByRole("dialog", { name: "Enable Disk Access" })).toBeInTheDocument();
+    expect(screen.getByText(/Disks are not supported for free compute plans\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /add disk/i })).toBeNull();
+    expect(mockUseDisk).toHaveBeenCalledWith("srv-1", { skip: true });
+  });
+
+  it("keeps a paid service's disk card, and reads its disk", () => {
+    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: /add disk/i })).toBeEnabled();
+    expect(mockUseDisk).toHaveBeenCalledWith("srv-1", { skip: false });
   });
 
   it("shows Render's five warnings before the form", async () => {
@@ -441,6 +469,8 @@ describe("DiskSection", () => {
       screen.getByText(/need a long-running instance to mount on/i),
     ).toBeInTheDocument();
     expect(screen.queryByText(/paid compute plan/i)).not.toBeInTheDocument();
+    // Upgrading cannot add a disk to this type, so no upgrade dialog (w1/m693).
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   // "Not configured" is an operator's job and nothing the tenant can act on.

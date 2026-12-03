@@ -16,7 +16,13 @@ import { AddSshKeyCta } from "@/features/ssh-keys/components/add-ssh-key-cta";
 import { RequiresSshKey } from "@/features/ssh-keys/components/requires-ssh-key";
 import { useServer } from "@/features/services/hooks/use-server";
 import { sshRemedy } from "@/features/services/lib/ssh-remedy";
-import { WebShellPanel } from "@/features/services/components/web-shell-panel";
+import {
+  ShellRefusal,
+  WebShellPanel,
+} from "@/features/services/components/web-shell-panel";
+import { ShellSampleTerminal } from "@/features/services/components/shell-sample-terminal";
+import { ServiceUpgradeDialog } from "@/features/services/components/service-upgrade-dialog";
+import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
 import { useShellGate } from "@/features/services/hooks/use-shell-gate";
 import { useShellInstance } from "@/features/services/hooks/use-shell-instance";
 import { shellPath, sshCommand } from "@/features/services/lib/shell-instance";
@@ -32,6 +38,9 @@ import { shellPath, sshCommand } from "@/features/services/lib/shell-instance";
  * Who may use them is the service's shell decision (w4/726): a caller it
  * refuses, such as a Developer in a protected environment, reads why in the
  * terminal's place and in place of the SSH command, before any connection.
+ * A Free service follows Render's order instead (w1/m693): a caller the
+ * decision refuses reads why, and anyone else gets Render's upgrade dialog
+ * over a sample terminal. bex-api refuses its shell ticket either way.
  */
 export function ServiceShellPage({
   serviceId,
@@ -47,17 +56,21 @@ export function ServiceShellPage({
   const { service, loading } = useServer(serviceId, { poll: false });
   const { t } = useTranslations();
   const eligible = Boolean(service?.sshAddress);
+  // A Free service opens Render's upgrade dialog over a sample terminal
+  // (w1/m693), suspended or not.
+  const upgrade = opensUpgradeDialog(service);
   const unavailable = !loading && !eligible;
-  // A suspended or Free service says exactly why, and links to that remedy.
+  // A suspended service says exactly why, and links to that remedy.
   const remedyFor = unavailable && service ? sshRemedy(service) : null;
   const remedy = remedyFor?.action ? remedyFor : null;
-  const shell = useShellGate(eligible ? serviceId : null);
+  // Render names the permission before the plan, so a Free service asks for
+  // the decision too.
+  const shell = useShellGate(eligible || upgrade ? serviceId : null);
   // Native SSH is refused by the same rule, so its command gives way to the
   // reason — denied or blocked (a state the verb would refuse); a check still
   // running or unavailable keeps it, as it is only text.
   const sshRefused =
-    eligible &&
-    (shell.gate.kind === "denied" || shell.gate.kind === "blocked");
+    eligible && (shell.gate.kind === "denied" || shell.gate.kind === "blocked");
   const instance = useShellInstance({
     serviceId,
     param,
@@ -68,6 +81,27 @@ export function ServiceShellPage({
   const command = service?.sshAddress
     ? sshCommand(service.sshAddress, instance.named)
     : "";
+
+  if (upgrade) {
+    const denied = shell.gate.kind === "denied";
+    return (
+      <div className="space-y-6">
+        <ServiceTabDescription>
+          {t("services.shellDescription")}
+        </ServiceTabDescription>
+        {denied ? (
+          <ShellRefusal reason={shell.reason} />
+        ) : (
+          <ShellSampleTerminal serviceId={serviceId} />
+        )}
+        {/* Opens once the decision allows the caller, so a refused one never
+            sees it come and go. */}
+        {denied || shell.gate.kind === "checking" ? null : (
+          <ServiceUpgradeDialog serviceId={serviceId} feature="shell" />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

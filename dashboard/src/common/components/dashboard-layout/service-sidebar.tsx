@@ -9,7 +9,10 @@ import { useServer } from "@/features/services/hooks/use-server";
 import {
   useCachedServiceName,
   useCachedServiceType,
+  useCachedUpgradeDialog,
 } from "@/features/services/hooks/use-cached-service-type";
+import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
+import { UpgradeBadge } from "@/features/services/components/upgrade-badge";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { isNavItemActive } from "./nav-active";
 import { ResourceSidebar } from "./resource-sidebar";
@@ -62,6 +65,12 @@ export function ServiceSidebar({ serviceId }: ServiceSidebarProps) {
   const { denied } = useCapabilities();
   const activityDenied = denied("can_view_activity");
   const logsDenied = denied("can_view_logs");
+  // A Free service's Shell and Disk carry Render's upgrade badge (w1/m693),
+  // from the cache while the read loads, as the type does.
+  const cachedUpgrade = useCachedUpgradeDialog(serviceId);
+  const upgrade = service
+    ? opensUpgradeDialog(service)
+    : pending && cachedUpgrade;
 
   return (
     <ResourceSidebar name={name}>
@@ -70,7 +79,13 @@ export function ServiceSidebar({ serviceId }: ServiceSidebarProps) {
           groups={serviceNavGroups(
             type ? deriveServiceType(type) : null,
             base,
-            { activityDenied, logsDenied },
+            {
+              activityDenied,
+              logsDenied,
+              upgradeBadge: upgrade ? (
+                <UpgradeBadge serviceId={serviceId} />
+              ) : undefined,
+            },
           )}
           linkParams={{ serviceId }}
           isItemActive={(to) =>

@@ -51,6 +51,8 @@ vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedFreeSpinDown: () => serverState.service?.plan === "free",
   // And the one the Metrics frame's Free card follows (w4/m728).
   useCachedFreeMetricsCard: () => serverState.service?.plan === "free",
+  // And the one the Disk frame's upgrade dialog follows (w1/m693).
+  useCachedUpgradeDialog: () => serverState.service?.plan === "free",
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {

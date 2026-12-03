@@ -1,10 +1,11 @@
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, getRouteApi } from "@tanstack/react-router";
 
 import { DiskSection } from "@/features/services/components/disk-section";
 import { NonStaticRoute } from "@/features/services/components/non-static-route";
 import { useServer } from "@/features/services/hooks/use-server";
 import { ServiceDiskSkeleton } from "@/common/components/route-skeletons";
+import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
 import {
   DEFAULT_RANGE_PRESET,
   parseRangeSearch,
@@ -15,12 +16,24 @@ import {
 export const Route = createFileRoute("/services/$serviceId/disk")({
   head: serviceTabHead("services.navDisk", "/services/$serviceId"),
   component: RouteComponent,
-  pendingComponent: ServiceDiskSkeleton,
+  pendingComponent: ServiceDiskPending,
   // The disk chart's time range persists to the URL in the service Metrics
   // tab's shape (`range`, `rangeStart`/`rangeEnd` — w6/065, w4/703), so a
   // picked window survives a reload and can be linked.
   validateSearch: parseRangeSearch,
 });
+
+// The frame draws what the page will for the service the parent loaded: the
+// disk card, or on Free the description alone under the upgrade dialog
+// (w1/m693).
+function ServiceDiskPending() {
+  const parent = getRouteApi("/services/$serviceId").useLoaderData();
+  return (
+    <ServiceDiskSkeleton
+      upgrade={parent?.state === "ready" && opensUpgradeDialog(parent.resource)}
+    />
+  );
+}
 
 function RouteComponent() {
   const { serviceId } = Route.useParams();

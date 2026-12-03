@@ -54,7 +54,7 @@ describe("shellAccess", () => {
     expect(
       shellAccess({
         type: "web_service",
-        plan: "free",
+        plan: "starter",
         suspended: "not_suspended",
         sshAddress: "srv-a@ssh.oregon.bex.co",
       }),
@@ -70,6 +70,7 @@ describe("shellAccess", () => {
       }),
     ).toEqual({
       eligible: false,
+      upgrade: false,
       remedy: { reason: "services.sshUnavailableHint", action: null },
     });
   });
@@ -103,6 +104,7 @@ describe("shellAccess", () => {
       }),
     ).toEqual({
       eligible: false,
+      upgrade: false,
       remedy: { reason: "services.sshUnavailableHint", action: null },
     });
     expect(
@@ -138,11 +140,40 @@ describe("shellAccess", () => {
       }),
     ).toEqual({
       eligible: false,
+      upgrade: false,
       remedy: {
         reason: "services.sshUnavailableSuspended",
         action: { label: "services.sshRemedyResume", path: "settings" },
       },
     });
+  });
+
+  // w1/m693: Render checks the plan before whether the service runs, so a
+  // Free service's page is the upgrade dialog, suspended, unreleased or not.
+  it.each([
+    ["web_service", "not_suspended", undefined],
+    ["web_service", "suspended", undefined],
+    ["web_service", "not_suspended", ""],
+    ["private_service", "not_suspended", undefined],
+    ["background_worker", "suspended", undefined],
+  ])(
+    "opens the upgrade dialog on a Free %s (%s, revision %s)",
+    (type, suspended, revision) => {
+      expect(shellAccess({ type, plan: "free", suspended, revision })).toEqual({
+        eligible: false,
+        upgrade: true,
+      });
+    },
+  );
+
+  it("leaves a static site or cron job its own explanation, whatever the plan", () => {
+    for (const type of ["static_site", "cron_job"]) {
+      expect(shellAccess({ type, plan: "free" })).toEqual({
+        eligible: false,
+        upgrade: false,
+        remedy: { reason: "services.sshUnavailableHint", action: null },
+      });
+    }
   });
 
   it("is undecided until the type is known", () => {

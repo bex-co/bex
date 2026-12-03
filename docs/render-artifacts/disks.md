@@ -62,3 +62,9 @@ DOM evidence: headings `["Recent Metrics", "Disk Usage", "Disk Configuration", "
 - Mirror the empty-state card with bex's rate: **$0.175/GB per month** (30% off, ADR082 § D8) in place of Render's $0.25.
 - Sidebar: add **"Disk"** (singular label) to the Manage group between the existing entries, replacing its current deliberate omission ([ADR018](../ADR018-render-parity.md) w1/m45 note).
 - Divergences stay as ADR082 records them: grow may complete on the next restart (Hetzner CSI offline-expansion caveat), snapshots are file-level (no Hetzner volume snapshots), no SCP/SFTP transfer path (ADR035 ban stands).
+
+## Free plan (w1/m693)
+
+**Read** 2026-12-03 from Render's public dashboard bundle, without signing in, in its `index` chunk (find it by the strings below; no flag gates it). On a plan `freeTierPlans` names Free, Render's Disk page draws nothing but its upgrade dialog, before it reads any disk: "Enable Disk Access", "Upgrade your instance and get more out of Render.", then "Disks are not supported for free compute plans. Upgrading to the **Starter** compute plan also includes:" over Zero downtime, Web shell and SSH access, Persistent Disks, One-off jobs and Scaling. Cancel, the close button, Escape and a click outside go to the service's `/events`, and **Review upgrade options** to its `/compute`. The sidebar's Disk item carries the upgrade badge. The dialog is the Shell's, recorded with the decision on each list line in [shell-page.md § Free plan](shell-page.md#free-plan-w1m693).
+
+**bex (w1/m693):** a Free web service, private service or background worker's Disk tab is its description under that dialog, with bex's name and without the One-off jobs line. It reads no disk. A paid service's tab, and a type that cannot have a disk (which says so whatever its plan), are unchanged. bex-api still refuses a disk on Free on every surface (`TestFreeServiceGetsNoShellTicketOrDiskOnAnySurface`).

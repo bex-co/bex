@@ -66,6 +66,24 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
     },
   );
 
+  // w1/m693: Render marks a Free service's Shell and Disk with its upgrade
+  // badge; nothing else carries it, and without one nothing does.
+  it("puts the upgrade badge on Shell and Disk only", () => {
+    const badge = "badge";
+    const badged = (groups: SidebarNavGroup[]) =>
+      groups.flatMap((g) =>
+        g.items.filter((i) => i.badge === badge).map((i) => i.labelKey),
+      );
+    expect(
+      badged(serviceNavGroups("web", "/services", { upgradeBadge: badge })),
+    ).toEqual(["services.navDisk", "services.navShell"]);
+    expect(
+      serviceNavGroups("web")
+        .flatMap((g) => g.items)
+        .some((i) => i.badge !== undefined),
+    ).toBe(false);
+  });
+
   it("worker keeps Disk (same eligible set as the API)", () => {
     const flat = labels(serviceNavGroups("worker")).flat();
     expect(flat).toContain("services.navDisk");

@@ -124,6 +124,92 @@ const ruServices: Record<string, TranslationEntry> = {
       "Откройте оболочку на работающем инстансе сервиса из вашего терминала.",
     description: "Running-instance SSH connection page description",
   },
+  "services.upgradeShellTitle": {
+    message: "Включить доступ к оболочке",
+    description:
+      "Title of the upgrade dialog a Free service's Shell tab opens (Render's \"Enable Shell Access\", w1/m693)",
+  },
+  "services.upgradeDiskTitle": {
+    message: "Включить доступ к диску",
+    description:
+      "Title of the upgrade dialog a Free service's Disk tab opens (Render's \"Enable Disk Access\", w1/m693)",
+  },
+  "services.upgradeDescription": {
+    message: "Улучшите инстанс и получите от bex больше.",
+    description:
+      "Description under the upgrade dialog's title on a Free service's Shell and Disk tabs (Render's words with bex's name, w1/m693)",
+  },
+  "services.upgradeShellUnsupported": {
+    message: "Оболочка недоступна на бесплатных тарифах вычислений.",
+    description:
+      "Why a Free service has no Shell, the first sentence of the Shell's upgrade dialog (Render's words, w1/m693); fills {unsupported} in services.upgradeBody",
+  },
+  "services.upgradeDiskUnsupported": {
+    message: "Диски недоступны на бесплатных тарифах вычислений.",
+    description:
+      "Why a Free service has no disk, the first sentence of the Disk tab's upgrade dialog (Render's words, w1/m693); fills {unsupported} in services.upgradeBody",
+  },
+  "services.upgradeBody": {
+    message: "{unsupported} Переход на тариф вычислений {plan} также включает:",
+    description:
+      "The upgrade dialog's sentence above its list (Render's words, w1/m693): {unsupported} is services.upgradeShellUnsupported or services.upgradeDiskUnsupported, {plan} is the plan's name, Starter, in bold",
+  },
+  "services.upgradeIncludesZeroDowntime": {
+    message: "Работу без простоя",
+    description:
+      'List line in the upgrade dialog: a Starter service never spins down (Render\'s "Zero downtime", w1/m693)',
+  },
+  "services.upgradeIncludesShell": {
+    message: "Веб-оболочку и доступ по SSH",
+    description:
+      'List line in the upgrade dialog: Starter has the Shell and SSH (Render\'s "Web shell and SSH access", w1/m693)',
+  },
+  "services.upgradeIncludesDisks": {
+    message: "Постоянные диски",
+    description:
+      'List line in the upgrade dialog: Starter can attach a persistent disk (Render\'s "Persistent Disks", w1/m693)',
+  },
+  "services.upgradeIncludesScaling": {
+    message: "Масштабирование",
+    description:
+      'List line in the upgrade dialog: Starter scales past one instance (Render\'s "Scaling", w1/m693)',
+  },
+  "services.upgradeReview": {
+    message: "Посмотреть варианты улучшения",
+    description:
+      "The upgrade dialog's primary button, which opens the service's Compute page (Render's words, w1/m693)",
+  },
+  "services.upgradeBadgeNotice": {
+    message: "{link}, чтобы использовать эту функцию.",
+    description:
+      "Popover of the upgrade badge beside a Free service's Shell and Disk sidebar items (Render's words, w1/m693); {link} is a link whose text is services.upgradeBadgeLink, to the service's Compute page",
+  },
+  "services.upgradeBadgeLink": {
+    message: "Улучшите тариф вычислений",
+    description:
+      "Link text inside services.upgradeBadgeNotice, opening the service's Compute page (Render's words, w1/m693)",
+  },
+  "services.shellSampleWelcome": {
+    message: "Добро пожаловать в bex Shell.",
+    description:
+      "First line of the sample terminal behind a Free service's Shell upgrade dialog, after a green ==> (Render's \"Welcome to Render Shell.\" with bex's name, w1/m693)",
+  },
+  "services.shellSampleIntro": {
+    message: "Вот что можно делать в оболочке:",
+    description:
+      "Line of the sample terminal behind a Free service's Shell upgrade dialog (Render's words, w1/m693)",
+  },
+  "services.shellSampleInteract": {
+    message: "Удалённо работать со своим сервисом",
+    description:
+      "Bullet line of the sample terminal behind a Free service's Shell upgrade dialog, after \" - \" (Render's words, w1/m693)",
+  },
+  "services.shellSampleCareful": {
+    message:
+      "Осторожно, астронавт! Вы находитесь в рабочей производственной среде.",
+    description:
+      "Line of the sample terminal behind a Free service's Shell upgrade dialog, after an astronaut emoji (Render's words, w1/m693)",
+  },
   "services.shellConnectionTitle": {
     message: "Подключение по SSH",
     description: "SSH connection card title",

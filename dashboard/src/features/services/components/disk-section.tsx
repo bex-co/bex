@@ -54,6 +54,8 @@ import {
   DiskSizeControl,
   DiskWarnings,
 } from "@/features/services/components/disk-fields";
+import { ServiceUpgradeDialog } from "@/features/services/components/service-upgrade-dialog";
+import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
 
 /** Copy for each stage a failed nightly backup stops at (w6/m154). */
 const DISK_SNAPSHOT_FAILURE_BODY = {
@@ -105,7 +107,12 @@ export function DiskSection({
   onRangeChange?: (range: RangeSelection) => void;
 }) {
   const { t } = useTranslations();
-  const { disk, loading, error, refetch } = useDisk(serviceId);
+  // Render's Disk tab on Free is its upgrade dialog alone (w1/m693), before
+  // any disk is read.
+  const upgrade = opensUpgradeDialog({ type: serviceType, plan });
+  const { disk, loading, error, refetch } = useDisk(serviceId, {
+    skip: upgrade,
+  });
   const mutations = useDiskMutations(serviceId, refetch);
   const capabilities = useCapabilities();
   const { canCreate } = capabilities;
@@ -118,6 +125,17 @@ export function DiskSection({
   const ineligibleReason = wrongType
     ? t("services.diskUnsupportedType")
     : t("services.diskPaidOnly");
+
+  if (upgrade) {
+    return (
+      <div className="space-y-6">
+        <ServiceTabDescription>
+          {t("services.diskDescription")}
+        </ServiceTabDescription>
+        <ServiceUpgradeDialog serviceId={serviceId} feature="disk" />
+      </div>
+    );
+  }
 
   // Render's Disk tab is FOUR cards in a fixed order — Recent Metrics, Disk
   // Configuration, Snapshots, Delete Disk (live capture 2026-08-24, the

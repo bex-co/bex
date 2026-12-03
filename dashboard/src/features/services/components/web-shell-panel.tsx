@@ -60,13 +60,7 @@ export function WebShellPanel({
       {/* Keyed by the instance, so another one closes this terminal and opens
           a fresh one against its pod. */}
       {refused ? (
-        // The reason fills the terminal's box, which has no status bar.
-        <ShellFrame testId="web-shell-refused" bar={false}>
-          <div className="absolute inset-0 flex items-center justify-center gap-2 px-4 text-center text-sm text-neutral-400">
-            <Lock className="size-4 shrink-0" aria-hidden />
-            <span>{shell.reason}</span>
-          </div>
-        </ShellFrame>
+        <ShellRefusal reason={shell.reason} />
       ) : awaitingDecision || instances === null ? (
         // Empty until the shell decision allows it and the instance list
         // says which pod to open on.
@@ -86,6 +80,22 @@ export function WebShellPanel({
         />
       )}
     </div>
+  );
+}
+
+/**
+ * Why the caller may not open a shell, in the terminal's box with no status
+ * bar: the Web Shell's refusal, and a Free service's (w1/m693), where Render
+ * also names the permission before the plan.
+ */
+export function ShellRefusal({ reason }: { reason: string | undefined }) {
+  return (
+    <ShellFrame testId="web-shell-refused" bar={false}>
+      <div className="absolute inset-0 flex items-center justify-center gap-2 px-4 text-center text-sm text-neutral-400">
+        <Lock className="size-4 shrink-0" aria-hidden />
+        <span>{reason}</span>
+      </div>
+    </ShellFrame>
   );
 }
 

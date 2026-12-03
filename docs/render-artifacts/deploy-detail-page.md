@@ -41,7 +41,7 @@ The browser and code audit classify the remaining visual differences as follows:
 | Existing owner | Render exposes running-instance shell access. | Running-instance SSH remains owned by `w2/m39`; this UI pass does not duplicate it. |
 | Deliberate scope — **superseded (w9/m58, 2026-07-26)** | Render's header shows an internal address; at capture time the bex dashboard/API contract did not supply one. | Closed by ADR041 D4: bex-api now supplies `internalAddress` (`<slug>:<port>`, w9/m57 made it resolvable) and the service-detail header — the same chrome the deploy-detail page renders under — shows it in the Connect → Internal menu (a private service also shows it as its Service Address). |
 | Deliberate compatibility | An omitted REST/GraphQL limit returns full history for older bex clients, while Render defaults to 20; bex MCP exposes additional status/time filters. | Preserve the documented compatibility behavior and AI-native filter superset. |
-| Hard non-goal | Render navigation includes browser Shell, persistent disks, one-off jobs, PR previews, and external log-drain upsells. | Keep excluded by `.pm/DO_NOT_DO.md`; no parity follow-up was created. |
+| Hard non-goal | Render navigation includes browser Shell, persistent disks, one-off jobs, PR previews, and external log-drain upsells. | One-off jobs and PR previews stay excluded by `.pm/DO_NOT_DO.md`. **Corrected 2026-12-03 (w1/m693):** the browser Shell is no longer excluded (bex has had Render's Web Shell since w2/m55), nor are persistent disks (ADR082 reversed the non-goal on 2026-08-22, w1/m83–m86). |
 
 ## Notices
 

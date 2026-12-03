@@ -61,7 +61,7 @@ The Shell follows every rule above (`use-shell-instance.ts`, `lib/shell-instance
 
 Every form of the URL opens its instance: `/services/{id}/shell/{suffix}`, the same with the whole id, Render's `/web/{id}/shell/{suffix}` (and `pserv`, `worker`), and the older `?instance={instance id}`, which is moved into the path. Whatever the URL names is read as an instance of the service in it, so another service's id is only an instance that is not available. Since w4/m736 an instance id ends in Render's 5-character slug, which the picker shows as logs and metrics do. An older or longer form, such as the 20-character id an old link or a stored event carries, opens the listed instance whose id it begins, as the gateway reads it (ADR035 step 5); a shorter form two instances share names neither. The server checks this again: a ticket for another service's instance is refused, and the gateway matches only the service's own pods.
 
-**Filed, not matched here:** the header with its one-line `ssh` command ([w1/198](../../.pm/w1/198.md)); the differences marked †, which are the user's to keep or match ([w1/199](../../.pm/w1/199.md)); why a shell could not open ([w1/174](../../.pm/w1/174.md)); the terminal's size and Maximize ([w1/175](../../.pm/w1/175.md)); and a Free service's dialog ([w1/m693](../../.pm/w1/m693/README.md)).
+**Filed, not matched here:** the header with its one-line `ssh` command ([w1/198](../../.pm/w1/198.md)); the differences marked †, which are the user's to keep or match ([w1/199](../../.pm/w1/199.md)); why a shell could not open ([w1/174](../../.pm/w1/174.md)); and the terminal's size and Maximize ([w1/175](../../.pm/w1/175.md)). A Free service's dialog is § Free plan.
 
 ## Reconnecting (w1/m692)
 
@@ -131,3 +131,72 @@ Differences, which [w1/203](../../.pm/w1/203.md) asks the user to keep or match:
 - **On a phone** (narrower than 640 px), "Start a new shell" shows only its icon, with its label as its accessible name and tooltip, so an end line keeps room beside it.
 
 **Filed, not matched here:** keys typed while a session connects are dropped, where Render's terminal sends them once the shell writes ([w1/202](../../.pm/w1/202.md)); the no-`/bin/sh` line and why a start failed ([w1/174](../../.pm/w1/174.md)).
+
+## Free plan (w1/m693)
+
+**Read** 2026-12-03 from Render's public dashboard bundle, without signing in (453 chunks; the entry chunk is still the one § Reconnecting read). Find the code by the names and strings below. **No flag gates any of it:** `ServiceShellStarter`'s only flag is still `shell_local_echo`, the Disk page, the dialog and the sidebar badge read none, and [dashboard-operations.md](dashboard-operations.md) lists none for them. The analytics events they send (`Upsell Upgrade Modal Opened`, `Upsell Upgrade Modal Closed`, `Review Upgrade Options Clicked`, `Upsell Badge Upgrade Link Clicked`) are not part of this.
+
+### The order
+
+`ServiceShellStarter` decides what the Shell page draws, in this order:
+
+1. **The permission.** When the service's `accessShell` permission is anything but `ALLOWED`, the header and "Shell access is limited" (or "Protected environment") with the server's message.
+2. **The plan.** When `freeTierPlans` names the plan Free (`plan-srv-012`), the sample terminal under the upgrade dialog, and nothing else: no header and no `ssh` command.
+3. **Running.** The terminal (§ Instances).
+4. **Otherwise** "The shell is unavailable for suspended services." and "Please resume your service to access the shell."
+
+So a suspended Free service gets the dialog, not the suspended page.
+
+### The sample terminal
+
+A dark block, at least 300 px tall, in the terminal's monospace and white. Its lines start at the top left, and the last one has a pulsing block cursor:
+
+```
+==> Welcome to Render Shell.
+(blank)
+Here are some things you can do with the shell:
+ - Remotely interact with your service
+ - ...
+(blank)
+🧑‍🚀 Be careful, astronaut! You are now in a live production environment.
+(blank)
+{service id}:/#
+```
+
+`==>` is green. The prompt is the service's own id.
+
+### The dialog
+
+One component serves the Shell, Disk and One-Off Jobs tabs. Each passes it the feature, its sentence and the tab's name. It is open from the moment the tab renders, and has no closed state.
+
+- **Title:** `Enable ${feature}`, so "Enable Shell Access", "Enable Disk Access" and "Enable One-Off Jobs".
+- **Description:** "Upgrade your instance and get more out of Render."
+- **Body:** the tab's sentence, then "Upgrading to the **Starter** compute plan also includes:", over a list. Each line has a check icon: Zero downtime, Web shell and SSH access, Persistent Disks, One-off jobs, Scaling.
+- **The sentences:** "Shell is not supported for free compute plans.", "Disks are not supported for free compute plans." and "One-off jobs are not supported for free compute plans."
+- **Footer:** Cancel, and **Review upgrade options**, a link to the service's `/compute` (a cron job's `/settings#compute`).
+- **Leaving:** Cancel, the close button, Escape and a click outside all go to the service's `/events`.
+
+### The sidebar badge
+
+The service sidebar draws the Shell, Disk and One-Off Jobs items' titles through `renderTitle`, which on a Free plan puts a small bolt badge after the title. When the pointer rests on the badge for 600 ms, a popover opens to its right: "[Upgrade your compute plan] to use this feature.", the link going to the service's `/plan`. It stays open until a click elsewhere, Escape, or another badge opening.
+
+### What Starter adds in bex
+
+Each line of the list, checked against bex's Starter plan on 2026-12-03:
+
+| Line | Kept | Evidence |
+| --- | --- | --- |
+| Zero downtime | yes | Render's [Free instances](https://render.com/docs/free) "spin down" after 15 minutes without traffic, and "Render might restart a Free web service at any time". bex's Free web services hibernate after their idle window the same way, and "Paid tiers are always-on and never auto-hibernate" (`lego/operator/internal/controller/app_controller.go`). A deploy keeps every old instance until its replacement is healthy on every plan (w6/m633), so what Starter adds is the same as on Render: no spin-down. |
+| Web shell and SSH access | yes | bex-api refuses a Free service's shell ticket and SSH session: "shell access needs a paid compute plan; Free services have no SSH or shell" (`sshSessionReady`, `lego/backend/internal/apps/service.go`). |
+| Persistent Disks | yes | `validateDisk` refuses a disk on Free: "disks require a paid compute plan" (`lego/backend/internal/apps/disks.go`). |
+| One-off jobs | **no** | One-off jobs are an anti-goal ([`.pm/DO_NOT_DO.md`](../../.pm/DO_NOT_DO.md), "One-off jobs … and ephemeral shell instances"), so bex has none on any plan. Listing it would promise a feature bex will not ship. [ADR018's SSH row](../ADR018/services-lifecycle.md) records the divergence for the user's sign-off. |
+| Scaling | yes | Free is capped at one instance (`maxInstances: 1`, `lego/types/tiers/tiers.yaml`), and autoscaling needs a paid plan. Starter scales up to 100 instances. |
+
+### bex (w1/m693)
+
+- **The Shell** of a Free web service, private service or background worker follows Render's order: a caller the shell decision refuses (`serverActions`' `shell`, w4/726) reads why in the terminal's box, with no dialog. Anyone else gets the sample terminal, in the box the Web Shell draws (430 px, w1/m692), under the dialog. The dialog opens once that decision has answered, so a refused caller never sees it come and go. The tab's description stays above, as on every service tab. A suspended Free service gets the dialog too. A paid service's Shell, suspended or not, is unchanged.
+- **The sample terminal** says "Welcome to bex Shell.", and its lines are translated with the rest of the page. The prompt is the service's id.
+- **The dialog** says "get more out of bex.", and leaves out One-off jobs (above). Cancel, the close button, Escape and a click outside go to the service's Events, and **Review upgrade options** to its Compute page. It changes nothing by itself: the plan picker asks before it changes a plan.
+- **The badge** goes beside Shell and Disk only, since bex has no Jobs item. Its link opens the service's Compute page, which is where bex's `/plan` lands. It is hidden while the sidebar is collapsed to icons.
+- **The loading frames** draw the sample terminal's box for a Free service, from the service's cached read (w3/124), and leave the dialog out: it floats over the page and moves nothing.
+- **bex-api is unchanged.** It still refuses a Free service's shell ticket (REST `POST /v1/services/{id}/shell-ticket`, GraphQL `createShellSession`) and its disk (REST `POST /v1/disks`, GraphQL `addDisk`, MCP `add_disk`), and `TestFreeServiceGetsNoShellTicketOrDiskOnAnySurface` holds every one of them to that.

@@ -23,6 +23,7 @@ import {
 } from "@/features/services/components/service-nav";
 import {
   useCachedFreeMetricsCard,
+  useCachedUpgradeDialog,
   useCachedRunsInstances,
   useCachedServiceName,
   useCachedServiceShellAccess,
@@ -280,6 +281,7 @@ function PendingTabContent({
       freeServiceId={
         useCachedFreeMetricsCard(serviceId) ? serviceId : undefined
       }
+      diskUpgrade={useCachedUpgradeDialog(serviceId)}
       deploys={<DeployHistorySkeleton />}
       events={<ServiceEventsPending />}
     />

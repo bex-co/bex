@@ -48,9 +48,15 @@ export interface UseDiskResult {
  * so the list query is collapsed to a single value here rather than making every
  * caller reason about an array that can only ever hold zero or one entry.
  */
-export function useDisk(serviceId: string): UseDiskResult {
+export function useDisk(
+  serviceId: string,
+  // A Free service's Disk tab is the upgrade dialog alone (w1/m693): it has
+  // no disk to read or poll.
+  { skip = false }: { skip?: boolean } = {},
+): UseDiskResult {
   const { data, loading, error, refetch } = useQuery(DisksDocument, {
     variables: { serviceId },
+    skip,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     pollInterval: RESOURCE_POLL_INTERVAL_MS,
