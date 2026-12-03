@@ -222,15 +222,22 @@ func (s SpendStatus) ChargeDue() bool {
 }
 
 // SpendCapReachedReason is the readable failureReason for a session refused
-// at s's cap: the hold after a failed payment, a threshold charge not made
-// yet, the new-workspace ceiling, or the workspace's own monthly cap.
+// at s's cap: the hold after a failed payment, the workspace's own monthly
+// cap, a threshold charge not made yet, or the new-workspace ceiling.
+// The own cap outranks a pending charge: a paid threshold charge raises the
+// trust tier, never the workspace's own cap, so
+// only a refusal the tier ceiling alone causes can lift once the charge
+// settles. This keeps the reason in agreement with the dashboard's capCause,
+// which names the own cap there and has no pending cause.
 func (s SpendStatus) SpendCapReachedReason() string {
 	switch {
 	case s.Locked:
 		return modelSpendLockedReason
+	case s.ownCapReached():
+		return ModelSpendCapReachedReason
 	case s.ChargePending:
 		return modelSpendChargePendingReason
-	case s.TierLimited && !s.ownCapReached():
+	case s.TierLimited:
 		return modelSpendNewWorkspaceReason
 	}
 	return ModelSpendCapReachedReason
