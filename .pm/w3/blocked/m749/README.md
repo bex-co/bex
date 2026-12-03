@@ -1,6 +1,6 @@
 # w3 · m749 — A running sandbox command can be stopped without terminating the sandbox, and the dashboard suspends sandboxes, as Render's API and dashboard do
 
-**Worker:** worker3 **Goal:** Render's `POST /v1/sandboxes/{sandboxId}/execs/{execId}/stop` works on bex, with the same verb on GraphQL and MCP, and the sandbox group's Sandboxes page offers Suspend where Render's does. **Status:** todo (t001–t007 done; t008 waits for the production walk)
+**Worker:** worker3 **Goal:** Render's `POST /v1/sandboxes/{sandboxId}/execs/{execId}/stop` works on bex, with the same verb on GraphQL and MCP, and the sandbox group's Sandboxes page offers Suspend where Render's does. **Status:** blocked (pin must carry `da778a7511`: once production runs it, a worker walks README § Production walk in `bex-canary` with sandboxes created for it (disposable) and terminated after it. `sleep 600` stopped through REST answers 204, its execution reads ended with exit 143 and the sandbox still reads `running` and runs a new command; a second stop answers 204, a command that ignores SIGTERM ends with 137 after about 5 seconds, a command's background children are gone, a file transfer answers 400 and a foreign or unknown execution 404; GraphQL `stopSandboxExecution` and MCP `stop_sandbox_execution` answer the same; and in the dashboard as the QA user two running sandboxes are selected and suspended from the bar, then one from its row's menu and one from its drawer (DoD 1 and 3). Then t008. t001–t007 are done, shipped in `da778a7511`)
 
 ## Tasks (in order)
 
@@ -26,8 +26,8 @@
 
 Each task file has its own result. In short:
 
-- **The stop verb (t001, t002).** `sandbox.StopExecution` behind REST `POST /v1/sandboxes/{id}/execs/{execId}/stop` (204), GraphQL `stopSandboxExecution` and MCP `stop_sandbox_execution`. bex-api runs a script in the sandbox, over the hop the command registry's probe uses, that sends SIGTERM once to every process of the command's group but its wrapper and SIGKILL to what is left after 5 seconds; the wrapper logs the exit, so the record and the client's stream read the status the command reported. Design and what is unverified against Render: [ADR104 D2 § How a command is stopped](../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension).
-- **The dashboard (t003).** Suspend on the selection bar, in a new row menu and in the drawer, for a caller with `can_operate`, through one confirmation in eight languages whose second sentence says what bex keeps. Reading and choices: [sandbox-groups.md § Suspend from the dashboard](../../../docs/render-artifacts/sandbox-groups.md#suspend-from-the-dashboard-bundle-read-2026-12-02-w3m749).
+- **The stop verb (t001, t002).** `sandbox.StopExecution` behind REST `POST /v1/sandboxes/{id}/execs/{execId}/stop` (204), GraphQL `stopSandboxExecution` and MCP `stop_sandbox_execution`. bex-api runs a script in the sandbox, over the hop the command registry's probe uses, that sends SIGTERM once to every process of the command's group but its wrapper and SIGKILL to what is left after 5 seconds; the wrapper logs the exit, so the record and the client's stream read the status the command reported. Design and what is unverified against Render: [ADR104 D2 § How a command is stopped](../../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension).
+- **The dashboard (t003).** Suspend on the selection bar, in a new row menu and in the drawer, for a caller with `can_operate`, through one confirmation in eight languages whose second sentence says what bex keeps. Reading and choices: [sandbox-groups.md § Suspend from the dashboard](../../../../docs/render-artifacts/sandbox-groups.md#suspend-from-the-dashboard-bundle-read-2026-12-02-w3m749).
 - **Ledgers (t004).** ADR018's stop row and a new "Suspend from the dashboard" row, the two dashboard-operations rows `matched`, the MCP inventory at 295 tools, and the SDK's ports label corrected in ADR104, ADR018 and the CLI checklist to its three readings (none at the v1.12.0 tags, "Alpha" on `main` from 2026-12-03T01:42Z, "Private alpha" from 20:35Z).
 - **Where it ran.** The Go suites and lint; the stop script against real processes in Linux containers under dash and busybox ash, and by hand in a `debian:12` container started as an exec is; the dashboard in a browser against the offline stub at 1280 and 390 px. dev-3 has no sandbox leg (dev-9 holds it, as the notes below expected), so nothing ran against a real sandbox.
 - **Follow-ups filed:** `w3/189` (Render SDK v1.13.0, released the same day) and `w3/190` (Render's dashboard bundle of the same day: five operations with no row, one gone).
@@ -43,7 +43,7 @@ Each task file has its own result. In short:
 
 ### Production walk (what is left)
 
-Once production's pin carries the commit that ships this, in one of bex's own fixture workspaces, with a sandbox created for the walk (disposable) and terminated after it:
+Once production's pin carries `da778a7511`, in `bex-canary` (the QA user's workspace), with sandboxes created for the walk (disposable) and terminated after it:
 
 1. Start `sleep 600` with `bex sandboxes exec` and leave it attached. `POST /v1/sandboxes/{id}/execs/{execId}/stop` answers 204; the attached command ends with exit 143; `GET …/execs/{execId}` reads `stoppedAt` and `exitCode: 143`; the sandbox reads `running`; `echo ok` runs in it.
 2. Stop the same execution again: 204. Stop a `sh -c 'trap "" TERM; sleep 600'`: 204 after about 5 seconds, `exitCode: 137`. Stop one started in the background of a shell (`sleep 600 & sleep 600 & wait`): no `sleep` is left (`pgrep sleep` in a new command prints nothing).
@@ -55,7 +55,7 @@ Once production's pin carries the commit that ships this, in one of bex's own fi
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect of render parity to w3`, 2026-12-02, item 4, filed by `/pmx 1,2,3,4 to w3` without the part that failed its check (see Notes). Render's side: its public OpenAPI gained `stop-sandbox-execution` between 2026-11-30 and 12-02, and its public dashboard bundle gained `SuspendSandbox` and `SandboxSuspensionPermission`. bex's side: `lego/backend/internal/sandbox/rest.go` mounts no stop route, and the dashboard's sandbox pages only terminate.
-- **Goal linkage:** [ADR104](../../../docs/ADR104-sandbox-render-parity.md): bex's sandboxes follow Render's `/v1/sandboxes` API, CLI and SDKs; pillar 5 is on the roadmap since 2026-07-27 (`.pm/DO_NOT_DO.md` #18). [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+- **Goal linkage:** [ADR104](../../../../docs/ADR104-sandbox-render-parity.md): bex's sandboxes follow Render's `/v1/sandboxes` API, CLI and SDKs; pillar 5 is on the roadmap since 2026-07-27 (`.pm/DO_NOT_DO.md` #18). [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** an agent or a person can cancel a runaway command without losing the sandbox's files and setup, and can free a sandbox's compute from the dashboard without terminating it.
 - **Why now:** `w3/m746`'s re-pin needs an owner for the new operation and the two dashboard operations before their rows can land.
 - **Render parity task included:** REST, GraphQL, MCP and the dashboard all change.
