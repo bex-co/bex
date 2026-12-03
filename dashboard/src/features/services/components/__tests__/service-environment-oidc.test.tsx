@@ -178,6 +178,36 @@ describe("ServiceEnvironmentEditor: the OIDC recommendation", () => {
     expect(screen.queryByText(TITLE)).toBeNull();
   });
 
+  // A known static site can never show the banner, so it reads nothing:
+  // no request, and the cards do not wait for one.
+  it("never reads the enabled list on a static site", async () => {
+    enable(["openai", "anthropic", "aws", "gcp"]);
+    renderEditor(STATIC);
+    await card("Environment Variables");
+
+    expect(
+      vi.mocked(useOidcRecommendedProviders).mock.calls.length,
+    ).toBeGreaterThan(0);
+    for (const args of vi.mocked(useOidcRecommendedProviders).mock.calls) {
+      expect(args).toEqual([true]);
+    }
+  });
+
+  // Before the service's kind is known the editor reads the providers
+  // ahead, so the cards wait for the same read whatever it later shows.
+  it("reads the enabled list ahead, before the service's kind is known", async () => {
+    enable(["openai", "anthropic", "aws", "gcp"]);
+    renderEditor(null);
+    await card("Environment Variables");
+
+    expect(
+      vi.mocked(useOidcRecommendedProviders).mock.calls.length,
+    ).toBeGreaterThan(0);
+    for (const args of vi.mocked(useOidcRecommendedProviders).mock.calls) {
+      expect(args).toEqual([false]);
+    }
+  });
+
   it("shows under the secret files card for a service account's key file", async () => {
     envKeys = [];
     fileNames = [{ id: "gcp-sa.json", name: "gcp-sa.json" }];
