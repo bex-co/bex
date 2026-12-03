@@ -353,13 +353,46 @@ func (t *deliveryTrace) mark(step string) {
 	t.last = now
 }
 
-func (t *deliveryTrace) logIfSlow(ctx context.Context, key string) {
+// logIfSlow logs the trace when it has run for at least threshold. format and
+// args name what was slow.
+func (t *deliveryTrace) logIfSlow(ctx context.Context, threshold time.Duration, format string, args ...any) {
 	total := time.Since(t.start)
-	if total < slowDeliveryLog {
+	if total < threshold {
 		return
 	}
-	log.Printf("webhook: slow delivery %s total=%s ctxErr=%v steps=[%s]",
-		key, total.Round(time.Millisecond), ctx.Err(), strings.Join(t.steps, " "))
+	log.Printf("webhook: slow %s total=%s ctxErr=%v steps=[%s]",
+		fmt.Sprintf(format, args...), total.Round(time.Millisecond), ctx.Err(), strings.Join(t.steps, " "))
+}
+
+// slowAcknowledgementLog is how long a verified delivery's answer may take
+// before the steps of answering it are logged (w3/m248): admission, the body
+// arriving, verify (the signature and the queue-or-answer decision, CPU only),
+// then store (the inbox insert) or inline (the work, when the delivery is
+// answered in the request). Production answers in tens of milliseconds, and
+// GitHub gives a delivery 10 s.
+const slowAcknowledgementLog = time.Second
+
+type deliveryArrivalKey struct{}
+
+// StampDeliveryArrival notes when a delivery reached bex-api. Mounted outside
+// the webhook's rate limiter, it lets a slow acknowledgement report the time
+// spent before the handler ran.
+func StampDeliveryArrival(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deliveryArrivalKey{}, time.Now())))
+	})
+}
+
+// newAcknowledgementTrace times the answer to a delivery. With an arrival
+// stamp its first step is admission: everything between the stamp and the
+// handler.
+func newAcknowledgementTrace(ctx context.Context) *deliveryTrace {
+	t := newDeliveryTrace()
+	if arrived, ok := ctx.Value(deliveryArrivalKey{}).(time.Time); ok {
+		t.start, t.last = arrived, arrived
+		t.mark("admission")
+	}
+	return t
 }
 
 // prFeedbackEvent is what the prefilter reads of a feedback delivery.
@@ -476,7 +509,9 @@ func (h *GitWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		core.WriteErrStatus(w, http.StatusServiceUnavailable, "git webhook not configured (BEX_WEBHOOK_SECRET / BEX_GITHUB_WEBHOOK_SECRET unset)")
 		return
 	}
+	trace := newAcknowledgementTrace(r.Context())
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxWebhookBody))
+	trace.mark("body")
 	if err != nil {
 		core.WriteErrStatus(w, http.StatusBadRequest, "cannot read body")
 		return
@@ -499,11 +534,16 @@ func (h *GitWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// w3/m248: a delivery that does work is stored and acknowledged at once,
 	// and the inbox worker processes it (webhook_inbox.go). The rest answer
 	// here without a lookup, as does everything when no store is wired.
-	if h.inbox != nil && h.queueable(event, key, body) {
+	queue := h.inbox != nil && h.queueable(event, key, body)
+	trace.mark("verify")
+	if queue {
 		h.enqueue(r.Context(), w, event, key, delivery, body)
-		return
+		trace.mark("store")
+	} else {
+		h.serveDelivery(r.Context(), w, event, key, body, delivery)
+		trace.mark("inline")
 	}
-	h.serveDelivery(r.Context(), w, event, key, body, delivery)
+	trace.logIfSlow(r.Context(), slowAcknowledgementLog, "acknowledgement of %s delivery %s (%d bytes)", eventName(event), delivery, len(body))
 }
 
 // serveDelivery runs one verified delivery and writes its outcome: inline for the
@@ -577,7 +617,7 @@ func (h *GitWebhook) servePush(ctx context.Context, w http.ResponseWriter, body 
 	}
 	ev.DeliveryKey = delivery
 	trace := newDeliveryTrace()
-	defer trace.logIfSlow(ctx, ev.DeliveryKey)
+	defer trace.logIfSlow(ctx, slowDeliveryLog, "delivery %s", ev.DeliveryKey)
 	branch := strings.TrimPrefix(ev.Ref, "refs/heads/")
 	// codex #7 / ADR078 §4a: confine a GitHub-App-signed delivery to the
 	// workspaces that PROVED a binding for its installation. proceed=false ⇒

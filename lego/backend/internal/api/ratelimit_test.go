@@ -17,15 +17,22 @@ limitations under the License.
 package api
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -618,4 +625,63 @@ func TestRateLimiterSendsRenderRateLimitHeaders(t *testing.T) {
 	if w.Header().Get("RateLimit-Remaining") != "0" || w.Header().Get("RateLimit-Limit") != "3" || w.Header().Get("RateLimit-Reset") == "" {
 		t.Errorf("429 rate-limit headers = %v, want Limit 3, Remaining 0 and a Reset", w.Header())
 	}
+}
+
+// slowRateLimitStore admits every request after a wait, as a shared store
+// that is slow to answer does.
+type slowRateLimitStore struct{ wait time.Duration }
+
+func (s slowRateLimitStore) TakeRateLimitBuckets(_ context.Context, _ time.Time, _ int, specs []core.RateLimitBucketSpec) ([]core.RateLimitBucketState, time.Duration, error) {
+	time.Sleep(s.wait)
+	states := make([]core.RateLimitBucketState, len(specs))
+	for i, spec := range specs {
+		states[i] = core.RateLimitBucketState{Tokens: float64(spec.Burst), RPS: spec.RPS, Burst: spec.Burst}
+	}
+	return states, 0, nil
+}
+
+func (slowRateLimitStore) RefundRateLimitBuckets(context.Context, time.Time, int, []core.RateLimitBucketSpec) error {
+	return nil
+}
+
+func (slowRateLimitStore) PeekRateLimitBucket(_ context.Context, _ time.Time, spec core.RateLimitBucketSpec) (core.RateLimitBucketState, error) {
+	return core.RateLimitBucketState{Tokens: float64(spec.Burst), RPS: spec.RPS, Burst: spec.Burst}, nil
+}
+
+// w3/m248: the git webhook's rate limiter asks the shared store before the
+// handler runs, so the route stamps a delivery's arrival outside the limiter.
+// A slow acknowledgement then names that wait as its admission step.
+func TestGitWebhookTimesItsRateLimiterAsAdmission(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	srv.WebhookSecret = "manual-key"
+	srv.WebhookRateLimiter = NewRateLimiter(600, 10)
+	srv.WebhookRateLimiter.SetSharedStore(slowRateLimitStore{wait: 1500 * time.Millisecond}, "webhook")
+	h, err := srv.Handler()
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	body := `{"zen":"ping"}`
+	mac := hmac.New(sha256.New, []byte("manual-key"))
+	mac.Write([]byte(body))
+
+	synctest.Test(t, func(t *testing.T) {
+		var logged bytes.Buffer
+		log.SetOutput(&logged)
+		t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+		r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/git", strings.NewReader(body))
+		r.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		r.Header.Set("X-GitHub-Event", "ping")
+		r.Header.Set("X-GitHub-Delivery", "d-1")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("ping = %d %s, want 200", w.Code, w.Body)
+		}
+		if out := logged.String(); !strings.Contains(out, "slow acknowledgement of ping delivery d-1 (14 bytes) total=1.5s ctxErr=<nil> steps=[admission=1.5s body=0s verify=0s inline=0s]") {
+			t.Fatalf("log %q lacks the admission step", out)
+		}
+	})
 }

@@ -1,6 +1,6 @@
 # w3 · m248 — Git webhooks are acknowledged within GitHub's 10 s and redeploy out of band
 
-**Worker:** worker3 **Goal:** every push webhook gets a `2xx` within GitHub's 10 s budget while the redeploys it triggers still happen exactly once; no delivery hangs for minutes or ends `502` on a rollout **Status:** blocked — t001, t002, t004, t005 done; t003 waits for the rollout of `f984ded79a` plus 24 h of edge logs
+**Worker:** worker3 **Goal:** every push webhook gets a `2xx` within GitHub's 10 s budget while the redeploys it triggers still happen exactly once; no delivery hangs for minutes or ends `502` on a rollout **Status:** todo — t001, t002, t004, t005, t007 done; t003 runs again after t007's rollout
 
 ## Tasks (in order)
 
@@ -8,10 +8,11 @@
 | --- | --- | --- | --- |
 | t001 | Time every step of the webhook path and find what waits up to an hour — **DONE** | 1h | — |
 | t002 | Acknowledge after claiming and persisting the delivery; redeploy from a worker — **DONE** | 2h | t001 |
-| t003 | Production check: delivery durations and outcomes after the rollout | 20m | t002 |
+| t003 | Production check: delivery durations and outcomes after the rollout | 20m | t002, t007 |
+| t007 | Time the acknowledgement's steps and log a slow one — **DONE** | 40m | t002 |
 | t004 | Simplify — **DONE** | 15m | t002 |
 | t005 | Test coverage — **DONE** | 30m | t002 |
-| t006 | Closeout | 10m | t003, t004, t005 |
+| t006 | Closeout | 10m | t003, t004, t005, t007 |
 
 ## Definition of done
 
@@ -63,7 +64,7 @@ Why: GitHub gives up on a webhook delivery after 10 s, yet the edge logs show `P
   - The two 11-26 `502`s are that list waiting out kube-apiserver's 60 s request timeout during an apiserver brownout. At 14:24:27.529 bex-api logged `internal error: the server was unable to return a response in the time allotted … (get apps.app.bex.co)`. That is the instant the 60.015 s delivery ended. Every other bex-api loop logged the same apiserver timeouts from 14:23 to 14:25.
   - No `slow delivery` line came with those `502`s, because only push deliveries are traced. They were non-push deliveries, most likely `check_suite`. The other untraced slow deliveries were non-push events too. The `check_suite` feedback path also reads GitHub inside the request: at 11-21 12:06Z a 5.2 s delivery ended as bex-api logged `agent-session CI feedback: read the checks of …: github: list check runs`.
   - Pushes lost: an `internal error` on the candidates list answers 5xx and does nothing. GitHub does not redeliver a failed delivery by itself, so whatever that delivery should have deployed never deployed.
-- **The 3,600 s `502` is not webhook work.** It carried no `GitHub-Hookshot` user agent. Six browser `POST /graphql` requests also ended as `502` at 3,600 s in the same window (11-05, three on 11-17, 11-20 and 11-23). The cut happens between the edge and bex-api, outside any handler step, and needs its own item: filed as [w3/176](../176.md).
+- **The 3,600 s `502` is not webhook work.** It carried no `GitHub-Hookshot` user agent. Six browser `POST /graphql` requests also ended as `502` at 3,600 s in the same window (11-05, three on 11-17, 11-20 and 11-23). The cut happens between the edge and bex-api, outside any handler step, and needs its own item: filed as [w3/176](../blocked/176.md).
 - **Fix chosen: t002, the asynchronous acknowledgement, for every delivery that does work.** That covers push, delete, completed check suite, PR feedback and pull_request. A targeted fix of `candidates` alone cannot meet the definition of done:
   - The slow steps are external reads (kube-apiserver, GitHub). No bound inside the request keeps them under 10 s and still does the work.
   - In a brownout the synchronous design loses the delivery for good.
@@ -75,3 +76,25 @@ Why: GitHub gives up on a webhook delivery after 10 s, yet the edge logs show `P
 - `f984ded79a` shipped t002 (the asynchronous acknowledgement), t004 and t005.
 - **Gate:** production's pin must carry `f984ded79a`, and 24 h of edge logs must exist after that deploy (date gate 2026-12-02T12:00Z, which assumes the deploy lands within a few hours of the push).
 - **Then (t003):** read `{namespace="bex-system", type="request", service="bex-api"} |= "/v1/webhooks/git"` from the deploy on. Expect no request over 10 s, no `502`, and pushes answered `202`. Read bex-api's `webhook:` lines for retries and give-ups, confirm one push deployed (a deploy row with trigger `new_commit`), and record the result. If the deploy landed later than the date gate assumed, park again with the date 24 h after it.
+
+## Unblock (2026-12-03, loopx w3): the gate cleared; one acknowledgement took 25 s and nothing named its step
+
+- **Source:** verified evidence, no user decision. Production was read on 2026-12-03, read-only, through `scripts/fetch-app-kubeconfig.sh`: Loki, Prometheus, `kubectl get` and `kubectl logs`.
+- **The gate held.** Pin `97dadfd94331` carries `f984ded79a`. The first pin that carried it is `284ce7dce4ca`, pushed 2026-12-01T07:18:56Z, and the edge logged its first `202` at 07:21:44Z. The window read runs from then to 2026-12-03T07:43Z: 48 h 21 min, twice what the gate asked for.
+- **Edge** (Traefik `type=request`, `RequestPath="/v1/webhooks/git"`): 4,791 deliveries, all from `GitHub-Hookshot`.
+  - 4,024 were answered `202` and 767 were answered `200` (deliveries that need no lookup).
+  - There was no `4xx` and no `5xx`, across seven more bex-api rollouts.
+  - The median was 17 ms and the 99th percentile 288 ms.
+- **Not met: one delivery took over 10 s.** Nine took over 1 s. Four took over 2 s: 2.3 s, 4.0 s, 7.2 s and **25.4 s** (started 2026-12-01T17:17:25Z). Each was answered `202`.
+  - The time was spent inside bex-api. Its own histogram (`bex_api_http_request_duration_seconds`, `route="POST /v1/webhooks/git"`, `status="202"`) gained one sample in the 25–30 s bucket on one replica at that moment. The 7.2 s delivery is a sample in the 5–10 s bucket.
+  - No rollout was under way. The same two replicas ran from 13:55Z to 20:26Z.
+  - The store was answering. Two other deliveries were stored and acknowledged in 12 ms and 17 ms while this one waited.
+  - Postgres logged only its routine checkpoints. It logs neither lock waits nor slow statements (`bex-db` sets neither `log_lock_waits` nor `log_min_duration_statement`), so its log cannot rule out one insert that waited.
+  - The rate limiter is bounded. Its call to the shared store ends after 2 s (`rateLimitStoreTimeout`, `internal/core/ratelimit.go`), and it logged no timeout.
+  - That leaves two steps: the request's body arriving late, or this one insert waiting, for example for a pool connection. The acknowledgement path timed neither. The `slow delivery` line of t001 covers the worker's processing, which was fast.
+- **bex-api's `webhook:` lines:** one in the window. A `check_suite` delivery was processed in 5.2 s out of band (`queued check_suite delivery … took 5.154s after waiting 13ms (attempt 1): 200`). There was no retry, no give-up, no failed store and no refusal.
+- **A push deployed.** A delivery acknowledged `202` in 16 ms at 2026-12-03T01:39:35.3Z was followed within the second by `spec.restartedAt` 01:39:36Z and a new `spec.buildCommit` on an auto-deploy App of a customer workspace. That App is `Running` on the release. It is the only repository-backed App, of 34 Apps, restarted since the rollout.
+  - No first-party service was pushed to in the window, so no deploy row with trigger `new_commit` could be read as the QA user. `hello-go` in `bex-canary` builds `examples/hello-go` of this repository, which no commit has touched since 2026-09-14. The latest `new_commit` deploy in the `bex` workspace is from 2026-11-23.
+  - The App is the record. Reading the row of another workspace needs SQL on `bex-db`, which the read-only grant (w3 D1, 2026-10-29) does not cover.
+- **Chosen: name the step before bounding anything (t007).** A bound on the insert would answer `503` inside 10 s and lose the delivery, because GitHub does not redeliver by itself. A late `202` still deploys. So the acknowledgement now times its steps, and a verified delivery whose answer takes over a second logs `webhook: slow acknowledgement of <event> delivery <id> (<n> bytes) total=… ctxErr=… steps=[admission=… body=… verify=… store=…]`. The fix follows from the step the next line names.
+- **Next:** t007 (done in the same run), then park for its rollout and run t003 again.

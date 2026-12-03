@@ -318,6 +318,15 @@ The list contract is proven by `scripts/events-verify.sh`, the real-Postgres `Te
 
 What remains is the hard-kill window between a workspace's replay claim and its redeploys: that workspace's redeploys are lost, never doubled, as they were before. Store-less operation processes every delivery inside the request.
 
+An acknowledgement is a signature check and one insert, tens of milliseconds in production. A verified delivery whose answer takes over a second logs `webhook: slow acknowledgement of <event> delivery <id> (<n> bytes) total=… ctxErr=… steps=[admission=… body=… verify=… store=…]`, so the step that held it is named:
+
+- `admission` is the time before the handler ran, which is the webhook rate limiter's call to the shared store (bounded at 2 s).
+- `body` is the request's bytes arriving.
+- `verify` is the signature check and the queue-or-answer decision. It uses CPU only, so a long one means the replica was starved.
+- `store` is the insert into `git_webhook_deliveries` and the answer. A delivery answered in the request has `inline` in its place.
+
+In the two days after the inbox shipped, production acknowledged one delivery of 4,791 in 25 s. The time was spent inside bex-api, and nothing recorded which step held it. An unverified request logs nothing.
+
 ### Deploy hooks (w2/m33)
 
 Every service can expose a stable, rotatable secret URL for CI systems that cannot or should not hold a general API key. An authorized sensitive read lazily mints a 256-bit `crypto/rand` token and persists it in the App's `bex.co/deploy-hook-token` annotation. A separate `bex.co/deploy-hook-token-digest` label contains only its SHA-256 digest, letting the identity-less trigger perform an exact cluster-scoped label query instead of listing every tenant App. Startup backfills that index for existing valid tokens before the public route serves. Annotation storage avoids a CRD/operator change and keeps the credential next to either a store-projected or hand-applied App, while tenants still have no Kubernetes credentials with which to read it. Triggering inherits the existing deploy-history feature's honest availability rule: the App must be store-managed and `BEX_CP_DB_URI` must be configured; otherwise it returns the same 400/503 as authenticated `triggerDeploy` rather than inventing an unqueryable deploy id. `BEX_API_PUBLIC_URL` supplies the externally reachable origin (`https://api.bex.co` in the production manifest); when it is unset the management surfaces return the stable relative path.

@@ -35,7 +35,7 @@ func TestDeliveryTraceLogsOnlySlowDeliveries(t *testing.T) {
 
 	fast := newDeliveryTrace()
 	fast.mark("scopes")
-	fast.logIfSlow(context.Background(), "fast-key")
+	fast.logIfSlow(context.Background(), slowDeliveryLog, "delivery %s", "fast-key")
 	if buf.Len() != 0 {
 		t.Fatalf("a fast delivery logged: %q", buf.String())
 	}
@@ -46,7 +46,7 @@ func TestDeliveryTraceLogsOnlySlowDeliveries(t *testing.T) {
 	slow.mark("candidates")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	slow.logIfSlow(ctx, "slow-key")
+	slow.logIfSlow(ctx, slowDeliveryLog, "delivery %s", "slow-key")
 	out := buf.String()
 	for _, want := range []string{"slow delivery slow-key", "total=1m", "ctxErr=context canceled", "steps=[candidates=1m"} {
 		if !strings.Contains(out, want) {
