@@ -33,6 +33,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -483,11 +484,8 @@ func TestAProjectPageReadsMembershipForThatPageOnly(t *testing.T) {
 		if err != nil || res.IsError {
 			t.Fatalf("list_projects: %+v %v", res, err)
 		}
-		raw, _ := json.Marshal(res.StructuredContent)
-		var out projectsResult
-		if err := json.Unmarshal(raw, &out); err != nil {
-			t.Fatal(err)
-		}
-		check(t, st, out.Projects)
+		var page []ProjectView
+		rendertest.DecodeMCPListWithMore(t, res, &page)
+		check(t, st, page)
 	})
 }

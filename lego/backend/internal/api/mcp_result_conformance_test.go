@@ -41,7 +41,7 @@ import (
 )
 
 // mcp_result_conformance_test.go — composed-server MCP result-shape and
-// structuredContent conformance suite covering all 28 shared Render tools
+// structuredContent conformance suite covering all 29 shared Render tools
 // through Server.MCPServer() (w5/m601 t003). Every answer runs through the
 // full MCP middleware, workspace binding, and JSON-RPC transport, and is
 // asserted against rendertest.AssertRenderMCPResult. A coverage guard fails
@@ -291,7 +291,7 @@ func (s *conformMCPBlueprintStore) RecordBlueprintEnvGroupClaims(context.Context
 	return nil
 }
 
-// TestMCPResultConformance exercises every one of the 28 shared Render MCP
+// TestMCPResultConformance exercises every one of the 29 shared Render MCP
 // tools through Server.MCPServer() over an in-memory JSON-RPC transport,
 // validating result forms, keys, nested types, and structuredContent rules
 // against rendertest.AssertRenderMCPResult, and guards that zero shared tools
@@ -359,6 +359,7 @@ func TestMCPResultConformance(t *testing.T) {
 	}}}
 
 	bpStore := newConformMCPBlueprintStore(ws.ID)
+	projectStore := newConformProjectStore()
 
 	srv := NewServer(
 		&core.Base{
@@ -375,6 +376,7 @@ func TestMCPResultConformance(t *testing.T) {
 			DeployStore:     depStore,
 			EventStore:      eventStore,
 			BlueprintsStore: bpStore,
+			ProjectsStore:   projectStore,
 			LogHistory: func(_ context.Context, _ string, _ logs.LogQuery) ([]logs.LogEntry, error) {
 				return []logs.LogEntry{{
 					Timestamp: conformEpoch.Format(time.RFC3339Nano),
@@ -422,6 +424,30 @@ func TestMCPResultConformance(t *testing.T) {
 
 	// 1. Workspaces.
 	call(t, "list_workspaces", nil)
+
+	// 1b. Projects: emptyText branch, a project with its environment, and the
+	// endText branch for the cursor of the last one.
+	emptyProjects := call(t, "list_projects", nil)
+	if got := rendertest.MCPText(t, emptyProjects); !strings.HasPrefix(got, "No projects found in this workspace.") {
+		t.Fatalf("empty list_projects = %q, want Render's emptyText", got)
+	}
+	environmentID := ids.EnvironmentStorageID(ids.New(ids.Environment))
+	projectStore.projects["prj-mcp-shop"] = store.Project{ID: "prj-mcp-shop", TenantID: ws.ID, Name: "shop", CreatedAt: conformEpoch, UpdatedAt: conformEpoch}
+	projectStore.envs["prj-mcp-shop"] = []store.Environment{{ID: environmentID, ProjectID: "prj-mcp-shop", TenantID: ws.ID, Name: "production"}}
+	var listedProjects []struct {
+		ID             string   `json:"id"`
+		OwnerID        string   `json:"ownerId"`
+		EnvironmentIDs []string `json:"environmentIds"`
+	}
+	if cursor := rendertest.DecodeMCPListWithMore(t, call(t, "list_projects", nil), &listedProjects); cursor != "" ||
+		len(listedProjects) != 1 || listedProjects[0].ID != "prj-mcp-shop" || listedProjects[0].OwnerID != ws.ID ||
+		!slices.Equal(listedProjects[0].EnvironmentIDs, []string{ids.EnvironmentPublicID(environmentID)}) {
+		t.Fatalf("list_projects = %+v (cursor %q), want the one project with its workspace and environment", listedProjects, cursor)
+	}
+	endOfProjects := call(t, "list_projects", map[string]any{"cursor": "prj-mcp-shop"})
+	if got := rendertest.MCPText(t, endOfProjects); got != "No more projects after this cursor." {
+		t.Fatalf("list_projects past the last project = %q, want Render's endText", got)
+	}
 
 	// 2. Key Value: emptyText branch, create, get, non-empty list.
 	emptyKV := call(t, "list_key_value", nil)
@@ -577,5 +603,33 @@ func TestMCPResultConformance(t *testing.T) {
 	}
 	if len(tested) != len(pin.Tools) {
 		t.Errorf("tested %d tools, pin records %d", len(tested), len(pin.Tools))
+	}
+}
+
+// An empty list is the JSON array [], never null: what Render's server
+// answers since render-mcp-server #233 (2026-11-18), which bex answered
+// already (w4/m378). list_services for a workspace with no service and
+// list_workspaces for a caller with no workspace are the two a nil slice
+// could reach; list_deploys' empty page is RenderListWithCursor's
+// (mcputil.TestRenderListWithCursorIsRendersText).
+func TestMCPEmptyListsAreEmptyArrays(t *testing.T) {
+	wsStore := newFakeWSStore()
+	mustCreate(t, wsStore, "Empty", store.PlanPro, "user-with-a-workspace")
+	srv := NewServer(
+		&core.Base{Client: fakeClient(), Namespace: "default", Workspace: &apiFakeResolver{store: wsStore}, Plans: proPlan()},
+		Deps{WorkspaceStore: wsStore, Identities: metadataIdentities{}},
+	)
+	for _, tc := range []struct{ subject, tool string }{
+		{"user-with-a-workspace", "list_services"},
+		{"user-with-no-workspace", "list_workspaces"},
+	} {
+		res, err := mcpSessionAs(t, srv, tc.subject).CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: err=%v result=%+v", tc.tool, err, res)
+		}
+		rendertest.AssertRenderMCPResult(t, tc.tool, res)
+		if got := rendertest.MCPText(t, res); got != "[]" {
+			t.Errorf("empty %s = %q, want []", tc.tool, got)
+		}
 	}
 }

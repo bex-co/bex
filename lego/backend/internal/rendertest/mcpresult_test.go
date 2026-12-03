@@ -90,6 +90,54 @@ func TestCheckRenderMCPResultCatchesTheOldShapes(t *testing.T) {
 	}
 }
 
+// TestCheckRenderMCPResultListProjects pins the arrayMore form (w3/m746):
+// Render's list_projects answers an array of project summaries, the same array
+// then a blank line and its "More projects exist" sentence, or one of two
+// sentences when there is nothing to list. bex's former {projects, cursor}
+// object, a list_deploys-style cursor suffix, an empty array and a project
+// without Render's keys all fail.
+func TestCheckRenderMCPResultListProjects(t *testing.T) {
+	pin, err := LoadMCPResults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := pin.Tools["list_projects"]
+	if spec.Form != "arrayMore" || spec.EmptyText == "" || spec.EndText == "" || spec.MoreText == "" {
+		t.Fatalf("list_projects is recorded as %+v, want arrayMore with its three sentences", spec)
+	}
+	project := `{"id":"prj-1","name":"shop","ownerId":"tea-1","environmentIds":["evm-1"],"createdAt":"2026-12-03T00:00:00Z","updatedAt":"2026-12-03T00:00:00Z"}`
+	withMembership := strings.Replace(project, `}`, `,"serviceIds":["srv-1"],"databaseIds":[],"keyValueIds":[]}`, 1)
+	more := "\n\n" + spec.MoreText + `this response holds 1 of them. To get the next ones, call list_projects again with the same workspaceId and cursor "prj-1".`
+	structured := textResult("[" + project + "]")
+	structured.StructuredContent = map[string]any{"projects": []any{}}
+	for _, tc := range []struct {
+		name string
+		res  *mcp.CallToolResult
+		want string // "" passes
+	}{
+		{"Render's array", textResult("[" + project + "]"), ""},
+		{"with bex's membership ids", textResult("[" + withMembership + "]"), ""},
+		{"more exist", textResult("[" + project + "]" + more), ""},
+		{"no projects", textResult(spec.EmptyText), ""},
+		{"nothing after the cursor", textResult(spec.EndText), ""},
+		{"bex's former object", textResult(`{"projects":[` + project + `],"cursor":"prj-1"}`), "want a JSON array"},
+		{"list_deploys' cursor suffix", textResult("[" + project + "]\n\n cursor: prj-1"), "want Render's sentence starting"},
+		{"an empty array", textResult("[]"), "an empty array"},
+		{"no environmentIds", textResult("[" + strings.Replace(project, `"environmentIds":["evm-1"],`, ``, 1) + "]"), `lacks "environmentIds"`},
+		{"REST's owner object", textResult("[" + strings.Replace(project, `"ownerId":"tea-1"`, `"owner":{"id":"tea-1"}`, 1) + "]"), `lacks "ownerId"`},
+		{"an unrecorded key", textResult("[" + strings.Replace(project, `}`, `,"slug":"shop"}`, 1) + "]"), `carries ["slug"]`},
+		{"structuredContent", structured, "must not carry structuredContent"},
+	} {
+		err := CheckRenderMCPResult("list_projects", tc.res)
+		if tc.want == "" && err != nil {
+			t.Errorf("%s: %v, want Render's shape to pass", tc.name, err)
+		}
+		if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want a failure naming %q", tc.name, err, tc.want)
+		}
+	}
+}
+
 // TestCheckRenderMCPResultStructuredContentAndBlueprintTypes pins w5/m601:
 // structuredContent parity rules across array/arrayCursor/text/emptyText/object
 // tools, plus key-level checking on the 6 newly typed Blueprint/cron-cancel tools.

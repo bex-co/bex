@@ -915,6 +915,9 @@ func TestResolveIdleTimeout(t *testing.T) {
 	}{
 		{nil, 900, true}, {ptr(0), 0, true}, {ptr(300), 300, true}, {ptr(86400), 86400, true},
 		{ptr(299), 0, false}, {ptr(86401), 0, false}, {ptr(-1), 0, false},
+		// Render's OpenAPI description alone gives the floor as 60 since round 10
+		// (w3/m746); its docs page, SDK references and CLI say 300, and so does bex.
+		{ptr(1), 0, false}, {ptr(60), 0, false},
 	} {
 		got, err := resolveIdleTimeout(tc.in)
 		if (err == nil) != tc.ok || got != tc.want {

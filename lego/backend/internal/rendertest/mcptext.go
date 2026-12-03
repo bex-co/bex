@@ -18,6 +18,7 @@ package rendertest
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -68,4 +69,33 @@ func DecodeMCPListWithCursor(t testing.TB, res *mcp.CallToolResult, out any) str
 		return ""
 	}
 	return cursor
+}
+
+// mcpMoreSeparator comes between Render's list_projects array and the sentence
+// that closes a partial list. encoding/json writes no newline, so the first
+// blank line ends the array.
+const mcpMoreSeparator = "\n\n"
+
+// mcpMoreCursor reads the cursor out of that sentence:
+// `… again with the same workspaceId and cursor "<id>".`
+var mcpMoreCursor = regexp.MustCompile(`cursor "([^"]+)"\.$`)
+
+// DecodeMCPListWithMore decodes Render's list_projects text — a JSON array,
+// then, only when more items exist, a blank line and the sentence naming the
+// cursor to continue from — into out, and returns that cursor, "" for a list
+// that is complete.
+func DecodeMCPListWithMore(t testing.TB, res *mcp.CallToolResult, out any) string {
+	t.Helper()
+	body, sentence, more := strings.Cut(MCPText(t, res), mcpMoreSeparator)
+	if err := json.Unmarshal([]byte(body), out); err != nil {
+		t.Fatalf("decode tool list: %v (%s)", err, body)
+	}
+	if !more {
+		return ""
+	}
+	cursor := mcpMoreCursor.FindStringSubmatch(sentence)
+	if cursor == nil {
+		t.Fatalf("the sentence after the list names no cursor: %q", sentence)
+	}
+	return cursor[1]
 }

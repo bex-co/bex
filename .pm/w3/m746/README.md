@@ -1,17 +1,17 @@
 # w3 · m746 — Render's releases of 2026-11-25 to 12-02 are in bex's pins and ledgers: OpenAPI round 10, the Blueprint schema, the MCP tools, the changelog, dashboard operations and docs pages
 
-**Worker:** worker3 **Goal:** every Render drift check but the CLI release check passes again, bex's `list_projects` MCP tool is the one Render's server now has, and each thing Render shipped that week has a row that says matched, declined or which board item owns it. **Status:** todo
+**Worker:** worker3 **Goal:** every Render drift check but the CLI release check passes again, bex's `list_projects` MCP tool is the one Render's server now has, and each thing Render shipped that week has a row that says matched, declined or which board item owns it. **Status:** todo (t001–t006 done 2026-12-03; t007 waits for the dispatched workflow run on `main`)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | OpenAPI drift round 10: re-pin, refuse the new Workflows operation by name, and give the sandbox exec stop operation and the idle-timeout wording an owner | 45m | — |
-| [t002](t002.md) | Blueprint schema re-pin: the Postgres `19` enum value and the rootDir-relative path wording | 40m | — |
-| [t003](t003.md) | MCP pin to `e67b4a07`: upstream's new `list_projects`, the narrowed `create_workflow.runtime`, and the commits in between | 60m | — |
-| [t004](t004.md) | Changelog ledger: rows for PostgreSQL 19 (2026-12-02) and custom sandbox base images (2026-11-25) | 20m | — |
-| [t005](t005.md) | Dashboard operations ledger: rows for 9 new operations, and the 2 operations and 2 flags that left Render's bundle | 60m | — |
-| [t006](t006.md) | Docs pages ledger: re-read the 11 pages Render rewrote and refresh their rows and hashes | 60m | — |
+| [t001](done/t001.md) | OpenAPI drift round 10: re-pin, refuse the new Workflows operation by name, and give the sandbox exec stop operation and the idle-timeout wording an owner — **DONE** | 45m | — |
+| [t002](done/t002.md) | Blueprint schema re-pin: the Postgres `19` enum value and the rootDir-relative path wording — **DONE** | 40m | — |
+| [t003](done/t003.md) | MCP pin to `e67b4a07`: upstream's new `list_projects`, the narrowed `create_workflow.runtime`, and the commits in between — **DONE** | 60m | — |
+| [t004](done/t004.md) | Changelog ledger: rows for PostgreSQL 19 (2026-12-02) and custom sandbox base images (2026-11-25) — **DONE** | 20m | — |
+| [t005](done/t005.md) | Dashboard operations ledger: rows for 9 new operations, and the 2 operations and 2 flags that left Render's bundle — **DONE** | 60m | — |
+| [t006](done/t006.md) | Docs pages ledger: re-read the 11 pages Render rewrote and refresh their rows and hashes — **DONE** | 60m | — |
 | [t007](t007.md) | Every drift check but the CLI release check passes, locally and in the scheduled workflow | 20m | t001, t002, t003, t004, t005, t006 |
 | [t008](t008.md) | Render parity — `list_projects` on MCP against Render's server, REST and GraphQL | 30m | t007 |
 | [t009](t009.md) | Simplify | 20m | t008 |

@@ -124,6 +124,7 @@ var renderMCPToolRows = map[string]renderRateRow{
 	"list_events":                  renderRowRead,
 	"list_key_value":               renderRowRead,
 	"list_postgres_instances":      renderRowRead,
+	"list_projects":                renderRowRead,
 	"list_services":                renderRowRead,
 	"list_workspaces":              renderRowRead,
 	"query_render_postgres":        renderRowRead,

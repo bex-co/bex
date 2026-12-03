@@ -46,7 +46,7 @@ func TestRenderBlueprintCapabilityRegistryExhaustive(t *testing.T) {
 	for _, values := range registry.EnumValues {
 		valueCount += len(values)
 	}
-	if got, want := valueCount, 189; got != want {
+	if got, want := valueCount, 190; got != want { // +1 postgresMajorVersion "19" (w3/m746)
 		t.Fatalf("registered enum value count = %d, want %d", got, want)
 	}
 	if !json.Valid(bexBlueprintExtensionSchemaSource) {

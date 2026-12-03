@@ -4,7 +4,7 @@ Every entry on [Render's changelog](https://render.com/changelog), back to its f
 
 `scripts/render-changelog-drift.sh` reads Render's Atom feed (`https://render.com/changelog/feed.xml`, the ten newest entries) and the changelog page (every entry). The `render-changelog` job in [`render-schema-drift.yml`](../../.github/workflows/render-schema-drift.yml) runs it every Monday. It fails when an entry has no row, when a row's entry is no longer on the changelog, or when a row breaks the rules below. It never writes this file: a person reads the entry and adds the row. `scripts/render-changelog-drift.test.sh` checks the script against fixture feeds, and this table's rules on every push. A feature Render ships in its dashboard without a changelog entry, or keeps behind a per-workspace flag, is caught by [dashboard-operations.md](dashboard-operations.md) instead: every GraphQL operation and flag gate in Render's public dashboard bundle, read by the weekly `render-dashboard-ops` job (w1/m645). A runtime's default version, which Render moves on its per-language version pages without a changelog entry, is compared with bex's dated tables by the daily [`render-version-drift`](../../.github/workflows/render-version-drift.yml) job (`scripts/render-version-drift.sh`, w3/m637). Any other docs page Render rewrites without a changelog entry is caught by [docs-pages.md](docs-pages.md): a row and a text hash for every page in Render's `llms.txt`, read by the weekly `render-docs` job (w4/m688).
 
-Read 2026-11-22: 175 entries.
+Read 2026-12-03: 177 entries.
 
 ## Dispositions
 
@@ -22,6 +22,8 @@ A digest entry from 2023 ("April 14, 2023 - Changelog") lists several changes. I
 
 | Date | Entry | Disposition | Pointer |
 | --- | --- | --- | --- |
+| 2026-12-02 | [PostgreSQL 19 is available for new Render Postgres databases](https://render.com/changelog/postgresql-19-is-available-for-new-render-postgres-databases) | gap | `w3/m748` owns it: 19 for new databases, 18 still the default, no in-place upgrade to 19. Until it ships bex offers 13 through 18 and refuses 19 by name, on a create (`POSTGRES_VERSION_UNKNOWN`) and in a Blueprint (`w3/m746`) |
+| 2026-11-25 | [Use custom base images with Render Sandboxes](https://render.com/changelog/use-custom-base-images-with-render-sandboxes) | matched | ADR018 § Render operation omissions: `buildId`/`buildName` (`--image`); [sandbox-images.md](sandbox-images.md): an image is imported into one sandbox group with optional registry credentials that are never stored, and a sandbox starts from it by name or id (`w2/m358`, `w22/m444`, `w22/m445`) |
 | 2026-11-18 | [Fine-grained API keys now generally available](https://render.com/changelog/fine-grained-api-keys-now-generally-available) | matched | ADR018 § Identity, workspaces & account: API-key management; `w9/m496` (per-area grants, one workspace per key) and `w9/m539` |
 | 2026-11-18 | [Create separate service previews and preview environments for stacked PRs](https://render.com/changelog/create-separate-service-previews-and-preview-environments-for-stacked-prs) | non-goal | DO_NOT_DO: PR preview environments |
 | 2026-11-11 | [Render Sandboxes now available in beta](https://render.com/changelog/render-sandboxes-now-available-in-beta) | partial | Render's `/v1/sandboxes` API and SDKs (ADR104; `w32/m283`–`m285`); memory and process survival across idle suspension is `w2/m322` |

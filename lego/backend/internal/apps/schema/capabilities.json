@@ -2,8 +2,8 @@
   "version": 1,
   "schema": {
     "source": "https://render.com/schema/render.yaml.json",
-    "retrievedAt": "2026-11-13",
-    "sha256": "6c6721a602ef6d368d5c9384c473cefaae99980e43dd4b1adcf8a2f258fc54f4"
+    "retrievedAt": "2026-12-03",
+    "sha256": "cd87c5fb74d74772a590c0c540acf9d5d80f541c676d945b876bed61e92a25dc"
   },
   "fields": {
     "#/allOf/1/properties/previews": {
@@ -1357,6 +1357,10 @@
         "handler": "parseCompiledStack",
         "fixture": "internal/apps/blueprint_test.go:TestValidateBlueprintValidYAML",
         "reason": "the typed Blueprint adapter maps or rejects the value before any write"
+      },
+      "\"19\"": {
+        "state": "unsupported",
+        "reason": "bex supports PostgreSQL 13 through 18; PostgreSQL 19 cannot be provisioned yet (Render offers it for new databases since 2026-12-02; w3/m748 adds it)"
       }
     },
     "#/definitions/databaseEnvVarProperty/enum": {

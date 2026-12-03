@@ -32,8 +32,9 @@ import (
 
 // mcpresult.go checks a bex MCP answer against the result shape Render's own
 // MCP server gives the same tool (openapi.RenderMCPResults, w4/m378): the
-// text's form — an object, a bare array, an array plus Render's cursor suffix,
-// or Render's sentence for an empty list or a queued deploy — and, for every
+// text's form — an object, a bare array, an array plus Render's cursor suffix
+// or its sentence that more items exist, or Render's sentence for an empty
+// list, a cursor with nothing after it or a queued deploy — and, for every
 // object in it, that Render's always-present keys are there and every other
 // key is one Render's type declares or one ADR018 records as a bex extension.
 
@@ -48,9 +49,13 @@ type MCPResults struct {
 
 // MCPResultForm is one tool's answer shape.
 type MCPResultForm struct {
-	Form      string `json:"form"` // object | array | arrayCursor | text
+	Form      string `json:"form"` // object | array | arrayCursor | arrayMore | text
 	Type      string `json:"type,omitempty"`
 	EmptyText string `json:"emptyText,omitempty"`
+	// EndText is the sentence for a cursor with nothing after it, and MoreText
+	// how the sentence after an arrayMore array starts (list_projects).
+	EndText  string `json:"endText,omitempty"`
+	MoreText string `json:"moreText,omitempty"`
 }
 
 // MCPResultType is one Render Go type's JSON keys, and which fields hold
@@ -80,6 +85,7 @@ var MCPResultExtensions = map[string][]string{
 		"statusReason", "statusReasonCode"},
 	"PostgresDetail": {"backupsEnabled", "blueprintId", "externalHost", "ownerId", "poolerEnabled", "projectId", "public",
 		"statusReason", "statusReasonCode"},
+	"ProjectSummary": {"databaseIds", "keyValueIds", "serviceIds"},
 	"Service": {"autoscaling", "blueprintId", "command", "displayName", "healthCheckPath", "idleTTLSeconds", "immutableName",
 		"lastSuccessfulRunAt", "linkedEnvGroupIds", "nextRunAt", "notificationsToSend", "phase",
 		"previewNotificationsEnabled", "projectId", "publicRoutingNotice", "pushDeliveryMethod", "registryCredentialId",
@@ -165,6 +171,12 @@ func CheckRenderMCPResult(tool string, res *mcp.CallToolResult, fixtureLacks ...
 		}
 		return nil
 	}
+	if spec.EndText != "" && text == spec.EndText {
+		if res.StructuredContent != nil {
+			return fmt.Errorf("endText answer must not carry structuredContent, got %v", res.StructuredContent)
+		}
+		return nil
+	}
 	switch spec.Form {
 	case "text":
 		if res.StructuredContent != nil {
@@ -200,6 +212,19 @@ func CheckRenderMCPResult(tool string, res *mcp.CallToolResult, fixtureLacks ...
 		body, _, ok := strings.Cut(text, MCPCursorMarker)
 		if !ok {
 			return fmt.Errorf("text %q lacks Render's %q suffix", clip(text), MCPCursorMarker)
+		}
+		return c.checkArray(spec.Type, json.RawMessage(body), "$")
+	case "arrayMore":
+		if res.StructuredContent != nil {
+			return fmt.Errorf("arrayMore tool must not carry structuredContent, got %v", res.StructuredContent)
+		}
+		body, sentence, more := strings.Cut(text, mcpMoreSeparator)
+		if more && (spec.MoreText == "" || !strings.HasPrefix(sentence, spec.MoreText)) {
+			return fmt.Errorf("text after the array is %q, want Render's sentence starting %q", clip(sentence), spec.MoreText)
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal([]byte(body), &items); err == nil && len(items) == 0 {
+			return fmt.Errorf("an empty array, want Render's sentence %q or %q", spec.EmptyText, spec.EndText)
 		}
 		return c.checkArray(spec.Type, json.RawMessage(body), "$")
 	}

@@ -221,9 +221,15 @@ func TestRenderMCPToolsSpendTheirRESTRow(t *testing.T) {
 	if got := do(t, h, http.MethodPost, "/v1/services/srv-m/deploys", "token-a", `{}`).Code; got != http.StatusTooManyRequests {
 		t.Fatalf("REST deploy of srv-m after 10 MCP deploys = %d, want 429", got)
 	}
+	// list_projects is Render's tool since render-mcp-server e67b4a07 (w3/m746):
+	// it spends the read row of the GET /v1/projects Render's server makes.
 	rec = mcpHTTPCall(t, h, "token-a", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_projects","arguments":{"workspaceId":"tea-a"}}}`)
+	if rec.Header().Get("RateLimit-Limit") != "400" {
+		t.Fatalf("list_projects RateLimit-Limit = %q, want the read row's 400", rec.Header().Get("RateLimit-Limit"))
+	}
+	rec = mcpHTTPCall(t, h, "token-a", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_environments","arguments":{"workspaceId":"tea-a"}}}`)
 	if rec.Header().Get("RateLimit-Limit") != "500" {
-		t.Fatalf("bex-only list_projects RateLimit-Limit = %q, want the general 500", rec.Header().Get("RateLimit-Limit"))
+		t.Fatalf("bex-only list_environments RateLimit-Limit = %q, want the general 500", rec.Header().Get("RateLimit-Limit"))
 	}
 }
 

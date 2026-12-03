@@ -1,6 +1,6 @@
 {
   "pin": {
-    "capturedAt": "2026-11-17",
+    "capturedAt": "2026-12-03",
     "capturedBy": "scripts/render-mcp-capture.py --ref main (MCP stdio tools/list)",
     "latestRelease": {
       "tag": "v0.3.0",
@@ -35,14 +35,15 @@
       "w5/m145 (2026-10-20): re-captured at the same upstream commit with each argument's JSON type (and enum) and the tools' behavior hints (readOnly/destructive/idempotent/openWorld), which a client acts on; descriptions and annotation titles stay out.",
       "w5/m283 (2026-11-07): re-captured at 16fe2e9 (2026-11-06). Upstream added create_blueprint (plans without applying), plan_blueprint, approve_blueprint, get_blueprint and update_blueprint (#205, #218, #221, #222, #224, #230); bex implements all five to this contract. No other tool moved.",
       "w3/m367 (2026-11-13): re-captured at 23fb336 (2026-11-12). Upstream added 20 Workflows tools (create_workflow, the workflow version, run and task reads, list_flows, get_flow, start_flow_run, cancel_flow_run and the flow-run reads; render-mcp-server #189), a deliberate non-goal (.pm/DO_NOT_DO.md), recorded in mcpKnownUpstreamOnly; list_logs gained the Workflows task/taskRun filters. No other tool moved.",
-      "w3/068 (2026-11-17): re-captured at a18ef3e (2026-11-16). Upstream added run_cron_job (serviceId, optional cancelActiveRun: refuses while a run is in progress unless true) and cancel_cron_job_run (serviceId only: cancels the run in progress) (0c4d3f4, #268). bex's same-named tools now take that contract; cancel_cron_job_run keeps runId as an optional bex extension. No other tool moved."
+      "w3/068 (2026-11-17): re-captured at a18ef3e (2026-11-16). Upstream added run_cron_job (serviceId, optional cancelActiveRun: refuses while a run is in progress unless true) and cancel_cron_job_run (serviceId only: cancels the run in progress) (0c4d3f4, #268). bex's same-named tools now take that contract; cancel_cron_job_run keeps runId as an optional bex extension. No other tool moved.",
+      "w3/m746 (2026-12-03): re-captured at e67b4a0 (2026-12-03). Upstream added list_projects (cursor and the shared workspaceId; e67b4a0, #290), which bex's same-named tool now answers in upstream's arguments and result, keeping limit as an optional bex extension; and narrowed create_workflow's runtime enum to node and python (077dd23, #283), a Workflows tool bex declines. The commits in between changed behavior behind an unchanged tool list (empty lists answer [] not null, #233; query_render_postgres requires TLS, #280; a call with no workspace uses the credential's only one behind FEATURES_ENABLED=sole-workspace, #282) and added submit_feedback (#239, #289), which the server registers only when FEEDBACK_SLACK_WEBHOOK_URL is set, so this capture does not list it. Each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved."
     ]
   },
   "source": {
     "repo": "github.com/render-oss/render-mcp-server",
-    "ref": "a18ef3ee866716933710fa5054323fd5c1ed0eb1",
-    "commit": "a18ef3ee866716933710fa5054323fd5c1ed0eb1",
-    "commitDate": "2026-11-16T17:33:18Z"
+    "ref": "e67b4a073655e91c6635d77e47c46dff7dfd0bec",
+    "commit": "e67b4a073655e91c6635d77e47c46dff7dfd0bec",
+    "commitDate": "2026-12-03T05:49:57Z"
   },
   "tools": [
     {
@@ -694,11 +695,8 @@
         "runtime": {
           "type": "string",
           "enum": [
-            "elixir",
-            "go",
             "node",
-            "python",
-            "ruby"
+            "python"
           ]
         },
         "workspaceId": {
@@ -1587,6 +1585,28 @@
       ],
       "required": [],
       "argTypes": {
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "list_projects",
+      "args": [
+        "cursor",
+        "workspaceId"
+      ],
+      "required": [],
+      "argTypes": {
+        "cursor": {
+          "type": "string"
+        },
         "workspaceId": {
           "type": "string"
         }

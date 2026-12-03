@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
@@ -37,6 +38,7 @@ var renderOperationOmissions = map[string]string{
 	"delete-resource-log-stream": "ADR018 \u00a7 Render operation omissions \u2014 External telemetry streams",
 	"deleteOwnerMetricsStream":   "ADR018 \u00a7 Render operation omissions \u2014 External telemetry streams",
 	"deleteWorkflow":             "ADR018 \u00a7 Render operation omissions \u2014 Render Workflows",
+	"deliverFlowRunSignal":       "ADR018 \u00a7 Render operation omissions \u2014 Render Workflows",
 	"get-owner-log-stream":       "ADR018 \u00a7 Render operation omissions \u2014 External telemetry streams",
 	"get-resource-log-stream":    "ADR018 \u00a7 Render operation omissions \u2014 External telemetry streams",
 	"get-task-runs-completed":    "ADR018 \u00a7 Render operation omissions \u2014 Render Workflows",
@@ -63,6 +65,8 @@ var renderOperationOmissions = map[string]string{
 	"retrieve-dedicated-ip":      "ADR018 \u00a7 Render operation omissions \u2014 Dedicated outbound IPs",
 	"retrieve-maintenance":       "ADR018 \u00a7 Render operation omissions \u2014 Maintenance scheduling",
 	"startFlowRun":               "ADR018 \u00a7 Render operation omissions \u2014 Render Workflows",
+	// A gap with an owner, not a non-goal: w3/m749 mounts it and deletes this line.
+	"stop-sandbox-execution":     "ADR018 \u00a7 Render operation omissions \u2014 Render sandbox execution stop (gap, w3/m749)",
 	"streamTaskRunsEvents":       "ADR018 \u00a7 Render operation omissions \u2014 Render Workflows",
 	"trigger-maintenance":        "ADR018 \u00a7 Render operation omissions \u2014 Maintenance scheduling",
 	"update-dedicated-ip":        "ADR018 \u00a7 Render operation omissions \u2014 Dedicated outbound IPs",
@@ -105,5 +109,42 @@ func TestEveryRenderOperationMountedOrDocumented(t *testing.T) {
 	}
 	for operation := range remaining {
 		t.Errorf("omission no longer in Render spec: %s", operation)
+	}
+}
+
+// The two operations Render added in round 10 (w3/m746) answer as the
+// omissions they are recorded as. The Workflows signal gets the JSON not_found
+// the other Workflow Flows operations get, whatever its body, and the sandbox
+// execution stop gets the same until w3/m749 mounts it; neither falls through
+// to Go's plain-text 404, which Render's CLI and SDKs cannot read.
+func TestRound10OmissionsAnswerTheSharedNotFound(t *testing.T) {
+	h, err := newRenderRequestValidator(matrixServer(t).restHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := func(method, path, body string) (int, string) {
+		t.Helper()
+		contentType := ""
+		if body != "" {
+			contentType = "application/json"
+		}
+		w := requestOpenAPITest(t, h, method, path, contentType, body)
+		if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+			t.Errorf("%s %s content-type = %q, want application/json", method, path, ct)
+		}
+		return w.Code, w.Body.String()
+	}
+	cancelStatus, cancelBody := answer(http.MethodDelete, "/v1/flow-runs/frn-d0hp8fs9c44c73a6f1qg", "")
+	if cancelStatus != http.StatusNotFound || !strings.Contains(cancelBody, `"id":"not_found"`) {
+		t.Fatalf("cancelFlowRun = %d %s, want the shared not_found", cancelStatus, cancelBody)
+	}
+	for _, body := range []string{"", `{"payload":{"approved":true}}`, `{"payload":null}`} {
+		status, got := answer(http.MethodPost, "/v1/flow-runs/frn-d0hp8fs9c44c73a6f1qg/signals/approval", body)
+		if status != cancelStatus || got != cancelBody {
+			t.Errorf("deliverFlowRunSignal with body %q = %d %s, want cancelFlowRun's %d %s", body, status, got, cancelStatus, cancelBody)
+		}
+	}
+	if status, got := answer(http.MethodPost, "/v1/sandboxes/sbx-d0hp8fs9c44c73a6f1qg/execs/exc-d0hp8fs9c44c73a6f1qg/stop", ""); status != http.StatusNotFound || got != cancelBody {
+		t.Errorf("stop-sandbox-execution = %d %s, want the shared not_found until w3/m749 serves it", status, got)
 	}
 }

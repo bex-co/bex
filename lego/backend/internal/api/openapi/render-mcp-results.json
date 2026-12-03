@@ -1,9 +1,9 @@
 {
   "source": {
     "repo": "github.com/render-oss/render-mcp-server",
-    "ref": "a18ef3ee866716933710fa5054323fd5c1ed0eb1",
-    "commit": "a18ef3ee866716933710fa5054323fd5c1ed0eb1",
-    "commitDate": "2026-11-16T17:33:18+00:00"
+    "ref": "e67b4a073655e91c6635d77e47c46dff7dfd0bec",
+    "commit": "e67b4a073655e91c6635d77e47c46dff7dfd0bec",
+    "commitDate": "2026-12-03T05:49:57Z"
   },
   "tools": {
     "approve_blueprint": {
@@ -87,6 +87,13 @@
       "form": "array",
       "type": "Postgres",
       "emptyText": "No Postgres instances found"
+    },
+    "list_projects": {
+      "form": "arrayMore",
+      "type": "ProjectSummary",
+      "emptyText": "No projects found in this workspace. Services and datastores can exist outside a project, so use list_services, list_postgres_instances, or list_key_value to find them.",
+      "endText": "No more projects after this cursor.",
+      "moreText": "More projects exist: "
     },
     "list_services": {
       "form": "array",
@@ -452,6 +459,17 @@
       "fields": {
         "owner": "Owner"
       }
+    },
+    "ProjectSummary": {
+      "required": [
+        "createdAt",
+        "environmentIds",
+        "id",
+        "name",
+        "ownerId",
+        "updatedAt"
+      ],
+      "optional": []
     },
     "RequiredManualEnvVar": {
       "required": [

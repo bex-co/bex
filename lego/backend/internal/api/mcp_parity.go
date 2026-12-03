@@ -120,6 +120,9 @@ var mcpKnownUpstreamOnly = map[string]string{
 
 	// Render Workflows (render-mcp-server #189, re-pinned by w3/m367): an
 	// orchestration product, not a hosting primitive, and a recorded non-goal.
+	// Upstream narrowed create_workflow's runtime enum from five runtimes to
+	// node and python (#283, re-pinned at e67b4a0 by w3/m746): nothing to
+	// mirror in a tool bex declines.
 	"cancel_flow_run":          mcpWorkflowsNonGoal,
 	"create_workflow":          mcpWorkflowsNonGoal,
 	"create_workflow_version":  mcpWorkflowsNonGoal,

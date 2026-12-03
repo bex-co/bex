@@ -17,13 +17,13 @@ package projects
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -49,12 +49,9 @@ func TestMCPDefaultsToCallerWorkspace(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("list_projects: %+v %v", res, err)
 	}
-	b, err := json.Marshal(res.StructuredContent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(b), "default-project") || strings.Contains(string(b), "foreign-project") {
-		t.Fatalf("wrong workspace projects: %s", b)
+	text := rendertest.MCPText(t, res)
+	if !strings.Contains(text, "default-project") || strings.Contains(text, "foreign-project") {
+		t.Fatalf("wrong workspace projects: %s", text)
 	}
 }
 

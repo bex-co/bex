@@ -160,9 +160,12 @@ def normalize(tools):
 # RESULT_FORMS is each shared tool's answer as upstream's handler formats it
 # (pkg/<area>/tools.go): "object" or "array" is json.Marshal of the named Go
 # type (or of a slice of it), "arrayCursor" that array followed by
-# "\n\n cursor: <cursor>", "text" a sentence. emptyText is the sentence the
+# "\n\n cursor: <cursor>", "arrayMore" that array followed, only when more
+# items exist, by "\n\n" and a sentence that starts with moreText and names
+# the next cursor, "text" a sentence. emptyText is the sentence the
 # handler answers when it has nothing to marshal: an empty list, or a deploy
-# the API queued (202) instead of creating. A type of "string" is a JSON
+# the API queued (202) instead of creating; endText is the sentence for a
+# cursor with nothing after it. A type of "string" is a JSON
 # string, and a type of None leaves the items unchecked (query_render_postgres'
 # row objects are keyed by the caller's own columns).
 RESULT_FORMS = {
@@ -186,6 +189,14 @@ RESULT_FORMS = {
     "list_log_label_values": {"form": "array", "type": "string"},
     "list_logs": {"form": "object", "type": "Logs200Response"},
     "list_postgres_instances": {"form": "array", "type": "Postgres", "emptyText": "No Postgres instances found"},
+    # pkg/project/tools.go: noProjectsMessage, noMoreProjectsMessage and moreProjectsMessage.
+    "list_projects": {
+        "form": "arrayMore",
+        "type": "ProjectSummary",
+        "emptyText": "No projects found in this workspace. Services and datastores can exist outside a project, so use list_services, list_postgres_instances, or list_key_value to find them.",
+        "endText": "No more projects after this cursor.",
+        "moreText": "More projects exist: ",
+    },
     "list_services": {"form": "array", "type": "Service"},
     "list_workspaces": {"form": "array", "type": "Owner"},
     "plan_blueprint": {"form": "object", "type": "CreateBlueprintSyncResponse"},
@@ -232,6 +243,7 @@ RESULT_TYPES = {
     "Owner": ("pkg/client/types_gen.go", {}),
     "Postgres": ("pkg/client/types_gen.go", {"owner": "Owner"}),
     "PostgresDetail": ("pkg/client/types_gen.go", {"owner": "Owner"}),
+    "ProjectSummary": ("pkg/project/tools.go", {}),
     "RequiredManualEnvVar": ("pkg/client/blueprints/blueprints_gen.go", {}),
     "ResourceRef": ("pkg/client/blueprints/blueprints_gen.go", {}),
     "Service": ("pkg/client/types_gen.go", {}),
@@ -259,8 +271,9 @@ RESULT_MAP_LITERAL_TYPES = {
 
 # Go type names that differ from the recorded name (metrics' Label would
 # collide with nothing today, but reads better qualified; upstream's
-# updateBlueprintResponse/Error are unexported).
+# projectSummary and updateBlueprintResponse/Error are unexported).
 GO_TYPE_NAME = {
+    "ProjectSummary": "projectSummary",
     "TimeSeriesLabel": "Label",
     "UpdateBlueprintError": "updateBlueprintError",
     "UpdateBlueprintResponse": "updateBlueprintResponse",

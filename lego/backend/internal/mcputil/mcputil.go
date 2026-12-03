@@ -125,8 +125,10 @@ func RenderText(v any, extra ...string) (*mcp.CallToolResult, any, error) {
 	return &mcp.CallToolResult{Content: content}, nil, nil
 }
 
-// RenderPlainText is a result whose one text content is a sentence, not JSON:
-// Render's answer for an empty list_postgres_instances or list_key_value.
+// RenderPlainText is a result whose one text content is text the caller has
+// already worded as Render's server does: its sentence for an empty
+// list_postgres_instances or list_key_value, or list_projects' array followed
+// by the sentence that names the next cursor.
 func RenderPlainText(text string) (*mcp.CallToolResult, any, error) {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
 }

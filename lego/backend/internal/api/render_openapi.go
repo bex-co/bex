@@ -44,12 +44,15 @@ import (
 )
 
 const (
-	renderOpenAPISHA256 = "d075b0cbc6fece3751223af91a497bd6a689ec95385e9117996bbda6928072ce"
+	renderOpenAPISHA256 = "8965bb509e00aa540b5ab577fded9fb0dcbd67ab05024a623d7dc842d3b05d0c"
 	renderAPIPrefix     = "/v1"
 )
 
 // renderOpenAPISource is Render's complete, unversioned public contract,
-// fetched on 2026-11-23 (round-9 drift, w4/m596: 264 -> 265 operations,
+// fetched on 2026-12-03 (round-10 drift, w3/m746: 265 -> 267 operations,
+// the Workflows deliverFlowRunSignal and stop-sandbox-execution, both
+// omissions, and create-sandbox's idleTimeoutSeconds description; round 9 on
+// 2026-11-23, w4/m596: 264 -> 265 operations,
 // suspend-sandbox, trigger-build-source-build deploy scope and deploys/
 // skippedServices response, logs and metrics project/environment/region
 // filters, add-resources-to-environment 201, and create-sandbox-group

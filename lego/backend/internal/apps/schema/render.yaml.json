@@ -197,11 +197,11 @@
         },
         "dockerfilePath": {
           "type": "string",
-          "description": "The path to the service's Dockerfile, relative to the repo root."
+          "description": "The path to the service's Dockerfile, relative to rootDir."
         },
         "dockerContext": {
           "type": "string",
-          "description": "The path to the service's Docker build context, relative to the repo root."
+          "description": "The path to the service's Docker build context, relative to rootDir. Defaults to rootDir."
         },
         "registryCredential": {
           "$ref": "#/definitions/registryCredential"
@@ -310,7 +310,7 @@
         },
         "postgresMajorVersion": {
           "type": "string",
-          "enum": ["10", "11", "12", "13", "14", "15", "16", "17", "18"],
+          "enum": ["10", "11", "12", "13", "14", "15", "16", "17", "18", "19"],
           "description": "What major version of PostgreSQL the database will use. Please refer to https://render.com/docs/postgresql-upgrading#version-support for which versions may be valid for this owner."
         },
         "highAvailability": {
@@ -986,11 +986,11 @@
         },
         "dockerContext": {
           "type": "string",
-          "description": "The path to the service's Docker build context, relative to the repo root."
+          "description": "The path to the service's Docker build context, relative to rootDir. Defaults to rootDir."
         },
         "dockerfilePath": {
           "type": "string",
-          "description": "The path to the service's Dockerfile, relative to the repo root."
+          "description": "The path to the service's Dockerfile, relative to rootDir."
         },
         "numInstances": {
           "$ref": "#/definitions/numInstances"
@@ -1188,7 +1188,7 @@
         },
         "staticPublishPath": {
           "type": "string",
-          "description": "The path to the directory that contains the static files to publish, relative to the repo root."
+          "description": "The path to the directory that contains the static files to publish, relative to rootDir."
         },
         "previews": {
           "$ref": "#/definitions/staticServicePreviews"

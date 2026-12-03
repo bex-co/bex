@@ -18,6 +18,8 @@ package projects
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -25,12 +27,38 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
-// mcp.go is the projects MCP fragment (bex extension). Agents can group
-// services into projects the same way a human does via the dashboard.
+// mcp.go is the projects MCP fragment. Agents can group services into projects
+// the same way a human does via the dashboard. list_projects is the tool
+// Render's MCP server has (render-oss/render-mcp-server pkg/project/tools.go,
+// pinned at e67b4a07 by w3/m746): its arguments, its text and its sentences.
+// The other four are bex extensions; Render's server has none of them.
 
+// Render's list_projects sentences and bound, verbatim.
+const (
+	noProjectsMessage = "No projects found in this workspace. Services and datastores can exist " +
+		"outside a project, so use list_services, list_postgres_instances, or list_key_value to find them."
+	noMoreProjectsMessage = "No more projects after this cursor."
+	moreProjectsMessage   = "More projects exist: this response holds %d of them. " +
+		"To get the next ones, call list_projects again with the same workspaceId and cursor %q."
+	// maxListProjectsBytes bounds the JSON one list_projects call returns.
+	maxListProjectsBytes = 32 << 10
+)
+
+// listProjectsArgs is Render's cursor (the shared workspaceId is the
+// transport's) plus bex's optional limit, which makes the tool a Superset.
 type listProjectsArgs struct {
-	Cursor string `json:"cursor,omitempty" jsonschema:"resume after the id of the last project from the previous page"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"page size, 1-100; omit cursor and limit together to preserve the complete-list compatibility response"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"where to continue a previous list_projects call that reported more projects: the cursor from that response, with the same workspaceId. Omit it to start from the first project"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"bex extension: return at most this many projects, 1-100. Omit it for Render's behavior, as many as fit in 32 KB"`
+}
+
+// mcpProject is one list_projects item. ProjectView carries five of the six
+// keys of Render's projectSummary (id, name, ownerId, createdAt, updatedAt);
+// environmentIds is the sixth. The view's serviceIds, databaseIds and
+// keyValueIds are bex's additions (ADR018 § Deployment sources & IaC, Projects
+// & environments; rendertest.MCPResultExtensions).
+type mcpProject struct {
+	ProjectView
+	EnvironmentIDs []string `json:"environmentIds"`
 }
 
 type projectIDArgs struct {
@@ -58,30 +86,22 @@ type updateProjectArgs struct {
 	KeyValueIDs *[]string `json:"keyValueIds,omitempty" jsonschema:"KeyValue CR names (same as the id field on a key-value instance) assigned to the project — REPLACES the full list; omit to leave unchanged"`
 }
 
-type projectsResult struct {
-	Projects []ProjectView `json:"projects"`
-	Cursor   string        `json:"cursor,omitempty"`
-}
-
 // RegisterMCP adds the project management tools to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name:        "list_projects",
-		Description: "List projects in a workspace. Optional cursor/limit select stable id-ordered pages; omitting both returns the complete list for compatibility. bex extension.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listProjectsArgs) (*mcp.CallToolResult, projectsResult, error) {
-		requested := in.Cursor != "" || in.Limit != 0
-		limit := core.PageLimitOrDefault(in.Limit)
-		ps, err := s.List(ctx, core.NamedWorkspace(ctx), func(all []ProjectView) []ProjectView {
-			return core.StablePage(all, in.Cursor, limit, requested, func(project ProjectView) string { return project.ID })
-		})
+		Name: "list_projects",
+		Description: "List the projects in the workspace. A project groups related services and datastores into environments, such as production and staging. " +
+			"Each project returns its environmentIds. Services, Postgres instances, and Key Value instances report the environment they belong to as environmentId, " +
+			"so match those IDs against list_services, list_postgres_instances, and list_key_value to see what a project contains. " +
+			"A resource with no environmentId is not in any project. This tool returns environment IDs only, not environment names. " +
+			"One call returns at most 32 KB of projects. When more exist, the response ends with a cursor: call list_projects again with that cursor to get the next ones. " +
+			"Each project also lists its serviceIds, databaseIds and keyValueIds, and limit caps how many projects one call returns (both bex additions).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listProjectsArgs) (*mcp.CallToolResult, any, error) {
+		text, err := s.listProjectsText(ctx, in)
 		if err != nil {
-			return nil, projectsResult{}, err
+			return nil, nil, err
 		}
-		result := projectsResult{Projects: ps}
-		if requested && len(ps) > 0 {
-			result.Cursor = ps[len(ps)-1].ID
-		}
-		return nil, result, nil
+		return mcputil.RenderPlainText(text)
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -124,6 +144,60 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		}{ID: in.ID}, err
 	})
 
+}
+
+// listProjectsText is list_projects' answer as Render's server words it: a JSON
+// array of projects in id order, starting after the cursor, holding as many as
+// fit in maxListProjectsBytes (or in.Limit, when smaller); then, only when
+// more exist, a blank line and the sentence naming the cursor to continue
+// from. A workspace with no projects, and a cursor with none after it, each
+// answer Render's sentence instead of an empty array.
+func (s *Service) listProjectsText(ctx context.Context, in listProjectsArgs) (string, error) {
+	more := false
+	ps, err := s.List(ctx, core.NamedWorkspace(ctx), func(all []ProjectView) []ProjectView {
+		rest := core.StablePage(all, in.Cursor, len(all), true, func(p ProjectView) string { return p.ID })
+		if limit := core.PageLimit(in.Limit); in.Limit != 0 && len(rest) > limit {
+			rest, more = rest[:limit], true
+		}
+		return rest
+	})
+	if err != nil {
+		return "", err
+	}
+	if len(ps) == 0 {
+		if in.Cursor != "" {
+			return noMoreProjectsMessage, nil
+		}
+		return noProjectsMessage, nil
+	}
+	environmentIDs, err := s.environmentIDsByProject(ctx, ps)
+	if err != nil {
+		return "", err
+	}
+	out, count := []byte{'['}, 0
+	for _, p := range ps {
+		item, err := json.Marshal(mcpProject{ProjectView: p, EnvironmentIDs: orEmpty(environmentIDs[p.ID])})
+		if err != nil {
+			return "", err
+		}
+		// One byte for the separating comma, one for the closing bracket. The
+		// first project is kept even when it alone passes the bound, so a call
+		// with a cursor always moves forward.
+		if count > 0 && len(out)+len(item)+2 > maxListProjectsBytes {
+			more = true
+			break
+		}
+		if count > 0 {
+			out = append(out, ',')
+		}
+		out = append(out, item...)
+		count++
+	}
+	text := string(append(out, ']'))
+	if more {
+		text += "\n\n" + fmt.Sprintf(moreProjectsMessage, count, ps[count-1].ID)
+	}
+	return text, nil
 }
 
 // applyProjectPatch runs update_project's present arguments as the same Service

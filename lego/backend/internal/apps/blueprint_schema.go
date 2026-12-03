@@ -28,11 +28,14 @@ import (
 )
 
 // RenderBlueprintSchemaSHA256 is the digest of the reviewed Render schema
-// snapshot fetched on 2026-10-15 (w1/m174: Build Sources' baseDir renamed
-// dockerContext; w1/m170 before it). Production never downloads this
+// snapshot fetched on 2026-12-03 (w3/m746: postgresMajorVersion gains "19",
+// refused by name until w3/m748, and dockerfilePath, dockerContext and
+// staticPublishPath are described as relative to rootDir, which is how bex
+// already reads them; w3/m367 on 2026-11-13 before it, a cron job's
+// buildSource; w1/m174 and w1/m170 before that). Production never downloads this
 // unversioned upstream document: a deliberate update must change both the
 // bytes and this constant, then pass capability-registry exhaustiveness tests.
-const RenderBlueprintSchemaSHA256 = "6c6721a602ef6d368d5c9384c473cefaae99980e43dd4b1adcf8a2f258fc54f4"
+const RenderBlueprintSchemaSHA256 = "cd87c5fb74d74772a590c0c540acf9d5d80f541c676d945b876bed61e92a25dc"
 
 //go:embed schema/render.yaml.json
 var renderBlueprintSchemaSource []byte

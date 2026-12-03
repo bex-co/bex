@@ -1,6 +1,6 @@
 # Render upstream drift re-baseline history (rounds 2–7)
 
-Archived verbatim from [ADR018-render-parity.md](../ADR018-render-parity.md) to keep the main parity ledger under the repository's 1 MiB blob ceiling. Round 8 stays in ADR018; round 9 lives in [openapi-rebaseline-round9.md](openapi-rebaseline-round9.md).
+Archived verbatim from [ADR018-render-parity.md](../ADR018-render-parity.md) to keep the main parity ledger under the repository's 1 MiB blob ceiling. Round 8 stays in ADR018; round 9 lives in [openapi-rebaseline-round9.md](openapi-rebaseline-round9.md) and round 10 (2026-12-03, w3/m746: 267 operations, the Blueprint schema's PostgreSQL 19 and `rootDir` wording, MCP `list_projects`) in [openapi-rebaseline-round10.md](openapi-rebaseline-round10.md).
 
 **Upstream drift re-baseline round 7 (2026-11-13, w3/m367).** Render's live contracts moved again, so all three pins were refreshed together.
 
