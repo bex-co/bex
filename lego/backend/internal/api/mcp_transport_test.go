@@ -208,6 +208,43 @@ func TestMCPProgressCallKeepsEventStream(t *testing.T) {
 	}
 }
 
+// Routing agrees with the notifier end to end (w4/779): a call that carries
+// a token the server reads keeps the event stream and its progress lines
+// arrive before the answer, while every other shape — including degenerate
+// tokens and token-shaped text outside _meta — is one JSON body. The
+// predicate is structural, not textual: dropping the parse for the substring
+// prefilter would flip the decoy cells to the uncompressed stream.
+func TestMCPRoutingAgreesWithTheNotifier(t *testing.T) {
+	h := withGzip(mcpStreamableHandler(progressServer()))
+	bodies := map[string]bool{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{},"_meta":{"progressToken":"p1"}}}`:   true,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{},"_meta":{"progressToken":7}}}`:      true,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{},"_meta":{"progressToken":0}}}`:      true,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{},"_meta":{"progressToken":""}}}`:     true,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{},"_meta":{"progressToken":null}}}`:   false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{}}}`:                                  false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{"text":"my progressToken is p1"}}}`:   false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{"text":"\"progressToken\":\"p1\""}}}`: false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{"nested":{"progressToken":"p1"}}}}`:   false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"note":"progressToken"}}}`:                              false,
+	}
+	for body, wantStream := range bodies {
+		rec := postMCP(t, h, body, nil)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s => code %d", body, rec.Code)
+			continue
+		}
+		gotStream := strings.HasPrefix(rec.Header().Get("Content-Type"), "text/event-stream")
+		if gotStream != wantStream {
+			t.Errorf("%s => stream=%v, want %v (Content-Type %q)", body, gotStream, wantStream, rec.Header().Get("Content-Type"))
+			continue
+		}
+		if wantStream && !strings.Contains(rec.Body.String(), `"notifications/progress"`) {
+			t.Errorf("%s => stream carries no progress notification: %s", body, rec.Body.String())
+		}
+	}
+}
+
 func TestMCPAsksForProgress(t *testing.T) {
 	for body, want := range map[string]bool{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":"a"}}}`:                                 true,
