@@ -463,3 +463,91 @@ func TestFreeDowngradeClearsPreDeployOnEverySurface(t *testing.T) {
 		cleared(t, cl)
 	})
 }
+
+// A declared initialDeployHook owns the hook field only. Adding a hook to a
+// service with a real regular command keeps the command — an omitted
+// preDeployCommand is preserved (BlueprintPreserveOnOmission) — and the plan
+// names just the hook. A hook declared beside a paid-to-Free move still lets
+// the move clear the command, and the plan names the clear beside the hook
+// and the plan change. A service created when the hook was injected as its
+// pre-deploy command (w8/m63) still migrates: declaring the hook moves the
+// injected text out of the slot, and the plan names that move.
+func TestBlueprintDeclaringAHookKeepsTheRegularCommand(t *testing.T) {
+	const paidWithCommand = "services:\n  - name: web\n    type: web\n    runtime: image\n    image:\n      url: docker.io/library/nginx:1\n    plan: starter\n    preDeployCommand: npm run migrate\n"
+	const hookOnly = "services:\n  - name: web\n    type: web\n    runtime: image\n    image:\n      url: docker.io/library/nginx:1\n    plan: starter\n    initialDeployHook: echo setup\n"
+	const hookDowngrade = "services:\n  - name: web\n    type: web\n    runtime: image\n    image:\n      url: docker.io/library/nginx:1\n    plan: free\n    initialDeployHook: echo setup\n"
+
+	deployPaid := func(t *testing.T) (*Service, context.Context) {
+		t.Helper()
+		svc, _ := newService(&recordingStore{})
+		ctx := context.Background()
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: paidWithCommand}); err != nil {
+			t.Fatalf("deploy paid with command: %v", err)
+		}
+		svc.Client = fakeClient(serializedBlueprintApp(t, manage(getApp(t, svc.Client, "web"), "srv-1")))
+		return svc, ctx
+	}
+	planPaths := func(t *testing.T, svc *Service, ctx context.Context, manifest string) []string {
+		t.Helper()
+		v, err := svc.ValidateBlueprint(ctx, "", manifest, "")
+		if err != nil || !v.Valid || v.Plan == nil {
+			t.Fatalf("validate = %+v (%v), want a valid plan", v, err)
+		}
+		var paths []string
+		for _, field := range v.Plan.Actions[0].ChangedFields {
+			paths = append(paths, field.Path)
+		}
+		return paths
+	}
+
+	t.Run("hook only keeps the command and plans only the hook", func(t *testing.T) {
+		svc, ctx := deployPaid(t)
+		if paths := planPaths(t, svc, ctx, hookOnly); len(paths) != 1 || paths[0] != "initialDeployHook" {
+			t.Fatalf("planned fields = %v, want [initialDeployHook]", paths)
+		}
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: hookOnly}); err != nil {
+			t.Fatalf("sync hook only: %v", err)
+		}
+		if got := getApp(t, svc.Client, "web").Spec; got.Tier != "starter" || got.PreDeployCommand != "npm run migrate" || got.InitialDeployHook != "echo setup" {
+			t.Fatalf("after hook-only sync: tier %q command %q hook %q, want starter with the command kept and the hook set",
+				got.Tier, got.PreDeployCommand, got.InitialDeployHook)
+		}
+		svc.Client = fakeClient(serializedBlueprintApp(t, getApp(t, svc.Client, "web")))
+		assertEmptyEnvironmentPlan(t, svc, hookOnly, "web", false)
+	})
+
+	t.Run("hook plus downgrade clears the command and plans the clear", func(t *testing.T) {
+		svc, ctx := deployPaid(t)
+		if paths := planPaths(t, svc, ctx, hookDowngrade); len(paths) != 3 || paths[0] != "initialDeployHook" || paths[1] != "plan" || paths[2] != "preDeployCommand" {
+			t.Fatalf("planned fields = %v, want [initialDeployHook plan preDeployCommand]", paths)
+		}
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: hookDowngrade}); err != nil {
+			t.Fatalf("sync hook downgrade: %v", err)
+		}
+		if got := getApp(t, svc.Client, "web").Spec; got.Tier != "free" || got.PreDeployCommand != "" || got.InitialDeployHook != "echo setup" {
+			t.Fatalf("after hook downgrade: tier %q command %q hook %q, want free with no command and the hook set",
+				got.Tier, got.PreDeployCommand, got.InitialDeployHook)
+		}
+	})
+
+	t.Run("legacy injected hook moves out and plans the move", func(t *testing.T) {
+		svc, _ := newService(&recordingStore{})
+		ctx := context.Background()
+		const injected = "services:\n  - name: web\n    type: web\n    runtime: image\n    image:\n      url: docker.io/library/nginx:1\n    plan: starter\n    preDeployCommand: echo setup\n"
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: injected}); err != nil {
+			t.Fatalf("deploy injected: %v", err)
+		}
+		svc.Client = fakeClient(serializedBlueprintApp(t, manage(getApp(t, svc.Client, "web"), "srv-1")))
+		const hookTakesOver = "services:\n  - name: web\n    type: web\n    runtime: image\n    image:\n      url: docker.io/library/nginx:1\n    plan: starter\n    initialDeployHook: echo setup\n"
+		if paths := planPaths(t, svc, ctx, hookTakesOver); len(paths) != 2 || paths[0] != "initialDeployHook" || paths[1] != "preDeployCommand" {
+			t.Fatalf("planned fields = %v, want [initialDeployHook preDeployCommand]", paths)
+		}
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: hookTakesOver}); err != nil {
+			t.Fatalf("sync hook takes over: %v", err)
+		}
+		if got := getApp(t, svc.Client, "web").Spec; got.PreDeployCommand != "" || got.InitialDeployHook != "echo setup" {
+			t.Fatalf("after takeover: command %q hook %q, want the slot freed and the hook set",
+				got.PreDeployCommand, got.InitialDeployHook)
+		}
+	})
+}

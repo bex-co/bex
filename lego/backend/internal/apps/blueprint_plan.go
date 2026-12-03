@@ -334,15 +334,26 @@ var blueprintServiceFieldAppliers = []struct {
 		dst.MaintenanceMode = want.MaintenanceMode.DeepCopy()
 	}},
 	{names: []string{"preDeployCommand"}, apply: func(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) { dst.PreDeployCommand = want.PreDeployCommand }},
+	// A declared hook owns the hook field only. The command slot is owned by
+	// the preDeployCommand applier above and, for a never-split service, by
+	// the legacy move-out below — declaring an unrelated one-time hook never
+	// deletes the service's regular command.
 	{names: []string{"initialDeployHook"}, apply: func(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) {
 		dst.InitialDeployHook = want.InitialDeployHook
-		// A Blueprint that declares the hook also owns the regular command: a
-		// service created when the hook was injected there gets it back (w8/m63).
-		dst.PreDeployCommand = want.PreDeployCommand
 	}},
 	{names: []string{"envVars"}, apply: func(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) {
 		dst.Env = mergeBlueprintEnv(dst.Env, want.Env)
 	}},
+}
+
+// blueprintDeclaredHook is the hook text a manifest declares, "" when the
+// field carries no string (absent, null, or a shape the compiler refused).
+// The IR records each declared field's raw value beside its presence, so the
+// merge can tell a legacy injected hook — the command slot holding exactly
+// this text — from a real regular command without taking new parameters.
+func blueprintDeclaredHook(fields map[string]BlueprintField) string {
+	text, _ := fields["initialDeployHook"].Value.(string)
+	return text
 }
 
 // ApplyBlueprintServiceSpec applies a normalized service only for source fields
@@ -498,17 +509,34 @@ func probeBlueprintServiceSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpe
 		dst.Replicas = want.Replicas
 	}
 
+	// A service created when the hook was injected as its pre-deploy command
+	// (w8/m63) carries the hook text in the command slot with no hook field
+	// of its own: declaring the hook moves it out, so a spent hook is
+	// dropped and a pending one runs once instead of on every deploy. A
+	// real regular command — anything but the declared hook text on a
+	// service that never split — is preserved, as an omitted
+	// preDeployCommand always is (BlueprintPreserveOnOmission). Only the
+	// whole apply and the command's own probe judge it, so an unrelated
+	// field's probe never reports a change the file never asks for.
+	if (only == "" || only == "preDeployCommand") &&
+		!present("preDeployCommand") && present("initialDeployHook") &&
+		before.InitialDeployHook == "" &&
+		strings.TrimSpace(dst.PreDeployCommand) != "" &&
+		dst.PreDeployCommand == blueprintDeclaredHook(fields) {
+		dst.PreDeployCommand = ""
+	}
+
 	// A sync that moves a paid service to Free clears a stored pre-deploy
 	// command the manifest omits, as SetPlan does on the same move (w4/762):
 	// a free service carrying a paid-plan command is an end state every
 	// other writer refuses (checkPreDeployPlan), and the deploy would keep
-	// running the step. A declared command — even empty — and a declared
-	// hook stay owned by their own appliers, and a legacy free service's
-	// command is preserved, as on the interactive move. Only the whole
-	// apply and the command's own probe judge it, so an unrelated field's
-	// probe never reports a change the file never asks for.
+	// running the step. A declared command — even empty — stays owned by
+	// its own applier, and a legacy free service's command is preserved, as
+	// on the interactive move. Only the whole apply and the command's own
+	// probe judge it, so an unrelated field's probe never reports a change
+	// the file never asks for.
 	if (only == "" || only == "preDeployCommand") &&
-		!present("preDeployCommand") && !present("initialDeployHook") &&
+		!present("preDeployCommand") &&
 		present("plan") && want.Tier == "free" && core.PaidPlan(before.Tier) &&
 		strings.TrimSpace(dst.PreDeployCommand) != "" {
 		dst.PreDeployCommand = ""
