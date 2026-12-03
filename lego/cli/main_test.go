@@ -1100,9 +1100,9 @@ func TestBexCompletionBranding(t *testing.T) {
 	}
 }
 
-// runBex runs the launcher in a fresh process with update checks and analytics
-// off, failing the test on a non-zero exit.
-func runBex(t *testing.T, args ...string) (string, string) {
+// quietBex is the launcher in a fresh process and a fresh home, with no Bex
+// input but update checks and analytics off.
+func quietBex(t *testing.T, args ...string) *exec.Cmd {
 	t.Helper()
 	command := exec.Command(buildBex(), args...)
 	for _, item := range updateTestEnv(t.TempDir()) {
@@ -1111,6 +1111,14 @@ func runBex(t *testing.T, args ...string) (string, string) {
 		}
 	}
 	command.Env = append(command.Env, "BEX_NO_UPDATE_NOTIFIER=1", "BEX_CLI_DISABLE_ANALYTICS=1")
+	return command
+}
+
+// runBex runs the launcher in a fresh process with update checks and analytics
+// off, failing the test on a non-zero exit.
+func runBex(t *testing.T, args ...string) (string, string) {
+	t.Helper()
+	command := quietBex(t, args...)
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {

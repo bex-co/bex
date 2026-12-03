@@ -454,6 +454,12 @@ func TestEveryLiveSandboxOperationHasARateClass(t *testing.T) {
 	isSandbox := func(operation string) bool {
 		surface, name, _ := strings.Cut(operation, " ")
 		if surface == "REST" {
+			// A route that only refuses (sandbox ports, w3/m747) is no sandbox
+			// operation: Render's table has no row for it, and its refusal
+			// spends the general budget like any other request.
+			if notOfferedRoutes[name] {
+				return false
+			}
 			_, path, _ := strings.Cut(name, " ")
 			return path == "/v1/sandboxes" || strings.HasPrefix(path, "/v1/sandboxes/") ||
 				path == "/v1/sandbox-groups" || strings.HasPrefix(path, "/v1/sandbox-groups/")

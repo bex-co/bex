@@ -1,0 +1,113 @@
+{
+  "_comment": "What bex-api answers the Render CLI v2.40.0 commands and flags of two features Render keeps in early access and bex does not offer: a sandbox port at a public URL and shared filesystems (w3/m747, ADR104 § Out of scope). lego/cli/sandbox_not_offered_contract_test.go runs each pinned command against these answers, compares the request it sends and checks the line it prints; lego/backend/internal/api/sandbox_not_offered_contract_test.go sends each request through bex-api's composed server, which must answer the status and the refusal. `body` is the part of the request body the refusal depends on: the client sends at least these fields, and bex-api is sent exactly these. `routes` are requests the client's generated code can build but no command sends. A refusal's `code` is written only where REST writes one: on a route of its own bex-api keeps its code, on Render's create-sandbox it writes only Render's errorCode values (w8/411). Ids are fixtures.",
+  "workspace": "tea-bex",
+  "sandbox": "sbx-daoco4pjg4r481aljit0",
+  "commands": {
+    "sandboxes ports list": {
+      "args": ["sandboxes", "ports", "list", "sbx-daoco4pjg4r481aljit0"],
+      "request": {
+        "method": "GET",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports",
+        "query": "ownerId=tea-bex",
+        "status": 404
+      },
+      "refusal": {
+        "id": "not_found",
+        "code": "SANDBOX_PORTS_UNSUPPORTED",
+        "message": "sandbox ports at a public URL are not available on bex yet"
+      }
+    },
+    "sandboxes ports expose": {
+      "args": ["sandboxes", "ports", "expose", "sbx-daoco4pjg4r481aljit0", "8080"],
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/8080",
+        "query": "ownerId=tea-bex",
+        "status": 404
+      },
+      "refusal": {
+        "id": "not_found",
+        "code": "SANDBOX_PORTS_UNSUPPORTED",
+        "message": "sandbox ports at a public URL are not available on bex yet"
+      }
+    },
+    "sandboxes ports hide": {
+      "args": ["sandboxes", "ports", "hide", "sbx-daoco4pjg4r481aljit0", "8080"],
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/8080",
+        "query": "ownerId=tea-bex",
+        "status": 404
+      },
+      "refusal": {
+        "id": "not_found",
+        "code": "SANDBOX_PORTS_UNSUPPORTED",
+        "message": "sandbox ports at a public URL are not available on bex yet"
+      }
+    },
+    "sandboxes create --expose-ports": {
+      "args": ["sandboxes", "create", "--expose-ports", "8080,6080"],
+      "request": {
+        "method": "POST",
+        "path": "/v1/sandboxes",
+        "body": {
+          "ownerId": "tea-bex",
+          "exposedPorts": [
+            { "port": 8080, "protocol": "tcp" },
+            { "port": 6080, "protocol": "tcp" }
+          ]
+        },
+        "status": 400
+      },
+      "refusal": {
+        "id": "bad_request",
+        "message": "sandbox ports at a public URL are not available on bex yet: create the sandbox without exposedPorts (--expose-ports)"
+      }
+    },
+    "sandboxes create --shared-filesystem": {
+      "args": ["sandboxes", "create", "--shared-filesystem", "data:/data"],
+      "request": {
+        "method": "POST",
+        "path": "/v1/sandboxes",
+        "body": {
+          "ownerId": "tea-bex",
+          "sharedFilesystems": [{ "name": "data", "mountPath": "/data" }]
+        },
+        "status": 400
+      },
+      "refusal": {
+        "id": "bad_request",
+        "message": "shared filesystems are not available on bex yet: create the sandbox without sharedFilesystems (--shared-filesystem)"
+      }
+    },
+    "shared-filesystems list": {
+      "args": ["shared-filesystems", "list"],
+      "request": {
+        "method": "GET",
+        "path": "/v1/shared-filesystems",
+        "query": "ownerId=tea-bex",
+        "status": 404
+      },
+      "refusal": {
+        "id": "not_found",
+        "code": "SHARED_FILESYSTEMS_UNSUPPORTED",
+        "message": "shared filesystems are not available on bex yet"
+      }
+    }
+  },
+  "routes": {
+    "retrieve-sandbox-port": {
+      "request": {
+        "method": "GET",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/8080",
+        "query": "ownerId=tea-bex",
+        "status": 404
+      },
+      "refusal": {
+        "id": "not_found",
+        "code": "SANDBOX_PORTS_UNSUPPORTED",
+        "message": "sandbox ports at a public URL are not available on bex yet"
+      }
+    }
+  }
+}

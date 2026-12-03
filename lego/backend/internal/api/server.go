@@ -2156,9 +2156,10 @@ func mountNotOffered(mux *http.ServeMux, routes map[string]core.NotOffered) {
 	}
 }
 
-// notOfferedRefusals maps any not-offered Render route pattern to its named
-// 404. Empty since w2/m532 retired sandbox.NotOfferedRoutes (ADR122).
-var notOfferedRefusals = map[string]core.NotOffered{}
+// notOfferedRefusals maps every not-offered Render route pattern to its named
+// 404: sandbox ports at a public URL and shared filesystems, both early
+// access on Render (sandbox.NotOfferedRoutes, w3/m747).
+var notOfferedRefusals = maps.Clone(sandbox.NotOfferedRoutes)
 
 // notOfferedRoutes are answered before the Render request gate runs: a body
 // the gate would refuse must still get the named 404.

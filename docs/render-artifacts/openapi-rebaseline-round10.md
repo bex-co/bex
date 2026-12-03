@@ -8,7 +8,7 @@ Re-baseline of Render's live public API (`https://api-docs.render.com/openapi/re
 - **Guard counts:** 168 paths, 170 schemas, 267 operations (+2 added, 0 removed), 75 request bodies (+1 extension)
 - **Blueprint schema digest:** `cd87c5fb74d74772a590c0c540acf9d5d80f541c676d945b876bed61e92a25dc` (was `6c6721a6…`)
 - **MCP tools pin:** `render-oss/render-mcp-server` `main@e67b4a073655` (2026-12-03), 51 tools (was `a18ef3ee`, 50)
-- **CLI pin:** `render-oss/cli` v2.40.0 (2026-12-01 UTC) is newer than bex's v2.38.0 pin; owned by `w3/m747`, and the one line `scripts/render-schema-drift.sh` still reports.
+- **CLI pin:** `render-oss/cli` v2.40.0 (2026-12-01 UTC) was newer than bex's v2.38.0 pin, the one line `scripts/render-schema-drift.sh` still reported; `w3/m747` moved the pin to v2.40.0 on 2026-12-03.
 
 ## Operation and schema dispositions
 

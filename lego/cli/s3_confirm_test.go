@@ -53,11 +53,23 @@ func objectQuestion(object string) string {
 // at and just finishes.
 func runAtPrompt(t *testing.T, command *exec.Cmd, answer string) (transcript string, err error) {
 	t.Helper()
+	return runOnPseudoTerminal(t, command, answer, 0)
+}
+
+// runOnPseudoTerminal is runAtPrompt on a terminal cols columns wide; 0 leaves
+// the pseudo-terminal the size it opens with, which reports no width.
+func runOnPseudoTerminal(t *testing.T, command *exec.Cmd, answer string, cols uint16) (transcript string, err error) {
+	t.Helper()
 	ptmx, tty, err := pty.Open()
 	if err != nil {
 		t.Fatalf("open a pseudo-terminal: %v", err)
 	}
 	defer func() { _ = ptmx.Close() }()
+	if cols > 0 {
+		if err := pty.Setsize(ptmx, &pty.Winsize{Rows: 50, Cols: cols}); err != nil {
+			t.Fatalf("size the pseudo-terminal: %v", err)
+		}
+	}
 	if command.Stdin == nil {
 		command.Stdin = tty
 	}

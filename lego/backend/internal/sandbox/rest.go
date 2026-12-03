@@ -18,6 +18,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -62,12 +63,21 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			BuildName string `json:"buildName"`
 			// Render CLI v2.36 / SDK v1.8 `--name`.
 			Name string `json:"name"`
+			// Render CLI v2.40 `--expose-ports` and `--shared-filesystem`, both
+			// early access on Render: declared to be refused by name
+			// (refuseNotOfferedCreateFields).
+			ExposedPorts      []json.RawMessage `json:"exposedPorts"`
+			SharedFilesystems []json.RawMessage `json:"sharedFilesystems"`
 		}
 		// A missing/empty body is fine — template+plan fall back to defaults —
 		// but malformed or unknown nested policy fields must never be ignored.
 		r = r.WithContext(core.WithStrictJSONDecoding(r.Context()))
 		if err := core.DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
 			core.WriteErrStatus(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := refuseNotOfferedCreateFields(body.ExposedPorts, body.SharedFilesystems); err != nil {
+			core.WriteErr(w, err)
 			return
 		}
 		// The Render CLI sends ownerId in the BODY; the query param is the REST

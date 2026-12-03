@@ -1,0 +1,65 @@
+{
+  "_comment": "The wire contract between `sandboxes suspend [--wait]` (render-oss/cli since v2.39.0: cmd/sandboxsuspend.go, pkg/sandbox/repo.go SuspendSandbox and GetSandbox, pkg/sandbox/wait.go) and bex-api's suspend-sandbox and retrieve-sandbox routes (w3/m747). lego/cli/sandbox_suspend_contract_test.go runs the pinned command against these answers and compares every request it sends and every line it prints; lego/backend/internal/sandbox/suspend_cli_contract_test.go puts a sandbox in each case's `before` status and replays the requests against bex-api, which must answer each case's status, refusal and sequence of read statuses. A pin bump that changes what the client sends or reads fails the first test, a server change the second. `before` and `reads` are Render's sandbox statuses. A refusal's `code` is written only where REST writes one: Render's own errorCode values, never a bex code (w8/411). Ids and timestamps are fixtures.",
+  "workspace": "tea-bex",
+  "sandbox": {
+    "id": "sbx-daoco4pjg4r481aljit0",
+    "name": null,
+    "plan": "starter",
+    "status": "running",
+    "region": "oregon",
+    "timeoutSeconds": 86400,
+    "idleTimeoutSeconds": 900,
+    "networkPolicy": { "type": "deny-all", "default": "deny-all" },
+    "owner": "id-a",
+    "workspace": "tea-bex",
+    "createdAt": "2026-11-07T11:59:00Z",
+    "terminatedAt": null
+  },
+  "suspend": {
+    "method": "POST",
+    "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/suspend",
+    "query": "ownerId=tea-bex"
+  },
+  "read": {
+    "method": "GET",
+    "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0",
+    "query": "ownerId=tea-bex"
+  },
+  "cases": {
+    "running": { "before": "running", "status": 202, "reads": ["suspending", "suspended"] },
+    "suspending": { "before": "suspending", "status": 202, "reads": ["suspending", "suspended"] },
+    "suspended": { "before": "suspended", "status": 202, "reads": ["suspended"] },
+    "creating": {
+      "before": "creating",
+      "status": 409,
+      "refusal": {
+        "id": "conflict",
+        "code": "sandbox_not_running",
+        "message": "sandbox sbx-daoco4pjg4r481aljit0 is creating, not running"
+      }
+    },
+    "resuming": {
+      "before": "resuming",
+      "status": 409,
+      "refusal": {
+        "id": "conflict",
+        "code": "sandbox_not_running",
+        "message": "sandbox sbx-daoco4pjg4r481aljit0 is resuming, not running"
+      }
+    },
+    "errored": {
+      "before": "errored",
+      "status": 409,
+      "refusal": {
+        "id": "conflict",
+        "code": "sandbox_not_running",
+        "message": "sandbox sbx-daoco4pjg4r481aljit0 is errored, not running"
+      }
+    },
+    "missing": {
+      "before": "",
+      "status": 404,
+      "refusal": { "id": "not_found", "message": "sandbox not found" }
+    }
+  }
+}
