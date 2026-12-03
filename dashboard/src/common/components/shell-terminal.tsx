@@ -1,4 +1,5 @@
 import {
+  type ReactNode,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -6,14 +7,28 @@ import {
   useState,
 } from "react";
 import type { Terminal as XTerminal } from "@xterm/xterm";
-import { RotateCw } from "lucide-react";
+import type { FitAddon } from "@xterm/addon-fit";
+import {
+  CircleAlert,
+  Info,
+  LoaderCircle,
+  RotateCw,
+  TriangleAlert,
+} from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
+import { ShellFrame } from "@/common/components/shell-frame";
 import { Button } from "@/common/components/ui/button";
 import {
   type Translate,
   useTranslations,
 } from "@/common/hooks/use-translations";
 import { formatDuration } from "@/common/lib/format";
+import {
+  endsSession,
+  RECONNECT_TRIES,
+  reconnectDelay,
+  type ShellClose,
+} from "@/common/lib/shell-reconnect";
 import { cn } from "@/common/lib/utils/utils.ts";
 
 type Status =
@@ -54,14 +69,77 @@ export interface ShellTerminalCopy {
   stillStarting?: CopyKey;
 }
 
+/** A gateway → browser control frame (the gateway's `serverControl`). */
+interface ControlFrame {
+  type?: string;
+  code?: number;
+  message?: string;
+  reason?: string;
+  elapsed?: number;
+}
+
+function parseControl(raw: string): ControlFrame | null {
+  try {
+    return JSON.parse(raw) as ControlFrame;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Imports xterm.js and returns what opens a terminal in a container. xterm.js
+ * touches `window`/`document`, so it is imported and instantiated only inside
+ * a client-side effect, never during SSR.
+ */
+async function loadTerminal(): Promise<
+  (container: HTMLElement) => { term: XTerminal; fit: FitAddon }
+> {
+  const [{ Terminal }, { FitAddon }] = await Promise.all([
+    import("@xterm/xterm"),
+    import("@xterm/addon-fit"),
+  ]);
+  return (container) => {
+    const term = new Terminal({
+      cursorBlink: true,
+      fontSize: 13,
+      fontFamily:
+        "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+      theme: { background: "#0a0a0a", foreground: "#e5e5e5" },
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(container);
+    fit.fit();
+    return { term, fit };
+  };
+}
+
+/**
+ * Opens the gateway WebSocket for a ticket. The ticket rides a
+ * Sec-WebSocket-Protocol entry, never the URL — the request line lands in the
+ * edge proxy's access log, headers don't (w1/042 L8). The gateway selects the
+ * bare "bex.shell" marker, so the credential isn't echoed in the handshake
+ * response either.
+ */
+function openShellSocket(ticket: ShellTicket): WebSocket {
+  const ws = new WebSocket(ticket.url, [
+    "bex.shell",
+    `bex.ticket.${ticket.ticket}`,
+  ]);
+  ws.binaryType = "arraybuffer";
+  return ws;
+}
+
+const encoder = new TextEncoder();
+
 /**
  * The Browser Web Shell terminal (w2/m55, docs/ADR035-ssh.md § Browser Web
- * Shell), shared by a service's Shell page and an agent session's Terminal
- * (w10/m615). It mints a short-lived exec ticket from bex-api, opens the
- * isolated gateway's WebSocket with it, and streams an interactive TTY
- * through xterm.js. No SSH private key or Kubernetes credential touches the
- * browser — the ticket is the only capability, and the gateway (not bex-api)
- * holds pods/exec.
+ * Shell) of an agent session's Terminal (w10/m615). It mints a short-lived
+ * exec ticket from bex-api, opens the isolated gateway's WebSocket with it,
+ * and streams an interactive TTY through xterm.js. No SSH private key or
+ * Kubernetes credential touches the browser — the ticket is the only
+ * capability, and the gateway (not bex-api) holds pods/exec. A service's Shell
+ * uses `ReconnectingShellTerminal`, which also tries again by itself.
  *
  * A target that is starting (an agent session's sandbox bex-api's mint
  * woke) reads "starting" until the gateway says it is ready: the gateway
@@ -69,9 +147,7 @@ export interface ShellTerminalCopy {
  * then opens the shell.
  *
  * `mint` and `mintErrorMessage` are the surface's own; a new `mint` (another
- * target) opens a new session. xterm.js touches `window`/`document`, so it is
- * imported and instantiated only inside the client-side effect, never during
- * SSR.
+ * target) opens a new session.
  */
 export function ShellTerminal({
   mint,
@@ -151,23 +227,11 @@ export function ShellTerminal({
     };
 
     void (async () => {
-      const [{ Terminal }, { FitAddon }] = await Promise.all([
-        import("@xterm/xterm"),
-        import("@xterm/addon-fit"),
-      ]);
+      const open = await loadTerminal();
       if (cancelled || !containerRef.current) return;
-
-      term = new Terminal({
-        cursorBlink: true,
-        fontSize: 13,
-        fontFamily:
-          "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-        theme: { background: "#0a0a0a", foreground: "#e5e5e5" },
-      });
-      const fit = new FitAddon();
-      term.loadAddon(fit);
-      term.open(containerRef.current);
-      fit.fit();
+      const opened = open(containerRef.current);
+      term = opened.term;
+      const { fit } = opened;
 
       let ticket: ShellTicket;
       try {
@@ -183,15 +247,7 @@ export function ShellTerminal({
       if (cancelled) return;
       if (ticket.starting) markStarting();
 
-      // The ticket rides a Sec-WebSocket-Protocol entry, never the URL — the
-      // request line lands in the edge proxy's access log, headers don't
-      // (w1/042 L8). The gateway selects the bare "bex.shell" marker, so the
-      // credential isn't echoed in the handshake response either.
-      ws = new WebSocket(ticket.url, [
-        "bex.shell",
-        `bex.ticket.${ticket.ticket}`,
-      ]);
-      ws.binaryType = "arraybuffer";
+      ws = openShellSocket(ticket);
 
       const sendResize = () => {
         if (!term || ws?.readyState !== WebSocket.OPEN) return;
@@ -231,7 +287,7 @@ export function ShellTerminal({
       // Nothing is typed into a shell that has not opened yet.
       term.onData((data) => {
         if (ws?.readyState === WebSocket.OPEN && !starting) {
-          ws.send(new TextEncoder().encode(data));
+          ws.send(encoder.encode(data));
         }
       });
 
@@ -239,18 +295,8 @@ export function ShellTerminal({
       observer.observe(containerRef.current);
 
       function handleControl(raw: string) {
-        let msg: {
-          type?: string;
-          code?: number;
-          message?: string;
-          reason?: string;
-          elapsed?: number;
-        };
-        try {
-          msg = JSON.parse(raw);
-        } catch {
-          return;
-        }
+        const msg = parseControl(raw);
+        if (!msg) return;
         if (msg.type === "starting") {
           markStarting(msg.elapsed);
         } else if (msg.type === "ready") {
@@ -346,5 +392,351 @@ function StatusBadge({
       <span className={`size-2 rounded-full ${dot}`} aria-hidden />
       {label}
     </span>
+  );
+}
+
+/**
+ * The words of a service Shell's status bar (w1/m692), as catalog keys.
+ * `finalReasons` names each reason the gateway ends a session with that ends
+ * it for good, with its sentence; the gateway's other reasons try again.
+ */
+export interface ShellReconnectCopy {
+  connecting: CopyKey;
+  connected: CopyKey;
+  reconnecting: CopyKey;
+  disconnected: CopyKey;
+  exited: CopyKey;
+  /** Takes `{code}`. */
+  exitedWithCode: CopyKey;
+  startNew: CopyKey;
+  finalReasons: Record<string, CopyKey>;
+}
+
+type Tone = "neutral" | "warning" | "critical";
+
+/** What the status bar under the terminal says. */
+type Bar =
+  | { kind: "connecting" | "connected" | "reconnecting" }
+  | { kind: "ended"; line: string; tone: Tone };
+
+/**
+ * What Render's terminal writes before a new session in the same terminal:
+ * it leaves a full-screen program's alternate screen, stops mouse reporting
+ * and soft-resets, so a shell that dropped inside `vim` comes back clean, on a
+ * line of its own.
+ */
+function newSessionReset(term: XTerminal): string {
+  const { active, normal } = term.buffer;
+  return (
+    (active.type === "alternate" ? "\x1b[?1047l" : "") +
+    "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[!p" +
+    (normal.cursorX > 0 ? "\r\n" : "")
+  );
+}
+
+/**
+ * A service's Shell terminal (w1/m692): `ShellTerminal`'s connection, which
+ * also reconnects by itself, with Render's rule and status bar
+ * (docs/render-artifacts/shell-page.md § Reconnecting).
+ *
+ * - A session that drops tries again up to five times, waiting 1, 2, 4, 8 and
+ *   16 s, and then ends with "The shell disconnected.". Typing resets the
+ *   count, and a try that comes due while the tab is hidden waits until it is
+ *   shown.
+ * - Every try mints a new ticket, so the server authorizes it again and
+ *   records it as a session of its own. A refused mint ends the session with
+ *   its reason, and is never tried again.
+ * - The session ends for good when the shell exits (other than 137 or 143,
+ *   which a stopping instance gives), and for the reasons in `finalReasons`.
+ * - The terminal, with its scrollback, stays across tries and restarts.
+ *   "Start a new shell", or any key after the shell exited or gave up, opens
+ *   a new session in it.
+ *
+ * `onEnd` is told every reason the gateway gives, as `ShellTerminal`'s is.
+ */
+export function ReconnectingShellTerminal({
+  mint,
+  mintErrorMessage,
+  copy,
+  onEnd,
+}: {
+  mint: () => Promise<ShellTicket>;
+  mintErrorMessage: (err: unknown) => string;
+  copy: ShellReconnectCopy;
+  onEnd?: (reason: string) => void;
+}) {
+  const { t, i18n } = useTranslations();
+  const language = i18n.language;
+  const ended = useEffectEvent((reason: string) => onEnd?.(reason));
+  const containerRef = useRef<HTMLDivElement>(null);
+  const restart = useRef<() => void>(() => {});
+  const [bar, setBar] = useState<Bar>({ kind: "connecting" });
+
+  // As ShellTerminal's: a change to the effect's inputs opens a new session,
+  // so the bar starts over. Keep this list in step with its dependencies.
+  const [session, setSession] = useState({
+    mint,
+    mintErrorMessage,
+    copy,
+    t,
+    language,
+  });
+  if (
+    session.mint !== mint ||
+    session.mintErrorMessage !== mintErrorMessage ||
+    session.copy !== copy ||
+    session.t !== t ||
+    session.language !== language
+  ) {
+    setSession({ mint, mintErrorMessage, copy, t, language });
+    setBar({ kind: "connecting" });
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    let term: XTerminal | undefined;
+    let fit: FitAddon | undefined;
+    let ws: WebSocket | undefined;
+    let observer: ResizeObserver | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Tries since the last keystroke or restart (Render's count).
+    let tries = 0;
+    // A try came due while the tab was hidden, and runs once it is shown.
+    let waitingForTab = false;
+    // Set once the session has ended for good: whether a keystroke restarts it.
+    let over: { restartOnKey: boolean } | null = null;
+    // Counts sessions, so a mint that answers after a newer one began is
+    // dropped; and whether the current one has written anything.
+    let sessions = 0;
+    let hasOutput = false;
+
+    const resize = () => {
+      if (!term || !fit) return;
+      fit.fit();
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }),
+        );
+      }
+    };
+    // Lets the current socket go without hearing from it again.
+    const release = () => {
+      if (!ws) return;
+      ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+      ws.close();
+      ws = undefined;
+    };
+    const stopWaiting = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      waitingForTab = false;
+    };
+    const finish = (line: string, tone: Tone, restartOnKey = false) => {
+      release();
+      stopWaiting();
+      over = { restartOnKey };
+      setBar({ kind: "ended", line, tone });
+    };
+    const due = () => {
+      timer = undefined;
+      if (cancelled || over) return;
+      if (document.visibilityState === "hidden") {
+        waitingForTab = true;
+        return;
+      }
+      void connect();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible" || !waitingForTab) return;
+      waitingForTab = false;
+      due();
+    };
+
+    // The session closed: end it for good, or try again after Render's wait.
+    const settle = (close: ShellClose) => {
+      release();
+      if (
+        close.kind === "error" &&
+        close.reason &&
+        Object.hasOwn(copy.finalReasons, close.reason)
+      ) {
+        finish(t(copy.finalReasons[close.reason]), "warning");
+        return;
+      }
+      if (endsSession(close, hasOutput)) {
+        if (close.kind === "exit" && close.code !== 0)
+          finish(t(copy.exitedWithCode, { code: close.code }), "warning", true);
+        else finish(t(copy.exited), "neutral", true);
+        return;
+      }
+      if (tries >= RECONNECT_TRIES) {
+        finish(t(copy.disconnected), "warning", true);
+        return;
+      }
+      setBar({ kind: "reconnecting" });
+      timer = setTimeout(due, reconnectDelay(tries));
+      tries += 1;
+    };
+
+    async function connect() {
+      const current = ++sessions;
+      release();
+      hasOutput = false;
+      if (current > 1 && term) term.write(newSessionReset(term));
+      let ticket: ShellTicket;
+      try {
+        ticket = await mint();
+      } catch (err) {
+        if (cancelled || current !== sessions) return;
+        // A refusal names its own blocker (w4/506), and is never retried:
+        // the next try would be refused the same way.
+        finish(mintErrorMessage(err), "critical");
+        return;
+      }
+      if (cancelled || current !== sessions) return;
+      const socket = openShellSocket(ticket);
+      ws = socket;
+      socket.onopen = resize;
+      socket.onmessage = (event) => {
+        if (typeof event.data !== "string") {
+          // Connected once the shell writes, as Render's bar clears then: the
+          // gateway can still refuse after the socket opens.
+          if (!hasOutput) {
+            hasOutput = true;
+            setBar({ kind: "connected" });
+          }
+          term?.write(new Uint8Array(event.data as ArrayBuffer));
+          return;
+        }
+        const msg = parseControl(event.data);
+        if (msg?.type === "exit") {
+          settle({ kind: "exit", code: msg.code ?? 0 });
+        } else if (msg?.type === "error") {
+          // The page moves off an instance that is gone (w1/m691) before
+          // this terminal would try it again.
+          if (msg.reason) ended(msg.reason);
+          settle({ kind: "error", reason: msg.reason });
+        }
+      };
+      socket.onclose = (event) => settle({ kind: "close", code: event.code });
+    }
+
+    restart.current = () => {
+      if (cancelled || !term) return;
+      over = null;
+      tries = 0;
+      stopWaiting();
+      setBar({ kind: "connecting" });
+      void connect();
+      term.focus();
+    };
+
+    void (async () => {
+      const open = await loadTerminal();
+      if (cancelled || !containerRef.current) return;
+      ({ term, fit } = open(containerRef.current));
+      // Keystrokes and paste go to the shell as binary stdin frames. Any key
+      // resets the count of tries, and one typed after the shell exited or
+      // gave up starts a new shell, as on Render.
+      term.onData((data) => {
+        tries = 0;
+        if (over) {
+          if (over.restartOnKey) restart.current();
+          return;
+        }
+        if (ws?.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
+      });
+      observer = new ResizeObserver(resize);
+      observer.observe(containerRef.current);
+      document.addEventListener("visibilitychange", onVisibility);
+      void connect();
+    })();
+
+    return () => {
+      cancelled = true;
+      stopWaiting();
+      document.removeEventListener("visibilitychange", onVisibility);
+      observer?.disconnect();
+      release();
+      term?.dispose();
+    };
+  }, [mint, mintErrorMessage, copy, t, language]);
+
+  return (
+    <ShellFrame
+      bar={
+        <StatusBarContent
+          bar={bar}
+          copy={copy}
+          onRestart={() => restart.current()}
+        />
+      }
+    >
+      <div ref={containerRef} className="absolute inset-2" />
+    </ShellFrame>
+  );
+}
+
+const TONE_ICONS: Record<Tone, ReactNode> = {
+  neutral: <Info className="size-4 shrink-0 text-neutral-400" aria-hidden />,
+  warning: (
+    <TriangleAlert className="size-4 shrink-0 text-amber-400" aria-hidden />
+  ),
+  critical: (
+    <CircleAlert className="size-4 shrink-0 text-red-400" aria-hidden />
+  ),
+};
+
+/** Render's status bar, plus bex's connecting and connected states. */
+function StatusBarContent({
+  bar,
+  copy,
+  onRestart,
+}: {
+  bar: Bar;
+  copy: ShellReconnectCopy;
+  onRestart: () => void;
+}) {
+  const { t } = useTranslations();
+  if (bar.kind === "ended") {
+    return (
+      <>
+        {TONE_ICONS[bar.tone]}
+        <p className="min-w-0 flex-1">{bar.line}</p>
+        {/* On a phone the label would leave the line a narrow column (a
+            Russian end line took 15 rows), so the button keeps only its
+            icon there, and the label stays its accessible name. */}
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={onRestart}
+          title={t(copy.startNew)}
+        >
+          <RotateCw />
+          <span className="max-sm:sr-only">{t(copy.startNew)}</span>
+        </Button>
+      </>
+    );
+  }
+  return (
+    <>
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        {bar.kind === "reconnecting" ? (
+          <LoaderCircle
+            className="size-4 animate-spin text-neutral-400"
+            aria-hidden
+          />
+        ) : (
+          <span
+            className={cn(
+              "size-2 rounded-full",
+              bar.kind === "connected" ? "bg-emerald-500" : "bg-amber-500",
+            )}
+            aria-hidden
+          />
+        )}
+      </span>
+      <p className="min-w-0 flex-1">{t(copy[bar.kind])}</p>
+    </>
   );
 }

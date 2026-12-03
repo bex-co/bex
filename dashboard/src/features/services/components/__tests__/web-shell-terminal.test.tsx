@@ -1,5 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebShellTerminal } from "@/features/services/components/web-shell-terminal";
 import { codedGraphQLError } from "@/test/mocks/apollo";
@@ -7,7 +6,7 @@ import { codedGraphQLError } from "@/test/mocks/apollo";
 // xterm.js is DOM/canvas-heavy and imported dynamically inside the effect;
 // replace it with a spy so the test drives the connection logic, not rendering.
 const h = vi.hoisted(() => {
-  const writes: Uint8Array[] = [];
+  const writes: (Uint8Array | string)[] = [];
   let dataCb: (d: string) => void = () => {};
   const term = {
     loadAddon: () => {},
@@ -15,17 +14,20 @@ const h = vi.hoisted(() => {
     onData: (cb: (d: string) => void) => {
       dataCb = cb;
     },
-    write: (d: Uint8Array) => {
+    write: (d: Uint8Array | string) => {
       writes.push(d);
     },
-    dispose: () => {},
+    focus: () => {},
+    dispose: vi.fn(),
+    buffer: { active: { type: "normal" }, normal: { cursorX: 0 } },
     cols: 90,
     rows: 30,
   };
   class ShellUnavailableError extends Error {}
+  let minted = 0;
   const createShellSession = vi.fn(
     async (_id: string, _instanceId?: string) => ({
-      ticket: "tkt-123",
+      ticket: `tkt-${++minted}`,
       url: "wss://ssh.bex.co/shell",
       expiresAt: "",
     }),
@@ -36,6 +38,9 @@ const h = vi.hoisted(() => {
     typeInto: (d: string) => dataCb(d),
     ShellUnavailableError,
     createShellSession,
+    resetMinted: () => {
+      minted = 0;
+    },
   };
 });
 const { createShellSession, ShellUnavailableError } = h;
@@ -64,9 +69,10 @@ class FakeWebSocket {
   protocols: string[];
   readyState = 0;
   sent: unknown[] = [];
+  closed = false;
   onopen: (() => void) | null = null;
   onmessage: ((e: { data: unknown }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((e: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
   constructor(url: string, protocols?: string | string[]) {
     this.url = url;
@@ -82,69 +88,115 @@ class FakeWebSocket {
     this.sent.push(data);
   }
   close() {
+    this.closed = true;
     this.readyState = 3;
+  }
+  // What the gateway does to this socket.
+  open() {
+    this.readyState = FakeWebSocket.OPEN;
+    this.onopen?.();
+  }
+  output(text: string) {
+    this.onmessage?.({ data: new TextEncoder().encode(text).buffer });
+  }
+  frame(body: object) {
+    this.onmessage?.({ data: JSON.stringify(body) });
+  }
+  drop(code = 1006) {
+    this.readyState = 3;
+    this.onclose?.({ code });
   }
 }
 
+const sockets = () => FakeWebSocket.instances;
+const lastSocket = () => sockets()[sockets().length - 1]!;
+
+/** Runs pending promises and any timer due within `ms`, inside act. */
+async function advance(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+/** Opens the current socket and has the shell write its prompt. */
+async function live() {
+  await act(async () => {
+    lastSocket().open();
+    lastSocket().output("$ ");
+  });
+}
+
+let visibility: DocumentVisibilityState = "visible";
+
 beforeEach(() => {
+  vi.useFakeTimers();
   FakeWebSocket.instances = [];
   h.writes.length = 0;
+  h.term.dispose.mockClear();
   createShellSession.mockClear();
+  h.resetMinted();
+  visibility = "visible";
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => visibility,
+  });
   vi.stubGlobal("WebSocket", FakeWebSocket);
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
-
-async function openSocket() {
-  const ws = await waitFor(() => {
-    expect(FakeWebSocket.instances).toHaveLength(1);
-    return FakeWebSocket.instances[0];
-  });
-  await act(async () => {
-    ws.readyState = FakeWebSocket.OPEN;
-    ws.onopen?.();
-  });
-  return ws;
-}
 
 describe("WebShellTerminal", () => {
   it("mints a ticket and opens the gateway WebSocket carrying it in a subprotocol, never the URL", async () => {
     render(<WebShellTerminal serviceId="srv-x" />);
-    const ws = await openSocket();
+    await advance();
     expect(createShellSession).toHaveBeenCalledWith("srv-x", undefined);
+    const ws = lastSocket();
     // w1/042 L8: the URL lands in the edge proxy's access log, so the ticket
     // must ride the Sec-WebSocket-Protocol offer instead.
     expect(ws.url).toBe("wss://ssh.bex.co/shell");
-    expect(ws.protocols).toEqual(["bex.shell", "bex.ticket.tkt-123"]);
+    expect(ws.protocols).toEqual(["bex.shell", "bex.ticket.tkt-1"]);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Connecting to a running instance…",
+    );
+    await act(async () => ws.open());
     // On open it sends an initial resize control frame.
     expect(
       ws.sent.some(
         (m) => typeof m === "string" && m.includes('"type":"resize"'),
       ),
     ).toBe(true);
-    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    // Connected once the shell writes: the gateway can still refuse after
+    // the socket opens.
+    expect(screen.getByRole("status")).not.toHaveTextContent("Connected");
+    await act(async () => ws.output("$ "));
+    expect(screen.getByRole("status")).toHaveTextContent("Connected");
+  });
+
+  it("draws the terminal over its status bar in the box its frames use", async () => {
+    render(<WebShellTerminal serviceId="srv-x" />);
+    await advance();
+    // ShellFrame: the box the loading frame and the panel's waits draw.
+    expect(screen.getByRole("status").parentElement).toHaveClass("h-[430px]");
   });
 
   it("passes a pinned instance id to the ticket mint", async () => {
     render(<WebShellTerminal serviceId="srv-x" instanceId="srv-x-pod01" />);
-    await openSocket();
+    await advance();
     expect(createShellSession).toHaveBeenCalledWith("srv-x", "srv-x-pod01");
   });
 
   it("writes binary frames to the terminal and sends keystrokes as binary stdin", async () => {
     render(<WebShellTerminal serviceId="srv-x" />);
-    const ws = await openSocket();
-
-    act(() => {
-      ws.onmessage?.({ data: new TextEncoder().encode("hello").buffer });
-    });
-    expect(h.writes).toHaveLength(1);
-    expect(new TextDecoder().decode(h.writes[0])).toBe("hello");
-
+    await advance();
+    await live();
+    expect(
+      h.writes.map((w) => new TextDecoder().decode(w as Uint8Array)),
+    ).toEqual(["$ "]);
     act(() => h.typeInto("ls\n"));
-    const stdin = ws.sent.find((m) => typeof m !== "string");
+    const stdin = lastSocket().sent.find((m) => typeof m !== "string");
     expect(
       stdin,
       "keystrokes should be sent as a binary stdin frame",
@@ -152,52 +204,298 @@ describe("WebShellTerminal", () => {
     expect(new TextDecoder().decode(stdin as ArrayBufferView)).toBe("ls\n");
   });
 
-  it("surfaces a server error control frame and offers reconnect", async () => {
-    render(<WebShellTerminal serviceId="srv-x" />);
-    const ws = await openSocket();
+  describe("reconnecting (w1/m692, Render's rule)", () => {
+    it("tries again after 1, 2, 4, 8 and 16 s, with a new ticket each time, then gives up", async () => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      await live();
 
-    act(() => {
-      ws.onmessage?.({
-        data: JSON.stringify({
-          type: "error",
-          message: "session limit reached; close another shell and try again",
-        }),
-      });
+      for (const [n, wait] of [1000, 2000, 4000, 8000, 16000].entries()) {
+        await act(async () => lastSocket().drop());
+        expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+        expect(createShellSession).toHaveBeenCalledTimes(n + 1);
+        await advance(wait - 1);
+        expect(
+          createShellSession,
+          `try ${n + 1} waits ${wait} ms`,
+        ).toHaveBeenCalledTimes(n + 1);
+        await advance(1);
+        expect(createShellSession).toHaveBeenCalledTimes(n + 2);
+        // Every try is a new session: a new ticket on a new socket.
+        expect(sockets()).toHaveLength(n + 2);
+        expect(lastSocket().protocols).toEqual([
+          "bex.shell",
+          `bex.ticket.tkt-${n + 2}`,
+        ]);
+      }
+
+      await act(async () => lastSocket().drop());
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "The shell disconnected.",
+      );
+      expect(
+        screen.getByRole("button", { name: "Start a new shell" }),
+      ).toBeInTheDocument();
+      await advance(120_000);
+      expect(createShellSession).toHaveBeenCalledTimes(6);
+      expect(sockets()).toHaveLength(6);
+      // The same terminal, with its scrollback, across every try.
+      expect(h.term.dispose).not.toHaveBeenCalled();
     });
 
-    expect(
-      await screen.findByText(/session limit reached/i),
-    ).toBeInTheDocument();
-    const reconnect = screen.getByRole("button", { name: /reconnect/i });
+    it("counts tries across sessions that opened, until a key resets the count", async () => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      await live();
+      await act(async () => lastSocket().drop());
+      await advance(1000);
+      await live();
+      await act(async () => lastSocket().drop());
+      // An open session did not reset the count: the second try waits 2 s.
+      await advance(1999);
+      expect(createShellSession).toHaveBeenCalledTimes(2);
+      await advance(1);
+      expect(createShellSession).toHaveBeenCalledTimes(3);
+      await live();
+      act(() => h.typeInto("x"));
+      await act(async () => lastSocket().drop());
+      // Typing reset it: back to 1 s.
+      await advance(1000);
+      expect(createShellSession).toHaveBeenCalledTimes(4);
+    });
 
-    createShellSession.mockClear();
-    await userEvent.click(reconnect);
-    await waitFor(() => expect(createShellSession).toHaveBeenCalled());
-    // The new attempt starts over: the old failure no longer shows.
-    expect(
-      screen.getByText("Connecting to a running instance…"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/session limit reached/i)).toBeNull();
-    expect(screen.queryByRole("button", { name: /reconnect/i })).toBeNull();
-  });
+    it("waits for a hidden tab to be shown before it tries again", async () => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      await live();
+      visibility = "hidden";
+      await act(async () => lastSocket().drop());
+      await advance(60_000);
+      expect(createShellSession).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
 
-  it("starts over at Connecting when pointed at another service", async () => {
-    const { rerender } = render(<WebShellTerminal serviceId="srv-x" />);
-    await openSocket();
-    expect(await screen.findByText("Connected")).toBeInTheDocument();
+      visibility = "visible";
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await advance();
+      expect(createShellSession).toHaveBeenCalledTimes(2);
+      expect(sockets()).toHaveLength(2);
+    });
 
-    rerender(<WebShellTerminal serviceId="srv-y" />);
-    expect(
-      screen.getByText("Connecting to a running instance…"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Connected")).toBeNull();
-    await waitFor(() =>
-      expect(createShellSession).toHaveBeenLastCalledWith("srv-y", undefined),
+    it.each([
+      ["exit 137", { type: "exit", code: 137 }],
+      ["exit 143", { type: "exit", code: 143 }],
+      ["the instance gone", { type: "error", reason: "instance_gone" }],
+      ["the gateway's drain bound", { type: "error", reason: "timeout" }],
+      [
+        "an access check with no answer",
+        { type: "error", reason: "unverified" },
+      ],
+      ["an error with no reason", { type: "error", message: "lost" }],
+      ["a reason it doesn't know", { type: "error", reason: "something_new" }],
+    ])("tries again after %s", async (_, frame) => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      await live();
+      await act(async () => lastSocket().frame(frame));
+      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+      expect(lastSocket().closed).toBe(true);
+      await advance(1000);
+      expect(createShellSession).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["an exit", { type: "exit", code: 0 }],
+      ["a clean close", null],
+    ])(
+      "tries again after %s before the shell wrote anything",
+      async (_, frame) => {
+        render(<WebShellTerminal serviceId="srv-x" />);
+        await advance();
+        await act(async () => {
+          lastSocket().open();
+          if (frame) lastSocket().frame(frame);
+          else lastSocket().drop(1000);
+        });
+        await advance(1000);
+        expect(createShellSession).toHaveBeenCalledTimes(2);
+      },
     );
+
+    it.each([
+      ["exit 0", { type: "exit", code: 0 }, "The shell exited."],
+      ["exit 3", { type: "exit", code: 3 }, "The shell exited with code 3."],
+      ["a clean close with no frame", null, "The shell exited."],
+    ])("ends for good after %s", async (_, frame, line) => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      await live();
+      await act(async () => {
+        if (frame) lastSocket().frame(frame);
+        else lastSocket().drop(1000);
+      });
+      expect(screen.getByRole("status")).toHaveTextContent(line);
+      await advance(60_000);
+      expect(createShellSession).toHaveBeenCalledTimes(1);
+    });
+
+    // w4/m352: these keep bex's own sentences, in the reader's language.
+    const finalReasons: [string, string, string][] = [
+      [
+        "revoked",
+        "Your access to this service ended.",
+        "你对此服务的访问权限已结束。",
+      ],
+      [
+        "suspended",
+        "The service was suspended, which ended this session. Resume it to open a new one.",
+        "服务已暂停，此会话随之结束。恢复服务后即可打开新会话。",
+      ],
+      [
+        "ineligible",
+        "This service no longer has shell access (its plan or type changed), which ended this session.",
+        "此服务已不再支持 Shell 访问（其实例类型或服务类型已变更），此会话随之结束。",
+      ],
+    ];
+    it.each(finalReasons)(
+      "ends for good when the gateway says %s, in en and zh",
+      async (reason, en, zh) => {
+        const frame = {
+          type: "error",
+          reason,
+          message: "the gateway's english sentence",
+        };
+        const view = render(<WebShellTerminal serviceId="srv-x" />);
+        await advance();
+        await live();
+        await act(async () => lastSocket().frame(frame));
+        expect(screen.getByRole("status")).toHaveTextContent(en);
+        expect(screen.queryByText(/english sentence/)).toBeNull();
+        await advance(60_000);
+        expect(createShellSession).toHaveBeenCalledTimes(1);
+        // A key does not start one; only the button does.
+        act(() => h.typeInto("x"));
+        await advance();
+        expect(createShellSession).toHaveBeenCalledTimes(1);
+        view.unmount();
+
+        const i18n = (await import("@/i18n/init")).default;
+        await i18n.changeLanguage("zh");
+        try {
+          render(<WebShellTerminal serviceId="srv-x" />);
+          await advance();
+          await live();
+          await act(async () => lastSocket().frame(frame));
+          expect(screen.getByRole("status")).toHaveTextContent(zh);
+          expect(
+            screen.getByRole("button", { name: "启动新的 Shell" }),
+          ).toBeInTheDocument();
+        } finally {
+          await i18n.changeLanguage("en");
+        }
+      },
+    );
+
+    // A revoked permission must not turn into a storm of attempts: the try
+    // after a drop mints a new ticket, the server refuses it, and that ends
+    // the session.
+    it("ends, and stops trying, when the next try's ticket is refused", async () => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      await live();
+      createShellSession.mockRejectedValueOnce(
+        codedGraphQLError("FORBIDDEN", {}, "forbidden"),
+      );
+      await act(async () => lastSocket().drop());
+      await advance(1000);
+      expect(createShellSession).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("status")).toHaveTextContent("Forbidden");
+      expect(sockets()).toHaveLength(1);
+      await advance(120_000);
+      expect(createShellSession).toHaveBeenCalledTimes(2);
+      expect(sockets()).toHaveLength(1);
+    });
+
+    it("Start a new shell opens a new session in the same terminal, with the count reset", async () => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      await live();
+      await act(async () => lastSocket().frame({ type: "exit", code: 0 }));
+      await act(async () => {
+        screen.getByRole("button", { name: "Start a new shell" }).click();
+      });
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Connecting to a running instance…",
+      );
+      await advance();
+      expect(createShellSession).toHaveBeenCalledTimes(2);
+      expect(lastSocket().protocols).toEqual(["bex.shell", "bex.ticket.tkt-2"]);
+      expect(h.term.dispose).not.toHaveBeenCalled();
+      await live();
+      await act(async () => lastSocket().drop());
+      await advance(1000);
+      expect(createShellSession).toHaveBeenCalledTimes(3);
+    });
+
+    it("leaves a full-screen program's screen before the next session writes", async () => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      await live();
+      h.term.buffer.active.type = "alternate";
+      h.term.buffer.normal.cursorX = 4;
+      try {
+        await act(async () => lastSocket().drop());
+        await advance(1000);
+        expect(h.writes.at(-1)).toBe(
+          "\x1b[?1047l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[!p\r\n",
+        );
+      } finally {
+        h.term.buffer.active.type = "normal";
+        h.term.buffer.normal.cursorX = 0;
+      }
+    });
+
+    it.each([
+      ["exited", { type: "exit", code: 0 }],
+      ["gave up", null],
+    ])("a key after the shell %s starts a new shell", async (_, frame) => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      await live();
+      if (frame) {
+        await act(async () => lastSocket().frame(frame));
+      } else {
+        for (const wait of [1000, 2000, 4000, 8000, 16000]) {
+          await act(async () => lastSocket().drop());
+          await advance(wait);
+        }
+        await act(async () => lastSocket().drop());
+        expect(screen.getByRole("status")).toHaveTextContent(
+          "The shell disconnected.",
+        );
+      }
+      const before = createShellSession.mock.calls.length;
+      act(() => h.typeInto("a"));
+      await advance();
+      expect(createShellSession).toHaveBeenCalledTimes(before + 1);
+      // The key starts the shell; it is not typed into it.
+      expect(lastSocket().sent).toEqual([]);
+    });
+
+    it("stops trying once unmounted", async () => {
+      const view = render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      await live();
+      await act(async () => lastSocket().drop());
+      view.unmount();
+      await advance(60_000);
+      expect(createShellSession).toHaveBeenCalledTimes(1);
+    });
   });
 
   // w4/m352: a refused mint shows the server's own sentence, not generic copy.
-  it("shows a 409 mint refusal's own reason", async () => {
+  it("shows a 409 mint refusal's own reason, and does not try again", async () => {
     createShellSession.mockRejectedValueOnce(
       codedGraphQLError(
         "CONFLICT",
@@ -206,14 +504,14 @@ describe("WebShellTerminal", () => {
       ),
     );
     render(<WebShellTerminal serviceId="srv-x" />);
-    expect(
-      await screen.findByText(
-        "The service has no running instance yet; wait for the current deploy to go live",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Connection error")).toBeInTheDocument();
-    expect(screen.queryByText("Couldn't start a shell session.")).toBeNull();
-    expect(FakeWebSocket.instances).toHaveLength(0);
+    await advance();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "The service has no running instance yet; wait for the current deploy to go live",
+    );
+    expect(screen.queryByText("The shell couldn't start.")).toBeNull();
+    await advance(60_000);
+    expect(createShellSession).toHaveBeenCalledTimes(1);
+    expect(sockets()).toHaveLength(0);
   });
 
   // w4/728: a protected environment's coded refusal of a non-Admin reads as
@@ -227,107 +525,21 @@ describe("WebShellTerminal", () => {
       ),
     );
     render(<WebShellTerminal serviceId="srv-x" />);
-    expect(
-      await screen.findByText("This action is limited to admins."),
-    ).toBeInTheDocument();
+    await advance();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "This action is limited to admins.",
+    );
     expect(screen.queryByText(/only workspace Admins/)).toBeNull();
-    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(sockets()).toHaveLength(0);
   });
 
-  it("keeps the generic copy for a mint failure with no reason", async () => {
+  it("says Render's The shell couldn't start. for a mint failure with no reason", async () => {
     createShellSession.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     render(<WebShellTerminal serviceId="srv-x" />);
-    expect(
-      await screen.findByText("Couldn't start a shell session."),
-    ).toBeInTheDocument();
-  });
-
-  // w4/m352: a server-ended session reads "Session ended" with its reason,
-  // never "Connection error" or the gateway's raw English.
-  const endReasons: [string, string, string][] = [
-    [
-      "revoked",
-      "Your access to this service ended.",
-      "你对此服务的访问权限已结束。",
-    ],
-    [
-      "suspended",
-      "The service was suspended, which ended this session. Resume it to open a new one.",
-      "服务已暂停，此会话随之结束。恢复服务后即可打开新会话。",
-    ],
-    [
-      "ineligible",
-      "This service no longer has shell access (its plan or type changed), which ended this session.",
-      "此服务已不再支持 Shell 访问（其实例类型或服务类型已变更），此会话随之结束。",
-    ],
-    [
-      "instance_gone",
-      "The instance this session ran on stopped. Reconnect to open a shell on a running instance.",
-      "此会话所在的实例已停止。重新连接即可在运行中的实例上打开 Shell。",
-    ],
-    [
-      "timeout",
-      "The session reached its time limit. Reconnect to keep working.",
-      "会话已达到时长上限。重新连接即可继续。",
-    ],
-    [
-      "unverified",
-      "Your access couldn't be re-checked, so the session ended. Reconnect to try again.",
-      "无法重新验证你的访问权限，会话已结束。请重新连接重试。",
-    ],
-  ];
-
-  it.each(endReasons)(
-    "names a %s end under Session ended, in en and zh",
-    async (reason, en, zh) => {
-      const frame = JSON.stringify({
-        type: "error",
-        reason,
-        message: "the gateway's english sentence",
-      });
-      const view = render(<WebShellTerminal serviceId="srv-x" />);
-      let ws = await openSocket();
-      act(() => ws.onmessage?.({ data: frame }));
-      expect(await screen.findByText(en)).toBeInTheDocument();
-      expect(screen.getByText("Session ended")).toBeInTheDocument();
-      expect(screen.queryByText("Connection error")).toBeNull();
-      expect(screen.queryByText(/english sentence/)).toBeNull();
-      expect(
-        screen.getByRole("button", { name: /reconnect/i }),
-      ).toBeInTheDocument();
-      view.unmount();
-
-      const i18n = (await import("@/i18n/init")).default;
-      await i18n.changeLanguage("zh");
-      try {
-        FakeWebSocket.instances = [];
-        render(<WebShellTerminal serviceId="srv-x" />);
-        ws = await openSocket();
-        act(() => ws.onmessage?.({ data: frame }));
-        expect(await screen.findByText(zh)).toBeInTheDocument();
-        expect(screen.getByText("会话已结束")).toBeInTheDocument();
-      } finally {
-        await i18n.changeLanguage("en");
-      }
-    },
-  );
-
-  it("falls back to the gateway's sentence for a reason it doesn't know", async () => {
-    render(<WebShellTerminal serviceId="srv-x" />);
-    const ws = await openSocket();
-    act(() =>
-      ws.onmessage?.({
-        data: JSON.stringify({
-          type: "error",
-          reason: "something_new",
-          message: "a reason from a newer gateway",
-        }),
-      }),
+    await advance();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "The shell couldn't start.",
     );
-    expect(
-      await screen.findByText("a reason from a newer gateway"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Session ended")).toBeInTheDocument();
   });
 
   // w1/m691: the page moves to another instance, whether the shell could not
@@ -344,21 +556,15 @@ describe("WebShellTerminal", () => {
         onInstanceGone={onInstanceGone}
       />,
     );
-    const ws = open
-      ? await openSocket()
-      : await waitFor(() => {
-          expect(FakeWebSocket.instances).toHaveLength(1);
-          return FakeWebSocket.instances[0]!;
-        });
-    act(() => {
-      ws.onmessage?.({
-        data: JSON.stringify({
-          type: "error",
-          reason: "instance_gone",
-          message: "gone",
-        }),
+    await advance();
+    if (open) await live();
+    await act(async () => {
+      lastSocket().frame({
+        type: "error",
+        reason: "instance_gone",
+        message: "gone",
       });
-      ws.onclose?.();
+      lastSocket().drop(1000);
     });
     expect(onInstanceGone).toHaveBeenCalledExactlyOnceWith("srv-x-pod01");
   });
@@ -376,24 +582,12 @@ describe("WebShellTerminal", () => {
         onInstanceGone={onInstanceGone}
       />,
     );
-    const ws = await openSocket();
-    act(() =>
-      ws.onmessage?.({
-        data: JSON.stringify({ type: "error", message: "why", ...frame }),
-      }),
+    await advance();
+    await live();
+    await act(async () =>
+      lastSocket().frame({ type: "error", message: "why", ...frame }),
     );
-    expect(
-      await screen.findByRole("button", { name: /reconnect/i }),
-    ).toBeInTheDocument();
     expect(onInstanceGone).not.toHaveBeenCalled();
-  });
-
-  it("still shows Connection error for a transport failure", async () => {
-    render(<WebShellTerminal serviceId="srv-x" />);
-    const ws = await openSocket();
-    act(() => ws.onerror?.());
-    expect(await screen.findByText("Connection error")).toBeInTheDocument();
-    expect(screen.queryByText("Session ended")).toBeNull();
   });
 
   it("explains when the browser transport is unconfigured (503)", async () => {
@@ -401,9 +595,24 @@ describe("WebShellTerminal", () => {
       new ShellUnavailableError("web shell transport not configured"),
     );
     render(<WebShellTerminal serviceId="srv-x" />);
-    expect(
-      await screen.findByText(/isn't enabled on this platform/i),
-    ).toBeInTheDocument();
-    expect(FakeWebSocket.instances).toHaveLength(0);
+    await advance();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /isn't enabled on this platform/i,
+    );
+    expect(sockets()).toHaveLength(0);
+  });
+
+  it("starts over at Connecting when pointed at another service", async () => {
+    const { rerender } = render(<WebShellTerminal serviceId="srv-x" />);
+    await advance();
+    await live();
+    expect(screen.getByRole("status")).toHaveTextContent("Connected");
+
+    rerender(<WebShellTerminal serviceId="srv-y" />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Connecting to a running instance…",
+    );
+    await advance();
+    expect(createShellSession).toHaveBeenLastCalledWith("srv-y", undefined);
   });
 });

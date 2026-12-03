@@ -170,19 +170,30 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "接続済み",
     description: "Web shell status when the terminal stream is live",
   },
-  "services.shellClosed": {
-    message: "セッションが終了しました",
-    description: "Web shell status when the terminal stream has ended",
-  },
-  "services.shellErrorStatus": {
-    message: "接続エラー",
+  "services.shellReconnecting": {
+    message: "再接続しています…",
     description:
-      "Web shell status when the session failed to connect or errored",
+      "Web shell status bar while a dropped session tries again (Render's words)",
   },
-  "services.shellEnded": {
-    message: "セッションが終了しました",
+  "services.shellDisconnected": {
+    message: "シェルの接続が切れました。",
     description:
-      "Web shell status when the server ended a live session for a stated reason (access, suspension, instance stopped, time limit)",
+      "Web shell status bar line after the last reconnect try failed (Render's words)",
+  },
+  "services.shellExited": {
+    message: "シェルが終了しました。",
+    description:
+      "Web shell status bar line when the shell exited cleanly (Render's words)",
+  },
+  "services.shellExitedWithCode": {
+    message: "シェルがコード {code} で終了しました。",
+    description:
+      "Web shell status bar line when the shell exited with a non-zero code; {code} is the exit code (Render's words)",
+  },
+  "services.shellStartNew": {
+    message: "新しいシェルを開始",
+    description:
+      "Button beside a web shell end line that opens a new session in the same terminal (Render's words)",
   },
   "services.shellEndRevoked": {
     message: "このサービスへのアクセス権がなくなりました。",
@@ -200,34 +211,14 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Web shell end reason: the service moved to the Free plan or a type without instances",
   },
-  "services.shellEndInstanceGone": {
-    message:
-      "このセッションが動作していたインスタンスが停止しました。再接続すると、稼働中のインスタンスでシェルを開けます。",
-    description:
-      "Web shell end reason: the attached instance stopped (restart, or the old instance leaving after a deploy went live)",
-  },
-  "services.shellEndTimeout": {
-    message:
-      "セッションが時間制限に達しました。再接続して作業を続けてください。",
-    description: "Web shell end reason: the session hit its maximum duration",
-  },
-  "services.shellEndUnverified": {
-    message:
-      "アクセス権を再確認できなかったため、セッションを終了しました。再接続してもう一度お試しください。",
-    description:
-      "Web shell end reason: the periodic access check could not complete",
-  },
-  "services.shellReconnect": {
-    message: "再接続",
-    description: "Button that re-opens a closed web shell session",
-  },
   "services.shellConnect": {
     message: "シェルを開始",
     description: "Button that opens a web shell session",
   },
   "services.shellErrorGeneric": {
-    message: "シェルセッションを開始できませんでした。",
-    description: "Web shell generic connection error",
+    message: "シェルを開始できませんでした。",
+    description:
+      "Web shell line when the ticket mint failed with no reason of its own (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message:

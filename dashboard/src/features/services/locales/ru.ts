@@ -171,19 +171,30 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Подключено",
     description: "Web shell status when the terminal stream is live",
   },
-  "services.shellClosed": {
-    message: "Сессия закрыта",
-    description: "Web shell status when the terminal stream has ended",
-  },
-  "services.shellErrorStatus": {
-    message: "Ошибка подключения",
+  "services.shellReconnecting": {
+    message: "Повторное подключение…",
     description:
-      "Web shell status when the session failed to connect or errored",
+      "Web shell status bar while a dropped session tries again (Render's words)",
   },
-  "services.shellEnded": {
-    message: "Сессия завершена",
+  "services.shellDisconnected": {
+    message: "Соединение с оболочкой прервано.",
     description:
-      "Web shell status when the server ended a live session for a stated reason (access, suspension, instance stopped, time limit)",
+      "Web shell status bar line after the last reconnect try failed (Render's words)",
+  },
+  "services.shellExited": {
+    message: "Оболочка завершилась.",
+    description:
+      "Web shell status bar line when the shell exited cleanly (Render's words)",
+  },
+  "services.shellExitedWithCode": {
+    message: "Оболочка завершилась с кодом {code}.",
+    description:
+      "Web shell status bar line when the shell exited with a non-zero code; {code} is the exit code (Render's words)",
+  },
+  "services.shellStartNew": {
+    message: "Запустить новую оболочку",
+    description:
+      "Button beside a web shell end line that opens a new session in the same terminal (Render's words)",
   },
   "services.shellEndRevoked": {
     message: "Ваш доступ к этому сервису закончился.",
@@ -201,34 +212,14 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Web shell end reason: the service moved to the Free plan or a type without instances",
   },
-  "services.shellEndInstanceGone": {
-    message:
-      "Инстанс, на котором работала эта сессия, остановился. Переподключитесь, чтобы открыть shell на работающем инстансе.",
-    description:
-      "Web shell end reason: the attached instance stopped (restart, or the old instance leaving after a deploy went live)",
-  },
-  "services.shellEndTimeout": {
-    message:
-      "Сессия достигла лимита времени. Переподключитесь, чтобы продолжить работу.",
-    description: "Web shell end reason: the session hit its maximum duration",
-  },
-  "services.shellEndUnverified": {
-    message:
-      "Не удалось повторно проверить ваш доступ, поэтому сессия завершилась. Переподключитесь и повторите попытку.",
-    description:
-      "Web shell end reason: the periodic access check could not complete",
-  },
-  "services.shellReconnect": {
-    message: "Подключиться снова",
-    description: "Button that re-opens a closed web shell session",
-  },
   "services.shellConnect": {
     message: "Запустить оболочку",
     description: "Button that opens a web shell session",
   },
   "services.shellErrorGeneric": {
-    message: "Не удалось запустить сессию оболочки.",
-    description: "Web shell generic connection error",
+    message: "Не удалось запустить оболочку.",
+    description:
+      "Web shell line when the ticket mint failed with no reason of its own (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message:

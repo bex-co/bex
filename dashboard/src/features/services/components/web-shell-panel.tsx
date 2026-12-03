@@ -1,5 +1,6 @@
-import { type ReactNode, useId, useState } from "react";
+import { useId, useState } from "react";
 import { Lock } from "lucide-react";
+import { ShellFrame } from "@/common/components/shell-frame";
 import {
   Select,
   SelectContent,
@@ -59,16 +60,17 @@ export function WebShellPanel({
       {/* Keyed by the instance, so another one closes this terminal and opens
           a fresh one against its pod. */}
       {refused ? (
-        <TerminalFrame testId="web-shell-refused">
-          <div className="flex h-96 w-full items-center justify-center gap-2 px-4 text-center text-sm text-neutral-400">
+        // The reason fills the terminal's box, which has no status bar.
+        <ShellFrame testId="web-shell-refused" bar={false}>
+          <div className="absolute inset-0 flex items-center justify-center gap-2 px-4 text-center text-sm text-neutral-400">
             <Lock className="size-4 shrink-0" aria-hidden />
             <span>{shell.reason}</span>
           </div>
-        </TerminalFrame>
+        </ShellFrame>
       ) : awaitingDecision || instances === null ? (
         // Empty until the shell decision allows it and the instance list
         // says which pod to open on.
-        <TerminalFrame
+        <ShellFrame
           testId={
             instances === null
               ? "web-shell-awaiting-instances"
@@ -147,23 +149,5 @@ function InstancePicker({
         {picker}
       </PermissionTooltip>
     </>
-  );
-}
-
-/** The terminal's own frame, with `children` in place of the terminal. */
-function TerminalFrame({
-  testId,
-  children = <div className="h-96 w-full" />,
-}: {
-  testId: string;
-  children?: ReactNode;
-}) {
-  return (
-    <div className="space-y-2" data-testid={testId}>
-      <div className="h-5" />
-      <div className="overflow-hidden rounded-md border bg-[#0a0a0a] p-2">
-        {children}
-      </div>
-    </div>
   );
 }

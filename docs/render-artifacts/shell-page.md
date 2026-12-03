@@ -62,3 +62,72 @@ The Shell follows every rule above (`use-shell-instance.ts`, `lib/shell-instance
 Every form of the URL opens its instance: `/services/{id}/shell/{suffix}`, the same with the whole id, Render's `/web/{id}/shell/{suffix}` (and `pserv`, `worker`), and the older `?instance={instance id}`, which is moved into the path. Whatever the URL names is read as an instance of the service in it, so another service's id is only an instance that is not available. Since w4/m736 an instance id ends in Render's 5-character slug, which the picker shows as logs and metrics do. An older or longer form, such as the 20-character id an old link or a stored event carries, opens the listed instance whose id it begins, as the gateway reads it (ADR035 step 5); a shorter form two instances share names neither. The server checks this again: a ticket for another service's instance is refused, and the gateway matches only the service's own pods.
 
 **Filed, not matched here:** the header with its one-line `ssh` command ([w1/198](../../.pm/w1/198.md)); the differences marked †, which are the user's to keep or match ([w1/199](../../.pm/w1/199.md)); why a shell could not open ([w1/174](../../.pm/w1/174.md)); the terminal's size and Maximize ([w1/175](../../.pm/w1/175.md)); and a Free service's dialog ([w1/m693](../../.pm/w1/m693/README.md)).
+
+## Reconnecting (w1/m692)
+
+**Read** 2026-12-02 from Render's public dashboard bundle, without signing in. Its entry chunk is now `index-cUtRrPdm.js`, which replaced the one above, and the reconnect code is the same in both. `ServiceShellStarter` holds the socket and the retry; the terminal and its status bar are in `index`. No flag gates any of it: the chunk's only flag is still `shell_local_echo`.
+
+### When a session ends
+
+When the socket closes, the session ends only if all three hold. Every other close tries again.
+
+- The shell wrote output in this session.
+- Its status frame did not say the container is gone: `cannot exec in a (deleted|stopped) state`, `cannot exec in a stopped container`, `task … not found`, `no running task found` or `container not created: not found`.
+- The exit was clean: an exit code other than 137 and 143, or, with no exit code, close code 1000.
+
+So an exit of 137 or 143 (a signal, such as the container stopping) tries again, and so does a close before the shell wrote anything. These end it whatever the socket does:
+
+- A status frame saying the image has no `/bin/sh`: "This image has no /bin/sh, so the shell can't start." ([w1/174](../../.pm/w1/174.md)).
+- `startShell` failing, which is never tried again. The page shows the error in the terminal's place: "You don't have permission to open a shell for this service." when it is forbidden, and otherwise "We were unable to launch your shell. Try refreshing the page or manually deploying your service again." over `Error: {message}`. `instance not found` moves to another instance instead (§ Instances).
+- `startShell` answering nothing: "The shell couldn't start."
+- A suspended service, or one on a free plan, shows its own page instead of the shell, from the service's state.
+
+### The retry
+
+- Up to 5 tries. Try n, counted from 0, waits min(1 s × 2ⁿ, 30 s): 1, 2, 4, 8 and 16 s. The close after the fifth ends the session with "The shell disconnected."
+- Each try calls `startShell` again and opens a new socket.
+- A try that comes due while the tab is hidden (`document.visibilityState`) waits until the tab is shown, then runs.
+- Any key typed into the terminal resets the count, and so does "Start a new shell". A connection that opens does not.
+- The terminal and its scrollback stay across tries and restarts. Before a new session it leaves the alternate screen, turns mouse reporting off, soft-resets (`\x1b[?1047l`, `\x1b[?1000l` … `\x1b[!p`) and starts a new line, so a shell that dropped inside a full-screen program comes back clean.
+- Each socket sends a keep-alive every 30 seconds.
+
+### The status bar
+
+It sits under the terminal, inside its frame, and the terminal refits to the space left.
+
+- While a try waits or connects: a spinner and "Reconnecting…", until the new session writes or ends.
+- When the session ends: an icon for its tone, the line, and a "Start a new shell" button.
+  - "The shell disconnected." (warning), after the last try.
+  - "The shell exited." (neutral), a clean exit with no code.
+  - "The shell exited with code {n}." (neutral for 0, warning otherwise).
+  - "The shell couldn't start." (critical).
+  - "This image has no /bin/sh, so the shell can't start." (critical).
+- After an end, a key typed into the terminal starts a new shell, as the button does. The key is not sent to it.
+- Otherwise there is no bar: not while the first session connects, and not while a shell runs.
+
+### bex (w1/m692)
+
+The service Shell follows every rule above (`ReconnectingShellTerminal` in `dashboard/src/common/components/shell-terminal.tsx`, the rule in `common/lib/shell-reconnect.ts`), except as listed here. bex's gateway sends frames of its own, each read by the rule:
+
+| The gateway sends | Render's rule reads it as | bex |
+| --- | --- | --- |
+| `exit` other than 137 and 143, after output | a clean exit | ends: "The shell exited." for 0, "The shell exited with code {n}." otherwise |
+| `exit` 137 or 143, or any `exit` before output | not clean | tries again |
+| a close with no frame | clean only for 1000 after output | the same |
+| `error` with `revoked`, `suspended` or `ineligible` | Render ends these through `startShell` or the service's state | ends, with bex's own sentence (w4/m352) |
+| `error` with `instance_gone` | the container is gone, and the next try's `startShell` answers `instance not found` | a named instance moves to another at once (§ Instances, w1/m691); a shell that names none tries again |
+| `error` with `timeout` (the gateway's drain bound), `unverified` (an access check with no answer), a reason it does not know, or no reason (a start failure, a lost stream, the session limit) | not clean | tries again |
+| a refused ticket mint (`createShellSession`) | `startShell` failing | ends, with the mint's reason (w4/506, w4/728), or "The shell couldn't start." when it gives none |
+
+Each try mints a new ticket, so bex-api authorizes it again (`can_view_sensitive`, and Admin in a protected environment), the gateway re-runs `ResolveSSHSession` and spends the ticket's nonce, and the try is a session of its own, with its own audit rows and its own slot under the session limit ([ADR035 § Fail-closed behavior](../ADR035-ssh.md#fail-closed-behavior)). bex's gateway pings the browser every 50 s, where Render's browser sends its keep-alive.
+
+Differences, which [w1/203](../../.pm/w1/203.md) asks the user to keep or match:
+
+- **The bar is always there.** It also says "Connecting to a running instance…" and "Connected", which bex said above the terminal before. Render shows its bar only while it reconnects or after an end, and a spinner at the cursor while a shell starts. The bar keeps its height, so neither the terminal nor the page moves when a status comes or goes.
+- **"Connected" shows once the shell writes,** as Render's bar clears then, not when the socket opens: the gateway can still refuse after that.
+- **A refused mint shows in the bar,** with its reason and "Start a new shell", under the terminal. Render puts its error page in the terminal's place, with no button.
+- **bex's named ends keep their sentences** (w4/m352), and a key typed after one does not start a new shell. Render's pages for those cases have no terminal to type into.
+- **A refused ticket with no reason of its own** says "The shell couldn't start.", the line Render shows when `startShell` answers nothing, not its longer sentence for a failed `startShell`.
+- **On a phone** (narrower than 640 px), "Start a new shell" shows only its icon, with its label as its accessible name and tooltip, so an end line keeps room beside it.
+
+**Filed, not matched here:** keys typed while a session connects are dropped, where Render's terminal sends them once the shell writes ([w1/202](../../.pm/w1/202.md)); the no-`/bin/sh` line and why a start failed ([w1/174](../../.pm/w1/174.md)).

@@ -172,19 +172,30 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Conectado",
     description: "Web shell status when the terminal stream is live",
   },
-  "services.shellClosed": {
-    message: "Sesión cerrada",
-    description: "Web shell status when the terminal stream has ended",
-  },
-  "services.shellErrorStatus": {
-    message: "Error de conexión",
+  "services.shellReconnecting": {
+    message: "Reconectando…",
     description:
-      "Web shell status when the session failed to connect or errored",
+      "Web shell status bar while a dropped session tries again (Render's words)",
   },
-  "services.shellEnded": {
-    message: "Sesión terminada",
+  "services.shellDisconnected": {
+    message: "El shell se desconectó.",
     description:
-      "Web shell status when the server ended a live session for a stated reason (access, suspension, instance stopped, time limit)",
+      "Web shell status bar line after the last reconnect try failed (Render's words)",
+  },
+  "services.shellExited": {
+    message: "El shell terminó.",
+    description:
+      "Web shell status bar line when the shell exited cleanly (Render's words)",
+  },
+  "services.shellExitedWithCode": {
+    message: "El shell terminó con el código {code}.",
+    description:
+      "Web shell status bar line when the shell exited with a non-zero code; {code} is the exit code (Render's words)",
+  },
+  "services.shellStartNew": {
+    message: "Iniciar un shell nuevo",
+    description:
+      "Button beside a web shell end line that opens a new session in the same terminal (Render's words)",
   },
   "services.shellEndRevoked": {
     message: "Tu acceso a este servicio terminó.",
@@ -202,34 +213,14 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Web shell end reason: the service moved to the Free plan or a type without instances",
   },
-  "services.shellEndInstanceGone": {
-    message:
-      "La instancia en la que se ejecutaba esta sesión se detuvo. Vuelve a conectarte para abrir un shell en una instancia en ejecución.",
-    description:
-      "Web shell end reason: the attached instance stopped (restart, or the old instance leaving after a deploy went live)",
-  },
-  "services.shellEndTimeout": {
-    message:
-      "La sesión alcanzó su límite de tiempo. Vuelve a conectarte para seguir trabajando.",
-    description: "Web shell end reason: the session hit its maximum duration",
-  },
-  "services.shellEndUnverified": {
-    message:
-      "No se pudo volver a comprobar tu acceso, así que la sesión terminó. Vuelve a conectarte para intentarlo de nuevo.",
-    description:
-      "Web shell end reason: the periodic access check could not complete",
-  },
-  "services.shellReconnect": {
-    message: "Reconectar",
-    description: "Button that re-opens a closed web shell session",
-  },
   "services.shellConnect": {
     message: "Iniciar shell",
     description: "Button that opens a web shell session",
   },
   "services.shellErrorGeneric": {
-    message: "No se pudo iniciar una sesión de shell.",
-    description: "Web shell generic connection error",
+    message: "No se pudo iniciar el shell.",
+    description:
+      "Web shell line when the ticket mint failed with no reason of its own (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message:

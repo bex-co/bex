@@ -1209,6 +1209,9 @@ describe("service shell frame (w3/124)", () => {
       "h-8",
       "max-lg:h-11",
     );
+    // The terminal over its status bar, in the page's own box (w1/m692).
+    const box = terminal.querySelector(".h-\\[430px\\]");
+    expect(box?.querySelector('[role="status"]')).not.toBeNull();
     const ssh = region(container, "ssh-connection");
     expect(ssh.querySelector('[data-slot="card"]')).toHaveClass("max-w-3xl");
     expect(ssh.textContent).toContain(en["services.shellSessionLifecycle"]);

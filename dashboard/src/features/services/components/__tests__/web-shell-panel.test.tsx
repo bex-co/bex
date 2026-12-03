@@ -258,9 +258,11 @@ describe("the Shell's instance", () => {
     lists();
     const { rerender } = render(<Panel param="pod02" />);
     expect(screen.queryByTestId("terminal-target")).toBeNull();
-    expect(
-      screen.getByTestId("web-shell-awaiting-instances"),
-    ).toBeInTheDocument();
+    // The terminal's own box, the size the terminal and its loading frame
+    // take (w1/m692).
+    expect(screen.getByTestId("web-shell-awaiting-instances")).toHaveClass(
+      "h-[430px]",
+    );
     expect(onParamChange).not.toHaveBeenCalled();
 
     list.answered = true;
@@ -428,6 +430,8 @@ describe("WebShellPanel's shell decision", () => {
     expect(screen.getByTestId("web-shell-refused")).toHaveTextContent(
       "This action is limited to admins.",
     );
+    // In the terminal's box, at its size (w1/m692).
+    expect(screen.getByTestId("web-shell-refused")).toHaveClass("h-[430px]");
     expect(picker()).toBeDisabled();
     // Nothing is connected, so nothing says it is.
     expect(toasts.info).not.toHaveBeenCalled();

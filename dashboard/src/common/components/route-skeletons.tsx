@@ -98,6 +98,7 @@ import {
   KeyValuePolicyPreview,
 } from "@/common/components/datastore-overview-previews";
 import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
+import { ShellFrame } from "@/common/components/shell-frame";
 import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row";
 import {
   ReservedBadge,
@@ -4096,12 +4097,11 @@ export function ServiceShellCardsSkeleton({
                   className={cn("h-8 w-[220px]", TOUCH_TARGET_HEIGHT)}
                 />
               </div>
-              <div className="space-y-2">
-                <Skeleton className="h-5 w-24" />
-                <div className="rounded-md border bg-zinc-950 p-2">
-                  <Skeleton className="h-96 w-full bg-zinc-800" />
-                </div>
-              </div>
+              {/* The terminal over its status bar, in the box the page draws
+                  (w1/m692). */}
+              <ShellFrame bar={<Skeleton className="h-4 w-48 bg-zinc-800" />}>
+                <Skeleton className="absolute inset-2 bg-zinc-800" />
+              </ShellFrame>
             </div>
             <p className="relative text-sm">
               <ReservedText>{t("services.shellSshFallback")}</ReservedText>

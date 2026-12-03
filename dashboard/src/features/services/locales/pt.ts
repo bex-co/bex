@@ -171,19 +171,30 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Conectado",
     description: "Web shell status when the terminal stream is live",
   },
-  "services.shellClosed": {
-    message: "Sessão encerrada",
-    description: "Web shell status when the terminal stream has ended",
-  },
-  "services.shellErrorStatus": {
-    message: "Erro de conexão",
+  "services.shellReconnecting": {
+    message: "Reconectando…",
     description:
-      "Web shell status when the session failed to connect or errored",
+      "Web shell status bar while a dropped session tries again (Render's words)",
   },
-  "services.shellEnded": {
-    message: "Sessão encerrada",
+  "services.shellDisconnected": {
+    message: "O shell foi desconectado.",
     description:
-      "Web shell status when the server ended a live session for a stated reason (access, suspension, instance stopped, time limit)",
+      "Web shell status bar line after the last reconnect try failed (Render's words)",
+  },
+  "services.shellExited": {
+    message: "O shell foi encerrado.",
+    description:
+      "Web shell status bar line when the shell exited cleanly (Render's words)",
+  },
+  "services.shellExitedWithCode": {
+    message: "O shell foi encerrado com o código {code}.",
+    description:
+      "Web shell status bar line when the shell exited with a non-zero code; {code} is the exit code (Render's words)",
+  },
+  "services.shellStartNew": {
+    message: "Iniciar um novo shell",
+    description:
+      "Button beside a web shell end line that opens a new session in the same terminal (Render's words)",
   },
   "services.shellEndRevoked": {
     message: "Seu acesso a este serviço foi encerrado.",
@@ -201,34 +212,14 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Web shell end reason: the service moved to the Free plan or a type without instances",
   },
-  "services.shellEndInstanceGone": {
-    message:
-      "A instância em que esta sessão estava sendo executada parou. Reconecte-se para abrir um shell em uma instância em execução.",
-    description:
-      "Web shell end reason: the attached instance stopped (restart, or the old instance leaving after a deploy went live)",
-  },
-  "services.shellEndTimeout": {
-    message:
-      "A sessão atingiu o limite de tempo. Reconecte-se para continuar trabalhando.",
-    description: "Web shell end reason: the session hit its maximum duration",
-  },
-  "services.shellEndUnverified": {
-    message:
-      "Não foi possível verificar seu acesso novamente, então a sessão foi encerrada. Reconecte-se para tentar de novo.",
-    description:
-      "Web shell end reason: the periodic access check could not complete",
-  },
-  "services.shellReconnect": {
-    message: "Reconectar",
-    description: "Button that re-opens a closed web shell session",
-  },
   "services.shellConnect": {
     message: "Iniciar shell",
     description: "Button that opens a web shell session",
   },
   "services.shellErrorGeneric": {
-    message: "Não foi possível iniciar uma sessão de shell.",
-    description: "Web shell generic connection error",
+    message: "Não foi possível iniciar o shell.",
+    description:
+      "Web shell line when the ticket mint failed with no reason of its own (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message:

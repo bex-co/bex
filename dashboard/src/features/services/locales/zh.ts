@@ -163,19 +163,30 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "已连接",
     description: "Web shell status when the terminal stream is live",
   },
-  "services.shellClosed": {
-    message: "会话已关闭",
-    description: "Web shell status when the terminal stream has ended",
-  },
-  "services.shellErrorStatus": {
-    message: "连接错误",
+  "services.shellReconnecting": {
+    message: "正在重新连接…",
     description:
-      "Web shell status when the session failed to connect or errored",
+      "Web shell status bar while a dropped session tries again (Render's words)",
   },
-  "services.shellEnded": {
-    message: "会话已结束",
+  "services.shellDisconnected": {
+    message: "Shell 已断开连接。",
     description:
-      "Web shell status when the server ended a live session for a stated reason (access, suspension, instance stopped, time limit)",
+      "Web shell status bar line after the last reconnect try failed (Render's words)",
+  },
+  "services.shellExited": {
+    message: "Shell 已退出。",
+    description:
+      "Web shell status bar line when the shell exited cleanly (Render's words)",
+  },
+  "services.shellExitedWithCode": {
+    message: "Shell 已退出，退出码 {code}。",
+    description:
+      "Web shell status bar line when the shell exited with a non-zero code; {code} is the exit code (Render's words)",
+  },
+  "services.shellStartNew": {
+    message: "启动新的 Shell",
+    description:
+      "Button beside a web shell end line that opens a new session in the same terminal (Render's words)",
   },
   "services.shellEndRevoked": {
     message: "你对此服务的访问权限已结束。",
@@ -192,31 +203,14 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Web shell end reason: the service moved to the Free plan or a type without instances",
   },
-  "services.shellEndInstanceGone": {
-    message: "此会话所在的实例已停止。重新连接即可在运行中的实例上打开 Shell。",
-    description:
-      "Web shell end reason: the attached instance stopped (restart, or the old instance leaving after a deploy went live)",
-  },
-  "services.shellEndTimeout": {
-    message: "会话已达到时长上限。重新连接即可继续。",
-    description: "Web shell end reason: the session hit its maximum duration",
-  },
-  "services.shellEndUnverified": {
-    message: "无法重新验证你的访问权限，会话已结束。请重新连接重试。",
-    description:
-      "Web shell end reason: the periodic access check could not complete",
-  },
-  "services.shellReconnect": {
-    message: "重新连接",
-    description: "Button that re-opens a closed web shell session",
-  },
   "services.shellConnect": {
     message: "启动 Shell",
     description: "Button that opens a web shell session",
   },
   "services.shellErrorGeneric": {
-    message: "无法启动 Shell 会话。",
-    description: "Web shell generic connection error",
+    message: "无法启动 Shell。",
+    description:
+      "Web shell line when the ticket mint failed with no reason of its own (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message: "此平台未启用浏览器内 Shell。请改用下方的 SSH 命令。",

@@ -170,19 +170,30 @@ const koServices: Record<string, TranslationEntry> = {
     message: "연결됨",
     description: "Web shell status when the terminal stream is live",
   },
-  "services.shellClosed": {
-    message: "세션 종료됨",
-    description: "Web shell status when the terminal stream has ended",
-  },
-  "services.shellErrorStatus": {
-    message: "연결 오류",
+  "services.shellReconnecting": {
+    message: "다시 연결하는 중…",
     description:
-      "Web shell status when the session failed to connect or errored",
+      "Web shell status bar while a dropped session tries again (Render's words)",
   },
-  "services.shellEnded": {
-    message: "세션 종료됨",
+  "services.shellDisconnected": {
+    message: "셸 연결이 끊어졌습니다.",
     description:
-      "Web shell status when the server ended a live session for a stated reason (access, suspension, instance stopped, time limit)",
+      "Web shell status bar line after the last reconnect try failed (Render's words)",
+  },
+  "services.shellExited": {
+    message: "셸이 종료되었습니다.",
+    description:
+      "Web shell status bar line when the shell exited cleanly (Render's words)",
+  },
+  "services.shellExitedWithCode": {
+    message: "셸이 코드 {code}(으)로 종료되었습니다.",
+    description:
+      "Web shell status bar line when the shell exited with a non-zero code; {code} is the exit code (Render's words)",
+  },
+  "services.shellStartNew": {
+    message: "새 셸 시작",
+    description:
+      "Button beside a web shell end line that opens a new session in the same terminal (Render's words)",
   },
   "services.shellEndRevoked": {
     message: "이 서비스에 대한 접근 권한이 종료되었습니다.",
@@ -200,33 +211,14 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Web shell end reason: the service moved to the Free plan or a type without instances",
   },
-  "services.shellEndInstanceGone": {
-    message:
-      "이 세션이 실행되던 인스턴스가 중지되었습니다. 다시 연결하면 실행 중인 인스턴스에서 셸을 열 수 있습니다.",
-    description:
-      "Web shell end reason: the attached instance stopped (restart, or the old instance leaving after a deploy went live)",
-  },
-  "services.shellEndTimeout": {
-    message: "세션이 시간 제한에 도달했습니다. 다시 연결하여 계속 작업하세요.",
-    description: "Web shell end reason: the session hit its maximum duration",
-  },
-  "services.shellEndUnverified": {
-    message:
-      "접근 권한을 다시 확인할 수 없어 세션이 종료되었습니다. 다시 연결하여 시도하세요.",
-    description:
-      "Web shell end reason: the periodic access check could not complete",
-  },
-  "services.shellReconnect": {
-    message: "다시 연결",
-    description: "Button that re-opens a closed web shell session",
-  },
   "services.shellConnect": {
     message: "셸 시작",
     description: "Button that opens a web shell session",
   },
   "services.shellErrorGeneric": {
-    message: "셸 세션을 시작하지 못했습니다.",
-    description: "Web shell generic connection error",
+    message: "셸을 시작하지 못했습니다.",
+    description:
+      "Web shell line when the ticket mint failed with no reason of its own (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message:

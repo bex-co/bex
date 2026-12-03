@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import {
-  ShellTerminal,
-  type ShellTerminalCopy,
+  ReconnectingShellTerminal,
+  type ShellReconnectCopy,
 } from "@/common/components/shell-terminal";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
@@ -13,30 +13,32 @@ import {
 /** The gateway's reason for an instance that is gone. */
 const INSTANCE_GONE = "instance_gone";
 
-/** A service's Shell words (w4/m352): instances, and why a session ended. */
-const SERVICE_SHELL_COPY: ShellTerminalCopy = {
+/**
+ * A service's Shell words: Render's status bar (w1/m692), and the reasons the
+ * gateway ends a session for good with (w4/m352). Its other reasons, such as
+ * an instance that stopped or the gateway's drain bound, try again.
+ */
+const SERVICE_SHELL_COPY: ShellReconnectCopy = {
   connecting: "services.shellConnecting",
   connected: "services.shellConnected",
-  closed: "services.shellClosed",
-  errorStatus: "services.shellErrorStatus",
-  ended: "services.shellEnded",
-  reconnect: "services.shellReconnect",
-  errorGeneric: "services.shellErrorGeneric",
-  endReasons: {
+  reconnecting: "services.shellReconnecting",
+  disconnected: "services.shellDisconnected",
+  exited: "services.shellExited",
+  exitedWithCode: "services.shellExitedWithCode",
+  startNew: "services.shellStartNew",
+  finalReasons: {
     revoked: "services.shellEndRevoked",
     suspended: "services.shellEndSuspended",
     ineligible: "services.shellEndIneligible",
-    [INSTANCE_GONE]: "services.shellEndInstanceGone",
-    timeout: "services.shellEndTimeout",
-    unverified: "services.shellEndUnverified",
   },
 };
 
 /**
  * A service's Browser Web Shell terminal (w2/m55, docs/ADR035-ssh.md
- * § Browser Web Shell): the shared `ShellTerminal` over the service's
- * `createShellSession` ticket, on one instance. With none listed it names
- * none, as Render's does, and the server opens one or says why it can't.
+ * § Browser Web Shell): the shared terminal over the service's
+ * `createShellSession` ticket, on one instance, which reconnects by itself as
+ * Render's does (w1/m692). With none listed it names none, as Render's does,
+ * and the server opens one or says why it can't.
  */
 export function WebShellTerminal({
   serviceId,
@@ -66,7 +68,7 @@ export function WebShellTerminal({
     [t],
   );
   return (
-    <ShellTerminal
+    <ReconnectingShellTerminal
       mint={mint}
       mintErrorMessage={mintErrorMessage}
       copy={SERVICE_SHELL_COPY}

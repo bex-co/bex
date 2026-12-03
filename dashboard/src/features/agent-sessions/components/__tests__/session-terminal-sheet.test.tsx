@@ -238,6 +238,27 @@ describe("SessionTerminalSheet", () => {
     await waitFor(() => expect(h.createTerminal).toHaveBeenCalledTimes(2));
   });
 
+  // w1/m692: only a service's Shell reconnects by itself. The Terminal's
+  // reference is Devin, so a dropped connection waits for Reconnect.
+  it("does not reconnect by itself when its connection drops", async () => {
+    await openTerminal(session({ phase: "running" }));
+    const ws = await socket();
+    vi.useFakeTimers();
+    try {
+      act(() => ws.onclose?.());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(screen.getByText("Session closed")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Reconnect" })).toBeVisible();
+    expect(screen.queryByText("Reconnecting…")).toBeNull();
+    expect(h.createTerminal).toHaveBeenCalledTimes(1);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
   // w10/060: the page reopens a Terminal it remembers from an earlier visit.
   // A page load never starts a closed sandbox, as a sleeping Devin's pane
   // offers "Wake up Devin" instead of waking it; a sandbox that is up opens

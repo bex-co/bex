@@ -196,6 +196,26 @@ func TestAnotherServicesSuffixResolvesToNoInstance(t *testing.T) {
 	}
 }
 
+// w1/m692: the dashboard's Shell mints a new ticket for every try, and each
+// mint is authorized again, so a try after the caller's access was revoked
+// is refused and gets no ticket.
+func TestCreateShellSessionRefusesATryAfterRevocation(t *testing.T) {
+	checker := &relationChecker{allow: map[string]bool{core.RelCanViewSensitive: true}}
+	svc := shellService()
+	svc.Authz = checker
+	if _, err := svc.CreateShellSession(operatorCtx(), sshServiceID, ""); err != nil {
+		t.Fatalf("first try: %v", err)
+	}
+	checker.allow[core.RelCanViewSensitive] = false
+	view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "")
+	if !errors.Is(err, core.ErrForbidden) || view.Ticket != "" {
+		t.Fatalf("a try after revocation = %+v, %v; want ErrForbidden and no ticket", view, err)
+	}
+	if len(checker.asked) < 2 {
+		t.Fatalf("authorization asked %v, want a check for each try", checker.asked)
+	}
+}
+
 func TestCreateShellSessionRequiresIdentity(t *testing.T) {
 	svc := shellService()
 	if _, err := svc.CreateShellSession(context.Background(), sshServiceID, ""); !errors.Is(err, core.ErrForbidden) {
