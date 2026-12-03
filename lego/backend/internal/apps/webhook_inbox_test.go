@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w3/m248: a verified delivery that does work is answered 202 once stored, and
@@ -502,6 +503,120 @@ func TestWebhookQueuesARedeliveryOnce(t *testing.T) {
 	if n := len(inbox.pending()); n != 1 {
 		t.Fatalf("waiting deliveries = %d, want 1", n)
 	}
+}
+
+// A worker-path redeploy that fails for one app retries the delivery instead
+// of completing it: behind the inbox a 5xx never reaches the git host (it
+// answered 202), so swallowing a per-app failure as 200 loses the push for
+// that app until the next one — the exact loss w3/m248 removed. The retry
+// bumps only the app that missed the push: an app already running the pushed
+// commit is skipped, never re-bumped (lost-never-doubled).
+func TestQueuedPushRetriesAPartiallyFailedRedeploy(t *testing.T) {
+	const repo = "https://github.com/x/app"
+	ctx := context.Background()
+	svc, cl := newService(nil, autoDeployApp("api-one", repo), autoDeployApp("api-two", repo), autoDeployApp("api-three", repo))
+	replays := &fakeReplayGuard{}
+	inbox := &fakeInbox{}
+	h := &GitWebhook{Svc: svc, Secret: "manual-key", GitHubSecret: "app-key", Replays: replays}
+	h.UseInbox(inbox)
+	// A kube-apiserver brownout that fails api-two's redeploy write once.
+	// The fake client lists insertion order, so api-one redeploys before the
+	// failure and api-three redeploys after it without being starved.
+	h.Svc.Base.Client = &failAppPatchOnce{Client: cl, appName: "api-two",
+		err: errors.New("the server was unable to return a response in the time allotted")}
+	postPushDelivery(t, h, "manual-key", "push", "d-1", pushBody(t, repo, "refs/heads/main"))
+
+	if err := h.drainInbox(ctx); err != nil {
+		t.Fatal(err)
+	}
+	one := getApp(t, cl, "api-one")
+	two := getApp(t, cl, "api-two")
+	three := getApp(t, cl, "api-three")
+	if one.Spec.RestartedAt == "" {
+		t.Fatal("attempt 1 did not redeploy api-one (this test needs api-one listed first)")
+	}
+	if two.Spec.RestartedAt != "" {
+		t.Fatal("attempt 1 redeployed api-two through the brownout")
+	}
+	if three.Spec.RestartedAt == "" {
+		t.Fatal("attempt 1 starved api-three after api-two failed")
+	}
+	waiting := inbox.pending()
+	if len(waiting) != 1 {
+		t.Fatalf("waiting deliveries = %d, want the partially failed one kept for retry", len(waiting))
+	}
+	if w := waiting[0]; w.d.Attempts != 1 || !strings.HasPrefix(w.lastError, "503") || time.Until(w.next) < 20*time.Second {
+		t.Fatalf("after a partial failure: attempts %d, lastError %q, next in %s; want 1, a 503, about 30 s",
+			w.d.Attempts, w.lastError, time.Until(w.next).Round(time.Second))
+	}
+
+	oneRestarted, oneRV := one.Spec.RestartedAt, one.ResourceVersion
+	threeRestarted, threeRV := three.Spec.RestartedAt, three.ResourceVersion
+	inbox.makeDue()
+	if err := h.drainInbox(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(inbox.pending()); n != 0 {
+		t.Fatalf("waiting deliveries = %d, want 0", n)
+	}
+	one, two, three = getApp(t, cl, "api-one"), getApp(t, cl, "api-two"), getApp(t, cl, "api-three")
+	if two.Spec.RestartedAt == "" {
+		t.Fatal("the retry did not redeploy api-two")
+	}
+	if one.Spec.RestartedAt != oneRestarted || one.ResourceVersion != oneRV {
+		t.Fatal("the retry re-bumped api-one, which already ran the pushed commit")
+	}
+	if three.Spec.RestartedAt != threeRestarted || three.ResourceVersion != threeRV {
+		t.Fatal("the retry re-bumped api-three, which already ran the pushed commit")
+	}
+	if n := replays.claimed(); n != 1 {
+		t.Fatalf("replay claims = %d, want 1", n)
+	}
+}
+
+// Without an inbox the git host sees the answer, where a 5xx redelivers into
+// a second bump of the apps that already went: the handler keeps the 200 with
+// the partial list (including healthy apps listed after the failed one), and
+// the next push carries the failed app.
+func TestPushRedeployFailureWithoutInboxAnswersPartial200(t *testing.T) {
+	const repo = "https://github.com/x/app"
+	svc, cl := newService(nil, autoDeployApp("api-one", repo), autoDeployApp("api-two", repo))
+	h := &GitWebhook{Svc: svc, Secret: "manual-key", GitHubSecret: "app-key", Replays: &fakeReplayGuard{}}
+	h.Svc.Base.Client = &failAppPatchOnce{Client: cl, appName: "api-one",
+		err: errors.New("the server was unable to return a response in the time allotted")}
+
+	rec := postPushDelivery(t, h, "manual-key", "push", "d-1", pushBody(t, repo, "refs/heads/main"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "api-two") {
+		t.Fatalf("inline partial failure => %d %s, want 200 naming api-two", rec.Code, rec.Body)
+	}
+	if getApp(t, cl, "api-one").Spec.RestartedAt != "" {
+		t.Fatal("the inline delivery redeployed api-one through the brownout")
+	}
+	if getApp(t, cl, "api-two").Spec.RestartedAt == "" {
+		t.Fatal("the inline delivery stopped on api-one instead of redeploying api-two")
+	}
+}
+
+// failAppPatchOnce fails the first Patch of one App, standing in for a
+// kube-apiserver brownout between two redeploy writes.
+type failAppPatchOnce struct {
+	client.Client
+	appName string
+	err     error
+	mu      sync.Mutex
+	failed  bool
+}
+
+func (c *failAppPatchOnce) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+	if a, ok := obj.(*appv1alpha1.App); ok && a.Name == c.appName {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if !c.failed {
+			c.failed = true
+			return c.err
+		}
+	}
+	return c.Client.Patch(ctx, obj, patch, opts...)
 }
 
 func TestInboxRetryDelay(t *testing.T) {

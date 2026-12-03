@@ -675,9 +675,24 @@ func (h *GitWebhook) servePush(ctx context.Context, w http.ResponseWriter, body 
 			core.WriteErrStatus(w, http.StatusInternalServerError, "failed to persist blueprint auto-sync intent")
 			return
 		}
-		scopeRedeployed, _ := h.redeployCandidates(ctx, ev, branch, candidates)
+		scopeRedeployed, _, err := h.redeployCandidates(ctx, ev, branch, candidates)
 		trace.mark(fmt.Sprintf("redeploy(%d)", len(candidates)))
 		redeployed = append(redeployed, scopeRedeployed...)
+		if err != nil {
+			// A redeploy the worker could not finish is a retry, not a
+			// completed delivery: the git host already has its 202, and
+			// answering 200 would lose the push for the failed apps until
+			// the next one. Release the scope's claim so the retry re-runs
+			// it; apps already running the pushed commit are skipped, never
+			// re-bumped (w3/m248). Without an inbox the git host sees the
+			// answer, where a 5xx redelivers into a second bump of the apps
+			// that already went — keep the 200 with the partial list there.
+			if h.inbox != nil {
+				claims.release(ctx)
+				core.WriteErrStatus(w, http.StatusServiceUnavailable, "could not redeploy; retrying this delivery")
+				return
+			}
+		}
 		// Earlier completed scopes must retain their claims if a later one fails.
 		claims.taken = nil
 	}
@@ -1112,8 +1127,8 @@ func (h *GitWebhook) redeployMatching(ctx context.Context, ev pushEvent, branch,
 	if err := h.prepareCheckedPush(ctx, ev, branch, candidates); err != nil {
 		return nil, nil, err
 	}
-	redeployed, tenants = h.redeployCandidates(ctx, ev, branch, candidates)
-	return redeployed, tenants, nil
+	redeployed, tenants, err = h.redeployCandidates(ctx, ev, branch, candidates)
+	return redeployed, tenants, err
 }
 
 // prepareCheckedPush persists every eligible checked acceptance before this
@@ -1135,7 +1150,7 @@ func (h *GitWebhook) prepareCheckedPush(ctx context.Context, ev pushEvent, branc
 	return nil
 }
 
-func (h *GitWebhook) redeployCandidates(ctx context.Context, ev pushEvent, branch string, candidates []appv1alpha1.App) (redeployed []string, tenants map[string]struct{}) {
+func (h *GitWebhook) redeployCandidates(ctx context.Context, ev pushEvent, branch string, candidates []appv1alpha1.App) (redeployed []string, tenants map[string]struct{}, err error) {
 	paths := ev.changedPaths()
 	redeployed = []string{}
 	tenants = map[string]struct{}{}
@@ -1154,6 +1169,20 @@ func (h *GitWebhook) redeployCandidates(ctx context.Context, ev pushEvent, branc
 			continue
 		}
 		if !branchMatches(a.Spec.Branch, branch) {
+			continue
+		}
+		// Behind the inbox a retry re-runs the whole scope after its claim
+		// was released: an app already running the pushed commit keeps it,
+		// never re-bumped (lost-never-doubled). Spec.BuildCommit is the
+		// last source deploy's commit (redeployFetched stamps it on every
+		// bump); a first attempt only meets it on a redelivery the replay
+		// ledger already skips. A rollback's temporary image override means
+		// the app is not on that commit even when BuildCommit names it, so
+		// an override still rebuilds. Without an inbox every pass is a
+		// first attempt — a redelivery the git host sent again — so the
+		// check stays off there and the behavior is byte-for-byte what it
+		// was.
+		if h.inbox != nil && ev.After != "" && a.Spec.Image == "" && a.Spec.BuildCommit == ev.After {
 			continue
 		}
 		if reason := commitIgnoredReason(&a.Spec, ev.HeadCommit.Message, paths); reason != "" {
@@ -1179,19 +1208,29 @@ func (h *GitWebhook) redeployCandidates(ctx context.Context, ev pushEvent, branc
 			}
 			continue
 		}
-		if _, err := h.Svc.redeployFetched(ctx, a, ev.commitInfo()); err != nil {
-			// Log but do not propagate: a 5xx response causes the git host to
-			// retry the delivery, re-triggering redeploy on apps that were already
-			// bumped (each retry stamps a new spec.restartedAt, incrementing the
-			// CR generation and triggering a full rebuild — the generation churn
-			// that can fill the Zot registry volume). Return 200 with the
-			// partial list instead.
-			log.Printf("webhook: redeploy %s: %v", a.Name, err)
+		if _, rerr := h.Svc.redeployFetched(ctx, a, ev.commitInfo()); rerr != nil {
+			// Log here and keep processing the remaining candidates so one
+			// failing app never starves healthy siblings (and the inbox-less
+			// path keeps returning 200 with every healthy app redeployed).
+			// The caller decides the verdict on the first error: behind the
+			// inbox a 5xx retries the delivery (the git host already has its
+			// 202, and the retry skips apps already on this commit above
+			// instead of re-bumping them); without an inbox the git host sees
+			// the answer, where a 5xx redelivers into a second bump of the
+			// apps that already went — each retry stamps a new
+			// spec.restartedAt, incrementing the CR generation and triggering
+			// a full rebuild (the generation churn that can fill the Zot
+			// registry volume) — so that path keeps the 200 with the partial
+			// list instead.
+			log.Printf("webhook: redeploy %s: %v", a.Name, rerr)
+			if err == nil {
+				err = fmt.Errorf("redeploy %s: %w", a.Name, rerr)
+			}
 			continue
 		}
 		redeployed = append(redeployed, a.Name)
 	}
-	return redeployed, tenants
+	return redeployed, tenants, err
 }
 
 // commitIgnoredReason is the auto-deploy decision for one service and one push
