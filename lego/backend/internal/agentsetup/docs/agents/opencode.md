@@ -4,21 +4,21 @@
 
 ## Setup contract
 
-- Preferred setup method: OpenCode config file
-- Preferred setup command: `Merge the API key fallback config into ~/.config/opencode/opencode.json; then npx skills add bex-co/bex`
-- MCP provided by: Config file
+- Preferred setup method: OpenCode plugin installer
+- Preferred setup command: `curl -fsSL https://raw.githubusercontent.com/bex-co/bex/main/plugins/opencode/bex/install.sh | bash -s -- --enable-mcp`
+- MCP provided by: Plugin installer
 - Config file: `~/.config/opencode/opencode.json`
-- API key fallback command: `Set BEX_API_KEY, then merge the API key fallback config into ~/.config/opencode/opencode.json`
+- API key fallback command: `Set BEX_API_KEY, then rerun the plugin installer with --enable-mcp`
 - API key fallback config: `{"mcp":{"bex":{"type":"remote","url":"https://api.bex.co/mcp","enabled":true,"oauth":false,"headers":{"Authorization":"Bearer {env:BEX_API_KEY}"}}}}`
 - API key environment variable: `BEX_API_KEY`
 - Skills supported: Yes
-- Skills command: `npx skills add bex-co/bex`
+- Skills command: `curl -fsSL https://raw.githubusercontent.com/bex-co/bex/main/plugins/opencode/bex/install.sh | bash`
 - Skills fallback command: `npx skills add bex-co/bex`
 - Skills directory: `~/.config/opencode/skills/`
 - Auth: API key
 - Restart required: Yes
 - Verify: `list_workspaces`
-- Fallback reference: [Full setup details](https://raw.githubusercontent.com/bex-co/bex/main/docs/ADR025-connect-an-agent.md)
+- Fallback reference: [Full setup details](https://github.com/bex-co/bex/tree/main/plugins/opencode/bex#configuring-bex-mcp)
 
 ## Quick start
 
@@ -30,41 +30,25 @@
 
 2. _Create a bex API key_ in your [account settings](https://dashboard.bex.co/settings#api-keys) and set it as `BEX_API_KEY`.
 
-3. _Add the bex MCP server_ to `~/.config/opencode/opencode.json`, merged with the settings already there:
-
-   ```json
-   {
-     "mcp": {
-       "bex": {
-         "type": "remote",
-         "url": "https://api.bex.co/mcp",
-         "enabled": true,
-         "oauth": false,
-         "headers": {
-           "Authorization": "Bearer {env:BEX_API_KEY}"
-         }
-       }
-     }
-   }
-   ```
-
-4. _Install the bex skills._
+3. _Install the bex plugin with MCP enabled._
 
    ```shell
-   npx skills add bex-co/bex
+   curl -fsSL https://raw.githubusercontent.com/bex-co/bex/main/plugins/opencode/bex/install.sh | bash -s -- --enable-mcp
    ```
 
-5. _Restart OpenCode and verify._ Ask it to run `list_workspaces`, choose a workspace if needed, then try _"Deploy this project to bex."_
+   This installs bex skills, commands, an agent, Blueprint validation, and MCP configuration without replacing unrelated OpenCode settings.
+
+4. _Restart OpenCode and verify._ Ask it to run `list_workspaces`, choose a workspace if needed, then try _"Deploy this project to bex."_
 
 ## MCP and authentication
 
-- MCP install command: `Merge the API key fallback config into ~/.config/opencode/opencode.json`
+- MCP install command: `curl -fsSL https://raw.githubusercontent.com/bex-co/bex/main/plugins/opencode/bex/install.sh | bash -s -- --enable-mcp`
 - MCP config file: `~/.config/opencode/opencode.json`
 - OAuth: Not supported yet
 
-The config reads the API key from `BEX_API_KEY`. OpenCode's documented bex setup does not use OAuth, although the bex MCP server supports it for other clients.
+The plugin configures `https://api.bex.co/mcp` and reads the API key from `BEX_API_KEY`. OpenCode's documented bex setup does not use OAuth, although the bex MCP server supports it for other clients.
 
-See the [MCP setup reference](https://raw.githubusercontent.com/bex-co/bex/main/docs/ADR025-connect-an-agent.md) for the full authentication reference.
+See the [MCP setup reference](https://raw.githubusercontent.com/bex-co/bex/main/docs/ADR025-connect-an-agent.md) for the full authentication reference and the [OpenCode plugin](https://github.com/bex-co/bex/tree/main/plugins/opencode/bex) for update and removal instructions.
 
 ## Example prompts
 

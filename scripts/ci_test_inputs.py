@@ -146,7 +146,8 @@ SUITES = {
         ("infra/clusterapi/overlays/hetzner-caph", "infra/packer"), (), {}, runs=True),
     ".github/workflows/docs.yml": Suite((), (), {}, runs=True, board=True),
     ".github/workflows/cli-test.yml": Suite(
-        ("lego/cli", "lego/backend/internal/cliauth", "lego/backend/internal/api", "plugins/pi/bex"),
+        ("lego/cli", "lego/backend/internal/cliauth", "lego/backend/internal/api", "plugins/pi/bex",
+         "plugins/opencode/bex"),
         ("_test.go", ".test.ts"), {}, runs=True),
     ".github/workflows/references.yml": Suite(("docs", ".pm"), (), {}, runs=True, board=True),
     ".github/workflows/s3-contract.yml": Suite(

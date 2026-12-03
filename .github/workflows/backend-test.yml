@@ -57,6 +57,11 @@ on:
       - "plugins/claude-code/bex/.mcp.json"
       - "plugins/codex/bex/.mcp.json"
       - "plugins/cursor/bex/.mcp.json"
+      # OpenCode's installer entry (w4/789), and the files the contracts
+      # fetch by raw URL, which the check finds by name at run time.
+      - "plugins/opencode/bex/assets/mcp.json"
+      - "plugins/opencode/bex/install.sh"
+      - "docs/ADR025-connect-an-agent.md"
       - "package.json"
       - "scripts/auth-bootstrap-client.sh"
       - "lego/cli/internal/skills/skills.go"
@@ -110,6 +115,11 @@ on:
       - "plugins/claude-code/bex/.mcp.json"
       - "plugins/codex/bex/.mcp.json"
       - "plugins/cursor/bex/.mcp.json"
+      # OpenCode's installer entry (w4/789), and the files the contracts
+      # fetch by raw URL, which the check finds by name at run time.
+      - "plugins/opencode/bex/assets/mcp.json"
+      - "plugins/opencode/bex/install.sh"
+      - "docs/ADR025-connect-an-agent.md"
       - "package.json"
       - "scripts/auth-bootstrap-client.sh"
       - "lego/cli/internal/skills/skills.go"

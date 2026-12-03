@@ -15,9 +15,10 @@ limitations under the License.
 */
 
 // Command plugins regenerates bex's agent plugins (Claude Code, Codex,
-// Cursor, Pi) and the repository files that list them from the skills pack
-// (w4/m631, w4/m745). Run it from lego/cli after changing the pack or a
-// plugin's files under internal/skills/packgen: go run ./hack/plugins.
+// Cursor, Pi, OpenCode) and the repository files that list them from the
+// skills pack (w4/m631, w4/m745, w4/789). Run it from lego/cli after
+// changing the pack or a plugin's files under internal/skills/packgen: go run
+// ./hack/plugins.
 //
 // With -pi-package DIR -pi-source SOURCE it regenerates nothing and writes
 // the checkout's Pi package into DIR as a source of its own holds it, a

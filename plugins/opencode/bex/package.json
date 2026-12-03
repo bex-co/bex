@@ -1,0 +1,23 @@
+{
+  "name": "@bex/opencode-plugin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "bex for OpenCode: install.sh copies the plugin, skills, commands and agent under assets/opencode into OpenCode's config directory.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "verify": "npm run typecheck && npm test",
+    "test:integration": "node scripts/test-integration.mjs"
+  },
+  "devDependencies": {
+    "@opencode-ai/plugin": "1.19.6",
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2",
+    "vitest": "4.1.10"
+  }
+}

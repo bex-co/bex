@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -85,7 +86,19 @@ type agentSetupFacts struct {
 	cursor        marketplace       // .cursor-plugin/marketplace.json
 	piSkills      string            // the root package.json's pi.skills, the dir `pi install` loads
 	skillsTools   map[string]bool   // `bex skills install --tool` values
+	openCodeMCP   map[string]any    // the MCP server entry OpenCode's installer merges (w4/789)
+	// repoFile says whether the repository has a file, given its path from
+	// the root.
+	repoFile func(path string) bool
 }
+
+// openCodeMCPConfig is the server entry OpenCode's installer
+// (plugins/opencode/bex/install.sh) merges into opencode.json as mcp.bex.
+const openCodeMCPConfig = "../../../../plugins/opencode/bex/assets/mcp.json"
+
+// rawRepositoryFile is a file of the repository's main branch, as a
+// contract's command fetches it.
+var rawRepositoryFile = regexp.MustCompile(`https://raw\.githubusercontent\.com/` + regexp.QuoteMeta(bexRepository) + `/main/([\w./-]+)`)
 
 func readRepoJSON(t *testing.T, file string, v any) {
 	t.Helper()
@@ -137,6 +150,10 @@ func loadAgentSetupFacts(t *testing.T, mux http.Handler) agentSetupFacts {
 		pluginClients: map[string]string{},
 		pluginURLs:    map[string]string{},
 		skillsTools:   map[string]bool{},
+		repoFile: func(p string) bool {
+			info, err := os.Stat(path.Join("../../../..", p))
+			return err == nil && info.Mode().IsRegular()
+		},
 	}
 
 	rec := do(t, mux, http.MethodGet, "/.well-known/oauth-protected-resource", "", "")
@@ -196,6 +213,9 @@ func loadAgentSetupFacts(t *testing.T, mux http.Handler) agentSetupFacts {
 		f.pluginURLs[c.file] = u
 		f.pluginClients[contract] = auth[c.clientIDKey]
 	}
+
+	readRepoJSON(t, openCodeMCPConfig, &f.openCodeMCP)
+	f.pluginURLs[openCodeMCPConfig], _ = f.openCodeMCP["url"].(string)
 
 	f.claude = readMarketplace(t, "../../../../.claude-plugin/marketplace.json")
 	f.codex = readMarketplace(t, "../../../../.agents/plugins/marketplace.json")
@@ -329,6 +349,11 @@ func agentSetupProblems(docs map[string]string, f agentSetupFacts) []string {
 				report(p, "installs skills from %s, not %s", m[1], bexRepository)
 			}
 		}
+		for _, m := range rawRepositoryFile.FindAllStringSubmatch(doc, -1) {
+			if !f.repoFile(m[1]) {
+				report(p, "fetches %s, which %s does not have", m[0], bexRepository)
+			}
+		}
 		for _, m := range skillsInstall.FindAllStringSubmatch(doc, -1) {
 			if !f.skillsTools[m[1]] {
 				report(p, "runs bex skills install --tool %s, which the bex CLI does not accept", m[1])
@@ -367,6 +392,24 @@ func agentSetupProblems(docs map[string]string, f agentSetupFacts) []string {
 				report(p, "Manual OAuth command %q does not use client ID %q", values["Manual OAuth command"], id)
 			}
 		}
+	}
+	// OpenCode's installer is the MCP setup: its preferred command asks for
+	// the server, and the fallback config is the entry it writes, which names
+	// production's URL as every plugin does (checked apart) where the served
+	// documents name the install's.
+	_, openCode := parseSetupContract(docs["/agents/opencode.md"])
+	if !strings.HasSuffix(openCode["Preferred setup command"], " --enable-mcp") {
+		report("/agents/opencode.md", "Preferred setup command %q does not pass --enable-mcp, so the installer adds no MCP server", openCode["Preferred setup command"])
+	}
+	var fallback struct {
+		MCP map[string]any `json:"mcp"`
+	}
+	installer := maps.Clone(f.openCodeMCP)
+	installer["url"] = f.resource
+	if err := json.Unmarshal([]byte(openCode["API key fallback config"]), &fallback); err != nil {
+		report("/agents/opencode.md", "API key fallback config is not JSON: %v", err)
+	} else if !reflect.DeepEqual(fallback.MCP, map[string]any{"bex": installer}) {
+		report("/agents/opencode.md", "API key fallback config's mcp %v differs from the installer's mcp.bex %v (plugins/opencode/bex/assets/mcp.json)", fallback.MCP, f.openCodeMCP)
 	}
 	_, pi := parseSetupContract(docs["/agents/pi.md"])
 	if want := "~/.pi/agent/git/github.com/" + bexRepository + "/" + f.piSkills + "/"; pi["Skills directory"] != want {
@@ -446,6 +489,9 @@ func TestAgentSetupContractCheckCatchesDrift(t *testing.T) {
 		{"another verification", "/agents/pi.md", "- Verify: `list_workspaces`", "- Verify: `list_services`", "verifies with \"list_services\""},
 		{"Render's API key", "/agents/codex.md", "--bearer-token-env-var BEX_API_KEY", "--bearer-token-env-var RENDER_API_KEY", "names Render's RENDER_API_KEY"},
 		{"Render's MCP server", "/agents.md", "The server name is `bex`", "The server name is `render`", "names Render's `render`"},
+		{"an installer the repository lacks", "/agents/opencode.md", "/plugins/opencode/bex/install.sh | bash -s", "/plugins/opencode/install.sh | bash -s", "plugins/opencode/install.sh, which bex-co/bex does not have"},
+		{"a fallback config the installer does not write", "/agents/opencode.md", `"oauth":false`, `"oauth":true`, "differs from the installer's mcp.bex"},
+		{"an installer run without the MCP server", "/agents/opencode.md", "bash -s -- --enable-mcp`\n- MCP provided by", "bash`\n- MCP provided by", "does not pass --enable-mcp"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

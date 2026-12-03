@@ -67,6 +67,7 @@ func TestGeneratedCoversEveryPluginAndIndex(t *testing.T) {
 	want := []string{
 		ClaudeCodeDir, ClaudeCodeMarketplace, CodexDir, CodexMarketplace, CursorDir, CursorMarketplace,
 		PiDir + "/skills", PiDir + "/LICENSE", PiPackage,
+		OpenCodeDir + "/assets/opencode/skills", OpenCodeDir + "/LICENSE",
 	}
 	got := Generated()
 	for _, p := range want {
@@ -74,10 +75,12 @@ func TestGeneratedCoversEveryPluginAndIndex(t *testing.T) {
 			t.Errorf("Generated() = %v, missing %s", got, p)
 		}
 	}
-	// Pi's own sources and tests are not generated, so the drift test leaves
-	// them alone.
-	if slices.Contains(got, PiDir) {
-		t.Errorf("Generated() names all of %s; only its skills and LICENSE are generated", PiDir)
+	// Pi's and OpenCode's own sources and tests are not generated, so the
+	// drift test leaves them alone.
+	for _, dir := range []string{PiDir, OpenCodeDir} {
+		if slices.Contains(got, dir) {
+			t.Errorf("Generated() names all of %s; only its skills and LICENSE are generated", dir)
+		}
 	}
 }
 
@@ -88,6 +91,7 @@ func TestPluginDiffNamesEveryDrift(t *testing.T) {
 		{CodexDir + "/extra.md", ""},
 		{PiDir + "/skills/bex-debug/SKILL.md", "stale"},
 		{PiPackage, "{}"},
+		{OpenCodeDir + "/assets/opencode/skills/bex-monitor/SKILL.md", "stale"},
 	} {
 		if err := os.WriteFile(filepath.Join(got, drift.path), []byte(drift.content), 0o644); err != nil {
 			t.Fatal(err)
@@ -107,6 +111,7 @@ func TestPluginDiffNamesEveryDrift(t *testing.T) {
 		CursorDir + "/scripts/validate-render-yaml-hook.sh is not executable",
 		PiDir + "/skills/bex-debug/SKILL.md differs",
 		PiPackage + " differs",
+		OpenCodeDir + "/assets/opencode/skills/bex-monitor/SKILL.md differs",
 	} {
 		if !strings.Contains(problems, drift) {
 			t.Errorf("drift %q not reported in:\n%s", drift, problems)
@@ -471,14 +476,88 @@ func TestPiPackage(t *testing.T) {
 	}
 }
 
+// OpenCode's installer copies the skills from assets/opencode/skills into
+// OpenCode's config directory, so the pack's 20 skills are generated there,
+// with Render's attribution in LICENSE; regeneration replaces them and
+// leaves the installer, plugin and tests alone (w4/789).
+func TestOpenCodePlugin(t *testing.T) {
+	root := generate(t, "../pack")
+	own := filepath.Join(root, OpenCodeDir, "install.sh")
+	if err := writeFile(own, []byte("#!/usr/bin/env bash\n")); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(root, OpenCodeDir, "assets", "opencode", "skills", "bex-gone", "SKILL.md")
+	if err := writeFile(stale, []byte("gone")); err != nil {
+		t.Fatal(err)
+	}
+	if err := GeneratePlugins("../pack", root); err != nil {
+		t.Fatal(err)
+	}
+	if n := skillCount(t, filepath.Join(root, OpenCodeDir, "assets", "opencode")); n != 20 {
+		t.Errorf("OpenCode plugin has %d skills, want the pack's 20", n)
+	}
+	if n := skillCount(t, filepath.Join(root, OpenCodeDir)); n != 0 {
+		t.Errorf("OpenCode plugin has %d skills outside assets/opencode, which the installer never copies", n)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("a skill the pack does not have survived regeneration: %v", err)
+	}
+	if _, err := os.Stat(own); err != nil {
+		t.Errorf("regeneration removed OpenCode's own install.sh: %v", err)
+	}
+	license, err := os.ReadFile(filepath.Join(root, OpenCodeDir, "LICENSE"))
+	if err != nil || !bytes.Contains(license, []byte("https://github.com/render-oss/render-opencode-plugin at commit 99c82d0")) ||
+		!bytes.Contains(license, []byte("MIT License")) {
+		t.Errorf("OpenCode LICENSE = %q (%v), want Render's attribution and the MIT license", license, err)
+	}
+}
+
+// Every skill OpenCode's commands and agent name is one the installer copies
+// beside them, and each command runs in the agent the installer installs.
+func TestOpenCodeSkillReferencesResolve(t *testing.T) {
+	assets := filepath.Join(repoRoot, OpenCodeDir, "assets", "opencode")
+	named := regexp.MustCompile("`(bex-[a-z-]+)`")
+	files, err := filepath.Glob(filepath.Join(assets, "*", "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range named.FindAllSubmatch(data, -1) {
+			found++
+			if _, err := os.Stat(filepath.Join(assets, "skills", string(m[1]), "SKILL.md")); err != nil {
+				t.Errorf("%s names skill %s, which the plugin does not carry", file, m[1])
+			}
+		}
+		if filepath.Base(filepath.Dir(file)) == "commands" && !bytes.Contains(data, []byte("\nagent: bex\n")) {
+			t.Errorf("%s does not run in the bex agent", file)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(assets, "agents", "bex.md")); err != nil {
+		t.Errorf("the bex agent the commands run in: %v", err)
+	}
+	if found < 2 {
+		t.Errorf("OpenCode's commands name %d skills, want /deploy-to-bex and /check-bex-status naming theirs", found)
+	}
+}
+
 // Every plugin's MCP server and hook script names bex only: a Render URL or
-// command left in a template would send users to Render.
+// command left in a template would send users to Render. OpenCode's sources
+// are its own, so they are read from the repository.
 func TestPluginsPointAtBexOnly(t *testing.T) {
 	root := generate(t, "../pack")
-	for _, dir := range []string{ClaudeCodeDir, CodexDir, CursorDir} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(file string, d fs.DirEntry, err error) error {
+	dirs := []string{filepath.Join(root, ClaudeCodeDir), filepath.Join(root, CodexDir), filepath.Join(root, CursorDir), filepath.Join(repoRoot, OpenCodeDir)}
+	for _, dir := range dirs {
+		err := filepath.WalkDir(dir, func(file string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() && d.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
 			if err != nil || d.IsDir() || strings.Contains(file, string(filepath.Separator)+"skills"+string(filepath.Separator)) ||
-				filepath.Base(file) == "LICENSE" {
+				filepath.Base(file) == "LICENSE" || filepath.Base(file) == "package-lock.json" {
 				return err
 			}
 			data, err := os.ReadFile(file)

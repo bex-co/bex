@@ -31,13 +31,15 @@ import (
 )
 
 // bex's agent plugins are what Render's are for Render, one per client:
-// Claude Code's (w4/m631), Codex's, Cursor's and Pi's (w4/m745). Each carries
-// the pack's skills, copied file for file, and the bex MCP server signed in
-// with the client's Render client id (w4/m743); the rest is bex's adaptation
-// of that client's MIT-licensed Render plugin, kept under plugin/ (Claude
-// Code), codex/, cursor/ and assets/. Pi's package is TypeScript that its own
-// tests check, so only its skills, LICENSE and the repository's root
-// package.json are generated.
+// Claude Code's (w4/m631), Codex's, Cursor's and Pi's (w4/m745), and
+// OpenCode's (w4/789). Each carries the pack's skills, copied file for file,
+// and the bex MCP server, signed in with the client's Render client id
+// (w4/m743) or, for OpenCode, with an API key as Render's is; the rest is
+// bex's adaptation of that client's MIT-licensed Render plugin, kept under
+// plugin/ (Claude Code), codex/, cursor/ and assets/. Pi's package and
+// OpenCode's installer are TypeScript and JavaScript that their own tests
+// check, so only their skills and LICENSE, and the repository's root
+// package.json for Pi, are generated.
 const (
 	// ClaudeCodeDir and its siblings are the plugins, relative to the
 	// repository root. Subdirectories, never the root: the root's .mcp.json
@@ -46,6 +48,7 @@ const (
 	CodexDir      = "plugins/codex/bex"
 	CursorDir     = "plugins/cursor/bex"
 	PiDir         = "plugins/pi/bex"
+	OpenCodeDir   = "plugins/opencode/bex"
 	// ClaudeCodeMarketplace and its siblings list the plugins where each
 	// client looks for a repository's marketplace. Codex reads
 	// .agents/plugins/ before .claude-plugin/ and .cursor-plugin/, so it
@@ -74,10 +77,16 @@ type target struct {
 	// of pluginFiles) → to (a directory of the plugin).
 	files    [][2]string
 	manifest string // the manifest, relative to dir
-	// write returns the manifest and the index; nil for Pi, whose
-	// package.json is its own and whose index is the root manifest.
+	// write returns the manifest and the index; nil for a plugin whose
+	// sources are its own, beside which GeneratePlugins writes only its
+	// skills and LICENSE.
 	write func(t target, version string) (manifest any, index any)
 	index string // the repository file that lists the plugin
+	// skills is where the plugin keeps the pack's skills, relative to dir.
+	skills string
+	// rootManifest, for a plugin whose sources are its own, writes the
+	// repository file that points its client at it (Pi's package.json).
+	rootManifest func(root string) error
 }
 
 var targets = []target{{
@@ -88,6 +97,7 @@ var targets = []target{{
 	files:    [][2]string{{"plugin", "."}},
 	manifest: ".claude-plugin/plugin.json",
 	index:    ClaudeCodeMarketplace,
+	skills:   "skills",
 	write: func(t target, version string) (any, any) {
 		return claudeManifest{
 			Name: "bex",
@@ -121,6 +131,7 @@ var targets = []target{{
 	files:    [][2]string{{"codex", "."}, {"assets", "assets"}},
 	manifest: ".codex-plugin/plugin.json",
 	index:    CodexMarketplace,
+	skills:   "skills",
 	write: func(t target, version string) (any, any) {
 		return codexManifest{
 			Name:        "bex",
@@ -175,6 +186,7 @@ var targets = []target{{
 	files:    [][2]string{{"cursor", "."}, {"plugin/agents", "agents"}, {"plugin/commands", "commands"}, {"assets", "assets"}},
 	manifest: ".cursor-plugin/plugin.json",
 	index:    CursorMarketplace,
+	skills:   "skills",
 	write: func(t target, version string) (any, any) {
 		return cursorManifest{
 			Name:        "bex",
@@ -207,10 +219,20 @@ var targets = []target{{
 		}
 	},
 }, {
-	client:  "Pi package",
-	dir:     PiDir,
-	render:  "render-pi-plugin at commit 570cdd6",
-	adapted: "extension, MCP configuration and tests",
+	client:       "Pi package",
+	dir:          PiDir,
+	render:       "render-pi-plugin at commit 570cdd6",
+	adapted:      "extension, MCP configuration and tests",
+	skills:       "skills",
+	rootManifest: writePiManifest,
+}, {
+	// OpenCode reads skills from its config directory, so the installer
+	// copies them there from assets/opencode/, as Render's does.
+	client:  "OpenCode plugin",
+	dir:     OpenCodeDir,
+	render:  "render-opencode-plugin at commit 99c82d0",
+	adapted: "installer, plugin, agent, commands and tests",
+	skills:  "assets/opencode/skills",
 }}
 
 const (
@@ -394,9 +416,11 @@ type piResources struct {
 // Generated lists every path under the repository root that GeneratePlugins
 // writes, so a test can compare them with what it generates.
 func Generated() []string {
-	paths := []string{PiDir + "/skills", PiDir + "/LICENSE", PiPackage}
+	paths := []string{PiPackage}
 	for _, t := range targets {
-		if t.write != nil {
+		if t.write == nil {
+			paths = append(paths, t.dir+"/"+t.skills, t.dir+"/LICENSE")
+		} else {
 			paths = append(paths, t.dir, t.index)
 		}
 	}
@@ -405,18 +429,18 @@ func Generated() []string {
 
 // GeneratePlugins writes every client's plugin and the files that list them
 // under the repository root, from the pack at pack (the directory Generate
-// writes). It replaces each generated plugin whole, and Pi's skills; Pi's
-// root manifest follows PiDir/package.json, which it reads.
+// writes). It replaces each generated plugin whole, and Pi's and OpenCode's
+// skills; Pi's root manifest follows PiDir/package.json, which it reads.
 func GeneratePlugins(pack, root string) error {
-	skills, err := readFiles(os.DirFS(pack), "skills", "skills")
-	if err != nil {
-		return err
-	}
 	license, err := os.ReadFile(filepath.Join(pack, "LICENSE"))
 	if err != nil {
 		return err
 	}
 	for _, t := range targets {
+		skills, err := readFiles(os.DirFS(pack), "skills", t.skills)
+		if err != nil {
+			return err
+		}
 		files := map[string][]byte{}
 		for _, tree := range t.files {
 			own, err := readFiles(pluginFiles, tree[0], tree[1])
@@ -433,7 +457,7 @@ func GeneratePlugins(pack, root string) error {
 		files["LICENSE"] = append([]byte("bex's "+t.client+". Its "+t.adapted+" are adapted from https://github.com/render-oss/"+t.render+
 			" (MIT License, Copyright (c) 2026 Render, the license reproduced below). Its skills are bex's skills pack:\n\n"), license...)
 		if t.write == nil {
-			if err := generatePi(root, files); err != nil {
+			if err := writeOwn(root, t, files); err != nil {
 				return err
 			}
 			continue
@@ -456,11 +480,11 @@ func GeneratePlugins(pack, root string) error {
 	return nil
 }
 
-// generatePi writes Pi's skills and LICENSE into PiDir, beside its own
-// sources, and the root manifest that points pi install at them.
-func generatePi(root string, files map[string][]byte) error {
-	dir := filepath.Join(root, filepath.FromSlash(PiDir))
-	if err := os.RemoveAll(filepath.Join(dir, "skills")); err != nil {
+// writeOwn writes a plugin's skills and LICENSE beside its own sources,
+// replacing the skills it had, and its root manifest if it has one.
+func writeOwn(root string, t target, files map[string][]byte) error {
+	dir := filepath.Join(root, filepath.FromSlash(t.dir))
+	if err := os.RemoveAll(filepath.Join(dir, filepath.FromSlash(t.skills))); err != nil {
 		return err
 	}
 	for name, data := range files {
@@ -468,6 +492,15 @@ func generatePi(root string, files map[string][]byte) error {
 			return err
 		}
 	}
+	if t.rootManifest == nil {
+		return nil
+	}
+	return t.rootManifest(root)
+}
+
+// writePiManifest writes the root manifest that points pi install at PiDir.
+func writePiManifest(root string) error {
+	dir := filepath.Join(root, filepath.FromSlash(PiDir))
 	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
 	if err != nil {
 		return err

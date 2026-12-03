@@ -193,7 +193,13 @@ Pi installs a git source whole and reads only the root `package.json`, which poi
 
 ## OpenCode
 
-Render's OpenCode setup is an installer script that writes its MCP server, with an API key, into `~/.config/opencode/opencode.json` and installs its skills (`render.com/agents/opencode.md`: "OAuth: Not supported yet"). bex has no OpenCode installer. Merge the same entry with bex's URL and key by hand, keeping the servers already there, then install the skills with `npx skills add bex-co/bex`, and restart OpenCode:
+Render's preferred OpenCode setup is its plugin installer (`render.com/agents/opencode.md`), which writes its MCP server, with an API key, into `~/.config/opencode/opencode.json` and installs its skills, commands, agent and Blueprint validation ("OAuth: Not supported yet"). bex's is the same installer with bex's names (w4/789):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bex-co/bex/main/plugins/opencode/bex/install.sh | bash -s -- --enable-mcp
+```
+
+It needs Node.js 18+ or Bun, as Render's does, and git: Render's plugin is a repository of its own, whose tarball its installer downloads, and bex's lives in `plugins/opencode/bex`, which the installer fetches with a shallow, sparse clone (about 5 MB, two seconds) instead of the 50 MB tarball of `bex-co/bex`. It copies `plugins/bex.ts`, the 20 `bex-*` skills, the `@bex` agent and the `/deploy-to-bex` and `/check-bex-status` commands into OpenCode's config directory (`$OPENCODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode/`), and a rerun upgrades the files you did not change and keeps the ones you did (`--force` replaces them, `--dry-run` previews). The plugin adds the `bex_validate_blueprint` tool and runs `bex blueprints validate` after an agent writes, edits or patches a `render.yaml`, `render.yml` or `bex.yml`, as Render's runs `render blueprints validate`. `--enable-mcp` merges this entry into `opencode.json`, keeping every other setting, and keeps an existing `mcp.bex` unless `--force`:
 
 ```json
 {
@@ -210,6 +216,8 @@ Render's OpenCode setup is an installer script that writes its MCP server, with 
   }
 }
 ```
+
+Set `BEX_API_KEY` to a bex [API key](#the-api-key-alternative-headless--ci-any-client) in the environment OpenCode starts in, and restart OpenCode. Without the installer, merge the same entry by hand and install the skills with `npx skills add bex-co/bex`, Render's skills fallback.
 
 ## Codex Desktop
 

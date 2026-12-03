@@ -155,6 +155,20 @@ jobs:
           curl -fsSL -o "$validator" https://raw.githubusercontent.com/cursor/plugin-template/46216072ac5750f782f95bb325b4d12b7c3ae9c9/scripts/validate-template.mjs
           echo "826f55f546ce59500a6e3d7d32a15d90f3373cecc3b41486e75ae28b60647a4a  $validator" | sha256sum -c -
           node "$validator"
+      # bex's OpenCode plugin (w4/789): the installer's and the plugin's
+      # tests, then real OpenCode, pinned, installing it with install.sh into
+      # a config of its own, loading its 20 skills, both commands, the bex
+      # agent, the validation tool and the MCP config, and running the hook
+      # against a scripted local model and a fake bex CLI.
+      - name: test the OpenCode plugin
+        working-directory: plugins/opencode/bex
+        env:
+          OPENCODE_BIN: ${{ runner.temp }}/opencode-cli/node_modules/.bin/opencode
+        run: |
+          npm ci --no-audit --no-fund
+          npm run verify
+          npm install --prefix "$RUNNER_TEMP/opencode-cli" --no-audit --no-fund opencode-ai@1.19.6
+          npm run test:integration
       # Pi's package on the Node its engines floor names: typecheck, lint,
       # its tests, and a real Pi installing the checkout through the root
       # package.json (w4/m745 t003) and the package `go run ./hack/plugins
