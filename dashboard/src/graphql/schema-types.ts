@@ -2303,6 +2303,7 @@ export type KeyValue = {
   id: Maybe<Scalars['String']['output']>;
   inMemory: Maybe<Scalars['Boolean']['output']>;
   internalAuth: Maybe<Scalars['Boolean']['output']>;
+  internalAuthOptional: Maybe<Scalars['Boolean']['output']>;
   ipAllowList: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   ipAllowListEntries: Maybe<Array<Maybe<IpAllowListEntry>>>;
   maxmemoryPolicy: Maybe<Scalars['String']['output']>;

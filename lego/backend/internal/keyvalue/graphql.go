@@ -54,6 +54,11 @@ var keyValueGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"externalCertificate":       gqlutil.OptionalStrField(func(v KeyValueView) any { return v.ExternalCertificate }),
 		"externalCertificateReason": gqlutil.OptionalStrField(func(v KeyValueView) any { return v.ExternalCertificateReason }),
 		"internalAuth":              gqlutil.BoolField(func(v KeyValueView) any { return v.InternalAuth }),
+		// internalAuthOptional: the proxy-cutover status behind the
+		// Environment editor's Use Internal URL — the served internal URL
+		// carries no credentials exactly while this is set and internalAuth
+		// is off (w1/m699, bex extension).
+		"internalAuthOptional": gqlutil.BoolField(func(v KeyValueView) any { return v.InternalAuthOptional }),
 		// externalAccessRestarts: turning external access on would restart the
 		// store (an older store's first enable, w4/m233; a store that switches TLS
 		// at runtime never restarts for it, w8/m134). bex extension.

@@ -123,7 +123,12 @@ type KeyValueView struct {
 	// InternalAuth is true once internal connections require the password
 	// (Render's "Enable Internal Authentication", w5/m268).
 	InternalAuth bool `json:"internalAuth"`
-	Public       bool `json:"public"`
+	// InternalAuthOptional is the operator's cutover bit behind it: the stable
+	// Service routes through the auth-injecting proxy, so the internal URL
+	// carries no credentials while InternalAuth is off
+	// (KeyValue.InternalURLCredentialFree, w1/m699). GraphQL only.
+	InternalAuthOptional bool `json:"-"`
+	Public               bool `json:"public"`
 	// ExternalCertificate is publiclyTrusted once the external TLS endpoint
 	// accepts connections, pending or failed before (core.ExternalCertificate*,
 	// w4/m357). A store's external endpoint opens only with its publicly
@@ -172,8 +177,10 @@ type KeyValueView struct {
 
 // KeyValueConnectionInfo mirrors Render's keyValueConnectionInfo schema, in
 // Render's shapes from the first read (w9/m521): the internal string
-// (redis://<id>:6379, with no credentials unless internal authentication is
-// on), the external TLS string, which a private store answers too (w9/134),
+// (redis://<id>:6379, credential-free exactly while the Service routes through
+// the auth-injecting proxy and internal authentication is off, and otherwise
+// naming the user and password), the external TLS string, which a private
+// store answers too (w9/134),
 // and a ready-to-run CLI command over it. Every credentialed string names the
 // store's id as its user once the operator records that Valkey knows it, and
 // the default user until then.
@@ -376,6 +383,7 @@ func kvView(kv *appv1alpha1.KeyValue) KeyValueView {
 	// effective external access (core.EffectiveAllowList, w4/m315).
 	return KeyValueView{
 		InternalAuth:              kv.Spec.InternalAuth,
+		InternalAuthOptional:      kv.Status.InternalAuthOptional,
 		ID:                        kv.Name,
 		Name:                      kv.Spec.Name,
 		Plan:                      kv.Spec.Plan,

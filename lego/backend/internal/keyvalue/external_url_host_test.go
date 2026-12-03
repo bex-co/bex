@@ -44,15 +44,15 @@ func TestKeyValueReadCarriesTheExternalURLHostWithoutASecretView(t *testing.T) {
 	read := func(stage string) map[string]any {
 		t.Helper()
 		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
-			RequestString: `{ keyValue(id:"red-flip") { externalUrlHost externalHost internalAuth } }`})
+			RequestString: `{ keyValue(id:"red-flip") { externalUrlHost externalHost internalAuth internalAuthOptional } }`})
 		if len(res.Errors) > 0 {
 			t.Fatalf("%s: %v", stage, res.Errors)
 		}
 		return res.Data.(map[string]any)["keyValue"].(map[string]any)
 	}
 
-	if got := read("public"); got["externalUrlHost"] != "red-flip.kv.bex.co" || got["internalAuth"] != false {
-		t.Errorf("public store = %v, want externalUrlHost red-flip.kv.bex.co and internalAuth false", got)
+	if got := read("public"); got["externalUrlHost"] != "red-flip.kv.bex.co" || got["internalAuth"] != false || got["internalAuthOptional"] != true {
+		t.Errorf("public store = %v, want externalUrlHost red-flip.kv.bex.co, internalAuth false, internalAuthOptional true", got)
 	}
 	res := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
 		RequestString: `{ keyValueConnectionInfo(id:"red-flip") { externalConnectionString } }`})
@@ -74,11 +74,41 @@ func TestKeyValueReadCarriesTheExternalURLHostWithoutASecretView(t *testing.T) {
 		t.Errorf("private store = %v, want externalUrlHost red-flip.kv.bex.co, no externalHost, internalAuth true", got)
 	}
 
+	// A store whose Service never cut over to the proxy (w8/204) reads
+	// internalAuthOptional false with internalAuth off: its served internal
+	// URL still carries the password, so the editor's Use Internal URL must
+	// keep the pasted credentials there too.
+	old, oldAuth := flippedKeyValue(func(kv *appv1alpha1.KeyValue) {
+		kv.ObjectMeta.Name = "red-old"
+		kv.Spec.Public = false
+		kv.Status.InternalAuthOptional = false
+		kv.Status.SecretName = "red-old"
+		kv.Status.CredentialSecretName = "red-old-auth"
+	})
+	oldAuth.ObjectMeta.Name = "red-old-auth"
+	oldSvc, _ := newService(old, oldAuth)
+	oldSvc.Base.Authz = contributorChecker{}
+	oldSchema, err := kvGQLSchema(oldSvc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res = graphql.Do(graphql.Params{Schema: oldSchema, Context: ctx,
+		RequestString: `{ keyValue(id:"red-old") { internalAuth internalAuthOptional } }`})
+	if len(res.Errors) > 0 {
+		t.Fatalf("pre-cutover read: %v", res.Errors)
+	}
+	if got := res.Data.(map[string]any)["keyValue"].(map[string]any); got["internalAuth"] != false || got["internalAuthOptional"] != false {
+		t.Errorf("pre-cutover store = %v, want internalAuth false and internalAuthOptional false", got)
+	}
+
 	rec := serveREST(svc, http.MethodGet, "/v1/key-value/red-flip", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /v1/key-value/red-flip => %d %s", rec.Code, rec.Body.String())
 	}
 	if body := decodeMap(t, rec.Body.Bytes()); body["externalUrlHost"] != nil || body["ExternalURLHost"] != nil {
 		t.Errorf("REST key value carries the External URL host: %v", body)
+	}
+	if body := decodeMap(t, rec.Body.Bytes()); body["internalAuthOptional"] != nil || body["InternalAuthOptional"] != nil {
+		t.Errorf("REST key value carries the proxy-cutover bit: %v", body)
 	}
 }

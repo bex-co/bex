@@ -35,5 +35,6 @@ query ExternalUrlKeyValues($ownerId: String) {
     region
     externalUrlHost
     internalAuth
+    internalAuthOptional
   }
 }
