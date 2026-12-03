@@ -27,6 +27,14 @@ export const STEP_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
 /** The two ordered lists an environment holds. */
 export type RepoStepKind = "setup" | "checks";
 
+/**
+ * The encoded total both lists may reach, as bex-api counts it
+ * (maxRepoEnvironmentBytes, ADR109 D3): the setup JSON plus the checks JSON.
+ * The card mirrors it so Save is held before the server refuses, as it
+ * mirrors the per-list caps.
+ */
+export const MAX_REPO_ENVIRONMENT_BYTES = 64 * 1024;
+
 /** Per list: how many entries, and how long each command may be in bytes. */
 export const REPO_STEP_LIMITS: Record<
   RepoStepKind,
@@ -107,9 +115,38 @@ export function repoStepProblems(
 }
 
 /**
+ * The encoded bytes bex-api counts against MAX_REPO_ENVIRONMENT_BYTES:
+ * len(json.Marshal(setup)) + len(json.Marshal(checks)).
+ *
+ * Go's encoding/json escapes `<`, `>` and `&` as six-byte \u00XX sequences
+ * where JSON keeps one byte, so those add five bytes each on top of the JSON
+ * text's UTF-8 length; every other escape matches JSON.stringify byte for
+ * byte. A lone surrogate is the one exception the other way: JSON carries it
+ * as a 6-byte escape while the transport decodes it to U+FFFD (3 bytes)
+ * before bex-api counts, so the estimate stays an upper bound — the card
+ * never calls valid what the server refuses.
+ */
+export function repoEnvironmentBytes(
+  setup: readonly RepoStep[],
+  checks: readonly RepoStep[],
+): number {
+  const count = (steps: readonly RepoStep[]) => {
+    const text = JSON.stringify(
+      steps.map(({ name, run }) => ({ name, run })),
+    );
+    let html = 0;
+    for (const ch of text) {
+      if (ch === "<" || ch === ">" || ch === "&") html += 5;
+    }
+    return utf8ByteLength(text) + html;
+  };
+  return count(setup) + count(checks);
+}
+
+/**
  * What is wrong with the environment as a whole, or null: the per-list caps,
- * and that an environment holds at least one setup step or check (an empty
- * one is deleted instead).
+ * the encoded total, and that an environment holds at least one setup step
+ * or check (an empty one is deleted instead).
  */
 export function repoEnvironmentProblem(
   setup: readonly RepoStep[],
@@ -119,6 +156,8 @@ export function repoEnvironmentProblem(
     return "agentEnvironment.repoEnvs.setupTooMany";
   if (checks.length > REPO_STEP_LIMITS.checks.maxSteps)
     return "agentEnvironment.repoEnvs.checksTooMany";
+  if (repoEnvironmentBytes(setup, checks) > MAX_REPO_ENVIRONMENT_BYTES)
+    return "agentEnvironment.repoEnvs.environmentTooLarge";
   if (setup.length === 0 && checks.length === 0)
     return "agentEnvironment.repoEnvs.environmentEmpty";
   return null;
@@ -136,6 +175,7 @@ const INVALID_FIELD_KEYS: Record<string, string> = {
   repo: "agentEnvironment.repoEnvs.repoInvalid",
   setup: "agentEnvironment.repoEnvs.setupRefused",
   checks: "agentEnvironment.repoEnvs.checksRefused",
+  environment: "agentEnvironment.repoEnvs.environmentTooLarge",
 };
 
 const REPO_ENVIRONMENT_ERROR_KEYS: Record<string, string> = {

@@ -768,6 +768,11 @@ const koAgentEnvironment: Record<string, TranslationEntry> = {
       "설정 단계나 검사를 하나 이상 추가하세요. 모두 제거하려면 대신 환경을 삭제하세요.",
     description: "Environment with neither setup steps nor checks",
   },
+  "agentEnvironment.repoEnvs.environmentTooLarge": {
+    message:
+      "환경의 명령은 합쳐서 최대 64 KiB까지 가능합니다. 명령을 줄여서 저장하세요.",
+    description: "Environment over the 64 KiB encoded total",
+  },
   "agentEnvironment.repoEnvs.repoInvalid": {
     message: "저장소를 owner/name 형식으로 입력하세요.",
     description:

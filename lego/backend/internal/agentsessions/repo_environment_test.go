@@ -19,6 +19,7 @@ package agentsessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -29,6 +30,7 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -205,6 +207,78 @@ func TestRepoEnvironmentRefusals(t *testing.T) {
 	svc.RepoEnvs = nil
 	if _, err := svc.RepoEnvironments(caller("admin"), "tea-a"); codeOf(err) != "AGENT_REPO_ENVIRONMENTS_UNAVAILABLE" {
 		t.Fatalf("no store = %v", err)
+	}
+}
+
+// The 64 KiB encoded total is a boundary on what json.Marshal writes, not
+// on the raw commands: exactly at the cap saves, one byte past it refuses
+// with field "environment", and Go's `<>&` escaping counts toward it (a
+// payload under the cap in raw UTF-8 but over it encoded refuses). The
+// dashboard card mirrors this count (repoEnvironmentBytes), and this test is
+// its oracle.
+func TestRepoEnvironmentTotalCapBoundary(t *testing.T) {
+	svc, _ := secretService()
+	svc.RepoEnvs = newFakeRepoEnvs()
+	mk := func(n, runLen int, fill string) []RepoStep {
+		out := make([]RepoStep, n)
+		for i := range out {
+			out[i] = RepoStep{Name: "s" + strings.Repeat("x", i), Run: strings.Repeat(fill, runLen)}
+		}
+		return out
+	}
+	fieldOf := func(err error) string {
+		t.Helper()
+		var coded *core.CodedError
+		if !errors.As(err, &coded) {
+			t.Fatalf("err = %v, want a coded AGENT_REPO_ENVIRONMENT_INVALID", err)
+		}
+		field, _ := coded.Params["field"].(string)
+		return field
+	}
+
+	// The `&` shape is under the cap in raw UTF-8 bytes but over it once
+	// Go escapes each `&` to six bytes; it refuses, while the same shape in
+	// `x` saves.
+	html := mk(9, 7000, "&")
+	plain := mk(9, 7000, "x")
+	raw, _ := json.Marshal(plain)
+	checks, _ := json.Marshal([]RepoStep{})
+	if len(raw)+len(checks) >= maxRepoEnvironmentBytes {
+		t.Fatalf("premise: raw %d bytes is not under the cap", len(raw)+len(checks))
+	}
+	if _, err := svc.SetRepoEnvironment(caller("admin"), "tea-a", "acme/plain", RepoEnvironmentInput{Setup: plain}); err != nil {
+		t.Fatalf("plain 9x7000 under the cap: %v", err)
+	}
+	if _, err := svc.SetRepoEnvironment(caller("admin"), "tea-a", "acme/html", RepoEnvironmentInput{Setup: html}); err == nil {
+		t.Fatalf("html-escaped 9x7000 saved, want a refusal past the encoded total")
+	} else if fieldOf(err) != "environment" {
+		t.Fatalf("html-escaped refusal field = %q, want environment", fieldOf(err))
+	}
+
+	// Exactly at the cap saves; one byte past it refuses on the environment.
+	// The base runs leave room to pad the last one within its own 8 KiB cap.
+	base := mk(10, 6500, "x")
+	measured, _ := json.Marshal(base)
+	pad := maxRepoEnvironmentBytes - (len(measured) + len(checks))
+	if pad <= 0 {
+		t.Fatalf("premise: base already %d bytes past the cap", -pad)
+	}
+	at := append(append([]RepoStep{}, base[:9]...), RepoStep{Name: base[9].Name, Run: base[9].Run + strings.Repeat("x", pad)})
+	if len(at[9].Run) > maxRepoSetupRunBytes {
+		t.Fatalf("premise: padded run %d bytes breaks the per-run cap", len(at[9].Run))
+	}
+	sized, _ := json.Marshal(at)
+	if len(sized)+len(checks) != maxRepoEnvironmentBytes {
+		t.Fatalf("premise: sized %d bytes, want exactly the cap", len(sized)+len(checks))
+	}
+	if _, err := svc.SetRepoEnvironment(caller("admin"), "tea-a", "acme/at", RepoEnvironmentInput{Setup: at}); err != nil {
+		t.Fatalf("exactly at the cap: %v", err)
+	}
+	past := append(append([]RepoStep{}, base[:9]...), RepoStep{Name: base[9].Name, Run: base[9].Run + strings.Repeat("x", pad+1)})
+	if _, err := svc.SetRepoEnvironment(caller("admin"), "tea-a", "acme/past", RepoEnvironmentInput{Setup: past}); err == nil {
+		t.Fatalf("one byte past the cap saved, want a refusal")
+	} else if fieldOf(err) != "environment" {
+		t.Fatalf("past-the-cap refusal field = %q, want environment", fieldOf(err))
 	}
 }
 

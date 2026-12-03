@@ -787,6 +787,11 @@ const deAgentEnvironment: Record<string, TranslationEntry> = {
       "Füge mindestens einen Setup-Schritt oder Check hinzu. Um alle zu entfernen, lösche stattdessen die Umgebung.",
     description: "Environment with neither setup steps nor checks",
   },
+  "agentEnvironment.repoEnvs.environmentTooLarge": {
+    message:
+      "Die Befehle einer Umgebung dürfen insgesamt höchstens 64 KiB umfassen. Kürze einen Befehl, um zu speichern.",
+    description: "Environment over the 64 KiB encoded total",
+  },
   "agentEnvironment.repoEnvs.repoInvalid": {
     message: "Gib das Repository als owner/name ein.",
     description:
