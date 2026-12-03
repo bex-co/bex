@@ -48,6 +48,8 @@ npm run verify   # typecheck + lint + tests
 
 `skills/` and `LICENSE` are generated, as is the repository's root `package.json`: edit the skills pack in `lego/cli/internal/skills/` or this `package.json`, then run `go run ./hack/plugins` from `lego/cli`. CI runs `npm run verify` in `cli-test.yml`.
 
+`go run ./hack/plugins -pi-package <empty dir> -pi-source <source>` from `lego/cli` writes this package as a source of its own holds it, a repository or an npm package that `pi install <source>` fetches instead of `bex-co/bex` (w4/785): the manifest, `src/`, `skills/`, `LICENSE` and this README with that source and without this section.
+
 ## License
 
 MIT. Adapted from Render's render-pi-plugin; see [LICENSE](LICENSE).

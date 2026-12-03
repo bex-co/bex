@@ -17,6 +17,7 @@ limitations under the License.
 package packgen
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -358,8 +359,11 @@ type cursorMarketplaceItem struct {
 	Category    string `json:"category"`
 }
 
-// piPackage holds the fields of Pi's package.json the root manifest copies.
-// Its pi paths are relative to PiDir, the root's to the repository root.
+// piPackage holds the fields of Pi's package.json that the root manifest and
+// a package of its own (GeneratePiPackage) copy. Its pi paths are relative to
+// PiDir, the root's to the repository root. The root manifest leaves out
+// where the package lives and what would apply to the whole repository
+// (type, engines).
 type piPackage struct {
 	Name             string            `json:"name"`
 	Version          string            `json:"version"`
@@ -367,9 +371,19 @@ type piPackage struct {
 	Description      string            `json:"description"`
 	Keywords         []string          `json:"keywords"`
 	License          string            `json:"license"`
+	Repository       *piRepository     `json:"repository,omitempty"`
+	Homepage         string            `json:"homepage,omitempty"`
+	Type             string            `json:"type,omitempty"`
+	Engines          map[string]string `json:"engines,omitempty"`
 	Pi               piResources       `json:"pi"`
 	Dependencies     map[string]string `json:"dependencies"`
 	PeerDependencies map[string]string `json:"peerDependencies"`
+}
+
+type piRepository struct {
+	Type      string `json:"type"`
+	URL       string `json:"url"`
+	Directory string `json:"directory,omitempty"`
 }
 
 type piResources struct {
@@ -463,6 +477,7 @@ func generatePi(root string, files map[string][]byte) error {
 		return err
 	}
 	pkg.Private = true
+	pkg.Repository, pkg.Homepage, pkg.Type, pkg.Engines = nil, "", "", nil
 	pkg.Description = "bex for the Pi coding agent: `pi install " + repository + "` loads " + PiDir +
 		"; the rest of the repository is not part of the package."
 	for _, list := range []*[]string{&pkg.Pi.Extensions, &pkg.Pi.Skills} {
@@ -511,9 +526,15 @@ func digest(files map[string][]byte) string {
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
+// marshal writes JSON as npm and the clients' own tools do, with `>` and `&`
+// left as they are: Pi's engines range reads `>=22.19.0`, not `\u003e=22.19.0`.
 func marshal(v any) ([]byte, error) {
-	data, err := json.MarshalIndent(v, "", "  ")
-	return append(data, '\n'), err
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	err := enc.Encode(v)
+	return buf.Bytes(), err
 }
 
 // writeTree replaces dir with files.

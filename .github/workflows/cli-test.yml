@@ -134,7 +134,8 @@ jobs:
           node "$validator"
       # Pi's package on the Node its engines floor names: typecheck, lint,
       # its tests, and a real Pi installing the checkout through the root
-      # package.json (w4/m745 t003).
+      # package.json (w4/m745 t003) and the package `go run ./hack/plugins
+      # -pi-package` writes for a source of its own (w4/785).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: plugins/pi/bex/.nvmrc

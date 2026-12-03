@@ -18,9 +18,15 @@ limitations under the License.
 // Cursor, Pi) and the repository files that list them from the skills pack
 // (w4/m631, w4/m745). Run it from lego/cli after changing the pack or a
 // plugin's files under internal/skills/packgen: go run ./hack/plugins.
+//
+// With -pi-package DIR -pi-source SOURCE it regenerates nothing and writes
+// the checkout's Pi package into DIR as a source of its own holds it, a
+// repository or an npm package that `pi install SOURCE` fetches (w4/785).
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"os"
 
@@ -28,7 +34,19 @@ import (
 )
 
 func main() {
-	if err := packgen.GeneratePlugins("internal/skills/pack", "../.."); err != nil {
+	piPackage := flag.String("pi-package", "", "write the Pi package into this empty directory instead of regenerating")
+	piSource := flag.String("pi-source", "", "with -pi-package, what pi install takes: https://github.com/<owner>/<repo> or npm:<name>")
+	flag.Parse()
+	var err error
+	switch {
+	case *piPackage != "":
+		err = packgen.GeneratePiPackage("../..", *piPackage, *piSource)
+	case *piSource != "":
+		err = errors.New("-pi-source needs -pi-package")
+	default:
+		err = packgen.GeneratePlugins("internal/skills/pack", "../..")
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "plugins:", err)
 		os.Exit(1)
 	}
