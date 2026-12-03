@@ -632,9 +632,9 @@ const enBuildSources: Record<string, TranslationEntry> = {
     message: "Only Git-backed build sources run builds with build-time environment variables and secret files.",
     description: "Fallback body if an image build source visits /environment",
   },
-  "buildSources.envSaveOnlyNote": {
-    message: "Changes are saved without starting a build and apply on the next build.",
-    description: "Top note on Build-time Environment tab",
+  "buildSources.envSaveNote": {
+    message: "Save only applies changes on the next build. Save and rebuild starts one now.",
+    description: "Top note on Build-time Environment tab: what its two save choices do (w1/m700)",
   },
   "buildSources.envVarsDescription": {
     message: "Available during builds of this build source. Changes take effect on the next build.",

@@ -6221,6 +6221,26 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "保存、重新构建并部署",
     description: "Persist then start one source build and deploy",
   },
+  "services.environmentSave": {
+    message: "保存",
+    description:
+      "The one save button of a suspended service's Environment, which saves without deploying (Render's plain Save, w1/m700)",
+  },
+  "services.environmentSaveBuild": {
+    message: "保存并重新构建",
+    description:
+      "Build source Environment save choice: persist, then start one build of the build source (Render's Save and rebuild, w1/m700)",
+  },
+  "services.environmentSaveRebuildApply": {
+    message: "保存、重新构建并在下次运行时应用",
+    description:
+      "Cron job Environment save choice: persist, rebuild from source, and use the new values from the next run (w1/m700)",
+  },
+  "services.environmentSaveApply": {
+    message: "保存并在下次运行时应用",
+    description:
+      "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
+  },
   "services.environmentSaveOnlySuccess": {
     message: "环境已保存，未部署。如有待生效的更改，请通过常规部署应用。",
     description:

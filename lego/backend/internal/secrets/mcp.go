@@ -23,6 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
@@ -108,7 +109,7 @@ type patchEnvironmentArgs struct {
 	ServiceID           string            `json:"serviceId" jsonschema:"the service id (bex App name)"`
 	EnvVars             []EnvVarPatch     `json:"envVars,omitempty" jsonschema:"sparse environment-variable set, generate, or delete operations"`
 	SecretFiles         []SecretFilePatch `json:"secretFiles,omitempty" jsonschema:"sparse secret-file set or delete operations"`
-	SaveMode            SaveMode          `json:"saveMode" jsonschema:"save_only projects configuration without a rollout; deploy rolls exactly once; rebuild rebuilds from source once, recorded as a configuration change"`
+	SaveMode            SaveMode          `json:"saveMode" jsonschema:"save_only projects configuration without a rollout; deploy rolls exactly once; rebuild rebuilds from source once, recorded as a configuration change. A build source (bds- id) takes save_only, or rebuild, which saves and starts one build of it"`
 	ExpectedEnvRevision *string           `json:"expectedEnvRevision,omitempty" jsonschema:"optional opaque revision from list_env_vars, get_env_var, or patch_service_environment; when set, exactly one ordinary env value update is allowed"`
 }
 
@@ -119,7 +120,7 @@ type patchEnvironmentArgs struct {
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "patch_service_environment",
-		Description: "Apply one sparse env-var and secret-file patch without returning secret material; save_only causes no rollout and deploy rolls the service once.",
+		Description: "Apply one sparse env-var and secret-file patch without returning secret material; save_only causes no rollout, deploy rolls the service once, and rebuild saves and rebuilds it once (on a build source, starts one build).",
 	}, mcputil.Scoped(s.envScope, func(in patchEnvironmentArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in patchEnvironmentArgs) (*mcp.CallToolResult, EnvironmentPatchResult, error) {
 		result, err := s.PatchEnvironment(ctx, in.ServiceID, EnvironmentPatch{EnvVars: in.EnvVars, SecretFiles: in.SecretFiles, SaveMode: in.SaveMode, ExpectedEnvRevision: in.ExpectedEnvRevision})
 		return nil, result, err
@@ -172,6 +173,11 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	}, mcputil.Scoped(s.envScope, func(in updateEnvironmentVariablesArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in updateEnvironmentVariablesArgs) (*mcp.CallToolResult, any, error) {
 		if in.EnvVars == nil { // an explicit null passes the schema's nullable array type
 			return nil, nil, fmt.Errorf("%w: Environment variables are required", core.ErrBadRequest)
+		}
+		// Render's tool updates a service and deploys it. A build source's
+		// variables, which build rather than deploy, are patch_service_environment's.
+		if k, ok := ids.KindOf(in.ServiceID); ok && k == ids.BuildSource {
+			return nil, nil, fmt.Errorf("%w: update_environment_variables updates a service; save a build source's variables with patch_service_environment", core.ErrBadRequest)
 		}
 		result, err := s.PatchEnvironment(ctx, in.ServiceID, EnvironmentPatch{
 			EnvVars: lastWins(in.EnvVars), Replace: in.Replace, SaveMode: SaveModeRebuild,

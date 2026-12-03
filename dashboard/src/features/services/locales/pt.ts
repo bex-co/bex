@@ -6478,6 +6478,26 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Salvar, refazer o build e fazer deploy",
     description: "Persist then start one source build and deploy",
   },
+  "services.environmentSave": {
+    message: "Salvar",
+    description:
+      "The one save button of a suspended service's Environment, which saves without deploying (Render's plain Save, w1/m700)",
+  },
+  "services.environmentSaveBuild": {
+    message: "Salvar e refazer o build",
+    description:
+      "Build source Environment save choice: persist, then start one build of the build source (Render's Save and rebuild, w1/m700)",
+  },
+  "services.environmentSaveRebuildApply": {
+    message: "Salvar, refazer o build e aplicar na próxima execução",
+    description:
+      "Cron job Environment save choice: persist, rebuild from source, and use the new values from the next run (w1/m700)",
+  },
+  "services.environmentSaveApply": {
+    message: "Salvar e aplicar na próxima execução",
+    description:
+      "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
+  },
   "services.environmentSaveOnlySuccess": {
     message:
       "Ambiente salvo sem deploy. Use um deploy padrão para aplicar as alterações pendentes.",

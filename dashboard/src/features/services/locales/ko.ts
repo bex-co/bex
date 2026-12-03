@@ -6354,6 +6354,26 @@ const koServices: Record<string, TranslationEntry> = {
     message: "저장, 다시 빌드 후 배포",
     description: "Persist then start one source build and deploy",
   },
+  "services.environmentSave": {
+    message: "저장",
+    description:
+      "The one save button of a suspended service's Environment, which saves without deploying (Render's plain Save, w1/m700)",
+  },
+  "services.environmentSaveBuild": {
+    message: "저장 후 다시 빌드",
+    description:
+      "Build source Environment save choice: persist, then start one build of the build source (Render's Save and rebuild, w1/m700)",
+  },
+  "services.environmentSaveRebuildApply": {
+    message: "저장, 다시 빌드 후 다음 실행에 적용",
+    description:
+      "Cron job Environment save choice: persist, rebuild from source, and use the new values from the next run (w1/m700)",
+  },
+  "services.environmentSaveApply": {
+    message: "저장 후 다음 실행에 적용",
+    description:
+      "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
+  },
   "services.environmentSaveOnlySuccess": {
     message:
       "배포 없이 환경을 저장했습니다. 대기 중인 변경 사항을 적용하려면 표준 배포를 사용하세요.",

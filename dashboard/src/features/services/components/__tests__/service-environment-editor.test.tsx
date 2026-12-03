@@ -82,14 +82,39 @@ vi.mock("@/common/lib/download-file", () => ({ downloadTextFile }));
 import { ServiceEnvironmentEditor } from "../service-environment-editor";
 import type { SecretFilesAccess } from "@/features/services/lib/service-type";
 
+type EditorService = NonNullable<
+  Parameters<typeof ServiceEnvironmentEditor>[0]["service"]
+>;
+
+// An image-backed web service: "Save and deploy" is its main choice and the
+// menu adds "Save only" (w1/m700).
+const IMAGE_SERVICE: EditorService = {
+  type: "web_service",
+  repo: null,
+  imagePath: "docker.io/acme/web:1",
+  buildSourceId: null,
+  autoDeploy: null,
+  suspended: false,
+};
+// A web service built from its repository with Auto-Deploy on: "Save,
+// rebuild, and deploy" leads.
+const REPO_SERVICE: EditorService = {
+  type: "web_service",
+  repo: "https://github.com/acme/web",
+  imagePath: null,
+  buildSourceId: null,
+  autoDeploy: true,
+  suspended: false,
+};
+
 function renderEditor({
   serviceName,
-  suspended = false,
+  service = IMAGE_SERVICE,
   dockerBuild = false,
   secretFilesAccess,
 }: {
   serviceName?: string;
-  suspended?: boolean;
+  service?: EditorService | null;
   dockerBuild?: boolean;
   secretFilesAccess?: SecretFilesAccess;
 } = {}) {
@@ -101,7 +126,7 @@ function renderEditor({
       <ServiceEnvironmentEditor
         serviceId="web"
         serviceName={serviceName}
-        suspended={suspended}
+        service={service}
         dockerBuild={dockerBuild}
         secretFilesAccess={secretFilesAccess}
       />
@@ -384,44 +409,56 @@ describe("ServiceEnvironmentEditor", () => {
   });
 
   // w4/m234: on a suspended service Save and deploy claimed a deployment and
-  // filed one the reconciler canceled. Save only is the primary action, and
-  // the deploying items say why they are unavailable.
-  it("offers only Save only on a suspended service and says why", async () => {
-    const user = userEvent.setup();
-    renderEditor({ suspended: true });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
-    const valueInputs = screen.getAllByRole("textbox", { name: /Value for / });
-    await user.type(valueInputs[0], "replacement");
-    expect(
-      screen.queryByRole("button", { name: "Save and deploy" }),
-    ).toBeNull();
-    await user.click(
-      screen.getByRole("button", { name: "Environment save options" }),
-    );
-    for (const name of ["Save, rebuild, and deploy", "Save and deploy"]) {
-      expect(screen.getByRole("menuitem", { name })).toHaveAttribute(
-        "aria-disabled",
-        "true",
+  // filed one the reconciler canceled. w1/m700: Render offers a suspended
+  // service no choices, so one plain Save that saves only, with no menu.
+  it.each([
+    ["a repository-built service", REPO_SERVICE],
+    ["an image-backed service", IMAGE_SERVICE],
+  ])(
+    "gives a suspended %s one plain Save that deploys nothing",
+    async (_kind, service) => {
+      const user = userEvent.setup();
+      renderEditor({ service: { ...service, suspended: true } });
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      const valueInputs = screen.getAllByRole("textbox", {
+        name: /Value for /,
+      });
+      await user.type(valueInputs[0], "replacement");
+      expect(
+        screen.queryByRole("button", { name: "Environment save options" }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /deploy|Save only/ }),
+      ).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(save).toHaveBeenCalledWith(
+          "web",
+          {
+            envVars: [{ key: "ALPHA", value: "replacement" }],
+            secretFiles: [],
+          },
+          "save_only",
+        ),
       );
-    }
-    await user.hover(screen.getByRole("menuitem", { name: "Save and deploy" }));
-    expect(
-      (
-        await screen.findAllByText(
-          "Unavailable while the service is suspended. Resume it first.",
-        )
-      ).length,
-    ).toBeGreaterThan(0);
-    // The first Escape closes the reason's tooltip, the second the menu.
-    await user.keyboard("{Escape}{Escape}");
-    await user.click(screen.getByRole("button", { name: "Save only" }));
-    await waitFor(() =>
-      expect(save).toHaveBeenCalledWith(
-        "web",
-        { envVars: [{ key: "ALPHA", value: "replacement" }], secretFiles: [] },
-        "save_only",
-      ),
+    },
+  );
+
+  // Until the service's own read is in, nothing says what it deploys, so the
+  // editor offers the one Save that deploys nothing.
+  it("offers one plain Save before the service is known", async () => {
+    const user = userEvent.setup();
+    renderEditor({ service: null });
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.type(
+      screen.getAllByRole("textbox", { name: /Value for / })[0],
+      "replacement",
     );
+    expect(
+      screen.queryByRole("button", { name: "Environment save options" }),
+    ).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(save.mock.calls[0][2]).toBe("save_only"));
   });
 
   // w4/216: a deploying save that changed nothing returns rolledOut: false
@@ -800,7 +837,7 @@ describe("ServiceEnvironmentEditor", () => {
       rolledOut: true,
     });
     const user = userEvent.setup();
-    renderEditor();
+    renderEditor({ service: REPO_SERVICE });
     await rebuildSave(user);
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
@@ -822,7 +859,7 @@ describe("ServiceEnvironmentEditor", () => {
       })
       .mockRejectedValueOnce(new Error("Failed to fetch"));
     const user = userEvent.setup();
-    renderEditor();
+    renderEditor({ service: REPO_SERVICE });
     await rebuildSave(user);
 
     expect(
@@ -851,7 +888,7 @@ describe("ServiceEnvironmentEditor", () => {
         rolledOut: true,
       });
     const user = userEvent.setup();
-    renderEditor();
+    renderEditor({ service: REPO_SERVICE });
     await rebuildSave(user);
 
     expect(
@@ -2316,12 +2353,16 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
     it("disables Save, rebuild, and deploy with Render's notice", async () => {
       vi.mocked(usePipelineMinutesExceeded).mockReturnValue(true);
       const user = userEvent.setup();
-      renderEditor();
+      renderEditor({ service: REPO_SERVICE });
       await user.click(await screen.findByRole("button", { name: "Edit" }));
       await user.type(
         screen.getAllByRole("textbox", { name: /Value for / })[0],
         "replacement",
       );
+      // Auto-Deploy puts the rebuild on the main button, which waits too.
+      expect(
+        screen.getByRole("button", { name: "Save, rebuild, and deploy" }),
+      ).toBeDisabled();
       await user.click(
         screen.getByRole("button", { name: "Environment save options" }),
       );
@@ -2346,10 +2387,10 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
       // A click on the disabled item selects nothing; the menu stays open.
       await user.click(rebuild);
       expect(save).not.toHaveBeenCalled();
-      // The first Escape closes the reason's tooltip, the second the menu.
-      await user.keyboard("{Escape}{Escape}");
       // Save and deploy reruns the served build, so it stays available.
-      await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+      await user.click(
+        screen.getByRole("menuitem", { name: "Save and deploy" }),
+      );
       await waitFor(() =>
         expect(save).toHaveBeenCalledWith(
           "web",
@@ -2360,6 +2401,123 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
           "deploy",
         ),
       );
+    });
+  });
+  // w1/m700: Render's save choices depend on the kind of service
+  // (VariablesActionButtons `xt`), and the main button runs the first with
+  // Auto-Deploy on and "Save only" with it off (`St`).
+  describe("Render's save choices", () => {
+    async function openDraft(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.type(
+        screen.getAllByRole("textbox", { name: /Value for / })[0],
+        "replacement",
+      );
+    }
+    async function menuLabels(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(
+        screen.getByRole("button", { name: "Environment save options" }),
+      );
+      const labels = screen
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent);
+      await user.keyboard("{Escape}");
+      return labels;
+    }
+
+    it.each<[string, EditorService, string, string[], string]>([
+      [
+        "a repository-built web service with Auto-Deploy on",
+        REPO_SERVICE,
+        "Save, rebuild, and deploy",
+        ["Save, rebuild, and deploy", "Save and deploy", "Save only"],
+        "rebuild",
+      ],
+      [
+        "a repository-built background worker with Auto-Deploy off",
+        { ...REPO_SERVICE, type: "background_worker", autoDeploy: false },
+        "Save only",
+        ["Save, rebuild, and deploy", "Save and deploy", "Save only"],
+        "save_only",
+      ],
+      [
+        "an image-backed private service",
+        { ...IMAGE_SERVICE, type: "private_service" },
+        "Save and deploy",
+        ["Save and deploy", "Save only"],
+        "deploy",
+      ],
+      [
+        "a service built from a build source",
+        { ...IMAGE_SERVICE, imagePath: null, buildSourceId: "bds-1" },
+        "Save and deploy",
+        ["Save and deploy", "Save only"],
+        "deploy",
+      ],
+      [
+        // Its deploy rebuilds the site, as Render's BUILD_AND_DEPLOY does.
+        "a static site with Auto-Deploy on",
+        { ...REPO_SERVICE, type: "static_site" },
+        "Save and deploy",
+        ["Save and deploy", "Save only"],
+        "deploy",
+      ],
+      [
+        "a repository-built cron job with Auto-Deploy on",
+        { ...REPO_SERVICE, type: "cron_job" },
+        "Save, rebuild, and apply on next run",
+        [
+          "Save, rebuild, and apply on next run",
+          "Save and apply on next run",
+          "Save only",
+        ],
+        "rebuild",
+      ],
+      [
+        "an image-backed cron job",
+        { ...IMAGE_SERVICE, type: "cron_job" },
+        "Save and apply on next run",
+        ["Save and apply on next run", "Save only"],
+        "deploy",
+      ],
+    ])(
+      "offers %s Render's choices and runs its default",
+      async (_kind, service, main, menu, mode) => {
+        save.mockResolvedValue({
+          envVarKeys: [],
+          secretFileNames: [],
+          rolledOut: true,
+        });
+        const user = userEvent.setup();
+        renderEditor({ service });
+        await openDraft(user);
+        expect(await menuLabels(user)).toEqual(menu);
+        await user.click(screen.getByRole("button", { name: main }));
+        await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+        expect(save.mock.calls[0][2]).toBe(mode);
+      },
+    );
+
+    it("runs a choice picked from the menu at once and keeps it on the main button", async () => {
+      save.mockResolvedValue({
+        envVarKeys: [],
+        secretFileNames: [],
+        rolledOut: true,
+      });
+      const user = userEvent.setup();
+      renderEditor({ service: REPO_SERVICE });
+      await openDraft(user);
+      await user.click(
+        screen.getByRole("button", { name: "Environment save options" }),
+      );
+      await user.click(screen.getByRole("menuitem", { name: "Save only" }));
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+      expect(save.mock.calls[0][2]).toBe("save_only");
+      // The next edit's main button is the one picked.
+      await openDraft(user);
+      await user.click(screen.getByRole("button", { name: "Save only" }));
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+      expect(save.mock.calls[1][2]).toBe("save_only");
     });
   });
 });

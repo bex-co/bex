@@ -86,7 +86,13 @@ const GROUP: EnvGroupView = {
 let setGroup: (group: EnvGroupView) => void = () => {};
 const refetch = vi.fn();
 
-function Harness({ initial }: { initial: EnvGroupView }) {
+function Harness({
+  initial,
+  autoDeploy,
+}: {
+  initial: EnvGroupView;
+  autoDeploy: boolean;
+}) {
   const [group, set] = useState(initial);
   setGroup = set;
   return (
@@ -95,16 +101,28 @@ function Harness({ initial }: { initial: EnvGroupView }) {
       loading={false}
       error={undefined}
       refetch={refetch}
+      autoDeploy={autoDeploy}
     />
   );
 }
 
-function renderEditors(initial: EnvGroupView = GROUP) {
+/** Runs one of the save menu's choices, as a click on it does. */
+async function chooseSave(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
+  await user.click(
+    screen.getByRole("button", { name: "Environment save options" }),
+  );
+  await user.click(await screen.findByRole("menuitem", { name }));
+}
+
+function renderEditors(initial: EnvGroupView = GROUP, autoDeploy = false) {
   const root = createRootRoute();
   const route = createRoute({
     getParentRoute: () => root,
     path: "/",
-    component: () => <Harness initial={initial} />,
+    component: () => <Harness initial={initial} autoDeploy={autoDeploy} />,
   });
   const router = createRouter({
     routeTree: root.addChildren([route]),
@@ -261,6 +279,56 @@ describe("EnvGroupEditors restored-draft row identity (w4/139)", () => {
 
 // w21/047: the group editor is the service editor's component, so the server's
 // value rules mark its rows too.
+// w1/m700: Render's environment group editor offers all three of a service's
+// save choices and runs the first when a linked service that is not suspended
+// deploys on a change, "Save only" otherwise (EditableEnvGroup, `St`).
+describe("EnvGroupEditors save choices (w1/m700)", () => {
+  const saved = {
+    data: {
+      patchEnvGroupEnvironment: {
+        envVarKeys: ["FOO"],
+        secretFileNames: [],
+        revision: "egr1_next",
+        affectedServiceIds: [],
+        failedServiceIds: [],
+        pendingServiceIds: [],
+        rolledOut: true,
+      },
+    },
+  };
+
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  it.each([
+    [true, "Save, rebuild, and deploy", "rebuild"],
+    [false, "Save only", "save_only"],
+  ])(
+    "with a linked service deploying on a change %s, runs %s",
+    async (autoDeploy, main, saveMode) => {
+      mutate.mockResolvedValueOnce(saved);
+      const user = userEvent.setup();
+      renderEditors({ ...GROUP, revision: "egr1_A" }, autoDeploy);
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.type(
+        screen.getByRole("textbox", { name: "Value for FOO" }),
+        "changed",
+      );
+      await user.click(
+        screen.getByRole("button", { name: "Environment save options" }),
+      );
+      expect(
+        screen.getAllByRole("menuitem").map((item) => item.textContent),
+      ).toEqual(["Save, rebuild, and deploy", "Save and deploy", "Save only"]);
+      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("button", { name: main }));
+      await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
+      expect(mutate.mock.calls[0]![0].variables.saveMode).toBe(saveMode);
+    },
+  );
+});
+
 describe("EnvGroupEditors value rules (w21/047)", () => {
   it("marks a PORT the operator would ignore in its row and holds Save", async () => {
     const user = userEvent.setup();
@@ -277,9 +345,7 @@ describe("EnvGroupEditors value rules (w21/047)", () => {
     expect(value).toHaveAccessibleDescription(
       /PORT must be a whole number from 1 to 65535/,
     );
-    expect(
-      screen.getByRole("button", { name: "Save and deploy" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save only" })).toBeDisabled();
   });
 });
 
@@ -442,7 +508,7 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
       screen.getByRole("textbox", { name: "Value for FOO" }),
       "rolled",
     );
-    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await chooseSave(user, "Save and deploy");
     const retry = await screen.findByRole("button", { name: "Retry rollout" });
 
     poll("egr1_polled"); // a later read must not become the retry's token
@@ -469,7 +535,7 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
       screen.getByRole("textbox", { name: "Value for FOO" }),
       "rolled",
     );
-    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await chooseSave(user, "Save and deploy");
     const retry = await screen.findByRole("button", { name: "Retry rollout" });
     toastError.mockClear();
 
@@ -604,7 +670,7 @@ describe("EnvGroupEditors deploy feedback with Auto-Deploy-off links (w4/224)", 
       screen.getByRole("textbox", { name: "Value for FOO" }),
       "changed",
     );
-    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await chooseSave(user, "Save and deploy");
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledTimes(1));
   }
 

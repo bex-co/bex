@@ -112,6 +112,15 @@ function renderEditor(scope: ExternalUrlScope | null = SCOPE) {
     component: () => (
       <ServiceEnvironmentEditor
         serviceId="web"
+        // An image-backed web service: "Save and deploy" leads (w1/m700).
+        service={{
+          type: "web_service",
+          repo: null,
+          imagePath: "docker.io/acme/web:1",
+          buildSourceId: null,
+          autoDeploy: null,
+          suspended: false,
+        }}
         externalUrlScope={scope ?? undefined}
       />
     ),

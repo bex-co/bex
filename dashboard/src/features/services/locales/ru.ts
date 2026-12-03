@@ -6482,6 +6482,26 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Сохранить, пересобрать и развернуть",
     description: "Persist then start one source build and deploy",
   },
+  "services.environmentSave": {
+    message: "Сохранить",
+    description:
+      "The one save button of a suspended service's Environment, which saves without deploying (Render's plain Save, w1/m700)",
+  },
+  "services.environmentSaveBuild": {
+    message: "Сохранить и пересобрать",
+    description:
+      "Build source Environment save choice: persist, then start one build of the build source (Render's Save and rebuild, w1/m700)",
+  },
+  "services.environmentSaveRebuildApply": {
+    message: "Сохранить, пересобрать и применить при следующем запуске",
+    description:
+      "Cron job Environment save choice: persist, rebuild from source, and use the new values from the next run (w1/m700)",
+  },
+  "services.environmentSaveApply": {
+    message: "Сохранить и применить при следующем запуске",
+    description:
+      "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
+  },
   "services.environmentSaveOnlySuccess": {
     message:
       "Окружение сохранено без деплоя. Чтобы применить ожидающие изменения, запустите стандартный деплой.",

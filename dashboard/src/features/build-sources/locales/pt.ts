@@ -657,9 +657,9 @@ const ptBuildSources: Record<string, TranslationEntry> = {
     message: "Apenas fontes de build baseadas em Git executam builds com variáveis de ambiente e arquivos secretos.",
     description: "Fallback body if an image build source visits /environment",
   },
-  "buildSources.envSaveOnlyNote": {
-    message: "As alterações são salvas sem iniciar um build e entram em vigor no próximo build.",
-    description: "Top note on Build-time Environment tab",
+  "buildSources.envSaveNote": {
+    message: "Somente salvar aplica as alterações no próximo build. Salvar e refazer o build inicia um agora.",
+    description: "Top note on Build-time Environment tab: what its two save choices do (w1/m700)",
   },
   "buildSources.envVarsDescription": {
     message: "Disponíveis durante os builds desta fonte. As alterações entram em vigor no próximo build.",

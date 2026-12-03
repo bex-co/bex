@@ -6392,6 +6392,26 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "保存、再ビルド、デプロイ",
     description: "Persist then start one source build and deploy",
   },
+  "services.environmentSave": {
+    message: "保存",
+    description:
+      "The one save button of a suspended service's Environment, which saves without deploying (Render's plain Save, w1/m700)",
+  },
+  "services.environmentSaveBuild": {
+    message: "保存して再ビルド",
+    description:
+      "Build source Environment save choice: persist, then start one build of the build source (Render's Save and rebuild, w1/m700)",
+  },
+  "services.environmentSaveRebuildApply": {
+    message: "保存、再ビルドして次回の実行で適用",
+    description:
+      "Cron job Environment save choice: persist, rebuild from source, and use the new values from the next run (w1/m700)",
+  },
+  "services.environmentSaveApply": {
+    message: "保存して次回の実行で適用",
+    description:
+      "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
+  },
   "services.environmentSaveOnlySuccess": {
     message:
       "デプロイせずに環境を保存しました。保留中の変更を反映するには、通常のデプロイを実行してください。",

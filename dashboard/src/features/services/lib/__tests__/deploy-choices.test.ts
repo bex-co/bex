@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   defaultDeployChoice,
+  defaultSaveChoice,
   deployChoices,
+  groupDeploysOnChange,
+  saveChoices,
+  saveModeOf,
   startedLocation,
   type DeployChoiceTarget,
+  type SaveChoiceTarget,
   type StartedLocation,
 } from "@/features/services/lib/deploy-choices";
 import { DeployMode } from "@/graphql/schema-types";
@@ -153,6 +158,142 @@ describe("defaultDeployChoice", () => {
     expect(defaultDeployChoice(target, deployChoices(target, "link"))).toBe(
       want,
     );
+  });
+});
+
+// w1/m700: the Environment editor's save button reads the same choices with
+// Render's "Save" wording, adds an environment group's, and sends each as the
+// save mode bex-api runs.
+describe("saveChoices", () => {
+  const saveLabels = (target: SaveChoiceTarget) =>
+    saveChoices(target).map((choice) => en[choice.labelKey].message);
+
+  it.each<[string, SaveChoiceTarget, string[]]>([
+    [
+      "a repo-built web service",
+      repoWeb,
+      ["Save, rebuild, and deploy", "Save and deploy", "Save only"],
+    ],
+    [
+      "an image-backed service",
+      { kind: "service", type: "web_service", imagePath: "nginx:1" },
+      ["Save and deploy", "Save only"],
+    ],
+    [
+      "a static site",
+      { ...repoWeb, type: "static_site" },
+      ["Save and deploy", "Save only"],
+    ],
+    [
+      "a repo-built cron job",
+      { ...repoWeb, type: "cron_job" },
+      [
+        "Save, rebuild, and apply on next run",
+        "Save and apply on next run",
+        "Save only",
+      ],
+    ],
+    [
+      "a build source",
+      { kind: "buildSource" },
+      ["Save and rebuild", "Save only"],
+    ],
+    [
+      "an environment group",
+      { kind: "envGroup", autoDeploy: false },
+      ["Save, rebuild, and deploy", "Save and deploy", "Save only"],
+    ],
+    ["a suspended service", { ...repoWeb, suspended: true }, []],
+  ])("offers %s Render's save choices", (_, target, want) => {
+    expect(saveLabels(target)).toEqual(want);
+  });
+
+  it.each<[string, SaveChoiceTarget, DeployMode]>([
+    [
+      "a group that deploys on a change",
+      { kind: "envGroup", autoDeploy: true },
+      DeployMode.BuildAndDeploy,
+    ],
+    [
+      "a group that does not",
+      { kind: "envGroup", autoDeploy: false },
+      DeployMode.NoDeploy,
+    ],
+    ["a build source", { kind: "buildSource" }, DeployMode.NoDeploy],
+    [
+      "a service with Auto-Deploy off",
+      { ...repoWeb, autoDeploy: false },
+      DeployMode.NoDeploy,
+    ],
+  ])("starts %s on Render's default", (_, target, want) => {
+    expect(defaultSaveChoice(target, saveChoices(target))).toBe(want);
+  });
+
+  it("sends each choice as the save mode that does what it says", () => {
+    const modes = (target: SaveChoiceTarget) =>
+      saveChoices(target).map((choice) => saveModeOf(target, choice.id));
+    expect(modes(repoWeb)).toEqual(["rebuild", "deploy", "only"]);
+    expect(modes({ ...repoWeb, type: "cron_job" })).toEqual([
+      "rebuild",
+      "deploy",
+      "only",
+    ]);
+    // A site's deploy rebuilds it already: Render's BUILD_AND_DEPLOY.
+    expect(modes({ ...repoWeb, type: "static_site" })).toEqual([
+      "deploy",
+      "only",
+    ]);
+    expect(modes({ kind: "buildSource" })).toEqual(["rebuild", "only"]);
+    expect(modes({ kind: "envGroup", autoDeploy: true })).toEqual([
+      "rebuild",
+      "deploy",
+      "only",
+    ]);
+  });
+});
+
+describe("groupDeploysOnChange", () => {
+  const service = (
+    id: string,
+    over: Partial<{
+      suspended: boolean;
+      autoDeploy: boolean | null;
+      repo: string | null;
+    }>,
+  ) => ({
+    id,
+    suspended: false,
+    autoDeploy: true,
+    repo: "https://github.com/acme/web",
+    ...over,
+  });
+
+  it("is on when a linked service that is not suspended deploys on a change", () => {
+    expect(
+      groupDeploysOnChange(
+        [service("srv-a", {}), service("srv-b", { autoDeploy: false })],
+        ["srv-a"],
+      ),
+    ).toBe(true);
+    // An image-backed service deploys on a change.
+    expect(
+      groupDeploysOnChange(
+        [service("srv-a", { repo: null, autoDeploy: null })],
+        ["srv-a"],
+      ),
+    ).toBe(true);
+  });
+
+  it("is off when every linked service has Auto-Deploy off or is suspended, or none is linked", () => {
+    const services = [
+      service("srv-off", { autoDeploy: false }),
+      service("srv-parked", { suspended: true }),
+      service("srv-unlinked", {}),
+    ];
+    expect(groupDeploysOnChange(services, ["srv-off", "srv-parked"])).toBe(
+      false,
+    );
+    expect(groupDeploysOnChange(services, [])).toBe(false);
   });
 });
 

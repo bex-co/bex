@@ -678,9 +678,9 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message: "Переменные окружения и секретные файлы сборки поддерживаются только для Git-источников сборки.",
     description: "Fallback body if an image build source visits /environment",
   },
-  "buildSources.envSaveOnlyNote": {
-    message: "Изменения сохраняются без запуска сборки и применяются при следующей сборке.",
-    description: "Top note on Build-time Environment tab",
+  "buildSources.envSaveNote": {
+    message: "«Только сохранить» применяет изменения при следующей сборке. «Сохранить и пересобрать» запускает её сейчас.",
+    description: "Top note on Build-time Environment tab: what its two save choices do (w1/m700)",
   },
   "buildSources.envVarsDescription": {
     message: "Доступны во время сборок этого источника. Изменения вступят в силу при следующей сборке.",

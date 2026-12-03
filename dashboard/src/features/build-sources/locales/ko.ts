@@ -613,9 +613,9 @@ const koBuildSources: Record<string, TranslationEntry> = {
     message: "빌드 시점 환경 변수와 시크릿 파일은 Git 기반 빌드 소스에서만 지원됩니다.",
     description: "Fallback body if an image build source visits /environment",
   },
-  "buildSources.envSaveOnlyNote": {
-    message: "변경 사항은 빌드를 시작하지 않고 저장되며 다음 빌드부터 적용됩니다.",
-    description: "Top note on Build-time Environment tab",
+  "buildSources.envSaveNote": {
+    message: "저장만 하기는 다음 빌드에 변경 사항을 적용합니다. 저장 후 다시 빌드는 지금 빌드를 시작합니다.",
+    description: "Top note on Build-time Environment tab: what its two save choices do (w1/m700)",
   },
   "buildSources.envVarsDescription": {
     message: "이 빌드 소스의 빌드 중에 사용할 수 있습니다. 변경 사항은 다음 빌드에 적용됩니다.",

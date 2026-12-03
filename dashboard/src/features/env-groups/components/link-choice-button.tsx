@@ -49,7 +49,7 @@ export function LinkChoiceButton({
   className,
   onPick,
 }: {
-  verb: DeployChoiceVerb;
+  verb: Exclude<DeployChoiceVerb, "save">;
   target: DeployChoiceTarget;
   groupName: string;
   busy: boolean;

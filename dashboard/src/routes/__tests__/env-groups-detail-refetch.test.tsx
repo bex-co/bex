@@ -179,9 +179,7 @@ describe("EnvGroupDetailPage editor across an EnvGroup poll (w1/m153 t003)", () 
     });
     await user.type(draftValue, "s3cret");
     expect(draftValue).toHaveFocus();
-    expect(
-      screen.getByRole("button", { name: "Save and deploy" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save only" })).toBeEnabled();
     const skeletonsBefore = skeletonCount();
     const groupRequestsBefore = apollo.requests.filter(
       (name) => name === "EnvGroup",
@@ -213,9 +211,7 @@ describe("EnvGroupDetailPage editor across an EnvGroup poll (w1/m153 t003)", () 
       expect(
         screen.getByRole("button", { name: "Add variable" }),
       ).toBeEnabled();
-      expect(
-        screen.getByRole("button", { name: "Save and deploy" }),
-      ).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Save only" })).toBeEnabled();
     };
 
     // In flight: the refetch really went out, and nothing was swapped out.

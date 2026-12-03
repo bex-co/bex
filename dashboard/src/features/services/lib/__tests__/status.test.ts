@@ -43,6 +43,7 @@ function node(overrides: Partial<ServiceNode> = {}): ServiceNode {
     branch: null,
     registryCredentialId: null,
     blueprintId: null,
+    autoDeploy: null,
     ...overrides,
   };
 }

@@ -6486,6 +6486,26 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Guardar, recompilar y desplegar",
     description: "Persist then start one source build and deploy",
   },
+  "services.environmentSave": {
+    message: "Guardar",
+    description:
+      "The one save button of a suspended service's Environment, which saves without deploying (Render's plain Save, w1/m700)",
+  },
+  "services.environmentSaveBuild": {
+    message: "Guardar y recompilar",
+    description:
+      "Build source Environment save choice: persist, then start one build of the build source (Render's Save and rebuild, w1/m700)",
+  },
+  "services.environmentSaveRebuildApply": {
+    message: "Guardar, recompilar y aplicar en la próxima ejecución",
+    description:
+      "Cron job Environment save choice: persist, rebuild from source, and use the new values from the next run (w1/m700)",
+  },
+  "services.environmentSaveApply": {
+    message: "Guardar y aplicar en la próxima ejecución",
+    description:
+      "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
+  },
   "services.environmentSaveOnlySuccess": {
     message:
       "Entorno guardado sin desplegar. Usa un despliegue estándar para aplicar los cambios pendientes.",

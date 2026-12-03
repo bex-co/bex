@@ -99,6 +99,11 @@ type Service struct {
 	// returns that deploy's Render JSON (nil when unknown). Nil makes that save
 	// mode unavailable while save_only/deploy still work.
 	RebuildService func(ctx context.Context, serviceID string) (json.RawMessage, error)
+	// BuildBuildSource starts one build of a build source, as its own Trigger
+	// build does (deploys.Service.TriggerBuild), for its Environment's "Save
+	// and rebuild" (w1/m700), and returns the build's id. Nil makes that save
+	// mode unavailable on a build source while Save only still works.
+	BuildBuildSource func(ctx context.Context, buildSourceID string) (string, error)
 	// Protection is apps' protected-environment predicate (w8/193); nil means no
 	// environments (DB-less), so no service is protected.
 	Protection ProtectionReader

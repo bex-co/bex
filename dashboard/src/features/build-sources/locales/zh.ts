@@ -607,9 +607,9 @@ const zhBuildSources: Record<string, TranslationEntry> = {
     message: "只有基于 Git 的构建源会在构建时使用环境变量和机密文件。",
     description: "Fallback body if an image build source visits /environment",
   },
-  "buildSources.envSaveOnlyNote": {
-    message: "更改会直接保存而不会触发构建，并在下次构建时生效。",
-    description: "Top note on Build-time Environment tab",
+  "buildSources.envSaveNote": {
+    message: "“仅保存”会在下次构建时应用更改，“保存并重新构建”会立即开始构建。",
+    description: "Top note on Build-time Environment tab: what its two save choices do (w1/m700)",
   },
   "buildSources.envVarsDescription": {
     message: "在此构建源执行构建时可用，更改将在下次构建时生效。",

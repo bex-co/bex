@@ -3,14 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/features/services/components/service-environment-editor", () => ({
   ServiceEnvironmentEditor: ({
-    suspended,
+    service,
     externalUrlScope,
   }: {
-    suspended?: boolean;
+    service?: { suspended?: boolean } | null;
     externalUrlScope?: { ownerId: string; region: string };
   }) => (
     <div>
-      environment editor{suspended ? " (suspended)" : ""}
+      environment editor{service?.suspended ? " (suspended)" : ""}
       {externalUrlScope ? (
         <output aria-label="External URL scope">
           {JSON.stringify(externalUrlScope)}

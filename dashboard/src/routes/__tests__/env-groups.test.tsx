@@ -425,7 +425,12 @@ describe("EnvGroupDetailPage", () => {
     );
     expect(screen.getByDisplayValue("NEW_SECRET")).toBeInTheDocument();
     expect(savePatch).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await user.click(
+      screen.getByRole("button", { name: "Environment save options" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Save and deploy" }),
+    );
 
     expect(savePatch).toHaveBeenCalledTimes(1);
     expect(savePatch).toHaveBeenCalledWith(

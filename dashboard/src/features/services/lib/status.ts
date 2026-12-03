@@ -16,8 +16,16 @@ import type {
 // App is parked, "not_suspended" means it's live (backend/internal/api/render.go).
 export const SUSPENDED = "suspended";
 
-/** A single service item as it comes off the `services` query (fields nullable). */
-type ServiceNode = NonNullable<NonNullable<ServicesQuery["services"]>[number]>;
+/**
+ * A single service item as it comes off the `services` query (fields
+ * nullable). `autoDeploy` is the list's alone (w1/m700): the database admin
+ * apps' service read, which mirrors the rest of the list's fields, leaves it
+ * out.
+ */
+type ServiceNode = Omit<
+  NonNullable<NonNullable<ServicesQuery["services"]>[number]>,
+  "autoDeploy"
+> & { autoDeploy?: boolean | null };
 /** The single-service node from the detail `server` query — carries schedule/runs. */
 type ServerNode = NonNullable<ServerQuery["server"]>;
 
@@ -322,7 +330,7 @@ export function toServiceViews(
   nodes: ServicesQuery["services"] | undefined,
 ): ServiceView[] {
   return (nodes ?? [])
-    .filter((s): s is ServiceNode => s != null)
+    .filter((s) => s != null)
     .map(toServiceView);
 }
 

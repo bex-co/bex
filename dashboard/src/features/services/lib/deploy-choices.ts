@@ -12,12 +12,13 @@ import type { ServiceView } from "@/features/services/types";
  * Environment page's Link control and Unlink dialog (w4/m740), read from its
  * dashboard bundle (`xt`, `At`, `St`, `Dt` in `VariablesActionButtons`,
  * docs/render-artifacts/env-groups-live-parity.md § Link, unlink and delete).
- * Render builds its save button's choices with the same function, so the save
- * button can reuse this one rather than a second builder (w1/m700).
+ * Render builds its save button's choices with the same function, so the
+ * Environment editor's save button reads them from here too (w1/m700,
+ * docs/render-artifacts/service-environment-page.md § Save choices).
  */
 
-/** The verb a choice's label starts with ("Link only", "Unlink only"). */
-export type DeployChoiceVerb = "link" | "unlink";
+/** The verb a choice's label starts with ("Link only", "Save only"). */
+export type DeployChoiceVerb = "link" | "unlink" | "save";
 
 /** What a choice's label says it does after the verb. */
 type DeployChoiceSlot =
@@ -73,6 +74,14 @@ const LABELS: Record<
     apply: "services.unlinkChoiceApply",
     only: "services.unlinkChoiceOnly",
   },
+  save: {
+    rebuildDeploy: "services.environmentSaveRebuild",
+    deploy: "services.environmentSaveDeploy",
+    rebuild: "services.environmentSaveBuild",
+    rebuildApply: "services.environmentSaveRebuildApply",
+    apply: "services.environmentSaveApply",
+    only: "services.environmentSaveOnly",
+  },
 };
 
 const TRIGGERS: Record<DeployChoiceSlot, DeployChoice["triggers"]> = {
@@ -84,6 +93,14 @@ const TRIGGERS: Record<DeployChoiceSlot, DeployChoice["triggers"]> = {
   only: null,
 };
 
+function makeChoice(
+  verb: DeployChoiceVerb,
+  id: DeployMode,
+  slot: DeployChoiceSlot,
+): DeployChoice {
+  return { id, labelKey: LABELS[verb][slot], triggers: TRIGGERS[slot] };
+}
+
 /**
  * Render's choices for target, in Render's order. A suspended service gets
  * none: Render shows one plain button, which sends NO_DEPLOY.
@@ -92,11 +109,8 @@ export function deployChoices(
   target: DeployChoiceTarget,
   verb: DeployChoiceVerb,
 ): DeployChoice[] {
-  const choice = (id: DeployMode, slot: DeployChoiceSlot): DeployChoice => ({
-    id,
-    labelKey: LABELS[verb][slot],
-    triggers: TRIGGERS[slot],
-  });
+  const choice = (id: DeployMode, slot: DeployChoiceSlot) =>
+    makeChoice(verb, id, slot);
   const only = choice(DeployMode.NoDeploy, "only");
   if (target.kind === "buildSource") {
     return [choice(DeployMode.BuildAndDeploy, "rebuild"), only];
@@ -138,8 +152,86 @@ export function defaultDeployChoice(
   choices: DeployChoice[],
 ): DeployMode {
   if (target.kind === "buildSource") return DeployMode.NoDeploy;
-  const autoDeployOn = target.autoDeploy === true || !target.repo;
-  return (autoDeployOn && choices[0]?.id) || DeployMode.NoDeploy;
+  return (deploysOnChange(target) && choices[0]?.id) || DeployMode.NoDeploy;
+}
+
+/**
+ * Whether a change to the service deploys it unless its owner picks otherwise
+ * (Render's `autoDeploy`): Auto-Deploy on, or an image-backed service, whose
+ * off is a default for want of a branch, never its owner's choice.
+ */
+export function deploysOnChange(
+  service: Partial<Pick<ServiceView, "autoDeploy" | "repo">>,
+): boolean {
+  return service.autoDeploy === true || !service.repo;
+}
+
+/**
+ * What the Environment editor saves: a service or build source, or an
+ * environment group, which Render offers all three of a service's choices
+ * (`EditableEnvGroup`, no service passed to `xt`). `autoDeploy` is Render's
+ * `autoDeployEnabled`: some linked service that is not suspended deploys on a
+ * change.
+ */
+export type SaveChoiceTarget =
+  DeployChoiceTarget | { kind: "envGroup"; autoDeploy: boolean };
+
+/**
+ * An environment group's `autoDeploy` (Render's `kt`): some service it is
+ * linked to, not suspended, deploys on a change.
+ */
+export function groupDeploysOnChange(
+  services: readonly Pick<
+    ServiceView,
+    "id" | "suspended" | "autoDeploy" | "repo"
+  >[],
+  linkedIds: readonly string[],
+): boolean {
+  return services.some(
+    (service) =>
+      linkedIds.includes(service.id) &&
+      !service.suspended &&
+      deploysOnChange(service),
+  );
+}
+
+/** Render's save choices for target, in Render's order (w1/m700). */
+export function saveChoices(target: SaveChoiceTarget): DeployChoice[] {
+  if (target.kind !== "envGroup") return deployChoices(target, "save");
+  // bex-api rebuilds or rolls each linked service as its own kind allows.
+  return [
+    makeChoice("save", DeployMode.BuildAndDeploy, "rebuildDeploy"),
+    makeChoice("save", DeployMode.DeployOnly, "deploy"),
+    makeChoice("save", DeployMode.NoDeploy, "only"),
+  ];
+}
+
+/** The main button's choice (Render's `St`) for target. */
+export function defaultSaveChoice(
+  target: SaveChoiceTarget,
+  choices: DeployChoice[],
+): DeployMode {
+  if (target.kind !== "envGroup") return defaultDeployChoice(target, choices);
+  return (target.autoDeploy && choices[0]?.id) || DeployMode.NoDeploy;
+}
+
+/** The environment save mode bex-api runs for a choice. */
+export type EnvironmentSaveChoice = "only" | "deploy" | "rebuild";
+
+/**
+ * The save mode a choice sends. A static site's "Save and deploy" is Render's
+ * BUILD_AND_DEPLOY, which bex-api's deploy mode already is for a site (its
+ * deploy rebuilds it); every other BUILD_AND_DEPLOY rebuilds.
+ */
+export function saveModeOf(
+  target: SaveChoiceTarget,
+  mode: DeployMode,
+): EnvironmentSaveChoice {
+  if (mode === DeployMode.NoDeploy) return "only";
+  if (mode === DeployMode.DeployOnly) return "deploy";
+  return target.kind === "service" && isStaticSiteType(target.type ?? "")
+    ? "deploy"
+    : "rebuild";
 }
 
 /** What a change answered it started: GraphQL's EnvGroupLinkResult. */

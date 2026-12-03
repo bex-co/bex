@@ -51,7 +51,7 @@ export function ServiceEnvPage({ serviceId }: { serviceId: string }) {
       <ServiceEnvironmentEditor
         serviceId={serviceId}
         serviceName={service?.name}
-        suspended={service?.suspended ?? false}
+        service={service}
         dockerBuild={!!service && isDockerBuild(service)}
         secretFilesAccess={service ? secretFilesAccess(service) : undefined}
         externalUrlScope={externalUrlScope}

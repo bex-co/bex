@@ -658,9 +658,9 @@ const esBuildSources: Record<string, TranslationEntry> = {
     message: "Solo las fuentes de compilación basadas en Git ejecutan compilaciones con variables de entorno y archivos secretos.",
     description: "Fallback body if an image build source visits /environment",
   },
-  "buildSources.envSaveOnlyNote": {
-    message: "Los cambios se guardan sin iniciar una compilación y se aplican en la siguiente.",
-    description: "Top note on Build-time Environment tab",
+  "buildSources.envSaveNote": {
+    message: "Solo guardar aplica los cambios en la próxima compilación. Guardar y recompilar la inicia ahora.",
+    description: "Top note on Build-time Environment tab: what its two save choices do (w1/m700)",
   },
   "buildSources.envVarsDescription": {
     message: "Disponibles durante las compilaciones de esta fuente. Los cambios surten efecto en la próxima compilación.",

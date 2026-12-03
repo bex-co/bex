@@ -105,10 +105,17 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 	if patch.SaveMode != SaveModeOnly && patch.SaveMode != SaveModeDeploy && !rebuild {
 		return EnvironmentPatchResult{}, fmt.Errorf("%w: saveMode must be %q, %q or %q", core.ErrBadRequest, SaveModeOnly, SaveModeDeploy, SaveModeRebuild)
 	}
-	// A build source saves its environment without building (Render, ADR097):
-	// a deploying save would build the carrier and fan its build out.
-	if core.IsBuildSource(a) && patch.SaveMode != SaveModeOnly {
-		return EnvironmentPatchResult{}, fmt.Errorf("%w: a build source saves its environment without building; use saveMode %q and trigger a build", core.ErrBadRequest, SaveModeOnly)
+	// A build source has nothing to deploy. Render's dashboard offers its
+	// Environment "Save and rebuild" and "Save only" (VariablesActionButtons
+	// `xt` for an ArtifactSource, w1/m700): a rebuild save stages like Save
+	// only and then starts one build of the build source, which reaches its
+	// linked services as any of its builds does (ADR097).
+	buildSource := core.IsBuildSource(a)
+	if buildSource && patch.SaveMode == SaveModeDeploy {
+		return EnvironmentPatchResult{}, fmt.Errorf("%w: a build source has nothing to deploy; use saveMode %q, or %q to save and start one build", core.ErrBadRequest, SaveModeOnly, SaveModeRebuild)
+	}
+	if buildSource && rebuild && a.Spec.Repo == "" {
+		return EnvironmentPatchResult{}, fmt.Errorf("%w: only a git build source can be built; this build source is image-backed, so save it with saveMode %q", core.ErrBadRequest, SaveModeOnly)
 	}
 	// A suspended service cannot deploy (Trigger and Rollback refuse it), so a
 	// deploying save stages like Save only and says why instead of claiming a
@@ -119,7 +126,7 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 		patch.SaveMode, rebuild = SaveModeOnly, false
 	}
 	if rebuild {
-		if s.RebuildService == nil {
+		if (buildSource && s.BuildBuildSource == nil) || (!buildSource && s.RebuildService == nil) {
 			return EnvironmentPatchResult{}, core.ErrDeploysUnavailable
 		}
 		// The save itself stages like save_only; the rebuild that follows is
@@ -142,7 +149,12 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 	}
 	// By id: service is now the name label, which a rename can hand to
 	// another App.
-	deploy, err := s.RebuildService(callerCtx, core.AppPublicID(a))
+	var deploy json.RawMessage
+	if buildSource {
+		err = s.buildAfterSave(callerCtx, core.AppPublicID(a))
+	} else {
+		deploy, err = s.RebuildService(callerCtx, core.AppPublicID(a))
+	}
 	if err != nil {
 		// Redacted like any API error (core.IsPublicError): a public refusal
 		// keeps its message; an internal failure is logged and left blank for
@@ -159,6 +171,19 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 	}
 	result.RolledOut, result.Deploy = true, deploy
 	return result, nil
+}
+
+// buildAfterSave starts the one build a build source's rebuild save asks
+// for, authorized as any build is: the build verb checks the caller may run
+// it (can_operate), and an API key needs the build permission its own
+// Trigger build route needs, beside the env-write one that let it save. A
+// refusal leaves the save standing, as a service's refused rebuild does.
+func (s *Service) buildAfterSave(ctx context.Context, id string) error {
+	if err := s.RequireKeyGrant(ctx, core.KeyBuildSourcesBuild); err != nil {
+		return err
+	}
+	_, err := s.BuildBuildSource(ctx, id)
+	return err
 }
 
 // suspendedSaveMessage answers a deploying environment save on a suspended

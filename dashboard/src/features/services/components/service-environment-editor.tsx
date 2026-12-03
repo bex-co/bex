@@ -140,8 +140,17 @@ import {
   type ExternalUrlScope,
 } from "@/features/services/lib/external-url";
 import { ExternalUrlWarning } from "./external-url-warning";
+import {
+  defaultSaveChoice,
+  saveChoices,
+  saveModeOf,
+  type EnvironmentSaveChoice,
+  type SaveChoiceTarget,
+} from "@/features/services/lib/deploy-choices";
+import type { ServiceView } from "@/features/services/types";
+import { DeployMode } from "@/graphql/schema-types";
 
-type SaveChoice = "only" | "deploy" | "rebuild";
+type SaveChoice = EnvironmentSaveChoice;
 
 // Spelled out rather than assembled from the kind, so every key is greppable
 // and a new RefusalKind fails to compile instead of rendering its own key.
@@ -176,7 +185,7 @@ const FILES_ERROR_COPY: Record<RefusalKind, { title: string; body: string }> = {
 export function ServiceEnvironmentEditor({
   serviceId,
   serviceName,
-  suspended = false,
+  service,
   dockerBuild = false,
   secretFilesAccess = "default",
   externalUrlScope,
@@ -184,8 +193,16 @@ export function ServiceEnvironmentEditor({
   serviceId: string;
   /** Download .env saves `<name>.env` (w4/771); until it loads, the id. */
   serviceName?: string;
-  /** From the page's cached service read, so no second deploy-actions query. */
-  suspended?: boolean;
+  /**
+   * The service as the page's cached read has it, so no second query: its
+   * kind, source, Auto-Deploy and suspension pick the save choices and the
+   * main one, as Render's do (w1/m700). Until it loads the editor offers one
+   * plain Save, which deploys nothing.
+   */
+  service?: Pick<
+    ServiceView,
+    "type" | "repo" | "imagePath" | "buildSourceId" | "autoDeploy" | "suspended"
+  > | null;
   /**
    * The service builds from a Dockerfile (isDockerBuild). A Docker build also
    * gets each secret file in the root of its build context, as on Render,
@@ -239,11 +256,8 @@ export function ServiceEnvironmentEditor({
             }
           : {}),
       }}
-      // A suspended service deploys nothing: the deploying save modes wait for
-      // Resume, as Manual Deploy does (w4/m234).
-      deployBlockedReason={
-        suspended ? t("capabilities.blockedSuspended") : undefined
-      }
+      // A suspended service gets no choices, so one plain Save (w1/m700).
+      saveTarget={service ? { kind: "service", ...service } : undefined}
       envKeys={env.keys}
       secretFileNames={files.names}
       loading={
@@ -313,8 +327,6 @@ export interface EnvironmentEditorCopy {
   secretFilesEmptyBody?: string;
   /** The secret-file dialog's sentence on where the file is available. */
   secretFileDialogDescription?: string;
-  /** Override the single save button label when `saveOnly` is true. */
-  saveOnlyLabel?: string;
 }
 
 export interface EnvironmentEditorProps {
@@ -363,17 +375,12 @@ export interface EnvironmentEditorProps {
    */
   headingLevel?: "h2" | "h3";
   /**
-   * When true (Build Sources build-time environment, w2/m614), the editor
-   * renders a single "Save changes" action with no deploy/rebuild menu: edits
-   * are saved without triggering a build and apply on the next build.
+   * What is saved, which picks Render's save choices, their order and the
+   * main button's (w1/m700): a service by its kind and source, a build source
+   * ("Save and rebuild", "Save only"), or an environment group. A suspended
+   * service, or none, has no choices: one plain Save, which saves only.
    */
-  saveOnly?: boolean;
-  /**
-   * Why the deploying save modes cannot run now — a suspended service
-   * (w4/m234). Save only becomes the primary action, and the two deploying
-   * items stay disabled with this reason.
-   */
-  deployBlockedReason?: string;
+  saveTarget?: SaveChoiceTarget;
   /**
    * Why the caller may not change the values now although their role may: an
    * environment group in a protected environment, whose values only an Admin
@@ -428,8 +435,7 @@ export function EnvironmentEditor({
   generateOnServer = false,
   copy,
   headingLevel = "h2",
-  saveOnly = false,
-  deployBlockedReason,
+  saveTarget,
   writeBlockedReason,
   revealBlockedReason,
   refusalBody,
@@ -472,12 +478,10 @@ export function EnvironmentEditor({
     ? t(createReasonKey)
     : writeBlockedReason;
   // A rebuild forces a source build, which the operator refuses while the
-  // workspace's pipeline minutes are spent (w3/108): the item is disabled
+  // workspace's pipeline minutes are spent (w3/108): the choice is disabled
   // with Render's notice ahead of any other reason, as Manual Build, Manual
   // Deploy and Trigger Build are. Save and deploy reruns the served build
-  // without a source build, so it stays available, as does Save only. The
-  // gate is wholesale, like Render's menu rule and Manual Deploy's: an
-  // image-backed rebuild would not build, but it is still held.
+  // without a source build, so it stays available, as does Save only.
   const minutesSpent = usePipelineMinutesExceeded();
   // A new group is the workspace's, so only the role decides, not a block on
   // writing this resource's values.
@@ -525,6 +529,25 @@ export function EnvironmentEditor({
     SaveChoice,
     "only"
   > | null>(null);
+  // Render's save choices for what is saved, and the one the main button
+  // runs: the default until the owner picks another from the menu, which runs
+  // it at once and stays on the button, as Render's does (w1/m700).
+  const choices = saveTarget ? saveChoices(saveTarget) : [];
+  const [picked, setPicked] = useState<DeployMode | null>(null);
+  const defaultChoice = saveTarget
+    ? defaultSaveChoice(saveTarget, choices)
+    : DeployMode.NoDeploy;
+  const mainChoice =
+    choices.find((choice) => choice.id === picked) ??
+    choices.find((choice) => choice.id === defaultChoice);
+  const modeOf = (id: DeployMode): SaveChoice =>
+    saveTarget ? saveModeOf(saveTarget, id) : "only";
+  // Render's notice on a choice that would build while the minutes are spent.
+  const minutesReason = (id: DeployMode) =>
+    minutesSpent && modeOf(id) === "rebuild" ? (
+      <PipelineMinutesReason />
+    ) : undefined;
+  const mainBlocked = mainChoice ? minutesReason(mainChoice.id) : undefined;
   const [exporting, setExporting] = useState(false);
 
   const validation = useMemo(
@@ -1305,42 +1328,29 @@ export function EnvironmentEditor({
               >
                 {t("services.envCancel")}
               </Button>
-              {saveOnly ? (
-                <PermissionTooltip reason={createReason}>
-                  <Button
-                    className="flex-1 @2xl/page:flex-none"
-                    disabled={saveDisabled}
-                    onClick={() => void commit("only")}
-                  >
-                    {busy ? <Loader2 className="animate-spin" /> : <Check />}
-                    {copy?.saveOnlyLabel ?? t("services.environmentSaveOnly")}
-                  </Button>
-                </PermissionTooltip>
-              ) : (
+              {mainChoice ? (
                 <DropdownMenu>
-                  <PermissionTooltip reason={createReason}>
-                    <div className="flex flex-1 @2xl/page:flex-none">
+                  <PermissionTooltip reason={createReason ?? mainBlocked}>
+                    <div className="flex min-w-0 flex-1 @2xl/page:flex-none">
+                      {/* A choice's words wrap on a phone rather than
+                          widen the bar or lose their end (w1/m700). */}
                       <Button
-                        className="flex-1 rounded-r-none @2xl/page:flex-none"
-                        disabled={saveDisabled}
-                        onClick={() =>
-                          void commit(deployBlockedReason ? "only" : "deploy")
-                        }
+                        className="h-auto min-h-9 min-w-0 flex-1 rounded-r-none py-1.5 whitespace-normal @2xl/page:flex-none"
+                        disabled={saveDisabled || mainBlocked != null}
+                        onClick={() => void commit(modeOf(mainChoice.id))}
                       >
                         {busy ? (
                           <Loader2 className="animate-spin" />
                         ) : (
                           <Check />
                         )}
-                        {t(
-                          deployBlockedReason
-                            ? "services.environmentSaveOnly"
-                            : "services.environmentSaveDeploy",
-                        )}
+                        <span className="text-left leading-snug">
+                          {t(mainChoice.labelKey)}
+                        </span>
                       </Button>
                       <DropdownMenuTrigger asChild>
                         <Button
-                          className="rounded-l-none border-l border-primary-foreground/30 px-2"
+                          className="h-auto rounded-l-none border-l border-primary-foreground/30 px-2"
                           disabled={saveDisabled}
                           aria-label={t("services.environmentSaveOptions")}
                         >
@@ -1349,36 +1359,38 @@ export function EnvironmentEditor({
                       </DropdownMenuTrigger>
                     </div>
                   </PermissionTooltip>
-                  <DropdownMenuContent align="end">
-                    <PermissionMenuItem
-                      disabled={saveDisabled}
-                      permissionReason={
-                        minutesSpent ? (
-                          <PipelineMinutesReason />
-                        ) : (
-                          deployBlockedReason
-                        )
-                      }
-                      onSelect={() => void commit("rebuild")}
-                    >
-                      {t("services.environmentSaveRebuild")}
-                    </PermissionMenuItem>
-                    <PermissionMenuItem
-                      disabled={saveDisabled}
-                      permissionReason={deployBlockedReason}
-                      onSelect={() => void commit("deploy")}
-                    >
-                      {t("services.environmentSaveDeploy")}
-                    </PermissionMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      disabled={saveDisabled}
-                      onSelect={() => void commit("only")}
-                    >
-                      {t("services.environmentSaveOnly")}
-                    </DropdownMenuItem>
+                  <DropdownMenuContent
+                    align="end"
+                    className="max-w-[calc(100vw-2rem)]"
+                  >
+                    {choices.map((choice) => (
+                      <PermissionMenuItem
+                        key={choice.id}
+                        disabled={saveDisabled}
+                        permissionReason={minutesReason(choice.id)}
+                        onSelect={() => {
+                          setPicked(choice.id);
+                          void commit(modeOf(choice.id));
+                        }}
+                      >
+                        {t(choice.labelKey)}
+                      </PermissionMenuItem>
+                    ))}
                   </DropdownMenuContent>
                 </DropdownMenu>
+              ) : (
+                // No choices (a suspended service): one plain Save, which
+                // saves only, as Render's (w1/m700).
+                <PermissionTooltip reason={createReason}>
+                  <Button
+                    className="flex-1 @2xl/page:flex-none"
+                    disabled={saveDisabled}
+                    onClick={() => void commit("only")}
+                  >
+                    {busy ? <Loader2 className="animate-spin" /> : <Check />}
+                    {t("services.environmentSave")}
+                  </Button>
+                </PermissionTooltip>
               )}
             </div>
           </CardContent>

@@ -21,7 +21,7 @@ The default state is read-only. Values are masked and can be revealed one at a t
 - Its adjacent menu offers `Generated secret`, `Import from .env`, and the newer `Datastore URL` picker.
 - `Generated secret` adds a visible, client-generated value under the default key `NEW_SECRET`, so it can be copied before save.
 - `Import from .env` opens a modal with a paste textarea, file chooser, `Command+Enter` shortcut, validation, `Add variables`, and `Cancel`.
-- One footer commits or discards the whole draft. The split save action offers `Save, rebuild, and deploy`, `Save and deploy`, and `Save only`; `Cancel` discards every staged change.
+- One footer commits or discards the whole draft. The split save action offers `Save, rebuild, and deploy`, `Save and deploy`, and `Save only` on a web service built from its repository, and other choices on other kinds ([§ Save choices](#save-choices-read-2026-12-03-w1m700)); `Cancel` discards every staged change.
 
 This is materially different from independent row mutations: users can review a coherent change set, back out safely, and choose its rollout cost.
 
@@ -212,6 +212,39 @@ The namespace is the workspace's. A replica's name is replaced by a digest when 
   - The datastore must be in the service's workspace: Render's text check accepts any Render host in the region, whose internal URL another workspace's service cannot reach.
 - **Environment isolation** is not checked, as Render does not check it, so across an isolated environment's boundary ([ADR043](../ADR043-tenant-namespace-isolation.md) D10) the warning offers a URL the service cannot reach. Skipping it there is [w1/206](../../.pm/w1/206.md), a divergence for the user to sign off.
 - Code: `dashboard/src/features/services/lib/external-url.ts` (the match and rewrite), `hooks/use-external-url-fix.ts` (the lookup), `components/external-url-warning.tsx`, and the editor's `EnvDraftItem`. Tests: `lib/__tests__/external-url.test.ts`, `components/__tests__/external-url-warning.test.tsx`, `routes/__tests__/services.$serviceId.env.test.tsx`, and in Go `postgres/external_url_hosts_test.go` and `keyvalue/external_url_host_test.go`.
+
+## Save choices (read 2026-12-03, w1/m700)
+
+Read from Render's public dashboard bundle as served on 2026-12-03 (entry `index-cUtRrPdm.js`, 453 chunks), chunk `VariablesActionButtons`: `xt` builds the choices, `St` picks the main one, `Mt` draws the split button, `Ot` and `kt` say whether a resource may deploy on save, and `Dt` maps a choice to the `deployMode` the save sends. The environment group's editor is in chunk `EditableEnvGroup`, and the save mutations (`updateServiceEnvVars`, `updateArtifactSourceEnvVars`) in the entry chunk. Neither chunk imports a flag chunk, so no flag gates the choices. A build source's page is behind the frontend flag `artifact_reuse`, the staged rollout of Build Sources that Render announced on 2026-11-10 ([dashboard-operations.md § Frontend flags](dashboard-operations.md#frontend-flags)); bex shows Build Sources to every workspace. render.com/docs lists only the three choices of a web service. [w1/m700](../../.pm/w1/m700/README.md) filed the rules on 2026-11-26; this read found them unchanged.
+
+### Render's rule
+
+| What is saved | Choices, in order (`xt`) | `deployMode` (`Dt`) |
+| --- | --- | --- |
+| A web service, private service or background worker built from its repository | `Save, rebuild, and deploy`, `Save and deploy`, `Save only` | `BUILD_AND_DEPLOY`, `DEPLOY_ONLY`, `NO_DEPLOY` |
+| The same, image-backed (`env.id === "image"`) or built from a build source (`artifactSourceID != null`) | `Save and deploy`, `Save only` | `DEPLOY_ONLY`, `NO_DEPLOY` |
+| A static site (`env.id === "static"`, checked first) | `Save and deploy`, `Save only` | `BUILD_AND_DEPLOY`, `NO_DEPLOY` |
+| A cron job built from its repository | `Save, rebuild, and apply on next run`, `Save and apply on next run`, `Save only` | `BUILD_AND_DEPLOY`, `DEPLOY_ONLY`, `NO_DEPLOY` |
+| A cron job, image-backed or built from a build source | `Save and apply on next run`, `Save only` | `DEPLOY_ONLY`, `NO_DEPLOY` |
+| A build source (`__typename === "ArtifactSource"`) | `Save and rebuild`, `Save only` | `BUILD_AND_DEPLOY`, `NO_DEPLOY` |
+| An environment group (no service passed) | `Save, rebuild, and deploy`, `Save and deploy`, `Save only` | as a web service |
+| A suspended service (`state === "Suspended"`, `Ot`) | none: one plain `Save` | `NO_DEPLOY` |
+
+A workflow's `Save, rebuild, and register` is left out: `.pm/DO_NOT_DO.md` rules workflows out.
+
+- **The main button (`St`).** The first choice when `autoDeploy` is true, else `no-deploy` (`Save only`). The service page passes `autoDeploy: service.autoDeploy === true`. The build source's `artifactSource` query selects no `autoDeploy`, so its main button is `Save only`. An environment group passes `autoDeployEnabled` (`kt`): some linked service whose state is not `Suspended` has `autoDeploy === true`.
+- **Picking.** The face runs the selected choice. A menu item selects it and submits the form at once (`CHOOSE_DEPLOY_PREFERENCE` sets the preference, then calls the submit handler), so it runs and stays on the face for the rest of the page's life.
+- **After a save.** The toast reads `Updated environment variables for this <kind>.`, then `Triggering a deploy.` or `Triggering a build.` when the label says deploy or rebuild (`bt`), and the page opens the deploy or build the save started (`JO`): a service its deploy, a cron job only its rebuild, a build source its build. A save whose deploy was refused warns `We weren't able to trigger a <deploy|build>. <reason>` and keeps the save.
+
+### What bex does (w1/m700)
+
+- **The choices.** The Environment editor reads them from `deployChoices` (`dashboard/src/features/services/lib/deploy-choices.ts`), the same builder as the Link control (w4/m740), with Render's `Save` wording, plus an environment group's three. Buildable is `repo` set and no `buildSourceId`, bex-api's own test. A choice runs bex-api's save mode: `NO_DEPLOY` is `save_only`, `DEPLOY_ONLY` is `deploy`, and `BUILD_AND_DEPLOY` is `rebuild`, except on a static site, whose `deploy` already rebuilds it (`ServedArtifact`). A cron job's two deploying choices use the same modes as a web service's: its new values apply from its next run either way.
+- **The main button.** As Render's: the first choice with Auto-Deploy on and `Save only` with it off. bex reads an image-backed service's Auto-Deploy as on, since its `false` is a default for want of a branch, as the Link control does (w4/m740). An environment group's main button is its first choice when a linked service that is not suspended deploys on a change (the services list now selects `autoDeploy`), else `Save only`. A build source's is `Save only`. A choice picked from the menu runs at once and stays on the main button while the page is open.
+- **A suspended service** gets one plain `Save`, which saves only. It replaces w4/m234's `Save only` main button with two disabled deploying items. Until the service's own read is in, the editor offers the same plain `Save`, which deploys nothing.
+- **A build source's `Save and rebuild`.** bex-api accepts `rebuild` for a build source on REST (the new `PATCH /v1/build-sources/{id}/environment`), GraphQL `patchServiceEnvironment` and MCP `patch_service_environment` (with its `bds-` id). It saves as `save_only` and then starts one build through the build source's own Trigger build verb (`deploys.Service.TriggerBuild`), so the build is authorized, billed and audited as any build is, and reaches the linked services as any build does (ADR097). An API key also needs the Build sources `read_write` permission its Trigger build route needs. A refused build keeps the save and answers `rolledOut: false` with `rolloutError`, and the editor's retry sends an empty `rebuild` patch, which starts one build and writes nothing. `deploy` is refused (`a build source has nothing to deploy`), and so is `rebuild` on an image-backed build source, before anything is written. Render's MCP tool `update_environment_variables`, which deploys a service, refuses a build source's id. The tab's note reads "Save only applies changes on the next build. Save and rebuild starts one now."
+- **Pipeline minutes.** A choice that rebuilds is disabled with Render's notice while the workspace's pipeline minutes are spent (w3/108), on the menu and on the main button. `Save and deploy` and `Save only` stay available.
+- **Not matched yet.** After a save, bex toasts its own words and opens nothing; Render's toast and its opening of the started deploy or build are [w4/793](../../.pm/w4/793.md) and [w1/208](../../.pm/w1/208.md). Render's menu draws an icon beside each choice (`Mt`'s `showIcons`), and bex's save and Link menus show the words alone ([w1/209](../../.pm/w1/209.md)). The Link Environment Group control already builds its choices and default from the same `xt` and `St` (w4/m740), so it matches the save button.
+- Code: `deploy-choices.ts` (`saveChoices`, `defaultSaveChoice`, `saveModeOf`, `groupDeploysOnChange`), the editor's save bar in `service-environment-editor.tsx`, `build-source-environment-tab.tsx`, and `lego/backend/internal/secrets/batch.go` (`PatchEnvironment`, `buildAfterSave`). Tests: `lib/__tests__/deploy-choices.test.ts`, `components/__tests__/service-environment-editor.test.tsx` § Render's save choices, `env-group-editors.test.tsx` § save choices, `build-source-tabs.test.tsx`, and in Go `secrets/build_source_rebuild_test.go` and `api/build_source_rebuild_save_test.go`.
 
 ## Explicit exclusion
 

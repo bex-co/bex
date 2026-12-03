@@ -18,6 +18,7 @@ package secrets
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -146,6 +147,7 @@ func TestBuildSourceEnvWritesOverGraphQLNeverBuild(t *testing.T) {
 	carrier := managedApp(id)
 	carrier.Labels[store.LabelAppID] = id
 	carrier.Spec.Type = appv1alpha1.TypeBuildSource
+	carrier.Spec.Repo = "https://github.com/acme/mono"
 	carrier.Spec.EnvFromSecret = id + "-env"
 	carrier.Spec.RestartedAt = running
 	carrier.Status = appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseRunning, ActiveRevision: "rev-1"}
@@ -174,10 +176,27 @@ func TestBuildSourceEnvWritesOverGraphQLNeverBuild(t *testing.T) {
 		t.Fatalf("an env write rolled the build source (restartedAt %q)", got)
 	}
 	res := do(`mutation { patchServiceEnvironment(serviceId:"` + id + `", saveMode:"deploy", envVars:[{key:"A", value:"1"}]) { rolledOut } }`)
-	if !res.HasErrors() || !strings.Contains(res.Errors[0].Message, "without building") {
+	if !res.HasErrors() || !strings.Contains(res.Errors[0].Message, "nothing to deploy") {
 		t.Fatalf("deploying save on a build source = %+v, want refused", res.Errors)
 	}
 	if got := getApp(t, svc.Client, id).Spec.RestartedAt; got != running {
 		t.Fatalf("a refused save rolled the build source (restartedAt %q)", got)
+	}
+	// "Save and rebuild" (w1/m700): saved without rolling the carrier, then
+	// one build of it.
+	var built []string
+	svc.BuildBuildSource = func(_ context.Context, buildSourceID string) (string, error) {
+		built = append(built, buildSourceID)
+		return "bld-1", nil
+	}
+	res = do(`mutation { patchServiceEnvironment(serviceId:"` + id + `", saveMode:"rebuild", envVars:[{key:"A", value:"1"}]) { rolledOut } }`)
+	if res.HasErrors() || res.Data.(map[string]any)["patchServiceEnvironment"].(map[string]any)["rolledOut"] != true {
+		t.Fatalf("rebuild save on a build source = %+v %+v, want saved and built", res.Data, res.Errors)
+	}
+	if fmt.Sprint(built) != "["+id+"]" || secretStore.m[envPath(id)]["A"] != "1" {
+		t.Fatalf("built %v, env %v; want the save and one build", built, secretStore.m[envPath(id)])
+	}
+	if got := getApp(t, svc.Client, id).Spec.RestartedAt; got != running {
+		t.Fatalf("a rebuild save rolled the build source (restartedAt %q)", got)
 	}
 }

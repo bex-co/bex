@@ -369,13 +369,13 @@ describe("BuildSourceServicesTab (w2/m614/t005)", () => {
 });
 
 describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
-  it("renders save-only environment editor and workspace env groups (excluding env-scoped)", async () => {
+  it("renders Render's two save choices and workspace env groups (excluding env-scoped)", async () => {
     const user = userEvent.setup();
     renderTab(<BuildSourceEnvironmentTab />);
 
     expect(
       await screen.findByText(
-        "Changes are saved without starting a build and apply on the next build.",
+        "Save only applies changes on the next build. Save and rebuild starts one now.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("API_TOKEN")).toBeInTheDocument();
@@ -384,17 +384,22 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     expect(screen.getByText("extra-build")).toBeInTheDocument();
     expect(screen.queryByText("prod-only")).toBeNull();
 
-    // Enter edit mode and add a variable -> single "Save changes" button, no deploy/rebuild menu.
+    // Render's build source saves with "Save and rebuild" or "Save only",
+    // "Save only" on the main button; nothing deploys (w1/m700).
     await user.click(screen.getByRole("button", { name: /^Edit$/i }));
     await user.click(screen.getByRole("button", { name: /Add variable/i }));
-    const saveBtn = screen.getByRole("button", { name: /Save changes/i });
-    expect(saveBtn).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Save and deploy/i }),
-    ).toBeNull();
+      screen.getByRole("button", { name: "Save only" }),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Environment save options" }),
+    );
     expect(
-      screen.queryByRole("button", { name: /Save, rebuild, and deploy/i }),
-    ).toBeNull();
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Save and rebuild", "Save only"]);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("button", { name: /deploy/i })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
 
     // Link available workspace env group: Render's build source choices are
     // "Link and rebuild" and "Link only", preselecting "Link only" (w4/m740).
@@ -414,6 +419,40 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       target: { kind: "buildSource", name: "shared-api" },
       triggers: null,
     });
+  });
+
+  // w1/m700: "Save only" saves and starts nothing; "Save and rebuild" saves
+  // and starts one build in the same call, and says so.
+  it.each([
+    ["Save only", "save_only", false],
+    ["Save and rebuild", "rebuild", true],
+  ])("%s saves with %s", async (choice, mode, builds) => {
+    envSaveMock.mockResolvedValueOnce({
+      refreshFailed: false,
+      rolledOut: builds,
+    });
+    const user = userEvent.setup();
+    renderTab(<BuildSourceEnvironmentTab />);
+    await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Value for API_TOKEN" }),
+      "fake-token",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Environment save options" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: choice }));
+    await waitFor(() => expect(envSaveMock).toHaveBeenCalledTimes(1));
+    expect(envSaveMock).toHaveBeenCalledWith(
+      "bds-git-1",
+      { envVars: [{ key: "API_TOKEN", value: "fake-token" }], secretFiles: [] },
+      mode,
+    );
+    if (builds) {
+      expect(toastSuccess).toHaveBeenCalledWith("Build triggered");
+    } else {
+      expect(toastSuccess).not.toHaveBeenCalledWith("Build triggered");
+    }
   });
 
   // Render's "Link and rebuild" opens the build it started and names the

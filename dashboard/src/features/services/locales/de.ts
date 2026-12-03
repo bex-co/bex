@@ -6471,6 +6471,26 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Speichern, neu bauen und deployen",
     description: "Persist then start one source build and deploy",
   },
+  "services.environmentSave": {
+    message: "Speichern",
+    description:
+      "The one save button of a suspended service's Environment, which saves without deploying (Render's plain Save, w1/m700)",
+  },
+  "services.environmentSaveBuild": {
+    message: "Speichern und neu bauen",
+    description:
+      "Build source Environment save choice: persist, then start one build of the build source (Render's Save and rebuild, w1/m700)",
+  },
+  "services.environmentSaveRebuildApply": {
+    message: "Speichern, neu bauen und beim nächsten Lauf anwenden",
+    description:
+      "Cron job Environment save choice: persist, rebuild from source, and use the new values from the next run (w1/m700)",
+  },
+  "services.environmentSaveApply": {
+    message: "Speichern und beim nächsten Lauf anwenden",
+    description:
+      "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
+  },
   "services.environmentSaveOnlySuccess": {
     message:
       "Umgebung ohne Deployment gespeichert. Verwende ein reguläres Deployment, um ausstehende Änderungen anzuwenden.",

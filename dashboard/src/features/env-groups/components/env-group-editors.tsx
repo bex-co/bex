@@ -17,11 +17,18 @@ export function EnvGroupEditors({
   loading,
   error,
   refetch,
+  autoDeploy,
 }: {
   group: EnvGroupView;
   loading: boolean;
   error: Error | undefined;
   refetch: () => Promise<unknown>;
+  /**
+   * Some linked service that is not suspended deploys on a change (Render's
+   * `autoDeployEnabled`): the save button's main choice is then "Save,
+   * rebuild, and deploy", and "Save only" otherwise (w1/m700).
+   */
+  autoDeploy: boolean;
 }) {
   const { t } = useTranslations();
   const revealEnv = useRevealEnvGroupVar(group.id);
@@ -51,6 +58,7 @@ export function EnvGroupEditors({
       revealEnv={revealEnv}
       revealFile={revealFile}
       revision={group.revision}
+      saveTarget={{ kind: "envGroup", autoDeploy }}
       saving={patch.saving}
       generateOnServer
       copy={{

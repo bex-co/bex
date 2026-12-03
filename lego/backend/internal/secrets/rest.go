@@ -89,8 +89,18 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// env-vars and secret-files, w2/m254 t004): the same staged writes — saved
 	// without building, as Render does — on the carrier, resolved through
 	// BuildSourceScope so these routes never reach a service.
-	s.registerEnvRoutes(mux, envRoutes{base: "/v1/build-sources", idParam: "buildSourceId", keyParam: "envVarKey", fileParam: "envVarKey",
-		scope: s.BuildSourceScope})
+	buildSources := envRoutes{base: "/v1/build-sources", idParam: "buildSourceId", keyParam: "envVarKey", fileParam: "envVarKey",
+		scope: s.BuildSourceScope}
+	s.registerEnvRoutes(mux, buildSources)
+	// The same coherent save on a build source: save_only, or rebuild, which
+	// saves and starts one build, as Render's "Save and rebuild" (w1/m700).
+	mux.HandleFunc("PATCH /v1/build-sources/{buildSourceId}/environment", buildSources.scoped(core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
+		in, err := core.DecodeBody[EnvironmentPatch](r)
+		if err != nil {
+			return nil, err
+		}
+		return s.PatchEnvironment(r.Context(), buildSources.id(r), in)
+	})))
 }
 
 // envRoutes is one mount of the env-var and secret-file routes.

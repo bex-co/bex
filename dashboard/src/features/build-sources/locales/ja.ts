@@ -615,9 +615,9 @@ const jaBuildSources: Record<string, TranslationEntry> = {
     message: "ビルド時の環境変数とシークレットファイルは Git ベースのビルドソースでのみ利用できます。",
     description: "Fallback body if an image build source visits /environment",
   },
-  "buildSources.envSaveOnlyNote": {
-    message: "変更はビルドを開始せずに保存され、次回のビルドから適用されます。",
-    description: "Top note on Build-time Environment tab",
+  "buildSources.envSaveNote": {
+    message: "「保存のみ」は次回のビルドで変更を適用します。「保存して再ビルド」はすぐにビルドを開始します。",
+    description: "Top note on Build-time Environment tab: what its two save choices do (w1/m700)",
   },
   "buildSources.envVarsDescription": {
     message: "このビルドソースのビルド時に利用されます。変更は次回のビルドから反映されます。",

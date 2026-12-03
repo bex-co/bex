@@ -1048,6 +1048,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST PATCH /v1/api-keys/{id}":                                                     {core.KeyNoGrant},
 	"REST PATCH /v1/blueprints/{id}":                                                   {core.KeyBlueprintsManage},
 	"REST PATCH /v1/build-sources/{buildSourceId}":                                     {core.KeyBuildSourcesManage},
+	"REST PATCH /v1/build-sources/{buildSourceId}/environment":                         {core.KeyBuildSourcesEnvSet},
 	"REST PATCH /v1/disks/{diskId}":                                                    {core.KeyServicesManage},
 	"REST PATCH /v1/env-groups/{id}":                                                   {core.KeyEnvGroupsManage},
 	"REST PATCH /v1/env-groups/{id}/contents":                                          {core.KeyEnvGroupsValuesSet},

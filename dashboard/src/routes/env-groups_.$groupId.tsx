@@ -42,6 +42,7 @@ import {
   useEnvGroupMutations,
 } from "@/features/env-groups/hooks/use-env-groups";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
+import { groupDeploysOnChange } from "@/features/services/lib/deploy-choices";
 import { useServices } from "@/features/services/hooks/use-services";
 import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
 import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt-resource-workspace";
@@ -283,6 +284,7 @@ export function EnvGroupDetailPage() {
                 loading={loading}
                 error={error}
                 refetch={refetch}
+                autoDeploy={groupDeploysOnChange(services, group.serviceLinks)}
               />
               <LinkedServicesCard
                 group={group}

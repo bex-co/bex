@@ -1299,12 +1299,15 @@ func NewServer(base *core.Base, d Deps) *Server {
 		d, err := deploysSvc.Rebuild(ctx, serviceID)
 		return d.ID, err
 	}
-	// A build source's "Link and rebuild" (w4/m740) is one build of the
-	// source, as its own Trigger build is.
-	envGroupsSvc.BuildBuildSource = func(ctx context.Context, buildSourceID string) (string, error) {
+	// A build source's "Link and rebuild" (w4/m740) and its Environment's
+	// "Save and rebuild" (w1/m700) are each one build of the source, as its own
+	// Trigger build is.
+	buildBuildSource := func(ctx context.Context, buildSourceID string) (string, error) {
 		build, err := deploysSvc.TriggerBuild(ctx, buildSourceID, "")
 		return build.ID, err
 	}
+	envGroupsSvc.BuildBuildSource = buildBuildSource
+	secretsSvc.BuildBuildSource = buildBuildSource
 	secretsSvc.RebuildService = func(ctx context.Context, serviceID string) (json.RawMessage, error) {
 		d, err := deploysSvc.Rebuild(ctx, serviceID)
 		if err != nil {

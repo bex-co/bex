@@ -641,9 +641,9 @@ const deBuildSources: Record<string, TranslationEntry> = {
     message: "Nur Git-basierte Build-Quellen führen Builds mit Build-Zeit-Umgebungsvariablen und Secret-Dateien aus.",
     description: "Fallback body if an image build source visits /environment",
   },
-  "buildSources.envSaveOnlyNote": {
-    message: "Änderungen werden ohne Build gespeichert und gelten ab dem nächsten Build.",
-    description: "Top note on Build-time Environment tab",
+  "buildSources.envSaveNote": {
+    message: "Nur speichern übernimmt Änderungen beim nächsten Build. Speichern und neu bauen startet ihn sofort.",
+    description: "Top note on Build-time Environment tab: what its two save choices do (w1/m700)",
   },
   "buildSources.envVarsDescription": {
     message: "Während der Builds dieser Build-Quelle verfügbar. Änderungen gelten ab dem nächsten Build.",

@@ -1022,6 +1022,7 @@ var classifiedOps = map[string]string{
 	"REST PATCH /v1/api-keys/{id}":                                                     core.OpClassMint,
 	"REST PATCH /v1/blueprints/{id}":                                                   core.OpClassWrite,
 	"REST PATCH /v1/build-sources/{buildSourceId}":                                     core.OpClassWrite,
+	"REST PATCH /v1/build-sources/{buildSourceId}/environment":                         core.OpClassWrite,
 	"REST PATCH /v1/disks/{diskId}":                                                    core.OpClassWrite,
 	"REST PATCH /v1/env-groups/{id}":                                                   core.OpClassWrite,
 	"REST PATCH /v1/env-groups/{id}/contents":                                          core.OpClassWrite,
