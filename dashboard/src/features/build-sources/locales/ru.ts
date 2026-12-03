@@ -782,6 +782,162 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message: "Удалить источник сборки",
     description: "Confirm action label inside Delete Build Source confirmation dialog",
   },
+  "buildSources.rebuildAndDeploy": {
+    message: "Пересобрать и развернуть",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the dialog's title, and the button on a failed build's deploy page that opens it",
+  },
+  "buildSources.rebuildDialogDescription": {
+    message: "bex один раз соберёт последний коммит {name}, а затем развернёт его в каждом выбранном вами сервисе.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): what the dialog does; {name} is the Build Source's name, shown in bold",
+  },
+  "buildSources.linkedServicesLoading": {
+    message: "Загрузка связанных сервисов",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): accessible name of the linked services table while its rows load",
+  },
+  "buildSources.linkedColumnBuild": {
+    message: "Сборка",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): column heading for the build each linked service runs now",
+  },
+  "buildSources.linkedThisService": {
+    message: "Этот сервис",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside the name of the service whose deploy page opened the dialog",
+  },
+  "buildSources.linkedBuildsBehind_one": {
+    message: "отстаёт на {count} сборку",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside a linked service's running build, counting the Build Source's newer succeeded builds",
+  },
+  "buildSources.linkedBuildsBehind_few": {
+    message: "отстаёт на {count} сборки",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside a linked service's running build, counting the Build Source's newer succeeded builds",
+  },
+  "buildSources.linkedBuildsBehind_many": {
+    message: "отстаёт на {count} сборок",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside a linked service's running build, counting the Build Source's newer succeeded builds",
+  },
+  "buildSources.linkedBuildsBehind_other": {
+    message: "отстаёт на {count} сборки",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside a linked service's running build, counting the Build Source's newer succeeded builds",
+  },
+  "buildSources.linkedSelectService": {
+    message: "Развернуть в {name}",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): accessible name of a linked service's checkbox; {name} is the service's name",
+  },
+  "buildSources.deployResultStarting": {
+    message: "Запуск",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a selected service's status while the build and its deploys are being started",
+  },
+  "buildSources.deployResultStarted": {
+    message: "Развёртывание запущено",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status once its deploy was started",
+  },
+  "buildSources.deployResultNotStarted": {
+    message: "Не запущено",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status when its deploy was not started; the reason is in its tooltip",
+  },
+  "buildSources.deployNotStartedSuspended": {
+    message: "Этот сервис приостановлен, поэтому он не был развёрнут.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the build skipped it as suspended",
+  },
+  "buildSources.deployNotStartedShutOff": {
+    message: "Развёртывания для этого сервиса сейчас отключены, поэтому он не был развёрнут.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when its deploys are shut off (Render's DEPLOYS_SHUT_OFF)",
+  },
+  "buildSources.deployNotStartedUnknown": {
+    message: "Не удалось запустить развёртывание этого сервиса.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the answer gives no reason",
+  },
+  "buildSources.deployBlockedResumeService": {
+    message: "Возобновите этот сервис, чтобы развернуть в нём сборку.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a service its owner suspended",
+  },
+  "buildSources.deployBlockedResumeCronJob": {
+    message: "Возобновите этот Cron Job, чтобы развернуть в нём сборку.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a cron job its owner suspended",
+  },
+  "buildSources.deployBlockedByPlatformService": {
+    message: "bex приостановил этот сервис, поэтому развернуть в нём сборку нельзя.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a service bex suspended (billing or a crash loop)",
+  },
+  "buildSources.deployBlockedByPlatformCronJob": {
+    message: "bex приостановил этот Cron Job, поэтому развернуть в нём сборку нельзя.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a cron job bex suspended (billing or a crash loop)",
+  },
+  "buildSources.deployBlockedSuspendedService": {
+    message: "Этот сервис приостановлен, поэтому развернуть в нём сборку нельзя.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a suspended service, when nothing says who suspended it",
+  },
+  "buildSources.deployBlockedSuspendedCronJob": {
+    message: "Этот Cron Job приостановлен, поэтому развернуть в нём сборку нельзя.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a suspended cron job, when nothing says who suspended it",
+  },
+  "buildSources.rebuildBuildError": {
+    message: "Не удалось запустить сборку.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the build could not be started and the server gave no reason worth showing",
+  },
+  "buildSources.rebuildNotStarted_one": {
+    message: "{count} развёртывание не запущено.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error counting the selected services whose deploy did not start",
+  },
+  "buildSources.rebuildNotStarted_few": {
+    message: "{count} развёртывания не запущены.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error counting the selected services whose deploy did not start",
+  },
+  "buildSources.rebuildNotStarted_many": {
+    message: "{count} развёртываний не запущено.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error counting the selected services whose deploy did not start",
+  },
+  "buildSources.rebuildNotStarted_other": {
+    message: "{count} развёртывания не запущено.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error counting the selected services whose deploy did not start",
+  },
+  "buildSources.linkedServicesLoadError": {
+    message: "Не удалось загрузить сервисы, привязанные к этому источнику сборки.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the linked services could not be read, beside Try again",
+  },
+  "buildSources.linkedServicesGone": {
+    message: "Этот источник сборки больше не существует, или вы не можете его просматривать.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the Build Source was deleted or the member may not read it",
+  },
+  "buildSources.rebuildSubmitNone": {
+    message: "Развернуть сервисы",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the disabled submit button when no service is selected",
+  },
+  "buildSources.rebuildSubmit_one": {
+    message: "Развернуть {count} сервис",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button, counting the selected services whose deploy has not started",
+  },
+  "buildSources.rebuildSubmit_few": {
+    message: "Развернуть {count} сервиса",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button, counting the selected services whose deploy has not started",
+  },
+  "buildSources.rebuildSubmit_many": {
+    message: "Развернуть {count} сервисов",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button, counting the selected services whose deploy has not started",
+  },
+  "buildSources.rebuildSubmit_other": {
+    message: "Развернуть {count} сервиса",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button, counting the selected services whose deploy has not started",
+  },
+  "buildSources.rebuildSubmitting": {
+    message: "Запуск развёртываний",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button while the build and its deploys are being started",
+  },
+  "buildSources.rebuildStarted_one": {
+    message: "Запущено {count} развёртывание",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
+  "buildSources.rebuildStarted_few": {
+    message: "Запущено {count} развёртывания",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
+  "buildSources.rebuildStarted_many": {
+    message: "Запущено {count} развёртываний",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
+  "buildSources.rebuildStarted_other": {
+    message: "Запущено {count} развёртывания",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
 };
 
 export default ruBuildSources;

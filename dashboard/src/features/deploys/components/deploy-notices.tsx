@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Info } from "lucide-react";
 import { useQuery } from "@apollo/client/react";
@@ -7,6 +7,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { cn } from "@/common/lib/utils/utils";
 import {
+  BuildSourceBuildDocument,
   DeploysDocument,
   WorkspaceOverlappingDeployPolicyDocument,
 } from "@/graphql/definitions";
@@ -16,13 +17,18 @@ import {
   RESERVED_PORTS,
   deployNotices,
   inProgressDeploysVariables,
+  latestDeployVariables,
   noticeReads,
+  rebuildLinkedSource,
   reservedPortWarning,
   type DeployNotice,
   type OverlapPolicy,
+  type RebuildSource,
 } from "../lib/deploy-notices";
 import type { DeployView } from "../hooks/use-deploy";
 import { DeployFailureReason } from "./deploy-failure-reason";
+import { NOTICE_LINK_CLASS } from "./deploy-page-layout";
+import { RebuildLinkedNotice } from "./rebuild-linked-notice";
 
 /** bex's pages for the docs Render's Notices link (w1/m659). */
 export const TROUBLESHOOT_DOCS_URL =
@@ -32,8 +38,7 @@ export const HEALTH_CHECK_DOCS_URL =
 /** No bex docs page lists the reserved ports; the free plans are priced here. */
 export const FREE_PLANS_URL = "https://bex.co/pricing";
 
-const LINK_CLASS =
-  "font-medium text-foreground underline underline-offset-4 hover:text-primary";
+const LINK_CLASS = NOTICE_LINK_CLASS;
 
 function ExternalLink({
   href,
@@ -51,16 +56,18 @@ function ExternalLink({
 
 /**
  * The facts the Notices need beyond the deploy itself: a queued deploy's
- * blocker, found in the service's deploys as Render's page finds it, and the
+ * blocker, found in the service's deploys as Render's page finds it, the
  * workspace's Overlapping Deploy Policy, read only by a queued deploy or one a
- * newer deploy canceled.
+ * newer deploy canceled, and for a failed deploy of a Build Source's build
+ * (w3/177) that build and the service's latest deploy.
  */
 function useNoticeFacts(
   serviceId: string,
   deploy: DeployView | null | undefined,
   ownerId: string,
+  buildSourceId: string | null,
 ) {
-  const reads = noticeReads(deploy ?? {});
+  const reads = noticeReads(deploy ?? {}, buildSourceId);
   const { data: deploys } = useQuery(DeploysDocument, {
     variables: inProgressDeploysVariables(serviceId),
     fetchPolicy: "cache-and-network",
@@ -83,7 +90,72 @@ function useNoticeFacts(
   const saved = workspace?.workspace?.overlappingDeployPolicy;
   const policy: OverlapPolicy =
     saved === "wait" || saved === "override" ? saved : null;
-  return { inProgressDeployId: inProgress?.id ?? null, policy };
+  // The service's header polls this same read, so the notice follows its
+  // cache entry instead of polling beside it.
+  const { data: latest } = useQuery(DeploysDocument, {
+    variables: latestDeployVariables(serviceId),
+    fetchPolicy: "cache-first",
+    errorPolicy: "all",
+    skip: !reads.rebuild,
+  });
+  // A build of another Build Source is not found in this one. Read again on
+  // mount: the cache may hold the build from while it still ran.
+  const { data: built } = useQuery(BuildSourceBuildDocument, {
+    variables: {
+      buildSourceId: buildSourceId ?? "",
+      id: deploy?.buildId ?? "",
+    },
+    fetchPolicy: "cache-and-network",
+    errorPolicy: "all",
+    skip: !reads.rebuild,
+  });
+  const build = built?.build;
+  return {
+    inProgressDeployId: inProgress?.id ?? null,
+    policy,
+    latestDeployId: latest?.deploys?.find((d) => !!d?.id)?.id ?? null,
+    build: build
+      ? {
+          buildSourceId: build.buildSourceId ?? "",
+          status: build.buildRun?.status ?? "",
+        }
+      : null,
+  };
+}
+
+/** The Rebuild and deploy entry's dialog, as the Notices hold it. */
+interface RebuildDialog {
+  ownerId: string | null;
+  open: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+}
+
+/**
+ * The Build Source the Notices offer to rebuild, and its dialog's state. Once
+ * the dialog is open the entry stays for as long as it is, as Render's does:
+ * the run opens this service's next deploy, after which this one is no longer
+ * its latest, while the dialog still has each service's result to show.
+ */
+function useRebuildLinked(
+  deployId: string | undefined,
+  live: RebuildSource | null,
+) {
+  const [opened, setOpened] = useState<{
+    deployId: string;
+    source: RebuildSource;
+  } | null>(null);
+  const held =
+    opened !== null && opened.deployId === deployId ? opened.source : null;
+  const source = live ?? held;
+  return {
+    source,
+    open: held !== null,
+    onOpen: () => {
+      if (deployId && source) setOpened({ deployId, source });
+    },
+    onClose: () => setOpened(null),
+  };
 }
 
 export interface DeployNoticesProps {
@@ -92,6 +164,9 @@ export interface DeployNoticesProps {
   service: ServiceView | null | undefined;
   /** The service's workspace, whose Overlapping Deploy Policy is read. */
   ownerId?: string | null;
+  /** The Build Source the service builds from, as the page's header reads
+   *  it; null while unread and for a service with none. */
+  buildSource?: RebuildSource | null;
 }
 
 /**
@@ -106,20 +181,49 @@ export function DeployNotices({
   deploy,
   service,
   ownerId,
+  buildSource,
 }: DeployNoticesProps) {
-  const facts = useNoticeFacts(serviceId, deploy, ownerId ?? "");
+  const serviceBuildSourceId = service?.buildSourceId ?? null;
+  const { latestDeployId, build, ...facts } = useNoticeFacts(
+    serviceId,
+    deploy,
+    ownerId ?? "",
+    serviceBuildSourceId,
+  );
+  const rebuild = useRebuildLinked(
+    deploy?.id,
+    deploy
+      ? rebuildLinkedSource(deploy, {
+          serviceBuildSourceId,
+          build,
+          latestDeployId,
+          source: buildSource,
+        })
+      : null,
+  );
   if (!deploy) return null;
   const notices = deployNotices(deploy, {
     healthCheckPath: service?.healthCheckPath,
     port: service?.port,
     ...facts,
+    rebuildSource: rebuild.source,
   });
   const reserved = reservedPortWarning(deploy, service?.plan);
   if (notices.length === 0 && reserved === null) return null;
   return (
     <div className="space-y-6">
       {notices.length > 0 ? (
-        <NoticesList serviceId={serviceId} deploy={deploy} notices={notices} />
+        <NoticesList
+          serviceId={serviceId}
+          deploy={deploy}
+          notices={notices}
+          rebuild={{
+            ownerId: ownerId ?? null,
+            open: rebuild.open,
+            onOpen: rebuild.onOpen,
+            onClose: rebuild.onClose,
+          }}
+        />
       ) : null}
       {reserved !== null ? <ReservedPortWarning port={reserved} /> : null}
     </div>
@@ -130,10 +234,12 @@ function NoticesList({
   serviceId,
   deploy,
   notices,
+  rebuild,
 }: {
   serviceId: string;
   deploy: DeployView;
   notices: DeployNotice[];
+  rebuild: RebuildDialog;
 }) {
   const { t } = useTranslations();
   const titleId = useId();
@@ -155,7 +261,12 @@ function NoticesList({
             key={notice.kind}
             className="space-y-1 px-4 py-2.5 text-sm leading-5 break-words text-muted-foreground"
           >
-            <NoticeText serviceId={serviceId} deploy={deploy} notice={notice} />
+            <NoticeText
+              serviceId={serviceId}
+              deploy={deploy}
+              notice={notice}
+              rebuild={rebuild}
+            />
           </li>
         ))}
       </ul>
@@ -167,10 +278,12 @@ function NoticeText({
   serviceId,
   deploy,
   notice,
+  rebuild,
 }: {
   serviceId: string;
   deploy: DeployView;
   notice: DeployNotice;
+  rebuild: RebuildDialog;
 }) {
   const { t } = useTranslations();
   const base = useServiceBase();
@@ -230,6 +343,14 @@ function NoticeText({
             </p>
           ) : null}
         </>
+      );
+    case "rebuildLinked":
+      return (
+        <RebuildLinkedNotice
+          serviceId={serviceId}
+          source={notice.source}
+          {...rebuild}
+        />
       );
     case "buildCacheCleared":
       return <p>{t("deploys.noticeBuildCacheCleared")}</p>;

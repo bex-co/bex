@@ -707,6 +707,114 @@ const jaBuildSources: Record<string, TranslationEntry> = {
     message: "ビルドソースを削除",
     description: "Confirm action label inside Delete Build Source confirmation dialog",
   },
+  "buildSources.rebuildAndDeploy": {
+    message: "再ビルドしてデプロイ",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the dialog's title, and the button on a failed build's deploy page that opens it",
+  },
+  "buildSources.rebuildDialogDescription": {
+    message: "bex が {name} の最新のコミットを 1 回ビルドし、選択した各サービスにデプロイします。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): what the dialog does; {name} is the Build Source's name, shown in bold",
+  },
+  "buildSources.linkedServicesLoading": {
+    message: "連携サービスを読み込み中",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): accessible name of the linked services table while its rows load",
+  },
+  "buildSources.linkedColumnBuild": {
+    message: "ビルド",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): column heading for the build each linked service runs now",
+  },
+  "buildSources.linkedThisService": {
+    message: "このサービス",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside the name of the service whose deploy page opened the dialog",
+  },
+  "buildSources.linkedBuildsBehind_other": {
+    message: "{count} 件遅れ",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside a linked service's running build, counting the Build Source's newer succeeded builds",
+  },
+  "buildSources.linkedSelectService": {
+    message: "{name} にデプロイ",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): accessible name of a linked service's checkbox; {name} is the service's name",
+  },
+  "buildSources.deployResultStarting": {
+    message: "開始中",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a selected service's status while the build and its deploys are being started",
+  },
+  "buildSources.deployResultStarted": {
+    message: "デプロイを開始しました",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status once its deploy was started",
+  },
+  "buildSources.deployResultNotStarted": {
+    message: "開始されませんでした",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status when its deploy was not started; the reason is in its tooltip",
+  },
+  "buildSources.deployNotStartedSuspended": {
+    message: "このサービスは一時停止中のため、デプロイされませんでした。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the build skipped it as suspended",
+  },
+  "buildSources.deployNotStartedShutOff": {
+    message: "このサービスのデプロイは現在停止されているため、デプロイされませんでした。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when its deploys are shut off (Render's DEPLOYS_SHUT_OFF)",
+  },
+  "buildSources.deployNotStartedUnknown": {
+    message: "このサービスのデプロイを開始できませんでした。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the answer gives no reason",
+  },
+  "buildSources.deployBlockedResumeService": {
+    message: "ビルドをデプロイするには、このサービスを再開してください。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a service its owner suspended",
+  },
+  "buildSources.deployBlockedResumeCronJob": {
+    message: "ビルドをデプロイするには、この Cron Job を再開してください。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a cron job its owner suspended",
+  },
+  "buildSources.deployBlockedByPlatformService": {
+    message: "bex がこのサービスを一時停止したため、ビルドをデプロイできません。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a service bex suspended (billing or a crash loop)",
+  },
+  "buildSources.deployBlockedByPlatformCronJob": {
+    message: "bex がこの Cron Job を一時停止したため、ビルドをデプロイできません。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a cron job bex suspended (billing or a crash loop)",
+  },
+  "buildSources.deployBlockedSuspendedService": {
+    message: "このサービスは一時停止中のため、ビルドをデプロイできません。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a suspended service, when nothing says who suspended it",
+  },
+  "buildSources.deployBlockedSuspendedCronJob": {
+    message: "この Cron Job は一時停止中のため、ビルドをデプロイできません。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a suspended cron job, when nothing says who suspended it",
+  },
+  "buildSources.rebuildBuildError": {
+    message: "ビルドを開始できませんでした。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the build could not be started and the server gave no reason worth showing",
+  },
+  "buildSources.rebuildNotStarted_other": {
+    message: "{count} 件のデプロイが開始されませんでした。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error counting the selected services whose deploy did not start",
+  },
+  "buildSources.linkedServicesLoadError": {
+    message: "このビルドソースに連携されたサービスを読み込めませんでした。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the linked services could not be read, beside Try again",
+  },
+  "buildSources.linkedServicesGone": {
+    message: "このビルドソースは存在しないか、表示する権限がありません。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the Build Source was deleted or the member may not read it",
+  },
+  "buildSources.rebuildSubmitNone": {
+    message: "サービスをデプロイ",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the disabled submit button when no service is selected",
+  },
+  "buildSources.rebuildSubmit_other": {
+    message: "{count} 件のサービスをデプロイ",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button, counting the selected services whose deploy has not started",
+  },
+  "buildSources.rebuildSubmitting": {
+    message: "デプロイを開始中",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button while the build and its deploys are being started",
+  },
+  "buildSources.rebuildStarted_other": {
+    message: "{count} 件のデプロイを開始しました",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
 };
 
 export default jaBuildSources;

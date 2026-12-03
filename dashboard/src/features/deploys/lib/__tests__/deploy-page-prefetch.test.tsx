@@ -350,6 +350,108 @@ describe("prefetchDeployPage", () => {
   });
 });
 
+// w3/177: the Rebuild and deploy entry stands on three reads beyond the
+// deploy. Read after mounting, the Notices of a failed build's page would grow
+// by it.
+describe("prefetchDeployPage and the Rebuild and deploy entry", () => {
+  const LINKED_SERVER: Answers = { ...SERVER, "server.buildSourceId": "bds-1" };
+  const failedBuild = {
+    status: "build_failed",
+    buildId: "bld-9",
+    failureReason: "build bld-9 failed",
+  };
+  const answers = {
+    Deploy: deployAnswer(failedBuild),
+    Server: LINKED_SERVER,
+    Deploys: { deploys: [{ __typename: "Deploy", id: "dep-2" }] },
+    BuildSourceBuild: {
+      build: {},
+      "build.__typename": "Build",
+      "build.id": "bld-9",
+      "build.buildSourceId": "bds-1",
+      "build.buildRun": {
+        __typename: "BuildRun",
+        id: "dep-b9",
+        status: "failed",
+      },
+    },
+    BuildSource: {
+      buildSource: {},
+      "buildSource.__typename": "BuildSource",
+      "buildSource.id": "bds-1",
+      "buildSource.name": "shared-api",
+    },
+  };
+
+  it("warms the build, the Build Source and the latest deploy, so the entry draws on the first render", async () => {
+    const api = bexApi(answers);
+    await prefetchDeployPage(api.client, "srv-1", "dep-2");
+    expect(api.names().sort()).toEqual([
+      "BuildSource",
+      "BuildSourceBuild",
+      "Deploy",
+      "Deploys",
+      "Server",
+    ]);
+    expect(api.asked.find((r) => r.name === "Deploys")?.variables).toEqual({
+      serviceId: "srv-1",
+      limit: 1,
+    });
+    expect(
+      api.asked.find((r) => r.name === "BuildSourceBuild")?.variables,
+    ).toEqual({ buildSourceId: "bds-1", id: "bld-9" });
+    expect(api.asked.find((r) => r.name === "BuildSource")?.variables).toEqual({
+      id: "bds-1",
+    });
+
+    render(
+      <ApolloProvider client={api.client}>
+        <ServiceBaseProvider value="/services">
+          <DeployNotices
+            serviceId="srv-1"
+            deploy={view(failedBuild)}
+            service={{ plan: "starter", buildSourceId: "bds-1" } as ServiceView}
+            ownerId="tea-1"
+            buildSource={{ id: "bds-1", name: "shared-api" }}
+          />
+        </ServiceBaseProvider>
+      </ApolloProvider>,
+    );
+    // No waiting: the entry is in the first render.
+    expect(noticeTexts()).toEqual([
+      "build bld-9 failed" +
+        "Read our docs for common ways to troubleshoot your deploy.",
+      "This deploy's build came from the Build Source shared-api." +
+        "Rebuild the latest commit and deploy it to this service and the other linked services." +
+        "Rebuild and deploy",
+    ]);
+    // The latest deploy came from the cache, where the header's poll keeps it.
+    expect(api.names().filter((n) => n === "Deploys")).toHaveLength(1);
+  });
+
+  it.each([
+    ["a service with its own repository", SERVER, failedBuild],
+    [
+      "a deploy that ran no Build Source build",
+      LINKED_SERVER,
+      { ...failedBuild, buildId: null },
+    ],
+    [
+      "a deploy that did not fail",
+      LINKED_SERVER,
+      { ...failedBuild, status: "live" },
+    ],
+  ])("reads none of them for %s", async (_why, server, deploy) => {
+    const api = bexApi({
+      ...answers,
+      Deploy: deployAnswer(deploy),
+      Server: server,
+    });
+    await prefetchDeployPage(api.client, "srv-1", "dep-2");
+    expect(api.names().sort()).toEqual(["Deploy", "Server"]);
+  });
+});
+
 const serverOf = (type: string, replicas: number): Answers => ({
   ...SERVER,
   "server.type": type,

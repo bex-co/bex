@@ -371,7 +371,9 @@ const PHASE_STATUS: Record<string, ServiceStatus> = {
  * App scales to 0 and reports phase Hibernated, but "suspended" is the state the
  * operator asked for and the one the user acts on, so it's what the badge shows.
  */
-export function deriveStatus(s: ServiceView): ServiceStatus {
+export function deriveStatus(
+  s: Pick<ServiceView, "suspended" | "phase" | "type" | "plan">,
+): ServiceStatus {
   if (s.suspended) return { key: "suspended", variant: "secondary" };
   const phase = s.phase.toLowerCase();
   // Only a free public web service can be an activator-backed sleeper. For all

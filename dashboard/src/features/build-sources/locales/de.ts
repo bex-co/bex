@@ -737,6 +737,130 @@ const deBuildSources: Record<string, TranslationEntry> = {
     message: "Build-Quelle löschen",
     description: "Confirm action label inside Delete Build Source confirmation dialog",
   },
+  "buildSources.rebuildAndDeploy": {
+    message: "Neu bauen und deployen",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the dialog's title, and the button on a failed build's deploy page that opens it",
+  },
+  "buildSources.rebuildDialogDescription": {
+    message: "bex baut den neuesten Commit von {name} einmal und deployt ihn dann auf jeden Dienst, den du auswählst.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): what the dialog does; {name} is the Build Source's name, shown in bold",
+  },
+  "buildSources.linkedServicesLoading": {
+    message: "Verknüpfte Dienste werden geladen",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): accessible name of the linked services table while its rows load",
+  },
+  "buildSources.linkedColumnBuild": {
+    message: "Build",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): column heading for the build each linked service runs now",
+  },
+  "buildSources.linkedThisService": {
+    message: "Dieser Dienst",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside the name of the service whose deploy page opened the dialog",
+  },
+  "buildSources.linkedBuildsBehind_one": {
+    message: "{count} zurück",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside a linked service's running build, counting the Build Source's newer succeeded builds",
+  },
+  "buildSources.linkedBuildsBehind_other": {
+    message: "{count} zurück",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside a linked service's running build, counting the Build Source's newer succeeded builds",
+  },
+  "buildSources.linkedSelectService": {
+    message: "Auf {name} deployen",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): accessible name of a linked service's checkbox; {name} is the service's name",
+  },
+  "buildSources.deployResultStarting": {
+    message: "Wird gestartet",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a selected service's status while the build and its deploys are being started",
+  },
+  "buildSources.deployResultStarted": {
+    message: "Deployment gestartet",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status once its deploy was started",
+  },
+  "buildSources.deployResultNotStarted": {
+    message: "Nicht gestartet",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status when its deploy was not started; the reason is in its tooltip",
+  },
+  "buildSources.deployNotStartedSuspended": {
+    message: "Dieser Dienst ist pausiert und wurde deshalb nicht deployt.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the build skipped it as suspended",
+  },
+  "buildSources.deployNotStartedShutOff": {
+    message: "Deployments sind für diesen Dienst gerade abgeschaltet, deshalb wurde er nicht deployt.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when its deploys are shut off (Render's DEPLOYS_SHUT_OFF)",
+  },
+  "buildSources.deployNotStartedUnknown": {
+    message: "Für diesen Dienst konnte kein Deployment gestartet werden.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the answer gives no reason",
+  },
+  "buildSources.deployBlockedResumeService": {
+    message: "Setze diesen Dienst fort, um einen Build darauf zu deployen.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a service its owner suspended",
+  },
+  "buildSources.deployBlockedResumeCronJob": {
+    message: "Setze diesen Cron Job fort, um einen Build darauf zu deployen.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a cron job its owner suspended",
+  },
+  "buildSources.deployBlockedByPlatformService": {
+    message: "bex hat diesen Dienst pausiert, deshalb kann kein Build darauf deployt werden.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a service bex suspended (billing or a crash loop)",
+  },
+  "buildSources.deployBlockedByPlatformCronJob": {
+    message: "bex hat diesen Cron Job pausiert, deshalb kann kein Build darauf deployt werden.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a cron job bex suspended (billing or a crash loop)",
+  },
+  "buildSources.deployBlockedSuspendedService": {
+    message: "Dieser Dienst ist pausiert, deshalb kann kein Build darauf deployt werden.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a suspended service, when nothing says who suspended it",
+  },
+  "buildSources.deployBlockedSuspendedCronJob": {
+    message: "Dieser Cron Job ist pausiert, deshalb kann kein Build darauf deployt werden.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a suspended cron job, when nothing says who suspended it",
+  },
+  "buildSources.rebuildBuildError": {
+    message: "Der Build konnte nicht gestartet werden.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the build could not be started and the server gave no reason worth showing",
+  },
+  "buildSources.rebuildNotStarted_one": {
+    message: "{count} Deployment wurde nicht gestartet.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error counting the selected services whose deploy did not start",
+  },
+  "buildSources.rebuildNotStarted_other": {
+    message: "{count} Deployments wurden nicht gestartet.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error counting the selected services whose deploy did not start",
+  },
+  "buildSources.linkedServicesLoadError": {
+    message: "Die mit dieser Build-Quelle verknüpften Dienste konnten nicht geladen werden.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the linked services could not be read, beside Try again",
+  },
+  "buildSources.linkedServicesGone": {
+    message: "Diese Build-Quelle existiert nicht mehr, oder du kannst sie nicht ansehen.",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the Build Source was deleted or the member may not read it",
+  },
+  "buildSources.rebuildSubmitNone": {
+    message: "Dienste deployen",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the disabled submit button when no service is selected",
+  },
+  "buildSources.rebuildSubmit_one": {
+    message: "{count} Dienst deployen",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button, counting the selected services whose deploy has not started",
+  },
+  "buildSources.rebuildSubmit_other": {
+    message: "{count} Dienste deployen",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button, counting the selected services whose deploy has not started",
+  },
+  "buildSources.rebuildSubmitting": {
+    message: "Deployments werden gestartet",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button while the build and its deploys are being started",
+  },
+  "buildSources.rebuildStarted_one": {
+    message: "{count} Deployment gestartet",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
+  "buildSources.rebuildStarted_other": {
+    message: "{count} Deployments gestartet",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
 };
 
 export default deBuildSources;

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { DeployView } from "@/features/deploys/hooks/use-deploy";
 import {
   deployNotices,
+  latestDeployVariables,
+  noticeReads,
+  rebuildLinkedSource,
   reservedPortWarning,
   type DeployNoticeFacts,
 } from "../deploy-notices";
@@ -213,5 +216,104 @@ describe("reservedPortWarning", () => {
     expect(
       reservedPortWarning(deploy({ status: "update_failed" }), "free"),
     ).toBeNull();
+  });
+});
+
+// w3/177: Render's "Rebuild and deploy" entry, its `retryLinkedServices`.
+describe("the Rebuild and deploy entry", () => {
+  const failed = deploy({
+    id: "dep-9",
+    status: "build_failed",
+    buildId: "bld-9",
+    failureReason: "build bld-9 failed",
+  });
+  const facts = {
+    serviceBuildSourceId: "bds-1",
+    build: { buildSourceId: "bds-1", status: "failed" },
+    latestDeployId: "dep-9",
+    source: { id: "bds-1", name: "shared-api" },
+  };
+
+  it("offers the Build Source of a failed build's latest deploy", () => {
+    expect(rebuildLinkedSource(failed, facts)).toEqual({
+      id: "bds-1",
+      name: "shared-api",
+    });
+  });
+
+  it.each([
+    ["the deploy did not fail", { ...failed, status: "live" }, facts],
+    ["the deploy was canceled", { ...failed, status: "canceled" }, facts],
+    ["the deploy ran no Build Source build", { ...failed, buildId: "" }, facts],
+    [
+      "the service builds from no Build Source now",
+      failed,
+      { ...facts, serviceBuildSourceId: null },
+    ],
+    [
+      "the service was moved to another Build Source",
+      failed,
+      {
+        ...facts,
+        serviceBuildSourceId: "bds-2",
+        source: { id: "bds-2", name: "other" },
+      },
+    ],
+    [
+      "the build succeeded and the rollout failed",
+      { ...failed, status: "update_failed" },
+      { ...facts, build: { buildSourceId: "bds-1", status: "succeeded" } },
+    ],
+    [
+      "the build was canceled",
+      failed,
+      {
+        ...facts,
+        build: { buildSourceId: "bds-1", status: "canceled" },
+      },
+    ],
+    ["the build has not been read", failed, { ...facts, build: null }],
+    ["a newer deploy exists", failed, { ...facts, latestDeployId: "dep-10" }],
+    [
+      "the latest deploy has not been read",
+      failed,
+      { ...facts, latestDeployId: null },
+    ],
+    ["the Build Source has not been read", failed, { ...facts, source: null }],
+  ])("offers nothing when %s", (_why, d, given) => {
+    expect(rebuildLinkedSource(d, given)).toBeNull();
+  });
+
+  it("stands right under the failure reason, ahead of every other entry", () => {
+    expect(
+      kinds(deploy({ ...failed, clearCache: true, stallReason: "waiting" }), {
+        policy: null,
+        rebuildSource: { id: "bds-1", name: "shared-api" },
+      }),
+    ).toEqual(["failure", "rebuildLinked", "buildCacheCleared", "stall"]);
+    expect(kinds(failed)).toEqual(["failure"]);
+  });
+
+  it("reads its facts only for a failed deploy of a linked service's build", () => {
+    expect(noticeReads(failed, "bds-1").rebuild).toBe(true);
+    expect(
+      noticeReads({ ...failed, status: "pre_deploy_failed" }, "bds-1").rebuild,
+    ).toBe(true);
+    expect(noticeReads(failed, null).rebuild).toBe(false);
+    expect(noticeReads(failed).rebuild).toBe(false);
+    expect(noticeReads({ ...failed, buildId: "" }, "bds-1").rebuild).toBe(
+      false,
+    );
+    expect(noticeReads({ ...failed, status: "live" }, "bds-1").rebuild).toBe(
+      false,
+    );
+    expect(noticeReads({}, "bds-1").rebuild).toBe(false);
+  });
+
+  it("finds the latest deploy in the read the service header polls", () => {
+    expect(latestDeployVariables("srv-1")).toEqual({
+      serviceId: "srv-1",
+      limit: 1,
+    });
   });
 });

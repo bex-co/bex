@@ -1190,6 +1190,17 @@ const koDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Notices (w1/m659, Render's DeployContainer): the link text inside noticeTroubleshoot",
   },
+  "deploys.noticeRebuildSource": {
+    message: "이 배포의 빌드는 빌드 소스 {source}에서 가져왔습니다.",
+    description:
+      "Deploy page Notices (w3/177, Render's Rebuild and deploy): first line of the entry on a failed, latest deploy whose failed build came from the Build Source the service still builds from; {source} is the Build Source's name, linking its page",
+  },
+  "deploys.noticeRebuildBody": {
+    message:
+      "최신 커밋을 다시 빌드해 이 서비스와 다른 연결된 서비스에 배포하세요.",
+    description:
+      "Deploy page Notices (w3/177, Render's Rebuild and deploy): second line of the entry, what its Rebuild and deploy button does",
+  },
   "deploys.noticeBuildCacheCleared": {
     message: "빌드 캐시를 비웠습니다",
     description:

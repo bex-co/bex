@@ -251,6 +251,7 @@ function DeployDetail({
         deploy={deploy}
         service={service}
         ownerId={ownerId}
+        buildSource={buildSource}
       />
       {rollback ? (
         <DeployRollback

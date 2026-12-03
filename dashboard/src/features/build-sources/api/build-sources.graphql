@@ -181,3 +181,47 @@ mutation TriggerBuild(
     ...BuildSourceBuildFields
   }
 }
+
+# The rows of Render's "Rebuild and deploy" dialog (w3/177), its
+# LinkedServices read: the build source's linked services, the workspace's
+# services for each row's status, suspension and Auto-Deploy, and the source's
+# recent builds, which say how many builds a service's running one is behind.
+query LinkedServices($id: String!, $ownerId: String) {
+  buildSource(id: $id) {
+    id
+    name
+    serviceLinks {
+      id
+      name
+    }
+  }
+  builds(buildSourceId: $id, limit: 100) {
+    id
+    createdAt
+    buildRun {
+      id
+      status
+    }
+  }
+  services(ownerId: $ownerId) {
+    id
+    name
+    displayName
+    type
+    plan
+    phase
+    suspended
+    suspenders
+    autoDeploy
+    autoDeployTrigger
+  }
+}
+
+# The build a linked service runs: its live deploy's (Render's
+# liveDeploy.artifact).
+query LinkedServiceRunningBuild($serviceId: String!) {
+  deploys(serviceId: $serviceId, status: ["live"], limit: 1) {
+    id
+    buildId
+  }
+}

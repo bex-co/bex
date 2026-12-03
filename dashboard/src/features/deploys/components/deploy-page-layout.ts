@@ -75,3 +75,7 @@ export const DEPLOY_LOG_TOOLBAR_CLASS =
 /** The toolbar's trailing options and maximize buttons. */
 export const DEPLOY_LOG_TOOLBAR_END_CLASS =
   "ml-auto flex shrink-0 items-center gap-1";
+
+/** A link inside one of the deploy page's Notices. */
+export const NOTICE_LINK_CLASS =
+  "font-medium text-foreground underline underline-offset-4 hover:text-primary";

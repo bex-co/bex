@@ -699,6 +699,114 @@ const zhBuildSources: Record<string, TranslationEntry> = {
     message: "删除构建源",
     description: "Confirm action label inside Delete Build Source confirmation dialog",
   },
+  "buildSources.rebuildAndDeploy": {
+    message: "重新构建并部署",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the dialog's title, and the button on a failed build's deploy page that opens it",
+  },
+  "buildSources.rebuildDialogDescription": {
+    message: "bex 会将 {name} 的最新提交构建一次，然后部署到你选择的每个服务。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): what the dialog does; {name} is the Build Source's name, shown in bold",
+  },
+  "buildSources.linkedServicesLoading": {
+    message: "正在加载关联服务",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): accessible name of the linked services table while its rows load",
+  },
+  "buildSources.linkedColumnBuild": {
+    message: "构建",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): column heading for the build each linked service runs now",
+  },
+  "buildSources.linkedThisService": {
+    message: "此服务",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside the name of the service whose deploy page opened the dialog",
+  },
+  "buildSources.linkedBuildsBehind_other": {
+    message: "落后 {count} 个",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): badge beside a linked service's running build, counting the Build Source's newer succeeded builds",
+  },
+  "buildSources.linkedSelectService": {
+    message: "部署到 {name}",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): accessible name of a linked service's checkbox; {name} is the service's name",
+  },
+  "buildSources.deployResultStarting": {
+    message: "正在启动",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a selected service's status while the build and its deploys are being started",
+  },
+  "buildSources.deployResultStarted": {
+    message: "部署已开始",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status once its deploy was started",
+  },
+  "buildSources.deployResultNotStarted": {
+    message: "未开始",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status when its deploy was not started; the reason is in its tooltip",
+  },
+  "buildSources.deployNotStartedSuspended": {
+    message: "此服务已暂停，因此未部署。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the build skipped it as suspended",
+  },
+  "buildSources.deployNotStartedShutOff": {
+    message: "此服务目前已停用部署，因此未部署。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when its deploys are shut off (Render's DEPLOYS_SHUT_OFF)",
+  },
+  "buildSources.deployNotStartedUnknown": {
+    message: "无法为此服务启动部署。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the answer gives no reason",
+  },
+  "buildSources.deployBlockedResumeService": {
+    message: "恢复此服务后才能向其部署构建。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a service its owner suspended",
+  },
+  "buildSources.deployBlockedResumeCronJob": {
+    message: "恢复此定时任务后才能向其部署构建。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a cron job its owner suspended",
+  },
+  "buildSources.deployBlockedByPlatformService": {
+    message: "bex 已暂停此服务，因此无法向其部署构建。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a service bex suspended (billing or a crash loop)",
+  },
+  "buildSources.deployBlockedByPlatformCronJob": {
+    message: "bex 已暂停此定时任务，因此无法向其部署构建。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a cron job bex suspended (billing or a crash loop)",
+  },
+  "buildSources.deployBlockedSuspendedService": {
+    message: "此服务已暂停，因此无法向其部署构建。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a suspended service, when nothing says who suspended it",
+  },
+  "buildSources.deployBlockedSuspendedCronJob": {
+    message: "此定时任务已暂停，因此无法向其部署构建。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): tooltip on the disabled checkbox of a suspended cron job, when nothing says who suspended it",
+  },
+  "buildSources.rebuildBuildError": {
+    message: "无法启动构建。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the build could not be started and the server gave no reason worth showing",
+  },
+  "buildSources.rebuildNotStarted_other": {
+    message: "{count} 个部署未开始。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error counting the selected services whose deploy did not start",
+  },
+  "buildSources.linkedServicesLoadError": {
+    message: "无法加载关联到此构建源的服务。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the linked services could not be read, beside Try again",
+  },
+  "buildSources.linkedServicesGone": {
+    message: "此构建源已不存在，或你无权查看。",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): inline error when the Build Source was deleted or the member may not read it",
+  },
+  "buildSources.rebuildSubmitNone": {
+    message: "部署服务",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the disabled submit button when no service is selected",
+  },
+  "buildSources.rebuildSubmit_other": {
+    message: "部署 {count} 个服务",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button, counting the selected services whose deploy has not started",
+  },
+  "buildSources.rebuildSubmitting": {
+    message: "正在启动部署",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): the submit button while the build and its deploys are being started",
+  },
+  "buildSources.rebuildStarted_other": {
+    message: "已开始 {count} 个部署",
+    description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
 };
 
 export default zhBuildSources;

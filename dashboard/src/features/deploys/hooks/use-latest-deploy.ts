@@ -1,6 +1,7 @@
 import { useQuery } from "@apollo/client/react";
 import { DeploysDocument } from "@/graphql/definitions";
 import { skipPollWhenHidden, useConvergingPoll } from "@/common/lib/polling";
+import { latestDeployVariables } from "@/features/deploys/lib/deploy-notices";
 import { isTerminalDeployStatus } from "@/features/deploys/lib/deploy-status";
 
 export interface LatestDeploySummary {
@@ -37,7 +38,7 @@ export function useLatestDeploy(
   const { data, loading, error, startPolling, stopPolling } = useQuery(
     DeploysDocument,
     {
-      variables: { serviceId, limit: 1 },
+      variables: latestDeployVariables(serviceId),
       fetchPolicy: "cache-and-network",
       errorPolicy: "all",
       skip,

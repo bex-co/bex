@@ -1,5 +1,7 @@
 import {
   AutoscalingConfigDocument,
+  BuildSourceBuildDocument,
+  BuildSourceDocument,
   DeployDocument,
   type DeployQuery,
   DeploysDocument,
@@ -18,13 +20,19 @@ import {
   deriveServiceType,
   supportsScalingType,
 } from "@/features/services/lib/service-type";
-import { inProgressDeploysVariables, noticeReads } from "./deploy-notices";
+import {
+  inProgressDeploysVariables,
+  latestDeployVariables,
+  noticeReads,
+} from "./deploy-notices";
 import { scalingShows } from "./deploy-scaling";
 
 /**
  * Warms a deploy page's reads from its route loader (prefetch.ts, w9/m68): the
  * deploy, then what its Notices read beyond it (w1/m659) — a queued deploy's
- * in-progress blocker and the workspace's Overlapping Deploy Policy — and,
+ * in-progress blocker, the workspace's Overlapping Deploy Policy, and for a
+ * failed deploy of a Build Source's build the build, the Build Source and the
+ * service's latest deploy (w3/177) — and,
  * where the header can carry the Scaling fact (w1/m661), the service's
  * autoscaling, with the variables the page's hooks use. Hover intent
  * prefetches them, a direct navigation waits on them, and the page mounts with
@@ -75,7 +83,8 @@ export async function prefetchDeployPage(
   if (!deploy) return deployResult;
   const readyDeploy: NonNullable<DeployQuery["deploy"]> = deploy;
   const ownerId = server?.ownerId ?? null;
-  const reads = noticeReads(readyDeploy);
+  const buildSourceId = server?.buildSourceId ?? null;
+  const reads = noticeReads(readyDeploy, buildSourceId);
   const thunks: Array<() => Promise<unknown>> = [];
   // An autoscaled service's Scaling fact stands on its autoscaling, not on its
   // instance count: read here, the page mounts with the fact in place rather
@@ -113,6 +122,33 @@ export async function prefetchDeployPage(
         fetchPolicy: "cache-first",
         errorPolicy: "all",
       }),
+    );
+  }
+  if (reads.rebuild && buildSourceId) {
+    // The Rebuild and deploy entry stands on all three, so the page mounts
+    // with it drawn or without it, never growing by it.
+    thunks.push(
+      () =>
+        client.query({
+          query: DeploysDocument,
+          variables: latestDeployVariables(serviceId),
+          fetchPolicy: "cache-first",
+          errorPolicy: "all",
+        }),
+      () =>
+        client.query({
+          query: BuildSourceBuildDocument,
+          variables: { buildSourceId, id: readyDeploy.buildId ?? "" },
+          fetchPolicy: "cache-first",
+          errorPolicy: "all",
+        }),
+      () =>
+        client.query({
+          query: BuildSourceDocument,
+          variables: { id: buildSourceId },
+          fetchPolicy: "cache-first",
+          errorPolicy: "all",
+        }),
     );
   }
   await prefetchInParallel(thunks);

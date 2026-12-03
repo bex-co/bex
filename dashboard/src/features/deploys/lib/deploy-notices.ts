@@ -8,6 +8,7 @@ import type { DeployView } from "@/features/deploys/hooks/use-deploy";
  */
 export type DeployNotice =
   | { kind: "failure"; troubleshoot: boolean }
+  | { kind: "rebuildLinked"; source: RebuildSource }
   | { kind: "buildCacheCleared" }
   | { kind: "freePlan" }
   | { kind: "maintenance" }
@@ -22,6 +23,12 @@ export type DeployNotice =
 /** A workspace's Overlapping Deploy Policy, or null while unread. */
 export type OverlapPolicy = "wait" | "override" | null;
 
+/** The Build Source a failed build's deploy offers to rebuild (w3/177). */
+export interface RebuildSource {
+  id: string;
+  name: string;
+}
+
 export interface DeployNoticeFacts {
   /** The service's Health Check Path, "" or null for none. */
   healthCheckPath?: string | null;
@@ -30,6 +37,9 @@ export interface DeployNoticeFacts {
   /** A queued deploy's in-progress deploy, from the service's deploys. */
   inProgressDeployId?: string | null;
   policy: OverlapPolicy;
+  /** The Build Source whose failed build this latest deploy ran, when the
+   *  service still builds from it (rebuildLinkedSource). */
+  rebuildSource?: RebuildSource | null;
 }
 
 /** Render's in-progress deploy statuses, the queued deploy's blocker. */
@@ -52,6 +62,7 @@ const SUPERSEDE_CODES = new Set([
 type NoticeReadFacts = {
   status?: string | null;
   cancelReasonTemplate?: { code?: string | null } | null;
+  buildId?: string | null;
 };
 
 /** A deploy a newer deploy's start canceled. */
@@ -61,22 +72,70 @@ function isSupersededDeploy(deploy: NoticeReadFacts): boolean {
 
 /**
  * The reads a deploy's Notices make beyond the deploy itself: a queued
- * deploy's in-progress blocker, and for it or a superseded deploy the
- * workspace's Overlapping Deploy Policy. The page's hook and its route loader
+ * deploy's in-progress blocker, for it or a superseded deploy the
+ * workspace's Overlapping Deploy Policy, and for a failed deploy of a Build
+ * Source's build (`rebuild`, w3/177) that build, the Build Source and the
+ * service's latest deploy. The page's hook and its route loader
  * (deploy-page-prefetch.ts) both decide by this, so the loader warms exactly
  * what the page reads.
  */
-export function noticeReads(deploy: NoticeReadFacts): {
+export function noticeReads(
+  deploy: NoticeReadFacts,
+  /** The Build Source the service builds from now, if any. */
+  serviceBuildSourceId?: string | null,
+): {
   blocker: boolean;
   policy: boolean;
+  rebuild: boolean;
 } {
   const blocker = deploy.status === "queued";
-  return { blocker, policy: blocker || isSupersededDeploy(deploy) };
+  return {
+    blocker,
+    policy: blocker || isSupersededDeploy(deploy),
+    rebuild:
+      FAILED.has(deploy.status ?? "") &&
+      !!deploy.buildId &&
+      !!serviceBuildSourceId,
+  };
 }
 
 /** The service's in-progress deploys, where a queued deploy's blocker is. */
 export function inProgressDeploysVariables(serviceId: string) {
   return { serviceId, status: IN_PROGRESS_DEPLOY_STATUSES, limit: 5 };
+}
+
+/** The service's newest deploy, the read its header's deploy badge makes
+ *  (useLatestDeploy), so the two share one cache entry. */
+export function latestDeployVariables(serviceId: string) {
+  return { serviceId, limit: 1 };
+}
+
+/**
+ * The Build Source a deploy's page offers to rebuild (w3/177), Render's
+ * `retryLinkedServices`: the deploy failed, it is the service's latest, and
+ * the build it ran is a failed build of the Build Source the service still
+ * builds from. Null otherwise, and until every fact has been read. Render
+ * also asks for its `artifact_reuse` flag; bex shows Build Sources to every
+ * workspace.
+ */
+export function rebuildLinkedSource(
+  deploy: Pick<DeployView, "id" | "status" | "buildId">,
+  facts: {
+    serviceBuildSourceId: string | null | undefined;
+    /** The deploy's build, read from that Build Source. */
+    build: { buildSourceId: string; status: string } | null | undefined;
+    latestDeployId: string | null | undefined;
+    /** The Build Source the page's header already reads. */
+    source: RebuildSource | null | undefined;
+  },
+): RebuildSource | null {
+  const { serviceBuildSourceId, build, latestDeployId, source } = facts;
+  if (!noticeReads(deploy, serviceBuildSourceId).rebuild) return null;
+  if (build?.status !== "failed") return null;
+  if (build.buildSourceId !== serviceBuildSourceId) return null;
+  if (latestDeployId !== deploy.id) return null;
+  if (source?.id !== serviceBuildSourceId) return null;
+  return { id: source.id, name: source.name };
 }
 
 /**
@@ -94,6 +153,9 @@ export function deployNotices(
       kind: "failure",
       troubleshoot: deploy.failureReasonTemplate?.code !== "platform_error",
     });
+  }
+  if (facts.rebuildSource) {
+    notices.push({ kind: "rebuildLinked", source: facts.rebuildSource });
   }
   if (deploy.clearCache) notices.push({ kind: "buildCacheCleared" });
   if (deploy.isTransitionToFreeTier) notices.push({ kind: "freePlan" });

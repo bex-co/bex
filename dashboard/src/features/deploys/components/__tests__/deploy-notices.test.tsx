@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n/init";
+import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
+import type { DeployResults } from "@/features/build-sources/lib/linked-services";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import type { DeployView } from "@/features/deploys/hooks/use-deploy";
 import type { ServiceView } from "@/features/services/types";
 import { ServiceBaseProvider } from "@/features/services/lib/service-base";
+import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
 import {
   DeployNotices,
   FREE_PLANS_URL,
@@ -14,7 +19,9 @@ import {
 // The deploy page's Notices (w1/m659), Render's words and links as
 // docs/render-artifacts/deploy-detail-page.md § Notices records them.
 
+const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => navigate,
   Link: ({
     to,
     params,
@@ -56,9 +63,35 @@ vi.mock("@apollo/client/react", () => ({
   ),
 }));
 
+// The Rebuild and deploy dialog (w3/177) has its own test; here it is the
+// props the entry gives it, and the close the entry answers.
+const dialog = vi.hoisted(() => ({
+  props: null as null | {
+    open: boolean;
+    buildSourceId: string;
+    buildSourceName: string;
+    ownerId: string | null;
+    currentServiceId: string;
+    onClose: (results: DeployResults) => void;
+  },
+}));
+vi.mock(
+  "@/features/build-sources/components/rebuild-and-deploy-dialog",
+  () => ({
+    RebuildAndDeployDialog: (props: NonNullable<typeof dialog.props>) => {
+      dialog.props = props;
+      return props.open ? <div role="dialog" aria-label="stub" /> : null;
+    },
+  }),
+);
+
 afterEach(() => {
   for (const key of Object.keys(queryData)) delete queryData[key];
   for (const key of Object.keys(queryOptions)) delete queryOptions[key];
+  dialog.props = null;
+  vi.clearAllMocks();
+  vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
+  vi.mocked(usePipelineMinutesExceeded).mockReturnValue(false);
 });
 
 function deploy(over: Partial<DeployView> = {}): DeployView {
@@ -344,5 +377,279 @@ describe("DeployNotices", () => {
       service({ plan: "free" }),
     );
     expect(live.container).toBeEmptyDOMElement();
+  });
+});
+
+// w3/177: Render's "Rebuild and deploy" entry on the page of a failed, latest
+// deploy whose failed build came from the Build Source the service still
+// builds from (its `useDeployDetails`).
+describe("the Rebuild and deploy entry", () => {
+  const SOURCE = { id: "bds-1", name: "shared-api" };
+  const failed = (over: Partial<DeployView> = {}) =>
+    deploy({
+      id: "dep-9",
+      status: "build_failed",
+      buildId: "bld-9",
+      failureReason: "build bld-9 failed",
+      ...over,
+    });
+  const linked = (over: Partial<ServiceView> = {}) =>
+    service({ buildSourceId: "bds-1", ...over });
+  const answers = (
+    over: { latest?: string; buildStatus?: string; buildSource?: string } = {},
+  ) => {
+    queryData.Deploys = { deploys: [{ id: over.latest ?? "dep-9" }] };
+    queryData.BuildSourceBuild = {
+      build: {
+        id: "bld-9",
+        buildSourceId: over.buildSource ?? "bds-1",
+        buildRun: { id: "dep-b9", status: over.buildStatus ?? "failed" },
+      },
+    };
+  };
+  const view = (
+    d: DeployView,
+    svc: ServiceView,
+    base: "/services" | "/static" = "/services",
+  ) => (
+    <ServiceBaseProvider value={base}>
+      <DeployNotices
+        serviceId="srv-1"
+        deploy={d}
+        service={svc}
+        ownerId="tea-1"
+        buildSource={SOURCE}
+      />
+    </ServiceBaseProvider>
+  );
+  const button = () =>
+    screen.getByRole("button", { name: "Rebuild and deploy" });
+
+  it("stands under the failure reason, naming the Build Source and offering the rebuild", () => {
+    answers();
+    render(view(failed({ clearCache: true }), linked()));
+    expect(notices()).toEqual([
+      "build bld-9 failed" +
+        "Read our docs for common ways to troubleshoot your deploy.",
+      "This deploy's build came from the Build Source shared-api." +
+        "Rebuild the latest commit and deploy it to this service and the other linked services." +
+        "Rebuild and deploy",
+      "Build cache cleared",
+    ]);
+    expect(screen.getByRole("link", { name: "shared-api" })).toHaveAttribute(
+      "href",
+      "/build-sources/bds-1",
+    );
+    expect(button()).toBeEnabled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("reads the deploy's build from the service's Build Source, and its latest deploy", () => {
+    answers();
+    render(view(failed(), linked()));
+    expect(queryOptions.BuildSourceBuild).toMatchObject({
+      skip: false,
+      variables: { buildSourceId: "bds-1", id: "bld-9" },
+    });
+    // The read the service header polls: one cache entry, followed here.
+    expect(queryOptions.Deploys).toMatchObject({
+      skip: false,
+      variables: { serviceId: "srv-1", limit: 1 },
+      fetchPolicy: "cache-first",
+    });
+  });
+
+  it("reads neither for a deploy that did not fail or ran no Build Source build", () => {
+    answers();
+    const live = render(view(failed({ status: "live" }), linked()));
+    expect(queryOptions.BuildSourceBuild?.skip).toBe(true);
+    expect(queryOptions.Deploys?.skip).toBe(true);
+    live.unmount();
+    render(view(failed(), service()));
+    expect(queryOptions.BuildSourceBuild?.skip).toBe(true);
+    expect(
+      screen.queryByRole("button", { name: "Rebuild and deploy" }),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["a newer deploy exists", { latest: "dep-10" }],
+    ["the build did not fail", { buildStatus: "succeeded" }],
+    ["the build is another Build Source's", { buildSource: "bds-2" }],
+  ])("offers nothing when %s", (_why, over) => {
+    answers(over);
+    render(view(failed(), linked()));
+    expect(notices()).toEqual([
+      "build bld-9 failed" +
+        "Read our docs for common ways to troubleshoot your deploy.",
+    ]);
+  });
+
+  it("offers nothing until the Build Source and the build have been read", () => {
+    queryData.Deploys = { deploys: [{ id: "dep-9" }] };
+    render(view(failed(), linked()));
+    expect(
+      screen.queryByRole("button", { name: "Rebuild and deploy" }),
+    ).toBeNull();
+    answers();
+    render(
+      <ServiceBaseProvider value="/services">
+        <DeployNotices
+          serviceId="srv-1"
+          deploy={failed()}
+          service={linked()}
+          ownerId="tea-1"
+          buildSource={null}
+        />
+      </ServiceBaseProvider>,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Rebuild and deploy" }),
+    ).toBeNull();
+  });
+
+  it("disables the button with the role's reason for a member who may not trigger builds", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "VIEWER", canCreate: false }),
+    );
+    answers();
+    const user = userEvent.setup();
+    render(view(failed(), linked()));
+    expect(button()).toBeDisabled();
+    await user.hover(button().parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(CREATE_REASON);
+    await user.click(button());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("disables the button with the pipeline-minutes notice while the minutes are spent", async () => {
+    vi.mocked(usePipelineMinutesExceeded).mockReturnValue(true);
+    answers();
+    const user = userEvent.setup();
+    render(view(failed(), linked()));
+    expect(button()).toBeDisabled();
+    await user.hover(button().parentElement!);
+    const notice = await screen.findByRole("tooltip");
+    expect(notice).toHaveTextContent(
+      "You’ve used up the maximum number of pipeline minutes specified by your spend limit.Learn more.",
+    );
+    expect(
+      within(notice).getByRole("link", { name: "pipeline minutes" }),
+    ).toHaveAttribute("href", "/workspace/settings#build-pipeline");
+  });
+
+  it("opens the dialog for the Build Source, from this service", async () => {
+    answers();
+    const user = userEvent.setup();
+    render(view(failed(), linked()));
+    expect(dialog.props).toMatchObject({ open: false });
+    await user.click(button());
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(dialog.props).toMatchObject({
+      open: true,
+      buildSourceId: "bds-1",
+      buildSourceName: "shared-api",
+      ownerId: "tea-1",
+      currentServiceId: "srv-1",
+    });
+  });
+
+  it("follows this service's new deploy when the dialog closes", async () => {
+    answers();
+    const user = userEvent.setup();
+    render(view(failed(), linked()));
+    await user.click(button());
+    act(() =>
+      dialog.props!.onClose({
+        "srv-1": { status: "started", deployId: "dep-10" },
+        "srv-2": { status: "notStarted", reason: "suspended" },
+      }),
+    );
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/services/$serviceId/deploys/$deployId",
+      params: { serviceId: "srv-1", deployId: "dep-10" },
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("stays on the page when this service's deploy did not start", async () => {
+    answers();
+    const user = userEvent.setup();
+    render(view(failed(), linked()));
+    await user.click(button());
+    act(() =>
+      dialog.props!.onClose({
+        "srv-1": { status: "notStarted", reason: "unknown" },
+        "srv-2": { status: "started", deployId: "dep-11" },
+      }),
+    );
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Still the latest failed deploy: the entry is there to try again.
+    expect(button()).toBeEnabled();
+  });
+
+  it("keeps the entry and its dialog while the dialog is open, though a newer deploy has started", async () => {
+    answers();
+    const user = userEvent.setup();
+    const page = render(view(failed(), linked()));
+    await user.click(button());
+    // The run opened this service's next deploy: this one is no longer latest.
+    answers({ latest: "dep-10" });
+    page.rerender(view(failed(), linked()));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(dialog.props).toMatchObject({ open: true, buildSourceId: "bds-1" });
+
+    act(() => dialog.props!.onClose({}));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Rebuild and deploy" }),
+    ).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("does not carry an open dialog over to another deploy's page", async () => {
+    answers();
+    const user = userEvent.setup();
+    const page = render(view(failed(), linked()));
+    await user.click(button());
+    // The same component now shows an older failed deploy of the service.
+    page.rerender(view(failed({ id: "dep-8" }), linked()));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Rebuild and deploy" }),
+    ).toBeNull();
+  });
+
+  it("follows a static site's deploy under its own base", async () => {
+    answers();
+    const user = userEvent.setup();
+    render(view(failed(), linked(), "/static"));
+    await user.click(button());
+    act(() =>
+      dialog.props!.onClose({
+        "srv-1": { status: "started", deployId: "dep-10" },
+      }),
+    );
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/static/$serviceId/deploys/$deployId",
+      params: { serviceId: "srv-1", deployId: "dep-10" },
+    });
+  });
+
+  it("reads in Chinese", async () => {
+    await i18n.changeLanguage("zh");
+    try {
+      answers();
+      render(view(failed(), linked()));
+      const list = within(screen.getByRole("region"));
+      expect(list.getAllByRole("listitem")[1]).toHaveTextContent(
+        "此部署的构建来自构建源 shared-api。" +
+          "重新构建最新提交，并将其部署到此服务和其他关联服务。" +
+          "重新构建并部署",
+      );
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 });

@@ -1221,6 +1221,17 @@ const ptDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Notices (w1/m659, Render's DeployContainer): the link text inside noticeTroubleshoot",
   },
+  "deploys.noticeRebuildSource": {
+    message: "O build deste deploy veio da origem de build {source}.",
+    description:
+      "Deploy page Notices (w3/177, Render's Rebuild and deploy): first line of the entry on a failed, latest deploy whose failed build came from the Build Source the service still builds from; {source} is the Build Source's name, linking its page",
+  },
+  "deploys.noticeRebuildBody": {
+    message:
+      "Refaça o build do último commit e implante-o neste serviço e nos demais serviços vinculados.",
+    description:
+      "Deploy page Notices (w3/177, Render's Rebuild and deploy): second line of the entry, what its Rebuild and deploy button does",
+  },
   "deploys.noticeBuildCacheCleared": {
     message: "Cache de build limpo",
     description:

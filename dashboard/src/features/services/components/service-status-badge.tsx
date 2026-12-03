@@ -12,7 +12,11 @@ import type { ServiceView } from "@/features/services/types";
  * (auto-hibernated free-tier) App also carries the "wakes on the next request"
  * hint as a tooltip, so the explanation follows the badge everywhere.
  */
-export function ServiceStatusBadge({ service }: { service: ServiceView }) {
+export function ServiceStatusBadge({
+  service,
+}: {
+  service: Pick<ServiceView, "suspended" | "phase" | "type" | "plan">;
+}) {
   const { t } = useTranslations();
   const status = deriveStatus(service);
   const hint =

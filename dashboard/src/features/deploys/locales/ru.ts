@@ -1234,6 +1234,17 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Notices (w1/m659, Render's DeployContainer): the link text inside noticeTroubleshoot",
   },
+  "deploys.noticeRebuildSource": {
+    message: "Сборка этого деплоя взята из источника сборки {source}.",
+    description:
+      "Deploy page Notices (w3/177, Render's Rebuild and deploy): first line of the entry on a failed, latest deploy whose failed build came from the Build Source the service still builds from; {source} is the Build Source's name, linking its page",
+  },
+  "deploys.noticeRebuildBody": {
+    message:
+      "Пересоберите последний коммит и разверните его в этом сервисе и в остальных связанных сервисах.",
+    description:
+      "Deploy page Notices (w3/177, Render's Rebuild and deploy): second line of the entry, what its Rebuild and deploy button does",
+  },
   "deploys.noticeBuildCacheCleared": {
     message: "Кеш сборки очищен",
     description:

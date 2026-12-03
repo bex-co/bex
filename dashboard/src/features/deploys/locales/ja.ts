@@ -1198,6 +1198,17 @@ const jaDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Notices (w1/m659, Render's DeployContainer): the link text inside noticeTroubleshoot",
   },
+  "deploys.noticeRebuildSource": {
+    message: "このデプロイのビルドは、ビルドソース {source} のものです。",
+    description:
+      "Deploy page Notices (w3/177, Render's Rebuild and deploy): first line of the entry on a failed, latest deploy whose failed build came from the Build Source the service still builds from; {source} is the Build Source's name, linking its page",
+  },
+  "deploys.noticeRebuildBody": {
+    message:
+      "最新のコミットを再ビルドして、このサービスと他の連携サービスにデプロイします。",
+    description:
+      "Deploy page Notices (w3/177, Render's Rebuild and deploy): second line of the entry, what its Rebuild and deploy button does",
+  },
   "deploys.noticeBuildCacheCleared": {
     message: "ビルドキャッシュを消去しました",
     description:
