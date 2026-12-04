@@ -101,16 +101,15 @@ function LoadingStatus({ label }: { label: MessageKey }) {
   );
 }
 
+/** One DetailRowsFrame row: its label and the height of its value. */
+type DetailRowFrame = { label: MessageKey; tall?: boolean; twoLine?: boolean };
+
 /**
  * DetailRow's box for each label: `tall` is a value with a 32 px button (a
  * copy button, Make default), `twoLine` a value over a text-xs line (a
  * timeout over its deadline).
  */
-export function DetailRowsFrame({
-  rows,
-}: {
-  rows: readonly { label: MessageKey; tall?: boolean; twoLine?: boolean }[];
-}) {
+export function DetailRowsFrame({ rows }: { rows: readonly DetailRowFrame[] }) {
   const { t } = useTranslations();
   return (
     <dl className="divide-y" aria-hidden="true">
@@ -274,14 +273,31 @@ const SANDBOX_DETAIL_ROWS = [
   { label: "sandboxGroupPages.detailSource" },
   { label: "sandboxGroupPages.detailTrigger" },
   { label: "sandboxGroupPages.detailUser" },
-] as const satisfies readonly {
-  label: MessageKey;
-  tall?: boolean;
-  twoLine?: boolean;
-}[];
+] as const satisfies readonly DetailRowFrame[];
 
-/** The sandbox drawer while the sandbox loads: header, tabs, the open tab. */
-export function SandboxDrawerSkeleton({ tab }: { tab: SandboxDrawerTab }) {
+/**
+ * The Details rows, with Cost directly above Duration for a caller bex-api
+ * answers a sandbox's cost to (w1/m759).
+ */
+function sandboxDetailRows(cost: boolean) {
+  return SANDBOX_DETAIL_ROWS.flatMap<DetailRowFrame>((row) =>
+    cost && row.label === "sandboxGroupPages.detailDuration"
+      ? [{ label: "sandboxGroupPages.detailCost" }, row]
+      : [row],
+  );
+}
+
+/**
+ * The sandbox drawer while the sandbox loads: header, tabs, the open tab.
+ * `cost` is whether the Details tab will show the sandbox's Cost.
+ */
+export function SandboxDrawerSkeleton({
+  tab,
+  cost,
+}: {
+  tab: SandboxDrawerTab;
+  cost: boolean;
+}) {
   return (
     <div data-skeleton-region="drawer-body">
       <div aria-hidden="true">
@@ -298,7 +314,7 @@ export function SandboxDrawerSkeleton({ tab }: { tab: SandboxDrawerTab }) {
         ) : (
           <>
             <LoadingStatus label="sandboxGroupPages.loading" />
-            <DetailRowsFrame rows={SANDBOX_DETAIL_ROWS} />
+            <DetailRowsFrame rows={sandboxDetailRows(cost)} />
           </>
         )}
       </div>

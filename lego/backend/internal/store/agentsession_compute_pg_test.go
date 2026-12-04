@@ -208,7 +208,7 @@ func TestAgentSessionUsageAcrossAgentSwitchPG(t *testing.T) {
 			}
 		}
 	}
-	usage := func() AgentSessionSandboxUsage {
+	usage := func() SandboxUsage {
 		t.Helper()
 		u, err := st.AgentSessionSandboxUsage(ctx, session.ID)
 		if err != nil {
@@ -229,14 +229,14 @@ func TestAgentSessionUsageAcrossAgentSwitchPG(t *testing.T) {
 	observe("os-a", "running", agentFrom.Add(-30*time.Minute))
 	observe("os-a", "running", agentFrom.Add(10*time.Minute))
 	adopt("os-a")
-	if got, want := usage(), (AgentSessionSandboxUsage{ComputeMilliSeconds: 4845 * 1800, MemoryGBSeconds: 8 * 600}); got != want {
+	if got, want := usage(), (SandboxUsage{ComputeMilliSeconds: 4845 * 1800, MemoryGBSeconds: 8 * 600}); got != want {
 		t.Fatalf("after adoption = %+v, want %+v", got, want)
 	}
 	// It runs 20 more minutes and stops; the CPU meter reads 300 CPU-seconds
 	// before the switch (shown, not billed, not the session's) and 450 after.
 	observe("os-a", "suspended", agentFrom.Add(30*time.Minute))
 	readCPU(300, 450)
-	if got, want := usage(), (AgentSessionSandboxUsage{ComputeMilliSeconds: 4845 * 1800, CPUSeconds: 450, MemoryGBSeconds: 8 * 1800}); got != want {
+	if got, want := usage(), (SandboxUsage{ComputeMilliSeconds: 4845 * 1800, CPUSeconds: 450, MemoryGBSeconds: 8 * 1800}); got != want {
 		t.Fatalf("after the turn = %+v, want %+v", got, want)
 	}
 
@@ -246,7 +246,7 @@ func TestAgentSessionUsageAcrossAgentSwitchPG(t *testing.T) {
 	observe("os-b", "suspended", agentFrom.Add(time.Hour+10*time.Minute))
 	readCPU(60.4)
 	adopt("os-b")
-	want := AgentSessionSandboxUsage{ComputeMilliSeconds: 4845 * 1800, CPUSeconds: 450 + 60, MemoryGBSeconds: 8 * (1800 + 600)}
+	want := SandboxUsage{ComputeMilliSeconds: 4845 * 1800, CPUSeconds: 450 + 60, MemoryGBSeconds: 8 * (1800 + 600)}
 	if got := usage(); got != want {
 		t.Fatalf("across two turns = %+v, want %+v", got, want)
 	}

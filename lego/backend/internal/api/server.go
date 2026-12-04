@@ -485,6 +485,9 @@ type Deps struct {
 	// SandboxLifecycle holds each sandbox's lifecycle events, the timeline of
 	// the dashboard's sandbox drawer (w1/m658); nil records none.
 	SandboxLifecycle sandbox.LifecycleStore
+	// SandboxBilledUsage reads what the bill charges one sandbox, a sandbox
+	// drawer's Cost (w1/m759); nil answers no cost.
+	SandboxBilledUsage sandbox.BilledUsageStore
 	// SandboxExecutions holds Render's sandbox execution history (w32/m298);
 	// nil answers the /execs reads as unavailable.
 	SandboxExecutions sandbox.ExecutionStore
@@ -1672,6 +1675,7 @@ func sandboxService(base *core.Base, d Deps, resolver core.EnvironmentResolver) 
 		Names:           d.SandboxNames,
 		Records:         d.SandboxRecords,
 		Lifecycle:       d.SandboxLifecycle,
+		BilledUsage:     d.SandboxBilledUsage,
 		Executions:      d.SandboxExecutions,
 		UserIDs:         userIDLookup(d.SandboxExecutions),
 

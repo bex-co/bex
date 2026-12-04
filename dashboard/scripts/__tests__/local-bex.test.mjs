@@ -231,6 +231,20 @@ describe("local-bex.mjs sandbox group pages", () => {
     expect(refused.errors[0].message).toMatch(/cannot be suspended/);
     expect(statusOf(await page(), "sbx-localrefused00000003")).toBe("running");
   });
+
+  it("answers a sandbox's cost on the drawer's read and none on the list (w1/m759)", async () => {
+    const details = await graphql("SandboxDetails", "", {
+      id: "sbx-localended0000000006",
+    });
+    expect(details.data.sandbox.cost).toEqual({
+      __typename: "SandboxCost",
+      amountUsd: expect.stringMatching(/^\d+\.\d{2,6}$/),
+      currency: "USD",
+    });
+    for (const sandbox of (await page()).data.sandboxesForGroup.sandboxes) {
+      expect(sandbox).not.toHaveProperty("cost");
+    }
+  });
 });
 
 describe("local-bex.mjs Build & Deploy settings", () => {

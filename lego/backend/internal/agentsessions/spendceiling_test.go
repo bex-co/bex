@@ -32,17 +32,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-func TestMicroUSDDecimalIsExactToTheMicroDollar(t *testing.T) {
-	for micro, want := range map[int64]string{
-		0: "0.00", 1: "0.000001", 1234: "0.001234", 420_000: "0.42", 5_500_000: "5.50",
-		1_555_000: "1.555", 12_000_000: "12.00", 100_000_000_000: "100000.00",
-	} {
-		if got := microUSDDecimal(micro); got != want {
-			t.Errorf("microUSDDecimal(%d) = %q, want %q", micro, got, want)
-		}
-	}
-}
-
 // ADR094 D8: maxSpendUSD is refused with the named 400 on a session bex cannot
 // meter, never silently ignored, and refused as invalid when it is not an amount.
 func TestCreateMaxSpendUSDIsRefusedWhereItCannotBeEnforced(t *testing.T) {
@@ -142,11 +131,11 @@ func TestOutcomeCostMatchesTheMeterToTheMicroDollar(t *testing.T) {
 }
 
 type fakeCompute struct {
-	usage map[string]store.AgentSessionSandboxUsage
+	usage map[string]store.SandboxUsage
 	err   error
 }
 
-func (f *fakeCompute) AgentSessionSandboxUsage(_ context.Context, sessionID string) (store.AgentSessionSandboxUsage, error) {
+func (f *fakeCompute) AgentSessionSandboxUsage(_ context.Context, sessionID string) (store.SandboxUsage, error) {
 	return f.usage[sessionID], f.err
 }
 
@@ -159,7 +148,7 @@ func TestOutcomeCostFoldsSandboxComputeIntoOneTotal(t *testing.T) {
 	svc, st, fga, _ := fixture()
 	id := seedSession(st, fga, func(r *store.AgentSession) { r.Phase, r.Turns = PhaseCompleted, 2 })
 	model := &fakeModelCosts{}
-	compute := &fakeCompute{usage: map[string]store.AgentSessionSandboxUsage{}}
+	compute := &fakeCompute{usage: map[string]store.SandboxUsage{}}
 	svc.ModelCosts, svc.Compute = model, compute
 	cost := func() *Cost {
 		t.Helper()
@@ -175,14 +164,14 @@ func TestOutcomeCostFoldsSandboxComputeIntoOneTotal(t *testing.T) {
 	}
 
 	// Compute only: one vCPU-hour at the sheet's $0.0895.
-	compute.usage[id] = store.AgentSessionSandboxUsage{ComputeMilliSeconds: 3_600_000}
+	compute.usage[id] = store.SandboxUsage{ComputeMilliSeconds: 3_600_000}
 	if c := cost(); c == nil || *c != (Cost{ModelUSD: "0.00", ComputeUSD: "0.0895", TotalUSD: "0.0895"}) {
 		t.Fatalf("compute only: cost = %+v", c)
 	}
 
 	// Model plus compute, rounded to the micro-dollar: 40 vCPU-seconds is
 	// $0.000994 (0.00099444…).
-	compute.usage[id] = store.AgentSessionSandboxUsage{ComputeMilliSeconds: 40_000}
+	compute.usage[id] = store.SandboxUsage{ComputeMilliSeconds: 40_000}
 	model.read = store.AgentSessionModelCost{Turns: []store.AgentTurnModelUsage{{Turn: 1, Requests: 2, PriceMicroUSD: 1_200_500}}}
 	c := cost()
 	if c == nil || *c != (Cost{ModelUSD: "1.2005", ComputeUSD: "0.000994", TotalUSD: "1.201494"}) {
@@ -197,13 +186,13 @@ func TestOutcomeCostFoldsSandboxComputeIntoOneTotal(t *testing.T) {
 	// memory, and the cost prices them at the same rates: a turn that ran 30
 	// minutes of the weighted meter, then an hour of an 8 GiB sandbox using
 	// 900 CPU-seconds, is $0.04475 + $0.021 + $0.1064.
-	compute.usage[id] = store.AgentSessionSandboxUsage{ComputeMilliSeconds: 1_800_000, CPUSeconds: 900, MemoryGBSeconds: 8 * 3600}
+	compute.usage[id] = store.SandboxUsage{ComputeMilliSeconds: 1_800_000, CPUSeconds: 900, MemoryGBSeconds: 8 * 3600}
 	if c := cost(); c == nil || *c != (Cost{ModelUSD: "1.2005", ComputeUSD: "0.17215", TotalUSD: "1.37265"}) {
 		t.Fatalf("across the agent switch: cost = %+v", c)
 	}
 
 	// Zero compute (an unattributed, pre-migration session) reads "0.00".
-	compute.usage[id] = store.AgentSessionSandboxUsage{}
+	compute.usage[id] = store.SandboxUsage{}
 	if c := cost(); c == nil || c.ComputeUSD != "0.00" || c.TotalUSD != "1.2005" {
 		t.Fatalf("model only: cost = %+v", c)
 	}
@@ -211,7 +200,7 @@ func TestOutcomeCostFoldsSandboxComputeIntoOneTotal(t *testing.T) {
 	// A failed compute read hides the cost rather than report a total that
 	// leaves the compute out while reading as the one number to bill against.
 	compute.err = errors.New("meter offline")
-	compute.usage[id] = store.AgentSessionSandboxUsage{ComputeMilliSeconds: 3_600_000}
+	compute.usage[id] = store.SandboxUsage{ComputeMilliSeconds: 3_600_000}
 	if c := cost(); c != nil {
 		t.Fatalf("compute read failure: cost = %+v, want none", c)
 	}

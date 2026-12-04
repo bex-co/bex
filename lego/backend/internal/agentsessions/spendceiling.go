@@ -19,8 +19,6 @@ package agentsessions
 import (
 	"fmt"
 	"math"
-	"strconv"
-	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
@@ -61,15 +59,4 @@ func parseSessionCeiling(usd *float64, metered bool) (*int64, error) {
 			map[string]any{"field": spendLimitField})
 	}
 	return &micro, nil
-}
-
-// microUSDDecimal is micro-USD as an exact decimal string with at least two
-// and at most six fractional digits: 420000 -> "0.42", 1234 -> "0.001234".
-func microUSDDecimal(micro int64) string {
-	whole, frac := micro/1_000_000, micro%1_000_000
-	digits := strings.TrimRight(fmt.Sprintf("%06d", frac), "0")
-	for len(digits) < 2 {
-		digits += "0"
-	}
-	return strconv.FormatInt(whole, 10) + "." + digits
 }

@@ -27,11 +27,13 @@ import {
   useSandboxEvents,
   useSuspendSandboxes,
   useTerminateSandboxes,
+  type SandboxDetail,
   type SandboxEventRow,
   type SandboxRow,
 } from "@/features/sandbox-group-pages/hooks/use-group-pages";
 import { useSandboxGroupDetail } from "@/features/sandbox-group-pages/lib/group-detail";
 import {
+  formatSandboxCost,
   formatSeconds,
   isEndedSandbox,
   LIFECYCLE_LABEL,
@@ -121,8 +123,15 @@ export function SandboxDrawer({
     group.ownerId,
   );
   // bex-api lets a caller with can_operate suspend; the item is absent for
-  // anyone else, as on Render, and while the grant is unknown.
-  const { canOperate, denied } = useCapabilities();
+  // anyone else, as on Render, and while the grant is unknown. It answers a
+  // sandbox's cost to a caller with can_view_billing, so the Details frame
+  // keeps the Cost row for them, and while the grant is unknown (w1/m759).
+  const {
+    canOperate,
+    canViewBilling,
+    loading: capabilitiesLoading,
+    denied,
+  } = useCapabilities();
   // A sandbox's output is logs: Render shows the Logs tab disabled to a
   // member without its logs permission (bex's can_view_logs), and a Logs
   // link opens Events for them.
@@ -158,7 +167,10 @@ export function SandboxDrawer({
         {loading ? (
           <>
             <SheetTitle className="sr-only">{sandboxId}</SheetTitle>
-            <SandboxDrawerSkeleton tab={shownTab} />
+            <SandboxDrawerSkeleton
+              tab={shownTab}
+              cost={canViewBilling || capabilitiesLoading}
+            />
           </>
         ) : error ? (
           <div className="p-4 pr-12">
@@ -515,8 +527,8 @@ function SnapshotsTab({ sandbox }: { sandbox: SandboxRow }) {
   );
 }
 
-function DetailsTab({ sandbox }: { sandbox: SandboxRow }) {
-  const { t } = useTranslations();
+function DetailsTab({ sandbox }: { sandbox: SandboxDetail }) {
+  const { t, i18n } = useTranslations();
   const { group } = useSandboxGroupDetail();
   const off = t("sandboxGroupPages.off");
   const policy = sandbox.networkPolicy?.type;
@@ -553,6 +565,14 @@ function DetailsTab({ sandbox }: { sandbox: SandboxRow }) {
       {sandbox.endedAt ? (
         <DetailRow label={t("sandboxGroupPages.detailEnded")}>
           <LocalDateTime value={sandbox.endedAt} />
+        </DetailRow>
+      ) : null}
+      {sandbox.cost ? (
+        // What the bill charges the sandbox so far, where Render's drawer
+        // puts its Cost: after Plan, above Duration (w1/m759). bex-api
+        // answers null to a caller who cannot read billing.
+        <DetailRow label={t("sandboxGroupPages.detailCost")}>
+          {formatSandboxCost(sandbox.cost, i18n.language)}
         </DetailRow>
       ) : null}
       <DetailRow label={t("sandboxGroupPages.detailDuration")}>

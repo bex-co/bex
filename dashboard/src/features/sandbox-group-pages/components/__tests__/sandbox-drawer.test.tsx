@@ -739,6 +739,96 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
   });
 });
 
+/** The Details tab's labels, in order. */
+function detailLabels(dialog: HTMLElement) {
+  return [...dialog.querySelectorAll("dl dt")].map((dt) => dt.textContent);
+}
+
+// w1/m759: Render's drawer reads Plan, Cost, Duration (index-BssDr5Fb.js);
+// bex puts Cost directly above Duration, after its Created and Ended rows,
+// and only when bex-api answers one: it withholds it from a caller who
+// cannot read billing.
+describe("SandboxDrawer's Cost (w1/m759)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api = suspendApi();
+    state.events = { events: [], loading: false, hasMore: false };
+    state.snapshots = { snapshots: [], loading: false, error: undefined };
+  });
+
+  const showing = (sandbox: Record<string, unknown>) => {
+    state.details = {
+      sandbox: { ...SANDBOX, ...sandbox },
+      loading: false,
+      notFound: false,
+      error: undefined,
+      refetch: vi.fn(),
+    };
+  };
+
+  it.each([
+    ["a running sandbox", {}, "0.2001", "$0.20", "Created"],
+    [
+      "an ended sandbox",
+      { status: "terminated", endedAt: "2026-11-26T10:30:05Z" },
+      "1.005",
+      "$1.01",
+      "Ended",
+    ],
+  ])(
+    "shows %s's Cost directly above Duration",
+    (_, sandbox, amountUsd, shown, before) => {
+      showing({ ...sandbox, cost: { amountUsd, currency: "USD" } });
+      render(drawer("details"));
+      const dialog = screen.getByRole("dialog");
+      const labels = detailLabels(dialog);
+      const cost = labels.indexOf("Cost");
+      expect(labels.slice(cost - 1, cost + 2)).toEqual([
+        before,
+        "Cost",
+        "Duration",
+      ]);
+      expect(dialog.querySelectorAll("dl dd")[cost].textContent).toBe(shown);
+    },
+  );
+
+  it("shows no Cost when bex-api answers none", () => {
+    showing({ cost: null });
+    render(drawer("details"));
+    expect(detailLabels(screen.getByRole("dialog"))).not.toContain("Cost");
+  });
+
+  it.each([
+    ["reads billing", true, { amountUsd: "0.2001", currency: "USD" }],
+    ["does not read billing", false, null],
+  ])(
+    "holds the Details rows the ready tab draws for a caller who %s",
+    (_, canViewBilling, cost) => {
+      vi.mocked(useCapabilities).mockReturnValue(
+        mockCapabilities({ canViewBilling }),
+      );
+      state.details = { sandbox: null, loading: true, refetch: vi.fn() };
+      const { rerender } = render(drawer("details"));
+      const dialog = screen.getByRole("dialog");
+      const frame = detailLabels(dialog);
+      expect(frame.includes("Cost")).toBe(canViewBilling);
+
+      showing({ cost });
+      rerender(drawer("details"));
+      expect(detailLabels(dialog)).toEqual(frame);
+    },
+  );
+
+  it("keeps the Cost row in the frame while the caller's grants are still loading", () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ canViewBilling: false, loading: true, loaded: false }),
+    );
+    state.details = { sandbox: null, loading: true, refetch: vi.fn() };
+    render(drawer("details"));
+    expect(detailLabels(screen.getByRole("dialog"))).toContain("Cost");
+  });
+});
+
 // w1/m757: the Logs tab's frame is its toolbar and its 520 px panel with the
 // status line under it (measured against the ready tab in a browser at 1440
 // and 390 px, in eight languages).

@@ -1,3 +1,5 @@
+import { formatMinorUnits } from "@/common/lib/format";
+import { parseUsd } from "@/common/lib/plan-list";
 import type { en } from "@/i18n";
 
 type MessageKey = keyof typeof en;
@@ -147,6 +149,27 @@ export function sandboxDurationMs(
   if (Number.isNaN(start)) return null;
   const end = sandbox.endedAt ? Date.parse(sandbox.endedAt) : now;
   return Math.max(0, end - start);
+}
+
+/**
+ * A sandbox's cost as Render's drawer reads one (w1/m759): its currency with
+ * two fraction digits, in the reader's number format ("$0.20", "0,20 $").
+ * bex-api answers the amount as an exact decimal to the micro-dollar, which
+ * scales to whole micro-dollars exactly; it is rounded half up to the cent in
+ * integers, so a float never turns $1.005 into $1.00 and a short run reads
+ * $0.00.
+ */
+export function formatSandboxCost(
+  cost: { amountUsd: string; currency: string },
+  locale: string,
+): string {
+  const micro = parseUsd(cost.amountUsd, 1_000_000);
+  if (micro == null) return cost.amountUsd;
+  return formatMinorUnits(
+    Math.floor((micro + 5_000) / 10_000),
+    cost.currency,
+    locale,
+  );
 }
 
 /** A time-out in seconds as Render words it ("Off" for none). */

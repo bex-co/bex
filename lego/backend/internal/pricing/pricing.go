@@ -115,10 +115,11 @@ type Sheet struct {
 	cronMicroUSD     map[string]*big.Rat
 	cronComputeUnits map[string]*big.Rat
 	cronBilledFrom   time.Time
-	// sandboxUSD is the same rate, exact, for pricing one session's compute
-	// (SandboxSessionMicroUSD).
-	sandboxUSD *big.Rat
-	workspace  map[string]float64 // plan ID → $/month licensed fee (hobby/pro/scale)
+	// sandboxUSD and sandboxSnapshotUSD are the sandbox and sandboxSnapshot
+	// rates, exact, for pricing a sandbox's rows (SandboxMicroUSD).
+	sandboxUSD         *big.Rat
+	sandboxSnapshotUSD *big.Rat
+	workspace          map[string]float64 // plan ID → $/month licensed fee (hobby/pro/scale)
 	// agentModelMarkup is the platform model route's price multiplier on
 	// upstream cost (ADR091 D1): every request is priced at its provider cost
 	// × markup and metered as agent_model_cost_microusd. Token meters are
@@ -227,14 +228,18 @@ func scaleUnits(factor *big.Rat, quantity string, places int) (string, bool) {
 	return TrimDecimal(n.Mul(n, factor), places), true
 }
 
-// SandboxSessionMicroUSD prices what the sandbox meters attributed to one agent
-// session at the rates the bill uses: weighted milli-vCPU seconds at the
-// sandbox_compute_seconds rate (w9/m178), and used CPU-seconds and allocated
-// GiB-seconds at the sandboxUsage rates (w6/m566). The sum is exact rational
-// on each rate float's shortest decimal, rounded once to the nearest
-// micro-USD, the unit an agent session's modelUSD is kept in, so it is what
-// the session's rows cost to the micro-dollar. An unpriced part reads 0.
-func (s *Sheet) SandboxSessionMicroUSD(u store.AgentSessionSandboxUsage) int64 {
+// SandboxMicroUSD prices what the sandbox meters billed at the rates the bill
+// uses, the one sandbox pricing path (ADR094 D7): weighted milli-vCPU seconds
+// at the sandbox_compute_seconds rate (w9/m178), used CPU-seconds and
+// allocated GiB-seconds at the sandboxUsage rates (w6/m566), and a suspended
+// sandbox's retained image at the sandboxSnapshot rate (w1/m759), each the
+// rate the usage estimate rates its kind at (rateFor). It prices an agent
+// session's sandboxes for its outcome.cost and one sandbox's own cost
+// (store.SandboxBilledUsage). The sum is exact rational on each rate float's
+// shortest decimal, rounded once to the nearest micro-USD, the unit an agent
+// session's modelUSD is kept in, so it is what the rows cost to the
+// micro-dollar. An unpriced part reads 0.
+func (s *Sheet) SandboxMicroUSD(u store.SandboxUsage) int64 {
 	if s == nil {
 		return 0
 	}
@@ -246,6 +251,7 @@ func (s *Sheet) SandboxSessionMicroUSD(u store.AgentSessionSandboxUsage) int64 {
 		{u.ComputeMilliSeconds, s.sandboxUSD},
 		{u.CPUSeconds, s.sandboxUsageRates[store.UsageKindSandboxCPUSeconds]},
 		{u.MemoryGBSeconds, s.sandboxUsageRates[store.UsageKindSandboxMemoryGBSeconds]},
+		{u.SnapshotGBSeconds, s.sandboxSnapshotUSD},
 	} {
 		if part.quantity > 0 && part.rate != nil {
 			usd.Add(usd, new(big.Rat).Mul(big.NewRat(part.quantity, 1), part.rate))
@@ -1248,6 +1254,13 @@ func parseSheet(raw []byte) (*Sheet, error) {
 			return nil, fmt.Errorf("sandbox has a non-finite rate")
 		}
 		s.sandboxUSD = r
+	}
+	if rate := f.SandboxSnapshot.USDPerGBSecond; rate > 0 {
+		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
+		if !ok {
+			return nil, fmt.Errorf("sandboxSnapshot has a non-finite rate")
+		}
+		s.sandboxSnapshotUSD = r
 	}
 	if err := s.parseSandboxUsage(f.SandboxUsage); err != nil {
 		return nil, err

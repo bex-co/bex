@@ -2513,7 +2513,7 @@ func viewOf(record store.AgentSession) (View, error) {
 		ParentSessionID: record.ParentSessionID, RootSessionID: record.RootSessionID, Depth: record.Depth}
 	view.WaitingFor, view.WaitingSince, view.FailureCause = startState(record.Phase, record.SandboxID, record.SandboxWaitSince, record.FailureReasonCode, record.FailureCause)
 	if record.MaxSpendMicroUSD != nil {
-		view.MaxSpendUSD = microUSDDecimal(*record.MaxSpendMicroUSD)
+		view.MaxSpendUSD = pricing.MicroUSDDecimal(*record.MaxSpendMicroUSD)
 	}
 	return view, nil
 }

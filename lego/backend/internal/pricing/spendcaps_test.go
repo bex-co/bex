@@ -112,3 +112,16 @@ func TestTrustTierLimits(t *testing.T) {
 		t.Fatalf("T1 Pro cap = %v, want the plan's %v", got, pro)
 	}
 }
+
+// MicroUSDDecimal is exact to the micro-dollar, with at least two fractional
+// digits: an agent session's outcome.cost and a sandbox's cost read it.
+func TestMicroUSDDecimalIsExactToTheMicroDollar(t *testing.T) {
+	for micro, want := range map[int64]string{
+		0: "0.00", 1: "0.000001", 1234: "0.001234", 420_000: "0.42", 5_500_000: "5.50",
+		1_555_000: "1.555", 12_000_000: "12.00", 100_000_000_000: "100000.00",
+	} {
+		if got := MicroUSDDecimal(micro); got != want {
+			t.Errorf("MicroUSDDecimal(%d) = %q, want %q", micro, got, want)
+		}
+	}
+}

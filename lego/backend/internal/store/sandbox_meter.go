@@ -424,15 +424,15 @@ func (s *PGStore) accrueSandboxInterval(ctx context.Context, tx pgx.Tx, workspac
 	if prior.usageBilled {
 		return nil
 	}
-	return addAgentSessionSandboxUsage(ctx, tx, workspaceID, sandboxID, AgentSessionSandboxUsage{ComputeMilliSeconds: compute, MemoryGBSeconds: memory})
+	return addAgentSessionSandboxUsage(ctx, tx, workspaceID, sandboxID, SandboxUsage{ComputeMilliSeconds: compute, MemoryGBSeconds: memory})
 }
 
 // addAgentSessionSandboxUsage adds what a sandbox's meters just billed to the
 // totals of the agent session that adopted it, in the meter's transaction; a
 // sandbox no session adopted updates nothing, and nothing billed writes
 // nothing.
-func addAgentSessionSandboxUsage(ctx context.Context, tx pgx.Tx, workspaceID, sandboxID string, u AgentSessionSandboxUsage) error {
-	if u == (AgentSessionSandboxUsage{}) {
+func addAgentSessionSandboxUsage(ctx context.Context, tx pgx.Tx, workspaceID, sandboxID string, u SandboxUsage) error {
+	if u == (SandboxUsage{}) {
 		return nil
 	}
 	_, err := tx.Exec(ctx, `
@@ -453,22 +453,26 @@ func lockSandboxMeter(ctx context.Context, tx pgx.Tx, workspaceID, sandboxID str
 	return err
 }
 
-// AgentSessionSandboxUsage is what the sandbox meters billed for one agent
-// session's sandboxes across its turns: the weighted milli-vCPU seconds of the
-// hours before AgentSandboxUsageBilledFrom (w9/m178), and the used CPU-seconds
-// and allocated GiB-seconds of the hours from it (w6/m566). Each is the sum of
-// the billed usage_hourly rows of its kind for those sandboxes. A session
-// whose sandboxes predate attribution reads zero.
-type AgentSessionSandboxUsage struct {
+// SandboxUsage is what the sandbox meters billed, kind by kind: the weighted
+// milli-vCPU seconds (sandbox_compute_seconds), used CPU-seconds, allocated
+// GiB-seconds and the retained image's GB-seconds while suspended
+// (sandbox_snapshot_gb_seconds). For one agent session's sandboxes across its
+// turns (AgentSessionSandboxUsage) it is the weighted compute of the hours
+// before AgentSandboxUsageBilledFrom (w9/m178) and the CPU and memory of the
+// hours from it (w6/m566), with no retained image; a session whose sandboxes
+// predate attribution reads zero. For one sandbox's own cost
+// (SandboxBilledUsage, w1/m759) it is every billed row keyed to it.
+type SandboxUsage struct {
 	ComputeMilliSeconds int64
 	CPUSeconds          int64
 	MemoryGBSeconds     int64
+	SnapshotGBSeconds   int64
 }
 
 // AgentSessionSandboxUsage reads the totals the meters attributed to one agent
 // session (agent_session_sandboxes, migrations 0206 and 0345).
-func (s *PGStore) AgentSessionSandboxUsage(ctx context.Context, sessionID string) (AgentSessionSandboxUsage, error) {
-	var u AgentSessionSandboxUsage
+func (s *PGStore) AgentSessionSandboxUsage(ctx context.Context, sessionID string) (SandboxUsage, error) {
+	var u SandboxUsage
 	err := s.Pool.QueryRow(ctx, `
 		SELECT COALESCE(SUM(compute_milli_seconds), 0)::bigint, COALESCE(SUM(cpu_seconds), 0)::bigint,
 		       COALESCE(SUM(memory_gb_seconds), 0)::bigint

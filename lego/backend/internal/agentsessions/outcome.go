@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"github.com/bex-co/bex/lego/backend/internal/agenttranscript"
+	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -89,15 +90,15 @@ func (s *Service) outcomeCost(ctx context.Context, sessionID string) *Cost {
 			log.Printf("agent-session outcome: read sandbox compute session=%s: %v", sessionID, err)
 			return nil
 		}
-		compute = s.sheet().SandboxSessionMicroUSD(usage)
+		compute = s.sheet().SandboxMicroUSD(usage)
 	}
 	if requests == 0 && compute == 0 {
 		return nil
 	}
 	return &Cost{
-		ModelUSD:   microUSDDecimal(model),
-		ComputeUSD: microUSDDecimal(compute),
-		TotalUSD:   microUSDDecimal(model + compute),
+		ModelUSD:   pricing.MicroUSDDecimal(model),
+		ComputeUSD: pricing.MicroUSDDecimal(compute),
+		TotalUSD:   pricing.MicroUSDDecimal(model + compute),
 	}
 }
 

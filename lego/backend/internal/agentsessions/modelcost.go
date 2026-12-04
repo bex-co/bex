@@ -37,7 +37,7 @@ type ModelCostStore interface {
 // sandboxes: weighted compute before the agent switch, used CPU and allocated
 // memory from it (store, migrations 0206 and 0345).
 type ComputeStore interface {
-	AgentSessionSandboxUsage(ctx context.Context, sessionID string) (store.AgentSessionSandboxUsage, error)
+	AgentSessionSandboxUsage(ctx context.Context, sessionID string) (store.SandboxUsage, error)
 }
 
 // ModelCost is what one session's platform-route model requests cost the

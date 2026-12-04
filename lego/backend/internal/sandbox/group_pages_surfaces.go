@@ -153,6 +153,19 @@ func sandboxDetailFields() graphql.Fields {
 		// DASHBOARD, CLI, API, SDK); null when bex did not record it.
 		"trigger":  gqlutil.OptionalStrField(func(b Sandbox) any { return b.details.trigger }),
 		"planSpec": gqlutil.Typed(sandboxPlanSpecGQLType, func(b Sandbox) any { return planSpec(b.Plan) }),
+		// What the bill charges the sandbox so far (w1/m759), Render's
+		// drawer's Cost: answered on the single sandbox read alone, never on
+		// a list, and null for a caller who cannot read billing.
+		"cost": &graphql.Field{
+			Type:        sandboxCostGQLType,
+			Description: "What the bill charges this sandbox so far. Answered on sandbox(id) alone (null on every list), and null for a caller who cannot read the workspace's billing.",
+			Resolve: gqlutil.Field(func(b Sandbox) any {
+				if b.details.cost == nil {
+					return nil
+				}
+				return *b.details.cost
+			}),
+		},
 	}
 }
 

@@ -314,6 +314,9 @@ type sandboxDetails struct {
 	trigger         string
 	createdBy       string
 	sourceBuildName string
+	// cost is what the sandbox has cost so far (costFor, w1/m759), on the
+	// single read that asks for it; nil on every list.
+	cost *string
 }
 
 // sourceSnapshotID is the snapshot the sandbox was restored from, if any.
@@ -332,8 +335,10 @@ func (b Sandbox) sourceBuildID() string {
 	return ""
 }
 
-// GetDetailed is Get with what the dashboard's drawer reads (withDetails).
-func (s *Service) GetDetailed(ctx context.Context, id string) (Sandbox, error) {
+// GetDetailed is Get with what the dashboard's drawer reads (withDetails),
+// and with what the sandbox has cost so far when cost asks for it (costFor):
+// the drawer's own read prices one sandbox, a list never does.
+func (s *Service) GetDetailed(ctx context.Context, id string, cost bool) (Sandbox, error) {
 	ctx, err := s.scopeSandbox(ctx, "", id)
 	if err != nil {
 		return Sandbox{}, err
@@ -342,9 +347,13 @@ func (s *Service) GetDetailed(ctx context.Context, id string) (Sandbox, error) {
 	if err != nil {
 		return Sandbox{}, err
 	}
-	out, err := s.withDetails(ctx, s.WorkspaceOrDefault(ctx), []Sandbox{box})
+	ws := s.WorkspaceOrDefault(ctx)
+	out, err := s.withDetails(ctx, ws, []Sandbox{box})
 	if err != nil {
 		return Sandbox{}, err
+	}
+	if cost {
+		out[0].details.cost = s.costFor(ctx, ws, box.ID)
 	}
 	return out[0], nil
 }

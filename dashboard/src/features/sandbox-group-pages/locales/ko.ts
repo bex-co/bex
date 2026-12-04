@@ -581,6 +581,11 @@ const ko: Record<string, TranslationEntry> = {
     message: "종료일",
     description: "Detail label",
   },
+  "sandboxGroupPages.detailCost": {
+    message: "비용",
+    description:
+      "Detail label: what the bill charges the sandbox so far, in USD (Render's drawer's Cost)",
+  },
   "sandboxGroupPages.detailDuration": {
     message: "소요 시간",
     description: "Detail label",

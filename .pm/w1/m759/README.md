@@ -1,19 +1,19 @@
 # w1 · m759 — A sandbox's Cost in its details drawer, priced from the rows its bill charges
 
-**Worker:** worker1 **Goal:** a sandbox group's drawer shows each sandbox's Cost beside its Duration, live and ended: what bex's bill charges for that sandbox so far, in USD, read from the same billed usage rows and priced by the same function as an agent session's `outcome.cost` (ADR094 D7). A member or key that cannot read billing sees no Cost. **Status:** todo
+**Worker:** worker1 **Goal:** a sandbox group's drawer shows each sandbox's Cost beside its Duration, live and ended: what bex's bill charges for that sandbox so far, in USD, read from the same billed usage rows and priced by the same function as an agent session's `outcome.cost` (ADR094 D7). A member or key that cannot read billing sees no Cost. **Status:** todo (t001–t004 and t006–t008 done; t005 local walk done, its production walk waits for the pin)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | bex-api: a sandbox's billed usage, priced by the agent session's sandbox pricing | 1h30m | — |
-| [t002](t002.md) | GraphQL `Sandbox.cost` on the single sandbox read, withheld without a billing read | 1h | t001 |
-| [t003](t003.md) | Dashboard: Cost above Duration in the drawer's Details, and its loading frame | 1h15m | t002 |
-| [t004](t004.md) | Docs: what bex shows for a sandbox's cost | 30m | t002, t003 |
+| [t001](done/t001.md) | bex-api: a sandbox's billed usage, priced by the agent session's sandbox pricing — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | GraphQL `Sandbox.cost` on the single sandbox read, withheld without a billing read — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | Dashboard: Cost above Duration in the drawer's Details, and its loading frame — **DONE** | 1h15m | t002 |
+| [t004](done/t004.md) | Docs: what bex shows for a sandbox's cost — **DONE** | 30m | t002, t003 |
 | [t005](t005.md) | Verify: locally, and on production in `bex-canary` | 1h30m | t003, t004 |
-| [t006](t006.md) | Render parity | 30m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, about 7h25m**.

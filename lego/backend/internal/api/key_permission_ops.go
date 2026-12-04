@@ -60,6 +60,12 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // every key that lists credentials reads its creators; the deploys
 // permissions grant no members, so a key needs both to read who triggered.
 //
+// A sandbox's cost (Sandbox.cost, w1/m759) answers null, not a refusal, for a
+// key without View workspace settings, plan, and usage
+// (core.KeyWorkspaceSettings, what the usage read needs) and for a member
+// without can_view_billing, under GQL Query.sandbox's own entry; the rest of
+// the sandbox read stays the operation's (sandbox.Service.costFor).
+//
 // A logs read of a sandbox group (w1/m757) also needs View execution history
 // and credential settings (core.KeySandboxesHistory) beside its entry's View
 // service logs: a sandbox's output is its command history, so a key with

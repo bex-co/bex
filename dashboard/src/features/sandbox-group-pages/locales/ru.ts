@@ -710,6 +710,11 @@ const ru: Record<string, TranslationEntry> = {
     message: "Завершена",
     description: "Detail label",
   },
+  "sandboxGroupPages.detailCost": {
+    message: "Стоимость",
+    description:
+      "Detail label: what the bill charges the sandbox so far, in USD (Render's drawer's Cost)",
+  },
   "sandboxGroupPages.detailDuration": {
     message: "Длительность",
     description: "Detail label",

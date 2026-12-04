@@ -1893,6 +1893,8 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 			deps.SandboxRecords = st
 			deps.SandboxExecutions = st
 			deps.SandboxLifecycle = st
+			// A sandbox's Cost in its drawer, from its billed rows (w1/m759).
+			deps.SandboxBilledUsage = st
 			// Sandbox groups and their concurrency limits (w22/m311).
 			deps.SandboxGroups = st
 			// Sandbox group credentials (w2/m532, ADR122).

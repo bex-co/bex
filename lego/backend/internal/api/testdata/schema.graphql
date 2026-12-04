@@ -3102,6 +3102,7 @@ type SSHKey {
 }
 
 type Sandbox {
+  cost: SandboxCost
   createdAt: String
   endedAt: String
   errorReason: String
@@ -3147,6 +3148,11 @@ input SandboxBuildSourcesFilterInput {
   ownerId: String
   sandboxGroupId: String!
   search: String
+}
+
+type SandboxCost {
+  amountUsd: String!
+  currency: String!
 }
 
 type SandboxEmailSource {

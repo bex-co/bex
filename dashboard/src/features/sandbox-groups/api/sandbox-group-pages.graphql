@@ -87,9 +87,16 @@ query SandboxGroupSandboxesPage(
   }
 }
 
+# The drawer's read. It alone asks what the sandbox has cost so far
+# (w1/m759): bex-api prices one sandbox on this read, never on the list's
+# 5 s poll, and answers null to a caller who cannot read billing.
 query SandboxDetails($id: String!, $ownerId: String) {
   sandbox(id: $id, ownerId: $ownerId) {
     ...SandboxListFields
+    cost {
+      amountUsd
+      currency
+    }
   }
 }
 

@@ -1685,6 +1685,28 @@ function sandboxExecutionEvents(sandboxId) {
   ];
 }
 
+// What the drawer's read answers for a sandbox's cost (w1/m759): its billed
+// CPU and memory at the sheet's rates, as bex-api's exact micro-dollar
+// decimal. Each stub sandbox used a quarter of its CPU ($0.084 per CPU-hour)
+// and held 2 GiB ($0.0133 per GiB-hour) for as long as it ran.
+function stubSandboxCost(sandbox) {
+  const start = Date.parse(sandbox.startedAt ?? "");
+  if (Number.isNaN(start)) return null;
+  const end = sandbox.endedAt ? Date.parse(sandbox.endedAt) : Date.now();
+  const hours = Math.max(0, end - start) / 3_600_000;
+  const micro = Math.round(hours * (0.25 * 84_000 + 2 * 13_300));
+  const whole = Math.floor(micro / 1_000_000);
+  const fraction = String(micro % 1_000_000)
+    .padStart(6, "0")
+    .replace(/0+$/, "")
+    .padEnd(2, "0");
+  return {
+    __typename: "SandboxCost",
+    amountUsd: `${whole}.${fraction}`,
+    currency: "USD",
+  };
+}
+
 // A suspension settles on the first read after SANDBOX_SUSPEND_MS.
 function settledSandbox(sandbox) {
   if (
@@ -3567,7 +3589,11 @@ function resolveGraphQL({ operationName, variables = {} }) {
     }
     case "SandboxDetails": {
       const sandbox = SANDBOXES.find((s) => s.id === variables.id);
-      return { sandbox: sandbox ? settledSandbox(sandbox) : null };
+      return {
+        sandbox: sandbox
+          ? { ...settledSandbox(sandbox), cost: stubSandboxCost(sandbox) }
+          : null,
+      };
     }
     case "SandboxEvents":
       return {

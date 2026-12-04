@@ -13,6 +13,7 @@ import {
   SuspendGroupSandboxDocument,
   TerminateGroupSandboxDocument,
   type SandboxBuildSourcesQuery,
+  type SandboxDetailsQuery,
   type SandboxEventsQuery,
   type SandboxListFieldsFragment,
   type SandboxSnapshotRowFieldsFragment,
@@ -49,6 +50,8 @@ export const SETTLING_POLL_MS = 10_000;
 export const PAGE_SIZE = 25;
 
 export type SandboxRow = SandboxListFieldsFragment;
+/** The drawer's sandbox: a row with what it has cost so far (w1/m759). */
+export type SandboxDetail = NonNullable<SandboxDetailsQuery["sandbox"]>;
 export type SnapshotRow = SandboxSnapshotRowFieldsFragment;
 export type SandboxEventRow =
   SandboxEventsQuery["sandboxEvents"]["events"][number];

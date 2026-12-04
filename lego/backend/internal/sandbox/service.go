@@ -198,6 +198,9 @@ type Service struct {
 	// drawer reads (w1/m658); nil records none, and the timeline reads only
 	// what the sandbox's record says (its creation and its end).
 	Lifecycle LifecycleStore
+	// BilledUsage reads what the bill charges one sandbox, the drawer's Cost
+	// (w1/m759); nil (store off) answers no cost.
+	BilledUsage BilledUsageStore
 	// Groups holds Render's sandbox groups and each sandbox's group (w22/m311);
 	// nil (store off) serves no group route, refuses a create that names a group
 	// and enforces no concurrency limit.

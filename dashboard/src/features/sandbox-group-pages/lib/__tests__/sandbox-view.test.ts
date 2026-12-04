@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { print } from "graphql";
+import {
+  SandboxDetailsDocument,
+  SandboxGroupSandboxesPageDocument,
+  SandboxesForGroupDocument,
+} from "@/graphql/definitions";
 import {
   erroredShare,
+  formatSandboxCost,
   imageFailureKey,
   imageSourceStatus,
   rangeStart,
@@ -159,5 +166,42 @@ describe("a sandbox group's page reads (w1/m658)", () => {
         "/sandbox-groups/$sandboxGroupId",
       ),
     ).toBe(false);
+  });
+});
+
+// w1/m759: a sandbox's Cost reads as Render's drawer reads one, two fraction
+// digits in the reader's number format, from bex-api's micro-dollar decimal.
+describe("a sandbox's Cost (w1/m759)", () => {
+  const usd = (amountUsd: string, locale = "en") =>
+    formatSandboxCost({ amountUsd, currency: "USD" }, locale);
+
+  it("rounds the micro-dollar amount half up to the cent from its digits", () => {
+    expect(usd("0.00")).toBe("$0.00");
+    expect(usd("0.004999")).toBe("$0.00");
+    expect(usd("0.005")).toBe("$0.01");
+    expect(usd("0.2001")).toBe("$0.20");
+    // 1.005 × 100 is 100.49999… in a float, which would read $1.00.
+    expect(usd("1.005")).toBe("$1.01");
+    expect(usd("12.00")).toBe("$12.00");
+    expect(usd("1234.567891")).toBe("$1,234.57");
+  });
+
+  it("writes it in the reader's number format", () => {
+    expect(usd("1234.5", "de").replace(/\s/g, " ")).toBe("1.234,50 $");
+    expect(usd("0.2001", "ja")).toBe("$0.20");
+  });
+
+  // The list's 5 s poll never asks bex-api to price a sandbox: only the
+  // drawer's own read selects the cost.
+  it("is asked for by the drawer's read alone", () => {
+    expect(print(SandboxDetailsDocument)).toMatch(
+      /cost \{\s+amountUsd\s+currency\s+\}/,
+    );
+    for (const doc of [
+      SandboxGroupSandboxesPageDocument,
+      SandboxesForGroupDocument,
+    ]) {
+      expect(print(doc)).not.toMatch(/\bcost\b/);
+    }
   });
 });

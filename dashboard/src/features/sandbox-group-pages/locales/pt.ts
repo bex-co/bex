@@ -666,6 +666,11 @@ const pt: Record<string, TranslationEntry> = {
     message: "Encerrado",
     description: "Detail label",
   },
+  "sandboxGroupPages.detailCost": {
+    message: "Custo",
+    description:
+      "Detail label: what the bill charges the sandbox so far, in USD (Render's drawer's Cost)",
+  },
   "sandboxGroupPages.detailDuration": {
     message: "Duração",
     description: "Detail label",

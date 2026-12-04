@@ -19,6 +19,7 @@ package sandbox
 import (
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/graphql-go/graphql"
 
@@ -232,11 +233,13 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				// The drawer's details cost a read of their own; a by-id lookup
-				// (a link) asks for none of them.
-				for _, field := range []string{"startedAt", "trigger", "source", "sourceBuild"} {
-					if gqlutil.Selects(p, field) {
-						return s.GetDetailed(gqlutil.OwnerScoped(p), p.Args["id"].(string))
-					}
+				// (a link) asks for none of them, and only the drawer's read
+				// asks what the sandbox cost (w1/m759).
+				cost := gqlutil.Selects(p, "cost")
+				if cost || slices.ContainsFunc([]string{"startedAt", "trigger", "source", "sourceBuild"}, func(field string) bool {
+					return gqlutil.Selects(p, field)
+				}) {
+					return s.GetDetailed(gqlutil.OwnerScoped(p), p.Args["id"].(string), cost)
 				}
 				return s.Get(gqlutil.OwnerScoped(p), p.Args["id"].(string))
 			},

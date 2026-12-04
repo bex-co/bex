@@ -6671,6 +6671,8 @@ export type SshKey = {
 
 export type Sandbox = {
   __typename: 'Sandbox';
+  /** What the bill charges this sandbox so far. Answered on sandbox(id) alone (null on every list), and null for a caller who cannot read the workspace's billing. */
+  cost: Maybe<SandboxCost>;
   createdAt: Maybe<Scalars['String']['output']>;
   endedAt: Maybe<Scalars['String']['output']>;
   errorReason: Maybe<Scalars['String']['output']>;
@@ -6718,6 +6720,13 @@ export type SandboxBuildSourcesFilterInput = {
   ownerId?: InputMaybe<Scalars['String']['input']>;
   sandboxGroupId: Scalars['String']['input'];
   search?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** What the bill charges a sandbox so far, gross of credits: every billed usage row keyed to it, priced as the usage page prices them. */
+export type SandboxCost = {
+  __typename: 'SandboxCost';
+  amountUsd: Scalars['String']['output'];
+  currency: Scalars['String']['output'];
 };
 
 export type SandboxEmailSource = {

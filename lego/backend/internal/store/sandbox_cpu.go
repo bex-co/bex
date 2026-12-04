@@ -198,7 +198,7 @@ func (s *PGStore) AccrueSandboxCPUWindow(ctx context.Context, w SandboxCPUWindow
 			return false, err
 		}
 		if !usageBilled {
-			if err := addAgentSessionSandboxUsage(ctx, tx, w.WorkspaceID, w.SandboxID, AgentSessionSandboxUsage{CPUSeconds: billed}); err != nil {
+			if err := addAgentSessionSandboxUsage(ctx, tx, w.WorkspaceID, w.SandboxID, SandboxUsage{CPUSeconds: billed}); err != nil {
 				return false, err
 			}
 		}

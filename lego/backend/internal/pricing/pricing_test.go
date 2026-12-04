@@ -19,6 +19,7 @@ package pricing
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -886,45 +887,76 @@ func TestKeyValueCostMicroUSD(t *testing.T) {
 	}
 }
 
-// SandboxSessionMicroUSD prices what the meters attributed to a session at
-// the rates the bill uses, in micro-USD (w9/m178, w6/m566): one weighted
-// vCPU-hour is the sheet's $0.0895, an hour of 8 GiB is $0.1064 and a used
-// CPU-hour $0.084; the parts are summed exactly and rounded once, sub-micro-
-// dollar usage rounds to 0, and an unpriced sheet reads 0 rather than
+// SandboxMicroUSD prices what the meters billed at the rates the bill uses, in
+// micro-USD (w9/m178, w6/m566, w1/m759): one weighted vCPU-hour is the sheet's
+// $0.0895, an hour of 8 GiB is $0.1064, a used CPU-hour $0.084 and a GB-month
+// of retained image $0.056; the parts are summed exactly and rounded once,
+// sub-micro-dollar usage rounds to 0, and an unpriced sheet reads 0 rather than
 // guessing.
-func TestSandboxSessionMicroUSD(t *testing.T) {
+func TestSandboxMicroUSD(t *testing.T) {
 	for _, tc := range []struct {
-		usage store.AgentSessionSandboxUsage
+		usage store.SandboxUsage
 		want  int64
 	}{
-		{store.AgentSessionSandboxUsage{}, 0},
-		{store.AgentSessionSandboxUsage{ComputeMilliSeconds: -5, CPUSeconds: -1, MemoryGBSeconds: -1}, 0},
-		{store.AgentSessionSandboxUsage{ComputeMilliSeconds: 1}, 0},                      // $0.0000000249: below a micro-dollar
-		{store.AgentSessionSandboxUsage{ComputeMilliSeconds: 40_000}, 994},               // 40 seconds of a 1-vCPU sandbox
-		{store.AgentSessionSandboxUsage{ComputeMilliSeconds: 3_600_000}, 89_500},         // one vCPU-hour
-		{store.AgentSessionSandboxUsage{ComputeMilliSeconds: 1_000_000_000}, 24_861_111}, // rounded to the nearest micro-dollar
-		{store.AgentSessionSandboxUsage{CPUSeconds: 3600}, 84_000},                       // a used CPU-hour
-		{store.AgentSessionSandboxUsage{MemoryGBSeconds: 8 * 3600}, 106_400},             // an idle hour of agent-4c-8g
-		{store.AgentSessionSandboxUsage{CPUSeconds: 1}, 23},                              // $0.0000233…
-		{store.AgentSessionSandboxUsage{MemoryGBSeconds: 1}, 4},                          // $0.0000036944…
+		{store.SandboxUsage{}, 0},
+		{store.SandboxUsage{ComputeMilliSeconds: -5, CPUSeconds: -1, MemoryGBSeconds: -1}, 0},
+		{store.SandboxUsage{ComputeMilliSeconds: 1}, 0},                      // $0.0000000249: below a micro-dollar
+		{store.SandboxUsage{ComputeMilliSeconds: 40_000}, 994},               // 40 seconds of a 1-vCPU sandbox
+		{store.SandboxUsage{ComputeMilliSeconds: 3_600_000}, 89_500},         // one vCPU-hour
+		{store.SandboxUsage{ComputeMilliSeconds: 1_000_000_000}, 24_861_111}, // rounded to the nearest micro-dollar
+		{store.SandboxUsage{CPUSeconds: 3600}, 84_000},                       // a used CPU-hour
+		{store.SandboxUsage{MemoryGBSeconds: 8 * 3600}, 106_400},             // an idle hour of agent-4c-8g
+		{store.SandboxUsage{CPUSeconds: 1}, 23},                              // $0.0000233…
+		{store.SandboxUsage{MemoryGBSeconds: 1}, 4},                          // $0.0000036944…
 		// Summed before rounding: a CPU-second alone is 23 (23.33…) and two
 		// GiB-seconds 7 (7.38…), but together 31 (30.72…).
-		{store.AgentSessionSandboxUsage{CPUSeconds: 1, MemoryGBSeconds: 2}, 31},
-		{store.AgentSessionSandboxUsage{ComputeMilliSeconds: 1_800_000, CPUSeconds: 900, MemoryGBSeconds: 8 * 3600}, 172_150},
+		{store.SandboxUsage{CPUSeconds: 1, MemoryGBSeconds: 2}, 31},
+		{store.SandboxUsage{ComputeMilliSeconds: 1_800_000, CPUSeconds: 900, MemoryGBSeconds: 8 * 3600}, 172_150},
 		// Production's first agent session after the switch (w6/m566 t006):
 		// 522 s of agent-4c-8g using 144 CPU-seconds read computeUSD 0.018792.
-		{store.AgentSessionSandboxUsage{CPUSeconds: 144, MemoryGBSeconds: 4177}, 18_792},
+		{store.SandboxUsage{CPUSeconds: 144, MemoryGBSeconds: 4177}, 18_792},
+		// A suspended sandbox's retained image (w1/m759): 1 GB for a pricing
+		// month of 730 hours is $0.056, and 1 GB for an hour $0.0000767…
+		{store.SandboxUsage{SnapshotGBSeconds: 2_628_000}, 56_000},
+		{store.SandboxUsage{SnapshotGBSeconds: 3600}, 77},
+		// Summed with the rest before rounding: 23.33… + 0.0213… rounds to 23.
+		{store.SandboxUsage{CPUSeconds: 1, SnapshotGBSeconds: 1}, 23},
 	} {
-		if got := Default.SandboxSessionMicroUSD(tc.usage); got != tc.want {
-			t.Errorf("SandboxSessionMicroUSD(%+v) = %d, want %d", tc.usage, got, tc.want)
+		if got := Default.SandboxMicroUSD(tc.usage); got != tc.want {
+			t.Errorf("SandboxMicroUSD(%+v) = %d, want %d", tc.usage, got, tc.want)
 		}
 	}
 	var unpriced *Sheet
-	if got := unpriced.SandboxSessionMicroUSD(store.AgentSessionSandboxUsage{ComputeMilliSeconds: 3_600_000, CPUSeconds: 1}); got != 0 {
+	if got := unpriced.SandboxMicroUSD(store.SandboxUsage{ComputeMilliSeconds: 3_600_000, CPUSeconds: 1}); got != 0 {
 		t.Errorf("nil sheet = %d, want 0", got)
 	}
-	if got := (&Sheet{}).SandboxSessionMicroUSD(store.AgentSessionSandboxUsage{ComputeMilliSeconds: 3_600_000, MemoryGBSeconds: 1}); got != 0 {
+	if got := (&Sheet{}).SandboxMicroUSD(store.SandboxUsage{ComputeMilliSeconds: 3_600_000, MemoryGBSeconds: 1, SnapshotGBSeconds: 3600}); got != 0 {
 		t.Errorf("unpriced sheet = %d, want 0", got)
+	}
+}
+
+// SandboxMicroUSD prices each of a sandbox's four kinds at the rate the usage
+// estimate rates it at (rateFor), so a sandbox's cost and its usage line can
+// never price a kind apart (w1/m759): a quantity of each kind alone costs
+// rateFor's rate, taken exact on its shortest decimal, times the quantity.
+func TestSandboxMicroUSDRatesEachKindAsTheEstimateDoes(t *testing.T) {
+	const quantity = 987_654_321
+	for kind, usage := range map[string]store.SandboxUsage{
+		store.UsageKindSandboxComputeSeconds:    {ComputeMilliSeconds: quantity},
+		store.UsageKindSandboxCPUSeconds:        {CPUSeconds: quantity},
+		store.UsageKindSandboxMemoryGBSeconds:   {MemoryGBSeconds: quantity},
+		store.UsageKindSandboxSnapshotGBSeconds: {SnapshotGBSeconds: quantity},
+	} {
+		rate := Default.rateFor(kind, "", store.ResourceKindSandbox)
+		if rate <= 0 {
+			t.Fatalf("the estimate rates %s at %v", kind, rate)
+		}
+		exact, _ := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
+		want := exact.Mul(exact, big.NewRat(quantity*microUSDPerUSD, 1))
+		wantMicro, _ := strconv.ParseInt(want.FloatString(0), 10, 64)
+		if got := Default.SandboxMicroUSD(usage); got != wantMicro || got == 0 {
+			t.Errorf("%d of %s = %d micro-USD, want %d at the estimate's rate %v", quantity, kind, got, wantMicro, rate)
+		}
 	}
 }
 

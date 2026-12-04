@@ -794,21 +794,19 @@ func (s *PGStore) UsageMonthToDate(ctx context.Context, workspaceID string, now 
 	rows, err := s.Pool.Query(ctx, `
 		SELECT service_id, kind, tier, resource_kind, unbilled, SUM(quantity)
 		FROM (
-			SELECT service_id, kind, tier, resource_kind, quantity,
-			       (unbilled OR (kind = ANY($4::text[]) AND ($5::timestamptz IS NULL OR window_start < $5))
-			        OR `+storageShown("kind", "window_start", "$6::timestamptz")+`) AS unbilled
+			SELECT h.service_id, h.kind, h.tier, h.resource_kind, h.quantity,
+			       `+hourlyUsageShown("h", "$4::text[]", "$5::timestamptz", "$6::timestamptz")+` AS unbilled
 			FROM usage_hourly h
-			WHERE workspace_id = $1
-			  AND window_start >= $2
-			  AND window_start < $3
+			WHERE h.workspace_id = $1
+			  AND h.window_start >= $2
+			  AND h.window_start < $3
 			  AND NOT `+egressAttackHour("h")+`
 			UNION ALL
-			SELECT service_id, kind, tier, resource_kind, quantity,
-			       ((kind = ANY($4::text[]) AND $5::timestamptz IS NULL)
-			        OR `+storageShown("kind", "(month::timestamp AT TIME ZONE 'UTC')", "$6::timestamptz")+`) AS unbilled
-			FROM usage_monthly
-			WHERE workspace_id = $1
-			  AND month = ($2::timestamptz AT TIME ZONE 'UTC')::date
+			SELECT m.service_id, m.kind, m.tier, m.resource_kind, m.quantity,
+			       `+monthlyUsageShown("m", "$4::text[]", "$5::timestamptz", "$6::timestamptz")+` AS unbilled
+			FROM usage_monthly m
+			WHERE m.workspace_id = $1
+			  AND m.month = ($2::timestamptz AT TIME ZONE 'UTC')::date
 		) u
 		GROUP BY service_id, kind, tier, resource_kind, unbilled
 		HAVING kind IN ('instance_seconds', 'cron_instance_seconds') OR SUM(quantity) <> 0
@@ -833,6 +831,37 @@ func (s *PGStore) UsageMonthToDate(ctx context.Context, workspaceID string, now 
 // rows before SandboxUsageBilledFrom are shown and never billed, like every
 // row marked usage_hourly.unbilled.
 var sandboxUsageKinds = []string{UsageKindSandboxCPUSeconds, UsageKindSandboxMemoryGBSeconds}
+
+// hourlyNeverBilled is the SQL predicate, over the usage_hourly row aliased
+// row, that holds for a row shown and never billed, which compaction drops
+// instead of folding in: one the meter marked unbilled, and sandbox CPU and
+// memory (kinds, sandboxUsageKinds) from before the switch at from
+// (sandboxUsageBilledFrom; NULL when it never happens). CompactUsage drops by
+// it, and hourlyUsageShown, which every billed-usage read classifies by,
+// starts from it, so no read bills a row compaction would have dropped.
+func hourlyNeverBilled(row, kinds, from string) string {
+	return fmt.Sprintf(`(%[1]s.unbilled OR (%[1]s.kind = ANY(%[2]s) AND (%[3]s IS NULL OR %[1]s.window_start < %[3]s)))`, row, kinds, from)
+}
+
+// hourlyUsageShown is the SQL predicate, over the usage_hourly row aliased
+// row, that holds for a row the usage read shows and the bill never charges:
+// hourlyNeverBilled, and the datastore storage reading that is not the billed
+// one at its hour (storageShown, from storageFrom). UsageMonthToDate marks
+// what it holds for Unbilled, and SandboxBilledUsage leaves it out, so a
+// sandbox's cost and its usage line can never classify a row apart (w1/m759).
+func hourlyUsageShown(row, sandboxKinds, sandboxFrom, storageFrom string) string {
+	return `(` + hourlyNeverBilled(row, sandboxKinds, sandboxFrom) + ` OR ` +
+		storageShown(row+".kind", row+".window_start", storageFrom) + `)`
+}
+
+// monthlyUsageShown is hourlyUsageShown over the usage_monthly row aliased
+// row. A compacted month holds no row hourlyNeverBilled held for, so of those
+// kinds only a month compacted while no switch was set is shown; the storage
+// readings are classified by the month's start, as each of its hours was.
+func monthlyUsageShown(row, sandboxKinds, sandboxFrom, storageFrom string) string {
+	return fmt.Sprintf(`((%[1]s.kind = ANY(%[2]s) AND %[3]s IS NULL) OR %[4]s)`, row, sandboxKinds, sandboxFrom,
+		storageShown(row+".kind", "("+row+".month::timestamp AT TIME ZONE 'UTC')", storageFrom))
+}
 
 // sandboxUsageBilledFrom is SandboxUsageBilledFrom as a query argument: NULL
 // when the switch never happens.
@@ -911,7 +940,7 @@ func (s *PGStore) CompactUsage(ctx context.Context, before time.Time) (UsageComp
 			       date_trunc('month', window_start AT TIME ZONE 'UTC')::date,
 			       SUM(quantity)
 			FROM purged p
-			WHERE NOT unbilled AND NOT (kind = ANY($3::text[]) AND ($4::timestamptz IS NULL OR window_start < $4))
+			WHERE NOT `+hourlyNeverBilled("p", "$3::text[]", "$4::timestamptz")+`
 			  AND NOT `+egressAttackHour("p")+`
 			GROUP BY workspace_id, service_id, kind, tier, resource_kind,
 			         date_trunc('month', window_start AT TIME ZONE 'UTC')

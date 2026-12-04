@@ -24,6 +24,7 @@ import (
 	"slices"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -129,8 +130,8 @@ func (c *childContext) capCeiling(requestedUSD *float64, ceiling *int64) error {
 	}
 	if ceiling != nil && *ceiling > c.headroom {
 		return core.NewBadRequestError(ChildSpendExceedsParentCode,
-			fmt.Sprintf("maxSpendUSD is more than the parent's remaining ceiling of $%s; a child's spend counts against its parent's", microUSDDecimal(c.headroom)),
-			map[string]any{"field": spendLimitField, "parentSessionId": c.parent.ID, "remainingUSD": microUSDDecimal(c.headroom), "requestedUSD": requestedUSD})
+			fmt.Sprintf("maxSpendUSD is more than the parent's remaining ceiling of $%s; a child's spend counts against its parent's", pricing.MicroUSDDecimal(c.headroom)),
+			map[string]any{"field": spendLimitField, "parentSessionId": c.parent.ID, "remainingUSD": pricing.MicroUSDDecimal(c.headroom), "requestedUSD": requestedUSD})
 	}
 	return nil
 }

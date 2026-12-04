@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -80,6 +82,19 @@ func USDToMicro(usd float64) int64 { return int64(math.Round(usd * microUSDPerUS
 
 // MicroToUSD converts micro-USD to USD.
 func MicroToUSD(micro int64) float64 { return float64(micro) / microUSDPerUSD }
+
+// MicroUSDDecimal is micro-USD as an exact decimal string with at least two
+// and at most six fractional digits: 420000 -> "0.42", 1234 -> "0.001234".
+// It is how an agent session's outcome.cost and a sandbox's cost answer
+// (ADR094 D7, w1/m759).
+func MicroUSDDecimal(micro int64) string {
+	whole, frac := micro/microUSDPerUSD, micro%microUSDPerUSD
+	digits := strings.TrimRight(fmt.Sprintf("%06d", frac), "0")
+	for len(digits) < 2 {
+		digits += "0"
+	}
+	return strconv.FormatInt(whole, 10) + "." + digits
+}
 
 // USDToCents converts USD to cents, rounded half away from zero.
 func USDToCents(usd float64) int64 { return int64(math.Round(usd * centsPerUSD)) }
