@@ -4,7 +4,10 @@
 mutation SetCacheProfile($id: String!, $profile: String!, $confirm: String) {
   setCacheProfile(id: $id, profile: $profile, confirm: $confirm) {
     id
+    plan
+    runningPlan
     cacheProfile
+    savedCacheProfile
   }
 }
 
@@ -13,6 +16,39 @@ mutation SetCacheProfile($id: String!, $profile: String!, $confirm: String) {
 mutation PurgeServiceCache($id: String!, $confirm: String) {
   purgeServiceCache(id: $id, confirm: $confirm) {
     id
+    plan
+    runningPlan
     cacheProfile
+    savedCacheProfile
+  }
+}
+
+# Recent edge-cache activity (`edge_cache_enabled`, `edge_cache_disabled`,
+# `edge_cache_purged`) shown inline in Settings → Edge Caching (w2/m770).
+query EdgeCacheEvents(
+  $serviceId: String!
+  $type: String!
+  $startTime: String!
+  $endTime: String!
+  $limit: Int
+) {
+  serviceEvents(
+    serviceId: $serviceId
+    type: $type
+    startTime: $startTime
+    endTime: $endTime
+    limit: $limit
+  ) {
+    id
+    type
+    timestamp
+    details {
+      edgeCacheTrigger {
+        user {
+          id
+          email
+        }
+      }
+    }
   }
 }

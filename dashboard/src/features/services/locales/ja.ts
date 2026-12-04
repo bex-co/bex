@@ -2608,6 +2608,61 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "キャッシュを消去できませんでした。もう一度お試しください。",
     description: "Toast on failed purgeServiceCache mutation",
   },
+  "services.edgeCachingEnableConfirmTitle": {
+    message: "エッジキャッシュを有効にしますか？",
+    description: "Confirm-dialog title when enabling edge caching from no-cache",
+  },
+  "services.edgeCachingWidenConfirmTitle": {
+    message: "対象の全ファイルをキャッシュしますか？",
+    description:
+      "Confirm-dialog title when widening edge caching from static files to all files",
+  },
+  "services.edgeCachingEnableStaticConfirmBody": {
+    message:
+      "オプトアウトの Cache-Control ヘッダーがない一般的な静的ファイルレスポンスはキャッシュされ、訪問者間で共有されます。キャッシュしたくないレスポンスには Cache-Control: no-store または private を設定してください。キャッシュはデプロイが成功するたびに自動的に消去されます。",
+    description:
+      "Confirm-dialog notices when enabling common static file edge caching",
+  },
+  "services.edgeCachingEnableAllConfirmBody": {
+    message:
+      "オプトアウトの Cache-Control ヘッダーがないすべての対象レスポンスはキャッシュされ、訪問者間で共有されます。動的ルートや認証が必要なルートには Cache-Control: no-store または private を設定し、キャッシュされないようにしてください。キャッシュはデプロイが成功するたびに自動的に消去されます。",
+    description: "Confirm-dialog notices when enabling all-files edge caching",
+  },
+  "services.edgeCachingEnableConfirmAction": {
+    message: "確認して保存",
+    description: "Primary button label in the edge-caching confirmation dialog",
+  },
+  "services.edgeCachingPendingActivate": {
+    message: "次回のデプロイで有料コンピュートプランが適用された後に有効になります。",
+    description:
+      "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
+  },
+  "services.edgeCachingPendingStop": {
+    message:
+      "次回のデプロイで Free プランが適用されるまで、エッジキャッシュは有効なままです。",
+    description:
+      "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingUpgradePlan": {
+    message: "コンピュートプランをアップグレード",
+    description:
+      "Link from the Free-plan edge-caching notice to the service's Compute page",
+  },
+  "services.edgeCachingRecentActivity": {
+    message: "最近のキャッシュアクティビティ",
+    description:
+      "Heading for the compact recent edge-cache activity strip in Settings",
+  },
+  "services.edgeCachingViewAllEvents": {
+    message: "すべてのイベントを表示",
+    description:
+      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
+  },
+  "services.edgeCachingActivityBy": {
+    message: "実行者: {actor}",
+    description:
+      "Actor attribution suffix on a recent edge-cache activity row in Settings",
+  },
   "services.runtimeTitle": {
     message: "ランタイム",
     description: "Settings tab runtime section title (Render parity)",

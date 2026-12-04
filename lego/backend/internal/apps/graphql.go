@@ -437,6 +437,10 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// it follows the existing suspendService/resumeService/restartServer
 		// convention rather than inventing a different shape.
 		"plan": gqlutil.StrField(func(a AppView) any { return a.Plan }),
+		// runningPlan is the Render plan name for the tier the service's instances
+		// currently run (App.RunningTier), distinct from plan during a save-only
+		// compute-plan change awaiting the next deploy (w2/m770).
+		"runningPlan": gqlutil.StrField(func(a AppView) any { return a.RunningPlan }),
 		// schedule + command + runs describe a cron_job (empty/null for other
 		// types): the cron's schedule, its entrypoint override, and its recent
 		// run history (status.runs, newest first).
@@ -468,8 +472,12 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// cacheProfile is Render's serviceDetails.cache.profile on a web
 		// service (w5/m151); empty for other types.
 		"cacheProfile": gqlutil.StrField(func(a AppView) any { return a.CacheProfile }),
-		"buildCommand": gqlutil.StrField(func(a AppView) any { return a.BuildCommand }),
-		"startCommand": gqlutil.StrField(func(a AppView) any { return a.StartCommand }),
+		// savedCacheProfile is the web service's saved edge caching profile judged
+		// on the saved plan (spec.tier), showing what takes effect on the next
+		// deploy during a save-only plan change (w2/m770); empty for other types.
+		"savedCacheProfile": gqlutil.StrField(func(a AppView) any { return a.SavedCacheProfile }),
+		"buildCommand":      gqlutil.StrField(func(a AppView) any { return a.BuildCommand }),
+		"startCommand":      gqlutil.StrField(func(a AppView) any { return a.StartCommand }),
 		// dockerfilePath is Render's Dockerfile Path setting, relative to rootDir;
 		// applies only when runtime is docker.
 		"dockerfilePath": gqlutil.StrField(func(a AppView) any { return a.DockerfilePath }),

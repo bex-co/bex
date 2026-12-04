@@ -2599,6 +2599,62 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Could not purge the cache. Try again.",
     description: "Toast on failed purgeServiceCache mutation",
   },
+  "services.edgeCachingEnableConfirmTitle": {
+    message: "Enable edge caching?",
+    description: "Confirm-dialog title when enabling edge caching from no-cache",
+  },
+  "services.edgeCachingWidenConfirmTitle": {
+    message: "Cache all eligible files?",
+    description:
+      "Confirm-dialog title when widening edge caching from static files to all files",
+  },
+  "services.edgeCachingEnableStaticConfirmBody": {
+    message:
+      "Common static file responses without opt-out Cache-Control headers will be cached and shared across visitors. Set Cache-Control: no-store or private on any response that should not be cached. The cache is purged on every successful deploy.",
+    description:
+      "Confirm-dialog notices when enabling common static file edge caching",
+  },
+  "services.edgeCachingEnableAllConfirmBody": {
+    message:
+      "Every eligible response without opt-out Cache-Control headers will be cached and shared across visitors. Make sure dynamic or authenticated routes set Cache-Control: no-store or private so they are not cached. The cache is purged on every successful deploy.",
+    description: "Confirm-dialog notices when enabling all-files edge caching",
+  },
+  "services.edgeCachingEnableConfirmAction": {
+    message: "Confirm and save",
+    description: "Primary button label in the edge-caching confirmation dialog",
+  },
+  "services.edgeCachingPendingActivate": {
+    message:
+      "Takes effect after your next deploy activates the paid compute plan.",
+    description:
+      "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
+  },
+  "services.edgeCachingPendingStop": {
+    message:
+      "Edge caching remains active until your next deploy applies the Free plan.",
+    description:
+      "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingUpgradePlan": {
+    message: "Upgrade compute plan",
+    description:
+      "Link from the Free-plan edge-caching notice to the service's Compute page",
+  },
+  "services.edgeCachingRecentActivity": {
+    message: "Recent cache activity",
+    description:
+      "Heading for the compact recent edge-cache activity strip in Settings",
+  },
+  "services.edgeCachingViewAllEvents": {
+    message: "View all events",
+    description:
+      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
+  },
+  "services.edgeCachingActivityBy": {
+    message: "by {actor}",
+    description:
+      "Actor attribution suffix on a recent edge-cache activity row in Settings",
+  },
   "services.runtimeTitle": {
     message: "Runtime",
     description: "Settings tab runtime section title (Render parity)",

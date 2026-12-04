@@ -3497,8 +3497,10 @@ type Service {
   revision: String
   rootDir: String
   routes: [StaticRoute]
+  runningPlan: String
   runs: [CronRun]
   runtime: String
+  savedCacheProfile: String
   schedule: String
   secretFile(name: String!): SecretFile
   secretFileNames: [SecretFile]

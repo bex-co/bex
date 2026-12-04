@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 
 const mockUseMutation = vi.fn();
+const mockUseQuery = vi.fn();
 vi.mock("@apollo/client/react", () => ({
   useMutation: (...args: unknown[]) => mockUseMutation(...args),
+  useQuery: (...args: unknown[]) => mockUseQuery(...args),
 }));
 
 const toastSuccess = vi.fn();
@@ -16,10 +18,15 @@ vi.mock("sonner", () => ({
   },
 }));
 
-import { useEdgeCache } from "@/features/services/hooks/use-edge-cache";
+import {
+  EDGE_CACHE_EVENT_TYPES,
+  useEdgeCache,
+  useEdgeCacheEvents,
+} from "@/features/services/hooks/use-edge-cache";
 
 beforeEach(() => {
   mockUseMutation.mockReset();
+  mockUseQuery.mockReset();
   toastSuccess.mockReset();
   toastError.mockReset();
 });
@@ -80,5 +87,90 @@ describe("useEdgeCache", () => {
 
     expect(mutate).toHaveBeenCalledWith({ variables: { id: "srv-web" } });
     expect(toastSuccess).toHaveBeenCalledWith("Cache purge started.");
+  });
+});
+
+describe("useEdgeCacheEvents", () => {
+  it("queries the edge-cache event types within a 720h window and maps actor emails", () => {
+    const refetch = vi.fn().mockResolvedValue({});
+    mockUseQuery.mockReturnValue({
+      data: {
+        serviceEvents: [
+          {
+            id: "evt-1",
+            type: "edge_cache_purged",
+            timestamp: "2026-12-04T10:00:00Z",
+            details: {
+              edgeCacheTrigger: {
+                user: { id: "usr-1", email: "alice@example.com" },
+              },
+            },
+          },
+          {
+            id: "evt-2",
+            type: "edge_cache_enabled",
+            timestamp: "2026-12-04T09:00:00Z",
+            details: { edgeCacheTrigger: { user: { id: "usr-2", email: "" } } },
+          },
+          null,
+        ],
+      },
+      loading: false,
+      refetch,
+    });
+
+    const { result } = renderHook(() => useEdgeCacheEvents("srv-web"));
+
+    const [, options] = mockUseQuery.mock.calls[0];
+    expect(options.variables.serviceId).toBe("srv-web");
+    expect(options.variables.type).toBe(EDGE_CACHE_EVENT_TYPES);
+    expect(options.variables.limit).toBe(5);
+    const spanMs =
+      Date.parse(options.variables.endTime) -
+      Date.parse(options.variables.startTime);
+    expect(spanMs).toBe(720 * 60 * 60 * 1000);
+
+    expect(result.current.loading).toBe(false);
+    expect(result.current.events).toEqual([
+      {
+        id: "evt-1",
+        type: "edge_cache_purged",
+        timestamp: "2026-12-04T10:00:00Z",
+        actorEmail: "alice@example.com",
+      },
+      {
+        id: "evt-2",
+        type: "edge_cache_enabled",
+        timestamp: "2026-12-04T09:00:00Z",
+        actorEmail: null,
+      },
+    ]);
+
+    act(() => {
+      result.current.refresh();
+    });
+    expect(refetch).toHaveBeenCalledTimes(1);
+    const refreshedVars = refetch.mock.calls[0][0];
+    expect(refreshedVars.serviceId).toBe("srv-web");
+    expect(refreshedVars.type).toBe(EDGE_CACHE_EVENT_TYPES);
+    expect(
+      Date.parse(refreshedVars.endTime) - Date.parse(refreshedVars.startTime),
+    ).toBe(720 * 60 * 60 * 1000);
+    expect(Date.parse(refreshedVars.endTime)).toBeGreaterThan(
+      Date.parse(options.variables.endTime),
+    );
+  });
+
+  it("degrades silently to an empty list when data is unavailable", () => {
+    mockUseQuery.mockReturnValue({
+      data: undefined,
+      loading: false,
+      refetch: vi.fn().mockRejectedValue(new Error("network")),
+    });
+
+    const { result } = renderHook(() => useEdgeCacheEvents("srv-web"));
+    expect(result.current.events).toEqual([]);
+    expect(result.current.loading).toBe(false);
+    expect(() => result.current.refresh()).not.toThrow();
   });
 });

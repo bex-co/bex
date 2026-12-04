@@ -2635,6 +2635,62 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Der Cache konnte nicht geleert werden. Versuche es erneut.",
     description: "Toast on failed purgeServiceCache mutation",
   },
+  "services.edgeCachingEnableConfirmTitle": {
+    message: "Edge-Caching aktivieren?",
+    description: "Confirm-dialog title when enabling edge caching from no-cache",
+  },
+  "services.edgeCachingWidenConfirmTitle": {
+    message: "Alle geeigneten Dateien zwischenspeichern?",
+    description:
+      "Confirm-dialog title when widening edge caching from static files to all files",
+  },
+  "services.edgeCachingEnableStaticConfirmBody": {
+    message:
+      "Übliche statische Dateiantworten ohne ausschließende Cache-Control-Header werden zwischengespeichert und über Besucher hinweg geteilt. Setze Cache-Control: no-store oder private für Antworten, die nicht zwischengespeichert werden sollen. Der Cache wird bei jedem erfolgreichen Deployment geleert.",
+    description:
+      "Confirm-dialog notices when enabling common static file edge caching",
+  },
+  "services.edgeCachingEnableAllConfirmBody": {
+    message:
+      "Jede geeignete Antwort ohne ausschließende Cache-Control-Header wird zwischengespeichert und über Besucher hinweg geteilt. Stelle sicher, dass dynamische oder authentifizierte Routen Cache-Control: no-store oder private setzen, damit sie nicht zwischengespeichert werden. Der Cache wird bei jedem erfolgreichen Deployment geleert.",
+    description: "Confirm-dialog notices when enabling all-files edge caching",
+  },
+  "services.edgeCachingEnableConfirmAction": {
+    message: "Bestätigen und speichern",
+    description: "Primary button label in the edge-caching confirmation dialog",
+  },
+  "services.edgeCachingPendingActivate": {
+    message:
+      "Wird wirksam, sobald dein nächstes Deployment den kostenpflichtigen Compute-Tarif aktiviert.",
+    description:
+      "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
+  },
+  "services.edgeCachingPendingStop": {
+    message:
+      "Edge-Caching bleibt aktiv, bis dein nächstes Deployment den Free-Tarif anwendet.",
+    description:
+      "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingUpgradePlan": {
+    message: "Compute-Tarif upgraden",
+    description:
+      "Link from the Free-plan edge-caching notice to the service's Compute page",
+  },
+  "services.edgeCachingRecentActivity": {
+    message: "Letzte Cache-Aktivitäten",
+    description:
+      "Heading for the compact recent edge-cache activity strip in Settings",
+  },
+  "services.edgeCachingViewAllEvents": {
+    message: "Alle Ereignisse anzeigen",
+    description:
+      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
+  },
+  "services.edgeCachingActivityBy": {
+    message: "von {actor}",
+    description:
+      "Actor attribution suffix on a recent edge-cache activity row in Settings",
+  },
   "services.runtimeTitle": {
     message: "Runtime",
     description: "Settings tab runtime section title (Render parity)",

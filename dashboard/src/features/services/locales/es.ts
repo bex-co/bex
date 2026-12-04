@@ -2630,6 +2630,62 @@ const esServices: Record<string, TranslationEntry> = {
     message: "No se pudo purgar la caché. Inténtalo de nuevo.",
     description: "Toast on failed purgeServiceCache mutation",
   },
+  "services.edgeCachingEnableConfirmTitle": {
+    message: "¿Activar el almacenamiento en caché perimetral?",
+    description: "Confirm-dialog title when enabling edge caching from no-cache",
+  },
+  "services.edgeCachingWidenConfirmTitle": {
+    message: "¿Almacenar en caché todos los archivos elegibles?",
+    description:
+      "Confirm-dialog title when widening edge caching from static files to all files",
+  },
+  "services.edgeCachingEnableStaticConfirmBody": {
+    message:
+      "Las respuestas de archivos estáticos comunes sin encabezados Cache-Control de exclusión se almacenarán en caché y se compartirán entre visitantes. Configura Cache-Control: no-store o private en cualquier respuesta que no deba almacenarse en caché. La caché se purga en cada despliegue exitoso.",
+    description:
+      "Confirm-dialog notices when enabling common static file edge caching",
+  },
+  "services.edgeCachingEnableAllConfirmBody": {
+    message:
+      "Cada respuesta elegible sin encabezados Cache-Control de exclusión se almacenará en caché y se compartirá entre visitantes. Asegúrate de que las rutas dinámicas o autenticadas definan Cache-Control: no-store o private para evitar que se almacenen en caché. La caché se purga en cada despliegue exitoso.",
+    description: "Confirm-dialog notices when enabling all-files edge caching",
+  },
+  "services.edgeCachingEnableConfirmAction": {
+    message: "Confirmar y guardar",
+    description: "Primary button label in the edge-caching confirmation dialog",
+  },
+  "services.edgeCachingPendingActivate": {
+    message:
+      "Entrará en vigor después de que tu próximo despliegue active el plan de cómputo de pago.",
+    description:
+      "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
+  },
+  "services.edgeCachingPendingStop": {
+    message:
+      "La caché perimetral permanece activa hasta que tu próximo despliegue aplique el plan Free.",
+    description:
+      "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingUpgradePlan": {
+    message: "Mejorar plan de cómputo",
+    description:
+      "Link from the Free-plan edge-caching notice to the service's Compute page",
+  },
+  "services.edgeCachingRecentActivity": {
+    message: "Actividad reciente de caché",
+    description:
+      "Heading for the compact recent edge-cache activity strip in Settings",
+  },
+  "services.edgeCachingViewAllEvents": {
+    message: "Ver todos los eventos",
+    description:
+      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
+  },
+  "services.edgeCachingActivityBy": {
+    message: "por {actor}",
+    description:
+      "Actor attribution suffix on a recent edge-cache activity row in Settings",
+  },
   "services.runtimeTitle": {
     message: "Runtime",
     description: "Settings tab runtime section title (Render parity)",

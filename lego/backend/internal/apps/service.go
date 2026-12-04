@@ -662,8 +662,12 @@ type AppView struct {
 	// spec.tier "pro-plus"), sourced from lego/types/tiers. Omitted — not
 	// faked as "" — when spec.tier is empty or not a recognized tier, so a
 	// Render-shaped client sees a real superset rather than a bogus plan.
-	Plan     string `json:"plan,omitempty"`
-	Revision string `json:"revision"`
+	Plan string `json:"plan,omitempty"`
+	// RunningPlan is Render's public spelling of the tier the App's instances
+	// currently run (App.RunningTier), equal to Plan except during a save-only
+	// compute-plan change awaiting the next deploy (w2/m770).
+	RunningPlan string `json:"runningPlan,omitempty"`
+	Revision    string `json:"revision"`
 	// SSHAddress is Render's raw OpenSSH target (`srv-…@host`). It is populated
 	// only by Service projections because it depends on the configured gateway.
 	SSHAddress string `json:"sshAddress,omitempty"`
@@ -846,6 +850,10 @@ type AppView struct {
 	// CacheProfile is a web service's edge caching profile (Render's
 	// serviceDetails.cache.profile; "no-cache" when unset, w5/m151).
 	CacheProfile string `json:"cacheProfile,omitempty"`
+	// SavedCacheProfile is a web service's saved edge caching profile judged on
+	// the saved plan (spec.tier), so GraphQL clients can show what will take
+	// effect on the next deploy during a save-only plan change (w2/m770).
+	SavedCacheProfile string `json:"savedCacheProfile,omitempty"`
 	// PreDeployCommand is Render's Pre-Deploy Command (spec.preDeployCommand): a
 	// command run to completion against the new revision's image before it serves
 	// traffic (typically a DB migration); a non-zero exit fails the deploy. Empty
@@ -1237,6 +1245,10 @@ func view(a *appv1alpha1.App) AppView {
 	if t, ok := tiers.Compute.ByID(a.Spec.Tier); ok {
 		plan = t.RenderPlan
 	}
+	runningPlan := ""
+	if t, ok := tiers.Compute.ByID(a.RunningTier()); ok {
+		runningPlan = t.RenderPlan
+	}
 	svcType := effectiveType(a.Spec.Type)
 	var asView *AutoscalingView
 	if a.Spec.Autoscaling != nil {
@@ -1314,6 +1326,7 @@ func view(a *appv1alpha1.App) AppView {
 		Slug:                      a.Spec.PlatformSubdomain(a.Name),
 		DisplayName:               a.Spec.DisplayName,
 		CacheProfile:              viewCacheProfile(a, svcType),
+		SavedCacheProfile:         viewSavedCacheProfile(a, svcType),
 		Type:                      svcType,
 		Phase:                     phase,
 		UndeployedChanges:         a.Status.UndeployedChanges,
@@ -1350,6 +1363,7 @@ func view(a *appv1alpha1.App) AppView {
 		Runs:                 cronRunViews(cronRunsOf(a, time.Now())),
 		LastSuccessfulRunAt:  lastSuccessfulCronRunAt(a.Status),
 		Plan:                 plan,
+		RunningPlan:          runningPlan,
 		Revision:             a.Status.ActiveRevision,
 		CreatedAt:            created,
 		UpdatedAt:            resourcemeta.UpdatedAt(a),

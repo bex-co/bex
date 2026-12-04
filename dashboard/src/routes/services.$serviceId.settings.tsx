@@ -425,7 +425,9 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             key={serviceId}
             serviceId={serviceId}
             plan={service.plan}
+            runningPlan={service.runningPlan}
             cacheProfile={service.cacheProfile}
+            savedCacheProfile={service.savedCacheProfile}
           />
         );
       case "maintenance":

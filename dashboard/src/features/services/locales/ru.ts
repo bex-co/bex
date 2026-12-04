@@ -2620,6 +2620,62 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Не удалось очистить кеш. Попробуйте ещё раз.",
     description: "Toast on failed purgeServiceCache mutation",
   },
+  "services.edgeCachingEnableConfirmTitle": {
+    message: "Включить edge-кеширование?",
+    description: "Confirm-dialog title when enabling edge caching from no-cache",
+  },
+  "services.edgeCachingWidenConfirmTitle": {
+    message: "Кешировать все подходящие файлы?",
+    description:
+      "Confirm-dialog title when widening edge caching from static files to all files",
+  },
+  "services.edgeCachingEnableStaticConfirmBody": {
+    message:
+      "Ответы для обычных статических файлов без запрещающих заголовков Cache-Control будут кешироваться и использоваться повторно для разных посетителей. Указывайте Cache-Control: no-store или private для ответов, которые нельзя кешировать. Кеш автоматически очищается при каждом успешном деплое.",
+    description:
+      "Confirm-dialog notices when enabling common static file edge caching",
+  },
+  "services.edgeCachingEnableAllConfirmBody": {
+    message:
+      "Все подходящие ответы без запрещающих заголовков Cache-Control будут кешироваться и использоваться повторно для разных посетителей. Убедитесь, что динамические и защищённые маршруты возвращают Cache-Control: no-store или private, чтобы избежать кеширования. Кеш автоматически очищается при каждом успешном деплое.",
+    description: "Confirm-dialog notices when enabling all-files edge caching",
+  },
+  "services.edgeCachingEnableConfirmAction": {
+    message: "Подтвердить и сохранить",
+    description: "Primary button label in the edge-caching confirmation dialog",
+  },
+  "services.edgeCachingPendingActivate": {
+    message:
+      "Вступит в силу после того, как следующий деплой применит платный тариф вычислений.",
+    description:
+      "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
+  },
+  "services.edgeCachingPendingStop": {
+    message:
+      "Edge-кеширование остаётся активным, пока следующий деплой не применит тариф Free.",
+    description:
+      "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingUpgradePlan": {
+    message: "Перейти на платный тариф",
+    description:
+      "Link from the Free-plan edge-caching notice to the service's Compute page",
+  },
+  "services.edgeCachingRecentActivity": {
+    message: "Последние действия с кешем",
+    description:
+      "Heading for the compact recent edge-cache activity strip in Settings",
+  },
+  "services.edgeCachingViewAllEvents": {
+    message: "Все события",
+    description:
+      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
+  },
+  "services.edgeCachingActivityBy": {
+    message: "({actor})",
+    description:
+      "Actor attribution suffix on a recent edge-cache activity row in Settings",
+  },
   "services.runtimeTitle": {
     message: "Среда выполнения",
     description: "Settings tab runtime section title (Render parity)",

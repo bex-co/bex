@@ -2593,6 +2593,61 @@ const koServices: Record<string, TranslationEntry> = {
     message: "캐시를 비우지 못했습니다. 다시 시도하세요.",
     description: "Toast on failed purgeServiceCache mutation",
   },
+  "services.edgeCachingEnableConfirmTitle": {
+    message: "엣지 캐싱을 활성화할까요?",
+    description: "Confirm-dialog title when enabling edge caching from no-cache",
+  },
+  "services.edgeCachingWidenConfirmTitle": {
+    message: "대상 전체 파일을 캐싱할까요?",
+    description:
+      "Confirm-dialog title when widening edge caching from static files to all files",
+  },
+  "services.edgeCachingEnableStaticConfirmBody": {
+    message:
+      "제외 Cache-Control 헤더가 없는 일반 정적 파일 응답은 캐시되어 방문자 간에 공유됩니다. 캐시되면 안 되는 응답에는 Cache-Control: no-store 또는 private을 설정하세요. 캐시는 배포가 성공할 때마다 자동으로 비워집니다.",
+    description:
+      "Confirm-dialog notices when enabling common static file edge caching",
+  },
+  "services.edgeCachingEnableAllConfirmBody": {
+    message:
+      "제외 Cache-Control 헤더가 없는 모든 대상 응답은 캐시되어 방문자 간에 공유됩니다. 동적 경로나 인증이 필요한 경로에는 Cache-Control: no-store 또는 private을 설정하여 캐시되지 않도록 하세요. 캐시는 배포가 성공할 때마다 자동으로 비워집니다.",
+    description: "Confirm-dialog notices when enabling all-files edge caching",
+  },
+  "services.edgeCachingEnableConfirmAction": {
+    message: "확인 후 저장",
+    description: "Primary button label in the edge-caching confirmation dialog",
+  },
+  "services.edgeCachingPendingActivate": {
+    message: "다음 배포에서 유료 컴퓨팅 플랜이 적용된 후 활성화됩니다.",
+    description:
+      "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
+  },
+  "services.edgeCachingPendingStop": {
+    message:
+      "다음 배포에서 Free 플랜이 적용되기 전까지 엣지 캐싱이 계속 활성화됩니다.",
+    description:
+      "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingUpgradePlan": {
+    message: "컴퓨팅 플랜 업그레이드",
+    description:
+      "Link from the Free-plan edge-caching notice to the service's Compute page",
+  },
+  "services.edgeCachingRecentActivity": {
+    message: "최근 캐시 활동",
+    description:
+      "Heading for the compact recent edge-cache activity strip in Settings",
+  },
+  "services.edgeCachingViewAllEvents": {
+    message: "모든 이벤트 보기",
+    description:
+      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
+  },
+  "services.edgeCachingActivityBy": {
+    message: "실행자: {actor}",
+    description:
+      "Actor attribution suffix on a recent edge-cache activity row in Settings",
+  },
   "services.runtimeTitle": {
     message: "런타임",
     description: "Settings tab runtime section title (Render parity)",

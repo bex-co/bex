@@ -2629,6 +2629,62 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Não foi possível limpar o cache. Tente novamente.",
     description: "Toast on failed purgeServiceCache mutation",
   },
+  "services.edgeCachingEnableConfirmTitle": {
+    message: "Ativar o cache de borda?",
+    description: "Confirm-dialog title when enabling edge caching from no-cache",
+  },
+  "services.edgeCachingWidenConfirmTitle": {
+    message: "Armazenar todos os arquivos elegíveis em cache?",
+    description:
+      "Confirm-dialog title when widening edge caching from static files to all files",
+  },
+  "services.edgeCachingEnableStaticConfirmBody": {
+    message:
+      "Respostas de arquivos estáticos comuns sem cabeçalhos Cache-Control de exclusão serão armazenadas em cache e compartilhadas entre visitantes. Defina Cache-Control: no-store ou private em qualquer resposta que não deva ser armazenada em cache. O cache é limpo em todo deploy bem-sucedido.",
+    description:
+      "Confirm-dialog notices when enabling common static file edge caching",
+  },
+  "services.edgeCachingEnableAllConfirmBody": {
+    message:
+      "Todas as respostas elegíveis sem cabeçalhos Cache-Control de exclusão serão armazenadas em cache e compartilhadas entre visitantes. Garanta que rotas dinâmicas ou autenticadas definam Cache-Control: no-store ou private para não serem armazenadas em cache. O cache é limpo em todo deploy bem-sucedido.",
+    description: "Confirm-dialog notices when enabling all-files edge caching",
+  },
+  "services.edgeCachingEnableConfirmAction": {
+    message: "Confirmar e salvar",
+    description: "Primary button label in the edge-caching confirmation dialog",
+  },
+  "services.edgeCachingPendingActivate": {
+    message:
+      "Entra em vigor após o próximo deploy ativar o plano de computação pago.",
+    description:
+      "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
+  },
+  "services.edgeCachingPendingStop": {
+    message:
+      "O cache de borda continua ativo até que o próximo deploy aplique o plano Free.",
+    description:
+      "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingUpgradePlan": {
+    message: "Fazer upgrade do plano de computação",
+    description:
+      "Link from the Free-plan edge-caching notice to the service's Compute page",
+  },
+  "services.edgeCachingRecentActivity": {
+    message: "Atividade recente do cache",
+    description:
+      "Heading for the compact recent edge-cache activity strip in Settings",
+  },
+  "services.edgeCachingViewAllEvents": {
+    message: "Ver todos os eventos",
+    description:
+      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
+  },
+  "services.edgeCachingActivityBy": {
+    message: "por {actor}",
+    description:
+      "Actor attribution suffix on a recent edge-cache activity row in Settings",
+  },
   "services.runtimeTitle": {
     message: "Runtime",
     description: "Settings tab runtime section title (Render parity)",

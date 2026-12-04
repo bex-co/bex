@@ -64,6 +64,10 @@ query Server($id: String!) {
     replicas
     revision
     plan
+    # runningPlan is Render's plan spelling for the tier the instances currently
+    # run (App.RunningTier), distinct from saved `plan` during a save-only
+    # compute-plan change awaiting the next deploy (w2/m770).
+    runningPlan
     idleTTLSeconds
     maintenanceMode {
       enabled
@@ -221,6 +225,10 @@ query Server($id: String!) {
     # "origin-controlled" or "origin-controlled-all" on a web_service, empty on
     # every other type. The Settings → Edge Caching section reads it.
     cacheProfile
+    # savedCacheProfile is the profile saved for the next deploy (judged on
+    # spec.tier rather than RunningTier) so Settings keeps a saved profile
+    # visible while a Free-running service awaits a paid-plan deploy (w2/m770).
+    savedCacheProfile
     # maintenanceMode is Render's maintenanceMode object (w1/m37): takes a
     # web_service offline behind an interstitial page without suspending it.
     # Always present (never null), even when never configured.

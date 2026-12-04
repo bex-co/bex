@@ -27,6 +27,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+	"github.com/graphql-go/graphql"
 )
 
 func cacheApp(name, tier, typ string) *appv1alpha1.App {
@@ -357,5 +358,229 @@ func TestRefusedCacheProfileSaveRecordsNoEvent(t *testing.T) {
 		if ev.Verb == core.AuditVerbSetCacheProfile && ev.Outcome == core.AuditAllowed {
 			t.Fatalf("a refused save recorded an allowed row: %+v", ev)
 		}
+	}
+}
+
+// w2/m770: GraphQL Service exposes runningPlan (from App.RunningTier) and
+// savedCacheProfile (normalized against spec.tier) across all four
+// (runningTier, savedTier) states so the dashboard can keep Purge enabled on
+// a paid-running service with a saved Free downgrade and keep a saved profile
+// visible on a Free-running service awaiting a paid-plan deploy — without
+// altering REST's running-plan serviceDetails.cache.profile.
+func TestGraphQLRunningPlanAndSavedCacheProfileAcrossPlanTransitions(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		svcType          string
+		runningTier      string
+		savedTier        string
+		specProfile      string
+		wantPlan         string
+		wantRunningPlan  string
+		wantCacheProfile string
+		wantSavedProfile string
+		wantRESTCache    string
+		wantRESTPlan     string
+	}{
+		{
+			name:             "free/free unset",
+			runningTier:      "free",
+			savedTier:        "free",
+			wantPlan:         "free",
+			wantRunningPlan:  "free",
+			wantCacheProfile: appv1alpha1.CacheProfileNone,
+			wantSavedProfile: appv1alpha1.CacheProfileNone,
+			wantRESTCache:    appv1alpha1.CacheProfileNone,
+			wantRESTPlan:     "free",
+		},
+		{
+			name:             "free/free retains prior spec profile as no-cache",
+			runningTier:      "free",
+			savedTier:        "free",
+			specProfile:      appv1alpha1.CacheProfileStatic,
+			wantPlan:         "free",
+			wantRunningPlan:  "free",
+			wantCacheProfile: appv1alpha1.CacheProfileNone,
+			wantSavedProfile: appv1alpha1.CacheProfileNone,
+			wantRESTCache:    appv1alpha1.CacheProfileNone,
+			wantRESTPlan:     "free",
+		},
+		{
+			name:             "free/paid saved upgrade with saved profile",
+			runningTier:      "free",
+			savedTier:        "standard",
+			specProfile:      appv1alpha1.CacheProfileAll,
+			wantPlan:         "standard",
+			wantRunningPlan:  "free",
+			wantCacheProfile: appv1alpha1.CacheProfileNone,
+			wantSavedProfile: appv1alpha1.CacheProfileAll,
+			wantRESTCache:    appv1alpha1.CacheProfileNone,
+			wantRESTPlan:     "standard",
+		},
+		{
+			name:             "paid/free saved downgrade with active profile",
+			runningTier:      "pro-plus",
+			savedTier:        "free",
+			specProfile:      appv1alpha1.CacheProfileStatic,
+			wantPlan:         "free",
+			wantRunningPlan:  "pro_plus",
+			wantCacheProfile: appv1alpha1.CacheProfileStatic,
+			wantSavedProfile: appv1alpha1.CacheProfileNone,
+			wantRESTCache:    appv1alpha1.CacheProfileStatic,
+			wantRESTPlan:     "free",
+		},
+		{
+			name:             "paid/paid active caching",
+			runningTier:      "starter",
+			savedTier:        "starter",
+			specProfile:      appv1alpha1.CacheProfileStatic,
+			wantPlan:         "starter",
+			wantRunningPlan:  "starter",
+			wantCacheProfile: appv1alpha1.CacheProfileStatic,
+			wantSavedProfile: appv1alpha1.CacheProfileStatic,
+			wantRESTCache:    appv1alpha1.CacheProfileStatic,
+			wantRESTPlan:     "starter",
+		},
+		{
+			name:             "paid/paid unset ServedTier falls back to spec.tier",
+			runningTier:      "",
+			savedTier:        "standard",
+			specProfile:      appv1alpha1.CacheProfileAll,
+			wantPlan:         "standard",
+			wantRunningPlan:  "standard",
+			wantCacheProfile: appv1alpha1.CacheProfileAll,
+			wantSavedProfile: appv1alpha1.CacheProfileAll,
+			wantRESTCache:    appv1alpha1.CacheProfileAll,
+			wantRESTPlan:     "standard",
+		},
+		{
+			name:             "non-web service has empty cache profiles",
+			svcType:          appv1alpha1.TypeBackgroundWorker,
+			runningTier:      "standard",
+			savedTier:        "standard",
+			wantPlan:         "standard",
+			wantRunningPlan:  "standard",
+			wantCacheProfile: "",
+			wantSavedProfile: "",
+			wantRESTCache:    "",
+			wantRESTPlan:     "standard",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := cacheApp("web", tc.savedTier, tc.svcType)
+			app.Status.ServedTier = tc.runningTier
+			app.Spec.CacheProfile = tc.specProfile
+			svc, _ := newService(nil, app)
+
+			res := graphql.Do(graphql.Params{
+				Schema:  mustSchema(t, svc),
+				Context: context.Background(),
+				RequestString: `query {
+					server(id: "web") {
+						plan
+						runningPlan
+						cacheProfile
+						savedCacheProfile
+					}
+				}`,
+			})
+			if len(res.Errors) > 0 {
+				t.Fatalf("GraphQL errors: %v", res.Errors)
+			}
+			raw, err := json.Marshal(res.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Server struct {
+					Plan              string `json:"plan"`
+					RunningPlan       string `json:"runningPlan"`
+					CacheProfile      string `json:"cacheProfile"`
+					SavedCacheProfile string `json:"savedCacheProfile"`
+				} `json:"server"`
+			}
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Server.Plan != tc.wantPlan ||
+				got.Server.RunningPlan != tc.wantRunningPlan ||
+				got.Server.CacheProfile != tc.wantCacheProfile ||
+				got.Server.SavedCacheProfile != tc.wantSavedProfile {
+				t.Fatalf("GraphQL server = %+v, want plan=%q runningPlan=%q cacheProfile=%q savedCacheProfile=%q",
+					got.Server, tc.wantPlan, tc.wantRunningPlan, tc.wantCacheProfile, tc.wantSavedProfile)
+			}
+
+			// Verify REST contract is unchanged and OpenAPI-conformant.
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := restDo(t, mux, http.MethodGet, "/v1/services/web", "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("REST GET => %d: %s", rec.Code, rec.Body)
+			}
+			var restBody map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &restBody); err != nil {
+				t.Fatal(err)
+			}
+			details, _ := restBody["serviceDetails"].(map[string]any)
+			if details["plan"] != tc.wantRESTPlan {
+				t.Fatalf("REST serviceDetails.plan = %v, want %q", details["plan"], tc.wantRESTPlan)
+			}
+			if _, leaked := details["runningPlan"]; leaked {
+				t.Fatal("REST serviceDetails must not expose GraphQL-only runningPlan")
+			}
+			if _, leaked := details["savedCacheProfile"]; leaked {
+				t.Fatal("REST serviceDetails must not expose GraphQL-only savedCacheProfile")
+			}
+			if tc.wantRESTCache != "" {
+				cacheObj, _ := details["cache"].(map[string]any)
+				if cacheObj["profile"] != tc.wantRESTCache {
+					t.Fatalf("REST serviceDetails.cache.profile = %v, want %q", cacheObj["profile"], tc.wantRESTCache)
+				}
+			} else if _, hasCache := details["cache"]; hasCache {
+				t.Fatalf("non-web REST serviceDetails must not carry cache, got %v", details["cache"])
+			}
+		})
+	}
+}
+
+// Saving a cache profile on a Free-running service with a saved paid plan
+// returns the saved profile on GraphQL savedCacheProfile while keeping
+// cacheProfile "no-cache" until the deploy applies the paid plan.
+func TestGraphQLSetCacheProfileOnFreeRunningSavedPaidService(t *testing.T) {
+	app := cacheApp("web", "standard", appv1alpha1.TypeWebService)
+	app.Status.ServedTier = "free"
+	svc, _ := newService(nil, app)
+
+	res := graphql.Do(graphql.Params{
+		Schema:  mustSchema(t, svc),
+		Context: context.Background(),
+		RequestString: `mutation {
+			setCacheProfile(id: "web", profile: "origin-controlled") {
+				plan
+				runningPlan
+				cacheProfile
+				savedCacheProfile
+			}
+		}`,
+	})
+	if len(res.Errors) > 0 {
+		t.Fatalf("GraphQL errors: %v", res.Errors)
+	}
+	raw, _ := json.Marshal(res.Data)
+	var got struct {
+		SetCacheProfile struct {
+			Plan              string `json:"plan"`
+			RunningPlan       string `json:"runningPlan"`
+			CacheProfile      string `json:"cacheProfile"`
+			SavedCacheProfile string `json:"savedCacheProfile"`
+		} `json:"setCacheProfile"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.SetCacheProfile.Plan != "standard" ||
+		got.SetCacheProfile.RunningPlan != "free" ||
+		got.SetCacheProfile.CacheProfile != appv1alpha1.CacheProfileNone ||
+		got.SetCacheProfile.SavedCacheProfile != appv1alpha1.CacheProfileStatic {
+		t.Fatalf("setCacheProfile returned %+v, want plan=standard runningPlan=free cacheProfile=no-cache savedCacheProfile=origin-controlled", got.SetCacheProfile)
 	}
 }

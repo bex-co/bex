@@ -1,7 +1,8 @@
-import { useCallback, useState } from "react";
-import { useMutation } from "@apollo/client/react";
+import { useCallback, useMemo, useState } from "react";
+import { useMutation, useQuery } from "@apollo/client/react";
 import { toast } from "sonner";
 import {
+  EdgeCacheEventsDocument,
   PurgeServiceCacheDocument,
   SetCacheProfileDocument,
 } from "@/graphql/definitions";
@@ -13,6 +14,39 @@ import {
   withProtectedRetry,
 } from "@/features/services/lib/protected-confirmation";
 
+/** Comma-joined edge-cache event types matching `service-event-catalog.ts`. */
+export const EDGE_CACHE_EVENT_TYPES =
+  "edge_cache_enabled,edge_cache_disabled,edge_cache_purged";
+
+/** Render's `?et=` query param value for the Edge Cache event group. */
+export const EDGE_CACHE_RENDER_EVENT_TYPES =
+  "EdgeCacheEnabled,EdgeCacheDisabled,EdgeCachePurged";
+
+const EDGE_CACHE_EVENTS_LIMIT = 5;
+const EDGE_CACHE_EVENTS_WINDOW_MS = 720 * 60 * 60 * 1000;
+const EDGE_CACHE_REFRESH_SKEW_MS = 5_000;
+
+export interface EdgeCacheEventView {
+  id: string;
+  type: string;
+  timestamp: string;
+  actorEmail: string | null;
+}
+
+export interface UseEdgeCacheEventsResult {
+  events: EdgeCacheEventView[];
+  loading: boolean;
+  refresh: () => void;
+}
+
+function edgeCacheEventsWindow(skewMs = 0) {
+  const end = Date.now() + skewMs;
+  return {
+    startTime: new Date(end - EDGE_CACHE_EVENTS_WINDOW_MS).toISOString(),
+    endTime: new Date(end).toISOString(),
+  };
+}
+
 export interface UseEdgeCacheResult {
   setCacheProfile: (id: string, profile: string) => Promise<boolean>;
   purgeCache: (id: string) => Promise<boolean>;
@@ -23,8 +57,9 @@ export interface UseEdgeCacheResult {
 /**
  * Wires the Settings Edge Caching section to bex-api's `setCacheProfile` and
  * `purgeServiceCache` (Render's web-service edge caching). Each mutation
- * returns the Service's `cacheProfile`, which Apollo merges into the cached
- * `server` document, so the section re-reads the saved profile on success.
+ * returns the Service's `plan`, `runningPlan`, `cacheProfile`, and
+ * `savedCacheProfile`, which Apollo merges into the cached `server` document,
+ * so the section re-reads the saved and active profiles on success.
  */
 export function useEdgeCache(): UseEdgeCacheResult {
   const { t } = useTranslations();
@@ -77,4 +112,61 @@ export function useEdgeCache(): UseEdgeCacheResult {
   );
 
   return { setCacheProfile, purgeCache, saving, purging };
+}
+
+/**
+ * Reads the most recent edge-cache activity (`edge_cache_enabled`,
+ * `edge_cache_disabled`, `edge_cache_purged`) for Settings → Edge Caching.
+ * Errors and empty histories degrade silently so the Settings card never
+ * flashes an error or empty table chrome.
+ */
+export function useEdgeCacheEvents(serviceId: string): UseEdgeCacheEventsResult {
+  const [window] = useState(() => edgeCacheEventsWindow());
+  const variables = useMemo(
+    () => ({
+      serviceId,
+      type: EDGE_CACHE_EVENT_TYPES,
+      startTime: window.startTime,
+      endTime: window.endTime,
+      limit: EDGE_CACHE_EVENTS_LIMIT,
+    }),
+    [serviceId, window.startTime, window.endTime],
+  );
+  const { data, loading, refetch } = useQuery(EdgeCacheEventsDocument, {
+    variables,
+    fetchPolicy: "cache-and-network",
+    errorPolicy: "all",
+  });
+
+  const events = useMemo<EdgeCacheEventView[]>(() => {
+    const out: EdgeCacheEventView[] = [];
+    for (const row of data?.serviceEvents ?? []) {
+      if (!row?.id || !row.type || !row.timestamp) continue;
+      const email = row.details?.edgeCacheTrigger?.user?.email?.trim() || null;
+      out.push({
+        id: row.id,
+        type: row.type,
+        timestamp: row.timestamp,
+        actorEmail: email,
+      });
+    }
+    return out;
+  }, [data]);
+
+  const refresh = useCallback(() => {
+    const nextWindow = edgeCacheEventsWindow(EDGE_CACHE_REFRESH_SKEW_MS);
+    void refetch({
+      serviceId,
+      type: EDGE_CACHE_EVENT_TYPES,
+      startTime: nextWindow.startTime,
+      endTime: nextWindow.endTime,
+      limit: EDGE_CACHE_EVENTS_LIMIT,
+    }).catch(() => {});
+  }, [refetch, serviceId]);
+
+  return {
+    events,
+    loading: loading && data === undefined,
+    refresh,
+  };
 }

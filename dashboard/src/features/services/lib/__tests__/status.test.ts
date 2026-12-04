@@ -65,6 +65,7 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
     replicas: 1,
     revision: "abc123",
     plan: null,
+    runningPlan: null,
     idleTTLSeconds: null,
     maintenanceMode: null,
     schedule: null,
@@ -132,6 +133,7 @@ function server(overrides: Partial<ServerNode> = {}): ServerNode {
     replicas: 1,
     revision: null,
     plan: null,
+    runningPlan: null,
     idleTTLSeconds: 0,
     repo: null,
     branch: null,
@@ -172,6 +174,7 @@ function server(overrides: Partial<ServerNode> = {}): ServerNode {
     ipAllowList: null,
     maintenanceMode: { __typename: "MaintenanceMode", enabled: false, uri: "" },
     cacheProfile: "no-cache",
+    savedCacheProfile: "no-cache",
     buildFilter: null,
     runs: null,
     routes: null,
@@ -317,6 +320,7 @@ describe("toServiceView", () => {
       replicas: 1,
       revision: "abc123",
       plan: null,
+      runningPlan: null,
       idleTTLSeconds: 0,
       schedule: null,
       command: null,
@@ -366,6 +370,7 @@ describe("toServiceView", () => {
       outboundIps: null,
       maintenanceMode: null,
       cacheProfile: null,
+      savedCacheProfile: null,
     });
   });
 
@@ -463,6 +468,29 @@ describe("toServiceView", () => {
     ).toBe("origin-controlled");
     expect(toServiceView(server({ cacheProfile: "" })).cacheProfile).toBeNull();
     expect(toServiceView(node()).cacheProfile).toBeNull();
+    expect(
+      toServiceView(
+        server({
+          plan: "standard",
+          runningPlan: "free",
+          cacheProfile: "no-cache",
+          savedCacheProfile: "origin-controlled-all",
+        }),
+      ),
+    ).toMatchObject({
+      plan: "standard",
+      runningPlan: "free",
+      cacheProfile: "no-cache",
+      savedCacheProfile: "origin-controlled-all",
+    });
+    expect(
+      toServiceView(server({ runningPlan: "", savedCacheProfile: "" })),
+    ).toMatchObject({
+      runningPlan: null,
+      savedCacheProfile: null,
+    });
+    expect(toServiceView(node()).runningPlan).toBeNull();
+    expect(toServiceView(node()).savedCacheProfile).toBeNull();
   });
 
   it("carries push deliverability only from the detail query", () => {

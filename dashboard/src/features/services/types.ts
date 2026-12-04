@@ -106,6 +106,12 @@ export interface ServiceView {
   /** Render's plan spelling (e.g. "pro_plus"), or null for an untiered App. */
   plan: string | null;
   /**
+   * Render's plan spelling for the tier the service's instances currently run
+   * (App.RunningTier), distinct from saved `plan` during a save-only compute
+   * plan change awaiting the next deploy (w2/m770).
+   */
+  runningPlan?: string | null;
+  /**
    * Free-tier auto-sleep window in seconds (bex extension, `spec.idleTTLSeconds`);
    * 0 means the controller default. null when the wire result didn't select it
    * (the list query omits it — only the detail `server` query fetches it for the
@@ -369,11 +375,17 @@ export interface ServiceView {
   blueprintId?: string | null;
   /**
    * Render's edge cache profile (`serviceDetails.cache.profile`): "no-cache",
-   * "origin-controlled" or "origin-controlled-all" on a web_service, null on
-   * any other type or when not selected (only the detail `server` query
-   * selects it).
+   * "origin-controlled" or "origin-controlled-all" on a web_service (judged on
+   * the running plan), null on any other type or when not selected (only the
+   * detail `server` query selects it).
    */
   cacheProfile?: string | null;
+  /**
+   * Saved edge cache profile judged on the saved plan (`spec.tier`), so
+   * Settings keeps a saved profile visible while a Free-running service awaits
+   * a paid-plan deploy (w2/m770).
+   */
+  savedCacheProfile?: string | null;
 }
 
 /** Render's `serverPort`: one open port and its protocol (always "TCP" today). */

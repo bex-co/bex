@@ -157,6 +157,7 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
     replicas: s.replicas ?? null,
     revision: s.revision ?? null,
     plan: s.plan ?? null,
+    runningPlan: "runningPlan" in s ? s.runningPlan || null : null,
     idleTTLSeconds: s.idleTTLSeconds ?? null,
     schedule: "schedule" in s ? (s.schedule ?? null) : null,
     command: "command" in s ? (s.command ?? null) : null,
@@ -229,6 +230,8 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
       "maintenanceMode" in s ? toMaintenanceMode(s.maintenanceMode) : null,
     // bex-api reports "" for a type with no edge cache; keep that as null.
     cacheProfile: "cacheProfile" in s ? s.cacheProfile || null : null,
+    savedCacheProfile:
+      "savedCacheProfile" in s ? s.savedCacheProfile || null : null,
   };
 }
 

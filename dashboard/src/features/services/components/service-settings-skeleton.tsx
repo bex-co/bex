@@ -37,6 +37,7 @@ import {
   commandPromptPrefix,
   rootDirPrefix,
 } from "@/features/services/lib/format";
+import { edgeCachePlanState } from "@/features/services/lib/edge-cache-state";
 import {
   autoSleepEligibleType,
   planSleeps,
@@ -66,6 +67,9 @@ export type SettingsSkeletonService = SettingsSectionsService & {
   /** Its environment, whose inbound IP rules its Networking card lists. */
   environmentId?: string | null;
   plan?: string | null;
+  runningPlan?: string | null;
+  cacheProfile?: string | null;
+  savedCacheProfile?: string | null;
   suspended?: boolean;
   crashLoopSuspended?: boolean;
   preDeployCommand?: string | null;
@@ -1160,7 +1164,9 @@ function EdgeCachingCardSkeleton({
   service: SettingsSkeletonService;
 }) {
   const { t } = useTranslations();
-  const eligible = service.plan !== "free";
+  const { savedPaid, isFree, pendingStop, pendingActivate } =
+    edgeCachePlanState(service);
+
   return (
     <Card>
       <CardHeadingSkeleton
@@ -1194,13 +1200,22 @@ function EdgeCachingCardSkeleton({
           </div>
           <p className="relative w-fit text-sm">
             <ReservedText>
-              {t(
-                eligible
-                  ? "services.edgeCachingPurgeOnDeploy"
-                  : "services.edgeCachingPaidOnly",
-              )}
+              {isFree
+                ? `${t("services.edgeCachingPaidOnly")} ${t("services.edgeCachingUpgradePlan")}`
+                : pendingStop
+                  ? t("services.edgeCachingPendingStop")
+                  : !savedPaid
+                    ? t("services.edgeCachingPaidOnly")
+                    : t("services.edgeCachingPurgeOnDeploy")}
             </ReservedText>
           </p>
+          {pendingActivate ? (
+            <p className="relative w-fit text-sm">
+              <ReservedText>
+                {t("services.edgeCachingPendingActivate")}
+              </ReservedText>
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ReservedButton

@@ -2536,6 +2536,60 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "无法清除缓存，请重试。",
     description: "Toast on failed purgeServiceCache mutation",
   },
+  "services.edgeCachingEnableConfirmTitle": {
+    message: "启用边缘缓存？",
+    description: "Confirm-dialog title when enabling edge caching from no-cache",
+  },
+  "services.edgeCachingWidenConfirmTitle": {
+    message: "缓存所有符合条件的文件？",
+    description:
+      "Confirm-dialog title when widening edge caching from static files to all files",
+  },
+  "services.edgeCachingEnableStaticConfirmBody": {
+    message:
+      "未设置禁止缓存 Cache-Control 响应头的常见静态文件将被缓存并在访客间共享。请对不应缓存的响应设置 Cache-Control: no-store 或 private。每次成功部署后都会自动清除缓存。",
+    description:
+      "Confirm-dialog notices when enabling common static file edge caching",
+  },
+  "services.edgeCachingEnableAllConfirmBody": {
+    message:
+      "所有未设置禁止缓存 Cache-Control 响应头的符合条件响应都将被缓存并在访客间共享。请确保动态或需鉴权的路由设置了 Cache-Control: no-store 或 private，以免被缓存。每次成功部署后都会自动清除缓存。",
+    description: "Confirm-dialog notices when enabling all-files edge caching",
+  },
+  "services.edgeCachingEnableConfirmAction": {
+    message: "确认并保存",
+    description: "Primary button label in the edge-caching confirmation dialog",
+  },
+  "services.edgeCachingPendingActivate": {
+    message: "下次部署启用付费计算套餐后生效。",
+    description:
+      "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
+  },
+  "services.edgeCachingPendingStop": {
+    message: "在下次部署应用 Free 套餐前，边缘缓存仍会保持启用。",
+    description:
+      "Notice when a paid-running service with active edge caching has a saved downgrade to Free",
+  },
+  "services.edgeCachingUpgradePlan": {
+    message: "升级计算套餐",
+    description:
+      "Link from the Free-plan edge-caching notice to the service's Compute page",
+  },
+  "services.edgeCachingRecentActivity": {
+    message: "近期缓存动态",
+    description:
+      "Heading for the compact recent edge-cache activity strip in Settings",
+  },
+  "services.edgeCachingViewAllEvents": {
+    message: "查看全部事件",
+    description:
+      "Link from the Settings edge-caching activity strip to the Events tab filtered to edge-cache events",
+  },
+  "services.edgeCachingActivityBy": {
+    message: "操作人：{actor}",
+    description:
+      "Actor attribution suffix on a recent edge-cache activity row in Settings",
+  },
   "services.runtimeTitle": {
     message: "运行时",
     description: "Settings tab runtime section title (Render parity)",

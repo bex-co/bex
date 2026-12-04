@@ -7099,8 +7099,10 @@ export type Service = {
   revision: Maybe<Scalars['String']['output']>;
   rootDir: Maybe<Scalars['String']['output']>;
   routes: Maybe<Array<Maybe<StaticRoute>>>;
+  runningPlan: Maybe<Scalars['String']['output']>;
   runs: Maybe<Array<Maybe<CronRun>>>;
   runtime: Maybe<Scalars['String']['output']>;
+  savedCacheProfile: Maybe<Scalars['String']['output']>;
   schedule: Maybe<Scalars['String']['output']>;
   secretFile: Maybe<SecretFile>;
   secretFileNames: Maybe<Array<Maybe<SecretFile>>>;
