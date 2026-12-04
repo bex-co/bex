@@ -76,7 +76,7 @@ const (
 // running a major whose standbys synchronize slots. The running major counts
 // first, as for pg_create_subscription: a 16 server refuses to start with
 // sync_replication_slots in its configuration, and CNPG's webhook refuses the
-// flag below 17 without pg_failover_slots, which bex's image lacks (w8/m92).
+// flag below 17 without pg_failover_slots, which bex's image lacks (w8/420).
 func syncsLogicalSlots(p clusterParams) bool {
 	return p.highAvailability && p.logicalReplication.Publishes() &&
 		runningMajor(p) >= appv1alpha1.LogicalSlotsCarriedMajor

@@ -142,7 +142,7 @@ func TestDroppedSlotsNotice(t *testing.T) {
 
 // The verb tells the operator how a failover treats a database with a
 // standby. As a publisher (t002): before 17 every slot is lost, pending
-// pg_failover_slots in bex's image (w8/m92); from 17 a subscription keeps its
+// pg_failover_slots in bex's image (w8/420); from 17 a subscription keeps its
 // place only with failover = true. As a subscriber, on every major (w34/003):
 // the asynchronous standby can miss what the subscriptions applied last, which
 // their publishers never resend. A database with no standby, or not enabled,
@@ -160,7 +160,7 @@ func TestFailoverWarnings(t *testing.T) {
 		major int
 		want  []string
 	}{
-		{name: "HA publisher on 16", ha: true, lr: publisher, major: 16, want: []string{"w8/m92"}},
+		{name: "HA publisher on 16", ha: true, lr: publisher, major: 16, want: []string{"w8/420"}},
 		{name: "HA publisher on 13", ha: true, lr: publisher, major: 13, want: []string{"PostgreSQL 13, whose failover or switchover does not carry"}},
 		{name: "HA publisher on 17", ha: true, lr: publisher, major: 17, want: []string{"WITH (failover = true)"}},
 		{name: "HA publisher on 18", ha: true, lr: publisher, major: 18, want: []string{"WITH (failover = true)"}},
@@ -169,7 +169,7 @@ func TestFailoverWarnings(t *testing.T) {
 		{name: "HA subscriber role on 16", ha: true, lr: subscriber, major: 16, want: []string{subscriberLoss}},
 		{name: "HA with subscriptions bex creates on 15", ha: true, lr: created, major: 15, want: []string{subscriberLoss}},
 		{name: "HA publisher and subscriber on 18", ha: true, lr: both, major: 18, want: []string{"WITH (failover = true)", subscriberLoss}},
-		{name: "HA publisher and subscriber on 16", ha: true, lr: both, major: 16, want: []string{"w8/m92", subscriberLoss}},
+		{name: "HA publisher and subscriber on 16", ha: true, lr: both, major: 16, want: []string{"w8/420", subscriberLoss}},
 		{name: "subscriber without a standby", lr: subscriber, major: 18},
 		{name: "HA, not enabled", ha: true, major: 16},
 	} {
