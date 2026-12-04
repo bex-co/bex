@@ -3936,9 +3936,11 @@ type DeployEnd struct {
 
 // DeployCanceler is who asked for a deploy's cancel (w1/m762), Render's
 // deploy_ended reason canceledBy and canceledWithApiKey: the caller's identity
-// subject, in triggered_by's form, and whether that caller was an API key.
-// The zero value is a cancel nobody asked for: a supersede, a suspend, the
-// platform's own. Each closing write records it only when its close wins.
+// subject, in triggered_by's form, and whether it asked with an API key (any
+// OAuth token, machine or personal — a person's personal token still names
+// them, with the key flag). The zero value is a cancel nobody asked for: a
+// supersede, a suspend, the platform's own. Each closing write records it
+// only when its close wins.
 type DeployCanceler struct {
 	Subject string
 	APIKey  bool
