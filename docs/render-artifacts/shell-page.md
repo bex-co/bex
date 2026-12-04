@@ -61,7 +61,7 @@ The Shell follows every rule above (`use-shell-instance.ts`, `lib/shell-instance
 
 Every form of the URL opens its instance: `/services/{id}/shell/{suffix}`, the same with the whole id, Render's `/web/{id}/shell/{suffix}` (and `pserv`, `worker`), and the older `?instance={instance id}`, which is moved into the path. Whatever the URL names is read as an instance of the service in it, so another service's id is only an instance that is not available. Since w4/m736 an instance id ends in Render's 5-character slug, which the picker shows as logs and metrics do. An older or longer form, such as the 20-character id an old link or a stored event carries, opens the listed instance whose id it begins, as the gateway reads it (ADR035 step 5); a shorter form two instances share names neither. The server checks this again: a ticket for another service's instance is refused, and the gateway matches only the service's own pods.
 
-**Filed, not matched here:** the header with its one-line `ssh` command ([w1/198](../../.pm/w1/198.md)); the differences marked †, which are the user's to keep or match ([w1/199](../../.pm/w1/199.md)); and the terminal's size and Maximize, which [w1/m763](../../.pm/w1/m763/README.md) matched (§ Size and Maximize). A Free service's dialog is § Free plan.
+**Filed, not matched here:** the header with its one-line `ssh` command ([w1/198](../../.pm/w1/198.md)); the differences marked †, which are the user's to keep or match ([w1/199](../../.pm/w1/199.md)); and the terminal's size and Maximize, which [w1/m763](../../.pm/w1/blocked/m763/README.md) matched (§ Size and Maximize). A Free service's dialog is § Free plan.
 
 ## Reconnecting (w1/m692)
 
