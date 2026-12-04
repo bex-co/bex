@@ -56,7 +56,37 @@ describe("useCachedDeploy (w1/172)", () => {
       subject: true,
       status: "deactivated",
       buildAvailable: true,
+      image: "",
+      imageSha: "",
     });
+  });
+
+  // w1/179: the frame lays out the Image fact's reference and digest too.
+  it("reads the image reference and its digest from the row", () => {
+    const image = `traefik/whoami@sha256:${"a".repeat(64)}`;
+    const imageSha = `sha256:${"a".repeat(64)}`;
+    const read = setup((cache) =>
+      writeList(cache, [
+        {
+          id: "dep-pin",
+          status: "live",
+          buildAvailable: true,
+          commitMessage: "",
+          image,
+          imageSha,
+        },
+        {
+          id: "dep-git",
+          status: "live",
+          buildAvailable: true,
+          commitMessage: "fix: a repo-built deploy",
+          image: null,
+          imageSha: null,
+        },
+      ]),
+    );
+    expect(read("dep-pin")).toMatchObject({ image, imageSha });
+    expect(read("dep-git")).toMatchObject({ image: "", imageSha: "" });
   });
 
   it("reads the deploy's own page read the same way", () => {

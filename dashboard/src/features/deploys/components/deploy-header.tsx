@@ -1,6 +1,5 @@
 import {
   CalendarDays,
-  Container,
   GitCommitHorizontal,
   Layers,
   Package,
@@ -10,9 +9,8 @@ import {
   Zap,
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
-import { Fragment, useId, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { CopyButton } from "@/common/components/copy-button";
-import { GithubIcon } from "@/common/components/github-icon";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useLocalDateTime } from "@/common/hooks/use-local-date";
@@ -28,19 +26,17 @@ import {
   deploySubject,
   deployTitle,
 } from "@/features/deploys/lib/deploy-presentation";
-import {
-  imageRegistryLink,
-  type ImageRegistry,
-} from "@/features/deploys/lib/image-registry-link";
 import { repoCommitUrl } from "@/features/services/lib/repo";
 import { CommitSha } from "./commit-sha";
 import { DeployHeaderSkeleton } from "./deploy-page-skeletons";
+import { DeployImageValue } from "./deploy-image-value";
 import { DeployStatusIcon } from "./deploy-status-icon";
 import { DeployTriggerValue } from "./deploy-trigger";
 import {
   DEPLOY_FACT_CLASS,
   DEPLOY_FACT_ICON_CLASS,
   DEPLOY_FACT_FULL_CLASS,
+  DEPLOY_FACT_VALUE_CLASS,
   DEPLOY_FACTS_GRID_CLASS,
   DEPLOY_HEADER_CLASS,
   DEPLOY_ID_ROW_CLASS,
@@ -49,12 +45,6 @@ import {
 } from "./deploy-page-layout";
 import type { DeployView } from "../hooks/use-deploy";
 import type { DeployScalingFact } from "../hooks/use-deploy-scaling";
-
-/** "sha256:" plus the first 12 hex digits, Docker's short image id length. */
-function shortDigest(digest: string): string {
-  const [algorithm, hex] = digest.split(":");
-  return hex ? `${algorithm}:${hex.slice(0, 12)}` : digest;
-}
 
 export interface DeployHeaderProps {
   /** Nullish while the header `deploy` query is still in flight (w9/m62 t002). */
@@ -283,29 +273,15 @@ export function DeployHeader({
         ) : null}
         {/* The image the deploy ran, across the grid's full width so the
             whole reference fits rather than being cut to its first letters.
-            Render's image.sha (w8/m122): unknown => omitted, not faked. */}
+            The page's frame lays the cached reference out in the same boxes
+            (w1/179). */}
         {deploy.image ? (
           <DeployFact
             icon={<Package />}
             label={t("services.sourceImageLabel")}
             className={DEPLOY_FACT_FULL_CLASS}
           >
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2 font-mono">
-              <ImageReference image={deploy.image} imageSha={deploy.imageSha} />
-              {deploy.imageSha ? (
-                <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-                  <span title={deploy.imageSha}>
-                    {shortDigest(deploy.imageSha)}
-                  </span>
-                  <CopyButton
-                    value={deploy.imageSha}
-                    label={t("deploys.imageDigestCopy")}
-                    successText={t("deploys.imageDigestCopied")}
-                    errorText={t("deploys.imageDigestCopyError")}
-                  />
-                </span>
-              ) : null}
-            </span>
+            <DeployImageValue image={deploy.image} imageSha={deploy.imageSha} />
           </DeployFact>
         ) : null}
       </dl>
@@ -372,66 +348,6 @@ function ScalingValue({
   );
 }
 
-/**
- * An image reference, whole: where the line is too narrow it breaks after a
- * slash ("registry.example.com/" over "eden-cms-v2:a1b2c3d"), never inside a
- * name, and is never cut — the registry, name and tag each tell two images
- * apart. On a registry Render links (w1/166) it is a link to the image's
- * page there, in a new tab, behind the registry's mark.
- */
-function ImageReference({
-  image,
-  imageSha,
-}: {
-  image: string;
-  imageSha: string;
-}) {
-  const link = imageRegistryLink(image, imageSha);
-  const parts = image.split("/").map((part, i) => (
-    <Fragment key={i}>
-      {i > 0 ? (
-        <>
-          /<wbr />
-        </>
-      ) : null}
-      {part}
-    </Fragment>
-  ));
-  return (
-    <span className="min-w-0 [overflow-wrap:anywhere]">
-      {link ? (
-        <a
-          href={link.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-registry={link.registry}
-          className="underline decoration-muted-foreground/60 underline-offset-2 hover:decoration-foreground"
-        >
-          <RegistryMark registry={link.registry} />
-          {parts}
-        </a>
-      ) : (
-        parts
-      )}
-    </span>
-  );
-}
-
-/**
- * The registry's mark, inline at the reference's start: GitHub's for its
- * registry, and lucide's container for the others, whose marks the
- * dashboard does not carry.
- */
-function RegistryMark({ registry }: { registry: ImageRegistry }) {
-  const Mark = registry === "GITHUB" ? GithubIcon : Container;
-  return (
-    <Mark
-      aria-hidden
-      className="mr-1.5 inline-block size-3.5 align-[-2px] text-muted-foreground"
-    />
-  );
-}
-
 /** One labelled fact; its icon tile sits in the term, decorative. */
 function DeployFact({
   icon,
@@ -464,9 +380,7 @@ function DeployFact({
         </span>
         {label}
       </dt>
-      {/* Balanced, so a value that wraps breaks evenly ("July 11, 2026 /
-          at 7:30 AM"), never leaving one word alone on its last line. */}
-      <dd className="text-sm leading-5 text-balance break-words">{children}</dd>
+      <dd className={DEPLOY_FACT_VALUE_CLASS}>{children}</dd>
     </div>
   );
 }

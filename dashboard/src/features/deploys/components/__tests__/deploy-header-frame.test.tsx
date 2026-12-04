@@ -190,6 +190,98 @@ describe("DeployHeaderFrame (w1/172)", () => {
   );
 });
 
+// w1/179: a digest-pinned reference (a restart's, or one the service pins)
+// wraps the Image fact to five lines on a phone, where the frame reserved one
+// line, so the page grew by 57 px at 390 px when it replaced its frame. The
+// frame now lays the cached reference and digest out in the ready value's
+// boxes, invisibly.
+const HEX = "7f0e1a2b3c4d5e6f".repeat(4);
+const PINNED = `traefik/whoami@sha256:${HEX}`;
+
+/** The ready header's Image fact value, under its "Image" label. */
+function readyImageValue() {
+  const label = screen.getByText("Image", { selector: "dt" });
+  return label.nextElementSibling as HTMLElement;
+}
+
+const imageOf = (frame: Element) =>
+  frame.querySelector<HTMLElement>('[data-skeleton-item="deploy-image"]');
+
+describe("DeployHeaderFrame's Image fact (w1/179)", () => {
+  it("lays a digest-pinned reference out in the ready value's boxes", () => {
+    const deploy = deployView({
+      commitId: "",
+      commitMessage: "",
+      image: PINNED,
+      imageSha: `sha256:${HEX}`,
+    });
+    const frame = renderFrame([deploy]);
+    render(<DeployHeader deploy={deploy} />);
+    const ready = readyImageValue();
+
+    const value = imageOf(frame)!;
+    expect(value).not.toBeNull();
+    // The whole reference and the short digest, as the ready value reads.
+    expect(value.textContent).toBe(`${PINNED}sha256:${HEX.slice(0, 12)}`);
+    expect(value.textContent).toBe(ready.textContent);
+    // At the ready value's type and wrapping, breaking where it breaks.
+    for (const name of ready.classList) expect(value).toHaveClass(name);
+    const boxes = value.firstElementChild!;
+    for (const name of ready.firstElementChild!.classList)
+      expect(boxes).toHaveClass(name);
+    expect(boxes).toHaveClass("invisible");
+    expect(value.querySelectorAll("wbr")).toHaveLength(
+      ready.querySelectorAll("wbr").length,
+    );
+    // The copy button's slot at its size, growing with the touch rule as
+    // the button does; nothing in the frame can be clicked.
+    const button = screen.getByRole("button", { name: "Copy image digest" });
+    expect(button).toHaveClass("size-8");
+    const spacer = value.querySelector('[data-skeleton-item="copy"]');
+    expect(spacer).toHaveClass("size-8");
+    expect(spacer).toHaveAttribute("data-touch-spacer");
+    expect(value.querySelector("a, button")).toBeNull();
+    // Under its bar.
+    expect(
+      value.querySelector(':scope > [data-slot="skeleton"]'),
+    ).not.toBeNull();
+    expect(frame.querySelector(".w-72")).toBeNull();
+  });
+
+  // The registry's mark sits in the reference's first line and narrows it.
+  it("keeps the registry's mark at the reference's start", () => {
+    const deploy = deployView({
+      image: `ghcr.io/acme/team/web@sha256:${HEX}`,
+      imageSha: "",
+    });
+    const frame = renderFrame([deploy]);
+    render(<DeployHeader deploy={deploy} />);
+    const ready = readyImageValue();
+
+    const value = imageOf(frame)!;
+    expect(value.textContent).toBe(ready.textContent);
+    const mark = (root: Element) =>
+      root.querySelector("svg")?.getAttribute("class");
+    expect(mark(value)).toBe(mark(ready));
+    expect(mark(value)).toContain("size-3.5");
+    expect(value.querySelector('[data-skeleton-item="copy"]')).toBeNull();
+  });
+
+  it("keeps the one-line bar where the cached deploy shows no image", () => {
+    const frame = renderFrame([deployView()]);
+    expect(imageOf(frame)).toBeNull();
+    expect(frame.querySelector(".w-72")).not.toBeNull();
+  });
+
+  it("keeps the one-line bar on a cold cache", () => {
+    const frame = renderFrame([deployView({ image: PINNED })], {
+      deployId: "dep-cold",
+    });
+    expect(imageOf(frame)).toBeNull();
+    expect(frame.querySelector(".w-72")).not.toBeNull();
+  });
+});
+
 describe("DeployDetailSkeleton (w1/172)", () => {
   it("lays the cached deploy's title and its Rollback out in the route's frame", async () => {
     cachedService.type = "web_service";

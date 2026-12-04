@@ -17,6 +17,10 @@ export interface CachedDeploy {
    *  controls beside the title. */
   status: string;
   buildAvailable: boolean | null;
+  /** The image reference the ready header's Image fact prints, and the
+   *  digest beside it (w1/179); "" when the deploy shows no image. */
+  image: string;
+  imageSha: string;
 }
 
 /**
@@ -24,9 +28,9 @@ export interface CachedDeploy {
  * its Deploys list, or one whose page was read before, is cached under its id
  * whichever read wrote it, so the page's frame lays its title out invisibly
  * and wraps where the ready title does (the service header's precedent,
- * useCachedServiceName, w3/m555). Null while no cached read has named its
- * commit (a cold load, or a read that does not select it): the frame then
- * reserves a one-line title.
+ * useCachedServiceName, w3/m555), and its image reference too (w1/179).
+ * Null while no cached read has named its commit (a cold load, or a read that
+ * does not select it): the frame then reserves a one-line title.
  */
 export function useCachedDeploy(deployId: string): CachedDeploy | null {
   const { data } = useFragment({
@@ -40,5 +44,7 @@ export function useCachedDeploy(deployId: string): CachedDeploy | null {
     subject: subject !== "",
     status: data.status ?? "",
     buildAvailable: data.buildAvailable ?? null,
+    image: data.image ?? "",
+    imageSha: data.imageSha ?? "",
   };
 }

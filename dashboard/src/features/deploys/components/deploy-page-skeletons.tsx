@@ -1,5 +1,5 @@
 import { Info, RotateCcw, TriangleAlert } from "lucide-react";
-import { Skeleton } from "@/common/components/ui/skeleton";
+import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
 import {
   Alert,
   AlertDescription,
@@ -19,6 +19,7 @@ import {
   DEPLOY_FACT_CLASS,
   DEPLOY_FACT_ICON_CLASS,
   DEPLOY_FACT_FULL_CLASS,
+  DEPLOY_FACT_VALUE_CLASS,
   DEPLOY_FACTS_GRID_CLASS,
   DEPLOY_HEADER_CLASS,
   DEPLOY_ID_ROW_CLASS,
@@ -41,6 +42,7 @@ import {
   offersDashboardRollback,
   type DeployStatusActions,
 } from "@/features/deploys/lib/deploy-status";
+import { DeployImageValue } from "./deploy-image-value";
 
 // Status, Duration, Deployed, Trigger, Source, Pre-deploy and the full-width
 // Image at their values' usual widths. The skeleton reserves the fullest
@@ -74,7 +76,10 @@ const FACTS = [
  * The title is the cached deploy's own, laid out invisibly at the ready
  * title's type beside the controls the ready header draws, so a commit
  * subject that wraps takes as many lines as it will once the page lands
- * (w1/172); a cold cache reserves one line.
+ * (w1/172); a cold cache reserves one line. The Image fact is laid out the
+ * same way from the cached reference and digest, so a reference that wraps
+ * (a digest-pinned one takes several lines on a phone) does not push the log
+ * down when the page lands (w1/179).
  */
 export function DeployHeaderSkeleton({
   deploy,
@@ -108,8 +113,9 @@ export function DeployHeaderSkeleton({
               <Skeleton className="h-5 w-full max-w-md" />
             </div>
           )}
-          {/* Kept for an image-backed deploy too, which has no id row: its
-              Image fact can outgrow the frame's (w1/187), and settles into
+          {/* Kept for an image-backed deploy too, which has no id row: a fact
+              that wraps past its bar (the Deployed date on a phone, or the
+              Image fact of a deploy the cache does not hold) settles into
               this room rather than pushing the log down. */}
           <div className={DEPLOY_ID_ROW_CLASS}>
             <Skeleton className="h-3 w-28" />
@@ -149,9 +155,23 @@ export function DeployHeaderSkeleton({
             <div className="flex h-4 items-center">
               <Skeleton className="h-2.5 w-14" />
             </div>
-            <div className="flex h-5 items-center">
-              <Skeleton className={`h-3.5 max-w-full ${fact.value}`} />
-            </div>
+            {fact.full && deploy?.image ? (
+              <div
+                className={cn("relative", DEPLOY_FACT_VALUE_CLASS)}
+                data-skeleton-item="deploy-image"
+              >
+                <DeployImageValue
+                  image={deploy.image}
+                  imageSha={deploy.imageSha}
+                  reserved
+                />
+                <SkeletonSpan />
+              </div>
+            ) : (
+              <div className="flex h-5 items-center">
+                <Skeleton className={`h-3.5 max-w-full ${fact.value}`} />
+              </div>
+            )}
           </div>
         ))}
       </div>

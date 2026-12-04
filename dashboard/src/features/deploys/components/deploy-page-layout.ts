@@ -39,6 +39,12 @@ export const DEPLOY_FACTS_GRID_CLASS =
 export const DEPLOY_FACT_CLASS =
   "relative min-w-0 @md/page:min-h-10 @md/page:pl-[3.25rem]";
 
+/** A fact's value under its label. Balanced, so a value that wraps breaks
+ *  evenly ("July 11, 2026 / at 7:30 AM"), never leaving one word alone on its
+ *  last line; the frame lays the cached image reference out in it (w1/179). */
+export const DEPLOY_FACT_VALUE_CLASS =
+  "text-sm leading-5 text-balance break-words";
+
 /** The image reference's fact spans the grid, so the reference fits whole
  *  rather than being cut to its first letters in a column. */
 export const DEPLOY_FACT_FULL_CLASS = "col-span-full";
