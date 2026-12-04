@@ -81,7 +81,8 @@
 #      ed1452f75 turned gitops.yml red through scripts/cli-analytics.sql
 #      (w21/117).
 #  16. A markdown file the push adds or changes is not prettier-clean at HEAD
-#      (prettier@3.4.2 with HEAD's .prettierignore), or prettier cannot run.
+#      (prettier@3.4.2 with HEAD's .prettierignore and every prettier config,
+#      nested ones included), or prettier cannot run.
 #      Blocks: docs.yml checks every file after the push, and eight red mains
 #      since 2026-10 were formatting.
 #  17. A Go file the push adds under lego/ lacks the Apache-2.0 header of
@@ -206,7 +207,7 @@ python3 -B scripts/workspace_id_guard.py "$base" HEAD || true
 # Gate 16: markdown this push changes is prettier-clean at HEAD, as docs.yml
 # checks every file after the push (eight red mains since 2026-10 were
 # formatting). One prettier run over HEAD's copies of those files, with HEAD's
-# .prettierignore and config, in a directory of its own; a prettier that
+# .prettierignore and configs, in a directory of its own; a prettier that
 # cannot run fails the gate rather than passing unchecked markdown.
 md_changed=()
 while IFS= read -r -d '' f; do md_changed+=("$f"); done \
@@ -215,11 +216,18 @@ if [ "${#md_changed[@]}" -gt 0 ]; then
   (
     md_tree=$(mktemp -d)
     trap 'rm -rf "$md_tree"' EXIT
-    for f in "${md_changed[@]}" .prettierignore .prettierrc.json; do
-      git cat-file -e "HEAD:$f" 2>/dev/null || continue
+    while IFS= read -r -d '' f; do
       mkdir -p "$md_tree/$(dirname "$f")"
       git show "HEAD:$f" >"$md_tree/$f"
-    done
+    done < <(
+      printf '%s\0' "${md_changed[@]}"
+      # Every config prettier resolves, nested ones included: the empty
+      # mobile/.prettierrc (defaults), not the root's proseWrap, governs
+      # mobile/*.md, as it does for docs.yml's run from the checkout root.
+      git ls-tree -r -z --name-only HEAD | tr '\0' '\n' \
+        | grep -E '(^|/)(\.prettierrc(\.[a-z0-9]+)?|prettier\.config\.[a-z]+|\.editorconfig|package\.(json|yaml))$|^\.prettierignore$' \
+        | tr '\n' '\0' || true
+    )
     md_rc=0
     md_out=$(cd "$md_tree" && npx --yes prettier@3.4.2 --check -- "${md_changed[@]}" 2>&1) || md_rc=$?
     # Prettier exits 1 for unformatted files, but npx also exits 1 when it

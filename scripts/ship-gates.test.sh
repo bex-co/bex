@@ -206,6 +206,16 @@ if gate HEAD~1; then fail "unformatted markdown must block the push"; fi
 grep -q "prettier would change" "$tmp/err" || fail "the prettier gate did not name the file: $(cat "$tmp/err")"
 grep -q "docs/b.md" "$tmp/err" || fail "the prettier gate did not name docs/b.md: $(cat "$tmp/err")"
 git -C "$repo" reset -q --hard HEAD~1
+# A nested config governs its tree, as in docs.yml's run from the root: under
+# the empty mobile/.prettierrc a wrapped paragraph stays, though the root's
+# proseWrap "never" would join it.
+printf '{\n  "proseWrap": "never"\n}\n' >"$repo/.prettierrc.json"
+mkdir -p "$repo/mobile"
+: >"$repo/mobile/.prettierrc"
+printf '# Mobile\n\nOne line\nwrapped.\n' >"$repo/mobile/README.md"
+commit nested-prettier-config
+gate HEAD~1 || fail "the prettier gate ignored a nested config: $(cat "$tmp/err")"
+git -C "$repo" reset -q --hard HEAD~1
 printf '# Fine\n' >"$repo/docs/c.md"
 commit prettier-down
 # npx exits 1, as prettier does for a diff, when it cannot fetch prettier.
