@@ -1,6 +1,6 @@
 # w1 · m759 — A sandbox's Cost in its details drawer, priced from the rows its bill charges
 
-**Worker:** worker1 **Goal:** a sandbox group's drawer shows each sandbox's Cost beside its Duration, live and ended: what bex's bill charges for that sandbox so far, in USD, read from the same billed usage rows and priced by the same function as an agent session's `outcome.cost` (ADR094 D7). A member or key that cannot read billing sees no Cost. **Status:** blocked (pin must carry `c1631b2b00`: once production runs it, a worker checks that the `deploy.yml` run that set the pin ran its `deploy` job and finished and that the served files match its image, signs in as the QA user (`scripts/qa-login.sh`, account language English) in `bex-canary`, whose billing is excluded with every invoice $0.00, so a sandbox run there charges no card, creates one sandbox (disposable) on the smallest plan, reads its Cost in the drawer and through GraphQL `sandbox(id) { cost }` while it runs, terminates it by its recorded id after checking its name and workspace, reads the Cost again once it has ended and settled, compares each with the usage read's line for that sandbox, confirms the sandbox ended, logs out (401), records it in t005 and closes the milestone (t009). t001–t004 and t006–t008 are done, and t005's local walk and frame sweep passed in eight languages at 1440 and 390 px)
+**Worker:** worker1 **Goal:** a sandbox group's drawer shows each sandbox's Cost beside its Duration, live and ended: what bex's bill charges for that sandbox so far, in USD, read from the same billed usage rows and priced by the same function as an agent session's `outcome.cost` (ADR094 D7). A member or key that cannot read billing sees no Cost. **Status:** done (2026-12-04: every task done; t005's production walk on pin `5eeb1d06dec8` read a disposable sandbox's Cost in `bex-canary` while it ran and after it ended, equal to its billed rows priced and within half a cent per line of its usage line)
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | [t002](done/t002.md) | GraphQL `Sandbox.cost` on the single sandbox read, withheld without a billing read — **DONE** | 1h | t001 |
 | [t003](done/t003.md) | Dashboard: Cost above Duration in the drawer's Details, and its loading frame — **DONE** | 1h15m | t002 |
 | [t004](done/t004.md) | Docs: what bex shows for a sandbox's cost — **DONE** | 30m | t002, t003 |
-| [t005](t005.md) | Verify: locally, and on production in `bex-canary` | 1h30m | t003, t004 |
+| [t005](done/t005.md) | Verify: locally, and on production in `bex-canary` — **DONE** | 1h30m | t003, t004 |
 | [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t007, t008 |
 
 Total: **9 tasks, about 7h25m**.
 
@@ -55,9 +55,19 @@ Verified 2026-12-03 on main `251457c194`.
 
 ## Source + Goal linkage
 
-- **Source:** [w1/163](../../done/163.md), filed by w1/m658 t001 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: a store read over two tables with the bill's own classification, a shared pricing function, a billing-gated GraphQL field with role and key tests, a drawer row and frame in eight locales, docs and a production walk, more than one sitting.
+- **Source:** [w1/163](../163.md), filed by w1/m658 t001 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: a store read over two tables with the bill's own classification, a shared pricing function, a billing-gated GraphQL field with role and key tests, a drawer row and frame in eight locales, docs and a production walk, more than one sitting.
 - **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)), on Render's sandbox drawer ([ADR104](../../../../docs/ADR104-sandbox-render-parity.md), w1/m658); and billing that a customer can check against their bill ([ADR023](../../../../docs/ADR023-usage-metering.md)).
 - **Expected outcome:** a person who can read billing opens a sandbox and sees what it has cost so far, the same figure its usage line bills.
 - **Why now:** w1/m658 shipped the drawer with Duration only and recorded Cost as this follow-up; the per-sandbox meters it needs have billed since 2026-11-18, and the agent session's pricing path (w9/m178, w6/m566) is in place to reuse.
 - **Render parity task included:** the milestone changes GraphQL and the dashboard; t006 checks REST and MCP stay Render's shape (Render's sandbox has no cost there) and the drawer against Render's bundle.
-- **Not duplicated (checked 2026-12-03 across every workstream, open, blocked and done):** no other item prices one sandbox. [w1/m757](../../done/m757/README.md) (the Logs tab) and w1/164 (renaming a group) are the drawer's other follow-ups; the agent session's `outcome.cost` (w9/m178, w6/m566) prices sessions, not a sandbox group's sandboxes.
+- **Not duplicated (checked 2026-12-03 across every workstream, open, blocked and done):** no other item prices one sandbox. [w1/m757](../m757/README.md) (the Logs tab) and w1/164 (renaming a group) are the drawer's other follow-ups; the agent session's `outcome.cost` (w9/m178, w6/m566) prices sessions, not a sandbox group's sandboxes.
+
+## Unblock (2026-12-04)
+
+- **Affected:** t005 (its production step), then t009.
+- **Source:** verified evidence. Production's newest pin, `chore(deploy): pin platform images to 5eeb1d06dec8` (`02f7425490`), carries `c1631b2b00` (`git merge-base --is-ancestor c1631b2b00 5eeb1d06dec8` succeeds). Its `deploy.yml` run 47295840636 ran `build` (08:15–08:39Z) and `deploy` (08:43:15–08:50:22Z), both successful; the four later runs built and deployed nothing.
+- **Next:** t005's production check as its step 3 says, in `bex-canary`, then t009. No user decision is open.
+
+## Closeout (2026-12-04)
+
+t005's production walk ran on pin `5eeb1d06dec8` (`c1631b2b00`), recorded in [t005](done/t005.md#production-walk-2026-12-04-pin-5eeb1d06dec8). A disposable sandbox on `starter` read a Cost of $0.0002 while it ran on memory alone, $0.0152 once its first hour's CPU was read, and $0.0154 after it ended. Each figure equalled its billed rows in the usage read, priced. The drawer read $0.00, then $0.02 and $0.02; the usage line read $0.00, then $0.01 and $0.01, because the line rounds each charge to the cent (DoD 2's bound). The Details frame had the Cost row where the ready tab has it at 1440 and 390 px. Nothing moved after mounting, and nothing scrolled sideways. The milestone closed (t009).
