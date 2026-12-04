@@ -1432,7 +1432,11 @@ func responsePolicyAt(code int, header http.Header, now time.Time) (responsePoli
 	}
 
 	if ttl, ok := parseExpires(header, now); ok {
-		if ttl <= 0 || !statusAllowsExplicitCache(code, cdn.public || cc.public) {
+		// Only the governing header's public counts: reaching here means
+		// CDN-Cache-Control carries no opt-out or freshness, so Cache-Control
+		// governs (active == cc) and a TTL-less CDN-Cache-Control (e.g. bare
+		// "public") stays inert, as in the max-age branch above.
+		if ttl <= 0 || !statusAllowsExplicitCache(code, active.public) {
 			return responsePolicy{}, statusBypass
 		}
 		pol.ttl = ttl
