@@ -7,6 +7,10 @@ import {
 } from "@/features/sandbox-group-pages/lib/drawer-tabs";
 import { sandboxGroupPageHead } from "@/features/sandbox-group-pages/lib/page-head";
 import {
+  SANDBOX_ID,
+  warmSandboxDetails,
+} from "@/features/sandbox-group-pages/lib/warm-sandbox-details";
+import {
   parseDatastoreLogSearch,
   type DatastoreLogSearch,
 } from "@/features/logs/lib/datastore-log-search";
@@ -18,8 +22,6 @@ export interface SandboxesSearch extends DatastoreLogSearch {
   /** The drawer's tab; Events when absent or unknown. */
   tab?: SandboxDrawerTab;
 }
-
-const SANDBOX_ID = /^sbx-[0-9a-v]{20}$/;
 
 /** The Logs tab's keys, cleared: a newly opened sandbox starts on its own. */
 const NO_LOG_SEARCH: DatastoreLogSearch = parseDatastoreLogSearch({});
@@ -35,6 +37,16 @@ export const Route = createFileRoute("/sandbox-groups_/$sandboxGroupId/")({
   head: sandboxGroupPageHead("sandboxGroupPages.navSandboxes"),
   component: RouteComponent,
   pendingComponent: SandboxesPageSkeleton,
+  // A direct load of an open drawer warms its sandbox, so the SSR pass and
+  // hydration paint that sandbox, not a running one's frame (w1/m757 t009).
+  // In-page changes (a row, a tab, a range) re-run this as `stay` and leave
+  // the read to the drawer.
+  loader: ({ context, location, cause }) => {
+    const sandbox = (location.search as { sandbox?: unknown }).sandbox;
+    if (cause === "stay" || !context.workspaceId) return;
+    if (typeof sandbox !== "string" || !SANDBOX_ID.test(sandbox)) return;
+    return warmSandboxDetails(context.client, sandbox, context.workspaceId);
+  },
   validateSearch: (search: Record<string, unknown>): SandboxesSearch => ({
     ...parseDatastoreLogSearch(search),
     sandbox:
