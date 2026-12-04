@@ -1,6 +1,6 @@
 # w8 · m579 — Share bex-api rate-limit buckets and log-subscription caps across replicas
 
-**Worker:** worker8 **Goal:** every Render-compatible REST operation, Render MCP tool, deploy hook, general/sandbox API bucket, and log-subscription cap (`BEX_MAX_SSE_CONNS`, per-subject, per-workspace) is enforced across all `bex-api` replicas through one shared control-plane Postgres store, so a caller's effective budget matches Render's documented numbers and `RateLimit-Remaining` decreases consistently whichever replica answers. **Status:** blocked (t001–t007 done in `d97f31e39f` + `6e3a65cdbf`; pin must carry `6e3a65cdbf` for t008 live check in `bex-canary`)
+**Worker:** worker8 **Goal:** every Render-compatible REST operation, Render MCP tool, deploy hook, general/sandbox API bucket, and log-subscription cap (`BEX_MAX_SSE_CONNS`, per-subject, per-workspace) is enforced across all `bex-api` replicas through one shared control-plane Postgres store, so a caller's effective budget matches Render's documented numbers and `RateLimit-Remaining` decreases consistently whichever replica answers. **Status:** done (2026-12-04: every task done; t008's live read at pin `5eeb1d06dec8` read `RateLimit-Remaining` 399 then 398 on pairs split across both `bex-api` replicas, with no 429)
 
 ## Tasks (in order)
 
@@ -13,8 +13,8 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 25m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005, t006 |
-| [t008](t008.md) | Live check on production in `bex-canary` | 20m | t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t008](done/t008.md) | Live check on production in `bex-canary` — **DONE** | 20m | t007 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 4h35m**.
 
@@ -50,6 +50,12 @@ Total: **9 tasks, about 4h35m**.
 - **Log subscriptions:** SSE, WebSocket, NDJSON, and project tails all enter `logs.Service.acquireSlot`, sharing global/subject/workspace TTL leases in `log_subscription_slots` (60 s TTL, 20 s heartbeat) and answering `429 too many active log subscriptions` past any cap.
 - **Internal callers & off switch:** `:8091`, `/healthz`, `/readyz`, and in-process reconcilers stay unthrottled; `BEX_RATE_LIMIT=0` disables general, Render, and sandbox limiters. No silent Render drift uncovered.
 
+## Unblock record (2026-12-04, `/loopx w8`)
+
+- **Affected:** w8/m579 t008, t009.
+- **Source:** verified evidence. The newest `chore(deploy): pin platform images to <sha>` on `origin/main` is `02f7425490` (pin `5eeb1d06dec8`), and `git merge-base --is-ancestor 6e3a65cdbf 5eeb1d06dec8` and `git merge-base --is-ancestor d97f31e39f 5eeb1d06dec8` both succeed, so production's pin carries t001–t007.
+- **Remaining gates:** none. Next: t008's paired 399→398 read in `bex-canary` as the QA user's device-login bearer, then t009's closeout.
+
 ## DoD → test map (t007, 2026-11-23)
 
 | DoD | Tests |
@@ -59,6 +65,17 @@ Total: **9 tasks, about 4h35m**.
 | 3. Shared log-subscription caps with lease heartbeats and expiry | `store.TestPGLogSubscriptionSlotsCapsRenewalReleaseAndExpiry`, `logs.TestSharedLogSubscriptionCapsAcrossTwoReplicasPG`, `logs.TestSharedLogSubscriptionLeaseRenewalAndExpiryPG` |
 | 4. Fail-open fallback and internal exemptions | `core.TestTakeRateLimitBucketsFallsBackToLocalOnStoreError`, `api.TestRateLimiterFailsOpenToLocalOnStoreError`, `logs.TestSharedLogSubscriptionFailsOpenToLocalOnStoreError`, `api.TestRenderRateLimitsAreOffWithTheGeneralLimiter` |
 | 5. Docs and parity | `docs/ADR006-bex-api.md`, `docs/ADR018-render-parity.md`, `docs/ADR104-sandbox-render-parity.md`, `docs/render-artifacts/rate-limit-headers.md` (`docs-links-validate.sh` + Prettier green) |
-| 6. Live check on production (`bex-canary`) | Pending `t008` once production's pin carries the implementation commit |
+| 6. Live check on production (`bex-canary`) | t008 production read, 2026-12-04 (below) |
 
 Mutation spot-check verified: disconnecting `KeyedRateLimiter.SetSharedStore` failed `api.TestSharedRenderGetBudgetAcrossTwoReplicasPG` at request 2 (`Remaining="399", want 398`), and disabling `logs.Service.SubscriptionStore` failed `logs.TestSharedLogSubscriptionCapsAcrossTwoReplicasPG` on the 3rd cross-replica subscription (`<nil>, want errSubscriptionLimit`). Migration `0336_shared_rate_limits.{down,up}.sql` applied, rolled back, and re-applied cleanly against real Postgres.
+
+## Production read (t008, 2026-12-04)
+
+Production pin `5eeb1d06dec8` (pinned by `02f7425490`, deployed by `deploy.yml` run 47295840636) carries `d97f31e39f` and `6e3a65cdbf`. Both `bex-api` pods ran the pinned operator image (`sha256:9caa106a…`) on two different nodes, 88 minutes old, and no roll happened during the read. The QA user signed in with an isolated `bex` v0.9.0 device login, so the Render rows applied (a Kratos session keeps the general budget). Every request was `GET /v1/services?ownerId=tea-daif693dqjvc73e7as3g&limit=1` in `bex-canary`, 10:12–10:22 UTC: 62 requests in all, with pairs 3–4 s apart. No 429.
+
+- **Method.** Each pair opened two TLS connections first, then sent request A and, 30 ms later, request B, without waiting for A's answer. A sequential pair cannot test this: one round trip from the client is about 250 ms, longer than the 150 ms in which the 400-a-minute row refills one token.
+- **Pairs split across replicas (the DoD read).** For six pairs, each replica's `bex_api_http_requests_total{route="GET /v1/services"}` counter was read on `:8091/metrics` before and after the pair. Five pairs put one request on each replica, and every one of the five read `RateLimit-Limit: 400` with Remaining `399` then `398`. The sixth pair landed both requests on one replica and read `398` and `399`, two different values in swapped order. Before w8/m579, a pair split across the replicas read `399` twice (w8/410's production read).
+- **Unattributed pairs.** 17 more pairs read two different values (399 then 398, or in swapped order) in 15 of 17. The other two read `399` twice. In both, one request was 340–420 ms slower than its partner: Traefik's access log put the extra time behind Traefik for one (414 ms against its partner's 76 ms) and between the edge and Traefik for the other (112 ms in Traefik, 651 ms at the client). Two 4-request bursts read `399 398 397 396` in some order. A third burst, after 45 s idle, read `399 399 398 398`: each of its requests took about 560 ms at the client and at most 118 ms in Traefik. With the store answering (next point), two equal values mean the second take came at least 150 ms after the first, once the row had refilled a token.
+- **No fallback.** Neither pod logged `shared rate-limit store … failed` while the read ran. The warning prints at most every 30 s, so any fallback during the read would have logged at least one line. The only such line, at 10:10:52, came before the first request and reads `context canceled`: a client gave up on a request.
+- **Control.** GraphQL `{ __typename }` read `RateLimit-Limit: 500` and Remaining `499` three times.
+- **Cleanup.** The isolated CLI was logged out (`Successfully logged out of Bex.`), its config deleted, and both Kratos jars logged out and deleted. The production kubeconfig used for the pod counters and logs was deleted. Nothing secret is recorded here.
