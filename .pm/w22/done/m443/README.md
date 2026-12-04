@@ -1,6 +1,6 @@
 # w22 · m443 — Sandbox API rate limits match Render's per-operation table
 
-**Worker:** worker22 **Goal:** a user's sandbox calls are rate limited per operation class at Render's documented rates (create 100, terminate 1,000, exec 1,000, file transfer 1,000, reads 400, group writes 100, snapshot capture 10 per minute), per user and shared across that user's API keys, on REST, GraphQL and MCP, instead of sharing bex-api's general 500 per minute. **Status:** blocked (t001–t005 and t007–t009 done and shipped in `b7bc85e30`; t006's production run 45279460837 passed every create check, and its exec checks wait on w22/029, then t010)
+**Worker:** worker22 **Goal:** a user's sandbox calls are rate limited per operation class at Render's documented rates (create 100, terminate 1,000, exec 1,000, file transfer 1,000, reads 400, group writes 100, snapshot capture 10 per minute), per user and shared across that user's API keys, on REST, GraphQL and MCP, instead of sharing bex-api's general 500 per minute. **Status:** done (2026-12-04: t001–t005 and t007–t009 shipped in `b7bc85e30`; t006 passed on production in rate leg run 47445723773 at pin `ff009a4e12d5`; t010 closed it)
 
 ## Tasks (in order)
 
@@ -11,11 +11,11 @@
 | t003 | REST: the sandbox and sandbox-group routes and the run and file connect-token mints take their class's bucket — **DONE** | 50m | t002 |
 | t004 | GraphQL and MCP sandbox operations use the same buckets; the 429 body and `Retry-After` match the existing limiter's — **DONE** | 40m | t002 |
 | t005 | The snapshot-capture class (10 per minute) lands as a constant with tests, ready for w32/m285's capture route — **DONE** | 20m | t002 |
-| t006 | Production check: a matrix leg where the 101st create in a minute answers 429 and 600 execs in a minute are all accepted                | 45m | t003, t004       |
+| t006 | Production check: a matrix leg where the 101st create in a minute answers 429 and 600 execs in a minute are all accepted — **DONE** | 45m | t003, t004       |
 | t007 | Render parity — **DONE** | 20m | t003, t004, t005 |
 | t008 | Simplify — **DONE** | 20m | t007 |
 | t009 | Test coverage — **DONE** | 30m | t007 |
-| t010 | Closeout                                                                                                                                | 10m | t006, t008, t009 |
+| t010 | Closeout — **DONE** | 10m | t006, t008, t009 |
 
 ## Definition of done
 
@@ -70,6 +70,25 @@
 - **Run:** [45279460837](https://github.com/bex-co/bex/actions/runs/45279460837), dispatched with `gh workflow run sandbox-measure.yml -f leg=rate`. It failed 2 of its 10 checks. The figures are under "Production check" below. It did not meet w22/028's reset: every exec answered.
 - **Remaining gate:** [w22/m623](../../done/m623/README.md) (promoted from w22/029 on 2026-11-24). Nothing is needed from the user. The ssh-gateway holds one user to 5 concurrent sessions per replica (2 replicas), in a limiter shared with native SSH. A sixth concurrent exec on a replica is refused, and bex-api answers it 400 `too many concurrent exec sessions`. Render documents no such limit (render.com/docs/sandboxes-limits, read 2026-11-23). On production this holds one user near 300 short execs a minute, so the definition of done's "600 execs inside a minute" cannot hold until w22/029 ships.
 - **Next:** w22/m623 shipped in `f27106b204` (2026-11-24), which this milestone's gate names as ``pin must carry `f27106b204` ``. Once production runs it, `gh workflow run sandbox-measure.yml -f leg=rate` must print PASS. Then record the run here, flip the ADR018 row to ✅ and close with t010.
+
+## Gate cleared 2026-12-04 (/loopx w22): production carries w22/m623, and the rate leg passed
+
+- **Source:** verified evidence, not a user decision. Production's pin `ff009a4e12d5` (`4278f65466`, 2026-12-04T21:54Z) carries `f27106b204` (`git merge-base --is-ancestor f27106b204 ff009a4e12d5` succeeds), and w22/m623 closed in `1fb4f59374`.
+- **Run:** [47445723773](https://github.com/bex-co/bex/actions/runs/47445723773), `gh workflow run sandbox-measure.yml -f leg=rate` at `45270dfe87`, concluded `success` with all ten checks passing. Its figures are under "Production check" below.
+- **Render, read again 2026-12-04:** render.com/docs/sandboxes-limits § API rate limits is unchanged: the same seven rows (create 100, terminate 1,000, exec 1,000, file transfer 1,000, reads 400, group writes 100, capture 10 a minute), "per user, shared across that user's API keys", 429, no response header named and no window described.
+- **Remaining gates:** none. t006 is done on this run, the ADR018 row flips to ✅ and t010 closes the milestone in the same commit.
+
+## Closeout 2026-12-04 (/loopx w22)
+
+Each line of the definition of done, checked on `origin/main` `1fb4f59374`:
+
+- **101st create across two keys.** Run 47445723773: 400 creates in 5.6 s alternating between one user's two keys, 108 admitted (one bucket of 100 plus 5.6 s of refill at 100 a minute) and 292 refused with `rate_limited` (146 on each key). Production's replicas share the bucket (w8/m579), and the exact 101st is asserted by `TestSandboxCreateIsRefusedAtThe101stAcrossOneUsersAPIKeys`.
+- **600 execs in a minute.** The same run: 600 in 32 s, every mint 201, every redeem 200 with exit code 0, none rate limited.
+- **One bucket per class, shared by the three surfaces.** `rateClasses` in `lego/backend/internal/sandbox/ratelimit.go` holds Render's seven rates; `TestEveryClassAdmitsRendersRateThenRefusesAndRefills`, `TestAClassSpendsOnlyItsOwnBucket` and `TestSandboxCreateSharesOneBucketAcrossRESTGraphQLAndMCP` pass.
+- **The general budget is separate both ways.** `TestSandboxClassesAndTheGeneralBudgetAreSeparate`, `TestASpentGeneralBudgetDoesNotRefuseSandboxCalls`, `TestGraphQLAndMCPSandboxRequestsLeaveTheGeneralBudget` and `TestRequestBucketsClassifiesOnlySandboxRoutes` pass.
+- **The 429's shape.** The run's refusals carried `rate_limited` and `Retry-After: 1`; `TestMCPToolSpendsItsClassAndRefusesByName` and the router tests hold the GraphQL and MCP shapes.
+- **ADR104 and ADR018.** ADR104 D7 § API rate limits cites the page with its read dates and records both production runs. ADR018's row in `docs/ADR018/render-operation-omissions.md` is ✅ from this commit, with the 2026-12-04 read date.
+- **Tests and the record.** The twenty tests of `internal/sandbox/ratelimit_test.go` and `internal/api/sandbox_ratelimit_test.go` pass (`go test -count=1`, 2026-12-04), and both production runs are recorded below.
 
 ## Production check
 

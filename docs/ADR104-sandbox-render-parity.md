@@ -310,7 +310,7 @@ Render's sandbox builds are imported images: `render sandbox-groups images impor
 
 ### API rate limits (w22/m443)
 
-Render (render.com/docs/sandboxes-limits § API rate limits, read 2026-11-16, 2026-11-17 and 2026-11-20, unchanged; public beta, "All limits are subject to change during the beta period"): "Sandbox API operations have separate default rate limits." "These limits apply per user, shared across that user's API keys." "Requests that exceed a rate limit fail with HTTP code `429`." The page names no response header and does not say how the minute is measured. Single-vendor documentation: bex has no Render account to measure it.
+Render (render.com/docs/sandboxes-limits § API rate limits, read 2026-11-16, 2026-11-17, 2026-11-20 and 2026-12-04, unchanged; public beta, "All limits are subject to change during the beta period"): "Sandbox API operations have separate default rate limits." "These limits apply per user, shared across that user's API keys." "Requests that exceed a rate limit fail with HTTP code `429`." The page names no response header and does not say how the minute is measured. Single-vendor documentation: bex has no Render account to measure it.
 
 Before w22/m443 every sandbox call spent bex-api's general budget (`BEX_RATE_LIMIT`, 500 a minute per subject and per workspace), so exec, file transfer and terminate were stricter than Render and create and group writes looser. Each operation now spends one token of exactly one class, on REST, GraphQL and MCP alike, and none of the general budget:
 
