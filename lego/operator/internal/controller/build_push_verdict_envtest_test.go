@@ -103,6 +103,8 @@ var _ = Describe("A build's verdict is its image push (w33/m569)", func() {
 	It("rolls the release out at the push and keeps it through a cache-save the kernel kills", func() {
 		job := dispatch()
 		Expect(job.Spec.Template.Spec.Containers).To(ContainElement(HaveField("Name", "cache-save")))
+		Expect(envtestApp(nn).Status.CloneLines).To(Equal(&appv1alpha1.CloneLinesStatus{Generation: 1, Writer: appv1alpha1.CloneLinesBuild}),
+			"the dispatch records that the build's clone writes Render's clone lines before any pod runs (w6/m771)")
 
 		By("the push exits 0 while cache-save still runs")
 		started := time.Now().Add(-3 * time.Minute).Truncate(time.Second)

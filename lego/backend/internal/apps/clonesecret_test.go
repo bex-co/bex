@@ -189,6 +189,74 @@ func TestRedeployRefreshesCloneSecret(t *testing.T) {
 	}
 }
 
+// w6/m771: a service connected through the workspace's installation (it
+// recorded the repository's GitHub id) whose repository the installation no
+// longer grants redeploys with a clone Secret that holds no token and the
+// lost-access verdict, never the token the grant last gave. Its clone says so
+// as Render's does and tries anonymously. A grant that comes back drops the
+// verdict; a service never connected through the installation keeps today's
+// path, its Secret untouched.
+func TestRedeployRecordsALostGrantInTheCloneSecret(t *testing.T) {
+	for name, tc := range map[string]struct {
+		repoID         int64
+		ok             bool
+		before         map[string][]byte
+		token, access  string
+		accessRecorded bool
+	}{
+		"lost grant":                   {repoID: 4242, before: map[string][]byte{"token": []byte("ghs_stale")}, access: appv1alpha1.CloneAccessLost, accessRecorded: true},
+		"grant back":                   {repoID: 4242, ok: true, before: map[string][]byte{"token": nil, appv1alpha1.CloneSecretAccessKey: []byte(appv1alpha1.CloneAccessLost)}, token: "ghs_fresh"},
+		"never connected, not granted": {before: map[string][]byte{"token": []byte("ghs_stale")}, token: "ghs_stale"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			existing := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+				Spec:       appv1alpha1.AppSpec{Repo: "https://github.com/octo/app", AutoDeploy: true, CloneSecret: "web-clone"},
+			}
+			core.SetGitHubRepoID(existing, tc.repoID)
+			gh := &fakeCloneTokens{token: "ghs_fresh", ok: tc.ok}
+			if !tc.ok {
+				gh.token = ""
+			}
+			svc, cl := ghService(gh, existing)
+			if err := cl.Create(context.Background(), &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "web-clone", Namespace: "default"}, Data: tc.before,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := svc.redeploy(context.Background(), "web", store.CommitInfo{}); err != nil {
+				t.Fatal(err)
+			}
+			if v, _ := cloneSecretValue(t, cl, "web-clone"); v != tc.token {
+				t.Errorf("token = %q, want %q", v, tc.token)
+			}
+			access, recorded := cloneSecretKey(t, cl, "web-clone", appv1alpha1.CloneSecretAccessKey)
+			if access != tc.access || recorded != tc.accessRecorded {
+				t.Errorf("access = %q (present %v), want %q (present %v)", access, recorded, tc.access, tc.accessRecorded)
+			}
+			if app := getApp(t, cl, "web"); app.Spec.CloneSecret != "web-clone" {
+				t.Errorf("spec.cloneSecret = %q, want web-clone", app.Spec.CloneSecret)
+			}
+		})
+	}
+}
+
+// cloneSecretKey reads key from the clone Secret as the last write left it:
+// the fake client keeps a StringData write as-is beside the Data it updated.
+func cloneSecretKey(t *testing.T, cl client.Client, name, key string) (string, bool) {
+	t.Helper()
+	var sec corev1.Secret
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: name}, &sec); err != nil {
+		t.Fatalf("get secret %s: %v", name, err)
+	}
+	if v, ok := sec.StringData[key]; ok {
+		return v, true
+	}
+	v, ok := sec.Data[key]
+	return string(v), ok
+}
+
 func TestDeployMintFailureSurfaces(t *testing.T) {
 	// A GitHub failure on a connected repo must fail the deploy, never silently
 	// fall back to a public clone.

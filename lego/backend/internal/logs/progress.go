@@ -17,6 +17,7 @@ limitations under the License.
 package logs
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -131,6 +132,12 @@ type DeployProgress struct {
 	// row recorded them when it closed live (w32/m567); nil is no record.
 	// They write Render's primary URL block after the live line.
 	LiveURLs []string
+	// CloneLines is how the operator cloned the deploy's release, as its row
+	// recorded it (w6/m771): appv1alpha1.CloneLinesBuild when the build's
+	// clone step writes Render's clone lines, CloneLinesNarration when a
+	// direct static publish cloned it and this log writes them; "" for a row
+	// an older operator built, which keeps `==> Building from`.
+	CloneLines string
 	// PreDeploy is the deploy's pre-deploy step as its row recorded it
 	// (w32/m572); the zero value is no step, or one an older operator ran.
 	PreDeploy PreDeployRun
@@ -498,10 +505,11 @@ func styled(f renderlog.Form, line string) string {
 }
 
 // progressLines renders the platform lines a deploy row has earned so far.
-// Only observed moments produce lines — no invented clone/checkout stages
-// (those arrive as real BuildKit stdout once the pod runs). `deactivated`
-// keeps its live line: finished_at records when this deploy went live; its
-// later replacement is outside this deploy's own story.
+// Only observed moments produce lines. A build's clone step writes Render's
+// clone lines itself, so a deploy whose row records it gets none here
+// (sourceLines, w6/m771). `deactivated` keeps its live line: finished_at
+// records when this deploy went live; its later replacement is outside this
+// deploy's own story.
 //
 // A row still `queued` also earns the wait line for pc.wait: the whole point of
 // m99 is that a capacity wait reads differently from a stuck deploy. It is
@@ -526,6 +534,51 @@ func deploySource(d DeployProgress, pc progressContext) (repo, branch string) {
 		return "", ""
 	}
 	return pc.repo, pc.branch
+}
+
+// sourceLines are the lines a deploy that built from repo writes when it
+// starts, by how its release was cloned (DeployProgress.CloneLines, w6/m771).
+// A build whose clone step writes Render's `==> Cloning from` and
+// `==> Checking out commit` gets none here. A static site's direct publish
+// gets the same two lines from its row, since its clone's output reaches no
+// build log (narratedCloneLines). A row an older operator built keeps bex's
+// own `==> Building from`.
+func sourceLines(d DeployProgress, repo, branch string) []string {
+	switch d.CloneLines {
+	case appv1alpha1.CloneLinesBuild:
+		return nil
+	case appv1alpha1.CloneLinesNarration:
+		return narratedCloneLines(d, repo, branch)
+	}
+	return []string{buildingFromLine(repo, branch, d.Commit)}
+}
+
+// narratedCloneLines are Render's clone lines for a direct publish: the
+// repository it cloned, then the commit it checked out once its row shows
+// the clone got past the checkout (cloneCheckedOut) and records the full
+// commit. Both in Render's BuildShell form, as the build's clone writes them.
+func narratedCloneLines(d DeployProgress, repo, branch string) []string {
+	lines := []string{renderlog.BuildShell.Line(renderlog.CloningFrom(renderlog.CloneURL(repo)))}
+	if core.ValidCommitSHA(d.Commit) && cloneCheckedOut(d) {
+		lines = append(lines, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(d.Commit, cmp.Or(branch, appv1alpha1.DefaultBranch))))
+	}
+	return lines
+}
+
+// cloneCheckedOut reports whether a direct publish's row shows its clone
+// checked the commit out: the deploy went on to publish, or failed on a
+// publish directory the checkout did not hold (appv1alpha1.PublishOutput).
+// A clone still running, one that failed on the tenant's source (a branch or
+// commit it could not fetch among them) and a cancel say nothing about it.
+func cloneCheckedOut(d DeployProgress) bool {
+	switch d.Status {
+	case deployStatusCreated, deployStatusQueued, deployStatusBuildInProgress, deployStatusCanceled:
+		return false
+	case "build_failed":
+		_, ok := appv1alpha1.PublishOutput(strings.TrimSpace(d.FailureReason))
+		return ok
+	}
+	return true
 }
 
 func buildingFromLine(repo, branch, commit string) string {
@@ -563,7 +616,9 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 			}
 		}
 		if !d.StartedAt.IsZero() {
-			add(d.StartedAt, buildingFromLine(repo, branch, d.Commit))
+			for _, line := range sourceLines(d, repo, branch) {
+				add(d.StartedAt, line)
+			}
 		}
 		// Build Source carriers never run pre-deploy, rollout, port scans,
 		// live URLs, or Managed OIDC (ADR097 §Decision 1, ADR116 D12).
@@ -610,7 +665,9 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 	if !d.StartedAt.IsZero() {
 		switch {
 		case built:
-			add(d.StartedAt, buildingFromLine(repo, branch, d.Commit))
+			for _, line := range sourceLines(d, repo, branch) {
+				add(d.StartedAt, line)
+			}
 		case d.PlatformImage:
 			// A Git-backed service's restart, rollback or config-change
 			// deploy reruns bex's own build, a registry path the user never

@@ -580,6 +580,7 @@ fi
 	// Phase and volume names. Constants for the same reason pushContainer is
 	// one: signals.go matches phases by name, so a literal here and a literal
 	// there would be two facts that must agree.
+	clonePhase        = "clone"
 	buildkitPhase     = "buildkit"
 	cacheRestorePhase = "cache-restore"
 	cacheSavePhase    = "cache-save"
@@ -639,6 +640,7 @@ func mountRegistryCred(c *corev1.Container, volumeName, secret string) {
 type Options struct {
 	Repo           string // git URL fetched by the credential-isolated clone phase
 	Ref            string // branch or commit; defaults to the repo's default branch
+	Branch         string // the branch the service deploys, named in the clone's `==> Checking out commit … in branch …` line (w6/m771)
 	ExpectedCommit string // optional full object id that the fetched checkout must match
 	RootDir        string // subdirectory of Repo the build runs in (App.spec.rootDir); empty = repo root. A Dockerfile build reads only it, a native build the whole repo (w4/m650)
 	DockerfilePath string // Dockerfile path relative to RootDir; empty = Dockerfile
@@ -852,6 +854,10 @@ type Observation struct {
 	// costs nothing on the many observation passes that follow. False on the
 	// kpack path, which dispatches an Image rather than a Job.
 	Created bool
+	// CloneLines reports that the build Job's clone step writes Render's
+	// `==> Cloning from` and `==> Checking out commit` lines (w6/m771). False
+	// for a Job an older operator made and on the kpack path.
+	CloneLines bool
 }
 
 // Fault is who a failed build is attributable to. The split is what makes an
@@ -973,6 +979,31 @@ func EnsureBuild(ctx context.Context, o Options) (Observation, error) {
 	if err != nil {
 		return Observation{}, err
 	}
+	obs := observeBuildJob(ctx, o, cur, image)
+	obs.Created, obs.CloneLines = created, cloneWritesLines(cur)
+	return obs, nil
+}
+
+// cloneWritesLines reports whether job's clone step writes Render's clone
+// lines (w6/m771): it was given the repository's display address, which only
+// an operator whose clone writes them passes. A Job an older operator made
+// keeps its clone silent until it ends.
+func cloneWritesLines(job *batchv1.Job) bool {
+	for _, c := range job.Spec.Template.Spec.InitContainers {
+		if c.Name != clonePhase {
+			continue
+		}
+		for _, e := range c.Env {
+			if e.Name == cloneURLEnv {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// observeBuildJob reads the build Job cur's current state, without waiting.
+func observeBuildJob(ctx context.Context, o Options, cur *batchv1.Job, image string) Observation {
 	// A build has succeeded once its image is in the registry (w33/m569): an
 	// attempt's image phase exited 0. cache-save may still be storing the layer
 	// cache beside it, and the Job reads Complete only once that exits too,
@@ -983,13 +1014,13 @@ func EnsureBuild(ctx context.Context, o Options) (Observation, error) {
 	if pushedAt, ok := imagePushedAt(pods, imagePhase(o)); ok {
 		start, _ := jobRunWindow(cur)
 		return Observation{Phase: PhaseSucceeded, Image: image, RunSeconds: windowSeconds(start, pushedAt),
-			StartedAt: start, FinishedAt: pushedAt, Created: created}, nil
+			StartedAt: start, FinishedAt: pushedAt}
 	}
 	switch {
 	case execution.JobHasCondition(cur, batchv1.JobComplete):
 		start, finish := jobRunWindow(cur)
 		return Observation{Phase: PhaseSucceeded, Image: image, RunSeconds: windowSeconds(start, finish),
-			StartedAt: start, FinishedAt: finish, Created: created}, nil
+			StartedAt: start, FinishedAt: finish}
 	case execution.JobHasCondition(cur, batchv1.JobFailed):
 		start, finish := jobRunWindow(cur)
 		step, tail, platformFetch := failureDetail(o, pods)
@@ -1015,13 +1046,12 @@ func EnsureBuild(ctx context.Context, o Options) (Observation, error) {
 			Tail:          tail,
 			PlatformFetch: platformFetch,
 			Fault:         fault,
-			Created:       created,
-		}, nil
+		}
 	}
 	if queued, reason := buildQueued(pods, podsErr); queued {
-		return Observation{Phase: PhaseWaiting, Message: reason, Created: created}, nil
+		return Observation{Phase: PhaseWaiting, Message: reason}
 	}
-	return Observation{Phase: PhaseBuilding, Created: created}, nil
+	return Observation{Phase: PhaseBuilding}
 }
 
 // imagePhase is the build phase whose exit 0 leaves the image in the registry:
@@ -2077,9 +2107,23 @@ func repoRelative(dir string) string {
 var cloneSubmodules = execution.GitSubmoduleUpdate(
 	func(command string) string { return "bex_run " + command },
 	func(message string) string {
-		return `{ echo "` + message + `" >&2; exit ` + fmt.Sprint(ExitTenantError) + `; }`
+		return `bex_fail ` + fmt.Sprint(ExitTenantError) + ` "` + message + `"`
 	},
 )
+
+// cloneFail defines bex_fail, the clone step's refusal after its fetch: exit
+// with $1, saying each further argument as a line on stderr and as the step's
+// termination message. The kubelet otherwise falls back to the log's tail,
+// which opens with Render's clone lines (w6/m771), and the deploy's failure
+// reason would carry them. bex_run writes its own message.
+const cloneFail = `bex_fail() {
+  bex_code=$1
+  shift
+  printf '%s\n' "$@" >&2
+  [ -z "${bex_message:-}" ] || { printf '%s\n' "$@" > "$bex_message"; } 2>/dev/null || :
+  exit "$bex_code"
+}
+`
 
 func buildCloneContainer(o Options, image string) corev1.Container {
 	ref := o.Ref
@@ -2090,6 +2134,10 @@ func buildCloneContainer(o Options, image string) corev1.Container {
 		{Name: "REPO", Value: execution.KubernetesLiteral(o.Repo)},
 		{Name: "REF", Value: execution.KubernetesLiteral(ref)},
 		{Name: "GIT_TERMINAL_PROMPT", Value: "0"},
+		// Render's clone lines name the repository without credentials and
+		// the branch the service deploys (w6/m771); see cloneLines.
+		{Name: cloneURLEnv, Value: execution.KubernetesLiteral(renderlog.CloneURL(o.Repo))},
+		{Name: cloneBranchEnv, Value: execution.KubernetesLiteral(cmp.Or(o.Branch, appv1alpha1.DefaultBranch))},
 	}
 	if o.ExpectedCommit != "" {
 		env = append(env, corev1.EnvVar{Name: "EXPECTED_COMMIT", Value: execution.KubernetesLiteral(o.ExpectedCommit)})
@@ -2103,10 +2151,23 @@ func buildCloneContainer(o Options, image string) corev1.Container {
 				LocalObjectReference: corev1.LocalObjectReference{Name: o.CloneSecret},
 				Key:                  "token",
 			}},
+		}, corev1.EnvVar{
+			// bex-api writes an empty token and access "lost" when the
+			// workspace's GitHub installation no longer grants a repository
+			// the service was connected through (w6/m771): the clone then
+			// says so, as Render's does, and tries anonymously. Optional, so
+			// a Secret without the key clones as before; the token's own
+			// reference still fails the build on a missing Secret.
+			Name: repoAccessEnv,
+			ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: o.CloneSecret},
+				Key:                  appv1alpha1.CloneSecretAccessKey,
+				Optional:             new(true),
+			}},
 		})
 	}
 	return corev1.Container{
-		Name:    "clone",
+		Name:    clonePhase,
 		Image:   image,
 		Command: []string{"sh", "-eu", "-c"},
 		// The credential helper is execution.GitHubCredentialHelper — host-bound
@@ -2119,31 +2180,26 @@ func buildCloneContainer(o Options, image string) corev1.Container {
 		//
 		// Submodules (w8/m89) come in before the source checks, since a root
 		// directory may live inside one, and before .git goes.
-		Args: []string{classifyPrelude + `cd /source
+		Args: []string{classifyPrelude + cloneFail + `cd /source
 git init -q .
 git remote add origin "$REPO"
 set -- ` + execution.GitHTTPSTransport + `
 if [ -n "${GIT_AUTH_TOKEN:-}" ]; then set -- "$@" -c ` + execution.GitHubCredentialHelper + `; fi
-bex_run git "$@" fetch -q --depth 1 origin -- "$REF"
-git checkout -q FETCH_HEAD
-if [ -n "${EXPECTED_COMMIT:-}" ]; then
-  actual_commit="$(git rev-parse HEAD)"
-  [ "$actual_commit" = "$EXPECTED_COMMIT" ] || { echo "fetched commit does not match EXPECTED_COMMIT" >&2; exit 1; }
+` + cloneLines + `bex_run git "$@" fetch -q --depth 1 origin -- "$REF"
+bex_said="$(git checkout -q FETCH_HEAD 2>&1)" || bex_fail $? "$bex_said"
+commit="$(git rev-parse HEAD 2>&1)" || bex_fail $? "$commit"
+` + checkedOutLine + `if [ -n "${EXPECTED_COMMIT:-}" ]; then
+  [ "$commit" = "$EXPECTED_COMMIT" ] || bex_fail 1 "fetched commit does not match EXPECTED_COMMIT"
 fi
-` + cloneSubmodules + `commit="$(git rev-parse HEAD)"
-bex_require() {
+` + cloneSubmodules + `bex_require() {
   [ "$1" "$2" ] && return 0
-  echo "the $3 \"$4\" does not exist in the repository at \"$commit\"" >&2
-  exit ` + fmt.Sprint(ExitTenantError) + `
+  bex_fail ` + fmt.Sprint(ExitTenantError) + ` "the $3 \"$4\" does not exist in the repository at \"$commit\""
 }
 bex_root="$(cd "$BEX_SOURCE_ROOT" && pwd -P)"
 bex_contained() {
   case "$(cd "$1" && pwd -P)/" in
     "$bex_root"/*) ;;
-    *)
-      echo "the $2 \"$3\" is a link that leaves the repository" >&2
-      exit ` + fmt.Sprint(ExitTenantError) + `
-      ;;
+    *) bex_fail ` + fmt.Sprint(ExitTenantError) + ` "the $2 \"$3\" is a link that leaves the repository" ;;
   esac
 }
 if [ -n "${BEX_ROOT_DIR:-}" ]; then
@@ -2156,9 +2212,8 @@ if [ -n "${BEX_DOCKER_CONTEXT:-}" ]; then
 fi
 if [ -n "${BEX_DOCKERFILE:-}" ]; then
   if [ ! -e "$BEX_DOCKERFILE_PATH" ]; then
-    printf '%s\n' "#1 [internal] load build definition from $BEX_DOCKERFILE_NAME" "#1 transferring dockerfile: 2B done" "#1 DONE 0.0s" \
-      "error: failed to solve: failed to read dockerfile: open $BEX_DOCKERFILE_NAME: no such file or directory" >&2
-    exit ` + fmt.Sprint(ExitTenantError) + `
+    bex_fail ` + fmt.Sprint(ExitTenantError) + ` "#1 [internal] load build definition from $BEX_DOCKERFILE_NAME" "#1 transferring dockerfile: 2B done" "#1 DONE 0.0s" \
+      "error: failed to solve: failed to read dockerfile: open $BEX_DOCKERFILE_NAME: no such file or directory"
   fi
   bex_require -f "$BEX_DOCKERFILE_PATH" "Dockerfile" "$BEX_DOCKERFILE"
   bex_contained "$(dirname "$BEX_DOCKERFILE_PATH")" "Dockerfile" "$BEX_DOCKERFILE"

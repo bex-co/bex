@@ -2423,11 +2423,16 @@ func TestRecordDeployNotifiesExactlyOnceOnClose(t *testing.T) {
 
 // fakeCloneSecreter records calls and returns a fixed secret name.
 type fakeCloneSecreter struct {
-	calls []struct{ namespace, appName, workspaceID, repo string }
+	calls []cloneSecretCall
 }
 
-func (f *fakeCloneSecreter) EnsureCloneSecret(_ context.Context, namespace, appName, workspaceID, repo string) (string, error) {
-	f.calls = append(f.calls, struct{ namespace, appName, workspaceID, repo string }{namespace, appName, workspaceID, repo})
+type cloneSecretCall struct {
+	namespace, appName, workspaceID, repo string
+	repoID                                int64
+}
+
+func (f *fakeCloneSecreter) EnsureCloneSecret(_ context.Context, namespace, appName, workspaceID, repo string, repoID int64) (string, error) {
+	f.calls = append(f.calls, cloneSecretCall{namespace, appName, workspaceID, repo, repoID})
 	return appName + "-clone", nil
 }
 
@@ -2440,7 +2445,7 @@ func TestProjectAppCallsCloneSecreterForRepoApp(t *testing.T) {
 	ten, _ := st.CreateTenant(ctx, "acme", "free")
 	_, _ = st.CreateApp(ctx, App{
 		TenantID: ten.ID, Name: "web", Repo: "https://github.com/acme/web", Branch: "main",
-		Port: 3000, Replicas: 1, Tier: "free",
+		Port: 3000, Replicas: 1, Tier: "free", GitHubRepoID: 4242,
 	})
 
 	if err := rec.ReconcileOnce(ctx); err != nil {
@@ -2454,8 +2459,10 @@ func TestProjectAppCallsCloneSecreterForRepoApp(t *testing.T) {
 	if len(cs.calls) != 1 {
 		t.Fatalf("CloneSecreter called %d times, want 1", len(cs.calls))
 	}
-	if cs.calls[0].repo != "https://github.com/acme/web" {
-		t.Errorf("repo = %q", cs.calls[0].repo)
+	// The recorded repository id rides along, so a grant the installation
+	// lost reads as lost rather than as a never-connected repo (w6/m771).
+	if cs.calls[0].repo != "https://github.com/acme/web" || cs.calls[0].repoID != 4242 {
+		t.Errorf("mint = %+v, want the row's repo and its GitHub id 4242", cs.calls[0])
 	}
 }
 

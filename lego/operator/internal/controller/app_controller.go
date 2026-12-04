@@ -1445,7 +1445,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 		}
 	}
 	obs, err := build.EnsureBuild(ctx, build.Options{
-		Repo: app.Spec.Repo, Ref: ref, ExpectedCommit: expectedGitObjectID(app.Spec.BuildCommit), RootDir: app.Spec.RootDir,
+		Repo: app.Spec.Repo, Ref: ref, Branch: deployBranch(app.Spec), ExpectedCommit: expectedGitObjectID(app.Spec.BuildCommit), RootDir: app.Spec.RootDir,
 		DockerfilePath: app.Spec.DockerfilePath, DockerContext: app.Spec.DockerContext,
 		Name: app.Name, AppUID: string(app.UID),
 		Registry: r.Registry, KpackRegistry: r.KpackRegistry,
@@ -1504,9 +1504,10 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 			return halt(ctrl.Result{RequeueAfter: 30 * time.Second}, nil)
 		}
 	}
-	// The build exists now: the hold before it is over (status.buildHold). Every
-	// branch below writes status, the waiting ones told explicitly.
-	holdEnded := endBuildHold(app, time.Now())
+	// The build exists now: the hold before it is over (status.buildHold), and
+	// how it clones is recorded (status.cloneLines). Every branch below writes
+	// status, the waiting ones told explicitly.
+	dispatchRecorded := recordBuildDispatch(app, obs, time.Now())
 	r.endBuildReach(ctx, app, buildNs, obs.Phase)
 	r.endBuildManagedOIDC(ctx, app, buildNs, obs.Phase)
 	switch obs.Phase {
@@ -1556,10 +1557,10 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 		// budget; the 2026-08-11 misattribution incident, ADR034 §3).
 		r.setBuildingPhase(ctx, app, reasonBuildQueued,
 			appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedCapacity, appv1alpha1.DeployReasonParam{Name: "detail", Value: obs.Message}),
-			holdEnded)
+			dispatchRecorded)
 		return halt(ctrl.Result{RequeueAfter: buildObserveRequeue}, nil)
 	default: // build.PhaseBuilding — a pod is placed and compiling
-		r.setBuildingPhase(ctx, app, reasonBuilding, "Building image from "+app.Spec.Repo, holdEnded)
+		r.setBuildingPhase(ctx, app, reasonBuilding, "Building image from "+app.Spec.Repo, dispatchRecorded)
 		return halt(ctrl.Result{RequeueAfter: buildObserveRequeue}, nil)
 	}
 }
@@ -2479,10 +2480,39 @@ func effectiveDeployRef(spec appv1alpha1.AppSpec) string {
 	if spec.BuildCommit != "" {
 		return spec.BuildCommit
 	}
-	if spec.Branch == "" {
-		return appv1alpha1.DefaultBranch
+	return deployBranch(spec)
+}
+
+// deployBranch is the branch the service deploys, which Render's
+// `==> Checking out commit <sha> in branch <branch>` names whatever commit a
+// deploy pins (w6/m771).
+func deployBranch(spec appv1alpha1.AppSpec) string {
+	return cmp.Or(spec.Branch, appv1alpha1.DefaultBranch)
+}
+
+// recordBuildDispatch records what a dispatched build changes in status: the
+// hold before it is over (status.buildHold), and, when the build's clone
+// writes Render's clone lines itself, that its deploy log writes no
+// `==> Building from` (status.cloneLines, w6/m771). Recorded on every pass
+// that sees the Job, so no later than the pass that reports it running. It
+// reports whether either changed.
+func recordBuildDispatch(app *appv1alpha1.App, obs build.Observation, now time.Time) bool {
+	holdEnded := endBuildHold(app, now)
+	cloneStamped := obs.CloneLines && stampCloneLines(app, appv1alpha1.CloneLinesBuild)
+	return holdEnded || cloneStamped
+}
+
+// stampCloneLines records how the current release's source is cloned
+// (status.cloneLines, w6/m771) and reports whether that changed the status.
+// bex-api copies it onto the release's deploy row, whose log then writes no
+// `==> Building from`.
+func stampCloneLines(app *appv1alpha1.App, writer string) bool {
+	next := appv1alpha1.CloneLinesStatus{Generation: releaseGeneration(app), Writer: writer}
+	if app.Status.CloneLines != nil && *app.Status.CloneLines == next {
+		return false
 	}
-	return spec.Branch
+	app.Status.CloneLines = &next
+	return true
 }
 
 // buildEnv selects literal App.spec.env entries for the active source builder.
@@ -5360,17 +5390,21 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 	if err != nil {
 		return r.fail(ctx, app, reasonPublishFailed, err)
 	}
+	// A direct publish's clone is the site's build, and its output reaches
+	// no build log: the deploy log writes Render's clone lines for it
+	// (w6/m771).
+	cloneStamped := direct && stampCloneLines(app, appv1alpha1.CloneLinesNarration)
 	switch obs.Phase {
 	case publish.PhaseSucceeded:
 		return ctrl.Result{}, nil
 	case publish.PhaseWaiting:
 		// A direct publish's clone is a build that has not started: Render's
 		// static deploy builds from its clone (w32/028).
-		r.setPhase(ctx, app, appv1alpha1.PhaseBuilding, reasonBuildQueued, obs.Message)
+		r.setPhaseWith(ctx, app, appv1alpha1.PhaseBuilding, reasonBuildQueued, obs.Message, cloneStamped)
 	case publish.PhaseCloning:
-		r.setPhase(ctx, app, appv1alpha1.PhaseBuilding, reasonBuilding, "Building the site from "+app.Spec.Repo)
+		r.setPhaseWith(ctx, app, appv1alpha1.PhaseBuilding, reasonBuilding, "Building the site from "+app.Spec.Repo, cloneStamped)
 	case publish.PhasePublishing:
-		r.setPhase(ctx, app, appv1alpha1.PhaseDeploying, reasonPublishing, publishingMessage)
+		r.setPhaseWith(ctx, app, appv1alpha1.PhaseDeploying, reasonPublishing, publishingMessage, cloneStamped)
 	case publish.PhaseFailed:
 		if obs.UserError {
 			// The tenant's own source (a publish directory that does not exist,

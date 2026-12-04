@@ -2577,8 +2577,10 @@ func (s *Service) revalidateTailTarget(ctx context.Context, namespace, name stri
 // tail speaks the deploy's own narration — queued/building lines at subscribe,
 // new phases as the wait loop observes them — so a subscriber never stares at
 // a silent stream while the build image pulls. While the pod streams, the
-// narration is read on the same cadence, so `==> Building from` arrives when
-// the row records the build's start, not after the build (w8/m159 t009); after
+// narration is read on the same cadence, so the line a deploy's start earns
+// (`==> Building from` on a row an older operator built, the clone lines of a
+// direct publish, w6/m771) arrives when the row records the build's start,
+// not after the build (w8/m159 t009); after
 // the pod's streams end, the tail waits for the row's verdict (awaitClose).
 func (s *Service) followBuildLogs(ctx context.Context, q LogQuery, selectors []string, resource string, pc progressContext, emit func(LogEntry) error) error {
 	prog := s.newProgressFollower(q, resource, pc)

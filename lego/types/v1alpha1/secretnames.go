@@ -43,6 +43,16 @@ import (
 // silently alias two Apps' credentials onto one Secret.
 func CloneSecretName(appName string) string { return appName + "-clone" }
 
+// The clone Secret's "access" key (w6/m771). bex-api writes CloneAccessLost
+// there, beside an empty token, when the workspace's GitHub installation no
+// longer grants the repository a service was connected through. The build's
+// clone step then writes Render's lost-access notice and clones anonymously,
+// as Render does, instead of with a token that can no longer read it.
+const (
+	CloneSecretAccessKey = "access"
+	CloneAccessLost      = "lost"
+)
+
 // ExternalRegistryPullSecretName is CloneSecretName's counterpart for the
 // dockerconfigjson Secret materialized from the workspace's stored registry
 // credential credentialID (w2/m14). Each (App, credential) pair has its own

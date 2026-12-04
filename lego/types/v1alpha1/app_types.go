@@ -2005,6 +2005,32 @@ type ImageCheckStatus struct {
 	Refusals int32 `json:"refusals,omitempty"`
 }
 
+// Who writes a release's clone lines, Render's `==> Cloning from <url>` and
+// `==> Checking out commit <sha> in branch <branch>` (CloneLinesStatus.Writer,
+// w6/m771).
+const (
+	// CloneLinesBuild: the build Job's clone step writes them as it clones.
+	CloneLinesBuild = "build"
+	// CloneLinesNarration: a static site's direct publish clones the
+	// release. No build log carries the publish Job's output, so the deploy
+	// log writes them from the deploy's own repository, branch and commit.
+	CloneLinesNarration = "narration"
+)
+
+// CloneLinesStatus is how the operator cloned one release's source (w6/m771):
+// a build Job whose clone step writes Render's clone lines, or a direct static
+// publish. bex-api copies it onto the release's deploy row, and the deploy log
+// then writes no `==> Building from` line of its own. A release an older
+// operator built has no record, and its deploy keeps the line.
+type CloneLinesStatus struct {
+	// Generation is the release generation the record belongs to.
+	Generation int64 `json:"generation"`
+
+	// Writer is CloneLinesBuild or CloneLinesNarration.
+	// +kubebuilder:validation:Enum=build;narration
+	Writer string `json:"writer"`
+}
+
 // MaxReleaseRolloutAppStarts bounds ReleaseRolloutStatus.AppStarts.
 const MaxReleaseRolloutAppStarts = 10
 
@@ -2499,6 +2525,14 @@ type AppStatus struct {
 	// like RolloutFailure.
 	// +optional
 	ReleaseRollout *ReleaseRolloutStatus `json:"releaseRollout,omitempty"`
+
+	// CloneLines is how the operator cloned the latest release it built or
+	// published from source (w6/m771): whether its build Job's clone step
+	// writes Render's clone lines or a direct static publish cloned it.
+	// bex-api copies it onto the release's deploy row. Attributed to the
+	// release generation, like ReleaseRollout.
+	// +optional
+	CloneLines *CloneLinesStatus `json:"cloneLines,omitempty"`
 
 	// ProtectedImageTag is the live-<generation> tag the operator last pushed
 	// for the serving release's image in the in-cluster registry, which

@@ -1300,6 +1300,29 @@ spec:
                   Unmaterialized run the operator has recorded Canceled in Runs, so a
                   record evicted from bounded history is never added back (w4/m300).
                 type: string
+              cloneLines:
+                description: |-
+                  CloneLines is how the operator cloned the latest release it built or
+                  published from source (w6/m771): whether its build Job's clone step
+                  writes Render's clone lines or a direct static publish cloned it.
+                  bex-api copies it onto the release's deploy row. Attributed to the
+                  release generation, like ReleaseRollout.
+                properties:
+                  generation:
+                    description: Generation is the release generation the record belongs
+                      to.
+                    format: int64
+                    type: integer
+                  writer:
+                    description: Writer is CloneLinesBuild or CloneLinesNarration.
+                    enum:
+                    - build
+                    - narration
+                    type: string
+                required:
+                - generation
+                - writer
+                type: object
               conditions:
                 description: Conditions represent the current state (Ready / Progressing
                   / Degraded).

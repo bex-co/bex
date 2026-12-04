@@ -25,18 +25,22 @@ import (
 )
 
 // runSourceChecks executes the clone script's post-checkout path checks (the
-// real script text) against a fake checkout rooted at dir.
+// real script text) against a fake checkout rooted at dir, at commit
+// e88c7e33. A refusal's termination message must be exactly what it said: the
+// kubelet would otherwise fall back to the log's tail, which opens with
+// Render's clone lines (w6/m771).
 func runSourceChecks(t *testing.T, o Options, dir string) (string, int) {
 	t.Helper()
 	c := buildCloneContainer(o, "git")
 	script := c.Args[0]
-	start := strings.Index(script, "\ncommit=") + 1
+	start := strings.Index(script, "\n"+checkedOutLine) + 1 + len(checkedOutLine)
 	end := strings.Index(script, "rm -rf .git")
-	if start < 1 || end < start {
+	if start <= len(checkedOutLine) || end < start {
 		t.Fatalf("clone script lost its path checks:\n%s", script)
 	}
-	check := strings.Replace(script[start:end], `"$(git rev-parse HEAD)"`, `"e88c7e33"`, 1)
-	cmd := exec.Command("sh", "-eu", "-c", check)
+	message := filepath.Join(t.TempDir(), "termination-log")
+	cmd := exec.Command("sh", "-eu", "-c", cloneFail+"commit=e88c7e33\n"+script[start:end])
+	cmd.Env = []string{"bex_message=" + message}
 	for _, e := range c.Env {
 		if strings.HasPrefix(e.Name, "BEX_") {
 			cmd.Env = append(cmd.Env, e.Name+"="+strings.Replace(e.Value, sourceMount, dir, 1))
@@ -47,7 +51,13 @@ func runSourceChecks(t *testing.T, o Options, dir string) (string, int) {
 	if exit, ok := err.(*exec.ExitError); ok {
 		code = exit.ExitCode()
 	}
-	return strings.TrimSpace(string(out)), code
+	said := strings.TrimSpace(string(out))
+	if code != 0 {
+		if written, _ := os.ReadFile(message); strings.TrimSpace(string(written)) != said {
+			t.Errorf("termination message %q, want what the refusal said, %q", written, said)
+		}
+	}
+	return said, code
 }
 
 // w8/053: a missing root directory, Docker context or Dockerfile fails the

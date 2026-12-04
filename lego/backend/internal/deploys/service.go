@@ -1070,7 +1070,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	// silently fall back to a stale or absent credential.
 	cloneSecret := ""
 	if s.CloneSecrets != nil && a.Spec.Repo != "" {
-		name, err := s.CloneSecrets.EnsureCloneSecret(ctx, a.Namespace, a.Name, s.AppWorkspace(ctx, a), a.Spec.Repo)
+		name, err := s.CloneSecrets.EnsureCloneSecret(ctx, a.Namespace, a.Name, s.AppWorkspace(ctx, a), a.Spec.Repo, core.GitHubRepoID(a))
 		if err != nil {
 			return DeployView{}, err
 		}

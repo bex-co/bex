@@ -256,3 +256,55 @@ func TestDeployLogNamesNoBuildAGitBackedDeployReruns(t *testing.T) {
 		t.Errorf("image-backed rollback = %q, want its image named", msgs)
 	}
 }
+
+// w6/m771: the composition root hands the narration how each deploy row's
+// release was cloned, so a row whose build clone writes Render's clone lines
+// reads no `==> Building from`, a direct static publish reads Render's two
+// lines from its row, and a row an older operator built keeps bex's line.
+func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
+	const (
+		repo   = "https://github.com/bex-co/hello-go"
+		commit = "90aff00645fe42f60ab68fb4ce96e527c081c95c"
+	)
+	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	at := func(sec int) *time.Time { ts := base.Add(time.Duration(sec) * time.Second); return &ts }
+	row := func(id string, sec int, writer string) store.Deploy {
+		return store.Deploy{ID: id, AppID: "web", Status: store.DeployDeactivated, Repo: repo, Branch: "main", Commit: commit,
+			CreatedAt: *at(sec), StartedAt: at(sec + 2), FinishedAt: at(sec + 20), CloneLines: writer}
+	}
+	older, built, published := row("dep-older", 0, ""), row("dep-built", 30, appv1alpha1.CloneLinesBuild), row("dep-published", 60, appv1alpha1.CloneLinesNarration)
+	ds := &builtConformDeployStore{
+		conformDeployStore: conformDeployStore{byApp: map[string][]store.Deploy{"web": {published, built, older}}},
+		built:              map[string]bool{older.ID: true, built.ID: true, published.ID: true},
+	}
+	app := sampleApp("web")
+	app.Spec.Image, app.Spec.Repo = "", repo
+	server := NewServer(&core.Base{Client: fakeClient(app), Namespace: "default"}, Deps{
+		DeployStore: ds,
+		LogHistory:  func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) { return nil, nil },
+	})
+	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{
+		App: "web", Types: []string{logs.LogTypeBuild}, Since: base.Add(-time.Minute), End: base.Add(2 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := map[string][]string{}
+	for _, e := range entries {
+		for _, d := range []store.Deploy{older, built, published} {
+			if e.Labels[logs.LabelBuild] == d.ID && e.Timestamp == d.StartedAt.UTC().Format(time.RFC3339Nano) {
+				started[d.ID] = append(started[d.ID], e.Message)
+			}
+		}
+	}
+	want := map[string][]string{
+		older.ID: {"==> Building from " + repo + "@90aff00"},
+		published.ID: {renderlog.BuildShell.Line("Cloning from " + repo),
+			renderlog.BuildShell.Line("Checking out commit " + commit + " in branch main")},
+	}
+	for _, id := range []string{older.ID, built.ID, published.ID} {
+		if !slices.Equal(started[id], want[id]) {
+			t.Errorf("%s's lines at its start = %q, want %q", id, started[id], want[id])
+		}
+	}
+}

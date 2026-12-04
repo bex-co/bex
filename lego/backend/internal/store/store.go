@@ -509,6 +509,12 @@ type Deploy struct {
 	// (SetDeployPreDeployRun); the zero value is none. The deploy log
 	// narrates the step as Render's does; not a Render deploy field.
 	PreDeployRun DeployPreDeployRun `json:"-"`
+	// CloneLines is how the operator cloned this deploy's release
+	// (status.cloneLines, w6/m771), stamped once while the row was open
+	// (SetDeployCloneLines): appv1alpha1.CloneLinesBuild or
+	// CloneLinesNarration, "" for none. The deploy log writes no `==> Building
+	// from` for either; not a Render deploy field.
+	CloneLines string `json:"-"`
 	// LiveURLs are the URLs a web service's deploy went live at, primary
 	// first, recorded once by its live close (w32/m567); nil is no record.
 	// The deploy log closes with Render's primary URL block from them, so the
@@ -915,6 +921,9 @@ type Store interface {
 	// WEB_CONCURRENCY default once, and the app starts as they grow, up to
 	// appv1alpha1.MaxReleaseRolloutAppStarts. Ignored once the row is terminal.
 	SetDeployRollout(ctx context.Context, id string, rollout DeployRollout) error
+	// SetDeployCloneLines copies how the operator cloned an OPEN deploy's
+	// release onto its row (w6/m771), once. Ignored once the row is terminal.
+	SetDeployCloneLines(ctx context.Context, id, writer string) error
 	// SetDeployPreDeployRun copies the operator's record of an OPEN deploy's
 	// pre-deploy step onto its row (w32/m572): the start, command and launch
 	// once, then the container's start, and the end with its exit status
@@ -3710,6 +3719,20 @@ func (s *PGStore) SetDeployRollout(ctx context.Context, id string, rollout Deplo
 	return classify("deploy rollout", err)
 }
 
+// SetDeployCloneLines stamps an open row with how the operator cloned its
+// release (appv1alpha1.CloneLinesStatus.Writer, w6/m771), once: the first
+// record stands, like the rollout's start. Like SetDeployRollout it leaves
+// updated_at alone and skips a terminal row.
+func (s *PGStore) SetDeployCloneLines(ctx context.Context, id, writer string) error {
+	if writer == "" {
+		return nil
+	}
+	_, err := s.Pool.Exec(ctx,
+		`UPDATE deploys SET clone_lines = $2 WHERE id = $1 AND finished_at IS NULL AND clone_lines IS NULL`,
+		id, writer)
+	return classify("deploy clone lines", err)
+}
+
 // DeployPreDeployRun is the operator's record of a deploy's pre-deploy step
 // (appv1alpha1.PreDeployStatus, w32/m572): when the operator launched it
 // (microseconds), the command it ran as configured and whether a native
@@ -3779,7 +3802,7 @@ func pageKeyset(query string, args []any, table, sortCol, cursor string, limit i
 	return query, args
 }
 
-const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key`
+const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, '')`
 
 // scanDeploy scans deployColumns, then any extra columns a query appends.
 func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
@@ -3787,7 +3810,7 @@ func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
 	err := row.Scan(append([]any{&d.ID, &d.AppID, &d.Trigger, &d.Image, &d.ResolvedImage, &d.Repo, &d.Branch, &d.ImageSHA, &d.RollbackOf, &d.Generation, &d.Commit, &d.CommitMessage, &d.CommitAuthorAt, &d.TriggeredBy, &d.ClearCache, &d.Status, &d.OverlapPending, &d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt, &d.PreDeployStatus, &d.FailureReason, &d.CancelReason, &d.StallReason, &d.PortScanSince, &d.PortScanUntil, &d.PortScanFound, &d.PortScanFoundAt, &d.DetectedHTTPPort, &d.BuildID, &d.Deferred, &d.BuildDeployScope, &d.AwaitingBuild, &d.End.ExitCode, &d.End.OOMKilled, &d.End.TimedOutSeconds,
 		&d.Rollout.StartedAt, &d.Rollout.AppStarts, &d.Rollout.Command, &d.Rollout.WebConcurrency, &d.Rollout.InstanceAnnounces, &d.Rollout.FirstExitAt, &d.Rollout.FirstExitCode, &d.LiveURLs,
 		&d.PreDeployRun.StartedAt, &d.PreDeployRun.ContainerStartedAt, &d.PreDeployRun.FinishedAt, &d.PreDeployRun.Command, &d.PreDeployRun.Native,
-		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey}, extra...)...)
+		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines}, extra...)...)
 	return d, err
 }
 

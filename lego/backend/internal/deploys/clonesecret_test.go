@@ -23,6 +23,7 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -40,12 +41,13 @@ type fakeCloneSecreter struct {
 	err  error
 
 	gotNamespace, gotApp, gotWorkspace, gotRepo string
+	gotRepoID                                   int64
 	calls                                       int
 }
 
-func (f *fakeCloneSecreter) EnsureCloneSecret(_ context.Context, namespace, appName, workspaceID, repo string) (string, error) {
+func (f *fakeCloneSecreter) EnsureCloneSecret(_ context.Context, namespace, appName, workspaceID, repo string, repoID int64) (string, error) {
 	f.calls++
-	f.gotNamespace, f.gotApp, f.gotWorkspace, f.gotRepo = namespace, appName, workspaceID, repo
+	f.gotNamespace, f.gotApp, f.gotWorkspace, f.gotRepo, f.gotRepoID = namespace, appName, workspaceID, repo, repoID
 	return f.name, f.err
 }
 
@@ -70,6 +72,26 @@ func TestTriggerRefreshesCloneSecret(t *testing.T) {
 	}
 	if a.Spec.CloneSecret != "web-clone" {
 		t.Errorf("spec.cloneSecret = %q, want the freshly minted Secret riding the trigger patch", a.Spec.CloneSecret)
+	}
+}
+
+// w6/m771: the trigger hands the mint the GitHub id the service recorded when
+// it was connected through the installation, so a grant the installation has
+// since lost reads as lost (an anonymous clone that says so) rather than as a
+// repository that was never connected.
+func TestTriggerPassesRecordedRepoIDToCloneMint(t *testing.T) {
+	ds := newFakeStore()
+	minter := &fakeCloneSecreter{name: "web-clone"}
+	a := repoApp("web", "srv-1", "main")
+	core.SetGitHubRepoID(a, 4242)
+	svc, _ := newService(ds, a)
+	svc.CloneSecrets = minter
+
+	if _, err := svc.Trigger(context.Background(), "web", TriggerParams{}); err != nil {
+		t.Fatalf("Trigger: %v", err)
+	}
+	if minter.calls != 1 || minter.gotRepoID != 4242 {
+		t.Errorf("mint = %+v, want one call carrying the recorded repository id 4242", minter)
 	}
 }
 

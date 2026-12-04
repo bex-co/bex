@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -82,12 +83,14 @@ const cloneSecretManagedBy = "bex-api"
 // public-clone path, unchanged. A GitHub failure returns an error: a private
 // repo must fail loudly, never fall back to an unauthenticated clone.
 func (s *Service) ensureCloneSecret(ctx context.Context, a *appv1alpha1.App) (string, error) {
-	return s.mintCloneSecret(ctx, a.Namespace, a.Name, s.AppWorkspace(ctx, a), a.Spec.Repo)
+	return s.mintCloneSecret(ctx, a.Namespace, a.Name, s.AppWorkspace(ctx, a), a.Spec.Repo, core.GitHubRepoID(a))
 }
 
 // writeCloneSecret upserts the Opaque <app>-clone Secret holding the git token
-// under key "token". Labeled managed-by bex-api + the owning app for cleanup.
-func (s *Service) writeCloneSecret(ctx context.Context, namespace, name, app, token string) error {
+// under key "token", and under appv1alpha1.CloneSecretAccessKey the access
+// verdict when there is one (w6/m771). Labeled managed-by bex-api + the owning
+// app for cleanup.
+func (s *Service) writeCloneSecret(ctx context.Context, namespace, name, app, token, access string) error {
 	// CreateOrUpdate is the module's Secret-upsert idiom (see secrets/envgroups):
 	// one idempotent round-trip that both creates the Secret and refreshes the
 	// token on every deploy trigger. No ownerRef — the clone Secret is deleted
@@ -106,7 +109,12 @@ func (s *Service) writeCloneSecret(ctx context.Context, namespace, name, app, to
 		// wired by the operator and never through the validated spec fields.
 		sec.Labels[appv1alpha1.LabelProtectedFromTenantMount] = appv1alpha1.ProtectedFromTenantMount
 		sec.Type = corev1.SecretTypeOpaque
+		// A grant that came back drops the earlier verdict with the token.
+		delete(sec.Data, appv1alpha1.CloneSecretAccessKey)
 		sec.StringData = map[string]string{"token": token}
+		if access != "" {
+			sec.StringData[appv1alpha1.CloneSecretAccessKey] = access
+		}
 		return nil
 	})
 	return err
@@ -122,7 +130,17 @@ func (s *Service) deleteCloneSecret(ctx context.Context, namespace, app string) 
 // mintCloneSecret mints a token for workspaceID/repo, writes the <appName>-clone
 // Secret in namespace, and returns the Secret name. Used both by ensureCloneSecret
 // (App-object path) and by the reconciler bridge (param path).
-func (s *Service) mintCloneSecret(ctx context.Context, namespace, appName, workspaceID, repo string) (string, error) {
+//
+// repoID is the GitHub id the service recorded for repo when it was connected
+// through the workspace's installation (apps.github_repo_id, w10/m490), 0 for
+// none. When that installation no longer grants the repository, the Secret
+// carries an empty token and the lost-access verdict instead of the token the
+// grant last gave (w6/m771): the build's clone then writes Render's `==> It
+// looks like we don't have access to your repo, but we'll try to clone it
+// anyway.` and clones anonymously, so a public repository still deploys and a
+// private one fails on its fetch. A service never connected through the
+// installation had no grant to lose and keeps the public-clone path.
+func (s *Service) mintCloneSecret(ctx context.Context, namespace, appName, workspaceID, repo string, repoID int64) (string, error) {
 	if s.GitHub == nil || repo == "" {
 		return "", nil
 	}
@@ -130,11 +148,15 @@ func (s *Service) mintCloneSecret(ctx context.Context, namespace, appName, works
 	if err != nil {
 		return "", fmt.Errorf("minting github clone token for %s: %w", repo, err)
 	}
+	access := ""
 	if !ok {
-		return "", nil
+		if repoID <= 0 {
+			return "", nil
+		}
+		token, access = "", appv1alpha1.CloneAccessLost
 	}
 	name := appv1alpha1.CloneSecretName(appName)
-	if err := s.writeCloneSecret(ctx, namespace, name, appName, token); err != nil {
+	if err := s.writeCloneSecret(ctx, namespace, name, appName, token, access); err != nil {
 		return "", fmt.Errorf("writing clone secret %s/%s: %w", namespace, name, err)
 	}
 	return name, nil
@@ -147,8 +169,8 @@ func (s *Service) mintCloneSecret(ctx context.Context, namespace, appName, works
 // s.Authorize — incorrect for an internal call).
 type reconcilerBridge struct{ svc *Service }
 
-func (b reconcilerBridge) EnsureCloneSecret(ctx context.Context, namespace, appName, workspaceID, repo string) (string, error) {
-	return b.svc.mintCloneSecret(ctx, namespace, appName, workspaceID, repo)
+func (b reconcilerBridge) EnsureCloneSecret(ctx context.Context, namespace, appName, workspaceID, repo string, repoID int64) (string, error) {
+	return b.svc.mintCloneSecret(ctx, namespace, appName, workspaceID, repo, repoID)
 }
 
 // EnsureAppCloneSecret is the rollout.CloneCredential side: the mint a write

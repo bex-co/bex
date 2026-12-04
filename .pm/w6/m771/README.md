@@ -1,21 +1,21 @@
 # w6 · m771 — A build log opens with Render's clone lines, and a lost GitHub grant reads Render's notice
 
-**Worker:** worker6 **Goal:** every Git deploy's build log on bex opens as Render's does, with `==> Cloning from https://github.com/<owner>/<repo>` and `==> Checking out commit <sha> in branch <branch>` written by the clone step at the moment it happens, instead of bex's own `==> Building from <repo>@<sha7>`; a service whose repository the workspace's GitHub installation no longer grants first reads Render's `==> It looks like we don't have access to your repo, but we'll try to clone it anyway.` **Status:** todo
+**Worker:** worker6 **Goal:** every Git deploy's build log on bex opens as Render's does, with `==> Cloning from https://github.com/<owner>/<repo>` and `==> Checking out commit <sha> in branch <branch>` written by the clone step at the moment it happens, instead of bex's own `==> Building from <repo>@<sha7>`; a service whose repository the workspace's GitHub installation no longer grants first reads Render's `==> It looks like we don't have access to your repo, but we'll try to clone it anyway.` **Status:** todo (t001–t006, t009, t010 done; t007, t008 and t011 wait for the production walk)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Pin Render's clone lines from public build logs | 30m | — |
-| [t002](t002.md) | The build plane's clone step writes Render's two clone lines | 1h | t001 |
-| [t003](t003.md) | The static publish plane's clone writes the same two lines | 45m | t002 |
-| [t004](t004.md) | The progress narrator stops inventing `Building from` for a deploy whose clone narrates | 1h | t002 |
-| [t005](t005.md) | A repository the installation no longer grants reads Render's lost-access notice | 1h | t002 |
-| [t006](t006.md) | ADR018 and the capture artifact record the clone lines | 20m | t003, t004, t005 |
+| [t001](done/t001.md) | Pin Render's clone lines from public build logs — **DONE** | 30m | — |
+| [t002](done/t002.md) | The build plane's clone step writes Render's two clone lines — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | The static publish plane's clone writes the same two lines — **DONE** | 45m | t002 |
+| [t004](done/t004.md) | The progress narrator stops inventing `Building from` for a deploy whose clone narrates — **DONE** | 1h | t002 |
+| [t005](done/t005.md) | A repository the installation no longer grants reads Render's lost-access notice — **DONE** | 1h | t002 |
+| [t006](done/t006.md) | ADR018 and the capture artifact record the clone lines — **DONE** | 20m | t003, t004, t005 |
 | [t007](t007.md) | Ship it and read the lines on production on every surface | 40m | t006 |
 | [t008](t008.md) | Render parity | 20m | t007 |
-| [t009](t009.md) | Simplify | 15m | t008 |
-| [t010](t010.md) | Test coverage | 30m | t008 |
+| [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008 |
 | [t011](t011.md) | Closeout | 10m | t009, t010 |
 
 Total: **11 tasks, about 6h30m**.

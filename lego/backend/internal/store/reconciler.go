@@ -157,7 +157,10 @@ func ownedBy(labels map[string]string, identity string) bool {
 // both the GitHub App and the control-plane store are wired. nil => public-clone
 // only (no authentication, unchanged behaviour).
 type CloneSecreter interface {
-	EnsureCloneSecret(ctx context.Context, namespace, appName, workspaceID, repo string) (string, error)
+	// repoID is the GitHub id the service recorded for repo (w10/m490), 0
+	// for none: with one, a repository the installation no longer grants
+	// gets a Secret that clones anonymously and says so (w6/m771).
+	EnsureCloneSecret(ctx context.Context, namespace, appName, workspaceID, repo string, repoID int64) (string, error)
 }
 
 // DeployNotification is what DeployNotifier fans out — the closed deploy's
@@ -1092,6 +1095,15 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 			}
 		}
 	}
+	// w6/m771: how the operator cloned this row's own release. Stamped before
+	// the transition below can record the row's start, so the log of a row
+	// whose clone writes Render's clone lines never shows `==> Building from`
+	// beside them, not even for a pass.
+	if writer := cloneLinesFor(cur, open.Generation); writer != "" && open.CloneLines == "" {
+		if err := r.Store.SetDeployCloneLines(ctx, open.ID, writer); err != nil {
+			log.Printf("controlplane: set deploy clone lines %s: %v", open.ID, err)
+		}
+	}
 	// w32/m560: the operator's record of this row's own release rollout, which
 	// its deploy log narrates. Stamped before the transition below can close
 	// the row, so a rollout that went live between two passes keeps its lines,
@@ -1281,6 +1293,18 @@ func deployCloseFailureReason(cur *appv1alpha1.App, open Deploy, status string, 
 		}
 	}
 	return "", ""
+}
+
+// cloneLinesFor is how the operator cloned one deploy row's release
+// (status.cloneLines, w6/m771): appv1alpha1.CloneLinesBuild or
+// CloneLinesNarration, "" when the record is another release's or there is
+// none.
+func cloneLinesFor(app *appv1alpha1.App, generation int64) string {
+	rec := app.Status.CloneLines
+	if rec == nil || generation <= 0 || rec.Generation != generation {
+		return ""
+	}
+	return rec.Writer
 }
 
 // releaseRolloutFor is the operator's record of one deploy row's release
@@ -3177,7 +3201,7 @@ func (r *Reconciler) projectApp(ctx context.Context, d DesiredApp) *appv1alpha1.
 	}
 	stampLabels(a, d, r.identity(), r.ManagedOIDC)
 	if r.CloneSecrets != nil && d.Repo != "" {
-		if secretName, err := r.CloneSecrets.EnsureCloneSecret(ctx, ns, a.Name, d.TenantID, d.Repo); err != nil {
+		if secretName, err := r.CloneSecrets.EnsureCloneSecret(ctx, ns, a.Name, d.TenantID, d.Repo, d.GitHubRepoID); err != nil {
 			log.Printf("controlplane: clone secret for %s: %v (proceeding without)", a.Name, err)
 		} else {
 			a.Spec.CloneSecret = secretName

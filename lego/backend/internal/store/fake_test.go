@@ -1033,6 +1033,19 @@ func (m *memStore) SetDeployRollout(_ context.Context, id string, rollout Deploy
 	return nil
 }
 
+// SetDeployCloneLines mirrors PGStore: open rows only, the first record.
+func (m *memStore) SetDeployCloneLines(_ context.Context, id, writer string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.deploys[id]
+	if !ok || d.FinishedAt != nil || writer == "" || d.CloneLines != "" {
+		return nil
+	}
+	d.CloneLines = writer
+	m.deploys[id] = d
+	return nil
+}
+
 // SetDeployPreDeployRun mirrors PGStore: open rows only, each part once,
 // with the command and launch riding the start and the exit status the end.
 func (m *memStore) SetDeployPreDeployRun(_ context.Context, id string, run DeployPreDeployRun) error {

@@ -125,6 +125,9 @@ var _ = Describe("a direct static publish (w32/028)", func() {
 		By("queueing the build until the publish pod is on a node")
 		reconcileN(nn)
 		expectPhase(nn, appv1alpha1.PhaseBuilding, reasonBuildQueued, "waiting for its build pod to be created")
+		queued := envtestApp(nn)
+		Expect(queued.Status.CloneLines).To(Equal(&appv1alpha1.CloneLinesStatus{Generation: releaseGeneration(queued), Writer: appv1alpha1.CloneLinesNarration}),
+			"no build log carries the publish Job's clone, so its deploy log writes the clone lines (w6/m771)")
 
 		By("building while the clone step runs")
 		first := job(nn)

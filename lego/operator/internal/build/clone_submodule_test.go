@@ -45,8 +45,9 @@ func git(t *testing.T, dir string, args ...string) string {
 // runClone executes the clone container's real script against a local
 // repository, in dest instead of /source: under the host's sh and git, or —
 // with BEX_BUILDKIT_INTEGRATION set — in the pinned Git image's busybox sh,
-// with the fixture tree mounted at its own path.
-func runClone(t *testing.T, o Options, dest string) (string, int) {
+// with the fixture tree mounted at its own path. extra is NAME=value pairs
+// for the variables the container takes from a Secret.
+func runClone(t *testing.T, o Options, dest string, extra ...string) (string, int) {
 	t.Helper()
 	c := buildCloneContainer(o, defaultGitImage)
 	script := strings.Replace(c.Args[0], "cd /source\n", "cd \"$BEX_TEST_DEST\"\n", 1)
@@ -71,6 +72,7 @@ func runClone(t *testing.T, o Options, dest string) (string, int) {
 			env = append(env, e.Name+"="+strings.Replace(e.Value, sourceMount, dest, 1))
 		}
 	}
+	env = append(env, extra...)
 	cmd := exec.Command("sh", "-eu", "-c", hostScript)
 	cmd.Env = append(os.Environ(), env...)
 	if os.Getenv("BEX_BUILDKIT_INTEGRATION") != "" {
