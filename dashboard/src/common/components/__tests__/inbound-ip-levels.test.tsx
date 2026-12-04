@@ -261,7 +261,7 @@ describe("InboundIPLevels", () => {
 });
 
 describe("InboundIPLevelsSkeleton", () => {
-  // The skeleton is a structural preview (dashboard/AGENTS.md): the same
+  // The skeleton is a structural preview: the same
   // regions in the same order, each level's table at the seeded pair's two
   // rows, and the field's three lines.
   function regions(root: Element) {

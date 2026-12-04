@@ -12,6 +12,10 @@
 #   - No evidence dumps, whatever their size: no .pm directory named
 #     *evidence*, no .pm json/jsonl/log/stdout/stderr or *evidence*.txt, no
 #     mobile/e2e/artifacts/, no image at the repo root.
+#   - No gitlink (mode 160000). The repository has no submodules, so a
+#     gitlink is always a nested checkout, an agent's sibling worktree inside
+#     the tree, that `git add -A` swept up (2026-12-04, .bex194-wt); it would
+#     break every clone.
 #   - Markdown soft limit (w10/m607): a *.md file of 768 KiB or more is
 #     refused, and one of 512 KiB or more draws a warning, so a growing
 #     document is split long before the 1 MiB refusal. The parity ledger,
@@ -63,6 +67,11 @@ bad=$(
     awk -v ext="$pm_ext" -v dump="$dump_re" '{ p = tolower($0) }
       p ~ ("^\\.pm/.*\\.(" ext ")$") { print $0 " (binary/archive under .pm)" }
       p ~ dump { print $0 " (evidence dump)" }' <<<"$paths"
+    if [ $# -gt 0 ]; then
+      git -c core.quotePath=false log --format= --raw --no-abbrev --no-renames --diff-filter=AT "$1..HEAD"
+    else
+      git -c core.quotePath=false ls-tree -r HEAD | sed 's/^/:000000 /'
+    fi | awk -F'\t' '{ split($1, m, " ") } m[2] == "160000" { print $2 " (gitlink: a nested checkout swept up by git add, not a submodule; git rm --cached it)" }'
   } | sort -u
 )
 # Markdown sizes at HEAD: every tracked *.md, or in the range form those a

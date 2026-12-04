@@ -12,7 +12,7 @@ import { AgentHelpLineSkeleton } from "@/features/agent-environment/components/a
 /**
  * The Settings → Agent skills card while its list loads: the static header, the
  * empty-or-first skill row, and the New / Import actions with their help line,
- * at the ready card's geometry (dashboard/AGENTS.md skeleton rule). Further
+ * at the ready card's geometry (the skeleton rule). Further
  * skill rows are data-dependent and omitted.
  */
 export function AgentSkillsCardSkeleton({

@@ -101,7 +101,7 @@ export function useClaimSelection(
 
   return {
     candidates,
-    // Gate on "loading and no data yet" (dashboard/AGENTS.md § Polling) so a
+    // Gate on "loading and no data yet" so a
     // refetch never unmounts a picker the user is already looking at.
     loading: loading && data === undefined,
     // A refused read resolves to a null selection (errorPolicy "all"); a live

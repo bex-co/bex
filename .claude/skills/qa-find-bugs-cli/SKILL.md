@@ -2,8 +2,7 @@
 name: qa-find-bugs-cli
 metadata:
   internal: "true"
-description: >-
-  Hunt live hosting bugs through the bex CLI against the pinned Render CLI contract, trace failures into server compatibility or the Bex launcher, and file researched, non-duplicate fixes through /pm. Use when asked to QA the CLI or find hosting bugs from terminal journeys. Ships the filing only when explicitly authorized.
+description: "Hunt live hosting bugs through the bex CLI against the pinned Render CLI contract and file researched fixes through /pm. Use when asked to QA the CLI. Ships only when explicitly authorized."
 ---
 
 # Live CLI QA → contract diagnosis → researched PM filing
@@ -106,7 +105,7 @@ Preserve the exact method, path, query, non-secret body, status, response header
 
 ## 4 — Research a concrete fix and durable evidence
 
-Read applicable cascading guides and ADRs. Start with `lego/backend/internal/` for REST adapters/auth/serialization and shared domain services, `lego/operator/` for reconciliation/runtime, and `lego/cli/internal/bridge` or `branding` for proven launcher issues. Use `docs/AGENTS.md` to locate the governing ADR.
+Read the governing ADRs. Start with `lego/backend/internal/` for REST adapters/auth/serialization and shared domain services, `lego/operator/` for reconciliation/runtime, and `lego/cli/internal/bridge` or `branding` for proven launcher issues. Find it with `grep -l '<term>' docs/ADR*.md`.
 
 For every finding, read producer **and consumer**, generated types/serializers and pinned library paths. Specify the exact target status/body/behavior that satisfies the consumer, including forbidden/unauthenticated/not-found/timeout neighbors without introducing resource-existence leaks. Search all callers and aliases of shared code and enumerate affected resource types. Trace similar symptoms separately. Reconcile evidence that contradicts the proposed cause or deployed revision; label an unverified cause rather than inventing a file:line diagnosis.
 
@@ -135,7 +134,7 @@ Blocker prevents a core journey; major misleads, loses data, or materially break
 
 Evidence must survive handoff: include sanitized commands and responses in the board record, not merely a gitignored transcript path. Keep raw captures private, sanitize **before** returning tool output or filing, and exclude credentials, secret env values/files, connection URLs, and device codes. Check every cited artifact exists and supports that particular claim. If secret material is essential to a reproduction, provide placeholders and safe acquisition steps rather than publishing it.
 
-The board is public ([rule](../../../.pm/AGENTS.md#the-board-is-public)). Name only bex's own fixture workspaces and services, and mark a workspace this run creates `(disposable)` on the line that names it. Hash another tenant's ids, service or app names, emails or metering with `scripts/lib/public_log.py`, or leave them out.
+The board is public ([rule](../../../AGENTS.md)). Name only bex's own fixture workspaces and services, and mark a workspace this run creates `(disposable)` on the line that names it. Hash another tenant's ids, service or app names, emails or metering with `scripts/lib/public_log.py`, or leave them out.
 
 ## 5 — Dedupe, file, and optionally ship
 

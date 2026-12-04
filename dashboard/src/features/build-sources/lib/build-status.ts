@@ -91,7 +91,7 @@ export function shortBuildDigest(digest: string): string {
   return hex ? `${algorithm}:${hex.slice(0, 12)}` : digest;
 }
 
-/** Standard destructive-confirmation phrase (dashboard/AGENTS.md § Destructive confirmations). */
+/** Standard destructive-confirmation phrase (ConfirmDialog's sudo phrase). */
 export function buildSourceSudoDeletePhrase(name: string): string {
   return `sudo delete build source ${name}`;
 }

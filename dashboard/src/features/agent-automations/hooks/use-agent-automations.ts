@@ -13,7 +13,7 @@ export const AUTOMATION_PAGE_SIZE = 50;
 
 export interface UseAgentAutomationsResult {
   automations: AutomationView[];
-  /** Loading with no data yet: the skeleton gate (dashboard/AGENTS.md). */
+  /** Loading with no data yet: the skeleton gate. */
   loading: boolean;
   error: Error | undefined;
   refetch: () => Promise<unknown>;

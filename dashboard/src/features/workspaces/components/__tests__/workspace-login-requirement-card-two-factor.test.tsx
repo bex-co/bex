@@ -592,7 +592,7 @@ describe("WorkspaceTwoFactorCard — everyone else (w22/m402)", () => {
   });
 });
 
-// AGENTS.md "Shape parity is mandatory": the preview is the ready card's own
+// Shape parity: the preview is the ready card's own
 // anatomy with only the role-dependent control held as a placeholder.
 describe("WorkspaceTwoFactorCardSkeleton matches the card (w22/m402)", () => {
   async function renderReady(workspace: WorkspaceView) {

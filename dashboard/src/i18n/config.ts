@@ -1,7 +1,7 @@
 /**
  * The bex.co locale set (`eden-cms-v2`'s `docusaurus.config.ts` `i18n.locales`),
  * in the same order, so the marketing site and the dashboard offer the same
- * languages. Adding one: see "Adding a language" in dashboard/AGENTS.md.
+ * languages. Adding one: follow config.ts and the locale-parity test.
  */
 export const SUPPORTED_LANGUAGES = [
   "en",

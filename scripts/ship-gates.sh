@@ -63,7 +63,7 @@
 #      bex's own fixtures (scripts/lib/first_party_workspaces.txt) nor marked
 #      `(disposable)` on its line (scripts/workspace_id_guard.py). A warning,
 #      never a stop: the board is public, so another tenant's id is hashed or
-#      left out (.pm/AGENTS.md), but most ids a push adds are disposable QA and
+#      left out (AGENTS.md), but most ids a push adds are disposable QA and
 #      drill workspaces.
 #  14. The push changes a path cli-test.yml runs on (read from the workflow's
 #      own push paths, less those the backend suite of gate 2 already covers)
@@ -80,6 +80,17 @@
 #      a container of its own that every way out of the gate removes. Blocks:
 #      ed1452f75 turned gitops.yml red through scripts/cli-analytics.sql
 #      (w21/117).
+#  16. A markdown file the push adds or changes is not prettier-clean at HEAD
+#      (prettier@3.4.2 with HEAD's .prettierignore), or prettier cannot run.
+#      Blocks: docs.yml checks every file after the push, and eight red mains
+#      since 2026-10 were formatting.
+#  17. A Go file the push adds under lego/ lacks the Apache-2.0 header of
+#      lego/operator/hack/boilerplate.go.txt (generated files exempt). Blocks.
+#  18. At HEAD, a workflow reads a secret with no .env.example line
+#      (scripts/env-example-validate.sh --rev HEAD; a local .env's extra names
+#      only warn), or agent-facing prose is over its context budget
+#      (scripts/agent-context-budget.py --rev HEAD). Blocks: conventions live
+#      in checks, and prose must earn its bytes (2026-12-04 ablation).
 #
 # Gates 2, 3, 5, 6, 14 and 15 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
@@ -191,6 +202,59 @@ if [ -n "$(git diff --name-only "$base"..HEAD -- .pm)" ]; then
 fi
 # Gate 13 warns only; the guard names each id itself.
 python3 -B scripts/workspace_id_guard.py "$base" HEAD || true
+
+# Gate 16: markdown this push changes is prettier-clean at HEAD, as docs.yml
+# checks every file after the push (eight red mains since 2026-10 were
+# formatting). One prettier run over HEAD's copies of those files, with HEAD's
+# .prettierignore and config, in a directory of its own; a prettier that
+# cannot run fails the gate rather than passing unchecked markdown.
+md_changed=()
+while IFS= read -r -d '' f; do md_changed+=("$f"); done \
+  < <(git diff -z --name-only --diff-filter=ACMR "$base"..HEAD -- '*.md')
+if [ "${#md_changed[@]}" -gt 0 ]; then
+  (
+    md_tree=$(mktemp -d)
+    trap 'rm -rf "$md_tree"' EXIT
+    for f in "${md_changed[@]}" .prettierignore .prettierrc.json; do
+      git cat-file -e "HEAD:$f" 2>/dev/null || continue
+      mkdir -p "$md_tree/$(dirname "$f")"
+      git show "HEAD:$f" >"$md_tree/$f"
+    done
+    md_rc=0
+    md_out=$(cd "$md_tree" && npx --yes prettier@3.4.2 --check -- "${md_changed[@]}" 2>&1) || md_rc=$?
+    # Prettier exits 1 for unformatted files, but npx also exits 1 when it
+    # cannot fetch prettier at all: only exit 1 with files named is a diff.
+    unformatted=$(sed -n 's/^\[warn\] /  /p' <<<"$md_out" | grep -v 'Code style issues' || true)
+    if [ "$md_rc" = 1 ] && [ -n "$unformatted" ]; then
+      echo "ship-gates: prettier would change these files; run npx prettier@3.4.2 --write on them and amend:" >&2
+      printf '%s\n' "$unformatted" >&2
+      exit 1
+    elif [ "$md_rc" != 0 ]; then
+      echo "ship-gates: prettier could not check the markdown this push changes (exit $md_rc); unchecked markdown is not pushed:" >&2
+      printf '%s\n' "$md_out" | tail -5 >&2
+      exit 1
+    fi
+  ) || exit 1
+fi
+# Gate 17: a Go file this push adds carries the Apache-2.0 header
+# (lego/operator/hack/boilerplate.go.txt); generated files are exempt.
+go_unlicensed=()
+while IFS= read -r -d '' f; do
+  # sed, not head: an early exit would SIGPIPE git show under pipefail.
+  if ! git show "HEAD:$f" | sed -n '1,20p' | grep -qE 'Licensed under the Apache License|^// Code generated'; then
+    go_unlicensed+=("$f")
+  fi
+done < <(git diff -z --name-only --diff-filter=A "$base"..HEAD -- 'lego/*.go')
+if [ "${#go_unlicensed[@]}" -gt 0 ]; then
+  echo "ship-gates: new Go files lack the Apache-2.0 header; prepend lego/operator/hack/boilerplate.go.txt (YEAR → $(date +%Y)) and amend:" >&2
+  printf '  %s\n' "${go_unlicensed[@]}" >&2
+  exit 1
+fi
+# Gate 18: at HEAD, every workflow secret has a .env.example line (a local
+# .env's extra names only warn), and agent-facing prose stays within its
+# context budget. Both read HEAD's git objects, never the working tree.
+bash scripts/env-example-validate.sh --rev HEAD >/dev/null
+python3 -B scripts/agent-context-budget.py --rev HEAD
 
 # Which gates this push needs, from git objects only. Captured, not piped into
 # grep: under pipefail an early-exiting grep can SIGPIPE git and make a large

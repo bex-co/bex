@@ -1,5 +1,5 @@
 // Checks the live Google tag container against what the dashboard's analytics
-// privacy rule depends on (AGENTS.md § Analytics). The container is edited in
+// privacy rule depends on (PII-free labels only). The container is edited in
 // Tag Manager and the GA admin, outside this repository, and its defaults send
 // the raw URL and title of every page: run this after any change there.
 //

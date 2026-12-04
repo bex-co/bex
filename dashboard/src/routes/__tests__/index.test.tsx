@@ -608,7 +608,7 @@ describe("HomePage", () => {
     expect(screen.getByTestId("getting-started-card")).toBeInTheDocument();
   });
 
-  // AGENTS.md skeleton rule (w3/m176 t004): a workspace last seen empty
+  // the skeleton rule (w3/m176 t004): a workspace last seen empty
   // previews the getting-started layout, not the resource list.
   it("remembers an empty workspace and previews its layout while loading", async () => {
     vi.stubGlobal("localStorage", memoryStorage());

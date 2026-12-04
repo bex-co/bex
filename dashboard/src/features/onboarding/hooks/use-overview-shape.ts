@@ -6,7 +6,7 @@ import { createWorkspaceLocalStore } from "../lib/workspace-local-store";
  * or the resource list with how many project cards and ungrouped rows it drew
  * (capped — a preview, not a census). The pending skeleton cannot know which
  * one is coming before the data arrives, so it previews the last one this
- * browser saw (AGENTS.md skeleton rule; w3/m176, w3/047). Unknown workspaces
+ * browser saw (the skeleton rule; w3/m176, w3/047). Unknown workspaces
  * preview two projects and two rows.
  */
 export type OverviewShape =

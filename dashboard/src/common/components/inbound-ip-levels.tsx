@@ -37,7 +37,7 @@ import { cn } from "@/common/lib/utils/utils";
 const WORKSPACE_IP_RULES_HREF = "/network-access";
 
 // The ready elements' classes, shared with the skeleton so the two keep one
-// geometry (dashboard/AGENTS.md, a skeleton matches its ready state).
+// geometry (a skeleton matches its ready state).
 const HEADER_CLASS = "flex flex-wrap items-center gap-x-3 gap-y-1 text-sm";
 const LABEL_CLASS = "text-xs font-medium text-muted-foreground";
 const LINK_CLASS =

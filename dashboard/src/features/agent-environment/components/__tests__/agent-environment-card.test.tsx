@@ -500,7 +500,7 @@ describe("AgentEnvironmentCard", () => {
     });
 
     // Non-admins see the same layout disabled, so the ready card keeps the
-    // skeleton's geometry (dashboard AGENTS.md skeleton rule).
+    // skeleton's geometry (the skeleton rule).
     it("shows non-admins the status with every key control disabled", () => {
       vi.mocked(useCapabilities).mockReturnValue(
         mockCapabilities({ role: "DEVELOPER", canManage: false }),

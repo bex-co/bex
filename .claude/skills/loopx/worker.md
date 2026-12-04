@@ -66,7 +66,7 @@ The last tasks of every milestone are the standing closing tasks defined in the 
 
 Do the actual engineering, task by task, in `depends_on` order:
 
-- Follow all `AGENTS.md` rules, root and the scoped guide of every module you touch (id minting, boilerplate headers, `.env.example` sync, prettier on markdown, skill layout, etc.).
+- Follow the root `AGENTS.md`. Conventions (id minting, license headers, `.env.example` sync, prettier, skill layout, import DAG) are checks: `make lint`, the suites and `scripts/ship-gates.sh` name each violation.
 - Keep a running list of the user-visible choices you make ([Decisions the user will meet](#decisions-the-user-will-meet)) as you make them, not from memory at the end. Each goes in the result block's `decisions:`. Recording it in an ADR, a ledger or the item does not replace that.
 - Milestones ship features **end to end**: include the frontend tasks alongside the backend ones; do not stop at the API.
 - Run the suites the change touches and make them pass before considering a task done. Never mark a task complete on unverified code.
@@ -138,8 +138,8 @@ List a `fix(ci)` commit in `commits` like any other, so the orchestrator watches
 - **Never ship half-work.** If an item can't be finished, it becomes **blocked** with the implementable part complete, not a partial "done".
 - **Deletion is a claim, not a shortcut.** Every deleted item costs you a sentence of evidence. If you can't write that sentence, it isn't invalid. Never delete an item to avoid the work in it.
 - **The tree is shared.** Stage by name; a teammate's files are never yours to stage, stash, or discard.
-- **No evidence dumps in git.** Raw run output stays out of `.pm/` (`.pm/AGENTS.md`); write the conclusion and how to reproduce it into the item.
-- **The board is public** ([rule](../../../.pm/AGENTS.md#the-board-is-public)). The evidence you write into an item names only bex's own fixture workspaces and services, with a workspace a run creates and deletes marked `(disposable)`. Hash another tenant's ids, service or app names, emails and metering with `scripts/lib/public_log.py`, or leave them out. `/land`'s gate warns about an added workspace id it cannot place.
+- **No evidence dumps in git.** Raw run output stays out of `.pm/` (`scripts/repo-artifact-guard.sh`); write the conclusion and how to reproduce it into the item.
+- **The board is public** ([rule](../../../AGENTS.md)). The evidence you write into an item names only bex's own fixture workspaces and services, with a workspace a run creates and deletes marked `(disposable)`. Hash another tenant's ids, service or app names, emails and metering with `scripts/lib/public_log.py`, or leave them out. `/land`'s gate warns about an added workspace id it cannot place.
 - **Report honestly.** If you skipped a task, mocked something, or a suite was flaky, say so in `notes`. Do not present partial work as complete, or a close-by-triage as work you did. The orchestrator checks your claim against `origin/main`.
 
 ## Routine runs

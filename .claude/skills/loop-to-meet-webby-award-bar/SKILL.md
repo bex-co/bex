@@ -2,8 +2,7 @@
 name: loop-to-meet-webby-award-bar
 metadata:
   internal: "true"
-description: >-
-  Loop one or more dashboard pages through review → redesign or polish → re-review until they meet the Webby Awards bar: capture each page at seven viewport widths (plus dark mode, zh and keyboard passes), have a fresh-context judge score it against the six Webby website criteria and a UX checklist, fix the findings in the working tree, and repeat until every criterion scores 8 or more at every width. Use when the user asks to bring a page up to Webby or award-level design quality, to review and polish a page's responsiveness and user experience in a loop, or invokes `/loop-to-meet-webby-award-bar <page or pages>`. Leaves changes uncommitted.
+description: "Loop dashboard pages through judge-scored review and polish until every Webby criterion scores 8+ at seven widths. Use for /loop-to-meet-webby-award-bar <pages> or award-level design polish. Leaves changes uncommitted."
 ---
 
 # Task: loop page(s) through review → redesign → re-review until they meet the Webby bar
@@ -18,7 +17,7 @@ Parse `$ARGUMENTS`:
 ## Phase 0 — Preflight
 
 1. `git status --porcelain` — record what was already dirty. This skill never commits, and its report must separate its own changes from what was there.
-2. Map each page to its route file in `dashboard/src/routes/` (flat dot-named: `/services/<id>/deploys` → `services.$serviceId.deploys.index.tsx`) and its feature code in `dashboard/src/features/`. Read the route, its `pendingComponent` skeleton, and [dashboard/AGENTS.md](../../../dashboard/AGENTS.md) before judging anything.
+2. Map each page to its route file in `dashboard/src/routes/` (flat dot-named: `/services/<id>/deploys` → `services.$serviceId.deploys.index.tsx`) and its feature code in `dashboard/src/features/`. Read the route and its `pendingComponent` skeleton before judging anything.
 3. Out of scope, say so and skip: the bex.co marketing and docs site (separate repo `bex-co/eden-cms-v2`), the mobile app (no web target), HTML email.
 4. Confirm the Playwright MCP browser tools are available. Screenshots go to `.playwright-mcp/` — always pass **bare filenames**.
 5. Sign in exactly as [qa-find-bugs Phase 1](../qa-find-bugs/SKILL.md) does: `bash scripts/qa-login.sh --serve`, then inject the cookies with `browser_run_code_unsafe` from the loopback URL. **Never read `.env` or `muse.env`, never type a password.** Keep the `logout <jar>` path for Phase 6.
@@ -73,7 +72,7 @@ Fix findings in severity order; when a structural problem and a cosmetic one ove
 Constraints:
 
 - **Render parity wins** ([AGENTS.md](../../../AGENTS.md) top rule). Behavior, information architecture, labels and flows keep matching render.com. This loop raises execution quality: layout, hierarchy, spacing, type, motion, states, responsiveness, accessibility. A finding that can only be fixed by diverging from Render is recorded as **needs user decision** and left alone; it does not count against the bar.
-- Reuse the tokens in `dashboard/src/style.css` and the primitives in `dashboard/src/common/components/ui/`. Follow the layout rules in dashboard/AGENTS.md (section spacing, stat-card shape, one left rail, no oversized hero type in-app).
+- Reuse the tokens in `dashboard/src/style.css` and the primitives in `dashboard/src/common/components/ui/`. Follow the existing layout (section spacing, stat-card shape, one left rail, no oversized hero type in-app).
 - **Skeleton shape parity.** Any layout change updates the route's pending skeleton to match, verified pending vs ready at desktop and narrow mobile.
 - New or changed copy goes through `t()` in all eight locales. A colour change updates `src/test/__tests__/theme-contrast.test.ts`.
 - Fix shared components where the flaw lives, but re-capture every page in this run that uses them, and name in the report any other page a shared change touches.

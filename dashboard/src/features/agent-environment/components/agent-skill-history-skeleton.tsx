@@ -3,7 +3,7 @@ import { Skeleton } from "@/common/components/ui/skeleton";
 
 /**
  * The Version history tab's frame, shared by the ready tab and its skeleton so
- * the two cannot drift (dashboard/AGENTS.md skeleton rule): the version list
+ * the two cannot drift (the skeleton rule): the version list
  * beside the version panel at md and up, stacked below it, each region at a
  * fixed height.
  */

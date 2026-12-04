@@ -29,7 +29,7 @@ function TextLine({ className }: { className?: string }) {
 /**
  * Workspace Settings → Notifications while the policy loads: header, the email
  * switch row, the three level options and the Save footer, at the ready
- * card's geometry (dashboard/AGENTS.md skeleton rule). Copy that wraps to a
+ * card's geometry (the skeleton rule). Copy that wraps to a
  * second line on a narrow screen gets a second line below `sm` only.
  * `readOnly` is a caller known not to manage the workspace: their card opens
  * with the Admin-only note, held as its own text (w7/094).

@@ -408,7 +408,7 @@ describe("AgentRepoEnvironmentBuildsDialog (ADR111)", () => {
   });
 
   // The skeleton shares the ready view's frame: the history and the log
-  // panel at the same fixed heights, side by side from md (dashboard/AGENTS.md).
+  // panel at the same fixed heights, side by side from md.
   it("previews the ready log view at its geometry while the history loads", () => {
     setup({ builds: [], list: { loading: true } });
     const skeleton = within(dialog()).getByTestId(

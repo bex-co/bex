@@ -14,7 +14,7 @@ Every `.claude/skills/rt-*/SKILL.md` routine follows this shared contract. Each 
 - **A run that ships nothing is a success.** Never pad a run with marginal edits, test-only PRs, or synthetic edge cases just to produce a commit or PR. Zero shipped changes beats a cosmetic or low-signal PR.
 - **False-positive discipline:** if a finding is intentional, load-bearing, or ambiguous, skip it with a one-line reason — do not argue it into a change.
 - **Never bend production code to appease a flawed test:** when a fix breaks an existing CI/unit test, determine whether the test fixture is stale/flawed (e.g., reusing mutated state across subtests) or whether intent genuinely conflicts. Fix the test fixture or stop and report the conflict — **never** add spurious production behavior (such as emitting audit/activity-feed events on a no-op, or magic-number carve-outs) solely to keep an old test green.
-- **Commit hygiene:** keep commit and PR headlines ≤72 characters (no mid-word `…` wraps) and use `refactor(...)` / `chore(...)` — never `fix(...)` — for pure refactors or constant deduplications.
+- **Commit hygiene:** use `refactor(...)` / `chore(...)` — never `fix(...)` — for pure refactors or constant deduplications.
 - **Value bar (mandatory for tidy/maintenance routines: `rt-unify-duplicates`, `rt-flatten-abstractions`, `rt-normalize-abstractions`, `rt-simplify-logic`, `rt-prune-useless-tests`, `rt-remove-dead-code`):** A finding clears the bar only when it:
   1. fixes or prevents a concrete bug, or
   2. removes a real drift/regression hazard (copies that must change together and can drift apart, a structure that already caused bugs, or a genuinely hollow test/dead symbol sweep), or
@@ -51,7 +51,7 @@ Verify every change with targeted checks before shipping, and leave module-wide 
 - **JS/TS apps & packages:** from each touched package root (nearest `package.json`), run its targeted test runner (e.g., `yarn vitest related --run <changed files>`), `yarn eslint <changed files>`, and `yarn typecheck` when TypeScript changed.
 - **Python / Shell / other languages:** run the touched unit tests (`python3 -m unittest ...`, `bash <script>.test.sh`, `shellcheck`, or the ecosystem's targeted test/lint command).
 - **Markdown:** run `npx prettier@3.4.2 --write` on any markdown touched.
-- **Never run module-wide suites locally** (`make lint`, `make test`, `go test ./...`, full `yarn test` or `yarn lint`): CI runs them on the PR against real Postgres, OpenFGA, and OpenBao.
+- **Leave module-wide suites to the gate** (`make lint`, `make test`, `go test ./...`, full `yarn test` or `yarn lint`): `/land`'s `scripts/ship-gates.sh` runs the affected suites against real Postgres, OpenFGA and OpenBao, and CI runs them on a PR.
 
 ## Report Format
 

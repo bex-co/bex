@@ -326,7 +326,7 @@ describe("AgentSecretsCard (ADR098)", () => {
   });
 
   // The skeleton previews the ready form row for row: name and value, then
-  // the scope picker and Save, at the same widths (dashboard/AGENTS.md).
+  // the scope picker and Save, at the same widths.
   it("draws the form rows at the ready card's widths", () => {
     setup([], true);
     const skeletonRows = [

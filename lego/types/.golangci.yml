@@ -17,8 +17,8 @@ linters:
             - "$all"
           deny:
             - pkg: github.com/bex-co/bex/lego/operator
-              desc: "types is the leaf CRD contract; it must not import operator — see lego/AGENTS.md"
+              desc: "types is the leaf CRD contract; it must not import operator (import DAG: operator → types ← backend; cli imports none)"
             - pkg: github.com/bex-co/bex/lego/backend
-              desc: "types is the leaf CRD contract; it must not import backend — see lego/AGENTS.md"
+              desc: "types is the leaf CRD contract; it must not import backend (import DAG: operator → types ← backend; cli imports none)"
             - pkg: github.com/bex-co/bex/lego/cli
-              desc: "types is the leaf CRD contract; it must not import cli — see lego/AGENTS.md"
+              desc: "types is the leaf CRD contract; it must not import cli (import DAG: operator → types ← backend; cli imports none)"

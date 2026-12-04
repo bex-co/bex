@@ -8,7 +8,7 @@ export interface BuildSourcesListSearch {
 /**
  * Search validator for `/build-sources`. Returns every owned key (`undefined`
  * when omitted or rejected) so TanStack Router never leaks raw invalid params
- * into readers (`dashboard/AGENTS.md`, w5/078).
+ * into readers (w5/078).
  */
 export function parseBuildSourcesListSearch(
   raw: Record<string, unknown>,

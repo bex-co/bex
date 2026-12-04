@@ -15,7 +15,7 @@ import { useBuildPolling } from "@/features/agent-environment/hooks/use-build-po
 export interface UseAgentRepoEnvironmentsResult {
   /** The workspace's repository environments, in the server's order. */
   environments: RepoEnvironmentView[];
-  /** Loading with no data yet — the skeleton gate (dashboard/AGENTS.md). */
+  /** Loading with no data yet — the skeleton gate. */
   loading: boolean;
   error: Error | undefined;
   refetch: () => Promise<unknown>;

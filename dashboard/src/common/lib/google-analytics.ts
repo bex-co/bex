@@ -8,7 +8,7 @@ export function gaMeasurementId(raw: string | undefined): string | null {
 }
 
 /** The dataLayer event the stream's Tag Manager container fires its Google
- * Analytics tag on (trigger `bex_ga_ready`, dashboard/AGENTS.md § Analytics). */
+ * Analytics tag on (trigger `bex_ga_ready`). */
 export const GA_READY_EVENT = "bex_ga_ready";
 
 /**
@@ -16,7 +16,7 @@ export const GA_READY_EVENT = "bex_ga_ready";
  * `gtag('config')` and reports whatever page context exists when it fires, by
  * default the document's raw URL and title. So it fires on `GA_READY_EVENT`,
  * pushed here only after an empty page context is set and the automatic page
- * view is off (dashboard/AGENTS.md § Analytics). The router then reports each
+ * view is off. The router then reports each
  * page by route template.
  *
  * An automated browser (`navigator.webdriver`: the QA sweeps, Playwright)

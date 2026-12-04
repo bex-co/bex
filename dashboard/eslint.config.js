@@ -102,6 +102,7 @@ export default tseslint.config([
     files: ["src/**/*.{ts,tsx}"],
     ignores: [
       "src/common/lib/format/**",
+      "src/test/**",
       "**/*.test.{ts,tsx}",
       "**/__tests__/**",
     ],
@@ -134,6 +135,21 @@ export default tseslint.config([
       ],
       "no-restricted-syntax": [
         "error",
+        // Nitro's server build drops an import with no bindings, so the page
+        // hydrates into React #418 (the SSR gotcha). Stylesheets are exempt.
+        {
+          selector:
+            "ImportDeclaration[specifiers.length=0][importKind!='type'][source.value!=/\\.css$/]",
+          message:
+            "A side-effect-only import is dropped by Nitro's server build and the page hydrates into React #418; import a value the code uses.",
+        },
+        // A namespace import of the icon set pulls every icon into the chunk.
+        {
+          selector:
+            "ImportDeclaration[source.value='lucide-react'] > ImportNamespaceSpecifier",
+          message:
+            "Import the icons you use by name; `import * as` from lucide-react bundles every icon.",
+        },
         // A date with no locale, or the browser's (undefined, [] or "default").
         {
           selector:

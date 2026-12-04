@@ -12,7 +12,7 @@ import { AgentHelpLineSkeleton } from "@/features/agent-environment/components/a
 /**
  * The Settings → Repository environments card while its list loads: the
  * static header, the empty-or-first repository row, and the Add action with
- * its help line, at the ready card's geometry (dashboard/AGENTS.md skeleton
+ * its help line, at the ready card's geometry (the skeleton
  * rule). Further repository rows are data-dependent and omitted.
  */
 export function AgentRepoEnvironmentsCardSkeleton({

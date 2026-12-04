@@ -4,7 +4,7 @@
 # this guard's whole value is that it fails, since the collisions it prevents
 # were each introduced by a rename nobody noticed.
 #
-# Each of the three checks gets its own isolated red case, so a single bug
+# Each of the two checks gets its own isolated red case, so a single bug
 # cannot make them all pass together, plus an assertion that the failure
 # message names the offender (a guard whose output does not say what to fix
 # gets disabled). Finally the real tree must pass end to end.
@@ -21,18 +21,17 @@ fails=0
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# fixture <dir> — a minimal valid registry: two ADRs, both indexed.
+# fixture <dir> — a minimal valid registry: two ADRs.
 fixture() {
   local dir="$1"
   mkdir -p "$dir/docs"
   printf '# ADR001 — first\n' >"$dir/docs/ADR001-first.md"
   printf '# ADR002 — second\n' >"$dir/docs/ADR002-second.md"
-  printf '# index\n- [docs/ADR001-first.md](docs/ADR001-first.md) — first\n- [docs/ADR002-second.md](docs/ADR002-second.md) — second\n' >"$dir/INDEX.md"
 }
 
 # run <dir> — the validator scoped to one fixture tree, stderr only. Paths are
 # absolute because the validator cd's to its own repo root.
-run() { { ADR_DIR="$1/docs" ADR_INDEX="$1/INDEX.md" SCAN_ROOT="$1" "$SCRIPT" >/dev/null; } 2>&1; }
+run() { { ADR_DIR="$1/docs" SCAN_ROOT="$1" "$SCRIPT" >/dev/null; } 2>&1; }
 
 # assert <label> <want-rc> <dir> [expected-stderr-substring]
 assert() {
@@ -66,16 +65,9 @@ assert "clean registry passes" 0 "$green"
 dup="$tmp/dup"
 fixture "$dup"
 printf '# ADR002 — collides\n' >"$dup/docs/ADR002-collides.md"
-printf -- '- [docs/ADR002-collides.md](docs/ADR002-collides.md) — collides\n' >>"$dup/INDEX.md"
 assert "duplicate number is red" 1 "$dup" "ADR number 002 is claimed by two documents"
 
-# --- red 2: ADR missing from the index ------------------------------------
-unindexed="$tmp/unindexed"
-fixture "$unindexed"
-printf '# ADR003 — orphan\n' >"$unindexed/docs/ADR003-orphan.md"
-assert "unindexed ADR is red" 1 "$unindexed" "ADR003-orphan.md is not referenced"
-
-# --- red 3: dangling reference to a missing ADR ---------------------------
+# --- red 2: dangling reference to a missing ADR ---------------------------
 dangling="$tmp/dangling"
 fixture "$dangling"
 printf 'see [ADR404](ADR404-missing.md)\n' >>"$dangling/docs/ADR001-first.md"

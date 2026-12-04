@@ -149,7 +149,7 @@ describe("BillingEmailCard for a member who views but does not manage billing", 
 });
 
 // The pending card keeps the ready card's header and the plan's own row: the
-// note on Hobby, the Edit button above it (dashboard/AGENTS.md).
+// note on Hobby, the Edit button above it.
 describe("BillingEmailCard skeleton", () => {
   it("reserves the Hobby note and no button on Hobby", () => {
     plan = "hobby";

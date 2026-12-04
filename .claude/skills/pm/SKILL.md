@@ -2,10 +2,7 @@
 name: pm
 metadata:
   internal: "true"
-description: >-
-  Inspect and maintain the repository's .pm workstreams, inbox notes, milestones, tasks, and routine lists. Use when the user asks for PM board status or requests a supported board mutation such as creating, promoting, adding, or completing work, or scheduling a routine.
-
-
+description: "Read or change the .pm board: status, workstreams, inbox notes, milestones, tasks, routines. Use for board status or a board mutation (create, promote, add, complete, schedule)."
 allowed-tools: Read, Write, Edit, Bash(ls:*), Bash(find:*), Bash(cat:*), Bash(mv:*), Bash(git rm:*), Bash(git fetch:*), Bash(git ls-tree:*), Bash(npx prettier*:*), Bash(python3 scripts/pm-board-validate.py:*), Bash(bash scripts/docs-links-validate.sh:*), Bash(python3 scripts/loopx-guard.py routine-due:*), Bash(python3 scripts/pm-roll-closed.py:*)
 ---
 
@@ -26,7 +23,7 @@ allowed-tools: Read, Write, Edit, Bash(ls:*), Bash(find:*), Bash(cat:*), Bash(mv
 ## Rules (enforce every time)
 
 - **Respect the anti-goals.** Read `.pm/DO_NOT_DO.md` before proposing or materializing work. Do not create milestones/tasks that conflict with it.
-- **The board is public.** Anyone can read `bex-co/bex`, every `.pm/` file (`done/` and `blocked/` included) and `docs/`, and git keeps a line after it is edited ([`.pm/AGENTS.md`](../../../.pm/AGENTS.md#the-board-is-public)).
+- **The board is public.** Anyone can read `bex-co/bex`, every `.pm/` file (`done/` and `blocked/` included) and `docs/`, and git keeps a line after it is edited ([the root `AGENTS.md` rule](../../../AGENTS.md)).
   - Name only bex's own fixture workspaces and services: those in `scripts/lib/first_party_workspaces.txt`, plus the disposable QA and drill workspaces a run creates and deletes, each marked `(disposable)` on the line that names it.
   - Hash other tenants' ids, service or app names, emails and metering with `scripts/lib/public_log.py`, or leave them out. Neutral words work too ("a Scale customer workspace", "customer workspace 3 of 11"). The full detail stays in your own local notes.
   - `scripts/ship-gates.sh` warns about an added `tea-` id that is neither listed nor marked. The warning never stops a ship.
@@ -43,7 +40,7 @@ allowed-tools: Read, Write, Edit, Bash(ls:*), Bash(find:*), Bash(cat:*), Bash(mv
 - **Every board item briefly explains why.** Milestones carry it in the milestone `README.md` (`## Source + Goal linkage`). Single tasks — inbox notes `wN/NNN.md` — carry it in the note itself: a one-line `Why: …` directly under the title (a sentence on the motivation/payoff is enough).
 - **Every milestone ends with standing closing tasks**, appended after the implementation tasks whenever a milestone is materialized:
 
-  1. **Render parity** — _only when the milestone is feature development or a fix that touches a user/tenant-facing surface._ Check that the change is consistent across every surface it exposes: REST, GraphQL, and MCP in `lego/backend/` (same fields, semantics, error shapes — bex-api is meant to be Render-compatible, see `docs/ADR006-bex-api.md`) and the `dashboard/` UI (`dashboard/AGENTS.md`). Compare against the equivalent render.com behavior/API and flag any drift as follow-up work rather than silently diverging. For cloud coding-agent surfaces (agent sessions, `/agents`, sandboxes, PR delivery; `docs/ADR047-cloud-coding-agent-sessions.md`), the reference product is **Devin** instead of render.com, and the same check applies against Devin's observable behavior. Omit this task only for milestones with no REST/GraphQL/MCP/UI surface change (pure infra, operator-internal mechanism, docs, etc.) — note why it was omitted in the milestone's `## Source + Goal linkage`.
+  1. **Render parity** — _only when the milestone is feature development or a fix that touches a user/tenant-facing surface._ Check that the change is consistent across every surface it exposes: REST, GraphQL, and MCP in `lego/backend/` (same fields, semantics, error shapes — bex-api is meant to be Render-compatible, see `docs/ADR006-bex-api.md`) and the `dashboard/` UI. Compare against the equivalent render.com behavior/API and flag any drift as follow-up work rather than silently diverging. For cloud coding-agent surfaces (agent sessions, `/agents`, sandboxes, PR delivery; `docs/ADR047-cloud-coding-agent-sessions.md`), the reference product is **Devin** instead of render.com, and the same check applies against Devin's observable behavior. Omit this task only for milestones with no REST/GraphQL/MCP/UI surface change (pure infra, operator-internal mechanism, docs, etc.) — note why it was omitted in the milestone's `## Source + Goal linkage`.
   2. **Simplify** — run `/simplify` over the code this milestone changed (reuse / simplification / efficiency; behavior-preserving).
   3. **Test coverage** — add meaningful tests for the behavior this milestone shipped. Tests must assert real behavior and failure modes; never game coverage with trivial, tautological, or snapshot-everything tests.
   4. **Closeout** — the final task, added last. When the milestone's other tasks are all complete **and its definition of done is actually met**, close the milestone: set every remaining task's `status: done`, move each `tNNN.md` to `wN/mN/done/`, mark every row `— **DONE**` and set `**Status:** done` in the milestone `README.md`, move the whole `wN/mN/` directory to `wN/done/mN/`, and check `- [x]` in the workstream `README.md`, then rewrite the links that pointed at the old paths (see **Moves rewrite inbound links**). Completing this task _is_ the move — running `/pm done <wN/mN/tNNN>` on it last triggers the milestone move (the `done` subcommand's step 4). Do **not** run it until the DoD holds: a milestone lands in `done/` when its observable end state is real, not merely when the code is written.

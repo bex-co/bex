@@ -14,11 +14,17 @@ on:
       # render-schema-drift.test.sh reads its fixture here; the ADR registry
       # check that read all of docs/ moved to docs.yml.
       - "docs/render-artifacts/**"
-      - "AGENTS.md"
+      # agent-context-budget.py reads every agent instruction file and skill description.
+      - "**/AGENTS.md"
+      - "**/CLAUDE.md"
+      - "**/GEMINI.md"
       - ".agents/skills/**"
       - ".claude/commands/**"
       - ".claude/skills/**"
       - ".env.example"
+      # ship-gates.sh formats changed markdown with HEAD's prettier settings.
+      - ".prettierrc.json"
+      - ".prettierignore"
       - ".gitleaks.toml"
       - ".github/**"
       - "skills-lock.json"
@@ -49,11 +55,17 @@ on:
       # render-schema-drift.test.sh reads its fixture here; the ADR registry
       # check that read all of docs/ moved to docs.yml.
       - "docs/render-artifacts/**"
-      - "AGENTS.md"
+      # agent-context-budget.py reads every agent instruction file and skill description.
+      - "**/AGENTS.md"
+      - "**/CLAUDE.md"
+      - "**/GEMINI.md"
       - ".agents/skills/**"
       - ".claude/commands/**"
       - ".claude/skills/**"
       - ".env.example"
+      # ship-gates.sh formats changed markdown with HEAD's prettier settings.
+      - ".prettierrc.json"
+      - ".prettierignore"
       - ".gitleaks.toml"
       - ".github/**"
       - "skills-lock.json"
@@ -91,13 +103,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it, all but
+          # .pm/AGENTS.md, which the agent context budget measures.
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
             !/.pm/
             /.pm/w*/dev-*/
+            /.pm/AGENTS.md
       # The trigger paths above must cover every file outside the suite's
       # tree that these steps read; the check fails on one they miss.
       - name: trigger paths cover the files the steps read
@@ -107,6 +121,17 @@ jobs:
       # Every maintainer skill stays out of `npx skills add bex-co/bex` (w4/729).
       - name: Skill layout guard self-test
         run: bash scripts/skill-layout-validate.test.sh
+      # Agent prose stays within its context budget: conventions belong in
+      # checks, and text must earn its bytes (2026-12-04 ablation).
+      - name: Agent context budget
+        run: python3 -B scripts/agent-context-budget.py
+      - name: Agent context budget self-test
+        run: python3 -B -m unittest scripts/test_agent_context_budget.py -v
+      # `cp .env.example .env` names every secret a workflow reads.
+      - name: .env.example covers workflow secrets
+        run: bash scripts/env-example-validate.sh
+      - name: .env.example guard self-test
+        run: bash scripts/env-example-validate.test.sh
       # The /loopx guard is the Stop hook of every Claude Code session in this
       # checkout and the scheduler behind a drained workstream; proven against
       # temporary repositories with a real bare remote and a fake gh.

@@ -2,8 +2,7 @@
 name: rt-prune-useless-tests
 metadata:
   internal: "true"
-description: >-
-  Audits hollow, duplicated, and implementation-coupled tests, then deletes or strengthens them using behavioral evidence and mutation spot-checks while preserving independent contracts. Use when the user asks to run the rt-prune-useless-tests routine, prune worthless tests, or audit test quality.
+description: "Delete or strengthen hollow, duplicated and implementation-coupled tests, using mutation spot-checks. Use for the rt-prune-useless-tests routine or a test-quality audit."
 ---
 
 # Routine: Useless-Test Pruner
@@ -71,7 +70,7 @@ Run the focused tests first, then the targeted checks for what changed:
 - Dashboard: `yarn vitest run <each changed test file>`, `yarn eslint <changed files>`, and `yarn typecheck`.
 - Never the module-wide suites (`make lint`, `make test`, `go test ./...`, the whole `yarn test`): CI runs them on the pull request.
 
-Use the scoped guides for integration-test prerequisites. Report skipped environment-dependent tests explicitly; they do not verify changes to those scenarios. Finish with Markdown formatting and `git diff --check`, and confirm no mutation probes remain.
+Integration-test prerequisites: `bash scripts/backend-test-deps.sh` (its header) for the backend; `/land`'s gate runs them for real. Report skipped environment-dependent tests explicitly; they do not verify changes to those scenarios. Finish with Markdown formatting and `git diff --check`, and confirm no mutation probes remain.
 
 Report **Fixed / Deferred / Skipped / Gates**, including deletion evidence, before/after mutation outcomes for strengthened tests, exact commands, and failures or skipped coverage. Distinguish production/helper removals from test removals; deletion count is not the success criterion.
 

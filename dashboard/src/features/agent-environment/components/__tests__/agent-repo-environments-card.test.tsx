@@ -144,7 +144,7 @@ describe("AgentRepoEnvironmentsCard (ADR109)", () => {
 
   // The skeleton previews the ready card region for region: one 3.5rem
   // repository row (the empty line has the same height), then the Add button
-  // and the help line reserved at its taller variant (dashboard/AGENTS.md).
+  // and the help line reserved at its taller variant.
   it("draws the ready card's regions at their heights", () => {
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ loading: true, loaded: false, canManage: false }),

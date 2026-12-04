@@ -2,8 +2,7 @@
 name: rt-normalize-abstractions
 metadata:
   internal: "true"
-description: >-
-  Audits and fixes layering violations against the workspace import DAG (operator→types←backend; cli standalone; dashboard consumes the API, never reimplements it) and adds depguard rules so violations can't return. Use when the user asks to run the rt-normalize-abstractions routine, audit module boundaries, or fix layering violations.
+description: "Audit and fix layering violations (the import DAG, a dashboard reimplementing the API) and add lint rules so they cannot return. Use for the rt-normalize-abstractions routine or a module-boundary audit."
 ---
 
 # Routine: Abstraction Police
@@ -24,7 +23,7 @@ Parse `$ARGUMENTS` as an optional module/boundary. Empty = all boundaries.
 
 - Per Go module, diff actual imports against the law: `go list -deps ./...` or `grep -rn '"github.com/bex-co/bex/lego/'`.
 - Within-module layer skips: `cmd/` reaching deep into internals instead of the intended package surface.
-- Check whether `lego/backend/.golangci.yml` and `lego/operator/.golangci.yml` encode the DAG in depguard rules (backend's depguard currently guards the id convention). Missing DAG rules are themselves a finding.
+- Every module's `.golangci.yml` already encodes its side of the DAG (`module-dag` depguard); a violation class those rules miss (a sideways import inside a module) is itself a finding.
 
 ## Phase 3 — Semantic audit
 
@@ -36,7 +35,7 @@ Parallel agents compare dashboard logic against `lego/backend/internal/apps`: bl
 
 - Wrong-direction or sideways imports → move the shared code to `lego/types` (the only module both operator and backend may import) and migrate callers.
 - Dashboard reimplementations → replace with API data (extend the GraphQL/REST response if a field is missing).
-- Add depguard rules encoding the DAG to the golangci configs so `make lint` catches future violations.
+- Extend the depguard rules so `make lint` catches the class you just fixed.
 
 ## Phase 5 — Verify and report
 

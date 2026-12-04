@@ -27,7 +27,7 @@ export interface RepoEnvironmentBuildStepView {
 /**
  * How often a queued or building build is re-read. Builds take minutes, so
  * this is slower than the converging cadence; it runs only while one is
- * active (dashboard/AGENTS.md § Polling and loading).
+ * active (a refresh never unmounts ready content).
  */
 export const BUILD_POLL_INTERVAL_MS = 10_000;
 

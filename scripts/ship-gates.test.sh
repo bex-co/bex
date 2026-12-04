@@ -125,7 +125,10 @@ if bash "$root/scripts/ship-gates.sh" 2>/dev/null; then fail "a missing base ref
 # and a push without dashboard changes runs nothing.
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
-cp "$root/scripts/ship-gates.sh" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/deploy_latency.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$repo/scripts/"
+cp "$root/scripts/ship-gates.sh" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/deploy_latency.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
+# Gate 18 reads every workflow secret against this mirror; gate 16 skips what
+# the real .prettierignore skips (.pm/).
+cp "$root/.env.example" "$root/.prettierignore" "$repo/"
 cp "$root/.github/scripts/native-common-qualify.py" "$repo/.github/scripts/"
 # Stands in for the native suites: logs that it ran, fails on demand.
 cat >"$repo/.github/scripts/test_native_oci_stub.py" <<PY
@@ -195,6 +198,36 @@ commit docs
 rm -f "$tmp/yarn.log"
 gate HEAD~1 || fail "a docs-only push failed the gate: $(cat "$tmp/err")"
 [ ! -e "$tmp/yarn.log" ] || fail "a push without dashboard changes ran yarn: $(cat "$tmp/yarn.log")"
+# Gates 16-18 each block before any suite runs: markdown prettier would
+# change, a new Go file without the license header, agent prose over budget.
+printf '#  Title\n\n* item\n' >"$repo/docs/b.md"
+commit unformatted
+if gate HEAD~1; then fail "unformatted markdown must block the push"; fi
+grep -q "prettier would change" "$tmp/err" || fail "the prettier gate did not name the file: $(cat "$tmp/err")"
+grep -q "docs/b.md" "$tmp/err" || fail "the prettier gate did not name docs/b.md: $(cat "$tmp/err")"
+git -C "$repo" reset -q --hard HEAD~1
+printf '# Fine\n' >"$repo/docs/c.md"
+commit prettier-down
+# npx exits 1, as prettier does for a diff, when it cannot fetch prettier.
+for npx_rc in 1 2; do
+  printf '#!/bin/sh\necho "npm error code ECONNREFUSED" >&2\nexit %s\n' "$npx_rc" >"$tmp/npx"
+  chmod +x "$tmp/npx"
+  if gate HEAD~1; then fail "a prettier that cannot run (exit $npx_rc) must block, not pass unchecked markdown"; fi
+  grep -q "prettier could not check" "$tmp/err" || fail "an unrunnable prettier (exit $npx_rc) was misreported: $(cat "$tmp/err")"
+  grep -q "ECONNREFUSED" "$tmp/err" || fail "the npx error was hidden (exit $npx_rc): $(cat "$tmp/err")"
+done
+rm "$tmp/npx"
+git -C "$repo" reset -q --hard HEAD~1
+printf 'package types\n' >"$repo/lego/types/zz.go"
+commit unlicensed
+if gate HEAD~1; then fail "a new Go file without the license header must block the push"; fi
+grep -q "lego/types/zz.go" "$tmp/err" || fail "the license gate did not name the file: $(cat "$tmp/err")"
+git -C "$repo" reset -q --hard HEAD~1
+printf '%s\n' "$(head -c 4000 /dev/zero | tr '\0' x)" >"$repo/AGENTS.md"
+commit prose
+if gate HEAD~1; then fail "agent prose over its budget must block the push"; fi
+grep -q "agent-context-budget: AGENTS.md is" "$tmp/err" || fail "the budget gate did not name the file: $(cat "$tmp/err")"
+git -C "$repo" reset -q --hard HEAD~1
 echo 'export {}' >"$repo/dashboard/x.ts"
 commit dash
 rm -f "$tmp/yarn.log"
@@ -294,7 +327,7 @@ STUB
 chmod +x "$tmp/gofmt" "$tmp/gostub/go" "$tmp/goroot/bin/gofmt"
 fmt_gate() { PATH="$tmp/gostub:$PATH" gate "$@"; }
 printf 'module example.com/cli\n\ngo 1.27.3\n' >"$repo/lego/cli/go.mod"
-echo 'package x' >"$repo/lego/x.go"
+printf '// Licensed under the Apache License, Version 2.0.\n\npackage x\n' >"$repo/lego/x.go"
 commit "a formatted go file"
 rm -f "$tmp/go.log"
 fmt_gate HEAD~1 || fail "a file the pinned gofmt accepts was refused: $(cat "$tmp/err")"

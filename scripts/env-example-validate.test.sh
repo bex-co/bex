@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# env-example-validate.test.sh — the .env.example name-parity guard against
+# throwaway trees: a workflow secret with no example line fails, a NAME_FILE=
+# line covers NAME, and a local .env's extra name only warns (names, no values).
+# shellcheck disable=SC2016 # the workflow text is literal ${{ }} on purpose
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+tree() { # <example lines> <workflow body>
+  rm -rf "$tmp/r" && mkdir -p "$tmp/r/.github/workflows"
+  printf '%s\n' "$1" >"$tmp/r/.env.example"
+  printf '%s\n' "$2" >"$tmp/r/.github/workflows/w.yml"
+}
+run() { bash "$here/env-example-validate.sh" "$tmp/r" 2>"$tmp/err"; }
+
+tree 'BEX_TOKEN=' 'env: {A: "${{ secrets.BEX_TOKEN }}", B: "${{ secrets.GITHUB_TOKEN }}"}'
+run || fail "a listed secret and GITHUB_TOKEN must pass: $(cat "$tmp/err")"
+
+tree 'BEX_KEY_FILE=$HOME/.ssh/k' 'run: echo "${{ secrets.BEX_KEY }}"'
+run || fail "NAME_FILE= must cover NAME: $(cat "$tmp/err")"
+
+tree 'BEX_TOKEN=' 'run: echo "${{ secrets.BEX_TOKEN }} ${{ secrets.NEW_SECRET }}"'
+if run; then fail "an unlisted workflow secret must fail"; fi
+grep -q NEW_SECRET "$tmp/err" || fail "the missing name is not reported: $(cat "$tmp/err")"
+
+tree 'BEX_TOKEN=' 'run: true'
+printf 'BEX_TOKEN=s3cr3t-value\nexport LOCAL_ONLY=hunter2\n' >"$tmp/r/.env"
+run || fail "a local-only name must warn, not fail: $(cat "$tmp/err")"
+grep -q 'warning: .*LOCAL_ONLY\|LOCAL_ONLY' "$tmp/err" || fail "the local-only name is not reported: $(cat "$tmp/err")"
+if grep -qE 's3cr3t-value|hunter2' "$tmp/err"; then fail "a value leaked into the output"; fi
+
+# A secret that is itself named NAME_FILE is covered by its own line.
+tree 'BEX_CA_FILE=' 'run: echo "${{ secrets.BEX_CA_FILE }}"'
+run || fail "a NAME_FILE secret with a NAME_FILE= line must pass: $(cat "$tmp/err")"
+
+# --rev judges the commit: an uncommitted fix cannot rescue it, and an
+# uncommitted breakage cannot block it.
+tree 'BEX_TOKEN=' 'run: echo "${{ secrets.BEX_TOKEN }}"'
+git -C "$tmp/r" init -q && git -C "$tmp/r" add -A
+git -C "$tmp/r" -c user.name=t -c user.email=t@t commit -qm base
+printf 'run: echo "${{ secrets.UNCOMMITTED }}"\n' >>"$tmp/r/.github/workflows/w.yml"
+bash "$here/env-example-validate.sh" --rev HEAD "$tmp/r" 2>"$tmp/err" || fail "an uncommitted workflow edit blocked the commit: $(cat "$tmp/err")"
+printf 'run: echo "${{ secrets.COMMITTED }}"\n' >>"$tmp/r/.github/workflows/w.yml"
+git -C "$tmp/r" -c user.name=t -c user.email=t@t commit -qam broken
+printf 'COMMITTED=\n' >>"$tmp/r/.env.example"
+if bash "$here/env-example-validate.sh" --rev HEAD "$tmp/r" 2>"$tmp/err"; then fail "an uncommitted .env.example line rescued a broken commit"; fi
+grep -q COMMITTED "$tmp/err" || fail "the committed gap is not named: $(cat "$tmp/err")"
+
+echo "PASS: env-example-validate.sh"

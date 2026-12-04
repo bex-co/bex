@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ADR registry integrity (w6/m40). ADR numbers are bex's citation system: the
 # security-review lineage alone is a fourteen-document chain navigated by
-# number, and AGENTS.md / DO_NOT_DO.md / every milestone README point at
-# architectural decisions the same way.
+# number, and DO_NOT_DO.md / every milestone README point at architectural
+# decisions the same way.
 #
 # Three collisions had accumulated before this guard (ADR040, ADR049, ADR060),
 # and each was CREATED by a well-intentioned rename meant to fix an earlier
@@ -12,20 +12,21 @@
 #
 # Checks (all fail closed):
 #   1. no two docs/ADR*.md files claim the same number
-#   2. every docs/ADR*.md appears in the docs catalog (docs/AGENTS.md)
-#   3. no ADRnnn-<slug>.md reference anywhere resolves to a missing file
+#   2. no ADRnnn-<slug>.md reference anywhere resolves to a missing file
 #
-# ADR_DIR, ADR_INDEX, and SCAN_ROOT are overridable so the self-test
+# The directory listing is the registry: `ls docs/ADR*` finds every decision
+# and `grep -l <term> docs/ADR*.md` the governing one. A hand-kept catalog of
+# one-line summaries (docs/AGENTS.md until 2026-12-04) restated each ADR's own
+# title, went stale (seven wrong rows), and cost 38 KB of agent context; it is
+# no longer required.
+#
+# ADR_DIR and SCAN_ROOT are overridable so the self-test
 # (scripts/adr-registry-validate.test.sh) can run every check against throwaway
 # fixture trees instead of the real repository.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 ADR_DIR="${ADR_DIR:-docs}"
-# The catalog moved out of the root AGENTS.md into the cascading docs/AGENTS.md
-# when the agent docs were compacted; the root file now carries only key entry
-# points, so checking it would fail for every ADR outside that short list.
-ADR_INDEX="${ADR_INDEX:-docs/AGENTS.md}"
 SCAN_ROOT="${SCAN_ROOT:-.}"
 fail=0
 
@@ -62,23 +63,7 @@ for path in "${adrs[@]}"; do
   fi
 done
 
-# --- 2. every ADR is indexed ---------------------------------------------
-# An unindexed ADR is invisible: the docs catalog is what an agent reads to
-# discover decisions, so one absent from it effectively does not exist.
-if [ ! -f "$ADR_INDEX" ]; then
-  echo "FAIL: index file not found: $ADR_INDEX" >&2
-  exit 1
-fi
-for path in "${adrs[@]}"; do
-  base="${path##*/}"
-  if ! grep -qF "$base" "$ADR_INDEX"; then
-    echo "FAIL: $base is not referenced in $ADR_INDEX's docs index" >&2
-    echo "      Add a one-line entry describing what it decides." >&2
-    fail=1
-  fi
-done
-
-# --- 3. no dangling ADR reference ----------------------------------------
+# --- 2. no dangling ADR reference ----------------------------------------
 # A reference to a renamed or deleted ADR is exactly the rot a renumbering
 # leaves behind, so the guard that permits renumbering must also catch it.
 #

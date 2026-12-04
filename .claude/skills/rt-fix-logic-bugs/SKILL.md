@@ -2,8 +2,7 @@
 name: rt-fix-logic-bugs
 metadata:
   internal: "true"
-description: >-
-  Picks a tricky logic unit anywhere in the repository's production code — billing and pricing math, authz and scope decisions, preview-vs-execute agreement, state machines, UI/client logic, or operational scripts — models it explicitly with invariants, truth tables, and property tests, and fixes the real bugs the model surfaces with regression tests. Use when the user asks to run the rt-fix-logic-bugs routine, hunt for logic bugs, or property-test a subsystem.
+description: "Model a tricky logic unit (billing math, authz, preview-vs-execute, state machines) with invariants and property tests, and fix the bugs it surfaces. Use for the rt-fix-logic-bugs routine or a logic-bug hunt."
 ---
 
 # Routine: Logic Bugfixer
@@ -65,7 +64,7 @@ A failing property is one of:
 
 ## Phase 5 — Verify and report
 
-Run the targeted checks (ground rules); report per the standard format, listing invariants encoded, bugs fixed, and model errors learned. Tests, `ledger.md`, commit messages and PRs are public ([rule](../../../.pm/AGENTS.md#the-board-is-public)): when a case comes from production data, use synthetic ids and names, never another tenant's.
+Run the targeted checks (ground rules); report per the standard format, listing invariants encoded, bugs fixed, and model errors learned. Tests, `ledger.md`, commit messages and PRs are public ([rule](../../../AGENTS.md)): when a case comes from production data, use synthetic ids and names, never another tenant's.
 
 ## Final phase — Ship
 

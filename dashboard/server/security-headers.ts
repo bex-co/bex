@@ -130,7 +130,7 @@ export function buildSecurityHeaders(
   // Production names the origins the app reaches. A build that cannot name its
   // API origin keeps the wide https:/wss: list rather than refuse the API.
   // Outside production, connect-src also allows plain-http localhost:
-  // `yarn dev:local` (dashboard/AGENTS.md's fast frontend loop) points
+  // `yarn dev:local` (the fast frontend loop) points
   // VITE_API_URL straight at local-bex.mjs's wide-open-CORS stub on a different
   // port (:8099) rather than through apiDevProxy's same-origin tunnel — without
   // this the CSP silently blocks that fetch and every page hangs on "Select a
@@ -160,8 +160,7 @@ export function buildSecurityHeaders(
       // No <base> element is used, so an injected one cannot re-root the page's
       // relative URLs. `form-action` is deliberately absent: Chrome applies it to
       // the redirect chain after a form POST, and the consent and device
-      // decisions redirect to an OAuth client's own callback (dashboard/AGENTS.md,
-      // Content-Security-Policy).
+      // decisions redirect to an OAuth client's own callback.
       "base-uri 'self'",
     ].join("; "),
   };

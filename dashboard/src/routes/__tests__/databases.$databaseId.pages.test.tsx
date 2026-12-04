@@ -619,7 +619,7 @@ describe("a Postgres database's header (w3/m675, w3/133)", () => {
   });
 
   // The pending frame reserves the eyebrow, title+plan, actions and Service ID
-  // rows (AGENTS.md's skeleton rule, w3/133): jsdom has no layout, so compare
+  // rows (the skeleton rule, w3/133): jsdom has no layout, so compare
   // what sets the geometry on cold (no cache), paid and Free loads.
   it.each([
     ["cold load", "basic-1gb", true],

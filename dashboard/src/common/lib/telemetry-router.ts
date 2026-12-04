@@ -115,7 +115,7 @@ function reportSession(session: Session | null | undefined): void {
 /**
  * Report page views and the events only a navigation can see. This is the only
  * source of page views: the tag's automatic one is off and so is its
- * history-based detection (dashboard/AGENTS.md § Analytics). `onRendered` also
+ * history-based detection. `onRendered` also
  * fires for the hydrated document, which `onResolved` does not.
  */
 export function installRouterTelemetry(router: RenderedRouter): void {

@@ -16,7 +16,7 @@ import { readRepoText } from "@/test/go-source";
  * Every GraphQL document the dashboard sends is valid against the schema
  * bex-api serves.
  *
- * `definitions.ts` is partly hand-maintained (dashboard/AGENTS.md calls the
+ * `definitions.ts` is partly hand-maintained (the
  * hand-splice the common case), and nothing else compared an operation with the
  * server's schema, so a query for a field or an argument the server lacks failed
  * only in production (w1/116's `Cannot query field "undeployedChanges"`, from a

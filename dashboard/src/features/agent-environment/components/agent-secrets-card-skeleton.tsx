@@ -12,7 +12,7 @@ import { AgentHelpLineSkeleton } from "@/features/agent-environment/components/a
 /**
  * The Settings → Agent secrets card while its secrets load: the static header,
  * the empty-or-first secret row, the name/value row, the scope/Save row and
- * the help line, at the ready card's geometry (dashboard/AGENTS.md skeleton
+ * the help line, at the ready card's geometry (the skeleton
  * rule). Further secret rows are data-dependent and omitted, as is the
  * repository field the ready card shows only once the repo scope is picked.
  */

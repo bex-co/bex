@@ -3,7 +3,7 @@ import { Skeleton } from "@/common/components/ui/skeleton";
 
 /**
  * The build log view's frame, shared by the ready view and its skeleton so
- * the two cannot drift (dashboard/AGENTS.md skeleton rule): the build history
+ * the two cannot drift (the skeleton rule): the build history
  * beside the selected build's log at md and up, stacked above it below md,
  * each region at a fixed height.
  */

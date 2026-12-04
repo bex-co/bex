@@ -2,8 +2,7 @@
 name: rt-remove-dead-code
 metadata:
   internal: "true"
-description: >-
-  Deletes provably unreachable code using the repo's wired-in analyzers — whole-program deadcode for Go and knip for the dashboard — plus manual cross-language reachability checks before every deletion. Use when the user asks to run the rt-remove-dead-code routine or sweep for unreachable code.
+description: "Delete provably unreachable code found by deadcode (Go) and knip (dashboard), after cross-language reachability checks. Use for the rt-remove-dead-code routine or a dead-code sweep."
 ---
 
 # Routine: Dead-Code Removal
@@ -30,7 +29,7 @@ Parse `$ARGUMENTS`: `go` | `dashboard` | a path. Empty = both sides.
 Before deleting anything:
 
 - Public API surface, CRD types, generated code (`zz_generated*`, codegen outputs), and entry points → skip.
-- Helpers used only by the env-gated `t.Skip` tests (envtest/e2e/live guards — there are ~87 of them) are NOT dead; check the skipped tests before believing the tool.
+- Helpers used only by the env-gated `t.Skip` tests (envtest/e2e/live guards) are NOT dead; check the skipped tests before believing the tool.
 - Grep the symbol repo-wide, including cross-language edges the analyzers can't see: dashboard clients, `scripts/`, workflow YAML, docs examples.
 
 ## Phase 4 — Delete

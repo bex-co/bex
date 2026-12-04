@@ -78,7 +78,7 @@ import {
 
 /**
  * The org pages' pending frames (w7/m464), kept out of the pages' modules so
- * the route tree loads them up front (dashboard/AGENTS.md, w3/066). Each is
+ * the route tree loads them up front (w3/066). Each is
  * the ready page's own frame: the header with the name and role as bars, the
  * static navigation and card headers, and the ready rows' boxes. What depends
  * on the caller's role (create, invite, rename, the audit log) is read from

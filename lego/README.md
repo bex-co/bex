@@ -59,13 +59,13 @@ Build/test the CLI from its own module (its releases are the `bex-cli/v*` tag tr
 cd lego/cli && go build ./... && go test ./...
 ```
 
-> **Go version:** the platform modules are on the `go 1.26` line and `cli/` on `go 1.27` (`go.work` declares `go 1.27.4`); see [AGENTS.md](AGENTS.md#commands-run-from-operator). The shipped image compiles the platform modules per-module with `golang:1.26.11`, the exact release `operator/go.mod` and `backend/go.mod` declare, so CI tests on the Go production runs (w6/217) — the Docker build copies no `go.work`, so it is unaffected by the workspace file.
+> **Go version:** the platform modules are on the `go 1.26` line and `cli/` on `go 1.27` (`go.work` declares `go 1.27.4`). The shipped image compiles the platform modules per-module with `golang:1.26.11`, the exact release `operator/go.mod` and `backend/go.mod` declare (`TestTheModuleIsTestedOnTheGoTheImageBuildsItWith` fails when the two differ), so CI tests on the Go production runs (w6/217) — the Docker build copies no `go.work`, so it is unaffected by the workspace file.
 
-> **Codegen footgun:** the CRD types live in `types/`, not `operator/`. `make manifests generate` runs controller-gen against `../types/...`; the deepcopy lands in `types/v1alpha1/zz_generated.deepcopy.go` and the CRD YAML in `operator/config/crd/bases/`. Both are generated — never hand-edit. Details in [`operator/AGENTS.md`](operator/AGENTS.md).
+> **Codegen footgun:** the CRD types live in `types/`, not `operator/`. `make manifests generate` runs controller-gen against `../types/...`; the deepcopy lands in `types/v1alpha1/zz_generated.deepcopy.go` and the CRD YAML in `operator/config/crd/bases/`. Both are generated — never hand-edit.
 
 ## Where to read next
 
-- Per-module rules: [`operator/AGENTS.md`](operator/AGENTS.md) · [`backend/AGENTS.md`](backend/AGENTS.md) · [`backend/internal/api/AGENTS.md`](backend/internal/api/AGENTS.md).
+- Per-module rules are enforced by each module's `.golangci.yml` and guard tests (`internal/api`'s authz, audit and public-route sweeps); a failure's message names the rule.
 - The Render-compatible API design — one Core, three adapters: [`../docs/ADR006-bex-api.md`](../docs/ADR006-bex-api.md).
 - The intent-vs-mechanism boundary (planned control plane): [`../docs/ADR003-control-plane.md`](../docs/ADR003-control-plane.md).
 - The whole-system map: [`../docs/ADR002-architecture.md`](../docs/ADR002-architecture.md).

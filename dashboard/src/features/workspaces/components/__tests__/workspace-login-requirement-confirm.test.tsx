@@ -525,7 +525,7 @@ describe("WorkspaceLoginRequirementCard — the enable confirmation (w7/m471)", 
   });
 });
 
-// AGENTS.md "Shape parity is mandatory": the dialog keeps its geometry while
+// Shape parity: the dialog keeps its geometry while
 // the answer arrives. Every state draws inside the same fixed-height region,
 // and nothing outside it changes.
 describe("LoginRequirementImpactList — geometry (w7/m471)", () => {

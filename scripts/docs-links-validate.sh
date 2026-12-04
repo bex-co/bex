@@ -87,7 +87,15 @@ def in_scope(rel: str) -> bool:
 def markdown_files() -> list[str]:
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        # A directory holding its own .git (a file for a linked worktree, a
+        # directory for a nested clone) is another checkout, not this tree's
+        # documents: a teammate's untracked worktree made every run report its
+        # links as this tree's.
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if d not in SKIP_DIRS and not os.path.lexists(os.path.join(dirpath, d, ".git"))
+        )
         for name in sorted(filenames):
             if not name.endswith(".md"):
                 continue

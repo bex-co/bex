@@ -28,7 +28,7 @@ export interface ReviewChangesDialogProps {
   warning?: ReactNode;
   /**
    * The change deletes data: confirm waits for this `sudo …` phrase and is
-   * drawn as destructive, as every such confirmation is (dashboard AGENTS.md).
+   * drawn as destructive, as every such confirmation is.
    */
   phrase?: string;
   /** The change is being applied: confirm spins, nothing closes the dialog. */

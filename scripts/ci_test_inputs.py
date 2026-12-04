@@ -125,7 +125,6 @@ SUITES = {
         "docs/ADR079-security-review-round18.md": "named in env-file.sh's permission error",
     }, runs=True),
     ".github/workflows/scripts.yml": Suite(("scripts",), (), {
-        ".prettierignore": "read only by docs-links-validate.sh, which test_loopx_guard.py names in a fixture",
         "README.md": "a grep --exclude pattern and fixture file names, not the root README",
         "LICENSE": "a file name inside test_install_trivy.py's fake release archive",
         "dashboard/package.json": "written into the self-tests' throwaway repositories",

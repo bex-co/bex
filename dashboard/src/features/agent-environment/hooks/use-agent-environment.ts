@@ -9,7 +9,7 @@ import type { AgentEnvironmentView } from "@/features/agent-environment/lib/envi
 
 export interface UseAgentEnvironmentResult {
   environment: AgentEnvironmentView | null;
-  /** Loading with no data yet — the skeleton gate (dashboard/AGENTS.md). */
+  /** Loading with no data yet — the skeleton gate. */
   loading: boolean;
   error: Error | undefined;
   refetch: () => Promise<unknown>;

@@ -15,7 +15,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 
 /**
  * The Recovery panel's content while its first read is in flight, shaped like
- * what it resolves to (dashboard/AGENTS.md § Navigation pending states). A
+ * what it resolves to (a skeleton matches its ready state). A
  * database with backups gets the window's two bounds, the plan's retention
  * line (w7/m453), the Restore and Export actions, one backup row, the export
  * scope line when the panel names a database, and the export list's empty

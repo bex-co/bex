@@ -11,7 +11,7 @@ function request(headers: Record<string, string>) {
 // because the ingress does not preserve Host (the SSR server sees the pod's
 // address), but a header can only stand in for the host the Origin has to name:
 // it never makes a foreign Origin acceptable (w21/m410 t002, recorded as
-// accepted in dashboard/AGENTS.md).
+// accepted here).
 describe("isSameOrigin", () => {
   it("accepts an Origin that names the request's own host", () => {
     expect(isSameOrigin(request({ origin: "http://10.0.0.5:3000" }), url)).toBe(

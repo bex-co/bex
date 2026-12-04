@@ -682,7 +682,7 @@ describe("/billing/update-plan-confirm", () => {
   });
 });
 
-// AGENTS.md: a pending frame previews the ready page's geometry. The
+// A pending frame previews the ready page's geometry. The
 // confirmation's comparison is static plan facts, so its pending card is the
 // ready card with its words reserved.
 describe("the plan pages' pending frames", () => {

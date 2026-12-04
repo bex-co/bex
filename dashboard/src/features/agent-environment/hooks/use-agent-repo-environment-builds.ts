@@ -20,7 +20,7 @@ export type RepoEnvironmentBuildDetail =
 export interface UseAgentRepoEnvironmentBuildsResult {
   /** The repository's last 20 builds, newest first (ADR111 D8). */
   builds: RepoEnvironmentBuildView[];
-  /** Loading with no data yet — the skeleton gate (dashboard/AGENTS.md). */
+  /** Loading with no data yet — the skeleton gate. */
   loading: boolean;
   error: Error | undefined;
   retry: () => void;

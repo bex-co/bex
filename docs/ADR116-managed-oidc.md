@@ -198,7 +198,7 @@ Nothing travels as a build arg, an `ENV`, a `COPY` or a file in the build contex
 ## Consequences
 
 - ADR018's row "Managed OIDC for AI providers" names w2/m476–m480 as owners, and ADR030's open gap points at the same milestones. Both stay ✖ until delivery ships.
-- `BEX_OIDC_ISSUER_URL` is documented in `lego/backend/AGENTS.md`.
+- `BEX_OIDC_ISSUER_URL` is read in `lego/backend/cmd/api/config.go`.
 - `scripts/oidc-issuer-verify.sh` checks production: a token minted for a workspace verifies through that workspace's discovery with go-oidc, fails against another workspace's issuer, and discovery has Render's keys.
 - `scripts/oidc-aws-verify.sh` checks a running service (D9): its token file and variable, an `AssumeRoleWithWebIdentity` exchange at an STS trusting its workspace's issuer, a refusal for another audience, and the same across one refresh.
 - A native build with a trigger reads its tokens (D12); `TestNativeManagedOIDCPinnedBuildKit` checks the transport against the pinned BuildKit.

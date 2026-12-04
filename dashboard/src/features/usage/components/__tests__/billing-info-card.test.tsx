@@ -336,7 +336,7 @@ describe("BillingInfoCard for a member who views but does not manage billing", (
 });
 
 // The pending card keeps the ready card's header, its four labelled rows and
-// the action a workspace with no billing info sees (dashboard/AGENTS.md).
+// the action a workspace with no billing info sees.
 describe("BillingInfoCard skeleton", () => {
   it("matches the ready card's structure, rows and action", () => {
     billingInfo(UNSET);

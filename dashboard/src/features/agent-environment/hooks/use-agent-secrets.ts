@@ -26,7 +26,7 @@ export interface AgentSecretWrite {
 export interface UseAgentSecretsResult {
   /** The secrets with their scopes, sorted by the server; never values (ADR098 D4). */
   secrets: AgentSecretView[];
-  /** Loading with no data yet — the skeleton gate (dashboard/AGENTS.md). */
+  /** Loading with no data yet — the skeleton gate. */
   loading: boolean;
   error: Error | undefined;
   refetch: () => Promise<unknown>;

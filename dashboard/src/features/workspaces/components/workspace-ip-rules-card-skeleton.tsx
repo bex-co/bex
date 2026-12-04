@@ -48,7 +48,7 @@ export interface WorkspaceIPRulesCardSkeletonProps {
 
 /**
  * The Workspace Settings → Inbound IP Rules card while its rules load
- * (w9/m388), at the ready card's geometry (dashboard/AGENTS.md skeleton rule)
+ * (w9/m388), at the ready card's geometry (the skeleton rule)
  * for Render's seeded allow-all pair, the list every workspace starts with:
  *
  * - an Admin on Scale or higher gets the editor: the hint line, one row per

@@ -13,7 +13,7 @@ linters:
   settings:
     depguard:
       rules:
-        # The workspace import DAG is operator → types ← backend (lego/AGENTS.md):
+        # The workspace import DAG is operator → types ← backend:
         # the operator converges App intent into runtime objects and the backend
         # writes that intent, so they meet only in the types/ CRD contract. An
         # import of operator/ from here would let API business logic reach
@@ -25,7 +25,7 @@ linters:
             - "$all"
           deny:
             - pkg: github.com/bex-co/bex/lego/operator
-              desc: "backend must not import operator; cross through lego/types and the App CR instead — see lego/AGENTS.md"
+              desc: "backend must not import operator; cross through lego/types and the App CR instead (import DAG: operator → types ← backend)"
         # The sshgateway transports (agentcred, modelproxy, egressproxy,
         # sandboxfiles, sandboxsse, …) share the parent internal/sshgateway
         # kernel (session Pod resolution, exec revalidation) instead of
@@ -98,3 +98,15 @@ linters:
         # legitimate caller of the SDK function (nolint'd there).
         - pattern: ^mcp\.AddTool$
           msg: register MCP tools via internal/mcputil.AddTool so coded errors keep their code
+        # Only a binary's main package reads the environment (cmd/api/config.go
+        # is bex-api's inventory): a package that reads its own variable hides
+        # a knob from the Deployment manifests and from tests, which pass the
+        # value in. The test-dependency gates (testenv, rendertest) and tests
+        # are excluded below.
+        - pattern: ^os\.(Getenv|LookupEnv|Environ|ExpandEnv)$
+          msg: "only cmd/<binary> reads the environment (bex-api: cmd/api/config.go); take the value as a parameter or Config field"
+  exclusions:
+    rules:
+      - path: '(^|/)cmd/|(^|/)internal/(testenv|rendertest)/|_test\.go$'
+        linters: [forbidigo]
+        text: "only cmd/<binary> reads the environment"

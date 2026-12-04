@@ -280,7 +280,7 @@ describe("AgentSkillsCard (ADR099)", () => {
 });
 
 describe("AgentSkillsCardSkeleton geometry", () => {
-  // dashboard/AGENTS.md: the skeleton previews the ready card — a header, one
+  // The skeleton previews the ready card — a header, one
   // h-14 skill row (the empty state holds the same height), and the
   // New / Import actions row with its help line, separated by a top border.
   it("matches the ready card's regions and heights", () => {

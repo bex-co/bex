@@ -2,10 +2,7 @@
 name: land
 metadata:
   internal: "true"
-description: >-
-  Safely bring main up to date, commit intended pending changes, and push to origin/main — resolving any rebase conflicts autonomously and stopping only when a decision genuinely needs a human. Use when the user explicitly asks to land the current main branch or invokes the repository's land workflow (`/land` in Claude Code, `$land` in Codex). Not Claude Code's built-in /ship, which opens a pull request instead of pushing to main.
-
-
+description: "Commit pending work and push to origin/main, rebasing and resolving conflicts autonomously. Use when the user runs /land ($land in Codex) or asks to land main. Not Claude Code's built-in /ship, which opens a PR."
 allowed-tools: Bash(git status:*), Bash(git pull:*), Bash(git fetch:*), Bash(git diff:*), Bash(git log:*), Bash(git add:*), Bash(git commit:*), Bash(git push:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git rebase:*), Bash(git show:*), Bash(git checkout:*), Bash(git reset:*), Bash(bash scripts/ship-gates.sh:*), Bash(gh run view:*), Bash(gh run rerun:*), Read, Edit, Grep, Glob
 ---
 
@@ -108,7 +105,7 @@ bash scripts/ship-gates.sh origin/main
 
 They report main's CI status and gate this push's own code. The code gates run in a detached worktree at `HEAD`, so uncommitted or in-progress edits neither break nor rescue the commit being pushed (the first run in a checkout builds that worktree from scratch):
 
-- **Main is red: a warning, never a stop** (user decision 2026-10-21; see `AGENTS.md` Rules). When the newest completed run on `main` of `deploy (bex via Argo)` or of a test suite (`test (backend)`, `test (operator)`, `test (dashboard)`, `test (OpenSandbox controller patches)`, each run on every push touching its inputs) failed, the gate names it and still exits 0. Handle it this way, and never wait:
+- **Main is red: a warning, never a stop** (user decision 2026-10-21; see `AGENTS.md` Rules). When the newest completed run on `main` of `deploy (bex via Argo)` or of a test suite (`python3 scripts/ci_test_inputs.py --suites` lists them; each runs on every push touching its inputs) failed, the gate names it and still exits 0. Handle it this way, and never wait:
   1. **Fix CI first if you can.** Pause the work in hand, diagnose the red run (`gh run view <id> --log-failed`), and make the smallest correct fix. Commit it alone as `fix(ci): …` saying it fixes red main, run its gate as `bash scripts/ship-gates.sh --fixes-red-main origin/main` (the flag belongs to the gate script, not to `git push`), push it, then resume and land the paused work.
   2. **If it cannot be fixed now, land anyway.** That covers a fix that needs credentials, runner or host access, or a user decision; a red signal that is stale (already fixed, later runs cancelled); or an infra flake (rerun the failed jobs in the background, but do not wait for them). Say in the report what was red and what you tried.
   3. **Never wait for CI and never hold commits locally because main is red.**
@@ -120,7 +117,7 @@ They report main's CI status and gate this push's own code. The code gates run i
 - **A pushed commit looks like it carries a credential: a stop.** Every push runs `scripts/gitleaks.sh` (the pinned gitleaks CLI with `.gitleaks.toml`) over `origin/main..HEAD`, and the findings print redacted. Remove the value from your unpushed commits, as for push protection below, and rotate it if it is real. If its shape is never a credential (an id, a digest, a protocol nonce), allowlist that shape in `.gitleaks.toml` with the reason, scoped to the rule that fired; never a path or a whole rule. A scan that cannot run is also a stop, because the repository is public and an unscanned push cannot be taken back.
 - **A pushed commit's message carries a skip-CI marker: a stop.** `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]` anywhere in a message, even quoted in the body, makes GitHub run no workflow for the whole push, so the secret scan and the test suites never see it. Rewrite your unpushed commits without it (for example `git reset --soft origin/main` and commit again).
 - **A pushed backend migration numbers at or below `origin/main`'s highest: a stop.** `scripts/migration_order_guard.py` names each one. A rebase over a teammate's newer migration keeps yours at its old number, every fresh database still applies it, and a database already past that number (production) skips it for good (w4/701). Rename your unpushed migration's `.up.sql`/`.down.sql` pair above the highest on `origin/main`, update any test that reads it by name, and run the gates again. Never renumber a migration already on `origin/main`: repeat its DDL idempotently in a new, higher migration instead.
-- **A pushed line names a workspace that is not bex's own: a warning, never a stop.** `scripts/workspace_id_guard.py` lists each `tea-` id the push adds under `.pm/` or `docs/` that `scripts/lib/first_party_workspaces.txt` does not hold and its line does not mark `(disposable)`. The repository is public ([the rule](../../../.pm/AGENTS.md#the-board-is-public)), so before the push mark a disposable QA or drill workspace, add a new bex fixture to the list, or hash or drop another tenant's id in your unpushed commits. Then land.
+- **A pushed line names a workspace that is not bex's own: a warning, never a stop.** `scripts/workspace_id_guard.py` lists each `tea-` id the push adds under `.pm/` or `docs/` that `scripts/lib/first_party_workspaces.txt` does not hold and its line does not mark `(disposable)`. The repository is public ([the rule](../../../AGENTS.md)), so before the push mark a disposable QA or drill workspace, add a new bex fixture to the list, or hash or drop another tenant's id in your unpushed commits. Then land.
 
 ```bash
 git push origin main

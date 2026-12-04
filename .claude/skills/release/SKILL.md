@@ -2,7 +2,7 @@
 name: release
 metadata:
   internal: "true"
-description: Autonomously release a bex component (cli or mobile) — sync shipped main, choose the version, publish the tag, recover routine failures, and verify every distribution channel. Use when the user asks to release, publish, or bump the CLI or the mobile app. /land puts code on main; /release mints versions.
+description: "Release the bex CLI or mobile app: pick the version, tag, recover routine failures, verify every channel. Use when asked to release, publish or bump the CLI or mobile app."
 allowed-tools: Bash, Read, Glob, Grep
 ---
 
@@ -64,11 +64,11 @@ Routine sync, default version selection, normal CI waits, isolated worktrees, an
 
 ## Mobile
 
-`/release mobile` follows sections 1–3 and 5 with these differences; `mobile/AGENTS.md` (Release) is the reference.
+`/release mobile` follows sections 1–3 and 5 with these differences; `mobile/README.md` (Release) is the reference.
 
 - **Version lives in the binary.** The tag must equal `expo.version` in `mobile/app.json` and `version` in `mobile/package.json` on the tagged commit, or `mobile-release.yml` rejects it. Choose the version by the section 2 rules over `mobile/**` and `.github/workflows/mobile-release.yml`; if `origin/main` does not carry it yet, run `yarn bump` in `mobile/` and stop at the `/land` boundary. Never tag a commit whose version differs.
 - **Checks.** `test (mobile)` (`mobile-test.yml`) must be green on the selected SHA.
 - **Publish.** Push the annotated tag `bex-mobile/vX.Y.Z`, then watch `release (bex mobile)`. It waits for both EAS builds and both store submissions, which takes tens of minutes. A missing `EXPO_TOKEN` or App Store Connect key on `production-release` needs the owner.
-- **Never rebuild a submitted version.** Each store accepts a build number once, and EAS increments it remotely on every attempt. If one platform failed, rebuild only that platform (`eas build --platform <ios|android> --profile production --auto-submit --non-interactive` from the tagged source, with the locked `tools/eas` install that `mobile/AGENTS.md` describes, never `npx eas-cli@…`) instead of re-running the whole job.
+- **Never rebuild a submitted version.** Each store accepts a build number once, and EAS increments it remotely on every attempt. If one platform failed, rebuild only that platform (`eas build --platform <ios|android> --profile production --auto-submit --non-interactive` from the tagged source, with the locked `tools/eas` install that `mobile/README.md` (Release) describes, never `npx eas-cli@…`) instead of re-running the whole job.
 - **Verify channels.** iOS: `asc builds list --app 6809027049` shows the new version and build number as `VALID`. Android: the EAS submission for the build reports success (`eas build:view <id>`). Then confirm the GitHub release exists for the tag.
 - **Scope.** This reaches TestFlight and the Play `internal` track only. Submitting for App Store review or promoting to a public Play track is a separate explicit request.

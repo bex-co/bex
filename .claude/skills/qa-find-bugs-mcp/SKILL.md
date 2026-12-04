@@ -2,8 +2,7 @@
 name: qa-find-bugs-mcp
 metadata:
   internal: "true"
-description: >-
-  Hunt live hosting bugs through bex's MCP server (https://api.bex.co/mcp and /mcp/cloud-agents) as a real MCP client against the pinned Render MCP contract, compare every answer with REST and GraphQL controls, trace failures into the MCP adapter or the shared service, and file researched, non-duplicate fixes through /pm. Use when asked to QA the MCP server, test the agent endpoint, or find hosting bugs from MCP journeys. Ships the filing only when explicitly authorized.
+description: "Hunt live bugs through bex's MCP server (/mcp, /mcp/cloud-agents) against Render's MCP contract, cross-checking REST and GraphQL, and file fixes through /pm. Use when asked to QA the MCP server. Ships only when authorized."
 ---
 
 # Live MCP QA → contract diagnosis → researched PM filing
@@ -102,7 +101,7 @@ Research each finding as `../qa-find-bugs-cli/SKILL.md` § 4 does, and write one
 - Expected / actual: the pinned upstream contract or Render's documented behavior, with the source you read;
 - Fix: the target answer on MCP and on every REST/GraphQL/UI surface that shares the service.
 
-The evidence rules of that § 4 apply, including that the board is public ([rule](../../../.pm/AGENTS.md#the-board-is-public)): a list or search answer can carry other tenants' ids and names, which are hashed or left out of the record.
+The evidence rules of that § 4 apply, including that the board is public ([rule](../../../AGENTS.md)): a list or search answer can carry other tenants' ids and names, which are hashed or left out of the record.
 
 Dedupe, filing and shipping follow `../qa-find-bugs-cli/SKILL.md` § 5: search `.pm/` open and done, `.pm/DO_NOT_DO.md`, ADR018 (`docs/ADR018/`) and `git log -S`; file only through `/pm` into the target workstream (default `w6`); a deploy-lag result is reported, not filed. **Commit or push only with an explicit `/land`/`$land`**, or when a `/loopx` routine runs this skill, which is that authorization; ship only this hunt's filing.
 

@@ -99,7 +99,7 @@ describe("WorkspacePrivacyCard (w7/m464)", () => {
   });
 });
 
-// AGENTS.md "Shape parity is mandatory": the preview is the ready card's own
+// Shape parity: the preview is the ready card's own
 // header, both options at their own box, and the Save button's box.
 describe("WorkspacePrivacyCardSkeleton matches the card (w7/m464)", () => {
   it("has the same card, header, options and action slot", () => {

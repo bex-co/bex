@@ -359,7 +359,7 @@ describe("WorkspaceLoginGate — two-factor (w22/m402)", () => {
   });
 });
 
-// AGENTS.md "Shape parity is mandatory": the preview has the page's own frame,
+// Shape parity: the preview has the page's own frame,
 // card, heading row, explanation and action regions, at the same responsive
 // classes, so the swap shifts nothing at desktop or narrow-mobile widths.
 describe("WorkspaceTwoFactorBlockedSkeleton matches the blocked page (w22/m402)", () => {
@@ -592,7 +592,7 @@ describe("WorkspaceLoginGate — Google login (w7/m465)", () => {
   });
 });
 
-// AGENTS.md "Shape parity is mandatory", for the Google login page: the same
+// Shape parity, for the Google login page: the same
 // frame, card, heading row, explanation and regions as the ready page, at the
 // same responsive classes (the picker is full width on narrow screens and
 // 18rem from sm; every other compared class holds at every width).

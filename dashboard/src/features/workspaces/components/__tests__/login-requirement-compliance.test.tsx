@@ -434,7 +434,7 @@ describe("the 2FA confirmation's reminder line (w1/m647)", () => {
   });
 });
 
-// AGENTS.md: a preview holds the ready state's geometry. The pending notice is
+// A preview holds the ready state's geometry. The pending notice is
 // the ready one's box, the same words laid out without ink, and the same
 // button; the card skeleton draws it under an enforced requirement.
 describe("the notice's pending shape (w1/m647)", () => {

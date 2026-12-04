@@ -977,7 +977,7 @@ describe("SessionDetailHeader model cost (ADR091 D6)", () => {
   });
 
   // The ready header keeps the skeleton's slot when the cost can't be read,
-  // so the meta row never shifts (dashboard AGENTS.md skeleton rule).
+  // so the meta row never shifts (the skeleton rule).
   it("keeps the slot's width when the cost is unavailable", () => {
     modelCost.loading = true;
     const { unmount } = render(<SessionDetailHeader session={view()} />);

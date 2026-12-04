@@ -446,7 +446,7 @@ describe("WorkspaceLoginRequirementCard — Google login, everyone else (w7/m465
   });
 });
 
-// AGENTS.md "Shape parity is mandatory": the preview is the ready card's own
+// Shape parity: the preview is the ready card's own
 // anatomy with only the role-dependent control held as a placeholder. Every
 // class compared here is the same at every width, and the row wraps the same
 // way in both, so desktop and narrow-mobile widths match.

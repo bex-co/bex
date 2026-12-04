@@ -196,7 +196,7 @@ describe("WorkspaceLoginRequirementCard in an org that requires it (w7/m466)", (
   });
 });
 
-// AGENTS.md "Shape parity is mandatory": a workspace already known to be in
+// Shape parity: a workspace already known to be in
 // an enforcing org settles to the card with the org's note, so the preview
 // reserves the note's box (the Owner's link included) without its text.
 describe("WorkspaceLoginRequirementCardSkeleton in an org that requires it (w7/m466)", () => {

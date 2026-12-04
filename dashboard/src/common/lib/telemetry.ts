@@ -1,6 +1,6 @@
 /**
  * No-op-safe event sink (w2/m66): forwards to GA4's `gtag` when the document
- * loaded it (VITE_GA_MEASUREMENT_ID, dashboard/AGENTS.md § Analytics), else
+ * loaded it (VITE_GA_MEASUREMENT_ID), else
  * does nothing.
  *
  * The privacy rule every caller keeps: GA receives only bounded, PII-free

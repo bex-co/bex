@@ -250,7 +250,7 @@ describe("an org page the org's login setting refuses (w7/m466)", () => {
   });
 });
 
-// AGENTS.md "Shape parity is mandatory": a navigation to an org page the org
+// Shape parity: a navigation to an org page the org
 // is already known to refuse previews the blocked card the page will show.
 describe("the org pages' pending frame for a refused person (w7/m466)", () => {
   it("draws the same blocked card the page settles to", async () => {

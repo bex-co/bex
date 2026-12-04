@@ -95,6 +95,17 @@ bash "$guard" "$md_base" 2>"$tmp/err" || fail "a markdown file split later in th
 git rm -q -r docs/ledger && commit drop-md
 passes
 
+# A sibling worktree inside the tree, swept up by `git add -A`, lands as a
+# gitlink; both forms refuse it.
+gl_base=$(git rev-parse HEAD)
+git init -q nested-wt && git -C nested-wt -c user.name=t -c user.email=t@t commit -q --allow-empty -m n
+git add nested-wt 2>/dev/null && commit gitlink
+[ "$(git ls-files -s nested-wt | cut -c1-6)" = 160000 ] || fail "the fixture did not stage a gitlink"
+rejects "nested-wt (gitlink: a nested checkout"
+rejects "nested-wt (gitlink: a nested checkout" "$gl_base"
+git rm -q --cached nested-wt && rm -rf nested-wt && commit drop-gitlink
+passes
+
 head -c 1048576 /dev/zero >lego-binary
 git add . && commit big
 rejects "lego-binary (1048576 bytes >= 1 MiB)"

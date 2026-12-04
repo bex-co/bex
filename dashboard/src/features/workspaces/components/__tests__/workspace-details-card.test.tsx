@@ -264,7 +264,7 @@ describe("WorkspaceDetailsCard — an organization's secondary (w7/m464)", () =>
     ).not.toBeInTheDocument();
   });
 
-  // AGENTS.md "Shape parity is mandatory": the pending card reserves the
+  // Shape parity: the pending card reserves the
   // note's own paragraph, with the same copy, so the swap shifts nothing.
   it.each([
     ["in the primary", ["tea-primary", "tea-secondary"]],

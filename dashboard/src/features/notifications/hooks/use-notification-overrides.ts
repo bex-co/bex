@@ -13,7 +13,7 @@ export interface NotificationOverride {
 
 export interface UseNotificationOverridesResult {
   overrides: NotificationOverride[];
-  /** Loading with no data yet — the skeleton gate (dashboard/AGENTS.md). */
+  /** Loading with no data yet — the skeleton gate. */
   loading: boolean;
   error: Error | undefined;
 }

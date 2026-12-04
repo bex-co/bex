@@ -344,7 +344,7 @@ describe("WorkspaceIPRulesCard loading (w9/m388)", () => {
   );
 });
 
-// dashboard/AGENTS.md: the skeleton previews the ready card class for class,
+// The skeleton previews the ready card class for class,
 // for Render's seeded allow-all pair, in each variant the card can render.
 describe("WorkspaceIPRulesCardSkeleton geometry", () => {
   function pair(plan: string, canManage: boolean) {

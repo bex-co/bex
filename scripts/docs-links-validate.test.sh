@@ -173,6 +173,21 @@ mkdir -p "$unlisted/vendor/other"
 printf '[x](nowhere.md)\n' >"$unlisted/vendor/other/README.md"
 assert "a tree .prettierignore does not name is checked" 1 "$unlisted" "vendor/other/README.md:1 -> nowhere.md"
 
+# Another checkout inside the tree (a linked worktree's .git file, a nested
+# clone's .git directory) holds its own documents, not this tree's.
+nested="$tmp/nested"
+fixture "$nested"
+# README.md is in scope at any depth, so each fixture would be checked if the
+# checkout boundary were not honored.
+mkdir -p "$nested/.peer-wt" "$nested/clone/.git"
+printf 'gitdir: /elsewhere/.git/worktrees/peer\n' >"$nested/.peer-wt/.git"
+printf '[x](nowhere.md)\n' >"$nested/.peer-wt/README.md"
+printf '[x](nowhere.md)\n' >"$nested/clone/README.md"
+assert "a nested worktree or clone is not checked" 0 "$nested"
+mkdir -p "$nested/plain"
+printf '[x](nowhere.md)\n' >"$nested/plain/README.md"
+assert "a plain directory beside them still is" 1 "$nested" "plain/README.md:1 -> nowhere.md"
+
 # --- parsing: what is a fence, a span, a target -------------------------------
 # A backtick fence's info string holds no backtick, so this line is inline code
 # and not the start of a fence that would hide the rest of the file.

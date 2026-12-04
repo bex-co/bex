@@ -234,7 +234,7 @@ describe("AgentSkillHistory", () => {
 });
 
 describe("AgentSkillHistorySkeleton geometry", () => {
-  // dashboard/AGENTS.md: the skeleton shares the ready tab's frame, so the list
+  // The skeleton shares the ready tab's frame, so the list
   // and the version panel keep the same fixed heights at md and at 375 px.
   it("uses the ready frame's regions and heights", () => {
     const { container: skeleton } = render(<AgentSkillHistorySkeleton />);

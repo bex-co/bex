@@ -281,7 +281,7 @@ const longest = (...texts: string[]) =>
 
 /**
  * The Settings → Agents card while its environment loads, at the ready card's
- * geometry at every width (dashboard/AGENTS.md skeleton rule). Static copy —
+ * geometry at every width (the skeleton rule). Static copy —
  * titles, descriptions, tier options, labels, help, the pricing statement and
  * button labels — renders as real text through the same pieces the ready card
  * uses, so it wraps identically. Only data-dependent values are skeletons, and

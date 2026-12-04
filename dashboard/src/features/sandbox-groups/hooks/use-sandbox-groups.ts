@@ -36,7 +36,7 @@ export function useSandboxGroups() {
   return {
     groups,
     // Gate initial loading on having no data yet so background refetches never
-    // unmount open dialogs or lose form drafts (dashboard/AGENTS.md).
+    // unmount open dialogs or lose form drafts.
     loading: (loading && data === undefined) || currentWorkspaceId == null,
     error,
     refetch,

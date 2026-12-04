@@ -2,8 +2,7 @@
 name: qa-find-bugs
 metadata:
   internal: "true"
-description: >-
-  Drive the live product at https://dashboard.bex.co as a signed-in QA user (QA_EMAIL / QA_PASSWORD from .env or muse.env), hunt real bugs across the hosting features, research each fix down to file:line, file the non-duplicate findings to the w6 board through /pm, and /land the scheduled milestone. Use when the user asks to QA the dashboard, try the product and find bugs, or run a live hosting bug hunt.
+description: "Hunt live bugs on https://dashboard.bex.co as the QA user, research each fix to file:line, file them to w6 through /pm and /land the filing. Use when asked to QA the dashboard or run a live bug hunt."
 ---
 
 # Task: live QA hunt of bex hosting → researched fixes → `/pm` filing → `/land`
@@ -21,11 +20,11 @@ Parse `$ARGUMENTS`:
 1. `git rev-parse --abbrev-ref HEAD` must be `main`; if not, STOP and ask (Phase 7 ships).
 2. `git status --porcelain` — record what was already dirty. Phase 7 must **not** sweep it in.
 3. Confirm the Playwright MCP browser tools are available. Screenshots go to `.playwright-mcp/` (configured `--output-dir`) — always pass **bare filenames**, named `qa-<surface>-<n>.png`.
-4. **Never read `.env` or `muse.env` yourself.** `Read(.env)` is denied by project policy, and the QA password must never reach the transcript, a scratch file, a screenshot, a `.pm` note, or a commit.
+4. **Never read `.env` or `muse.env` yourself** (nothing blocks it: this rule is the guard), and the QA password must never reach the transcript, a scratch file, a screenshot, a `.pm` note, or a commit.
 
 ## Phase 1 — Sign in without ever seeing the password
 
-`scripts/qa-login.sh` does the whole login. It reads `QA_EMAIL`/`QA_PASSWORD` from the environment, then `.env`, then `muse.env` (first non-empty pair wins) inside its own process, completes the Kratos password flow, and hands back only cookies — the password never reaches your context, a file, or a tool call. **Never** read `.env` or `muse.env` yourself (`Read(.env)` is denied by project policy), and never type a password into `browser_type`.
+`scripts/qa-login.sh` does the whole login. It reads `QA_EMAIL`/`QA_PASSWORD` from the environment, then `.env`, then `muse.env` (first non-empty pair wins) inside its own process, completes the Kratos password flow, and hands back only cookies — the password never reaches your context, a file, or a tool call. **Never** read `.env` or `muse.env` yourself, and never type a password into `browser_type`.
 
 1. Get a session, preferring the one-shot loopback form:
 
@@ -122,7 +121,7 @@ For every surviving bug, find the root cause in this repo and cite `file:line`. 
 - UI: `dashboard/src/routes/<route>.tsx`, `dashboard/src/features/<area>/` (`services`, `deploys`, `env-groups`, `databases`, `keyvalue`, `logs`, `metrics`, `projects`, `blueprints`, `usage`)
 - API: `lego/backend/internal/<area>/` — REST + GraphQL + MCP live together, so a fix in one is a fix in three ([docs/ADR006-bex-api.md](../../../docs/ADR006-bex-api.md))
 - Runtime/reconcile: `lego/operator/` (Deployment/Service/Ingress, build pipeline, activator)
-- Read the governing ADR before proposing anything — catalog in [docs/AGENTS.md](../../../docs/AGENTS.md); most relevant here are ADR004 (deploys), ADR005 (custom domains), ADR009 (Postgres), ADR021 (Key Value), ADR029 (static sites), ADR049 (`render.yaml` parity), ADR018 (parity ledger; its rows live in `docs/ADR018/`).
+- Read the governing ADR before proposing anything — find it with `grep -l '<term>' docs/ADR*.md`; most relevant here are ADR004 (deploys), ADR005 (custom domains), ADR009 (Postgres), ADR021 (Key Value), ADR029 (static sites), ADR049 (`render.yaml` parity), ADR018 (parity ledger; its rows live in `docs/ADR018/`).
 - Compare against render.com's behavior for the same surface; record deliberate divergence as divergence, not as a bug.
 
 ### Before you call a root cause found
@@ -162,7 +161,7 @@ Write one record per bug:
 
 **Evidence has to survive the handoff.** `ls` every path before you cite it, and match each artifact to the claim it supports — an artifact from a different finding in the same hunt is not support. Screenshots under `.playwright-mcp/` are gitignored: they are yours for this session, not something a board item can rest on. For anything about an API or a contract the durable artifact is the probe itself — the exact request you sent and the complete response you got back, pasted into the record where the next person can re-run it.
 
-**The board is public** ([rule](../../../.pm/AGENTS.md#the-board-is-public)). A record names only bex's own fixture workspaces and services: the QA workspace, and the `qa-<date>-…` fixtures this run creates. Mark a workspace this run creates `(disposable)` on the line that names it. Another tenant's ids, service or app names, emails or metering that a probe shows you are hashed with `scripts/lib/public_log.py` or left out of the record.
+**The board is public** ([rule](../../../AGENTS.md)). A record names only bex's own fixture workspaces and services: the QA workspace, and the `qa-<date>-…` fixtures this run creates. Mark a workspace this run creates `(disposable)` on the line that names it. Another tenant's ids, service or app names, emails or metering that a probe shows you are hashed with `scripts/lib/public_log.py` or left out of the record.
 
 ## Phase 5 — Dedupe before filing anything
 

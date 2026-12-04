@@ -7,7 +7,7 @@ import { useCachedFreeSpinDown } from "@/features/services/hooks/use-cached-serv
 /**
  * The Events feed's pending state: the feed's skeleton, under the spin-down
  * notice the ready page opens on when the cached service is a Free web
- * service (w4/m727; the skeleton-matches-content rule, dashboard/AGENTS.md).
+ * service (w4/m727; the skeleton-matches-content rule).
  *
  * A skeleton-only module, like `DeployHistorySkeleton`: the routes keep their
  * `pendingComponent` in the route tree loaded up front (w3/066).

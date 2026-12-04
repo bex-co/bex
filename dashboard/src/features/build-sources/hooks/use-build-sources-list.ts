@@ -125,7 +125,7 @@ export function useBuildSourcesList({
 
   const pendingMore = more && lastCursor !== null && settled !== lastCursor;
   // Gate initial loading on having no data yet so background refetches never
-  // unmount open dialogs or lose drafts (`dashboard/AGENTS.md`).
+  // unmount open dialogs or lose drafts.
   const initialLoading =
     enabled && (!resolved || (loading && data === undefined) || pendingMore);
 

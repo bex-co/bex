@@ -210,7 +210,7 @@ describe("AutomationsPage", () => {
   });
 });
 
-describe("AutomationsListSkeleton matches the ready page (dashboard/AGENTS.md)", () => {
+describe("AutomationsListSkeleton matches the ready page", () => {
   it("carries the same heading, description, tabs, create button and row shell", () => {
     list.useAgentAutomations.mockReturnValue(
       listResult({ automations: [automation()] }),
