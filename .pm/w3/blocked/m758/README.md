@@ -1,6 +1,6 @@
 # w3 · m758 — An instance keeps at most 6,000 application log lines in any rolling 60-second window, as Render's Logging page states, and a live tail still shows the lines history keeps
 
-**Worker:** worker3 **Goal:** a flood that follows a quiet spell keeps 6,000 lines in its first minute, where bex's token bucket keeps up to 12,000, on every surface that reads application logs; and the log shipper and bex-api's live tail still keep the same lines as each other, for a tail opened at any point of a flood. **Status:** todo (t001 to t004, t007 and t008 done; t005, t006 and t009 open)
+**Worker:** worker3 **Goal:** a flood that follows a quiet spell keeps 6,000 lines in its first minute, where bex's token bucket keeps up to 12,000, on every surface that reads application logs; and the log shipper and bex-api's live tail still keep the same lines as each other, for a tail opened at any point of a flood. **Status:** blocked (pin must carry `b2fce2f96d`: nothing is needed from the user. Once production runs it (bex-api rolls with the pin; the log-shipper DaemonSet follows `main` and rolls sooner), a worker runs t005 in `bex-canary` as the QA user: a fresh free native Python fixture (disposable) that stays quiet for two minutes after its deploy and then prints about 190 numbered lines a second for at least 8 minutes. History keeps at most 6,000 lines in the flood's first 60 seconds and in every 60-second window of it, and a 40-second `bex logs --tail` opened at least 400 s into the flood shows lines of which at most 2% are missing from history, which holds at most 2% the tail lacks. The same window read through REST, GraphQL, MCP and the CLI returns the same lines (t006's step 1). The worker records the numbers in ADR010 and ADR018 and the flood's pod and window in the README, and deletes the fixture (404). Then t009. t001–t004, t007 and t008 are done, shipped in `75e369bbd0`, `a433961082` and `b2fce2f96d`)
 
 ## Tasks (in order)
 
@@ -31,7 +31,7 @@ Total: **9 tasks, about 6h35m**.
 
 - **Render:** "Render processes a maximum of 6,000 application-generated log lines in any rolling 60-second window for each running instance of a service." ([Logging](https://render.com/docs/logging) § Rate limit, read again 2026-12-03; the docs-pages row's hash is `c0e4288b64fb`). The excess is dropped and appears in neither the log explorer nor log streams.
 - **bex:** still the token bucket. `appLineRate = 100` and `appLineBurst = 6000` (`lego/backend/internal/logs/linecap.go:30-31`), and `stage.limit { rate = 100, burst = 6000, …, refill_by_entry_timestamp = true }` (`deploy/gitops/base/log-shipper.yaml:388-395`). `TestLineCapKeepsOneBurstThenRendersRateAndNothingOfANeighbor` asserts about 12,000 lines in a flood's first minute. The last commits on `linecap.go` and the carried patch are w8/m525's (`6ad7ebee0b`, `1c3ee254f3`); nothing shipped since the note was filed touches them (`w3/m747`, `w3/m748`, `w3/m749`, `w3/177`, `w3/178`).
-- **Not the sign-off route.** The note's second option keeps the bucket and asks the user to sign the difference off in ADR018. Render's behavior is reachable without that decision, so the window is the work ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first)). The user can still choose the bucket by signing the difference off in ADR018; nothing here waits for it.
+- **Not the sign-off route.** The note's second option keeps the bucket and asks the user to sign the difference off in ADR018. Render's behavior is reachable without that decision, so the window is the work ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)). The user can still choose the bucket by signing the difference off in ADR018; nothing here waits for it.
 - **Why a milestone.** The change lands in the same two places w8/m525 changed: the carried Alloy patch and `lineCap`, with an image build, a digest pin, the shipper harness and a production check behind a pin gate. That milestone took 9 tasks and two ships. This one also has a design question the note did not see, below.
 
 ## The rule: what a model of the candidates shows
@@ -93,12 +93,12 @@ Not modelled, for t001:
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w3/179](../done/179.md), filed by w3/m746 t006 on 2026-12-03 from Render's rewritten Logging page, and promoted the same day by `/loopx w3`.
-- **Goal linkage:** Render parity of logging ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR010 § Per-instance line cap](../../../docs/ADR010-observability.md#per-instance-line-cap), [ADR018 § Logs](../../../docs/ADR018/logs.md)). It amends w3/m506's cap and keeps w8/m525's result.
+- **Source:** inbox note [w3/179](../../done/179.md), filed by w3/m746 t006 on 2026-12-03 from Render's rewritten Logging page, and promoted the same day by `/loopx w3`.
+- **Goal linkage:** Render parity of logging ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR010 § Per-instance line cap](../../../../docs/ADR010-observability.md#per-instance-line-cap), [ADR018 § Logs](../../../../docs/ADR018/logs.md)). It amends w3/m506's cap and keeps w8/m525's result.
 - **Expected outcome:** an instance that starts flooding keeps 6,000 lines in its first minute, as Render documents, and an owner watching it live sees only lines that are still there when they scroll back.
 - **Why now:** Render's Logging page now states its window (w3/m746's re-read, 2026-12-03), which removes ADR010's reason for the bucket ("Render does not document its window"). ADR018's application-logs row and the docs-pages `logging` row now record a difference with no sign-off, which the parity rule does not let stand.
 - **Render parity included:** the cap decides what every application-log surface returns (REST `GET /v1/logs` and `/v1/logs/subscribe`, GraphQL `logs`, MCP `list_logs`, the CLI's `bex logs`, the dashboard's explorer and live viewer, the project views). t006 walks them.
-- **Test floods on production:** each flood counts against the drop counters and `AppLogLinesRateLimited`. t005 records its pod and window in this README, as [w8/342](../../w8/done/342.md) did for w8/341's replay.
+- **Test floods on production:** each flood counts against the drop counters and `AppLogLinesRateLimited`. t005 records its pod and window in this README, as [w8/342](../../../w8/done/342.md) did for w8/341's replay.
 
 ## Shipped (2026-12-03, `/loopx w3`)
 
@@ -113,3 +113,8 @@ Not modelled, for t001:
 - **DoD 5 as it stands:** request, Postgres, Key Value, build and platform lines are uncapped; `sandbox_logs` keeps upstream's limiter; the drop counters and `AppLogLinesRateLimited` keep their names and expressions. The alert's annotations and the Grafana panel's description now say "rolling 60 seconds".
 - **Open:** t005 (the production flood), [t006](t006.md)'s step 1 (one flood window read through each history surface, which is t005's flood), and t009.
 
+## Parked (2026-12-03, `/loopx w3`)
+
+- **Gate:** production's pin must carry `b2fce2f96d`, the switch. It clears by itself.
+- **What rolls when:** the log-shipper Application follows `main`, so the DaemonSet takes the new image and `entry_window` when Argo CD syncs that commit. bex-api's tail takes the window with the next production pin. In between, a flooding instance's tail keeps the token bucket's lines and its history the window's.
+- **Next:** t005 as its file says, with one flood serving [t006](t006.md)'s step 1 too, then t009. Confirm first that the DaemonSet runs `bex-alloy@sha256:eaaa321baf4d` (`alloy_build_info{version="v1.11.3-bex-cri-first-ts-limit-entry-window-discovery-250ms"}`).
