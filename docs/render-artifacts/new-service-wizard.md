@@ -116,7 +116,8 @@ One component serves web services, private services, background workers, cron jo
 - A change debounces 800 ms. A paste runs at once. An emptied field resets to idle at once.
 - Changing the credential runs the check again at once.
 - The Update Image dialog checks the service's current image as soon as it opens.
-- The client parses the path first (`docker.io/library/` is added to a bare name, `docker.io/` to `owner/name`). A path it cannot parse shows "Please supply the full name of the image." and sends no query.
+- Each change and paste rewrites the field's value first: a leading `http://`, `https://` or `docker pull` is dropped, and a `hub.docker.com` page URL left after that becomes its path (`hub.docker.com/_/nginx` → `library/nginx`, read 2026-12-04 from the `RegistryIcon-*.js` chunk).
+- The client parses the path first (`docker.io/library/` is added to a bare name, `docker.io/` to `owner/name`). A path it cannot parse shows "Please supply the full name of the image." and sends no query. A path ending in `/` or `:` is one it cannot parse.
 - A change typed while a check is in flight is dropped (the debounced handler returns while `loading`).
 
 **States.** The field's end icon shows a spinner while the check runs (`loading`), then a check mark (`success`) or a caution icon (`error`). Nothing shows in `idle`.
@@ -138,7 +139,7 @@ In the Update Image dialog, "linux/amd64." links to `/docs/deploying-an-image#li
 **What each call site shows.**
 
 - **Create form.** It shows only failures, in the field's error line, and keeps the helper line otherwise. A deployable image gets the check mark and no sentence. **Connect** stays disabled until `deployable` is true.
-- **Update Image dialog.** It shows the success sentence or the failure under the fields, in a success or error notice. This is the `message` it hands to `onUpdate`. A failing URL that looks like a GitHub or GitLab repository reads "Invalid image URL – did you mean to deploy a Git repository instead?" instead. **Save Changes** is disabled while the URL is empty or unchanged with its credential, while the check runs, and after a failure.
+- **Update Image dialog.** It shows the success sentence or the failure under the fields, in a success or error notice. This is the `message` it hands to `onUpdate`. A failing URL that looks like a GitHub or GitLab repository reads "Invalid image URL – did you mean to deploy a Git repository instead?" instead. "Failing" covers both a path it cannot parse and a check that failed, and the test is `/^(git@)?git(hub|lab).com(\/|:)/i` on the parsed path, so a value with no `/`, or one ending in `/` or `:`, never matches (it became a `docker.io/` path). A save the server refuses keeps its own error notice. **Save Changes** is disabled while the URL is empty or unchanged with its credential, while the check runs, and after a failure.
 
 **The credential select.**
 
@@ -167,5 +168,7 @@ In the Update Image dialog, "linux/amd64." links to `/docs/deploying-an-image#li
 | An index with no entry for the hosting platform, or a config for another OS or architecture | `unsupported_platform` | `unsupported_platform` |
 | Compressed layers over 10 × 10⁹ bytes | `image_too_large` | `image_too_large` |
 | A 429 or 5xx, a timeout (10 s), a refused or reset connection, a TLS failure, a manifest or config over its cap | no code | no code |
+
+**What bex's field says before a check (w1/173).** The field is labelled "Image URL" in both forms, and Settings' Update Source puts "The image URL for your external image." under the label. A value outside the reference grammar reads Render's "Please supply the full name of the image." and is not checked. A reference over 512 bytes or naming localhost or a private IP literal is not checked either: it reads "The provided image URL is invalid.", the sentence the check answers for it (`invalid_input_url`, the first row above), where bex's three w4/406 messages were. In Update Source, a value that is refused or fails its check and looks like a GitHub or GitLab repository reads the Git-repository hint under Render's rule above. bex does not yet rewrite a pasted `https://`, `docker pull` or `hub.docker.com` value, so `https://github.com/acme/app` reads the full-name sentence there.
 
 A credential id the caller cannot read answers the same error `registryCredential(id)` answers, never a code. bex's docs page on images ([bex.co/docs/platform/docker-deploys](https://bex.co/docs/platform/docker-deploys), read 2026-11-26) has no section on the platform or the size limit, so bex's two messages carry no link.

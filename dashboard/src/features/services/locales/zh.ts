@@ -4217,8 +4217,9 @@ const zhServices: Record<string, TranslationEntry> = {
       "Create-wizard Public Git URL: a GitHub file (blob) page was pasted, which names no repository to build (w4/576)",
   },
   "services.createImageLabel": {
-    message: "Docker 镜像",
-    description: "Create-wizard Existing Image tab input label",
+    message: "镜像 URL",
+    description:
+      "Existing Image tab input label in the create form, Settings' Update Source and a new Build Source (Render's 'Image URL', w1/173)",
   },
   "services.createImagePlaceholder": {
     message: "docker.io/library/nginx:latest",
@@ -4230,19 +4231,20 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Create-wizard Existing Image tab hint: set the port below to the one the image listens on (w9/011, w6/m149)",
   },
-  "services.createImageMalformed": {
-    message:
-      "请使用 Docker 镜像引用，例如 docker.io/library/nginx:latest——小写路径，可带标签或摘要。",
-    description: "Inline error under a malformed Docker Image field (w4/406)",
-  },
-  "services.createImageTooLong": {
-    message: "最多 512 字节",
-    description: "Inline error under an over-long Docker Image field (w4/406)",
-  },
-  "services.createImagePrivateHost": {
-    message: "仓库主机必须是公网地址——不能使用 localhost 或私有/链路本地地址。",
+  "services.imageCheckFullName": {
+    message: "请提供镜像的完整名称。",
     description:
-      "Inline error under a Docker Image field naming a private registry host (w4/406)",
+      "Under the Image URL field: the value is not an image reference, so it is not checked (Render's 'Please supply the full name of the image.', w1/173)",
+  },
+  "services.imageCheckGitRepository": {
+    message: "镜像 URL 无效——你是想部署 Git 仓库吗？",
+    description:
+      "Settings > Update Source, under the Image URL field: a refused URL that looks like a GitHub or GitLab repository (Render's Update Image hint, w1/173)",
+  },
+  "services.imageUrlDescription": {
+    message: "外部镜像的镜像 URL。",
+    description:
+      "Settings > Update Source, under the Image URL label (Render's Update Image dialog: 'The image URL for your external image.', w1/173)",
   },
   "services.imageCheckHelper": {
     message: "从 Docker 镜像仓库部署镜像",
@@ -4268,7 +4270,7 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.imageCheckInvalidUrl": {
     message: "提供的镜像 URL 无效。",
     description:
-      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
+      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673), also said without a check for a reference over 512 bytes or with a private registry host (w1/173)",
   },
   "services.imageCheckInvalidCredential": {
     message: "提供的镜像仓库凭据无效。",

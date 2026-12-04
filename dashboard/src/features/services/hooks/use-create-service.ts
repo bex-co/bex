@@ -111,7 +111,7 @@ export interface UseCreateServiceResult {
   clearNameConflict: () => void;
   /**
    * The server's refusal of the submitted image, in its own words, so the
-   * create form can show it under the Docker Image field (w4/406). Null when
+   * create form can show it under the Image URL field (w4/406). Null when
    * the last attempt did not fail over the image.
    */
   imageRefusal: string | null;

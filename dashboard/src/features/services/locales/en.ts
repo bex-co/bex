@@ -4319,8 +4319,9 @@ const enServices: Record<string, TranslationEntry> = {
       "Create-wizard Public Git URL: a GitHub file (blob) page was pasted, which names no repository to build (w4/576)",
   },
   "services.createImageLabel": {
-    message: "Docker Image",
-    description: "Create-wizard Existing Image tab input label",
+    message: "Image URL",
+    description:
+      "Existing Image tab input label in the create form, Settings' Update Source and a new Build Source (Render's 'Image URL', w1/173)",
   },
   "services.createImagePlaceholder": {
     message: "docker.io/library/nginx:latest",
@@ -4332,20 +4333,21 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Create-wizard Existing Image tab hint: set the port below to the one the image listens on (w9/011, w6/m149)",
   },
-  "services.createImageMalformed": {
-    message:
-      "Use a Docker image reference, e.g. docker.io/library/nginx:latest — a lowercase path with an optional tag or digest.",
-    description: "Inline error under a malformed Docker Image field (w4/406)",
-  },
-  "services.createImageTooLong": {
-    message: "At most 512 bytes",
-    description: "Inline error under an over-long Docker Image field (w4/406)",
-  },
-  "services.createImagePrivateHost": {
-    message:
-      "The registry host must be public — localhost and private or link-local addresses can't be used.",
+  "services.imageCheckFullName": {
+    message: "Please supply the full name of the image.",
     description:
-      "Inline error under a Docker Image field naming a private registry host (w4/406)",
+      "Under the Image URL field: the value is not an image reference, so it is not checked (Render's 'Please supply the full name of the image.', w1/173)",
+  },
+  "services.imageCheckGitRepository": {
+    message:
+      "Invalid image URL – did you mean to deploy a Git repository instead?",
+    description:
+      "Settings > Update Source, under the Image URL field: a refused URL that looks like a GitHub or GitLab repository (Render's Update Image hint, w1/173)",
+  },
+  "services.imageUrlDescription": {
+    message: "The image URL for your external image.",
+    description:
+      "Settings > Update Source, under the Image URL label (Render's Update Image dialog: 'The image URL for your external image.', w1/173)",
   },
   "services.imageCheckHelper": {
     message: "Deploy an image from a Docker registry",
@@ -4371,7 +4373,7 @@ const enServices: Record<string, TranslationEntry> = {
   "services.imageCheckInvalidUrl": {
     message: "The provided image URL is invalid.",
     description:
-      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
+      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673), also said without a check for a reference over 512 bytes or with a private registry host (w1/173)",
   },
   "services.imageCheckInvalidCredential": {
     message: "The provided registry credential is invalid.",

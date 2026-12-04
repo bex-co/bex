@@ -1,6 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "@/i18n/init";
+import { extractMessages } from "@/i18n";
+import de from "@/features/services/locales/de";
+import es from "@/features/services/locales/es";
+import ja from "@/features/services/locales/ja";
+import ko from "@/features/services/locales/ko";
+import pt from "@/features/services/locales/pt";
+import ru from "@/features/services/locales/ru";
 import { UndeployableImageFailureCode } from "@/graphql/schema-types";
 import { ServiceSourcePicker } from "@/features/services/components/service-source-picker";
 import type { ImageCheckMessages } from "@/features/services/lib/image-check-messages";
@@ -9,7 +17,9 @@ import type { ImageCheck } from "@/features/services/hooks/use-image-check";
 // w1/m673: the image tab shows Render's isDeployableImage states — a spinner
 // while it checks, a check mark or a caution after — and Render's sentence for
 // each answer, in the create form and in Settings' Update source. The check's
-// state is handed in; useImageCheck has its own tests.
+// state is handed in; useImageCheck has its own tests. w1/173: the field's
+// label, Settings' description, the sentence for a reference the field
+// refuses, and Settings' Git-repository hint are Render's words too.
 
 vi.mock("@/features/services/hooks/use-repos", () => ({
   useRepos: () => ({
@@ -81,12 +91,14 @@ function renderField({
   value = "ghcr.io/acme/app:1",
   credentialId = "",
   serverError = null,
+  label = "Image URL",
 }: {
   state: ImageCheck;
   messages: ImageCheckMessages;
   value?: string;
   credentialId?: string;
   serverError?: string | null;
+  label?: string;
 }) {
   const onChange = vi.fn();
   render(
@@ -108,7 +120,7 @@ function renderField({
       }}
     />,
   );
-  return { onChange, input: screen.getByLabelText("Docker Image") };
+  return { onChange, input: screen.getByLabelText(label) };
 }
 
 const line = () => screen.getByTestId("image-message-line");
@@ -121,6 +133,14 @@ const shown = () =>
 
 const NO_PUBLIC =
   "No public image found. It looks like you may be using a private image - please add a credential or check the image URL for mistakes.";
+const DESCRIPTION = "The image URL for your external image.";
+const FULL_NAME = "Please supply the full name of the image.";
+const INVALID_URL = "The provided image URL is invalid.";
+const GIT_HINT =
+  "Invalid image URL – did you mean to deploy a Git repository instead?";
+// Settings describes the field before the line says anything.
+const described = (messages: ImageCheckMessages, sentence: string) =>
+  messages === "update" ? `${DESCRIPTION} ${sentence}` : sentence;
 
 describe("the image field's check", () => {
   it.each([
@@ -162,7 +182,9 @@ describe("the image field's check", () => {
         });
         expect(screen.getByRole("alert")).toHaveTextContent(sentence);
         expect(input).toHaveAttribute("aria-invalid", "true");
-        expect(input).toHaveAccessibleDescription(sentence);
+        expect(input).toHaveAccessibleDescription(
+          described(messages, sentence),
+        );
         expect(screen.getByTestId("image-check-caution")).toBeInTheDocument();
         document.body.innerHTML = "";
       }
@@ -218,15 +240,52 @@ describe("the image field's check", () => {
     );
   });
 
-  it("puts the field's own syntax message and the server's refusal before the check", () => {
+  it("labels the field Image URL, and describes it in Settings as Render's Update Image does", () => {
+    const { input } = renderField({
+      state: check("idle"),
+      messages: "create",
+    });
+    expect(input).toHaveAccessibleName("Image URL");
+    expect(screen.queryByText(DESCRIPTION)).not.toBeInTheDocument();
+    document.body.innerHTML = "";
+    const updated = renderField({ state: check("idle"), messages: "update" });
+    expect(updated.input).toHaveAccessibleName("Image URL");
+    expect(updated.input).toHaveAccessibleDescription(DESCRIPTION);
+  });
+
+  // Render's client sends no check for a path it cannot parse and says its
+  // own sentence. A reference bex-api refuses for its length or its registry
+  // host is not checked either, and reads what the check answers for it.
+  it.each([
+    ["Not An Image", FULL_NAME],
+    ["nginx:", FULL_NAME],
+    ["ghcr.io/", FULL_NAME],
+    [`ghcr.io/acme/${"a".repeat(512)}`, INVALID_URL],
+    ["localhost:5000/app", INVALID_URL],
+    ["10.0.0.1/acme/app", INVALID_URL],
+  ])("refuses %j before any check with Render's words", (value, sentence) => {
+    for (const messages of ["create", "update"] as const) {
+      const { input } = renderField({
+        state: check("idle"),
+        messages,
+        value,
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent(sentence);
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(input).toHaveAccessibleDescription(described(messages, sentence));
+      expect(screen.getByTestId("image-check-caution")).toBeInTheDocument();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("puts the field's own refusal and the server's before the check", () => {
     renderField({
       state: check("idle"),
       messages: "create",
       value: "Not An Image",
+      serverError: "image registry host is not trusted",
     });
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      /Use a Docker image reference/,
-    );
+    expect(screen.getByRole("alert")).toHaveTextContent(FULL_NAME);
     document.body.innerHTML = "";
     renderField({
       state: check("deployable"),
@@ -236,6 +295,83 @@ describe("the image field's check", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "image registry host is not trusted",
     );
+  });
+
+  // Render's Update Image dialog (its UHe notice): a refused URL that
+  // matches /^(git@)?git(hub|lab).com(\/|:)/i on the path its parser keeps.
+  it.each([
+    [
+      "github.com/acme/app",
+      check("failed", UndeployableImageFailureCode.DoesNotExist),
+    ],
+    [
+      "GitLab.com/acme/app",
+      check("failed", UndeployableImageFailureCode.InvalidInputUrl),
+    ],
+    ["gitlab.com/acme/app:1", check("failed", null)],
+    ["gitlab.com:acme/app", check("idle")],
+    ["git@github.com:acme/app.git", check("idle")],
+  ])("says Render's Git-repository hint in Settings for %j", (value, state) => {
+    const { input } = renderField({ state, messages: "update", value });
+    expect(screen.getByRole("alert")).toHaveTextContent(GIT_HINT);
+    expect(input).toHaveAccessibleDescription(`${DESCRIPTION} ${GIT_HINT}`);
+    expect(screen.getByTestId("image-check-caution")).toBeInTheDocument();
+  });
+
+  it.each([
+    // Render's create form has no hint.
+    [
+      "create",
+      "github.com/acme/app",
+      check("failed", UndeployableImageFailureCode.DoesNotExist),
+      NO_PUBLIC,
+    ],
+    // Render's parser makes these docker.io paths, which never match.
+    [
+      "update",
+      "github.com:latest",
+      check("failed", UndeployableImageFailureCode.DoesNotExist),
+      NO_PUBLIC,
+    ],
+    ["update", "github.com/acme/", check("idle"), FULL_NAME],
+    // The server's refusal of a save keeps its own words.
+    [
+      "update",
+      "github.com/acme/app",
+      check("deployable"),
+      "image registry host is not trusted",
+    ],
+  ] as const)(
+    "keeps the %s form's own sentence for %j",
+    (messages, value, state, sentence) => {
+      renderField({
+        state,
+        messages,
+        value,
+        serverError:
+          messages === "update" && state.status === "deployable"
+            ? sentence
+            : null,
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent(sentence);
+      expect(
+        screen.queryByText(GIT_HINT, { ignore: "[aria-hidden]" }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("holds the hint's height only in Settings, where it can show", () => {
+    const sizers = () =>
+      within(line())
+        .getAllByText(/./)
+        .filter((p) => p.getAttribute("aria-hidden") === "true")
+        .map((p) => p.textContent);
+    renderField({ state: check("checking"), messages: "update" });
+    expect(sizers()).toEqual(expect.arrayContaining([GIT_HINT, FULL_NAME]));
+    document.body.innerHTML = "";
+    renderField({ state: check("checking"), messages: "create" });
+    expect(sizers()).toContain(FULL_NAME);
+    expect(sizers()).not.toContain(GIT_HINT);
   });
 
   it("disables the credential select for a deployable public image, as Render does", () => {
@@ -333,5 +469,105 @@ describe("the image field's check", () => {
     await user.click(input);
     await user.paste("nginx");
     expect(state.notePaste).toHaveBeenCalled();
+  });
+});
+
+// The label, Settings' description, the full-name sentence and the Git hint in
+// every language the dashboard ships (w1/173).
+describe("the image field's words in every language", () => {
+  const catalogs = { de, es, ja, ko, pt, ru };
+  afterEach(async () => {
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+  });
+
+  it.each([
+    ["en", "Image URL", DESCRIPTION, FULL_NAME, GIT_HINT],
+    [
+      "de",
+      "Image-URL",
+      "Die Image-URL deines externen Images.",
+      "Bitte gib den vollständigen Namen des Images an.",
+      "Ungültige Image-URL – wolltest du stattdessen ein Git-Repository bereitstellen?",
+    ],
+    [
+      "es",
+      "URL de la imagen",
+      "La URL de tu imagen externa.",
+      "Indica el nombre completo de la imagen.",
+      "URL de imagen no válida: ¿querías desplegar un repositorio Git en su lugar?",
+    ],
+    [
+      "ja",
+      "イメージ URL",
+      "外部イメージのイメージ URL です。",
+      "イメージの完全な名前を入力してください。",
+      "イメージ URL が無効です。Git リポジトリをデプロイするつもりでしたか？",
+    ],
+    [
+      "ko",
+      "이미지 URL",
+      "외부 이미지의 이미지 URL입니다.",
+      "이미지의 전체 이름을 입력하세요.",
+      "이미지 URL이 유효하지 않습니다. Git 리포지토리를 배포하려고 하셨나요?",
+    ],
+    [
+      "pt",
+      "URL da imagem",
+      "A URL da sua imagem externa.",
+      "Informe o nome completo da imagem.",
+      "URL de imagem inválida – você queria implantar um repositório Git em vez disso?",
+    ],
+    [
+      "ru",
+      "URL образа",
+      "URL вашего внешнего образа.",
+      "Укажите полное имя образа.",
+      "Недействительный URL образа — возможно, вы хотели развернуть Git-репозиторий?",
+    ],
+    [
+      "zh",
+      "镜像 URL",
+      "外部镜像的镜像 URL。",
+      "请提供镜像的完整名称。",
+      "镜像 URL 无效——你是想部署 Git 仓库吗？",
+    ],
+  ])("%s", async (lng, label, description, fullName, gitHint) => {
+    const catalog = catalogs[lng as keyof typeof catalogs];
+    if (catalog) {
+      i18n.addResourceBundle(
+        lng,
+        "translation",
+        extractMessages(catalog),
+        true,
+        true,
+      );
+    }
+    await act(async () => {
+      await i18n.changeLanguage(lng);
+    });
+    const shownAlert = () => screen.getByRole("alert").textContent;
+
+    const created = renderField({
+      state: check("idle"),
+      messages: "create",
+      value: "Not An Image",
+      label,
+    });
+    expect(created.input).toHaveAccessibleName(label);
+    expect(shownAlert()).toBe(fullName);
+    document.body.innerHTML = "";
+
+    const updated = renderField({
+      state: check("failed", UndeployableImageFailureCode.DoesNotExist),
+      messages: "update",
+      value: "github.com/acme/app",
+      label,
+    });
+    expect(updated.input).toHaveAccessibleDescription(
+      `${description} ${gitHint}`,
+    );
+    expect(shownAlert()).toBe(gitHint);
   });
 });

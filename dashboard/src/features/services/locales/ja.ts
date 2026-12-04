@@ -4352,8 +4352,9 @@ const jaServices: Record<string, TranslationEntry> = {
       "Create-wizard Public Git URL: a GitHub file (blob) page was pasted, which names no repository to build (w4/576)",
   },
   "services.createImageLabel": {
-    message: "Docker イメージ",
-    description: "Create-wizard Existing Image tab input label",
+    message: "イメージ URL",
+    description:
+      "Existing Image tab input label in the create form, Settings' Update Source and a new Build Source (Render's 'Image URL', w1/173)",
   },
   "services.createImagePlaceholder": {
     message: "docker.io/library/nginx:latest",
@@ -4365,20 +4366,21 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Create-wizard Existing Image tab hint: set the port below to the one the image listens on (w9/011, w6/m149)",
   },
-  "services.createImageMalformed": {
-    message:
-      "Docker イメージの参照を指定してください。例: docker.io/library/nginx:latest — 小文字のパスで、タグまたはダイジェストは任意です。",
-    description: "Inline error under a malformed Docker Image field (w4/406)",
-  },
-  "services.createImageTooLong": {
-    message: "最大 512 バイトまで",
-    description: "Inline error under an over-long Docker Image field (w4/406)",
-  },
-  "services.createImagePrivateHost": {
-    message:
-      "レジストリのホストは公開されている必要があります。localhost、プライベートアドレス、リンクローカルアドレスは使用できません。",
+  "services.imageCheckFullName": {
+    message: "イメージの完全な名前を入力してください。",
     description:
-      "Inline error under a Docker Image field naming a private registry host (w4/406)",
+      "Under the Image URL field: the value is not an image reference, so it is not checked (Render's 'Please supply the full name of the image.', w1/173)",
+  },
+  "services.imageCheckGitRepository": {
+    message:
+      "イメージ URL が無効です。Git リポジトリをデプロイするつもりでしたか？",
+    description:
+      "Settings > Update Source, under the Image URL field: a refused URL that looks like a GitHub or GitLab repository (Render's Update Image hint, w1/173)",
+  },
+  "services.imageUrlDescription": {
+    message: "外部イメージのイメージ URL です。",
+    description:
+      "Settings > Update Source, under the Image URL label (Render's Update Image dialog: 'The image URL for your external image.', w1/173)",
   },
   "services.imageCheckHelper": {
     message: "Docker レジストリのイメージをデプロイします",
@@ -4404,7 +4406,7 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.imageCheckInvalidUrl": {
     message: "指定されたイメージ URL は無効です。",
     description:
-      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
+      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673), also said without a check for a reference over 512 bytes or with a private registry host (w1/173)",
   },
   "services.imageCheckInvalidCredential": {
     message: "指定されたレジストリ認証情報は無効です。",

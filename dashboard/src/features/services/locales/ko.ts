@@ -4326,8 +4326,9 @@ const koServices: Record<string, TranslationEntry> = {
       "Create-wizard Public Git URL: a GitHub file (blob) page was pasted, which names no repository to build (w4/576)",
   },
   "services.createImageLabel": {
-    message: "Docker 이미지",
-    description: "Create-wizard Existing Image tab input label",
+    message: "이미지 URL",
+    description:
+      "Existing Image tab input label in the create form, Settings' Update Source and a new Build Source (Render's 'Image URL', w1/173)",
   },
   "services.createImagePlaceholder": {
     message: "docker.io/library/nginx:latest",
@@ -4339,20 +4340,21 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Create-wizard Existing Image tab hint: set the port below to the one the image listens on (w9/011, w6/m149)",
   },
-  "services.createImageMalformed": {
-    message:
-      "Docker 이미지 참조를 사용하세요. 예: docker.io/library/nginx:latest — 소문자 경로에 선택적으로 태그 또는 다이제스트를 붙일 수 있습니다.",
-    description: "Inline error under a malformed Docker Image field (w4/406)",
-  },
-  "services.createImageTooLong": {
-    message: "최대 512바이트",
-    description: "Inline error under an over-long Docker Image field (w4/406)",
-  },
-  "services.createImagePrivateHost": {
-    message:
-      "레지스트리 호스트는 공개되어 있어야 합니다. localhost와 비공개 또는 링크 로컬 주소는 사용할 수 없습니다.",
+  "services.imageCheckFullName": {
+    message: "이미지의 전체 이름을 입력하세요.",
     description:
-      "Inline error under a Docker Image field naming a private registry host (w4/406)",
+      "Under the Image URL field: the value is not an image reference, so it is not checked (Render's 'Please supply the full name of the image.', w1/173)",
+  },
+  "services.imageCheckGitRepository": {
+    message:
+      "이미지 URL이 유효하지 않습니다. Git 리포지토리를 배포하려고 하셨나요?",
+    description:
+      "Settings > Update Source, under the Image URL field: a refused URL that looks like a GitHub or GitLab repository (Render's Update Image hint, w1/173)",
+  },
+  "services.imageUrlDescription": {
+    message: "외부 이미지의 이미지 URL입니다.",
+    description:
+      "Settings > Update Source, under the Image URL label (Render's Update Image dialog: 'The image URL for your external image.', w1/173)",
   },
   "services.imageCheckHelper": {
     message: "Docker 레지스트리의 이미지를 배포합니다",
@@ -4378,7 +4380,7 @@ const koServices: Record<string, TranslationEntry> = {
   "services.imageCheckInvalidUrl": {
     message: "입력한 이미지 URL이 유효하지 않습니다.",
     description:
-      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
+      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673), also said without a check for a reference over 512 bytes or with a private registry host (w1/173)",
   },
   "services.imageCheckInvalidCredential": {
     message: "입력한 레지스트리 자격 증명이 유효하지 않습니다.",

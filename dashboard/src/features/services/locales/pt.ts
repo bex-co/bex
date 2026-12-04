@@ -4383,8 +4383,9 @@ const ptServices: Record<string, TranslationEntry> = {
       "Create-wizard Public Git URL: a GitHub file (blob) page was pasted, which names no repository to build (w4/576)",
   },
   "services.createImageLabel": {
-    message: "Imagem Docker",
-    description: "Create-wizard Existing Image tab input label",
+    message: "URL da imagem",
+    description:
+      "Existing Image tab input label in the create form, Settings' Update Source and a new Build Source (Render's 'Image URL', w1/173)",
   },
   "services.createImagePlaceholder": {
     message: "docker.io/library/nginx:latest",
@@ -4396,20 +4397,21 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Create-wizard Existing Image tab hint: set the port below to the one the image listens on (w9/011, w6/m149)",
   },
-  "services.createImageMalformed": {
-    message:
-      "Use uma referência de imagem Docker, ex.: docker.io/library/nginx:latest — um caminho em minúsculas com tag ou digest opcional.",
-    description: "Inline error under a malformed Docker Image field (w4/406)",
-  },
-  "services.createImageTooLong": {
-    message: "No máximo 512 bytes",
-    description: "Inline error under an over-long Docker Image field (w4/406)",
-  },
-  "services.createImagePrivateHost": {
-    message:
-      "O host do registry deve ser público — localhost e endereços privados ou link-local não podem ser usados.",
+  "services.imageCheckFullName": {
+    message: "Informe o nome completo da imagem.",
     description:
-      "Inline error under a Docker Image field naming a private registry host (w4/406)",
+      "Under the Image URL field: the value is not an image reference, so it is not checked (Render's 'Please supply the full name of the image.', w1/173)",
+  },
+  "services.imageCheckGitRepository": {
+    message:
+      "URL de imagem inválida – você queria implantar um repositório Git em vez disso?",
+    description:
+      "Settings > Update Source, under the Image URL field: a refused URL that looks like a GitHub or GitLab repository (Render's Update Image hint, w1/173)",
+  },
+  "services.imageUrlDescription": {
+    message: "A URL da sua imagem externa.",
+    description:
+      "Settings > Update Source, under the Image URL label (Render's Update Image dialog: 'The image URL for your external image.', w1/173)",
   },
   "services.imageCheckHelper": {
     message: "Implante uma imagem de um registro Docker",
@@ -4436,7 +4438,7 @@ const ptServices: Record<string, TranslationEntry> = {
   "services.imageCheckInvalidUrl": {
     message: "A URL da imagem informada é inválida.",
     description:
-      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673)",
+      "Under the Image URL field: the URL cannot name an image bex may pull (Render's invalid_input_url, w1/m673), also said without a check for a reference over 512 bytes or with a private registry host (w1/173)",
   },
   "services.imageCheckInvalidCredential": {
     message: "A credencial de registro informada é inválida.",

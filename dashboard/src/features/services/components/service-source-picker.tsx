@@ -37,7 +37,6 @@ import {
   parseGitHubPage,
   type GitHubPage,
 } from "@/common/lib/utils/git-url";
-import { dockerImageProblem } from "@/common/lib/utils/docker-image";
 import { cn } from "@/common/lib/utils/utils";
 import { CREATE_INPUT_CLASS } from "@/common/components/create-form";
 import { useRepos, type RepoView } from "@/features/services/hooks/use-repos";
@@ -48,11 +47,10 @@ import { GitCredentialsMenu } from "@/features/git/components/git-credentials-me
 import { RegistryCredentialSelect } from "@/features/services/components/registry-credential-select";
 import { ImageCheckIcon } from "@/features/services/components/image-check-icon";
 import {
-  imageCheckMessage,
+  imageFieldMessage,
   imageMessageSizerKeys,
   MESSAGE_TONE_CLASS,
   type ImageCheckMessages,
-  type ImageFieldMessage,
 } from "@/features/services/lib/image-check-messages";
 import type { ImageCheck } from "@/features/services/hooks/use-image-check";
 import {
@@ -254,12 +252,6 @@ export type ImageSourceOption = {
   check?: { state: ImageCheck; messages: ImageCheckMessages };
 };
 
-const IMAGE_PROBLEM_KEYS = {
-  malformed: "services.createImageMalformed",
-  tooLong: "services.createImageTooLong",
-  privateHost: "services.createImagePrivateHost",
-} as const;
-
 const REPO_KEY_STEPS: Record<string, number | "first" | "last" | undefined> = {
   ArrowDown: 1,
   ArrowUp: -1,
@@ -364,18 +356,9 @@ export function ServiceSourcePicker({
     (connectionLoading && (currentRepo !== null || repos.length > 0));
   const repoListPending =
     reposLoading || (connectionLoading && repos.length === 0);
-  const imageProblem = image ? dockerImageProblem(image.value) : null;
-  // The field's own syntax message first, then the server's refusal of a
-  // submit, then the registry check's answer (w1/m673).
-  const imageMessage: ImageFieldMessage | null = !image
-    ? null
-    : imageProblem !== null
-      ? { text: t(IMAGE_PROBLEM_KEYS[imageProblem]), tone: "error" }
-      : image.serverError
-        ? { text: image.serverError, tone: "error" }
-        : image.check
-          ? imageCheckMessage(t, image.check.state, image.check.messages)
-          : null;
+  const imageMessage = image ? imageFieldMessage(t, image) : null;
+  // Render's Update Image dialog says what the field is under its label.
+  const imageDescribed = image?.check?.messages === "update";
   const imageInvalid = imageMessage?.tone === "error";
   // The Git URL is marked and announced like the image reference (w21/052).
   // A file page names no repository to build (w4/576).
@@ -770,6 +753,14 @@ export function ServiceSourcePicker({
                 <Label htmlFor={`${idPrefix}-image`}>
                   {t("services.createImageLabel")}
                 </Label>
+                {imageDescribed ? (
+                  <p
+                    id={`${idPrefix}-image-description`}
+                    className="text-sm text-muted-foreground"
+                  >
+                    {t("services.imageUrlDescription")}
+                  </p>
+                ) : null}
                 <div className="relative">
                   <Input
                     id={`${idPrefix}-image`}
@@ -782,7 +773,12 @@ export function ServiceSourcePicker({
                     spellCheck={false}
                     aria-invalid={imageInvalid}
                     aria-describedby={
-                      imageMessage ? `${idPrefix}-image-message` : undefined
+                      [
+                        imageDescribed && `${idPrefix}-image-description`,
+                        imageMessage && `${idPrefix}-image-message`,
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || undefined
                     }
                   />
                   {image.check ? (
@@ -799,10 +795,7 @@ export function ServiceSourcePicker({
                     what is below. */}
                 <div className="grid text-sm" data-testid="image-message-line">
                   {(image.check
-                    ? [
-                        ...imageMessageSizerKeys(image.check.messages),
-                        ...Object.values(IMAGE_PROBLEM_KEYS),
-                      ]
+                    ? imageMessageSizerKeys(image.check.messages)
                     : []
                   ).map((key) => (
                     <p

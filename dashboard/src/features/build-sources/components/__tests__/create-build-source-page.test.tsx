@@ -267,7 +267,7 @@ describe("CreateBuildSourcePage", () => {
     expect(screen.queryByRole("button", { name: /Advanced/i })).not.toBeInTheDocument();
 
     await user.type(
-      screen.getByLabelText("Docker Image"),
+      screen.getByLabelText("Image URL"),
       "ghcr.io/acme/nginx:1.27",
     );
 
