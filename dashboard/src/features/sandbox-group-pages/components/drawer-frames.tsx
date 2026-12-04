@@ -7,6 +7,11 @@ import { SheetHeader } from "@/common/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { en } from "@/i18n";
+import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
+import {
+  DATASTORE_LOG_ACTIONS_CLASS,
+  LOG_ICON_BUTTON_CLASS,
+} from "@/features/logs/components/log-toolbar-layout";
 import type {
   ImageDrawerTab,
   SandboxDrawerTab,
@@ -250,8 +255,9 @@ function VersionRowsFrame() {
 
 const SANDBOX_TABS = [
   { key: "events", label: "sandboxGroupPages.tabEvents" },
-  { key: "snapshots", label: "sandboxGroupPages.tabSnapshots" },
   { key: "details", label: "sandboxGroupPages.tabDetails" },
+  { key: "snapshots", label: "sandboxGroupPages.tabSnapshots" },
+  { key: "logs", label: "sandboxGroupPages.tabLogs" },
 ] as const satisfies readonly { key: SandboxDrawerTab; label: MessageKey }[];
 
 const SANDBOX_DETAIL_ROWS = [
@@ -287,6 +293,8 @@ export function SandboxDrawerSkeleton({ tab }: { tab: SandboxDrawerTab }) {
           <EventsFrame />
         ) : tab === "snapshots" ? (
           <SnapshotRowsFrame />
+        ) : tab === "logs" ? (
+          <SandboxLogsFrame />
         ) : (
           <>
             <LoadingStatus label="sandboxGroupPages.loading" />
@@ -294,6 +302,30 @@ export function SandboxDrawerSkeleton({ tab }: { tab: SandboxDrawerTab }) {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The Logs tab's frame (w1/m757): the explorer's toolbar (range, level,
+ * search, then Maximize and Options, which a phone puts on the range's row)
+ * and the log panel at the height its lines take, status line included.
+ */
+function SandboxLogsFrame() {
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <Skeleton className="h-8 w-40 max-sm:order-first" />
+        <Skeleton className="h-8 w-40" />
+        <div className="min-w-56 flex-1">
+          <Skeleton className="h-9 w-full" />
+        </div>
+        <div className={DATASTORE_LOG_ACTIONS_CLASS}>
+          <Skeleton className={LOG_ICON_BUTTON_CLASS} />
+          <Skeleton className={LOG_ICON_BUTTON_CLASS} />
+        </div>
+      </div>
+      <LogPanelSkeleton />
     </div>
   );
 }

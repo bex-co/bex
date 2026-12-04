@@ -298,6 +298,9 @@ type Service struct {
 	// Projects lists a project's resources for its log views (w3/m505);
 	// nil => a project-scoped read answers ErrProjectLogsUnavailable.
 	Projects ProjectResources
+	// Sandboxes resolves a sandbox group read (w1/m757); nil => a sandbox
+	// group resource answers core.ErrSandboxesUnavailable.
+	Sandboxes SandboxLogSource
 	// ProjectRescopeInterval is how often a project tail re-resolves its
 	// scope. 0 = DefaultProjectRescopeInterval; tests shrink it.
 	ProjectRescopeInterval time.Duration
@@ -374,6 +377,15 @@ type LogQuery struct {
 	// keep, OR within the filter. Only build lines carry a build (LabelBuild),
 	// so it narrows a read to them (narrowToBuilds).
 	Build []string
+	// Sandbox is Render's `sandbox` filter (w1/m757): sandboxes of the
+	// sandbox group resource whose output to read. It is the caller's input:
+	// sandboxTarget resolves it, and only what that answers (sandboxes)
+	// reaches the store.
+	Sandbox []string
+	// sandboxes are the sandboxes a sandbox group read selects, by public
+	// id, as the sandbox service resolved them for the caller. Set by
+	// sandboxTarget, never by a caller.
+	sandboxes []string
 
 	// appID and notBefore scope an App read to its own incarnation (w8/m124):
 	// a service recreated under a deleted one's name has a new id, and nothing
@@ -449,8 +461,8 @@ func (q LogQuery) validate() error {
 		return err
 	}
 	for _, t := range q.Types {
-		if t != LogTypeApp && t != LogTypeRequest && t != LogTypeBuild && t != LogTypePreDeploy {
-			return fmt.Errorf("%w: unknown log type %q (want %s|%s|%s|%s)", core.ErrBadRequest, t, LogTypeApp, LogTypeRequest, LogTypeBuild, LogTypePreDeploy)
+		if t != LogTypeApp && t != LogTypeRequest && t != LogTypeBuild && t != LogTypePreDeploy && t != LogTypeSandbox {
+			return fmt.Errorf("%w: unknown log type %q (want %s|%s|%s|%s|%s)", core.ErrBadRequest, t, LogTypeApp, LogTypeRequest, LogTypeBuild, LogTypePreDeploy, LogTypeSandbox)
 		}
 	}
 	// Pre-deploy logs are a distinct live source (the step Job's pod, w1/m33),
@@ -604,6 +616,13 @@ func (q LogQuery) requestFilters() []string {
 // holds a process-global SSE slot until the client disconnects (codex #3).
 // Note: build logs CAN be tailed live (the build Job's pod stdout, w3/m14).
 func (q LogQuery) liveSubscribable() (LogQuery, error) {
+	// A sandbox group's tail polls the store under its own contract.
+	if isSandboxGroupResource(q.App) {
+		return q, q.sandboxFilters()
+	}
+	if err := q.refuseSandboxFilters(); err != nil {
+		return q, err
+	}
 	// A datastore tail reads its pods' process log and applies the level
 	// filter per line (compileLevelFilter), so its own contract decides.
 	if core.IsDatastoreResource(q.App) {
@@ -754,11 +773,11 @@ type RetentionWindow struct {
 // of. nil, with no error, where no plan applies: logs then reach as far back
 // as the log store keeps them.
 func (s *Service) LogRetention(ctx context.Context, resource string) (*RetentionWindow, error) {
-	owner, err := s.authorizeLogOwner(ctx, resource)
+	workspace, err := s.logWorkspace(ctx, resource)
 	if err != nil {
 		return nil, err
 	}
-	wp, err := s.workspacePlanOf(ctx, owner.GetLabels()[core.LabelTenant])
+	wp, err := s.workspacePlanOf(ctx, workspace)
 	if err != nil || !wp.ok {
 		return nil, err
 	}
@@ -772,6 +791,20 @@ func (s *Service) LogRetention(ctx context.Context, resource string) (*Retention
 		window.UpgradePlan, window.UpgradeDays = next, int(longer/day)
 	}
 	return window, nil
+}
+
+// logWorkspace authorizes the caller to read resource's logs and answers the
+// workspace they belong to: a sandbox group's (w1/m757), or the workspace of
+// the App, Build Source carrier, managed Postgres or Key Value that owns them.
+func (s *Service) logWorkspace(ctx context.Context, resource string) (string, error) {
+	if isSandboxGroupResource(resource) {
+		return s.sandboxGroupWorkspace(ctx, resource)
+	}
+	owner, err := s.authorizeLogOwner(ctx, resource)
+	if err != nil {
+		return "", err
+	}
+	return owner.GetLabels()[core.LabelTenant], nil
 }
 
 // authorizeLogOwner authorizes the caller to read resource's logs and answers
@@ -945,8 +978,10 @@ func NormalizeTypes(types []string) ([]string, error) {
 			out = append(out, LogTypeBuild)
 		case LogTypePreDeploy:
 			out = append(out, LogTypePreDeploy)
+		case LogTypeSandbox:
+			out = append(out, LogTypeSandbox)
 		default:
-			return nil, fmt.Errorf("%w: unknown log type %q (want app|request|build|predeploy)", core.ErrBadRequest, t)
+			return nil, fmt.Errorf("%w: unknown log type %q (want app|request|build|predeploy|sandbox)", core.ErrBadRequest, t)
 		}
 	}
 	return slices.Compact(slices.Sorted(slices.Values(out))), nil
@@ -1107,6 +1142,12 @@ func (s *Service) Logs(ctx context.Context, name string, tail int64) ([]LogEntry
 // rather than returning unfiltered lines. `type=build` without the store is a
 // 503, not a silent empty — the same honesty rule as request logs.
 func (s *Service) QueryLogs(ctx context.Context, q LogQuery) ([]LogEntry, error) {
+	if isSandboxGroupResource(q.App) {
+		return s.querySandboxLogs(ctx, q)
+	}
+	if err := q.refuseSandboxFilters(); err != nil {
+		return nil, err
+	}
 	if core.IsDatastoreResource(q.App) {
 		return s.queryDatastoreLogs(ctx, q)
 	}
@@ -1487,6 +1528,12 @@ func (s *Service) LogLabelValues(ctx context.Context, label string, q LogQuery) 
 // labelValues is LogLabelValues over the labels admitted: Render's six for its
 // public read, and Path besides for a project view's pickers (w3/084).
 func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, admitted []string) ([]string, error) {
+	if isSandboxGroupResource(q.App) {
+		return s.sandboxLogLabelValues(ctx, label, q)
+	}
+	if err := q.refuseSandboxFilters(); err != nil {
+		return nil, err
+	}
 	if core.IsDatastoreResource(q.App) {
 		return s.datastoreLogLabelValues(ctx, label, q)
 	}
@@ -1671,6 +1718,12 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	// resume keeps its own bound, and the dashboard's SSE tails keep theirs.
 	if opened := tailOpenedAt(); q.renderStream && q.Since.IsZero() && q.End.IsZero() && !opened.IsZero() {
 		q.Since = opened.Add(-time.Second)
+	}
+	if isSandboxGroupResource(q.App) {
+		return s.followSandboxLogs(ctx, q, emit, heartbeat)
+	}
+	if err := q.refuseSandboxFilters(); err != nil {
+		return err
 	}
 	if core.IsDatastoreResource(q.App) {
 		return s.followDatastore(ctx, q, emit, heartbeat)
@@ -2352,7 +2405,7 @@ type requestCursor struct {
 // logEntryKey is one log line's identity for exactly-once bookkeeping —
 // shared with the store scan's boundary dedupe in loki.go.
 func logEntryKey(e LogEntry) string {
-	return e.Timestamp + "\x00" + e.Labels[LabelInstance] + "\x00" + e.Message
+	return e.Timestamp + "\x00" + e.Labels[LabelInstance] + "\x00" + e.Labels[LabelSandbox] + "\x00" + e.Message
 }
 
 func (c *requestCursor) admit(e LogEntry) bool {

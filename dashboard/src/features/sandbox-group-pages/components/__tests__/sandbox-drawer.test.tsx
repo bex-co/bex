@@ -56,7 +56,31 @@ vi.mock(
   }),
 );
 
-import { SandboxDrawer } from "@/features/sandbox-group-pages/components/sandbox-drawer";
+// The Logs tab's explorer has its own tests (sandbox-log-viewer.test.tsx):
+// here it shows what the drawer hands it.
+vi.mock("@/features/logs/components/datastore-log-viewer", () => ({
+  SandboxLogViewer: (props: {
+    group: string;
+    sandbox: string;
+    range: unknown;
+    filters: unknown;
+  }) => (
+    <pre data-testid="sandbox-log-viewer">
+      {JSON.stringify({
+        group: props.group,
+        sandbox: props.sandbox,
+        range: props.range,
+        filters: props.filters,
+      })}
+    </pre>
+  ),
+}));
+
+import {
+  SandboxDrawer,
+  type SandboxLogsState,
+} from "@/features/sandbox-group-pages/components/sandbox-drawer";
+import { LIVE_TAIL } from "@/features/logs/lib/log-range";
 import { StartedSandboxesList } from "@/features/sandbox-group-pages/components/parts";
 import type { SandboxDrawerTab } from "@/features/sandbox-group-pages/lib/drawer-tabs";
 
@@ -164,6 +188,12 @@ const EVENTS = [
 // runs against it, so a test reads the mutations that left the drawer.
 let api = suspendApi();
 
+const NO_LOGS: SandboxLogsState = {
+  search: {},
+  onChange: vi.fn(),
+  onView: vi.fn(),
+};
+
 function drawer(
   tab: SandboxDrawerTab,
   props: Partial<Parameters<typeof SandboxDrawer>[0]> = {},
@@ -177,6 +207,7 @@ function drawer(
           onTabChange={vi.fn()}
           onClose={vi.fn()}
           onChanged={vi.fn()}
+          logs={NO_LOGS}
           {...props}
         />
       </SandboxGroupDetailProvider>
@@ -417,6 +448,139 @@ const LIFECYCLE = (id: string, type: string) => ({
 // t009's production walk: each of these said "Loading" on one line, and the
 // drawer grew by the list when the data landed (the Events tab from 20 to
 // 506 px). Each now draws the ready rows' line boxes while it loads.
+// w1/m757: Render's Logs tab and an execution event's View in logs.
+describe("SandboxDrawer's Logs tab (w1/m757)", () => {
+  const ended = {
+    ...SANDBOX,
+    status: "terminated",
+    endedAt: "2026-11-26T10:30:05Z",
+  };
+  const command = {
+    __typename: "SandboxExecutionEvent",
+    id: "exe-9",
+    timestamp: "2026-11-26T10:05:00Z",
+    outcome: "SUCCESS",
+    label: "npm test",
+    summary: "npm test",
+    executionId: "exe-9",
+    executionType: "runs",
+    operation: "stream",
+    fullCommand: "npm test",
+    exitCode: 0,
+    startedAt: "2026-11-26T10:05:00Z",
+    completedAt: "2026-11-26T10:06:00Z",
+  };
+  const running = {
+    ...command,
+    id: "exe-10",
+    executionId: "exe-10",
+    outcome: "IN_PROGRESS",
+    exitCode: null,
+    completedAt: null,
+  };
+  const upload = {
+    ...command,
+    id: "exe-11",
+    executionId: "exe-11",
+    executionType: "files",
+    operation: "upload",
+    fullCommand: "/home/render/app.tar",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api = suspendApi();
+    state.details = {
+      sandbox: SANDBOX,
+      loading: false,
+      notFound: false,
+      error: undefined,
+      refetch: vi.fn(),
+    };
+    state.events = {
+      events: [running, command, upload],
+      hasMore: false,
+      loading: false,
+      error: undefined,
+      loadEarlier: vi.fn(),
+      loadingEarlier: false,
+      earlierError: false,
+    };
+    state.snapshots = { snapshots: [], loading: false, error: undefined };
+  });
+
+  const viewer = () =>
+    JSON.parse(screen.getByTestId("sandbox-log-viewer").textContent ?? "{}");
+
+  it("comes in Render's order: Events, Details, Snapshots, Logs", () => {
+    renderDrawer();
+    expect(
+      screen.getAllByRole("tab").map((tab) => tab.textContent),
+    ).toEqual(["Events", "Details", "Snapshots", "Logs"]);
+  });
+
+  it("reads the group's logs for the sandbox, live while it runs", () => {
+    renderDrawer("logs");
+    expect(viewer()).toEqual({
+      group: GROUP.id,
+      sandbox: SANDBOX.id,
+      range: LIVE_TAIL,
+      filters: { text: "", instance: "", level: "" },
+    });
+  });
+
+  it("opens an ended sandbox on its run, 15 seconds wider each side, unless the URL names a range", () => {
+    state.details = { ...state.details, sandbox: ended };
+    const { unmount } = render(drawer("logs"));
+    expect(viewer().range).toMatchObject({
+      id: "custom",
+      startTime: "2026-11-26T09:59:50.000Z",
+      endTime: "2026-11-26T10:30:20.000Z",
+    });
+    unmount();
+    render(
+      drawer("logs", {
+        logs: { ...NO_LOGS, search: { range: "live", level: "error" } },
+      }),
+    );
+    expect(viewer()).toMatchObject({
+      range: LIVE_TAIL,
+      filters: { level: "error", instance: "" },
+    });
+  });
+
+  it("offers View in logs on a command, on its run or live while it runs, and never on a file transfer", async () => {
+    const onView = vi.fn();
+    render(drawer("events", { logs: { ...NO_LOGS, onView } }));
+    const views = screen.getAllByRole("button", { name: "View in logs" });
+    expect(views).toHaveLength(2);
+    await userEvent.click(views[0]);
+    expect(onView).toHaveBeenLastCalledWith(LIVE_TAIL);
+    await userEvent.click(views[1]);
+    expect(onView).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: "custom",
+        startTime: "2026-11-26T10:04:45.000Z",
+        endTime: "2026-11-26T10:06:15.000Z",
+      }),
+    );
+  });
+
+  it("shows a member without logs access the Logs tab disabled, and Events for a Logs link, with no View in logs", () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ canViewLogs: false }),
+    );
+    renderDrawer("logs");
+    expect(screen.getByRole("tab", { name: "Logs" })).toBeDisabled();
+    expect(screen.getByRole("tab", { name: "Events" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByTestId("sandbox-log-viewer")).toBeNull();
+    expect(screen.queryByRole("button", { name: "View in logs" })).toBeNull();
+  });
+});
+
 describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -539,8 +703,9 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
     };
     expect(frame.tabs.map(([name]) => name)).toEqual([
       "Events",
-      "Snapshots",
       "Details",
+      "Snapshots",
+      "Logs",
     ]);
 
     state.details = {
@@ -571,6 +736,28 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
         cls!.replace(/\s*disabled:\S+/g, ""),
       ]),
     );
+  });
+});
+
+// w1/m757: the Logs tab's frame is its toolbar and its 520 px panel with the
+// status line under it (measured against the ready tab in a browser at 1440
+// and 390 px, in eight languages).
+describe("SandboxDrawer's Logs frame (w1/m757)", () => {
+  it("holds the Logs tab's toolbar and panel while the sandbox loads", () => {
+    state.details = { sandbox: null, loading: true, refetch: vi.fn() };
+    render(drawer("logs"));
+    const dialog = screen.getByRole("dialog");
+    const panel = within(dialog).getByRole("status", { name: "Loading logs…" });
+    expect(panel.firstElementChild).toHaveStyle({ height: "520px" });
+    const toolbar = panel.previousElementSibling!;
+    // Range and level, search, and Maximize with Options.
+    expect(toolbar.children).toHaveLength(4);
+    expect(
+      within(dialog)
+        .getAllByRole("tab", { hidden: true })
+        .find((tab) => tab.getAttribute("aria-selected") === "true")
+        ?.textContent,
+    ).toBe("Logs");
   });
 });
 

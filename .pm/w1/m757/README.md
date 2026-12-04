@@ -1,23 +1,23 @@
 # w1 · m757 — A sandbox's output is kept and read through Render's `sandbox` logs filter, and its drawer has Render's Logs tab
 
-**Worker:** worker1 **Goal:** a sandbox's command output can be read after the command ends, as on Render. REST `list-logs` (`GET /v1/logs?resource=<sbg-…>&sandbox=<sbx-…>`), its `values` and `subscribe` routes, GraphQL and MCP serve it for a sandbox the caller can see in their own workspace; the sandbox drawer has Render's Logs tab, and an execution event's "View in logs" opens it at the command's time. Another workspace's sandbox, and one the caller's own boundary hides, answers not found on every surface and with every key scope. **Status:** todo
+**Worker:** worker1 **Goal:** a sandbox's command output can be read after the command ends, as on Render. REST `list-logs` (`GET /v1/logs?resource=<sbg-…>&sandbox=<sbx-…>`), its `values` and `subscribe` routes, GraphQL and MCP serve it for a sandbox the caller can see in their own workspace; the sandbox drawer has Render's Logs tab, and an execution event's "View in logs" opens it at the command's time. Another workspace's sandbox, and one the caller's own boundary hides, answers not found on every surface and with every key scope. **Status:** todo (t001–t008 and t010–t012 done; t009's production walk and t013 left)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Read Render's sandbox logs contract and decide how bex keeps a sandbox's output | 1h15m | — |
-| [t002](t002.md) | Capture: a Render sandbox's command output reaches Loki under that sandbox's own labels | 2h | t001 |
-| [t003](t003.md) | bex-api: `/v1/logs`, `/values` and `/subscribe` serve `resource=sbg-…` and `sandbox=sbx-…`, scoped as a sandbox read | 2h | t001 |
-| [t004](t004.md) | GraphQL `logs` and MCP `list_logs` / `list_log_label_values` take the sandbox filter | 1h | t003 |
-| [t005](t005.md) | Isolation review: no surface or key scope reads another workspace's, or an unseen, sandbox's output | 1h15m | t003, t004 |
-| [t006](t006.md) | Dashboard: the sandbox drawer's Logs tab | 2h | t004 |
-| [t007](t007.md) | Dashboard: an execution event's "View in logs" opens the Logs tab at the command's time | 45m | t006 |
-| [t008](t008.md) | Docs: what bex serves for a sandbox's logs | 45m | t005, t007 |
+| [t001](done/t001.md) | Read Render's sandbox logs contract and decide how bex keeps a sandbox's output — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | Capture: a Render sandbox's command output reaches Loki under that sandbox's own labels — **DONE** | 2h | t001 |
+| [t003](done/t003.md) | bex-api: `/v1/logs`, `/values` and `/subscribe` serve `resource=sbg-…` and `sandbox=sbx-…`, scoped as a sandbox read — **DONE** | 2h | t001 |
+| [t004](done/t004.md) | GraphQL `logs` and MCP `list_logs` / `list_log_label_values` take the sandbox filter — **DONE** | 1h | t003 |
+| [t005](done/t005.md) | Isolation review: no surface or key scope reads another workspace's, or an unseen, sandbox's output — **DONE** | 1h15m | t003, t004 |
+| [t006](done/t006.md) | Dashboard: the sandbox drawer's Logs tab — **DONE** | 2h | t004 |
+| [t007](done/t007.md) | Dashboard: an execution event's "View in logs" opens the Logs tab at the command's time — **DONE** | 45m | t006 |
+| [t008](done/t008.md) | Docs: what bex serves for a sandbox's logs — **DONE** | 45m | t005, t007 |
 | [t009](t009.md) | Verify: locally, and on production in `bex-canary` | 1h30m | t002, t008 |
-| [t010](t010.md) | Render parity | 30m | t009 |
-| [t011](t011.md) | Simplify | 15m | t010 |
-| [t012](t012.md) | Test coverage | 45m | t010 |
+| [t010](done/t010.md) | Render parity — **DONE** | 30m | t009 |
+| [t011](done/t011.md) | Simplify — **DONE** | 15m | t010 |
+| [t012](done/t012.md) | Test coverage — **DONE** | 45m | t010 |
 | [t013](t013.md) | Closeout | 10m | t011, t012 |
 
 Total: **13 tasks, about 14h10m**.

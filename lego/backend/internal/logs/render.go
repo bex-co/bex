@@ -17,6 +17,7 @@ limitations under the License.
 package logs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -47,7 +48,8 @@ import (
 // statusCode, host, path, level, type) (w4/m325,
 // docs/render-artifacts/request-logs.md). A build line's build (w8/m442) goes
 // before its type, where Render's label enum puts it; Render's order on a
-// live build line is not captured yet.
+// live build line is not captured yet. A sandbox line's sandbox (w1/m757)
+// goes between its level and its type, also where the enum puts it.
 var renderLabels = []struct{ name, key string }{
 	{"resource", "service"},
 	{LabelInstance, LabelInstance},
@@ -56,6 +58,7 @@ var renderLabels = []struct{ name, key string }{
 	{LabelHost, LabelHost},
 	{LabelPath, LabelPath},
 	{LabelLevel, LabelLevel},
+	{LabelSandbox, LabelSandbox},
 	{LabelBuild, LabelBuild},
 	{LabelType, LabelType},
 }
@@ -94,16 +97,14 @@ type renderLogList struct {
 // logID synthesizes a stable, unique id (Render ids are opaque; bex derives one
 // from instance + timestamp + a message hash so the same line is always the same
 // id). Request logs carry no instance label (they come from the edge, not a
-// replica), so fall back to the service name to avoid a leading "-". A line
+// replica), and a sandbox line names its sandbox instead, so fall back to the
+// sandbox, then the service name, to avoid a leading "-". A line
 // whose moment was moved after it was made keeps the id it was made with
 // (LogEntry.idStamp).
 func logID(e LogEntry) string {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(e.Message))
-	instance := e.Labels[LabelInstance]
-	if instance == "" {
-		instance = e.Labels["service"]
-	}
+	instance := cmp.Or(e.Labels[LabelInstance], e.Labels[LabelSandbox], e.Labels["service"])
 	stamp := e.Timestamp
 	if e.idStamp != "" {
 		stamp = e.idStamp

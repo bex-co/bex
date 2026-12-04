@@ -5,6 +5,7 @@ import {
   envGroupAliasPath,
   newPathLanding,
   organizationAliasPath,
+  preserveSuffix,
   redirectPreservingSuffix,
   redirectRenderAlias,
   renderCreateSlugLanding,
@@ -265,6 +266,10 @@ describe("sandboxGroupAliasPath", () => {
       ["sbg-x", "sandboxes", "sbx-y", "snapshots"],
       `${base}?sandbox=sbx-y&tab=snapshots`,
     ],
+    [
+      ["sbg-x", "sandboxes", "sbx-y", "logs"],
+      `${base}?sandbox=sbx-y&tab=logs`,
+    ],
     [["sbg-x", "sandboxes", "sbx-y", "shell"], `${base}?sandbox=sbx-y`],
     [["sbg-x", "snapshots"], `${base}/snapshots`],
     [["sbg-x", "snapshots", "snp-z"], `${base}/snapshots?snapshot=snp-z`],
@@ -282,6 +287,24 @@ describe("sandboxGroupAliasPath", () => {
 
   it("names nothing without an id", () => {
     expect(sandboxGroupAliasPath([])).toBeUndefined();
+  });
+
+  // Render's "View in logs" links a sandbox's Logs tab with its range in
+  // `r` (w1/m757); the redirect keeps it for the drawer's Logs tab to read.
+  it("keeps a Logs link's range", () => {
+    const path = sandboxGroupAliasPath(["sbg-x", "sandboxes", "sbx-y", "logs"]);
+    const landing = preserveSuffix(
+      path!,
+      "/sandbox-group/sbg-x/sandboxes/sbx-y/logs?r=2026-12-03%4012%3A00%3A00~2026-12-03%4012%3A05%3A00",
+    );
+    const [pathname, query] = landing.split("?");
+    const params = new URLSearchParams(query);
+    expect([pathname, params.get("sandbox"), params.get("tab"), params.get("r")]).toEqual([
+      base,
+      "sbx-y",
+      "logs",
+      "2026-12-03@12:00:00~2026-12-03@12:05:00",
+    ]);
   });
 });
 

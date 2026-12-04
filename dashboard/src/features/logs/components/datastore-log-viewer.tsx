@@ -24,6 +24,7 @@ import {
   LOG_MAXIMIZED_LIST_CLASS,
 } from "./log-toolbar-layout";
 import { LogTruncationNotice } from "./log-truncation-notice";
+import { LogPanelSkeleton } from "./log-panel-skeleton";
 import { StreamDisconnected, StreamStatus } from "./log-viewer";
 import { LogRangeSelect } from "./log-range-select";
 import { useLogRetentionBound } from "../hooks/use-log-retention";
@@ -76,6 +77,11 @@ const KEY_VALUE_LEVELS = LOG_LEVELS.filter((level) => level !== "error");
 // differs only by namespace.
 export type DatastoreLogKind = "databases" | "keyvalue";
 
+// A sandbox's Logs tab (w1/m757) is the same viewer over a sandbox group
+// `resource` narrowed to one sandbox: its window, text and level, no
+// instance (a sandbox line names none) and no View in context.
+type LogPanelKind = DatastoreLogKind | "sandbox";
+
 type Translate = ReturnType<typeof useTranslations>["t"];
 
 type DatastoreLogCopy = Record<
@@ -95,10 +101,23 @@ type DatastoreLogCopy = Record<
 >;
 
 // One literal t("…") per key, so translation-keys-exist checks every one.
-function datastoreLogCopy(
-  kind: DatastoreLogKind,
-  t: Translate,
-): DatastoreLogCopy {
+function datastoreLogCopy(kind: LogPanelKind, t: Translate): DatastoreLogCopy {
+  if (kind === "sandbox") {
+    return {
+      unavailableTitle: t("sandboxGroupPages.logsUnavailableTitle"),
+      unavailableBody: t("sandboxGroupPages.logsUnavailableBody"),
+      unauthorizedTitle: t("sandboxGroupPages.logsErrorTitle"),
+      unauthorizedBody: t("sandboxGroupPages.logsUnauthorizedBody"),
+      errorTitle: t("sandboxGroupPages.logsErrorTitle"),
+      loading: t("sandboxGroupPages.logsLoading"),
+      emptyTitle: t("sandboxGroupPages.logsEmptyTitle"),
+      emptyBody: t("sandboxGroupPages.logsEmptyBody"),
+      rangeLabel: t("sandboxGroupPages.logsRangeLabel"),
+      instanceLabel: t("logs.instanceLabel"),
+      allInstances: t("logs.levelAll"),
+      searchPlaceholder: t("sandboxGroupPages.logsSearchPlaceholder"),
+    };
+  }
   return kind === "databases"
     ? {
         unavailableTitle: t("databases.logsUnavailableTitle"),
@@ -145,6 +164,26 @@ export function DatastoreLogViewer(props: DatastoreLogViewerProps) {
   );
 }
 
+/**
+ * A sandbox's Logs tab (w1/m757): its group's logs narrowed to the sandbox,
+ * Render's `resource=<sbg-…>&sandbox=<sbx-…>`. A sandbox's output is logs,
+ * so it sits behind the role's logs gate as a service's does.
+ */
+export function SandboxLogViewer({
+  group,
+  sandbox,
+  ...props
+}: Omit<DatastoreLogViewerProps, "kind" | "resource"> & {
+  group: string;
+  sandbox: string;
+}) {
+  return (
+    <LogsGate>
+      <DatastoreLogs {...props} kind="sandbox" resource={group} sandbox={sandbox} />
+    </LogsGate>
+  );
+}
+
 interface DatastoreLogViewerProps {
   kind: DatastoreLogKind;
   resource: string;
@@ -168,6 +207,7 @@ interface DatastoreLogViewerProps {
 function DatastoreLogs({
   kind,
   resource,
+  sandbox,
   range: rangeProp,
   onRangeChange,
   filters: urlFilters,
@@ -175,9 +215,13 @@ function DatastoreLogs({
   contextLine,
   createEventSource,
   emptyBody,
-}: DatastoreLogViewerProps) {
+}: Omit<DatastoreLogViewerProps, "kind"> & {
+  kind: LogPanelKind;
+  sandbox?: string;
+}) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
+  const isSandbox = kind === "sandbox";
   const copy = {
     ...datastoreLogCopy(kind, t),
     ...(emptyBody && { emptyBody }),
@@ -267,7 +311,13 @@ function DatastoreLogs({
   );
   // Paged exactly like the service Logs tab (w4/m107): scrolling to the top
   // loads older pages until `hasMore` is false (w4/m136).
-  const history = useLogHistory(resource, queryFilters, win);
+  const history = useLogHistory(
+    resource,
+    queryFilters,
+    win,
+    // A sandbox narrows its group's read (useLogHistory's `sandbox`).
+    ...(sandbox ? ([undefined, undefined, undefined, sandbox] as const) : []),
+  );
   // Follows the datastore's pods from the window's edge with the same text,
   // instance and level, merged into the history beside it (as the service tab).
   const customEndMs = logRangeEndMs(range);
@@ -275,6 +325,7 @@ function DatastoreLogs({
   // What the tail follows, and the paused tab's watch with it (w3/m528).
   const subscription: LogSubscription = {
     resource,
+    sandbox,
     type: LOG_TYPE_ALL,
     text: queryText,
     textMode: undefined,
@@ -312,9 +363,10 @@ function DatastoreLogs({
   const narrowed = Boolean(queryText || instance || level);
   const rowMenu = useMemo<LogRowMenuItems>(
     () => ({
-      contextHref: narrowed
-        ? (line: LogLine) => datastoreLogContextHref(kind, resource, line)
-        : undefined,
+      contextHref:
+        narrowed && kind !== "sandbox"
+          ? (line: LogLine) => datastoreLogContextHref(kind, resource, line)
+          : undefined,
     }),
     [narrowed, kind, resource],
   );
@@ -329,7 +381,9 @@ function DatastoreLogs({
     createEventSource,
   });
   const refusal = classifyRefusal(history.error, "LOGS_UNAVAILABLE");
-  const discovered = useLogLabelValues(resource, "instance");
+  const discovered = useLogLabelValues(resource, "instance", {
+    skip: isSandbox,
+  });
   // A linked instance stays selectable before (or without) discovery naming
   // it — label values arrive late and age out, and neither may clear it.
   const instances = withPick(discovered, instance);
@@ -369,7 +423,11 @@ function DatastoreLogs({
       />
     );
   } else if (history.loading && lines.length === 0) {
-    body = (
+    // A sandbox's panel loads at the height its lines take, with the status
+    // line under it reserved, so nothing moves when they land (w1/m757).
+    body = isSandbox ? (
+      <LogPanelSkeleton />
+    ) : (
       <div className="flex h-64 items-center justify-center rounded-md border text-muted-foreground">
         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
         {copy.loading}
@@ -383,7 +441,11 @@ function DatastoreLogs({
         reason="empty"
         filtered={Boolean(text || instance || level)}
         emptyTitle={copy.emptyTitle}
-        emptyBody={copy.emptyBody}
+        emptyBody={
+          isSandbox && live
+            ? t("sandboxGroupPages.logsEmptyBodyLive")
+            : copy.emptyBody
+        }
         pages={history}
       />
     );
@@ -424,7 +486,13 @@ function DatastoreLogs({
             }
           />
         </div>
-        {live ? <StreamStatus status={stream.status} /> : null}
+        {isSandbox ? (
+          <div className="h-4">
+            {live ? <StreamStatus status={stream.status} /> : null}
+          </div>
+        ) : live ? (
+          <StreamStatus status={stream.status} />
+        ) : null}
       </div>
     );
   }
@@ -440,14 +508,16 @@ function DatastoreLogs({
           triggerClassName="max-sm:order-first"
         />
 
-        <PickSelect
-          value={instance}
-          options={instances}
-          allLabel={copy.allInstances}
-          ariaLabel={copy.instanceLabel}
-          className="w-56"
-          onChange={(value) => changePick({ instance: value })}
-        />
+        {isSandbox ? null : (
+          <PickSelect
+            value={instance}
+            options={instances}
+            allLabel={copy.allInstances}
+            ariaLabel={copy.instanceLabel}
+            className="w-56"
+            onChange={(value) => changePick({ instance: value })}
+          />
+        )}
 
         <PickSelect
           value={level}

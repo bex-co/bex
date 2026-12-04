@@ -127,6 +127,10 @@ func (s *Service) logsValues(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
+	if err := checkSandboxResources(resolved.IDs, q); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	if resolved.Scoped {
 		if err := checkLabel(label, DiscoverableLabels); err != nil {
 			core.WriteErr(w, err)
@@ -191,6 +195,10 @@ func (s *Service) logsQuery(w http.ResponseWriter, r *http.Request) {
 	ctx := core.WithRequestMemo(core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbQueryLogs), r.URL.Query().Get("ownerId")))
 	resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
 	if err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	if err := checkSandboxResources(resolved.IDs, q); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -261,6 +269,10 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 
 	resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
 	if err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	if err := checkSandboxResources(resolved.IDs, q); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -735,6 +747,9 @@ func (s *Service) acquireSlotWithWorkspace(ctx context.Context, workspaceOf func
 }
 
 func (s *Service) subscriptionWorkspace(ctx context.Context, resource string) (string, error) {
+	if isSandboxGroupResource(resource) {
+		return s.sandboxGroupWorkspace(ctx, resource)
+	}
 	owner, err := s.authorizeLogOwner(ctx, resource)
 	if err != nil {
 		return "", err
@@ -942,20 +957,19 @@ func (s *Service) subscribeStream(w http.ResponseWriter, r *http.Request, follow
 
 // unsupportedLogFilters are list-logs filters Render declares that select
 // streams this API has none of, each with the reason it names in its refusal:
-// Render Workflows task runs (an ADR018 omission), and sandboxes, whose output
-// bex streams through the sandbox run stream rather than these routes.
-// Honoring one could only answer an empty page, and ignoring it silently
-// widened the read to every log (w8/132), so each is refused by name. A slice,
-// not a map, so a request carrying several names the same one every time.
+// Render Workflows task runs, an ADR018 omission. Honoring one could only
+// answer an empty page, and ignoring it silently widened the read to every log
+// (w8/132), so each is refused by name. A slice, not a map, so a request
+// carrying several names the same one every time. `sandbox` left this list in
+// w1/m757: a sandbox group's output is served (sandbox_logs.go).
 var unsupportedLogFilters = []struct{ name, reason string }{
 	{"task", "bex runs no Render Workflows, so no log belongs to a task"},
 	{"taskRun", "bex runs no Render Workflows, so no log belongs to a task run"},
-	{"sandbox", "sandbox output is not served by the logs API; read it from the sandbox's run stream (/v1/sandboxes/{id}/runs/{executionId}/stream)"},
 }
 
 // parseLogParams maps Render's logs query string onto a ScopeRequest + a LogQuery.
 // Every filter Render documents (level/instance/host/statusCode/method/path/
-// build, repeatable; project/environment/region/resource) is parsed into the
+// build/sandbox, repeatable; project/environment/region/resource) is parsed into the
 // query and honored downstream; a value the vocabulary doesn't contain — an
 // unknown `type` or `direction` — is a 400 naming it, and so is a filter bex
 // has no streams for (unsupportedLogFilters), never a silently widened query.
@@ -1002,6 +1016,7 @@ func parseLogQuery(v url.Values) (LogQuery, error) {
 		Method:     v["method"],
 		Path:       v["path"],
 		Build:      v["build"],
+		Sandbox:    v["sandbox"],
 	}
 
 	types, err := NormalizeTypes(v["type"])

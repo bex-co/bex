@@ -274,8 +274,8 @@ func TestAStreamWithoutTheCommandsExitLeavesItsRecordOpen(t *testing.T) {
 			if len(rows) != 1 {
 				t.Fatalf("records = %+v", rows)
 			}
-			if want := commandRegistry + "/" + rows[0].ID; len(argv) < 3 || argv[len(argv)-3] != want || argv[len(argv)-1] != "sleep 480" {
-				t.Fatalf("argv = %q, want the registry entry %s, then the command last", argv, want)
+			if want := commandRegistry + "/" + rows[0].ID; len(argv) < 4 || argv[len(argv)-4] != want || argv[len(argv)-2] != logCopyTarget || argv[len(argv)-1] != "sleep 480" {
+				t.Fatalf("argv = %q, want the registry entry %s, the log copy's target, then the command last", argv, want)
 			}
 			if open := rows[0].StoppedAt == nil; open != tc.open {
 				t.Fatalf("record %+v open = %v, want %v", rows[0], open, tc.open)

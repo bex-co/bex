@@ -392,6 +392,58 @@ const ja: Record<string, TranslationEntry> = {
     message: "詳細",
     description: "Drawer tab and section",
   },
+  "sandboxGroupPages.tabLogs": {
+    message: "ログ",
+    description: "Drawer tab: the sandbox's command output (w1/m757)",
+  },
+  "sandboxGroupPages.viewInLogs": {
+    message: "ログで表示",
+    description:
+      "Execution event action: open the Logs tab on the command's run, Render's words",
+  },
+  "sandboxGroupPages.logsEmptyTitle": {
+    message: "表示するログはありません",
+    description: "Sandbox Logs tab: empty-state title, Render's",
+  },
+  "sandboxGroupPages.logsEmptyBody": {
+    message: "選択した期間にログは見つかりませんでした。",
+    description:
+      "Sandbox Logs tab: empty-state body for a range that has ended, Render's",
+  },
+  "sandboxGroupPages.logsEmptyBodyLive": {
+    message: "検索条件に一致する新しいログはここに表示されます。",
+    description: "Sandbox Logs tab: empty-state body on Live tail, Render's",
+  },
+  "sandboxGroupPages.logsUnavailableTitle": {
+    message: "ログを利用できません",
+    description: "Sandbox Logs tab: title when the log store is not available",
+  },
+  "sandboxGroupPages.logsUnavailableBody": {
+    message: "ログは一時的に利用できません。数分後にもう一度お試しください。",
+    description:
+      "Sandbox Logs tab: body when the log store is not available, Render's",
+  },
+  "sandboxGroupPages.logsUnauthorizedBody": {
+    message: "このログを表示する権限がありません。",
+    description:
+      "Sandbox Logs tab: body when the caller may not read the logs, Render's",
+  },
+  "sandboxGroupPages.logsErrorTitle": {
+    message: "ログの読み込み中に問題が発生しました",
+    description: "Sandbox Logs tab: error-state title, Render's",
+  },
+  "sandboxGroupPages.logsLoading": {
+    message: "ログを読み込み中…",
+    description: "Sandbox Logs tab: loading status",
+  },
+  "sandboxGroupPages.logsRangeLabel": {
+    message: "期間",
+    description: "Sandbox Logs tab: accessible label of the time range picker",
+  },
+  "sandboxGroupPages.logsSearchPlaceholder": {
+    message: "ログを検索…",
+    description: "Sandbox Logs tab: search box placeholder and label",
+  },
   "sandboxGroupPages.tabVersions": {
     message: "バージョン",
     description: "Image drawer tab",

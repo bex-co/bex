@@ -508,6 +508,59 @@ const ru: Record<string, TranslationEntry> = {
     message: "Сведения",
     description: "Drawer tab and section",
   },
+  "sandboxGroupPages.tabLogs": {
+    message: "Логи",
+    description: "Drawer tab: the sandbox's command output (w1/m757)",
+  },
+  "sandboxGroupPages.viewInLogs": {
+    message: "Открыть в логах",
+    description:
+      "Execution event action: open the Logs tab on the command's run, Render's words",
+  },
+  "sandboxGroupPages.logsEmptyTitle": {
+    message: "Нет логов для показа",
+    description: "Sandbox Logs tab: empty-state title, Render's",
+  },
+  "sandboxGroupPages.logsEmptyBody": {
+    message: "В выбранном периоде логи не найдены.",
+    description:
+      "Sandbox Logs tab: empty-state body for a range that has ended, Render's",
+  },
+  "sandboxGroupPages.logsEmptyBodyLive": {
+    message: "Здесь появятся новые записи логов, подходящие под ваш поиск.",
+    description: "Sandbox Logs tab: empty-state body on Live tail, Render's",
+  },
+  "sandboxGroupPages.logsUnavailableTitle": {
+    message: "Логи недоступны",
+    description: "Sandbox Logs tab: title when the log store is not available",
+  },
+  "sandboxGroupPages.logsUnavailableBody": {
+    message:
+      "Логи временно недоступны. Повторите попытку через несколько минут.",
+    description:
+      "Sandbox Logs tab: body when the log store is not available, Render's",
+  },
+  "sandboxGroupPages.logsUnauthorizedBody": {
+    message: "У вас нет прав на просмотр этих логов.",
+    description:
+      "Sandbox Logs tab: body when the caller may not read the logs, Render's",
+  },
+  "sandboxGroupPages.logsErrorTitle": {
+    message: "При загрузке логов что-то пошло не так",
+    description: "Sandbox Logs tab: error-state title, Render's",
+  },
+  "sandboxGroupPages.logsLoading": {
+    message: "Загрузка логов…",
+    description: "Sandbox Logs tab: loading status",
+  },
+  "sandboxGroupPages.logsRangeLabel": {
+    message: "Период времени",
+    description: "Sandbox Logs tab: accessible label of the time range picker",
+  },
+  "sandboxGroupPages.logsSearchPlaceholder": {
+    message: "Поиск по логам…",
+    description: "Sandbox Logs tab: search box placeholder and label",
+  },
   "sandboxGroupPages.tabVersions": {
     message: "Версии",
     description: "Image drawer tab",

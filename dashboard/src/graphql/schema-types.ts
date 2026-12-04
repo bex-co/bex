@@ -2370,6 +2370,7 @@ export type LogEntry = {
   path: Maybe<Scalars['String']['output']>;
   requestId: Maybe<Scalars['String']['output']>;
   resource: Maybe<Scalars['String']['output']>;
+  sandbox: Maybe<Scalars['String']['output']>;
   statusCode: Maybe<Scalars['String']['output']>;
   timestamp: Maybe<Scalars['String']['output']>;
   type: Maybe<Scalars['String']['output']>;
@@ -5973,6 +5974,7 @@ export type QueryLogLabelValuesArgs = {
   project?: InputMaybe<Scalars['String']['input']>;
   region?: InputMaybe<Scalars['String']['input']>;
   resource?: InputMaybe<Scalars['String']['input']>;
+  sandbox?: InputMaybe<Array<Scalars['String']['input']>>;
   startTime?: InputMaybe<Scalars['String']['input']>;
   statusCode?: InputMaybe<Array<Scalars['String']['input']>>;
   text?: InputMaybe<Scalars['String']['input']>;
@@ -6002,6 +6004,7 @@ export type QueryLogsArgs = {
   project?: InputMaybe<Scalars['String']['input']>;
   region?: InputMaybe<Scalars['String']['input']>;
   resource?: InputMaybe<Scalars['String']['input']>;
+  sandbox?: InputMaybe<Array<Scalars['String']['input']>>;
   startTime?: InputMaybe<Scalars['String']['input']>;
   statusCode?: InputMaybe<Array<Scalars['String']['input']>>;
   text?: InputMaybe<Scalars['String']['input']>;

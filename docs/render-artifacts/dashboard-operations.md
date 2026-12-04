@@ -525,15 +525,15 @@ Render's External URL warning in the same editor ("This variable references an E
 | `deleteLogStreamSetting` | mutation | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
 | `deleteOtelIntegration` | mutation | non-goal | ADR018 § Metrics: Metric streams (external) (—) |
 | `deleteSavedSearch` | mutation | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3/m505`) |
-| `logAdded` | subscription | matched | ADR018 § Logs: Application logs (query + live tail); Request / HTTP logs + structured filters |
-| `logs` | query | matched | ADR018 § Logs: Application logs (query + live tail); Request / HTTP logs + structured filters |
+| `logAdded` | subscription | matched | ADR018 § Logs: Application logs (query + live tail); Request / HTTP logs + structured filters; a sandbox group's logs, the sandbox drawer's Logs tab ([ADR104 § Sandbox logs](../ADR104-sandbox-render-parity.md#sandbox-logs-w1m757), w1/m757) |
+| `logs` | query | matched | ADR018 § Logs: Application logs (query + live tail); Request / HTTP logs + structured filters; a sandbox group's logs, the sandbox drawer's Logs tab ([ADR104 § Sandbox logs](../ADR104-sandbox-render-parity.md#sandbox-logs-w1m757), w1/m757) |
 | `logStreamSettings` | query | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
-| `logValues` | query | matched | ADR018 § Logs: Application logs (query + live tail); Request / HTTP logs + structured filters |
+| `logValues` | query | matched | ADR018 § Logs: Application logs (query + live tail); Request / HTTP logs + structured filters; a sandbox group's logs, the sandbox drawer's Logs tab ([ADR104 § Sandbox logs](../ADR104-sandbox-render-parity.md#sandbox-logs-w1m757), w1/m757) |
 | `metrics` | query | matched | ADR018 § Metrics: Core metrics (CPU · memory · instance-count · HTTP requests · latency …) |
 | `metricsFilters` | query | matched | ADR018 § Metrics: Core metrics (CPU · memory · instance-count · HTTP requests · latency …) |
 | `metricsSearch` | query | matched | ADR018 § Metrics: Core metrics (CPU · memory · instance-count · HTTP requests · latency …) |
 | `monthToDateBandwidth` | query | matched | ADR018 § Metrics: Extended metrics (bandwidth); ADR018 § Billing & invoicing: included usage (outbound bandwidth) |
-| `mostRecentLog` | query | matched | ADR018 § Logs: Application logs (query + live tail); Request / HTTP logs + structured filters |
+| `mostRecentLog` | query | matched | ADR018 § Logs: Application logs (query + live tail); Request / HTTP logs + structured filters; a sandbox group's logs, the sandbox drawer's Logs tab ([ADR104 § Sandbox logs](../ADR104-sandbox-render-parity.md#sandbox-logs-w1m757), w1/m757) |
 | `otelIntegrationForOwner` | query | non-goal | ADR018 § Metrics: Metric streams (external) (—) |
 | `ownerLogStreamEligability` | query | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
 | `savedSearch` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3/m505`) |
@@ -587,7 +587,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `sandboxDetails` | query | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) |
 | `sandboxesForGroup` | query | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) |
 | `sandboxesForGroupUpdated` | subscription | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) (bex polls: no GraphQL subscriptions) |
-| `sandboxEvents` | query | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) |
+| `sandboxEvents` | query | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658); an execution's View in logs since w1/m757 |
 | `sandboxEventsSubscription` | subscription | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) (bex polls: no GraphQL subscriptions) |
 | `sandboxGroup` | query | matched | ADR018 § Render operation omissions: Render sandbox groups and snapshots (✅); [ADR104](../ADR104-sandbox-render-parity.md) |
 | `SandboxGroupRunningCount` | query | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) |

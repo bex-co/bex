@@ -1,5 +1,12 @@
-/** The sandbox drawer's tabs, Render's Events, Snapshots and Details. */
-export const SANDBOX_DRAWER_TABS = ["events", "snapshots", "details"] as const;
+/** The sandbox drawer's tabs in Render's order: Events, Details (Render's
+ *  `configurations`), Snapshots and Logs (w1/m757). Render's Shell is behind
+ *  a flag it documents nothing of. */
+export const SANDBOX_DRAWER_TABS = [
+  "events",
+  "details",
+  "snapshots",
+  "logs",
+] as const;
 export type SandboxDrawerTab = (typeof SANDBOX_DRAWER_TABS)[number];
 
 export function isSandboxDrawerTab(value: unknown): value is SandboxDrawerTab {

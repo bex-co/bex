@@ -2059,21 +2059,29 @@ if [ -f "$LOGSHIP" ]; then
     || { echo "FAIL: log-shipper.yaml's discovery.kubernetes \"pods\" block lost its node-scope field selector — every replica would discover every pod cluster-wide again (N× log duplication)" >&2; fail=1; }
 
   # Tenant pipelines tail CRI files (w4/m174 apps, w5/m122 Postgres and Key
-  # Value, and agent sandboxes; rationale in the log-shipper header).
-  # Behavior test: scripts/test_log_shipper.py.
-  echo "==> $LOGSHIP tenant pods tail CRI files (w4/m174, w5/m122)"
-  for pods in app_pods database_pods keyvalue_pods sandbox_pods; do
+  # Value, agent sandboxes and w1/m757 Render sandboxes; rationale in the
+  # log-shipper header). Behavior test: scripts/test_log_shipper.py.
+  echo "==> $LOGSHIP tenant pods tail CRI files (w4/m174, w5/m122, w1/m757)"
+  for pods in app_pods database_pods keyvalue_pods sandbox_pods render_sandbox_pods; do
     grep -q "loki.source.kubernetes \"$pods\"" <<<"$vals" \
       && { echo "FAIL: log-shipper.yaml tails $pods through loki.source.kubernetes again — it drops out-of-order CRI lines and ships the kubelet's own answers as tenant lines" >&2; fail=1; }
     grep -qF "loki.source.file \"$pods\"" <<<"$vals" \
       || { echo "FAIL: log-shipper.yaml lost loki.source.file \"$pods\"" >&2; fail=1; }
   done
-  for logs in app_logs database_logs keyvalue_logs sandbox_logs; do
+  for logs in app_logs database_logs keyvalue_logs sandbox_logs render_sandbox_logs; do
     block="$(awk -v name="$logs" '$0 ~ "loki.process \"" name "\" \\{" {on=1; match($0, /^ */); end=substr($0, 1, RLENGTH) "}"} on{print} on&&$0==end{exit}' <<<"$vals")"
     required_stages=('stage.cri {' 'max_partial_line_size_truncate = true' 'values = ["filename", "stream"]')
     # Agent sandboxes run untrusted code: a per-pod rate limit and the
     # credential-line drop too.
     [ "$logs" = sandbox_logs ] && required_stages+=('stage.limit {' 'by_label_name = "pod"' 'drop_counter_reason = "credential_like"')
+    # A Render sandbox's logs are only its commands' marked lines (the exec
+    # wrapper's copies), each sandbox capped at Render's per-instance rate
+    # (w1/m757). An unmarked line must be dropped before it spends the cap.
+    if [ "$logs" = render_sandbox_logs ]; then
+      required_stages+=('stage.limit {' 'by_label_name             = "sandbox"' 'drop_counter_reason = "not_command_output"')
+      awk '/drop_counter_reason = "not_command_output"/ {drop=NR} /stage\.limit \{/ {limit=NR} END {exit !(drop && limit && drop < limit)}' <<<"$block" \
+        || { echo "FAIL: log-shipper.yaml render_sandbox_logs must drop lines the exec wrapper did not mark before its per-sandbox stage.limit (w1/m757)" >&2; fail=1; }
+    fi
     # Only app_logs refills by the line's own timestamp (w8/m525): the
     # sandbox cap keeps upstream's wall-clock limiter.
     [ "$logs" = sandbox_logs ] && grep -qF 'refill_by_entry_timestamp' <<<"$block" \

@@ -462,6 +462,60 @@ const pt: Record<string, TranslationEntry> = {
     message: "Detalhes",
     description: "Drawer tab and section",
   },
+  "sandboxGroupPages.tabLogs": {
+    message: "Logs",
+    description: "Drawer tab: the sandbox's command output (w1/m757)",
+  },
+  "sandboxGroupPages.viewInLogs": {
+    message: "Ver nos logs",
+    description:
+      "Execution event action: open the Logs tab on the command's run, Render's words",
+  },
+  "sandboxGroupPages.logsEmptyTitle": {
+    message: "Nenhum log para mostrar",
+    description: "Sandbox Logs tab: empty-state title, Render's",
+  },
+  "sandboxGroupPages.logsEmptyBody": {
+    message: "Nenhum log foi encontrado no intervalo de tempo selecionado.",
+    description:
+      "Sandbox Logs tab: empty-state body for a range that has ended, Render's",
+  },
+  "sandboxGroupPages.logsEmptyBodyLive": {
+    message:
+      "Novas entradas de log que correspondam à sua pesquisa aparecerão aqui.",
+    description: "Sandbox Logs tab: empty-state body on Live tail, Render's",
+  },
+  "sandboxGroupPages.logsUnavailableTitle": {
+    message: "Logs indisponíveis",
+    description: "Sandbox Logs tab: title when the log store is not available",
+  },
+  "sandboxGroupPages.logsUnavailableBody": {
+    message:
+      "Os logs estão temporariamente indisponíveis. Tente novamente em alguns minutos.",
+    description:
+      "Sandbox Logs tab: body when the log store is not available, Render's",
+  },
+  "sandboxGroupPages.logsUnauthorizedBody": {
+    message: "Você não tem permissão para ver estes logs.",
+    description:
+      "Sandbox Logs tab: body when the caller may not read the logs, Render's",
+  },
+  "sandboxGroupPages.logsErrorTitle": {
+    message: "Algo deu errado ao carregar seus logs",
+    description: "Sandbox Logs tab: error-state title, Render's",
+  },
+  "sandboxGroupPages.logsLoading": {
+    message: "Carregando logs…",
+    description: "Sandbox Logs tab: loading status",
+  },
+  "sandboxGroupPages.logsRangeLabel": {
+    message: "Intervalo de tempo",
+    description: "Sandbox Logs tab: accessible label of the time range picker",
+  },
+  "sandboxGroupPages.logsSearchPlaceholder": {
+    message: "Pesquisar logs…",
+    description: "Sandbox Logs tab: search box placeholder and label",
+  },
   "sandboxGroupPages.tabVersions": {
     message: "Versões",
     description: "Image drawer tab",

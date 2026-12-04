@@ -379,6 +379,59 @@ const ko: Record<string, TranslationEntry> = {
     message: "세부 정보",
     description: "Drawer tab and section",
   },
+  "sandboxGroupPages.tabLogs": {
+    message: "로그",
+    description: "Drawer tab: the sandbox's command output (w1/m757)",
+  },
+  "sandboxGroupPages.viewInLogs": {
+    message: "로그에서 보기",
+    description:
+      "Execution event action: open the Logs tab on the command's run, Render's words",
+  },
+  "sandboxGroupPages.logsEmptyTitle": {
+    message: "표시할 로그가 없습니다",
+    description: "Sandbox Logs tab: empty-state title, Render's",
+  },
+  "sandboxGroupPages.logsEmptyBody": {
+    message: "선택한 시간 범위에서 로그를 찾지 못했습니다.",
+    description:
+      "Sandbox Logs tab: empty-state body for a range that has ended, Render's",
+  },
+  "sandboxGroupPages.logsEmptyBodyLive": {
+    message: "검색 조건에 맞는 새 로그 항목이 여기에 표시됩니다.",
+    description: "Sandbox Logs tab: empty-state body on Live tail, Render's",
+  },
+  "sandboxGroupPages.logsUnavailableTitle": {
+    message: "로그를 사용할 수 없습니다",
+    description: "Sandbox Logs tab: title when the log store is not available",
+  },
+  "sandboxGroupPages.logsUnavailableBody": {
+    message:
+      "로그를 일시적으로 사용할 수 없습니다. 몇 분 후에 다시 시도하세요.",
+    description:
+      "Sandbox Logs tab: body when the log store is not available, Render's",
+  },
+  "sandboxGroupPages.logsUnauthorizedBody": {
+    message: "이 로그를 볼 권한이 없습니다.",
+    description:
+      "Sandbox Logs tab: body when the caller may not read the logs, Render's",
+  },
+  "sandboxGroupPages.logsErrorTitle": {
+    message: "로그를 불러오는 중에 문제가 발생했습니다",
+    description: "Sandbox Logs tab: error-state title, Render's",
+  },
+  "sandboxGroupPages.logsLoading": {
+    message: "로그를 불러오는 중…",
+    description: "Sandbox Logs tab: loading status",
+  },
+  "sandboxGroupPages.logsRangeLabel": {
+    message: "시간 범위",
+    description: "Sandbox Logs tab: accessible label of the time range picker",
+  },
+  "sandboxGroupPages.logsSearchPlaceholder": {
+    message: "로그 검색…",
+    description: "Sandbox Logs tab: search box placeholder and label",
+  },
   "sandboxGroupPages.tabVersions": {
     message: "버전",
     description: "Image drawer tab",

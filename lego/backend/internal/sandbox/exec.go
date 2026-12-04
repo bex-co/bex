@@ -131,26 +131,89 @@ if command -v bash >/dev/null 2>&1; then shell=bash; fi
 // command starts in a new shell in your sandbox's home directory"); pods/exec
 // has no working-directory field, so the wrapper changes directory itself.
 //
-// Given a registry path ($1), it runs the command ($3) as its child instead of
+// Given a registry path ($1), it runs the command ($4) as its child instead of
 // exec'ing it, through commandStart ($2), and records it there (commands.go),
 // so bex can tell the command still runs after its stream ends (w32/m381).
-// The child is a foreground one, so the command keeps SIGINT and SIGQUIT, its
-// output is the same two pipes, and the wrapper exits with its exit code.
-// Without a path, or where the registry cannot be made, it runs as execShell
-// does.
+// The child is a foreground one, so the command keeps SIGINT and SIGQUIT and
+// the wrapper exits with its exit code. It also copies the command's output
+// to the sandbox's log ($3, logCopy). Without a path, or where the registry
+// cannot be made, it runs as execShell does.
 const homeExecScript = `cd -- "${HOME:-/}" 2>/dev/null || cd /
 ` + pickShell + `reg=$1
-if [ -z "$reg" ] || ! mkdir -p "${reg%/*}" 2>/dev/null; then exec "$shell" -c "$3"; fi
-/bin/sh -c "$2" bex-exec "$reg" "$shell" -c "$3"
+if [ -z "$reg" ] || ! mkdir -p "${reg%/*}" 2>/dev/null; then exec "$shell" -c "$4"; fi
+` + logCopyStart + `if [ -n "$copy" ]; then
+  /bin/sh -c "$2" bex-exec "$reg" "$shell" -c "$4" >"$reg.o" 2>"$reg.e"
+else
+  /bin/sh -c "$2" bex-exec "$reg" "$shell" -c "$4"
+fi
 rc=$?
 ` + commandEnd + `
+` + logCopyEnd + `
 exit "$rc"`
+
+// logCopyTarget is where a command's output is copied for the sandbox's
+// Logs tab and the logs API (w1/m757, ADR104 § Sandbox logs): the sandbox
+// container's own stdout, which the container runtime writes to the pod's
+// log, where the shipper reads it (log-shipper.yaml, render_sandbox_logs).
+// A variable so this package's tests can point it at a file.
+var logCopyTarget = "/proc/1/fd/1"
+
+// logCopy is the wrapper's copy of a command's output to the sandbox's log.
+// The command's stdout and stderr each go through a FIFO to a tee, whose own
+// output is the exec stream as before, byte for byte, and whose second
+// output feeds an awk that writes each line to the log, marked as the
+// command's (ASCII RS, 0x1E, then o for stdout or e for stderr) and cut into
+// pieces of at most logLinePiece bytes. A write that size into a pipe is
+// atomic, so lines of concurrent commands, and of a command's two streams,
+// never interleave in the log. The shipper keeps only marked lines, so what
+// OpenSandbox's own processes print to the container's streams stays out.
+//
+// mawk, Debian's awk, reads a pipe in blocks, so a line would wait for the
+// next 4 KiB or the command's end; -W interactive makes it read a line at a
+// time (other awks already do), and its stdout unbuffered, so each line is
+// one printf of one string, which the C library writes at once: a printf of
+// several arguments wrote them one by one, and two copiers' lines mixed.
+//
+// The four copiers ignore SIGPIPE: when the client goes, tee keeps feeding
+// the log and drops only the exec stream. They run in sessions of their
+// own, so stopping a command (commandStop signals its process group) never
+// cuts its copy short. The wrapper waits for them, so nothing outlives it to
+// become a zombie of a PID 1 that never reaps. Where the log cannot be
+// opened or a tool is missing (a slim image), the command runs uncopied.
+const logCopyStart = `copy=
+if ( : >>"$3" ) 2>/dev/null && command -v tee >/dev/null 2>&1 && command -v awk >/dev/null 2>&1 &&
+  command -v setsid >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1 &&
+  rm -f "$reg.o" "$reg.e" "$reg.lo" "$reg.le" 2>/dev/null &&
+  mkfifo -m 600 "$reg.o" "$reg.e" "$reg.lo" "$reg.le" 2>/dev/null; then
+  copy=1
+  aw=awk
+  case $(awk -W version 2>&1) in *mawk*) aw="awk -W interactive" ;; esac
+  for s in o e; do
+    (trap '' PIPE; LC_ALL=C; export LC_ALL
+      exec setsid $aw -v m="$s" '{ n = length($0); i = 1; do { l = "\036" m substr($0, i, ` + logLinePiece + `) "\n"; printf "%s", l; fflush(); i += ` + logLinePiece + ` } while (i <= n) }' <"$reg.l$s" >>"$3") &
+  done
+  (trap '' PIPE; exec setsid tee "$reg.lo" <"$reg.o") &
+  (trap '' PIPE; exec setsid tee "$reg.le" <"$reg.e" >&2) &
+fi
+`
+
+// logCopyEnd waits for the copiers, which end once every process holding
+// the command's output has closed it, as the exec stream does.
+const logCopyEnd = `if [ -n "$copy" ]; then
+  wait
+  rm -f "$reg.o" "$reg.e" "$reg.lo" "$reg.le" 2>/dev/null
+fi`
+
+// logLinePiece is the longest piece of a line the log copy writes at once:
+// with the marker and the newline it stays under PIPE_BUF (4096), the size
+// the kernel writes into a pipe atomically.
+const logLinePiece = "4000"
 
 // execArgv is the argv an ordinary sandbox's exec runs, registry its
 // registry path or empty. The command stays one positional argument, never
 // interpolated into the wrapper's source, and the last one.
 func execArgv(command, registry string) []string {
-	return []string{"/bin/sh", "-c", homeExecScript, "bex-exec", registry, commandStart, command}
+	return []string{"/bin/sh", "-c", homeExecScript, "bex-exec", registry, commandStart, logCopyTarget, command}
 }
 
 // agentExecArgv is an agent-session sandbox's: its command keeps the image's

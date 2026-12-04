@@ -45,12 +45,13 @@ import (
 // logFilters is the filter set both tools share, in Render's shape (repeatable
 // filters are arrays). Embedded so the two tools can never drift apart.
 type logFilters struct {
-	Resource    []string `json:"resource,omitempty" jsonschema:"service (srv-), build source (bds-), managed Postgres (dpg-), or Key Value (red-) ids to read logs for; required unless project is provided, or narrows project when both are set"`
+	Resource    []string `json:"resource,omitempty" jsonschema:"service (srv-), build source (bds-), managed Postgres (dpg-), Key Value (red-) or sandbox group (sbg-) ids to read logs for; required unless project is provided, or narrows project when both are set. A sandbox group is read on its own"`
+	Sandbox     []string `json:"sandbox,omitempty" jsonschema:"bex extension, Render's REST sandbox filter — the sandboxes (sbx-) of the sandbox group resource whose command output to read; omitted, every sandbox of the group"`
 	Project     string   `json:"project,omitempty" jsonschema:"bex extension (Render REST parity) — project id (prj-...) whose services, cron jobs, Postgres and Key Value instances to read logs for"`
 	Environment string   `json:"environment,omitempty" jsonschema:"bex extension (Render REST parity) — environment id (evm-...) in the project; requires project"`
 	Region      string   `json:"region,omitempty" jsonschema:"bex extension (Render REST parity) — Render region filter (frankfurt|ohio|oregon|singapore|virginia); requires project"`
 	Level       []string `json:"level,omitempty" jsonschema:"filter logs by severity level (debug|info|notice|warning|error|critical|alert|emergency, or unknown for a line with no structured severity); * wildcards and /regex/ supported"`
-	Type        []string `json:"type,omitempty" jsonschema:"filter logs by type: app (the service's own output) | request (edge access logs) | build (build output)"`
+	Type        []string `json:"type,omitempty" jsonschema:"filter logs by type: app (the service's own output) | request (edge access logs) | build (build output) | sandbox (a sandbox group's command output)"`
 	Instance    []string `json:"instance,omitempty" jsonschema:"filter logs by the instance (replica) they were emitted from; * wildcards and /regex/ supported"`
 	Host        []string `json:"host,omitempty" jsonschema:"filter request logs by their host; * wildcards and /regex/ supported"`
 	StatusCode  []string `json:"statusCode,omitempty" jsonschema:"filter request logs by status code (e.g. 404 or the class 4xx); * wildcards and /regex/ supported"`
@@ -106,6 +107,7 @@ func (f logFilters) query() (LogQuery, error) {
 		Method:     f.Method,
 		Path:       f.Path,
 		Build:      f.Build,
+		Sandbox:    f.Sandbox,
 		Direction:  f.Direction,
 	}
 	if f.StartTime != "" {
@@ -132,6 +134,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name: "list_logs",
 		Description: "List log lines for one or more services, Build Sources (bds-), managed Postgres databases, or Key Value stores (Render's `resource` array), filtered by text, time range, and instance; service and Postgres logs also support level; service logs additionally support type, host, statusCode, method, and path; build logs support build ID filtering (dep- for services, bld- for Build Sources). " +
+			"A sandbox group (sbg-) resource reads the output of its sandboxes' commands, narrowed by sandbox (sbx- ids) and filtered by text, time range and level. " +
 			"Timestamp-sorted and aggregated across instances. Returns Render's paging envelope: hasMore, nextStartTime, nextEndTime, and logs. " +
 			"When hasMore is true, call again with startTime=nextStartTime and endTime=nextEndTime (same direction) to fetch the next page — the result is capped at 100 lines. " +
 			"Without startTime the last hour is read, as on Render. Logs reach back as far as the workspace plan keeps them; an earlier startTime reads from that limit. " +
@@ -160,6 +163,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			Resources:   in.Resource,
 		}, &q, nil)
 		if err != nil {
+			return nil, renderLogList{}, err
+		}
+		if err := checkSandboxResources(resolved.IDs, q); err != nil {
 			return nil, renderLogList{}, err
 		}
 		if len(resolved.IDs) == 0 {
@@ -207,6 +213,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			Resources:   in.Resource,
 		}, &q, nil)
 		if err != nil {
+			return nil, nil, err
+		}
+		if err := checkSandboxResources(resolved.IDs, q); err != nil {
 			return nil, nil, err
 		}
 		if resolved.Scoped {

@@ -24,6 +24,9 @@
 # time share every line inside it — so the server drops the other deploys' platform
 # lines and build pods. Omitted keeps the window alone.
 #
+# `sandbox` (w1/m757): Render's `sandbox` filter, the sandboxes of a sandbox
+# group `resource` whose command output to read.
+#
 # `project` + `filterDocument` (w3/m505): read a project's observability view
 # instead of one resource, as Render's `logs(query: {project, filterDocument})`
 # does. The server resolves the view's resources; `type` picks the view (`app`
@@ -48,6 +51,7 @@ query Logs(
   $limit: Int
   $deployId: String
   $build: [String!]
+  $sandbox: [String!]
 ) {
   logs(
     resource: $resource
@@ -67,6 +71,7 @@ query Logs(
     limit: $limit
     deployId: $deployId
     build: $build
+    sandbox: $sandbox
   ) {
     hasMore
     nextStartTime

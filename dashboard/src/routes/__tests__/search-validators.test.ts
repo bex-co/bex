@@ -30,6 +30,7 @@ import { Route as ProjectOverviewRoute } from "../project.$projectId._overview";
 import { Route as ProjectSettingsRoute } from "../project.$projectId.settings";
 import { Route as SandboxGroupNewRoute } from "../sandbox-group.new";
 import { Route as SandboxGroupIndexRoute } from "../sandbox-groups_.$sandboxGroupId.index";
+import { parseDatastoreLogSearch } from "@/features/logs/lib/datastore-log-search";
 import { Route as SandboxGroupImagesRoute } from "../sandbox-groups_.$sandboxGroupId.images";
 import { Route as SandboxGroupSnapshotsRoute } from "../sandbox-groups_.$sandboxGroupId.snapshots";
 import { Route as SettingsRoute } from "../settings";
@@ -224,18 +225,8 @@ describe.each([
     { projectId: "  " },
     { projectId: undefined },
   ],
-  [
-    "/new/redis",
-    NewRedisRoute,
-    { projectId: "prj-2" },
-    { projectId: "prj-2" },
-  ],
-  [
-    "/new/redis",
-    NewRedisRoute,
-    { projectId: 42 },
-    { projectId: undefined },
-  ],
+  ["/new/redis", NewRedisRoute, { projectId: "prj-2" }, { projectId: "prj-2" }],
+  ["/new/redis", NewRedisRoute, { projectId: 42 }, { projectId: undefined }],
   [
     "/sandbox-group/new",
     SandboxGroupNewRoute,
@@ -726,18 +717,38 @@ describe.each([
     { projectId: "prj-123" },
   ],
   // A sandbox group's drawers (w1/m658): a sandbox, snapshot or image and
-  // the drawer's tab; a malformed id or an unknown tab is dropped.
+  // the drawer's tab; a malformed id or an unknown tab is dropped. The
+  // sandbox drawer's Logs tab keeps the datastore Logs keys (w1/m757).
   [
     "/sandbox-groups/$sandboxGroupId/",
     SandboxGroupIndexRoute,
     { sandbox: "sbx-dc44tha9086ovmjtv6c0", tab: "snapshots", extra: 1 },
-    { sandbox: "sbx-dc44tha9086ovmjtv6c0", tab: "snapshots" },
+    {
+      ...parseDatastoreLogSearch({}),
+      sandbox: "sbx-dc44tha9086ovmjtv6c0",
+      tab: "snapshots",
+    },
   ],
   [
     "/sandbox-groups/$sandboxGroupId/",
     SandboxGroupIndexRoute,
     { sandbox: "srv-123", tab: "shell" },
-    { sandbox: undefined, tab: undefined },
+    { ...parseDatastoreLogSearch({}), sandbox: undefined, tab: undefined },
+  ],
+  [
+    "/sandbox-groups/$sandboxGroupId/",
+    SandboxGroupIndexRoute,
+    {
+      sandbox: "sbx-dc44tha9086ovmjtv6c0",
+      tab: "logs",
+      range: "live",
+      level: "error",
+    },
+    {
+      ...parseDatastoreLogSearch({ range: "live", level: "error" }),
+      sandbox: "sbx-dc44tha9086ovmjtv6c0",
+      tab: "logs",
+    },
   ],
   [
     "/sandbox-groups/$sandboxGroupId/snapshots",

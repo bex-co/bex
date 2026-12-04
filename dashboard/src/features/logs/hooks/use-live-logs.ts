@@ -57,6 +57,8 @@ export function subscribeUrl(opts: {
   project?: ProjectLogScope;
   /** Scope a build-log tail to one Build Source build (`bld-…`, w2/m611). */
   build?: string;
+  /** Scope a sandbox group's tail to one of its sandboxes (`sbx-…`, w1/m757). */
+  sandbox?: string;
   type: LogTypeFilter;
   text: string;
   textMode: LogTextMode | undefined;
@@ -68,6 +70,7 @@ export function subscribeUrl(opts: {
     resource,
     project,
     build,
+    sandbox,
     type,
     text,
     textMode,
@@ -84,6 +87,7 @@ export function subscribeUrl(opts: {
       : { resource },
   );
   if (build) params.set("build", build);
+  if (sandbox) params.set("sandbox", sandbox);
   if (type !== LOG_TYPE_ALL) params.set("type", type);
   if (text) params.set("text", text);
   if (text && textMode) params.set("textMode", textMode);
@@ -128,6 +132,8 @@ export interface UseLiveLogsOptions {
   project?: ProjectLogScope;
   /** Scope a build-log tail to one Build Source build (`bld-…`, w2/m611). */
   build?: string;
+  /** Scope a sandbox group's tail to one of its sandboxes (`sbx-…`, w1/m757). */
+  sandbox?: string;
   /**
    * Live toggle — off closes the stream (pause); on (re)opens it (resume). A
    * pause KEEPS the lines already received (w4/m192): the reader is unchanged,
@@ -200,6 +206,7 @@ export function useLiveLogs({
   resource,
   project,
   build,
+  sandbox,
   enabled,
   type,
   text,
@@ -234,7 +241,7 @@ export function useLiveLogs({
   const scopeKey = project
     ? JSON.stringify([project.project, project.filterDocument])
     : resource;
-  const subKey = `${scopeKey}|${build ?? ""}|${type}|${text}|${textMode}|${instance}|${readerKey}|${requestFilters.level}|${requestFilters.method}|${requestFilters.statusCode}|${requestFilters.path}|${requestFilters.host}`;
+  const subKey = `${scopeKey}|${build ?? ""}|${sandbox ?? ""}|${type}|${text}|${textMode}|${instance}|${readerKey}|${requestFilters.level}|${requestFilters.method}|${requestFilters.statusCode}|${requestFilters.path}|${requestFilters.host}`;
   const [buffer, setBuffer] = useState<{ key: string; lines: LogLine[] }>({
     key: subKey,
     lines: [],
@@ -291,6 +298,7 @@ export function useLiveLogs({
         resource,
         project,
         build,
+        sandbox,
         type,
         text,
         textMode,
@@ -379,6 +387,7 @@ export function useLiveLogs({
     resource,
     project,
     build,
+    sandbox,
     enabled,
     type,
     text,

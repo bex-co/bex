@@ -60,19 +60,39 @@ import {
   SANDBOX_DRAWER_TABS,
   type SandboxDrawerTab,
 } from "@/features/sandbox-group-pages/lib/drawer-tabs";
+import {
+  executionLogRange,
+  sandboxLogRange,
+} from "@/features/sandbox-group-pages/lib/sandbox-logs";
+import { SandboxLogViewer } from "@/features/logs/components/datastore-log-viewer";
+import {
+  datastoreLogSearchProps,
+  type DatastoreLogSearch,
+} from "@/features/logs/lib/datastore-log-search";
+import type { LogRange } from "@/features/logs/lib/log-range";
 
 const TAB_LABEL = {
   events: "sandboxGroupPages.tabEvents",
-  snapshots: "sandboxGroupPages.tabSnapshots",
   details: "sandboxGroupPages.tabDetails",
+  snapshots: "sandboxGroupPages.tabSnapshots",
+  logs: "sandboxGroupPages.tabLogs",
 } as const;
+
+/** The open drawer's Logs tab state, the URL's log keys (w1/m757). */
+export interface SandboxLogsState {
+  search: DatastoreLogSearch;
+  /** Merges a patch into the URL's log keys. */
+  onChange: (patch: DatastoreLogSearch) => void;
+  /** Opens the Logs tab on a range: an execution's View in logs. */
+  onView: (range: LogRange) => void;
+}
 
 /**
  * Render's sandbox details drawer (w1/m658): the sandbox's name and id, its
  * status, Suspend sandbox (while it runs, w3/m749) and Terminate sandbox in
- * its menu, and the Events, Snapshots and Details tabs. Render's Logs tab
- * waits on the logs API's `sandbox` filter (w1/162), and its Shell tab is
- * behind a flag Render documents nothing of.
+ * its menu, and the Events, Details, Snapshots and Logs tabs in Render's
+ * order (w1/m757). Its Shell tab is behind a flag Render documents nothing
+ * of.
  */
 export function SandboxDrawer({
   sandboxId,
@@ -80,6 +100,7 @@ export function SandboxDrawer({
   onTabChange,
   onClose,
   onChanged,
+  logs,
 }: {
   sandboxId: string;
   tab: SandboxDrawerTab;
@@ -87,6 +108,7 @@ export function SandboxDrawer({
   onClose: () => void;
   /** The sandbox was suspended or terminated from here: the list re-reads. */
   onChanged: () => void;
+  logs: SandboxLogsState;
 }) {
   const { t } = useTranslations();
   const { group } = useSandboxGroupDetail();
@@ -100,7 +122,12 @@ export function SandboxDrawer({
   );
   // bex-api lets a caller with can_operate suspend; the item is absent for
   // anyone else, as on Render, and while the grant is unknown.
-  const { canOperate } = useCapabilities();
+  const { canOperate, denied } = useCapabilities();
+  // A sandbox's output is logs: Render shows the Logs tab disabled to a
+  // member without its logs permission (bex's can_view_logs), and a Logs
+  // link opens Events for them.
+  const logsDenied = denied("can_view_logs");
+  const shownTab = tab === "logs" && logsDenied ? "events" : tab;
   const [confirming, setConfirming] = useState(false);
   // The suspend confirmation and the sandbox it names, kept while it closes.
   const [suspendDialog, setSuspendDialog] = useState<{
@@ -131,7 +158,7 @@ export function SandboxDrawer({
         {loading ? (
           <>
             <SheetTitle className="sr-only">{sandboxId}</SheetTitle>
-            <SandboxDrawerSkeleton tab={tab} />
+            <SandboxDrawerSkeleton tab={shownTab} />
           </>
         ) : error ? (
           <div className="p-4 pr-12">
@@ -181,7 +208,7 @@ export function SandboxDrawer({
               </SheetDescription>
             </SheetHeader>
             <Tabs
-              value={tab}
+              value={shownTab}
               onValueChange={(value) => onTabChange(value as SandboxDrawerTab)}
               className="gap-0"
             >
@@ -190,6 +217,7 @@ export function SandboxDrawer({
                   <TabsTrigger
                     key={key}
                     value={key}
+                    disabled={key === "logs" && logsDenied}
                     className="px-3 py-2 text-sm"
                   >
                     {t(TAB_LABEL[key])}
@@ -197,13 +225,20 @@ export function SandboxDrawer({
                 ))}
               </TabsList>
               <TabsContent value="events" className="p-4">
-                <EventsTab sandbox={sandbox} ownerId={group.ownerId} />
+                <EventsTab
+                  sandbox={sandbox}
+                  ownerId={group.ownerId}
+                  onViewLogs={logsDenied ? undefined : logs.onView}
+                />
+              </TabsContent>
+              <TabsContent value="details" className="p-4">
+                <DetailsTab sandbox={sandbox} />
               </TabsContent>
               <TabsContent value="snapshots" className="p-4">
                 <SnapshotsTab sandbox={sandbox} />
               </TabsContent>
-              <TabsContent value="details" className="p-4">
-                <DetailsTab sandbox={sandbox} />
+              <TabsContent value="logs" className="p-4">
+                <LogsTab sandbox={sandbox} logs={logs} />
               </TabsContent>
             </Tabs>
           </>
@@ -249,12 +284,42 @@ const OUTCOME_DOT: Record<string, string> = {
   IN_PROGRESS: "bg-primary animate-pulse",
 };
 
+/**
+ * The sandbox's command output (w1/m757): Render's log explorer over the
+ * sandbox's group narrowed to the sandbox, on Live tail while the sandbox
+ * has not ended and on its run once it has, unless the URL names a range.
+ */
+function LogsTab({
+  sandbox,
+  logs,
+}: {
+  sandbox: SandboxRow;
+  logs: SandboxLogsState;
+}) {
+  const { group } = useSandboxGroupDetail();
+  const props = datastoreLogSearchProps(logs.search, logs.onChange);
+  return (
+    <SandboxLogViewer
+      group={group.id}
+      sandbox={sandbox.id}
+      range={logs.search.range ? props.range : sandboxLogRange(sandbox)}
+      onRangeChange={props.onRangeChange}
+      // A sandbox line has no instance: a Render link's INSTANCE is dropped.
+      filters={{ ...props.filters, instance: "" }}
+      onFiltersChange={props.onFiltersChange}
+    />
+  );
+}
+
 function EventsTab({
   sandbox,
   ownerId,
+  onViewLogs,
 }: {
   sandbox: SandboxRow;
   ownerId: string;
+  /** Opens the Logs tab on a command's run; absent without logs access. */
+  onViewLogs?: (range: LogRange) => void;
 }) {
   const { t } = useTranslations();
   const events = useSandboxEvents(sandbox.id, ownerId, sandbox.status);
@@ -278,7 +343,7 @@ function EventsTab({
               aria-hidden="true"
               className={`mt-1.5 size-2 shrink-0 rounded-full ${OUTCOME_DOT[event.outcome] ?? "bg-muted-foreground"}`}
             />
-            <EventBody event={event} />
+            <EventBody event={event} onViewLogs={onViewLogs} />
           </li>
         ))}
       </ol>
@@ -301,7 +366,13 @@ function EventsTab({
   );
 }
 
-function EventBody({ event }: { event: SandboxEventRow }) {
+function EventBody({
+  event,
+  onViewLogs,
+}: {
+  event: SandboxEventRow;
+  onViewLogs?: (range: LogRange) => void;
+}) {
   const { t } = useTranslations();
   const { group } = useSandboxGroupDetail();
   const time = (
@@ -350,6 +421,16 @@ function EventBody({ event }: { event: SandboxEventRow }) {
         <p className="text-muted-foreground font-mono text-xs">
           {event.executionId}
         </p>
+        {/* Render's View in logs: a command's, never a file transfer's. */}
+        {onViewLogs && event.executionType !== "files" && event.fullCommand ? (
+          <button
+            type="button"
+            className="text-primary block text-xs hover:underline"
+            onClick={() => onViewLogs(executionLogRange(event))}
+          >
+            {t("sandboxGroupPages.viewInLogs")}
+          </button>
+        ) : null}
         {time}
       </div>
     );

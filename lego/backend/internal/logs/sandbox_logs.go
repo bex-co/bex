@@ -1,0 +1,332 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package logs
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
+)
+
+// A sandbox's output (w1/m757, ADR104 § Sandbox logs). Render's list-logs
+// takes a sandbox group as its `resource` ("the id of a server, cronjob, job,
+// postgres, redis, workflow, or sandbox group") and narrows it with `sandbox`
+// ("Filter logs by sandbox ID"). The exec wrapper copies each command's
+// output to the sandbox container's log, and the shipper keeps those lines
+// under the workspace's sandbox namespace and the sandbox's own id
+// (log-shipper.yaml, render_sandbox_logs). A read resolves the group's
+// sandboxes through the sandbox service's history authorization and selects
+// only the namespace and ids that answers.
+
+// LogTypeSandbox is a sandbox line's type, Render's (its log explorer's
+// `sandbox` log type), and the only type a sandbox group carries.
+const LogTypeSandbox = "sandbox"
+
+// LabelSandbox is a sandbox line's sandbox id: Render's `sandbox` log label
+// and the shipper's stream label.
+const LabelSandbox = "sandbox"
+
+// SandboxLogQuery asks the sandbox service which sandboxes one sandbox group
+// read may return; see SandboxLogSource.
+type SandboxLogQuery struct {
+	Group     string
+	Sandboxes []string
+	// Since and Until bound a read that names no sandbox: only the sandboxes
+	// that existed then can have lines in it.
+	Since, Until time.Time
+	// Fresh re-asks the caller's relation uncached (a tail's watchdog).
+	Fresh bool
+}
+
+// SandboxLogScope is the sandbox service's answer: the group's workspace,
+// its sandbox namespace and the public ids of the sandboxes to read.
+type SandboxLogScope struct {
+	Workspace string
+	Namespace string
+	Sandboxes []string
+}
+
+// SandboxLogSource resolves a sandbox group read as a read of the
+// sandboxes' execution history: a group or sandbox the caller may not read
+// answers the not-found an unknown id answers. The sandbox service
+// implements it (wired in api/server.go).
+type SandboxLogSource interface {
+	SandboxLogScope(ctx context.Context, q SandboxLogQuery) (SandboxLogScope, error)
+}
+
+// maxSandboxLogReads bounds the sandboxes one group-wide read selects; a
+// read naming its sandboxes is bounded by the request instead.
+const maxSandboxLogReads = 100
+
+// sandboxLogLabels are the labels a sandbox line carries for discovery: its
+// level and its type.
+var sandboxLogLabels = []string{LabelLevel, LabelType}
+
+func isSandboxGroupResource(resource string) bool {
+	kind, ok := ids.KindOf(resource)
+	return ok && kind == ids.SandboxGroup
+}
+
+// sandboxFilters pins a sandbox read's contract: time range, direction,
+// text, level, limit and `sandbox`. A sandbox line has no instance, request
+// fields or build, and its one type is `sandbox`; each is refused by name,
+// never ignored.
+func (q LogQuery) sandboxFilters() error {
+	if len(q.Instance) > 0 || q.Deploy != "" || len(q.Build) > 0 || len(q.requestFilters()) > 0 {
+		return fmt.Errorf("%w: sandbox logs support the text, time range, direction, level, limit and sandbox filters", core.ErrBadRequest)
+	}
+	for _, t := range q.Types {
+		if t != LogTypeSandbox {
+			return fmt.Errorf("%w: a sandbox group's logs are of type %s, not %q", core.ErrBadRequest, LogTypeSandbox, t)
+		}
+	}
+	return nil
+}
+
+// refuseSandboxFilters refuses, on any other resource, what only a sandbox
+// group carries: the `sandbox` filter and the sandbox type. Either would
+// otherwise select nothing, or widen an app read to its app lines.
+func (q LogQuery) refuseSandboxFilters() error {
+	if len(q.Sandbox) > 0 {
+		return fmt.Errorf("%w: the sandbox filter applies to a sandbox group resource (sbg-)", core.ErrBadRequest)
+	}
+	if slices.Contains(q.Types, LogTypeSandbox) {
+		return fmt.Errorf("%w: log type %s applies to a sandbox group resource (sbg-)", core.ErrBadRequest, LogTypeSandbox)
+	}
+	return nil
+}
+
+// checkSandboxResources refuses a sandbox group read beside another kind of
+// resource, and the `sandbox` filter without a group: a request reads
+// sandbox groups alone, so every resource answers to one contract.
+func checkSandboxResources(resources []string, q LogQuery) error {
+	groups := 0
+	for _, r := range resources {
+		if isSandboxGroupResource(r) {
+			groups++
+		}
+	}
+	switch {
+	case groups == 0 && len(q.Sandbox) > 0:
+		return fmt.Errorf("%w: the sandbox filter applies to a sandbox group resource (sbg-)", core.ErrBadRequest)
+	case groups > 0 && groups < len(resources):
+		return fmt.Errorf("%w: a sandbox group's logs are read on their own, without services, Postgres or Key Value", core.ErrBadRequest)
+	}
+	return nil
+}
+
+// sandboxTarget opens every sandbox group read (history, label discovery and
+// the live tail): the key's grant, the filters, then the resolution, so a
+// refusal that does not depend on the group comes first and reads the same
+// for a group that exists and one that does not. It points q at the
+// resolved sandboxes and floors it at the workspace plan's retention.
+func (s *Service) sandboxTarget(ctx context.Context, q *LogQuery) (tailTarget, error) {
+	group := q.App
+	if err := s.requireSandboxLogsGrant(ctx); err != nil {
+		return tailTarget{}, err
+	}
+	if err := q.validate(); err != nil {
+		return tailTarget{}, err
+	}
+	if err := q.sandboxFilters(); err != nil {
+		return tailTarget{}, err
+	}
+	if s.Sandboxes == nil {
+		return tailTarget{}, core.ErrSandboxesUnavailable
+	}
+	scope, err := s.Sandboxes.SandboxLogScope(ctx, SandboxLogQuery{
+		Group: group, Sandboxes: q.Sandbox, Since: q.readFrom(), Until: q.End,
+	})
+	if err != nil {
+		return tailTarget{}, err
+	}
+	if len(q.Sandbox) == 0 && len(scope.Sandboxes) > maxSandboxLogReads {
+		return tailTarget{}, core.NewBadRequestError(savedsearch.TooManyResourcesCode,
+			fmt.Sprintf("the sandbox group had %d sandboxes in this time range; at most %d are read at once — provide sandbox to narrow the query", len(scope.Sandboxes), maxSandboxLogReads),
+			map[string]any{"sandboxes": len(scope.Sandboxes), "maxSandboxes": maxSandboxLogReads})
+	}
+	q.App, q.sandboxes, q.Types = "", scope.Sandboxes, nil
+	if err := s.scopeToRetention(ctx, scope.Workspace, q, true); err != nil {
+		return tailTarget{}, err
+	}
+	return tailTarget{resource: group, workspace: scope.Workspace, namespace: scope.Namespace}, nil
+}
+
+// requireSandboxLogsGrant is a scoped key's part of a sandbox group read: View
+// service logs and View execution history, both (key_permission_ops.go).
+func (s *Service) requireSandboxLogsGrant(ctx context.Context) error {
+	return s.RequireKeyGrant(ctx, core.KeyMonitoringLogs, core.KeySandboxesHistory)
+}
+
+// sandboxGroupWorkspace authorizes a read of group's logs from now on and
+// answers its workspace: what a tail's slot and the retention window are
+// counted against.
+func (s *Service) sandboxGroupWorkspace(ctx context.Context, group string) (string, error) {
+	target, err := s.sandboxTarget(ctx, &LogQuery{App: group, Since: time.Now()})
+	return target.workspace, err
+}
+
+// querySandboxLogs is a sandbox group's history read: the store is the only
+// source (the lines are the wrapper's copies, not the container's whole log).
+func (s *Service) querySandboxLogs(ctx context.Context, q LogQuery) ([]LogEntry, error) {
+	target, err := s.sandboxTarget(ctx, &q)
+	if err != nil {
+		return nil, err
+	}
+	if len(q.sandboxes) == 0 {
+		return []LogEntry{}, nil
+	}
+	if s.History == nil {
+		return nil, core.ErrLogStoreUnavailable
+	}
+	entries, err := s.History(ctx, target.namespace, q.normalized())
+	return labelHistory(entries, err, target.resource)
+}
+
+// sandboxLogLabelValues discovers a sandbox group's level and type values.
+func (s *Service) sandboxLogLabelValues(ctx context.Context, label string, q LogQuery) ([]string, error) {
+	target, err := s.sandboxTarget(ctx, &q)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(sandboxLogLabels, label) {
+		return nil, fmt.Errorf("%w: sandbox log label %q is unsupported (want %s)", core.ErrBadRequest, label, strings.Join(sandboxLogLabels, "|"))
+	}
+	if len(q.sandboxes) == 0 {
+		return []string{}, nil
+	}
+	if s.LabelValues == nil {
+		return nil, core.ErrLogStoreUnavailable
+	}
+	values, err := s.LabelValues(ctx, target.namespace, label, q.normalized())
+	if err != nil {
+		return nil, err
+	}
+	return slices.Compact(slices.Sorted(slices.Values(values))), nil
+}
+
+// followSandboxLogs is a sandbox group's live tail. Its lines exist only in
+// the store, so it polls the store as the request-line producer does
+// (pollRequestLogs), every RequestPollInterval from its window's start or
+// the moment it opened. A tail with no sandbox named picks up the group's
+// new sandboxes at each authorization tick. The watchdog re-reads the key's
+// grant and re-resolves the group and its sandboxes uncached, so a revoked
+// membership or key, a sandbox the boundary now hides and a deleted group
+// each end the tail within one interval.
+func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(LogEntry) error, heartbeat func() error) error {
+	named := q.Sandbox
+	// A tail reads from its window's start or the moment it opens, so only
+	// the sandboxes that existed since then are resolved.
+	if q.Since.IsZero() {
+		q.Since = time.Now().Add(-time.Second)
+	}
+	target, err := s.sandboxTarget(ctx, &q)
+	if err != nil {
+		return err
+	}
+	if s.History == nil {
+		return core.ErrLogStoreUnavailable
+	}
+	pq := q.normalized()
+	pq.Direction, pq.Limit, pq.End = DirectionForward, maxLogLimit, time.Time{}
+	sandboxes := make(chan []string, 1)
+	recheck := func(ctx context.Context) error {
+		scope, err := s.Sandboxes.SandboxLogScope(ctx, SandboxLogQuery{
+			Group: target.resource, Sandboxes: named, Since: time.Now().Add(-time.Minute), Fresh: true,
+		})
+		if err != nil {
+			return err
+		}
+		if len(named) == 0 {
+			select {
+			case <-sandboxes:
+			default:
+			}
+			sandboxes <- scope.Sandboxes
+		}
+		return nil
+	}
+	ctx, stopWatchdog := core.WithRevalidation(ctx, s.revalidateInterval(), func(ctx context.Context) error {
+		if err := s.requireSandboxLogsGrant(ctx); err != nil {
+			return err
+		}
+		return recheck(ctx)
+	})
+	defer stopWatchdog()
+
+	cursor := &requestCursor{at: q.Since, seen: map[string]struct{}{}}
+	poll := func() error {
+		for range 10 {
+			if len(pq.sandboxes) == 0 {
+				return nil
+			}
+			pq.Since = cursor.at
+			if floor := time.Now().Add(-time.Minute); pq.Since.Before(floor) {
+				pq.Since = floor
+			}
+			entries, err := s.History(ctx, target.namespace, pq)
+			if err != nil {
+				return nil // a store blip retries next tick, as the request poll does
+			}
+			fresh := 0
+			for _, e := range setLogResource(entries, target.resource) {
+				if !cursor.admit(e) {
+					continue
+				}
+				fresh++
+				if err := emit(e); err != nil {
+					return err
+				}
+			}
+			if len(entries) < int(pq.Limit) || fresh == 0 {
+				return nil
+			}
+		}
+		return nil
+	}
+	if err := poll(); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(s.requestPollInterval())
+	defer ticker.Stop()
+	beat := time.NewTicker(s.tailHeartbeatInterval())
+	defer beat.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case latest := <-sandboxes:
+			pq.sandboxes = latest
+		case <-ticker.C:
+			if err := poll(); err != nil {
+				return err
+			}
+		case <-beat.C:
+			if heartbeat != nil {
+				if err := heartbeat(); err != nil {
+					return err
+				}
+			}
+		}
+	}
+}

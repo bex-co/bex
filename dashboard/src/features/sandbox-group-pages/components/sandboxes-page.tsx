@@ -70,7 +70,7 @@ import {
   StarterPanel,
   TimeRangeSelect,
 } from "./parts";
-import { SandboxDrawer } from "./sandbox-drawer";
+import { SandboxDrawer, type SandboxLogsState } from "./sandbox-drawer";
 import {
   SuspendSandboxesDialog,
   type SuspendTarget,
@@ -94,6 +94,8 @@ export interface SandboxesPageProps {
   openTab: SandboxDrawerTab;
   onOpen: (sandboxId: string, tab?: SandboxDrawerTab) => void;
   onClose: () => void;
+  /** The open drawer's Logs tab state, from the URL (w1/m757). */
+  logs: SandboxLogsState;
 }
 
 /**
@@ -108,6 +110,7 @@ export function SandboxesPage({
   openTab,
   onOpen,
   onClose,
+  logs,
 }: SandboxesPageProps) {
   const { t } = useTranslations();
   const { group } = useSandboxGroupDetail();
@@ -430,6 +433,7 @@ export function SandboxesPage({
           onTabChange={(tab) => onOpen(openSandboxId, tab)}
           onClose={onClose}
           onChanged={() => void list.refetch()}
+          logs={logs}
         />
       ) : null}
     </div>

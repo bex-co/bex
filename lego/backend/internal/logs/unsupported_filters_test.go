@@ -34,7 +34,9 @@ import (
 
 // A Render list-logs filter bex cannot honor is refused by name on every logs
 // route, never ignored: ignoring task, taskRun and sandbox widened a filtered
-// read to the service's whole log (w8/132).
+// read to the service's whole log (w8/132). Since w1/m757 `sandbox` reads a
+// sandbox group, and beside a service it is a 400 of its own
+// (TestTheSandboxFilterBesideAServiceIsRefusedByName).
 func TestUnsupportedLogFiltersAreRefusedByName(t *testing.T) {
 	svc := newService(map[string][]string{"web-1": {"2026-07-05T00:00:01Z first boot ok"}}, sampleApp("web"), podFor("web", "web-1"))
 	if rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web"); rec.Code != http.StatusOK {
@@ -46,7 +48,7 @@ func TestUnsupportedLogFiltersAreRefusedByName(t *testing.T) {
 	for _, f := range unsupportedLogFilters {
 		reasons[f.name] = f.reason
 	}
-	for _, name := range []string{"task", "taskRun", "sandbox"} {
+	for _, name := range []string{"task", "taskRun"} {
 		for _, route := range []string{"/v1/logs?", "/v1/logs/values?label=instance&", "/v1/logs/subscribe?"} {
 			// A subscribe that is not refused streams until its deadline.
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -68,6 +70,26 @@ func TestUnsupportedLogFiltersAreRefusedByName(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &body)
 		if !strings.Contains(body.Message, strconv.Quote("task")+" is not supported") {
 			t.Fatalf("multi-filter refusal = %d %s, want the first declared filter (task)", rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// Render's `sandbox` filter narrows a sandbox group; on a service it would
+// select nothing, so every logs route refuses it by name rather than answer
+// the service's whole log (w1/m757), and the sandbox type likewise.
+func TestTheSandboxFilterBesideAServiceIsRefusedByName(t *testing.T) {
+	svc := newService(map[string][]string{"web-1": {"2026-07-05T00:00:01Z first boot ok"}}, sampleApp("web"), podFor("web", "web-1"))
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	for _, filter := range []string{"sandbox=sbx-d4b2c0j5lhkc73a1b2e0", "type=sandbox"} {
+		for _, route := range []string{"/v1/logs?", "/v1/logs/values?label=level&", "/v1/logs/subscribe?"} {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, route+"resource=web&"+filter, nil).WithContext(ctx))
+			cancel()
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "sandbox group resource (sbg-)") {
+				t.Errorf("%s%s = %d %s, want a 400 naming the sandbox group", route, filter, rec.Code, rec.Body.String())
+			}
 		}
 	}
 }

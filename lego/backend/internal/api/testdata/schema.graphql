@@ -1994,6 +1994,7 @@ type LogEntry {
   path: String
   requestId: String
   resource: String
+  sandbox: String
   statusCode: String
   timestamp: String
   type: String
@@ -2874,9 +2875,9 @@ type Query {
   keyValueIpAllowList(id: String!): [String]
   keyValueLogs(cursor: String, direction: String, endTime: String, id: String!, instance: [String], limit: Int, startTime: String, text: String): [KeyValueLogEntry]
   keyValues(cursor: String, limit: Int, ownerId: String): [KeyValue]
-  logLabelValues(build: [String!], direction: String, endTime: String, environment: String, filterDocument: JSONObject, host: [String!], instance: [String!], label: String!, level: [String!], method: [String!], path: [String!], project: String, region: String, resource: String, startTime: String, statusCode: [String!], text: String, textMode: String, type: String): [String!]
+  logLabelValues(build: [String!], direction: String, endTime: String, environment: String, filterDocument: JSONObject, host: [String!], instance: [String!], label: String!, level: [String!], method: [String!], path: [String!], project: String, region: String, resource: String, sandbox: [String!], startTime: String, statusCode: [String!], text: String, textMode: String, type: String): [String!]
   logRetention(resource: String!): LogRetention
-  logs(build: [String!], deployId: String, direction: String, endTime: String, environment: String, filterDocument: JSONObject, host: [String!], instance: [String!], level: [String!], limit: Int, method: [String!], path: [String!], project: String, region: String, resource: String, startTime: String, statusCode: [String!], text: String, textMode: String, type: String): LogList
+  logs(build: [String!], deployId: String, direction: String, endTime: String, environment: String, filterDocument: JSONObject, host: [String!], instance: [String!], level: [String!], limit: Int, method: [String!], path: [String!], project: String, region: String, resource: String, sandbox: [String!], startTime: String, statusCode: [String!], text: String, textMode: String, type: String): LogList
   managedOidcRecommendedProviders: [String!]!
   metrics(query: MetricsQueryInput!): [MetricSeries]
   metricsFilters(query: MetricsFiltersQueryInput!): MetricsFiltersResult

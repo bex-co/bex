@@ -80,7 +80,8 @@ def run_pipeline(test, pipeline_name, lines, receiver_type, target='database = "
         if pipeline_name == "request_logs":
             barrier = json.dumps({"ServiceName": "default-barrier-8080@kubernetes",
                                   "DownstreamStatus": 200, "RequestPath": "/" + barrier})
-        body = [*lines, barrier]
+        # render_sandbox_logs ships only the exec wrapper's marked lines.
+        body = [*lines, "\x1eo" + barrier if pipeline_name == "render_sandbox_logs" else barrier]
         files = {"lines.log": "\n".join(cri_frame(body) if cri else body) + "\n"}
         if relabel:
             block_name, pods = relabel
@@ -450,6 +451,9 @@ class FileDiscoveryTest(unittest.TestCase):
         "build_pods": ("tea-d98210cbbpdc73dcrkvg", "web-build-1-abcde", "build", {"app_bex_co_component": "build"}),
         "sandbox_pods": ("tea-d98210cbbpdc73dcrkvg-sandbox", "sbx-d4b2c0j5lhkc73a1b2d0-0", "sandbox",
                          {"bex_co_agent_session": "ags-d4b2c0j5lhkc73a1b2c0"}),
+        "render_sandbox_pods": ("tea-d98210cbbpdc73dcrkvg-sandbox", "os-render-1-0", "sandbox",
+                                {"bex_co_sandbox_id": "sbx-d4b2c0j5lhkc73a1b2e0",
+                                 "__meta_kubernetes_pod_container_init": "false"}),
     }
 
     def test_every_file_pipeline_ships_a_file_that_lives_1_second(self):
@@ -466,7 +470,7 @@ class FileDiscoveryTest(unittest.TestCase):
                 uid = str(uuid.uuid4())
                 meta = {"__meta_kubernetes_namespace": namespace, "__meta_kubernetes_pod_name": pod,
                         "__meta_kubernetes_pod_uid": uid, "__meta_kubernetes_pod_container_name": container,
-                        **{"__meta_kubernetes_pod_label_" + k: v for k, v in labels.items()}}
+                        **{(k if k.startswith("__") else "__meta_kubernetes_pod_label_" + k): v for k, v in labels.items()}}
                 target = "{" + ", ".join(f"{k} = {json.dumps(v)}" for k, v in meta.items()) + "}"
                 for kind in ("discovery.relabel", "local.file_match"):
                     block = re.search(r'^%s "%s" \{\n.*?^\}' % (re.escape(kind), pipeline), config, re.M | re.S).group()
@@ -730,6 +734,81 @@ class SandboxLogsTest(unittest.TestCase):
             self.assertIn(required, pipeline)
         self.assertLess(pipeline.index("stage.limit {"), pipeline.index("stage.drop {"),
                         "a flooding pod must be rate-limited before the credential match")
+
+
+RENDER_SANDBOX_TARGET = 'namespace = "tea-d98210cbbpdc73dcrkvg-sandbox", sandbox = "sbx-d4b2c0j5lhkc73a1b2e0"'
+
+
+class RenderSandboxLogsTest(unittest.TestCase):
+    """w1/m757: a Render sandbox's command output ships from its pod's CRI
+    file: only the lines bex-api's exec wrapper marked (RS, then o or e),
+    unmarked, under the namespace and the pod's sandbox id, never anything a
+    line says."""
+
+    def test_collects_render_sandbox_command_output_only(self):
+        def pod(ns, name, container, init="false", **labels):
+            meta = {"__meta_kubernetes_namespace": ns, "__meta_kubernetes_pod_name": name,
+                    "__meta_kubernetes_pod_container_name": container,
+                    "__meta_kubernetes_pod_container_init": init,
+                    "__meta_kubernetes_pod_uid": "uid-" + name}
+            meta.update({"__meta_kubernetes_pod_label_" + k: v for k, v in labels.items()})
+            return meta
+        ns, sbx = "tea-d98210cbbpdc73dcrkvg-sandbox", "sbx-d4b2c0j5lhkc73a1b2e0"
+        stamp = "2026-12-03T12:00:00.000000001Z"
+        pods = [
+            (pod(ns, "os-render-1-0", "sandbox", bex_co_sandbox_id=sbx), f"{stamp} stdout F \x1eohello from a command"),
+            (pod(ns, "os-render-1-0", "sandbox", bex_co_sandbox_id=sbx), f"{stamp} stdout F starting OpenSandbox Execd daemon"),
+            (pod(ns, "os-render-1-0", "execd-installer", init="true", bex_co_sandbox_id=sbx), f"{stamp} stdout F \x1eoan init container"),
+            (pod(ns, "os-render-1-0", "egress", bex_co_sandbox_id=sbx), f"{stamp} stdout F \x1eoa sidecar"),
+            (pod(ns, "sbx-d4b2c0j5lhkc73a1b2d0-0", "sandbox", bex_co_agent_session="ags-d4b2c0j5lhkc73a1b2c0"),
+             f"{stamp} stdout F \x1eoan agent session's line"),
+            (pod("tea-d98210cbbpdc73dcrkvg", "web-1", "sandbox", bex_co_sandbox_id=sbx), f"{stamp} stdout F \x1eonot a sandbox namespace"),
+        ]
+        actual, output = run_pipeline(self, "render_sandbox_logs", [line for _, line in pods], "sandbox",
+                                      relabel=("render_sandbox_pods", [meta for meta, _ in pods]), expect=1)
+        self.assertEqual(set(actual), {"hello from a command"}, f"unexpected sandbox lines:\n{output}")
+        got = actual["hello from a command"]
+        self.assertEqual({k: v for k, v in got.items()}, {"namespace": ns, "sandbox": sbx, "type": "sandbox", "level": "unknown"},
+                         "a Render sandbox line carries its namespace, sandbox, type and level, and no pod, container or app")
+
+    def test_marked_lines_are_unmarked_leveled_and_never_labelled_by_their_text(self):
+        stamp = "2026-12-03T12:00:00.%09dZ"
+        lines = [
+            f"{stamp % 1} stdout F \x1eoplain output",
+            f"{stamp % 2} stderr F \x1eeerror: on stderr, still no level of its own",
+            f"{stamp % 3} stdout F \x1eo" + '{"level":"error","msg":"structured"}',
+            f"{stamp % 4} stdout F \x1eolevel=warn msg=logfmt",
+            f"{stamp % 5} stdout F \x1eo" + '{namespace="tea-other-sandbox", sandbox="sbx-d4b2c0j5lhkc73a1b2f0"} injected',
+            f"{stamp % 6} stdout F \x1eopassword = hunter2hunter2",
+            f"{stamp % 7} stdout F an unmarked line OpenSandbox wrote",
+            f"{stamp % 8} stdout F \x1exa line with a foreign mark",
+            f"{stamp % 9} stdout F \x1e",
+        ]
+        actual, output = run_pipeline(self, "render_sandbox_logs", lines, "sandbox", RENDER_SANDBOX_TARGET, cri=True)
+        want = {
+            "plain output": "unknown",
+            "error: on stderr, still no level of its own": "unknown",
+            '{"level":"error","msg":"structured"}': "error",
+            "level=warn msg=logfmt": "warning",
+            '{namespace="tea-other-sandbox", sandbox="sbx-d4b2c0j5lhkc73a1b2f0"} injected': "unknown",
+            "password = hunter2hunter2": "unknown",
+        }
+        self.assertEqual(set(actual), set(want), f"render_sandbox_logs kept or lost the wrong lines:\n{output}")
+        for line, level in want.items():
+            labels = actual[line]
+            self.assertEqual((labels.get("namespace"), labels.get("sandbox"), labels.get("level")),
+                             ("tea-d98210cbbpdc73dcrkvg-sandbox", "sbx-d4b2c0j5lhkc73a1b2e0", level), line)
+        with tempfile.TemporaryDirectory(prefix="bex-log-shipper-") as tmp:
+            config, _ = render_alloy(Path(tmp))
+        pipeline = re.search(r'^loki\.process "render_sandbox_logs" \{\n.*?^\}', config, re.M | re.S).group()
+        for required in ('by_label_name             = "sandbox"', "refill_by_entry_timestamp = true", "rate                      = 100",
+                         "burst                     = 6000"):
+            self.assertIn(required, pipeline)
+        self.assertLess(pipeline.index("stage.drop {"), pipeline.index("stage.limit {"),
+                        "a line that is not a command's must not spend the sandbox's cap")
+        # The agent-session pipeline is untouched: still its own sandbox_logs.
+        agent = re.search(r'^discovery\.relabel "sandbox_pods" \{\n.*?^\}', config, re.M | re.S).group()
+        self.assertIn('regex         = ".+-sandbox;ags-.+"', agent)
 
 
 def metric_samples(response, name):

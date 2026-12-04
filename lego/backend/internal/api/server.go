@@ -1569,6 +1569,11 @@ func NewServer(base *core.Base, d Deps) *Server {
 	// read the resources the projects feature lists.
 	srv.Logs.Projects = srv.Projects
 	srv.Metrics.Projects = srv.Projects
+	// A sandbox group's logs resolve its sandboxes as their execution
+	// history does (w1/m757).
+	if sandboxSvc != nil {
+		srv.Logs.Sandboxes = sandboxLogSource{sandboxSvc}
+	}
 	return srv
 }
 

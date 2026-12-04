@@ -138,6 +138,7 @@ function page(props: Partial<Parameters<typeof SandboxesPage>[0]> = {}) {
           openTab="events"
           onOpen={vi.fn()}
           onClose={vi.fn()}
+          logs={{ search: {}, onChange: vi.fn(), onView: vi.fn() }}
           {...props}
         />
       </SandboxGroupDetailProvider>

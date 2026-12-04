@@ -58,6 +58,9 @@ var logGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// A build line's build (w8/m442, w2/m611): a service build's dep- id or
 		// a Build Source build's bld- id; empty for other lines.
 		"build": gqlutil.StrField(func(e LogEntry) any { return e.Labels[LabelBuild] }),
+		// A sandbox line's sandbox (w1/m757): its sbx- id; empty for other
+		// lines, whose resource is their own.
+		"sandbox": gqlutil.StrField(func(e LogEntry) any { return e.Labels[LabelSandbox] }),
 	},
 })
 
@@ -118,9 +121,10 @@ var logRetentionGQLType = graphql.NewObject(graphql.ObjectConfig{
 })
 
 // logFilterArgs are the filter arguments logs() and logLabelValues() share — the
-// same vocabulary as REST/MCP. `resource` may name an App, managed Postgres, or Key Value;
-// datastore logs support range/text/instance and Postgres also supports level;
-// both refuse service-only filters. `type` and `text` stay single-valued strings
+// same vocabulary as REST/MCP. `resource` may name an App, managed Postgres, Key
+// Value or sandbox group; datastore logs support range/text/instance and Postgres
+// also supports level; both refuse service-only filters. A sandbox group's
+// logs (w1/m757) support range/text/level and `sandbox`, Render's filter. `type` and `text` stay single-valued strings
 // (the shape the dashboard's query already sends); request filters are lists.
 func logFilterArgs() graphql.FieldConfigArgument {
 	list := gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String)))
@@ -138,7 +142,10 @@ func logFilterArgs() graphql.FieldConfigArgument {
 		"method":     list,
 		"path":       list,
 		// build (w8/m442): Render's build filter, as REST takes it.
-		"build":     list,
+		"build": list,
+		// sandbox (w1/m757): Render's sandbox filter, the sandboxes of a
+		// sandbox group resource, as REST takes it.
+		"sandbox":   list,
 		"direction": gqlutil.Arg(graphql.String),
 		// startTime/endTime (w9/m1/t002): the RFC3339 window REST (?startTime=…&
 		// endTime=…) and MCP (list_logs) already accept — the deploy detail page
@@ -215,6 +222,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					if err != nil {
 						return nil, err
 					}
+					if err := checkSandboxResources(resolved.IDs, q); err != nil {
+						return nil, err
+					}
 					if q.Limit == 0 {
 						q.Limit = projectLogPageSize
 					}
@@ -235,6 +245,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					out := logListResult(page)
 					out["resources"] = resolved.Resources
 					return out, nil
+				}
+				if err := checkSandboxResources([]string{q.App}, q); err != nil {
+					return nil, err
 				}
 				page, err := s.queryLogPage(p.Context, []string{q.App}, q)
 				if err != nil {
@@ -276,6 +289,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					if err != nil {
 						return nil, err
 					}
+					if err := checkSandboxResources(resolved.IDs, q); err != nil {
+						return nil, err
+					}
 					if err := q.validate(); err != nil {
 						return nil, err
 					}
@@ -294,6 +310,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 						values = append(values, got...)
 					}
 					return slices.Compact(slices.Sorted(slices.Values(values))), nil
+				}
+				if err := checkSandboxResources([]string{q.App}, q); err != nil {
+					return nil, err
 				}
 				return s.LogLabelValues(p.Context, label, q)
 			},
@@ -375,6 +394,7 @@ func logQueryFromArgs(args map[string]any) (LogQuery, error) {
 	q.Method = gqlutil.StringList(args["method"])
 	q.Path = gqlutil.StringList(args["path"])
 	q.Build = gqlutil.StringList(args["build"])
+	q.Sandbox = gqlutil.StringList(args["sandbox"])
 	startTime, _ := args["startTime"].(string)
 	endTime, _ := args["endTime"].(string)
 	since, end, err := core.ParseTimeWindow(startTime, endTime)

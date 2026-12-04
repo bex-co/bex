@@ -1,0 +1,196 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import type { UseLogHistoryResult } from "../../hooks/use-log-history";
+import { SandboxLogViewer } from "../datastore-log-viewer";
+import { codedGraphQLError } from "@/test/mocks/apollo";
+import type { LogLine } from "../../types";
+import { FakeEventSource } from "@/test/mocks/event-source";
+import { setupVirtualGeometry } from "@/test/virtual-geometry";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { LIVE_TAIL } from "../../lib/log-range";
+import {
+  LOGS_REASON,
+  contributorCapabilities,
+  viewerCapabilities,
+} from "@/test/mocks/capabilities";
+
+// A sandbox's Logs tab (w1/m757): the explorer over the sandbox's group
+// narrowed to the sandbox, Render's `resource=<sbg-…>&sandbox=<sbx-…>`.
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  Link: (await import("@/test/mocks/router-link")).PlainLink,
+}));
+
+const state: UseLogHistoryResult = {
+  lines: [],
+  loading: false,
+  error: undefined,
+  storeUnavailable: false,
+  timedOut: false,
+  hasMore: false,
+  loadingOlder: false,
+  loadOlder: () => undefined,
+  resources: undefined,
+  retry: () => undefined,
+};
+const useHistorySpy = vi.fn();
+vi.mock("../../hooks/use-log-history", () => ({
+  useLogHistory: (...args: unknown[]) => {
+    useHistorySpy(...args);
+    return state;
+  },
+}));
+vi.mock("../../hooks/use-log-retention", () => ({
+  useLogRetentionBound: () => undefined,
+}));
+const labelValues = vi.fn((..._args: unknown[]) => [] as string[]);
+vi.mock("../../hooks/use-log-label-values", () => ({
+  useLogLabelValues: (...args: unknown[]) => labelValues(...args),
+}));
+
+setupVirtualGeometry();
+
+const GROUP = "sbg-dc44tha9086ovmjtv6c0";
+const SANDBOX = "sbx-0000000000000000000a";
+
+function line(i: number): LogLine {
+  return {
+    key: `line-${i}`,
+    timestamp: `2026-12-03T12:00:${String(i).padStart(2, "0")}Z`,
+    instance: "",
+    message: `step ${i}: built ${i * 3} of 120 modules`,
+    spans: null,
+    resource: GROUP,
+    type: "sandbox",
+    level: "",
+    method: "",
+    statusCode: "",
+    host: "",
+    path: "",
+  };
+}
+
+beforeEach(() => {
+  state.lines = [];
+  state.loading = false;
+  state.error = undefined;
+  useHistorySpy.mockReset();
+  labelValues.mockClear();
+  vi.mocked(useCapabilities).mockReturnValue(contributorCapabilities());
+});
+
+describe("SandboxLogViewer", () => {
+  it("reads the group's lines for the sandbox alone, with no instance to pick", () => {
+    state.lines = [line(1), line(2)];
+    render(
+      <SandboxLogViewer
+        group={GROUP}
+        sandbox={SANDBOX}
+        filters={{ text: "", instance: "", level: "" }}
+      />,
+    );
+    expect(screen.getByText("step 1: built 3 of 120 modules")).toBeVisible();
+    expect(useHistorySpy).toHaveBeenLastCalledWith(
+      GROUP,
+      expect.objectContaining({ instance: "" }),
+      expect.anything(),
+      undefined,
+      undefined,
+      undefined,
+      SANDBOX,
+    );
+    // Range and level only: a sandbox line has no instance to discover.
+    expect(screen.getAllByRole("combobox")).toHaveLength(2);
+    expect(labelValues).toHaveBeenCalledWith(GROUP, "instance", {
+      skip: true,
+    });
+  });
+
+  it("says Render's words when the range holds nothing, on a past range and on Live tail", () => {
+    const { rerender } = render(
+      <SandboxLogViewer group={GROUP} sandbox={SANDBOX} />,
+    );
+    expect(screen.getByText("No logs to show")).toBeVisible();
+    expect(
+      screen.getByText("No logs were found in the selected time range."),
+    ).toBeVisible();
+
+    rerender(
+      <SandboxLogViewer
+        group={GROUP}
+        sandbox={SANDBOX}
+        range={LIVE_TAIL}
+        createEventSource={(url) => new FakeEventSource(url)}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "New log entries that match your search parameters will appear here.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("names a failed read in Render's words, and a refused one", () => {
+    state.error = new Error("boom");
+    const { rerender } = render(
+      <SandboxLogViewer group={GROUP} sandbox={SANDBOX} />,
+    );
+    expect(
+      screen.getByText("Something went wrong while loading your logs"),
+    ).toBeVisible();
+
+    state.error = codedGraphQLError("FORBIDDEN");
+    rerender(<SandboxLogViewer group={GROUP} sandbox={SANDBOX} />);
+    expect(
+      screen.getByText("You don't have permission to view these logs."),
+    ).toBeVisible();
+  });
+
+  it("holds the panel at the lines' height while they load", () => {
+    state.loading = true;
+    render(<SandboxLogViewer group={GROUP} sandbox={SANDBOX} />);
+    expect(screen.getByRole("status", { name: "Loading logs…" })).toBeVisible();
+  });
+
+  it("tails the sandbox on Live tail", () => {
+    const streams: string[] = [];
+    render(
+      <SandboxLogViewer
+        group={GROUP}
+        sandbox={SANDBOX}
+        range={LIVE_TAIL}
+        createEventSource={(url) => {
+          streams.push(url);
+          return new FakeEventSource(url);
+        }}
+      />,
+    );
+    act(() => undefined);
+    expect(streams).toHaveLength(1);
+    const params = new URL(streams[0]).searchParams;
+    expect([params.get("resource"), params.get("sandbox")]).toEqual([
+      GROUP,
+      SANDBOX,
+    ]);
+  });
+
+  it("shows a Viewer the role's reason and reads nothing, as a service's logs do", () => {
+    vi.mocked(useCapabilities).mockReturnValue(viewerCapabilities());
+    const streams: string[] = [];
+    render(
+      <SandboxLogViewer
+        group={GROUP}
+        sandbox={SANDBOX}
+        range={LIVE_TAIL}
+        createEventSource={(url) => {
+          streams.push(url);
+          return new FakeEventSource(url);
+        }}
+      />,
+    );
+    expect(screen.getByText(LOGS_REASON)).toBeVisible();
+    expect(useHistorySpy).not.toHaveBeenCalled();
+    expect(streams).toEqual([]);
+  });
+});

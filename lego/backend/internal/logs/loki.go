@@ -475,6 +475,11 @@ func lokiDirection(q LogQuery) string {
 func lokiSelectorFor(namespace string, q LogQuery) string {
 	matchers := []string{fmt.Sprintf("namespace=%q", namespace)}
 	switch {
+	case len(q.sandboxes) > 0:
+		// A sandbox group read (w1/m757): the resolved sandboxes' streams of
+		// the workspace's sandbox namespace, by their exact ids. The type
+		// keeps agent-session streams out, which carry no sandbox label.
+		matchers = append(matchers, fmt.Sprintf("type=%q", LogTypeSandbox), fmt.Sprintf("%s=~%q", LabelSandbox, exactValuesPattern(q.sandboxes)))
 	case q.Database != "":
 		// The shipper labels a Postgres's lines with its CNPG cluster: the
 		// primary's, named after the Database, or a read replica's own
@@ -490,7 +495,7 @@ func lokiSelectorFor(namespace string, q LogQuery) string {
 			matchers = append(matchers, fmt.Sprintf("app_id=~%q", regexp.QuoteMeta(q.appID)+"|"))
 		}
 	}
-	if q.Database == "" && q.KeyValue == "" {
+	if q.Database == "" && q.KeyValue == "" && len(q.sandboxes) == 0 {
 		if m := lokiTypeMatcher(q); m != "" {
 			matchers = append(matchers, m)
 		}
@@ -704,6 +709,16 @@ func labelMatcher(name string, values []string, negate bool) string {
 		return fmt.Sprintf("%s%s%q", name, equal, values[0])
 	}
 	return fmt.Sprintf("%s%s%q", name, match, labelValuePattern(values))
+}
+
+// exactValuesPattern matches exactly the values given, never a wildcard or a
+// pattern: the form for ids the service resolved.
+func exactValuesPattern(values []string) string {
+	alts := make([]string, len(values))
+	for i, v := range values {
+		alts[i] = regexp.QuoteMeta(v)
+	}
+	return "^(?:" + strings.Join(alts, "|") + ")$"
 }
 
 // labelValuePattern gives Loki and pod-log filters the same literal, OR, and
@@ -998,6 +1013,7 @@ var optionalEntryLabels = []struct{ render, loki string }{
 	{LabelLevel, "level"},
 	{LabelMethod, "method"},
 	{LabelStatusCode, "status"},
+	{LabelSandbox, LabelSandbox},
 }
 
 // labelOr returns the stream label when present, else a fallback — so an entry

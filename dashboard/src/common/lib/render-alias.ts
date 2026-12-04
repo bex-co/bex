@@ -236,10 +236,12 @@ export function envGroupAliasPath([id]: string[]): string | undefined {
 }
 
 /** Render's sandbox drawer tabs → bex's (`configurations` is Render's
- *  Details); Logs and Shell have no bex tab, so the drawer opens on Events. */
+ *  Details, w1/m757 added Logs); Shell has no bex tab, so the drawer opens on
+ *  Events. A Logs link's `r` (its range) rides along in the query. */
 const SANDBOX_DRAWER_TAB: Readonly<Record<string, string>> = {
   configurations: "details",
   snapshots: "snapshots",
+  logs: "logs",
 };
 
 /** `path` with the set values of `query` as its search string. */

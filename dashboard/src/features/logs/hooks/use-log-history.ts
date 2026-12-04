@@ -78,6 +78,9 @@ function list(value: string): string[] | undefined {
  * `textMode` opts a reader into display-text matching (w4/m189); it is part of
  * the query variables, so older pages and the reader identity carry it too.
  *
+ * `sandbox` narrows a sandbox group `resource` to one of its sandboxes
+ * (w1/m757), Render's `sandbox` filter.
+ *
  * `project` reads a project observability view instead of `resource` (w3/m505):
  * bex-api resolves the view's resources from its filter document, and the
  * page says which it read (`resources`). Keep the scope object stable (its
@@ -90,12 +93,14 @@ export function useLogHistory(
   readerSelection?: string,
   textMode?: LogTextMode,
   project?: ProjectLogScope,
+  sandbox?: string,
 ): UseLogHistoryResult {
   const projectID = project?.project;
   const filterDocument = project?.filterDocument;
   const variables = useMemo(
     () => ({
       ...(projectID ? { project: projectID, filterDocument } : { resource }),
+      sandbox: list(sandbox ?? ""),
       type: filters.type === LOG_TYPE_ALL ? undefined : filters.type,
       text: filters.text || undefined,
       textMode: filters.text ? textMode : undefined,
@@ -113,6 +118,7 @@ export function useLogHistory(
       resource,
       projectID,
       filterDocument,
+      sandbox,
       filters.type,
       filters.text,
       textMode,
@@ -135,6 +141,7 @@ export function useLogHistory(
 
   const readerKey = JSON.stringify([
     projectID ? [projectID, filterDocument] : resource,
+    sandbox,
     filters.type,
     filters.text,
     textMode,

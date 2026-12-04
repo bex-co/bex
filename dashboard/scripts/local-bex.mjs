@@ -1627,6 +1627,64 @@ const SANDBOXES = [
   stubSandbox("sbx-localcreating0000005", null, "creating", 0),
   stubSandbox("sbx-localended0000000006", "old-run", "terminated", 900),
 ];
+// A sandbox's command output (w1/m757): a line every 3 s over the last hour,
+// stdout and the odd stderr line, as the shipper keeps the exec wrapper's
+// copies.
+function sandboxLogLines(sandboxId) {
+  const now = Date.now();
+  const out = [];
+  for (let i = 0; i < 40; i++) {
+    const at = new Date(now - (40 - i) * 3000).toISOString();
+    out.push({
+      __typename: "LogEntry",
+      id: `${sandboxId}-${at}-${i}`,
+      timestamp: at,
+      message:
+        i % 7 === 3
+          ? `npm WARN deprecated package-${i}@1.0.0`
+          : `step ${i}: built ${i * 3} of 120 modules`,
+      resource: SANDBOXES.find((s) => s.id === sandboxId)?.sandboxGroupId ?? "",
+      type: "sandbox",
+      instance: null,
+      level: i % 7 === 3 ? "warning" : "unknown",
+      method: null,
+      statusCode: null,
+      host: null,
+      path: null,
+      sandbox: sandboxId,
+    });
+  }
+  return out;
+}
+
+// A sandbox's command runs for its drawer's Events (w1/m757): one that ended
+// and one still running, each with Render's View in logs, and a file transfer
+// without it.
+function sandboxExecutionEvents(sandboxId) {
+  const now = Date.now();
+  const event = (n, over) => ({
+    __typename: "SandboxExecutionEvent",
+    id: `${sandboxId}-exec-${n}`,
+    timestamp: new Date(now - n * 60_000).toISOString(),
+    outcome: "SUCCESS",
+    label: "Command",
+    summary: "Ran a command",
+    executionId: `exe-local${String(n).padStart(15, "0")}`,
+    executionType: "runs",
+    operation: "stream",
+    fullCommand: "npm run build",
+    exitCode: 0,
+    startedAt: new Date(now - n * 60_000).toISOString(),
+    completedAt: new Date(now - n * 60_000 + 30_000).toISOString(),
+    ...over,
+  });
+  return [
+    event(1, { outcome: "IN_PROGRESS", exitCode: null, completedAt: null, fullCommand: "npm run dev" }),
+    event(2, {}),
+    event(3, { executionType: "files", operation: "upload", fullCommand: "/home/render/app.tar", summary: "Uploaded a file" }),
+  ];
+}
+
 // A suspension settles on the first read after SANDBOX_SUSPEND_MS.
 function settledSandbox(sandbox) {
   if (
@@ -2322,6 +2380,23 @@ function resolveGraphQL({ operationName, variables = {} }) {
           return false;
         return true;
       };
+      // A sandbox group's logs (w1/m757): the named sandbox's command output,
+      // one line every 3 s over the window, never another sandbox's.
+      if (resource.startsWith("sbg-")) {
+        const sandbox = (variables.sandbox ?? [])[0];
+        if (!SANDBOXES.some((s) => s.id === sandbox && s.sandboxGroupId === resource)) {
+          throw new Error("sandbox not found");
+        }
+        let lines = sandboxLogLines(sandbox).filter((l) => inWindow(l.timestamp));
+        if (variables.text) {
+          const q = String(variables.text).toLowerCase();
+          lines = lines.filter((l) => l.message.toLowerCase().includes(q));
+        }
+        if (variables.level?.length) {
+          lines = lines.filter((l) => variables.level.includes(l.level));
+        }
+        return { logs: logEnvelope(lines.slice(-limit), limit, variables) };
+      }
       // build/predeploy (w9/m1/t005): sourced from the seeded/triggered deploy
       // whose window the query names, never the synthetic app-log generator —
       // an unmatched window (unknown deploy) answers empty, never borrowed data.
@@ -3499,7 +3574,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
         sandboxEvents: {
           __typename: "SandboxEventPage",
           hasMore: false,
-          events: [],
+          events: sandboxExecutionEvents(variables.id),
         },
       };
     case "SuspendGroupSandbox": {

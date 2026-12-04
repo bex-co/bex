@@ -6,8 +6,13 @@ import {
   type SandboxDrawerTab,
 } from "@/features/sandbox-group-pages/lib/drawer-tabs";
 import { sandboxGroupPageHead } from "@/features/sandbox-group-pages/lib/page-head";
+import {
+  parseDatastoreLogSearch,
+  type DatastoreLogSearch,
+} from "@/features/logs/lib/datastore-log-search";
+import { logRangeToSearch } from "@/features/logs/lib/log-range";
 
-export interface SandboxesSearch {
+export interface SandboxesSearch extends DatastoreLogSearch {
   /** The sandbox whose drawer is open. */
   sandbox?: string;
   /** The drawer's tab; Events when absent or unknown. */
@@ -16,16 +21,22 @@ export interface SandboxesSearch {
 
 const SANDBOX_ID = /^sbx-[0-9a-v]{20}$/;
 
+/** The Logs tab's keys, cleared: a newly opened sandbox starts on its own. */
+const NO_LOG_SEARCH: DatastoreLogSearch = parseDatastoreLogSearch({});
+
 /**
  * A sandbox group's index is its Sandboxes list, as Render's
  * `/sandbox-group/<id>` is (w1/m658); `?sandbox=<sbx-…>&tab=<tab>` opens a
- * sandbox's drawer on a tab, as Render's `sandboxes/<id>/<tab>` does.
+ * sandbox's drawer on a tab, as Render's `sandboxes/<id>/<tab>` does. The
+ * Logs tab keeps its range, search and level in the log keys the datastore
+ * Logs pages use, Render's `r`, `l` and `q` read as aliases (w1/m757).
  */
 export const Route = createFileRoute("/sandbox-groups_/$sandboxGroupId/")({
   head: sandboxGroupPageHead("sandboxGroupPages.navSandboxes"),
   component: RouteComponent,
   pendingComponent: SandboxesPageSkeleton,
   validateSearch: (search: Record<string, unknown>): SandboxesSearch => ({
+    ...parseDatastoreLogSearch(search),
     sandbox:
       typeof search.sandbox === "string" && SANDBOX_ID.test(search.sandbox)
         ? search.sandbox
@@ -37,14 +48,41 @@ export const Route = createFileRoute("/sandbox-groups_/$sandboxGroupId/")({
 function RouteComponent() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const tabKey = (tab?: SandboxDrawerTab) => (tab === "events" ? undefined : tab);
   return (
     <SandboxesPage
       openSandboxId={search.sandbox}
       openTab={search.tab ?? "events"}
+      // Another sandbox starts on its own range; a tab of the open one keeps
+      // the Logs tab's.
       onOpen={(sandbox, tab) =>
-        void navigate({ search: { sandbox, tab: tab === "events" ? undefined : tab } })
+        void navigate({
+          search: (prev) =>
+            prev.sandbox === sandbox
+              ? { ...prev, tab: tabKey(tab) }
+              : { ...NO_LOG_SEARCH, sandbox, tab: tabKey(tab) },
+        })
       }
-      onClose={() => void navigate({ search: { sandbox: undefined, tab: undefined } })}
+      onClose={() =>
+        void navigate({
+          search: { ...NO_LOG_SEARCH, sandbox: undefined, tab: undefined },
+        })
+      }
+      logs={{
+        search,
+        onChange: (patch) =>
+          void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+        // Render's onViewLogs: the Logs tab on the command's run.
+        onView: (range) =>
+          void navigate({
+            search: (prev) => ({
+              ...prev,
+              ...logRangeToSearch(range),
+              contextLine: undefined,
+              tab: "logs",
+            }),
+          }),
+      }}
     />
   );
 }

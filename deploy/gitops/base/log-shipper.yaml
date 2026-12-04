@@ -22,6 +22,10 @@
 #                   Operator evidence only: no tenant selector matches them (no
 #                   `app` label, and a sandbox namespace is never an App's).
 #                   See AGENT SANDBOX PODS below.
+#                 — and a Render sandbox's command output (w1/m757), from its
+#                   pod in the same namespace (pod label bex.co/sandbox-id),
+#                   labelled namespace/sandbox + `level`: the tenant's own
+#                   read, by sandbox group. See RENDER SANDBOX PODS below.
 #
 # These are exactly the labels bex-api's LogQL selects on (see lokiSelectorFor /
 # docs/ADR010-observability.md § Log labels), and both push to /loki/api/v1/push.
@@ -157,6 +161,31 @@
 # chunks), so even 10 pods flooding for the whole window stay under ~9 GiB,
 # beside the ~3 GB every other stream keeps.
 # The SSH gateway and opensandbox-system ship with the other platform pods.
+#
+# RENDER SANDBOX PODS (w1/m757, ADR104 § Sandbox logs): the render_sandbox_pods
+# pipeline is what a sandbox group's logs read (Render's list-logs `sandbox`
+# filter and the drawer's Logs tab). bex-api's exec wrapper copies each
+# command's stdout and stderr lines to the sandbox container's own stdout,
+# each line marked with ASCII RS (0x1E) and `o` or `e` and cut into pieces of
+# at most 4,000 bytes, so a line is one atomic pipe write
+# (lego/backend/internal/sandbox/exec.go, logCopy). The pipeline keeps only
+# marked lines and strips the mark: what OpenSandbox's bootstrap and execd,
+# or anything else, print to the container's streams stays out. It takes
+# only the `sandbox` container of a pod in a `<ws>-sandbox` namespace with a
+# public `sbx-` id and no agent-session label, so an agent session's pod stays
+# in sandbox_pods alone. Its labels come from Kubernetes metadata, never from
+# a line: the namespace, and `sandbox`, the pod's bex.co/sandbox-id, which
+# bex-api stamps at create and the tenant cannot change. A line carries no
+# pod or container label: the pod is named by OpenSandbox's internal id,
+# which bex never shows. Level comes from the line's own JSON or logfmt
+# severity, as a service line's does, else `unknown`; credential-shaped lines
+# are kept, as a service's are on Render. Each sandbox gets Render's
+# per-instance cap, 100 lines/s with a 6,000-line burst, counted at each
+# line's own timestamp, and the excess is dropped. Retention is the store's
+# 30 days, and bex-api floors each read at the workspace plan's window. Cost
+# against loki.yaml's 20Gi: the sandbox pool holds fewer than 30 sandboxes
+# at a time, so even all of them flooding at the cap for a day is ~250M
+# lines; real use is commands' output, KiBs to MiBs a day.
 #
 # NOTE (the cluster-specific knobs, like prometheus.yaml's): the App pod-label
 # name (app.bex.co/app => Alloy meta key __meta_kubernetes_pod_label_app_bex_co_app),
@@ -1274,6 +1303,110 @@ spec:
                     type    = "sandbox",
                     service = "agent-sandbox",
                   }
+                }
+                forward_to = [loki.write.default.receiver]
+              }
+
+              // --- type=sandbox: a Render sandbox's command output ---
+              //
+              // See RENDER SANDBOX PODS at the top of this file. A query for a
+              // sandbox group's sandboxes is
+              // {namespace="<ws>-sandbox", type="sandbox", sandbox=~"^(sbx-…)$"}.
+
+              discovery.relabel "render_sandbox_pods" {
+                targets = discovery.kubernetes.pods.targets
+
+                // A Render sandbox's own container: a sandbox namespace, a
+                // public id, no agent session, and not an init container.
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_label_bex_co_agent_session", "__meta_kubernetes_pod_label_bex_co_sandbox_id", "__meta_kubernetes_pod_container_name", "__meta_kubernetes_pod_container_init"]
+                  separator     = ";"
+                  regex         = ".+-sandbox;;sbx-[0-9a-v]{20};sandbox;false"
+                  action        = "keep"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace"]
+                  target_label  = "namespace"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_label_bex_co_sandbox_id"]
+                  target_label  = "sandbox"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_name", "__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+                  separator     = "/"
+                  regex         = "([^/]+)/([^/]+)/([^/]+)/([^/]+)"
+                  target_label  = "__path__"
+                  replacement   = "/var/log/pods/${1}_${2}_${3}/${4}/*.log"
+                }
+              }
+
+              local.file_match "render_sandbox_pods" {
+                path_targets = discovery.relabel.render_sandbox_pods.output
+                sync_period  = "250ms" // see DISCOVERY SWEEP at the top of this file
+              }
+
+              loki.source.file "render_sandbox_pods" {
+                targets    = local.file_match.render_sandbox_pods.targets
+                forward_to = [loki.process.render_sandbox_logs.receiver]
+              }
+
+              loki.process "render_sandbox_logs" {
+                // CRI-framed file lines, capped at the kubelet's own 16 KiB
+                // line (CRI LINE CAP); a copied line is at most 4,002 bytes.
+                stage.cri {
+                  max_partial_line_size          = 16384
+                  max_partial_line_size_truncate = true
+                }
+                stage.label_drop {
+                  values = ["filename", "stream"]
+                }
+                // Only the exec wrapper's copies: RS, then o or e. The rest
+                // of the container's streams is not a command's output.
+                stage.drop {
+                  expression          = `^(?:[^\x1e]|\x1e(?:[^oe]|$)|$)`
+                  drop_counter_reason = "not_command_output"
+                }
+                stage.replace {
+                  expression = `^(\x1e[oe])`
+                  replace    = ""
+                }
+                // Render's per-instance cap, per sandbox: see RENDER'S
+                // PER-INSTANCE CAP at the top of this file.
+                stage.limit {
+                  rate                      = 100
+                  burst                     = 6000
+                  by_label_name             = "sandbox"
+                  max_distinct_labels       = 10000
+                  drop                      = true
+                  refill_by_entry_timestamp = true
+                }
+                // A line's own severity, as app_logs reads it.
+                stage.json {
+                  expressions = {
+                    level    = "level",
+                    severity = "severity",
+                  }
+                }
+                stage.match {
+                  selector = `{sandbox=~".+"} !~ "^\\s*[{]" |~ "(^|\\s)(level|severity)="`
+                  stage.logfmt {
+                    mapping = { level = "", severity = "" }
+                  }
+                }
+                stage.template {
+                  source   = "level"
+                  // Escaped for Helm's tpl pass: see HELM TPL ESCAPING.
+                  template = "{{ "{{" }} $l := ToLower (or .Value .severity) {{ "}}" }}{{ "{{" }} if or (eq $l \"emergency\") (eq $l \"emerg\") {{ "}}" }}emergency{{ "{{" }} else if eq $l \"alert\" {{ "}}" }}alert{{ "{{" }} else if or (eq $l \"critical\") (eq $l \"crit\") {{ "}}" }}critical{{ "{{" }} else if or (eq $l \"error\") (eq $l \"err\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"50\") (eq $l \"60\") {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warn\") (eq $l \"warning\") (eq $l \"40\") {{ "}}" }}warning{{ "{{" }} else if eq $l \"notice\" {{ "}}" }}notice{{ "{{" }} else if or (eq $l \"info\") (eq $l \"30\") {{ "}}" }}info{{ "{{" }} else if or (eq $l \"debug\") (eq $l \"trace\") (eq $l \"10\") (eq $l \"20\") {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}unknown{{ "{{" }} end {{ "}}" }}"
+                }
+                stage.static_labels {
+                  values = {
+                    type  = "sandbox",
+                    level = "unknown",
+                  }
+                }
+                stage.labels {
+                  values = { level = "level" }
                 }
                 forward_to = [loki.write.default.receiver]
               }

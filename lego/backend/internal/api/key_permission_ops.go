@@ -60,6 +60,17 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // every key that lists credentials reads its creators; the deploys
 // permissions grant no members, so a key needs both to read who triggered.
 //
+// A logs read of a sandbox group (w1/m757) also needs View execution history
+// and credential settings (core.KeySandboxesHistory) beside its entry's View
+// service logs: a sandbox's output is its command history, so a key with
+// only monitoring actions never reads it. One logs operation reads services,
+// datastores and sandbox groups alike, so the entry cannot say it; the logs
+// service checks both actions before it resolves the group (logs.sandboxTarget
+// and the tail's watchdog), and the refusal reads the same for any group, real
+// or not. It covers REST GET /v1/logs, /v1/logs/values and /v1/logs/subscribe,
+// GQL Query.logs, logLabelValues and logRetention, and MCP list_logs and
+// list_log_label_values.
+//
 // A key whose grant is All skips this table entirely; for any other key an
 // operation missing from it is refused (I7).
 var keyPermissionOps = map[string][]core.KeyAction{
