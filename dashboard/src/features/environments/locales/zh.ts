@@ -10,10 +10,6 @@ const zhEnvironments: Record<string, TranslationEntry> = {
     description:
       "Accessible label for the Project overview Environment selector",
   },
-  "environments.unassignedOption": {
-    message: "未分配",
-    description: "Project resources that belong to no Environment",
-  },
   "environments.newButton": {
     message: "新建环境",
     description: "Button that opens the new-environment dialog",
@@ -470,11 +466,6 @@ const zhEnvironments: Record<string, TranslationEntry> = {
     message: "此环境没有环境组。",
     description:
       "An environment section's Env Groups view when the environment has none (Render's words, w1/m682)",
-  },
-  "environments.unassignedDescription": {
-    message: "此项目中不属于任何环境的资源。",
-    description:
-      "Line under the project page's Unassigned section, which lists the project's resources in no environment (a bex section; Render requires an environment)",
   },
   "environments.settingsPageTitle": {
     message: "环境设置",

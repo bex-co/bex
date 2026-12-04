@@ -20,7 +20,6 @@ import {
   readPlacement,
   rereadPlacement,
 } from "@/features/environments/lib/workspace-placement";
-import { idsOf } from "@/features/projects/hooks/use-move-to-project";
 import type { ProjectView } from "@/features/projects/hooks/use-projects";
 import {
   PROJECT_RESOURCE_KINDS,
@@ -48,9 +47,12 @@ export interface UngroupResources {
  *
  * A row that is in no environment in the read afterwards has left, whatever
  * its write answered. That read answers the project's members together with
- * its environments', so nothing that left shows as Unassigned in between. The
+ * its environments', so every list on screen shows it leave at once. The
  * route's loader reruns too: Project Settings counts the project's resources
  * from it.
+ *
+ * The project's write only drops members, which bex-api allows: it refuses to
+ * add one that is in none of the project's environments (w1/m764).
  */
 export function useUngroupResources(): UngroupResources {
   const { t } = useTranslations();
@@ -168,6 +170,13 @@ async function writeUngrouped(
       ),
   ]);
   return failures;
+}
+
+/** A project's members of one kind. */
+function idsOf(kind: ProjectResourceKind, project: ProjectView): string[] {
+  if (kind === "service") return project.serviceIds;
+  if (kind === "database") return project.databaseIds;
+  return project.keyValueIds;
 }
 
 /** Replaces a project's members of one kind. */

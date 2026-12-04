@@ -75,7 +75,9 @@ describe("moveCandidates", () => {
       ]),
     ).toEqual([
       ["web", "shop", "evm-davm6imde41s73canq0g"],
-      ["loose", "shop", undefined],
+      // In its project but in none of its environments, which no write
+      // leaves since w1/m764: offered as ungrouped, where a move places it.
+      ["loose", undefined, undefined],
       ["alone", undefined, undefined],
       ["sbg-out", undefined, undefined],
     ]);
@@ -119,11 +121,13 @@ describe("groupMoveCandidates", () => {
         group.candidates.map((c) => c.row.name),
       ]),
     ).toEqual([
-      [undefined, ["alone", "sbg"]],
+      // A resource in its project but none of its environments (none is
+      // left since w1/m764) is among the ungrouped.
+      [undefined, ["alone", "loose", "sbg"]],
       ["Api", ["api"]],
       ["shop 9", ["nine"]],
-      // The project-only resource, then Production's, then staging's.
-      ["shop 10", ["loose", "web 9", "z", "b", "web 10"]],
+      // Production's, then staging's.
+      ["shop 10", ["web 9", "z", "b", "web 10"]],
     ]);
   });
 
@@ -133,11 +137,19 @@ describe("groupMoveCandidates", () => {
     const groups = groupMoveCandidates(
       moveCandidates("elsewhere", [row("a"), row("b")], {
         projects: [same("prj-1", "a"), same("prj-2", "b")],
-        environments: [],
+        environments: [
+          environment("evm-1", "prj-1", { serviceIds: ["a"] }),
+          environment("evm-2", "prj-2", { serviceIds: ["b"] }),
+        ],
       }),
       "en",
     );
-    expect(groups.map((g) => g.candidates.length)).toEqual([1, 1]);
+    expect(
+      groups.map((g) => [g.project?.id, g.candidates.map((c) => c.row.id)]),
+    ).toEqual([
+      ["prj-1", ["a"]],
+      ["prj-2", ["b"]],
+    ]);
   });
 });
 

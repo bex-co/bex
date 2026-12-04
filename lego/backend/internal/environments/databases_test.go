@@ -330,14 +330,14 @@ func TestSetDatabases_ReplacesFullListAndJoinsProject(t *testing.T) {
 	if len(got.DatabaseIDs) != 1 || got.DatabaseIDs[0] != "db-gamma" {
 		t.Fatalf("DatabaseIDs after replace = %+v, want [db-gamma]", got.DatabaseIDs)
 	}
-	// db-alpha/beta left the environment but keep their project — removing
-	// from an environment doesn't unjoin its project (matching
-	// store.SetEnvironmentServices' own asymmetry for services).
+	// db-alpha/beta left the environment and its project with it: on Render a
+	// resource is in a project only through one of its environments, so the
+	// list drops them out of both (w1/m764).
 	if dbs.dbs["db-alpha"].EnvironmentID != "" || dbs.dbs["db-beta"].EnvironmentID != "" {
 		t.Fatalf("db-alpha/beta should be unassigned from the environment: %+v", dbs.dbs)
 	}
-	if dbs.dbs["db-alpha"].ProjectID != "prj-1" || dbs.dbs["db-beta"].ProjectID != "prj-1" {
-		t.Fatalf("db-alpha/beta should keep project prj-1 after leaving the environment: %+v", dbs.dbs)
+	if dbs.dbs["db-alpha"].ProjectID != "" || dbs.dbs["db-beta"].ProjectID != "" {
+		t.Fatalf("db-alpha/beta should leave project prj-1 with the environment: %+v", dbs.dbs)
 	}
 }
 

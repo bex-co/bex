@@ -23,6 +23,9 @@ import {
 // page, its route's real loader, the sections, the toolbar, the write and the
 // Apollo cache, over a small server with bex-api's placement rules. Only the
 // network, the lists it joins, the tables' look and the polling are stubbed.
+// Every project resource is in one of its environments since w1/m764, so the
+// page has no Unassigned section: a member a read still returns outside them
+// is not drawn.
 const toast = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
@@ -109,7 +112,7 @@ beforeEach(() => {
     catalog: { pending: [], failed: [], retry: vi.fn() },
   };
   server = placementServer();
-  // One resource really is in the project and in no environment.
+  // A read still returns one resource in the project and in no environment.
   server.project("shop", { serviceIds: ["loose"] });
   server.environment("production", "shop", {
     serviceIds: ["web", "api"],
@@ -125,6 +128,8 @@ const rows = (name: string) =>
     .filter((section) => section.querySelector("h2")?.textContent === name)
     .flatMap((section) => [...section.querySelectorAll("li")])
     .map((item) => item.textContent);
+const headings = () =>
+  [...document.querySelectorAll("section h2")].map((h) => h.textContent);
 
 async function renderPage() {
   const client = server.client();
@@ -163,19 +168,31 @@ async function renderPage() {
     </ApolloProvider>,
   );
   await screen.findByRole("region", { name: "production" });
-  await waitFor(() => expect(rows("Unassigned")).toEqual(["loose"]));
+  await waitFor(() =>
+    expect(rows("production")).toEqual(["web", "api", "db", "kv"]),
+  );
   return session;
 }
 
 describe("a project's page while resources leave the project", () => {
-  it("never lists what left as Unassigned, even before the loader reruns", async () => {
+  it("draws only its environments' sections, never a resource in none of them", async () => {
+    await renderPage();
+    expect(headings()).toEqual(["production"]);
+    expect(document.body).not.toHaveTextContent(/Unassigned|loose/);
+  });
+
+  it("takes what left out of its section, and never lists it anywhere else", async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     const session = await renderPage();
 
-    // What Unassigned lists after every change of the page.
-    const listed = new Set<string>();
+    // The page's sections and rows after every change of the page.
+    const seen = new Set<string>();
     const observer = new MutationObserver(() => {
-      listed.add(rows("Unassigned").join(" "));
+      seen.add(
+        headings()
+          .map((name) => `${name}: ${rows(name ?? "").join(" ")}`)
+          .join("; "),
+      );
     });
     observer.observe(document.body, { childList: true, subtree: true });
 
@@ -199,12 +216,12 @@ describe("a project's page while resources leave the project", () => {
     await waitFor(() => expect(rows("production")).toEqual(["api"]));
     // The rerun has begun and is still waiting for its session check.
     await waitFor(() => expect(session.checks).toBe(before + 1));
-    expect(rows("Unassigned")).toEqual(["loose"]);
-
     await act(async () => answer());
-    await waitFor(() => expect(rows("Unassigned")).toEqual(["loose"]));
+    await waitFor(() => expect(rows("production")).toEqual(["api"]));
     observer.disconnect();
-    expect([...listed]).toEqual(["loose"]);
+
+    expect(headings()).toEqual(["production"]);
+    for (const state of seen) expect(state).not.toMatch(/Unassigned|loose/);
     expect(server.projects.shop).toMatchObject({
       serviceIds: ["loose", "api"],
       databaseIds: [],

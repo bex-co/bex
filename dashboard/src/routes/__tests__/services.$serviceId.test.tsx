@@ -192,16 +192,6 @@ vi.mock("@/features/services/hooks/use-trigger-deploy", () => ({
 vi.mock("@/features/services/hooks/use-auto-deploy", () => ({
   useAutoDeploy: () => ({ setAutoDeploy: vi.fn(), busy: false }),
 }));
-// The header's row-actions menu renders a "Move to project" submenu over Apollo.
-vi.mock("@/features/projects/hooks/use-move-to-project", () => ({
-  useMoveToProject: () => ({
-    projects: [],
-    currentProjectId: () => null,
-    moveTo: vi.fn(),
-    removeFromProject: vi.fn(),
-    busyId: null,
-  }),
-}));
 
 // The Logs tab's data layer hits Apollo + SSE; this routing test only cares
 // that the viewer mounts under the shared chrome, so stub both to empty.

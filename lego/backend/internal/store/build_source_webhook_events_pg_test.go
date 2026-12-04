@@ -93,6 +93,15 @@ func TestPGProjectServicesNeverMoveACarrier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	environment, err := s.CreateEnvironment(ctx, project.ID, tenant.ID, "production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// web joins through the environment (w1/m764); the project's list then
+	// keeps it while naming the carrier.
+	if _, err := s.SetEnvironmentServices(ctx, environment.ID, project.ID, tenant.ID, []string{web.ID}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.SetProjectServices(ctx, project.ID, tenant.ID, []string{carrierID, web.ID}, nil); err != nil {
 		t.Fatal(err)
 	}

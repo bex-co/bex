@@ -411,8 +411,9 @@ func (d databaseResources) join(ctx context.Context, e store.Environment, id, ob
 }
 
 // leave drops the environment label and the environment's inbound-IP layer,
-// but deliberately NOT the project: leaving an environment doesn't unjoin its
-// project, matching store.SetEnvironmentServices' own asymmetry for services.
+// but NOT the project: only a project's own delete detaches this way, and it
+// deletes the Database or takes it out of the project next. Every other
+// departure ungroups (w1/m764).
 func (d databaseResources) leave(ctx context.Context, id, expectedEnvironmentID string) error {
 	return d.ClearEnvironmentID(ctx, id, expectedEnvironmentID)
 }
@@ -1126,8 +1127,10 @@ func (s *Service) clearMembersForProject(ctx context.Context, projectID string) 
 			return err
 		}
 	}
+	// Datastores keep the project here: the project's delete deletes them,
+	// or takes them out of it, next.
 	for _, e := range envs {
-		if err := s.clearEnvironmentMembers(ctx, e); err != nil {
+		if err := s.clearEnvironmentMembers(ctx, e, false); err != nil {
 			return err
 		}
 	}
@@ -1188,8 +1191,9 @@ func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, de
 	}
 	// The membership clear is part of this delete, which records its own row
 	// once it lands; each datastore and service delete records its own event
-	// (w4/m321).
-	if err := s.clearEnvironmentMembers(core.WithDeferredAllowedWriteAudit(ctx), e); err != nil {
+	// (w4/m321). A datastore it does not delete leaves the project with the
+	// environment (w1/m764).
+	if err := s.clearEnvironmentMembers(core.WithDeferredAllowedWriteAudit(ctx), e, true); err != nil {
 		return err
 	}
 	// A failure leaves the environment row, so a retry finishes the teardown.
@@ -1198,6 +1202,7 @@ func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, de
 			return err
 		}
 	}
+	// The row's delete takes any service still in it out of the project too.
 	if err := s.Store.DeleteEnvironment(ctx, e.ID); err != nil {
 		return store.MapError(err)
 	}
@@ -1211,7 +1216,7 @@ func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, de
 
 // deleteDatastores deletes every Postgres and Key Value currently in e through
 // its own delete verb. A kind whose deleter is nil is left for the membership
-// clear to detach.
+// clear to ungroup.
 func (s *Service) deleteDatastores(ctx context.Context, e store.Environment) error {
 	if idx := s.databases(); idx != nil && s.PostgresDeleter != nil {
 		if err := forEachMember(ctx, idx, e, ignoreNotFound(s.PostgresDeleter.DeletePostgres)); err != nil {
@@ -1259,7 +1264,7 @@ func (s *Service) DeleteIfEmpty(ctx context.Context, id string) error {
 // state whose removal is an administrator action (codex round-9 #5), by
 // core.EnvironmentACLBearing's definition (w4/355).
 func aclBearing(e store.Environment) bool {
-	return core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, e.IPAllowList)
+	return e.ACLBearing()
 }
 
 // clearEnvironmentMembers clears environment membership and projected rules
@@ -1267,8 +1272,11 @@ func aclBearing(e store.Environment) bool {
 // environment row itself. Shared by Delete (the row disappears right after)
 // and clearMembersForProject (w4/m32; the row survives here — only
 // projects.Service.Delete's cascade removes it, after every member across
-// every child environment has already been cleared).
-func (s *Service) clearEnvironmentMembers(ctx context.Context, e store.Environment) error {
+// every child environment has already been cleared). With ungroup, a
+// datastore leaves e's project too, as an environment's delete must leave no
+// resource in its project without an environment (w1/m764); without it the
+// datastore keeps its project for the project's own delete to finish.
+func (s *Service) clearEnvironmentMembers(ctx context.Context, e store.Environment, ungroup bool) error {
 	// Every caller of this shared teardown inherits the administrator boundary.
 	// Keeping the gate here prevents project deletion (and future cascade paths)
 	// from bypassing Delete's ACL-bearing elevation.
@@ -1283,7 +1291,7 @@ func (s *Service) clearEnvironmentMembers(ctx context.Context, e store.Environme
 	// environment's own workspace before touching them.
 	ctx = core.WithWorkspace(ctx, e.TenantID)
 	if s.EnvGroups != nil {
-		if err := leaveEnvironment(ctx, envGroupTeardown{envGroupResources{s.EnvGroups}}, e); err != nil {
+		if err := leaveEnvironment(ctx, envGroupTeardown{envGroupResources{s.EnvGroups}}, e, false); err != nil {
 			return err
 		}
 	}
@@ -1301,17 +1309,22 @@ func (s *Service) clearEnvironmentMembers(ctx context.Context, e store.Environme
 		if idx == nil {
 			continue
 		}
-		if err := leaveEnvironment(ctx, idx, e); err != nil {
+		if err := leaveEnvironment(ctx, idx, e, ungroup); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// leaveEnvironment removes every current idx member of e from it.
-func leaveEnvironment(ctx context.Context, idx resourceIndex, e store.Environment) error {
+// leaveEnvironment removes every current idx member of e from it, and with
+// ungroup from e's project too.
+func leaveEnvironment(ctx context.Context, idx resourceIndex, e store.Environment, ungroup bool) error {
+	detach := idx.leave
+	if ungroup {
+		detach = idx.ungroup
+	}
 	return forEachMember(ctx, idx, e, func(ctx context.Context, id string) error {
-		return idx.leave(ctx, id, e.ID)
+		return detach(ctx, id, e.ID)
 	})
 }
 
@@ -1337,8 +1350,8 @@ func forEachMember(ctx context.Context, idx resourceIndex, e store.Environment, 
 // serviceIDs are the public ids shown by list_services (normally srv-...),
 // matching internal/projects.Service.SetServices exactly. Legacy service names
 // remain accepted by the store during the stable-id transition. The
-// assigned services also join the environment's project (see
-// store.SetEnvironmentServices). core.LabelNetworkIsolation is synced on
+// assigned services also join the environment's project, and the ones it
+// drops leave it (see store.SetEnvironmentServices). core.LabelNetworkIsolation is synced on
 // every affected App CR: cleared on services leaving, set (if the
 // environment's networkIsolationEnabled) on services now in it — the
 // operator's signal for environment-scoped NetworkPolicy (t004).
@@ -1516,9 +1529,9 @@ func (s *Service) syncServiceLayers(ctx context.Context, e store.Environment, le
 // (mirroring internal/projects.Service.SetDatabases). A newly-assigned
 // Database also joins the environment's project (SetProjectID), mirroring
 // SetEnvironmentServices' apps.project_id stamp — Render's model treats "in
-// an environment" as "in that project." Removing a Database from the
-// environment does NOT clear its project membership, matching
-// store.SetEnvironmentServices' own asymmetry for services.
+// an environment" as "in that project." A Database the new list drops leaves
+// the project too and is ungrouped, as SetEnvironmentServices drops a
+// service (w1/m764).
 func (s *Service) SetDatabases(ctx context.Context, id string, databaseIDs []string) (EnvironmentView, error) {
 	return s.setResourceMembers(ctx, s.databases(), id, databaseIDs)
 }
@@ -1646,12 +1659,12 @@ func (s *Service) changeMembers(ctx context.Context, idx resourceIndex, id strin
 	for _, r := range existing {
 		var err error
 		switch {
-		case leaves(r) && mode == removeMembers:
-			// Render's removal ungroups (w4/714); a full replacement keeps
-			// bex's project-only placement for what it drops.
-			err = idx.ungroup(ctx, r.id, e.ID)
 		case leaves(r):
-			err = idx.leave(ctx, r.id, e.ID)
+			// What a removal or a full replacement drops leaves the project
+			// with the environment and is ungrouped, as Render's removal is
+			// (w4/714, w1/m764): a resource is in a project only through one
+			// of its environments.
+			err = idx.ungroup(ctx, r.id, e.ID)
 		case joins(r):
 			err = idx.join(ctx, e, r.id, r.environmentID)
 		default:

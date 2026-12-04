@@ -244,10 +244,9 @@ func TestGroupingMembershipAdmissionAcrossSurfaces(t *testing.T) {
 							return
 						}
 						member := after[f.members[resource]]
-						wantProject := f.project
-						if grouping == "project" {
-							wantProject = ""
-						}
+						// An empty list, the project's or the environment's, takes
+						// the member out of the project too (w1/m764).
+						wantProject := ""
 						var inherited []string
 						switch current := member.(type) {
 						case *appv1alpha1.Database:

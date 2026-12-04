@@ -86,15 +86,16 @@ func TestPGAppPlacementsFollowCommittedMembership(t *testing.T) {
 	}
 	assign(first)
 	assign(second)
+	// A dropped service leaves the project with the environment (w1/m764).
 	if _, err := st.SetEnvironmentServices(ctx, second.ID, project.ID, app.TenantID, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	assertPlacement(AppPlacement{TenantID: app.TenantID, ProjectID: project.ID})
+	assertPlacement(AppPlacement{TenantID: app.TenantID})
 	assign(first)
 	if err := st.DeleteEnvironment(ctx, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	assertPlacement(AppPlacement{TenantID: app.TenantID, ProjectID: project.ID})
+	assertPlacement(AppPlacement{TenantID: app.TenantID})
 	assign(second)
 	if err := st.DeleteProject(ctx, project.ID); err != nil {
 		t.Fatal(err)

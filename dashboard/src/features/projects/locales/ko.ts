@@ -424,28 +424,37 @@ const koProjects: Record<string, TranslationEntry> = {
   "projects.moveToProject": {
     message: "이동",
     description:
-      "Row-actions submenu label for assigning a resource to a project (Render's Move)",
+      "Row menu submenu that moves a resource into one of a project's environments, or out of its project (Render's Move, w1/m764)",
   },
   "projects.removeFromProject": {
     message: "프로젝트에서 제거",
     description:
-      "Row-actions submenu item that unassigns a resource from its project",
+      "A row menu Move's workspace item, which takes the resource out of its project, when the workspace's name is unknown",
   },
-  "projects.moveSuccess": {
-    message: '"{name}" 항목을 "{project}" 프로젝트로 이동했습니다.',
-    description: "Toast shown after moving a resource to a project",
+  "projects.moveMenuProjects": {
+    message: "프로젝트",
+    description:
+      "Heading over the projects in a row menu's Move (Render's words, w1/m764)",
   },
-  "projects.moveError": {
-    message: '"{name}" 항목을 이동하지 못했습니다.',
-    description: "Toast shown when moving a resource to a project fails",
+  "projects.moveMenuEnvironments": {
+    message: "환경",
+    description:
+      "Heading over a project's environments in a row menu's Move (Render's words, w1/m764)",
   },
-  "projects.removeSuccess": {
-    message: '"{name}" 항목을 프로젝트에서 제거했습니다.',
-    description: "Toast shown after unassigning a resource from its project",
+  "projects.moveMenuNoEnvironments": {
+    message: "환경 없음",
+    description:
+      "A project with no environment to move a resource into, in a row menu's Move",
   },
-  "projects.removeError": {
-    message: '"{name}" 항목을 프로젝트에서 제거하지 못했습니다.',
-    description: "Toast shown when unassigning a resource fails",
+  "projects.moveMenuLoading": {
+    message: "프로젝트를 불러오는 중…",
+    description:
+      "A row menu's Move while the workspace's projects and environments load",
+  },
+  "projects.moveMenuUnavailable": {
+    message: "프로젝트를 불러오지 못했습니다.",
+    description:
+      "A row menu's Move when the workspace's projects and environments could not be read; a Try again item follows",
   },
   "projects.editProjectName": {
     message: "프로젝트 이름 편집",

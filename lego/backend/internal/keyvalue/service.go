@@ -447,7 +447,7 @@ func (s *Service) fetchKeyValue(ctx context.Context, relation, name string) (*ap
 const (
 	AuditVerbClearProjectID     = "keyvalue.ClearProjectID"
 	AuditVerbClearEnvironmentID = "keyvalue.ClearEnvironmentID"
-	AuditVerbUngroup            = "keyvalue.Ungroup"
+	AuditVerbUngroup            = core.AuditVerbKeyValueUngroup
 )
 
 // fetchKeyValueAs is fetchKeyValue with the audit verb named by the caller, for

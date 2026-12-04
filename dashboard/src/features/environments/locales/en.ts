@@ -10,10 +10,6 @@ const enEnvironments: Record<string, TranslationEntry> = {
     description:
       "Accessible label for the Project overview Environment selector",
   },
-  "environments.unassignedOption": {
-    message: "Unassigned",
-    description: "Project resources that belong to no Environment",
-  },
   "environments.newButton": {
     message: "New Environment",
     description: "Button that opens the new-environment dialog",
@@ -508,11 +504,6 @@ const enEnvironments: Record<string, TranslationEntry> = {
     message: "This environment has no env groups.",
     description:
       "An environment section's Env Groups view when the environment has none (Render's words, w1/m682)",
-  },
-  "environments.unassignedDescription": {
-    message: "Resources in this project that are in no environment.",
-    description:
-      "Line under the project page's Unassigned section, which lists the project's resources in no environment (a bex section; Render requires an environment)",
   },
   "environments.settingsPageTitle": {
     message: "Environment settings",

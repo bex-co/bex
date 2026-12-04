@@ -1106,19 +1106,19 @@ func assertProjectsAndEnvironments(ctx context.Context, t *testing.T, s *PGStore
 	if _, err := s.SetEnvironmentServices(ctx, prod.ID, proj.ID, ten.ID, []string{app.ID}, nil); err != nil {
 		t.Fatalf("rejoin prod: %v", err)
 	}
-	assertIncomingProjectMoveClearsForeignEnvironment(ctx, t, s, pool, ten, app, proj.ID, prod.ID)
+	assertProjectMembershipRefusesOutsideItsEnvironments(ctx, t, s, pool, ten, app, proj.ID, prod.ID)
 
-	// Deleting an environment un-assigns its services but leaves their
-	// project membership untouched (only setProjectServices/deleting the
-	// PROJECT does that).
+	// Deleting an environment takes its services out of the environment and
+	// out of its project with it: a resource is in a project only through one
+	// of its environments (w1/m764).
 	if err := s.DeleteEnvironment(ctx, prod.ID); err != nil {
 		t.Fatalf("delete environment: %v", err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT project_id FROM apps WHERE id = $1`, app.ID).Scan(&gotProjectID); err != nil {
 		t.Fatal(err)
 	}
-	if gotProjectID == nil || *gotProjectID != proj.ID {
-		t.Errorf("deleting the environment should NOT clear apps.project_id, got %v", gotProjectID)
+	if gotProjectID != nil {
+		t.Errorf("deleting the environment should take the service out of its project, got project %v", *gotProjectID)
 	}
 	if err := s.DeleteEnvironment(ctx, prod.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("re-delete environment: want ErrNotFound, got %v", err)
@@ -1137,14 +1137,16 @@ func assertProjectsAndEnvironments(ctx context.Context, t *testing.T, s *PGStore
 	}
 }
 
-// assertIncomingProjectMoveClearsForeignEnvironment is w4/m187's native
-// regression: a target-only project replacement must move an incoming App from
-// (source, sourceEnv) to (target, NULL) in its one transaction and report that
-// complete diff — the EnvironmentFrom≠nil→nil shape the service layer's
-// inherited-layer clear consumes. A retained member in a target environment
-// keeps it, and a replay reports no change. app ends back in (sourceProject,
-// sourceEnv) for the caller's later assertions.
-func assertIncomingProjectMoveClearsForeignEnvironment(ctx context.Context, t *testing.T, s *PGStore, pool *pgxpool.Pool, ten Tenant, app App, sourceProject, sourceEnv string) {
+// assertProjectMembershipRefusesOutsideItsEnvironments is w1/m764 t002 against
+// the real store. w4/m187 moved an incoming App from (source, sourceEnv) to
+// (target, NULL); a resource now joins a project only through one of its
+// environments, so a project's list that names one in none of them is refused
+// before any row changes, whether it comes from another project, from no
+// project, or carries a foreign environment. A member in a target environment,
+// or already the target's with no environment, is kept as it is, and a replay
+// reports no change. app ends back in (sourceProject, sourceEnv) for the
+// caller's later assertions.
+func assertProjectMembershipRefusesOutsideItsEnvironments(ctx context.Context, t *testing.T, s *PGStore, pool *pgxpool.Pool, ten Tenant, app App, sourceProject, sourceEnv string) {
 	t.Helper()
 	target, err := s.CreateProject(ctx, ten.ID, "move-target")
 	if err != nil {
@@ -1167,21 +1169,35 @@ func assertIncomingProjectMoveClearsForeignEnvironment(ctx context.Context, t *t
 		return projectID, environmentID
 	}
 
-	moves, err := s.SetProjectServices(ctx, target.ID, ten.ID, []string{app.ID}, nil)
-	if err != nil {
-		t.Fatalf("SetProjectServices(incoming): %v", err)
+	refused := func(name string) {
+		t.Helper()
+		var outside *ProjectMemberNeedsEnvironmentError
+		moves, err := s.SetProjectServices(ctx, target.ID, ten.ID, []string{name}, nil)
+		if !errors.As(err, &outside) || !slices.Equal(outside.IDs, []string{app.ID}) || moves != nil {
+			t.Fatalf("SetProjectServices(%s) = %+v, %v; want %s refused", name, moves, err, app.ID)
+		}
 	}
-	if len(moves) != 1 || moves[0].ServiceID != app.ID || moves[0].ServiceName != app.Name ||
-		moves[0].ProjectFrom == nil || *moves[0].ProjectFrom != sourceProject ||
-		moves[0].EnvironmentFrom == nil || *moves[0].EnvironmentFrom != sourceEnv ||
-		moves[0].ProjectTo == nil || *moves[0].ProjectTo != target.ID || moves[0].EnvironmentTo != nil {
-		t.Fatalf("incoming placement diff = %+v, want one (%s,%s)→(%s,nil) change", moves, sourceProject, sourceEnv, target.ID)
+	refused(app.ID)
+	if projectID, environmentID := placement(); projectID == nil || *projectID != sourceProject || environmentID == nil || *environmentID != sourceEnv {
+		t.Fatalf("a refused move changed the placement: project=%v environment=%v", projectID, environmentID)
 	}
-	if projectID, environmentID := placement(); projectID == nil || *projectID != target.ID || environmentID != nil {
-		t.Fatalf("after incoming move project=%v environment=%v, want %s and NULL", projectID, environmentID, target.ID)
+	if ids, err := s.ListServicesForProjects(ctx, []string{target.ID}); err != nil || len(ids) != 0 {
+		t.Fatalf("target members after a refused move = %v (err %v), want none", ids, err)
 	}
-	if ids, err := s.ListEnvironmentServices(ctx, sourceEnv, sourceProject); err != nil || len(ids) != 0 {
-		t.Fatalf("source environment members after move = %v (err %v), want none", ids, err)
+	// One in no project is refused too.
+	if _, err := pool.Exec(ctx, `UPDATE apps SET project_id = NULL, environment_id = NULL WHERE id = $1`, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	refused(app.Name)
+	if projectID, environmentID := placement(); projectID != nil || environmentID != nil {
+		t.Fatalf("a refused move placed an ungrouped service: project=%v environment=%v", projectID, environmentID)
+	}
+	// One already the target's with no environment is kept as it is.
+	if _, err := pool.Exec(ctx, `UPDATE apps SET project_id = $1 WHERE id = $2`, target.ID, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if moves, err := s.SetProjectServices(ctx, target.ID, ten.ID, []string{app.ID}, nil); err != nil || len(moves) != 0 {
+		t.Fatalf("project-only member replay diff = %+v (err %v), want empty", moves, err)
 	}
 
 	// A retained member already in a target environment is compatible: the
@@ -1196,24 +1212,14 @@ func assertIncomingProjectMoveClearsForeignEnvironment(ctx context.Context, t *t
 		t.Fatalf("retained member placement project=%v environment=%v, want (%s,%s)", projectID, environmentID, target.ID, targetEnv.ID)
 	}
 
-	// Already-persisted drift (the pre-fix writer's (target, sourceEnv) row)
-	// is repaired by the next explicit membership write that names it: the
-	// retained row's foreign environment is NULLed with a truthful diff, and a
-	// second pass is a no-op.
+	// Drift (the pre-w4/m187 writer's (target, sourceEnv) row) is in none of
+	// the target's environments either: named, it is refused and left as is.
 	if _, err := pool.Exec(ctx, `UPDATE apps SET project_id = $1, environment_id = $2 WHERE id = $3`, target.ID, sourceEnv, app.ID); err != nil {
 		t.Fatal(err)
 	}
-	moves, err = s.SetProjectServices(ctx, target.ID, ten.ID, []string{app.ID}, nil)
-	if err != nil || len(moves) != 1 ||
-		moves[0].ProjectFrom == nil || *moves[0].ProjectFrom != target.ID || moves[0].ProjectTo == nil || *moves[0].ProjectTo != target.ID ||
-		moves[0].EnvironmentFrom == nil || *moves[0].EnvironmentFrom != sourceEnv || moves[0].EnvironmentTo != nil {
-		t.Fatalf("drift repair diff = %+v (err %v), want one (%s,%s)→(%s,nil) change", moves, err, target.ID, sourceEnv, target.ID)
-	}
-	if projectID, environmentID := placement(); projectID == nil || *projectID != target.ID || environmentID != nil {
-		t.Fatalf("after drift repair project=%v environment=%v, want %s and NULL", projectID, environmentID, target.ID)
-	}
-	if moves, err := s.SetProjectServices(ctx, target.ID, ten.ID, []string{app.ID}, nil); err != nil || len(moves) != 0 {
-		t.Fatalf("second repair pass diff = %+v (err %v), want empty", moves, err)
+	refused(app.ID)
+	if projectID, environmentID := placement(); projectID == nil || *projectID != target.ID || environmentID == nil || *environmentID != sourceEnv {
+		t.Fatalf("a refused write changed drift: project=%v environment=%v", projectID, environmentID)
 	}
 
 	if _, err := s.SetEnvironmentServices(ctx, sourceEnv, sourceProject, ten.ID, []string{app.ID}, nil); err != nil {

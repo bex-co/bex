@@ -139,7 +139,7 @@ function MoveServicesForm({
   const { t } = useTranslations();
   const labelId = useId();
   const errorId = useId();
-  const move = useMoveServices(environment.id);
+  const move = useMoveServices();
   const guard = useStrandedLinkGuard();
   const { placement, error: placementError, refetch } = useWorkspacePlacement();
   const { retry, retrying } = useCatalogRetry(refetch);
@@ -209,7 +209,7 @@ function MoveServicesForm({
     setRefused(new Map());
     let done = false;
     try {
-      const outcome = await move(chosen);
+      const outcome = await move(environment.id, chosen);
       setChosenKeys([...outcome.refused.keys()]);
       setRefused(outcome.refused);
       if (outcome.moved.length > 0) {

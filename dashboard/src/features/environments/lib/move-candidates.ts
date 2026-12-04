@@ -14,7 +14,8 @@ export interface MoveCandidate {
   key: string;
   row: ResourceRow;
   environment?: EnvironmentView;
-  /** Its environment's project, or the one a project-only resource is in. */
+  /** Its environment's project. Every project resource is in one of its
+   *  environments (w1/m764), so one in none reads as ungrouped. */
   project?: Pick<ProjectView, "id" | "name">;
 }
 
@@ -40,13 +41,6 @@ export function moveCandidates(
 ): MoveCandidate[] {
   const environmentOf = rowEnvironment(environments);
   const projectById = new Map(projects.map((p) => [p.id, p]));
-  const projectHolding = new Map(
-    projects.flatMap((p) =>
-      [...p.serviceIds, ...p.databaseIds, ...p.keyValueIds].map(
-        (id) => [id, p] as const,
-      ),
-    ),
-  );
   return rows.flatMap((row) => {
     const environment = environmentOf(row);
     if (environment && inEnvironment(targetId, environment.id)) return [];
@@ -60,7 +54,7 @@ export function moveCandidates(
               id: environment.projectId,
               name: environment.projectId,
             })
-          : projectHolding.get(row.id),
+          : undefined,
       },
     ];
   });
@@ -74,8 +68,7 @@ export interface MoveCandidateGroup {
 
 /**
  * Render's list: the resources in no project first, by name, then each project
- * by name, its resources by environment and then by name. A project-only
- * resource (bex's, Render has none) comes before its project's environments.
+ * by name, its resources by environment and then by name.
  */
 export function groupMoveCandidates(
   candidates: readonly MoveCandidate[],

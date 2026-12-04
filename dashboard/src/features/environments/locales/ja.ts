@@ -10,10 +10,6 @@ const jaEnvironments: Record<string, TranslationEntry> = {
     description:
       "Accessible label for the Project overview Environment selector",
   },
-  "environments.unassignedOption": {
-    message: "未割り当て",
-    description: "Project resources that belong to no Environment",
-  },
   "environments.newButton": {
     message: "新規環境",
     description: "Button that opens the new-environment dialog",
@@ -486,11 +482,6 @@ const jaEnvironments: Record<string, TranslationEntry> = {
     message: "この環境には環境グループがありません。",
     description:
       "An environment section's Env Groups view when the environment has none (Render's words, w1/m682)",
-  },
-  "environments.unassignedDescription": {
-    message: "このプロジェクトのうち、どの環境にも属していないリソースです。",
-    description:
-      "Line under the project page's Unassigned section, which lists the project's resources in no environment (a bex section; Render requires an environment)",
   },
   "environments.settingsPageTitle": {
     message: "環境の設定",

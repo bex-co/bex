@@ -844,7 +844,7 @@ func (s *Service) fetchDatabase(ctx context.Context, relation, name string) (*ap
 const (
 	AuditVerbClearProjectID     = "postgres.ClearProjectID"
 	AuditVerbClearEnvironmentID = "postgres.ClearEnvironmentID"
-	AuditVerbUngroup            = "postgres.Ungroup"
+	AuditVerbUngroup            = core.AuditVerbPostgresUngroup
 )
 
 // fetchDatabaseAs is fetchDatabase with the audit verb named by the caller, for

@@ -245,10 +245,11 @@ func TestPGListProjectServices(t *testing.T) {
 	if err := st.SetAppDisplayName(ctx, web.ID, "storefront"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetProjectServices(ctx, project.ID, tenant.ID, []string{web.ID, cron.ID}, nil); err != nil {
+	if _, err := st.SetEnvironmentServices(ctx, environment.ID, project.ID, tenant.ID, []string{web.ID}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetEnvironmentServices(ctx, environment.ID, project.ID, tenant.ID, []string{web.ID}, nil); err != nil {
+	// A project-only service, as one stays until w1/m764's repair places it.
+	if _, err := st.Pool.Exec(ctx, `UPDATE apps SET project_id = $1 WHERE id = $2`, project.ID, cron.ID); err != nil {
 		t.Fatal(err)
 	}
 	got, err := st.ListProjectServices(ctx, project.ID)

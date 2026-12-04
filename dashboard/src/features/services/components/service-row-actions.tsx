@@ -7,7 +7,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu.tsx";
-import { MoveToProjectMenu } from "@/features/projects/components/move-to-project-menu";
+import { MoveResourceMenu } from "@/features/projects/components/move-resource-menu";
+import { toServiceRow } from "@/features/projects/hooks/use-grouped-resources";
+import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
 import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
@@ -99,21 +101,26 @@ export function ServiceRowActions({
   const [checking, setChecking] = useState(false);
   const busy = pending !== null || checking;
 
-  // w4/m238: Move to project / Remove from project clear the service's
-  // environment, which can strand a linked group scoped to it. The menu
-  // reports the intent here (it unmounts on selection); this host owns the
-  // confirmation.
+  // w4/m238: a Move takes the service out of its environment, which can
+  // strand a linked group scoped to it. The menu reports the intent here (it
+  // unmounts on selection); this host owns the confirmation.
   const strandedGuard = useStrandedLinkGuard();
   const [strandedPrompt, setStrandedPrompt] = useState<{
     items: StrandedGroupPromptItem[];
     proceed: () => void;
   } | null>(null);
-  function handleMoveRequested(proceed: () => void) {
+  function handleMoveRequested(
+    destination: EnvironmentView | null,
+    proceed: () => void,
+  ) {
     if (!strandedGuard.ready) {
       toast.error(t("environments.strandedScopeUnknown"));
       return;
     }
-    const stranded = strandedGuard.strandedFor([service.id], null);
+    const stranded = strandedGuard.strandedFor(
+      [service.id],
+      destination?.id ?? null,
+    );
     if (stranded.length === 0) {
       proceed();
       return;
@@ -212,10 +219,8 @@ export function ServiceRowActions({
             }}
             disabled={busy}
           />
-          <MoveToProjectMenu
-            kind="service"
-            resourceId={service.id}
-            resourceName={service.name}
+          <MoveResourceMenu
+            row={toServiceRow(service)}
             disabled={busy}
             onMoveRequested={handleMoveRequested}
           />

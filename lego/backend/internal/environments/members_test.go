@@ -40,8 +40,9 @@ import (
 // TestSetMembers_JoinAndLeaveApplyTheSameSideEffectsPerKind pins what
 // membership MEANS for a Database and for a KeyValue: a joiner picks up the
 // environment label, the environment's project, and the environment's
-// inbound-IP layer (w4/m28); a leaver drops the label and the layer but KEEPS
-// the project. Databases and KeyValues are asserted side by side because the
+// inbound-IP layer (w4/m28); a leaver drops the label, the layer and the
+// project, as on Render, where a resource is in a project only through one of
+// its environments (w1/m764). Databases and KeyValues are asserted side by side because the
 // two used to be independently written 45-line twins — the exact place a
 // side effect could be added to one and forgotten on the other.
 func TestSetMembers_JoinAndLeaveApplyTheSameSideEffectsPerKind(t *testing.T) {
@@ -88,15 +89,15 @@ func TestSetMembers_JoinAndLeaveApplyTheSameSideEffectsPerKind(t *testing.T) {
 	if _, err := svc.SetKeyValues(ctxAs("user-a"), e.ID, nil); err != nil {
 		t.Fatalf("SetKeyValues (clear): %v", err)
 	}
-	// Leaving drops environment + layer, but never the project.
-	if got := dbs.dbs["dpg-a"]; got.EnvironmentID != "" || got.ProjectID != "prj-1" {
-		t.Errorf("departed Database = %+v, want no environment but project prj-1 kept", got)
+	// Leaving drops environment, layer and project.
+	if got := dbs.dbs["dpg-a"]; got.EnvironmentID != "" || got.ProjectID != "" {
+		t.Errorf("departed Database = %+v, want no environment and no project", got)
 	}
 	if got := dbs.envLayers["dpg-a"]; got != nil {
 		t.Errorf("departed Database should lose the environment layer, got %v", got)
 	}
-	if got := kvs.kvs["red-a"]; got.EnvironmentID != "" || got.ProjectID != "prj-1" {
-		t.Errorf("departed KeyValue = %+v, want no environment but project prj-1 kept", got)
+	if got := kvs.kvs["red-a"]; got.EnvironmentID != "" || got.ProjectID != "" {
+		t.Errorf("departed KeyValue = %+v, want no environment and no project", got)
 	}
 	if got := kvs.envLayers["red-a"]; got != nil {
 		t.Errorf("departed KeyValue should lose the environment layer, got %v", got)

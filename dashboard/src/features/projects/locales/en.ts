@@ -432,28 +432,37 @@ const enProjects: Record<string, TranslationEntry> = {
   "projects.moveToProject": {
     message: "Move",
     description:
-      "Row-actions submenu label for assigning a resource to a project (Render's Move)",
+      "Row menu submenu that moves a resource into one of a project's environments, or out of its project (Render's Move, w1/m764)",
   },
   "projects.removeFromProject": {
     message: "Remove from project",
     description:
-      "Row-actions submenu item that unassigns a resource from its project",
+      "A row menu Move's workspace item, which takes the resource out of its project, when the workspace's name is unknown",
   },
-  "projects.moveSuccess": {
-    message: '"{name}" moved to "{project}".',
-    description: "Toast shown after moving a resource to a project",
+  "projects.moveMenuProjects": {
+    message: "Projects",
+    description:
+      "Heading over the projects in a row menu's Move (Render's words, w1/m764)",
   },
-  "projects.moveError": {
-    message: 'Failed to move "{name}".',
-    description: "Toast shown when moving a resource to a project fails",
+  "projects.moveMenuEnvironments": {
+    message: "Environments",
+    description:
+      "Heading over a project's environments in a row menu's Move (Render's words, w1/m764)",
   },
-  "projects.removeSuccess": {
-    message: '"{name}" removed from its project.',
-    description: "Toast shown after unassigning a resource from its project",
+  "projects.moveMenuNoEnvironments": {
+    message: "No environments",
+    description:
+      "A project with no environment to move a resource into, in a row menu's Move",
   },
-  "projects.removeError": {
-    message: 'Failed to remove "{name}" from its project.',
-    description: "Toast shown when unassigning a resource fails",
+  "projects.moveMenuLoading": {
+    message: "Loading projects…",
+    description:
+      "A row menu's Move while the workspace's projects and environments load",
+  },
+  "projects.moveMenuUnavailable": {
+    message: "Couldn't load projects.",
+    description:
+      "A row menu's Move when the workspace's projects and environments could not be read; a Try again item follows",
   },
   "projects.editProjectName": {
     message: "Edit project name",

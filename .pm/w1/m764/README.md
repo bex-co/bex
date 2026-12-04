@@ -1,20 +1,20 @@
 # w1 · m764 — Every project resource is in one of its environments, as on Render
 
-**Worker:** worker1 **Goal:** no REST, GraphQL, MCP or dashboard write leaves a service, Postgres or Key Value in a project without one of its environments. Production's existing ones are placed, and the project page's `Unassigned` section and the Move Services modal's `Unassigned` group are gone. **Status:** todo
+**Worker:** worker1 **Goal:** no REST, GraphQL, MCP or dashboard write leaves a service, Postgres or Key Value in a project without one of its environments. Production's existing ones are placed, and the project page's `Unassigned` section and the Move Services modal's `Unassigned` group are gone. **Status:** in progress (t001–t003, t005, t007–t009 done; t004's production counts and t006's production walk wait for a deploy)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | An environment's full-list writes and its teardown take what they drop out of the project too | 1h30m | — |
-| [t002](t002.md) | A project's membership writes refuse a resource that is in none of its environments | 1h30m | — |
-| [t003](t003.md) | Each row's Move is Render's project and environment menu | 1h30m | — |
+| [t001](done/t001.md) | An environment's full-list writes and its teardown take what they drop out of the project too — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | A project's membership writes refuse a resource that is in none of its environments — **DONE** | 1h30m | — |
+| [t003](done/t003.md) | Each row's Move is Render's project and environment menu — **DONE** | 1h30m | — |
 | [t004](t004.md) | Place production's project-only resources, and keep new ones from appearing | 2h | t001, t002, t003 |
-| [t005](t005.md) | Retire the `Unassigned` section and group | 1h | t004 |
+| [t005](done/t005.md) | Retire the `Unassigned` section and group — **DONE** | 1h | t004 |
 | [t006](t006.md) | Walk every surface on a dev-N stack, then on production | 1h15m | t005 |
-| [t007](t007.md) | Render parity | 20m | t006 |
-| [t008](t008.md) | Simplify | 15m | t007 |
-| [t009](t009.md) | Test coverage | 45m | t007 |
+| [t007](done/t007.md) | Render parity — **DONE** | 20m | t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007 |
 | [t010](t010.md) | Closeout | 10m | t008, t009 |
 
 Total: **10 tasks, about 10h15m**.
@@ -29,6 +29,16 @@ Total: **10 tasks, about 10h15m**.
 3. **Production.** A read-only count of project-only resources is taken before the repair (counts only). After the deploy, each one has moved into the first environment of its project, oldest first, that is not protected, isolated or IP-restricted. One whose project has no such environment has left the project. A recount finds zero.
 4. **No Unassigned.** The project page has no `Unassigned` section, and `?env=unassigned` lands on the project page. Move Services has no `Unassigned` group, and its strings are gone from all eight locales. The project page's pending frame still matches the ready page at 1440 and 390 px in all eight locales.
 5. **Records.** ADR032, ADR018's Projects & environments row and [project-environments.md](../../../docs/render-artifacts/project-environments.md) say every project resource is in one of its environments, with no `Unassigned` difference left. DoD 1–4 are walked on production.
+
+## Progress (2026-12-04, /loopx w1)
+
+- **Shipped:** the API (t001, t002), the row Move (t003), the repair and the recovery change (t004's code), the `Unassigned` section's removal (t005), the parity record (t007, follow-up [w1/241](../241.md)), the simplify (t008) and the tests (t009).
+- **Choices added in this run**, each reported to the user:
+  - The projector's datastore placement repair ungroups a datastore whose environment is gone or in another project, instead of keeping its project.
+  - Each move the repair makes is a system row in the workspace's audit log (caller `placement-repair`).
+  - The row Move is nested submenus that move on the first click, lists the current environment disabled and checked, and has no New project or New environment entries (Render's panel: [w1/241](../241.md)).
+- **Production counts (t004):** not taken before the deploy. This checkout has no `.env`, so `scripts/fetch-app-kubeconfig.sh` has no `HCLOUD_TOKEN`, and the run may take one from nowhere else. The before-count is read after the deploy from the repair's own audit rows (t004 § Progress), with the recount.
+- **Local walk (t006):** no dev-N stack could start (the mock cluster's API server is down, and this run may not reprovision it). The surfaces were driven in tests; the frames move to the production walk.
 
 ## Choices made for this milestone (w1/176's triage, 2026-12-04)
 

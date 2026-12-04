@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -267,14 +268,17 @@ func TestDatastorePlacementAcrossComposedSurfaces(t *testing.T) {
 				}
 				assertPlacement(projectA, initialEnv)
 
-				kind, target, wantProject, wantEnv, remove, empty := "environment", envA, projectA, "", false, false
+				kind, target, wantProject, wantEnv, remove, empty, refused := "environment", envA, projectA, "", false, false, false
 				switch operation {
 				case "delete-environment":
 					remove = true
 				case "delete-project", "delete-project-without-environment":
 					kind, target, wantProject, remove = "project", projectA, "", true
 				case "move-project":
-					kind, target, wantProject = "project", projectB, projectB
+					// A resource joins a project only through one of its
+					// environments (w1/m764): a project's list that names one in
+					// none of them is refused, with one code, and nothing moves.
+					kind, target, wantEnv, refused = "project", projectB, envA, true
 				case "same-project":
 					kind, target, wantEnv = "project", projectA, envA
 				case "move-environment":
@@ -282,7 +286,9 @@ func TestDatastorePlacementAcrossComposedSurfaces(t *testing.T) {
 				case "move-environment-other-project":
 					target, wantProject, wantEnv = envC, projectB, envC
 				case "unassign-environment":
-					empty = true
+					// What an environment's list drops leaves its project too, as
+					// Render's removal does (w1/m764).
+					wantProject, empty = "", true
 				case "unassign-project":
 					kind, target, wantProject, empty = "project", projectA, "", true
 				case "remove-resources":
@@ -325,6 +331,25 @@ func TestDatastorePlacementAcrossComposedSurfaces(t *testing.T) {
 						request(http.MethodGet, "/v1/postgres/"+db.Name, "", http.StatusNotFound)
 						request(http.MethodGet, "/v1/key-value/"+kv.Name, "", http.StatusNotFound)
 						return
+					}
+				} else if refused {
+					switch surface {
+					case "REST":
+						for _, path := range []string{"database-links", "keyvalue-links"} {
+							body := request(http.MethodPut, "/v1/projects/"+target+"/"+path, `{"databaseIds":["`+db.Name+`"],"keyValueIds":["`+kv.Name+`"]}`, http.StatusConflict)
+							if !strings.Contains(string(body), `"PROJECT_MEMBER_NEEDS_ENVIRONMENT"`) {
+								t.Errorf("PUT %s refusal = %s, want PROJECT_MEMBER_NEEDS_ENVIRONMENT", path, body)
+							}
+						}
+					case "GraphQL":
+						query, _ := json.Marshal(map[string]string{"query": fmt.Sprintf(`mutation { pg: setProjectDatabases(id:%q, databaseIds:[%q]) { id } kv: setProjectKeyValues(id:%q, keyValueIds:[%q]) { id } }`, target, db.Name, target, kv.Name)})
+						body := do(t, h, http.MethodPost, "/graphql", testToken, string(query)).Body.String()
+						if strings.Count(body, `"PROJECT_MEMBER_NEEDS_ENVIRONMENT"`) != 2 {
+							t.Errorf("GraphQL refusal = %s, want PROJECT_MEMBER_NEEDS_ENVIRONMENT for both", body)
+						}
+					case "MCP":
+						callToolError(t, cs, "update_project", map[string]any{"id": target, "databaseIds": []string{db.Name}})
+						callToolError(t, cs, "update_project", map[string]any{"id": target, "keyValueIds": []string{kv.Name}})
 					}
 				} else {
 					pgIDs, kvIDs := []string{db.Name}, []string{kv.Name}

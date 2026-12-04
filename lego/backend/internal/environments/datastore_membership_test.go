@@ -96,8 +96,11 @@ func TestDatastoreMembershipAuthorizedEmptyReplacementClears(t *testing.T) {
 					}
 					continue
 				}
+				// The dropped member leaves the project with the environment
+				// (w1/m764).
 				want := previous.DeepCopyObject().(client.Object)
 				delete(want.GetLabels(), core.LabelEnvironment)
+				delete(want.GetLabels(), core.LabelProject)
 
 				switch obj := want.(type) {
 				case *appv1alpha1.Database:

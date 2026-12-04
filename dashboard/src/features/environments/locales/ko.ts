@@ -10,10 +10,6 @@ const koEnvironments: Record<string, TranslationEntry> = {
     description:
       "Accessible label for the Project overview Environment selector",
   },
-  "environments.unassignedOption": {
-    message: "미할당",
-    description: "Project resources that belong to no Environment",
-  },
   "environments.newButton": {
     message: "새 환경",
     description: "Button that opens the new-environment dialog",
@@ -482,11 +478,6 @@ const koEnvironments: Record<string, TranslationEntry> = {
     message: "이 환경에는 환경 그룹이 없습니다.",
     description:
       "An environment section's Env Groups view when the environment has none (Render's words, w1/m682)",
-  },
-  "environments.unassignedDescription": {
-    message: "이 프로젝트에서 어떤 환경에도 속하지 않은 리소스입니다.",
-    description:
-      "Line under the project page's Unassigned section, which lists the project's resources in no environment (a bex section; Render requires an environment)",
   },
   "environments.settingsPageTitle": {
     message: "환경 설정",

@@ -35,14 +35,18 @@ import (
 
 func updateProjectFixture(t *testing.T) (*Service, func(map[string]any) ProjectView) {
 	t.Helper()
-	st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	// worker and dpg-two are in one of prj-1's environments with stale
+	// project placement: the only resources a project's list may add
+	// (w1/m764).
+	st := withEnvironments(newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"}).inEnvironment("prj-1", "worker"),
+		store.Environment{ID: "env-1", ProjectID: "prj-1", TenantID: "tea-a"})
 	st.services["prj-1"] = []string{"web"}
 	svc := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: st}
 	// Databases and key-value instances are label-backed on their CRs, so their
 	// membership comes from the resource indexes rather than the store.
 	svc.Databases = newFakeResourceIndex("tea-a",
 		projectResource{id: "dpg-one", projectID: "prj-1"},
-		projectResource{id: "dpg-two"})
+		projectResource{id: "dpg-two", environmentID: "env-1"})
 	svc.KeyValues = newFakeResourceIndex("tea-a",
 		projectResource{id: "red-one", projectID: "prj-1"})
 

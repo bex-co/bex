@@ -127,7 +127,7 @@ const maximized = () =>
 /**
  * Opens Options ▸ Display and returns its submenu, by keyboard: jsdom's
  * zero-size rects defeat Radix's pointer-intent grace area, so a pointer
- * click on a submenu item never selects (as move-to-project-menu's test
+ * click on a submenu item never selects (as move-resource-menu's test
  * says). ArrowRight opens it, as a reader's keyboard does.
  */
 async function openDisplay(user: ReturnType<typeof userEvent.setup>) {

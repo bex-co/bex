@@ -103,14 +103,27 @@ Re-read for w1/m686 (2026-11-29) from the same bundle: the hook in the entry chu
 - **The submit.** After the plan's paywall and the payment check, and only when no environment is chosen, the form creates the project `My project` with one environment, `Production`. It puts both in its own fields, reads the projects again and creates the resource in that environment. Once made, the project is reused for as long as the form is open, so a retry makes no second one.
 - **Failures.** The project and the resource are created in one `try`, so when the project is refused, the resource is not created. When the resource is refused, the project stays. A reloaded form then shows its fields, because the workspace has a project.
 
+## For w1/m764: the row menu's Move
+
+Read 2026-12-04 for w1/m764 from Render's public dashboard bundle, without signing in and never executed. The HTML loads the entry `index-uNvfmGEn.js` and maps each chunk name the entry imports to the file served (an import map in the HTML: `submit-DqGCy0z5.js` is served as `submit-CuOF6bws.js`). The row menu is in the entry, found by the Generate Blueprint navigation's `source: "table row menu"`; its Move panel is `OverflowMove` (its `displayName`), and the picker it shares with the action bar's Move is found by `selectUngrouped`. The projects query is in `project-*.js` (`query projects($filter: ProjectFilterInput!)`), the move in `environment-*.js` (`changeEnvironmentForResources`), and the toast and the error words in `submit-*.js`.
+
+- **The item.** The service, Postgres and Key Value row menus have `Move` after Settings, left out under `disableMove` (a Blueprint's Resources). It is disabled, with the Protected icon, without the row's `moveEnvironmentResources` permission.
+- **A panel, not a submenu.** `Move` keeps the row menu open and opens a panel beside it (`OverflowMove`), which reads the workspace's projects (`id`, `name`, and each environment's `id`, `name`, `protected` and `moveEnvironmentResources` permission) cache-and-network. A spinner shows while they load, and an error state if the read fails.
+- **First the projects.** On a `/project/…` page only, the first item is the workspace, by its name with the Sharing icon (`No project` when the name is unknown), above a rule; choosing it ungroups the resource. Then the heading `Projects`, `Create new project` (at the plan's limit, disabled under `Project limit reached`: `Your current plan is limited to <n> projects. Upgrade to create more.`), and each project with its icon and a `›`.
+- **Then its environments.** Choosing a project shows a back item (`‹` and the project's name), the heading `Environments`, `Create new environment` (or `Environment limit reached`), and the project's environments in the project's order. The one the resource is in is left out. A protected one has the lock icon (`Protected environment`), and one the caller may not move into is disabled, with the permission's message as its tooltip. The chosen one has a check.
+- **The footer.** `Close`, and `Move service` (`Move <n> services` from the action bar), disabled until an environment or the workspace is chosen.
+- **The move.** Into a protected environment, a service that uses a Build Source is confirmed first (`The following service will be moved to the <environment> protected environment.`, with a warning that it `can’t be fully protected because it’s using a Build Source`). Otherwise it is one `changeEnvironmentForResources(resourceIDs, environmentID)`, with `""` for the workspace.
+- **The toast.** `Moved <name> into the <environment> environment of <project>.`, or out of a project `Moved <name> out of <project>.` (`Moved <name> to be ungrouped.` when the project is unknown). After New project or New environment: `into a new project, <project>` or `into a new environment, <environment>`. An error toast shows the server's message, `Couldn't move service. Please try again in a bit. Sorry!`, or, for linked env groups, `Cannot move service with linked environment groups. Consider creating a new service instead.`
+- **New project and New environment** close the panel and open Render's New Project or New Environment modal with the resource, which moves it there once made.
+
 ## What bex does (w1/m682)
 
 The dashboard's project page draws this page, with these differences:
 
-- **Unassigned.** bex keeps resources that are in a project but in no environment (Render requires an environment). They have a section of their own after the environments, `Unassigned`, while it has rows or a resource list failed to load, so none becomes unreachable. An old `?env=unassigned` link lands on it.
+- **Every project resource is in one of its environments**, as on Render ([w1/m764](../../.pm/w1/m764/README.md)), so the page has only its environments' sections. A resource that a read still returns in the project but in none of its environments is not drawn.
 - **Selection.** bex's env groups table keeps row selection, so an env group still moves with the section's Move toolbar (w4/564).
 - **Plan.** bex's environment limit is Hobby's two (ADR030); the paywall's Upgrade opens Render's plan page on Pro, `/billing/update-plan?plan=professional&next=<page>` (w3/m708), and Learn more opens bex's projects and environments docs.
-- **Old links.** `?env=<id>` redirects to the environment's URL, and `?q=` and `?kind=` are dropped.
+- **Old links.** `?env=<id>` redirects to the environment's URL, and `?q=` and `?kind=` are dropped. An id the project has no environment for, the retired `unassigned` included, lands on the project's page.
 
 ## What bex does (w1/m683)
 
@@ -136,14 +149,12 @@ The New row and its menu, the create URLs, the chooser and the New Environment G
 
 ## What bex does (w1/m685)
 
-The Move Services modal is Render's, as read above, from both entries, and the Manage resources checklist is gone. Each of its jobs that Render has too has Render's control: the modal brings resources in, sandbox groups and project-only resources included; each row's Move to project and the toolbar's Move take them out; and an env group moves from its own page. The toolbar's Move had no way out of a project, so it now offers the workspace on a project's page, as Render's does. The differences:
+The Move Services modal is Render's, as read above, from both entries, and the Manage resources checklist is gone. Each of its jobs that Render has too has Render's control: the modal brings resources in, sandbox groups included; each row's Move (Render's project and environment menu since w1/m764) and the toolbar's Move take them out; and an env group moves from its own page. Every project resource is in one of its environments ([w1/m764](../../.pm/w1/m764/README.md)). The toolbar's Move had no way out of a project, so it now offers the workspace on a project's page, as Render's does. The differences:
 
 - **A refusal is per resource.** What can move moves, and each refused resource stays chosen with its own reason (`<name>: <reason>`), because the refusal depends on the environment it leaves. Render's one mutation moves all or none. Only a failure that moved nothing reads `Error: <message>`.
 - **Full replacement.** The modal uses bex's `setEnvironment*` writes, which replace a whole member list. It first reads where everything is, and writes nothing when it cannot. A member another session added after the page was read is therefore kept. It writes each kind once per source environment, and after a write that failed it reads the members again before the next. A last read settles any write whose answer was lost.
 - **Env groups left behind.** A service with a linked env group that would stay in another environment moves after bex's confirmation (w4/m238), where Render refuses it ([w1/191](../../.pm/w1/191.md)).
-- **Out of the environment but still in the project.** Unchecking a resource in Manage resources did this. Nothing in the dashboard does it now, because Render has no such state ([w1/m764](../../.pm/w1/m764/README.md)). REST's `PUT …-links`, GraphQL's `setEnvironment*` and MCP's `update_environment` still can.
 - **Where the keys are.** The option the arrow keys are on also has bex's focus ring (the tint alone is too faint), and the pointer's has only the tint.
-- **Project-only resources** are listed under their project as `Unassigned`, the name of their section on the page ([w1/m764](../../.pm/w1/m764/README.md)).
 - **Search** has fuzzysort's two main rules: a name that contains the text, and one that has its letters in order, each next to the last or at the start of a word. It keeps no score, so a match deep in a long name is listed here and not on Render.
 - **No Workflow** (a non-goal), and the modal cannot be closed while it moves.
 - **The toolbar's Move** stays bex's picker of the project's other environments, with the workspace above them. Render's goes through its projects, and can create a project or an environment.
@@ -160,3 +171,15 @@ The seven create forms follow the rule above. Their Postgres and Key Value loadi
 - **After a refusal.** The row comes back once the resource is refused, with `My project` / `Production` chosen. Render fills its fields before it creates the resource, so they can appear while that request runs. If the project was made but its environment could not be read, the next submit finds and uses that project.
 - **No Workflow** (a non-goal). A Postgres recovery is never a first resource, because its source database is in the same workspace.
 - **A refusal for payment can leave the project behind.** bex-api decides this on the resource's own create, after the project is made, where Render checks first. Closing the payment dialog leaves an empty `My project` ([w1/192](../../.pm/w1/192.md)).
+
+## What bex does (w1/m764)
+
+Each service, Postgres and Key Value row's Move is Render's, as read above, on the Overview, in a project's sections and in each resource list. Choosing an environment moves the resource into it with Move Services' write, so a refusal, the refresh of both sections and the toast are the modal's. The workspace item ungroups it. Nothing in the dashboard writes a project's member list to add a resource. Every project resource is in one of its environments: the project page has no `Unassigned` section and Move Services' list no `Unassigned` label. The differences:
+
+- **Submenus, and no Move button.** The projects are a submenu of the row menu's Move, and each project's environments a submenu of it. Choosing an environment moves at once. Render's panel takes a project, then an environment, then `Move service`, with `Close` to cancel.
+- **The current environment is listed**, disabled and checked, so a project whose only environment holds the resource still lists one. Render leaves it out.
+- **No New project or New environment entries**, nor their plan-limit upsells. A project with no environment lists `No environments`.
+- **Who may move.** Move is disabled with the role's reason for a role without `can_create`, which bex-api checks. A non-Admin can neither move a resource out of a protected environment nor into one (w3/m281): Move, or that environment, is disabled with the reason. Render reads each environment's `moveEnvironmentResources` permission.
+- **No Build Source confirmation** before a service that uses one moves into a protected environment.
+- **Env groups left behind.** A service with a linked env group that would stay in another environment moves after bex's confirmation (w4/m238), where Render refuses it, as in Move Services.
+- **The workspace item** reads `Remove from project` when the workspace's name is unknown, where Render's reads `No project`.

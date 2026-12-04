@@ -42,8 +42,45 @@ type fakeProjectStore struct {
 	// — w4/m32's SetProjectServices tests use withEnv to seed it, then assert
 	// the departure return value/clearing behavior against it.
 	envAttached map[string]bool
+	// inEnvironmentOf is the project whose environment a service not yet in
+	// that project is in: the one place SetProjectServices may take it from
+	// (w1/m764). See inEnvironment.
+	inEnvironmentOf map[string]string
 	// serviceReads counts ListServicesForProjects calls (w5/155).
 	serviceReads int
+}
+
+// environmentStore is a fakeProjectStore that also lists its projects'
+// environments, which the datastore membership refusal reads (w1/m764).
+type environmentStore struct {
+	*fakeProjectStore
+	environments []store.Environment
+}
+
+func withEnvironments(f *fakeProjectStore, environments ...store.Environment) *environmentStore {
+	return &environmentStore{fakeProjectStore: f, environments: environments}
+}
+
+func (f *environmentStore) ListEnvironmentsForProjects(_ context.Context, projectIDs []string) ([]store.Environment, error) {
+	var out []store.Environment
+	for _, e := range f.environments {
+		if slices.Contains(projectIDs, e.ProjectID) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// inEnvironment places names in one of projectID's environments, so its
+// membership write may name them (w1/m764).
+func (f *fakeProjectStore) inEnvironment(projectID string, names ...string) *fakeProjectStore {
+	if f.inEnvironmentOf == nil {
+		f.inEnvironmentOf = map[string]string{}
+	}
+	for _, n := range names {
+		f.inEnvironmentOf[n] = projectID
+	}
+	return f
 }
 
 func newFakeProjectStore(projects ...store.Project) *fakeProjectStore {
@@ -143,6 +180,18 @@ func (f *fakeProjectStore) DeleteProject(_ context.Context, projectID string) er
 }
 
 func (f *fakeProjectStore) SetProjectServices(_ context.Context, projectID, _ string, serviceNames []string, exit core.EnvironmentExitGuard) ([]core.ServicePlacementChange, error) {
+	// Like the PG store: a named service must already be the project's, or in
+	// one of its environments (w1/m764).
+	var outside []string
+	for _, n := range serviceNames {
+		if !slices.Contains(f.services[projectID], n) && f.inEnvironmentOf[n] != projectID {
+			outside = append(outside, n)
+		}
+	}
+	if len(outside) > 0 {
+		slices.Sort(outside)
+		return nil, &store.ProjectMemberNeedsEnvironmentError{IDs: outside}
+	}
 	want := make(map[string]bool, len(serviceNames))
 	for _, n := range serviceNames {
 		want[n] = true
@@ -185,6 +234,13 @@ func (f *fakeProjectStore) SetProjectServices(_ context.Context, projectID, _ st
 	for _, c := range changes {
 		if c.EnvironmentFrom != nil {
 			delete(f.envAttached, c.ServiceID) // environment_id NULLed in the same transaction
+		}
+		if c.ProjectTo != nil {
+			for other, members := range f.services {
+				if other != projectID {
+					f.services[other] = slices.DeleteFunc(slices.Clone(members), func(n string) bool { return n == c.ServiceID })
+				}
+			}
 		}
 	}
 	f.services[projectID] = append([]string(nil), serviceNames...)
@@ -684,22 +740,28 @@ func TestSetServicesClearsEnvironmentLayerForDeparting(t *testing.T) {
 	}
 }
 
-// TestSetServicesClearsEnvironmentLayerForIncomingFromAnotherProject is
-// w4/m187: a service arriving from another project's environment leaves that
-// environment in the same store write, so its inherited App CR layer is
-// cleared too — once, from the one membership write — while a retained member
-// in a compatible environment is untouched.
-func TestSetServicesClearsEnvironmentLayerForIncomingFromAnotherProject(t *testing.T) {
+// TestSetServicesRefusesAServiceFromAnotherProject: w4/m187 moved a service
+// arriving from another project's environment into this project with no
+// environment. A resource now joins a project only through one of its
+// environments (w1/m764), so the write is refused with nothing changed: the
+// service keeps its environment and nothing is cleared.
+func TestSetServicesRefusesAServiceFromAnotherProject(t *testing.T) {
 	st := newFakeProjectStore(store.Project{ID: "prj-2", TenantID: "tea-a", Name: "target"}).withEnv("web", "worker")
 	st.services["prj-2"] = []string{"worker"}
+	st.services["prj-1"] = []string{"web"}
 	envIdx := &recordingEnvironmentIndex{}
 	svc := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: st, Environments: envIdx}
 
-	if _, err := svc.SetServices(ctxAs("user-a"), "prj-2", []string{"worker", "web"}); err != nil {
-		t.Fatalf("SetServices: %v", err)
+	_, err := svc.SetServices(ctxAs("user-a"), "prj-2", []string{"worker", "web"})
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != CodeProjectMemberNeedsEnvironment || !errors.Is(err, core.ErrConflict) {
+		t.Fatalf("SetServices = %v, want %s", err, CodeProjectMemberNeedsEnvironment)
 	}
-	if !slices.Equal(envIdx.clearedServices, []string{"web"}) {
-		t.Errorf("cleared services = %v, want [web] (web arrived carrying a foreign environment, worker stayed in its own)", envIdx.clearedServices)
+	if !slices.Equal(st.services["prj-2"], []string{"worker"}) || !slices.Equal(st.services["prj-1"], []string{"web"}) || !st.envAttached["web"] {
+		t.Errorf("a refused write moved a service: prj-1=%v prj-2=%v webEnv=%v", st.services["prj-1"], st.services["prj-2"], st.envAttached["web"])
+	}
+	if len(envIdx.clearedServices) != 0 {
+		t.Errorf("a refused write cleared %v", envIdx.clearedServices)
 	}
 }
 

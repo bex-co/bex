@@ -190,8 +190,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"setProjectServices": &graphql.Field{
 			Type: projectGQLType,
 			Args: graphql.FieldConfigArgument{
-				"id":         gqlutil.ReqArg(graphql.String),
-				"serviceIds": gqlutil.Arg(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String)))),
+				"id": gqlutil.ReqArg(graphql.String),
+				"serviceIds": {
+					Type:        graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))),
+					Description: "The services the project keeps. One left out leaves the project and is ungrouped. A resource joins a project only through one of its environments, so one in none of them is refused (PROJECT_MEMBER_NEEDS_ENVIRONMENT) and nothing changes; add it to an environment instead.",
+				},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.SetServices(p.Context, p.Args["id"].(string), gqlutil.StringList(p.Args["serviceIds"]))
@@ -200,8 +203,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"setProjectDatabases": &graphql.Field{
 			Type: projectGQLType,
 			Args: graphql.FieldConfigArgument{
-				"id":          gqlutil.ReqArg(graphql.String),
-				"databaseIds": gqlutil.Arg(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String)))),
+				"id": gqlutil.ReqArg(graphql.String),
+				"databaseIds": {
+					Type:        graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))),
+					Description: "The Postgres the project keeps. One left out leaves the project and is ungrouped. A resource joins a project only through one of its environments, so one in none of them is refused (PROJECT_MEMBER_NEEDS_ENVIRONMENT) and nothing changes; add it to an environment instead.",
+				},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.SetDatabases(p.Context, p.Args["id"].(string), gqlutil.StringList(p.Args["databaseIds"]))
@@ -210,8 +216,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"setProjectKeyValues": &graphql.Field{
 			Type: projectGQLType,
 			Args: graphql.FieldConfigArgument{
-				"id":          gqlutil.ReqArg(graphql.String),
-				"keyValueIds": gqlutil.Arg(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String)))),
+				"id": gqlutil.ReqArg(graphql.String),
+				"keyValueIds": {
+					Type:        graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))),
+					Description: "The Key Value instances the project keeps. One left out leaves the project and is ungrouped. A resource joins a project only through one of its environments, so one in none of them is refused (PROJECT_MEMBER_NEEDS_ENVIRONMENT) and nothing changes; add it to an environment instead.",
+				},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.SetKeyValues(p.Context, p.Args["id"].(string), gqlutil.StringList(p.Args["keyValueIds"]))

@@ -10,10 +10,6 @@ const ptEnvironments: Record<string, TranslationEntry> = {
     description:
       "Accessible label for the Project overview Environment selector",
   },
-  "environments.unassignedOption": {
-    message: "Não atribuído",
-    description: "Project resources that belong to no Environment",
-  },
   "environments.newButton": {
     message: "Novo ambiente",
     description: "Button that opens the new-environment dialog",
@@ -540,11 +536,6 @@ const ptEnvironments: Record<string, TranslationEntry> = {
     message: "Este ambiente não tem grupos de ambiente.",
     description:
       "An environment section's Env Groups view when the environment has none (Render's words, w1/m682)",
-  },
-  "environments.unassignedDescription": {
-    message: "Recursos deste projeto que não estão em nenhum ambiente.",
-    description:
-      "Line under the project page's Unassigned section, which lists the project's resources in no environment (a bex section; Render requires an environment)",
   },
   "environments.settingsPageTitle": {
     message: "Configurações do ambiente",

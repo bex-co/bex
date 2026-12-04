@@ -46,6 +46,8 @@ type datastorePlacementRepair struct {
 	projects        map[string]placementLookup[Project]
 	environments    map[string]placementLookup[Environment]
 	workspaceErrors map[string]error
+	// projectEnvironmentLists is the placement repair's (w1/m764).
+	projectEnvironmentLists map[string]placementLookup[[]Environment]
 }
 
 func newDatastorePlacementRepair(r *Reconciler) *datastorePlacementRepair {
@@ -53,7 +55,7 @@ func newDatastorePlacementRepair(r *Reconciler) *datastorePlacementRepair {
 	if !ok {
 		return nil
 	}
-	return &datastorePlacementRepair{reconciler: r, store: st, projects: map[string]placementLookup[Project]{}, environments: map[string]placementLookup[Environment]{}, workspaceErrors: map[string]error{}}
+	return &datastorePlacementRepair{reconciler: r, store: st, projects: map[string]placementLookup[Project]{}, environments: map[string]placementLookup[Environment]{}, workspaceErrors: map[string]error{}, projectEnvironmentLists: map[string]placementLookup[[]Environment]{}}
 }
 
 func (r *Reconciler) repairDatastorePlacements(ctx context.Context, databases []appv1alpha1.Database, keyValues []appv1alpha1.KeyValue) error {
@@ -120,6 +122,27 @@ func (p *datastorePlacementRepair) ownsWorkspace(ctx context.Context, workspace 
 	return err
 }
 
+// errAnotherControlPlane is owned's answer for a datastore another control
+// plane owns.
+var errAnotherControlPlane = errors.New("belongs to another control plane")
+
+// owned returns the workspace of a datastore this control plane owns in that
+// workspace's own namespace, or why it cannot act on it.
+func (p *datastorePlacementRepair) owned(ctx context.Context, obj client.Object) (string, error) {
+	labels := obj.GetLabels()
+	workspace := labels[LabelTenant]
+	if workspace == "" || labels[LabelWorkspace] != workspace || !core.DatastoreInOwnWorkspaceNamespace(obj) {
+		return "", fmt.Errorf("datastore %s/%s placement ownership is ambiguous", obj.GetNamespace(), obj.GetName())
+	}
+	if owner := labels[ControlPlaneLabel]; owner != "" && owner != p.reconciler.identity() {
+		return "", fmt.Errorf("datastore %s/%s %w", obj.GetNamespace(), obj.GetName(), errAnotherControlPlane)
+	}
+	if err := p.ownsWorkspace(ctx, workspace); err != nil {
+		return "", fmt.Errorf("verify datastore %s/%s workspace: %w", obj.GetNamespace(), obj.GetName(), err)
+	}
+	return workspace, nil
+}
+
 func (p *datastorePlacementRepair) repair(ctx context.Context, obj client.Object) error {
 	if p == nil || obj.GetDeletionTimestamp() != nil {
 		return nil
@@ -138,15 +161,9 @@ func (p *datastorePlacementRepair) repair(ctx context.Context, obj client.Object
 	if projectID == "" && environmentID == "" && len(*layer) == 0 {
 		return nil
 	}
-	workspace := labels[LabelTenant]
-	if workspace == "" || labels[LabelWorkspace] != workspace || !core.DatastoreInOwnWorkspaceNamespace(obj) {
-		return fmt.Errorf("datastore %s/%s placement ownership is ambiguous", obj.GetNamespace(), obj.GetName())
-	}
-	if owner := labels[ControlPlaneLabel]; owner != "" && owner != p.reconciler.identity() {
-		return fmt.Errorf("datastore %s/%s belongs to another control plane", obj.GetNamespace(), obj.GetName())
-	}
-	if err := p.ownsWorkspace(ctx, workspace); err != nil {
-		return fmt.Errorf("verify datastore %s/%s workspace: %w", obj.GetNamespace(), obj.GetName(), err)
+	workspace, err := p.owned(ctx, obj)
+	if err != nil {
+		return err
 	}
 	clearProject, clearEnvironment := false, environmentID == "" && len(*layer) > 0
 	if projectID != "" {
@@ -182,6 +199,10 @@ func (p *datastorePlacementRepair) repair(ctx context.Context, obj client.Object
 				clearEnvironment = true
 			}
 		}
+		// A resource is in a project only through one of its environments
+		// (w1/m764): one whose environment is gone or belongs to another
+		// project leaves the project with it, as Render's removal ungroups.
+		clearProject = clearProject || (clearEnvironment && projectID != "")
 	}
 	if !clearProject && !clearEnvironment {
 		return nil

@@ -95,11 +95,6 @@ const projectsState: {
 vi.mock("@/features/projects/hooks/use-projects", () => ({
   useProjects: () => projectsState,
 }));
-// The cached project the page takes its members from; nothing else has read
-// one here, so it stays on the loader's copy.
-vi.mock("@/features/projects/hooks/use-project", () => ({
-  useProject: () => ({ project: null, loading: false, error: undefined }),
-}));
 
 // The header counts the project's environments against the plan (w1/m682).
 const workspaceState = vi.hoisted(() => ({ plan: "hobby" as string }));
@@ -166,11 +161,11 @@ vi.mock("@/features/build-sources/hooks/use-build-sources-list", () => ({
 // resource table + rename, without needing an ApolloProvider.
 vi.mock("@/features/environments/components/environments-panel", () => ({
   EnvironmentsPanel: ({
-    projectRows,
+    services,
     catalog,
     focusedId,
   }: {
-    projectRows: Array<{ name: string }>;
+    services: Array<{ name: string }>;
     catalog?: { failed: string[] };
     focusedId?: string | null;
   }) => (
@@ -179,7 +174,7 @@ vi.mock("@/features/environments/components/environments-panel", () => ({
       data-failed={catalog?.failed.join(",") ?? ""}
       data-focused={focusedId ?? ""}
     >
-      {projectRows.map((row) => row.name).join(",")}
+      {services.map((service) => service.name).join(",")}
     </div>
   ),
 }));
@@ -335,7 +330,9 @@ function environment(id: string, name: string): EnvironmentView {
 }
 
 describe("ProjectPage", () => {
-  it("renders the project's own resources", async () => {
+  // The panel draws each environment's members from these (w1/m764: a
+  // project resource is always in one of them).
+  it("hands the panel the resource lists its sections draw from", async () => {
     projectsState.projects = [
       {
         id: "prj-1",
@@ -506,21 +503,24 @@ describe("ProjectPage environment URL", () => {
     expect(screen.getByTestId("environments-panel")).toBe(panel);
   });
 
-  it("lands an unknown environment on the project's own page, with no error", async () => {
-    projectsState.projects = [storefront];
-    environmentsState.environments = [environment("evm-1", "production")];
-    const { router } = renderProjectPage("/project/prj-1/environment/evm-gone");
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe("/project/prj-1"),
-    );
-    expect(screen.getByTestId("environments-panel")).toHaveAttribute(
-      "data-focused",
-      "",
-    );
-    expect(
-      screen.getByRole("heading", { level: 1, name: "storefront" }),
-    ).toBeVisible();
-  });
+  it.each(["evm-gone", "unassigned"])(
+    "lands an unknown environment %s on the project's own page, with no error",
+    async (id) => {
+      projectsState.projects = [storefront];
+      environmentsState.environments = [environment("evm-1", "production")];
+      const { router } = renderProjectPage(`/project/prj-1/environment/${id}`);
+      await waitFor(() =>
+        expect(router.state.location.pathname).toBe("/project/prj-1"),
+      );
+      expect(screen.getByTestId("environments-panel")).toHaveAttribute(
+        "data-focused",
+        "",
+      );
+      expect(
+        screen.getByRole("heading", { level: 1, name: "storefront" }),
+      ).toBeVisible();
+    },
+  );
 
   it("waits for the environments before judging the id", async () => {
     projectsState.projects = [storefront];
@@ -534,7 +534,8 @@ describe("ProjectPage environment URL", () => {
 
   it.each([
     ["?env=evm-2&q=api&kind=databases", "/project/prj-1/environment/evm-2", ""],
-    ["?env=unassigned", "/project/prj-1/environment/unassigned", ""],
+    // The retired Unassigned section lands on the project's own page (w1/m764).
+    ["?env=unassigned", "/project/prj-1", ""],
     ["?q=api&kind=services", "/project/prj-1", ""],
   ])("redirects an old %s link once", async (search, pathname, searchStr) => {
     projectsState.projects = [storefront];

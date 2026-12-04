@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EnvironmentsPanel } from "@/features/environments/components/environments-panel";
 import { namesSection } from "@/features/environments/lib/sections";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
-import type { ResourceRow } from "@/features/projects/types";
+import type { ServiceView } from "@/features/services/types";
 
 const environmentsState: {
   environments: EnvironmentView[];
@@ -42,13 +42,6 @@ vi.mock("@/features/environments/components/environment-section", () => ({
     </div>
   ),
 }));
-vi.mock("@/features/projects/components/resource-table", () => ({
-  ResourceTable: ({ rows }: { rows: Array<{ name: string }> }) => (
-    <div data-testid="resource-table">
-      {rows.map((row) => row.name).join(",")}
-    </div>
-  ),
-}));
 
 const empty: EnvironmentView = {
   id: "evm-1",
@@ -74,15 +67,14 @@ const environment = (id: string, name: string, extra = {}) => ({
 // An environment id's 20-character xid suffix.
 const XID = "davm6imde41s73canq0g";
 
-const projectOnly: ResourceRow = {
-  kind: "service",
-  id: "srv-unassigned",
-  name: "Unassigned API",
+// A service of the project's that a read returns in none of its
+// environments: none is left since w1/m764, and none is drawn.
+const projectOnly = {
+  id: "srv-loose",
+  name: "loose-api",
+  type: "web_service",
   createdAt: null,
-  updatedAt: null,
-  runtime: null,
-  region: null,
-};
+} as unknown as ServiceView;
 
 function renderPanel(
   props: Partial<React.ComponentProps<typeof EnvironmentsPanel>> = {},
@@ -143,34 +135,20 @@ describe("EnvironmentsPanel", () => {
     ).toBeDisabled();
   });
 
-  it("keeps project-only resources in an Unassigned section after the environments", () => {
+  // Every project resource is in one of its environments (w1/m764): the
+  // sections are the whole page, with no Unassigned section after them.
+  it("draws only the environments' sections, whatever a read returns", () => {
     environmentsState.environments = [
       environment("evm-1", "production", { serviceIds: ["srv-in"] }),
       environment("evm-2", "staging"),
     ];
-    renderPanel({ projectRows: [projectOnly] });
-    const unassigned = screen.getByRole("region", { name: "Unassigned" });
-    expect(within(unassigned).getByTestId("resource-table")).toHaveTextContent(
-      "Unassigned API",
-    );
-    // After the last environment, in document order.
-    const last = screen.getAllByTestId("env-section").at(-1)!;
-    expect(
-      last.compareDocumentPosition(unassigned) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    const { container } = renderPanel({ services: [projectOnly] });
+    expect(sectionNames()).toEqual(["production", "staging"]);
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(container).not.toHaveTextContent(/Unassigned|loose-api/);
   });
 
-  it("draws no Unassigned section when every project resource has an environment", () => {
-    environmentsState.environments = [
-      environment("evm-1", "production", { serviceIds: ["srv-unassigned"] }),
-      environment("evm-2", "staging"),
-    ];
-    renderPanel({ projectRows: [projectOnly] });
-    expect(screen.queryByRole("region", { name: "Unassigned" })).toBeNull();
-  });
-
-  it("keeps Unassigned to say a failed list may hide its rows (w4/m227)", () => {
+  it("leaves a failed list to the sections, with no section of its own (w4/m227)", () => {
     environmentsState.environments = [
       environment("evm-1", "production"),
       environment("evm-2", "staging"),
@@ -182,8 +160,9 @@ describe("EnvironmentsPanel", () => {
         retry: async () => undefined,
       },
     });
-    const unassigned = screen.getByRole("region", { name: "Unassigned" });
-    expect(within(unassigned).getByRole("alert")).toBeVisible();
+    expect(sectionNames()).toEqual(["production", "staging"]);
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("outlines the section the environment URL names, whichever id spelling it uses", () => {
@@ -256,11 +235,12 @@ describe("EnvironmentsPanel", () => {
 });
 
 describe("namesSection", () => {
-  it("knows the project's environments, in either id spelling, and Unassigned", () => {
+  it("knows the project's environments, in either id spelling, and nothing else", () => {
     const environments = [{ id: "evm-1" }, { id: `evm-${XID}` }];
     expect(namesSection(environments, `evm-${XID}`)).toBe(true);
     expect(namesSection(environments, `env-${XID}`)).toBe(true);
-    expect(namesSection(environments, "unassigned")).toBe(true);
+    // The retired Unassigned section (w1/m764).
+    expect(namesSection(environments, "unassigned")).toBe(false);
     expect(namesSection(environments, "evm-3")).toBe(false);
   });
 });

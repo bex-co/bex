@@ -14,7 +14,8 @@ import {
   useDatabaseLifecycle,
   type UseDatabaseLifecycleResult,
 } from "@/features/databases/hooks/use-database-lifecycle";
-import { MoveToProjectMenu } from "@/features/projects/components/move-to-project-menu";
+import { MoveResourceMenu } from "@/features/projects/components/move-resource-menu";
+import { toDatabaseRow } from "@/features/projects/hooks/use-grouped-resources";
 import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
 import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
 import type { DatabaseView } from "@/features/databases/types";
@@ -91,12 +92,7 @@ export function DatabaseRowActions({
             target={{ kind: "database", id: database.id }}
             disabled={busy}
           />
-          <MoveToProjectMenu
-            kind="database"
-            resourceId={database.id}
-            resourceName={database.name}
-            disabled={busy}
-          />
+          <MoveResourceMenu row={toDatabaseRow(database)} disabled={busy} />
           <GenerateBlueprintMenuItem
             disabled={busy}
             handed={{

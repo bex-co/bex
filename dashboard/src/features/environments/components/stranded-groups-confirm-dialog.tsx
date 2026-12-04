@@ -9,7 +9,7 @@ export type StrandedGroupPromptItem = StrandedPromptItem;
  * a group scoped elsewhere asks first, naming each stranded group and its
  * scope. Cancel writes nothing; Confirm runs the caller's original single
  * write. Shared by every dashboard move entrypoint (bulk Move, Move Services,
- * Move to project).
+ * a row menu's Move).
  */
 export function StrandedGroupsConfirmDialog({
   open,

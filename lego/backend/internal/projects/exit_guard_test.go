@@ -27,10 +27,10 @@ import (
 )
 
 // w4/m232: a project membership write drops the environment of every member
-// it moves — omitted members and members arriving from another project — so
-// each environment it leaves goes through the environments feature's exit
-// check, which refuses an ACL-bearing one without its admin. A refusal changes
-// nothing.
+// it moves out, so each environment it leaves goes through the environments
+// feature's exit check, which refuses an ACL-bearing one without its admin. A
+// refusal changes nothing. A member arriving from another project is refused
+// before that check since w1/m764 (TestProjectMembershipRefusesAResourceInNoneOfItsEnvironments).
 
 // recordingExitGuards records every environment a move asked to leave; refuse
 // names one whose exit is refused (an ACL-bearing source).
@@ -55,8 +55,7 @@ func TestProjectServiceMovesOutOfARefusedEnvironmentChangeNothing(t *testing.T) 
 		members []string
 		set     []string
 	}{
-		"omitted member":  {"prj-1", []string{"web", "worker"}, []string{"worker"}},
-		"incoming member": {"prj-2", []string{"worker"}, []string{"worker", "web"}},
+		"omitted member": {"prj-1", []string{"web", "worker"}, []string{"worker"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := newFakeProjectStore(
@@ -93,8 +92,7 @@ func TestProjectDatastoreMovesOutOfARefusedEnvironmentChangeNothing(t *testing.T
 			member projectResource
 			set    []string
 		}{
-			"omitted member":  {projectResource{"member", "prj-1", "env-prod"}, nil},
-			"incoming member": {projectResource{"member", "prj-2", "env-prod"}, []string{"member"}},
+			"omitted member": {projectResource{"member", "prj-1", "env-prod"}, nil},
 		} {
 			t.Run(kind.name+" "+name, func(t *testing.T) {
 				st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a"})

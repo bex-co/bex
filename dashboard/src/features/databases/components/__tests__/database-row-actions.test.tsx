@@ -37,17 +37,25 @@ vi.mock("@apollo/client/react", () => ({
 vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "tea-test" }),
 }));
-vi.mock("@/features/projects/hooks/use-move-to-project", () => ({
-  useMoveToProject: () => ({
-    projects: [{ id: "prj-1", name: "Shop" }],
-    currentProjectId: () => null,
-    moveTo: vi.fn(),
-    removeFromProject: vi.fn(),
-    busyId: null,
+// The row's Move (w1/m764) lists the workspace's projects and environments.
+vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
+  useWorkspacePlacement: () => ({
+    placement: {
+      projects: [
+        {
+          id: "prj-1",
+          name: "Shop",
+          ownerId: "tea-test",
+          serviceIds: [],
+          databaseIds: [],
+          keyValueIds: [],
+        },
+      ],
+      environments: [],
+    },
+    error: undefined,
+    refetch: async () => undefined,
   }),
-}));
-vi.mock("@/features/env-groups/hooks/use-env-group-scope-index", () => ({
-  useEnvGroupScopeIndex: () => ({ environments: [], projects: [] }),
 }));
 vi.mock("@/features/environments/hooks/use-protected-placement", () => ({
   useProtectedPlacement: () => ({

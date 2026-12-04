@@ -14,7 +14,8 @@ import {
   type UseKeyValueLifecycleResult,
 } from "@/features/keyvalue/hooks/use-key-value-lifecycle";
 import type { KeyValueView } from "@/features/keyvalue/types";
-import { MoveToProjectMenu } from "@/features/projects/components/move-to-project-menu";
+import { MoveResourceMenu } from "@/features/projects/components/move-resource-menu";
+import { toKeyValueRow } from "@/features/projects/hooks/use-grouped-resources";
 import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
 import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
 import { ProtectedConfirmationDialog } from "@/common/components/protected-confirmation-dialog";
@@ -87,12 +88,7 @@ export function KeyValueRowActions({
             target={{ kind: "keyvalue", id: keyValue.id }}
             disabled={busy}
           />
-          <MoveToProjectMenu
-            kind="keyvalue"
-            resourceId={keyValue.id}
-            resourceName={keyValue.name}
-            disabled={busy}
-          />
+          <MoveResourceMenu row={toKeyValueRow(keyValue)} disabled={busy} />
           <GenerateBlueprintMenuItem
             disabled={busy}
             handed={{

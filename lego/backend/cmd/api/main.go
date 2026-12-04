@@ -2087,6 +2087,14 @@ func wireReconcilers(ctx context.Context, srv *api.Server, rec *store.Reconciler
 			nsRec.Kick()
 		}
 		go rec.Run(ctx)
+		// w1/m764: every project resource is in one of its environments, as on
+		// Render. Each start settles any service, Postgres or Key Value still in
+		// a project with no environment; it is safe on every replica at once.
+		go func() {
+			if _, err := rec.SettleProjectOnlyResources(ctx); err != nil {
+				log.Printf("bex-api: placement repair: %v", err)
+			}
+		}()
 		// The operator's status writes kick the projector (w5/m369): a deploy's
 		// verdict reaches its row, events and webhooks within seconds instead of
 		// on the next resync. Every replica watches, as every replica projects;

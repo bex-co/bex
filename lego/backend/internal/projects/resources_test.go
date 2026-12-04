@@ -184,16 +184,18 @@ func join(ids []string) string { return strings.Join(ids, ",") }
 
 // TestSetResourceMembersRelabelsOnlyTheDifference is the core contract of the
 // diff both link verbs now share: a resource already in the project stays put,
-// a departing one is cleared, a joining one is claimed, and a resource owned by
-// a DIFFERENT project that nobody asked for is never touched.
+// a departing one is cleared, a joining one (in one of the project's
+// environments, with a stale project label) is claimed, and a resource owned
+// by a DIFFERENT project that nobody asked for is never touched.
 func TestSetResourceMembersRelabelsOnlyTheDifference(t *testing.T) {
 	for _, kind := range setKinds {
 		t.Run(kind.name, func(t *testing.T) {
-			st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "stack"})
+			st := withEnvironments(newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "stack"}),
+				store.Environment{ID: "env-prod", ProjectID: "prj-1", TenantID: "tea-a"})
 			idx := newFakeResourceIndex("tea-a",
 				projectResource{id: "res-keep", projectID: "prj-1"},
 				projectResource{id: "res-leave", projectID: "prj-1"},
-				projectResource{id: "res-join", projectID: ""},
+				projectResource{id: "res-join", projectID: "", environmentID: "env-prod"},
 				projectResource{id: "res-other", projectID: "prj-2"},
 				projectResource{id: "res-idle", projectID: ""},
 			)

@@ -41,9 +41,10 @@ export interface MoveOutcome {
 
 /**
  * Moves resources into one environment with bex-api's membership writes, and
- * answers for each one whether it moved. A write replaces a whole member
- * list, so a move first reads where everything is now, and throws with
- * nothing written when it cannot.
+ * answers for each one whether it moved: Move Services' write, and each row
+ * menu's Move (w1/m764). A write replaces a whole member list, so a move first
+ * reads where everything is now, and throws with nothing written when it
+ * cannot.
  *
  * A refusal depends on the environment a resource leaves (a protected one, for
  * example, needs an Admin), so each kind is written once per environment it
@@ -51,7 +52,7 @@ export interface MoveOutcome {
  * Sandbox groups are written one at a time. What is here in the read
  * afterwards has moved, whatever its write answered.
  */
-export function useMoveServices(targetId: string) {
+export function useMoveServices() {
   const { t } = useTranslations();
   const client = useApolloClient();
   const { currentWorkspaceId } = useWorkspace();
@@ -59,7 +60,10 @@ export function useMoveServices(targetId: string) {
   const notAdmin = useCapabilities().denied("can_manage");
 
   return useCallback(
-    async (selection: readonly MoveCandidate[]): Promise<MoveOutcome> => {
+    async (
+      targetId: string,
+      selection: readonly MoveCandidate[],
+    ): Promise<MoveOutcome> => {
       const before = await readPlacement(client, ownerId);
       const target = environmentIn(before, targetId);
       const environmentOf = rowEnvironment(before.environments);
@@ -147,7 +151,7 @@ export function useMoveServices(targetId: string) {
         ),
       };
     },
-    [client, notAdmin, ownerId, t, targetId],
+    [client, notAdmin, ownerId, t],
   );
 }
 

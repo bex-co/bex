@@ -465,6 +465,13 @@ const (
 	// enclosing SetServices verbs' own fan-out rows remain non-events.
 	AuditVerbProjectServiceMoved     = "projects.MoveService"
 	AuditVerbEnvironmentServiceMoved = "environments.MoveService"
+	// The datastore placement writes a Postgres or Key Value moves through,
+	// shared by the postgres and keyvalue features and by the store's
+	// placement repair, which records them for what it moves (w1/m764).
+	AuditVerbPostgresSetEnvironmentID = "postgres.SetEnvironmentID"
+	AuditVerbPostgresUngroup          = "postgres.Ungroup"
+	AuditVerbKeyValueSetEnvironmentID = "keyvalue.SetEnvironmentID"
+	AuditVerbKeyValueUngroup          = "keyvalue.Ungroup"
 	// AuditVerbSetWorkspaceIPAllowList is a workspace's inbound IP rules
 	// change (w9/m388), recorded once after the rules are saved — Render's
 	// UpdateIPAllowListEvent.

@@ -1012,9 +1012,11 @@ func TestRESTRecoveryAndAccessShapes(t *testing.T) {
 // TestRecoverStaysInsideTheSourcesBoundary is w4/356: a recovery copied a
 // protected environment's data into a workspace-scoped instance with none of
 // the source's environment, inbound-IP layer or allow-list. It now joins the
-// source's environment (or project) and copies its external access, as Render
-// copies the allow-list; a source environment that cannot be resolved refuses
-// the recovery rather than landing it outside.
+// source's environment and copies its external access, as Render copies the
+// allow-list; a source environment that cannot be resolved refuses the
+// recovery rather than landing it outside. A source in a project but in no
+// environment gives it no project (w1/m764): a resource is in a project only
+// through one of its environments.
 func TestRecoverStaysInsideTheSourcesBoundary(t *testing.T) {
 	ctx := context.Background()
 	recover := func(t *testing.T, labels map[string]string, resolver *fixedCreateEnvironment) (appv1alpha1.Database, error) {
@@ -1066,8 +1068,8 @@ func TestRecoverStaysInsideTheSourcesBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Recover: %v", err)
 		}
-		if made.Labels[core.LabelProject] != "prj-1" || made.Labels[core.LabelEnvironment] != "" {
-			t.Errorf("recovered labels = %v, want the source's project and no environment", made.Labels)
+		if made.Labels[core.LabelProject] != "" || made.Labels[core.LabelEnvironment] != "" {
+			t.Errorf("recovered labels = %v, want no project and no environment: a project resource is always in one of its environments", made.Labels)
 		}
 	})
 	t.Run("unresolvable environment", func(t *testing.T) {

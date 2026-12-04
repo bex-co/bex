@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -211,12 +212,16 @@ type projectResource struct {
 // of joined. The adapters below embed the feature-typed index, which promotes
 // SetProjectID; only the listing needs flattening.
 type resourceIndex interface {
+	// kind names the resource in a refusal: Postgres or Key Value.
+	kind() string
 	list(ctx context.Context, workspaceID string) ([]projectResource, error)
 	SetProjectID(ctx context.Context, name, expectedEnvironmentID, projectID string) error
 	ClearProjectID(ctx context.Context, name, expectedProjectID string) error
 }
 
 type databaseResources struct{ DatabaseIndex }
+
+func (databaseResources) kind() string { return "Postgres" }
 
 func (d databaseResources) list(ctx context.Context, workspaceID string) ([]projectResource, error) {
 	dbs, err := d.ListPostgres(ctx, workspaceID)
@@ -231,6 +236,8 @@ func (d databaseResources) list(ctx context.Context, workspaceID string) ([]proj
 }
 
 type keyValueResources struct{ KeyValueIndex }
+
+func (keyValueResources) kind() string { return "Key Value" }
 
 func (k keyValueResources) list(ctx context.Context, workspaceID string) ([]projectResource, error) {
 	kvs, err := k.ListKeyValues(ctx, workspaceID)
@@ -687,18 +694,21 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 	return nil
 }
 
+// projectEnvironments lists projectID's environments; none when the store
+// does not list environments.
+func (s *Service) projectEnvironments(ctx context.Context, projectID string) ([]store.Environment, error) {
+	lister, ok := s.Store.(projectEnvironmentLister)
+	if !ok {
+		return nil, nil
+	}
+	return lister.ListEnvironmentsForProjects(ctx, []string{projectID})
+}
+
 // hasIsolatedEnvironment reports whether any of projectID's environments has
 // network isolation on; false when the store lists no environments.
 func (s *Service) hasIsolatedEnvironment(ctx context.Context, projectID string) (bool, error) {
-	lister, ok := s.Store.(projectEnvironmentLister)
-	if !ok {
-		return false, nil
-	}
-	environments, err := lister.ListEnvironmentsForProjects(ctx, []string{projectID})
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(environments, func(e store.Environment) bool { return e.NetworkIsolationEnabled }), nil
+	environments, err := s.projectEnvironments(ctx, projectID)
+	return slices.ContainsFunc(environments, func(e store.Environment) bool { return e.NetworkIsolationEnabled }), err
 }
 
 // DeleteIfEmpty is Render's project delete (w8/188): every environment of the
@@ -730,8 +740,37 @@ func (s *Service) DeleteIfEmpty(ctx context.Context, id string) error {
 	return nil
 }
 
+// CodeProjectMemberNeedsEnvironment refuses a project membership write that
+// names a resource in none of the project's environments (w1/m764). Render has
+// no project membership write: a resource joins a project by joining one of
+// its environments, which also decides its protection, isolation and inbound
+// IP rules, so the caller is pointed at that write instead.
+const CodeProjectMemberNeedsEnvironment = "PROJECT_MEMBER_NEEDS_ENVIRONMENT"
+
+// addToEnvironmentRoute is the environment write a refused REST or GraphQL
+// caller is pointed at: Render's own route for adding resources to an
+// environment. MCP names its update_environment tool instead (mcp.go).
+const addToEnvironmentRoute = "POST /v1/environments/{environmentId}/resources"
+
+// memberNeedsEnvironment is the one refusal the three kinds' membership writes
+// share, naming each refused resource of kind and the write that adds one to
+// an environment.
+func memberNeedsEnvironment(kind string, refused []string, add string) *core.CodedError {
+	subject := kind + " " + refused[0] + " is"
+	if len(refused) > 1 {
+		subject = kind + "s " + strings.Join(refused, ", ") + " are"
+	}
+	return core.NewConflictError(CodeProjectMemberNeedsEnvironment,
+		fmt.Sprintf("%s in none of this project's environments. A resource joins a project through one of its environments: add it to one with %s. Nothing was changed.", subject, add),
+		map[string]any{"kind": kind, "ids": refused})
+}
+
 // SetServices replaces the full list of services in a project.
 // serviceIDs are the public ids returned by list_services (normally srv-...).
+// A named service must already be in one of the project's environments (or
+// the project's with none): adding one from elsewhere is refused before any
+// write with CodeProjectMemberNeedsEnvironment (w1/m764). A dropped member
+// leaves the project and is ungrouped.
 // Legacy public names remain accepted by the store during the stable-id
 // transition. A service leaving the project, or arriving from another
 // project's environment, has its App CR's environment-projected layer cleared
@@ -754,6 +793,10 @@ func (s *Service) SetServices(ctx context.Context, id string, serviceIDs []strin
 		return ProjectView{}, err
 	}
 	moves, err := s.Store.SetProjectServices(ctx, id, p.TenantID, serviceIDs, exit)
+	var outside *store.ProjectMemberNeedsEnvironmentError
+	if errors.As(err, &outside) {
+		return ProjectView{}, memberNeedsEnvironment("Service", outside.IDs, addToEnvironmentRoute)
+	}
 	if err != nil {
 		return ProjectView{}, err
 	}
@@ -802,7 +845,9 @@ func (s *Service) SetKeyValues(ctx context.Context, id string, keyValueIDs []str
 
 // setResourceMembers replaces the full membership of one label-backed resource
 // kind in a project. It validates every requested id against the project's
-// workspace before changing any labels, then re-labels only the difference.
+// workspace before changing any labels, refuses a newcomer in none of the
+// project's environments as SetServices does, then re-labels only the
+// difference.
 func (s *Service) setResourceMembers(ctx context.Context, idx resourceIndex, id string, wantIDs []string) (ProjectView, error) {
 	if s.Store == nil || idx == nil {
 		return ProjectView{}, ErrProjectsUnavailable
@@ -825,6 +870,9 @@ func (s *Service) setResourceMembers(ctx context.Context, idx resourceIndex, id 
 			return ProjectView{}, fmt.Errorf("%w: %q does not belong to workspace %q", core.ErrForbidden, wid, p.TenantID)
 		}
 		want[wid] = true
+	}
+	if err := s.refuseNewcomersOutsideEnvironments(ctx, idx, p.ID, existing, want); err != nil {
+		return ProjectView{}, err
 	}
 	// Any project change drops the resource's environment. Authorize every
 	// environment that leaves before the first write, so a refusal changes
@@ -863,6 +911,36 @@ func (s *Service) setResourceMembers(ctx context.Context, idx resourceIndex, id 
 		return ProjectView{}, store.MapError(err)
 	}
 	return s.view(ctx, p)
+}
+
+// refuseNewcomersOutsideEnvironments refuses a wanted resource that is not yet
+// projectID's and is in none of its environments. A member is kept as it is,
+// so a list that only keeps or drops members reads no environment.
+func (s *Service) refuseNewcomersOutsideEnvironments(ctx context.Context, idx resourceIndex, projectID string, existing []projectResource, want map[string]bool) error {
+	var newcomers []projectResource
+	for _, r := range existing {
+		if want[r.id] && r.projectID != projectID {
+			newcomers = append(newcomers, r)
+		}
+	}
+	if len(newcomers) == 0 {
+		return nil
+	}
+	environments, err := s.projectEnvironments(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	var outside []string
+	for _, r := range newcomers {
+		if !slices.ContainsFunc(environments, func(e store.Environment) bool { return e.ID == r.environmentID }) {
+			outside = append(outside, r.id)
+		}
+	}
+	if len(outside) == 0 {
+		return nil
+	}
+	slices.Sort(outside)
+	return memberNeedsEnvironment(idx.kind(), outside, addToEnvironmentRoute)
 }
 
 // toView is p's API view with empty membership; withMembership fills it in.

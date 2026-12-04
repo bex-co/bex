@@ -22,13 +22,12 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
   };
 });
 
-vi.mock("@/features/projects/hooks/use-move-to-project", () => ({
-  useMoveToProject: () => ({
-    projects: [],
-    currentProjectId: () => null,
-    moveTo: vi.fn(),
-    removeFromProject: vi.fn(),
-    busyId: null,
+// A workspace with no project: the row's Move (w1/m764) is left out.
+vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
+  useWorkspacePlacement: () => ({
+    placement: { projects: [], environments: [] },
+    error: undefined,
+    refetch: async () => undefined,
   }),
 }));
 

@@ -33,22 +33,11 @@ import {
 } from "@/features/environments/lib/move-candidates";
 import { resourceIcon } from "@/features/projects/lib/resource-icon";
 
-/** The environment a candidate is in; bex's project-only resources are in
- *  none, and read as the project page's Unassigned section. */
-function environmentLabel(
-  { environment, project }: MoveCandidate,
-  t: Translate,
-): string | undefined {
-  if (environment) return environment.name;
-  return project ? t("environments.unassignedOption") : undefined;
-}
-
-function whereFrom(candidate: MoveCandidate, t: Translate): string {
-  const environment = environmentLabel(candidate, t);
-  return candidate.project && environment
+function whereFrom({ environment, project }: MoveCandidate, t: Translate) {
+  return project && environment
     ? t("environments.moveServicesFrom", {
-        project: candidate.project.name,
-        environment,
+        project: project.name,
+        environment: environment.name,
       })
     : t("environments.moveServicesUngrouped");
 }
@@ -314,7 +303,7 @@ export function MoveServicesSelect({
                         {candidate.row.name}
                       </span>
                       <span className="max-w-[10em] shrink-0 truncate text-xs text-muted-foreground">
-                        {environmentLabel(candidate, t)}
+                        {candidate.environment?.name}
                       </span>
                     </button>
                   );

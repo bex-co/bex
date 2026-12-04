@@ -10,10 +10,6 @@ const ruEnvironments: Record<string, TranslationEntry> = {
     description:
       "Accessible label for the Project overview Environment selector",
   },
-  "environments.unassignedOption": {
-    message: "Не назначено",
-    description: "Project resources that belong to no Environment",
-  },
   "environments.newButton": {
     message: "Новое окружение",
     description: "Button that opens the new-environment dialog",
@@ -562,11 +558,6 @@ const ruEnvironments: Record<string, TranslationEntry> = {
     message: "В этом окружении нет групп окружения.",
     description:
       "An environment section's Env Groups view when the environment has none (Render's words, w1/m682)",
-  },
-  "environments.unassignedDescription": {
-    message: "Ресурсы этого проекта, не входящие ни в одно окружение.",
-    description:
-      "Line under the project page's Unassigned section, which lists the project's resources in no environment (a bex section; Render requires an environment)",
   },
   "environments.settingsPageTitle": {
     message: "Настройки окружения",

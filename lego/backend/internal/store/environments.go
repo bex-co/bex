@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -52,6 +53,13 @@ type Environment struct {
 	ProtectedStatus         string                  `json:"protectedStatus"`
 	NetworkIsolationEnabled bool                    `json:"networkIsolationEnabled"`
 	IPAllowList             []core.IPAllowListEntry `json:"ipAllowList"`
+}
+
+// ACLBearing reports whether e is protected, isolated or IP-restricted
+// (core.EnvironmentACLBearing): a resource joining it would change who may
+// change it or how it is reached.
+func (e Environment) ACLBearing() bool {
+	return core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, e.IPAllowList)
 }
 
 const environmentColumns = `id, project_id, tenant_id, name, created_at, protected_status, network_isolation_enabled, ip_allow_list`
@@ -164,15 +172,34 @@ func setEnvironmentACL(ctx context.Context, q aclExecer, id, protectedStatus str
 	return nil
 }
 
+// DeleteEnvironment deletes the environment, and takes a service still in it
+// out of its project in the same transaction: on Render a resource belongs to
+// a project only through one of its environments (w1/m764), and
+// apps.environment_id's ON DELETE SET NULL alone would keep the project. The
+// environment row is locked first, so a service a concurrent write places in
+// it waits for the delete and is then refused by its foreign key.
 func (s *PGStore) DeleteEnvironment(ctx context.Context, id string) error {
-	tag, err := s.Pool.Exec(ctx, `DELETE FROM environments WHERE id = $1`, id)
-	if err != nil {
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM environments WHERE id = $1 FOR UPDATE`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE apps SET environment_id = NULL, project_id = NULL, updated_at = now() WHERE environment_id = $1`, id); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM environments WHERE id = $1`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("environment: %w", ErrNotFound)
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return classify("environment", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("environment: %w", ErrNotFound)
-	}
-	return nil
+	return err
 }
 
 // SetEnvironmentServices replaces the full list of services in an environment
@@ -182,7 +209,10 @@ func (s *PGStore) DeleteEnvironment(ctx context.Context, id string) error {
 // with clients from before stable service ids shipped. It ALSO stamps
 // project_id to projectID on the assigned apps: Render's model treats "in an
 // environment" as "in that project," so assigning to an environment is
-// sufficient to join its project too (a caller doesn't need two calls).
+// sufficient to join its project too (a caller doesn't need two calls). A
+// service the new list drops leaves the project with the environment and is
+// ungrouped, as ChangeEnvironmentServices' removal is: on Render a resource
+// belongs to a project only through one of its environments (w1/m764).
 // Service ids/names not found in tenantID are silently skipped (the UPDATE
 // affects 0 rows for them, the same convention SetProjectServices uses).
 // Returns the per-service placement diff (w6/m134) the service layer records
@@ -195,8 +225,10 @@ func (s *PGStore) SetEnvironmentServices(ctx context.Context, environmentID, pro
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var err error
 		changes, err = placementDiffAround(ctx, tx, "environment_id", environmentID, tenantID, serviceIDs, func(locked []string) error {
+			// The named members are cleared too and stamped back below, so only
+			// the dropped ones end up out of the environment and the project.
 			if _, err := tx.Exec(ctx,
-				`UPDATE apps SET environment_id = NULL, updated_at = now()
+				`UPDATE apps SET environment_id = NULL, project_id = NULL, updated_at = now()
 				 WHERE environment_id = $1 AND tenant_id = $2 AND id = ANY($3)`,
 				environmentID, tenantID, locked); err != nil {
 				return err

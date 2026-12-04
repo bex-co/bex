@@ -206,7 +206,6 @@ function ProjectOverview() {
       services={services}
       databases={databases}
       keyValues={keyValues}
-      projectRows={[]}
       catalog={catalog}
       servicePending={null}
       onRunServiceAction={vi.fn()}
@@ -214,8 +213,8 @@ function ProjectOverview() {
   );
 }
 
-// The Blue environment's section; a failed list also keeps the Unassigned
-// section, which says so on its own (w1/m682).
+// The Blue environment's section, which says on its own when a list it draws
+// from failed: the page has no other section (w1/m764).
 const blue = () => screen.getByRole("region", { name: "Blue" });
 const blueAlert = async () => {
   await screen.findAllByRole("alert");
@@ -318,9 +317,8 @@ describe("Project Overview resource availability (w4/m227)", () => {
     await waitFor(() =>
       expect(typeButton(/^All/)).toHaveTextContent("All (2)"),
     );
-    // Blue has no database or env group; only Unassigned, whose project-only
-    // databases the failed list may hide, says so.
-    expect(within(blue()).queryByRole("alert")).toBeNull();
+    // Blue has no database or env group, and nothing else is on the page.
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps Render's empty state for a successful empty read", async () => {
@@ -329,27 +327,26 @@ describe("Project Overview resource availability (w4/m227)", () => {
     expect(await screen.findByText("Blue is empty")).toBeInTheDocument();
     expect(typeButton(/^All/)).toHaveTextContent("All (0)");
     expect(screen.queryByRole("alert")).toBeNull();
-    // Nothing failed and nothing is project-only: no Unassigned section.
-    expect(screen.queryByRole("region", { name: "Unassigned" })).toBeNull();
+    expect(screen.getAllByRole("region")).toEqual([blue()]);
   });
 
-  it("does not call Unassigned empty while a list is unavailable", async () => {
+  it("says only that a failed list's environment may hide rows (w1/m764)", async () => {
     const api = fakeApi({ Services: ["error"] });
     render(<ProjectOverview />, { wrapper: api.wrapper });
     await blueAlert();
-    const unassigned = screen.getByRole("region", { name: "Unassigned" });
-    expect(within(unassigned).getByRole("alert")).toHaveTextContent(
-      /couldn't load/,
-    );
-    expect(
-      within(unassigned).queryByText(/No resources in this environment yet/),
-    ).toBeNull();
+    // Blue's own notice, and no section of the project's outside it.
+    expect(screen.getAllByRole("alert")).toEqual([
+      within(blue()).getByRole("alert"),
+    ]);
+    expect(screen.queryByRole("region", { name: "Unassigned" })).toBeNull();
   });
 
-  it("explains unread lists on a Project with no environments", async () => {
+  it("keeps a Project with no environments to its empty state, whatever the lists say", async () => {
+    // Every project resource is in one of its environments (w1/m764), so an
+    // unread list hides nothing here.
     const api = fakeApi({ Services: ["error"] }, { environments: "none" });
     render(<ProjectOverview />, { wrapper: api.wrapper });
-    const alerts = await screen.findAllByRole("alert");
-    expect(alerts[0]).toHaveTextContent(/couldn't load/);
+    expect(await screen.findByText(/No environments yet/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

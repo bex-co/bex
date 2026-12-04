@@ -301,7 +301,9 @@ func TestChangeResourcesFailureReturnsAServicePlacedFromNoEnvironmentToItsProjec
 		return app
 	}
 	loose, bare := newApp("loose"), newApp("bare")
-	if _, err := pg.SetProjectServices(ctx, left.ID, workspaceID, []string{loose.ID}, nil); err != nil {
+	// A project-only service, as one stays until w1/m764's repair places it:
+	// no write makes one any more, so the row is seeded directly.
+	if _, err := pg.Pool.Exec(ctx, `UPDATE apps SET project_id = $1 WHERE id = $2`, left.ID, loose.ID); err != nil {
 		t.Fatal(err)
 	}
 	group := ids.New(ids.EnvGroup)

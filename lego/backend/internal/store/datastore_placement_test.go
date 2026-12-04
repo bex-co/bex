@@ -142,9 +142,11 @@ func TestReconcileDatastorePlacement(t *testing.T) {
 			name, project, environment, wantProject, wantEnvironment string
 			clearLayer, wantErr                                      bool
 		}{
-			{"deleted environment", "prj-a", "env-deleted", "prj-a", "", true, false},
+			// A resource whose environment is gone or in another project
+			// leaves the project with it (w1/m764).
+			{"deleted environment", "prj-a", "env-deleted", "", "", true, false},
 			{"deleted project", "prj-deleted", "env-deleted", "", "", true, false},
-			{"incompatible live environment", "prj-b", "env-a", "prj-b", "", true, false},
+			{"incompatible live environment", "prj-b", "env-a", "", "", true, false},
 			{"unassigned project", "", "env-a", "", "", true, false},
 			{"orphaned inherited layer", "prj-a", "", "prj-a", "", true, false},
 			{"valid placement", "prj-a", "env-a", "prj-a", "env-a", false, false},

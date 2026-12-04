@@ -1,6 +1,7 @@
 import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { Observable } from "rxjs";
 import { apolloCacheConfig } from "@/common/apollo/cache";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 import type { DatabaseView } from "@/features/databases/types";
 import type { KeyValueView } from "@/features/keyvalue/types";
 import type { ServiceView } from "@/features/services/types";
@@ -35,11 +36,19 @@ const WRITES: Record<string, { on: "environment" | "project"; field: Field }> =
     SetProjectKeyValues: { on: "project", field: "keyValueIds" },
   };
 
+/** bex-api's refusal of a project write that adds a resource in none of the
+ *  project's environments (w1/m764). */
+export const PROJECT_MEMBER_NEEDS_ENVIRONMENT =
+  "PROJECT_MEMBER_NEEDS_ENVIRONMENT";
+
 /**
  * A workspace's placement as bex-api keeps it, behind a real Apollo client: a
  * resource is in at most one project and one of its environments, a write
  * replaces a whole member list, and one leaving a project leaves its
- * environment. Every request is in `log`, in order.
+ * environment. Since w1/m764 a member an environment's list drops leaves the
+ * project too, and a project's list refuses, writing nothing, to add a
+ * resource that is in none of its environments. Every request is in `log`,
+ * in order.
  */
 export function placementServer() {
   const projects: Record<string, { name: string } & Members> = {};
@@ -73,7 +82,8 @@ export function placementServer() {
     /** Decides how a write, or a read, fails. */
     intercept: (_op: string, _vars: Record<string, unknown>) =>
       undefined as Interception | undefined,
-    /** Adds a project, with the resources it holds in no environment. */
+    /** Adds a project, with the resources it holds in no environment (what
+     *  a read may still return; no write makes one since w1/m764). */
     project(id: string, members: Partial<Members> = {}) {
       projects[id] = { name: id, ...blank(), ...members };
     },
@@ -131,6 +141,8 @@ export function placementServer() {
     if (on === "environment") {
       const project = projects[home];
       project[field] = [...new Set([...project[field], ...wanted])];
+      // What the environment's list drops leaves the project too.
+      without(project, field, dropped);
     }
     target[field] = [...wanted];
   }
@@ -181,6 +193,8 @@ export function placementServer() {
         };
       case "Project":
         return { project: projectAnswer(vars.id as string) };
+      case "Projects":
+        return { projects: Object.keys(projects).map(projectAnswer) };
       case "EnvGroupScopeIndex":
         return {
           projects: Object.keys(projects).map(projectAnswer),
@@ -240,6 +254,18 @@ export function placementServer() {
     const current = (on === "environment" ? environments : projects)[id][field];
     const wanted = vars[field] as string[];
     const arriving = wanted.filter((member) => !current.includes(member));
+    if (on === "project") {
+      const placed = Object.values(environments)
+        .filter((environment) => environment.projectId === id)
+        .flatMap((environment) => environment[field]);
+      if (arriving.some((member) => !placed.includes(member))) {
+        throw codedGraphQLError(
+          PROJECT_MEMBER_NEEDS_ENVIRONMENT,
+          {},
+          "a resource joins a project through one of its environments",
+        );
+      }
+    }
     const late = after === undefined ? [] : arriving.slice(after);
     replace(
       on,
@@ -268,13 +294,19 @@ export function placementServer() {
         }
         const seen = isWrite(op) ? null : read(op, vars);
         const go = () => {
-          const data =
-            seen ??
-            write(
-              op,
-              vars,
-              failure && "after" in failure ? failure.after : undefined,
-            );
+          let data;
+          try {
+            data =
+              seen ??
+              write(
+                op,
+                vars,
+                failure && "after" in failure ? failure.after : undefined,
+              );
+          } catch (refusal) {
+            subscriber.error(refusal);
+            return;
+          }
           if (failure) {
             subscriber.error(new Error("Failed to fetch"));
             return;

@@ -19,6 +19,7 @@ package projects
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -81,9 +82,9 @@ type createProjectArgs struct {
 type updateProjectArgs struct {
 	ID          string    `json:"id" jsonschema:"the project id (prj-…)"`
 	Name        *string   `json:"name,omitempty" jsonschema:"new project name; omit to leave unchanged"`
-	ServiceIDs  *[]string `json:"serviceIds,omitempty" jsonschema:"public service ids (normally srv-...; the id field returned by list_services) assigned to the project — REPLACES the full list; omit to leave membership unchanged, pass [] to clear it"`
-	DatabaseIDs *[]string `json:"databaseIds,omitempty" jsonschema:"immutable Postgres ids (normally dpg-...; the id field returned by list_postgres_instances) assigned to the project — REPLACES the full list; omit to leave unchanged"`
-	KeyValueIDs *[]string `json:"keyValueIds,omitempty" jsonschema:"KeyValue CR names (same as the id field on a key-value instance) assigned to the project — REPLACES the full list; omit to leave unchanged"`
+	ServiceIDs  *[]string `json:"serviceIds,omitempty" jsonschema:"public service ids (normally srv-...; the id field returned by list_services) the project keeps — REPLACES the full list: a service left out leaves the project and is ungrouped, and one not already in one of the project's environments is refused (add it with update_environment); omit to leave membership unchanged, pass [] to clear it"`
+	DatabaseIDs *[]string `json:"databaseIds,omitempty" jsonschema:"immutable Postgres ids (normally dpg-...; the id field returned by list_postgres_instances) the project keeps — REPLACES the full list: a database left out leaves the project and is ungrouped, and one not already in one of the project's environments is refused (add it with update_environment); omit to leave unchanged"`
+	KeyValueIDs *[]string `json:"keyValueIds,omitempty" jsonschema:"KeyValue CR names (same as the id field on a key-value instance) the project keeps — REPLACES the full list: a key-value instance left out leaves the project and is ungrouped, and one not already in one of the project's environments is refused (add it with update_environment); omit to leave unchanged"`
 }
 
 // RegisterMCP adds the project management tools to the shared MCP server.
@@ -126,7 +127,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_project",
-		Description: "Update a project in one call: its name and/or which services, databases, and key-value instances belong to it. Only the fields you pass change — an omitted field is left alone, and a present membership list REPLACES that whole membership (pass [] to empty it). This tool replaces the retired set_project_services / set_project_databases / set_project_keyvalues (w1/m71) and rename_project (w1/m74 — pass name here instead). bex extension.",
+		Description: "Update a project in one call: its name and/or which services, databases, and key-value instances it keeps. Only the fields you pass change — an omitted field is left alone, and a present membership list REPLACES that whole membership (pass [] to empty it). A resource joins a project only through one of its environments, as on Render: a list can keep or drop members, and naming one that is in none of the project's environments is refused (PROJECT_MEMBER_NEEDS_ENVIRONMENT) with nothing changed; add it with update_environment instead. This tool replaces the retired set_project_services / set_project_databases / set_project_keyvalues (w1/m71) and rename_project (w1/m74 — pass name here instead). bex extension.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateProjectArgs) (*mcp.CallToolResult, ProjectView, error) {
 		p, err := s.applyProjectPatch(ctx, in)
 		return nil, p, err
@@ -216,5 +217,22 @@ func (s *Service) applyProjectPatch(ctx context.Context, in updateProjectArgs) (
 		return s.SetKeyValues(ctx, in.ID, core.IDList(in.KeyValueIDs))
 	})
 
-	return ops.Run(func() (ProjectView, error) { return s.Get(ctx, in.ID) })
+	p, err := ops.Run(func() (ProjectView, error) { return s.Get(ctx, in.ID) })
+	return p, withMCPEnvironmentWrite(err)
+}
+
+// withMCPEnvironmentWrite points a CodeProjectMemberNeedsEnvironment refusal at
+// update_environment, the tool an agent adds a resource to an environment
+// with, rather than at the REST route the other surfaces name.
+func withMCPEnvironmentWrite(err error) error {
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != CodeProjectMemberNeedsEnvironment {
+		return err
+	}
+	kind, _ := coded.Params["kind"].(string)
+	refused, _ := coded.Params["ids"].([]string)
+	if kind == "" || len(refused) == 0 {
+		return err
+	}
+	return memberNeedsEnvironment(kind, refused, "update_environment")
 }

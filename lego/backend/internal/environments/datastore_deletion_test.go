@@ -96,13 +96,17 @@ func assertDatastorePlacement(t *testing.T, cl client.Client, obj client.Object,
 	}
 }
 
-func TestDeleteClearsDatastoreEnvironmentPreservingProjectAndOwnRules(t *testing.T) {
+// TestDeleteUngroupsDatastoresPreservingOwnRules: with no datastore deleter
+// wired, an environment's delete takes its datastores out of the environment
+// and out of its project, keeping their own rules: no resource is left in the
+// project without an environment (w1/m764).
+func TestDeleteUngroupsDatastoresPreservingOwnRules(t *testing.T) {
 	svc, cl, st := datastorePlacementService(t, interceptor.Funcs{})
 	if err := svc.Delete(ctxAs("user-a"), "evm-delete"); err != nil {
 		t.Fatal(err)
 	}
 	for _, obj := range []client.Object{&appv1alpha1.Database{}, &appv1alpha1.KeyValue{}} {
-		assertDatastorePlacement(t, cl, obj, "member", "prj-1", "", nil)
+		assertDatastorePlacement(t, cl, obj, "member", "", "", nil)
 		assertDatastorePlacement(t, cl, obj, "other", "prj-1", "evm-other", []string{"10.0.0.0/8"})
 		assertDatastorePlacement(t, cl, obj, "foreign", "prj-1", "evm-delete", []string{"10.0.0.0/8"})
 	}
@@ -129,12 +133,14 @@ func TestDeleteDatastoreCleanupRetriesAfterWriteFailure(t *testing.T) {
 	if _, err := st.GetEnvironment(t.Context(), "evm-delete"); err != nil {
 		t.Fatalf("failed cleanup removed the environment: %v", err)
 	}
-	assertDatastorePlacement(t, cl, &appv1alpha1.Database{}, "member", "prj-1", "", nil)
+	assertDatastorePlacement(t, cl, &appv1alpha1.Database{}, "member", "", "", nil)
 	assertDatastorePlacement(t, cl, &appv1alpha1.KeyValue{}, "member", "prj-1", "evm-delete", []string{"10.0.0.0/8"})
 	var db appv1alpha1.Database
 	if err := cl.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: "member"}, &db); err != nil {
 		t.Fatal(err)
 	}
+	// Moved into another environment of the project before the retry.
+	db.Labels[core.LabelProject] = "prj-1"
 	db.Labels[core.LabelEnvironment] = "evm-other"
 	db.Spec.EnvironmentIPAllowList = []string{"203.0.113.0/24"}
 	if err := cl.Update(t.Context(), &db); err != nil {
@@ -144,7 +150,7 @@ func TestDeleteDatastoreCleanupRetriesAfterWriteFailure(t *testing.T) {
 		t.Fatalf("retry Delete: %v", err)
 	}
 	assertDatastorePlacement(t, cl, &appv1alpha1.Database{}, "member", "prj-1", "evm-other", []string{"203.0.113.0/24"})
-	assertDatastorePlacement(t, cl, &appv1alpha1.KeyValue{}, "member", "prj-1", "", nil)
+	assertDatastorePlacement(t, cl, &appv1alpha1.KeyValue{}, "member", "", "", nil)
 }
 
 func reassignDatastoreAfterList(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {

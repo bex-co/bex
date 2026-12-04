@@ -213,11 +213,14 @@ describe("the Move Services modal", () => {
             .map((option) => option.textContent),
         ]),
     ).toEqual([
-      ["Ungrouped services", "agents", "app 9", "app 10", "site"],
-      // A project-only resource reads as the page's Unassigned section.
-      ["shop", "loose-kvUnassigned", "main-dbproduction", "webproduction"],
+      // A resource a read returns in its project but in none of its
+      // environments (none is left since w1/m764) is offered as ungrouped,
+      // with no Unassigned label: moving it here places it.
+      ["Ungrouped services", "agents", "app 9", "app 10", "loose-kv", "site"],
+      ["shop", "main-dbproduction", "webproduction"],
       ["tools", "cronops", "log-dbops", "ops-dbops", "workerops"],
     ]);
+    expect(screen.queryByText(/Unassigned/)).toBeNull();
     expect(await a11yViolations(document.body)).toEqual([]);
   });
 
@@ -242,7 +245,7 @@ describe("the Move Services modal", () => {
     for (const [name, where] of [
       ["site", "Ungrouped"],
       ["cron", "From tools / ops"],
-      ["loose-kv", "From shop / Unassigned"],
+      ["loose-kv", "Ungrouped"],
     ]) {
       act(() => {
         within(modal())

@@ -714,23 +714,17 @@ func (s *Service) recoveryEnvironment(ctx context.Context, src *appv1alpha1.Data
 // inheritBoundary keeps a recovery inside its source's boundary: it is the
 // source's data, so it must not land outside the protected, isolated or
 // allow-listed environment that guards it (w4/356). The new instance joins the
-// source's environment (and so its project and inbound-IP layer) or, failing
-// one, its project, and always copies the source's own external access and IP
-// allow-list. Render does the same: "the recovery instance always copies the
-// IP address allow list from the original instance" (render.com/docs/
-// postgresql-backups, 2026-10-19).
+// source's environment (and so its project and inbound-IP layer), and always
+// copies the source's own external access and IP allow-list. Render does the
+// same: "the recovery instance always copies the IP address allow list from
+// the original instance" (render.com/docs/postgresql-backups, 2026-10-19). A
+// source in no environment gives it no project either: a resource is in a
+// project only through one of its environments (w1/m764).
 func inheritBoundary(src, dst *appv1alpha1.Database, environment core.EnvironmentAssignment) {
 	dst.Spec.Public = src.Spec.Public
 	dst.Spec.IPAllowList = slices.Clone(src.Spec.IPAllowList)
 	if environment.ID != "" {
 		dst.Spec.EnvironmentIPAllowList = core.ApplyGrouping(dst, environment)
-		return
-	}
-	if projectID := src.Labels[core.LabelProject]; projectID != "" {
-		if dst.Labels == nil {
-			dst.Labels = map[string]string{}
-		}
-		dst.Labels[core.LabelProject] = projectID
 	}
 }
 

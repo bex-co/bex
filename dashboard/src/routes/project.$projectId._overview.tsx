@@ -11,9 +11,10 @@ import { ProjectPage } from "@/features/projects/pages/project-page";
  *
  * Links from before w1/m682 carried the selected environment, search and
  * type in the query (`?env=`, `?q=`, `?kind=`). Each section now keeps its
- * own, so such a link redirects once: `?env=<id>` to that environment's URL
- * (`unassigned` names the project-only section), anything else to the
- * project's own.
+ * own, so such a link redirects once: `?env=<id>` to that environment's URL,
+ * anything else to the project's own. An id the project has no environment
+ * for, such as the retired `unassigned` (w1/m764), then lands on the
+ * project's own page.
  */
 export const Route = createFileRoute("/project/$projectId/_overview")({
   component: ProjectPage,

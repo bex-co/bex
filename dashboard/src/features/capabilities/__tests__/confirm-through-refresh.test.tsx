@@ -58,8 +58,8 @@ const setAutoDeploy = vi.fn();
 vi.mock("@/features/services/hooks/use-auto-deploy", () => ({
   useAutoDeploy: () => ({ setAutoDeploy, busy: false }),
 }));
-vi.mock("@/features/projects/components/move-to-project-menu", () => ({
-  MoveToProjectMenu: () => null,
+vi.mock("@/features/projects/components/move-resource-menu", () => ({
+  MoveResourceMenu: () => null,
 }));
 
 // w4/m238: the row actions consult the stranded-link guard; inert here.

@@ -454,28 +454,37 @@ const ruProjects: Record<string, TranslationEntry> = {
   "projects.moveToProject": {
     message: "Переместить",
     description:
-      "Row-actions submenu label for assigning a resource to a project (Render's Move)",
+      "Row menu submenu that moves a resource into one of a project's environments, or out of its project (Render's Move, w1/m764)",
   },
   "projects.removeFromProject": {
     message: "Убрать из проекта",
     description:
-      "Row-actions submenu item that unassigns a resource from its project",
+      "A row menu Move's workspace item, which takes the resource out of its project, when the workspace's name is unknown",
   },
-  "projects.moveSuccess": {
-    message: "«{name}» перемещён в «{project}».",
-    description: "Toast shown after moving a resource to a project",
+  "projects.moveMenuProjects": {
+    message: "Проекты",
+    description:
+      "Heading over the projects in a row menu's Move (Render's words, w1/m764)",
   },
-  "projects.moveError": {
-    message: "Не удалось переместить «{name}».",
-    description: "Toast shown when moving a resource to a project fails",
+  "projects.moveMenuEnvironments": {
+    message: "Окружения",
+    description:
+      "Heading over a project's environments in a row menu's Move (Render's words, w1/m764)",
   },
-  "projects.removeSuccess": {
-    message: "«{name}» убран из своего проекта.",
-    description: "Toast shown after unassigning a resource from its project",
+  "projects.moveMenuNoEnvironments": {
+    message: "Нет окружений",
+    description:
+      "A project with no environment to move a resource into, in a row menu's Move",
   },
-  "projects.removeError": {
-    message: "Не удалось убрать «{name}» из его проекта.",
-    description: "Toast shown when unassigning a resource fails",
+  "projects.moveMenuLoading": {
+    message: "Загрузка проектов…",
+    description:
+      "A row menu's Move while the workspace's projects and environments load",
+  },
+  "projects.moveMenuUnavailable": {
+    message: "Не удалось загрузить проекты.",
+    description:
+      "A row menu's Move when the workspace's projects and environments could not be read; a Try again item follows",
   },
   "projects.editProjectName": {
     message: "Изменить название проекта",

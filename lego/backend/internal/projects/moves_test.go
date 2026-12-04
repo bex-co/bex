@@ -71,7 +71,8 @@ func newMoveService(st ProjectStore, sink *recordingSink, appNames ...string) *S
 }
 
 func TestSetServices_RecordsOneMoveEventPerChangedService(t *testing.T) {
-	st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	// web is in one of prj-1's environments, but its row names no project.
+	st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"}).inEnvironment("prj-1", "web")
 	sink := &recordingSink{}
 	svc := newMoveService(st, sink, "web", "worker")
 
@@ -137,7 +138,7 @@ func TestSetServices_FailedWriteRecordsNoMoveEvent(t *testing.T) {
 // w4/m321: a project move records only its typed move rows, and a project
 // delete records one row once it has happened.
 func TestProjectMoveAndDeleteRecordOneRowEach(t *testing.T) {
-	st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"}).inEnvironment("prj-1", "web")
 	sink := &recordingSink{}
 	svc := newMoveService(st, sink, "web")
 	if _, err := svc.SetServices(ctxAs("user-a"), "prj-1", []string{"web"}); err != nil {

@@ -177,8 +177,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"setEnvironmentServices": &graphql.Field{
 			Type: environmentGQLType,
 			Args: graphql.FieldConfigArgument{
-				"id":         gqlutil.ReqArg(graphql.String),
-				"serviceIds": gqlutil.Arg(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String)))),
+				"id": gqlutil.ReqArg(graphql.String),
+				"serviceIds": {
+					Type:        graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))),
+					Description: "The environment's whole service list. A listed one joins the environment and its project; one left out leaves the environment and the project, and is ungrouped.",
+				},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.SetServices(p.Context, p.Args["id"].(string), gqlutil.StringList(p.Args["serviceIds"]))
@@ -187,8 +190,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"setEnvironmentDatabases": &graphql.Field{
 			Type: environmentGQLType,
 			Args: graphql.FieldConfigArgument{
-				"id":          gqlutil.ReqArg(graphql.String),
-				"databaseIds": gqlutil.Arg(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String)))),
+				"id": gqlutil.ReqArg(graphql.String),
+				"databaseIds": {
+					Type:        graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))),
+					Description: "The environment's whole Postgres list. A listed one joins the environment and its project; one left out leaves the environment and the project, and is ungrouped.",
+				},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.SetDatabases(p.Context, p.Args["id"].(string), gqlutil.StringList(p.Args["databaseIds"]))
@@ -197,8 +203,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"setEnvironmentKeyValues": &graphql.Field{
 			Type: environmentGQLType,
 			Args: graphql.FieldConfigArgument{
-				"id":          gqlutil.ReqArg(graphql.String),
-				"keyValueIds": gqlutil.Arg(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String)))),
+				"id": gqlutil.ReqArg(graphql.String),
+				"keyValueIds": {
+					Type:        graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))),
+					Description: "The environment's whole Key Value list. A listed one joins the environment and its project; one left out leaves the environment and the project, and is ungrouped.",
+				},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.SetKeyValues(p.Context, p.Args["id"].(string), gqlutil.StringList(p.Args["keyValueIds"]))

@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -197,7 +198,11 @@ func placementDiffAround(ctx context.Context, tx pgx.Tx, pivotColumn, pivotID, t
 // (and the App CR's frozen spec.environmentIPAllowList that implies):
 // ListEnvironmentServices filters on project_id too, so such a row silently
 // drops out of every environment fan-out while its k8s-projected rules stay
-// stuck. Retained members keep a compatible environment. Returns the
+// stuck. Retained members keep a compatible environment. A named service in
+// none of the project's environments is refused with
+// *ProjectMemberNeedsEnvironmentError before any row changes, unless it is
+// already the project's with no environment: on Render a resource joins a
+// project only through one of its environments (w1/m764). Returns the
 // per-service placement diff (w6/m134): the service layer records move events
 // from it and derives the environment-layer clear list (rows whose environment
 // this transaction NULLed are exactly the changes with EnvironmentFrom set and
@@ -212,6 +217,9 @@ func (s *PGStore) SetProjectServices(ctx context.Context, projectID, tenantID st
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var err error
 		changes, err = placementDiffAround(ctx, tx, "project_id", projectID, tenantID, serviceIDs, func(locked []string) error {
+			if err := refuseServicesOutsideProjectEnvironments(ctx, tx, projectID, serviceIDs, locked); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx,
 				`UPDATE apps SET project_id = NULL, environment_id = NULL, updated_at = now()
 				 WHERE project_id = $1 AND tenant_id = $2 AND NOT (id = ANY($3) OR name = ANY($3)) AND id = ANY($4)`,
@@ -249,6 +257,43 @@ func (s *PGStore) SetProjectServices(ctx context.Context, projectID, tenantID st
 		return err
 	})
 	return changes, err
+}
+
+// ProjectMemberNeedsEnvironmentError refuses a project membership write that
+// names a resource in none of the project's environments (w1/m764). IDs are
+// the refused resources' public ids, in order.
+type ProjectMemberNeedsEnvironmentError struct{ IDs []string }
+
+func (e *ProjectMemberNeedsEnvironmentError) Error() string {
+	return fmt.Sprintf("project membership: %s in none of the project's environments", strings.Join(e.IDs, ", "))
+}
+
+// refuseServicesOutsideProjectEnvironments is SetProjectServices' refusal,
+// read from the rows the write holds locked, so no concurrent move can slip a
+// service past it: a named service must be in one of projectID's
+// environments, or already the project's with no environment.
+func refuseServicesOutsideProjectEnvironments(ctx context.Context, tx pgx.Tx, projectID string, serviceIDs, locked []string) error {
+	if len(serviceIDs) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT a.id FROM apps a
+		 WHERE a.id = ANY($1) AND (a.id = ANY($2) OR a.name = ANY($2))
+		   AND NOT EXISTS (SELECT 1 FROM environments e WHERE e.id = a.environment_id AND e.project_id = $3)
+		   AND NOT (a.project_id IS NOT DISTINCT FROM $3 AND a.environment_id IS NULL)
+		 ORDER BY a.id`,
+		locked, serviceIDs, projectID)
+	if err != nil {
+		return err
+	}
+	refused, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if len(refused) > 0 {
+		return &ProjectMemberNeedsEnvironmentError{IDs: refused}
+	}
+	return nil
 }
 
 // TouchProject advances projects.updated_at. Link verbs that only re-label
