@@ -266,10 +266,20 @@ func TestTheOriginSeesTheKeysEncodingPreference(t *testing.T) {
 	t.Cleanup(srv.Close)
 	u, _ := url.Parse(srv.URL)
 	h := mustNew(t, u, Config{Profile: ProfileAll, MaxBytes: 1 << 20, MaxObjectBytes: 1 << 16})
-	get(h, "GET", "http://app.test/a", map[string]string{"Accept-Encoding": "br, gzip"})
+	get(h, "GET", "http://app.test/a", map[string]string{"Accept-Encoding": "gzip, deflate, br"})
 	get(h, "GET", "http://app.test/b", map[string]string{"Accept-Encoding": "gzip;q=0, br"})
-	if len(got) != 2 || got[0] != "gzip" || got[1] != "identity" {
-		t.Fatalf("origin saw Accept-Encoding %v, want [gzip identity]", got)
+	get(h, "GET", "http://app.test/c", map[string]string{"Accept-Encoding": "zstd, br, gzip"})
+	get(h, "GET", "http://app.test/d", map[string]string{"Accept-Encoding": "br;q=0, gzip"})
+	get(h, "GET", "http://app.test/e", map[string]string{"Accept-Encoding": "br;q=0, gzip;q=0"})
+	get(h, "GET", "http://app.test/f", nil)
+	want := []string{"br, gzip", "br", "zstd, br, gzip", "gzip", "identity", "identity"}
+	if len(got) != len(want) {
+		t.Fatalf("origin saw Accept-Encoding %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("origin saw Accept-Encoding %v, want %v", got, want)
+		}
 	}
 }
 

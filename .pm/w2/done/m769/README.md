@@ -1,18 +1,18 @@
 # w2 · m769 — Preserve origin `br` / `zstd` / `gzip` content encodings without cross-encoding cache poisoning
 
-**Worker:** worker2 **Goal:** the edge cache negotiates and keys canonical content encodings (`br`, `zstd`, `gzip`, `identity`) instead of collapsing every request to a binary `gzip` boolean, stops stripping `br`/`zstd` from browser fills, prevents cross-encoding cache poisoning, and preserves single-fill unencoded sharing (`w3/075`, `w3/077`). **Status:** todo
+**Worker:** worker2 **Goal:** the edge cache negotiates and keys canonical content encodings (`br`, `zstd`, `gzip`, `identity`) instead of collapsing every request to a binary `gzip` boolean, stops stripping `br`/`zstd` from browser fills, prevents cross-encoding cache poisoning, and preserves single-fill unencoded sharing (`w3/075`, `w3/077`). **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Replace binary `acceptsGzip` keying with canonical `Accept-Encoding` negotiation (`br`, `zstd`, `gzip`, `identity`, respecting `q=0` refusals and `resourceKey` peer affinity) | 1h | — |
-| [t002](t002.md) | Guard `decide` and lookup against cross-encoding poisoning: verify stored `Content-Encoding` is accepted by the client and never serve an unaccepted coding | 45m | t001 |
-| [t003](t003.md) | Extend `unencodedVariant` lookup across all encoding buckets while preserving `w3/075` / `w3/077` bare-`HEAD` and bare-`GET` single-fill behavior | 45m | t002 |
-| [t004](t004.md) | Add multi-encoding, `q=0`, poisoning-guard, and two-replica peer tests; update `docs/ADR004-app-deployment.md` § Edge caching | 30m | t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 30m | t004 |
-| [t007](t007.md) | Closeout | 10m | t005, t006 |
+| [t001](done/t001.md) | Replace binary `acceptsGzip` keying with canonical `Accept-Encoding` negotiation (`br`, `zstd`, `gzip`, `identity`, respecting `q=0` refusals and `resourceKey` peer affinity) — **DONE** | 1h | — |
+| [t002](done/t002.md) | Guard `decide` and lookup against cross-encoding poisoning: verify stored `Content-Encoding` is accepted by the client and never serve an unaccepted coding — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | Extend `unencodedVariant` lookup across all encoding buckets while preserving `w3/075` / `w3/077` bare-`HEAD` and bare-`GET` single-fill behavior — **DONE** | 45m | t002 |
+| [t004](done/t004.md) | Add multi-encoding, `q=0`, poisoning-guard, and two-replica peer tests; update `docs/ADR004-app-deployment.md` § Edge caching — **DONE** | 30m | t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t005, t006 |
 
 ## Definition of done
 

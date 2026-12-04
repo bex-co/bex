@@ -34,8 +34,9 @@ import (
 // same one, and a replica that is not the owner forwards the request there. A
 // key is then filled once for the whole service and stored once, and losing a
 // replica moves only the keys it owned. The owner is the resource's, not the
-// key's (resourceKey): both encodings of one resource live on one replica, so
-// a HEAD finds the page a GET of the other encoding stored (w3/075). A forward that fails before any answer
+// key's (resourceKey): all encoding variants of one resource live on one
+// replica, so a HEAD or alternate-encoding request finds an unencoded page
+// stored by another bucket (w3/075, w2/m769). A forward that fails before any answer
 // is served here instead, so a replica that is gone costs nothing but the
 // cache.
 
@@ -66,6 +67,7 @@ type forwardKey struct{}
 type forwarding struct {
 	in         *http.Request
 	key, owner string
+	prefs      acceptPrefs
 }
 
 // SetPeers replaces the tier this replica shares its cache with: self is its
@@ -123,8 +125,8 @@ func (h *Handler) acceptedHop(r *http.Request) bool {
 
 // forward sends r, whose cache key is key, to its owner and passes the owner's
 // answer through unchanged, CF-Cache-Status and Age included.
-func (h *Handler) forward(w http.ResponseWriter, r *http.Request, key, owner string) {
-	ctx := context.WithValue(r.Context(), forwardKey{}, &forwarding{in: r, key: key, owner: owner})
+func (h *Handler) forward(w http.ResponseWriter, r *http.Request, key, owner string, prefs acceptPrefs) {
+	ctx := context.WithValue(r.Context(), forwardKey{}, &forwarding{in: r, key: key, owner: owner, prefs: prefs})
 	h.forwarder.ServeHTTP(w, r.WithContext(ctx))
 }
 
@@ -159,7 +161,7 @@ func newForwarder(h *Handler) *httputil.ReverseProxy {
 			if fw.in.Context().Err() != nil {
 				return
 			}
-			h.serve(w, fw.in, fw.key)
+			h.serve(w, fw.in, resourceKey(fw.in), fw.key, fw.in.Header.Values("Accept-Encoding"), fw.prefs)
 		},
 	}
 }

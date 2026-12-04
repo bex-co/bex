@@ -36,11 +36,15 @@ limitations under the License.
 //     uncacheable responses abort the fill and proxy the original Range request
 //     straight from origin, and upstream 206s are never stored under the
 //     un-ranged key.
-//   - Encodings (w3/075, w3/077): a page is stored per encoding preference,
-//     whether its client takes gzip. A request whose own page is missing reads
-//     the one stored under the other preference when that page is not encoded
-//     and the client takes identity, as Cloudflare, Render's CDN, keeps one
-//     object per URL.
+//   - Encodings (w3/075, w3/077, w2/m769): a page is keyed by the canonical
+//     subset of {zstd, br, gzip} accepted by the client (at most 8 bounded
+//     buckets per URL, plus identity, respecting RFC 9110 §12.5.3 q=0 refusals
+//     and "*" wildcards). Origin fills forward only the bucket's normalized
+//     Accept-Encoding, decide refuses to store any response whose
+//     Content-Encoding does not fit the bucket (BYPASS), and lookups verify the
+//     stored Content-Encoding is accepted by the client. A miss whose client
+//     accepts identity reads a fresh unencoded page stored in any other bucket
+//     for the same resource so unencoded assets fill once across all clients.
 //   - HEAD (w3/075): a HEAD is answered from a stored GET; a miss is filled
 //     with a GET whose header fields alone the client gets, as Cloudflare
 //     fills one.
@@ -338,6 +342,7 @@ type fillKey struct{}
 // fill is one leader's fetch in progress, carried on the request context.
 type fill struct {
 	key, fetched string
+	bucket       encodingMask
 	flight       *flight
 	// client is the leader's own request header, validators and all; the
 	// upstream sees none (except the stored entry's validators on conditional
@@ -569,29 +574,42 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.proxy.ServeHTTP(w, r)
 		return
 	}
-	key := cacheKey(r)
+	acceptValues := r.Header.Values("Accept-Encoding")
+	prefs := parseAcceptEncoding(acceptValues...)
+	if prefs.bucket == 0 && !prefs.identity {
+		// Client refuses every coding we can cache (including identity), e.g.
+		// Accept-Encoding: *;q=0 or identity;q=0. Pass through uncached.
+		h.proxyWithStatus(w, r, statusBypass)
+		return
+	}
+	resource := resourceKey(r)
+	key := variantKey(resource, prefs.bucket)
 	if !hop {
-		if owner := h.owner(resourceKey(r)); owner != "" {
-			h.forward(w, r, key, owner)
+		if owner := h.owner(resource); owner != "" {
+			h.forward(w, r, key, owner, prefs)
 			return
 		}
 	}
-	h.serve(w, r, key)
+	h.serve(w, r, resource, key, acceptValues, prefs)
 }
 
 // serve answers an eligible request from this replica's own cache, filling or
 // revalidating it on a miss or expiry.
-func (h *Handler) serve(w http.ResponseWriter, r *http.Request, key string) {
-	state, e, body, cacheStatus, bg := h.lookupForServe(key)
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, resource, key string, acceptValues []string, prefs acceptPrefs) {
+	state, e, body, cacheStatus, bg := h.lookupForServe(key, acceptValues, prefs)
 	if bg != nil {
-		h.startBackgroundRefresh(r, key, bg)
+		h.startBackgroundRefresh(r, key, prefs.bucket, bg)
+	}
+	if state == lookupIncompatible {
+		h.proxyWithStatus(w, r, statusBypass)
+		return
 	}
 	if state == lookupFresh || (state == lookupStale && e != nil) {
 		h.writeEntryWithStatus(w, r.Method, r.Header, e, body, cacheStatus)
 		return
 	}
 	if state == lookupMiss {
-		if alt, altBody := h.unencodedVariant(r); alt != nil {
+		if alt, altBody := h.unencodedVariant(resource, prefs); alt != nil {
 			h.writeEntryWithStatus(w, r.Method, r.Header, alt, altBody, statusHit)
 			return
 		}
@@ -600,7 +618,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, key string) {
 	if state == lookupExpired || state == lookupStale {
 		fetched = statusExpired
 	}
-	h.fetch(w, r, key, fetched)
+	h.fetch(w, r, key, acceptValues, prefs, fetched)
 }
 
 // Profile is the profile the proxy caches by.
@@ -709,97 +727,69 @@ func (h *Handler) requestEligible(r *http.Request) bool {
 	return true
 }
 
-// acceptsGzip reports a client that takes gzip: a gzip (or *) coding with a
-// nonzero quality.
-func acceptsGzip(header string) bool {
-	for member := range strings.SplitSeq(header, ",") {
-		if coding, q := weighted(member); (coding == "gzip" || coding == "*") && q != 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// acceptsIdentity reports a client that takes a page with no content coding:
-// every client but one that refused it, by identity;q=0 or, with no identity
-// member of its own, by *;q=0 (RFC 9110 §12.5.3).
-func acceptsIdentity(header string) bool {
-	star := true
-	for member := range strings.SplitSeq(header, ",") {
-		switch coding, q := weighted(member); coding {
-		case "identity":
-			return q != 0
-		case "*":
-			star = q != 0
-		}
-	}
-	return star
-}
-
-// weighted is one Accept-Encoding member's coding, lower-cased, and its
-// quality: 1 unless a q parameter parses to another.
-func weighted(member string) (string, float64) {
-	coding, params, _ := strings.Cut(strings.TrimSpace(member), ";")
-	q := 1.0
-	if v, ok := strings.CutPrefix(strings.TrimSpace(params), "q="); ok {
-		if f, err := strconv.ParseFloat(v, 64); err == nil {
-			q = f
-		}
-	}
-	return strings.ToLower(strings.TrimSpace(coding)), q
-}
-
 // resourceKey names what r asks for, whatever encodings it takes. The tier
-// routes by it (peers.go), so both of a resource's pages live on its owner.
+// routes by it (peers.go), so all encoding variants of a resource live on its
+// owner.
 func resourceKey(r *http.Request) string {
 	return r.Host + "\x00" + r.URL.RequestURI()
 }
 
-// cacheKey is the key r's page is stored under: its resource, and whether its
-// client takes gzip.
+// cacheKey is the key r's page is stored under: its resource and the canonical
+// subset of {zstd, br, gzip} its client accepts (bounded to 8 buckets).
 func cacheKey(r *http.Request) string {
-	return variantKey(resourceKey(r), acceptsGzip(r.Header.Get("Accept-Encoding")))
+	return variantKey(resourceKey(r), parseAcceptEncoding(r.Header.Values("Accept-Encoding")...).bucket)
 }
 
-func variantKey(resource string, gzip bool) string {
-	return resource + "\x00" + strconv.FormatBool(gzip)
+func variantKey(resource string, bucket encodingMask) string {
+	return resource + "\x00" + bucketKeyNames[bucket]
 }
 
-// unencodedVariant answers a request that missed its own key from the page
-// stored for the same resource under the other encoding preference, when that
-// page is not encoded and r takes identity: the page then suits r as well as
-// one of its own preference would (RFC 9110 §12.5.3), and states no encoding r
-// did not accept. A gzip page never answers a client that does not take gzip.
-// The edge needs it both ways: Traefik adds Accept-Encoding: gzip to a GET that
-// came without one but passes a HEAD as it came, so a bare client's GET fills
-// the gzip key and its HEAD asks for the other (w3/075), and a HEAD's fill
-// stores the identity key that client's next GET does not ask for (w3/077).
-// It returns nil when there is no such page.
-func (h *Handler) unencodedVariant(r *http.Request) (*entry, *os.File) {
-	accept := r.Header.Get("Accept-Encoding")
-	if !acceptsIdentity(accept) {
+// unencodedVariant answers a request that missed its own key from a fresh
+// unencoded page stored for the same resource under any other encoding bucket,
+// when r accepts identity: the page then suits r as well as one of its own
+// preference would (RFC 9110 §12.5.3), and states no encoding r did not
+// accept. An encoded (br/zstd/gzip) page never answers a miss in another
+// bucket. The edge needs it both ways: Traefik adds Accept-Encoding: gzip to a
+// GET that came without one but passes a HEAD as it came, so a bare client's
+// GET fills the gzip key and its HEAD asks for identity (w3/075), a HEAD's
+// fill stores identity for the client's next GET (w3/077), and an unencoded
+// asset filled by a browser (br,gzip) answers gzip-only, zstd, and bare
+// clients with one origin fill (w2/m769). It returns nil when there is no such
+// page.
+func (h *Handler) unencodedVariant(resource string, prefs acceptPrefs) (*entry, *os.File) {
+	if !prefs.identity {
 		return nil, nil
 	}
-	e, body := h.lookupFresh(variantKey(resourceKey(r), !acceptsGzip(accept)))
-	if e == nil || unencoded(e.header) {
+	now := h.cfg.Now()
+	h.mu.Lock()
+	defer h.unlock()
+	for bucket := encodingMask(0); bucket <= encAll; bucket++ {
+		if bucket == prefs.bucket {
+			continue
+		}
+		el, ok := h.entries[variantKey(resource, bucket)]
+		if !ok {
+			continue
+		}
+		e := el.Value.(*entry)
+		if !e.isFresh(now) {
+			if !e.isRetainable(now) {
+				h.removeLocked(el)
+			}
+			continue
+		}
+		if !unencoded(e.header) {
+			continue
+		}
+		body, err := openBody(e)
+		if err != nil {
+			h.removeLocked(el)
+			continue
+		}
+		h.lru.MoveToFront(el)
 		return e, body
 	}
-	if body != nil {
-		_ = body.Close()
-	}
 	return nil, nil
-}
-
-// unencoded reports a header that names no content coding beyond identity.
-func unencoded(header http.Header) bool {
-	for _, v := range header.Values("Content-Encoding") {
-		for coding := range strings.SplitSeq(v, ",") {
-			if c := strings.TrimSpace(coding); c != "" && !strings.EqualFold(c, "identity") {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 type lookupState int
@@ -809,6 +799,7 @@ const (
 	lookupFresh
 	lookupStale
 	lookupExpired
+	lookupIncompatible
 )
 
 type bgRefreshPlan struct {
@@ -817,42 +808,17 @@ type bgRefreshPlan struct {
 	generation uint64
 }
 
-// lookupFresh returns a fresh entry for key with its open body file, or nil.
-// Retainable stale entries are left intact for requests on their own key;
-// entries past retainUntil are evicted.
-func (h *Handler) lookupFresh(key string) (*entry, *os.File) {
-	h.mu.Lock()
-	defer h.unlock()
-	el, ok := h.entries[key]
-	if !ok {
-		return nil, nil
-	}
-	e := el.Value.(*entry)
-	now := h.cfg.Now()
-	if !e.isFresh(now) {
-		if !e.isRetainable(now) {
-			h.removeLocked(el)
-		}
-		return nil, nil
-	}
-	body, err := openBody(e)
-	if err != nil {
-		h.removeLocked(el)
-		return nil, nil
-	}
-	h.lru.MoveToFront(el)
-	return e, body
-}
-
 // lookupForServe inspects key under h.mu and returns:
-//   - lookupFresh + e + open body + statusHit when fresh;
+//   - lookupFresh + e + open body + statusHit when fresh and accepted by acceptValues;
+//   - lookupIncompatible when a fresh or SWR-eligible entry's Content-Encoding
+//     is not accepted by acceptValues (e.g., an unencoded entry for identity;q=0);
 //   - lookupStale + e + open body + statusUpdating/statusStale (+ optional
 //     bgRefreshPlan to launch) when expired within stale-while-revalidate;
 //   - lookupStale + nil when expired outside SWR but still retainable for
 //     conditional revalidation or stale-if-error;
 //   - lookupExpired + nil when expired beyond retention and removed now;
 //   - lookupMiss + nil when absent.
-func (h *Handler) lookupForServe(key string) (lookupState, *entry, *os.File, string, *bgRefreshPlan) {
+func (h *Handler) lookupForServe(key string, acceptValues []string, prefs acceptPrefs) (lookupState, *entry, *os.File, string, *bgRefreshPlan) {
 	h.mu.Lock()
 	defer h.unlock()
 	el, ok := h.entries[key]
@@ -862,6 +828,9 @@ func (h *Handler) lookupForServe(key string) (lookupState, *entry, *os.File, str
 	e := el.Value.(*entry)
 	now := h.cfg.Now()
 	if e.isFresh(now) {
+		if !encodingAcceptedPrefs(prefs, acceptValues, e.header.Values("Content-Encoding")) {
+			return lookupIncompatible, nil, nil, "", nil
+		}
 		body, err := openBody(e)
 		if err != nil {
 			h.removeLocked(el)
@@ -875,6 +844,9 @@ func (h *Handler) lookupForServe(key string) (lookupState, *entry, *os.File, str
 		return lookupExpired, nil, nil, "", nil
 	}
 	if e.canServeSWR(now) {
+		if !encodingAcceptedPrefs(prefs, acceptValues, e.header.Values("Content-Encoding")) {
+			return lookupIncompatible, nil, nil, "", nil
+		}
 		body, err := openBody(e)
 		if err != nil {
 			h.removeLocked(el)
@@ -928,13 +900,18 @@ func openBody(e *entry) (*os.File, error) {
 
 // fetch fetches or revalidates key once, however many requests miss or expire
 // on it at the same time.
-func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key, fetched string) {
+func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key string, acceptValues []string, prefs acceptPrefs, fetched string) {
 	h.mu.Lock()
 	// A concurrent refresh may have stored a fresh entry since lookupForServe.
 	if el, ok := h.entries[key]; ok {
 		e := el.Value.(*entry)
 		now := h.cfg.Now()
 		if e.isFresh(now) {
+			if !encodingAcceptedPrefs(prefs, acceptValues, e.header.Values("Content-Encoding")) {
+				h.unlock()
+				h.proxyWithStatus(w, r, statusBypass)
+				return
+			}
 			if body, err := openBody(e); err == nil {
 				h.lru.MoveToFront(el)
 				h.unlock()
@@ -952,6 +929,10 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key, fetched str
 			return
 		}
 		if e := f.stored; e != nil {
+			if !encodingAcceptedPrefs(prefs, acceptValues, e.header.Values("Content-Encoding")) {
+				h.proxyWithStatus(w, r, statusBypass)
+				return
+			}
 			if body, ok := h.openStored(e); ok {
 				status := f.status
 				if status == "" {
@@ -969,6 +950,11 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key, fetched str
 	if el, ok := h.entries[key]; ok {
 		e := el.Value.(*entry)
 		if e.isRetainable(h.cfg.Now()) {
+			if !encodingAcceptedPrefs(prefs, acceptValues, e.header.Values("Content-Encoding")) {
+				h.unlock()
+				h.proxyWithStatus(w, r, statusBypass)
+				return
+			}
 			stale = e
 			fetched = statusExpired
 		} else {
@@ -992,7 +978,7 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key, fetched str
 		h.retainFileLocked(stale.file)
 	}
 	h.unlock()
-	rr, fallbackStatus := h.runFlight(w, r, key, fetched, stale, f, generation, false)
+	rr, fallbackStatus := h.runFlight(w, r, key, prefs.bucket, fetched, stale, f, generation, false)
 	if rr != nil {
 		h.writeEntry(w, r.Method, r.Header, rr.entry, rr.body, rr.status, false)
 		return
@@ -1012,7 +998,7 @@ func (h *Handler) proxyWithStatus(w http.ResponseWriter, r *http.Request, status
 // for an expired stale-while-revalidate entry. The caller has already acquired
 // h.fills, installed bg.flight in h.flights, retained bg.stale.file, and added
 // to h.bgWG.
-func (h *Handler) startBackgroundRefresh(r *http.Request, key string, bg *bgRefreshPlan) {
+func (h *Handler) startBackgroundRefresh(r *http.Request, key string, bucket encodingMask, bg *bgRefreshPlan) {
 	// Clone the minimal request fields needed by ReverseProxy before ServeHTTP
 	// returns and the HTTP server can reuse r.
 	u := *r.URL
@@ -1033,7 +1019,7 @@ func (h *Handler) startBackgroundRefresh(r *http.Request, key string, bg *bgRefr
 		defer h.bgWG.Done()
 		ctx, cancel := context.WithTimeout(bgReq.Context(), bgRefreshTimeout)
 		defer cancel()
-		_, _ = h.runFlight(&discardResponseWriter{header: http.Header{}}, bgReq.WithContext(ctx), key, statusExpired, bg.stale, bg.flight, bg.generation, true)
+		_, _ = h.runFlight(&discardResponseWriter{header: http.Header{}}, bgReq.WithContext(ctx), key, bucket, statusExpired, bg.stale, bg.flight, bg.generation, true)
 	}()
 }
 
@@ -1042,7 +1028,7 @@ func (h *Handler) startBackgroundRefresh(r *http.Request, key string, bg *bgRefr
 // stale body file reference when done. For a foreground Range leader it returns
 // either a ready rangedResponse to slice or a fallbackStatus to proxy the
 // client's original Range request directly after fill resources are released.
-func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key, fetched string, stale *entry, f *flight, generation uint64, background bool) (*rangedResponse, string) {
+func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key string, bucket encodingMask, fetched string, stale *entry, f *flight, generation uint64, background bool) (*rangedResponse, string) {
 	var clientHeader http.Header
 	if !background {
 		clientHeader = r.Header
@@ -1050,6 +1036,7 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key, fetched
 	st := &fill{
 		key:        key,
 		fetched:    fetched,
+		bucket:     bucket,
 		flight:     f,
 		client:     clientHeader,
 		method:     r.Method,
@@ -1109,11 +1096,7 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key, fetched
 			st.revalidating = true
 		}
 	}
-	if acceptsGzip(r.Header.Get("Accept-Encoding")) {
-		out.Header.Set("Accept-Encoding", "gzip")
-	} else {
-		out.Header.Set("Accept-Encoding", "identity")
-	}
+	out.Header.Set("Accept-Encoding", bucketAcceptHeaders[bucket])
 	h.proxy.ServeHTTP(&teeWriter{ResponseWriter: w, st: st}, out)
 	if st.rangedResp != nil {
 		rr := st.rangedResp
@@ -1175,6 +1158,13 @@ func (h *Handler) decide(resp *http.Response) error {
 	// Never store an upstream 206 Partial Content under the un-ranged resource
 	// key: partial bytes must not poison full 200 hits or other byte ranges.
 	cacheable := pol.ttl > 0 && resp.StatusCode != http.StatusPartialContent && resp.ContentLength <= h.cfg.MaxObjectBytes
+	// Never store a response whose Content-Encoding is unsupported, multi-coded,
+	// or outside the fill bucket's accepted codings (cross-encoding poisoning
+	// guard, w2/m769).
+	if cacheable && !codingFitsBucket(resp.Header, st.bucket) {
+		cacheable = false
+		status = statusBypass
+	}
 	if cacheable {
 		st.keep, st.policy, st.status, st.header = true, pol, resp.StatusCode, resp.Header.Clone()
 		status = st.fetched
@@ -1278,7 +1268,7 @@ func (h *Handler) handleNotModified(resp *http.Response, st *fill, now time.Time
 
 	merged := mergeNotModifiedHeaders(st.stale.header, resp.Header)
 	pol, _ := responsePolicyAt(st.stale.status, merged, now)
-	if pol.ttl > 0 {
+	if pol.ttl > 0 && codingFitsBucket(merged, st.bucket) {
 		refreshed := newEntry(st.key, st.stale.status, merged, st.stale.body, st.stale.file, st.stale.size, now, pol)
 		if h.store(refreshed, st.generation, refreshed.file != "") {
 			st.flight.settle(refreshed, statusHit)

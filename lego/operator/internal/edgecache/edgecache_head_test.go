@@ -98,7 +98,7 @@ func (o *codingOrigin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ETag", `"v1"`)
 	w.Header().Set("Vary", "Accept-Encoding")
 	body := []byte("body:" + r.URL.Path)
-	if acceptsGzip(r.Header.Get("Accept-Encoding")) {
+	if parseAcceptEncoding(r.Header.Get("Accept-Encoding")).bucket&encGzip != 0 {
 		var buf bytes.Buffer
 		zw := gzip.NewWriter(&buf)
 		_, _ = zw.Write(body)
