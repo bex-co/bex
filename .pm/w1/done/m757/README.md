@@ -1,6 +1,6 @@
 # w1 · m757 — A sandbox's output is kept and read through Render's `sandbox` logs filter, and its drawer has Render's Logs tab
 
-**Worker:** worker1 **Goal:** a sandbox's command output can be read after the command ends, as on Render. REST `list-logs` (`GET /v1/logs?resource=<sbg-…>&sandbox=<sbx-…>`), its `values` and `subscribe` routes, GraphQL and MCP serve it for a sandbox the caller can see in their own workspace; the sandbox drawer has Render's Logs tab, and an execution event's "View in logs" opens it at the command's time. Another workspace's sandbox, and one the caller's own boundary hides, answers not found on every surface and with every key scope. **Status:** blocked (pin must carry `d0c10ed138`: once production runs it, a worker checks that the `deploy.yml` run that set the pin ran its `deploy` job and finished and that the served files match its image, signs in as the QA user (`scripts/qa-login.sh`, account language English) in `bex-canary` (selected), creates one sandbox (disposable) on the smallest plan, runs a command, terminates it by its recorded id after checking its name and workspace, then loads its drawer's Logs tab directly with the sandbox's read held and compares that frame with the ready tab at 1440 and 390 px (the toolbar, its controls and the panel must not move), logs out (401), records it in t009 and closes the milestone (t013). t001–t008 and t010–t012 are done; t009's production walk on pin `04a6aac342e2` held everywhere else (REST, GraphQL, MCP, the live tail, the refusals, capture under gVisor, the drawer's Logs tab), and `d0c10ed138` fixes the one frame that moved)
+**Worker:** worker1 **Goal:** a sandbox's command output can be read after the command ends, as on Render. REST `list-logs` (`GET /v1/logs?resource=<sbg-…>&sandbox=<sbx-…>`), its `values` and `subscribe` routes, GraphQL and MCP serve it for a sandbox the caller can see in their own workspace; the sandbox drawer has Render's Logs tab, and an execution event's "View in logs" opens it at the command's time. Another workspace's sandbox, and one the caller's own boundary hides, answers not found on every surface and with every key scope. **Status:** done (2026-12-04: every task done; t009's production walk held at pin `04a6aac342e2`, and its frame re-check, a direct load of an ended sandbox's Logs tab with the sandbox's read held, matched the ready tab at 1440 and 390 px at pin `5eeb1d06dec8`)
 
 ## Tasks (in order)
 
@@ -14,11 +14,11 @@
 | [t006](done/t006.md) | Dashboard: the sandbox drawer's Logs tab — **DONE** | 2h | t004 |
 | [t007](done/t007.md) | Dashboard: an execution event's "View in logs" opens the Logs tab at the command's time — **DONE** | 45m | t006 |
 | [t008](done/t008.md) | Docs: what bex serves for a sandbox's logs — **DONE** | 45m | t005, t007 |
-| [t009](t009.md) | Verify: locally, and on production in `bex-canary` | 1h30m | t002, t008 |
+| [t009](done/t009.md) | Verify: locally, and on production in `bex-canary` — **DONE** | 1h30m | t002, t008 |
 | [t010](done/t010.md) | Render parity — **DONE** | 30m | t009 |
 | [t011](done/t011.md) | Simplify — **DONE** | 15m | t010 |
 | [t012](done/t012.md) | Test coverage — **DONE** | 45m | t010 |
-| [t013](t013.md) | Closeout | 10m | t011, t012 |
+| [t013](done/t013.md) | Closeout — **DONE** | 10m | t011, t012 |
 
 Total: **13 tasks, about 14h10m**.
 
@@ -76,4 +76,14 @@ A sandbox runs its tenant's code and prints whatever that code prints, so its ou
   - **Its `deploy.yml` run (47246317937) deployed it.** `build` 01:47:23–02:12:00Z and `deploy` 02:12:07–02:19:36Z, both successful; no run was in flight at any read.
   - **Production serves this pin's dashboard and bex-api.** The sign-in page's 11 files and the 22 the walk loaded were byte for byte the pinned dashboard image's (`sha256:2c7c7357…`), and bex-api answered the `sandbox` filter it used to refuse. The shipper's `render_sandbox_logs` is live: the sandbox's lines arrived under the labels only it writes (Argo CD's status is not public, and this checkout has no cluster credential).
 - **Next:** t009 step 3 as the QA user in `bex-canary`, then the logout (401), then t013 if the definition of done holds.
-- **Outcome (2026-12-04):** t009 step 3 held at pin `04a6aac342e2` except for one frame ([t009 § Production walk](t009.md#production-walk-2026-12-04-pin-04a6aac342e2)). Capture works under gVisor from all three entry paths, a command's output after its client left included; REST, GraphQL, MCP and the live tail answer the same lines; every refusal reads as an unknown id, a deleted group's too; the drawer's Logs tab, View in logs and Render's path work at 1440 and 390 px. The defect: a direct load of an ended sandbox's Logs tab drew a running sandbox's toolbar before the sandbox's read landed, and at 390 px the log panel then moved 44 px down. `d0c10ed138` warms that read in the group page's loader; parked again until production runs it. Follow-ups [w1/227](../../227.md) and [w1/228](../../228.md).
+- **Outcome (2026-12-04):** t009 step 3 held at pin `04a6aac342e2` except for one frame ([t009 § Production walk](done/t009.md#production-walk-2026-12-04-pin-04a6aac342e2)). Capture works under gVisor from all three entry paths, a command's output after its client left included; REST, GraphQL, MCP and the live tail answer the same lines; every refusal reads as an unknown id, a deleted group's too; the drawer's Logs tab, View in logs and Render's path work at 1440 and 390 px. The defect: a direct load of an ended sandbox's Logs tab drew a running sandbox's toolbar before the sandbox's read landed, and at 390 px the log panel then moved 44 px down. `d0c10ed138` warms that read in the group page's loader; parked again until production runs it. Follow-ups [w1/227](../../227.md) and [w1/228](../../228.md).
+
+## Unblock (2026-12-04, pin `5eeb1d06dec8`)
+
+- **Affected:** w1/m757 t009 (the frame re-check on production) and t013.
+- **Source:** verified evidence for the pin.
+  - **The pin carries the fix.** Production's newest pin, `chore(deploy): pin platform images to 5eeb1d06dec8` (`02f7425490`, 2026-12-04 08:44:30Z), carries `d0c10ed138` (`git merge-base --is-ancestor d0c10ed138 5eeb1d06dec8` exits 0).
+  - **Its `deploy.yml` run (47295840636) deployed it.** `build` 08:15:19–08:39:30Z and `deploy` 08:43:15–08:50:22Z, both successful; the three later runs (`87f50b0dce`, `d5c8277980`, `22001a0951`) built and deployed nothing.
+  - **Production serves this pin's dashboard.** The sign-in page's 11 script and style files (09:27:38Z) were byte for byte the pinned image's (`bex-dashboard@sha256:25b1c234…`, amd64 layer `sha256:35397794…`), and that image's SSR router carries `warmSandboxDetails` in the group page's loader.
+- **Next:** the direct load of an ended sandbox's Logs tab with the sandbox's read held, compared with the ready tab at 1440 and 390 px as the QA user in `bex-canary`, then the logout (401), then t013 if it holds.
+- **Outcome (2026-12-04):** the frame held ([t009 § Production frame re-check](done/t009.md#production-frame-re-check-2026-12-04-pin-5eeb1d06dec8)). The drawer painted the ended sandbox's run range from its first frame, its tab bar, toolbar, controls and panel matched the ready tab at 1440 and 390 px (390: toolbar 180 px tall and the panel at y 353 in both), nothing moved after mounting, and nothing scrolled sideways. The fixture was terminated by its id and the logout answered 401. The definition of done holds; closed (t013).
