@@ -31,6 +31,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/bex-co/bex/lego/operator/internal/byterange"
 )
 
 const bigObjectPath = "/bex-static/site/rev-1/big.txt"
@@ -217,8 +219,8 @@ func TestS3OriginReadsEachSpanOfAMultipartAnswerHeldToTheTag(t *testing.T) {
 	h := New(staticResolver{host: testHost, site: Site{AppID: "site", Revision: "rev-1", PlatformHost: true}}, origin, 1<<20)
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
-	far := []byteRange{{0, 9}, {30000000, 30000009}}
-	header := http.Header{"Range": {formatRanges(far, store.size)}}
+	far := []byterange.Range{{First: 0, Last: 9}, {First: 30000000, Last: 30000009}}
+	header := http.Header{"Range": {byterange.Format(far, store.size)}}
 
 	res, body := roundTripTo(t, server.URL, http.MethodGet, "/big.txt", header)
 	mediaType, params, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
@@ -231,8 +233,8 @@ func TestS3OriginReadsEachSpanOfAMultipartAnswerHeldToTheTag(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := io.ReadAll(p); !bytes.Equal(got, store.bytes(r.first, r.last)) {
-			t.Errorf("part %d-%d = %q, want the store's bytes", r.first, r.last, got)
+		if got, _ := io.ReadAll(p); !bytes.Equal(got, store.bytes(r.First, r.Last)) {
+			t.Errorf("part %d-%d = %q, want the store's bytes", r.First, r.Last, got)
 		}
 	}
 	held := func(rng string) string { return rng + "|" + store.tag }

@@ -25,6 +25,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/http/httpguts"
+
+	"github.com/bex-co/bex/lego/operator/internal/byterange"
 )
 
 // Automatic Brotli (w8/m79, Render's documented static-site behavior) and gzip
@@ -267,7 +269,7 @@ func rangeRead(r *http.Request, size int64) bool {
 	if raw == "" {
 		return false
 	}
-	_, ok := edgeRanges(raw, size)
+	_, ok := byterange.Parse(raw, size)
 	return ok
 }
 

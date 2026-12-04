@@ -27,6 +27,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/bex-co/bex/lego/operator/internal/byterange"
 )
 
 // zeroStream is a streamed object of size zero bytes, generated as it is
@@ -427,7 +429,7 @@ func TestStreamBodyStopCancelsAReadWaitingOnTheStore(t *testing.T) {
 	b := &streamBody{size: 100, ctx: ctx, cancel: cancel, open: func(ctx context.Context, _, _ int64) (io.ReadCloser, error) {
 		return stalledBody{ctx: ctx, reading: reading}, nil
 	}}
-	if err := b.begin([]byteRange{{0, 99}}); err != nil {
+	if err := b.begin([]byterange.Range{{First: 0, Last: 99}}); err != nil {
 		t.Fatal(err)
 	}
 	read := make(chan error, 1)

@@ -34,6 +34,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/bex-co/bex/lego/operator/internal/byterange"
 )
 
 // Each Range form below was sent to Render's static sites on 2026-12-02
@@ -45,14 +47,14 @@ import (
 const capturedPNGBytes = 6695
 
 type rangeForm struct {
-	header []string    // the Range header lines sent
-	spans  []byteRange // the ranges a 206 sends
-	whole  bool        // 200 and the whole body
+	header []string          // the Range header lines sent
+	spans  []byterange.Range // the ranges a 206 sends
+	whole  bool              // 200 and the whole body
 }
 
 func ignoredRange(value string) rangeForm { return rangeForm{header: []string{value}, whole: true} }
 func refusedRange(value string) rangeForm { return rangeForm{header: []string{value}} }
-func servedRange(value string, spans ...byteRange) rangeForm {
+func servedRange(value string, spans ...byterange.Range) rangeForm {
 	return rangeForm{header: []string{value}, spans: spans}
 }
 
@@ -65,18 +67,18 @@ func rangeSpecs(n int, extra ...string) string {
 	return "bytes=" + strings.Join(append(specs, extra...), ",")
 }
 
-func oneByteSpans(n int) []byteRange {
-	spans := make([]byteRange, n)
+func oneByteSpans(n int) []byterange.Range {
+	spans := make([]byterange.Range, n)
 	for i := range spans {
-		spans[i] = byteRange{int64(i), int64(i)}
+		spans[i] = byterange.Range{First: int64(i), Last: int64(i)}
 	}
 	return spans
 }
 
 var (
-	firstTen   = byteRange{0, 9}
-	twentieths = byteRange{20, 29}
-	wholePNG   = byteRange{0, capturedPNGBytes - 1}
+	firstTen   = byterange.Range{First: 0, Last: 9}
+	twentieths = byterange.Range{First: 20, Last: 29}
+	wholePNG   = byterange.Range{First: 0, Last: capturedPNGBytes - 1}
 	zeros      = strings.Repeat("0", 3000)
 )
 
@@ -114,8 +116,8 @@ var edgeRangeForms = []rangeForm{
 	ignoredRange("bytes=6000-,0-9"),
 	ignoredRange("bytes=0-6690,-10"),
 	ignoredRange("bytes=-5,-10"),
-	ignoredRange(rangeSpecs(maxEdgeRangeSpecs + 1)),
-	ignoredRange(rangeSpecs(maxEdgeRangeSpecs, "99999999-")),
+	ignoredRange(rangeSpecs(byterange.MaxEdgeRangeSpecs + 1)),
+	ignoredRange(rangeSpecs(byterange.MaxEdgeRangeSpecs, "99999999-")),
 
 	// It refuses these with the empty 416.
 	refusedRange("bytes="),
@@ -139,9 +141,9 @@ var edgeRangeForms = []rangeForm{
 	servedRange("Bytes=0-9", firstTen),
 	servedRange("BYTES=0-9", firstTen),
 	servedRange("bytes=00-09", firstTen),
-	servedRange("bytes=9-9", byteRange{9, 9}),
-	servedRange("bytes=6694-6694", byteRange{6694, 6694}),
-	servedRange("bytes=-10", byteRange{6685, 6694}),
+	servedRange("bytes=9-9", byterange.Range{First: 9, Last: 9}),
+	servedRange("bytes=6694-6694", byterange.Range{First: 6694, Last: 6694}),
+	servedRange("bytes=-10", byterange.Range{First: 6685, Last: 6694}),
 	servedRange("bytes=0-", wholePNG),
 	servedRange("bytes=-6695", wholePNG),
 	servedRange("bytes=-6696", wholePNG),
@@ -159,13 +161,13 @@ var edgeRangeForms = []rangeForm{
 	servedRange("bytes=0-9,9-2,20-29", firstTen, twentieths),
 	servedRange("bytes=0-9,-0,20-29", firstTen, twentieths),
 	servedRange("bytes="+zeros+"0-"+zeros+"9,"+zeros+"20-"+zeros+"29", firstTen, twentieths),
-	servedRange("bytes=0-9,10-19", firstTen, byteRange{10, 19}),
-	servedRange("bytes=0-9,11-19", firstTen, byteRange{11, 19}),
-	servedRange("bytes=0-9,10-", firstTen, byteRange{10, 6694}),
-	servedRange("bytes=0-9,-10", firstTen, byteRange{6685, 6694}),
-	servedRange(rangeSpecs(maxEdgeRangeSpecs), oneByteSpans(maxEdgeRangeSpecs)...),
+	servedRange("bytes=0-9,10-19", firstTen, byterange.Range{First: 10, Last: 19}),
+	servedRange("bytes=0-9,11-19", firstTen, byterange.Range{First: 11, Last: 19}),
+	servedRange("bytes=0-9,10-", firstTen, byterange.Range{First: 10, Last: 6694}),
+	servedRange("bytes=0-9,-10", firstTen, byterange.Range{First: 6685, Last: 6694}),
+	servedRange(rangeSpecs(byterange.MaxEdgeRangeSpecs), oneByteSpans(byterange.MaxEdgeRangeSpecs)...),
 	// Two Range lines: the edge reads the first, over HTTP/2 and HTTP/1.1.
-	{header: []string{"bytes=0-9", "bytes=20-29"}, spans: []byteRange{firstTen}},
+	{header: []string{"bytes=0-9", "bytes=20-29"}, spans: []byterange.Range{firstTen}},
 }
 
 // capturedPNG is capturedPNGBytes of distinct bytes, so a wrong span shows.
@@ -204,7 +206,7 @@ func TestARangeIsReadAsRendersEdgeReadsIt(t *testing.T) {
 				case form.whole:
 					wantReads = []string{fmt.Sprintf("0-%d", len(data)-1)}
 				case len(form.spans) > 0:
-					wantReads = []string{fmt.Sprintf("%d-%d", form.spans[0].first, form.spans[len(form.spans)-1].last)}
+					wantReads = []string{fmt.Sprintf("%d-%d", form.spans[0].First, form.spans[len(form.spans)-1].Last)}
 				}
 				if got := stream.reads()[before:]; !slices.Equal(got, wantReads) {
 					t.Errorf("%s read %v from the store, want %v", label, got, wantReads)
@@ -278,15 +280,15 @@ func checkRangeAnswer(t *testing.T, label string, rec *httptest.ResponseRecorder
 		}
 	case len(want.spans) == 1:
 		r := want.spans[0]
-		part := data[r.first : r.last+1]
-		if rec.Code != http.StatusPartialContent || hdr.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", r.first, r.last, size) ||
+		part := data[r.First : r.Last+1]
+		if rec.Code != http.StatusPartialContent || hdr.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", r.First, r.Last, size) ||
 			hdr.Get("Content-Length") != strconv.Itoa(len(part)) {
 			t.Errorf("%s => %d Content-Range %q Content-Length %q, want 206 of bytes %d-%d",
-				label, rec.Code, hdr.Get("Content-Range"), hdr.Get("Content-Length"), r.first, r.last)
+				label, rec.Code, hdr.Get("Content-Range"), hdr.Get("Content-Length"), r.First, r.Last)
 			return
 		}
 		if !head && !bytes.Equal(rec.Body.Bytes(), part) {
-			t.Errorf("%s sent %d body bytes, want bytes %d-%d", label, rec.Body.Len(), r.first, r.last)
+			t.Errorf("%s sent %d body bytes, want bytes %d-%d", label, rec.Body.Len(), r.First, r.Last)
 		}
 	default:
 		mediaType, params, err := mime.ParseMediaType(hdr.Get("Content-Type"))
@@ -308,8 +310,8 @@ func checkRangeAnswer(t *testing.T, label string, rec *httptest.ResponseRecorder
 				return
 			}
 			got, _ := io.ReadAll(p)
-			if cr := p.Header.Get("Content-Range"); cr != fmt.Sprintf("bytes %d-%d/%d", r.first, r.last, size) || !bytes.Equal(got, data[r.first:r.last+1]) {
-				t.Errorf("%s part %d = %q with %d bytes, want bytes %d-%d", label, i, cr, len(got), r.first, r.last)
+			if cr := p.Header.Get("Content-Range"); cr != fmt.Sprintf("bytes %d-%d/%d", r.First, r.Last, size) || !bytes.Equal(got, data[r.First:r.Last+1]) {
+				t.Errorf("%s part %d = %q with %d bytes, want bytes %d-%d", label, i, cr, len(got), r.First, r.Last)
 				return
 			}
 		}
@@ -321,7 +323,8 @@ func checkRangeAnswer(t *testing.T, label string, rec *httptest.ResponseRecorder
 
 // FuzzEdgeRanges holds every reading to what ServeContent answers exactly:
 // ranges inside the body, ascending without overlap, at most
-// maxEdgeRangeSpecs of them, and a header that reads back to the same ranges.
+// byterange.MaxEdgeRangeSpecs of them, and a header that reads back to the
+// same ranges.
 func FuzzEdgeRanges(f *testing.F) {
 	for _, form := range edgeRangeForms {
 		f.Add(form.header[0], int64(capturedPNGBytes))
@@ -332,27 +335,27 @@ func FuzzEdgeRanges(f *testing.F) {
 		if size < 0 {
 			size = -(size + 1)
 		}
-		ranges, ok := edgeRanges(value, size)
+		ranges, ok := byterange.Parse(value, size)
 		if !ok {
 			if ranges != nil {
-				t.Fatalf("edgeRanges(%q, %d) ignored the header with ranges %v", value, size, ranges)
+				t.Fatalf("byterange.Parse(%q, %d) ignored the header with ranges %v", value, size, ranges)
 			}
 			return
 		}
-		if len(ranges) > maxEdgeRangeSpecs {
-			t.Fatalf("edgeRanges(%q, %d) = %d ranges, past %d", value, size, len(ranges), maxEdgeRangeSpecs)
+		if len(ranges) > byterange.MaxEdgeRangeSpecs {
+			t.Fatalf("byterange.Parse(%q, %d) = %d ranges, past %d", value, size, len(ranges), byterange.MaxEdgeRangeSpecs)
 		}
 		prev := int64(-1)
 		for _, r := range ranges {
-			if r.first <= prev || r.last < r.first || r.last >= size {
-				t.Fatalf("edgeRanges(%q, %d) = %v: %v is outside the body or out of order", value, size, ranges, r)
+			if r.First <= prev || r.Last < r.First || r.Last >= size {
+				t.Fatalf("byterange.Parse(%q, %d) = %v: %v is outside the body or out of order", value, size, ranges, r)
 			}
-			prev = r.last
+			prev = r.Last
 		}
-		header := formatRanges(ranges, size)
-		again, ok := edgeRanges(header, size)
+		header := byterange.Format(ranges, size)
+		again, ok := byterange.Parse(header, size)
 		if !ok || !slices.Equal(again, ranges) {
-			t.Fatalf("formatRanges(%v) = %q reads back as %v, %v", ranges, header, again, ok)
+			t.Fatalf("byterange.Format(%v) = %q reads back as %v, %v", ranges, header, again, ok)
 		}
 	})
 }

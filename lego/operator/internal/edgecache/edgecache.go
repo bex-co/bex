@@ -21,12 +21,21 @@ limitations under the License.
 //
 //   - Profiles: ProfileStatic caches Render's "common static files" list,
 //     ProfileAll caches every eligible response.
-//   - Eligibility: a GET or HEAD with no Authorization, Range or Upgrade; a
+//   - Eligibility: a GET or HEAD with no Authorization or Upgrade; a
 //     response without Set-Cookie, with a Vary of at most Accept-Encoding,
 //     not an event stream, and either a default-cacheable status (200, 206,
 //     301, 302, 303, 404, 410) or an explicit positive freshness directive on
 //     an RFC-cacheable non-5xx status (203, 204, 300, 307, 308, 405, 414; or
 //     another non-5xx status excluding 304/401 with explicit public).
+//   - Byte ranges (w2/m768): GET requests with Range (and optional If-Range)
+//     slice cached 200 entries directly into 206 Partial Content (single or
+//     multipart/byteranges) or 416 Range Not Satisfiable using the Render-
+//     calibrated parser shared with staticserver (internal/byterange). Cold
+//     cacheable misses fill the full 200 once (stripping Range/If-Range) and
+//     answer the leader with its slice; oversized (> MaxObjectBytes) or
+//     uncacheable responses abort the fill and proxy the original Range request
+//     straight from origin, and upstream 206s are never stored under the
+//     un-ranged key.
 //   - Encodings (w3/075, w3/077): a page is stored per encoding preference,
 //     whether its client takes gzip. A request whose own page is missing reads
 //     the one stored under the other preference when that page is not encoded
@@ -129,7 +138,13 @@ const (
 
 // errServeStaleIfError signals ReverseProxy to discard an upstream 5xx response
 // body and invoke ErrorHandler so stale-if-error can serve the retained entry.
-var errServeStaleIfError = errors.New("edgecache: serve stale-if-error")
+var (
+	errServeStaleIfError  = errors.New("edgecache: serve stale-if-error")
+	errRangeReady         = errors.New("edgecache: ranged response ready")
+	errProxyOriginalRange = errors.New("edgecache: proxy original range request")
+)
+
+type fallbackStatusKey struct{}
 
 // staticExtensions is Render's "common static files" list.
 var staticExtensions = map[string]bool{}
@@ -332,6 +347,7 @@ type fill struct {
 	clientCtx context.Context
 	// head marks a HEAD leader, which is sent the GET's header fields alone.
 	head       bool
+	ranged     bool
 	background bool
 	// stale is the retained expired entry being revalidated or held for
 	// stale-if-error fallback; its disk body file is refcounted in h.fileRefs
@@ -339,6 +355,8 @@ type fill struct {
 	stale           *entry
 	revalidating    bool
 	handledInDecide bool
+	rangedResp      *rangedResponse
+	fallbackStatus  string
 	keep            bool
 	policy          responsePolicy
 	status          int
@@ -681,7 +699,7 @@ func (h *Handler) requestEligible(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	if r.Header.Get("Authorization") != "" || r.Header.Get("Upgrade") != "" || r.Header.Get("Range") != "" {
+	if r.Header.Get("Authorization") != "" || r.Header.Get("Upgrade") != "" {
 		return false
 	}
 	if profile == ProfileStatic {
@@ -974,7 +992,20 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key, fetched str
 		h.retainFileLocked(stale.file)
 	}
 	h.unlock()
-	h.runFlight(w, r, key, fetched, stale, f, generation, false)
+	rr, fallbackStatus := h.runFlight(w, r, key, fetched, stale, f, generation, false)
+	if rr != nil {
+		h.writeEntry(w, r.Method, r.Header, rr.entry, rr.body, rr.status, false)
+		return
+	}
+	if fallbackStatus != "" {
+		h.proxyWithStatus(w, r, fallbackStatus)
+	}
+}
+
+func (h *Handler) proxyWithStatus(w http.ResponseWriter, r *http.Request, status string) {
+	w.Header().Set(StatusHeader, status)
+	ctx := context.WithValue(r.Context(), fallbackStatusKey{}, status)
+	h.proxy.ServeHTTP(w, r.WithContext(ctx))
 }
 
 // startBackgroundRefresh launches a detached, coalesced background revalidation
@@ -1002,14 +1033,16 @@ func (h *Handler) startBackgroundRefresh(r *http.Request, key string, bg *bgRefr
 		defer h.bgWG.Done()
 		ctx, cancel := context.WithTimeout(bgReq.Context(), bgRefreshTimeout)
 		defer cancel()
-		h.runFlight(&discardResponseWriter{header: http.Header{}}, bgReq.WithContext(ctx), key, statusExpired, bg.stale, bg.flight, bg.generation, true)
+		_, _ = h.runFlight(&discardResponseWriter{header: http.Header{}}, bgReq.WithContext(ctx), key, statusExpired, bg.stale, bg.flight, bg.generation, true)
 	}()
 }
 
 // runFlight executes one coalesced upstream fill or revalidation, foreground
 // or background, releasing the fill slot, flight map entry, and any retained
-// stale body file reference when done.
-func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key, fetched string, stale *entry, f *flight, generation uint64, background bool) {
+// stale body file reference when done. For a foreground Range leader it returns
+// either a ready rangedResponse to slice or a fallbackStatus to proxy the
+// client's original Range request directly after fill resources are released.
+func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key, fetched string, stale *entry, f *flight, generation uint64, background bool) (*rangedResponse, string) {
 	var clientHeader http.Header
 	if !background {
 		clientHeader = r.Header
@@ -1022,6 +1055,7 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key, fetched
 		method:     r.Method,
 		clientCtx:  r.Context(),
 		head:       !background && r.Method == http.MethodHead,
+		ranged:     !background && r.Method == http.MethodGet && r.Header.Get("Range") != "",
 		background: background,
 		stale:      stale,
 		dir:        h.cfg.Dir,
@@ -1030,6 +1064,10 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key, fetched
 		purges:     &h.generation,
 	}
 	defer func() {
+		if st.rangedResp != nil && st.rangedResp.body != nil {
+			_ = st.rangedResp.body.Close()
+			st.rangedResp.body = nil
+		}
 		// A temporary file the store did not take is removed, whether the
 		// body was too long, purged, or cut off by a panic in the proxy.
 		if st.file != nil {
@@ -1049,16 +1087,18 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key, fetched
 
 	// The stored body must suit every client the key covers, so the upstream
 	// sees one canonical encoding preference and never the client's own
-	// validators; when revalidating an expired entry with stored validators,
-	// send the stored entry's validators instead so the origin can answer 304.
-	// A HEAD is filled with a GET, as Cloudflare fills one
-	// (developers.cloudflare.com/cache/concepts/cache-behavior): the page is
-	// stored, and decide sends the leader its header fields alone.
+	// validators or Range/If-Range headers; when revalidating an expired entry
+	// with stored validators, send the stored entry's validators instead so the
+	// origin can answer 304. A HEAD is filled with a GET, as Cloudflare fills
+	// one (developers.cloudflare.com/cache/concepts/cache-behavior): the page
+	// is stored, and decide sends the leader its header fields alone.
 	out := r.Clone(context.WithValue(r.Context(), fillKey{}, nil))
 	out = out.WithContext(context.WithValue(out.Context(), fillKey{}, st))
 	out.Method = http.MethodGet
 	out.Header.Del("If-None-Match")
 	out.Header.Del("If-Modified-Since")
+	out.Header.Del("Range")
+	out.Header.Del("If-Range")
 	if stale != nil {
 		if etag := strings.TrimSpace(stale.header.Get("ETag")); etag != "" {
 			out.Header.Set("If-None-Match", etag)
@@ -1075,16 +1115,28 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key, fetched
 		out.Header.Set("Accept-Encoding", "identity")
 	}
 	h.proxy.ServeHTTP(&teeWriter{ResponseWriter: w, st: st}, out)
+	if st.rangedResp != nil {
+		rr := st.rangedResp
+		st.rangedResp = nil
+		return rr, ""
+	}
+	if st.fallbackStatus != "" {
+		if stale != nil {
+			h.evictIfSame(key, stale, generation)
+		}
+		return nil, st.fallbackStatus
+	}
 	if st.handledInDecide {
-		return
+		return nil, ""
 	}
 	if e := st.entry(h.cfg.Now()); e != nil && h.store(e, generation, false) {
 		f.settle(e, statusHit)
-		return
+		return nil, ""
 	}
 	if stale != nil {
 		h.evictIfSame(key, stale, generation)
 	}
+	return nil, ""
 }
 
 // discardResponseWriter discards response output for asynchronous background
@@ -1107,6 +1159,9 @@ func (d *discardResponseWriter) Write(p []byte) (int, error) { return len(p), ni
 func (h *Handler) decide(resp *http.Response) error {
 	st, _ := resp.Request.Context().Value(fillKey{}).(*fill)
 	if st == nil {
+		if status, _ := resp.Request.Context().Value(fallbackStatusKey{}).(string); status != "" {
+			resp.Header.Set(StatusHeader, status)
+		}
 		return nil
 	}
 	now := h.cfg.Now()
@@ -1117,7 +1172,10 @@ func (h *Handler) decide(resp *http.Response) error {
 		return errServeStaleIfError
 	}
 	pol, status := responsePolicyAt(resp.StatusCode, resp.Header, now)
-	if pol.ttl > 0 && resp.ContentLength <= h.cfg.MaxObjectBytes {
+	// Never store an upstream 206 Partial Content under the un-ranged resource
+	// key: partial bytes must not poison full 200 hits or other byte ranges.
+	cacheable := pol.ttl > 0 && resp.StatusCode != http.StatusPartialContent && resp.ContentLength <= h.cfg.MaxObjectBytes
+	if cacheable {
 		st.keep, st.policy, st.status, st.header = true, pol, resp.StatusCode, resp.Header.Clone()
 		status = st.fetched
 	} else {
@@ -1128,22 +1186,84 @@ func (h *Handler) decide(resp *http.Response) error {
 	}
 	resp.Header.Set(StatusHeader, status)
 	unmodified := !st.background && notModified(st.client, resp.StatusCode, resp.Header)
-	if !unmodified && !st.head && !st.background {
+	if unmodified || st.head || st.background {
+		if st.keep {
+			// The limit stops reading a body that overflows: nothing is stored.
+			if _, err := io.Copy(st, io.LimitReader(resp.Body, st.maxBody+1)); err != nil {
+				st.discard()
+			}
+		}
+		_ = resp.Body.Close()
+		resp.Body = http.NoBody
+		if unmodified {
+			resp.StatusCode, resp.ContentLength = http.StatusNotModified, 0
+			notModifiedHeader(resp.Header)
+		}
 		return nil
 	}
-	if st.keep {
-		// The limit stops reading a body that overflows: nothing is stored.
-		if _, err := io.Copy(st, io.LimitReader(resp.Body, st.maxBody+1)); err != nil {
-			st.discard()
-		}
+	if !st.ranged {
+		return nil
 	}
-	_ = resp.Body.Close()
-	resp.Body = http.NoBody
-	if unmodified {
-		resp.StatusCode, resp.ContentLength = http.StatusNotModified, 0
-		notModifiedHeader(resp.Header)
+	if cacheable && resp.StatusCode == http.StatusOK {
+		return h.handleRangedFill(resp, st)
+	}
+	if !cacheable && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) {
+		// Abort the full-body fill without draining and proxy the client's
+		// original Range request directly to upstream.
+		_ = resp.Body.Close()
+		resp.Body = http.NoBody
+		st.fallbackStatus = status
+		return errProxyOriginalRange
 	}
 	return nil
+}
+
+// handleRangedFill buffers a cacheable 200 OK fill (up to MaxObjectBytes),
+// stores it and settles waiting followers, then hands the opened entry back to
+// runFlight to slice the leader's requested Range response. If an unannounced
+// body exceeds MaxObjectBytes or a purge races mid-fill, it aborts without
+// draining and falls back to proxying the client's original Range request.
+func (h *Handler) handleRangedFill(resp *http.Response, st *fill) error {
+	_, copyErr := io.Copy(st, io.LimitReader(resp.Body, st.maxBody+1))
+	_ = resp.Body.Close()
+	resp.Body = http.NoBody
+	if copyErr != nil {
+		st.discard()
+		return copyErr
+	}
+	if st.discarded {
+		st.fallbackStatus = statusDynamic
+		if st.purges.Load() != st.generation {
+			st.fallbackStatus = st.fetched
+		}
+		return errProxyOriginalRange
+	}
+	e := st.entry(h.cfg.Now())
+	if e == nil {
+		st.fallbackStatus = statusDynamic
+		return errProxyOriginalRange
+	}
+	// Open the body file before h.store can unlink it (e.g. concurrent purge
+	// or MaxBytes rejection) so the open fd stays readable for the leader.
+	body, openErr := openBody(e)
+	if openErr != nil {
+		if e.file != "" {
+			_ = os.Remove(e.file)
+		}
+		st.flight.settle(nil, "")
+		return openErr
+	}
+	if h.store(e, st.generation, false) {
+		st.flight.settle(e, statusHit)
+	} else {
+		st.flight.settle(nil, "")
+		if st.stale != nil {
+			h.evictIfSame(st.key, st.stale, st.generation)
+		}
+	}
+	st.handledInDecide = true
+	st.rangedResp = &rangedResponse{entry: e, body: body, status: st.fetched}
+	return errRangeReady
 }
 
 // handleNotModified processes an upstream 304 Not Modified response for a
@@ -1182,6 +1302,21 @@ func (h *Handler) handleNotModified(resp *http.Response, st *fill, now time.Time
 		notModifiedHeader(resp.Header)
 		return nil
 	}
+	if st.ranged && st.stale.status == http.StatusOK {
+		body, err := openBody(st.stale)
+		if err != nil {
+			return err
+		}
+		respEntry := &entry{
+			status: st.stale.status,
+			header: merged,
+			body:   st.stale.body,
+			file:   st.stale.file,
+			size:   st.stale.size,
+		}
+		st.rangedResp = &rangedResponse{entry: respEntry, body: body, status: statusRevalidated}
+		return errRangeReady
+	}
 	if st.stale.status == http.StatusNoContent {
 		resp.StatusCode, resp.ContentLength = http.StatusNoContent, 0
 		resp.Header.Del("Content-Length")
@@ -1211,6 +1346,9 @@ func (h *Handler) handleNotModified(resp *http.Response, st *fill, now time.Time
 // or transport errors when stale-if-error applies (RFC 5861 §4), settling
 // waiting followers with STALE too; otherwise it answers 502 Bad Gateway.
 func (h *Handler) handleProxyError(rw http.ResponseWriter, out *http.Request, err error) {
+	if errors.Is(err, errRangeReady) || errors.Is(err, errProxyOriginalRange) {
+		return
+	}
 	st, _ := out.Context().Value(fillKey{}).(*fill)
 	if st != nil && st.stale != nil && st.stale.canServeSIE(h.cfg.Now()) &&
 		(errors.Is(err, errServeStaleIfError) || st.background || st.clientCtx.Err() == nil) {
@@ -1593,11 +1731,16 @@ func metaCost(e *entry) int64 {
 }
 
 // writeEntryWithStatus answers a request from a stored page: 304 Not Modified
-// when reqHeader's validators match it, the page otherwise. Either carries
-// cacheStatus in CF-Cache-Status and the page's Age, in place of any it was
-// stored with (RFC 9111 §4, §5.1). body is the page's open body file, when it
-// has one; writeEntryWithStatus closes it.
+// when reqHeader's validators match it, a byte-range 206/416 when GET carries
+// a valid Range (and matching If-Range) for a 200 entry, or the full page
+// otherwise. Every answer carries cacheStatus in CF-Cache-Status and the page's
+// Age, in place of any it was stored with (RFC 9111 §4, §5.1). body is the
+// page's open body file, when it has one; writeEntryWithStatus closes it.
 func (h *Handler) writeEntryWithStatus(w http.ResponseWriter, method string, reqHeader http.Header, e *entry, body *os.File, cacheStatus string) {
+	h.writeEntry(w, method, reqHeader, e, body, cacheStatus, true)
+}
+
+func (h *Handler) writeEntry(w http.ResponseWriter, method string, reqHeader http.Header, e *entry, body *os.File, cacheStatus string, withAge bool) {
 	if body != nil {
 		defer func() { _ = body.Close() }()
 	}
@@ -1606,10 +1749,15 @@ func (h *Handler) writeEntryWithStatus(w http.ResponseWriter, method string, req
 		header[k] = append([]string(nil), vs...)
 	}
 	header.Set(StatusHeader, cacheStatus)
-	header.Set("Age", strconv.FormatInt(int64(max(h.cfg.Now().Sub(e.born), 0)/time.Second), 10))
+	if withAge {
+		header.Set("Age", strconv.FormatInt(int64(max(h.cfg.Now().Sub(e.born), 0)/time.Second), 10))
+	}
 	if notModified(reqHeader, e.status, header) {
 		notModifiedHeader(header)
 		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if method == http.MethodGet && writeRangeResponse(w, reqHeader, e, body) {
 		return
 	}
 	if e.status == http.StatusNoContent {

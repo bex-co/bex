@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bex-co/bex/lego/operator/internal/byterange"
 	"github.com/bex-co/bex/lego/operator/internal/edgecache"
 )
 
@@ -126,7 +127,7 @@ type streamBody struct {
 	offset int64
 	// spans are the store spans the response reads, and next the index of
 	// the one to open after the open one.
-	spans []byteRange
+	spans []byterange.Range
 	next  int
 	// rc reads the open span, whose last byte is end, from at.
 	rc      io.ReadCloser
@@ -176,7 +177,7 @@ func (b *streamBody) Read(p []byte) (int, error) {
 
 // begin opens the first of the store spans a response of ranges reads; the
 // rest open as the reads reach them.
-func (b *streamBody) begin(ranges []byteRange) error {
+func (b *streamBody) begin(ranges []byterange.Range) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.spans = storeSpans(ranges)
@@ -185,7 +186,7 @@ func (b *streamBody) begin(ranges []byteRange) error {
 		return err
 	}
 	for _, r := range ranges {
-		b.left += r.last - r.first + 1
+		b.left += r.Length()
 	}
 	return nil
 }
@@ -198,10 +199,10 @@ func (b *streamBody) reach() error {
 		b.rc = nil
 	}
 	if b.rc == nil {
-		for b.next < len(b.spans) && b.spans[b.next].last < b.offset {
+		for b.next < len(b.spans) && b.spans[b.next].Last < b.offset {
 			b.next++
 		}
-		if b.next == len(b.spans) || b.spans[b.next].first > b.offset {
+		if b.next == len(b.spans) || b.spans[b.next].First > b.offset {
 			return fmt.Errorf("staticserver: read at %d of a streamed body outside the spans it opened", b.offset)
 		}
 		if err := b.openSpan(); err != nil {
@@ -219,12 +220,12 @@ func (b *streamBody) reach() error {
 // openSpan opens spans[next].
 func (b *streamBody) openSpan() error {
 	span := b.spans[b.next]
-	rc, err := b.open(b.ctx, span.first, span.last)
+	rc, err := b.open(b.ctx, span.First, span.Last)
 	if err != nil {
 		return err
 	}
 	b.next++
-	b.rc, b.at, b.end = rc, span.first, span.last
+	b.rc, b.at, b.end = rc, span.First, span.Last
 	return nil
 }
 
@@ -244,11 +245,11 @@ func (b *streamBody) stop() (short bool) {
 }
 
 // storeSpans is the spans of the store a response of ranges, ascending and
-// apart as edgeRanges reads them, reads: one span for each run of ranges no
-// more than storeSpanGap apart, and at most maxStoreSpans, cut at the widest
+// apart as byterange.Parse reads them, reads: one span for each run of ranges
+// no more than storeSpanGap apart, and at most maxStoreSpans, cut at the widest
 // gaps (the earlier of two as wide).
-func storeSpans(ranges []byteRange) []byteRange {
-	gap := func(i int) int64 { return ranges[i].first - ranges[i-1].last - 1 }
+func storeSpans(ranges []byterange.Range) []byterange.Range {
+	gap := func(i int) int64 { return ranges[i].First - ranges[i-1].Last - 1 }
 	// cuts holds the index of each range that starts a span after the first.
 	var cuts []int
 	for i := 1; i < len(ranges); i++ {
@@ -261,10 +262,10 @@ func storeSpans(ranges []byteRange) []byteRange {
 		cuts = cuts[:maxStoreSpans-1]
 		slices.Sort(cuts)
 	}
-	spans := make([]byteRange, 0, len(cuts)+1)
+	spans := make([]byterange.Range, 0, len(cuts)+1)
 	first := 0
 	for _, next := range append(cuts, len(ranges)) {
-		spans = append(spans, byteRange{ranges[first].first, ranges[next-1].last})
+		spans = append(spans, byterange.Range{First: ranges[first].First, Last: ranges[next-1].Last})
 		first = next
 	}
 	return spans
@@ -286,7 +287,7 @@ type streamWriter struct {
 	body        *streamBody
 	// ranges are the ranges the request ServeContent read names, as
 	// edgeRequest wrote them: what a 206 sends.
-	ranges  []byteRange
+	ranges  []byterange.Range
 	release func()
 	failed  bool
 }
@@ -309,7 +310,7 @@ func (s *streamWriter) WriteHeader(code int) {
 // ranges of a 206, one or a multipart answer's, else the whole object. One
 // slot covers every span a multipart answer reads, one after the other.
 func (s *streamWriter) open(code int) error {
-	ranges := []byteRange{{0, s.body.size - 1}}
+	ranges := []byterange.Range{{First: 0, Last: s.body.size - 1}}
 	if code == http.StatusPartialContent {
 		if len(s.ranges) == 0 {
 			return errors.New("staticserver: streamed 206 for a request that names no range")

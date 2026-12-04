@@ -50,6 +50,7 @@ import (
 	"golang.org/x/sync/singleflight"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/bex-co/bex/lego/operator/internal/byterange"
 	"github.com/bex-co/bex/lego/operator/internal/edgecache"
 	"github.com/bex-co/bex/lego/operator/internal/notserving"
 	"github.com/bex-co/bex/lego/types/netutil"
@@ -670,7 +671,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// 206 as a buffered body does (w6/216).
 	maxRanges := 0
 	if ranged {
-		maxRanges = maxEdgeRangeSpecs
+		maxRanges = byterange.MaxEdgeRangeSpecs
 	}
 	edge := edgeRequest(r, body.size(), maxRanges, lastModified)
 	var content io.ReadSeeker
@@ -678,7 +679,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	if body.Open != nil {
 		stream = h.newStreamWriter(w, r, site, body, requestPath)
 		defer stream.close()
-		stream.ranges, _ = edgeRanges(edge.Header.Get("Range"), body.size())
+		stream.ranges, _ = byterange.Parse(edge.Header.Get("Range"), body.size())
 		w, content = stream, stream.body
 	} else {
 		content = bytes.NewReader(body.Body)

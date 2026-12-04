@@ -286,7 +286,6 @@ func TestARequestTheCacheCannotShareIsNeverForwarded(t *testing.T) {
 	}{
 		{"POST", nil},
 		{"GET", map[string]string{"Authorization": "Bearer x"}},
-		{"GET", map[string]string{"Range": "bytes=0-1"}},
 		{"GET", map[string]string{"Upgrade": "websocket"}},
 	} {
 		r := request(tc.method, page)

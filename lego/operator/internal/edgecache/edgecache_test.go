@@ -143,7 +143,7 @@ func TestRequestsThatCannotBeSharedBypassTheCache(t *testing.T) {
 	}{
 		{"POST", nil},
 		{"GET", map[string]string{"Authorization": "Bearer x"}},
-		{"GET", map[string]string{"Range": "bytes=0-1"}},
+		{"GET", map[string]string{"Upgrade": "websocket"}},
 	} {
 		if s := get(h, tc.method, "http://app.test/x", tc.header).Header().Get(StatusHeader); s != "DYNAMIC" {
 			t.Errorf("%s %v = %s, want DYNAMIC", tc.method, tc.header, s)

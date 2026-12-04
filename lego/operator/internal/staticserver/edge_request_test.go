@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/bex-co/bex/lego/operator/internal/byterange"
 )
 
 // hexText is n hex digits from a fixed seed: text br shrinks only by about
@@ -192,7 +194,7 @@ func TestIgnoredRangeAnswersAsThePlainGet(t *testing.T) {
 		key("small.js"):    {Body: repeated("console.log('small');\n"), ContentType: "text/javascript"},
 		key("logo.png"):    {Body: repeated("\x89PNG\r\n"), ContentType: "image/png"},
 	})
-	many := "bytes=" + strings.Repeat("0-1,", maxEdgeRangeSpecs)
+	many := "bytes=" + strings.Repeat("0-1,", byterange.MaxEdgeRangeSpecs)
 	many = many[:len(many)-1]
 	ignored := []string{"items=0-9", "bytes=0 - 9", "bytes=0-9,0-5", "bytes=20-29,0-9", many}
 	for _, tc := range []struct{ path, offer string }{

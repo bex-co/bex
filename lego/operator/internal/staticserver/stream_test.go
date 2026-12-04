@@ -28,6 +28,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/bex-co/bex/lego/operator/internal/byterange"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -248,21 +249,21 @@ func TestLargeFileAnswersHeadRangesAndValidatorsWithoutReadingMore(t *testing.T)
 
 // spacedRanges is n one-byte ranges, the first at 0 and the ith gap(i) bytes
 // past the one before it.
-func spacedRanges(n int, gap func(i int) int64) []byteRange {
-	ranges := []byteRange{{0, 0}}
+func spacedRanges(n int, gap func(i int) int64) []byterange.Range {
+	ranges := []byterange.Range{{First: 0, Last: 0}}
 	for i := 1; i < n; i++ {
-		at := ranges[i-1].last + 1 + gap(i)
-		ranges = append(ranges, byteRange{at, at})
+		at := ranges[i-1].Last + 1 + gap(i)
+		ranges = append(ranges, byterange.Range{First: at, Last: at})
 	}
 	return ranges
 }
 
-func rangeHeader(ranges []byteRange) string { return formatRanges(ranges, largeFileBytes) }
+func rangeHeader(ranges []byterange.Range) string { return byterange.Format(ranges, largeFileBytes) }
 
-func spanReads(spans ...byteRange) []string {
+func spanReads(spans ...byterange.Range) []string {
 	reads := make([]string, len(spans))
 	for i, s := range spans {
-		reads[i] = fmt.Sprintf("%d-%d", s.first, s.last)
+		reads[i] = fmt.Sprintf("%d-%d", s.First, s.Last)
 	}
 	return reads
 }
@@ -274,18 +275,18 @@ func spanReads(spans ...byteRange) []string {
 // GETs, cut at the widest gaps.
 func TestLargeFileAnswersSeveralRangesWithAMultipart206(t *testing.T) {
 	// Render's second form: 499 one-byte ranges 1,000 bytes apart.
-	rendersForm := spacedRanges(maxEdgeRangeSpecs, func(int) int64 { return 999 })
+	rendersForm := spacedRanges(byterange.MaxEdgeRangeSpecs, func(int) int64 { return 999 })
 	// 30 ranges, each gap past storeSpanGap and wider than the one before,
 	// so the last 15 gaps are the cuts.
 	spread := spacedRanges(30, func(i int) int64 { return storeSpanGap + 1 + int64(i)*100 })
-	spreadReads := append(spanReads(byteRange{0, spread[14].last}), spanReads(spread[15:]...)...)
-	far := []byteRange{firstTen, {30000000, 30000009}, {largeFileBytes - 10, largeFileBytes - 1}}
+	spreadReads := append(spanReads(byterange.Range{First: 0, Last: spread[14].Last}), spanReads(spread[15:]...)...)
+	far := []byterange.Range{firstTen, {First: 30000000, Last: 30000009}, {First: largeFileBytes - 10, Last: largeFileBytes - 1}}
 	for _, tc := range []struct {
 		name   string
-		ranges []byteRange
+		ranges []byterange.Range
 		reads  []string
 	}{
-		{"bytes=0-9,20-29", []byteRange{firstTen, twentieths}, []string{"0-29"}},
+		{"bytes=0-9,20-29", []byterange.Range{firstTen, twentieths}, []string{"0-29"}},
 		{"499 ranges 1,000 bytes apart", rendersForm, []string{"0-498000"}},
 		{"ranges far apart", far, spanReads(far...)},
 		{"more spans than maxStoreSpans", spread, spreadReads},
@@ -333,19 +334,19 @@ func TestStoreSpansReadNeighborsTogetherAndCutAtTheWidestGaps(t *testing.T) {
 	even := spacedRanges(20, func(int) int64 { return 2 * gap })
 	for _, tc := range []struct {
 		name   string
-		ranges []byteRange
-		want   []byteRange
+		ranges []byterange.Range
+		want   []byterange.Range
 	}{
-		{"one range", []byteRange{{5, 9}}, []byteRange{{5, 9}}},
-		{"adjacent", []byteRange{{0, 9}, {10, 19}}, []byteRange{{0, 19}}},
-		{"a gap of storeSpanGap", []byteRange{{0, 9}, {10 + gap, 19 + gap}}, []byteRange{{0, 19 + gap}}},
-		{"a gap past it", []byteRange{{0, 9}, {11 + gap, 19 + gap}}, []byteRange{{0, 9}, {11 + gap, 19 + gap}}},
+		{"one range", []byterange.Range{{First: 5, Last: 9}}, []byterange.Range{{First: 5, Last: 9}}},
+		{"adjacent", []byterange.Range{{First: 0, Last: 9}, {First: 10, Last: 19}}, []byterange.Range{{First: 0, Last: 19}}},
+		{"a gap of storeSpanGap", []byterange.Range{{First: 0, Last: 9}, {First: 10 + gap, Last: 19 + gap}}, []byterange.Range{{First: 0, Last: 19 + gap}}},
+		{"a gap past it", []byterange.Range{{First: 0, Last: 9}, {First: 11 + gap, Last: 19 + gap}}, []byterange.Range{{First: 0, Last: 9}, {First: 11 + gap, Last: 19 + gap}}},
 		{
-			"close and far", []byteRange{{0, 0}, {100, 100}, {5 * gap, 5 * gap}, {5*gap + 50, 5*gap + 60}},
-			[]byteRange{{0, 100}, {5 * gap, 5*gap + 60}},
+			"close and far", []byterange.Range{{First: 0, Last: 0}, {First: 100, Last: 100}, {First: 5 * gap, Last: 5 * gap}, {First: 5*gap + 50, Last: 5*gap + 60}},
+			[]byterange.Range{{First: 0, Last: 100}, {First: 5 * gap, Last: 5*gap + 60}},
 		},
-		{"one span too many", far, slices.Concat(far[:2], []byteRange{{far[2].first, far[3].last}}, far[4:])},
-		{"equal gaps", even, append(slices.Clone(even[:maxStoreSpans-1]), byteRange{even[maxStoreSpans-1].first, even[19].last})},
+		{"one span too many", far, slices.Concat(far[:2], []byterange.Range{{First: far[2].First, Last: far[3].Last}}, far[4:])},
+		{"equal gaps", even, append(slices.Clone(even[:maxStoreSpans-1]), byterange.Range{First: even[maxStoreSpans-1].First, Last: even[19].Last})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := storeSpans(tc.ranges); !slices.Equal(got, tc.want) {
