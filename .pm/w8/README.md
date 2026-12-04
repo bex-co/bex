@@ -135,7 +135,7 @@ Develop against `.pm/w8/dev-8/`, this worker's own isolated stack on the shared 
 
 - [ ] **m110** — [Make incremental views usable in managed Postgres](m110/README.md) (7 tasks;285m) — production runs the shared image and allowlist since pin `f46c44d9ddb1` ([w21/m584](../w21/done/m584/README.md) closed 2026-11-24); `pg_ivm` admitted on 13–18; next: t001 (verify the supply the image carries), then its own acceptance
 
-- [ ] **m109** — [Make documented DuckDB analytics usable in managed Postgres](m109/README.md) (7 tasks;290m) — production runs the shared image and allowlist since pin `f46c44d9ddb1` ([w21/m584](../w21/done/m584/README.md) closed 2026-11-24); `pg_duckdb` admitted on 16–18; next: t001 (verify the supply the image carries), then its own acceptance
+- [ ] **m109** — [Make documented DuckDB analytics usable in managed Postgres](blocked/m109/README.md) (7 tasks;290m) — **BLOCKED (an upstream pg_duckdb release containing `ec90a4e31f` (#1153), the same gate as w8/236; or the user's decision via `/unblock w8`: carry a build of an unreleased upstream commit or a patched 1.1.1, or set `pg_stat_statements.track = top` on 16–18 until a release lands. The image's pg_duckdb 1.1.1 leaves `pg_stat_statements` unreadable after one DuckDB query, so Top Queries answers 503 for any 16–18 database whose owner used DuckDB, on production since 2026-11-24, and the owner cannot reset it)** — t002–t005 done; t006's regression shipped without the statement-text read; t007's first hosted run (2026-12-04, both native clients, 16 → 18) passed everything else
 
 - [x] **m108** — [Preserve ordinary uploads beyond the ingress body-read deadline](done/m108/README.md) (6 tasks;210m) — **SUPERSEDED 2026-10-29（被 w8/207 的 `readTimeout: 6000s` 取代）**
 
