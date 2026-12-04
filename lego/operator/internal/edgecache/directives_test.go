@@ -446,6 +446,52 @@ func TestResponseTTLStatusEligibility(t *testing.T) {
 	}
 }
 
+// TestResponseTTLPublicAgreesAcrossFreshnessSources pins that max-age and
+// Expires freshness give the same cacheable/not verdict for the same
+// effective directives: only the governing header's public counts, so a
+// TTL-less CDN-Cache-Control ("public") never grants odd-status caching that
+// the max-age path refuses.
+func TestResponseTTLPublicAgreesAcrossFreshnessSources(t *testing.T) {
+	now := time.Date(2026, time.December, 4, 12, 0, 0, 0, time.UTC)
+	future := now.Add(5 * time.Minute).Format(http.TimeFormat)
+	// Odd statuses: not default-cacheable and outside the RFC-cacheable list,
+	// so each needs explicit public + positive freshness to be kept.
+	codes := []int{400, 403, 416, 429}
+	publics := []struct {
+		name   string
+		header http.Header
+	}{
+		{"no public anywhere", http.Header{}},
+		{"public in Cache-Control", http.Header{"Cache-Control": {"public"}}},
+		{"public in CDN-Cache-Control", http.Header{"CDN-Cache-Control": {"public"}}},
+		{"public in both", http.Header{"Cache-Control": {"public"}, "CDN-Cache-Control": {"public"}}},
+	}
+	coveredBypass, coveredCache := false, false
+	for _, code := range codes {
+		for _, pub := range publics {
+			maxAge := canonicalHeader(pub.header)
+			maxAge.Set("Cache-Control", maxAge.Get("Cache-Control")+", max-age=60")
+			expires := canonicalHeader(pub.header)
+			expires.Set("Expires", future)
+			ttl1, st1 := responseTTLAt(code, maxAge, now)
+			ttl2, st2 := responseTTLAt(code, expires, now)
+			kept1, kept2 := ttl1 > 0 && st1 == "", ttl2 > 0 && st2 == ""
+			if kept1 != kept2 {
+				t.Fatalf("code %d %s: max-age path kept=%v (%v,%q), Expires path kept=%v (%v,%q)",
+					code, pub.name, kept1, ttl1, st1, kept2, ttl2, st2)
+			}
+			if kept1 {
+				coveredCache = true
+			} else {
+				coveredBypass = true
+			}
+		}
+	}
+	if !coveredBypass || !coveredCache {
+		t.Fatalf("matrix never settled both ways (bypass=%v cache=%v)", coveredBypass, coveredCache)
+	}
+}
+
 func TestWireNonDefaultStatusesBypassWithoutCacheControl(t *testing.T) {
 	for _, code := range []int{
 		http.StatusNonAuthoritativeInfo,
