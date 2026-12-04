@@ -1,6 +1,6 @@
 # w8 · m110 — Make incremental views usable in managed Postgres
 
-**Worker:** worker8 **Goal:** ordinary applications can use documented incremental views on managed PostgreSQL. **Status:** in progress (t001–t006 done; t007: the hosted acceptance once production runs CloudNativePG build `bex.4`)
+**Worker:** worker8 **Goal:** ordinary applications can use documented incremental views on managed PostgreSQL. **Status:** done (2026-12-04)
 
 ## Tasks (in order)
 
@@ -12,7 +12,7 @@
 | t004 | [Verify Render capability parity across authoring surfaces](done/t004.md) — **DONE** | 25m | t003 |
 | t005 | [Simplify incremental-view delivery](done/t005.md) — **DONE** | 15m | t004 |
 | t006 | [Test actual immediate maintenance and shared data lifecycles](done/t006.md) — **DONE** | 75m | t004 |
-| t007 | [Accept unchanged native migrations and close milestone](t007.md) | 20m | t005, t006 |
+| t007 | [Accept unchanged native migrations and close milestone](done/t007.md) — **DONE** | 20m | t005, t006 |
 
 **Total:**7 tasks/285m.
 
@@ -22,8 +22,8 @@ On supported managed PostgreSQL13–18, ordinary application connections can run
 
 ## Source + Goal linkage
 
-- **Source:** [Native functional CLI sweep447](finding.md), [complete evidence](evidence/cli-sweep447/README.md): both native enable commands fail1 with missing control file, both ordinary SQL controls and all8 data snapshots pass; a real source-compiled local IMMV reference succeeds.
-- **Goal:** [ADR008 usable hosting](../../../docs/ADR008-vision.md), [ADR009 managed PostgreSQL](../../../docs/ADR009-postgresql-management.md), [ADR018 Render compatibility](../../../docs/ADR018-render-parity.md).
+- **Source:** [Native functional CLI sweep447](finding.md), complete evidence (`evidence/cli-sweep447/`, purged from git 2026-11-04): both native enable commands fail1 with missing control file, both ordinary SQL controls and all8 data snapshots pass; a real source-compiled local IMMV reference succeeds.
+- **Goal:** [ADR008 usable hosting](../../../../docs/ADR008-vision.md), [ADR009 managed PostgreSQL](../../../../docs/ADR009-postgresql-management.md), [ADR018 Render compatibility](../../../../docs/ADR018-render-parity.md).
 - **Expected outcome:** Applications can maintain documented incremental views through their existing managed database and unchanged clients.
 - **Why now:** A documented capability is absent from the ordinary operand/configuration. Packaging/preload/activation and metadata restoration require a coordinated repair; a package-presence change alone would leave correctness gaps.
 - **Render parity:** Included because the database capability is tenant-visible across REST/GraphQL/MCP/dashboard/Blueprint authoring. Preserve current fields and document Bex's provisioning policy; compose supplier work with m92/m104/m109 without duplicating their distinct consumers.
@@ -41,18 +41,18 @@ On supported managed PostgreSQL13–18, ordinary application connections can run
 
 - **涉及 ID：** w8/m92、m104、m109、m110、m111、m112
 - **结论来源：** 用户明确决定，补充上一条「当前没有新 rollout 授权」的复核记录。用户先问「Render 是怎么做的」，然后选择方案；之后指出「Render 公开的只是按库 CREATE EXTENSION 这一层契约，背后靠白名单机制放行非 trusted 扩展，需要写 ADR」。
-- **结论：** 采用 [ADR092](../../../docs/ADR092-postgres-extension-supply.md)：每个大版本一个 bex 自建 operand 镜像，内置全部 6 个扩展；owner 按需 `CREATE EXTENSION`；用封闭白名单（supautils 或 pgextwlist，按 ADR 的 5 条性质验证后选定）放行非 trusted 扩展。这与上一条记录的工程方案 1(b)+2(b) 一致。
+- **结论：** 采用 [ADR092](../../../../docs/ADR092-postgres-extension-supply.md)：每个大版本一个 bex 自建 operand 镜像，内置全部 6 个扩展；owner 按需 `CREATE EXTENSION`；用封闭白名单（supautils 或 pgextwlist，按 ADR 的 5 条性质验证后选定）放行非 trusted 扩展。这与上一条记录的工程方案 1(b)+2(b) 一致。
 - **重启已获批准：** 用户批准为采用新镜像对全部托管 Postgres pod **滚动重启一次**。CNPG 1.30.1 已由 w7/m156 原地升级完成，不再与 m65 合并。上一条的「剩余门槛：需要用户接受重启」已解除。
-- **剩余门槛：** 无用户门槛。本项等 [w8/m92/t008](../done/m92/done/t008.md) 的共享镜像和白名单落地（上游依赖），之后恢复，完成本扩展的回归和线上验收。
+- **剩余门槛：** 无用户门槛。本项等 [w8/m92/t008](../m92/done/t008.md) 的共享镜像和白名单落地（上游依赖），之后恢复，完成本扩展的回归和线上验收。
 
 ## Shared operand qualification checkpoint — 2026-10-31
 
-The corrected shared operand/restore source and maintained tests shipped in `fa85c4418`. Historical SQL results remain partial evidence: the renewed complete ordinary-owner restore and original IMMV maintenance checks, actual CNPG 1.30.1 with Free resources, every supported major on both architectures, published-artifact review/adoption and this milestone's original hosted SQL acceptance remain open. The dependency is qualified [w8/m92/t008](../done/m92/done/t008.md) output, not another product or restart decision. Preserve the existing ADR092 D4 single rolling-restart approval, every original DoD and all prior evidence.
+The corrected shared operand/restore source and maintained tests shipped in `fa85c4418`. Historical SQL results remain partial evidence: the renewed complete ordinary-owner restore and original IMMV maintenance checks, actual CNPG 1.30.1 with Free resources, every supported major on both architectures, published-artifact review/adoption and this milestone's original hosted SQL acceptance remain open. The dependency is qualified [w8/m92/t008](../m92/done/t008.md) output, not another product or restart decision. Preserve the existing ADR092 D4 single rolling-restart approval, every original DoD and all prior evidence.
 
 ## Unblock record — 2026-11-24 (w21/m584 t006)
 
 - **Affected IDs:** w8/m110. **Source:** verified evidence, not a user decision.
-- **Finding:** w8/m92/t008 was the gate: qualified per-major operand images and the allowlist. [w21/m584](../../w21/done/m584/README.md) carried it and closed. `pg-operand-image.yml` run `45254127793` gated every major on arm64 and amd64, each extension's owner restore on its own (`deploy/pg-operand/matrix.json`). Production runs the six digests on every managed cluster since pin `f46c44d9ddb1` (2026-11-24). `pg_ivm` is admitted and preloaded on 13–18, and its ordinary-owner restore passed on every major on both architectures (`admittedExtensions`, `lego/operator/internal/controller/database_operand.go`). The ADR092 D4 restart is spent, so using it needs no other restart.
+- **Finding:** w8/m92/t008 was the gate: qualified per-major operand images and the allowlist. [w21/m584](../../../w21/done/m584/README.md) carried it and closed. `pg-operand-image.yml` run `45254127793` gated every major on arm64 and amd64, each extension's owner restore on its own (`deploy/pg-operand/matrix.json`). Production runs the six digests on every managed cluster since pin `f46c44d9ddb1` (2026-11-24). `pg_ivm` is admitted and preloaded on 13–18, and its ordinary-owner restore passed on every major on both architectures (`admittedExtensions`, `lego/operator/internal/controller/database_operand.go`). The ADR092 D4 restart is spent, so using it needs no other restart.
 - **Remaining gates:** none outside this milestone.
 - **Next:** t001: the package is in the image, so verify and record that rather than build it, then t002–t007, including incremental maintenance after a restore and the hosted acceptance.
 
@@ -74,3 +74,13 @@ The corrected shared operand/restore source and maintained tests shipped in `fa8
 - **t004:** consistent with Render. Render documents pg_ivm on 13+ through `CREATE EXTENSION` and nothing else, its API and MCP have no extension operation, and no surface changed ([done/t004.md](done/t004.md)).
 - **t005:** `/simplify` (`8465e401ab`, [done/t005.md](done/t005.md)).
 - **Pinned:** `deploy/gitops/base/cnpg-operator.yaml` names `cnpg-1.30.1-bex.4-8465e401ab…@sha256:76731a8c2bc9…`, which Argo CD syncs from `main` as an in-place manager update with no PostgreSQL restart. t007 checks it on production, then runs the hosted acceptance.
+
+## Closed — 2026-12-04 (`/loopx w8`)
+
+Every definition-of-done clause holds:
+
+- **Supply.** On 13–19, an ordinary owner's original `CREATE EXTENSION IF NOT EXISTS pg_ivm` exits 0, with the module, control file, SQL scripts and helper from the pinned, gated operands, and the preload and allowlist they need (t001 and t002, already met by w21/m584, w3/m702 and w3/m748).
+- **Maintenance.** A real IMMV follows insert, update and delete with no refresh. Both unchanged clients produce every independently expected Unicode and signed snapshot (t006, t007).
+- **Metadata.** It survives an export and restore (the `pg_ivm_restore.sql` sidecar, gated per major) and an in-place major upgrade. That needed CloudNativePG patch `0003` (build `bex.4`, pinned by `46c1e4d4ff`), documented in ADR009 § pg_ivm, ADR092 § The CloudNativePG build and ADR018 (t003).
+- **Tests.** The real-CloudNativePG tests failed before on `bex.2` (run 47424785241) and passed after on `bex.4` (run 47428428060), on both architectures. The major-upgrade test joined the default qualification set (t006).
+- **Production.** Accepted with default and custom names, across suspend, resume and a 16 → 18 upgrade, and cleaned up exactly. Version, architecture and lifecycle limits are recorded in [done/t007.md](done/t007.md).

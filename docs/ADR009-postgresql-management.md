@@ -615,6 +615,7 @@ Render lists `pg_ivm` for PostgreSQL 13+, enabled by `CREATE EXTENSION` ([postgr
   - Each view is logged under `extension-upgrade`. A view that cannot be restored keeps its rows, and the error gives the exact `DROP TABLE …; SELECT pgivm.create_immv(…);` that recreates it. The record is removed once every database was reached.
   - `TestMajorUpgradeUpdatesExtensionsOnCNPG` checks this on a real CloudNativePG, from 16 to 18.
 - **Existing databases** moved onto their operand with one restart (w21/m584). `TestAnExistingDatabaseMovesOntoTheOperandOnCNPG` repeats that move on a real CloudNativePG, then runs the finding's migration and an IMMV through insert, update and delete in the same database.
+- **Accepted on production (2026-12-04)** through the bex CLI and the unchanged Render CLI, with custom names on 16 and default names on 18. The checks covered the original command, the IMMV's snapshots and maintenance from other sessions, suspend and resume, and a 16 → 18 `PATCH` upgrade. After the upgrade the view had its 8 triggers again, followed an update and a delete, and refused a direct write. The database's logs (`GET /v1/logs`) showed the Job reading the views and the primary restoring each one. The owner can drop pg_ivm and create it again ([ADR092 § The CloudNativePG build](ADR092-postgres-extension-supply.md#the-cloudnativepg-build-w21m606)).
 
 ### Legacy query-insights convergence (w8/m16)
 
