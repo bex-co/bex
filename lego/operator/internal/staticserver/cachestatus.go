@@ -47,9 +47,9 @@ func defaultCacheStatus(method string) string {
 
 // fileCacheStatus is a published file's status: MISS or HIT by whether it
 // came from the cache, unless its final headers opt out of a CDN's cache
-// (a no-store, private or no-cache rule, a zero lifetime, a Set-Cookie or a
-// Vary past Accept-Encoding), which Render's edge reports as BYPASS. A HEAD, a
-// 304 and a 206 read as the file they answer for.
+// (a no-store, private or no-cache rule, a zero lifetime, an expired Expires,
+// a Set-Cookie or a Vary past Accept-Encoding), which Render's edge reports as
+// BYPASS. A HEAD, a 304 and a 206 read as the file they answer for.
 func fileCacheStatus(cached bool, hdr http.Header) string {
 	if ttl, status := edgecache.ResponseTTL(http.StatusOK, hdr); ttl <= 0 {
 		return status

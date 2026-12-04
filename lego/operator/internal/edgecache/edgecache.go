@@ -23,8 +23,10 @@ limitations under the License.
 //     ProfileAll caches every eligible response.
 //   - Eligibility: a GET or HEAD with no Authorization, Range or Upgrade; a
 //     response without Set-Cookie, with a Vary of at most Accept-Encoding,
-//     not an event stream, and a status Render caches (200, 206, 301, 302,
-//     303, 404, 410).
+//     not an event stream, and either a default-cacheable status (200, 206,
+//     301, 302, 303, 404, 410) or an explicit positive freshness directive on
+//     an RFC-cacheable non-5xx status (203, 204, 300, 307, 308, 405, 414; or
+//     another non-5xx status excluding 304/401 with explicit public).
 //   - Encodings (w3/075, w3/077): a page is stored per encoding preference,
 //     whether its client takes gzip. A request whose own page is missing reads
 //     the one stored under the other preference when that page is not encoded
@@ -33,12 +35,14 @@ limitations under the License.
 //   - HEAD (w3/075): a HEAD is answered from a stored GET; a miss is filled
 //     with a GET whose header fields alone the client gets, as Cloudflare
 //     fills one.
-//   - TTL: CDN-Cache-Control beats Cache-Control, s-maxage beats max-age;
-//     no-store, private and no-cache disable caching, and without a directive
-//     the status's default applies (200/206/301: 120 minutes, 302/303: 20
-//     minutes, 404/410: 3 minutes).
-//   - CF-Cache-Status: HIT, MISS, EXPIRED, BYPASS (the response opted out)
-//     or DYNAMIC (not eligible).
+//   - TTL: CDN-Cache-Control beats Cache-Control when it carries caching
+//     directives, s-maxage beats max-age, and Expires (relative to Date or
+//     now) applies when neither is set; no-store, private and no-cache
+//     disable caching, and without a directive the status's default applies
+//     (200/206/301: 120 minutes, 302/303: 20 minutes, 404/410: 3 minutes).
+//   - CF-Cache-Status: HIT, MISS, EXPIRED, BYPASS (response opted out or
+//     non-default status with no caching directive) or DYNAMIC (request not
+//     eligible, event stream, or body over the object cap).
 //   - Concurrent misses for one key collapse into a single upstream request.
 //   - Conditional requests (w3/m488): a client whose If-None-Match or
 //     If-Modified-Since matches the page gets 304 Not Modified, from a stored
@@ -66,7 +70,6 @@ import (
 	"bytes"
 	"container/list"
 	"context"
-	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -110,8 +113,9 @@ func init() {
 	}
 }
 
-// defaultTTL is Render's TTL for a cache-eligible status without a directive;
-// zero means the status is never cached, whatever its directives say.
+// defaultTTL is Render's default TTL for a default-cacheable status when the
+// response provides no explicit freshness directive (s-maxage, max-age, or
+// Expires); zero means the status is not default-cacheable.
 func defaultTTL(status int) time.Duration {
 	switch status {
 	case http.StatusOK, http.StatusPartialContent, http.StatusMovedPermanently:
@@ -747,7 +751,7 @@ func (h *Handler) decide(resp *http.Response) error {
 	if st == nil {
 		return nil
 	}
-	ttl, status := ResponseTTL(resp.StatusCode, resp.Header)
+	ttl, status := responseTTLAt(resp.StatusCode, resp.Header, h.cfg.Now())
 	if ttl > 0 && resp.ContentLength <= h.cfg.MaxObjectBytes {
 		st.keep, st.ttl, st.status, st.header = true, ttl, resp.StatusCode, resp.Header.Clone()
 		status = st.fetched
@@ -847,19 +851,22 @@ func notModifiedHeader(header http.Header) {
 // or one that is not a count of seconds, is zero, and one too large counts as
 // 2^31 - 1 seconds (§1.2.2).
 func upstreamAge(header http.Header) time.Duration {
-	seconds, err := strconv.ParseUint(strings.TrimSpace(header.Get("Age")), 10, 31)
-	if err != nil && !errors.Is(err, strconv.ErrRange) {
-		return 0
-	}
-	return time.Duration(seconds) * time.Second
+	d, _ := parseDeltaSeconds(strings.TrimSpace(header.Get("Age")))
+	return d
 }
 
 // ResponseTTL is the response half of Render's rules for an answer with code
 // and header: how long to keep it, and the status to report when it is not
 // kept. The static server reads it too, for a static site's files (w4/m703).
 func ResponseTTL(code int, header http.Header) (time.Duration, string) {
-	if defaultTTL(code) == 0 {
-		return 0, statusDynamic
+	return responseTTLAt(code, header, time.Now())
+}
+
+func responseTTLAt(code int, header http.Header, now time.Time) (time.Duration, string) {
+	// 1xx, 5xx (never cached regardless of Cache-Control), 304 (must never be
+	// stored standalone), and 401 (authentication challenge) always bypass.
+	if code < 200 || code >= 500 || code == http.StatusNotModified || code == http.StatusUnauthorized {
+		return 0, statusBypass
 	}
 	if len(header.Values("Set-Cookie")) > 0 {
 		return 0, statusBypass
@@ -874,31 +881,59 @@ func ResponseTTL(code int, header http.Header) (time.Duration, string) {
 	if ct, _, _ := mime.ParseMediaType(header.Get("Content-Type")); ct == "text/event-stream" {
 		return 0, statusDynamic
 	}
-	directives := header.Values("CDN-Cache-Control")
-	if len(directives) == 0 {
-		directives = header.Values("Cache-Control")
+
+	cdn := parseCacheControl(header.Values("CDN-Cache-Control"))
+	active := cdn
+	var cc cacheDirectives
+	if !cdn.hasControl() {
+		cc = parseCacheControl(header.Values("Cache-Control"))
+		active = cc
 	}
-	maxAge, sMaxAge, haveMax, haveS := 0, 0, false, false
-	for d := range strings.SplitSeq(strings.Join(directives, ","), ",") {
-		name, value, _ := strings.Cut(strings.ToLower(strings.TrimSpace(d)), "=")
-		switch name {
-		case "no-store", "private", "no-cache":
+	if active.disablesCache() {
+		return 0, statusBypass
+	}
+
+	if ttl, ok := active.freshness(); ok {
+		if ttl <= 0 || !statusAllowsExplicitCache(code, active.public) {
 			return 0, statusBypass
-		case "max-age":
-			maxAge, _ = strconv.Atoi(strings.Trim(value, `"`))
-			haveMax = true
-		case "s-maxage":
-			sMaxAge, _ = strconv.Atoi(strings.Trim(value, `"`))
-			haveS = true
 		}
+		return ttl, ""
 	}
-	switch {
-	case haveS:
-		return time.Duration(sMaxAge) * time.Second, statusBypass
-	case haveMax:
-		return time.Duration(maxAge) * time.Second, statusBypass
+
+	if ttl, ok := parseExpires(header, now); ok {
+		if ttl <= 0 || !statusAllowsExplicitCache(code, cdn.public || cc.public) {
+			return 0, statusBypass
+		}
+		return ttl, ""
 	}
-	return defaultTTL(code), ""
+
+	if ttl := defaultTTL(code); ttl > 0 {
+		return ttl, ""
+	}
+	return 0, statusBypass
+}
+
+// statusAllowsExplicitCache reports whether a response with status code
+// (already filtered to 200..499 excluding 304 and 401) may be cached when an
+// explicit positive freshness lifetime is present. Default-cacheable statuses
+// and RFC 9110/9111 cacheable statuses require only explicit freshness; other
+// non-5xx statuses (such as 403 or 429) require an explicit public directive
+// per RFC 9111 §3.
+func statusAllowsExplicitCache(code int, public bool) bool {
+	if defaultTTL(code) > 0 {
+		return true
+	}
+	switch code {
+	case http.StatusNonAuthoritativeInfo,
+		http.StatusNoContent,
+		http.StatusMultipleChoices,
+		http.StatusTemporaryRedirect,
+		http.StatusPermanentRedirect,
+		http.StatusMethodNotAllowed,
+		http.StatusRequestURITooLong:
+		return true
+	}
+	return public
 }
 
 // teeWriter passes a leader's response through and gives its fill a copy of
@@ -1033,6 +1068,11 @@ func (h *Handler) writeEntry(w http.ResponseWriter, r *http.Request, e *entry, b
 	if notModified(r.Header, e.status, header) {
 		notModifiedHeader(header)
 		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if e.status == http.StatusNoContent {
+		header.Del("Content-Length")
+		w.WriteHeader(e.status)
 		return
 	}
 	header.Set("Content-Length", strconv.FormatInt(e.size, 10))
