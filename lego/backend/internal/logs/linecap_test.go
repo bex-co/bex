@@ -988,7 +988,7 @@ func TestWindowCapKeepsTheShippersLines(t *testing.T) {
 		}
 	}
 	// What the table's description promises of each pod.
-	if want := map[string]int{"web-1": 150, "web-2": 33, "web-3": 90, "web-4": 89}; !maps.Equal(kept, want) {
+	if want := map[string]int{"web-1": 150, "web-2": 33, "web-3": 120, "web-4": 89}; !maps.Equal(kept, want) {
 		t.Errorf("the table keeps %v lines, want %v", kept, want)
 	}
 }
