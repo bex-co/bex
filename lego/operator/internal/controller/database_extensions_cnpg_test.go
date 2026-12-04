@@ -923,7 +923,7 @@ func verifyIMMVsAfterUpgrade(t *testing.T, kubeconfig, ns, dbname string, asOwne
 	if out, err := asOwner(`INSERT INTO "Sales"."Totals" VALUES ('x', 1, 1)`); err == nil || !strings.Contains(out, "cannot change materialized view") {
 		t.Fatalf("after upgrade: the owner's direct write into the IMMV = %v %q, want it refused", err, out)
 	}
-	if got := mustOwner(t, asOwner, `SELECT immvrelid::text || '|' || ispopulated FROM pgivm.pg_ivm_immv ORDER BY 1 COLLATE "C"`); got != "\"Sales\".\"Totals\"|t\n\"Sales\".parked|f" {
+	if got := mustOwner(t, asOwner, `SELECT immvrelid::text || '|' || ispopulated FROM pgivm.pg_ivm_immv ORDER BY immvrelid::text COLLATE "C"`); got != "\"Sales\".\"Totals\"|true\n\"Sales\".parked|false" {
 		t.Fatalf("after upgrade: pg_ivm's catalog = %q, want the populated and the parked view", got)
 	}
 	if def := mustOwner(t, asOwner, `SELECT pgivm.get_immv_def('"Sales"."Totals"'::regclass)`); !strings.Contains(def, "GROUP BY region") {
