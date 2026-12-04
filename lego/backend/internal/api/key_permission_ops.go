@@ -52,7 +52,10 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // the operation's: a deploy's triggerDetails.user under deploy, deploys and
 // the deploy mutations (deploys.withTriggerUsers), and a registry credential's
 // createdByEmail under the registry credential operations
-// (registrycreds.withCreatorEmails). The catalog's Workspaces read level
+// (registrycreds.withCreatorEmails). The activity feed (events.resolveUsers)
+// and the audit log (audit.resolveActors) degrade the same way their outage
+// modes do — usr- ids resolving with empty emails — under the monitoring and
+// audit-log operations. The catalog's Workspaces read level
 // grants View registry credentials and View workspace members together, so
 // every key that lists credentials reads its creators; the deploys
 // permissions grant no members, so a key needs both to read who triggered.

@@ -1190,14 +1190,24 @@ func (s *Service) List(ctx context.Context, service string, filter Filter) ([]Ev
 // read of each (core.ResolveUserRefs). Subjects without a user id (API-key
 // clients) keep their subject, and a lookup failure leaves the feed as it was,
 // never failing it.
+//
+// A scoped API key without View workspace members (core.KeyWorkspaceMembers),
+// the permission that lists the workspace's people and their emails, reads no
+// email here — the same rule as a deploy's trigger user or a credential's
+// creator (w1/m756): the feed still reads, with ids resolving and emails left
+// empty, the identity-outage shape.
 func (s *Service) resolveUsers(ctx context.Context, events []Event) {
+	var emails core.EmailLookup = s.Identities
+	if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceMembers); err != nil || !granted {
+		emails = nil
+	}
 	var refs []*core.UserRef
 	triggered := make([]string, 0, len(events))
 	for i := range events {
 		refs = append(refs, events[i].Details.userRefs()...)
 		triggered = append(triggered, events[i].Details.TriggeredByUser)
 	}
-	public := core.ResolveUserRefs(ctx, s.Identities, s.UserIDs, refs, triggered...)
+	public := core.ResolveUserRefs(ctx, emails, s.UserIDs, refs, triggered...)
 	for i := range events {
 		if id, ok := public[events[i].Details.TriggeredByUser]; ok {
 			events[i].Details.TriggeredByUser = id
