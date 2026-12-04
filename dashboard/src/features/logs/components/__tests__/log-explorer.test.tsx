@@ -10,7 +10,8 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Toaster } from "sonner";
-import { LogOptionsMenu, MaximizeButton } from "../log-explorer";
+import { MaximizeButton } from "@/common/components/maximize-button";
+import { LogOptionsMenu } from "../log-explorer";
 import { LOG_MAXIMIZED_CLASS } from "../log-toolbar-layout";
 import { useClearedLines, useLogExplorer } from "../../hooks/use-log-explorer";
 import { logDisplaySetting } from "../../lib/log-display";
@@ -96,7 +97,11 @@ function Explorer({
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
-      <MaximizeButton explorer={explorer} />
+      <MaximizeButton
+        surface="logs"
+        maximized={explorer.maximized}
+        onToggle={() => explorer.setMaximized((value) => !value)}
+      />
       <LogOptionsMenu explorer={explorer} canCopy phoneMaximizeItem />
       <p data-testid="state">{`${explorer.order}/${explorer.display}`}</p>
       <LogLineList

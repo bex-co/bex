@@ -278,6 +278,11 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Button beside a web shell end line that opens a new session in the same terminal (Render's words)",
   },
+  "services.shellMinimize": {
+    message: "最小化",
+    description:
+      "Button that takes a maximized web shell terminal back into the page, beside its Maximize (Render's word)",
+  },
   "services.shellEndRevoked": {
     message: "你对此服务的访问权限已结束。",
     description:

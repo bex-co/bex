@@ -42,17 +42,23 @@ const SERVICE_SHELL_COPY: ShellReconnectCopy = {
  * § Browser Web Shell): the shared terminal over the service's
  * `createShellSession` ticket, on one instance, which reconnects by itself as
  * Render's does (w1/m692). With none listed it names none, as Render's does,
- * and the server opens one or says why it can't.
+ * and the server opens one or says why it can't. `maximized` and
+ * `onRefusedChange` are the terminal's own (w1/m763).
  */
 export function WebShellTerminal({
   serviceId,
   instanceId,
   onInstanceGone,
+  onRefusedChange,
+  maximized = false,
 }: {
   serviceId: string;
   instanceId?: string;
   /** The instance is gone: the shell could not open on it, or it stopped. */
   onInstanceGone?: (instanceId: string) => void;
+  /** Its ticket mint was refused, or a new shell is tried after that. */
+  onRefusedChange?: (refused: boolean) => void;
+  maximized?: boolean;
 }) {
   const { t } = useTranslations();
   const { createShellSession } = useShellSession();
@@ -76,6 +82,8 @@ export function WebShellTerminal({
       mint={mint}
       mintErrorMessage={mintErrorMessage}
       copy={SERVICE_SHELL_COPY}
+      maximized={maximized}
+      onRefusedChange={onRefusedChange}
       onEnd={(reason) => {
         if (reason === INSTANCE_GONE && instanceId) {
           onInstanceGone?.(instanceId);

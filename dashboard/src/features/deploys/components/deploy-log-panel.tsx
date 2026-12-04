@@ -18,10 +18,8 @@ import {
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
 import { LogEmptyState } from "@/features/logs/components/log-empty-state";
-import {
-  LogOptionsMenu,
-  MaximizeButton,
-} from "@/features/logs/components/log-explorer";
+import { LogOptionsMenu } from "@/features/logs/components/log-explorer";
+import { MaximizeButton } from "@/common/components/maximize-button";
 import { useLogExplorer } from "@/features/logs/hooks/use-log-explorer";
 import { LogLineList } from "@/features/logs/components/log-line-list";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
@@ -334,7 +332,12 @@ export function DeployLogPanel({
               {t("deploys.logTimestamps")}
             </DropdownMenuCheckboxItem>
           </LogOptionsMenu>
-          <MaximizeButton explorer={explorer} className="size-9" />
+          <MaximizeButton
+            surface="logs"
+            maximized={explorer.maximized}
+            onToggle={() => explorer.setMaximized((value) => !value)}
+            className="size-9"
+          />
         </div>
       </div>
       {instanceFilter ? (

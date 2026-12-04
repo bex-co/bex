@@ -1,19 +1,19 @@
 # w1 · m763 — The Shell's terminal fills the window, and Maximize fills all of it, as Render's do
 
-**Worker:** worker1 **Goal:** a paid service's Shell sizes its terminal as Render's does: from the box's top to the window's bottom, never shorter than 300 px, recomputed and refit when the window or the page above it changes. A Maximize button puts the terminal over the whole window, kept in `?mode=maximize`. Escape outside the terminal brings it back, and every toggle refits and focuses the terminal. The Shell's loading frames preview the computed box. **Status:** todo
+**Worker:** worker1 **Goal:** a paid service's Shell sizes its terminal as Render's does: from the box's top to the window's bottom, never shorter than 300 px, recomputed and refit when the window or the page above it changes. A Maximize button puts the terminal over the whole window, kept in `?mode=maximize`. Escape outside the terminal brings it back, and every toggle refits and focuses the terminal. The Shell's loading frames preview the computed box. **Status:** todo (t001–t004 and t006–t008 done; t005 done locally, its production walk waits for the pin)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record Render's size rule, Maximize and their loading frame in `docs/render-artifacts/shell-page.md` | 20m | — |
-| [t002](t002.md) | The Shell's box takes Render's height, measured, and the Free sample Render's 300 px | 1h15m | t001 |
-| [t003](t003.md) | Maximize and Minimize: one shared button, `?mode=maximize`, Escape outside the terminal, refit and focus | 2h | t002 |
-| [t004](t004.md) | The Shell's loading frames preview the computed box, the disabled Maximize and the maximized overlay | 45m | t003 |
+| [t001](done/t001.md) | Record Render's size rule, Maximize and their loading frame in `docs/render-artifacts/shell-page.md` — **DONE** | 20m | — |
+| [t002](done/t002.md) | The Shell's box takes Render's height, measured, and the Free sample Render's 300 px — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | Maximize and Minimize: one shared button, `?mode=maximize`, Escape outside the terminal, refit and focus — **DONE** | 2h | t002 |
+| [t004](done/t004.md) | The Shell's loading frames preview the computed box, the disabled Maximize and the maximized overlay — **DONE** | 45m | t003 |
 | [t005](t005.md) | Verify in a real browser: locally, then on production in `bex-canary` | 1h30m | t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, about 7h20m**.

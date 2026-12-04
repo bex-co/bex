@@ -290,6 +290,11 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Button beside a web shell end line that opens a new session in the same terminal (Render's words)",
   },
+  "services.shellMinimize": {
+    message: "Minimizar",
+    description:
+      "Button that takes a maximized web shell terminal back into the page, beside its Maximize (Render's word)",
+  },
   "services.shellEndRevoked": {
     message: "Tu acceso a este servicio terminó.",
     description:

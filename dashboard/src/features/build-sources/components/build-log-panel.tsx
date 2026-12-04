@@ -1,9 +1,7 @@
 import { useMemo, useState } from "react";
 import { WifiOff } from "lucide-react";
 import { EmptyState } from "@/common/components/empty-state";
-import {
-  DropdownMenuCheckboxItem,
-} from "@/common/components/ui/dropdown-menu";
+import { DropdownMenuCheckboxItem } from "@/common/components/ui/dropdown-menu";
 import { Input } from "@/common/components/ui/input";
 import { useDebounce } from "@/common/hooks/use-debounce";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
@@ -13,10 +11,8 @@ import {
   DEPLOY_LOG_TOOLBAR_END_CLASS,
 } from "@/features/deploys/components/deploy-page-layout";
 import { LogEmptyState } from "@/features/logs/components/log-empty-state";
-import {
-  LogOptionsMenu,
-  MaximizeButton,
-} from "@/features/logs/components/log-explorer";
+import { LogOptionsMenu } from "@/features/logs/components/log-explorer";
+import { MaximizeButton } from "@/common/components/maximize-button";
 import { LogLineList } from "@/features/logs/components/log-line-list";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
 import { LogThemeFrame } from "@/features/logs/components/log-theme-frame";
@@ -179,7 +175,12 @@ export function BuildLogPanel({
               {t("deploys.logTimestamps")}
             </DropdownMenuCheckboxItem>
           </LogOptionsMenu>
-          <MaximizeButton explorer={explorer} className="size-9" />
+          <MaximizeButton
+            surface="logs"
+            maximized={explorer.maximized}
+            onToggle={() => explorer.setMaximized((value) => !value)}
+            className="size-9"
+          />
         </div>
       </div>
 

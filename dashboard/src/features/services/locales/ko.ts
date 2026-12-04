@@ -286,6 +286,11 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Button beside a web shell end line that opens a new session in the same terminal (Render's words)",
   },
+  "services.shellMinimize": {
+    message: "최소화",
+    description:
+      "Button that takes a maximized web shell terminal back into the page, beside its Maximize (Render's word)",
+  },
   "services.shellEndRevoked": {
     message: "이 서비스에 대한 접근 권한이 종료되었습니다.",
     description:

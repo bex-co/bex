@@ -1,5 +1,5 @@
 import { SERVICE_TYPE_CREATE_PATHS } from "@/features/services/lib/create-context";
-import { render, waitFor } from "@testing-library/react";
+import { render, waitFor, within } from "@testing-library/react";
 import {
   Outlet,
   RouterProvider,
@@ -1205,13 +1205,22 @@ describe("service shell frame (w3/124)", () => {
     expect(
       terminal.querySelector('[data-slot="card-description"] span.invisible'),
     ).toHaveTextContent(en["services.shellWebDescription"]);
-    expect(terminal.querySelector(".w-\\[220px\\]")).toHaveClass(
-      "h-8",
-      "max-lg:h-11",
-    );
-    // The terminal over its status bar, in the page's own box (w1/m692).
-    const box = terminal.querySelector(".h-\\[430px\\]");
+    const picker = terminal.querySelector(".w-\\[220px\\]")!;
+    expect(picker).toHaveClass("h-8", "max-lg:h-11", "min-w-0");
+    // Render's frame draws a disabled Maximize at the row's end (w1/m763).
+    const maximize = within(terminal as HTMLElement).getByRole("button", {
+      name: "Maximize",
+      hidden: true,
+    });
+    expect(maximize).toBeDisabled();
+    expect(maximize.parentElement).toBe(picker.parentElement);
+    expect(maximize).toHaveClass("ml-auto");
+    // The terminal over its status bar, in the page's own box (w1/m692),
+    // measured as the page's is, in a card marked for it (w1/m763).
+    const box = terminal.querySelector('[data-shell-box="page"]');
     expect(box?.querySelector('[role="status"]')).not.toBeNull();
+    expect(box?.closest("[data-shell-card]")).not.toBeNull();
+    expect(terminal.querySelector("[data-shell-overlay]")).toBeNull();
     const ssh = region(container, "ssh-connection");
     expect(ssh.querySelector('[data-slot="card"]')).toHaveClass("max-w-3xl");
     expect(ssh.textContent).toContain(en["services.shellSessionLifecycle"]);
@@ -1222,6 +1231,55 @@ describe("service shell frame (w3/124)", () => {
     const { container } = render(<ServiceShellSkeleton />);
     expect(regions(container)).toContain("web-terminal");
   });
+
+  // w1/m763: a load of `?mode=maximize` lands maximized, so its frame does.
+  it("draws the maximized overlay with a disabled Minimize", () => {
+    const { container } = render(
+      <ServiceShellSkeleton access={{ eligible: true }} maximized />,
+    );
+    const terminal = region(container, "web-terminal") as HTMLElement;
+    const overlay = terminal.querySelector("[data-shell-overlay]")!;
+    expect(overlay).toHaveClass("fixed", "inset-0", "p-4");
+    expect(
+      within(overlay as HTMLElement).getByRole("button", {
+        name: "Minimize",
+        hidden: true,
+      }),
+    ).toBeDisabled();
+    expect(
+      overlay.querySelector('[data-shell-box="maximized"] [role="status"]'),
+    ).not.toBeNull();
+    // The picker's row stays behind, with no Maximize.
+    expect(overlay).not.toContainElement(
+      terminal.querySelector(".w-\\[220px\\]") as HTMLElement,
+    );
+    expect(
+      within(terminal).queryByRole("button", {
+        name: "Maximize",
+        hidden: true,
+      }),
+    ).toBeNull();
+  });
+
+  it.each([
+    [true, '[data-shell-overlay] [data-shell-box="maximized"]'],
+    [false, '[data-shell-box="page"]'],
+  ])(
+    "previews the Shell maximized: %s, from the parent's frame",
+    async (shellMaximized, box) => {
+      const { container } = renderServiceTabParentSkeleton(
+        "web_service",
+        "shell",
+        { shellAccess: { eligible: true }, shellMaximized },
+      );
+      await waitFor(() =>
+        expect(
+          container.querySelector('[data-route-skeleton="service-shell"]'),
+        ).not.toBeNull(),
+      );
+      expect(container.querySelector(box)).not.toBeNull();
+    },
+  );
 
   it.each([
     [
@@ -1297,10 +1355,11 @@ describe("service shell frame (w3/124)", () => {
       <ServiceShellSkeleton access={{ eligible: false, upgrade: true }} />,
     );
     expect(regions(container)).toEqual(["page-header", "sample-terminal"]);
+    // Render's 300 px (w1/m763).
     const box = region(container, "sample-terminal").querySelector(
-      ".h-\\[430px\\]",
+      '[data-shell-box="sample"]',
     );
-    expect(box).not.toBeNull();
+    expect(box).toHaveClass("h-[300px]");
     // The page's sample terminal has no status bar.
     expect(box?.querySelector('[role="status"]')).toBeNull();
     expect(container.querySelector('[role="dialog"]')).toBeNull();

@@ -1,5 +1,12 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WebShellPanel } from "@/features/services/components/web-shell-panel";
 import type { ShellGate } from "@/features/services/hooks/use-shell-gate";
@@ -50,19 +57,36 @@ vi.mock("@/features/services/components/web-shell-terminal", async () => {
     WebShellTerminal: ({
       instanceId,
       onInstanceGone,
+      onRefusedChange,
+      maximized,
     }: {
       instanceId?: string;
       onInstanceGone: (instanceId: string) => void;
+      onRefusedChange: (refused: boolean) => void;
+      maximized: boolean;
     }) => {
       useEffect(() => {
         terminals.mounted++;
       }, []);
       return (
         <>
-          <div data-testid="terminal-target">{instanceId ?? "unnamed"}</div>
+          <div data-testid="terminal-target" data-maximized={String(maximized)}>
+            {instanceId ?? "unnamed"}
+          </div>
           <button onClick={() => instanceId && onInstanceGone(instanceId)}>
             gateway: instance_gone
           </button>
+          <button onClick={() => onRefusedChange(true)}>
+            bex-api: mint refused
+          </button>
+          <button onClick={() => onRefusedChange(false)}>
+            Start a new shell
+          </button>
+          {/* What xterm.js does with a key it handles (w1/m763). */}
+          <textarea
+            aria-label="Terminal input"
+            onKeyDown={(event) => event.nativeEvent.stopPropagation()}
+          />
         </>
       );
     },
@@ -77,15 +101,19 @@ function lists(...ids: string[]) {
 }
 
 const onParamChange = vi.fn();
+const onMaximizedChange = vi.fn();
 
 function Panel({
   serviceId = "srv-x",
   param,
   shell = allowed,
+  maximized: initiallyMaximized = false,
 }: {
   serviceId?: string;
   param?: string;
   shell?: ShellGate;
+  /** `?mode=maximize` when the page loads; the panel's toggles change it. */
+  maximized?: boolean;
 }) {
   const instance = useShellInstance({
     serviceId,
@@ -94,9 +122,19 @@ function Panel({
     announce: shell.gate.kind === "ready",
     onParamChange,
   });
+  const [maximized, setMaximized] = useState(initiallyMaximized);
   return (
     <>
-      <WebShellPanel serviceId={serviceId} instance={instance} shell={shell} />
+      <WebShellPanel
+        serviceId={serviceId}
+        instance={instance}
+        shell={shell}
+        maximized={maximized}
+        onMaximizedChange={(next) => {
+          onMaximizedChange(next);
+          setMaximized(next);
+        }}
+      />
       <output data-testid="named">{instance.named ?? "none"}</output>
     </>
   );
@@ -111,6 +149,7 @@ beforeEach(() => {
   list.refetch.mockReset().mockResolvedValue(undefined);
   toasts.info.mockReset();
   onParamChange.mockReset();
+  onMaximizedChange.mockReset();
   terminals.mounted = 0;
 });
 
@@ -259,9 +298,10 @@ describe("the Shell's instance", () => {
     const { rerender } = render(<Panel param="pod02" />);
     expect(screen.queryByTestId("terminal-target")).toBeNull();
     // The terminal's own box, the size the terminal and its loading frame
-    // take (w1/m692).
-    expect(screen.getByTestId("web-shell-awaiting-instances")).toHaveClass(
-      "h-[430px]",
+    // take (w1/m692): measured by Render's rule in the page (w1/m763).
+    expect(screen.getByTestId("web-shell-awaiting-instances")).toHaveAttribute(
+      "data-shell-box",
+      "page",
     );
     expect(onParamChange).not.toHaveBeenCalled();
 
@@ -430,8 +470,12 @@ describe("WebShellPanel's shell decision", () => {
     expect(screen.getByTestId("web-shell-refused")).toHaveTextContent(
       "This action is limited to admins.",
     );
-    // In the terminal's box, at its size (w1/m692).
-    expect(screen.getByTestId("web-shell-refused")).toHaveClass("h-[430px]");
+    // In the terminal's box, at its size (w1/m692): the page's measured box,
+    // not the Free sample's 300 px (w1/m763).
+    expect(screen.getByTestId("web-shell-refused")).toHaveAttribute(
+      "data-shell-box",
+      "page",
+    );
     expect(picker()).toBeDisabled();
     // Nothing is connected, so nothing says it is.
     expect(toasts.info).not.toHaveBeenCalled();
@@ -492,5 +536,147 @@ describe("WebShellPanel's shell decision", () => {
     expect(screen.getByTestId("web-shell-refused")).toHaveTextContent(
       "This action is limited to admins.",
     );
+  });
+});
+
+// w1/m763, docs/render-artifacts/shell-page.md § Size and Maximize: Render's
+// Maximize, at the right end of the picker's row.
+describe("WebShellPanel's Maximize", () => {
+  const maximize = () => screen.queryByRole("button", { name: "Maximize" });
+  const minimize = () => screen.queryByRole("button", { name: "Minimize" });
+  const overlay = () => document.querySelector("[data-shell-overlay]");
+
+  it("sits at the end of the picker's row, and puts the terminal over the window", async () => {
+    render(<Panel />);
+    const button = maximize()!;
+    expect(button).toBeEnabled();
+    expect(button.parentElement).toBe(picker().parentElement);
+    expect(button).toHaveClass("ml-auto");
+    // Its label hides below 640 px, and stays its name and tooltip.
+    expect(button).toHaveAttribute("title", "Maximize");
+    expect(button.querySelector("span")).toHaveClass("max-sm:sr-only");
+    expect(overlay()).toBeNull();
+
+    await userEvent.click(button);
+    expect(onMaximizedChange).toHaveBeenLastCalledWith(true);
+    expect(overlay()).toHaveClass("fixed", "inset-0");
+    expect(overlay()).toContainElement(screen.getByTestId("terminal-target"));
+    expect(screen.getByTestId("terminal-target")).toHaveAttribute(
+      "data-maximized",
+      "true",
+    );
+    // The picker stays behind; the overlay has its own Minimize.
+    expect(overlay()).not.toContainElement(picker());
+    expect(maximize()).toBeNull();
+    expect(overlay()).toContainElement(minimize());
+
+    await userEvent.click(minimize()!);
+    expect(onMaximizedChange).toHaveBeenLastCalledWith(false);
+    expect(overlay()).toBeNull();
+    // Neither toggle opened another terminal.
+    expect(terminals.mounted).toBe(1);
+  });
+
+  it("opens maximized when the URL says so", () => {
+    render(<Panel maximized />);
+    expect(overlay()).toContainElement(screen.getByTestId("terminal-target"));
+    expect(minimize()).toBeEnabled();
+  });
+
+  it("minimizes on an Escape that reaches the document", async () => {
+    render(<Panel maximized />);
+    minimize()!.focus();
+    await userEvent.keyboard("{Escape}");
+    expect(onMaximizedChange).toHaveBeenLastCalledWith(false);
+    expect(overlay()).toBeNull();
+
+    // Nothing listens once it is in the page.
+    onMaximizedChange.mockClear();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onMaximizedChange).not.toHaveBeenCalled();
+  });
+
+  it("leaves an Escape the terminal took to the shell", () => {
+    render(<Panel maximized />);
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Terminal input" }), {
+      key: "Escape",
+    });
+    expect(onMaximizedChange).not.toHaveBeenCalled();
+    expect(overlay()).not.toBeNull();
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    expect(overlay()).not.toBeNull();
+  });
+
+  it("is disabled until the terminal opens", () => {
+    list.answered = false;
+    lists();
+    const { rerender } = render(<Panel shell={checking} />);
+    expect(maximize()).toBeDisabled();
+    list.answered = true;
+    lists("pod01");
+    rerender(<Panel shell={checking} />);
+    expect(maximize()).toBeDisabled();
+    rerender(<Panel />);
+    expect(maximize()).toBeEnabled();
+  });
+
+  it("draws the waits maximized, with the box over the window", () => {
+    list.answered = false;
+    lists();
+    render(<Panel maximized />);
+    expect(overlay()).toContainElement(
+      screen.getByTestId("web-shell-awaiting-instances"),
+    );
+    expect(screen.getByTestId("web-shell-awaiting-instances")).toHaveAttribute(
+      "data-shell-box",
+      "maximized",
+    );
+  });
+
+  it("is not drawn where no terminal can open: a refusal", () => {
+    render(<Panel shell={adminOnly} maximized />);
+    expect(maximize()).toBeNull();
+    expect(minimize()).toBeNull();
+    expect(overlay()).toBeNull();
+  });
+
+  it("is not drawn after a refused ticket mint, until a new shell is tried", async () => {
+    render(<Panel maximized />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "bex-api: mint refused" }),
+    );
+    expect(maximize()).toBeNull();
+    expect(minimize()).toBeNull();
+    // The refusal reads in the page, in the same terminal.
+    expect(overlay()).toBeNull();
+    expect(terminals.mounted).toBe(1);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Start a new shell" }),
+    );
+    expect(minimize()).toBeEnabled();
+    expect(overlay()).not.toBeNull();
+  });
+
+  it("gives another instance's terminal its own try after a refused mint", async () => {
+    render(<Panel param="pod01" />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "bex-api: mint refused" }),
+    );
+    expect(maximize()).toBeNull();
+    await userEvent.click(picker());
+    await userEvent.click(screen.getByRole("option", { name: "pod02" }));
+    expect(target()).toBe("srv-x-pod02");
+    expect(maximize()).toBeEnabled();
+  });
+
+  it("keeps one instance's picker beside it on a phone", () => {
+    lists("pod01");
+    render(<Panel />);
+    // The read-only picker's tooltip wrapper gives way, the label does not.
+    expect(picker().closest("span[tabindex]")).toHaveClass("min-w-0");
+    expect(picker()).toHaveClass("min-w-0");
+    expect(screen.getByText("Instance")).toHaveClass("shrink-0");
+    expect(maximize()).toBeEnabled();
   });
 });

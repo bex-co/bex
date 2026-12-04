@@ -666,13 +666,26 @@ describe.each([
     "/services/$serviceId/shell",
     ServiceShellRoute,
     { instance: "srv-abc-0123456789abcdefghij", tab: "x" },
-    { instance: "srv-abc-0123456789abcdefghij" },
+    { instance: "srv-abc-0123456789abcdefghij", mode: undefined },
   ],
   [
     "/services/$serviceId/shell",
     ServiceShellRoute,
     { instance: true },
-    { instance: undefined },
+    { instance: undefined, mode: undefined },
+  ],
+  // Render's maximized terminal (w1/m763): only `maximize` counts.
+  [
+    "/services/$serviceId/shell",
+    ServiceShellRoute,
+    { mode: "maximize" },
+    { instance: undefined, mode: "maximize" },
+  ],
+  [
+    "/services/$serviceId/shell",
+    ServiceShellRoute,
+    { mode: "fullscreen" },
+    { instance: undefined, mode: undefined },
   ],
   [
     "/services/$serviceId/deploys/$deployId",

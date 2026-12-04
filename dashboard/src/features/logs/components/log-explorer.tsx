@@ -10,6 +10,7 @@ import {
   Settings,
   WrapText,
 } from "lucide-react";
+import { MaximizeButton } from "@/common/components/maximize-button";
 import { Button } from "@/common/components/ui/button";
 import {
   DropdownMenu,
@@ -57,7 +58,9 @@ export function LogExplorerActions({
   return (
     <div className={className}>
       <MaximizeButton
-        explorer={explorer}
+        surface="logs"
+        maximized={explorer.maximized}
+        onToggle={() => explorer.setMaximized((value) => !value)}
         className={cn(LOG_ICON_BUTTON_CLASS, phoneMaximize && "max-sm:hidden")}
       />
       <LogOptionsMenu
@@ -92,35 +95,6 @@ export function LogClearedState({
         </Button>
       }
     />
-  );
-}
-
-/** Render's Maximize button: full screen, or back (`M`, or `Esc` to leave). */
-export function MaximizeButton({
-  explorer,
-  className,
-}: {
-  explorer: LogExplorer;
-  className?: string;
-}) {
-  const { t } = useTranslations();
-  const { maximized, setMaximized } = explorer;
-  return (
-    <Button
-      variant="outline"
-      size="icon-sm"
-      className={className}
-      aria-label={maximized ? t("logs.minimize") : t("logs.maximize")}
-      aria-keyshortcuts="M"
-      title={maximized ? t("logs.minimizeHint") : t("logs.maximizeHint")}
-      onClick={() => setMaximized((value) => !value)}
-    >
-      {maximized ? (
-        <Minimize2 className="h-4 w-4" />
-      ) : (
-        <Maximize2 className="h-4 w-4" />
-      )}
-    </Button>
   );
 }
 

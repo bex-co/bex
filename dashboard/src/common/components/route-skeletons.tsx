@@ -103,7 +103,8 @@ import {
 } from "@/common/components/datastore-overview-previews";
 import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
 import { formatDateLong } from "@/common/lib/format";
-import { ShellFrame } from "@/common/components/shell-frame";
+import { MaximizeButton } from "@/common/components/maximize-button";
+import { ShellFrame, ShellOverlay } from "@/common/components/shell-frame";
 import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row";
 import {
   ReservedBadge,
@@ -4038,12 +4039,15 @@ export function ServiceDiskSkeleton({
  * A service's Shell page: its description, then what the page will draw for
  * this service (w3/124), the Web Shell and SSH command cards, or the one
  * "Shell access isn't available" card a Free, suspended or shell-less service
- * lands on. Unknown access draws the terminal.
+ * lands on. Unknown access draws the terminal, maximized when the URL says
+ * `?mode=maximize` (w1/m763).
  */
 export function ServiceShellSkeleton({
   access = null,
+  maximized = false,
 }: {
   access?: ShellAccess | null;
+  maximized?: boolean;
 }) {
   const { t } = useTranslations();
   return (
@@ -4055,7 +4059,7 @@ export function ServiceShellSkeleton({
       >
         <ReservedText>{t("services.shellDescription")}</ReservedText>
       </Region>
-      <ServiceShellCardsSkeleton access={access} />
+      <ServiceShellCardsSkeleton access={access} maximized={maximized} />
     </PendingFrame>
   );
 }
@@ -4063,21 +4067,25 @@ export function ServiceShellSkeleton({
 /**
  * ServiceShellPage's cards on their ready geometry (w3/124): the copy is laid
  * out invisibly, so each description wraps where the ready one does, and the
- * SSH card keeps the ready card's reading measure (`max-w-3xl`).
+ * SSH card keeps the ready card's reading measure (`max-w-3xl`). The
+ * terminal's box is measured by the page's rule, beside a disabled Maximize,
+ * or over the whole window under a disabled Minimize (w1/m763).
  */
 export function ServiceShellCardsSkeleton({
   access = null,
+  maximized = false,
 }: {
   access?: ShellAccess | null;
+  maximized?: boolean;
 }) {
   const { t } = useTranslations();
   if (access && !access.eligible && access.upgrade) {
     // A Free service's sample terminal, in the box the page draws under its
-    // upgrade dialog (w1/m693). The dialog floats over the page, so the frame
-    // leaves it out.
+    // upgrade dialog (w1/m693), Render's 300 px. The dialog floats over the
+    // page, so the frame leaves it out.
     return (
       <Region name="sample-terminal">
-        <ShellFrame bar={false}>
+        <ShellFrame bar={false} size="sample">
           <Skeleton className="absolute inset-2 bg-zinc-800" />
         </ShellFrame>
       </Region>
@@ -4117,7 +4125,7 @@ export function ServiceShellCardsSkeleton({
   return (
     <>
       <Region name="web-terminal">
-        <Card>
+        <Card data-shell-card="">
           <CardHeader>
             <Skeleton className="h-4 w-28" />
             <CardDescription className="relative">
@@ -4127,20 +4135,36 @@ export function ServiceShellCardsSkeleton({
           <CardContent className="space-y-3">
             <div className="space-y-3">
               <div className="flex items-center gap-2">
-                <span className="relative text-sm">
+                <span className="relative shrink-0 text-sm">
                   <ReservedText>
                     {t("services.shellInstanceLabel")}
                   </ReservedText>
                 </span>
                 <Skeleton
-                  className={cn("h-8 w-[220px]", TOUCH_TARGET_HEIGHT)}
+                  className={cn("h-8 w-[220px] min-w-0", TOUCH_TARGET_HEIGHT)}
                 />
+                {maximized ? null : (
+                  <MaximizeButton
+                    surface="shell"
+                    maximized={false}
+                    disabled
+                    className="ml-auto"
+                  />
+                )}
               </div>
               {/* The terminal over its status bar, in the box the page draws
                   (w1/m692). */}
-              <ShellFrame bar={<Skeleton className="h-4 w-48 bg-zinc-800" />}>
-                <Skeleton className="absolute inset-2 bg-zinc-800" />
-              </ShellFrame>
+              <ShellOverlay
+                maximized={maximized}
+                minimize={<MaximizeButton surface="shell" maximized disabled />}
+              >
+                <ShellFrame
+                  size={maximized ? "maximized" : "page"}
+                  bar={<Skeleton className="h-4 w-48 bg-zinc-800" />}
+                >
+                  <Skeleton className="absolute inset-2 bg-zinc-800" />
+                </ShellFrame>
+              </ShellOverlay>
             </div>
             <p className="relative text-sm">
               <ReservedText>{t("services.shellSshFallback")}</ReservedText>
@@ -4907,6 +4931,7 @@ export function ServiceRouteContentSkeleton({
   serviceType = null,
   runsInstances = null,
   shellAccess = null,
+  shellMaximized = false,
   freeServiceId,
   diskUpgrade = false,
   deploys,
@@ -4920,6 +4945,8 @@ export function ServiceRouteContentSkeleton({
   runsInstances?: boolean | null;
   /** What its Shell page draws, when known (cache, w3/124). */
   shellAccess?: ShellAccess | null;
+  /** The URL maximizes the Shell's terminal (`?mode=maximize`, w1/m763). */
+  shellMaximized?: boolean;
   /** The service's id when the cache says its Metrics page is the Free one,
    *  with the greyed Application Metrics card (w4/m728). */
   freeServiceId?: string;
@@ -4984,7 +5011,9 @@ export function ServiceRouteContentSkeleton({
     case "settings":
       return <ServiceSettingsSkeleton staticSite={base === "/static"} />;
     case "shell":
-      return <ServiceShellSkeleton access={shellAccess} />;
+      return (
+        <ServiceShellSkeleton access={shellAccess} maximized={shellMaximized} />
+      );
     default:
       return base === "/static" ? (
         <ServiceEventsSkeleton />

@@ -1,6 +1,7 @@
-import { useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 import { Lock } from "lucide-react";
-import { ShellFrame } from "@/common/components/shell-frame";
+import { MaximizeButton } from "@/common/components/maximize-button";
+import { ShellFrame, ShellOverlay } from "@/common/components/shell-frame";
 import {
   Select,
   SelectContent,
@@ -29,15 +30,27 @@ import type { ShellInstance } from "@/features/services/hooks/use-shell-instance
  * in a protected environment, reads the reason in the terminal's place and
  * no connection is attempted. Once open, a routine re-check (checking, or
  * briefly unavailable) leaves the session alone; only a refusal closes it.
+ *
+ * Render's Maximize sits at the right end of the picker's row (w1/m763),
+ * disabled until the terminal opens. It puts the box over the whole window,
+ * where Minimize, or an Escape the terminal did not take, brings it back.
+ * xterm.js stops the keys it handles, so an Escape typed into the terminal
+ * goes to the shell. It is not drawn where no terminal can open: a refusal,
+ * or a ticket mint that was refused.
  */
 export function WebShellPanel({
   serviceId,
   instance,
   shell,
+  maximized = false,
+  onMaximizedChange,
 }: {
   serviceId: string;
   instance: ShellInstance;
   shell: ShellGate;
+  /** `?mode=maximize` is in the URL. */
+  maximized?: boolean;
+  onMaximizedChange?: (maximized: boolean) => void;
 }) {
   const { instances, selected } = instance;
   // Which service's terminal the decision has let open: keyed, so another
@@ -51,34 +64,73 @@ export function WebShellPanel({
     shell.gate.kind === "denied" ||
     (!opened && shell.gate.kind !== "ready" && shell.gate.kind !== "checking");
   const awaitingDecision = !opened && shell.gate.kind === "checking";
+  const terminal = !refused && !awaitingDecision && instances !== null;
+  // The instance whose terminal had its ticket mint refused: another
+  // instance's terminal tries its own.
+  const [mintRefusedOn, setMintRefusedOn] = useState<string | null>();
+  const mintRefused = terminal && mintRefusedOn === selected;
+  const canMaximize = !refused && !mintRefused;
+  const shown = maximized && canMaximize;
+  const toggle = () => onMaximizedChange?.(!shown);
+
+  const minimize = useEffectEvent(() => onMaximizedChange?.(false));
+  useEffect(() => {
+    if (!shown) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") minimize();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [shown]);
 
   return (
     <div className="space-y-3">
       <div className={cn("flex h-8 items-center gap-2", TOUCH_TARGET_HEIGHT)}>
         <InstancePicker instance={instance} disabled={refused} />
+        {canMaximize && !shown ? (
+          <MaximizeButton
+            surface="shell"
+            maximized={false}
+            disabled={!terminal}
+            onToggle={toggle}
+            className="ml-auto"
+          />
+        ) : null}
       </div>
-      {/* Keyed by the instance, so another one closes this terminal and opens
-          a fresh one against its pod. */}
-      {refused ? (
-        <ShellRefusal reason={shell.reason} />
-      ) : awaitingDecision || instances === null ? (
-        // Empty until the shell decision allows it and the instance list
-        // says which pod to open on.
-        <ShellFrame
-          testId={
-            instances === null
-              ? "web-shell-awaiting-instances"
-              : "web-shell-awaiting-decision"
-          }
-        />
-      ) : (
-        <WebShellTerminal
-          key={selected}
-          serviceId={serviceId}
-          instanceId={selected ?? undefined}
-          onInstanceGone={instance.drop}
-        />
-      )}
+      <ShellOverlay
+        maximized={shown}
+        minimize={
+          <MaximizeButton surface="shell" maximized onToggle={toggle} />
+        }
+      >
+        {/* Keyed by the instance, so another one closes this terminal and
+            opens a fresh one against its pod. */}
+        {refused ? (
+          <ShellRefusal reason={shell.reason} />
+        ) : awaitingDecision || instances === null ? (
+          // Empty until the shell decision allows it and the instance list
+          // says which pod to open on.
+          <ShellFrame
+            size={shown ? "maximized" : "page"}
+            testId={
+              instances === null
+                ? "web-shell-awaiting-instances"
+                : "web-shell-awaiting-decision"
+            }
+          />
+        ) : (
+          <WebShellTerminal
+            key={selected}
+            serviceId={serviceId}
+            instanceId={selected ?? undefined}
+            onInstanceGone={instance.drop}
+            onRefusedChange={(refusedNow) =>
+              setMintRefusedOn(refusedNow ? selected : undefined)
+            }
+            maximized={shown}
+          />
+        )}
+      </ShellOverlay>
     </div>
   );
 }
@@ -86,11 +138,22 @@ export function WebShellPanel({
 /**
  * Why the caller may not open a shell, in the terminal's box with no status
  * bar: the Web Shell's refusal, and a Free service's (w1/m693), where Render
- * also names the permission before the plan.
+ * also names the permission before the plan. On a Free page (`sample`) the
+ * box is the sample terminal's 300 px, so the two match (w1/m763).
  */
-export function ShellRefusal({ reason }: { reason: string | undefined }) {
+export function ShellRefusal({
+  reason,
+  sample = false,
+}: {
+  reason: string | undefined;
+  sample?: boolean;
+}) {
   return (
-    <ShellFrame testId="web-shell-refused" bar={false}>
+    <ShellFrame
+      testId="web-shell-refused"
+      bar={false}
+      size={sample ? "sample" : "page"}
+    >
       <div className="absolute inset-0 flex items-center justify-center gap-2 px-4 text-center text-sm text-neutral-400">
         <Lock className="size-4 shrink-0" aria-hidden />
         <span>{reason}</span>
@@ -113,7 +176,7 @@ function InstancePicker({
   const only = !disabled && instances?.length === 1;
   const picker =
     selected === null ? (
-      <Skeleton className={cn("h-8 w-[220px]", TOUCH_TARGET_HEIGHT)} />
+      <Skeleton className={cn("h-8 w-[220px] min-w-0", TOUCH_TARGET_HEIGHT)} />
     ) : (
       <Select
         value={selected}
@@ -126,7 +189,8 @@ function InstancePicker({
         <SelectTrigger
           size="sm"
           className={cn(
-            "w-[220px]",
+            // It gives way to Maximize on a phone (w1/m763).
+            "w-[220px] min-w-0",
             only && "disabled:cursor-default disabled:opacity-100",
           )}
           aria-labelledby={labelId}
@@ -144,10 +208,11 @@ function InstancePicker({
     );
   return (
     <>
-      <span id={labelId} className="text-muted-foreground text-sm">
+      <span id={labelId} className="text-muted-foreground shrink-0 text-sm">
         {t("services.shellInstanceLabel")}
       </span>
       <PermissionTooltip
+        className="min-w-0"
         reason={
           only && (
             <span className="block max-w-58">

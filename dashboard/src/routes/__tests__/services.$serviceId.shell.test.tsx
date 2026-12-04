@@ -46,40 +46,59 @@ vi.mock("@/features/services/hooks/use-service-instances", () => ({
 // those paths have their own tests. Here we only assert the page composes the
 // Web Shell alongside the SSH command.
 vi.mock("@/features/services/components/web-shell-panel", () => ({
-  ShellRefusal: ({ reason }: { reason: string | undefined }) => (
-    <div data-testid="web-shell-refused">{reason}</div>
+  ShellRefusal: ({
+    reason,
+    sample,
+  }: {
+    reason: string | undefined;
+    sample?: boolean;
+  }) => (
+    <div data-testid="web-shell-refused" data-sample={String(!!sample)}>
+      {reason}
+    </div>
   ),
   WebShellPanel: ({
     serviceId,
     instance,
     shell,
+    maximized,
+    onMaximizedChange,
   }: {
     serviceId: string;
     instance: { selected: string | null; select: (id: string) => void };
     shell: { gate: { kind: string } };
+    maximized: boolean;
+    onMaximizedChange: (maximized: boolean) => void;
   }) => (
     <div
       data-testid="web-shell-terminal"
       data-shell={shell.gate.kind}
       data-instance={instance.selected}
+      data-maximized={String(maximized)}
     >
       {serviceId}
       <button onClick={() => instance.select("srv-example-two")}>
         pick two
+      </button>
+      <button onClick={() => onMaximizedChange(!maximized)}>
+        toggle maximize
       </button>
     </div>
   ),
 }));
 
 const onInstanceChange = vi.fn();
+const onMaximizedChange = vi.fn();
 
-function renderPage(instance?: string) {
+function renderPage(instance?: string, { maximized = false } = {}) {
   const rootRoute = createRootRoute({
     component: () => (
       <ServiceShellPage
         serviceId="srv-example"
         instance={instance}
         onInstanceChange={onInstanceChange}
+        maximized={maximized}
+        onMaximizedChange={onMaximizedChange}
       />
     ),
   });
@@ -102,6 +121,7 @@ beforeEach(() => {
   instances.ids = ["srv-example-one"];
   instances.asked.mockClear();
   onInstanceChange.mockClear();
+  onMaximizedChange.mockClear();
   vi.mocked(useShellGate).mockReturnValue({
     gate: { kind: "ready" },
     reason: undefined,
@@ -109,6 +129,33 @@ beforeEach(() => {
 });
 
 describe("service Shell page", () => {
+  // w1/m763: the box measures what follows it in its card, and `?mode=
+  // maximize` reaches the panel and the frame.
+  it("hands the panel the URL's Maximize, and its toggle", async () => {
+    renderPage(undefined, { maximized: true });
+    const panel = await screen.findByTestId("web-shell-terminal");
+    expect(panel).toHaveAttribute("data-maximized", "true");
+    expect(panel.closest("[data-shell-card]")).not.toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "toggle maximize" }),
+    );
+    expect(onMaximizedChange).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it("draws its frame maximized while the service loads", async () => {
+    serverState.service = null;
+    serverState.loading = true;
+    const { container } = renderPage(undefined, { maximized: true });
+    await screen.findByText(
+      "Open a shell on a running service instance from your terminal.",
+    );
+    expect(
+      container.querySelector(
+        '[data-shell-overlay] [data-shell-box="maximized"]',
+      ),
+    ).not.toBeNull();
+  });
+
   it("hosts the browser terminal alongside the copy-ready SSH command", async () => {
     renderPage();
 
@@ -250,6 +297,10 @@ describe("a Free service's Shell (w1/m693)", () => {
     ]);
     const terminal = screen.getByTestId("shell-sample-terminal");
     expect(terminal).toHaveTextContent("==> Welcome to bex Shell.");
+    // Render's 300 px (`min-h-[300px]`), not the paid page's measured box
+    // (w1/m763).
+    expect(terminal).toHaveAttribute("data-shell-box", "sample");
+    expect(terminal).toHaveClass("h-[300px]");
     expect(
       terminal.querySelectorAll(".min-h-\\[22px\\]").item(8),
     ).toHaveTextContent(/^srv-example:\/#$/);
@@ -285,6 +336,11 @@ describe("a Free service's Shell (w1/m693)", () => {
 
     expect(await screen.findByTestId("web-shell-refused")).toHaveTextContent(
       "This action is limited to admins.",
+    );
+    // The sample's 300 px box, so the two still match (w1/m763).
+    expect(screen.getByTestId("web-shell-refused")).toHaveAttribute(
+      "data-sample",
+      "true",
     );
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByTestId("shell-sample-terminal")).toBeNull();

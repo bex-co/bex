@@ -1,4 +1,5 @@
 import type { ReactElement, ReactNode } from "react";
+import { cn } from "@/common/lib/utils/utils";
 import {
   Tooltip,
   TooltipContent,
@@ -12,6 +13,9 @@ interface PermissionTooltipProps {
    *  an aria-disabled menu item). Disabled native buttons need the default
    *  focusable wrapper because they swallow pointer and focus events. */
   triggerAsChild?: boolean;
+  /** The wrapping span's own classes, such as `min-w-0` for a control that
+   *  gives way in a crowded row. */
+  className?: string;
   children: ReactElement;
 }
 
@@ -25,6 +29,7 @@ interface PermissionTooltipProps {
 export function PermissionTooltip({
   reason,
   triggerAsChild = false,
+  className,
   children,
 }: PermissionTooltipProps) {
   if (!reason) return <>{children}</>;
@@ -37,7 +42,10 @@ export function PermissionTooltip({
           // It takes the focus the disabled button cannot, so it draws the
           // shared Button's outline, 2 px off its edge (w3/113).
           <span
-            className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className={cn(
+              "inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+              className,
+            )}
             // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- the wrapper is the tooltip's trigger, focusable so keyboard users can reach the reason a disabled control explains
             tabIndex={0}
           >

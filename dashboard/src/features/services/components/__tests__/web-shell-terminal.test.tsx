@@ -18,7 +18,7 @@ const h = vi.hoisted(() => {
     write: (d: Uint8Array | string) => {
       writes.push(d);
     },
-    focus: () => {},
+    focus: vi.fn(),
     dispose: vi.fn(),
     buffer: { active: { type: "normal" }, normal: { cursorX: 0 } },
     cols: 90,
@@ -134,6 +134,7 @@ beforeEach(() => {
   FakeWebSocket.instances = [];
   h.writes.length = 0;
   h.term.dispose.mockClear();
+  h.term.focus.mockClear();
   createShellSession.mockClear();
   h.resetMinted();
   visibility = "visible";
@@ -179,8 +180,64 @@ describe("WebShellTerminal", () => {
   it("draws the terminal over its status bar in the box its frames use", async () => {
     render(<WebShellTerminal serviceId="srv-x" />);
     await advance();
-    // ShellFrame: the box the loading frame and the panel's waits draw.
-    expect(screen.getByRole("status").parentElement).toHaveClass("h-[430px]");
+    // ShellFrame: the box the loading frame and the panel's waits draw, at
+    // Render's height in the page (w1/m763).
+    expect(screen.getByRole("status").parentElement).toHaveAttribute(
+      "data-shell-box",
+      "page",
+    );
+  });
+
+  // w1/m763: Render's Maximize moves the box; the session goes on.
+  it("refits and focuses the same session after each toggle of Maximize", async () => {
+    const { rerender } = render(<WebShellTerminal serviceId="srv-x" />);
+    await advance();
+    await live();
+    const box = screen.getByRole("status").parentElement!;
+    const resizes = () =>
+      lastSocket().sent.filter(
+        (m) => typeof m === "string" && m.includes('"type":"resize"'),
+      ).length;
+    const before = resizes();
+    h.term.focus.mockClear();
+
+    rerender(<WebShellTerminal serviceId="srv-x" maximized />);
+    expect(box).toHaveAttribute("data-shell-box", "maximized");
+    // On the next frame, as Render's.
+    expect(h.term.focus).not.toHaveBeenCalled();
+    await advance(20);
+    expect(h.term.focus).toHaveBeenCalledTimes(1);
+    expect(resizes()).toBe(before + 1);
+
+    rerender(<WebShellTerminal serviceId="srv-x" />);
+    await advance(20);
+    expect(screen.getByRole("status").parentElement).toBe(box);
+    expect(box).toHaveAttribute("data-shell-box", "page");
+    expect(h.term.focus).toHaveBeenCalledTimes(2);
+    expect(resizes()).toBe(before + 2);
+    // One ticket, one socket, one terminal across both toggles.
+    expect(createShellSession).toHaveBeenCalledTimes(1);
+    expect(sockets()).toHaveLength(1);
+    expect(h.term.dispose).not.toHaveBeenCalled();
+  });
+
+  it("reports a refused ticket mint, and a new shell tried after it", async () => {
+    const onRefusedChange = vi.fn();
+    createShellSession.mockRejectedValueOnce(
+      codedGraphQLError("FORBIDDEN", {}, "forbidden"),
+    );
+    render(
+      <WebShellTerminal serviceId="srv-x" onRefusedChange={onRefusedChange} />,
+    );
+    await advance();
+    expect(onRefusedChange).toHaveBeenCalledExactlyOnceWith(true);
+    await act(async () => {
+      screen.getByRole("button", { name: "Start a new shell" }).click();
+    });
+    expect(onRefusedChange).toHaveBeenLastCalledWith(false);
+    await advance();
+    await live();
+    expect(onRefusedChange).toHaveBeenCalledTimes(2);
   });
 
   it("passes a pinned instance id to the ticket mint", async () => {

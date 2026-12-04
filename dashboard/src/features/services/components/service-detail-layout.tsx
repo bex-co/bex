@@ -289,6 +289,12 @@ function PendingTabContent({
       serviceType={useCachedServiceType(serviceId)}
       runsInstances={useCachedRunsInstances(serviceId)}
       shellAccess={useCachedServiceShellAccess(serviceId)}
+      shellMaximized={useRouterState({
+        // The Shell's `?mode=maximize` (w1/m763), read here so the skeletons
+        // never import the route.
+        select: (state) =>
+          (state.location.search as { mode?: unknown }).mode === "maximize",
+      })}
       freeServiceId={
         useCachedFreeMetricsCard(serviceId) ? serviceId : undefined
       }

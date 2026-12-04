@@ -182,6 +182,24 @@ describe("SessionTerminalSheet", () => {
     expect(ws.stdin()).toEqual(["pwd\n"]);
   });
 
+  // w1/m763 gave the service Shell's box Render's height; this terminal
+  // still fills its sheet (`fill`), with no box of its own.
+  it("fills its sheet, not a box sized to the window", async () => {
+    await openTerminal(session({ phase: "running" }));
+    await socket();
+    // The element xterm.js opens in, and the bordered frame around it.
+    const xterm = document.querySelector('[class="h-full w-full"]');
+    expect(xterm).not.toBeNull();
+    expect(xterm!.parentElement).toHaveClass("min-h-0", "flex-1");
+    expect(xterm!.parentElement!.parentElement).toHaveClass(
+      "flex",
+      "min-h-0",
+      "flex-1",
+      "flex-col",
+    );
+    expect(document.querySelector("[data-shell-box]")).toBeNull();
+  });
+
   // DoD 2: a closed sandbox the mint started reads as starting, keeps
   // saying so, and the shell opens once the gateway says it is ready.
   it("says the sandbox is starting until the gateway opens the shell", async () => {

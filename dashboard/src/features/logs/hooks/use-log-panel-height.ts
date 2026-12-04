@@ -1,4 +1,9 @@
 import { useLayoutEffect, useState } from "react";
+import {
+  pageScroller,
+  unscrolledTop,
+  watchPageLayout,
+} from "@/common/lib/page-layout";
 
 /** The panel's fixed height before it is measured (server render, tests). */
 const VIEWPORT_HEIGHT = 520;
@@ -36,11 +41,9 @@ export function useLogPanelHeight<T extends HTMLElement>(
   useLayoutEffect(() => {
     // A panel its parent sizes (`fill`) needs no measuring or listener.
     if (!el || !enabled) return;
-    const scroller = el.closest("[data-page-scroll]");
+    const scroller = pageScroller(el);
     const measure = () => {
-      // Where the panel sits with the page unscrolled, so a page already
-      // scrolled (a phone's docked bar, a short desktop) measures the same.
-      let top = el.getBoundingClientRect().top + (scroller?.scrollTop ?? 0);
+      let top = unscrolledTop(el);
       // A phone's Logs tab docks its filter bar under the top bar once what
       // sits above it scrolls away (`data-log-dock` inside the panel's
       // `data-log-frame`), so the panel takes the screen under the docked
@@ -63,20 +66,7 @@ export function useLogPanelHeight<T extends HTMLElement>(
       );
     };
     measure();
-    window.addEventListener("resize", measure);
-    // Whatever sits above the panel can change height after it mounts (a
-    // resource header settling into more rows): measure again when the page's
-    // content resizes, not only the window.
-    const content = scroller?.firstElementChild;
-    const observer =
-      content && typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(measure)
-        : null;
-    if (content) observer?.observe(content);
-    return () => {
-      window.removeEventListener("resize", measure);
-      observer?.disconnect();
-    };
+    return watchPageLayout(el, measure);
   }, [el, enabled, bottomGap]);
   return { ref, height };
 }

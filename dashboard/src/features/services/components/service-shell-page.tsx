@@ -41,17 +41,25 @@ import { shellPath, sshCommand } from "@/features/services/lib/shell-instance";
  * A Free service follows Render's order instead (w1/m693): a caller the
  * decision refuses reads why, and anyone else gets Render's upgrade dialog
  * over a sample terminal. bex-api refuses its shell ticket either way.
+ * The terminal's box fills the window, and Maximize gives it all of it,
+ * kept in `?mode=maximize` (w1/m763).
  */
 export function ServiceShellPage({
   serviceId,
   instance: param,
   onInstanceChange,
+  maximized = false,
+  onMaximizedChange,
 }: {
   serviceId: string;
   /** The instance the URL names, by its id's last segment (w1/m691). */
   instance: string | undefined;
   /** Replaces the URL with the one naming this instance, or none. */
   onInstanceChange: (instance: string | undefined) => void;
+  /** The URL says `?mode=maximize`. */
+  maximized?: boolean;
+  /** Replaces the URL with `mode` set or removed. */
+  onMaximizedChange?: (maximized: boolean) => void;
 }) {
   const { service, loading } = useServer(serviceId, { poll: false });
   const { t } = useTranslations();
@@ -90,7 +98,7 @@ export function ServiceShellPage({
           {t("services.shellDescription")}
         </ServiceTabDescription>
         {denied ? (
-          <ShellRefusal reason={shell.reason} />
+          <ShellRefusal reason={shell.reason} sample />
         ) : (
           <ShellSampleTerminal serviceId={serviceId} />
         )}
@@ -109,10 +117,13 @@ export function ServiceShellPage({
         {t("services.shellDescription")}
       </ServiceTabDescription>
 
-      {loading && !service ? <ServiceShellCardsSkeleton /> : null}
+      {loading && !service ? (
+        <ServiceShellCardsSkeleton maximized={maximized} />
+      ) : null}
 
       {eligible ? (
-        <Card>
+        // The terminal's box measures what follows it in this card.
+        <Card data-shell-card="">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Terminal className="size-4" />
@@ -127,6 +138,8 @@ export function ServiceShellPage({
               serviceId={serviceId}
               instance={instance}
               shell={shell}
+              maximized={maximized}
+              onMaximizedChange={onMaximizedChange}
             />
             {sshRefused ? null : (
               // The SSH command it points to is refused by the same rule.

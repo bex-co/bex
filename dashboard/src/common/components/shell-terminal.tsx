@@ -461,23 +461,37 @@ function newSessionReset(term: XTerminal): string {
  *   a new session in it.
  *
  * `onEnd` is told every reason the gateway gives, as `ShellTerminal`'s is.
+ * `onRefusedChange` is told when a ticket mint is refused, which no try
+ * repeats, and when "Start a new shell" tries again after one.
+ *
+ * `maximized` puts its box over the whole window (w1/m763). After each
+ * toggle the terminal refits and takes focus, on the next frame, as Render's
+ * does. The session goes on: the terminal is the same one.
  */
 export function ReconnectingShellTerminal({
   mint,
   mintErrorMessage,
   copy,
   onEnd,
+  onRefusedChange,
+  maximized = false,
 }: {
   mint: () => Promise<ShellTicket>;
   mintErrorMessage: (err: unknown) => string;
   copy: ShellReconnectCopy;
   onEnd?: (reason: string) => void;
+  onRefusedChange?: (refused: boolean) => void;
+  maximized?: boolean;
 }) {
   const { t, i18n } = useTranslations();
   const language = i18n.language;
   const ended = useEffectEvent((reason: string) => onEnd?.(reason));
+  const refusedChange = useEffectEvent((refused: boolean) =>
+    onRefusedChange?.(refused),
+  );
   const containerRef = useRef<HTMLDivElement>(null);
   const restart = useRef<() => void>(() => {});
+  const refit = useRef<() => void>(() => {});
   const [bar, setBar] = useState<Bar>({ kind: "connecting" });
 
   // As ShellTerminal's: a change to the effect's inputs opens a new session,
@@ -603,6 +617,7 @@ export function ReconnectingShellTerminal({
         // A refusal names its own blocker (w4/506), and is never retried:
         // the next try would be refused the same way.
         finish(mintErrorMessage(err), "critical");
+        refusedChange(true);
         return;
       }
       if (cancelled || current !== sessions) return;
@@ -639,8 +654,13 @@ export function ReconnectingShellTerminal({
       tries = 0;
       stopWaiting();
       setBar({ kind: "connecting" });
+      refusedChange(false);
       void connect();
       term.focus();
+    };
+    refit.current = () => {
+      resize();
+      term?.focus();
     };
 
     void (async () => {
@@ -674,8 +694,14 @@ export function ReconnectingShellTerminal({
     };
   }, [mint, mintErrorMessage, copy, t, language]);
 
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => refit.current());
+    return () => cancelAnimationFrame(frame);
+  }, [maximized]);
+
   return (
     <ShellFrame
+      size={maximized ? "maximized" : "page"}
       bar={
         <StatusBarContent
           bar={bar}

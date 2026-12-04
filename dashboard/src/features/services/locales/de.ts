@@ -290,6 +290,11 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Button beside a web shell end line that opens a new session in the same terminal (Render's words)",
   },
+  "services.shellMinimize": {
+    message: "Minimieren",
+    description:
+      "Button that takes a maximized web shell terminal back into the page, beside its Maximize (Render's word)",
+  },
   "services.shellEndRevoked": {
     message: "Dein Zugriff auf diesen Service wurde beendet.",
     description:

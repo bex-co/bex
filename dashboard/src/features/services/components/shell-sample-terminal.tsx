@@ -6,8 +6,8 @@ import { useTranslations } from "@/common/hooks/use-translations";
  * dialog (w1/m693; Render's `ServiceShellStarter`, docs/render-artifacts/
  * shell-page.md § Free plan): Render's welcome lines with bex's name, ending
  * at the service's `{id}:/#` prompt and a blinking block cursor. Static text
- * in the Shell's own terminal box, the colours and font of its xterm.js, so
- * it connects to nothing.
+ * in the Shell's own terminal box at Render's 300 px (w1/m763), the colours
+ * and font of its xterm.js, so it connects to nothing.
  */
 export function ShellSampleTerminal({ serviceId }: { serviceId: string }) {
   const { t } = useTranslations();
@@ -26,7 +26,7 @@ export function ShellSampleTerminal({ serviceId }: { serviceId: string }) {
     `${serviceId}:/#`,
   ];
   return (
-    <ShellFrame testId="shell-sample-terminal" bar={false}>
+    <ShellFrame testId="shell-sample-terminal" bar={false} size="sample">
       <div className="absolute inset-0 overflow-hidden p-2.5 font-mono text-[13px] whitespace-pre-wrap break-words text-[#e5e5e5]">
         {lines.map((line, index) => (
           // A fixed list that never reorders, so its index is its key.
