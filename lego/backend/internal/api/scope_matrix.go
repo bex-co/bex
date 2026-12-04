@@ -152,10 +152,28 @@ func (s *Server) requireKeyGrant(ctx context.Context, ops ...string) error {
 		}
 		if !grant.Allows(need...) {
 			s.recordScopeClassDenial(ctx, op, keyGrantDenialClass)
+			if grant.Organization != "" {
+				return organizationKeyRefusal(need)
+			}
 			return core.NewKeyPermissionDeniedError(need)
 		}
 	}
 	return nil
+}
+
+// organizationKeyRefusalMessage is what an organization's audit-log key is
+// told on any operation outside organizationKeyOps (w1/169): what the key can
+// do, in Render's words for it (render.com/docs/api-keys), instead of a
+// catalog permission no org key can hold ("none" where any workspace key
+// passes).
+const organizationKeyRefusalMessage = "this audit log API key can only read audit logs for its organization and its workspaces: " +
+	"GET /v1/organizations/{orgId}/audit-logs and GET /v1/owners/{ownerId}/audit-logs"
+
+// organizationKeyRefusal is a scoped key's refusal (403
+// api_key_permission_denied, the same required list) with the org key's message.
+func organizationKeyRefusal(need []core.KeyAction) error {
+	denied := core.NewKeyPermissionDeniedError(need)
+	return core.NewForbiddenError(denied.Code, organizationKeyRefusalMessage, denied.Params)
 }
 
 // organizationKeyOps is every operation an organization's audit-log key may

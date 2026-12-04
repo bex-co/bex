@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -228,6 +229,22 @@ func TestOrganizationAuditLogKeyPG(t *testing.T) {
 		w := request(h, call.method, call.path, call.body, bearer)
 		if w.Code == http.StatusOK && !strings.Contains(w.Body.String(), `"errors"`) {
 			t.Errorf("%s %s %s with the key = %d %s, want a refusal", call.method, call.path, call.body, w.Code, w.Body.String())
+		}
+	}
+	// The refusal says what the key can do (w1/169), where any workspace key
+	// passes too.
+	users := request(h, http.MethodGet, "/v1/users", "", bearer)
+	if users.Code != http.StatusForbidden {
+		t.Errorf("GET /v1/users with the key = %d, want 403", users.Code)
+	}
+	mcpBearer := map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+	for surface, w := range map[string]*httptest.ResponseRecorder{
+		"REST GET /v1/users":  users,
+		"GraphQL workspaces":  request(h, http.MethodPost, "/graphql", `{"query":"{ workspaces { id } }"}`, bearer),
+		"MCP list_workspaces": request(h, http.MethodPost, "/mcp", `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}`, mcpBearer),
+	} {
+		if !strings.Contains(w.Body.String(), organizationKeyRefusalMessage) {
+			t.Errorf("%s with the key = %d %s, want %q", surface, w.Code, w.Body.String(), organizationKeyRefusalMessage)
 		}
 	}
 

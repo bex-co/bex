@@ -20,7 +20,9 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -45,8 +47,13 @@ func TestOrganizationKeyPassesOnlyTheAuditLogReads(t *testing.T) {
 			continue
 		}
 		var coded *core.CodedError
-		if !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode {
-			t.Errorf("%s refused the org key with %v, want %s", op, err, core.KeyPermissionDeniedCode)
+		if !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode || !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("%s refused the org key with %v, want 403 %s", op, err, core.KeyPermissionDeniedCode)
+			continue
+		}
+		// What the key can do, never a permission it could not hold (w1/169).
+		if coded.Error() != organizationKeyRefusalMessage {
+			t.Errorf("%s refused the org key with %q, want %q", op, coded.Error(), organizationKeyRefusalMessage)
 		}
 	}
 	slices.Sort(passed)
@@ -90,6 +97,97 @@ func TestOrganizationKeyGrantAllowsNothing(t *testing.T) {
 	for _, actions := range [][]core.KeyAction{{core.KeyAnyGrant}, {core.KeyAuditLogsView}, {core.KeyNoGrant}, nil} {
 		if g.Allows(actions...) {
 			t.Errorf("an org grant allows %v", actions)
+		}
+	}
+}
+
+// The refusal an org key meets says what the key can do (w1/169): on REST
+// GET /v1/users, GraphQL workspaces and MCP list_workspaces, which every
+// workspace key may call, it named "none" before. The status, the code and
+// the required list are a scoped key's, and a workspace key's refusal of the
+// same calls is unchanged.
+func TestOrganizationKeyRefusalSaysWhatTheKeyCanDo(t *testing.T) {
+	srv, grants := scopedKeyServer(t)
+	org := keyOf("org-key")
+	grants.set(org.Subject, core.OrganizationKeyGrant("org-a"))
+	clearAll := keyOf("key-clear-all") // Render's "Clear all": no permission
+	grants.set(clearAll.Subject, grantOf())
+
+	for route := range organizationKeyOps {
+		if !strings.Contains(organizationKeyRefusalMessage, strings.TrimPrefix(route, "REST ")) {
+			t.Errorf("the org key's refusal does not name %s: %q", route, organizationKeyRefusalMessage)
+		}
+	}
+
+	t.Run("REST", func(t *testing.T) {
+		for _, path := range []string{"/v1/users", "/v1/owners", "/v1/owners/tea-a", "/v1/services"} {
+			status, body := restAs(t, srv, org, http.MethodGet, path, "")
+			if !grantRefused(status, body) || body["message"] != organizationKeyRefusalMessage {
+				t.Errorf("GET %s with the org key = %d %v, want 403 %s with %q", path, status, body, core.KeyPermissionDeniedCode, organizationKeyRefusalMessage)
+			}
+		}
+		_, body := restAs(t, srv, org, http.MethodGet, "/v1/users", "")
+		params, _ := body["params"].(map[string]any)
+		if required, _ := params["required"].([]any); !slices.Equal(required, []any{string(core.KeyAnyGrant)}) {
+			t.Errorf("the org key's refusal of GET /v1/users requires %v, want the scoped key's [%s]", params["required"], core.KeyAnyGrant)
+		}
+		if status, body := restAs(t, srv, clearAll, http.MethodGet, "/v1/users", ""); grantRefused(status, body) {
+			t.Errorf("a Clear all workspace key was refused GET /v1/users: %v", body)
+		}
+		want := core.NewKeyPermissionDeniedError(keyPermissionOps["REST GET /v1/services"]).Error()
+		if status, body := restAs(t, srv, clearAll, http.MethodGet, "/v1/services", ""); !grantRefused(status, body) || body["message"] != want {
+			t.Errorf("GET /v1/services with a Clear all workspace key = %d %v, want 403 with %q", status, body, want)
+		}
+	})
+
+	t.Run("GraphQL", func(t *testing.T) {
+		out := graphqlDo(t, srv, org, `{ workspaces { id } }`)
+		if graphqlCode(out) != core.KeyPermissionDeniedCode || graphqlMessage(out) != organizationKeyRefusalMessage {
+			t.Errorf("workspaces with the org key = %v, want %s with %q", out, core.KeyPermissionDeniedCode, organizationKeyRefusalMessage)
+		}
+		if out := graphqlDo(t, srv, clearAll, `{ workspaces { id } }`); graphqlCode(out) == core.KeyPermissionDeniedCode {
+			t.Errorf("a Clear all workspace key was refused workspaces: %v", out)
+		}
+		want := core.NewKeyPermissionDeniedError(keyPermissionOps["GQL Query.services"]).Error()
+		if out := graphqlDo(t, srv, clearAll, `{ services { id } }`); graphqlCode(out) != core.KeyPermissionDeniedCode || graphqlMessage(out) != want {
+			t.Errorf("services with a Clear all workspace key = %v, want %q", out, want)
+		}
+	})
+
+	t.Run("MCP", func(t *testing.T) {
+		res := mcpCall(t, srv, org, "list_workspaces", map[string]any{})
+		if !res.IsError || !strings.Contains(mcpText(res), organizationKeyRefusalMessage) {
+			t.Errorf("list_workspaces with the org key = %s, want %q", mcpText(res), organizationKeyRefusalMessage)
+		}
+		if res := mcpCall(t, srv, clearAll, "list_workspaces", map[string]any{}); strings.Contains(mcpText(res), "not granted") {
+			t.Errorf("a Clear all workspace key was refused list_workspaces: %s", mcpText(res))
+		}
+		want := core.NewKeyPermissionDeniedError(keyPermissionOps["MCP list_services"]).Error()
+		if res := mcpCall(t, srv, clearAll, "list_services", map[string]any{}); !res.IsError || !strings.Contains(mcpText(res), want) {
+			t.Errorf("list_services with a Clear all workspace key = %s, want %q", mcpText(res), want)
+		}
+	})
+}
+
+// A workspace key's refusal of every live operation is unchanged by the org
+// key's message: it names what the operation needs.
+func TestWorkspaceKeyRefusalNamesWhatTheOperationNeeds(t *testing.T) {
+	srv, grants := scopedKeyServer(t)
+	clearAll := keyOf("key-clear-all")
+	grants.set(clearAll.Subject, grantOf())
+	ctx := core.WithIdentity(context.Background(), clearAll)
+	for _, op := range liveScopeOperations(t) {
+		err := srv.requireKeyGrant(ctx, op)
+		if err == nil {
+			continue
+		}
+		need, mapped := keyPermissionOps[op]
+		if !mapped {
+			t.Errorf("%s is not in keyPermissionOps", op)
+			continue
+		}
+		if want := core.NewKeyPermissionDeniedError(need).Error(); err.Error() != want {
+			t.Errorf("%s refused a Clear all workspace key with %q, want %q", op, err.Error(), want)
 		}
 	}
 }

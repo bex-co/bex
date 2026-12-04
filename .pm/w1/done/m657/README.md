@@ -78,7 +78,7 @@ Walked as the QA user on a Scale fixture org (disposable) with a second identity
 
 - **DoD 1–4 hold**: minting, listing, using and revoking keys over GraphQL and in the browser, the quota and rate refusals with Render's text, the Member's disabled section, the key's reads and refusals on REST, GraphQL and MCP, the org's end revoking its keys, and View details against each identity's credentials, TOTP included.
 - **Fixed here**: the Audit Log API Keys section and View details each showed a one-line loading text while their own read was in flight, so the card and the dialog grew when the answer landed (DoD 5); both now draw the ready state's frame. A Member was told the org was not found on the key operations; they now get 403 `FORBIDDEN`, as ADR115 D11 says.
-- **Filed**: [w1/169](../../169.md), the "needs: none" wording of an org key's refusal on a route that needs no permission.
+- **Filed**: [w1/169](../169.md), the "needs: none" wording of an org key's refusal on a route that needs no permission.
 
 ## Unblock (2026-11-26, second)
 
@@ -107,4 +107,4 @@ Checked as the QA user on `bex-canary`'s org, at 1440 and 390 px in all eight la
 
 - **DoD 5 holds.** With only `organizationAPITokens` held, the window cannot scroll at either width, and the section's frame matches its ready list. View details' frame (only `orgUserAuthStatus` held) and the Settings route frame match too. The dialog fits at 390 with no sideways scroll.
 - **DoD 1–4 and 7** held on the first production walk (pin `410850e80281`), except that a Member's refusal was fixed in `68b0560927`, which `TestOrgUserAuthStatusE2E` covers against real OpenFGA. **DoD 6:** the four ledger rows in `dashboard-operations.md` read `matched`.
-- **Follow-ups:** [w1/160](../160.md) and [w1/169](../../169.md) from the earlier tasks. From this walk, [w1/184](../../184.md): the create form's Deploy bar is 22 px taller while the image is checked at 390 px. And [w1/185](../../185.md): the Members frame's own row at 390 px, which is older than this milestone.
+- **Follow-ups:** [w1/160](../160.md) and [w1/169](../169.md) from the earlier tasks. From this walk, [w1/184](../../184.md): the create form's Deploy bar is 22 px taller while the image is checked at 390 px. And [w1/185](../../185.md): the Members frame's own row at 390 px, which is older than this milestone.
