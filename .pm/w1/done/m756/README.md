@@ -1,6 +1,6 @@
 # w1 · m756 — Who created a webhook or registry credential, and who triggered a deploy, shows with their avatar, as on Render
 
-**Worker:** worker1 **Goal:** the rows that name a person in Render's dashboard with an avatar read the same in bex. A webhook's "Created by" line, the registry credentials list's "Created by" column (which bex does not have yet), and the deploy page's Trigger fact each show the person's upload, else their Gravatar, else their monogram, beside their email, at Render's size and place. The API Keys every-member view, which Render does not have, follows the same rule. **Status:** blocked (pin must carry `7a01b2c5a5`; t001–t006 and t008–t010 done; t007 walked locally on dev-2, its production step and t011 wait for the deploy)
+**Worker:** worker1 **Goal:** the rows that name a person in Render's dashboard with an avatar read the same in bex. A webhook's "Created by" line, the registry credentials list's "Created by" column (which bex does not have yet), and the deploy page's Trigger fact each show the person's upload, else their Gravatar, else their monogram, beside their email, at Render's size and place. The API Keys every-member view, which Render does not have, follows the same rule. **Status:** done (2026-12-04: every task done; t007's production step held at pin `04a6aac342e2`)
 
 ## Tasks (in order)
 
@@ -12,11 +12,11 @@
 | [t004](done/t004.md) | Dashboard: the registry credentials list gains Render's "Created by" column — **DONE** | 1h | t003 |
 | [t005](done/t005.md) | Dashboard: the webhook header's "Created by" line carries the creator's avatar — **DONE** | 45m | — |
 | [t006](done/t006.md) | Dashboard: the API Keys every-member view's creator line carries the creator's avatar — **DONE** | 30m | — |
-| [t007](t007.md) | Verify in a real browser: locally, and on production read-only | 1h | t002, t004, t005, t006 |
+| [t007](done/t007.md) | Verify in a real browser: locally, and on production read-only — **DONE** | 1h | t002, t004, t005, t006 |
 | [t008](done/t008.md) | Render parity — **DONE** | 30m | t007 |
 | [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
 | [t010](done/t010.md) | Test coverage — **DONE** | 45m | t008 |
-| [t011](t011.md) | Closeout | 10m | t009, t010 |
+| [t011](done/t011.md) | Closeout — **DONE** | 10m | t009, t010 |
 
 Total: **11 tasks, about 8h25m**.
 
@@ -76,3 +76,13 @@ Do not upload an avatar to the QA account or to `bex-canary`; both are shared. A
 - **Why now:** w1/m648 left these as its only remaining display sites, and webhooks-ui.md's divergence row cites a reason ("no avatar field exists in the current member contract") that m648 removed.
 - **Render parity task included:** the milestone adds GraphQL fields and changes the dashboard. Render's REST API and MCP server have no avatar, deploy trigger user or registry credential creator, so t008 checks GraphQL and the dashboard, and checks the adjacent sites Render also draws with an avatar (a deploy's "Canceled by", the Deploys list) for follow-ups.
 - **Not duplicated (checked 2026-12-03 across every workstream, open, blocked and done):** w1/m659 and w1/m661 edited the same deploy header (both done); no open item touches the registry credentials list's columns or the webhook header.
+
+## Unblock (2026-12-04, pin `04a6aac342e2`)
+
+- **Affected:** w1/m756 t007 (step 3, production) and t011.
+- **Source:** verified evidence for the pin.
+  - **The pin carries m756.** Production's newest pin, `chore(deploy): pin platform images to 04a6aac342e2` (`3771e9ce75`, 2026-12-04 02:13:16Z), carries `7a01b2c5a5` (`git merge-base --is-ancestor 7a01b2c5a5 04a6aac342e2` exits 0). The previous pin, `818bc30a9576`, did not.
+  - **Its `deploy.yml` run (47246317937) deployed it.** The `build` job ran 01:47:23–02:12:00Z and the `deploy` job 02:12:07–02:19:36Z, both successful. The four `deploy.yml` runs since, up to `d727e4db65`, skipped their `build` and `deploy` jobs, and none was in flight at any read.
+  - **Production serves this pin's dashboard.** At four reads from 02:56:57Z to 03:04:14Z, the live sign-in page's 11 script and style files were byte for byte those of the pinned image (`bex-dashboard@sha256:2c7c7357…`, its 299 asset files read from its amd64 layers), 8 of them not in the previous pin's image (`sha256:7047522e…`). After the walk, so were all 70 files the browser had loaded, 64 of them not in the previous pin's image. `deploy-detail-page-ePLEAToC.js` carries the Trigger fact's person (`deploy-trigger-user`, `triggerDetails`), and `index-te48ND8L.js` the webhook's line (`webhook-provenance`), the credentials' `RegistryCredentialsWithCreators` read and the API Keys frame's creator line.
+- **Next:** t007 step 3 as the QA user in `bex-canary`, one page at a time, then the logout (401). Then t011 if the definition of done holds.
+- **Outcome (2026-12-04):** t007 step 3 held at pin `04a6aac342e2` ([t007 § Result, step 3](done/t007.md#result-step-3-2026-12-04-production)). The QA user's own deploys read "Manually deployed by you via Dashboard" and "Deployed by you via API", and an API key's deploy "API Deploy". A disposable registry credential and a disposable, disabled webhook, each deleted by id afterwards with the deletion confirmed, showed the QA user's Gravatar at 20 px and their email in the Created by column (180 px) and in the header's "Created by … on \<date>" line. The API Keys every-member view put the 16 px Gravatar before each creator's email. Nothing else was written, no avatar was uploaded, and the logout was confirmed (401). The definition of done holds, so t011 closed the milestone.
