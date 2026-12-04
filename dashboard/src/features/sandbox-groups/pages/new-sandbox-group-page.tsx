@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApolloClient } from "@apollo/client/react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { ArrowUpRight, Loader2 } from "lucide-react";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
@@ -35,6 +35,7 @@ import {
   SANDBOX_GROUP_NAME_MAX,
   useCreateSandboxGroup,
 } from "@/features/sandbox-groups/hooks/use-create-sandbox-group";
+import { warmSandboxGroupLanding } from "@/features/sandbox-groups/lib/warm-group-landing";
 import { SandboxGroupsDocument } from "@/graphql/definitions";
 
 export interface NewSandboxGroupPageProps {
@@ -76,7 +77,8 @@ const PREVIEW_ROWS = [
  * field (autofocused), the shared Project/Environment pickers, Create Sandbox
  * Group and Cancel actions, inline error states, and from `lg` up a preview of
  * the group's Sandboxes view beside the form. Creating a group toasts
- * "Sandbox Group Created" and lands on its Sandboxes page.
+ * "Sandbox Group Created" and lands on its Sandboxes page, as Render's does
+ * (w1/170); a refused create stays here with its error inline.
  */
 export function NewSandboxGroupPage({
   initialProjectId = null,
@@ -84,7 +86,12 @@ export function NewSandboxGroupPage({
 }: NewSandboxGroupPageProps = {}) {
   const { t } = useTranslations();
   const navigate = useNavigate();
+  const router = useRouter();
   const client = useApolloClient();
+  // The landing paints the group's skeleton at once instead of a spinner.
+  useEffect(() => {
+    void warmSandboxGroupLanding(router);
+  }, [router]);
   const { create, busy, refusal, clearRefusal } = useCreateSandboxGroup();
   const [name, setName] = useState("");
   const [projectId, setProjectId] = useState<string | null>(initialProjectId);

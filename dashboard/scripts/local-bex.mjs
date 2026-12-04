@@ -1596,6 +1596,31 @@ const SANDBOX_GROUPS = [
   },
 ];
 
+// bex-api's group name rule and its uniqueness in the workspace, for a create
+// (exceptId null) and a rename.
+function checkSandboxGroupName(name, ownerId, exceptId) {
+  if (
+    !name ||
+    name !== name.trim() ||
+    [...name].length > 100 ||
+    /[\p{Cc}\u2028\u2029]/u.test(name)
+  ) {
+    throw codedError(
+      "bad request: sandbox group name must be 1 to 100 characters, with no leading or trailing space and no control characters",
+      { code: "SANDBOX_GROUP_NAME_INVALID", field: "name", maxLength: 100 },
+    );
+  }
+  const taken = SANDBOX_GROUPS.some(
+    (g) => g.id !== exceptId && g.ownerId === ownerId && g.name === name,
+  );
+  if (taken) {
+    throw codedError(
+      `conflict: a sandbox group named "${name}" already exists in this workspace`,
+      { code: "SANDBOX_GROUP_NAME_TAKEN", field: "name" },
+    );
+  }
+}
+
 // A group's sandboxes (w1/m658 pages; Suspend, w3/m749): two running ones (one
 // named), one suspended, one still starting and one that ended, so the
 // Sandboxes page's selection bar, row menus and drawer have every case. A
@@ -3682,27 +3707,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
         throw codedError("forbidden", { code: "FORBIDDEN" });
       }
       const name = variables.name;
-      if (
-        !name ||
-        name !== name.trim() ||
-        [...name].length > 100 ||
-        /[\p{Cc}\u2028\u2029]/u.test(name)
-      ) {
-        throw codedError(
-          "bad request: sandbox group name must be 1 to 100 characters, with no leading or trailing space and no control characters",
-          { code: "SANDBOX_GROUP_NAME_INVALID", field: "name", maxLength: 100 },
-        );
-      }
-      const taken = SANDBOX_GROUPS.some(
-        (g) =>
-          g.id !== group.id && g.ownerId === group.ownerId && g.name === name,
-      );
-      if (taken) {
-        throw codedError(
-          `conflict: a sandbox group named "${name}" already exists in this workspace`,
-          { code: "SANDBOX_GROUP_NAME_TAKEN", field: "name" },
-        );
-      }
+      checkSandboxGroupName(name, group.ownerId, group.id);
       if (group.name !== name) {
         group.name = name;
         group.updatedAt = new Date().toISOString();
@@ -3710,6 +3715,29 @@ function resolveGraphQL({ operationName, variables = {} }) {
       return {
         updateSandboxGroup: { __typename: "SandboxGroup", id: group.id, name },
       };
+    }
+    // The New Sandbox Group page (w3/156, w1/170), with the rename's refusals.
+    case "CreateSandboxGroup": {
+      if (LOCAL_ROLE === "VIEWER") {
+        throw codedError("forbidden", { code: "FORBIDDEN" });
+      }
+      const ownerId = variables.ownerId ?? WORKSPACE_DEFAULT;
+      checkSandboxGroupName(variables.name, ownerId, null);
+      const now = new Date().toISOString();
+      const group = {
+        __typename: "SandboxGroup",
+        id: `sbg-local${Date.now().toString(36)}`,
+        name: variables.name,
+        region: "oregon",
+        isDefault: false,
+        environmentId: variables.environmentId ?? null,
+        concurrencyLimit: 20,
+        ownerId,
+        createdAt: now,
+        updatedAt: now,
+      };
+      SANDBOX_GROUPS.push(group);
+      return { createSandboxGroup: group };
     }
     case "SetSandboxGroupEnvironment": {
       const group = SANDBOX_GROUPS.find((g) => g.id === variables.id);

@@ -5,6 +5,17 @@ import { a11yViolations } from "@/test/axe";
 import type { SandboxGroupRefusal } from "@/features/sandbox-groups/hooks/use-create-sandbox-group";
 
 const navigate = vi.fn();
+const router = vi.hoisted(() => ({
+  routesById: {
+    "/sandbox-groups_/$sandboxGroupId": { id: "group-layout" },
+    "/sandbox-groups_/$sandboxGroupId/": { id: "group-sandboxes" },
+  },
+  loadRouteChunk: vi.fn(async () => undefined),
+}));
+const railPreload = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/common/components/dashboard-layout/contextual-rails", () => ({
+  CONTEXTUAL_RAILS: { sandboxGroup: { preload: railPreload } },
+}));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
     to,
@@ -19,6 +30,7 @@ vi.mock("@tanstack/react-router", () => ({
     </a>
   ),
   useNavigate: () => navigate,
+  useRouter: () => router,
 }));
 
 const refetchQueries = vi.fn(async () => []);
@@ -183,6 +195,35 @@ describe("NewSandboxGroupPage (w3/156)", () => {
     expect(refetchQueries).toHaveBeenCalledTimes(1);
   });
 
+  it("loads the group page's code on mount, so the landing paints its skeleton (w1/170)", async () => {
+    render(<NewSandboxGroupPage />);
+
+    await waitFor(() => expect(railPreload).toHaveBeenCalledTimes(1));
+    expect(router.loadRouteChunk.mock.calls).toEqual([
+      [router.routesById["/sandbox-groups_/$sandboxGroupId"]],
+      [router.routesById["/sandbox-groups_/$sandboxGroupId/"]],
+    ]);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("stays on the page when the create is refused (w1/170)", async () => {
+    createState.create.mockResolvedValue(null);
+    const user = userEvent.setup();
+    render(<NewSandboxGroupPage />);
+
+    await user.type(screen.getByLabelText("Name"), "ci-runners");
+    await user.click(
+      screen.getByRole("button", { name: "Create Sandbox Group" }),
+    );
+
+    await waitFor(() =>
+      expect(createState.create).toHaveBeenCalledWith("ci-runners", null),
+    );
+    expect(navigate).not.toHaveBeenCalled();
+    expect(refetchQueries).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Name")).toHaveValue("ci-runners");
+  });
+
   it("submits the preselected environment from an environment create URL", async () => {
     const user = userEvent.setup();
     render(
@@ -198,6 +239,12 @@ describe("NewSandboxGroupPage (w3/156)", () => {
     );
 
     expect(createState.create).toHaveBeenCalledWith("ci-runners", "evm-prod");
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/sandbox-groups/$sandboxGroupId",
+        params: { sandboxGroupId: "sbg-new" },
+      }),
+    );
   });
 
   it("shows Render's inline error for a duplicate name", () => {
@@ -323,14 +370,10 @@ describe("NewSandboxGroupPage (w3/156)", () => {
       pending.querySelector('[data-skeleton-region="preview"]'),
     ).toHaveClass("hidden", "lg:block");
     expect(
-      ready.querySelector(
-        ".grid.grid-cols-1.items-start.gap-8",
-      ),
+      ready.querySelector(".grid.grid-cols-1.items-start.gap-8"),
     ).not.toBeNull();
     expect(
-      pending.querySelector(
-        ".grid.grid-cols-1.items-start.gap-8",
-      ),
+      pending.querySelector(".grid.grid-cols-1.items-start.gap-8"),
     ).not.toBeNull();
   });
 });
