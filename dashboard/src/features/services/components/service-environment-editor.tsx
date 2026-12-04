@@ -12,6 +12,7 @@ import {
   FileCode2,
   FilePlus2,
   FileUp,
+  FoldVertical,
   Layers3,
   Loader2,
   Pencil,
@@ -21,6 +22,7 @@ import {
   Sparkles,
   Trash2,
   Undo2,
+  UnfoldVertical,
 } from "lucide-react";
 import { cn } from "@/common/lib/utils/utils";
 import { PanelCenteredState } from "@/common/components/panel-states";
@@ -56,6 +58,8 @@ import {
   ENV_CARD_HEADER_CLASS,
   ENV_LIST_CLASS,
   ENV_LIST_FULL_ROW_CLASS,
+  ENV_LIST_ROWS_CAPPED_CLASS,
+  ENV_LIST_ROWS_CLASS,
   ENV_ROW_ACTIONS_CLASS,
   ENV_ROW_CLASS,
   ENV_ROW_NAME_CLASS,
@@ -81,6 +85,10 @@ import {
   useSecretFileNames,
 } from "@/features/services/hooks/use-secret-files";
 import { useEnvironmentDraftSave } from "@/features/services/hooks/use-environment-draft-save";
+import {
+  useCompactEnvLists,
+  type CompactEnvList,
+} from "@/features/services/hooks/use-compact-env-lists";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import {
   MAX_SECRET_FILE_BYTES,
@@ -578,6 +586,15 @@ export function EnvironmentEditor({
     ) : undefined;
   const mainBlocked = mainChoice ? minutesReason(mainChoice.id) : undefined;
   const [exporting, setExporting] = useState(false);
+
+  // Each list's rows as its card shows them, a staged delete and a new row
+  // included: Render's compact lists count the same (w1/178).
+  const envRowCount = (draft ? draft.envVars : envKeys).length;
+  const fileRowCount = (draft ? draft.secretFiles : secretFileNames).length;
+  const lists = useCompactEnvLists(editor.session, draft !== null, {
+    env: envRowCount,
+    files: fileRowCount,
+  });
 
   const validation = useMemo(
     () => (draft ? validateEnvironmentDraft(draft) : { env: {}, files: {} }),
@@ -1166,7 +1183,8 @@ export function EnvironmentEditor({
             )}
           </>
         }
-        isEmpty={(draft ? draft.envVars : envKeys).length === 0}
+        isEmpty={envRowCount === 0}
+        list={lists.env}
       >
         {draft
           ? draft.envVars.map((row) => (
@@ -1311,7 +1329,8 @@ export function EnvironmentEditor({
             </>
           ) : null
         }
-        isEmpty={(draft ? draft.secretFiles : secretFileNames).length === 0}
+        isEmpty={fileRowCount === 0}
+        list={lists.files}
       >
         {draft
           ? draft.secretFiles.map((row) => (
@@ -1538,6 +1557,7 @@ function EnvironmentSection({
   head,
   isEmpty,
   empty,
+  list,
   after,
   children,
 }: {
@@ -1565,11 +1585,14 @@ function EnvironmentSection({
   head: { name: string; value: string };
   isEmpty: boolean;
   empty: { title: string; body: string; action?: React.ReactNode };
+  /** Render's compact list: its height, Show more / Show less, its top. */
+  list: CompactEnvList;
   /** Under the list, as Render's OIDC recommendation sits under its rows. */
   after?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const { t } = useTranslations();
+  const rowsID = useId();
   return (
     <Card>
       <CardHeader className={ENV_CARD_HEADER_CLASS}>
@@ -1622,17 +1645,47 @@ function EnvironmentSection({
                 says so above them and keeps them: replacing them would lose
                 what the user was reading or editing. */}
             {error ? <SectionErrorNotice error={error} spaced /> : null}
-            <div className={ENV_LIST_CLASS}>
-              {isEmpty ? null : <EnvListHead {...head} />}
-              {children}
+            <div id={list.id} className={ENV_LIST_CLASS}>
               {isEmpty ? (
                 <EmptyCopy
                   title={empty.title}
                   body={empty.body}
                   action={empty.action}
                 />
-              ) : null}
+              ) : (
+                <>
+                  <EnvListHead {...head} />
+                  {/* The labels stay above while the rows scroll. */}
+                  <div
+                    id={rowsID}
+                    className={cn(
+                      ENV_LIST_ROWS_CLASS,
+                      list.capped && ENV_LIST_ROWS_CAPPED_CLASS,
+                    )}
+                  >
+                    {children}
+                  </div>
+                </>
+              )}
             </div>
+            {/* Under the rows while reading and editing alike, as Render's
+                sits under its list and, in Edit, leads the row of add
+                buttons under it. */}
+            {list.long ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-4"
+                aria-controls={rowsID}
+                aria-expanded={!list.capped}
+                onClick={list.toggle}
+              >
+                {list.capped ? <UnfoldVertical /> : <FoldVertical />}
+                {t(
+                  list.capped ? "services.envShowMore" : "services.envShowLess",
+                )}
+              </Button>
+            ) : null}
             {after}
           </>
         )}

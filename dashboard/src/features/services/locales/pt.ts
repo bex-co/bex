@@ -1022,6 +1022,16 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Valor",
     description: "Environment table column header (variable value)",
   },
+  "services.envShowMore": {
+    message: "Mostrar mais",
+    description:
+      "Under an environment list of 10 or more rows: opens the list, which scrolls in a capped box until then",
+  },
+  "services.envShowLess": {
+    message: "Mostrar menos",
+    description:
+      "Under an opened environment list of 10 or more rows: caps its height again",
+  },
   "services.envManifestManaged": {
     message: "Gerenciada pelo Blueprint",
     description:

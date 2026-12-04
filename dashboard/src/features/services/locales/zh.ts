@@ -990,6 +990,16 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "值",
     description: "Environment table column header (variable value)",
   },
+  "services.envShowMore": {
+    message: "显示更多",
+    description:
+      "Under an environment list of 10 or more rows: opens the list, which scrolls in a capped box until then",
+  },
+  "services.envShowLess": {
+    message: "收起",
+    description:
+      "Under an opened environment list of 10 or more rows: caps its height again",
+  },
   "services.envManifestManaged": {
     message: "由蓝图管理",
     description:

@@ -1021,6 +1021,16 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "値",
     description: "Environment table column header (variable value)",
   },
+  "services.envShowMore": {
+    message: "さらに表示",
+    description:
+      "Under an environment list of 10 or more rows: opens the list, which scrolls in a capped box until then",
+  },
+  "services.envShowLess": {
+    message: "表示を減らす",
+    description:
+      "Under an opened environment list of 10 or more rows: caps its height again",
+  },
   "services.envManifestManaged": {
     message: "Blueprint で管理",
     description:

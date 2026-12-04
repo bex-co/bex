@@ -13,12 +13,25 @@ import { cn } from "@/common/lib/utils/utils";
  * Narrow: each row is two lines, the name on its own line (a file name keeps
  * "service-account.json" whole) and the value under it with Reveal and copy
  * beside the value. From `@2xl` (672px of page) the list is
- * one table: a column-label row and every row share the parent's columns
+ * one table: a column-label row and the rows' box share the parent's columns
  * through `subgrid`, so names, values and actions line up from row to row.
- * The row after the labels starts at the divider, as the first row does.
  */
 export const ENV_LIST_CLASS =
-  "divide-y [&>[data-env-head]+*]:pt-0 @2xl/page:grid @2xl/page:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] @2xl/page:gap-x-4 @2xl/page:[&>[data-env-head]+*]:pt-3";
+  "@2xl/page:grid @2xl/page:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] @2xl/page:gap-x-4";
+
+/**
+ * The rows under the labels, in a box of their own so a long list can scroll
+ * in it while the labels stay above (w1/178). The first row starts at the
+ * labels' divider; on a narrow page, with no labels, it starts at the top.
+ */
+export const ENV_LIST_ROWS_CLASS =
+  "divide-y @2xl/page:col-span-full @2xl/page:grid @2xl/page:grid-cols-subgrid @2xl/page:[&>:first-child]:pt-3";
+
+/**
+ * Render's compact list (`max-h-[490px] overflow-y-auto` on its `tbody`): at
+ * `COMPACT_LIST_MIN_ROWS` rows or more, until Show more or Edit opens it.
+ */
+export const ENV_LIST_ROWS_CAPPED_CLASS = "max-h-[490px] overflow-y-auto";
 
 /**
  * A card's header on the environment pages: the title over its description,
@@ -37,9 +50,9 @@ export const ENV_CARD_DESCRIPTION_CLASS =
 /** A child of the list that does not use the columns: it spans them all. */
 export const ENV_LIST_FULL_ROW_CLASS = "@2xl/page:col-span-full";
 
-/** The column-label row; hidden while the list is narrow. */
+/** The column-label row over its divider; hidden while the list is narrow. */
 export const ENV_LIST_HEAD_CLASS =
-  "text-muted-foreground hidden pb-2 text-xs font-medium @2xl/page:col-span-full @2xl/page:grid @2xl/page:grid-cols-subgrid";
+  "text-muted-foreground hidden border-b pb-2 text-xs font-medium @2xl/page:col-span-full @2xl/page:grid @2xl/page:grid-cols-subgrid";
 
 /**
  * An environment variable's or secret file's read row: name, value, then
@@ -83,16 +96,20 @@ export function EnvRowsSkeleton({
         <Skeleton className="h-4 w-10" />
         <Skeleton className="h-4 w-12" />
       </div>
-      {Array.from({ length: rows }, (_, index) => (
-        <div key={index} className={ENV_ROW_CLASS}>
-          <Skeleton className={`h-5 w-32 ${ENV_ROW_NAME_CLASS}`} />
-          <Skeleton className="h-9 w-full" />
-          <div className={ENV_ROW_ACTIONS_CLASS}>
-            <Skeleton className={cn("h-8 w-20", touch && TOUCH_TARGET_HEIGHT)} />
-            <Skeleton className={cn("size-8", touch && TOUCH_TARGET_SIZE)} />
+      <div className={ENV_LIST_ROWS_CLASS}>
+        {Array.from({ length: rows }, (_, index) => (
+          <div key={index} className={ENV_ROW_CLASS}>
+            <Skeleton className={`h-5 w-32 ${ENV_ROW_NAME_CLASS}`} />
+            <Skeleton className="h-9 w-full" />
+            <div className={ENV_ROW_ACTIONS_CLASS}>
+              <Skeleton
+                className={cn("h-8 w-20", touch && TOUCH_TARGET_HEIGHT)}
+              />
+              <Skeleton className={cn("size-8", touch && TOUCH_TARGET_SIZE)} />
+            </div>
           </div>
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }

@@ -112,25 +112,30 @@ function renderEditor({
   service = IMAGE_SERVICE,
   dockerBuild = false,
   secretFilesAccess,
+  pageScroll = false,
 }: {
   serviceName?: string;
   service?: EditorService | null;
   dockerBuild?: boolean;
   secretFilesAccess?: SecretFilesAccess;
+  /** Inside a page's scroller, as the dashboard's pages hold it. */
+  pageScroll?: boolean;
 } = {}) {
   const root = createRootRoute();
+  const editor = () => (
+    <ServiceEnvironmentEditor
+      serviceId="web"
+      serviceName={serviceName}
+      service={service}
+      dockerBuild={dockerBuild}
+      secretFilesAccess={secretFilesAccess}
+    />
+  );
   const route = createRoute({
     getParentRoute: () => root,
     path: "/",
-    component: () => (
-      <ServiceEnvironmentEditor
-        serviceId="web"
-        serviceName={serviceName}
-        service={service}
-        dockerBuild={dockerBuild}
-        secretFilesAccess={secretFilesAccess}
-      />
-    ),
+    component: () =>
+      pageScroll ? <div data-page-scroll="">{editor()}</div> : editor(),
   });
   // Where Export → Create environment group lands (w4/m739): it shows the
   // URL it was opened at and the variables in the navigation's state.
@@ -2538,5 +2543,179 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
       await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
       expect(save.mock.calls[1][2]).toBe("save_only");
     });
+  });
+});
+
+// Render's compact list (w1/178; `VariablesActionButtons`, list `yr`, read
+// 2026-12-04): from 10 rows (`gr`) the rows scroll in a 490px box under the
+// labels, with Show more / Show less under them; Edit opens the list, and
+// leaving Edit, as Show less, compacts it and puts its top 200px (`_r`)
+// below the top of the page's scroller.
+describe("ServiceEnvironmentEditor with a long list (w1/178)", () => {
+  const keys = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `KEY_${index}`,
+      key: `KEY_${index}`,
+      managedBy: "",
+    }));
+  // The rows' box a list's button controls, and whether it is capped.
+  const rowsOf = (button: HTMLElement) => {
+    const id = button.getAttribute("aria-controls");
+    const rows = id ? document.getElementById(id) : null;
+    if (!rows) throw new Error("the button controls no rows");
+    return rows;
+  };
+  const capped = (rows: HTMLElement) =>
+    rows.classList.contains("max-h-[490px]") &&
+    rows.classList.contains("overflow-y-auto");
+  // The page's scroller at scrollTop 300 and 48px down the window, and the
+  // variables list 900px down it: Render's scroll puts the list at 200px.
+  function placeList(container: HTMLElement) {
+    const scroller = container.querySelector<HTMLElement>("[data-page-scroll]");
+    if (!scroller) throw new Error("no page scroller");
+    const scrollTo = vi.fn();
+    scroller.scrollTo = scrollTo as unknown as typeof scroller.scrollTo;
+    scroller.scrollTop = 300;
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
+      top: 48,
+    } as DOMRect);
+    const head = screen.getAllByText("Key")[0];
+    const list = head.closest<HTMLElement>("[id]");
+    if (!list) throw new Error("no list element");
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue({
+      top: 900,
+    } as DOMRect);
+    return scrollTo;
+  }
+  const BACK_IN_VIEW = { top: 900 - 200 - 48 + 300, behavior: "instant" };
+
+  it("keeps 9 rows whole with no button", async () => {
+    envKeys = keys(9);
+    renderEditor();
+    expect(await screen.findByText("KEY_8")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /show (more|less)/i }),
+    ).toBeNull();
+    expect(document.querySelector(".max-h-\\[490px\\]")).toBeNull();
+  });
+
+  it("caps 10 rows under their labels and opens them with Show more", async () => {
+    envKeys = keys(10);
+    const user = userEvent.setup();
+    const { container } = renderEditor({ pageScroll: true });
+    const more = await screen.findByRole("button", { name: "Show more" });
+    const rows = rowsOf(more);
+    expect(capped(rows)).toBe(true);
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    // Every row is in the box; the labels are not, so they stay put.
+    expect(within(rows).getByText("KEY_9")).toBeInTheDocument();
+    const head = screen.getAllByText("Key")[0].closest("[data-env-head]");
+    expect(head).not.toBeNull();
+    expect(rows.contains(head)).toBe(false);
+    expect(head?.nextElementSibling).toBe(rows);
+    // One file: the Secret Files list has no button of its own.
+    expect(screen.getAllByRole("button", { name: /show more/i })).toHaveLength(
+      1,
+    );
+
+    const scrollTo = placeList(container);
+    await user.click(more);
+    expect(capped(rows)).toBe(false);
+    const less = screen.getByRole("button", { name: "Show less" });
+    expect(less).toHaveAttribute("aria-expanded", "true");
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    await user.click(less);
+    expect(capped(rows)).toBe(true);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(scrollTo).toHaveBeenCalledWith(BACK_IN_VIEW);
+  });
+
+  it("opens the list in Edit, keeps the button, and Cancel compacts it and brings it back", async () => {
+    envKeys = keys(10);
+    const user = userEvent.setup();
+    const { container } = renderEditor({ pageScroll: true });
+    const rows = rowsOf(
+      await screen.findByRole("button", { name: "Show more" }),
+    );
+    const scrollTo = placeList(container);
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(capped(rows)).toBe(false);
+    // Show less while editing compacts the draft's rows too.
+    await user.click(screen.getByRole("button", { name: "Show less" }));
+    expect(capped(rows)).toBe(true);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    expect(capped(rows)).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(capped(rows)).toBe(true);
+    expect(scrollTo).toHaveBeenCalledTimes(2);
+    expect(scrollTo).toHaveBeenLastCalledWith(BACK_IN_VIEW);
+    // The next Edit opens it again: a flip lasts one edit.
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(capped(rows)).toBe(false);
+  });
+
+  it("compacts the list after Save and brings it back", async () => {
+    envKeys = keys(10);
+    const user = userEvent.setup();
+    const { container } = renderEditor({ pageScroll: true });
+    const rows = rowsOf(
+      await screen.findByRole("button", { name: "Show more" }),
+    );
+    const scrollTo = placeList(container);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(
+      screen.getAllByRole("textbox", { name: /Value for / })[0],
+      "replacement",
+    );
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument(),
+    );
+    expect(capped(rows)).toBe(true);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(scrollTo).toHaveBeenCalledWith(BACK_IN_VIEW);
+  });
+
+  it("counts the draft's rows, a new one included, and leaves a short list alone", async () => {
+    envKeys = keys(9);
+    const user = userEvent.setup();
+    const { container } = renderEditor({ pageScroll: true });
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(
+      screen.queryByRole("button", { name: /show (more|less)/i }),
+    ).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    const less = await screen.findByRole("button", { name: "Show less" });
+    expect(capped(rowsOf(less))).toBe(false);
+    // Cancel drops the new row: nine again, nothing to compact or scroll to.
+    const scroller = container.querySelector<HTMLElement>("[data-page-scroll]");
+    const scrollTo = vi.fn();
+    if (scroller)
+      scroller.scrollTo = scrollTo as unknown as typeof scroller.scrollTo;
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(
+      screen.queryByRole("button", { name: /show (more|less)/i }),
+    ).toBeNull();
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("gives the Secret Files list its own box and button", async () => {
+    fileNames = Array.from({ length: 10 }, (_, index) => ({
+      id: `file-${index}.txt`,
+      name: `file-${index}.txt`,
+    }));
+    const user = userEvent.setup();
+    renderEditor();
+    const more = await screen.findByRole("button", { name: "Show more" });
+    const rows = rowsOf(more);
+    expect(within(rows).getByText("file-9.txt")).toBeInTheDocument();
+    expect(within(rows).queryByText("ALPHA")).toBeNull();
+    await user.click(more);
+    expect(capped(rows)).toBe(false);
   });
 });

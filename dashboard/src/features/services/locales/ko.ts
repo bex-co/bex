@@ -1016,6 +1016,16 @@ const koServices: Record<string, TranslationEntry> = {
     message: "값",
     description: "Environment table column header (variable value)",
   },
+  "services.envShowMore": {
+    message: "더 보기",
+    description:
+      "Under an environment list of 10 or more rows: opens the list, which scrolls in a capped box until then",
+  },
+  "services.envShowLess": {
+    message: "간단히 보기",
+    description:
+      "Under an opened environment list of 10 or more rows: caps its height again",
+  },
   "services.envManifestManaged": {
     message: "Blueprint에서 관리됨",
     description:
