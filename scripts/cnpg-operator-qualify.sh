@@ -6,9 +6,10 @@
 # owner's export and restore, and the owner's pgaudit across an instance pod
 # restart; w21/124) and TestAnExistingDatabaseMovesOntoTheOperandOnCNPG (a
 # database made on the upstream image keeps its data and extensions through
-# the operator's move onto the operand, then runs PostGIS; w8/m92), unless
-# BEX_CNPG_QUALIFY_TEST names others (a regular expression's alternatives),
-# such as TestOwnerPgauditAcrossRestartOnCNPG, the restart step alone.
+# the operator's move onto the operand, then runs PostGIS and pg_partman;
+# w8/m92, w8/m104), unless BEX_CNPG_QUALIFY_TEST names others (a regular
+# expression's alternatives), such as TestOwnerPgauditAcrossRestartOnCNPG, the
+# restart step alone.
 #
 #   bash scripts/cnpg-operator-qualify.sh [pinned|upstream]
 #

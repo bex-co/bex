@@ -11,7 +11,8 @@ name: CloudNativePG operator qualification (kind)
 # TestAnExistingDatabaseMovesOntoTheOperandOnCNPG/PG18: a database made on the
 # upstream image keeps its rows and installed extensions through the
 # operator's move onto the operand (image first, connection preload after, one
-# restart), and its owner then runs PostGIS (w8/m92). A
+# restart), and its owner then runs PostGIS (w8/m92) and pg_partman, its
+# original migration and the partitions it makes and maintains (w8/m104). A
 # CloudNativePG bump that loses bex's patch fails here before it reaches
 # production. Both architectures: production's nodes are amd64, local
 # clusters arm64.
@@ -33,6 +34,7 @@ on:
       - "lego/operator/internal/controller/database_operand_cnpg_test.go"
       - "lego/operator/internal/controller/database_extensions_cnpg_test.go"
       - "lego/operator/internal/controller/testdata/postgis-migration.sql"
+      - "lego/operator/internal/controller/testdata/partman-migration.sql"
       - "scripts/cnpg-operator-qualify.sh"
       - "scripts/lib/helm-pinned.sh"
       - ".github/workflows/cnpg-operator-qualify.yml"
@@ -50,6 +52,7 @@ on:
       - "lego/operator/internal/controller/database_operand_cnpg_test.go"
       - "lego/operator/internal/controller/database_extensions_cnpg_test.go"
       - "lego/operator/internal/controller/testdata/postgis-migration.sql"
+      - "lego/operator/internal/controller/testdata/partman-migration.sql"
       - "scripts/cnpg-operator-qualify.sh"
       - "scripts/lib/helm-pinned.sh"
       - ".github/workflows/cnpg-operator-qualify.yml"

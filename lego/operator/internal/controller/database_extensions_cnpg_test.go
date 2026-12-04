@@ -168,17 +168,23 @@ func TestApplicationDatabaseVectorOnCNPG(t *testing.T) {
 // image, as every cluster was before w21/m584 and as ADR092 D4's rollback
 // leaves one, holds rows, the vector its CNPG Database child preinstalled
 // (w8/m84) behind an HNSW index, hstore, and CloudNativePG's
-// pg_stat_statements, and its owner cannot create PostGIS. The operator's
-// projection then moves it onto the bex operand as production did: the image
-// first, with the connection preload held while the instance still runs the
-// upstream image (holdConnectionPreload, w21/125), so CloudNativePG rolls it
-// with one restart; then the preload by reload with no second restart; and the
-// child released (w21/m586). Afterwards every row, installed extension version
-// and index answer is unchanged, and the owner runs m92's original PostGIS
-// migration and a GiST-indexed geography table in the same database.
+// pg_stat_statements, and its owner can create neither PostGIS nor pg_partman.
+// The operator's projection then moves it onto the bex operand as production
+// did: the image first, with the connection preload held while the instance
+// still runs the upstream image (holdConnectionPreload, w21/125), so
+// CloudNativePG rolls it with one restart; then the preload by reload with no
+// second restart; and the child released (w21/m586). Afterwards every row,
+// installed extension version and index answer is unchanged, and the owner
+// runs m92's original PostGIS migration and a GiST-indexed geography table,
+// then m104's original pg_partman migration and partitions pg_partman makes
+// and maintains, in the same database.
 func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
 	cl, kubeconfig, operands := operandQualificationCluster(t)
 	migration, err := os.ReadFile("testdata/postgis-migration.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	partman, err := os.ReadFile("testdata/partman-migration.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,6 +199,7 @@ func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
 			db.move(child, before.startedAt)
 			db.verifyKept(before)
 			db.verifyPostGIS(string(migration))
+			db.verifyPartman(string(partman))
 		})
 	}
 }
@@ -239,8 +246,8 @@ func (m *operandMove) superuser(sql string) string {
 }
 
 // preFix makes the database a pre-fix one: vector installed by the CNPG
-// Database child (w8/m84), rows, an HNSW index and hstore, and no PostGIS in
-// the image.
+// Database child (w8/m84), rows, an HNSW index and hstore, and neither PostGIS
+// nor pg_partman in the image.
 func (m *operandMove) preFix() (*unstructured.Unstructured, operandMoveSnapshot) {
 	t := m.t
 	child := &unstructured.Unstructured{}
@@ -261,11 +268,10 @@ func (m *operandMove) preFix() (*unstructured.Unstructured, operandMoveSnapshot)
 		" INSERT INTO items VALUES (1, '[1,2,3]'), (2, '[4,5,6]'), (3, '[1,1,1]');" +
 		" CREATE INDEX ON items USING hnsw (embedding vector_l2_ops);" +
 		" CREATE EXTENSION hstore; CREATE TABLE attrs (id int PRIMARY KEY, a hstore); INSERT INTO attrs VALUES (1, 'color=>red')")
-	// 15 and later say the extension "is not available"; 13 and 14 name the
-	// control file they could not open.
-	if out, err := m.asOwner("CREATE EXTENSION postgis"); err == nil ||
-		!strings.Contains(out, `extension "postgis" is not available`) && !strings.Contains(out, "postgis.control") {
-		t.Fatalf("on the upstream image the owner's CREATE EXTENSION postgis = %v %q, want PostGIS missing from the image", err, out)
+	for _, name := range []string{"postgis", "pg_partman"} {
+		if out, err := m.asOwner("CREATE EXTENSION " + name); !missingFromImage(name, out, err) {
+			t.Fatalf("on the upstream image the owner's CREATE EXTENSION %s = %v %q, want it missing from the image", name, err, out)
+		}
 	}
 	before := operandMoveSnapshot{rows: m.run(operandMoveRows), extensions: m.superuser(operandMoveInstalled), startedAt: m.run(operandMoveStartedAt)}
 	if !strings.Contains(before.extensions, "vector ") || !strings.Contains(before.extensions, "pg_stat_statements ") {
@@ -401,6 +407,69 @@ func (m *operandMove) verifyPostGIS(migration string) {
 	if out := m.run(operandMoveSuperuser); out != "f" {
 		t.Fatalf("after the owner created PostGIS rolsuper = %q, want f", out)
 	}
+}
+
+// verifyPartman: the pg_partman the upstream image could not supply (w8/m104),
+// in the same database, as Render runs it from 14 on, with no background
+// worker: m104's original migration, unchanged, installs it into the owner's
+// own schema and rolls back; then a committed install generates id- and
+// time-range children, routes rows to them, keeps the owner's retention
+// setting, and makes the next child when the owner runs maintenance.
+func (m *operandMove) verifyPartman(migration string) {
+	t := m.t
+	if m.major == "13" {
+		if out, err := m.asOwner("CREATE EXTENSION pg_partman"); !missingFromImage("pg_partman", out, err) {
+			t.Fatalf("on 13 the owner's CREATE EXTENSION pg_partman = %v %q, want it missing from the operand, as Render offers it from 14", err, out)
+		}
+		return
+	}
+	const schema = "qa428_3ce8f8_partman" // the migration's own schema
+	version := m.run("SELECT default_version FROM pg_available_extensions WHERE name = 'pg_partman'")
+	if out := m.run(migration); !strings.Contains(out, fmt.Sprintf(`{"schema": %q, "extension": %q}`, schema, version)) {
+		t.Fatalf("after the move the original pg_partman migration = %q, want pg_partman %s in %s", out, version, schema)
+	}
+	if out := m.run("SELECT (SELECT count(*) FROM pg_extension WHERE extname = 'pg_partman') + (SELECT count(*) FROM pg_namespace WHERE nspname = '" + schema + "')"); out != "0" {
+		t.Fatalf("after the original migration rolled back %q of its extension and schema are left, want none", out)
+	}
+	for _, step := range []struct{ sql, want string }{
+		{"CREATE SCHEMA partman; CREATE EXTENSION pg_partman SCHEMA partman;" +
+			" SELECT extversion || ' ' || extnamespace::regnamespace FROM pg_extension WHERE extname = 'pg_partman'", version + " partman"},
+		{"CREATE SCHEMA app_data; CREATE TABLE app_data.events (id bigint NOT NULL, label text NOT NULL) PARTITION BY RANGE (id);" +
+			" SELECT partman.create_parent(p_parent_table := 'app_data.events', p_control := 'id', p_interval := '10'," +
+			" p_premake := 2, p_start_partition := '0', p_jobmon := false);" +
+			" INSERT INTO app_data.events VALUES (1, 'Crème brûlée'), (12, '李'), (19, 'two words');" +
+			" SELECT string_agg(id || ':' || label || ':' || tableoid::regclass, ',' ORDER BY id) FROM app_data.events",
+			"1:Crème brûlée:app_data.events_p0,12:李:app_data.events_p10,19:two words:app_data.events_p10"},
+		// Maintenance the owner runs makes the child the next row needs.
+		{"CALL partman.run_maintenance_proc(); INSERT INTO app_data.events VALUES (25, 'manual maintenance');" +
+			" SELECT tableoid::regclass FROM app_data.events WHERE id = 25", "app_data.events_p20"},
+		{"CREATE TABLE app_data.ticks (at timestamptz NOT NULL, v int) PARTITION BY RANGE (at);" +
+			" SELECT partman.create_parent(p_parent_table := 'app_data.ticks', p_control := 'at', p_interval := '1 day', p_premake := 3, p_jobmon := false);" +
+			" UPDATE partman.part_config SET retention = '30 days' WHERE parent_table = 'app_data.ticks';" +
+			" SELECT partman.run_maintenance('app_data.ticks', false, false); INSERT INTO app_data.ticks VALUES (now(), 1);" +
+			" SELECT tableoid::regclass::text <> 'app_data.ticks_default' AND (SELECT retention FROM partman.part_config WHERE parent_table = 'app_data.ticks') = '30 days'" +
+			" FROM app_data.ticks", "t"},
+		{operandMoveSuperuser, "f"},
+	} {
+		if out := m.run(step.sql); !strings.HasSuffix(out, step.want) {
+			t.Fatalf("after the move %s = %q, want suffix %q", step.sql, out, step.want)
+		}
+	}
+	// No background worker: none is preloaded, none runs, and the owner cannot
+	// load one.
+	if out := m.superuser("SELECT current_setting('shared_preload_libraries') LIKE '%partman%' OR EXISTS (SELECT FROM pg_stat_activity WHERE backend_type LIKE 'pg_partman%')"); out != "f" {
+		t.Fatalf("pg_partman's background worker is preloaded or running (%q), and Render runs it without", out)
+	}
+	if out, err := m.asOwner("LOAD 'pg_partman_bgw'"); err == nil || !strings.Contains(out, `access to library "pg_partman_bgw" is not allowed`) {
+		t.Fatalf("the owner's LOAD 'pg_partman_bgw' = %v %q, want it refused", err, out)
+	}
+}
+
+// missingFromImage reports whether a CREATE EXTENSION failed because the image
+// carries no such extension: 15 and later say it "is not available", 13 and
+// 14 name the control file they could not open.
+func missingFromImage(name, out string, err error) bool {
+	return err != nil && (strings.Contains(out, `extension "`+name+`" is not available`) || strings.Contains(out, name+".control"))
 }
 
 // startCNPGDatabase runs bex's own Cluster projection for a Free database on
