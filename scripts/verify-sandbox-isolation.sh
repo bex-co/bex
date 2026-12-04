@@ -712,8 +712,9 @@ expect_status 404 "$fixture_dir/member-b.curl" GET "/v1/sandboxes/$sandbox_a_id/
 expect_status 404 "$fixture_dir/owner-c.curl" GET "/v1/sandboxes/$sandbox_a_id/execs/$run_exe?ownerId=$BEX_WORKSPACE_B" "$fixture_dir/execs-cross-workspace.json"
 pass "execution history lists the exec and the upload with Render's fields, and only to the sandbox's readers"
 
-# A relative remote path is under the sandbox user's home, as on Render
-# (w32/m299; the SDK's copy_to("m299-rel.txt") sends it as is).
+# A relative remote path resolves from the sandbox's starting directory, as
+# on Render (w32/m299, w3/m761; the SDK's copy_to("m299-rel.txt") sends it as
+# is). On the default image that directory is the home directory too.
 expect_status 201 "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$sandbox_a_id/files/upload/token?ownerId=$BEX_WORKSPACE_A&path=m299-rel.txt" "$fixture_dir/rel-upload.mint"
 write_auth_config "$(jq -er '.token' "$fixture_dir/rel-upload.mint")" "$fixture_dir/rel-upload.curl"
 curl --config "$fixture_dir/rel-upload.curl" --silent --show-error --fail-with-body --max-time 120 \
@@ -721,19 +722,25 @@ curl --config "$fixture_dir/rel-upload.curl" --silent --show-error --fail-with-b
   --output "$fixture_dir/rel-upload.out" "$(jq -er '.uri' "$fixture_dir/rel-upload.mint")" \
   || fail "relative upload to sandbox A failed: $(head -c 300 "$fixture_dir/rel-upload.out" 2>/dev/null)"
 sandbox_exec "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$sandbox_a_id" 'cat "$HOME/m299-rel.txt"' "$fixture_dir/rel-read.txt"
-[ "$(cat "$fixture_dir/rel-read.txt")" = m298 ] || fail "a relative upload did not land under the sandbox user's home"
-pass "a relative remote path resolves under the sandbox user's home"
+[ "$(cat "$fixture_dir/rel-read.txt")" = m298 ] || fail "a relative upload did not land in the default image's starting directory, its home"
+pass "a relative remote path resolves from the sandbox's starting directory"
 
-# Render runs a command under `bash -c` in a new shell in the home directory
-# (w32/m348): a relative upload is readable by its relative path, and bash
-# syntax works without a `bash -c` prefix. The bash line comes second so a
-# `/bin/sh` fallback still prints the directory before it fails to parse.
+# Render runs a command under `bash -c` in a new shell in the sandbox's
+# starting directory (w32/m348, w3/m761): a relative upload is readable by its
+# relative path, and bash syntax works without a `bash -c` prefix. The bash
+# line comes second so a `/bin/sh` fallback still prints the directory before
+# it fails to parse.
+#
+# On the default image the directory is /root, Render's, and it is the home
+# directory. Production starts commands in /home/render (w32/019) until its
+# pin carries w3/m761, so both pass here; w3/m761 t004 drops /home/render
+# from this line once the production check has run.
 sandbox_exec "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$sandbox_a_id" 'pwd; echo "$HOME"; cat m299-rel.txt
 arr=(a b); echo ${arr[1]}; echo {1..3}; [ -x /bin/bash ] && echo shebang-ok' "$fixture_dir/exec-shell.txt"
 { read -r exec_cwd; read -r exec_home; read -r exec_rel; read -r exec_bash; } <"$fixture_dir/exec-shell.txt" || true
-[ "$exec_cwd" = /home/render ] && [ "$exec_cwd" = "$exec_home" ] && [ "$exec_rel" = m298 ] \
-  || fail "a command does not start in the sandbox user's home: $(tr '\n' ' ' <"$fixture_dir/exec-shell.txt")"
-pass "a command starts in Render's home, /home/render, where a relative upload is readable by its relative path"
+{ [ "$exec_cwd" = /root ] || [ "$exec_cwd" = /home/render ]; } && [ "$exec_cwd" = "$exec_home" ] && [ "$exec_rel" = m298 ] \
+  || fail "a command does not start in the default image's starting directory: $(tr '\n' ' ' <"$fixture_dir/exec-shell.txt")"
+pass "a command starts in $exec_cwd, the default image's starting directory and home, where a relative upload is readable by its relative path"
 [ "$exec_bash" = b ] && [ "$(sed -n '5,6p' "$fixture_dir/exec-shell.txt" | tr '\n' ' ')" = "1 2 3 shebang-ok " ] \
   || fail "a command is not interpreted by bash, or /bin/bash is missing: $(tr '\n' ' ' <"$fixture_dir/exec-shell.txt")"
 pass "a command is interpreted by bash, and /bin/bash exists for #!/bin/bash scripts"

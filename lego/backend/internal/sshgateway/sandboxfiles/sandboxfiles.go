@@ -42,6 +42,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/hmacticket"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxexec"
 	files "github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
@@ -330,18 +331,28 @@ func (s *Server) execute(ctx context.Context, target apps.SSHInstanceTarget, com
 }
 
 // cdParent enters parent directory $1; a relative $1 is under the
-// (physically resolved) home directory. An upload refuses a symlinked
-// ancestor (exit 74): following it would move the write to a path its ticket
-// did not name. A download passes "follow" as $2 and resolves its source as
-// the sandbox's own filesystem does (w32/024): it only reads, inside a
-// sandbox whose tenant is root and can already cat the same file through
-// exec. An argument, not a variable, so no environment can turn it on.
-const cdParent = `cd_parent() {
+// (physically resolved) starting directory of the sandbox, the one its
+// commands start in (sandboxdir.Resolve, w3/m761): Render resolves a relative
+// path "from this directory" too (render.com/docs/sandboxes-files § Sandbox
+// paths, read 2026-12-03). An upload refuses a symlinked ancestor (exit 74):
+// following it would move the write to a path its ticket did not name. A
+// download passes "follow" as $2 and resolves its source as the sandbox's own
+// filesystem does (w32/024): it only reads, inside a sandbox whose tenant is
+// root and can already cat the same file through exec. An argument, not a
+// variable, so no environment can turn it on.
+//
+// Every script starts with it, and its first line takes the record's path
+// off the front of the arguments (shell puts it there), so the scripts below
+// number their own arguments from $1.
+const cdParent = sandboxdir.Resolve + `record=$1
+shift
+cd_parent() {
   case $1 in
   /*) dir=$1 ;;
   *)
-    [ -n "${HOME:-}" ] || exit 66
-    home=$(cd -P "$HOME" && pwd -P) || exit 66
+    start_dir "$record"
+    [ -n "$start" ] || exit 66
+    home=$(cd -P "$start" && pwd -P) || exit 66
     if [ "$1" = . ]; then dir=$home
     elif [ "$home" = / ]; then dir=/$1
     else dir=$home/$1
@@ -422,8 +433,14 @@ fi
 rmdir "$stage"
 `
 
+// startDirRecord is where the scripts read the sandbox's starting directory.
+// A variable so this package's tests can point it at a file.
+var startDirRecord = sandboxdir.Record
+
+// shell is the argv that runs script in the sandbox: the record's path, which
+// cdParent takes, then the script's own arguments.
 func shell(script string, args ...string) []string {
-	return append([]string{"/bin/sh", "-c", script, "bex-sandbox-files"}, args...)
+	return append([]string{"/bin/sh", "-c", script, "bex-sandbox-files", startDirRecord}, args...)
 }
 
 func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, destination string, r *http.Request) error {

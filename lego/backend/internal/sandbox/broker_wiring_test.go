@@ -41,6 +41,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
 	"github.com/bex-co/bex/lego/backend/internal/sessionegress"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -425,6 +426,41 @@ func TestBrokerCABootstrapScriptExecution(t *testing.T) {
 		t.Fatalf("minimal bootstrap failed: %v\n%s", err, string(out))
 	}
 	verifyPool(filepath.Join(minimalRoot, "etc", "bex", "sandbox-broker-ca-bundle.crt"), "api.example.com", broker1Leaf, true)
+}
+
+// w3/m761: a sandbox that reaches the broker gets the CA script in front of
+// its entrypoint. The script runs in a subshell, so the entrypoint behind it
+// still decides the starting directory from the directory the runtime started
+// it in, and still runs to its end.
+func TestTheBrokerCAScriptLeavesTheEntrypointItsDirectory(t *testing.T) {
+	now := time.Now().UTC()
+	caPEM, _, _, _ := generateTestCA(t, "broker-ca", true, now.Add(-time.Hour), now.Add(24*time.Hour))
+	root := fileRoundtripTempDir(t)
+	workdir, record := filepath.Join(root, "app"), filepath.Join(root, "record", "start-directory")
+	if err := os.MkdirAll(filepath.Join(workdir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entry := wrapEntrypointWithBrokerCA([]string{"/bin/sh", "-c", sandboxdir.Decide + `decide_start_dir "` + record + `"
+printf 'reached-the-end %s' "$(pwd)"`}, caPEM)
+	if len(entry) != 3 {
+		t.Fatalf("wrapped entrypoint = %q, want one sh -c script", entry)
+	}
+	script := entry[2]
+	for _, dir := range []string{"bex", "ssl", "pki"} {
+		script = strings.ReplaceAll(script, "/etc/"+dir, filepath.Join(root, "etc", dir))
+	}
+	cmd := exec.Command(entry[0], entry[1], script)
+	cmd.Dir = workdir
+	out, err := cmd.Output()
+	if err != nil || string(out) != "reached-the-end "+workdir {
+		t.Fatalf("wrapped entrypoint = %q, %v; want it to end in %q", out, err, workdir)
+	}
+	if got, err := os.ReadFile(record); err != nil || string(got) != workdir+"\n" {
+		t.Fatalf("record = %q, %v; want %q", got, err, workdir)
+	}
+	if _, err := os.Stat(filepath.Join(root, "etc", "bex", "sandbox-broker-ca-bundle.crt")); err != nil {
+		t.Fatalf("the CA script did not run: %v", err)
+	}
 }
 
 func TestBrokerConfigResolveCAPEMFromPath(t *testing.T) {

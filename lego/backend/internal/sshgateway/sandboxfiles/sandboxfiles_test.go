@@ -266,8 +266,9 @@ func TestRawUploadLengthAndSizeRefusals(t *testing.T) {
 	}
 }
 
-// positional is shell command cmd's $n.
-func positional(cmd []string, n int) string { return cmd[3+n] }
+// positional is shell command cmd's $n, counted as its script counts them:
+// after the starting-directory record's path, which shell puts first.
+func positional(cmd []string, n int) string { return cmd[4+n] }
 
 func TestChunkedEmptyRawUploadMatchesPinnedCLI(t *testing.T) {
 	published := false

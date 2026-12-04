@@ -6,8 +6,9 @@ prints `PASS <step>` or `FAIL <step>: <error>`; the exit status is the number
 of failed steps. Every sandbox and group it creates is removed at the end.
 Reads RENDER_API_KEY (a bex bearer token), RENDER_WORKSPACE_ID, BEX_API_URL
 (the bare origin; the SDK appends /v1 itself) and, optionally,
-SDK_COMPAT_IMAGE (a public linux/amd64 image to import) and SDK_COMPAT_SUSPEND
-(set to also wait out an idle suspension, about six minutes, and resume).
+SDK_COMPAT_IMAGE (a public linux/amd64 Alpine image to import, whose WORKDIR
+is SDK_COMPAT_IMAGE_WORKDIR) and SDK_COMPAT_SUSPEND (set to also wait out an
+idle suspension, about six minutes, and resume).
 """
 
 import asyncio
@@ -58,7 +59,14 @@ failures = 0
 created = []
 groups = []
 run = secrets.token_hex(3)
-image_source = os.environ.get("SDK_COMPAT_IMAGE", "docker.io/library/alpine:3.20")
+# The imported image has a WORKDIR it holds, so its sandbox shows where a
+# custom image's commands start (w3/m761): caddy's is /srv, on Alpine.
+image_source = os.environ.get("SDK_COMPAT_IMAGE", "docker.io/library/caddy:2-alpine")
+image_workdir = os.environ.get("SDK_COMPAT_IMAGE_WORKDIR", "/srv")
+# Production starts every command in /home/render until its pin carries
+# w3/m761, so the steps below accept it beside Render's directory; that
+# milestone's t004 removes it once the production check has run.
+before_m761 = "/home/render"
 image_name = f"sdk-compat-{run}"
 missing_snapshot = "snp-d0000000000000000000"
 
@@ -183,6 +191,9 @@ def exec_output():
 def exec_env():
     out, code = run_command(state["id"], 'printf %s "$SDK_COMPAT_ENV"; printf " %s" "$HOME"; printf " %s" "$PWD"')
     assert code == 0 and out.startswith("env-ok "), (out, code)
+    # The default image starts a command in /root, its home directory.
+    _, home, cwd = out.split(" ")
+    assert cwd in ("/root", before_m761) and home == cwd, (out, code)
     return out
 
 
@@ -201,9 +212,10 @@ def files():
 
 def files_relative():
     round_trip(state["id"], "sdk-compat-rel.txt", "relative\n")
-    out, code = run_command(state["id"], 'cat "$HOME/sdk-compat-rel.txt"')
+    # A relative path resolves from the directory a command starts in.
+    out, code = run_command(state["id"], "cat sdk-compat-rel.txt")
     assert (out, code) == ("relative\n", 0), (out, code)
-    return "under $HOME"
+    return "from the starting directory"
 
 
 def files_directory():
@@ -377,7 +389,15 @@ def create_from_image():
     created.append(box.id)
     out, code = run_command(box.id, "cat /etc/alpine-release")
     assert code == 0 and out.strip(), (out, code)
-    return f"alpine {out.strip()}"
+    # A custom image's commands start, and its relative paths resolve, in
+    # the image's WORKDIR.
+    cwd, code = run_command(box.id, "pwd")
+    cwd = cwd.strip()
+    assert code == 0 and cwd in (image_workdir, before_m761), (cwd, code)
+    round_trip(box.id, "sdk-compat-image-rel.txt", "relative\n")
+    got, code = run_command(box.id, f"cat {cwd}/sdk-compat-image-rel.txt")
+    assert (got, code) == ("relative\n", 0), (got, code)
+    return f"alpine {out.strip()}, starts in {cwd}"
 
 
 def builds_deprecated():

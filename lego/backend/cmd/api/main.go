@@ -82,6 +82,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
 	"github.com/bex-co/bex/lego/backend/internal/secrets"
 	"github.com/bex-co/bex/lego/backend/internal/serve"
@@ -101,17 +102,27 @@ import (
 // baseEntrypoint links /bin/bash to /usr/local/bin/bash where an image has
 // only the latter (the official bash image, which sandboxes ran before
 // w22/m447 and a user may import), so a script with a `#!/bin/bash` line runs
-// as it would on Render (w32/m348), creates the home directory (baseHome),
-// then sleeps. An image that already has /bin/bash, as the default does, or
-// has no /usr/local/bin/bash, is left alone.
-const baseEntrypoint = `if [ ! -e /bin/bash ] && [ -x /usr/local/bin/bash ]; then ln -s /usr/local/bin/bash /bin/bash; fi
-mkdir -p -- "${HOME:-/root}"
+// as it would on Render (w32/m348), then sleeps. An image that already has
+// /bin/bash, as the default does, or has no /usr/local/bin/bash, is left
+// alone.
+//
+// Before anything else touches the filesystem it decides the sandbox's
+// starting directory and records it (sandboxdir.Decide, w3/m761): Render's
+// /root on the default image, and an imported image's WORKDIR when the image
+// holds it. It then makes sure /root exists, Render's fallback, and keeps
+// creating baseHome and the caller's own HOME.
+const baseEntrypoint = sandboxdir.Decide + `decide_start_dir ` + sandboxdir.Record + `
+if [ ! -e /bin/bash ] && [ -x /usr/local/bin/bash ]; then ln -s /usr/local/bin/bash /bin/bash; fi
+mkdir -p -- /root ` + baseHome + ` "${HOME:-/root}"
 exec sleep infinity`
 
-// baseHome is a base sandbox's home directory, Render's: relative remote
-// paths "resolve under /home/render" (render.com/docs/sandboxes-sdk-python,
-// read 2026-11-12), and a command starts there (w32/019). The user stays
-// root: Render documents only the path.
+// baseHome is where a sandbox's commands started from w32/019 (2026-11-12)
+// to w3/m761, when Render's SDK page said relative paths "resolve under
+// /home/render". Render now starts them in /root or the image's WORKDIR, and
+// the base template no longer sets HOME, so it is the image's (root's /root on
+// the default image). The directory is still created, empty: scripts written
+// since then name it absolutely, and Render's Python SDK page still copies to
+// /home/render/inputs, which needs its parent.
 const baseHome = "/home/render"
 
 func sandboxTemplateRegistry(baseImage, agentImage string) map[string]sandbox.Template {
@@ -131,7 +142,6 @@ func sandboxTemplateRegistry(baseImage, agentImage string) map[string]sandbox.Te
 	return map[string]sandbox.Template{
 		"base": {
 			Image: baseImage, Entrypoint: []string{"/bin/sh", "-c", baseEntrypoint},
-			Env: map[string]string{"HOME": baseHome},
 			CPU: baseCPU, Memory: baseMemory,
 			// Render's 40 GB writable filesystem per sandbox on every plan
 			// (ADR104 D7); the sandbox namespace's LimitRange admits it.

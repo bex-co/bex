@@ -13,6 +13,7 @@ One package per feature: service (business logic) + models + REST/GraphQL/MCP fr
 - `internal/core/` — leaf kernel: `Base` + `Identity` + sentinels + `Authorize` gates + `TTLCache` + `Poll` workers. Imports CRD types only.
 - `internal/hmacticket/` — one HMAC envelope for `shellticket`/`sandboxexec`/`sandboxfiles`/`agentsessionticket`; each flavor owns only `Claims`. Leaf.
 - `internal/id/` — typed ids `<prefix>-<xid>` (`id.New(kind)`, `id.WellFormed`). Leaf. [ADR020](../../docs/ADR020-identifiers.md)
+- `internal/sandboxdir/` — a sandbox's starting directory, where its commands start and its relative file paths resolve ([ADR104 D2](../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), "Starting directory"): the shell the `base` entrypoint decides and records it with, and the shell `sandbox` exec and the `sshgateway/sandboxfiles` scripts read it with. Leaf.
 - `internal/<feature>/` — `apps`, `logs`, `metrics`, `apikeys`, `sshkeys`, `postgres`, `secrets`, `deploys`, `events` (read VIEW over `deploys`+`audit_events`). Each `service.go` + `rest.go`/`graphql.go`/`mcp.go`.
   - `sshgateway` — protocol→exec boundary; shared `Executor/SessionLimiter/NonceGuard/TargetResolver` + `nativessh/webshell/sandboxsse/sandboxfiles/agentattach/agentcred/modelproxy/egressproxy`; one limiter/guard across transports.
   - `authz` (OpenFGA `core.Checker`), `gqlutil` helper.

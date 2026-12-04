@@ -12,8 +12,10 @@ set -euo pipefail
 #   RENDER_WORKSPACE_ID   the workspace (tea-…) to create the fixture sandbox in
 # Optional:
 #   SDK_COMPAT_ONLY=python|typescript   run one SDK
-#   SDK_COMPAT_IMAGE                    public linux/amd64 image to import
-#                                       (default docker.io/library/alpine:3.20)
+#   SDK_COMPAT_IMAGE                    public linux/amd64 Alpine image to
+#                                       import, with a WORKDIR it holds
+#                                       (default docker.io/library/caddy:2-alpine)
+#   SDK_COMPAT_IMAGE_WORKDIR            that image's WORKDIR (default /srv)
 #   SDK_COMPAT_SUSPEND=1                also wait out an idle suspension (~6 min)
 #                                       and resume through the Python SDK
 #   SDK_COMPAT_TRACE=1                  print each failure's traceback

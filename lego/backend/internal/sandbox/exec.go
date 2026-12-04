@@ -32,6 +32,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxexec"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -126,30 +127,39 @@ const pickShell = `shell=/bin/sh
 if command -v bash >/dev/null 2>&1; then shell=bash; fi
 `
 
-// homeExecScript also starts the command in the sandbox user's home
-// directory (render.com/docs/sandboxes-executing, read 2026-11-12: "Each
-// command starts in a new shell in your sandbox's home directory"); pods/exec
-// has no working-directory field, so the wrapper changes directory itself.
+// homeExecScript also starts the command in the sandbox's starting
+// directory (render.com/docs/sandboxes-executing § Starting directory, read
+// 2026-12-03: /root on the default image, a custom image's WORKDIR when the
+// image holds it, otherwise /root). The sandbox's entrypoint recorded it at
+// the first boot ($4, startDirRecord); a sandbox created before w3/m761 has
+// no record and keeps $HOME, and where neither can be entered the command
+// starts in /. pods/exec has no working-directory field, so the wrapper
+// changes directory itself.
 //
-// Given a registry path ($1), it runs the command ($4) as its child instead of
+// Given a registry path ($1), it runs the command ($5) as its child instead of
 // exec'ing it, through commandStart ($2), and records it there (commands.go),
 // so bex can tell the command still runs after its stream ends (w32/m381).
 // The child is a foreground one, so the command keeps SIGINT and SIGQUIT and
 // the wrapper exits with its exit code. It also copies the command's output
 // to the sandbox's log ($3, logCopy). Without a path, or where the registry
 // cannot be made, it runs as execShell does.
-const homeExecScript = `cd -- "${HOME:-/}" 2>/dev/null || cd /
+const homeExecScript = sandboxdir.Resolve + `start_dir "$4"
+cd -- "${start:-/}" 2>/dev/null || cd /
 ` + pickShell + `reg=$1
-if [ -z "$reg" ] || ! mkdir -p "${reg%/*}" 2>/dev/null; then exec "$shell" -c "$4"; fi
+if [ -z "$reg" ] || ! mkdir -p "${reg%/*}" 2>/dev/null; then exec "$shell" -c "$5"; fi
 ` + logCopyStart + `if [ -n "$copy" ]; then
-  /bin/sh -c "$2" bex-exec "$reg" "$shell" -c "$4" >"$reg.o" 2>"$reg.e"
+  /bin/sh -c "$2" bex-exec "$reg" "$shell" -c "$5" >"$reg.o" 2>"$reg.e"
 else
-  /bin/sh -c "$2" bex-exec "$reg" "$shell" -c "$4"
+  /bin/sh -c "$2" bex-exec "$reg" "$shell" -c "$5"
 fi
 rc=$?
 ` + commandEnd + `
 ` + logCopyEnd + `
 exit "$rc"`
+
+// startDirRecord is where the wrapper reads the sandbox's starting directory.
+// A variable so this package's tests can point it at a file.
+var startDirRecord = sandboxdir.Record
 
 // logCopyTarget is where a command's output is copied for the sandbox's
 // Logs tab and the logs API (w1/m757, ADR104 § Sandbox logs): the sandbox
@@ -213,7 +223,7 @@ const logLinePiece = "4000"
 // registry path or empty. The command stays one positional argument, never
 // interpolated into the wrapper's source, and the last one.
 func execArgv(command, registry string) []string {
-	return []string{"/bin/sh", "-c", homeExecScript, "bex-exec", registry, commandStart, logCopyTarget, command}
+	return []string{"/bin/sh", "-c", homeExecScript, "bex-exec", registry, commandStart, logCopyTarget, startDirRecord, command}
 }
 
 // agentExecArgv is an agent-session sandbox's: its command keeps the image's

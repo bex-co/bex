@@ -18,7 +18,9 @@ package main
 
 import (
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +31,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/api"
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -137,9 +140,23 @@ func TestSandboxTemplateRegistryIncludesPluggableAgentDriver(t *testing.T) {
 	if out, err := exec.Command("/bin/sh", "-n", "-c", baseEntrypoint).CombinedOutput(); err != nil {
 		t.Fatalf("base entrypoint does not parse: %v: %s", err, out)
 	}
-	// w32/019: Render's home directory, which the entrypoint creates.
-	if base.Env["HOME"] != "/home/render" || !strings.Contains(baseEntrypoint, `mkdir -p -- "${HOME:-/root}"`) {
-		t.Fatalf("base template env = %v, entrypoint %q; want HOME=/home/render, created at start", base.Env, baseEntrypoint)
+	// w3/m761: the template sets no HOME, so it is the image's (/root for root,
+	// as on Render), and the entrypoint's first act is to decide and record
+	// the starting directory. It still creates /root, /home/render (where
+	// commands started from w32/019 until then) and a caller's own HOME.
+	if len(base.Env) != 0 {
+		t.Fatalf("base template env = %v, want none: HOME is the image's", base.Env)
+	}
+	decision := sandboxdir.Decide + "decide_start_dir " + sandboxdir.Record + "\n"
+	if !strings.HasPrefix(baseEntrypoint, decision) || !strings.Contains(baseEntrypoint, "\n"+`mkdir -p -- /root /home/render "${HOME:-/root}"`+"\n") {
+		t.Fatalf("base entrypoint = %q; want the starting-directory decision first, then /root, /home/render and $HOME created", baseEntrypoint)
+	}
+	// An agent session's sandbox starts in its checkout (ADR047): its
+	// templates run the driver alone, with no decision and no record.
+	for _, name := range []string{"agent", "agent-4c-8g"} {
+		if tmpl := templates[name]; !slices.Equal(tmpl.Entrypoint, []string{"bex-agent-driver"}) || len(tmpl.Env) != 0 {
+			t.Errorf("%s template entrypoint = %q, env = %v; want the driver alone", name, tmpl.Entrypoint, tmpl.Env)
+		}
 	}
 	// w8/247: a sandbox created with no plan runs the base template labelled
 	// with the default plan, so the base template is that plan's size:
@@ -147,6 +164,103 @@ func TestSandboxTemplateRegistryIncludesPluggableAgentDriver(t *testing.T) {
 	cpu, memory, _ := sandbox.PlanLimits(sandbox.DefaultPlan)
 	if sandbox.DefaultPlan != sandbox.Plan1C2G || base.CPU != cpu || base.Memory != memory || cpu != "1" || memory != "2Gi" {
 		t.Fatalf("base template = %s/%s under default plan %q, want 1/2Gi under 1c-2g", base.CPU, base.Memory, sandbox.DefaultPlan)
+	}
+}
+
+// runBaseEntrypoint runs the base template's entrypoint under this host's
+// /bin/sh from dir, with its absolute paths moved under root and its final
+// sleep replaced by an exit, as a sandbox's first or later boot.
+func runBaseEntrypoint(t *testing.T, root, dir string, env ...string) {
+	t.Helper()
+	script := strings.NewReplacer(
+		"/etc/bex", filepath.Join(root, "etc", "bex"),
+		"/usr/local/bin/bash", filepath.Join(root, "usr", "local", "bin", "bash"),
+		"/bin/bash", filepath.Join(root, "bin", "bash"),
+		"/root", filepath.Join(root, "root"),
+		"/home/render", filepath.Join(root, "home", "render"),
+		"exec sleep infinity", "exit 0",
+	).Replace(baseEntrypoint)
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Dir = dir
+	cmd.Env = append(env, "PATH="+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("base entrypoint failed: %v: %s", err, out)
+	}
+}
+
+// w3/m761: at a sandbox's first boot the entrypoint records where its
+// commands start, before it creates anything, and a later boot (a resume, a
+// restored snapshot) keeps that record.
+func TestBaseEntrypointRecordsTheStartingDirectoryOnce(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh on this host")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(root, "etc", "bex", "start-directory")
+	recorded := func() string {
+		t.Helper()
+		got, err := os.ReadFile(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(got)
+	}
+	// An imported image whose WORKDIR it holds, created with the caller's own
+	// HOME: the WORKDIR is recorded, and HOME only gets its directory.
+	workdir, callerHome := filepath.Join(root, "app"), filepath.Join(root, "home", "caller")
+	if err := os.MkdirAll(filepath.Join(workdir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runBaseEntrypoint(t, root, workdir, "HOME="+callerHome)
+	if got := recorded(); got != workdir+"\n" {
+		t.Fatalf("record = %q, want the image's WORKDIR %q", got, workdir)
+	}
+	for _, dir := range []string{filepath.Join(root, "root"), filepath.Join(root, "home", "render"), callerHome} {
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			t.Errorf("%s was not created: %v", dir, err)
+		}
+	}
+	// A later boot starts in the same WORKDIR, by then of any content, or
+	// anywhere else: the record stands.
+	if err := os.RemoveAll(filepath.Join(workdir, "src")); err != nil {
+		t.Fatal(err)
+	}
+	runBaseEntrypoint(t, root, workdir, "HOME="+callerHome)
+	runBaseEntrypoint(t, root, "/")
+	if got := recorded(); got != workdir+"\n" {
+		t.Fatalf("record after later boots = %q, want it kept as %q", got, workdir)
+	}
+
+	// The default image defines no WORKDIR, so the runtime starts the
+	// entrypoint in /: /root, which the entrypoint creates where the image has
+	// none. The root filesystem here has only /usr/local/bin/bash, which gets
+	// its /bin/bash link (w32/m348).
+	root, err = filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record = filepath.Join(root, "etc", "bex", "start-directory")
+	local := filepath.Join(root, "usr", "local", "bin")
+	for _, dir := range []string{local, filepath.Join(root, "bin")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(local, "bash"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runBaseEntrypoint(t, root, "/")
+	if got, want := recorded(), filepath.Join(root, "root")+"\n"; got != want {
+		t.Fatalf("record = %q, want %q for an image with no WORKDIR", got, want)
+	}
+	if info, err := os.Stat(filepath.Join(root, "root")); err != nil || !info.IsDir() {
+		t.Fatalf("/root was not created: %v", err)
+	}
+	if target, err := os.Readlink(filepath.Join(root, "bin", "bash")); err != nil || target != filepath.Join(local, "bash") {
+		t.Fatalf("/bin/bash link = %q, %v", target, err)
 	}
 }
 

@@ -1,18 +1,18 @@
 # w3 · m761 — A sandbox command starts in `/root` on the default image and in the image's `WORKDIR` on a custom one, as Render documents, and relative file paths resolve from the same directory
 
-**Worker:** worker3 **Goal:** a command run in a sandbox, and a file copied to or from a relative path, start where Render's sandbox pages say: `/root` on the default image, the image's `WORKDIR` on an imported one when the image holds that directory, and `/root` otherwise. A sandbox created before the change keeps the directory it has. **Status:** todo
+**Worker:** worker3 **Goal:** a command run in a sandbox, and a file copied to or from a relative path, start where Render's sandbox pages say: `/root` on the default image, the image's `WORKDIR` on an imported one when the image holds that directory, and `/root` otherwise. A sandbox created before the change keeps the directory it has. **Status:** todo (t001, t002, t003, t006 and t007 done 2026-12-04; t004, t005 and t008 need production to run the change)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The `base` entrypoint decides a sandbox's starting directory at its first boot and records it, and the template stops setting `HOME` | 1h | — |
-| [t002](t002.md) | Exec and the file gateway start from the recorded directory, and a sandbox without a record keeps `$HOME` | 45m | t001 |
-| [t003](t003.md) | The isolation matrix, the SDK replay, ADR104, ADR018 and the docs-pages rows state the directory that ships | 40m | t002 |
+| [t001](done/t001.md) | The `base` entrypoint decides a sandbox's starting directory at its first boot and records it, and the template stops setting `HOME` — **DONE** | 1h | — |
+| [t002](done/t002.md) | Exec and the file gateway start from the recorded directory, and a sandbox without a record keeps `$HOME` — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | The isolation matrix, the SDK replay, ADR104, ADR018 and the docs-pages rows state the directory that ships — **DONE** | 40m | t002 |
 | [t004](t004.md) | Live check: the default image, an image with `WORKDIR /app`, one whose `WORKDIR` is missing, and a sandbox created before the change | 45m | t003 |
 | [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005, t006 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005, t006 |
 | [t008](t008.md) | Closeout | 10m | t007 |
 
 Total: **8 tasks, about 4h25m**.
@@ -78,7 +78,9 @@ What follows:
 - **C costs the most.** `opensandbox-server` is the PyPI package at 0.2.2 with no carried patch (`deploy/opensandbox/requirements.lock`, whose header asks for the gVisor and Cilium matrix on any bump). Forcing the directory needs a server patch or a merge of container fields from the BatchSandbox template that has not been shown to exist. Agent-session exec relies on the image's directory for `/workspace`, so it would need its own `cd`.
 - **D reads every layer a second time** (tar headers behind gzip, whiteouts, symlinked ancestors), inside an import whose bounds are already tested (`import_bounds_test.go`), and still leaves the file case to C.
 
-**Recommended, for t001 to confirm or replace: A.** It reaches every line of the definition of done with changes in three places, needs no migration, and covers every build already imported. What it leaves differing from Render's page is `WORKDIR /` (B closes it) and a `WORKDIR` that is a file (C closes it). Neither is in the note's definition of done; t005 files each as its own note with its ADR018 line unless t001 takes B.
+**Decided by t001 (2026-12-04): A**, after reading OpenSandbox 0.2.2 for C and costing B ([t001 § Result](done/t001.md#result-2026-12-04-loopx-w3)). `WORKDIR /` is [w3/195](../195.md) and a `WORKDIR` that is a file [w3/196](../196.md).
+
+**Recommended at triage, for t001 to confirm or replace: A.** It reaches every line of the definition of done with changes in three places, needs no migration, and covers every build already imported. What it leaves differing from Render's page is `WORKDIR /` (B closes it) and a `WORKDIR` that is a file (C closes it). Neither is in the note's definition of done; t005 files each as its own note with its ADR018 line unless t001 takes B.
 
 ### Choices this leaves to t001
 
@@ -88,6 +90,15 @@ Each is something the user will meet in a sandbox, so the worker that ships it r
 - **What `HOME` is.** Recommended: the template sets none, so it is the image's for root (`/root` on the default image), and a caller's `HOME` at create still sets `~` but no longer moves the starting directory, which on Render depends on the image alone.
 - **A snapshot taken before the change, restored after it.** It boots with the new entrypoint and has no record, so by the rule its commands start in `/root` while its earlier relative uploads sit in `/home/render`. Recommended: accept that and say so in ADR104, since a restore is a new sandbox. The alternative is a mark the entrypoint could read on such a filesystem.
 - **A recorded directory that has since been removed.** Recommended: the wrapper falls back to `/root`, then `/`, as it falls back to `/` today.
+
+## What shipped (2026-12-04, t001 to t003 with t006 and t007)
+
+- **The mechanism:** candidate A. `lego/backend/internal/sandboxdir` holds the two shell snippets. `Decide` runs first in the `base` entrypoint and writes `/etc/bex/start-directory` once; `Resolve` is read by the exec wrapper (`homeExecScript`) and the file gateway's scripts (`cdParent`). The `base` template sets no `HOME`.
+- **The margin:** an empty directory modified within 10 seconds of the boot, on either side, was made by the runtime. On runc the gap between the runtime's `mkdir` and the decision measured 21 ms ([t001 § Result](done/t001.md#result-2026-12-04-loopx-w3)). t004 measures it under gVisor.
+- **Seen on the local cluster's runc**, with the real entrypoint, the argv bex-api builds and the gateway's file scripts, in Pods shaped as OpenSandbox's: the default image `/root` with `HOME=/root`; `caddy:2-alpine` (`WORKDIR /srv`, held and empty) `/srv`; `alpine/git` (`WORKDIR /git` on a `VOLUME`) `/git`; a missing `WORKDIR` `/root`; the earlier entrypoint with `HOME=/home/render` `/home/render`. A relative upload and download used the same directory each time.
+- **Not seen yet:** a sandbox created through bex-api and OpenSandbox with the new entrypoint, and any of it under gVisor. dev-9 holds the local cluster's sandbox leg, so dev-3's bex-api could not create one. Lines 1 to 5 and 7 of the definition of done are t004's, on production.
+- **The choices** are in [t001 § Result](done/t001.md#result-2026-12-04-loopx-w3) and ADR104 D2 "Starting directory".
+- **For t004:** the fixture image with a held `WORKDIR` can be `docker.io/library/caddy:2-alpine` (`/srv`, which the SDK replay now imports). `scripts/verify-sandbox-isolation.sh` and both SDK scenarios accept `/home/render` beside `/root` until t004 removes it (`before_m761` / `beforeM761` in the scenarios). The push also republished the default image under a new tag that nothing pins, because the Dockerfile's comment and `check.sh` changed.
 
 ## Ship order
 

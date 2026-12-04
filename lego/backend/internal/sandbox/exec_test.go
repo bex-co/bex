@@ -781,8 +781,8 @@ func TestStreamExecLiftsTheResumeWriteDeadlineOnceTheGatewayAccepts(t *testing.T
 
 // Render's exec contract (w32/m348): the command is one string, passed to
 // `bash -c` (Render SDK 1.8.0 `SandboxClient.exec`) in a new shell in the
-// sandbox's home directory (render.com/docs/sandboxes-executing, read
-// 2026-11-12). bex must hand the string over untouched, as ONE argument:
+// sandbox's starting directory (render.com/docs/sandboxes-executing, read
+// 2026-12-03). bex must hand the string over untouched, as ONE argument:
 // splitting it on spaces, or quoting it again, would change what runs.
 func TestExecHandsTheCommandStringToTheWrapperAsOneUntouchedArgument(t *testing.T) {
 	secret := []byte("exec-secret")

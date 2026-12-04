@@ -3,7 +3,8 @@
 // `PASS <step>` / `FAIL <step>: <error>`; exits with the failure count. Every
 // sandbox and group it creates is removed at the end. Reads RENDER_API_KEY,
 // RENDER_WORKSPACE_ID, BEX_API_URL (bare origin) and, optionally,
-// SDK_COMPAT_IMAGE (a public linux/amd64 image to import).
+// SDK_COMPAT_IMAGE (a public linux/amd64 Alpine image to import, whose
+// WORKDIR is SDK_COMPAT_IMAGE_WORKDIR).
 import { randomBytes } from "node:crypto";
 import {
   ClientError,
@@ -18,7 +19,14 @@ import {
 const render = new Render({ baseUrl: process.env.BEX_API_URL });
 const sandboxes = render.sandboxes;
 const run = randomBytes(3).toString("hex");
-const imageSource = process.env.SDK_COMPAT_IMAGE || "docker.io/library/alpine:3.20";
+// The imported image has a WORKDIR it holds, so its sandbox shows where a
+// custom image's commands start (w3/m761): caddy's is /srv, on Alpine.
+const imageSource = process.env.SDK_COMPAT_IMAGE || "docker.io/library/caddy:2-alpine";
+const imageWorkdir = process.env.SDK_COMPAT_IMAGE_WORKDIR || "/srv";
+// Production starts every command in /home/render until its pin carries
+// w3/m761, so the steps below accept it beside Render's directory; that
+// milestone's t004 removes it once the production check has run.
+const beforeM761 = "/home/render";
 const imageName = `sdk-compat-${run}`;
 const denyAll = { type: "deny-all" };
 let failures = 0;
@@ -115,6 +123,9 @@ if (state.id) {
   await step("exec env, HOME and cwd", async () => {
     const { out, code } = await runCommand(state.id, 'printf %s "$SDK_COMPAT_ENV"; printf " %s" "$HOME"; printf " %s" "$PWD"');
     assert(code === 0 && out.startsWith("env-ok "), { out, code });
+    // The default image starts a command in /root, its home directory.
+    const [, home, cwd] = out.split(" ");
+    assert(["/root", beforeM761].includes(cwd) && home === cwd, { out, code });
     return out;
   });
   await step("upload / download", async () => {
@@ -124,10 +135,11 @@ if (state.id) {
   });
   await step("upload / download relative path", async () => {
     await sandboxes.upload(state.id, "sdk-compat-rel.txt", "relative\n");
-    const { out } = await runCommand(state.id, 'cat "$HOME/sdk-compat-rel.txt"');
+    // A relative path resolves from the directory a command starts in.
+    const { out } = await runCommand(state.id, "cat sdk-compat-rel.txt");
     assert(out === "relative\n", out);
     assert(text(await sandboxes.download(state.id, "sdk-compat-rel.txt")) === "relative\n", "download");
-    return "under $HOME";
+    return "from the starting directory";
   });
   await step("download missing file", () => notFound(() => sandboxes.download(state.id, "/tmp/does-not-exist-sdk")));
   await step("get unknown sandbox", () => notFound(() => sandboxes.get("sbx-d0000000000000000000")));
@@ -203,7 +215,14 @@ if (state.id) {
         created.add(box.id);
         const { out, code } = await runCommand(box.id, "cat /etc/alpine-release");
         assert(code === 0 && out.trim(), { out, code });
-        return `alpine ${out.trim()}`;
+        // A custom image's commands start, and its relative paths resolve, in
+        // the image's WORKDIR.
+        const cwd = (await runCommand(box.id, "pwd")).out.trim();
+        assert([imageWorkdir, beforeM761].includes(cwd), cwd);
+        await sandboxes.upload(box.id, "sdk-compat-image-rel.txt", "relative\n");
+        const got = await runCommand(box.id, `cat ${cwd}/sdk-compat-image-rel.txt`);
+        assert(got.out === "relative\n" && got.code === 0, got);
+        return `alpine ${out.trim()}, starts in ${cwd}`;
       });
       await step("builds.create / builds.get (deprecated)", async () => {
         // The same import again returns the image the group already has.

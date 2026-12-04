@@ -118,7 +118,7 @@ func (c Claims) LimitKey(platformSubject string) string {
 }
 func (c Claims) PodName() string { return c.SandboxID + "-0" }
 
-// pathDepth counts a path's levels below / or below the home directory.
+// pathDepth counts a path's levels below / or below the starting directory.
 func pathDepth(value string) int {
 	if path.IsAbs(value) {
 		return strings.Count(value, "/")
@@ -127,16 +127,17 @@ func pathDepth(value string) int {
 }
 
 // ValidatePath requires one exact clean sandbox path: absolute, or relative
-// to the sandbox user's home directory, as Render resolves it ("as scp
-// does", Render SDK v1.8.0 copy_to). Rejecting instead of silently cleaning
+// to the sandbox's starting directory, where its commands start, as Render
+// resolves it (render.com/docs/sandboxes-files § Sandbox paths, read
+// 2026-12-03; internal/sandboxdir). Rejecting instead of silently cleaning
 // preserves the byte binding of the public connect token, and a relative path
-// may not climb out of the home directory. "." is the home directory itself.
+// may not climb out of that directory. "." is the directory itself.
 func ValidatePath(value string) error {
 	if value == "" || value == "/" || value == ".." || strings.HasPrefix(value, "../") ||
 		len(value) > MaxPathBytes || path.Clean(value) != value ||
 		strings.ContainsRune(value, '\\') || strings.IndexFunc(value, unicode.IsControl) >= 0 ||
 		pathDepth(value) > MaxPathDepth {
-		return fmt.Errorf("sandbox path must be a clean non-root path (absolute, or relative to the home directory without '..'), at most %d bytes and %d levels, without control characters", MaxPathBytes, MaxPathDepth)
+		return fmt.Errorf("sandbox path must be a clean non-root path (absolute, or relative to the sandbox's starting directory without '..'), at most %d bytes and %d levels, without control characters", MaxPathBytes, MaxPathDepth)
 	}
 	return nil
 }

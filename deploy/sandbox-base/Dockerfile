@@ -21,10 +21,14 @@
 # into /opt/busybox/bin, the last PATH entry, so nothing it links can shadow a
 # command installed later. git is there because coding agents clone with it.
 #
-# The user stays root and the home directory is the base template's
-# /home/render, created by its entrypoint (lego/backend/cmd/api/main.go).
+# The user stays root. The image defines no WORKDIR, USER or HOME, so a
+# sandbox's commands start in /root, root's home and Render's starting
+# directory for its default image: the base template's entrypoint reads the
+# directory the runtime starts it in (/ here) and records /root at the first
+# boot (lego/backend/cmd/api/main.go, internal/sandboxdir; w3/m761). It still
+# creates /home/render, where commands started from w32/019 until then.
 # check.sh is the publication gate: every tool above must answer in the
-# pushed image.
+# pushed image, and it must still define no WORKDIR.
 FROM node:24.22.2-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9
 
 RUN apt-get update \

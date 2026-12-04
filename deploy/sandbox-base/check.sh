@@ -3,7 +3,7 @@
 # w22/m447): run inside the pushed image, it fails unless every tool ADR104's
 # contents list names answers, in the dialect Render's agent templates call
 # it with. sandbox-base-image.yml runs it on each platform's digest before
-# the image is signed; run it locally with
+# the image is signed; run it locally, from the image's own directory, with
 #   docker run --rm -v "$PWD/deploy/sandbox-base/check.sh:/check.sh:ro" <image> /bin/sh /check.sh
 set -u
 failures=0
@@ -50,6 +50,14 @@ check "find -print0 | base64 -w0" sh -c 'find "$1" -type f -print0 | base64 -w0 
 check "tar -xzf --strip-components" sh -c 'cd "$1" && mkdir -p a/b && echo x >a/b/y && tar -czf t.tgz a && mkdir out && tar --strip-components=1 -xzf t.tgz -C out && test -f out/b/y' sh "$dir"
 check "mv -T" sh -c 'mkdir "$1/m" && mv -T "$1/m" "$1/n" && test -d "$1/n"' sh "$dir"
 rm -rf "$dir"
+
+# A sandbox created with no image starts its commands in /root, Render's
+# starting directory for its default image (w3/m761). The base template's
+# entrypoint starts them in the image's WORKDIR when it defines one, so this
+# image must define none (this script then runs in /), and root's home, which
+# is HOME when nothing sets it, must be /root.
+check "no WORKDIR (runs in /)" test "$(pwd)" = /
+check "root's home is /root" sh -c 'test "$(getent passwd 0 | cut -d: -f6)" = /root'
 
 # busybox: /bin/busybox (the isolation matrix's probes) and its applets on
 # PATH where Debian has no command of that name.

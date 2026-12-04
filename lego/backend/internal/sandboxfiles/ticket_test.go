@@ -75,7 +75,7 @@ func TestValidatePath(t *testing.T) {
 			t.Errorf("accepted unsafe path %q", value)
 		}
 	}
-	// "." is the home directory itself, as the CLI's own help example copies
+	// "." is the starting directory itself, as the CLI's own help example copies
 	// it (`sandboxes cp <sbx>:. ./sandbox-home`, w32/022).
 	for _, value := range []string{"/workspace/file", "/tmp/空 白", "/tmp/$(literal);'name", "relative", "rel/f.txt", "a..b/c", "."} {
 		if err := ValidatePath(value); err != nil {

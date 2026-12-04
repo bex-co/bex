@@ -26,6 +26,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -272,10 +273,132 @@ func TestCheckRefusesTheStagesDestinations(t *testing.T) {
 	}
 }
 
-// w32/m299: a relative path is under the sandbox user's home, as Render
-// resolves it, even when the home itself is reached through a symlink; a
-// symlinked directory under home is still refused for an upload.
+// useStartDirRecord points the file scripts at a record holding content, or
+// at a path with no record when content is nil.
+func useStartDirRecord(t *testing.T, content *string) {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(dir, "start-directory")
+	if content != nil {
+		if err := os.WriteFile(record, []byte(*content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prev := startDirRecord
+	startDirRecord = record
+	t.Cleanup(func() { startDirRecord = prev })
+}
+
+// w3/m761: a relative path resolves from the sandbox's starting directory,
+// the one its entrypoint recorded and its commands start in, as on Render
+// ("Relative file paths also resolve from this directory"), and not from
+// HOME. The directory may be reached through a symlink; a symlinked directory
+// under it is still refused for an upload, and followed by a download.
+func TestShellResolvesRelativePathsFromTheRecordedDirectory(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, workdir, link := filepath.Join(root, "home"), filepath.Join(root, "my app"), filepath.Join(root, "app-link")
+	for _, dir := range []string{home, filepath.Join(workdir, "rel"), filepath.Join(root, "elsewhere")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(workdir, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "elsewhere"), filepath.Join(workdir, "sneaky")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "elsewhere", "f.txt"), []byte("followed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(stdin []byte, command []string) (int, []byte) {
+		cmd := exec.Command(command[0], command[1:]...)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+		cmd.Dir = root // the exec's cwd is neither
+		cmd.Stdin = bytes.NewReader(stdin)
+		out, err := cmd.Output()
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return exitErr.ExitCode(), out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return 0, out
+	}
+	for name, line := range map[string]string{"named directly": workdir + "\n", "through a symlink": link + "\n"} {
+		useStartDirRecord(t, &line)
+		for _, parent := range []string{".", "rel"} {
+			stage := ".bex-copy-" + strings.ReplaceAll(name, " ", "-")
+			if code, out := run([]byte("abc"), shell(stageScript, parent, "f.txt", stage, "file")); code != 0 {
+				t.Fatalf("%s: stage under %q = exit %d %s", name, parent, code, out)
+			}
+			staged := filepath.Join(workdir, parent, stage, "data")
+			if got, err := os.ReadFile(staged); err != nil || string(got) != "abc" {
+				t.Fatalf("%s: %s = %q, %v; want the upload staged under the recorded directory", name, staged, got, err)
+			}
+			if err := os.Rename(staged, filepath.Join(workdir, parent, "f.txt")); err != nil {
+				t.Fatal(err)
+			}
+			if code, out := run(nil, shell(downloadScript, parent, "f.txt")); code != 0 || string(out) != "file\nabc" {
+				t.Fatalf("%s: download of %s/f.txt = exit %d %q", name, parent, code, out)
+			}
+		}
+		if code, _ := run([]byte("x"), shell(stageScript, "sneaky", "f.txt", ".bex-copy-test", "file")); code != 74 {
+			t.Fatalf("%s: an upload through a symlinked directory = exit %d, want 74", name, code)
+		}
+		if code, out := run(nil, shell(downloadScript, "sneaky", "f.txt")); code != 0 || string(out) != "file\nfollowed" {
+			t.Fatalf("%s: a download through a symlinked directory = exit %d %q, want it followed", name, code, out)
+		}
+		if code, _ := run(nil, shell(checkScript, "missing", "f.txt", "file")); code != 66 {
+			t.Fatalf("%s: a missing relative parent = exit %d, want 66", name, code)
+		}
+	}
+	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+		t.Fatalf("HOME holds %v (%v); want nothing written under it", entries, err)
+	}
+	// An absolute path is itself, record or not.
+	if code, out := run(nil, shell(downloadScript, filepath.Join(workdir, "rel"), "f.txt")); code != 0 || string(out) != "file\nabc" {
+		t.Fatalf("download of an absolute path = exit %d %q", code, out)
+	}
+}
+
+// A recorded directory that is gone resolves a relative path from /root,
+// Render's fallback, as a command starts there; where that cannot be entered
+// either, the parent does not exist (exit 66). It never resolves from HOME.
+func TestShellFallsBackToRootWhenTheRecordedDirectoryIsGone(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "in-home.txt"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	want := 66
+	if exec.Command("/bin/sh", "-c", "cd /root").Run() == nil {
+		want = 0 // running as root: /root/in-home.txt is free to be created
+	}
+	for name, line := range map[string]string{"removed": filepath.Join(root, "removed") + "\n", "empty": "", "relative": "app\n"} {
+		useStartDirRecord(t, &line)
+		// The check script writes nothing, so this is safe as any user.
+		if code, _ := runCode(t, shell(checkScript, ".", "in-home.txt", "directory"), "HOME="+root); code != want {
+			t.Errorf("%s: a relative path = exit %d, want %d (not HOME's 73)", name, code, want)
+		}
+	}
+}
+
+// w32/m299: a sandbox created before w3/m761 has no starting-directory
+// record, so a relative path is under the sandbox user's home, as it was,
+// even when the home itself is reached through a symlink; a symlinked
+// directory under home is still refused for an upload.
 func TestShellResolvesRelativePathsUnderHome(t *testing.T) {
+	useStartDirRecord(t, nil)
 	// The publish script runs in the sandbox's Linux userland and uses GNU
 	// `mv -T`; BSD mv (a macOS ship-gate host) answers usage exit 64. CI's
 	// Linux runners execute it.

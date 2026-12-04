@@ -21,6 +21,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -64,10 +66,29 @@ func pathWithBash(t *testing.T) string {
 	return dir
 }
 
-// w32/m348: Render runs a command under `bash -c` in a new shell in the
-// sandbox's home directory, so a relative upload runs by its relative path and
-// bash syntax works without a `bash -c` prefix.
+// useStartDirRecord points the exec wrapper at a record holding content, or at
+// a path with no record when content is nil, and returns the record's path.
+func useStartDirRecord(t *testing.T, content *string) string {
+	t.Helper()
+	record := filepath.Join(fileRoundtripTempDir(t), "start-directory")
+	if content != nil {
+		if err := os.WriteFile(record, []byte(*content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prev := startDirRecord
+	startDirRecord = record
+	t.Cleanup(func() { startDirRecord = prev })
+	return record
+}
+
+// w32/m348: Render runs a command under `bash -c` in a new shell, so bash
+// syntax works without a `bash -c` prefix. A sandbox created before w3/m761
+// has no starting-directory record and its BatchSandbox sets HOME
+// (/home/render): its commands still start there, so a relative upload runs
+// by its relative path.
 func TestExecRunsTheCommandUnderBashInTheHomeDirectory(t *testing.T) {
+	useStartDirRecord(t, nil)
 	home := fileRoundtripTempDir(t)
 	if err := os.WriteFile(filepath.Join(home, "run.sh"), []byte("echo from-script\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -100,6 +121,7 @@ func TestExecRunsTheCommandUnderBashInTheHomeDirectory(t *testing.T) {
 // A home directory that does not exist, or no HOME at all, starts the command
 // in / rather than failing it.
 func TestExecFallsBackToTheRootDirectoryWithoutAUsableHome(t *testing.T) {
+	useStartDirRecord(t, nil)
 	path := "PATH=" + pathWithBash(t)
 	for name, env := range map[string][]string{
 		"missing home": {"HOME=/nonexistent/bex-m348", path},
@@ -114,6 +136,7 @@ func TestExecFallsBackToTheRootDirectoryWithoutAUsableHome(t *testing.T) {
 // A root filesystem with no bash (a sandbox suspended from the Alpine base
 // before w32/m348) still runs the command, through /bin/sh in $HOME.
 func TestExecFallsBackToShWhenTheRootFilesystemHasNoBash(t *testing.T) {
+	useStartDirRecord(t, nil)
 	home := fileRoundtripTempDir(t)
 	env := []string{"HOME=" + home, "PATH=" + t.TempDir()}
 	out, errOut, code := runExecArgv(t, `echo "$0"; pwd; exit 4`, true, "/", env...)
@@ -122,14 +145,77 @@ func TestExecFallsBackToShWhenTheRootFilesystemHasNoBash(t *testing.T) {
 	}
 }
 
+// w3/m761: Render starts a command in the image's WORKDIR, or /root, and not
+// in the home directory. The sandbox's entrypoint recorded which at its
+// first boot, and the wrapper starts there whatever HOME says: a caller's
+// HOME at create still sets `~` and nothing else. A relative upload, which
+// the file gateway resolves from the same record, runs by its relative path.
+func TestExecStartsInTheRecordedDirectory(t *testing.T) {
+	home, workdir := fileRoundtripTempDir(t), filepath.Join(fileRoundtripTempDir(t), "my app")
+	if err := os.Mkdir(workdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "main.sh"), []byte("echo from-workdir\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	line := workdir + "\n"
+	useStartDirRecord(t, &line)
+	env := []string{"HOME=" + home, "PATH=" + pathWithBash(t)}
+
+	out, errOut, code := runExecArgv(t, `pwd; echo ~; /bin/sh main.sh`, true, "/", env...)
+	if want := workdir + "\n" + home + "\nfrom-workdir\n"; code != 0 || out != want || errOut != "" {
+		t.Fatalf("exec = %q, %q (exit %d), want %q: the record's directory, the caller's home, the relative script", out, errOut, code, want)
+	}
+	// The command is still one argument, and the last: the record's path
+	// comes before it and never reaches the command's own arguments.
+	out, _, code = runExecArgv(t, `printf '%s|' "$0" "$#" "$1"; echo`, true, "/", env...)
+	if code != 0 || out != "bash|0||\n" {
+		t.Fatalf("the command's own arguments = %q (exit %d), want none", out, code)
+	}
+	// With no bash, /bin/sh runs it in the same directory.
+	out, errOut, code = runExecArgv(t, `echo "$0"; pwd`, true, "/", "HOME="+home, "PATH="+t.TempDir())
+	if code != 0 || out != "/bin/sh\n"+workdir+"\n" {
+		t.Fatalf("no-bash exec = %q, %q (exit %d), want /bin/sh in %q", out, errOut, code, workdir)
+	}
+}
+
+// A recorded directory the tenant removed since, or a record rewritten to
+// name none, starts the command in /root, Render's fallback, and in / where
+// the root filesystem has no /root either. It never falls back to HOME.
+func TestExecFallsBackToRootWhenTheRecordedDirectoryIsGone(t *testing.T) {
+	home := fileRoundtripTempDir(t)
+	want := "/\n"
+	if err := exec.Command("/bin/sh", "-c", "cd /root").Run(); err == nil {
+		want = "/root\n"
+	}
+	env := []string{"HOME=" + home, "PATH=" + pathWithBash(t)}
+	for name, content := range map[string]string{
+		"removed":  filepath.Join(home, "removed") + "\n",
+		"empty":    "",
+		"relative": "app\n",
+		"a file":   "/etc/hosts\n",
+	} {
+		useStartDirRecord(t, &content)
+		if out, errOut, code := runExecArgv(t, "pwd", true, home, env...); code != 0 || out != want || errOut != "" {
+			t.Errorf("%s: pwd = %q, %q (exit %d), want %q and no error", name, out, errOut, code, want)
+		}
+	}
+}
+
 // An agent-session sandbox keeps the image's working directory, the session's
 // checkout, and still runs under bash (w32/m348 t004; Devin's shell starts in
-// the repository).
+// the repository). Its exec reads no record: a starting directory is an
+// ordinary sandbox's (w3/m761).
 func TestAgentSessionExecKeepsItsWorkingDirectory(t *testing.T) {
 	home, workspace := fileRoundtripTempDir(t), fileRoundtripTempDir(t)
+	elsewhere := fileRoundtripTempDir(t) + "\n"
+	record := useStartDirRecord(t, &elsewhere)
 	env := []string{"HOME=" + home, "PATH=" + pathWithBash(t)}
 	out, errOut, code := runExecArgv(t, `pwd; echo {1..2}`, false, workspace, env...)
 	if code != 0 || out != workspace+"\n1 2\n" {
 		t.Fatalf("agent exec = %q, %q (exit %d), want %q then 1 2", out, errOut, code, workspace)
+	}
+	if argv := agentExecArgv("pwd"); slices.Contains(argv, record) || strings.Contains(argv[2], "start_dir") {
+		t.Fatalf("agent exec argv = %q, want no starting-directory record in it", argv)
 	}
 }
