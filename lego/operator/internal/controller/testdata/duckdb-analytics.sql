@@ -1,0 +1,10 @@
+CREATE EXTENSION IF NOT EXISTS pg_duckdb;
+BEGIN;
+SET LOCAL statement_timeout = '20s';
+CREATE SCHEMA m109_sales;
+CREATE TABLE m109_sales.orders (id int PRIMARY KEY, region text NOT NULL, amount int NOT NULL);
+INSERT INTO m109_sales.orders VALUES (1, 'café:李', 2000), (2, 'café:李', -500), (3, 'north', 1000), (4, 'north', 975), (5, 'west', 0);
+SET LOCAL duckdb.force_execution = true;
+SELECT region || '|' || count(*) || '|' || sum(amount) FROM m109_sales.orders GROUP BY region ORDER BY region;
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) SELECT region, count(*), sum(amount) FROM m109_sales.orders GROUP BY region;
+ROLLBACK;

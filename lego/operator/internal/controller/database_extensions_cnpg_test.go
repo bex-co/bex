@@ -168,16 +168,17 @@ func TestApplicationDatabaseVectorOnCNPG(t *testing.T) {
 // image, as every cluster was before w21/m584 and as ADR092 D4's rollback
 // leaves one, holds rows, the vector its CNPG Database child preinstalled
 // (w8/m84) behind an HNSW index, hstore, and CloudNativePG's
-// pg_stat_statements, and its owner can create neither PostGIS nor pg_partman.
-// The operator's projection then moves it onto the bex operand as production
-// did: the image first, with the connection preload held while the instance
-// still runs the upstream image (holdConnectionPreload, w21/125), so
-// CloudNativePG rolls it with one restart; then the preload by reload with no
+// pg_stat_statements, and its owner can create none of PostGIS, pg_partman
+// and pg_duckdb. The operator's projection then moves it onto the bex operand
+// as production did: the image first, with the connection preload held while
+// the instance still runs the upstream image (holdConnectionPreload, w21/125),
+// so CloudNativePG rolls it with one restart; then the preload by reload with no
 // second restart; and the child released (w21/m586). Afterwards every row,
 // installed extension version and index answer is unchanged, and the owner
 // runs m92's original PostGIS migration and a GiST-indexed geography table,
 // then m104's original pg_partman migration and partitions pg_partman makes
-// and maintains, in the same database.
+// and maintains, then m109's original pg_duckdb command and analytics DuckDB
+// executes, in the same database.
 func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
 	cl, kubeconfig, operands := operandQualificationCluster(t)
 	migration, err := os.ReadFile("testdata/postgis-migration.sql")
@@ -185,6 +186,10 @@ func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	partman, err := os.ReadFile("testdata/partman-migration.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	analytics, err := os.ReadFile("testdata/duckdb-analytics.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,6 +205,7 @@ func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
 			db.verifyKept(before)
 			db.verifyPostGIS(string(migration))
 			db.verifyPartman(string(partman))
+			db.verifyDuckdb(string(analytics))
 		})
 	}
 }
@@ -246,8 +252,8 @@ func (m *operandMove) superuser(sql string) string {
 }
 
 // preFix makes the database a pre-fix one: vector installed by the CNPG
-// Database child (w8/m84), rows, an HNSW index and hstore, and neither PostGIS
-// nor pg_partman in the image.
+// Database child (w8/m84), rows, an HNSW index and hstore, and none of
+// PostGIS, pg_partman and pg_duckdb in the image.
 func (m *operandMove) preFix() (*unstructured.Unstructured, operandMoveSnapshot) {
 	t := m.t
 	child := &unstructured.Unstructured{}
@@ -268,7 +274,7 @@ func (m *operandMove) preFix() (*unstructured.Unstructured, operandMoveSnapshot)
 		" INSERT INTO items VALUES (1, '[1,2,3]'), (2, '[4,5,6]'), (3, '[1,1,1]');" +
 		" CREATE INDEX ON items USING hnsw (embedding vector_l2_ops);" +
 		" CREATE EXTENSION hstore; CREATE TABLE attrs (id int PRIMARY KEY, a hstore); INSERT INTO attrs VALUES (1, 'color=>red')")
-	for _, name := range []string{"postgis", "pg_partman"} {
+	for _, name := range []string{"postgis", "pg_partman", "pg_duckdb"} {
 		if out, err := m.asOwner("CREATE EXTENSION " + name); !missingFromImage(name, out, err) {
 			t.Fatalf("on the upstream image the owner's CREATE EXTENSION %s = %v %q, want it missing from the image", name, err, out)
 		}
@@ -463,6 +469,79 @@ func (m *operandMove) verifyPartman(migration string) {
 	if out, err := m.asOwner("LOAD 'pg_partman_bgw'"); err == nil || !strings.Contains(out, `access to library "pg_partman_bgw" is not allowed`) {
 		t.Fatalf("the owner's LOAD 'pg_partman_bgw' = %v %q, want it refused", err, out)
 	}
+}
+
+// verifyDuckdb: the pg_duckdb the upstream image could not supply (w8/m109),
+// in the same database, as Render offers it from 16. m109's original command,
+// CREATE EXTENSION IF NOT EXISTS pg_duckdb, then own-table analytics with
+// Unicode and signed amounts that roll back, twice, so the second run's
+// command finds it installed. DuckDB, not PostgreSQL, computes the grouped
+// totals, by its own plan's row counts. DuckDB reaches no file and no network,
+// installs nothing, and starts with the plan's bounds, whose settings the
+// owner cannot change. (The owner's own session can still raise DuckDB's
+// limits through duckdb.raw_query, which upstream grants to PUBLIC, as it can
+// raise work_mem.) Not checked yet: that pg_stat_statements' texts still read
+// after the scans. pg_duckdb 1.1.1 records its scan with freed text under
+// track = all (duckdb/pg_duckdb#1150), so they do not; that read joins this
+// test with the pg_duckdb build that fixes it (w8/m109 t001).
+func (m *operandMove) verifyDuckdb(analytics string) {
+	t := m.t
+	if !carriesPgDuckdb(m.major) {
+		if out, err := m.asOwner("CREATE EXTENSION pg_duckdb"); !missingFromImage("pg_duckdb", out, err) {
+			t.Fatalf("on %s the owner's CREATE EXTENSION pg_duckdb = %v %q, want it missing from the operand, as Render offers it from 16", m.major, err, out)
+		}
+		return
+	}
+	const totals = "café:李|2|1500\nnorth|2|1975\nwest|1|0"
+	for run := 1; run <= 2; run++ {
+		out := m.run(analytics)
+		if !strings.Contains(out, totals) {
+			t.Fatalf("run %d of the original pg_duckdb analytics = %q, want the totals %q", run, out, totals)
+		}
+		if !strings.Contains(out, "Custom Scan (DuckDBScan)") || duckdbOperatorRows(out, "HASH_GROUP_BY") != "3" || duckdbOperatorRows(out, "TABLE_SCAN") != "5" {
+			t.Fatalf("run %d: DuckDB did not group the 5 rows into 3 itself: %q", run, out)
+		}
+	}
+	for _, step := range []struct{ sql, want string }{
+		{"SELECT count(*) FROM pg_namespace WHERE nspname = 'm109_sales'", "0"},
+		{"SELECT e.extversion = a.default_version FROM pg_extension e JOIN pg_available_extensions a ON a.name = e.extname WHERE e.extname = 'pg_duckdb'", "t"},
+		{operandMoveSuperuser, "f"},
+	} {
+		if out := m.run(step.sql); out != step.want {
+			t.Fatalf("after the original pg_duckdb analytics %s = %q, want %q", step.sql, out, step.want)
+		}
+	}
+	settings := "SELECT current_setting('duckdb.postgres_role') || ' ' || current_setting('duckdb.max_memory') || ' ' ||" +
+		" current_setting('duckdb.threads') || ' ' || current_setting('duckdb.enable_external_access')"
+	if out := m.superuser(settings); out != m.owner+" 32MB 1 off" {
+		t.Fatalf("DuckDB's settings on Free = %q, want the owner's role, 32MB, one thread and no external access", out)
+	}
+	for _, refused := range []struct{ sql, want string }{
+		{"SET duckdb.force_execution = true; SELECT count(*) FROM read_csv('/etc/passwd')", "LocalFileSystem has been disabled"},
+		{"SELECT count(*) FROM read_parquet('https://example.com/data.parquet')", "disabled by configuration"},
+		{"SELECT duckdb.install_extension('httpfs')", "permission denied"},
+		{"SET duckdb.enable_external_access = true", "permission denied"},
+		{"SET duckdb.max_memory = '4096'", "permission denied"},
+	} {
+		if out, err := m.asOwner(refused.sql); err == nil || !strings.Contains(out, refused.want) {
+			t.Errorf("the owner's %s = %v %q, want %q", refused.sql, err, out, refused.want)
+		}
+	}
+}
+
+// duckdbOperatorRows is the row count DuckDB's EXPLAIN ANALYZE reports for the
+// first operator named op in its plan, "" when the plan has none.
+func duckdbOperatorRows(plan, op string) string {
+	_, after, ok := strings.Cut(plan, op)
+	if !ok {
+		return ""
+	}
+	for field := range strings.SplitSeq(after, "\n") {
+		if rows, ok := strings.CutSuffix(strings.Trim(field, "│ "), " rows"); ok {
+			return rows
+		}
+	}
+	return ""
 }
 
 // missingFromImage reports whether a CREATE EXTENSION failed because the image
