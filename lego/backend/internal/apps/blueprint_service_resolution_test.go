@@ -236,7 +236,7 @@ func TestAnApplyNeverPatchesTheSharedListing(t *testing.T) {
 	}
 	listed := appsByName["web"].DeepCopy()
 	st := parseBlueprintStackForTest(t, webStack)
-	if _, _, err := svc.applyStackService(ctx, st.services[0].req, st.services[0].fields, appsByName); err != nil {
+	if _, _, err := svc.applyStackService(ctx, st.services[0].req, st.services[0].fields, appsByName, nil); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	if !reflect.DeepEqual(appsByName["web"], listed) {

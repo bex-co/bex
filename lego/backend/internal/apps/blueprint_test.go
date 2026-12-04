@@ -1064,11 +1064,16 @@ func planActionsForTest(ctx context.Context, t *testing.T, svc *Service, manifes
 // resolving it against a fresh read of the workspace.
 func applyServiceForTest(ctx context.Context, t *testing.T, svc *Service, req CreateRequest, fields map[string]BlueprintField) (AppView, error) {
 	t.Helper()
-	services, err := svc.newWorkspaceSnapshot(ctx).services(ctx)
+	snap := svc.newWorkspaceSnapshot(ctx)
+	services, err := snap.services(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, _, err := svc.applyStackService(ctx, req, fields, services)
+	carriers, err := snap.carriers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := svc.applyStackService(ctx, req, fields, services, carriers)
 	return v, err
 }
 
