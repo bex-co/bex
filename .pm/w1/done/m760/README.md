@@ -1,6 +1,6 @@
 # w1 · m760 — Rename a sandbox group from its Settings page, as on Render
 
-**Worker:** worker1 **Goal:** a member who can change a sandbox group renames it from the group's Settings page, as Render's group Settings does with `updateSandboxGroupName`, through Render's GraphQL shape `updateSandboxGroup(id, patch: { name })`. A name another live group of the workspace has is refused the way create refuses it, and the dashboard shows Render's "Name already in use" under the field. **Status:** blocked (pin must carry `b1dacaa9eb`; t001–t004 and t006–t008 done, t005's local walk done, its production walk and t009 open)
+**Worker:** worker1 **Goal:** a member who can change a sandbox group renames it from the group's Settings page, as Render's group Settings does with `updateSandboxGroupName`, through Render's GraphQL shape `updateSandboxGroup(id, patch: { name })`. A name another live group of the workspace has is refused the way create refuses it, and the dashboard shows Render's "Name already in use" under the field. **Status:** done (2026-12-04: every task done; t005's production walk on pin `5eeb1d06dec8` renamed a disposable group from its Settings page in `bex-canary`, saw a taken name refused with "Name already in use", and deleted both groups by their recorded ids)
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | [t002](done/t002.md) | GraphQL: Render's `updateSandboxGroup(id, patch: { name })` — **DONE** | 1h | t001 |
 | [t003](done/t003.md) | Dashboard: the Settings page edits the name in place, in Render's words — **DONE** | 1h30m | t002 |
 | [t004](done/t004.md) | Docs: the ledger row reads matched, and the docs say a group can be renamed — **DONE** | 30m | t002, t003 |
-| [t005](t005.md) | Verify: locally, and on production in `bex-canary` | 1h30m | t003, t004 |
+| [t005](done/t005.md) | Verify: locally, and on production in `bex-canary` — **DONE** | 1h30m | t003, t004 |
 | [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t007, t008 |
 
 Total: **9 tasks, about 7h10m**.
 
@@ -53,9 +53,19 @@ Verified 2026-12-03 on main `1a8a81a141`.
 
 ## Source + Goal linkage
 
-- **Source:** [w1/164](../../done/164.md), found by w1/m658 t010 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: a store write with the unique-name refusal, Render's GraphQL patch argument with access tests across roles and keys, the Settings page's edit-in-place row and its frame in eight locales, docs and a production walk, more than one sitting.
+- **Source:** [w1/164](../164.md), found by w1/m658 t010 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: a store write with the unique-name refusal, Render's GraphQL patch argument with access tests across roles and keys, the Settings page's edit-in-place row and its frame in eight locales, docs and a production walk, more than one sitting.
 - **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)), on Render's sandbox group pages ([ADR104](../../../../docs/ADR104-sandbox-render-parity.md), w1/m658).
 - **Expected outcome:** someone who named a group badly fixes it from its Settings page, as on Render, instead of recreating the group and its images.
 - **Why now:** w1/m658 shipped the Settings page with the name read-only and corrected the ledger's `matched` to `gap` for this; every other operation on the page is served.
 - **Render parity task included:** the milestone changes GraphQL and the dashboard; t006 checks that REST and MCP stay Render's shape and the page against Render's bundle.
 - **Not duplicated (checked 2026-12-03 across every workstream, open, blocked and done):** no other item renames a sandbox group. [w31/164](../../../w31/164.md) asks that a no-op limit update write nothing; this milestone's rename keeps to that for a no-op name and leaves the limit to it.
+
+## Unblock (2026-12-04)
+
+- **Affected:** t005 (its production step), then t009.
+- **Source:** verified evidence. Production's newest pin, `chore(deploy): pin platform images to 5eeb1d06dec8` (`02f7425490`), carries `b1dacaa9eb` (`git merge-base --is-ancestor b1dacaa9eb 5eeb1d06dec8` succeeds). Its `deploy.yml` run 47295840636 ran `build` (08:15–08:39Z) and `deploy` (08:43:15–08:50:22Z), both successful; the seven later runs built and deployed nothing. The pinned dashboard image (`bex-dashboard@sha256:25b1c234…`) carries the Settings page's "A unique name for your sandbox group." and "Name already in use".
+- **Next:** t005's production check as its step 3 says, in `bex-canary`, then t009. No user decision is open.
+
+## Closeout (2026-12-04)
+
+t005's production walk ran on pin `5eeb1d06dec8` (`b1dacaa9eb`), recorded in [t005](done/t005.md#production-walk-2026-12-04-pin-5eeb1d06dec8). As the QA user in `bex-canary`, a disposable group renamed from its Settings page read its new name in the page head, the sidebar and the Sandbox Groups list without a reload. The other disposable group's name showed "Name already in use" under the field and wrote nothing. Render's `updateSandboxGroupName` text, sent verbatim, renamed a group, answered a no-op without a write and refused a taken name with `SANDBOX_GROUP_NAME_TAKEN`. The Settings frame matched the ready page's General card, the name row included, at 1440 and 390 px, read and editing, and nothing scrolled sideways. The only movement after mounting is the credentials panel's on a group with no credentials, which predates the milestone and is open as [w1/230](../../230.md). Both groups were deleted by their recorded ids, and the logout answered 401. The milestone closed (t009).
