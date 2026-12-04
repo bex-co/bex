@@ -1,6 +1,6 @@
 # w22 · m447 — The default sandbox image runs Render's three official agent templates
 
-**Worker:** worker22 **Goal:** a sandbox created with no image runs the executor install scripts of Render's three first-party agent templates (Claude Managed Agents, Cursor Cloud Agents, OpenAI Agents API) unchanged, under each template's own network allow-list, and the installed executor starts. ADR104's open question 5 (what the default image must contain) is answered from that evidence. **Status:** blocked (t001–t005, t007–t009 done; t006 waits for the production deploy carrying 89076a3d9a)
+**Worker:** worker22 **Goal:** a sandbox created with no image runs the executor install scripts of Render's three first-party agent templates (Claude Managed Agents, Cursor Cloud Agents, OpenAI Agents API) unchanged, under each template's own network allow-list, and the installed executor starts. ADR104's open question 5 (what the default image must contain) is answered from that evidence. **Status:** done (production-verified 2026-12-04 at pin `ff009a4e12d5`)
 
 ## Tasks (in order)
 
@@ -11,11 +11,11 @@
 | t003 | Move the `base` template to the new image, digest-pinned, with its entrypoint and `/bin/bash` kept working — **DONE** | 60m | t002             |
 | t004 | Re-prove what depended on the old image: name resolution under an allow-list, the file gateway's scripts, and the isolation matrix's probes — **DONE** | 75m | t003             |
 | t005 | Sandboxes created before the change: they keep their image across suspend and resume, stated in the docs and pinned by a test — **DONE** | 30m | t003             |
-| t006 | Production check: the three install scripts exit 0 under their allow-lists in a default sandbox and each executor prints its version          | 60m | t004             |
+| t006 | Production check: the three install scripts exit 0 under their allow-lists in a default sandbox and each executor prints its version — **DONE** | 60m | t004             |
 | t007 | Render parity — **DONE** | 20m | t004, t005       |
 | t008 | Simplify — **DONE** | 20m | t007             |
 | t009 | Test coverage — **DONE** | 30m | t007             |
-| t010 | Closeout                                                                                                                                      | 10m | t006, t008, t009 |
+| t010 | Closeout — **DONE** | 10m | t006, t008, t009 |
 
 ## Definition of done
 
@@ -72,6 +72,32 @@ The local CAPD cluster was unreachable that day (its API port answered plain HTT
 | Exec wrapper and command registry | `TestExec*`, `TestARegisteredCommand…`, `TestTheExitLogRotates…` and the other registry tests inside the image | pass: `bash -c` in `$HOME`, the `/bin/sh` fallback, the registry's `/proc` reads, `stat -c` and `awk` |
 | Isolation matrix's in-sandbox commands | `printenv`, a relative read, the bash-syntax line, `/bin/busybox cat > /tmp/m35-netprobe`, `/bin/busybox httpd -f -p 18080`, `wget -S -T 15 -O /dev/null … \| grep -q HTTP/`, `/bin/sh -c true` | all work; the matrix runs no python inside a sandbox |
 | `check.sh` without `curl` (t009 mutation) | `rm /usr/bin/curl`, then `check.sh` | fails: `curl is missing`, `curl speaks https` |
+
+## Production check (t006, 2026-12-04)
+
+Production at pin `ff009a4e12d5`; the first pin carrying `89076a3d9a` was `fa30302aef2a` (2026-11-24). As the QA user (`scripts/qa-login.sh`) with an API key minted for the run (`qa-20261204-m447`, revoked afterwards, and the session logged out), in `bex-canary`, from 23:38Z to 23:43Z. The run used `bex-canary`, the QA user's fixture workspace, rather than a workspace it created, because `/qa-find-bugs` creates production fixtures only there; the workspace held no sandbox before the run and holds none after it. Sandbox nodes are x86_64.
+
+**How the templates ran.** Clones of the three repositories at the commits t001 read (still their newest), `npm ci --ignore-scripts`, and a driver run with each template's own `tsx` that imports the template's `src/` modules unchanged and calls them in the order its agent does: create with its own launch policy (allow-list, env, timeout), upload `scripts/install-executor.sh` to `/tmp/install-executor.sh`, run its own install command, then its own `/workspace/output` collection. `@renderinc/sdk` 1.3.0, the templates' pin, reached `https://api.bex.co` through `RENDER_LOCAL_DEV_URL`, its only base-URL setting, which changes nothing else in the sandbox client. The provider variables each launch sets held placeholders; no provider account was used.
+
+| Check | How | Result |
+| --- | --- | --- |
+| The default image on every surface | creates with no image: REST `POST /v1/sandboxes`, GraphQL `createSandbox`, MCP `spawn_sandbox` | all three `running`, each `image` the pinned `ghcr.io/bex-co/bex-operator:sandbox-base-ddcfca92d9b8…@sha256:014b703a2024…` |
+| t003's check command | `bash -c 'curl --version \| head -1 && wget --version \| head -1 && echo $HOME'` through REST exec | exit 0: curl 7.88.1 (`x86_64-pc-linux-gnu`), GNU Wget 1.21.3, `/root` (the starting directory since w3/m761, where t003 saw `/home/render`) |
+| The tools users had before | the same sandbox | Debian 12.15, glibc 2.36, Node v24.22.2, npm 11.19.1, git 2.39.5, GNU tar 1.34, GNU `sha256sum` 9.1, GNU find 4.9.0, `/bin/busybox` with `httpd`, `nc`, `ps`, `vi` and `unzip` in `/opt/busybox/bin`; a `#!/bin/bash` script ran under bash 5.2.15; uid 0 |
+| Cursor | `RenderSandbox.create` (allow-list of its six hosts, `HOME=/tmp/cursor-home`, its `PATH`), `installCursorCli`, then `agent --version` | install exit 0 in 35 s, `sha256sum --check` OK, `Cursor Agent CLI: 2026.10.19-6bbf2c4`; `agent --version` exit 0, `2026.10.19-6bbf2c4` |
+| Claude | `createAndWait` with `buildPublicSandboxLaunch` (allow-list `api.anthropic.com` and three GitHub hosts, 1,920 s), `uploadInstallScript`, `bash /tmp/install-executor.sh`, then `/workspace/.managed-agent/bin/ant --version` | `/dev/pts` was already mounted (devpts in `/proc/mounts`), so the script's `mount` branch, which needs `CAP_SYS_ADMIN`, did not run; install exit 0 in 6 s; `ant version 2.1.0` |
+| OpenAI | `create(buildSandboxLaunchInput(…))` (allow-list `api.openai.com`, `codex-cloud-environments.chatgpt.com`, `registry.npmjs.org`), `installExecutor` (`chmod 0700 … && /bin/bash …`), then `codex --version` | install exit 0 in 41 s, `added 2 packages in 30s`, `installed codex-cli 0.163.0`; `codex --version` exit 0, `codex-cli 0.163.0` |
+| `/workspace/output` | one file written there, then each template's own collection (Cursor `find -printf`, Claude `find -print0 \| base64 -w0`, OpenAI `find -P … -printf`) and the SDK's download | each copied `m447.txt` with its content |
+| The allow-list holds (control) | a REST sandbox with an allow-list of `registry.npmjs.org` alone | the listed host answered 200; `curl https://example.com` failed (`CONNECT tunnel failed, response 403`, exit 56), and `getent hosts example.com` exited 2 |
+| Isolation matrix | `gh workflow run isolation-matrix.yml` on `04d121e250` | [run 47448082822](https://github.com/bex-co/bex/actions/runs/47448082822) green, 88 passes and no failure: commands start in `/root` with a relative upload readable there, the allow-list probes (an approved name through the libc resolver allowed; a non-HTTPS port, a private Kubernetes API target and cloud metadata denied), the group leg's suspend and 429 resume, and the brokering leg's allow-list. The matrix had been red since w4/m596 removed `/pause`, which its group leg still called (scheduled runs 45411453439 and 46753963534); `04d121e250` moved it and the sandbox-measure legs to `/suspend`. Its leftover audit warned, as every run's does, about its own `m35` fixture workspaces, which the next run's sweep removes after six hours |
+| Older sandboxes | a read-only count in bex-db | none is left to resume: all 580 sandboxes created before the first pin carrying the image had ended, and none was resumed after that deploy. t005's `TestASandboxKeepsItsImageWhenTheDefaultChanges` covers the path |
+| Cleanup | terminate, then list | the seven sandboxes ended (the template sandboxes by the driver, the other four by `terminate`, each 204); `bex-canary` lists none |
+
+## Unblock record (2026-12-04)
+
+- **Affected:** w22/m447 t006, then t010.
+- **Source:** verified evidence. Production's pin is `ff009a4e12d5` (`chore(deploy): pin platform images to ff009a4e12d5`, commit `4278f65466`, 2026-12-04), and `git merge-base --is-ancestor 89076a3d9a ff009a4e12d5` succeeds, so production carries t003's image pin. The gate cleared by itself; nothing was needed from the user.
+- **Next:** t006 runs on production as the QA user in a workspace it creates and deletes, then t010 closes the milestone if the definition of done holds.
 
 ## Source + Goal linkage
 
