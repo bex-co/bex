@@ -1,6 +1,6 @@
 # w3 · m761 — A sandbox command starts in `/root` on the default image and in the image's `WORKDIR` on a custom one, as Render documents, and relative file paths resolve from the same directory
 
-**Worker:** worker3 **Goal:** a command run in a sandbox, and a file copied to or from a relative path, start where Render's sandbox pages say: `/root` on the default image, the image's `WORKDIR` on an imported one when the image holds that directory, and `/root` otherwise. A sandbox created before the change keeps the directory it has. **Status:** todo (t001, t002, t003, t006 and t007 done 2026-12-04; t004, t005 and t008 need production to run the change)
+**Worker:** worker3 **Goal:** a command run in a sandbox, and a file copied to or from a relative path, start where Render's sandbox pages say: `/root` on the default image, the image's `WORKDIR` on an imported one when the image holds that directory, and `/root` otherwise. A sandbox created before the change keeps the directory it has. **Status:** blocked (pin must carry `25ac5d6c67`; t001–t003, t006 and t007 done 2026-12-04, the production check t004, the parity walk t005 and the closeout t008 open)
 
 ## Tasks (in order)
 
@@ -28,7 +28,7 @@ Each line holds for a command run through REST `exec`, the connect-token path th
 5. **Older sandboxes keep theirs.** A sandbox created before the change (its BatchSandbox keeps `HOME=/home/render` and the old entrypoint) still starts commands and resolves relative paths in `/home/render`, before and after a resume.
 6. **Agent sessions are unchanged.** An exec into an agent-session sandbox still starts in its checkout, `/workspace` (`TestAgentSessionExecKeepsItsWorkingDirectory`).
 7. **The unmodified SDKs.** `scripts/render-sdk-compat.sh` passes its exec and copy steps on both SDKs, "copy_to / copy_from relative path" included, and its imported-image step checks the starting directory of an image that has a `WORKDIR`.
-8. **Documented.** [ADR104](../../../docs/ADR104-sandbox-render-parity.md) D2 "Home" and § Images "What an image needs", [ADR018 § Render operation omissions](../../../docs/ADR018/render-operation-omissions.md) ("How `exec` runs a command"), the `sandboxes-creating`, `sandboxes-executing`, `sandboxes-files` and both SDK rows of `docs/render-artifacts/docs-pages.md`, the `exec` row of `docs/cli-compatibility-checklist.md` and the comment in `deploy/sandbox-base/Dockerfile` state the directory that ships. None names an open owner for the difference.
+8. **Documented.** [ADR104](../../../../docs/ADR104-sandbox-render-parity.md) D2 "Home" and § Images "What an image needs", [ADR018 § Render operation omissions](../../../../docs/ADR018/render-operation-omissions.md) ("How `exec` runs a command"), the `sandboxes-creating`, `sandboxes-executing`, `sandboxes-files` and both SDK rows of `docs/render-artifacts/docs-pages.md`, the `exec` row of `docs/cli-compatibility-checklist.md` and the comment in `deploy/sandbox-base/Dockerfile` state the directory that ships. None names an open owner for the difference.
 
 ## What triage found (2026-12-03, `/loopx w3`, at `1a8a81a141`)
 
@@ -78,7 +78,7 @@ What follows:
 - **C costs the most.** `opensandbox-server` is the PyPI package at 0.2.2 with no carried patch (`deploy/opensandbox/requirements.lock`, whose header asks for the gVisor and Cilium matrix on any bump). Forcing the directory needs a server patch or a merge of container fields from the BatchSandbox template that has not been shown to exist. Agent-session exec relies on the image's directory for `/workspace`, so it would need its own `cd`.
 - **D reads every layer a second time** (tar headers behind gzip, whiteouts, symlinked ancestors), inside an import whose bounds are already tested (`import_bounds_test.go`), and still leaves the file case to C.
 
-**Decided by t001 (2026-12-04): A**, after reading OpenSandbox 0.2.2 for C and costing B ([t001 § Result](done/t001.md#result-2026-12-04-loopx-w3)). `WORKDIR /` is [w3/195](../195.md) and a `WORKDIR` that is a file [w3/196](../196.md).
+**Decided by t001 (2026-12-04): A**, after reading OpenSandbox 0.2.2 for C and costing B ([t001 § Result](done/t001.md#result-2026-12-04-loopx-w3)). `WORKDIR /` is [w3/195](../../195.md) and a `WORKDIR` that is a file [w3/196](../../196.md).
 
 **Recommended at triage, for t001 to confirm or replace: A.** It reaches every line of the definition of done with changes in three places, needs no migration, and covers every build already imported. What it leaves differing from Render's page is `WORKDIR /` (B closes it) and a `WORKDIR` that is a file (C closes it). Neither is in the note's definition of done; t005 files each as its own note with its ADR018 line unless t001 takes B.
 
@@ -110,12 +110,12 @@ Each is something the user will meet in a sandbox, so the worker that ships it r
 
 - **Removing the image's `WORKDIR` directory ends exec and file transfer for that sandbox**, on runc as measured above and on gVisor by its source. It is true today for any imported image with a `WORKDIR`. Closing it needs candidate C. t004 confirms it on production and files it.
 - **A `WORKDIR` that is a file**, and **`WORKDIR /`** under candidate A, as above.
-- **`USER`, the TLS variables and the required utilities of a custom image** are [w3/181](../181.md). It shares `baseEntrypoint` with this milestone: an image with `USER app` runs the entrypoint as `app` today, so its `mkdir` and its record may fail there until w3/181 lands.
+- **`USER`, the TLS variables and the required utilities of a custom image** are [w3/181](../../181.md). It shares `baseEntrypoint` with this milestone: an image with `USER app` runs the entrypoint as `app` today, so its `mkdir` and its record may fail there until w3/181 lands.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w3/180](../done/180.md), filed by w3/m746 t006 on 2026-12-03 from Render's rewritten sandbox pages, and promoted the same day by `/loopx w3`.
-- **Goal linkage:** Render parity of sandboxes ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR104 D2](../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), [ADR018 § Render operation omissions](../../../docs/ADR018/render-operation-omissions.md)). It amends w32/019, which followed a sentence Render has since removed.
+- **Source:** inbox note [w3/180](../../done/180.md), filed by w3/m746 t006 on 2026-12-03 from Render's rewritten sandbox pages, and promoted the same day by `/loopx w3`.
+- **Goal linkage:** Render parity of sandboxes ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR104 D2](../../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), [ADR018 § Render operation omissions](../../../../docs/ADR018/render-operation-omissions.md)). It amends w32/019, which followed a sentence Render has since removed.
 - **Expected outcome:** a script written for a Render sandbox that relies on where a command starts (`python main.py` after uploading `main.py`, a tool run from an image's `WORKDIR`) behaves the same on bex, on the default image and on an imported one.
 - **Why now:** Render's pages now name the directory (w3/m746's re-read, 2026-12-03). ADR018's exec row and four docs-pages rows record a difference with no sign-off, which the parity rule does not let stand, and every sandbox created in the meantime adds one that keeps `/home/render` until it is recreated.
 - **Render parity included:** the directory decides what REST `exec`, the CLI's `sandboxes exec` and `copy`, both SDKs' `exec`, `copy_to` and `copy_from`, and MCP `sandbox_exec` do with a relative path. t005 walks them. GraphQL has no exec mutation, and the dashboard shows a command's text, not its directory.
