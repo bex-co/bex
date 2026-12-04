@@ -209,6 +209,18 @@ func (t ticketTarget) end(ws *wsConn, reason string) {
 	ws.end(reason)
 }
 
+// failExec tells the terminal why its exec stream failed (w1/174). A
+// service's Shell gets the reason, which its page reads in Render's words. An
+// agent session's Terminal reads any reason as a named end, so it gets the
+// sentence alone, as every exec failure reached it before.
+func (t ticketTarget) failExec(ws *wsConn, reason string) {
+	if t.session {
+		ws.fail(endMessages[reason])
+		return
+	}
+	ws.end(reason)
+}
+
 // endWait tells the browser why its wait ended without a shell: a named
 // end, the resolver's message, or a time limit. A browser that left is told
 // nothing.

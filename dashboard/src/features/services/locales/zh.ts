@@ -268,6 +268,11 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Web shell status bar line when the shell exited with a non-zero code; {code} is the exit code (Render's words)",
   },
+  "services.shellNoShell": {
+    message: "此镜像中没有 /bin/sh，因此无法启动 Shell。",
+    description:
+      "Web shell status bar line when the service's image has no /bin/sh; the session ends for good (Render's words)",
+  },
   "services.shellStartNew": {
     message: "启动新的 Shell",
     description:
@@ -295,7 +300,7 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.shellErrorGeneric": {
     message: "无法启动 Shell。",
     description:
-      "Web shell line when the ticket mint failed with no reason of its own (Render's words)",
+      "Web shell line when the ticket mint failed with no reason of its own, or the last reconnect try's shell never started (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message: "此平台未启用浏览器内 Shell。请改用下方的 SSH 命令。",

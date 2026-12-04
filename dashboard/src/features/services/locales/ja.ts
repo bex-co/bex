@@ -276,6 +276,11 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Web shell status bar line when the shell exited with a non-zero code; {code} is the exit code (Render's words)",
   },
+  "services.shellNoShell": {
+    message: "このイメージには /bin/sh がないため、シェルを開始できません。",
+    description:
+      "Web shell status bar line when the service's image has no /bin/sh; the session ends for good (Render's words)",
+  },
   "services.shellStartNew": {
     message: "新しいシェルを開始",
     description:
@@ -304,7 +309,7 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.shellErrorGeneric": {
     message: "シェルを開始できませんでした。",
     description:
-      "Web shell line when the ticket mint failed with no reason of its own (Render's words)",
+      "Web shell line when the ticket mint failed with no reason of its own, or the last reconnect try's shell never started (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message:

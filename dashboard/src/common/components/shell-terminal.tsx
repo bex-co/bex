@@ -25,9 +25,11 @@ import {
 import { formatDuration } from "@/common/lib/format";
 import {
   endsSession,
+  NO_SHELL,
   RECONNECT_TRIES,
   reconnectDelay,
   type ShellClose,
+  START_FAILED,
 } from "@/common/lib/shell-reconnect";
 import { cn } from "@/common/lib/utils/utils.ts";
 
@@ -408,6 +410,10 @@ export interface ShellReconnectCopy {
   exited: CopyKey;
   /** Takes `{code}`. */
   exitedWithCode: CopyKey;
+  /** The image has no /bin/sh (the gateway's `no_shell`, w1/174). */
+  noShell: CopyKey;
+  /** The last try's shell never started (`start_failed`, w1/174). */
+  couldntStart: CopyKey;
   startNew: CopyKey;
   finalReasons: Record<string, CopyKey>;
 }
@@ -447,7 +453,9 @@ function newSessionReset(term: XTerminal): string {
  *   records it as a session of its own. A refused mint ends the session with
  *   its reason, and is never tried again.
  * - The session ends for good when the shell exits (other than 137 or 143,
- *   which a stopping instance gives), and for the reasons in `finalReasons`.
+ *   which a stopping instance gives), when the image has no /bin/sh, and for
+ *   the reasons in `finalReasons`. A shell that could not start tries again,
+ *   and says so if the last try could not start either (w1/174).
  * - The terminal, with its scrollback, stays across tries and restarts.
  *   "Start a new shell", or any key after the shell exited or gave up, opens
  *   a new session in it.
@@ -555,22 +563,26 @@ export function ReconnectingShellTerminal({
     // The session closed: end it for good, or try again after Render's wait.
     const settle = (close: ShellClose) => {
       release();
-      if (
-        close.kind === "error" &&
-        close.reason &&
-        Object.hasOwn(copy.finalReasons, close.reason)
-      ) {
-        finish(t(copy.finalReasons[close.reason]), "warning");
+      const reason = close.kind === "error" ? close.reason : undefined;
+      if (reason && Object.hasOwn(copy.finalReasons, reason)) {
+        finish(t(copy.finalReasons[reason]), "warning");
         return;
       }
       if (endsSession(close, hasOutput)) {
-        if (close.kind === "exit" && close.code !== 0)
+        // An image with no /bin/sh: a key does not start another shell,
+        // which would fail the same way. The button still does.
+        if (reason === NO_SHELL) finish(t(copy.noShell), "critical");
+        else if (close.kind === "exit" && close.code !== 0)
           finish(t(copy.exitedWithCode, { code: close.code }), "warning", true);
         else finish(t(copy.exited), "neutral", true);
         return;
       }
       if (tries >= RECONNECT_TRIES) {
-        finish(t(copy.disconnected), "warning", true);
+        // The last try's shell never started: Render's line for a shell that
+        // couldn't start, where any other last close disconnected.
+        if (reason === START_FAILED)
+          finish(t(copy.couldntStart), "critical", true);
+        else finish(t(copy.disconnected), "warning", true);
         return;
       }
       setBar({ kind: "reconnecting" });

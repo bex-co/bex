@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebShellTerminal } from "@/features/services/components/web-shell-terminal";
+import i18n, { switchLanguage } from "@/i18n/init";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 
 // xterm.js is DOM/canvas-heavy and imported dynamically inside the effect;
@@ -294,6 +295,12 @@ describe("WebShellTerminal", () => {
       ],
       ["an error with no reason", { type: "error", message: "lost" }],
       ["a reason it doesn't know", { type: "error", reason: "something_new" }],
+      // w1/174: the gateway's exec failures other than no /bin/sh.
+      ["a lost stream", { type: "error", reason: "stream_lost" }],
+      [
+        "a shell that couldn't start",
+        { type: "error", reason: "start_failed" },
+      ],
     ])("tries again after %s", async (_, frame) => {
       render(<WebShellTerminal serviceId="srv-x" />);
       await advance();
@@ -396,6 +403,206 @@ describe("WebShellTerminal", () => {
         }
       },
     );
+
+    describe("why a shell failed (w1/174)", () => {
+      const noShell = {
+        type: "error",
+        reason: "no_shell",
+        message: "this image has no /bin/sh, so the shell can't start",
+      };
+      const startFailed = {
+        type: "error",
+        reason: "start_failed",
+        message: "the shell couldn't start",
+      };
+      const streamLost = {
+        type: "error",
+        reason: "stream_lost",
+        message: "the connection to the shell was lost",
+      };
+
+      /** Ends the current try with `frame`, after output when `wrote`. */
+      async function endTry(frame: object, wrote: boolean) {
+        await act(async () => {
+          lastSocket().open();
+          if (wrote) lastSocket().output("$ ");
+          lastSocket().frame(frame);
+        });
+      }
+
+      /** Ends the first session and each of its five tries with `frames`. */
+      async function failEveryTry(...frames: [object, boolean][]) {
+        for (const [n, wait] of [0, 1000, 2000, 4000, 8000, 16000].entries()) {
+          await advance(wait);
+          expect(createShellSession).toHaveBeenCalledTimes(n + 1);
+          await endTry(...frames[Math.min(n, frames.length - 1)]!);
+        }
+      }
+
+      const statusIcon = (tone: string) =>
+        screen.getByRole("status").querySelector(`svg.${tone}`);
+
+      it.each([
+        ["before", false],
+        ["after", true],
+      ])(
+        "ends for good when the image has no /bin/sh, %s output, and only the button starts another",
+        async (_, wrote) => {
+          render(<WebShellTerminal serviceId="srv-x" />);
+          await advance();
+          await endTry(noShell, wrote);
+          expect(screen.getByRole("status")).toHaveTextContent(
+            "This image has no /bin/sh, so the shell can't start.",
+          );
+          expect(statusIcon("text-red-400")).not.toBeNull();
+          expect(screen.queryByText(/this image has no/)).toBeNull();
+          await advance(120_000);
+          expect(createShellSession).toHaveBeenCalledTimes(1);
+          // A key would start a shell that fails the same way.
+          act(() => h.typeInto("x"));
+          await advance(60_000);
+          expect(createShellSession).toHaveBeenCalledTimes(1);
+          await act(async () => {
+            screen.getByRole("button", { name: "Start a new shell" }).click();
+          });
+          await advance();
+          expect(createShellSession).toHaveBeenCalledTimes(2);
+          expect(sockets()).toHaveLength(2);
+        },
+      );
+
+      it("tries a shell that couldn't start again, then says it couldn't start", async () => {
+        render(<WebShellTerminal serviceId="srv-x" />);
+        await advance();
+        await failEveryTry([startFailed, false]);
+        expect(screen.getByRole("status")).toHaveTextContent(
+          "The shell couldn't start.",
+        );
+        expect(statusIcon("text-red-400")).not.toBeNull();
+        expect(screen.queryByText(/disconnected/)).toBeNull();
+        await advance(120_000);
+        expect(createShellSession).toHaveBeenCalledTimes(6);
+        // As after any give-up, a key starts a new shell.
+        act(() => h.typeInto("a"));
+        await advance();
+        expect(createShellSession).toHaveBeenCalledTimes(7);
+      });
+
+      it("tries a lost stream again, then says the shell disconnected", async () => {
+        render(<WebShellTerminal serviceId="srv-x" />);
+        await advance();
+        await failEveryTry([streamLost, true]);
+        expect(screen.getByRole("status")).toHaveTextContent(
+          "The shell disconnected.",
+        );
+        expect(statusIcon("text-amber-400")).not.toBeNull();
+        await advance(120_000);
+        expect(createShellSession).toHaveBeenCalledTimes(6);
+      });
+
+      it.each([
+        [
+          "a lost stream, then tries that couldn't start",
+          [
+            [streamLost, true],
+            [startFailed, false],
+          ] as [object, boolean][],
+          "The shell couldn't start.",
+        ],
+        [
+          "tries that couldn't start, then a dropped last try",
+          [
+            [startFailed, false],
+            [startFailed, false],
+            [startFailed, false],
+            [startFailed, false],
+            [startFailed, false],
+            [{ type: "error", message: "lost" }, false],
+          ] as [object, boolean][],
+          "The shell disconnected.",
+        ],
+      ])("names how the last try ended: %s", async (_, frames, line) => {
+        render(<WebShellTerminal serviceId="srv-x" />);
+        await advance();
+        await failEveryTry(...frames);
+        expect(screen.getByRole("status")).toHaveTextContent(line);
+      });
+
+      // Render's three lines, in each of the eight languages.
+      const lines: [string, string, string, string][] = [
+        [
+          "en",
+          "This image has no /bin/sh, so the shell can't start.",
+          "The shell couldn't start.",
+          "The shell disconnected.",
+        ],
+        [
+          "zh",
+          "此镜像中没有 /bin/sh，因此无法启动 Shell。",
+          "无法启动 Shell。",
+          "Shell 已断开连接。",
+        ],
+        [
+          "ko",
+          "이 이미지에는 /bin/sh가 없어 셸을 시작할 수 없습니다.",
+          "셸을 시작하지 못했습니다.",
+          "셸 연결이 끊어졌습니다.",
+        ],
+        [
+          "ja",
+          "このイメージには /bin/sh がないため、シェルを開始できません。",
+          "シェルを開始できませんでした。",
+          "シェルの接続が切れました。",
+        ],
+        [
+          "es",
+          "Esta imagen no tiene /bin/sh, así que el shell no puede iniciarse.",
+          "No se pudo iniciar el shell.",
+          "El shell se desconectó.",
+        ],
+        [
+          "pt",
+          "Esta imagem não tem /bin/sh, então o shell não pode ser iniciado.",
+          "Não foi possível iniciar o shell.",
+          "O shell foi desconectado.",
+        ],
+        [
+          "ru",
+          "В этом образе нет /bin/sh, поэтому оболочку нельзя запустить.",
+          "Не удалось запустить оболочку.",
+          "Соединение с оболочкой прервано.",
+        ],
+        [
+          "de",
+          "Dieses Image hat kein /bin/sh, daher kann die Shell nicht starten.",
+          "Die Shell konnte nicht gestartet werden.",
+          "Die Verbindung zur Shell wurde getrennt.",
+        ],
+      ];
+      it.each(lines)(
+        "says each line in %s",
+        async (lang, noShellLine, couldntStartLine, disconnectedLine) => {
+          await switchLanguage(lang);
+          try {
+            for (const [frames, line] of [
+              [[[noShell, false]], noShellLine],
+              [[[startFailed, false]], couldntStartLine],
+              [[[streamLost, true]], disconnectedLine],
+            ] as [[object, boolean][], string][]) {
+              createShellSession.mockClear();
+              const view = render(<WebShellTerminal serviceId="srv-x" />);
+              await advance();
+              if (frames[0]![0] === noShell) await endTry(...frames[0]!);
+              else await failEveryTry(...frames);
+              expect(screen.getByRole("status")).toHaveTextContent(line);
+              view.unmount();
+            }
+          } finally {
+            await i18n.changeLanguage("en");
+          }
+        },
+      );
+    });
 
     // A revoked permission must not turn into a storm of attempts: the try
     // after a drop mints a new ticket, the server refuses it, and that ends

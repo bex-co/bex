@@ -14,9 +14,11 @@ import {
 const INSTANCE_GONE = "instance_gone";
 
 /**
- * A service's Shell words: Render's status bar (w1/m692), and the reasons the
- * gateway ends a session for good with (w4/m352). Its other reasons, such as
- * an instance that stopped or the gateway's drain bound, try again.
+ * A service's Shell words: Render's status bar (w1/m692) with its lines for
+ * an image with no /bin/sh and a shell that couldn't start (w1/174), and the
+ * reasons the gateway ends a session for good with (w4/m352). Its other
+ * reasons, such as an instance that stopped or the gateway's drain bound, try
+ * again.
  */
 const SERVICE_SHELL_COPY: ShellReconnectCopy = {
   connecting: "services.shellConnecting",
@@ -25,6 +27,8 @@ const SERVICE_SHELL_COPY: ShellReconnectCopy = {
   disconnected: "services.shellDisconnected",
   exited: "services.shellExited",
   exitedWithCode: "services.shellExitedWithCode",
+  noShell: "services.shellNoShell",
+  couldntStart: "services.shellErrorGeneric",
   startNew: "services.shellStartNew",
   finalReasons: {
     revoked: "services.shellEndRevoked",

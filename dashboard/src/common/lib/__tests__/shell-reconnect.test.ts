@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   endsSession,
+  NO_SHELL,
   RECONNECT_TRIES,
   reconnectDelay,
   type ShellClose,
+  START_FAILED,
 } from "@/common/lib/shell-reconnect";
 
 // Render's rule (docs/render-artifacts/shell-page.md § Reconnecting, w1/m692).
@@ -42,6 +44,26 @@ describe("endsSession", () => {
       false,
     ],
     ["an error with no reason", { kind: "error" }, true, false],
+    // w1/174: the gateway's exec failures.
+    ["no /bin/sh", { kind: "error", reason: NO_SHELL }, false, true],
+    [
+      "no /bin/sh after output",
+      { kind: "error", reason: NO_SHELL },
+      true,
+      true,
+    ],
+    [
+      "a shell that couldn't start",
+      { kind: "error", reason: START_FAILED },
+      false,
+      false,
+    ],
+    [
+      "a stream lost after output",
+      { kind: "error", reason: "stream_lost" },
+      true,
+      false,
+    ],
   ];
   it.each(cases)("%s", (_, close, hasOutput, ends) => {
     expect(endsSession(close, hasOutput)).toBe(ends);

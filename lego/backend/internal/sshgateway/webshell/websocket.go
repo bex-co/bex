@@ -35,8 +35,10 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -206,8 +208,9 @@ type serverControl struct {
 	// Message stays the English fallback. It also names why a Terminal's wait
 	// for an agent session's sandbox ended without one (w10/m615), and that
 	// the instance a service's ticket names is gone when the shell would open
-	// on it (w1/m691). Empty for any other refusal before the shell started
-	// and for a transport failure.
+	// on it (w1/m691), and why a service's exec stream failed (w1/174). Empty
+	// for any other refusal before the shell started and for a transport
+	// failure.
 	Reason string `json:"reason,omitempty"`
 	// Elapsed is how long a Terminal has waited for its sandbox, in seconds,
 	// on a "starting" frame after the first (w10/m615).
@@ -227,9 +230,18 @@ const (
 	// (w10/m615): the start ended with none, or its ceiling passed.
 	endNoSandbox   = "no_sandbox"
 	endWakeTimeout = "wake_timeout"
+	// A service's exec stream failed for a cause no reason above names
+	// (w1/174, execFailure): the image has no /bin/sh, the stream broke after
+	// the shell wrote output, or it never started.
+	endNoShell     = "no_shell"
+	endStreamLost  = "stream_lost"
+	endStartFailed = "start_failed"
 )
 
 var endMessages = map[string]string{
+	endNoShell:      "this image has no /bin/sh, so the shell can't start",
+	endStreamLost:   "the connection to the shell was lost",
+	endStartFailed:  "the shell couldn't start",
 	endRevoked:      "your access to this service ended",
 	endNoSandbox:    "the sandbox did not start; open the Terminal again to try again",
 	endWakeTimeout:  "the sandbox did not start in time; open the Terminal again to try again",
@@ -461,7 +473,27 @@ func (s *Server) runWebSocketSession(ctx context.Context, ws *wsConn, claims she
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		ws.fail("session closed") // the browser went away
 	default:
-		ws.fail("unable to start a shell in this image")
+		t.failExec(ws, execFailure(err, ws.wrote.Load()))
+	}
+}
+
+// noShell matches what a container runtime says when the image has no
+// /bin/sh: the two patterns Render's Shell matches in its stream's status
+// frame (w1/174, docs/render-artifacts/shell-page.md § Why a shell failed).
+var noShell = regexp.MustCompile(`\bstat /bin/sh: no such file or directory\b|\bexec: \\?"/bin/sh\\?": executable file not found\b`)
+
+// execFailure classifies an exec stream's error that no other end names
+// (w1/174): no_shell when the runtime says the image has no /bin/sh,
+// stream_lost when the shell had already written output, and start_failed
+// otherwise. Only the class reaches the browser, never the Kubernetes error.
+func execFailure(err error, wrote bool) string {
+	switch {
+	case noShell.MatchString(err.Error()):
+		return endNoShell
+	case wrote:
+		return endStreamLost
+	default:
+		return endStartFailed
 	}
 }
 
@@ -558,6 +590,8 @@ const wsCloseGrace = time.Second
 type wsConn struct {
 	conn *websocket.Conn
 	mu   sync.Mutex
+	// wrote is set once the shell's output reached the browser.
+	wrote atomic.Bool
 }
 
 // Write sends p as one binary frame — the io.Writer the exec stream copies
@@ -568,6 +602,9 @@ func (w *wsConn) Write(p []byte) (int, error) {
 	_ = w.conn.SetWriteDeadline(time.Now().Add(wsWriteWait))
 	if err := w.conn.WriteMessage(websocket.BinaryMessage, p); err != nil {
 		return 0, err
+	}
+	if len(p) > 0 {
+		w.wrote.Store(true)
 	}
 	return len(p), nil
 }

@@ -277,6 +277,12 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Web shell status bar line when the shell exited with a non-zero code; {code} is the exit code (Render's words)",
   },
+  "services.shellNoShell": {
+    message:
+      "Esta imagem não tem /bin/sh, então o shell não pode ser iniciado.",
+    description:
+      "Web shell status bar line when the service's image has no /bin/sh; the session ends for good (Render's words)",
+  },
   "services.shellStartNew": {
     message: "Iniciar um novo shell",
     description:
@@ -305,7 +311,7 @@ const ptServices: Record<string, TranslationEntry> = {
   "services.shellErrorGeneric": {
     message: "Não foi possível iniciar o shell.",
     description:
-      "Web shell line when the ticket mint failed with no reason of its own (Render's words)",
+      "Web shell line when the ticket mint failed with no reason of its own, or the last reconnect try's shell never started (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message:

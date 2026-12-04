@@ -61,7 +61,7 @@ The Shell follows every rule above (`use-shell-instance.ts`, `lib/shell-instance
 
 Every form of the URL opens its instance: `/services/{id}/shell/{suffix}`, the same with the whole id, Render's `/web/{id}/shell/{suffix}` (and `pserv`, `worker`), and the older `?instance={instance id}`, which is moved into the path. Whatever the URL names is read as an instance of the service in it, so another service's id is only an instance that is not available. Since w4/m736 an instance id ends in Render's 5-character slug, which the picker shows as logs and metrics do. An older or longer form, such as the 20-character id an old link or a stored event carries, opens the listed instance whose id it begins, as the gateway reads it (ADR035 step 5); a shorter form two instances share names neither. The server checks this again: a ticket for another service's instance is refused, and the gateway matches only the service's own pods.
 
-**Filed, not matched here:** the header with its one-line `ssh` command ([w1/198](../../.pm/w1/198.md)); the differences marked †, which are the user's to keep or match ([w1/199](../../.pm/w1/199.md)); why a shell could not open ([w1/174](../../.pm/w1/174.md)); and the terminal's size and Maximize ([w1/175](../../.pm/w1/175.md)). A Free service's dialog is § Free plan.
+**Filed, not matched here:** the header with its one-line `ssh` command ([w1/198](../../.pm/w1/198.md)); the differences marked †, which are the user's to keep or match ([w1/199](../../.pm/w1/199.md)); and the terminal's size and Maximize ([w1/175](../../.pm/w1/175.md)). A Free service's dialog is § Free plan.
 
 ## Reconnecting (w1/m692)
 
@@ -77,7 +77,7 @@ When the socket closes, the session ends only if all three hold. Every other clo
 
 So an exit of 137 or 143 (a signal, such as the container stopping) tries again, and so does a close before the shell wrote anything. These end it whatever the socket does:
 
-- A status frame saying the image has no `/bin/sh`: "This image has no /bin/sh, so the shell can't start." ([w1/174](../../.pm/w1/174.md)).
+- A status frame saying the image has no `/bin/sh`: "This image has no /bin/sh, so the shell can't start." (critical). It matches `stat /bin/sh: no such file or directory` and `exec: "/bin/sh": executable file not found`, with the quotes escaped or not (§ Why a shell failed).
 - `startShell` failing, which is never tried again. The page shows the error in the terminal's place: "You don't have permission to open a shell for this service." when it is forbidden, and otherwise "We were unable to launch your shell. Try refreshing the page or manually deploying your service again." over `Error: {message}`. `instance not found` moves to another instance instead (§ Instances).
 - `startShell` answering nothing: "The shell couldn't start."
 - A suspended service, or one on a free plan, shows its own page instead of the shell, from the service's state.
@@ -116,7 +116,10 @@ The service Shell follows every rule above (`ReconnectingShellTerminal` in `dash
 | a close with no frame | clean only for 1000 after output | the same |
 | `error` with `revoked`, `suspended` or `ineligible` | Render ends these through `startShell` or the service's state | ends, with bex's own sentence (w4/m352) |
 | `error` with `instance_gone` | the container is gone, and the next try's `startShell` answers `instance not found` | a named instance moves to another at once (§ Instances, w1/m691); a shell that names none tries again |
-| `error` with `timeout` (the gateway's drain bound), `unverified` (an access check with no answer), a reason it does not know, or no reason (a start failure, a lost stream, the session limit) | not clean | tries again |
+| `error` with `no_shell` (the image has no `/bin/sh`, w1/174) | the no-`/bin/sh` status frame | ends: "This image has no /bin/sh, so the shell can't start." (critical) |
+| `error` with `stream_lost` (the stream failed after the shell wrote output, w1/174) | not clean | tries again; after the fifth try, "The shell disconnected." |
+| `error` with `start_failed` (the exec failed before the shell wrote anything, w1/174) | a close before output | tries again; when the fifth try also could not start, "The shell couldn't start." (critical) |
+| `error` with `timeout` (the gateway's drain bound), `unverified` (an access check with no answer), a reason it does not know, or no reason (the session limit) | not clean | tries again |
 | a refused ticket mint (`createShellSession`) | `startShell` failing | ends, with the mint's reason (w4/506, w4/728), or "The shell couldn't start." when it gives none |
 
 Each try mints a new ticket, so bex-api authorizes it again (`can_view_sensitive`, and Admin in a protected environment), the gateway re-runs `ResolveSSHSession` and spends the ticket's nonce, and the try is a session of its own, with its own audit rows and its own slot under the session limit ([ADR035 § Fail-closed behavior](../ADR035-ssh.md#fail-closed-behavior)). bex's gateway pings the browser every 50 s, where Render's browser sends its keep-alive.
@@ -130,7 +133,29 @@ Differences, which [w1/203](../../.pm/w1/203.md) asks the user to keep or match:
 - **A refused ticket with no reason of its own** says "The shell couldn't start.", the line Render shows when `startShell` answers nothing, not its longer sentence for a failed `startShell`.
 - **On a phone** (narrower than 640 px), "Start a new shell" shows only its icon, with its label as its accessible name and tooltip, so an end line keeps room beside it.
 
-**Filed, not matched here:** keys typed while a session connects are dropped, where Render's terminal sends them once the shell writes ([w1/202](../../.pm/w1/202.md)); the no-`/bin/sh` line and why a start failed ([w1/174](../../.pm/w1/174.md)).
+**Filed, not matched here:** keys typed while a session connects are dropped, where Render's terminal sends them once the shell writes ([w1/202](../../.pm/w1/202.md)).
+
+### Why a shell failed (w1/174)
+
+**Read** 2026-12-04 from Render's public dashboard bundle, without signing in: entry chunk `index-BKQZv9BH.js`, `ServiceShellStarter-Co7beW02.js`. No flag gates it.
+
+- **Render's browser reads the stream's status frame** (channel 3 of `base64.channel.k8s.io`). Two patterns there end the session with "This image has no /bin/sh, so the shell can't start." (critical): `/\bstat \/bin\/sh: no such file or directory\b/` and `/\bexec: \\?"\/bin\/sh\\?": executable file not found\b/`. They are checked before the reconnect rule, so they end it before or after output.
+- **Any other failure of the stream** is a close, which the rule in § When a session ends reads: before output it tries again, and after the fifth try the line is "The shell disconnected.".
+- **"The shell couldn't start."** (critical) is the line for a `startShell` that answers nothing. Render's sandbox Shell, in `index`, also uses it for a socket that closed before it opened.
+- **A key typed after any end,** the no-`/bin/sh` one included, starts a new shell, as the button does.
+
+**bex.** The gateway does the matching, on the exec error it gets from Kubernetes, and sends only the class as the error frame's `reason`, never the error's text (`execFailure` in `lego/backend/internal/sshgateway/webshell/websocket.go`). For an exec that fails for a cause no other reason names:
+
+- `no_shell` when the error matches Render's two patterns, before or after output;
+- `stream_lost` when the shell had already written output;
+- `start_failed` otherwise.
+
+The Shell reads them as the table above says, in all eight languages. An agent session's Terminal gets the frame with no reason, as before, since its page reads any reason as a named end; its English sentence now names the class too. Native SSH keeps its line, "unable to start /bin/sh in this image", and exit status 126.
+
+Differences from Render, beside those above:
+
+- **A key after the no-`/bin/sh` line does not start a new shell;** "Start a new shell" still does. Render starts one on a key after any end. A new shell in the same image fails the same way, so bex keeps a stray key from opening another session.
+- **A last try that could not start says "The shell couldn't start."** (critical), where Render says "The shell disconnected." after every fifth try. A try that fails before the shell writes anything is still tried again, as on Render, and a last try that drops in any other way still says "The shell disconnected.".
 
 ## Free plan (w1/m693)
 

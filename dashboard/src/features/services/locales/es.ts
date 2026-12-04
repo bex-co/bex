@@ -279,6 +279,12 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Web shell status bar line when the shell exited with a non-zero code; {code} is the exit code (Render's words)",
   },
+  "services.shellNoShell": {
+    message:
+      "Esta imagen no tiene /bin/sh, así que el shell no puede iniciarse.",
+    description:
+      "Web shell status bar line when the service's image has no /bin/sh; the session ends for good (Render's words)",
+  },
   "services.shellStartNew": {
     message: "Iniciar un shell nuevo",
     description:
@@ -307,7 +313,7 @@ const esServices: Record<string, TranslationEntry> = {
   "services.shellErrorGeneric": {
     message: "No se pudo iniciar el shell.",
     description:
-      "Web shell line when the ticket mint failed with no reason of its own (Render's words)",
+      "Web shell line when the ticket mint failed with no reason of its own, or the last reconnect try's shell never started (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message:
