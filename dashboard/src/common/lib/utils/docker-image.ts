@@ -125,3 +125,43 @@ export function dockerImageProblem(raw: string): DockerImageProblem | null {
 export function isValidDockerImageRef(raw: string): boolean {
   return raw.trim() !== "" && dockerImageProblem(raw) === null;
 }
+
+/** A reference's parts, each held to the grammar above. */
+export interface DockerImageRef {
+  /** The registry host, lowercased; `docker.io` for a name with none. */
+  host: string;
+  /** The repository's path components, as written. */
+  path: string[];
+  tag: string | null;
+  digest: string | null;
+}
+
+/**
+ * A reference split as Docker splits it (distribution/reference
+ * `splitDockerDomain`): the first segment is the registry only when it names
+ * a host (a dot, a port or IP literal's colon, localhost, or a capital
+ * letter), so `acme/web` is Docker Hub's. Null for anything the grammar
+ * refuses.
+ */
+export function parseDockerImageRef(raw: string): DockerImageRef | null {
+  const ref = IMAGE_REF_RE.exec(raw.trim());
+  if (!ref || malformedDigest(ref[4])) return null;
+  const [, domain, name, tag, digest] = ref;
+  const named =
+    domain !== undefined && (domain === "localhost" || /[.:A-Z]/.test(domain));
+  const path = name.split("/");
+  return {
+    host: named ? domain.toLowerCase() : "docker.io",
+    path: domain !== undefined && !named ? [domain, ...path] : path,
+    tag: tag ?? null,
+    digest: digest ?? null,
+  };
+}
+
+const DIGEST_RE = new RegExp(String.raw`^${DIGEST}$`);
+
+/** Whether a value is a digest the server would accept: an algorithm it
+ *  registers, with that algorithm's number of hex digits. */
+export function isImageDigest(value: string): boolean {
+  return DIGEST_RE.test(value) && !malformedDigest(value);
+}

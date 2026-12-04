@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { dockerImageProblem, isValidDockerImageRef } from "./docker-image";
+import {
+  dockerImageProblem,
+  isImageDigest,
+  isValidDockerImageRef,
+  parseDockerImageRef,
+} from "./docker-image";
 
 // w4/406: the dashboard mirrors bex-api's ValidateImage row-local rules.
 describe("dockerImageProblem", () => {
@@ -68,5 +73,69 @@ describe("dockerImageProblem", () => {
     expect(dockerImageProblem("")).toBeNull();
     expect(dockerImageProblem("   ")).toBeNull();
     expect(isValidDockerImageRef("")).toBe(false);
+  });
+});
+
+// w1/166: the deploy header links an image from these parts.
+describe("parseDockerImageRef", () => {
+  const sha = `sha256:${"a".repeat(64)}`;
+
+  it.each([
+    ["nginx", "docker.io", ["nginx"], null, null],
+    ["acme/web:1", "docker.io", ["acme", "web"], "1", null],
+    [
+      "docker.io/library/nginx:1.27",
+      "docker.io",
+      ["library", "nginx"],
+      "1.27",
+      null,
+    ],
+    [
+      "ghcr.io/acme/team/web@" + sha,
+      "ghcr.io",
+      ["acme", "team", "web"],
+      null,
+      sha,
+    ],
+    [
+      "Registry.Example.com:5000/web:v2@" + sha,
+      "registry.example.com:5000",
+      ["web"],
+      "v2",
+      sha,
+    ],
+    ["localhost/web", "localhost", ["web"], null, null],
+    ["[::1]:5000/web:1", "[::1]:5000", ["web"], "1", null],
+    ["  quay.io/acme/web:1  ", "quay.io", ["acme", "web"], "1", null],
+  ])("splits %s", (image, host, path, tag, digest) => {
+    expect(parseDockerImageRef(image)).toEqual({ host, path, tag, digest });
+  });
+
+  it.each([
+    "",
+    "javascript:alert(1)",
+    "https://ghcr.io/acme/web",
+    "ghcr.io/../web",
+    "ghcr.io/acme/web:1/x",
+    "ghcr.io/acme/web x",
+    "nginx@sha256:abc",
+  ])("refuses %j", (image) => {
+    expect(parseDockerImageRef(image)).toBeNull();
+  });
+});
+
+describe("isImageDigest", () => {
+  it("takes a digest of a registered algorithm at its length", () => {
+    expect(isImageDigest(`sha256:${"0".repeat(64)}`)).toBe(true);
+    expect(isImageDigest(`sha512:${"0".repeat(128)}`)).toBe(true);
+  });
+
+  it.each([
+    "",
+    "sha256:abc",
+    `sha256:${"0".repeat(63)}/..`,
+    `md5:${"0".repeat(32)}`,
+  ])("refuses %j", (value) => {
+    expect(isImageDigest(value)).toBe(false);
   });
 });

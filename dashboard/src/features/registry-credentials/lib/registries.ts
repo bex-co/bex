@@ -81,7 +81,9 @@ const RENDER_KNOWN_HOSTS = new Set([
 ]);
 
 /** The registry Render's parser gives an image's first path segment. */
-function renderRegistryForSegment(segment: string): RenderRegistry | null {
+export function renderRegistryForSegment(
+  segment: string,
+): RenderRegistry | null {
   const host = segment.toLowerCase();
   if (/pkg\.dev/.test(host)) return "GOOGLE_ARTIFACT";
   if (/dkr\.ecr/.test(host)) return "AWS_ECR";

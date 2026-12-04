@@ -134,6 +134,32 @@ Recorded 2026-12-03 for `w1/165` from Render's public dashboard bundle (entry `i
 - **Width.** The id shows from 1280 px (`xl`), where the trail has room for it, and gives way before the project, environment and service names do. Narrower, the crumb is its icon and chevron, its accessible name still the id: cut beside the service's name at 390 px both read nothing ("e… › dep-…"), and the deploy page's own header shows the id in full.
 - **Known differences.** Render lists 30 deploys, bex the 20 its Deploys list shows first. Render's menu exists once its list has loaded; bex's crumb always opens one, filled on intent.
 
+## Registry link
+
+Recorded 2026-12-04 for `w1/166` from Render's public dashboard bundle (entry `index-cUtRrPdm.js`, read 2026-12-03): the `DeployDetailsHeader` chunk (where the header links the image) and the `RegistryIcon` chunk (the registry a host belongs to and the page of each), with `GitRepoURL`'s image component for where Render draws a registry's mark.
+
+**Render.** An image-backed deploy's header titles the deploy with the image's tag and links it to the image's page on its registry, in a new tab (`Registry Link Clicked`, `page_element: deploy header`), behind Render's generic image-tag glyph. A host it links nowhere keeps the same title as text. The registry comes from the image's host: one containing `pkg.dev` is Google Artifact Registry, `dkr.ecr` AWS ECR, `docker.io` or a `.docker.io` host Docker Hub, `ghcr.io` GitHub, one containing `gitlab` GitLab, and `mcr.microsoft.com`, `public.ecr.aws`, `quay.io` and `dhi.io` the four registries Render names beside those. The pages:
+
+| Registry | Page |
+| --- | --- |
+| Docker Hub | the tag's, `hub.docker.com/layers/<namespace>/<name>/<tag>` (`library` for an official image) |
+| GitHub | the package, `ghcr.io/<path>` |
+| Google Artifact Registry | the digest in Google Cloud's console, `console.cloud.google.com/artifacts/docker/<project>/<location>/<repository>/<image>/<digest>?project=<project>`, for a `<location>-docker.pkg.dev` host once the digest is known |
+| AWS ECR | the digest in AWS's console, `<region>.console.aws.amazon.com/ecr/repositories/private/<account>/<path>/_/image/<digest>/details?region=<region>`, once the digest is known |
+| GitLab | none |
+| Microsoft (MCR) | the tag's, `mcr.microsoft.com/artifact/mar/<path>/tag/<tag>`; the repository's for a digest |
+| ECR Public | `gallery.ecr.aws/<path>` |
+| Quay | the digest's manifest, `quay.io/repository/<path>/manifest/<digest>`; the tags, `?tab=tags`, without one |
+| Docker Hardened Images | `hub.docker.com/hardened-images/catalog/dhi/<path>/images` |
+
+Any other host (`gcr.io`, `registry.k8s.io`, a self-hosted registry) is not linked. Render's Source fact links the digest's short form the same way for Docker Hub, Google Artifact Registry, ECR and Quay (`page_element: deploy source`); `w1/166` does not cover it.
+
+**bex.** The header's Image fact makes the whole reference that link, for the same registries and to the same pages, in a new tab with `rel="noopener noreferrer"`, behind the registry's mark: GitHub's for its registry, and lucide's `Container` for the others, since the dashboard carries no Docker, Google, AWS, Microsoft or Quay mark and Render's drawings are not copied. Any other host stays plain text, as before.
+
+- **Built from the parsed reference** (`imageRegistryLink`, `dashboard/src/features/deploys/lib/image-registry-link.ts`). The reference is split by Docker's grammar, the one the image fields check (`parseDockerImageRef`), and each part goes into a fixed `https://` address on the registry's own site. A string the grammar refuses (`javascript:…`, a URL, `..`, a query, a quote, a space) parses to nothing and stays text, so no image string can lead to a scheme or a site of its own. The digest is the deploy's `imageSha` when it is one, the reference's own otherwise.
+- **Known differences.** Render's title is the tag alone; bex keeps its title (the commit's subject, or the deploy's id) and links the full reference in the Image fact. A Docker Hub reference with a digest and no tag links the repository's tags, where Render's link would put the digest in the tag's place. A reference that pins a digest uses it before the deploy has gone live, where Render waits for the deploy's own. Render's analytics event is not sent.
+- **Measured (2026-12-04)** on the offline stub, in all eight languages at 1440 and 390 px, on a direct load, a hover then click from the Deploys list and a read held 1.5 s. The mark sits in the reference's first line without growing it: a one-line `nginx:1.27` fact is 20 px tall, as plain text was. The loading frame matches the ready header for a one-line reference, except in Spanish and Portuguese at 390 px, where another fact's value wraps and the header is 20 px taller. For a 130-character GHCR reference with a digest, which wraps to two lines at 1440 px and four at 390 px over its digest row, the ready header is 104 px (1440) and 152 px (390, 172 in Spanish and Portuguese) taller than its loading frame. Each difference is the same without the change, measured on the same pages in English, Chinese, Spanish and Portuguese. Once mounted nothing moves but the Scaling fact arriving late on a direct load (w1/m661, before the change too), and nothing scrolls sideways at 390 px.
+
 ## Recorded drift
 
 The lifecycle/timestamp gap recorded by `w5/m29` is closed by `w2/m38`. The commit-author timestamp drift is closed by `w2/m42`: bex captures the resolved Git author timestamp once at deploy-open and exposes it on REST, GraphQL, MCP, and the dashboard, while still omitting it when resolution is unavailable. Remaining drift is explicit:

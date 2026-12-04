@@ -1,5 +1,6 @@
 import {
   CalendarDays,
+  Container,
   GitCommitHorizontal,
   Layers,
   Package,
@@ -11,6 +12,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { Fragment, useId, type ReactNode } from "react";
 import { CopyButton } from "@/common/components/copy-button";
+import { GithubIcon } from "@/common/components/github-icon";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useLocalDateTime } from "@/common/hooks/use-local-date";
@@ -26,6 +28,10 @@ import {
   deploySubject,
   deployTitle,
 } from "@/features/deploys/lib/deploy-presentation";
+import {
+  imageRegistryLink,
+  type ImageRegistry,
+} from "@/features/deploys/lib/image-registry-link";
 import { repoCommitUrl } from "@/features/services/lib/repo";
 import { CommitSha } from "./commit-sha";
 import { DeployHeaderSkeleton } from "./deploy-page-skeletons";
@@ -283,7 +289,7 @@ export function DeployHeader({
             className={DEPLOY_FACT_FULL_CLASS}
           >
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 font-mono">
-              <ImageReference image={deploy.image} />
+              <ImageReference image={deploy.image} imageSha={deploy.imageSha} />
               {deploy.imageSha ? (
                 <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
                   <span title={deploy.imageSha}>
@@ -368,22 +374,59 @@ function ScalingValue({
  * An image reference, whole: where the line is too narrow it breaks after a
  * slash ("registry.example.com/" over "eden-cms-v2:a1b2c3d"), never inside a
  * name, and is never cut — the registry, name and tag each tell two images
- * apart.
+ * apart. On a registry Render links (w1/166) it is a link to the image's
+ * page there, in a new tab, behind the registry's mark.
  */
-function ImageReference({ image }: { image: string }) {
+function ImageReference({
+  image,
+  imageSha,
+}: {
+  image: string;
+  imageSha: string;
+}) {
+  const link = imageRegistryLink(image, imageSha);
+  const parts = image.split("/").map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 ? (
+        <>
+          /<wbr />
+        </>
+      ) : null}
+      {part}
+    </Fragment>
+  ));
   return (
     <span className="min-w-0 [overflow-wrap:anywhere]">
-      {image.split("/").map((part, i) => (
-        <Fragment key={i}>
-          {i > 0 ? (
-            <>
-              /<wbr />
-            </>
-          ) : null}
-          {part}
-        </Fragment>
-      ))}
+      {link ? (
+        <a
+          href={link.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-registry={link.registry}
+          className="underline decoration-muted-foreground/60 underline-offset-2 hover:decoration-foreground"
+        >
+          <RegistryMark registry={link.registry} />
+          {parts}
+        </a>
+      ) : (
+        parts
+      )}
     </span>
+  );
+}
+
+/**
+ * The registry's mark, inline at the reference's start: GitHub's for its
+ * registry, and lucide's container for the others, whose marks the
+ * dashboard does not carry.
+ */
+function RegistryMark({ registry }: { registry: ImageRegistry }) {
+  const Mark = registry === "GITHUB" ? GithubIcon : Container;
+  return (
+    <Mark
+      aria-hidden
+      className="mr-1.5 inline-block size-3.5 align-[-2px] text-muted-foreground"
+    />
   );
 }
 

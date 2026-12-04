@@ -223,6 +223,60 @@ describe("DeployHeader", () => {
     // Whole, with a break opportunity after each slash rather than a cut.
     const image = screen.getByText("registry.example.com/web:abc123");
     expect(image.querySelectorAll("wbr")).toHaveLength(1);
+    // A host Render links nowhere stays plain text (w1/166).
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  // Render's deploy header links the image to its registry (w1/166).
+  it.each([
+    ["ghcr.io/acme/web:v1", "", "GITHUB", "https://ghcr.io/acme/web"],
+    [
+      "nginx:1.27",
+      "",
+      "DOCKER",
+      "https://hub.docker.com/layers/library/nginx/1.27",
+    ],
+    [
+      "us-docker.pkg.dev/acme-prod/images/web:1",
+      `sha256:${"0".repeat(64)}`,
+      "GOOGLE_ARTIFACT",
+      `https://console.cloud.google.com/artifacts/docker/acme-prod/us/images/web/sha256:${"0".repeat(64)}?project=acme-prod`,
+    ],
+  ])(
+    "links %s to its registry in a new tab, behind the registry's mark",
+    (image, imageSha, registry, url) => {
+      render(<DeployHeader deploy={deploy({ image, imageSha })} />);
+      const link = screen.getByRole("link", { name: image });
+      expect(link).toHaveAttribute("href", url);
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      expect(link).toHaveAttribute("data-registry", registry);
+      const mark = link.querySelector("svg");
+      expect(mark).toHaveAttribute("aria-hidden", "true");
+      expect(mark).toHaveClass(
+        registry === "GITHUB" ? "lucide-github" : "lucide-container",
+      );
+      // Still whole, breaking after each slash.
+      expect(link.querySelectorAll("wbr")).toHaveLength(
+        image.split("/").length - 1,
+      );
+    },
+  );
+
+  it("links a digest reference to its repository", () => {
+    const image = `ghcr.io/acme/team/web@sha256:${"0".repeat(64)}`;
+    render(<DeployHeader deploy={deploy({ image })} />);
+    expect(screen.getByRole("link", { name: image })).toHaveAttribute(
+      "href",
+      "https://ghcr.io/acme/team/web",
+    );
+  });
+
+  it("keeps an image string that is no reference as plain text", () => {
+    const image = "javascript:alert(1)//ghcr.io/acme/web";
+    render(<DeployHeader deploy={deploy({ image })} />);
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.getByText(image)).toBeInTheDocument();
   });
 
   it("shows duration through the shared formatter", () => {
