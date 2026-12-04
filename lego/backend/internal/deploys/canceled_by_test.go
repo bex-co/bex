@@ -35,6 +35,12 @@ import (
 
 var alice = core.Identity{Subject: "kratos-alice", Method: "session", Human: true}
 
+// personalToken is a person asking with a personal API token: a human OAuth
+// token, whose subject is the person (core.Identity: sub distinct from the
+// client) rather than a key client. Render's kind=api names them with "via
+// API", so the cancel records the key flag beside the person.
+var personalToken = core.Identity{Subject: "kratos-alice", Method: core.MethodOAuth2, ClientID: "cli", Human: true, CanonicalScopes: core.ScopeWrite}
+
 // Cancel records who asked on each of its three closing writes: a deferred
 // deploy, one waiting on its build, and one with a release.
 func TestCancelRecordsWhoAskedOnEveryPath(t *testing.T) {
@@ -43,9 +49,10 @@ func TestCancelRecordsWhoAskedOnEveryPath(t *testing.T) {
 		row    store.Deploy
 		want   store.DeployCanceler
 	}{
-		"a release, by a person":   {alice, store.Deploy{Status: store.DeployBuildInProgress, Generation: 1}, store.DeployCanceler{Subject: "kratos-alice"}},
-		"a release, by an API key": {apiKey, store.Deploy{Status: store.DeployBuildInProgress, Generation: 1}, store.DeployCanceler{Subject: "key-client", APIKey: true}},
-		"a deferred deploy":        {alice, store.Deploy{Status: store.DeployQueued, Deferred: true}, store.DeployCanceler{Subject: "kratos-alice"}},
+		"a release, by a person":                       {alice, store.Deploy{Status: store.DeployBuildInProgress, Generation: 1}, store.DeployCanceler{Subject: "kratos-alice"}},
+		"a release, by a person with a personal token": {personalToken, store.Deploy{Status: store.DeployBuildInProgress, Generation: 1}, store.DeployCanceler{Subject: "kratos-alice", APIKey: true}},
+		"a release, by an API key":                     {apiKey, store.Deploy{Status: store.DeployBuildInProgress, Generation: 1}, store.DeployCanceler{Subject: "key-client", APIKey: true}},
+		"a deferred deploy":                            {alice, store.Deploy{Status: store.DeployQueued, Deferred: true}, store.DeployCanceler{Subject: "kratos-alice"}},
 		"a deploy awaiting its build": {apiKey, store.Deploy{Status: store.DeployCreated, AwaitingBuild: true, BuildID: "bld-0000000000000000000a"},
 			store.DeployCanceler{Subject: "key-client", APIKey: true}},
 	} {

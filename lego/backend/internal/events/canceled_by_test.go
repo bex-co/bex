@@ -42,6 +42,7 @@ func cancelFeedFixture() (*Service, *directory) {
 	}
 	st := &fakeStore{rows: []store.ServiceEventRow{
 		ended("dep-alice", "", store.DeployCanceler{Subject: "kratos-alice"}),
+		ended("dep-token", "", store.DeployCanceler{Subject: "kratos-alice", APIKey: true}),
 		ended("dep-key", "", store.DeployCanceler{Subject: "key-client", APIKey: true}),
 		ended("dep-gone", "", store.DeployCanceler{Subject: "kratos-gone"}),
 		ended("dep-superseded", "Superseded by dep-new", store.DeployCanceler{}),
@@ -88,6 +89,12 @@ func TestDeployEndedReasonNamesWhoCanceledOnGraphQL(t *testing.T) {
 	// A key's client is never served as a user; the flag still says a key asked.
 	if got["dep-key"]["canceledBy"] != nil || got["dep-key"]["canceledWithApiKey"] != true {
 		t.Errorf("a key's cancel = %v, want no person, with a key", got["dep-key"])
+	}
+	// A person's personal token names them, with the key flag: the dashboard's
+	// "via API" entry, which a machine key's cancel never earns.
+	token, _ := got["dep-token"]["canceledBy"].(map[string]any)
+	if token["id"] != "usr-00000000000000000001" || token["email"] != "alice@example.com" || got["dep-token"]["canceledWithApiKey"] != true {
+		t.Errorf("a personal token's cancel = %v, want Alice with a key", got["dep-token"])
 	}
 	if got["dep-gone"]["canceledBy"] != nil {
 		t.Errorf("a deleted account's cancel = %v, want no person", got["dep-gone"])

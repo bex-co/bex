@@ -1392,14 +1392,19 @@ func (s *Service) Cancel(ctx context.Context, service, deployID string) (DeployV
 	return view(a, d), nil
 }
 
-// cancelerFrom is the caller who asked for a cancel: its identity subject and
-// whether it is an API key, the zero canceler for a caller with no subject.
+// cancelerFrom is the caller who asked for a cancel: its identity subject
+// and whether it asked with an API key, the zero canceler for a caller with
+// no subject. The key flag is the OAuth token, not the machine class: a
+// person's personal token asks with a key too (MethodOAuth2 with a human
+// subject), so their cancel still reads "via API", while a dashboard session
+// does not. A machine key's client is never a person, so withPeople still
+// names nobody for it.
 func cancelerFrom(ctx context.Context) store.DeployCanceler {
 	id, _ := core.IdentityFrom(ctx)
 	if id.Subject == "" {
 		return store.DeployCanceler{}
 	}
-	return store.DeployCanceler{Subject: id.Subject, APIKey: id.IsAPIKey()}
+	return store.DeployCanceler{Subject: id.Subject, APIKey: id.Method == core.MethodOAuth2}
 }
 
 // cancelSurvivor is the older open deploy a cancel of d leaves running, or nil.
