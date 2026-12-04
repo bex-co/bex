@@ -1,6 +1,6 @@
 # w1 · m760 — Rename a sandbox group from its Settings page, as on Render
 
-**Worker:** worker1 **Goal:** a member who can change a sandbox group renames it from the group's Settings page, as Render's group Settings does with `updateSandboxGroupName`, through Render's GraphQL shape `updateSandboxGroup(id, patch: { name })`. A name another live group of the workspace has is refused the way create refuses it, and the dashboard shows Render's "Name already in use" under the field. **Status:** todo (t001–t004 and t006–t008 done; t005 local walk done, production pending)
+**Worker:** worker1 **Goal:** a member who can change a sandbox group renames it from the group's Settings page, as Render's group Settings does with `updateSandboxGroupName`, through Render's GraphQL shape `updateSandboxGroup(id, patch: { name })`. A name another live group of the workspace has is refused the way create refuses it, and the dashboard shows Render's "Name already in use" under the field. **Status:** blocked (pin must carry `b1dacaa9eb`; t001–t004 and t006–t008 done, t005's local walk done, its production walk and t009 open)
 
 ## Tasks (in order)
 
@@ -26,7 +26,7 @@ Total: **9 tasks, about 7h10m**.
 4. REST `PATCH /v1/sandbox-groups/{id}` and MCP `update_sandbox_group` answer exactly as before: Render's pinned public API takes `concurrencyLimit` alone on the group update, and Render's MCP server has no sandbox group tool.
 5. The group's Settings page shows the name as Render's edit-in-place row (label Name, Render's help "A unique name for your sandbox group."), saves a trimmed name, refuses an empty one with "Required" before sending, shows "Name already in use" under the field on `SANDBOX_GROUP_NAME_TAKEN`, and is disabled with its reason for a member who cannot change the group. After a save, every place the dashboard names the group (its sidebar, breadcrumb and page head, the Sandbox Groups list, and a project environment's resource list when the group is in one) shows the new name without a reload. All of it in en, de, es, ja, ko, pt, ru and zh.
 6. The Settings page's loading frame matches the ready page with the editable row at 1440 and 390 px in all eight locales, after a hover, with the group's read held and on a direct load; nothing moves after mounting, and the window cannot scroll sideways.
-7. The `updateSandboxGroupName` row of [dashboard-operations.md](../../../docs/render-artifacts/dashboard-operations.md) reads `matched`; [sandbox-groups.md § What bex does](../../../docs/render-artifacts/sandbox-groups.md#what-bex-does-w1m658) and [ADR018/render-operation-omissions.md](../../../docs/ADR018/render-operation-omissions.md) no longer say bex serves no rename.
+7. The `updateSandboxGroupName` row of [dashboard-operations.md](../../../../docs/render-artifacts/dashboard-operations.md) reads `matched`; [sandbox-groups.md § What bex does](../../../../docs/render-artifacts/sandbox-groups.md#what-bex-does-w1m658) and [ADR018/render-operation-omissions.md](../../../../docs/ADR018/render-operation-omissions.md) no longer say bex serves no rename.
 8. `cd lego/backend && go test ./...`, `make lint`, `yarn lint` and `yarn test` pass. Production serves the commits, and the QA user has renamed a disposable group in `bex-canary` from its Settings page, seen a taken name refused there, and deleted the group by its recorded id.
 
 ## What Render does
@@ -53,9 +53,9 @@ Verified 2026-12-03 on main `1a8a81a141`.
 
 ## Source + Goal linkage
 
-- **Source:** [w1/164](../done/164.md), found by w1/m658 t010 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: a store write with the unique-name refusal, Render's GraphQL patch argument with access tests across roles and keys, the Settings page's edit-in-place row and its frame in eight locales, docs and a production walk, more than one sitting.
-- **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first)), on Render's sandbox group pages ([ADR104](../../../docs/ADR104-sandbox-render-parity.md), w1/m658).
+- **Source:** [w1/164](../../done/164.md), found by w1/m658 t010 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: a store write with the unique-name refusal, Render's GraphQL patch argument with access tests across roles and keys, the Settings page's edit-in-place row and its frame in eight locales, docs and a production walk, more than one sitting.
+- **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)), on Render's sandbox group pages ([ADR104](../../../../docs/ADR104-sandbox-render-parity.md), w1/m658).
 - **Expected outcome:** someone who named a group badly fixes it from its Settings page, as on Render, instead of recreating the group and its images.
 - **Why now:** w1/m658 shipped the Settings page with the name read-only and corrected the ledger's `matched` to `gap` for this; every other operation on the page is served.
 - **Render parity task included:** the milestone changes GraphQL and the dashboard; t006 checks that REST and MCP stay Render's shape and the page against Render's bundle.
-- **Not duplicated (checked 2026-12-03 across every workstream, open, blocked and done):** no other item renames a sandbox group. [w31/164](../../w31/164.md) asks that a no-op limit update write nothing; this milestone's rename keeps to that for a no-op name and leaves the limit to it.
+- **Not duplicated (checked 2026-12-03 across every workstream, open, blocked and done):** no other item renames a sandbox group. [w31/164](../../../w31/164.md) asks that a no-op limit update write nothing; this milestone's rename keeps to that for a no-op name and leaves the limit to it.
