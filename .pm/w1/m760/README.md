@@ -1,19 +1,19 @@
 # w1 · m760 — Rename a sandbox group from its Settings page, as on Render
 
-**Worker:** worker1 **Goal:** a member who can change a sandbox group renames it from the group's Settings page, as Render's group Settings does with `updateSandboxGroupName`, through Render's GraphQL shape `updateSandboxGroup(id, patch: { name })`. A name another live group of the workspace has is refused the way create refuses it, and the dashboard shows Render's "Name already in use" under the field. **Status:** todo
+**Worker:** worker1 **Goal:** a member who can change a sandbox group renames it from the group's Settings page, as Render's group Settings does with `updateSandboxGroupName`, through Render's GraphQL shape `updateSandboxGroup(id, patch: { name })`. A name another live group of the workspace has is refused the way create refuses it, and the dashboard shows Render's "Name already in use" under the field. **Status:** todo (t001–t004 and t006–t008 done; t005 local walk done, production pending)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | bex-api: rename a group, refused on a taken name as create is | 1h | — |
-| [t002](t002.md) | GraphQL: Render's `updateSandboxGroup(id, patch: { name })` | 1h | t001 |
-| [t003](t003.md) | Dashboard: the Settings page edits the name in place, in Render's words | 1h30m | t002 |
-| [t004](t004.md) | Docs: the ledger row reads matched, and the docs say a group can be renamed | 30m | t002, t003 |
+| [t001](done/t001.md) | bex-api: rename a group, refused on a taken name as create is — **DONE** | 1h | — |
+| [t002](done/t002.md) | GraphQL: Render's `updateSandboxGroup(id, patch: { name })` — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | Dashboard: the Settings page edits the name in place, in Render's words — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | Docs: the ledger row reads matched, and the docs say a group can be renamed — **DONE** | 30m | t002, t003 |
 | [t005](t005.md) | Verify: locally, and on production in `bex-canary` | 1h30m | t003, t004 |
-| [t006](t006.md) | Render parity | 30m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, about 7h10m**.

@@ -495,6 +495,9 @@ func (f *fakeGroupStore) SandboxGroupWorkspace(_ context.Context, id string) (st
 func (f *fakeGroupStore) SetSandboxGroupLimit(context.Context, string, string, int) (store.SandboxGroup, error) {
 	return store.SandboxGroup{}, nil
 }
+func (f *fakeGroupStore) SetSandboxGroupName(context.Context, string, string, string) (store.SandboxGroup, error) {
+	return store.SandboxGroup{}, nil
+}
 func (f *fakeGroupStore) SetDefaultSandboxGroup(context.Context, string, string) (store.SandboxGroup, error) {
 	return store.SandboxGroup{}, nil
 }

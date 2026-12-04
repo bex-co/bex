@@ -2430,7 +2430,7 @@ type Mutation {
   updatePushNotificationSettings(settings: PushNotificationSettingsInput!): PushNotificationSettings
   updateRegistryCredential(authToken: String, expiresAt: String, id: String!, name: String, ownerId: String, username: String): RegistryCredential
   updateRouterKey(allowCredentials: Boolean!, allowHeaders: String!, allowMethods: String!, allowOrigin: String!, id: String!, name: String!, ownerId: String!): Boolean
-  updateSandboxGroup(concurrencyLimit: Int!, id: String!, ownerId: String): SandboxGroup
+  updateSandboxGroup(concurrencyLimit: Int, id: String!, ownerId: String, patch: SandboxGroupPatchInput): SandboxGroup
   updateSandboxGroupCredential(id: String!, input: UpdateSandboxGroupCredentialInput!, ownerId: String, sandboxGroupId: String!): SandboxGroupCredential
   updateSavedSearch(filters: JSONObject, id: String!, name: String, type: SavedSearchType): SavedSearch
   updateServicePlan(confirm: String, dryRun: Boolean, id: String!, plan: String!): Service
@@ -3239,6 +3239,10 @@ type SandboxGroupCredentialVersion {
   restoredFromVersionId: Int
   updatedAt: String
   updatedBy: String!
+}
+
+input SandboxGroupPatchInput {
+  name: String
 }
 
 type SandboxGroupRuns {

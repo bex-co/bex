@@ -951,6 +951,28 @@ const zh: Record<string, TranslationEntry> = {
     description: "Toast",
   },
   "sandboxGroupPages.save": { message: "保存", description: "Button" },
+  "sandboxGroupPages.nameHelp": {
+    message: "沙箱组的唯一名称。",
+    description:
+      "Help under the Name row on a sandbox group's Settings page (Render's words)",
+  },
+  "sandboxGroupPages.namePlaceholder": {
+    message: "example-agent-sandboxes",
+    description:
+      "Placeholder of the emptied Name field on a sandbox group's Settings page (Render's example)",
+  },
+  "sandboxGroupPages.nameEdit": {
+    message: "编辑名称",
+    description: "Accessible name of the Name row's edit (pencil) button",
+  },
+  "sandboxGroupPages.nameRequired": {
+    message: "必填",
+    description: "Error under the Name field when it is empty",
+  },
+  "sandboxGroupPages.nameSaved": {
+    message: "已保存名称",
+    description: "Toast after a sandbox group was renamed",
+  },
   "sandboxGroupPages.limitSaved": {
     message: "已保存并发上限",
     description: "Toast",

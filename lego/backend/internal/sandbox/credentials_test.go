@@ -249,6 +249,9 @@ func (m *memCredStore) SandboxGroupWorkspace(_ context.Context, id string) (stri
 func (m *memCredStore) SetSandboxGroupLimit(context.Context, string, string, int) (store.SandboxGroup, error) {
 	return store.SandboxGroup{}, errors.New("unused")
 }
+func (m *memCredStore) SetSandboxGroupName(context.Context, string, string, string) (store.SandboxGroup, error) {
+	return store.SandboxGroup{}, errors.New("unused")
+}
 func (m *memCredStore) SetDefaultSandboxGroup(context.Context, string, string) (store.SandboxGroup, error) {
 	return store.SandboxGroup{}, errors.New("unused")
 }

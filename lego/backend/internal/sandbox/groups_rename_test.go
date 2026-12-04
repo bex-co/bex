@@ -1,0 +1,236 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/graphql-go/graphql"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+)
+
+// renderRenameGroup is Render's dashboard operation, sent unchanged
+// (docs/render-artifacts/sandbox-groups.md, w1/m760).
+const renderRenameGroup = `mutation updateSandboxGroupName($id: String!, $name: String!) { updateSandboxGroup(id: $id, patch: { name: $name }) { id name } }`
+
+// gqlRefusal is the first error of a GraphQL answer, as a client reads it.
+type gqlRefusal struct {
+	Message    string
+	Extensions map[string]any
+}
+
+func (f *groupPagesFixture) refusal(t *testing.T, ctx context.Context, doc string, vars map[string]any) gqlRefusal {
+	t.Helper()
+	res := graphql.Do(graphql.Params{Schema: f.schema, RequestString: doc, VariableValues: vars, Context: ctx})
+	if len(res.Errors) == 0 {
+		t.Fatalf("%s %v answered %v, want a refusal", doc, vars, res.Data)
+	}
+	return gqlRefusal{Message: res.Errors[0].Message, Extensions: res.Errors[0].Extensions}
+}
+
+func (f *groupPagesFixture) storedName(t *testing.T, id string) string {
+	t.Helper()
+	g, err := f.st.SandboxGroup(context.Background(), f.ws, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g.Name
+}
+
+// w1/m760 t001/t002: Render's own operation renames a group and answers its
+// new name; a taken name is create's refusal word for word; the name follows
+// create's rule; the limit update is unchanged and an update of neither is
+// refused; nothing is written by a refused update.
+func TestGroupRenameIsRendersPatchWithCreatesRefusal(t *testing.T) {
+	f := newGroupPagesFixture(t)
+	ctx := dashboardCtx("id-a", "")
+	alpha, beta := f.createGroup(t, "alpha"), f.createGroup(t, "beta")
+
+	data, code := f.query(t, ctx, renderRenameGroup, map[string]any{"id": alpha.ID, "name": "gamma"})
+	if code != "" {
+		t.Fatalf("Render's rename = %s", code)
+	}
+	if got := data["updateSandboxGroup"]; !reflect.DeepEqual(got, map[string]any{"id": alpha.ID, "name": "gamma"}) {
+		t.Fatalf("Render's rename answered %v, want {id, name: gamma}", got)
+	}
+	if name := f.storedName(t, alpha.ID); name != "gamma" {
+		t.Fatalf("stored name = %q, want gamma", name)
+	}
+
+	// A taken name is the refusal create gives for the same name: code,
+	// message and field.
+	created := f.refusal(t, ctx, `mutation($n: String!) { createSandboxGroup(name: $n) { id } }`, map[string]any{"n": "beta"})
+	renamed := f.refusal(t, ctx, renderRenameGroup, map[string]any{"id": alpha.ID, "name": "beta"})
+	if created.Extensions["code"] != CodeSandboxGroupNameTaken || !reflect.DeepEqual(created, renamed) {
+		t.Fatalf("rename to a taken name = %+v, want create's %+v", renamed, created)
+	}
+	if name := f.storedName(t, alpha.ID); name != "gamma" {
+		t.Fatalf("the refused rename stored %q", name)
+	}
+
+	// The name follows create's rule, with create's refusal.
+	for label, name := range map[string]string{"empty": "", "padded": " gamma2", "long": strings.Repeat("a", 101), "control": "a\tb"} {
+		create := f.refusal(t, ctx, `mutation($n: String!) { createSandboxGroup(name: $n) { id } }`, map[string]any{"n": name})
+		rename := f.refusal(t, ctx, renderRenameGroup, map[string]any{"id": alpha.ID, "name": name})
+		if rename.Extensions["code"] != CodeSandboxGroupNameInvalid || !reflect.DeepEqual(create, rename) {
+			t.Errorf("%s name: rename = %+v, want create's %+v", label, rename, create)
+		}
+	}
+
+	// The limit update is unchanged and leaves the name alone.
+	data, code = f.query(t, ctx, `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 3) { name concurrencyLimit } }`, map[string]any{"id": beta.ID})
+	if code != "" || !reflect.DeepEqual(data["updateSandboxGroup"], map[string]any{"name": "beta", "concurrencyLimit": 3}) {
+		t.Fatalf("limit update = %v %s, want beta at 3", data, code)
+	}
+	// Both in one call; a refused part writes neither.
+	data, code = f.query(t, ctx, `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 4, patch: { name: "delta" }) { name concurrencyLimit } }`, map[string]any{"id": beta.ID})
+	if code != "" || !reflect.DeepEqual(data["updateSandboxGroup"], map[string]any{"name": "delta", "concurrencyLimit": 4}) {
+		t.Fatalf("rename with a limit = %v %s, want delta at 4", data, code)
+	}
+	if _, code := f.query(t, ctx, `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 0, patch: { name: "epsilon" }) { id } }`, map[string]any{"id": beta.ID}); code != CodeSandboxGroupLimitInvalid {
+		t.Fatalf("rename with a limit of 0 = %s, want %s", code, CodeSandboxGroupLimitInvalid)
+	}
+	if _, code := f.query(t, ctx, `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 9, patch: { name: "gamma" }) { id } }`, map[string]any{"id": beta.ID}); code != CodeSandboxGroupNameTaken {
+		t.Fatalf("rename to a taken name with a limit = %s, want %s", code, CodeSandboxGroupNameTaken)
+	}
+	if g, _ := f.st.SandboxGroup(context.Background(), f.ws, beta.ID); g.Name != "delta" || g.ConcurrencyLimit != 4 {
+		t.Fatalf("refused updates left %q at %d, want delta at 4", g.Name, g.ConcurrencyLimit)
+	}
+
+	// An update that names neither is refused, whatever the patch spells.
+	for _, doc := range []string{
+		`mutation($id: String!) { updateSandboxGroup(id: $id) { id } }`,
+		`mutation($id: String!) { updateSandboxGroup(id: $id, patch: {}) { id } }`,
+	} {
+		if _, code := f.query(t, ctx, doc, map[string]any{"id": beta.ID}); code != CodeSandboxGroupUpdateEmpty {
+			t.Errorf("%s = %s, want %s", doc, code, CodeSandboxGroupUpdateEmpty)
+		}
+	}
+}
+
+// workspaceRoles is costRoleChecker over several workspaces: each
+// workspace's members and their roles.
+type workspaceRoles map[string]map[string]string
+
+func (w workspaceRoles) Check(ctx context.Context, subject, relation, object string) (bool, error) {
+	for workspace, roles := range w {
+		if object == core.WorkspaceObject(workspace) {
+			return costRoleChecker{workspace: workspace, roles: roles}.Check(ctx, subject, relation, object)
+		}
+	}
+	return false, nil
+}
+
+// w1/m760 DoD 3: a rename needs what the limit update needs. A Viewer is
+// refused as the limit update refuses them; a member of another workspace, and
+// any caller naming a group that is not there, get the very answer an unknown
+// id gets, so a refusal says nothing about another workspace's groups.
+func TestGroupRenameNeedsTheGroupUpdatesAccess(t *testing.T) {
+	f := newGroupPagesFixture(t)
+	f.svc.Base.Workspace = fakeWorkspace{"id-a": f.ws, "viewer-1": f.ws, "dev-1": f.ws, "id-b": f.other}
+	f.svc.Base.Authz = workspaceRoles{
+		f.ws:    {"id-a": "admin", "viewer-1": "viewer", "dev-1": "developer"},
+		f.other: {"id-b": "admin"},
+	}
+	g := f.createGroup(t, "alpha")
+	limitUpdate := `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 2) { id } }`
+	rename := func(subject, id string) gqlRefusal {
+		return f.refusal(t, dashboardCtx(subject, ""), renderRenameGroup, map[string]any{"id": id, "name": "taken-over"})
+	}
+
+	viewer := rename("viewer-1", g.ID)
+	if limit := f.refusal(t, dashboardCtx("viewer-1", ""), limitUpdate, map[string]any{"id": g.ID}); !reflect.DeepEqual(viewer, limit) || viewer.Extensions["code"] != "FORBIDDEN" {
+		t.Errorf("a Viewer's rename = %+v, want the limit update's %+v", viewer, limit)
+	}
+
+	// To every caller, a group it cannot see (another workspace's) answers
+	// exactly what an id naming no group answers: an admin and a Viewer of
+	// this workspace about the other's group, its member about this one's.
+	theirs, err := f.st.CreateSandboxGroup(context.Background(), f.other, "theirs", store.SandboxGroupRegion, "", 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := ids.New(ids.SandboxGroup)
+	for subject, hidden := range map[string]string{"id-a": theirs.ID, "viewer-1": theirs.ID, "id-b": g.ID} {
+		missing, foreign := rename(subject, unknown), rename(subject, hidden)
+		// The same answer once each names its own id.
+		if foreign.Extensions["id"] == hidden {
+			foreign.Extensions["id"] = unknown
+		}
+		if !reflect.DeepEqual(foreign, missing) {
+			t.Errorf("%s renaming a group it cannot see = %+v, want an unknown id's %+v", subject, foreign, missing)
+		}
+		if limit := f.refusal(t, dashboardCtx(subject, ""), limitUpdate, map[string]any{"id": hidden}); limit.Extensions["code"] != foreign.Extensions["code"] {
+			t.Errorf("%s: the limit update of a group it cannot see = %+v, the rename %+v", subject, limit, foreign)
+		}
+	}
+	if missing := rename("id-b", unknown); missing.Extensions["code"] != CodeSandboxGroupNotFound {
+		t.Errorf("a member renaming an unknown id = %+v, want %s", missing, CodeSandboxGroupNotFound)
+	}
+	if got, _ := f.st.SandboxGroup(context.Background(), f.other, theirs.ID); got.Name != "theirs" {
+		t.Fatalf("a refused rename stored %q in the other workspace", got.Name)
+	}
+	if name := f.storedName(t, g.ID); name != "alpha" {
+		t.Fatalf("a refused rename stored %q", name)
+	}
+
+	// A Developer can create in the workspace, so it can rename.
+	if _, code := f.query(t, dashboardCtx("dev-1", ""), renderRenameGroup, map[string]any{"id": g.ID, "name": "renamed"}); code != "" {
+		t.Fatalf("a Developer's rename = %s", code)
+	}
+	if name := f.storedName(t, g.ID); name != "renamed" {
+		t.Fatalf("stored name = %q, want renamed", name)
+	}
+}
+
+// w1/m760 DoD 4: REST and MCP keep Render's public update, the limit alone.
+// A REST body with a name and no limit answers what it answered before the
+// rename existed, and changes nothing.
+func TestGroupRenameStaysOffRESTAndMCP(t *testing.T) {
+	f := newGroupFixture(t)
+	g := f.createGroup(t, "alpha")
+	// Render's request body has no name: the strict decoding refuses the
+	// unknown field before the update runs, as it did before the rename.
+	code, body := f.do(t, http.MethodPatch, "/v1/sandbox-groups/"+g.ID, `{"name":"renamed"}`)
+	var refusal struct{ ID, Message string }
+	_ = json.Unmarshal([]byte(body), &refusal)
+	if code != http.StatusBadRequest || refusal.ID != "bad_request" || refusal.Message != `request body contains unknown field "name"` {
+		t.Fatalf("REST PATCH with a name = %d %s, want 400 naming the unknown field", code, body)
+	}
+	if name, _ := f.st.SandboxGroup(context.Background(), f.ws, g.ID); name.Name != "alpha" {
+		t.Fatalf("REST PATCH with a name stored %q", name.Name)
+	}
+	// MCP's update_sandbox_group sets the limit and nothing else: a name
+	// beside it is not applied.
+	d := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+	if out := d.call("update_sandbox_group", map[string]any{"id": g.ID, "concurrencyLimit": 2, "name": "renamed"}); out.Code == "" {
+		if got := out.Fields["result"].(map[string]any)["name"]; got != "alpha" {
+			t.Fatalf("MCP update with a name answered name %v, want alpha", got)
+		}
+	}
+	if name, _ := f.st.SandboxGroup(context.Background(), f.ws, g.ID); name.Name != "alpha" {
+		t.Fatalf("MCP update with a name stored %q", name.Name)
+	}
+}

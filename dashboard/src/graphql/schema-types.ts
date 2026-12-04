@@ -4712,9 +4712,10 @@ export type MutationUpdateRouterKeyArgs = {
 
 
 export type MutationUpdateSandboxGroupArgs = {
-  concurrencyLimit: Scalars['Int']['input'];
+  concurrencyLimit?: InputMaybe<Scalars['Int']['input']>;
   id: Scalars['String']['input'];
   ownerId?: InputMaybe<Scalars['String']['input']>;
+  patch?: InputMaybe<SandboxGroupPatchInput>;
 };
 
 
@@ -6821,6 +6822,10 @@ export type SandboxGroupCredentialVersion = {
   restoredFromVersionId: Maybe<Scalars['Int']['output']>;
   updatedAt: Maybe<Scalars['String']['output']>;
   updatedBy: Scalars['String']['output'];
+};
+
+export type SandboxGroupPatchInput = {
+  name?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type SandboxGroupRuns = {

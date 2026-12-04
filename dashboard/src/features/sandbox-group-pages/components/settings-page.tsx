@@ -22,13 +22,17 @@ import {
 } from "@/graphql/definitions";
 import { SandboxGroupCredentialsPanel } from "@/features/sandbox-groups/components/sandbox-group-credentials-panel";
 import { useSandboxGroupDetail } from "@/features/sandbox-group-pages/lib/group-detail";
+import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
+import { SandboxGroupNameRow } from "./group-name-row";
 import { DetailRow } from "./parts";
 
 /**
  * A sandbox group's Settings page (w1/m658), as Render's holds the group's
- * settings and its delete: the group's region, concurrency limit and default
- * flag, its brokered credentials, and Delete sandbox group with Render's list
- * of what goes with it. bex serves no rename of a group (w1/m658 t001).
+ * settings and its delete: the group's name, edited in place as Render's is
+ * (w1/m760), its region, concurrency limit and default flag, its brokered
+ * credentials, and Delete sandbox group with Render's list of what goes with
+ * it. A member who cannot change the group sees the name row's reason and the
+ * other changes held.
  */
 export function SandboxGroupSettingsPage() {
   const { t } = useTranslations();
@@ -36,14 +40,21 @@ export function SandboxGroupSettingsPage() {
   const navigate = useNavigate();
   const [limit, setLimit] = useState(String(group.concurrencyLimit));
   const [confirming, setConfirming] = useState(false);
-  const [saveLimit, saving] = useMutation(UpdateSandboxGroupLimitDocument);
+  const { denied } = useCapabilityGate("canCreate");
+  // errorPolicy "all": a refusal resolves as { error } for its toast, where
+  // the default would reject the call.
+  const [saveLimit, saving] = useMutation(UpdateSandboxGroupLimitDocument, {
+    errorPolicy: "all",
+  });
   const [makeDefault, defaulting] = useMutation(
     SetDefaultSandboxGroupDocument,
     {
+      errorPolicy: "all",
       refetchQueries: [SandboxGroupsDocument],
     },
   );
   const [deleteGroup, deleting] = useMutation(DeleteSandboxGroupDocument, {
+    errorPolicy: "all",
     refetchQueries: [SandboxGroupsDocument],
   });
   const parsed = Number(limit);
@@ -106,10 +117,14 @@ export function SandboxGroupSettingsPage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="px-4">
+          <div className="border-b pb-3">
+            <SandboxGroupNameRow
+              id={group.id}
+              ownerId={group.ownerId}
+              name={group.name}
+            />
+          </div>
           <dl className="divide-y">
-            <DetailRow label={t("sandboxGroups.fieldName")}>
-              {group.name}
-            </DetailRow>
             <DetailRow label={t("sandboxGroups.fieldRegion")}>
               {regionLabel(group.region, t)}
             </DetailRow>
@@ -122,7 +137,7 @@ export function SandboxGroupSettingsPage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={defaulting.loading}
+                    disabled={denied || defaulting.loading}
                     onClick={() => void onMakeDefault()}
                   >
                     {t("sandboxGroupPages.makeDefault")}
@@ -135,7 +150,7 @@ export function SandboxGroupSettingsPage() {
             className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end"
             onSubmit={(e) => {
               e.preventDefault();
-              if (limitValid) void onSaveLimit();
+              if (limitValid && !denied) void onSaveLimit();
             }}
           >
             <label className="flex flex-1 flex-col gap-1 text-sm">
@@ -144,6 +159,7 @@ export function SandboxGroupSettingsPage() {
                 type="number"
                 min={1}
                 value={limit}
+                disabled={denied}
                 onChange={(e) => setLimit(e.target.value)}
                 className="h-8 sm:max-w-40"
               />
@@ -152,6 +168,7 @@ export function SandboxGroupSettingsPage() {
               type="submit"
               size="sm"
               disabled={
+                denied ||
                 !limitValid ||
                 saving.loading ||
                 parsed === group.concurrencyLimit

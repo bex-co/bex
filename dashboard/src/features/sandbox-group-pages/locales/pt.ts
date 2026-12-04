@@ -1053,6 +1053,28 @@ const pt: Record<string, TranslationEntry> = {
     description: "Toast",
   },
   "sandboxGroupPages.save": { message: "Salvar", description: "Button" },
+  "sandboxGroupPages.nameHelp": {
+    message: "Um nome exclusivo para o seu grupo de sandbox.",
+    description:
+      "Help under the Name row on a sandbox group's Settings page (Render's words)",
+  },
+  "sandboxGroupPages.namePlaceholder": {
+    message: "example-agent-sandboxes",
+    description:
+      "Placeholder of the emptied Name field on a sandbox group's Settings page (Render's example)",
+  },
+  "sandboxGroupPages.nameEdit": {
+    message: "Editar nome",
+    description: "Accessible name of the Name row's edit (pencil) button",
+  },
+  "sandboxGroupPages.nameRequired": {
+    message: "Obrigatório",
+    description: "Error under the Name field when it is empty",
+  },
+  "sandboxGroupPages.nameSaved": {
+    message: "Nome salvo",
+    description: "Toast after a sandbox group was renamed",
+  },
   "sandboxGroupPages.limitSaved": {
     message: "Limite de concorrência salvo",
     description: "Toast",

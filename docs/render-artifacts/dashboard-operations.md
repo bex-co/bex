@@ -602,7 +602,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `setDefaultSandboxGroup` | mutation | matched | ADR018 § Render operation omissions: Render sandbox groups and snapshots (✅); [ADR104](../ADR104-sandbox-render-parity.md) |
 | `SuspendSandbox` | mutation | matched | [sandbox-groups.md § Suspend from the dashboard](sandbox-groups.md#suspend-from-the-dashboard-bundle-read-2026-12-02-w3m749) (w3/m749: the selection bar, a row's menu and the drawer; the confirmation's second sentence says what bex keeps, ADR018 § Render operation omissions: Suspend from the dashboard) |
 | `terminateSandbox` | mutation | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) |
-| `updateSandboxGroupName` | mutation | gap | `w1/m760` (bex-api's group update takes the concurrency limit alone, so the group's Settings show the name read-only) |
+| `updateSandboxGroupName` | mutation | matched | ADR018 § Render operation omissions: Render sandbox groups and snapshots (✅); [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m760: GraphQL `updateSandboxGroup(id, patch: { name })`, the Settings page's Name row, a taken name refused with create's `SANDBOX_GROUP_NAME_TAKEN`) |
 
 ### Workflows
 

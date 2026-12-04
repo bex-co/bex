@@ -20,6 +20,7 @@ import {
 } from "@/common/components/ui/table";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SandboxGroupCredentialsPanelSkeleton } from "@/features/sandbox-groups/components/sandbox-group-skeletons";
+import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row";
 import { DetailRowsFrame } from "./drawer-frames";
 
 /**
@@ -281,9 +282,16 @@ export function SandboxGroupSettingsSkeleton() {
           </CardTitle>
         </CardHeader>
         <CardContent className="px-4">
+          {/* The name's edit-in-place row (w1/m760): its real label and
+              help, so they wrap as the ready row's do. */}
+          <div className="border-b pb-3">
+            <EditableFieldRowPreview
+              label={t("sandboxGroups.fieldName")}
+              hint={t("sandboxGroupPages.nameHelp")}
+            />
+          </div>
           <DetailRowsFrame
             rows={[
-              { label: "sandboxGroups.fieldName" },
               { label: "sandboxGroups.fieldRegion" },
               // Its value carries Make default, a 32 px button.
               { label: "sandboxGroups.fieldDefault", tall: true },

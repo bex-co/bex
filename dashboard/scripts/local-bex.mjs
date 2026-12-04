@@ -192,6 +192,12 @@ function normalizeBillingInfo(variables) {
   }
   return { companyName, address, taxId };
 }
+// LOCAL_BEX_ROLE=viewer answers ViewerCapabilities as a workspace Viewer and
+// refuses the writes that check it (w1/m760); anything else is an admin.
+const LOCAL_ROLE =
+  (process.env.LOCAL_BEX_ROLE ?? "").toLowerCase() === "viewer"
+    ? "VIEWER"
+    : "ADMIN";
 // LOCAL_BEX_HOLD_OPS=WorkspaceBillingEmail,… holds those GraphQL operations'
 // answers for LOCAL_BEX_HOLD_MS (default 60 s), so a card's pending state can
 // be captured beside its ready one.
@@ -1561,7 +1567,8 @@ const ENV_GROUPS = [
 ];
 
 // The workspace's sandbox groups (w22/m311): the default one, in no
-// environment, so the project page's Move Services modal has one to move.
+// environment, so the project page's Move Services modal has one to move, and
+// a second, so a rename to a taken name has one to collide with (w1/m760).
 const SANDBOX_GROUPS = [
   {
     __typename: "SandboxGroup",
@@ -1574,6 +1581,18 @@ const SANDBOX_GROUPS = [
     ownerId: WORKSPACE_DEFAULT,
     createdAt: "2026-06-25T10:15:00Z",
     updatedAt: "2026-06-25T10:15:00Z",
+  },
+  {
+    __typename: "SandboxGroup",
+    id: "sbg-localnightly",
+    name: "nightly",
+    region: "oregon",
+    isDefault: false,
+    environmentId: null,
+    concurrencyLimit: 20,
+    ownerId: WORKSPACE_DEFAULT,
+    createdAt: "2026-06-26T10:15:00Z",
+    updatedAt: "2026-06-26T10:15:00Z",
   },
 ];
 
@@ -1679,9 +1698,19 @@ function sandboxExecutionEvents(sandboxId) {
     ...over,
   });
   return [
-    event(1, { outcome: "IN_PROGRESS", exitCode: null, completedAt: null, fullCommand: "npm run dev" }),
+    event(1, {
+      outcome: "IN_PROGRESS",
+      exitCode: null,
+      completedAt: null,
+      fullCommand: "npm run dev",
+    }),
     event(2, {}),
-    event(3, { executionType: "files", operation: "upload", fullCommand: "/home/render/app.tar", summary: "Uploaded a file" }),
+    event(3, {
+      executionType: "files",
+      operation: "upload",
+      fullCommand: "/home/render/app.tar",
+      summary: "Uploaded a file",
+    }),
   ];
 }
 
@@ -2206,25 +2235,32 @@ function generatedBlueprint({
 
 function resolveGraphQL({ operationName, variables = {} }) {
   switch (operationName) {
-    case "ViewerCapabilities":
-      // The stub's one user is an admin. Without an answer the dashboard fails
-      // closed and every role-gated control stays disabled.
+    case "ViewerCapabilities": {
+      // The stub's one user is an admin, or a Viewer with LOCAL_BEX_ROLE=viewer
+      // (can_view only). Without an answer the dashboard fails closed and every
+      // role-gated control stays disabled.
+      const allowed = (action) =>
+        LOCAL_ROLE !== "VIEWER" || action === "can_view";
       return {
         viewerCapabilities: {
           __typename: "ViewerCapabilities",
-          role: "ADMIN",
+          role: LOCAL_ROLE,
           ...Object.fromEntries(
-            VIEWER_CAPABILITIES.map(([field]) => [field, true]),
+            VIEWER_CAPABILITIES.map(([field, action]) => [
+              field,
+              allowed(action),
+            ]),
           ),
           fresh: true,
           grants: VIEWER_CAPABILITIES.map(([, action]) => ({
             __typename: "CapabilityGrant",
             action,
-            outcome: "allowed",
+            outcome: allowed(action) ? "allowed" : "denied",
             reason: null,
           })),
         },
       };
+    }
     case "Services":
       return { services: byOwner(SERVICES, variables.ownerId) };
     case "GitConnection":
@@ -2406,10 +2442,16 @@ function resolveGraphQL({ operationName, variables = {} }) {
       // one line every 3 s over the window, never another sandbox's.
       if (resource.startsWith("sbg-")) {
         const sandbox = (variables.sandbox ?? [])[0];
-        if (!SANDBOXES.some((s) => s.id === sandbox && s.sandboxGroupId === resource)) {
+        if (
+          !SANDBOXES.some(
+            (s) => s.id === sandbox && s.sandboxGroupId === resource,
+          )
+        ) {
           throw new Error("sandbox not found");
         }
-        let lines = sandboxLogLines(sandbox).filter((l) => inWindow(l.timestamp));
+        let lines = sandboxLogLines(sandbox).filter((l) =>
+          inWindow(l.timestamp),
+        );
         if (variables.text) {
           const q = String(variables.text).toLowerCase();
           lines = lines.filter((l) => l.message.toLowerCase().includes(q));
@@ -3624,6 +3666,50 @@ function resolveGraphQL({ operationName, variables = {} }) {
         sandbox.endedAt = new Date().toISOString();
       }
       return { terminateSandbox: true };
+    }
+    // Render's updateSandboxGroupName (w1/m760), with bex-api's refusals: a
+    // Viewer (LOCAL_BEX_ROLE=viewer) is forbidden, a name another group of the
+    // workspace has is create's 409, and the name rule is create's.
+    case "UpdateSandboxGroupName": {
+      const group = SANDBOX_GROUPS.find((g) => g.id === variables.id);
+      if (!group) {
+        throw codedError("sandbox group not found", {
+          code: "SANDBOX_GROUP_NOT_FOUND",
+          id: variables.id,
+        });
+      }
+      if (LOCAL_ROLE === "VIEWER") {
+        throw codedError("forbidden", { code: "FORBIDDEN" });
+      }
+      const name = variables.name;
+      if (
+        !name ||
+        name !== name.trim() ||
+        [...name].length > 100 ||
+        /[\p{Cc}\u2028\u2029]/u.test(name)
+      ) {
+        throw codedError(
+          "bad request: sandbox group name must be 1 to 100 characters, with no leading or trailing space and no control characters",
+          { code: "SANDBOX_GROUP_NAME_INVALID", field: "name", maxLength: 100 },
+        );
+      }
+      const taken = SANDBOX_GROUPS.some(
+        (g) =>
+          g.id !== group.id && g.ownerId === group.ownerId && g.name === name,
+      );
+      if (taken) {
+        throw codedError(
+          `conflict: a sandbox group named "${name}" already exists in this workspace`,
+          { code: "SANDBOX_GROUP_NAME_TAKEN", field: "name" },
+        );
+      }
+      if (group.name !== name) {
+        group.name = name;
+        group.updatedAt = new Date().toISOString();
+      }
+      return {
+        updateSandboxGroup: { __typename: "SandboxGroup", id: group.id, name },
+      };
     }
     case "SetSandboxGroupEnvironment": {
       const group = SANDBOX_GROUPS.find((g) => g.id === variables.id);

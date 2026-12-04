@@ -47,8 +47,8 @@ var (
 	// lock in time: another create or resume of the workspace held it, which only
 	// a hung OpenSandbox read makes long. The caller retries.
 	ErrSandboxAdmissionBusy = errors.New("sandbox admission busy")
-	// ErrSandboxGroupNameTaken is a create whose name another group of the
-	// workspace already has (Render answers 409).
+	// ErrSandboxGroupNameTaken is a create or a rename to a name another live
+	// group of the workspace already has (Render answers 409).
 	ErrSandboxGroupNameTaken = errors.New("sandbox group name already taken")
 	// ErrSandboxGroupLimit is a create past the workspace's group cap (Render's
 	// `sandbox_group_limit_reached`).
@@ -131,14 +131,21 @@ func insertSandboxGroup(ctx context.Context, tx pgx.Tx, workspaceID, name, regio
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING `+sandboxGroupColumns,
 		ids.New(ids.SandboxGroup), workspaceID, name, region, nullIfEmpty(environmentID), concurrencyLimit, isDefault))
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "sandbox_groups_live_name" {
-		return SandboxGroup{}, ErrSandboxGroupNameTaken
-	}
 	if err != nil {
-		return SandboxGroup{}, classify("sandbox group", err)
+		return SandboxGroup{}, classifySandboxGroupWrite(err)
 	}
 	return g, nil
+}
+
+// classifySandboxGroupWrite is the error of a write that sets a group's name:
+// the sandbox_groups_live_name index refusing a name another live group of
+// the workspace has is ErrSandboxGroupNameTaken, the rest as classify maps it.
+func classifySandboxGroupWrite(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "sandbox_groups_live_name" {
+		return ErrSandboxGroupNameTaken
+	}
+	return classify("sandbox group", err)
 }
 
 // EnsureDefaultSandboxGroup returns the workspace's default group, creating it
@@ -249,6 +256,32 @@ func (s *PGStore) SetSandboxGroupLimit(ctx context.Context, workspaceID, id stri
 		return SandboxGroup{}, classify("sandbox group", err)
 	}
 	return g, nil
+}
+
+// SetSandboxGroupName renames a live group of workspaceID and returns it
+// (w1/m760, Render's updateSandboxGroup patch). A name another live group of
+// the workspace has is ErrSandboxGroupNameTaken, decided by the
+// sandbox_groups_live_name index, so two renames racing to one name cannot
+// both win; a name a group being deleted had is free. The group's own name
+// writes nothing and returns the group as it is. A group that does not exist,
+// or is being deleted, is ErrNotFound.
+func (s *PGStore) SetSandboxGroupName(ctx context.Context, workspaceID, id, name string) (SandboxGroup, error) {
+	var out SandboxGroup
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		g, err := scanSandboxGroup(tx.QueryRow(ctx, `SELECT `+sandboxGroupColumns+` FROM sandbox_groups
+			WHERE workspace_id = $1 AND id = $2 AND deleting_at IS NULL FOR UPDATE`, workspaceID, id))
+		if err != nil || g.Name == name {
+			out = g
+			return err
+		}
+		out, err = scanSandboxGroup(tx.QueryRow(ctx, `UPDATE sandbox_groups SET name = $2, updated_at = now()
+			WHERE id = $1 RETURNING `+sandboxGroupColumns, id, name))
+		return err
+	})
+	if err != nil {
+		return SandboxGroup{}, classifySandboxGroupWrite(err)
+	}
+	return out, nil
 }
 
 // SetSandboxGroupEnvironment moves a group of workspaceID that is still in

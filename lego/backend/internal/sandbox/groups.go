@@ -79,6 +79,9 @@ const (
 	CodeSandboxGroupNameInvalid = "SANDBOX_GROUP_NAME_INVALID"
 	// CodeSandboxGroupLimitInvalid refuses a concurrencyLimit below 1 or absent.
 	CodeSandboxGroupLimitInvalid = "SANDBOX_GROUP_LIMIT_INVALID"
+	// CodeSandboxGroupUpdateEmpty refuses a GraphQL group update that names
+	// neither a new name nor a concurrencyLimit (w1/m760).
+	CodeSandboxGroupUpdateEmpty = "SANDBOX_GROUP_UPDATE_EMPTY"
 	// CodeSandboxGroupRegionInvalid refuses a region other than Render's one.
 	CodeSandboxGroupRegionInvalid = "SANDBOX_REGION_INVALID"
 	// CodeDefaultSandboxGroupNotDeletable is Render's 409
@@ -109,6 +112,7 @@ type GroupStore interface {
 	SandboxGroup(ctx context.Context, workspaceID, id string) (store.SandboxGroup, error)
 	SandboxGroupWorkspace(ctx context.Context, id string) (string, error)
 	SetSandboxGroupLimit(ctx context.Context, workspaceID, id string, limit int) (store.SandboxGroup, error)
+	SetSandboxGroupName(ctx context.Context, workspaceID, id, name string) (store.SandboxGroup, error)
 	SetDefaultSandboxGroup(ctx context.Context, workspaceID, id string) (store.SandboxGroup, error)
 	MarkSandboxGroupDeleting(ctx context.Context, workspaceID, id string) (store.SandboxGroup, error)
 	ClaimStaleSandboxGroupDeletes(ctx context.Context, olderThan time.Duration) ([]store.SandboxGroup, error)
@@ -300,14 +304,20 @@ func (s *Service) CreateGroup(ctx context.Context, req CreateGroupRequest) (Grou
 	g, err := s.Groups.CreateSandboxGroup(ctx, workspace, req.Name, s.region(), environment, s.newGroupLimit(), s.MaxGroups)
 	switch {
 	case errors.Is(err, store.ErrSandboxGroupNameTaken):
-		return Group{}, core.NewConflictError(CodeSandboxGroupNameTaken,
-			fmt.Sprintf("a sandbox group named %q already exists in this workspace", req.Name), map[string]any{"field": "name"})
+		return Group{}, groupNameTaken(req.Name)
 	case errors.Is(err, store.ErrSandboxGroupLimit):
 		return Group{}, s.groupLimitReached()
 	case err != nil:
 		return Group{}, store.MapError(err)
 	}
 	return s.groupView(g), nil
+}
+
+// groupNameTaken is the 409 of a create or a rename to a name another live
+// group of the workspace has.
+func groupNameTaken(name string) error {
+	return core.NewConflictError(CodeSandboxGroupNameTaken,
+		fmt.Sprintf("a sandbox group named %q already exists in this workspace", name), map[string]any{"field": "name"})
 }
 
 // placeGroup resolves the environment a group is created in to its durable id
@@ -378,20 +388,51 @@ func (s *Service) GetGroup(ctx context.Context, id string) (Group, error) {
 	return s.groupView(g), nil
 }
 
-// UpdateGroup sets a group's concurrency limit and returns the group with its
-// effective limit. A value above the ceiling is capped, not refused, and
-// lowering the limit stops no running sandbox: the group simply admits nothing
-// new until its active count falls below the limit.
-func (s *Service) UpdateGroup(ctx context.Context, id string, concurrencyLimit int) (Group, error) {
+// GroupUpdate is a change to a group: each field that is set changes, and
+// one left nil stays as it is.
+type GroupUpdate struct {
+	// Name is Render's dashboard rename (updateSandboxGroup's patch, w1/m760).
+	Name *string
+	// ConcurrencyLimit is the configured limit: a value above the ceiling is
+	// capped, not refused.
+	ConcurrencyLimit *int
+}
+
+// UpdateGroup renames a group, sets its concurrency limit, or both, and
+// returns the group with its effective limit. A name follows create's rule and
+// one another live group of the workspace has is create's own 409; lowering
+// the limit stops no running sandbox: the group simply admits nothing new
+// until its active count falls below the limit. Both are checked before
+// either is written, and an update that names neither is refused.
+func (s *Service) UpdateGroup(ctx context.Context, id string, update GroupUpdate) (Group, error) {
 	ctx, err := s.writableGroup(ctx, id)
 	if err != nil {
 		return Group{}, err
 	}
-	if concurrencyLimit < 1 {
+	if update.Name == nil && update.ConcurrencyLimit == nil {
+		return Group{}, core.NewBadRequestError(CodeSandboxGroupUpdateEmpty,
+			"give the group a new name, a concurrencyLimit, or both", nil)
+	}
+	if update.Name != nil {
+		if err := validateGroupName(*update.Name); err != nil {
+			return Group{}, err
+		}
+	}
+	if update.ConcurrencyLimit != nil && *update.ConcurrencyLimit < 1 {
 		return Group{}, core.NewBadRequestError(CodeSandboxGroupLimitInvalid,
 			"concurrencyLimit is required and must be at least 1", map[string]any{"field": "concurrencyLimit", "minimum": 1})
 	}
-	g, err := s.Groups.SetSandboxGroupLimit(ctx, s.WorkspaceOrDefault(ctx), id, s.clampLimit(concurrencyLimit))
+	workspace := s.WorkspaceOrDefault(ctx)
+	var g store.SandboxGroup
+	if update.Name != nil {
+		g, err = s.Groups.SetSandboxGroupName(ctx, workspace, id, *update.Name)
+		if errors.Is(err, store.ErrSandboxGroupNameTaken) {
+			return Group{}, groupNameTaken(*update.Name)
+		}
+	}
+	if err == nil && update.ConcurrencyLimit != nil {
+		g, err = s.Groups.SetSandboxGroupLimit(ctx, workspace, id, s.clampLimit(*update.ConcurrencyLimit))
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return Group{}, core.SandboxGroupNotFound(id)
 	}
@@ -719,11 +760,13 @@ func (s *Service) registerGroupREST(mux *http.ServeMux) {
 			core.WriteErrStatus(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		// Render's public update takes the limit alone, so REST sends it
+		// always: an absent one is refused as a limit below 1 is.
 		limit := 0
 		if body.ConcurrencyLimit != nil {
 			limit = *body.ConcurrencyLimit
 		}
-		g, err := s.UpdateGroup(r.Context(), r.PathValue("sandboxGroupId"), limit)
+		g, err := s.UpdateGroup(r.Context(), r.PathValue("sandboxGroupId"), GroupUpdate{ConcurrencyLimit: &limit})
 		if err != nil {
 			core.WriteErr(w, err)
 			return

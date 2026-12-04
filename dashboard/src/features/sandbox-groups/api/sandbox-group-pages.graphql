@@ -290,6 +290,19 @@ mutation UpdateSandboxGroupLimit(
   }
 }
 
+# Render's updateSandboxGroupName (w1/m760): the Settings page's rename, with
+# the workspace bex-api scopes every group verb by.
+mutation UpdateSandboxGroupName(
+  $id: String!
+  $name: String!
+  $ownerId: String
+) {
+  updateSandboxGroup(id: $id, ownerId: $ownerId, patch: { name: $name }) {
+    id
+    name
+  }
+}
+
 mutation DeleteSandboxGroup($id: String!, $ownerId: String) {
   deleteSandboxGroup(id: $id, ownerId: $ownerId)
 }

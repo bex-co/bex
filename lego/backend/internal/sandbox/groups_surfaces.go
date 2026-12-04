@@ -51,6 +51,15 @@ var sandboxGroupGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+// sandboxGroupPatchInput is Render's SandboxGroupPatchInput, the fields its
+// dashboard changes on a group: the name (w1/m760).
+var sandboxGroupPatchInput = graphql.NewInputObject(graphql.InputObjectConfig{
+	Name: "SandboxGroupPatchInput",
+	Fields: graphql.InputObjectConfigFieldMap{
+		"name": &graphql.InputObjectFieldConfig{Type: graphql.String},
+	},
+})
+
 func (s *Service) groupQueryFields() graphql.Fields {
 	return graphql.Fields{
 		"sandboxGroups": &graphql.Field{
@@ -131,15 +140,28 @@ func (s *Service) groupMutationFields() graphql.Fields {
 				return s.SetGroupEnvironment(gqlutil.OwnerScoped(p), p.Args["id"].(string), gqlutil.Str(p.Args, "environmentId"))
 			},
 		},
+		// Render's dashboard renames a group with
+		// `updateSandboxGroup(id, patch: { name })` (w1/m760); bex's limit
+		// update keeps its concurrencyLimit argument. Either, or both.
 		"updateSandboxGroup": &graphql.Field{
 			Type: sandboxGroupGQLType,
 			Args: graphql.FieldConfigArgument{
 				"id":               gqlutil.ReqArg(graphql.String),
-				"concurrencyLimit": gqlutil.ReqArg(graphql.Int),
+				"concurrencyLimit": gqlutil.Arg(graphql.Int),
+				"patch":            gqlutil.Arg(sandboxGroupPatchInput),
 				"ownerId":          gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.UpdateGroup(gqlutil.OwnerScoped(p), p.Args["id"].(string), p.Args["concurrencyLimit"].(int))
+				var update GroupUpdate
+				if limit, ok := p.Args["concurrencyLimit"].(int); ok {
+					update.ConcurrencyLimit = &limit
+				}
+				if patch, ok := p.Args["patch"].(map[string]any); ok {
+					if name, ok := patch["name"].(string); ok {
+						update.Name = &name
+					}
+				}
+				return s.UpdateGroup(gqlutil.OwnerScoped(p), p.Args["id"].(string), update)
 			},
 		},
 	}
@@ -204,7 +226,7 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 		})
 	addTool(s, server, &mcp.Tool{Name: "update_sandbox_group", Description: "Set a sandbox group's concurrencyLimit, the most active sandboxes it allows (at least 1; a higher value is capped to the platform's maximum and the response returns the effective limit). Lowering it stops no running sandbox; the group just admits no new one until its active count is below the limit. Suspended sandboxes do not count."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in updateGroupArgs) (*mcp.CallToolResult, Group, error) {
-			g, err := s.UpdateGroup(ctx, in.ID, in.ConcurrencyLimit)
+			g, err := s.UpdateGroup(ctx, in.ID, GroupUpdate{ConcurrencyLimit: &in.ConcurrencyLimit})
 			return nil, g, err
 		})
 }

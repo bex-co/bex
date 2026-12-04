@@ -329,6 +329,18 @@ func (s *conformSandboxStore) SetSandboxGroupLimit(_ context.Context, ws, id str
 	return g, nil
 }
 
+func (s *conformSandboxStore) SetSandboxGroupName(_ context.Context, ws, id, name string) (store.SandboxGroup, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, ok := s.groups[id]
+	if !ok || g.WorkspaceID != ws {
+		return store.SandboxGroup{}, store.ErrNotFound
+	}
+	g.Name = name
+	s.groups[id] = g
+	return g, nil
+}
+
 func (s *conformSandboxStore) SandboxGroupMembers(context.Context, string) (map[string]store.SandboxGroupMember, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

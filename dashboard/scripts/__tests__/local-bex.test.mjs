@@ -232,6 +232,28 @@ describe("local-bex.mjs sandbox group pages", () => {
     expect(statusOf(await page(), "sbx-localrefused00000003")).toBe("running");
   });
 
+  it("renames a group, refusing a taken name as bex-api does (w1/m760)", async () => {
+    const rename = (name) =>
+      graphql("UpdateSandboxGroupName", "", { id: "sbg-localnightly", name });
+    const taken = await rename("default");
+    expect(taken.errors[0].extensions).toEqual({
+      code: "SANDBOX_GROUP_NAME_TAKEN",
+      field: "name",
+    });
+    const invalid = await rename(" padded");
+    expect(invalid.errors[0].extensions.code).toBe(
+      "SANDBOX_GROUP_NAME_INVALID",
+    );
+    const renamed = await rename("nightly-evals");
+    expect(renamed.data.updateSandboxGroup).toEqual({
+      __typename: "SandboxGroup",
+      id: "sbg-localnightly",
+      name: "nightly-evals",
+    });
+    const read = await graphql("SandboxGroup", "", { id: "sbg-localnightly" });
+    expect(read.data.sandboxGroup.name).toBe("nightly-evals");
+  });
+
   it("answers a sandbox's cost on the drawer's read and none on the list (w1/m759)", async () => {
     const details = await graphql("SandboxDetails", "", {
       id: "sbx-localended0000000006",

@@ -126,6 +126,118 @@ func TestSandboxGroupsPG(t *testing.T) {
 	}
 }
 
+// w1/m760: a rename keeps a name unique among the workspace's live groups,
+// through the same index and refusal as a create, writes nothing when the name
+// is already the group's, and never reaches another workspace's group or one
+// being deleted.
+func TestSandboxGroupRenamePG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-group-rename").ID
+	other := lifecycleTenant(t, st, "sandbox-group-rename-other").ID
+	create := func(workspace, name string) SandboxGroup {
+		t.Helper()
+		g, err := st.CreateSandboxGroup(ctx, workspace, name, SandboxGroupRegion, "", 10, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	alpha, beta := create(ws, "alpha"), create(ws, "beta")
+	create(other, "delta")
+
+	renamed, err := st.SetSandboxGroupName(ctx, ws, alpha.ID, "gamma")
+	if err != nil || renamed.Name != "gamma" || renamed.ID != alpha.ID || !renamed.UpdatedAt.After(alpha.UpdatedAt) {
+		t.Fatalf("rename = %+v, %v, want gamma with a later updatedAt", renamed, err)
+	}
+	if renamed.ConcurrencyLimit != alpha.ConcurrencyLimit || renamed.IsDefault != alpha.IsDefault {
+		t.Fatalf("rename changed more than the name: %+v, was %+v", renamed, alpha)
+	}
+	// The group's own name is not taken, and writes nothing.
+	same, err := st.SetSandboxGroupName(ctx, ws, alpha.ID, "gamma")
+	if err != nil || same.Name != "gamma" || !same.UpdatedAt.Equal(renamed.UpdatedAt) {
+		t.Fatalf("rename to the current name = %+v, %v, want the group unchanged (updatedAt %v)", same, err, renamed.UpdatedAt)
+	}
+
+	// Another live group's name is create's refusal, and nothing changes.
+	if _, err := st.SetSandboxGroupName(ctx, ws, alpha.ID, "beta"); !errors.Is(err, ErrSandboxGroupNameTaken) {
+		t.Fatalf("rename to another group's name = %v, want ErrSandboxGroupNameTaken", err)
+	}
+	if got, _ := st.SandboxGroup(ctx, ws, alpha.ID); got.Name != "gamma" || !got.UpdatedAt.Equal(renamed.UpdatedAt) {
+		t.Fatalf("the refused rename left %+v", got)
+	}
+	// Names are compared exactly, as create compares them.
+	if g, err := st.SetSandboxGroupName(ctx, ws, alpha.ID, "Beta"); err != nil || g.Name != "Beta" {
+		t.Fatalf("rename to a name differing in case = %+v, %v, want it stored", g, err)
+	}
+	// A name another workspace uses is free here.
+	if g, err := st.SetSandboxGroupName(ctx, ws, alpha.ID, "delta"); err != nil || g.Name != "delta" {
+		t.Fatalf("rename to another workspace's name = %+v, %v", g, err)
+	}
+	// Another workspace's group is not found there, and stays as it was.
+	if _, err := st.SetSandboxGroupName(ctx, other, beta.ID, "hijacked"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign rename = %v, want ErrNotFound", err)
+	}
+	if got, _ := st.SandboxGroup(ctx, ws, beta.ID); got.Name != "beta" {
+		t.Fatalf("a foreign rename changed the group to %q", got.Name)
+	}
+	if _, err := st.SetSandboxGroupName(ctx, ws, ids.New(ids.SandboxGroup), "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("rename of an unknown id = %v, want ErrNotFound", err)
+	}
+
+	// A group being deleted cannot be renamed, and its name is free.
+	doomed := create(ws, "epsilon")
+	if _, err := st.MarkSandboxGroupDeleting(ctx, ws, doomed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetSandboxGroupName(ctx, ws, doomed.ID, "zeta"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("rename of a group being deleted = %v, want ErrNotFound", err)
+	}
+	if g, err := st.SetSandboxGroupName(ctx, ws, beta.ID, "epsilon"); err != nil || g.Name != "epsilon" {
+		t.Fatalf("rename to a deleting group's name = %+v, %v, want it free", g, err)
+	}
+
+	// Two renames racing to one free name: the index lets exactly one win,
+	// and the other is the same refusal.
+	left, right := create(ws, "left"), create(ws, "right")
+	for round := range 5 {
+		name := fmt.Sprintf("race-%d", round)
+		start := make(chan struct{})
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for i, g := range []SandboxGroup{left, right} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				_, errs[i] = st.SetSandboxGroupName(ctx, ws, g.ID, name)
+			}()
+		}
+		close(start)
+		wg.Wait()
+		won, refused := 0, 0
+		for _, err := range errs {
+			switch {
+			case err == nil:
+				won++
+			case errors.Is(err, ErrSandboxGroupNameTaken):
+				refused++
+			default:
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+		holders := 0
+		for _, g := range mustSandboxGroups(t, st, ws) {
+			if g.Name == name {
+				holders++
+			}
+		}
+		if won != 1 || refused != 1 || holders != 1 {
+			t.Fatalf("round %d: %d won, %d refused, %d groups named %s; want exactly one of each", round, won, refused, holders, name)
+		}
+	}
+}
+
 // A workspace has exactly one default however many first requests race to make it.
 func TestEnsureDefaultSandboxGroupIsExactlyOnePG(t *testing.T) {
 	ctx := context.Background()
