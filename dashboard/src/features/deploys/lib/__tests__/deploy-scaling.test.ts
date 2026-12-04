@@ -3,6 +3,7 @@ import {
   deployScaling,
   isInProgressDeployStatus,
   scalesOut,
+  scalingBarShows,
   scalingShows,
   type ScalingInstance,
 } from "../deploy-scaling";
@@ -174,5 +175,31 @@ describe("scalingShows", () => {
     expect(isInProgressDeployStatus("update_in_progress")).toBe(true);
     expect(isInProgressDeployStatus("created")).toBe(true);
     expect(isInProgressDeployStatus("live")).toBe(false);
+  });
+});
+
+// Render's most-recent-deploy bar (index's cUe, w1/168): its deploy is
+// QUEUED, CREATED, BUILDING, PREDEPLOY, IN_PROGRESS or FAILED, or the bar has
+// shown since the service's pages opened.
+describe("scalingBarShows", () => {
+  it.each([
+    ["queued", true],
+    ["created", true],
+    ["build_in_progress", true],
+    ["pre_deploy_in_progress", true],
+    ["update_in_progress", true],
+    ["build_failed", true],
+    ["pre_deploy_failed", true],
+    ["update_failed", true],
+    ["live", false],
+    ["canceled", false],
+    ["deactivated", false],
+  ])("on a %s deploy opened afresh: %s", (status, want) => {
+    expect(scalingBarShows(status, false)).toBe(want);
+  });
+
+  it("keeps showing once it has shown", () => {
+    expect(scalingBarShows("live", true)).toBe(true);
+    expect(scalingBarShows("canceled", true)).toBe(true);
   });
 });

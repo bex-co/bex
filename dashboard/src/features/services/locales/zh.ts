@@ -580,6 +580,16 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "最新部署",
     description: "Service-detail header label for the newest deploy status",
   },
+  "services.headerDeployInstances": {
+    message: "实例：",
+    description:
+      "Service-detail header (w1/168, Render's most-recent-deploy bar): label before how many of the service's instances run its latest deploy, shown as \"1 / 2\"",
+  },
+  "services.headerDeployInstance": {
+    message: "实例：",
+    description:
+      'Service-detail header (w1/168): the same label when the service needs one instance in all ("1 / 1")',
+  },
   "services.headerRuntime": {
     message: "运行时",
     description: "Service-detail header label for the selected runtime",

@@ -33,6 +33,17 @@ export function isCancelableDeployStatus(status: string): boolean {
   return CANCELABLE_STATUSES.has(status);
 }
 
+/** Render's one `FAILED`, which bex splits by the step that failed. */
+const FAILED_STATUSES = new Set([
+  "build_failed",
+  "pre_deploy_failed",
+  "update_failed",
+]);
+
+export function isFailedDeployStatus(status: string): boolean {
+  return FAILED_STATUSES.has(status);
+}
+
 /**
  * A UI rollback target is a PREVIOUS (`deactivated`) deploy — never the current
  * `live` one. "Rolling back" to the live deploy is a no-op that only restarts

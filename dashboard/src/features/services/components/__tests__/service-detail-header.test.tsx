@@ -190,6 +190,7 @@ function headerRouter(
   props: Partial<{
     pending: null | "restart";
     latestDeploy: LatestDeploySummary | null;
+    latestDeployScaling: ServiceDetailHeaderProps["latestDeployScaling"];
     onRun: ServiceDetailHeaderProps["onRun"];
   }> = {},
 ) {
@@ -201,6 +202,7 @@ function headerRouter(
       <ServiceDetailHeader
         service={service}
         latestDeploy={props.latestDeploy}
+        latestDeployScaling={props.latestDeployScaling}
         pending={props.pending ?? null}
         onRun={props.onRun}
       />
@@ -1906,6 +1908,115 @@ describe("ServiceDetailHeaderSkeleton source items", () => {
 // frame now lays each item out in the ready one's words (the labels always;
 // the id, repository, branch and URL from the cache) at the ready item's
 // type and flex sizing, and each action as the ready button's own box.
+// w1/168: Render's most-recent-deploy bar counts its deploy's instances,
+// "Instances: 1 / 2", for a service that scales out; the header carries the
+// fact beside the latest deploy it counts for.
+describe("ServiceDetailHeader latest deploy's Instances fact", () => {
+  const rolling: LatestDeploySummary = {
+    id: "dep-new",
+    status: "update_in_progress",
+  };
+  const item = (container: Element) =>
+    container.querySelector('[data-header-item="latest-deploy-instances"]');
+  const words = (el: Element | null) =>
+    el?.textContent?.replace(/\s+/g, " ").trim();
+
+  it("counts a 2-instance service's deploy beside its latest deploy", async () => {
+    const { container } = renderHeader(svc({ replicas: 2 }), {
+      latestDeploy: rolling,
+      latestDeployScaling: { deployed: 1, total: 2 },
+    });
+    await screen.findByRole("link", {
+      name: "Latest deploy: In Progress",
+    });
+    const fact = item(container)!;
+    expect(words(fact)).toBe("Instances: 1 / 2");
+    expect(within(fact as HTMLElement).getByText("1 / 2")).toHaveClass(
+      "font-mono",
+    );
+    // Right after the deploy it counts for, as in Render's bar.
+    expect(
+      screen.getByRole("link", { name: "Latest deploy: In Progress" })
+        .nextElementSibling,
+    ).toBe(fact);
+  });
+
+  it("reads a total of one in the singular", async () => {
+    const { container } = renderHeader(svc(), {
+      latestDeploy: rolling,
+      latestDeployScaling: { deployed: 1, total: 1 },
+    });
+    await screen.findByText("Latest deploy");
+    expect(words(item(container))).toBe("Instance: 1 / 1");
+  });
+
+  it("holds the count's place while it loads", async () => {
+    const { container } = renderHeader(svc({ replicas: 2 }), {
+      latestDeploy: rolling,
+      latestDeployScaling: "loading",
+    });
+    await screen.findByText("Latest deploy");
+    const fact = item(container)!;
+    expect(within(fact as HTMLElement).getByText("Instances:")).toBeVisible();
+    const held = fact.querySelector('[aria-hidden="true"]')!;
+    expect(held.querySelector(".invisible")).toHaveTextContent("0 / 0");
+  });
+
+  it("shows nothing where the fact does not show", async () => {
+    const { container } = renderHeader(svc({ replicas: 2 }), {
+      latestDeploy: { id: "dep-live", status: "live" },
+      latestDeployScaling: null,
+    });
+    await screen.findByText("Latest deploy");
+    expect(item(container)).toBeNull();
+    expect(screen.queryByText(/Instances?:/)).toBeNull();
+  });
+
+  it("holds the fact's place in the loading frame where the cache says it shows", async () => {
+    const { container: ready } = renderHeader(svc({ replicas: 2 }), {
+      latestDeploy: rolling,
+      latestDeployScaling: "loading",
+    });
+    await screen.findByText("Latest deploy");
+    const readyFact = item(ready)!;
+    const { container } = render(
+      <ServiceDetailHeaderSkeleton
+        latestDeploy={{ status: "update_in_progress", instances: true }}
+      />,
+    );
+    const frame = container.querySelector(
+      '[data-skeleton-item="latest-deploy-instances"]',
+    )!;
+    // The ready item's words and type, laid out invisibly.
+    expect(words(frame)).toBe(words(readyFact));
+    expect(frame.className).toBe(readyFact.className);
+    const invisible = Array.from(
+      frame.querySelectorAll(".invisible"),
+      (n) => n.textContent,
+    ).join(" ");
+    expect(invisible).toBe("Instances: 0 / 0");
+    // Right after the latest deploy's frame, where the ready one sits.
+    expect(
+      container.querySelector('[data-skeleton-item="latest-deploy"]')!
+        .nextElementSibling,
+    ).toBe(frame);
+
+    // The latest deploy's badge, in its status's words.
+    expect(
+      words(container.querySelector('[data-skeleton-item="latest-deploy"]')),
+    ).toMatch(/^Latest deploy\s*In Progress$/);
+
+    const { container: plain } = render(
+      <ServiceDetailHeaderSkeleton
+        latestDeploy={{ status: "live", instances: false }}
+      />,
+    );
+    expect(
+      plain.querySelector('[data-skeleton-item="latest-deploy-instances"]'),
+    ).toBeNull();
+  });
+});
+
 describe("ServiceDetailHeaderSkeleton words (w3/112)", () => {
   const SOURCE = {
     repository: true,

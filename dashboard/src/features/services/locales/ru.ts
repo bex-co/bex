@@ -600,6 +600,16 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Последний деплой",
     description: "Service-detail header label for the newest deploy status",
   },
+  "services.headerDeployInstances": {
+    message: "Инстансы:",
+    description:
+      "Service-detail header (w1/168, Render's most-recent-deploy bar): label before how many of the service's instances run its latest deploy, shown as \"1 / 2\"",
+  },
+  "services.headerDeployInstance": {
+    message: "Инстанс:",
+    description:
+      'Service-detail header (w1/168): the same label when the service needs one instance in all ("1 / 1")',
+  },
   "services.headerRuntime": {
     message: "Среда выполнения",
     description: "Service-detail header label for the selected runtime",

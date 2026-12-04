@@ -598,6 +598,16 @@ const koServices: Record<string, TranslationEntry> = {
     message: "최근 배포",
     description: "Service-detail header label for the newest deploy status",
   },
+  "services.headerDeployInstances": {
+    message: "인스턴스:",
+    description:
+      "Service-detail header (w1/168, Render's most-recent-deploy bar): label before how many of the service's instances run its latest deploy, shown as \"1 / 2\"",
+  },
+  "services.headerDeployInstance": {
+    message: "인스턴스:",
+    description:
+      'Service-detail header (w1/168): the same label when the service needs one instance in all ("1 / 1")',
+  },
   "services.headerRuntime": {
     message: "런타임",
     description: "Service-detail header label for the selected runtime",

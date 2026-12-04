@@ -2,7 +2,10 @@
 // deploy-detail-page.md § Scaling): how many of the service's instances run
 // this deploy, out of how many it needs.
 
-import { isCancelableDeployStatus } from "./deploy-status";
+import {
+  isCancelableDeployStatus,
+  isFailedDeployStatus,
+} from "./deploy-status";
 
 /** One of the service's instances, as GraphQL `serviceInstances` names it. */
 export interface ScalingInstance {
@@ -80,5 +83,18 @@ export function scalingShows(
 ): boolean {
   return (
     status === "live" || isCancelableDeployStatus(status) || watchedInProgress
+  );
+}
+
+/**
+ * When Render's most-recent-deploy bar, over a service's pages, shows and
+ * carries the count for its deploy (`index`'s `cUe`, w1/168): while the
+ * deploy is queued, in progress or failed, and from then on for as long as
+ * the pages stay open (`shown`), so a rollout watched until it goes live
+ * keeps its count. A live or canceled deploy opened afresh has no bar.
+ */
+export function scalingBarShows(status: string, shown: boolean): boolean {
+  return (
+    shown || isCancelableDeployStatus(status) || isFailedDeployStatus(status)
   );
 }

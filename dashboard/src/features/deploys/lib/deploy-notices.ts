@@ -2,6 +2,7 @@ import type {
   DeployUser,
   DeployView,
 } from "@/features/deploys/hooks/use-deploy";
+import { isFailedDeployStatus } from "./deploy-status";
 
 /**
  * One entry of a deploy page's Notices (w1/m659): Render's list under the
@@ -54,8 +55,6 @@ const IN_PROGRESS_DEPLOY_STATUSES = [
   "update_in_progress",
 ];
 
-const FAILED = new Set(["build_failed", "pre_deploy_failed", "update_failed"]);
-
 /** The cancel reasons a newer deploy's start left: Render's newDeploy. */
 const SUPERSEDE_CODES = new Set([
   "superseded_by",
@@ -97,7 +96,7 @@ export function noticeReads(
     blocker,
     policy: blocker || isSupersededDeploy(deploy),
     rebuild:
-      FAILED.has(deploy.status ?? "") &&
+      isFailedDeployStatus(deploy.status ?? "") &&
       !!deploy.buildId &&
       !!serviceBuildSourceId,
   };
@@ -205,7 +204,7 @@ export function deployNotices(
       : null;
     if (deploy.status === "update_in_progress") {
       notices.push({ kind: "healthCheck", timedOut: false, address });
-    } else if (FAILED.has(deploy.status) && deploy.timedOutSeconds) {
+    } else if (isFailedDeployStatus(deploy.status) && deploy.timedOutSeconds) {
       notices.push({ kind: "healthCheck", timedOut: true, address });
     }
   }
@@ -226,7 +225,10 @@ export function reservedPortWarning(
   plan: string | null | undefined,
 ): number | null {
   if (plan !== "free" || !deploy.reservedPort) return null;
-  if (deploy.status !== "update_in_progress" && !FAILED.has(deploy.status)) {
+  if (
+    deploy.status !== "update_in_progress" &&
+    !isFailedDeployStatus(deploy.status)
+  ) {
     return null;
   }
   return deploy.reservedPort;

@@ -15,6 +15,7 @@ import type { UseServerResult } from "@/features/services/hooks/use-server";
 import type { CachedServiceSource } from "@/features/services/hooks/use-cached-service-type";
 import type { InstanceTypeView } from "@/features/services/hooks/use-instance-types";
 import { useLatestDeploy } from "@/features/deploys/hooks/use-latest-deploy";
+import { useLatestDeployScaling } from "@/features/deploys/hooks/use-deploy-scaling";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   LOGS_REASON,
@@ -53,6 +54,8 @@ vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedFreeMetricsCard: () => serverState.service?.plan === "free",
   // And the one the Disk frame's upgrade dialog follows (w1/m693).
   useCachedUpgradeDialog: () => serverState.service?.plan === "free",
+  // And the latest deploy the header's frame lays out (w1/168).
+  useCachedLatestDeploy: () => null,
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
@@ -140,6 +143,16 @@ const NO_LATEST_DEPLOY = { deploy: null, loading: false, error: undefined };
 vi.mock("@/features/deploys/hooks/use-latest-deploy", () => ({
   useLatestDeploy: vi.fn(() => NO_LATEST_DEPLOY),
 }));
+// The header's Instances fact (w1/168) reads over Apollo: stub it too.
+vi.mock(
+  "@/features/deploys/hooks/use-deploy-scaling",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/features/deploys/hooks/use-deploy-scaling")
+    >()),
+    useLatestDeployScaling: vi.fn(() => null),
+  }),
+);
 const run = vi.fn();
 vi.mock("@/features/services/hooks/use-service-lifecycle", () => ({
   useServiceLifecycle: () => ({ pending: null, run }),
@@ -383,6 +396,7 @@ describe("service header's latest deploy per role (w9/m621)", () => {
   });
   afterEach(() => {
     vi.mocked(useLatestDeploy).mockImplementation(() => NO_LATEST_DEPLOY);
+    vi.mocked(useLatestDeployScaling).mockReturnValue(null);
   });
 
   it("a Billing member gets no badge, and the read is skipped", async () => {
@@ -403,6 +417,23 @@ describe("service header's latest deploy per role (w9/m621)", () => {
 
     expect(await screen.findByText("Latest deploy")).toBeInTheDocument();
     expect(useLatestDeploy).toHaveBeenCalledWith("app", { skip: false });
+  });
+
+  // w1/168: the layout hands the header its latest deploy's count, which it
+  // reads for that deploy.
+  it("counts the latest deploy's instances beside its badge", async () => {
+    vi.mocked(useLatestDeployScaling).mockReturnValue({
+      deployed: 1,
+      total: 2,
+    });
+    renderAt("/services/app/settings");
+
+    expect(await screen.findByText("1 / 2")).toBeInTheDocument();
+    expect(screen.getByText("Instances:")).toBeInTheDocument();
+    expect(vi.mocked(useLatestDeployScaling).mock.lastCall?.[2]).toEqual({
+      id: "dep-1",
+      status: "live",
+    });
   });
 });
 
@@ -500,6 +531,8 @@ describe("service-detail layout routing", () => {
     } else {
       expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
     }
+    // Nothing reads the header's Instances fact (w1/168) without a header.
+    expect(vi.mocked(useLatestDeployScaling).mock.lastCall?.[3]).toBe(false);
   });
 
   it.each([
@@ -514,6 +547,8 @@ describe("service-detail layout routing", () => {
       await screen.findByRole("heading", { name: "app" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Web Service")).toBeInTheDocument();
+    // The header's Instances fact (w1/168) is read for it.
+    expect(vi.mocked(useLatestDeployScaling).mock.lastCall?.[3]).toBe(true);
   });
 
   it("leaves document-title ownership with the parent route head", async () => {

@@ -45,6 +45,7 @@ vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
   useCachedFreeSpinDown: () => false,
   useCachedFreeMetricsCard: () => false,
   useCachedUpgradeDialog: () => false,
+  useCachedLatestDeploy: () => null,
 }));
 vi.mock("@/features/services/hooks/use-services", () => ({
   useServices: () => ({
@@ -73,6 +74,16 @@ vi.mock("@/features/environments/hooks/use-environments", () => ({
 vi.mock("@/features/deploys/hooks/use-latest-deploy", () => ({
   useLatestDeploy: () => ({ deploy: null, loading: false, error: undefined }),
 }));
+// The header's Instances fact (w1/168) reads over Apollo: stub it too.
+vi.mock(
+  "@/features/deploys/hooks/use-deploy-scaling",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/features/deploys/hooks/use-deploy-scaling")
+    >()),
+    useLatestDeployScaling: () => null,
+  }),
+);
 vi.mock("@/features/services/hooks/use-service-lifecycle", () => ({
   useServiceLifecycle: () => ({ pending: null }),
 }));

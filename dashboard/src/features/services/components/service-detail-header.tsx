@@ -93,7 +93,12 @@ import {
   deployStatusVariant,
 } from "@/features/deploys/lib/deploy-status";
 import type { LatestDeploySummary } from "@/features/deploys/hooks/use-latest-deploy";
-import type { CachedServiceSource } from "@/features/services/hooks/use-cached-service-type";
+import type { DeployScalingFact } from "@/features/deploys/hooks/use-deploy-scaling";
+import type { DeployScaling } from "@/features/deploys/lib/deploy-scaling";
+import type {
+  CachedLatestDeploy,
+  CachedServiceSource,
+} from "@/features/services/hooks/use-cached-service-type";
 
 export interface ServiceDetailHeaderProps {
   service: ServiceView;
@@ -102,6 +107,10 @@ export interface ServiceDetailHeaderProps {
   /** The first read of it is still out: its place is held, so nothing below
    *  moves when it lands. */
   latestDeployLoading?: boolean;
+  /** How many of the service's instances run that deploy, where Render's
+   *  most-recent-deploy bar counts them (w1/168), from
+   *  useLatestDeployScaling: absent when the fact does not show. */
+  latestDeployScaling?: DeployScalingFact;
   /** The lifecycle action in flight for this service, or null. */
   pending: LifecycleAction | null;
   /** Runs a lifecycle action; the header offers Resume while suspended. */
@@ -132,6 +141,7 @@ export function ServiceDetailHeader({
   service,
   latestDeploy,
   latestDeployLoading = false,
+  latestDeployScaling = null,
   pending,
   onRun,
 }: ServiceDetailHeaderProps) {
@@ -227,6 +237,9 @@ export function ServiceDetailHeader({
                   </span>
                   <Skeleton className="h-[22px] w-10 rounded-full" />
                 </span>
+              ) : null}
+              {latestDeploy && latestDeployScaling ? (
+                <LatestDeployInstances scaling={latestDeployScaling} />
               ) : null}
               {isStaticSite(service) ? null : instanceType ? (
                 // Render's plan badge opens where the plan is changed: a cron
@@ -451,6 +464,47 @@ export function ServiceDetailHeader({
     </div>
   );
 }
+
+/**
+ * How many of the service's instances run its latest deploy, as Render's
+ * most-recent-deploy bar words it (w1/168): "Instances: 1 / 2", the numbers in
+ * monospace, singular for a total of one. While the count loads the label
+ * shows and the numbers' place is held.
+ */
+function LatestDeployInstances({
+  scaling,
+}: {
+  scaling: DeployScaling | "loading";
+}) {
+  const { t } = useTranslations();
+  const counted = scaling === "loading" ? null : scaling;
+  return (
+    <span
+      data-header-item="latest-deploy-instances"
+      className="flex items-center gap-1.5 text-xs"
+    >
+      <span className="font-medium text-muted-foreground">
+        {t(
+          counted?.total === 1
+            ? "services.headerDeployInstance"
+            : "services.headerDeployInstances",
+        )}
+      </span>{" "}
+      {counted ? (
+        <span className="font-mono text-foreground">
+          {counted.deployed} / {counted.total}
+        </span>
+      ) : (
+        <span aria-hidden="true" className="relative font-mono">
+          <ReservedText>{SAMPLE_INSTANCE_COUNT}</ReservedText>
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** What a count's place is held with: every count reads about as wide. */
+const SAMPLE_INSTANCE_COUNT = "0 / 0";
 
 /**
  * Where the service lives — "storefront / Production" — beside its type, below
@@ -1158,10 +1212,15 @@ const GIT_SOURCE: CachedServiceSource = {
 export function ServiceDetailHeaderSkeleton({
   source,
   name,
+  latestDeploy,
 }: {
   source?: CachedServiceSource | null;
   /** The cached name, laid out invisibly at the ready heading's size. */
   name?: string | null;
+  /** The cached newest deploy: its badge is laid out in its status's words,
+   *  and its Instances fact (w1/168) held where the ready header opens with
+   *  it. */
+  latestDeploy?: CachedLatestDeploy | null;
 }) {
   const { t } = useTranslations();
   const {
@@ -1210,8 +1269,33 @@ export function ServiceDetailHeaderSkeleton({
                     {t("services.headerLatestDeploy")}
                   </ReservedText>
                 </span>
-                <Skeleton className="h-[22px] w-10 rounded-full" />
+                {latestDeploy ? (
+                  <ReservedBadge variant="secondary">
+                    {t(
+                      deployStatusKey(latestDeploy.status) as Parameters<
+                        typeof t
+                      >[0],
+                    )}
+                  </ReservedBadge>
+                ) : (
+                  <Skeleton className="h-[22px] w-10 rounded-full" />
+                )}
               </span>
+              {latestDeploy?.instances ? (
+                <span
+                  data-skeleton-item="latest-deploy-instances"
+                  className="flex items-center gap-1.5 text-xs"
+                >
+                  <span className="relative font-medium">
+                    <ReservedText>
+                      {t("services.headerDeployInstances")}
+                    </ReservedText>
+                  </span>{" "}
+                  <span className="relative font-mono">
+                    <ReservedText>{SAMPLE_INSTANCE_COUNT}</ReservedText>
+                  </span>
+                </span>
+              ) : null}
               <Skeleton className="h-[22px] w-14 rounded-full" />
             </div>
           </div>

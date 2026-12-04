@@ -3,12 +3,19 @@ import { describe, expect, it } from "vitest";
 import { renderHook } from "@testing-library/react";
 import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
-import { ServerDocument, ServicesDocument } from "@/graphql/definitions";
+import {
+  AutoscalingConfigDocument,
+  DeploysDocument,
+  ServerDocument,
+  ServicesDocument,
+} from "@/graphql/definitions";
+import { latestDeployVariables } from "@/features/deploys/lib/deploy-notices";
 import { WorkspaceContext } from "@/features/workspaces/context/context";
 import type { WorkspaceContextValue } from "@/features/workspaces/context/context";
 import {
   useCachedFreeMetricsCard,
   useCachedFreeSpinDown,
+  useCachedLatestDeploy,
   useCachedRunsInstances,
   useCachedServiceName,
   useCachedServiceShellAccess,
@@ -546,5 +553,83 @@ describe("useCachedFreeMetricsCard (w4/m728)", () => {
     // Its own read names no plan yet: undecided, so no card.
     expect(read("srv-own")).toBe(false);
     expect(read("srv-unknown")).toBe(false);
+  });
+});
+
+// w1/168: the service header's frame lays its latest deploy out from the
+// cache, and holds the deploy's Instances fact where the ready header opens
+// with it: the newest deploy is one Render's most-recent-deploy bar shows,
+// for a service that scales out.
+describe("useCachedLatestDeploy (w1/168)", () => {
+  function writeLatest(cache: InMemoryCache, id: string, status: string) {
+    cache.writeQuery({
+      query: DeploysDocument,
+      variables: latestDeployVariables(id),
+      data: {
+        deploys: [{ __typename: "Deploy", id: `dep-${id}`, status }],
+      } as never,
+    });
+  }
+  function writeAutoscaling(cache: InMemoryCache, id: string) {
+    cache.writeQuery({
+      query: AutoscalingConfigDocument,
+      variables: { id },
+      data: {
+        autoscalingConfig: {
+          __typename: "Autoscaling",
+          enabled: true,
+          minInstances: 2,
+        },
+      } as never,
+    });
+  }
+
+  it("counts instances for a scaled-out service whose newest deploy is rolling or failed", () => {
+    const read = setup((cache) => {
+      writeServices(cache, [
+        { id: "srv-two", type: "web_service", replicas: 2 },
+        { id: "srv-failed", type: "background_worker", replicas: 3 },
+        { id: "srv-auto", type: "private_service", replicas: 1 },
+      ]);
+      writeLatest(cache, "srv-two", "update_in_progress");
+      writeLatest(cache, "srv-failed", "build_failed");
+      writeLatest(cache, "srv-auto", "queued");
+      writeAutoscaling(cache, "srv-auto");
+    }, useCachedLatestDeploy);
+    expect(read("srv-two")).toEqual({
+      status: "update_in_progress",
+      instances: true,
+    });
+    expect(read("srv-failed")).toEqual({
+      status: "build_failed",
+      instances: true,
+    });
+    expect(read("srv-auto")).toEqual({ status: "queued", instances: true });
+  });
+
+  it("counts none where the ready header opens without the fact", () => {
+    const read = setup((cache) => {
+      writeServices(cache, [
+        { id: "srv-live", type: "web_service", replicas: 2 },
+        { id: "srv-one", type: "web_service", replicas: 1 },
+        { id: "srv-static", type: "static_site", replicas: 2 },
+        { id: "srv-unread", type: "web_service", replicas: 2 },
+      ]);
+      writeLatest(cache, "srv-live", "live");
+      writeLatest(cache, "srv-one", "update_in_progress");
+      writeLatest(cache, "srv-static", "update_in_progress");
+    }, useCachedLatestDeploy);
+    expect(read("srv-live")).toEqual({ status: "live", instances: false });
+    expect(read("srv-one")).toEqual({
+      status: "update_in_progress",
+      instances: false,
+    });
+    expect(read("srv-static")).toEqual({
+      status: "update_in_progress",
+      instances: false,
+    });
+    // No cached newest deploy: the frame keeps its bar.
+    expect(read("srv-unread")).toBeNull();
+    expect(read("srv-unknown")).toBeNull();
   });
 });

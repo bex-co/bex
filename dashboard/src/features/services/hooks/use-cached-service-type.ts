@@ -1,7 +1,21 @@
 import { useApolloClient } from "@apollo/client/react";
-import { ServerDocument, ServicesDocument } from "@/graphql/definitions";
+import {
+  AutoscalingConfigDocument,
+  DeploysDocument,
+  ServerDocument,
+  ServicesDocument,
+} from "@/graphql/definitions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import { isCronType } from "@/features/services/lib/service-type";
+import {
+  deriveServiceType,
+  isCronType,
+  supportsScalingType,
+} from "@/features/services/lib/service-type";
+import { latestDeployVariables } from "@/features/deploys/lib/deploy-notices";
+import {
+  scalesOut,
+  scalingBarShows,
+} from "@/features/deploys/lib/deploy-scaling";
 import {
   isSuspended,
   rawRunsInstances,
@@ -180,5 +194,49 @@ export function useCachedServiceSource(
     repo: service.repo || null,
     branch: service.branch ?? null,
     url: service.url ?? null,
+  };
+}
+
+/** The service's newest deploy as the cache holds it, for the header's
+ *  loading frame. */
+export interface CachedLatestDeploy {
+  /** Its status, which the frame lays its badge out in. */
+  status: string;
+  /** The ready header opens with its Instances fact (w1/168): the deploy is
+   *  one Render's most-recent-deploy bar shows, and the cached service runs
+   *  more than one instance or autoscales. */
+  instances: boolean;
+}
+
+/**
+ * The service's newest deploy from the cache, the read the header's deploy
+ * badge makes (useLatestDeploy): the ready header opens with it, so its
+ * loading frame lays the badge and the Instances fact out as the header will.
+ * Null while no read has named it.
+ */
+export function useCachedLatestDeploy(
+  serviceId: string,
+): CachedLatestDeploy | null {
+  const client = useApolloClient();
+  const service = useCachedService(serviceId);
+  const status = client.cache
+    .readQuery({
+      query: DeploysDocument,
+      variables: latestDeployVariables(serviceId),
+      returnPartialData: true,
+    })
+    ?.deploys?.find((deploy) => !!deploy?.id)?.status;
+  const autoscaling = client.cache.readQuery({
+    query: AutoscalingConfigDocument,
+    variables: { id: serviceId },
+    returnPartialData: true,
+  })?.autoscalingConfig;
+  if (!status) return null;
+  return {
+    status,
+    instances:
+      scalingBarShows(status, false) &&
+      supportsScalingType(deriveServiceType(service?.type ?? "")) &&
+      scalesOut(service?.replicas ?? null, autoscaling),
   };
 }

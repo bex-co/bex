@@ -599,6 +599,16 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "最新のデプロイ",
     description: "Service-detail header label for the newest deploy status",
   },
+  "services.headerDeployInstances": {
+    message: "インスタンス:",
+    description:
+      "Service-detail header (w1/168, Render's most-recent-deploy bar): label before how many of the service's instances run its latest deploy, shown as \"1 / 2\"",
+  },
+  "services.headerDeployInstance": {
+    message: "インスタンス:",
+    description:
+      'Service-detail header (w1/168): the same label when the service needs one instance in all ("1 / 1")',
+  },
   "services.headerRuntime": {
     message: "ランタイム",
     description: "Service-detail header label for the selected runtime",

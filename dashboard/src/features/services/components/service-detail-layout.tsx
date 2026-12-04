@@ -23,6 +23,7 @@ import {
 } from "@/features/services/components/service-nav";
 import {
   useCachedFreeMetricsCard,
+  useCachedLatestDeploy,
   useCachedUpgradeDialog,
   useCachedRunsInstances,
   useCachedServiceName,
@@ -31,6 +32,7 @@ import {
   useCachedServiceType,
 } from "@/features/services/hooks/use-cached-service-type";
 import { useLatestDeploy } from "@/features/deploys/hooks/use-latest-deploy";
+import { useLatestDeployScaling } from "@/features/deploys/hooks/use-deploy-scaling";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useServiceLifecycle } from "@/features/services/hooks/use-service-lifecycle";
 import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt-resource-workspace";
@@ -110,6 +112,13 @@ export function ServiceDetailLayout({
   const headerHidden = useRouterState({
     select: (s) => serviceHeaderHidden(s.location.pathname, serviceId, base),
   });
+  // The header's Instances fact (w1/168), read only while the header shows.
+  const latestDeployScaling = useLatestDeployScaling(
+    serviceId,
+    service,
+    latestDeploy,
+    !routePending && !headerHidden,
+  );
 
   // `base` (the route tree this layout renders under) rides context so the
   // sidebar + every tab's intra-detail link stays within /services or /static
@@ -177,6 +186,7 @@ export function ServiceDetailLayout({
               service={shownService}
               latestDeploy={latestDeploy}
               latestDeployLoading={latestDeployLoading && !latestDeploy}
+              latestDeployScaling={latestDeployScaling}
               pending={pending?.id === shownService.id ? pending.action : null}
               onRun={run}
             />
@@ -255,6 +265,7 @@ function PendingServiceHeader({ serviceId }: { serviceId: string }) {
     <ServiceDetailHeaderSkeleton
       source={useCachedServiceSource(serviceId)}
       name={useCachedServiceName(serviceId)}
+      latestDeploy={useCachedLatestDeploy(serviceId)}
     />
   );
 }

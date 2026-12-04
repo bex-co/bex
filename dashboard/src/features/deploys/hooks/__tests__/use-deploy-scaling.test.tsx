@@ -5,7 +5,10 @@ import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
 import { Observable } from "rxjs";
 import { apolloCacheConfig } from "@/common/apollo/cache";
-import { useDeployScaling } from "@/features/deploys/hooks/use-deploy-scaling";
+import {
+  useDeployScaling,
+  useLatestDeployScaling,
+} from "@/features/deploys/hooks/use-deploy-scaling";
 import type { DeployView } from "@/features/deploys/hooks/use-deploy";
 import type { ServiceView } from "@/features/services/types";
 
@@ -224,5 +227,162 @@ describe("useDeployScaling", () => {
     );
     await waitFor(() => expect(server.count("DeployInstances")).toBe(1));
     await waitFor(() => expect(result.current).toBeNull());
+  });
+});
+
+// w1/168: the service header's Instances fact, for its newest deploy, where
+// Render's most-recent-deploy bar shows (index's cUe): while the deploy is
+// queued, in progress or failed, and from then on while the pages stay open.
+describe("useLatestDeployScaling", () => {
+  const latest = (status: string, id = "dep-new") => ({ id, status });
+
+  it("counts a 2-instance service's rollout, holding the place while it loads", async () => {
+    const server = scalingServer({
+      autoscaling: noAutoscaling,
+      instances: rollingTwo,
+    });
+    const { result } = renderHook(
+      () =>
+        useLatestDeployScaling(
+          "srv-1",
+          service(),
+          latest("update_in_progress"),
+          true,
+        ),
+      { wrapper: server.wrapper },
+    );
+    expect(result.current).toBe("loading");
+    await waitFor(() =>
+      expect(result.current).toEqual({ deployed: 1, total: 2 }),
+    );
+  });
+
+  it("counts a failed deploy, which no instance runs", async () => {
+    const server = scalingServer({
+      autoscaling: noAutoscaling,
+      instances: rollingTwo,
+    });
+    const { result } = renderHook(
+      () =>
+        useLatestDeployScaling(
+          "srv-1",
+          service(),
+          latest("update_failed", "dep-failed"),
+          true,
+        ),
+      { wrapper: server.wrapper },
+    );
+    await waitFor(() =>
+      expect(result.current).toEqual({ deployed: 0, total: 2 }),
+    );
+  });
+
+  it.each(["live", "canceled"])(
+    "reads nothing for a %s deploy found on opening",
+    async (status) => {
+      const server = scalingServer({
+        autoscaling: noAutoscaling,
+        instances: rollingTwo,
+      });
+      const { result } = renderHook(
+        () => useLatestDeployScaling("srv-1", service(), latest(status), true),
+        { wrapper: server.wrapper },
+      );
+      expect(result.current).toBeNull();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(server.asked).toEqual([]);
+    },
+  );
+
+  it("keeps counting once a rollout it watched goes live, and its successor", async () => {
+    const state: ServerState = {
+      autoscaling: noAutoscaling,
+      instances: rollingTwo,
+    };
+    const server = scalingServer(state);
+    const { result, rerender } = renderHook(
+      ({ deploy }) => useLatestDeployScaling("srv-1", service(), deploy, true),
+      {
+        wrapper: server.wrapper,
+        initialProps: { deploy: latest("update_in_progress") },
+      },
+    );
+    await waitFor(() =>
+      expect(result.current).toEqual({ deployed: 1, total: 2 }),
+    );
+    state.instances = [
+      { id: "srv-1-a", deployId: "dep-new", status: "running" },
+      { id: "srv-1-b", deployId: "dep-new", status: "running" },
+    ];
+    rerender({ deploy: latest("live") });
+    await waitFor(() =>
+      expect(result.current).toEqual({ deployed: 2, total: 2 }),
+    );
+    // A later deploy that went live without being watched still counts.
+    rerender({ deploy: latest("live", "dep-next") });
+    expect(result.current).toEqual({ deployed: 0, total: 2 });
+  });
+
+  it("starts unshown for another service's pages", async () => {
+    const server = scalingServer({
+      autoscaling: noAutoscaling,
+      instances: rollingTwo,
+    });
+    const { result, rerender } = renderHook(
+      ({ serviceId, deploy }) =>
+        useLatestDeployScaling(serviceId, service(), deploy, true),
+      {
+        wrapper: server.wrapper,
+        initialProps: {
+          serviceId: "srv-1",
+          deploy: latest("update_in_progress"),
+        },
+      },
+    );
+    await waitFor(() =>
+      expect(result.current).toEqual({ deployed: 1, total: 2 }),
+    );
+    rerender({ serviceId: "srv-2", deploy: latest("live", "dep-other") });
+    expect(result.current).toBeNull();
+  });
+
+  it("reads no instances for a single-instance service", async () => {
+    const server = scalingServer({
+      autoscaling: noAutoscaling,
+      instances: rollingTwo,
+    });
+    const { result } = renderHook(
+      () =>
+        useLatestDeployScaling(
+          "srv-1",
+          service({ replicas: 1 }),
+          latest("update_in_progress"),
+          true,
+        ),
+      { wrapper: server.wrapper },
+    );
+    await waitFor(() => expect(server.count("AutoscalingConfig")).toBe(1));
+    expect(result.current).toBeNull();
+    expect(server.count("DeployInstances")).toBe(0);
+  });
+
+  it("reads nothing while the header is not on the page", async () => {
+    const server = scalingServer({
+      autoscaling: noAutoscaling,
+      instances: rollingTwo,
+    });
+    const { result } = renderHook(
+      () =>
+        useLatestDeployScaling(
+          "srv-1",
+          service(),
+          latest("update_in_progress"),
+          false,
+        ),
+      { wrapper: server.wrapper },
+    );
+    expect(result.current).toBeNull();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(server.asked).toEqual([]);
   });
 });
