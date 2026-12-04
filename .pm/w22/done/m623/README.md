@@ -1,6 +1,6 @@
 # w22 · m623 — One user's concurrent sandbox execs and file transfers are not held to the SSH session cap, and a concurrency refusal is a 429
 
-**Worker:** worker22 **Goal:** a user can run Render's 1,000 sandbox execs a minute: the ssh-gateway holds sandbox exec and file streams to a limiter of their own, sized so Render's per-minute classes bind first, native SSH, the web shell and agent attach keep their 5 per identity, and a refusal that remains answers 429 with `Retry-After`, never 400. **Status:** blocked (t001–t004 and t006–t008 done and shipped in `f27106b204`; t005 waits for production to run it, then t009)
+**Worker:** worker22 **Goal:** a user can run Render's 1,000 sandbox execs a minute: the ssh-gateway holds sandbox exec and file streams to a limiter of their own, sized so Render's per-minute classes bind first, native SSH, the web shell and agent attach keep their 5 per identity, and a refusal that remains answers 429 with `Retry-After`, never 400. **Status:** done (t001–t004 and t006–t008 shipped in `f27106b204`; t005's production run passed on 2026-12-04, run 47445723773)
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | t002 | bex-api answers the gateway's concurrency refusal with 429 and `Retry-After` on every exec and file surface — **DONE** | 50m | — |
 | t003 | The gateway's production manifest sets the sandbox limiter, and the env inventory names it — **DONE** | 20m | t001 |
 | t004 | ADR104 D7, ADR018 and ADR035 state the sandbox stream bound, or that there is none — **DONE** | 30m | t001, t002 |
-| t005 | On production: w22/m443's gate names the fix commit, then the rate leg prints PASS | 40m | t003, t004 |
+| t005 | On production: w22/m443's gate names the fix commit, then the rate leg prints PASS — **DONE** | 40m | t003, t004 |
 | t006 | Render parity — **DONE** | 25m | t002, t004 |
 | t007 | Simplify — **DONE** | 20m | t006 |
 | t008 | Test coverage — **DONE** | 30m | t006 |
-| t009 | Closeout | 10m | t005, t007, t008 |
+| t009 | Closeout — **DONE** | 10m | t005, t007, t008 |
 
 ## Definition of done
 
@@ -72,3 +72,19 @@ The code is kept on these routes: none of the three redeem paths nor `POST …/e
 `TestSandboxStreamPools` also holds that a release on one pool never frees a slot on the other, in both directions, and `TestSandboxStreamsDoNotSpendSSHSessionSlots` that sandbox streams leave the session limiter's 100 slots whole.
 
 **Parked (2026-11-24, worker22):** t005 step 1. The fix is `f27106b204` on `origin/main`; w22/m443's gate and this milestone's both read ``pin must carry `f27106b204` ``. When production's pin carries it, t005 runs `gh workflow run sandbox-measure.yml -f leg=rate` and records the run, the pin, the exec count and seconds, the refusals by status and `bex_ssh_gateway_limit_rejections_total` by scope here and in w22/m443, then t009 closes the milestone. Nothing is needed from the user.
+
+## Gate cleared 2026-12-04 (/loopx w22): production carries the fix, and the rate leg passed
+
+- **Source:** verified evidence, not a user decision. Production pin `fa30302aef2a` (2026-11-24) carries `f27106b204` (`git merge-base --is-ancestor f27106b204 fa30302aef2a` succeeds), and its ssh-gateway ran with `BEX_SANDBOX_MAX_STREAMS` 100, `…_PER_IDENTITY` 100, `BEX_SANDBOX_MAX_PLATFORM_STREAMS` 32 and `…_PER_KEY` 5 beside native SSH's 100 and 5. Pin `ff009a4e12d5` (2026-12-04) runs the same.
+- **Runs** of `gh workflow run sandbox-measure.yml -f leg=rate`, each in one disposable workspace whose owner holds two API keys:
+
+  | Run | Date | Pin | Execs | Result |
+  | --- | --- | --- | --- | --- |
+  | [45408380111](https://github.com/bex-co/bex/actions/runs/45408380111) | 2026-11-24 | `fa30302aef2a` | 600 in one sandbox, waves of 20 | every mint 201, every redeem 200 with exit code 0, none rate limited, 88 s: failed "sent inside a minute" only |
+  | [45410280739](https://github.com/bex-co/bex/actions/runs/45410280739) | 2026-11-24 | `fa30302aef2a` | 600 in one sandbox, 40 in flight | the same answers, 70 s: failed "sent inside a minute" only |
+  | [47445723773](https://github.com/bex-co/bex/actions/runs/47445723773) | 2026-12-04 | `ff009a4e12d5` | 600 over three sandboxes, 40 in flight | the same answers, 32 s: **PASS**, all ten checks |
+
+- **The gateway refused nothing.** `bex_ssh_gateway_limit_rejections_total` had no series on either replica before or after any of the three runs, so every scope stayed at 0. Sampled during the bursts, the two replicas held up to 11 and 10 caller streams in the first run, up to 21 and 25 in the second and up to 9 and 14 in the third, all above the 5 per identity per replica that refused 206 of 600 redeems in run 45279460837.
+- **Why the first two failed on time.** In run 45410280739 the leg's one sandbox (default size: 1 CPU limit) sat at 1.0 core for the whole burst (`sandbox_pod_cpu_usage_seconds_total`): an exec of `true` costs a gVisor sandbox about 0.12 s of its own CPU, so one sandbox runs about 520 a minute however many are in flight. bex-api spent about 11 ms of CPU an exec and the two gateway replicas about 7 ms together. As step 3 of t005 says, a time failure with no refusal is the leg's own: `4df382927b` keeps 40 execs in flight instead of sending waves that each wait for their slowest, and `45270dfe87` spreads them over three sandboxes in one group. The rate class and the gateway's stream limiter are both per user, so three sandboxes test them as one would. The per-exec cost is filed as [w22/040](../../040.md).
+- **Creates in the passing run:** 400 in 5.6 s across the two keys: 108 admitted by the rate limiter and refused by the group's concurrency limit, 292 refused with `rate_limited` (146 on each key), with `Retry-After: 1`. The leg left no sandbox behind.
+- **Definition of done:** every line holds on `origin/main` `45270dfe87`: the gateway and bex-api tests of t001, t002 and t008 (`lego/backend/internal/sandbox/stream_limit_test.go` among them), the limiter's variables in `lego/operator/config/ssh/deployment.yaml` and `lego/backend/AGENTS.md`, ADR104 D7 § Concurrent commands and transfers, the ADR018 divergence row (sign-off: w22/035) and ADR035, w22/m443's gate naming `f27106b204`, and the passing run recorded here and in [w22/m443](../../blocked/m443/README.md#production-check).
