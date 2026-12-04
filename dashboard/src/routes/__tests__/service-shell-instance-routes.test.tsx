@@ -61,8 +61,16 @@ vi.mock("@/features/services/components/service-shell-page", async () => {
   };
 });
 
-async function open(href: string, { pending = false } = {}) {
-  const root = createRootRoute({ component: Outlet });
+async function open(
+  href: string,
+  {
+    pending = false,
+    sessionRead,
+  }: { pending?: boolean; sessionRead?: () => Promise<void> } = {},
+) {
+  // `sessionRead` stands in for the root's `beforeLoad`, which reads the
+  // session on every navigation.
+  const root = createRootRoute({ component: Outlet, beforeLoad: sessionRead });
   const alias = (path: string, from: unknown) =>
     createRoute({
       getParentRoute: () => root,
@@ -210,6 +218,38 @@ describe("a service's Shell URLs", () => {
       expect(router.history.length).toBe(length);
     },
   );
+
+  // The root's `beforeLoad` reads the Kratos session on every navigation,
+  // a round trip whenever its one-minute memo has lapsed, and the route's
+  // match waits for it: on production the box moved 250 to 640 ms after the
+  // click and the URL (w1/m763 t005). Render's toggle is a state change.
+  it("maximizes and minimizes at once, while the navigation's checks still wait", async () => {
+    const session = { read: Promise.resolve() };
+    const router = await open("/services/srv-a/shell?x=1#end", {
+      sessionRead: () => session.read,
+    });
+    const { length } = router.history;
+    expect(await screen.findByText("in the page")).toBeVisible();
+    let answer = () => {};
+    session.read = new Promise<void>((resolve) => (answer = resolve));
+
+    await userEvent.click(screen.getByRole("button", { name: "toggle" }));
+    expect(screen.getByText("maximized")).toBeVisible();
+    expect(router.history.location.search).toBe("?x=1&mode=maximize");
+    expect(router.state.status).toBe("pending");
+
+    await userEvent.click(screen.getByRole("button", { name: "toggle" }));
+    expect(screen.getByText("in the page")).toBeVisible();
+    expect(router.history.location.search).toBe("?x=1");
+
+    answer();
+    await waitFor(() => expect(router.state.status).toBe("idle"));
+    expect(screen.getByText("in the page")).toBeVisible();
+    expect(router.state.location.search).toEqual({ x: 1 });
+    expect(router.state.location.hash).toBe("end");
+    expect(page.mounts).toBe(1);
+    expect(router.history.length).toBe(length);
+  });
 
   it.each([
     ["?mode=maximize", "maximized"],
