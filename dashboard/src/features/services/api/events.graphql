@@ -267,10 +267,25 @@ mutation RestartServer($serviceId: String!) {
   }
 }
 
+# The answer carries what the cancel wrote, so an open deploy page shows it
+# at once: the deploy page stops reading a deploy once its status is terminal,
+# so a field left out here stays stale until a reload. canceledBy and
+# canceledWithApiKey are the Notices' "Canceled by you" (w1/m762).
 mutation CancelDeploy($serviceId: String!, $deployId: String!) {
   cancelDeploy(serviceId: $serviceId, deployId: $deployId) {
     id
     status
+    updatedAt
+    finishedAt
+    preDeployStatus
+    canceledBy {
+      id
+      email
+      avatarDownload {
+        url
+      }
+    }
+    canceledWithApiKey
   }
 }
 
