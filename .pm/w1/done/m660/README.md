@@ -58,7 +58,7 @@ t004 walked production pin `410850e80281` as the QA user in `bex-canary` on the 
   - The frame still reserves the empty comparison's height (148 px). That is the representative count the rule allows for a data-dependent region. It matches a rollback with nothing to revert, the common case for a code rollback. A rollback with changes adds its rows on the one swap from the frame.
 - **Not chosen.** Reserving a representative count of comparison rows, which would shift every rollback with no changes upward instead. Keeping the page's `network-only` read, which mounts the spinner and then grows.
 - **dev-1.** With the dashboard from this tree, on the static site `m660-frames` (disposable) with auto-deploy on and the comparison held, the section matches its ready state at both widths when nothing changed. The card is 231 px at 1440 and 251 px at 390 in both states, the notices are 49 and 71 px at 1440 and 72 and 94 px at 390 in both, and the buttons sit 391 and 456 px below the card's top in both. With changes the page mounted with its rows drawn and did not move again. The swap added the rows: 74 px at 1440, 170 px at 390.
-- **Filed:** [w1/172](../../172.md), the deploy header's one-line title frame. At 390 the walk's 150-character commit title wrapped onto four lines, so the card sat 78 px lower once the page landed. It is shared with the deploy page.
+- **Filed:** [w1/172](../../blocked/172.md), the deploy header's one-line title frame. At 390 the walk's 150-character commit title wrapped onto four lines, so the card sat 78 px lower once the page landed. It is shared with the deploy page.
 
 ## Parked (2026-11-26)
 
