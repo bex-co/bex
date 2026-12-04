@@ -1,0 +1,44 @@
+import { useFragment } from "@apollo/client/react";
+import { CachedDeployFragmentDoc } from "@/graphql/definitions";
+import {
+  deploySubject,
+  deployTitle,
+} from "@/features/deploys/lib/deploy-presentation";
+
+/** A deploy as Apollo's cache holds it, for the deploy page's frame. */
+export interface CachedDeploy {
+  /** The ready header's title (deployTitle): the commit's subject, else the
+   *  deploy's id. */
+  title: string;
+  /** Titled by its commit's subject; an image-backed deploy is titled by its
+   *  id, in monospace. */
+  subject: boolean;
+  /** Its status and whether its build is still held, which decide the
+   *  controls beside the title. */
+  status: string;
+  buildAvailable: boolean | null;
+}
+
+/**
+ * The deploy from the cache, without a request (w1/172): a deploy opened from
+ * its Deploys list, or one whose page was read before, is cached under its id
+ * whichever read wrote it, so the page's frame lays its title out invisibly
+ * and wraps where the ready title does (the service header's precedent,
+ * useCachedServiceName, w3/m555). Null while no cached read has named its
+ * commit (a cold load, or a read that does not select it): the frame then
+ * reserves a one-line title.
+ */
+export function useCachedDeploy(deployId: string): CachedDeploy | null {
+  const { data } = useFragment({
+    fragment: CachedDeployFragmentDoc,
+    from: deployId ? { __typename: "Deploy", id: deployId } : null,
+  });
+  if (!data || data.commitMessage === undefined) return null;
+  const subject = deploySubject(data.commitMessage);
+  return {
+    title: deployTitle(data.commitMessage, deployId),
+    subject: subject !== "",
+    status: data.status ?? "",
+    buildAvailable: data.buildAvailable ?? null,
+  };
+}

@@ -242,7 +242,7 @@ import {
 } from "@/features/events/lib/event-row-layout";
 import {
   DeployBackLinkSkeleton,
-  DeployHeaderSkeleton,
+  DeployHeaderFrame,
   DeployLogToolbarSkeleton,
   DeployRollbackSectionSkeleton,
   DeployTimelineCardSkeleton,
@@ -3277,12 +3277,19 @@ export function DeploysListSkeleton({
   );
 }
 
+/** A deploy's page: the deploy header, with the cached deploy's title and
+ *  the controls beside it (w1/172), then the log and the timeline. */
 export function DeployDetailSkeleton() {
+  const { serviceId = "", deployId = "" } = useParams({
+    strict: false,
+  }) as { serviceId?: string; deployId?: string };
+  // The service layout's loader already read it: this is a cache read.
+  const { service } = useServer(serviceId, { poll: false });
   return (
     <PendingFrame route="deploy-detail" className="space-y-6">
       <Region name="deploy-header" className={DEPLOY_PAGE_TOP_CLASS}>
         <DeployBackLinkSkeleton />
-        <DeployHeaderSkeleton />
+        <DeployHeaderFrame deployId={deployId} serviceType={service?.type} />
       </Region>
       <div className={DEPLOY_BODY_CLASS}>
         <Region name="deploy-logs" className="space-y-3">
@@ -3297,22 +3304,23 @@ export function DeployDetailSkeleton() {
   );
 }
 
-/** A deploy's Confirm Rollback page (w1/m646): the deploy header, then the
- *  rollback section in place of the log and timeline, with the notices the
- *  ready section shows for this service: a static site's, and the
- *  Auto-Deploy warning when the cached service has auto-deploy on (w1/m660). */
+/** A deploy's Confirm Rollback page (w1/m646): the deploy header, with the
+ *  cached deploy's title and no controls (w1/172), then the rollback section
+ *  in place of the log and timeline, with the notices the ready section
+ *  shows for this service: a static site's, and the Auto-Deploy warning when
+ *  the cached service has auto-deploy on (w1/m660). */
 export function DeployRollbackSkeleton() {
   const base = useServiceBase();
-  const { serviceId = "" } = useParams({ strict: false }) as {
-    serviceId?: string;
-  };
+  const { serviceId = "", deployId = "" } = useParams({
+    strict: false,
+  }) as { serviceId?: string; deployId?: string };
   // The service layout's loader already read it: this is a cache read.
   const { service } = useServer(serviceId, { poll: false });
   return (
     <PendingFrame route="deploy-rollback" className="space-y-6">
       <Region name="deploy-header" className={DEPLOY_PAGE_TOP_CLASS}>
         <DeployBackLinkSkeleton />
-        <DeployHeaderSkeleton />
+        <DeployHeaderFrame deployId={deployId} rollback />
       </Region>
       <Region name="deploy-rollback">
         <DeployRollbackSectionSkeleton

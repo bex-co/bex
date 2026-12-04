@@ -11,6 +11,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { DeployActions } from "../deploy-actions";
+import { DeployHeaderSkeleton } from "../deploy-page-skeletons";
 import { toResourceSnapshot } from "@/features/capabilities/lib/resource-actions";
 
 const cancelDeploy = vi.fn();
@@ -530,4 +531,33 @@ describe("DeployActions — the Rollback link", () => {
     expect(link).toHaveTextContent("Rollback");
     expect(link.getAttribute("aria-label")).toMatch(/^Rollback/);
   });
+});
+
+// w1/172: the deploy page's frame reserves the control the ready header
+// draws beside the title, which narrows the line the title wraps in: the
+// same box, classes and label, for each control.
+describe("DeployHeaderSkeleton's controls", () => {
+  it.each([
+    ["deactivated", "link", { cancel: false, rollback: true }],
+    ["build_in_progress", "button", { cancel: true, rollback: false }],
+  ] as const)(
+    "a %s deploy's frame reserves its ready %s",
+    async (status, role, actions) => {
+      renderActions(status);
+      const ready = await screen.findByRole(role, {
+        name: /^(Rollback|Cancel deploy) /,
+      });
+      cleanup();
+      const { container } = render(<DeployHeaderSkeleton actions={actions} />);
+      const boxes = container.querySelectorAll(
+        '[data-skeleton-item="actions"] [data-touch-spacer] > .invisible',
+      );
+      expect(boxes).toHaveLength(1);
+      expect(boxes[0].textContent).toBe(ready.textContent);
+      for (const name of ready.classList) expect(boxes[0]).toHaveClass(name);
+      expect(boxes[0].querySelectorAll("svg")).toHaveLength(
+        ready.querySelectorAll("svg").length,
+      );
+    },
+  );
 });

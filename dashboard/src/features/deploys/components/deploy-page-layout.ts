@@ -12,6 +12,17 @@ export const DEPLOY_HEADER_CLASS = "space-y-5";
 export const DEPLOY_TITLE_ROW_CLASS =
   "flex flex-wrap items-start justify-between gap-x-4 gap-y-3";
 
+/** The deploy's title, the commit's subject, wrapping over as many lines as
+ *  it takes; the frame lays the cached title out in it (w1/172). */
+export const DEPLOY_TITLE_CLASS =
+  "text-lg leading-7 font-semibold tracking-tight break-words text-pretty";
+
+/** The Rollback control beside a deploy's title and on its rows: a link to
+ *  the Confirm Rollback page or, while the role or a precondition refuses
+ *  it, a disabled button with the reason. */
+export const ROLLBACK_CONTROL_CLASS =
+  "h-8 gap-1.5 px-0 text-muted-foreground hover:text-foreground";
+
 /** The deploy id under the title, at its copy button's height: 32px, or the
  *  44px touch target wherever the touch-region rule grows the button. */
 export const DEPLOY_ID_ROW_CLASS =

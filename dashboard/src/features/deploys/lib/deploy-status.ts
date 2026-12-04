@@ -71,6 +71,31 @@ export function offersDashboardRollback(
   return !(serviceType && isCronType(serviceType));
 }
 
+/** The controls a deploy's own state offers beside it: Cancel while it is
+ *  open, Rollback to a previous deploy whose build the registry still holds
+ *  (w8/m156) on a service that offers Rollback. */
+export interface DeployStatusActions {
+  cancel: boolean;
+  rollback: boolean;
+}
+
+/** Which controls DeployActions draws for a deploy, by its own state; the
+ *  role and the service's preconditions only disable them. The deploy
+ *  page's frame reserves the same controls from the cached deploy (w1/172). */
+export function deployStatusActions(
+  status: string,
+  buildAvailable: boolean | null | undefined,
+  offerRollback: boolean,
+): DeployStatusActions {
+  return {
+    cancel: isCancelableDeployStatus(status),
+    rollback:
+      offerRollback &&
+      isRollbackableDeployStatus(status) &&
+      buildAvailable !== false,
+  };
+}
+
 export function deployStatusVariant(status: string): DeployBadgeVariant {
   switch (status) {
     case "live":

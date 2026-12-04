@@ -46,7 +46,12 @@ vi.mock("@apollo/client/react", () => ({
     },
   ),
   useApolloClient: () => ({ query: apolloQuery }),
+  // The cached deploy the route's pending frame titles itself by (w1/172).
+  useFragment: ({ from }: { from: { id: string } | null }) => ({
+    data: from ? cachedDeploys[from.id] : undefined,
+  }),
 }));
+const cachedDeploys: Record<string, object> = {};
 
 // The cached service the route's pending frame reads (DeployRollbackSkeleton).
 const cachedService = { autoDeploy: null as boolean | null };
@@ -886,4 +891,35 @@ describe("DeployRollbackSkeleton", () => {
       expect(serverReads).toContain("srv-1");
     },
   );
+
+  // w1/172: a wrapping commit subject took four lines at 390 px on the
+  // ready page over the frame's one, so the section dropped 78 px. The frame
+  // lays out the cached deploy's title, with no controls beside it, as the
+  // ready Confirm Rollback page's header has none.
+  it("lays out the cached deploy's title, with no controls", async () => {
+    const subject =
+      "fix(rollback): a commit subject long enough to wrap onto four lines at 390 px";
+    cachedDeploys["dep-1"] = {
+      __typename: "Deploy",
+      id: "dep-1",
+      status: "deactivated",
+      buildAvailable: true,
+      commitMessage: `${subject}\n\nbody`,
+    };
+    const { container } = renderPending("/services");
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-route-skeleton="deploy-rollback"]'),
+      ).not.toBeNull(),
+    );
+    const header = container.querySelector(
+      '[data-skeleton-region="deploy-header"]',
+    )!;
+    expect(
+      header.querySelector('[data-skeleton-item="deploy-title"] > .invisible')
+        ?.textContent,
+    ).toBe(subject);
+    expect(header.querySelector('[data-skeleton-item="actions"]')).toBeNull();
+    delete cachedDeploys["dep-1"];
+  });
 });

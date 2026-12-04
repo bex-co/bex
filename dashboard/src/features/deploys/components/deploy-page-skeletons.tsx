@@ -1,4 +1,4 @@
-import { Info, TriangleAlert } from "lucide-react";
+import { Info, RotateCcw, TriangleAlert } from "lucide-react";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   Alert,
@@ -24,12 +24,23 @@ import {
   DEPLOY_ID_ROW_CLASS,
   DEPLOY_LOG_TOOLBAR_CLASS,
   DEPLOY_LOG_TOOLBAR_END_CLASS,
+  DEPLOY_TITLE_CLASS,
   DEPLOY_TITLE_ROW_CLASS,
+  ROLLBACK_CONTROL_CLASS,
   TIMELINE_DOT_CLASS,
   TIMELINE_LIST_CLASS,
   TIMELINE_SECTION_CLASS,
   TIMELINE_STEP_CLASS,
 } from "@/features/deploys/components/deploy-page-layout";
+import {
+  useCachedDeploy,
+  type CachedDeploy,
+} from "@/features/deploys/hooks/use-cached-deploy";
+import {
+  deployStatusActions,
+  offersDashboardRollback,
+  type DeployStatusActions,
+} from "@/features/deploys/lib/deploy-status";
 
 // Status, Duration, Deployed, Trigger, Source, Pre-deploy and the full-width
 // Image at their values' usual widths. The skeleton reserves the fullest
@@ -59,19 +70,71 @@ const FACTS = [
  * reads outlast the router's hold, before anything says whether the deploy
  * has any Notices, so it reserves none, as on a plain live deploy and as
  * Render's page shows no Notices heading over an empty list.
+ *
+ * The title is the cached deploy's own, laid out invisibly at the ready
+ * title's type beside the controls the ready header draws, so a commit
+ * subject that wraps takes as many lines as it will once the page lands
+ * (w1/172); a cold cache reserves one line.
  */
-export function DeployHeaderSkeleton() {
+export function DeployHeaderSkeleton({
+  deploy,
+  actions,
+}: {
+  /** The deploy as the cache holds it (useCachedDeploy); null on a cold
+   *  cache. */
+  deploy?: CachedDeploy | null;
+  /** The controls the ready header draws beside the title; none on the
+   *  Confirm Rollback page. */
+  actions?: DeployStatusActions | null;
+} = {}) {
+  const { t } = useTranslations();
   return (
     <div className={DEPLOY_HEADER_CLASS}>
       <div className={DEPLOY_TITLE_ROW_CLASS}>
         <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex h-7 items-center">
-            <Skeleton className="h-5 w-full max-w-md" />
-          </div>
+          {deploy ? (
+            <p
+              className={cn(
+                "relative",
+                DEPLOY_TITLE_CLASS,
+                !deploy.subject && "font-mono",
+              )}
+              data-skeleton-item="deploy-title"
+            >
+              <ReservedText>{deploy.title}</ReservedText>
+            </p>
+          ) : (
+            <div className="flex h-7 items-center">
+              <Skeleton className="h-5 w-full max-w-md" />
+            </div>
+          )}
+          {/* Kept for an image-backed deploy too, which has no id row: its
+              Image fact can outgrow the frame's (w1/187), and settles into
+              this room rather than pushing the log down. */}
           <div className={DEPLOY_ID_ROW_CLASS}>
             <Skeleton className="h-3 w-28" />
           </div>
         </div>
+        {actions?.cancel || actions?.rollback ? (
+          <div className="flex shrink-0 gap-2" data-skeleton-item="actions">
+            {actions.cancel ? (
+              <ReservedButton variant="outline" size="sm" data-touch-spacer>
+                {t("services.eventsCancelDeploy")}
+              </ReservedButton>
+            ) : null}
+            {actions.rollback ? (
+              <ReservedButton
+                variant="link"
+                size="sm"
+                className={ROLLBACK_CONTROL_CLASS}
+                data-touch-spacer
+              >
+                <RotateCcw />
+                {t("services.eventsRollback")}
+              </ReservedButton>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <div className={DEPLOY_FACTS_GRID_CLASS}>
         {FACTS.map((fact, i) => (
@@ -94,6 +157,34 @@ export function DeployHeaderSkeleton() {
       </div>
     </div>
   );
+}
+
+/**
+ * The header's frame for a deploy from the cache (w1/172), for the route's
+ * pending frames and for the page's header while its own read is out: the
+ * cached deploy's title, and the controls its state gives it (DeployActions)
+ * on a service of `serviceType`. The Confirm Rollback page's header
+ * (`rollback`) draws none.
+ */
+export function DeployHeaderFrame({
+  deployId,
+  serviceType,
+  rollback = false,
+}: {
+  deployId: string;
+  serviceType?: string | null;
+  rollback?: boolean;
+}) {
+  const deploy = useCachedDeploy(deployId);
+  const actions =
+    deploy && !rollback
+      ? deployStatusActions(
+          deploy.status,
+          deploy.buildAvailable,
+          offersDashboardRollback(serviceType),
+        )
+      : null;
+  return <DeployHeaderSkeleton deploy={deploy} actions={actions} />;
 }
 
 /** The status timeline's steps while they load: three steps at the loaded

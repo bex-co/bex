@@ -5,6 +5,8 @@
 query Deploy($serviceId: String!, $deployId: String!) {
   deploy(serviceId: $serviceId, deployId: $deployId) {
     id
+    # What the deploy page's frame reads back from the cache (w1/172).
+    ...CachedDeploy
     status
     trigger
     image

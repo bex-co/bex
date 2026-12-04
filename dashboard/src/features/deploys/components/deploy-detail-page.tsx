@@ -30,6 +30,7 @@ import { deployTitle } from "../lib/deploy-presentation";
 import { offersDashboardRollback } from "../lib/deploy-status";
 import { rangeStart, type LogRange } from "../lib/log-range";
 import { DeployHeader } from "./deploy-header";
+import { DeployHeaderFrame } from "./deploy-page-skeletons";
 import { DeployLogPanel } from "./deploy-log-panel";
 import { DeployTimeline } from "./deploy-timeline";
 import { DeployActions } from "./deploy-actions";
@@ -231,6 +232,13 @@ function DeployDetail({
           buildSourceId={service?.buildSourceId}
           buildSourceName={buildSource?.name}
           scaling={scaling}
+          frame={
+            <DeployHeaderFrame
+              deployId={deployId}
+              serviceType={service?.type}
+              rollback={rollback}
+            />
+          }
           actions={
             deploy && !rollback ? (
               <DeployActions

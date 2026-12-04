@@ -10,10 +10,8 @@ import { DEPLOY_REFETCH_QUERIES } from "@/common/lib/fetch-policy";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { useServiceBase } from "@/features/services/lib/service-base";
-import {
-  isCancelableDeployStatus,
-  isRollbackableDeployStatus,
-} from "@/features/deploys/lib/deploy-status";
+import { deployStatusActions } from "@/features/deploys/lib/deploy-status";
+import { ROLLBACK_CONTROL_CLASS } from "@/features/deploys/components/deploy-page-layout";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { ConfirmGateStatus } from "@/features/capabilities/components/confirm-gate-status";
 import {
@@ -31,11 +29,6 @@ import {
   type ResourceActionDecision,
   type ResourceActionId,
 } from "@/features/capabilities/lib/resource-actions";
-
-// The Rollback control, a link to the Confirm Rollback page or, while the
-// role or a precondition refuses it, a disabled button with the reason.
-const ROLLBACK_CONTROL_CLASS =
-  "h-8 gap-1.5 px-0 text-muted-foreground hover:text-foreground";
 
 export interface DeployActionsProps {
   serviceId: string;
@@ -96,11 +89,8 @@ export function DeployActions({
   const { currentWorkspaceId } = useWorkspace();
   const ownProjection = useDeployActions(projection ? null : serviceId);
   const deployActions = projection ?? ownProjection;
-  const statusCancel = isCancelableDeployStatus(status);
-  const statusRollback =
-    offerRollback &&
-    isRollbackableDeployStatus(status) &&
-    buildAvailable !== false;
+  const { cancel: statusCancel, rollback: statusRollback } =
+    deployStatusActions(status, buildAvailable, offerRollback);
 
   // The selected row's own status outranks the service-wide summary: a
   // rollbackable row stays a target when the latest-20 scan found none

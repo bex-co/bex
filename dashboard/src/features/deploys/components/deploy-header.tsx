@@ -44,6 +44,7 @@ import {
   DEPLOY_FACTS_GRID_CLASS,
   DEPLOY_HEADER_CLASS,
   DEPLOY_ID_ROW_CLASS,
+  DEPLOY_TITLE_CLASS,
   DEPLOY_TITLE_ROW_CLASS,
 } from "./deploy-page-layout";
 import type { DeployView } from "../hooks/use-deploy";
@@ -69,6 +70,9 @@ export interface DeployHeaderProps {
   /** Render's Scaling fact (w1/m661), from useDeployScaling: absent when it
    *  does not show, "loading" while its count is on its way. */
   scaling?: DeployScalingFact;
+  /** What stands in while `deploy` is still on its way: the cached deploy's
+   *  frame (DeployHeaderFrame, w1/172), else a one-line title's. */
+  frame?: ReactNode;
 }
 
 /**
@@ -88,6 +92,7 @@ export function DeployHeader({
   buildSourceId,
   buildSourceName,
   scaling,
+  frame,
 }: DeployHeaderProps) {
   const { t } = useTranslations();
   const titleId = useId();
@@ -96,7 +101,7 @@ export function DeployHeader({
   // order stays stable.
   const deployedAt = useLocalDateTime(deploy?.createdAt);
   const commitCreatedAt = useLocalDateTime(deploy?.commitCreatedAt);
-  if (!deploy) return <DeployHeaderSkeleton />;
+  if (!deploy) return frame ?? <DeployHeaderSkeleton />;
 
   const subject = deploySubject(deploy.commitMessage);
   const kind = deployStatusKind(deploy.status);
@@ -119,10 +124,7 @@ export function DeployHeader({
               deploy has none; its id is the only name it has. */}
           <h2
             id={titleId}
-            className={cn(
-              "text-lg leading-7 font-semibold tracking-tight break-words text-pretty",
-              !subject && "font-mono",
-            )}
+            className={cn(DEPLOY_TITLE_CLASS, !subject && "font-mono")}
           >
             {deployTitle(deploy.commitMessage, deploy.id)}
           </h2>
