@@ -86,7 +86,7 @@ func (sl logicalSlot) describe() string {
 // PostgreSQL 17's column, so major says whether to read it.
 func readLogicalSlots(ctx context.Context, conn *pgx.Conn, major int, target string) ([]logicalSlot, error) {
 	invalid := `wal_status = 'lost'`
-	if major >= appv1alpha1.LogicalSlotsCarriedMajor {
+	if major >= appv1alpha1.PgUpgradeLogicalSlotsMajor {
 		invalid += ` OR invalidation_reason IS NOT NULL`
 	}
 	rows, err := conn.Query(ctx, `SELECT slot_name::text, active, coalesce(`+invalid+`, false),
@@ -161,7 +161,7 @@ func (s *Service) upgradeLogicalSlotsNotice(ctx context.Context, d *appv1alpha1.
 		return "", unreadable(err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	if currentMajor < appv1alpha1.LogicalSlotsCarriedMajor {
+	if currentMajor < appv1alpha1.PgUpgradeLogicalSlotsMajor {
 		// Every slot goes, caught up or not: no position to compare with.
 		slots, err := readLogicalSlots(ctx, conn, currentMajor, "0/0")
 		if err != nil {

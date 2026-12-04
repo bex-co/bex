@@ -761,9 +761,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	if p.logicalReplication.Publishes() {
 		pgParams[paramMaxSlotWALKeepSize] = slotWALKeepSize(p.storageGB)
 	}
-	if syncsLogicalSlots(p) {
-		logicalSlotSync(spec, pgParams)
-	}
+	slotSyncHBA := logicalSlotSync(p, spec, pgParams)
 	if p.holdLogicalWorkers {
 		pgParams[paramMaxLogicalReplicationWorkers] = "0"
 	}
@@ -781,10 +779,14 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 		}
 		preload = append(preload, pgExtensionPreloadLibraries(extensionsMajor)...)
 	}
-	spec["postgresql"] = map[string]any{
+	postgresql := map[string]any{
 		"parameters":               pgParams,
 		"shared_preload_libraries": preload,
 	}
+	if slotSyncHBA != nil {
+		postgresql["pg_hba"] = slotSyncHBA
+	}
+	spec["postgresql"] = postgresql
 	if p.serverTLSSecret != "" {
 		spec["certificates"] = map[string]any{
 			"serverTLSSecret": p.serverTLSSecret,

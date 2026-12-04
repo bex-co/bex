@@ -19,7 +19,9 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -191,11 +193,16 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 	}
 	// A hot standby needs the primary's settings: max_connections and its
 	// siblings no lower, and the same preloaded libraries for the same image.
+	// pg_failover_slots stays with the primary's own standby: a replica is no
+	// failover target, so it copies no logical slot (syncsSlotsWithModule).
 	postgresql := map[string]any{}
 	for _, key := range []string{"parameters", "shared_preload_libraries"} {
 		if value, ok, _ := unstructured.NestedFieldCopy(primary, "postgresql", key); ok {
 			postgresql[key] = value
 		}
+	}
+	if parameters, ok := postgresql["parameters"].(map[string]any); ok {
+		maps.DeleteFunc(parameters, func(name string, _ any) bool { return failoverSlotsParameter(strings.ToLower(name)) })
 	}
 	if len(postgresql) > 0 {
 		spec["postgresql"] = postgresql

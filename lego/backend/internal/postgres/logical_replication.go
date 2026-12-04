@@ -561,13 +561,16 @@ func (s *Service) readLogicalReplication(ctx context.Context, d *appv1alpha1.Dat
 // failoverWarnings says what a failover or switchover does to the logical
 // replication of a database with a standby (w34/m543; ADR009 § Logical
 // replication › Failover). As a publisher: on 17 or later the operator keeps
-// each slot created with failover = true on the standby; before 17 that
-// takes the pg_failover_slots extension, which bex's PostgreSQL image does
-// not have yet (w8/420), so a failover loses every slot. As a subscriber
-// (w34/003): the standby replicates asynchronously, as Render's does, so an
-// automatic failover can lose what the subscriptions applied in its last
-// seconds, and the publishers, already told it was applied, never send it
-// again. Nothing to say for a database with no standby.
+// each slot created with failover = true on the standby. Before 17 the
+// operator runs pg_failover_slots (w8/m781), which keeps every slot on the
+// standby with no subscription option, at a price: turning it on restarts
+// the database once, a new slot reaches the standby only after a minute or
+// two, and every logical walsender waits while the standby is down, as after
+// a failover until the former primary rejoins as the standby. As a
+// subscriber (w34/003): the standby replicates asynchronously, as Render's
+// does, so an automatic failover can lose what the subscriptions applied in
+// its last seconds, and the publishers, already told it was applied, never
+// send it again. Nothing to say for a database with no standby.
 func failoverWarnings(d *appv1alpha1.Database, lr *appv1alpha1.DatabaseLogicalReplication, major int) []string {
 	if !d.Spec.HighAvailability {
 		return nil
@@ -575,10 +578,10 @@ func failoverWarnings(d *appv1alpha1.Database, lr *appv1alpha1.DatabaseLogicalRe
 	var warnings []string
 	switch {
 	case !lr.Publishes():
-	case major >= appv1alpha1.LogicalSlotsCarriedMajor:
+	case major >= appv1alpha1.SyncReplicationSlotsMajor:
 		warnings = append(warnings, "the database has a standby: a subscription keeps its place through a failover or switchover only when it was created WITH (failover = true), which needs a PostgreSQL 17 or later subscriber; re-create any other subscription after one")
 	default:
-		warnings = append(warnings, fmt.Sprintf("the database has a standby and runs PostgreSQL %d, whose failover or switchover does not carry logical replication slots to the standby (bex's image lacks pg_failover_slots, w8/420): after one, every subscriber must be re-created and copy its tables again; PostgreSQL 17 and later keep them", major))
+		warnings = append(warnings, fmt.Sprintf("the database has a standby and runs PostgreSQL %d: the standby keeps a copy of every replication slot, so each subscription keeps its place through a failover or switchover; do not create one WITH (failover = true), which a PostgreSQL %d publisher refuses. Publishing from a database with a standby restarts it once, a new subscription's slot reaches the standby within a minute or two (a failover before then loses it), and every subscriber waits while the standby is down, as after a failover until the former primary is back as the standby", major, major))
 	}
 	if lr.Subscribes() {
 		warnings = append(warnings, "the database has a standby, which replicates asynchronously, as Render's does: an automatic failover can lose the changes its subscriptions applied in the last seconds before it, and their publishers do not send those again; a failover requested on a healthy primary is a switchover and loses nothing. After an automatic failover, re-create a subscription over emptied tables when they must match its publisher exactly")

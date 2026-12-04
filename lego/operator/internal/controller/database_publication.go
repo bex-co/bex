@@ -17,9 +17,11 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -61,43 +63,104 @@ func slotWALKeepSize(storageGB int32) string {
 	return megabytes(int64(storageGB) * 1024 * slotWALKeepPercent / 100)
 }
 
-// The two settings CNPG's logical slot synchronization needs on PostgreSQL 17
-// and later, and that its admission webhook requires beside it: the standby
-// reports its oldest snapshot to the primary, and copies the primary's
-// failover slots (docs/src/replication.md § Logical Decoding Slot
-// Synchronization, CNPG v1.30.1). Both reload without a restart.
+// The settings CNPG's logical slot synchronization needs. On PostgreSQL 17
+// and later the standby copies the primary's failover slots itself
+// (sync_replication_slots); before 17 the pg_failover_slots module copies
+// every logical slot, and any parameter in its namespace enables it, which
+// also makes CNPG preload it and name the standbys' HA slots in its
+// standby_slot_names (docs/src/postgresql_conf.md § Enabling
+// pg_failover_slots, CNPG v1.30.1). CNPG's admission webhook requires
+// hot_standby_feedback beside either, and refuses synchronizeLogicalDecoding
+// below 17 without the module. All of them reload without a restart, except
+// the module's preload: turning it on or off restarts the cluster once.
 const (
 	paramHotStandbyFeedback   = "hot_standby_feedback"
 	paramSyncReplicationSlots = "sync_replication_slots"
+	failoverSlotsNamespace    = "pg_failover_slots."
+	// paramFailoverSlotNames selects the slots pg_failover_slots copies:
+	// every logical slot, the module's default, written out because only a
+	// parameter in its namespace enables the module.
+	paramFailoverSlotNames = failoverSlotsNamespace + "synchronize_slot_names"
 )
 
+// failoverSlotsHBA admits the standby's pg_failover_slots worker to every
+// database of the primary. It connects as CNPG's streaming_replica, with the
+// certificate in primary_conninfo, to the database of each slot it waits for
+// (pg_failover_slots.c wait_for_primary_slot_catchup), and CNPG's fixed rules
+// admit that user only to postgres and replication. The owner can keep slots
+// in any database it creates (w8/m155).
+const failoverSlotsHBA = "hostssl all streaming_replica all cert map=cnpg_streaming_replica"
+
 // syncsLogicalSlots reports whether the cluster keeps its logical slots
-// through a failover or switchover (w34/m543): a publisher with a standby,
-// running a major whose standbys synchronize slots. The running major counts
-// first, as for pg_create_subscription: a 16 server refuses to start with
-// sync_replication_slots in its configuration, and CNPG's webhook refuses the
-// flag below 17 without pg_failover_slots, which bex's image lacks (w8/420).
+// through a failover or switchover: a publisher with a standby, natively from
+// 17 (w34/m543), with pg_failover_slots before it (w8/m781).
 func syncsLogicalSlots(p clusterParams) bool {
-	return p.highAvailability && p.logicalReplication.Publishes() &&
-		runningMajor(p) >= appv1alpha1.LogicalSlotsCarriedMajor
+	return syncsSlotsNatively(p) || syncsSlotsWithModule(p)
 }
 
-// slotSyncParameter reports whether name is a setting syncsLogicalSlots
-// owns: while it holds, a legacy declared value of any spelling is dropped.
+// syncsSlotsNatively reports whether the cluster synchronizes the slots
+// created with failover = true through sync_replication_slots. The running
+// major counts first, as for pg_create_subscription: a 16 server refuses to
+// start with sync_replication_slots in its configuration.
+func syncsSlotsNatively(p clusterParams) bool {
+	return p.highAvailability && p.logicalReplication.Publishes() &&
+		runningMajor(p) >= appv1alpha1.SyncReplicationSlotsMajor
+}
+
+// syncsSlotsWithModule reports whether the cluster synchronizes every
+// logical slot through pg_failover_slots: an HA publisher running 13-16. The
+// data directory's major counts too: once pg_upgrade has moved it to 17 or
+// later, the target's instance starts without the module rather than
+// restarting to drop it once it is ready. Every 13-18 operand carries the
+// module (ADR092 § Consequences).
+func syncsSlotsWithModule(p clusterParams) bool {
+	running := runningMajor(p)
+	data, _ := strconv.Atoi(cmp.Or(p.dataVersion, p.runningVersion))
+	return p.highAvailability && p.logicalReplication.Publishes() &&
+		running > 0 && running < appv1alpha1.SyncReplicationSlotsMajor && data < appv1alpha1.SyncReplicationSlotsMajor
+}
+
+// slotSyncParameter reports whether name, already folded to lower case, is a
+// setting syncsLogicalSlots owns: while it holds, a legacy declared value of
+// any spelling is dropped. A pg_failover_slots setting is the projection's
+// whether or not it holds (failoverSlotsParameter).
 func slotSyncParameter(name string) bool {
 	return name == paramHotStandbyFeedback || name == paramSyncReplicationSlots
 }
 
-// logicalSlotSync turns on CNPG's logical slot synchronization in spec. CNPG
-// then names the standbys' HA slots in synchronized_standby_slots, so a
-// subscription created with failover = true is sent a change only once the
-// standby has it, and finds its slot on the standby after a promotion.
-func logicalSlotSync(spec, pgParams map[string]any) {
+// failoverSlotsParameter reports whether name, already folded to lower case,
+// is in pg_failover_slots' namespace. Any such parameter makes CNPG preload
+// the module, which its webhook refuses without a standby and
+// hot_standby_feedback, so only syncsSlotsWithModule sets one: a declared
+// value can neither enable the module nor lift the projection's.
+func failoverSlotsParameter(name string) bool {
+	return strings.HasPrefix(name, failoverSlotsNamespace)
+}
+
+// logicalSlotSync turns on CNPG's logical slot synchronization in spec while
+// syncsLogicalSlots holds, the native kind on 17 and later and
+// pg_failover_slots before it. CNPG then names the standbys' HA slots in
+// synchronized_standby_slots, or in pg_failover_slots.standby_slot_names, so
+// a logical walsender sends a change only once the standby has it, and its
+// slot is on the standby after a promotion. Natively that holds for the
+// subscriptions created with failover = true; the module holds every logical
+// walsender and copies every logical slot. It returns the pg_hba rules the
+// module's worker needs (failoverSlotsHBA), nil otherwise.
+func logicalSlotSync(p clusterParams, spec, pgParams map[string]any) (hba []any) {
+	switch {
+	case syncsSlotsNatively(p):
+		pgParams[paramSyncReplicationSlots] = "on"
+	case syncsSlotsWithModule(p):
+		pgParams[paramFailoverSlotNames] = "name_like:%"
+		hba = []any{failoverSlotsHBA}
+	default:
+		return nil
+	}
 	pgParams[paramHotStandbyFeedback] = "on"
-	pgParams[paramSyncReplicationSlots] = "on"
 	spec["replicationSlots"] = map[string]any{
 		"highAvailability": map[string]any{"synchronizeLogicalDecoding": true},
 	}
+	return hba
 }
 
 // markPublisherRole gives the publisher role CNPG's `replication: true` in the

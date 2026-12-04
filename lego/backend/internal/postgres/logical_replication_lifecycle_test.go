@@ -20,6 +20,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -141,9 +142,10 @@ func TestDroppedSlotsNotice(t *testing.T) {
 }
 
 // The verb tells the operator how a failover treats a database with a
-// standby. As a publisher (t002): before 17 every slot is lost, pending
-// pg_failover_slots in bex's image (w8/420); from 17 a subscription keeps its
-// place only with failover = true. As a subscriber, on every major (w34/003):
+// standby. As a publisher (t002): before 17 every slot keeps its place with
+// no subscription option, through pg_failover_slots, and the answer names
+// what that costs (w8/m781); from 17 a subscription keeps its place only with
+// failover = true. As a subscriber, on every major (w34/003):
 // the asynchronous standby can miss what the subscriptions applied last, which
 // their publishers never resend. A database with no standby, or not enabled,
 // has nothing to warn about.
@@ -153,6 +155,7 @@ func TestFailoverWarnings(t *testing.T) {
 	created := &appv1alpha1.DatabaseLogicalReplication{Subscriptions: []appv1alpha1.DatabaseLogicalSubscription{{Name: "from_render"}}}
 	both := &appv1alpha1.DatabaseLogicalReplication{PublisherRole: "cdc_reader", Schemas: []string{"public"}, SubscriberRole: "cdc_reader"}
 	const subscriberLoss = "an automatic failover can lose the changes its subscriptions applied"
+	const moduleKeeps = "the standby keeps a copy of every replication slot, so each subscription keeps its place"
 	for _, tc := range []struct {
 		name  string
 		ha    bool
@@ -160,8 +163,8 @@ func TestFailoverWarnings(t *testing.T) {
 		major int
 		want  []string
 	}{
-		{name: "HA publisher on 16", ha: true, lr: publisher, major: 16, want: []string{"w8/420"}},
-		{name: "HA publisher on 13", ha: true, lr: publisher, major: 13, want: []string{"PostgreSQL 13, whose failover or switchover does not carry"}},
+		{name: "HA publisher on 16", ha: true, lr: publisher, major: 16, want: []string{moduleKeeps}},
+		{name: "HA publisher on 13", ha: true, lr: publisher, major: 13, want: []string{"runs PostgreSQL 13: the standby keeps a copy of every replication slot"}},
 		{name: "HA publisher on 17", ha: true, lr: publisher, major: 17, want: []string{"WITH (failover = true)"}},
 		{name: "HA publisher on 18", ha: true, lr: publisher, major: 18, want: []string{"WITH (failover = true)"}},
 		{name: "publisher without a standby", lr: publisher, major: 16},
@@ -169,7 +172,7 @@ func TestFailoverWarnings(t *testing.T) {
 		{name: "HA subscriber role on 16", ha: true, lr: subscriber, major: 16, want: []string{subscriberLoss}},
 		{name: "HA with subscriptions bex creates on 15", ha: true, lr: created, major: 15, want: []string{subscriberLoss}},
 		{name: "HA publisher and subscriber on 18", ha: true, lr: both, major: 18, want: []string{"WITH (failover = true)", subscriberLoss}},
-		{name: "HA publisher and subscriber on 16", ha: true, lr: both, major: 16, want: []string{"w8/420", subscriberLoss}},
+		{name: "HA publisher and subscriber on 16", ha: true, lr: both, major: 16, want: []string{moduleKeeps, subscriberLoss}},
 		{name: "subscriber without a standby", lr: subscriber, major: 18},
 		{name: "HA, not enabled", ha: true, major: 16},
 	} {
@@ -183,6 +186,20 @@ func TestFailoverWarnings(t *testing.T) {
 			for i, want := range tc.want {
 				if !strings.Contains(got[i], want) {
 					t.Fatalf("warning %d = %q, want it to name %q", i, got[i], want)
+				}
+			}
+			// Before 17 the answer names what keeping the slots costs, and
+			// no longer says a failover loses them (w8/m781).
+			if tc.lr.Publishes() && tc.major < appv1alpha1.SyncReplicationSlotsMajor && len(got) > 0 {
+				for _, want := range []string{"WITH (failover = true), which a PostgreSQL " + strconv.Itoa(tc.major) + " publisher refuses", "restarts it once", "within a minute or two", "every subscriber waits while the standby is down", "until the former primary is back as the standby"} {
+					if !strings.Contains(got[0], want) {
+						t.Errorf("warning %q does not say %q", got[0], want)
+					}
+				}
+				for _, stale := range []string{"re-created", "lacks", "does not carry"} {
+					if strings.Contains(got[0], stale) {
+						t.Errorf("warning %q still says %q", got[0], stale)
+					}
 				}
 			}
 		})

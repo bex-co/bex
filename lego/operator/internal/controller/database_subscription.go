@@ -90,15 +90,18 @@ func holdsRecoveredSubscriptions(db *appv1alpha1.Database, live *unstructured.Un
 }
 
 // logicalReplicationParameter reports whether the logical-replication
-// projection owns the setting name for p: the publisher's WAL bound, the
-// slot synchronization settings, a recovered copy's worker guard. A legacy
-// declared value of any spelling gives way to it.
+// projection owns the setting name, folded to lower case, for p: the
+// publisher's WAL bound, the slot synchronization settings, a recovered
+// copy's worker guard, and every pg_failover_slots setting. A legacy declared
+// value of any spelling gives way to it.
 func logicalReplicationParameter(p clusterParams, name string) bool {
 	switch {
 	case name == paramMaxSlotWALKeepSize:
 		return p.logicalReplication.Publishes()
 	case slotSyncParameter(name):
 		return syncsLogicalSlots(p)
+	case failoverSlotsParameter(name):
+		return true
 	case name == paramMaxLogicalReplicationWorkers:
 		return p.holdLogicalWorkers
 	}

@@ -62,6 +62,12 @@ import (
 // database of the instance, so the sweep connects as streaming_replica to the
 // postgres database, the one CloudNativePG's pg_hba lets it reach by client
 // certificate.
+//
+// Before 17 the standby's slots come from pg_failover_slots (w8/m781), which
+// copies every logical slot and moves a same-name slot it finds forward to
+// the primary's position, so an old primary's stale copy is advanced rather
+// than blocking anything. The sweep leaves 13-16 alone, which have no synced
+// column to tell a copy from a leftover anyway.
 
 // standbySlotSweepInterval is how often the standbys are checked: the slot
 // sync worker's longest nap, so a rejoined standby synchronizes again within
@@ -274,17 +280,17 @@ const staleSlotFilter = `slot_type = 'logical' AND NOT synced AND NOT active AND
 
 // dropStaleSlots drops the stale logical slots of a standby on PostgreSQL 17
 // or later, and does nothing on a primary, whose slots are the subscribers'
-// own, or before 17, which has no slot synchronization (and no synced
-// column). Each drop checks again, in the same statement, that the instance
-// is still in recovery and the slot still stale: an instance promoted since
-// keeps its slots, and one taken by a walsender is left.
+// own, or before 17, whose standby pg_failover_slots keeps current (and which
+// has no synced column). Each drop checks again, in the same statement, that
+// the instance is still in recovery and the slot still stale: an instance
+// promoted since keeps its slots, and one taken by a walsender is left.
 func dropStaleSlots(ctx context.Context, conn *pgx.Conn) ([]string, error) {
 	var version int
 	var inRecovery bool
 	if err := conn.QueryRow(ctx, `SELECT current_setting('server_version_num')::int, pg_catalog.pg_is_in_recovery()`).Scan(&version, &inRecovery); err != nil {
 		return nil, mapPGError(err)
 	}
-	if version/10000 < appv1alpha1.LogicalSlotsCarriedMajor || !inRecovery {
+	if version/10000 < appv1alpha1.SyncReplicationSlotsMajor || !inRecovery {
 		return nil, nil
 	}
 	rows, err := conn.Query(ctx, `SELECT slot_name::text FROM pg_catalog.pg_replication_slots WHERE `+staleSlotFilter+` ORDER BY slot_name`)

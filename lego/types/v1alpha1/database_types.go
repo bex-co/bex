@@ -362,12 +362,17 @@ const LogicalSubscriptionsMax = 4
 // Subscriptions serve the majors before it.
 const PgCreateSubscriptionMajor = 16
 
-// LogicalSlotsCarriedMajor is the first PostgreSQL major that carries a
-// logical replication slot through a failover (a standby synchronizes the
-// slots created with failover = true, sync_replication_slots) and through a
-// major-version upgrade (pg_upgrade migrates logical slots only from 17 or
-// later). On the majors before it, both lose every logical slot.
-const LogicalSlotsCarriedMajor = 17
+// SyncReplicationSlotsMajor is the first PostgreSQL major whose standby
+// synchronizes logical replication slots itself (sync_replication_slots), for
+// the slots created with failover = true. A publisher with a standby on an
+// earlier major keeps every logical slot through a failover with the
+// pg_failover_slots module instead (w8/m781).
+const SyncReplicationSlotsMajor = 17
+
+// PgUpgradeLogicalSlotsMajor is the first PostgreSQL major from which
+// pg_upgrade migrates logical replication slots: an upgrade from an earlier
+// major loses every one.
+const PgUpgradeLogicalSlotsMajor = 17
 
 // LogicalSubscriptionSSLModes are the sslmode values a Subscription may
 // name, as the CRD's enum does; LogicalSubscriptionDefaultSSLMode is the one

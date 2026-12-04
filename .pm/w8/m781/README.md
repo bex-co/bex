@@ -1,18 +1,18 @@
 # w8 · m781 — An HA logical-replication publisher on PostgreSQL 13–16 keeps its slots through a failover
 
-**Worker:** worker8 **Goal:** on PostgreSQL 13–16, an enabled publisher with a standby keeps every logical replication slot through a failover or switchover through `pg_failover_slots`, which bex's operands already carry from CloudNativePG's base, so a subscriber continues without being re-created, as it does on 17 and later. **Status:** todo
+**Worker:** worker8 **Goal:** on PostgreSQL 13–16, an enabled publisher with a standby keeps every logical replication slot through a failover or switchover through `pg_failover_slots`, which bex's operands already carry from CloudNativePG's base, so a subscriber continues without being re-created, as it does on 17 and later. **Status:** in progress (t001–t007 done; t008 needs a paid HA 16 fixture)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Operator: an HA publisher on 13–16 loads `pg_failover_slots` and synchronizes its logical slots | 1h | — |
-| [t002](t002.md) | Real PostgreSQL 16 and 13: slots survive a promotion as CloudNativePG configures `pg_failover_slots` | 45m | t001 |
-| [t003](t003.md) | bex-api: the enable answer says 13–16 HA publishers keep their slots, and what the enable costs | 35m | t001 |
-| [t004](t004.md) | Docs: ADR009 § Lifecycle, ADR092 § Consequences, the ADR018 row and the runbook | 30m | t002, t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005, t006 |
+| [t001](done/t001.md) | Operator: an HA publisher on 13–16 loads `pg_failover_slots` and synchronizes its logical slots — DONE | 1h | — |
+| [t002](done/t002.md) | Real PostgreSQL 16 and 13: slots survive a promotion as CloudNativePG configures `pg_failover_slots` — DONE | 45m | t001 |
+| [t003](done/t003.md) | bex-api: the enable answer says 13–16 HA publishers keep their slots, and what the enable costs — DONE | 35m | t001 |
+| [t004](done/t004.md) | Docs: ADR009 § Lifecycle, ADR092 § Consequences, the ADR018 row and the runbook — DONE | 30m | t002, t003 |
+| [t005](done/t005.md) | Render parity — DONE | 20m | t004 |
+| [t006](done/t006.md) | Simplify — DONE | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — DONE | 45m | t005, t006 |
 | [t008](t008.md) | Production replay: a paid HA publisher on 16 fails over with an outside subscriber | 45m | t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
@@ -40,3 +40,50 @@ Total: **9 tasks, about 5h05m**.
 - **Expected outcome:** a customer publishing from an HA database on 13–16 keeps its subscribers through a failover or switchover, without re-creating each subscription and copying every table again.
 - **Why now:** w8/m92 closed on 2026-12-04 without it, and this item now owns the gap. Each HA 13–16 publisher's next failover still forces a full resync, and nothing else depends on this work.
 - **Render parity task included:** a failover is requested through REST, GraphQL, MCP and the dashboard, and the subscriber's experience after it is customer-facing. Render's own behavior on failover is still uncaptured ([w34/001](../../w34/blocked/001.md)).
+
+## Results (2026-12-04)
+
+### t001 — the projection
+
+- **The rule.** `syncsSlotsWithModule` (`lego/operator/internal/controller/database_publication.go`) holds for an HA publisher whose running major and data major are both 13–16. It sets `hot_standby_feedback: on`, `pg_failover_slots.synchronize_slot_names: name_like:%` and `replicationSlots.highAvailability.synchronizeLogicalDecoding: true`, and adds `hostssl all streaming_replica all cert map=cnpg_streaming_replica` to `postgresql.pg_hba`. 17 and later keep `sync_replication_slots` as before. `LogicalSlotsCarriedMajor` became `SyncReplicationSlotsMajor` (failover) and `PgUpgradeLogicalSlotsMajor` (`pg_upgrade`), both 17.
+- **Tenant values and read replicas.** Every `pg_failover_slots.*` parameter, in any spelling, is operator-managed on every database (`logicalReplicationParameter`): a tenant value can neither enable the module nor lift the projection's. A read replica's Cluster drops them from the parameters it copies from the primary.
+- **CloudNativePG v1.30.1, run from its source** against the projected Clusters. Its admission webhook accepted, at create, an HA publisher on 16 and on 13 (the module), on 18 (native), a 16 one disabled, and a 16 → 17 upgrade before and after `pg_upgrade`. It accepted each update between them: enable, disable, the upgrade's start and its `pg_upgrade` step. It refused the 16 Cluster without the module parameter (`pg_failover_slots extension must be enabled to use synchronizeLogicalDecoding`) and without `hot_standby_feedback`. Its configuration code (`CreatePostgresqlConfiguration`, `pg_hba` rendering) put `pg_failover_slots` last in `shared_preload_libraries`, set `pg_failover_slots.standby_slot_names` to the standby's HA slot, and added the `pg_hba` line after CloudNativePG's fixed rules. The 18 and disabled Clusters rendered neither.
+- **Production, read-only on 2026-12-04:** 6 tenant `Database` objects, none with `spec.highAvailability` and none with `spec.logicalReplication`. So no customer database restarts when this rolls out.
+
+### t002 — real PostgreSQL 16.16 and 13.22
+
+- **Setup.** bex's 16 and 13 operand images (the digests in `bexOperandImages`) as two instances, set up as CloudNativePG 1.30.1 renders the projection: the module preloaded, `synchronize_slot_names = 'name_like:%'`, `standby_slot_names` naming the standby's physical slot, `hot_standby_feedback`, `wal_sender_timeout` and `wal_receiver_timeout` 5 s, TLS, `streaming_replica` by client certificate under CloudNativePG's fixed rules plus the added one. A network alias stood in for the `-rw` Service. After each promotion the new primary got the old instance's HA slot and named it in `standby_slot_names`, as CloudNativePG's `reconcilePrimaryHAReplicationSlots` does. An outside `postgres:16-alpine` subscribed `FOR ALL TABLES` without `failover`, and a writer inserted every 20 ms throughout.
+- **To reproduce:** the scripts are not kept on the board. Build the two-instance pair from the operand image with `initdb`, `pg_basebackup -S <slot>`, `standby.signal` and the settings above, then run the sequence below with `docker exec … psql`.
+- **Results, each the same on 16 and 13:**
+  - **The pg_hba rule is needed.** Without it, the standby's worker exited (exit code 1) at its first connection to the slot's database `app`, and no slot reached the standby.
+  - **A new slot reaches the standby after 62–63 s**, listed with `active = f`. It shows `active = t` while the worker waits for the primary's slot to pass the standby's position.
+  - **A stopped standby holds every subscriber.** For 30 s the subscriber stayed at the same row count while the primary went on (16: 1,646 rows against 2,320). The primary logged `terminating walsender process due to pg_failover_slots.standby_slot_names replication timeout` 6 times, once per `wal_sender_timeout`, and the subscriber reconnected each time. The subscriber moved again 1–2 s after the standby returned.
+  - **A clean switchover, then the old primary rejoining without `pg_rewind`.** The subscriber reconnected to the new primary on the same slot. The rejoined instance kept its own copy of `sub` at the position it stopped. On 16 that copy was ahead of the new primary's, and the worker logged `not synchronizing slot sub; synchronization would move it backward` once. It moved the copy to the new primary's position within 60 s on 16 and within 30 s on 13. Nothing needs dropping, so bex-api's standby sweep stays 17+ (`dropStaleSlots` in `standby_slots.go` returns below 17).
+  - **A failover by killing the primary, then the old one rejoining through `pg_rewind`.** The promoted instance had `sub`, and the subscriber resumed on it. For the 20 s until the former primary rejoined as the standby, the subscriber received nothing: the new primary waits on the former primary's HA slot. It moved again within 1 s of the rejoin.
+  - **Every row exactly once** after the writer stopped: 5,936 rows on 16 and 6,504 on 13, row count and `md5` over every row equal on both sides, the same subscription OID, and no re-created slot.
+  - **A PostgreSQL 17 subscriber asking for `failover = true`** against the 16 publisher failed with `could not create replication slot "sub17": ERROR: unrecognized option: failover`, and succeeded without it.
+
+### t003 — the enable answer
+
+- `failoverWarnings`' 13–16 branch now says the standby keeps every slot with no subscription option, that a 13–16 publisher refuses `failover = true`, that publishing from an HA database restarts it once, that a new slot reaches the standby within a minute or two, and that every subscriber waits while the standby is down, and after a failover until the former primary is back. 17+, subscriber and non-HA answers are unchanged.
+- An enable whose preload restarts the database can outlast the verb's two-minute wait. It then exits 3 with the change written, and a rerun reads it (the runbook says so).
+
+### t004 — docs
+
+- ADR009 § Failover and switchover (the 13–16 bullet: the rule, the major, the `pg_hba` rule, the costs, the rejoin, tenants and read replicas, the local check), ADR092 § Consequences, the ADR018 "Logical replication (lifecycle)" row (◐ stays for t008 and w34/001) and the runbook's 13–16 bullet. The `bex-postgres` skill in `lego/cli/internal/skills/pack/` and its five plugin copies said a 13–16 failover loses the slots. They now say every subscription keeps its place without `failover`, and the plugin manifests were regenerated (`go run ./hack/plugins`).
+
+### t005 — Render parity
+
+- **Every surface reaches one path.** REST `POST /v1/postgres/{id}/failover` (`rest.go`), GraphQL `failoverDatabase` (`graphql.go`), MCP (`mcp.go`) and the dashboard's HA panel (through `failoverDatabase`) all call `Service.Failover`, which stamps `spec.failoverAt`. The operator's switchover then keeps the slots on 13–16 the same way whichever surface asked. No surface's copy mentions logical slots. The only customer-facing text that said 13–16 slots are lost was the verb's warning and the `bex-postgres` skill, both corrected.
+- **Render, re-read 2026-12-04.** [postgresql-high-availability](https://render.com/docs/postgresql-high-availability): the standby "asynchronously replicates", a failover takes "a few seconds", "When the degraded instance becomes healthy again, it becomes the new standby", and "Enabling HA requires a database restart". [postgresql-logical-replication](https://render.com/docs/postgresql-logical-replication) still says nothing about failover, standbys or slots. No drift to file: Render's own failover behavior for slots stays uncaptured under [w34/001](../../w34/blocked/001.md).
+
+### t006 — simplify
+
+- `/simplify` over the changed operator, types and backend code found no reuse or efficiency issue. It reflowed one comment in `standby_slots.go`.
+- `make lint`'s gocyclo then put `cnpgClusterSpec` at 31, over its limit of 30. `logicalSlotSync` now checks the rule itself and returns the `pg_hba` rule its module needs, so `cnpgClusterSpec` has one branch fewer.
+
+### t007 — tests
+
+- **Revert checks, each watched failing:** the 13–16 rule returning false fails `TestLogicalSlotSyncOnlyForHAPublishers`, `TestLogicalSlotSyncWithdraws` and `TestReadReplicaLeavesFailoverSlotsWithThePrimary`. Dropping the `pg_hba` rule, or the data-major condition, fails `TestLogicalSlotSyncOnlyForHAPublishers`. Letting tenant `pg_failover_slots.*` values through fails `TestDeclaredFailoverSlotsSettingsAreDropped`, and copying them to a read replica fails `TestReadReplicaLeavesFailoverSlotsWithThePrimary`. The old 13–16 warning fails `TestFailoverWarnings`.
+- **No qualify test.** `scripts/cnpg-operator-qualify.sh` makes a one-node kind cluster, and bex's HA projection asks for `podAntiAffinityType: required`, so a second instance never schedules there. A multi-node qualify cluster is a harness change of its own, so t002 (real PostgreSQL, both majors) and t008 (production) cover the behavior.
+- `make test` (operator, envtest included), `make lint` and `go test ./internal/skills/...` (cli) pass. The backend suite runs in the ship gates.
