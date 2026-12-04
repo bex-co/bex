@@ -416,9 +416,9 @@ func TestPermanentPullFailureSettlesBeforeRolloutDeadline(t *testing.T) {
 // has not had a probe period to fail. The diagnosis Ready already carried for
 // this generation must survive to the terminal, not the generic line.
 func TestRolloutDeadlineKeepsProbeDiagnosisAcrossLateRestart(t *testing.T) {
-	const probeMsg = "the container is running but its startup health check has not succeeded, so the rollout is waiting: a TCP connect to port 3000."
+	const probeMsg = "The container is running but its startup health check has not succeeded, so the rollout is waiting: a TCP connect to port 3000."
 	// w4/202: the failed deploy states the outcome, not the in-flight wait.
-	const terminalMsg = "the container is running but its startup health check never succeeded within the rollout window, so the deploy failed: a TCP connect to port 3000."
+	const terminalMsg = "The container is running but its startup health check never succeeded within the rollout window, so the deploy failed: a TCP connect to port 3000."
 	restartedPod := func() *corev1.Pod {
 		notStarted := false
 		return &corev1.Pod{

@@ -3433,7 +3433,7 @@ func TestDeployStallReasonOnlyForActionableDiagnoses(t *testing.T) {
 			},
 		}
 	}
-	const probeMsg = "the container is running but its readiness health check has not succeeded, " +
+	const probeMsg = "The container is running but its readiness health check has not succeeded, " +
 		"so the rollout is waiting: GET /qa-bogus-health on port 3000."
 
 	for _, tc := range []struct {
@@ -3480,7 +3480,7 @@ func TestProbeStallIsNotAnOutageWhileTheDeployIsOpen(t *testing.T) {
 			ActiveRevision: "rev-3",
 			Conditions: []metav1.Condition{{
 				Type: "Ready", Status: metav1.ConditionFalse, Reason: "HealthCheckFailing",
-				Message:            "the container is running but its readiness health check has not succeeded",
+				Message:            "The container is running but its readiness health check has not succeeded",
 				ObservedGeneration: 5,
 			}},
 		},
@@ -3494,7 +3494,7 @@ func TestProbeStallIsNotAnOutageWhileTheDeployIsOpen(t *testing.T) {
 // probe diagnosis instead of the generic health-gate line — the user gets the
 // same sentence whether they read the row before or after it closed.
 func TestFailedDeployInheritsTheProbeDiagnosis(t *testing.T) {
-	const probeMsg = "the container is running but its readiness health check has not succeeded, " +
+	const probeMsg = "The container is running but its readiness health check has not succeeded, " +
 		"so the rollout is waiting: GET /qa-bogus-health on port 3000."
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Generation: 5},

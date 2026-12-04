@@ -36,7 +36,7 @@ func TestParkedRolloutClosesWithItsLastStallDiagnosis(t *testing.T) {
 		name, reason, message string
 	}{
 		{"crash loop", "CrashLoopBackOff", "the container keeps crashing on start (last exit code 127)"},
-		{"tcp probe", "HealthCheckFailing", "the container is running but its readiness health check has not succeeded, " +
+		{"tcp probe", "HealthCheckFailing", "The container is running but its readiness health check has not succeeded, " +
 			"so the rollout is waiting: a TCP connect to port 3000."},
 		// w8/223: the workspace quota refused the new instance.
 		{"quota", "RolloutBlockedByQuota", "the workspace's resource quota is full (memory: 5888Mi of 6Gi in use, " +
@@ -167,7 +167,7 @@ func TestGateCloseOfAnUnsettledProbeStallReadsAsFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe := func(phrase string) string {
-		return "the container is running but its startup health check " + phrase +
+		return "The container is running but its startup health check " + phrase +
 			": GET /hang on port 10000. Check that the path returns a 2xx or 3xx status on the service's own port."
 	}
 	stall := probe(appv1alpha1.ProbeStallWaiting)

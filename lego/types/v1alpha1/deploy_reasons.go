@@ -211,9 +211,16 @@ const (
 	DeployReasonQueuedCapacityShort  = "queued_capacity_short"
 )
 
-// The health-check stall sentence's parts, shared by its templates.
+// The health-check stall sentence's parts, shared by its templates. The
+// sentence stands on its own in the deploy page's Notices, the deploys list,
+// Events, REST, MCP and the failure email, so it opens with a capital (w1/171).
 const (
-	probeStallHead      = "the container is running but its {kind} health check "
+	probeStallOpening = "The container is running but its "
+	// A row stored before w1/171 opens in lower case and still reads as its
+	// code (ParseDeployReason).
+	legacyProbeStallOpening = "the container is running but its "
+
+	probeStallHead      = probeStallOpening + "{kind} health check "
 	probeStallHTTP      = ": GET {path} on port {port}."
 	probeStallTCP       = ": a TCP connect to port {port}."
 	probeStallOther     = ": the configured health check."
@@ -563,6 +570,9 @@ func (m deployReasonMatcher) params(match []string) ([]DeployReasonParam, bool) 
 // ParseDeployReason names the template a stored sentence came from, with its
 // parameters. ok is false for a sentence no template matches.
 func ParseDeployReason(text string) (code string, params []DeployReasonParam, ok bool) {
+	if rest, legacy := strings.CutPrefix(text, legacyProbeStallOpening); legacy {
+		text = probeStallOpening + rest
+	}
 	for _, m := range deployReasonMatchers {
 		match := m.re.FindStringSubmatch(text)
 		if match == nil {

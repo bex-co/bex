@@ -138,7 +138,7 @@ func TestImagePortStallHint(t *testing.T) {
 			t.Fatalf("hint %q lacks %q", hint, want)
 		}
 	}
-	msg := "the container is running but its readiness health check " + probeStallWaiting + ": a TCP connect to port 8123." + hint
+	msg := "The container is running but its readiness health check " + probeStallWaiting + ": a TCP connect to port 8123." + hint
 	if got := terminalStallMessage(reasonHealthCheckFailing, msg); !strings.Contains(got, probeStallFailed) || !strings.Contains(got, "(8123, 9000, 9009)") {
 		t.Fatalf("terminal diagnosis lost the outcome or the ports: %q", got)
 	}

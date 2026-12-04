@@ -79,7 +79,7 @@ describe("deployReasonText", () => {
       { name: "hint", value: "" },
     ]);
     const sentence =
-      "the container is running but its startup health check never succeeded within the rollout window, so the deploy failed: GET /healthz on port 3000." +
+      "The container is running but its startup health check never succeeded within the rollout window, so the deploy failed: GET /healthz on port 3000." +
       " The liveness check has already restarted the container 3 time(s), so the check is failing rather than merely slow." +
       " Check that the path returns a 2xx or 3xx status on the service's own port.";
     const zhSentence =
@@ -97,6 +97,30 @@ describe("deployReasonText", () => {
       expect(deployReasonText(translator("zh"), sentence, stall)).toBe(
         zhSentence,
       );
+    });
+
+    // w1/171: the stall is a sentence of its own in the deploy page's
+    // Notices, the deploys list row and the Events row, so every en form of
+    // it opens with a capital, waiting and failed alike; zh keeps its own.
+    it("opens a sentence in en for every check, waiting and failed alike", () => {
+      const codes = Object.keys(en)
+        .filter((key) => key.startsWith("deploys.reason.probe_"))
+        .map((key) => key.slice("deploys.reason.".length));
+      expect(codes).toEqual(
+        expect.arrayContaining(["probe_http_waiting", "probe_http_failed"]),
+      );
+      for (const code of codes) {
+        const template = wire(code, [
+          ...stallParams,
+          { name: "hint", value: "" },
+        ]);
+        expect(deployReasonText(translator("en"), "", template)).toMatch(
+          /^The container is running but its startup health check /,
+        );
+        expect(deployReasonText(translator("zh"), "", template)).toMatch(
+          /^容器正在运行，但其启动健康检查/,
+        );
+      }
     });
 
     // w5/m356: the port hints bex-api read as parts are worded one by one,
@@ -248,7 +272,7 @@ describe("deployReasonText", () => {
       [{ code: "hint_background_worker", params: [], text: worker }],
     );
     const sentence =
-      "the container is running but its startup health check never succeeded within the rollout window, so the deploy failed: a TCP connect to any open port on the instance." +
+      "The container is running but its startup health check never succeeded within the rollout window, so the deploy failed: a TCP connect to any open port on the instance." +
       " No Health Check Path is set, so the check is a TCP connect, which only asks whether the process is listening on at least one port." +
       worker;
     expect(deployReasonText(translator("en"), sentence, stall)).toBe(sentence);

@@ -332,7 +332,7 @@ describe("DeployNotices", () => {
   // "In Progress" for the full 900s budget.
   it("names the health check a rollout waits on, and what the operator found", () => {
     const stall =
-      "the container is running but its readiness health check has not " +
+      "The container is running but its readiness health check has not " +
       "succeeded, so the rollout is waiting: GET /qa-bogus-health on port 3000.";
     renderNotices(
       deploy({ status: "update_in_progress", stallReason: stall }),
@@ -345,6 +345,49 @@ describe("DeployNotices", () => {
     expect(screen.getByRole("link", { name: "health check" })).toHaveAttribute(
       "href",
       HEALTH_CHECK_DOCS_URL,
+    );
+  });
+
+  // w1/171: each notice is a sentence of its own, so the health-check
+  // reason opens with a capital in en, waiting and failed alike, even for a
+  // reason stored in lower case before then, which bex-api reads by its code.
+  it("opens the health-check reason as a sentence, waiting and failed", () => {
+    const template = (code: string) => ({
+      code,
+      params: {
+        kind: "startup",
+        path: "/healthz",
+        port: "8080",
+        restarts: "0",
+        hint: "",
+      },
+      parts: [],
+      remainder: "",
+    });
+    const head = "the container is running but its startup health check ";
+    const waiting = `${head}has not succeeded, so the rollout is waiting: GET /healthz on port 8080. Check that the path returns a 2xx or 3xx status on the service's own port.`;
+    const failed = `${head}never succeeded within the rollout window, so the deploy failed: GET /healthz on port 8080. Check that the path returns a 2xx or 3xx status on the service's own port.`;
+    const { unmount } = renderNotices(
+      deploy({
+        status: "update_in_progress",
+        stallReason: waiting,
+        stallReasonTemplate: template("probe_http_waiting"),
+      }),
+      service({ healthCheckPath: "/healthz", port: 8080 }),
+    );
+    expect(notices()[1]).toBe("T" + waiting.slice(1));
+    unmount();
+    renderNotices(
+      deploy({
+        status: "update_failed",
+        failureReason: failed,
+        failureReasonTemplate: template("probe_http_failed"),
+      }),
+    );
+    expect(notices()[0]).toBe(
+      "T" +
+        failed.slice(1) +
+        "Read our docs for common ways to troubleshoot your deploy.",
     );
   });
 

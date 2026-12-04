@@ -33,7 +33,7 @@ import (
 // it in its own language. The English is what every API has always returned.
 func TestProbeStallMessageParsesAsItsTemplate(t *testing.T) {
 	const (
-		head      = "the container is running but its "
+		head      = "The container is running but its "
 		restarted = " The liveness check has already restarted the container 3 time(s), so the check is failing rather than merely slow."
 		pathTail  = " Check that the path returns a 2xx or 3xx status on the service's own port."
 		tcpTail   = " No Health Check Path is set, so the check is a TCP connect, which only asks whether the process is listening on that port."
@@ -147,7 +147,7 @@ func TestProbeStallMessageParsesAsItsTemplate(t *testing.T) {
 func TestProbeStallOfAnotherCheckParsesAsItsTemplate(t *testing.T) {
 	grpc := &corev1.Probe{ProbeHandler: corev1.ProbeHandler{GRPC: &corev1.GRPCAction{Port: 9000}}}
 	const (
-		head      = "the container is running but its readiness health check "
+		head      = "The container is running but its readiness health check "
 		restarted = " The liveness check has already restarted the container 2 time(s), so the check is failing rather than merely slow."
 		pathTail  = " Check that the path returns a 2xx or 3xx status on the service's own port."
 	)

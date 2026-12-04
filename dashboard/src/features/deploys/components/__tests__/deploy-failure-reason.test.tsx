@@ -76,7 +76,7 @@ describe("DeployFailureReason", () => {
       await i18n.changeLanguage("zh");
       const result = "HTTP health check failed with status code 503";
       const reason =
-        "the container is running but its readiness health check never succeeded within the rollout window, so the deploy failed: GET /healthz on port 8080. Check that the path returns a 2xx or 3xx status on the service's own port. Last result: " +
+        "The container is running but its readiness health check never succeeded within the rollout window, so the deploy failed: GET /healthz on port 8080. Check that the path returns a 2xx or 3xx status on the service's own port. Last result: " +
         result +
         ".";
       render(

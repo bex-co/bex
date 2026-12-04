@@ -304,7 +304,7 @@ func TestDeployReasonPrefersTheMoreSpecificTemplate(t *testing.T) {
 		tcp + hints:                                appv1alpha1.DeployReasonProbeTCPWaiting,
 		appv1alpha1.TerminalStallText(tcp + hints): appv1alpha1.DeployReasonProbeTCPFailed,
 		"the build never started: workspace has 2/2 concurrent builds active; waiting for a slot": appv1alpha1.DeployReasonBuildNeverStarted,
-		"the container is running but its readiness health check has not succeeded, so the rollout is waiting: the configured health check." +
+		"The container is running but its readiness health check has not succeeded, so the rollout is waiting: the configured health check." +
 			" Check that the path returns a 2xx or 3xx status on the service's own port.": appv1alpha1.DeployReasonProbeOtherWaiting,
 		// A part alone is no reason.
 		strings.TrimPrefix(hints, " "):                                   "",

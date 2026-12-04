@@ -1115,7 +1115,7 @@ func TestTerminalLinesAppendFailureReason(t *testing.T) {
 // troubleshooting line, with no cause, whatever the reason says. Every other
 // failure, the build and pre-deploy timeouts included, keeps its own line.
 func TestTerminalLinesCloseARolloutTimeoutAsRendersDo(t *testing.T) {
-	const probe = "the container is running but its startup health check never succeeded within the rollout window, so the deploy failed: a TCP connect to any open port on the instance."
+	const probe = "The container is running but its startup health check never succeeded within the rollout window, so the deploy failed: a TCP connect to any open port on the instance."
 	for _, c := range []struct {
 		name, status, reason string
 		timedOut             bool

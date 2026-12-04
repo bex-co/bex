@@ -111,7 +111,7 @@ func scanStory(d DeployProgress) []string {
 // ends; a port found after the timeout line still goes live, and a deploy
 // that failed scanning before the timeout line was due gets it as it fails.
 func TestPortScanLinesKeepRendersCadence(t *testing.T) {
-	const failed = "the container is running but its startup health check never succeeded within the rollout window, so the deploy failed: a TCP connect to any open port on the instance."
+	const failed = "The container is running but its startup health check never succeeded within the rollout window, so the deploy failed: a TCP connect to any open port on the instance."
 	failedScanning := func(after time.Duration) DeployProgress {
 		d := scanRow("update_failed", scanSince.Add(after), time.Time{}, scanSince.Add(time.Hour))
 		d.FailureReason = failed
