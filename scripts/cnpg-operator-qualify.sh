@@ -6,20 +6,24 @@
 # owner's export and restore, and the owner's pgaudit across an instance pod
 # restart; w21/124) and TestAnExistingDatabaseMovesOntoTheOperandOnCNPG (a
 # database made on the upstream image keeps its data and extensions through
-# the operator's move onto the operand, then runs PostGIS, pg_partman and
-# pg_duckdb; w8/m92, w8/m104, w8/m109), unless BEX_CNPG_QUALIFY_TEST names
-# others (a regular expression's alternatives), such as
-# TestOwnerPgauditAcrossRestartOnCNPG, the restart step alone.
+# the operator's move onto the operand, then runs PostGIS, pg_partman,
+# pg_duckdb and pg_ivm; w8/m92, w8/m104, w8/m109, w8/m110), unless
+# BEX_CNPG_QUALIFY_TEST names others (a regular expression's alternatives),
+# such as TestOwnerPgauditAcrossRestartOnCNPG, the restart step alone, or
+# TestMajorUpgradeUpdatesExtensionsOnCNPG, an in-place 16 -> 18 upgrade that
+# updates extensions (w3/m724) and keeps pg_ivm's views maintained (w8/m110).
 #
-#   bash scripts/cnpg-operator-qualify.sh [pinned|upstream]
+#   bash scripts/cnpg-operator-qualify.sh [pinned|upstream|candidate]
 #
 # pinned (the default) installs the operator image
 # deploy/gitops/base/cnpg-operator.yaml pins: bex's build, whose instance
 # manager keeps the owner's pgaudit across the pod restart the test makes.
 # upstream installs the release that build patches (deploy/cnpg-operator's
 # runtime base), on which the same test fails at that restart: the run that
-# shows what the patch changes. Both use production's chart archive
-# (deploy/helm-artifacts.lock) and bexOperandImages' operand for
+# shows what the patch changes. candidate installs BEX_CNPG_QUALIFY_IMAGE, a
+# build cnpg-operator-image.yml published and nothing pins yet, so it is
+# qualified before the commit that adopts it. All three use production's chart
+# archive (deploy/helm-artifacts.lock) and bexOperandImages' operand for
 # BEX_CNPG_MAJORS (default 18). The cluster is deleted at the end unless
 # BEX_CNPG_QUALIFY_KEEP=1.
 #
@@ -40,24 +44,35 @@ test_name=${BEX_CNPG_QUALIFY_TEST:-TestApplicationDatabaseExtensionsOnCNPG|TestA
 cluster=${BEX_CNPG_QUALIFY_CLUSTER:-bex-cnpg-qualify}
 node_image=kindest/node:v1.36.1
 
+# The test checks the installed operator against this only in candidate mode.
+candidate=${BEX_CNPG_QUALIFY_IMAGE:-}
+unset BEX_CNPG_QUALIFY_IMAGE
 case "$operator" in
   pinned)
     image=$(cnpg_operator_image) || exit 1
     read -r repository tag <<<"$image"
+    ;;
+  candidate)
+    [[ "$candidate" =~ ^(ghcr\.io/bex-co/bex-operator):(cnpg-[0-9.]+-bex\.[0-9]+-[0-9a-f]{40}@sha256:[0-9a-f]{64})$ ]] ||
+      die "candidate needs BEX_CNPG_QUALIFY_IMAGE=ghcr.io/bex-co/bex-operator:cnpg-<version>-bex.<n>-<commit>@sha256:<digest>, not '$candidate'"
+    repository=${BASH_REMATCH[1]}
+    tag=${BASH_REMATCH[2]}
+    export BEX_CNPG_QUALIFY_IMAGE="$candidate"
     ;;
   upstream)
     repository=ghcr.io/cloudnative-pg/cloudnative-pg
     tag=$(sed -n 's|^FROM ghcr\.io/cloudnative-pg/cloudnative-pg:||p' deploy/cnpg-operator/Dockerfile)
     [ -n "$tag" ] || die "deploy/cnpg-operator/Dockerfile names no CloudNativePG release image"
     ;;
-  *) die "usage: $0 [pinned|upstream]" ;;
+  *) die "usage: $0 [pinned|upstream|candidate]" ;;
 esac
 case "$major" in
   *,*) die "BEX_CNPG_MAJORS names one major per run, not $major" ;;
 esac
-# pinned_image FILE: the image FILE's pin map names for $major.
+# pinned_image FILE [MAJOR]: the image FILE's pin map names for MAJOR
+# (default $major).
 pinned_image() {
-  sed -nE "s/^[[:space:]]*\"$major\": \"([^\"]+)\",?$/\\1/p" "lego/operator/internal/controller/$1"
+  sed -nE "s/^[[:space:]]*\"${2:-$major}\": \"([^\"]+)\",?$/\\1/p" "lego/operator/internal/controller/$1"
 }
 operand=$(pinned_image database_operand.go)
 [ -n "$operand" ] || die "bexOperandImages pins no PG$major operand"
@@ -106,8 +121,13 @@ for attempt in $(seq 1 30); do
 done
 
 # The operand is large; pull it, and the upstream image a database moves
-# from, before the test's five-minute wait for the cluster starts.
-for image in "$operand" "$upstream_image"; do
+# from, before the test's five-minute wait for the cluster starts. The
+# major-upgrade test starts on 16's operand.
+images=("$operand" "$upstream_image")
+case "$test_name" in
+  *TestMajorUpgradeUpdatesExtensionsOnCNPG*) images+=("$(pinned_image database_operand.go 16)") ;;
+esac
+for image in "${images[@]}"; do
   echo "==> PG$major image $image"
   for attempt in 1 2 3; do
     docker exec "$cluster-control-plane" crictl pull "$image" >/dev/null && break

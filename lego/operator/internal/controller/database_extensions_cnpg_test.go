@@ -193,6 +193,10 @@ func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	maintenance, err := os.ReadFile("testdata/ivm-maintenance.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, major := range slices.Sorted(maps.Keys(operands)) {
 		t.Run("PG"+major, func(t *testing.T) {
 			db := operandMove{t: t, ctx: context.Background(), cl: cl, kubeconfig: kubeconfig, major: major,
@@ -206,6 +210,7 @@ func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
 			db.verifyPostGIS(string(migration))
 			db.verifyPartman(string(partman))
 			db.verifyDuckdb(string(analytics))
+			db.verifyIvm(string(maintenance))
 		})
 	}
 }
@@ -253,7 +258,7 @@ func (m *operandMove) superuser(sql string) string {
 
 // preFix makes the database a pre-fix one: vector installed by the CNPG
 // Database child (w8/m84), rows, an HNSW index and hstore, and none of
-// PostGIS, pg_partman and pg_duckdb in the image.
+// PostGIS, pg_partman, pg_duckdb and pg_ivm in the image.
 func (m *operandMove) preFix() (*unstructured.Unstructured, operandMoveSnapshot) {
 	t := m.t
 	child := &unstructured.Unstructured{}
@@ -274,7 +279,7 @@ func (m *operandMove) preFix() (*unstructured.Unstructured, operandMoveSnapshot)
 		" INSERT INTO items VALUES (1, '[1,2,3]'), (2, '[4,5,6]'), (3, '[1,1,1]');" +
 		" CREATE INDEX ON items USING hnsw (embedding vector_l2_ops);" +
 		" CREATE EXTENSION hstore; CREATE TABLE attrs (id int PRIMARY KEY, a hstore); INSERT INTO attrs VALUES (1, 'color=>red')")
-	for _, name := range []string{"postgis", "pg_partman", "pg_duckdb"} {
+	for _, name := range []string{"postgis", "pg_partman", "pg_duckdb", "pg_ivm"} {
 		if out, err := m.asOwner("CREATE EXTENSION " + name); !missingFromImage(name, out, err) {
 			t.Fatalf("on the upstream image the owner's CREATE EXTENSION %s = %v %q, want it missing from the image", name, err, out)
 		}
@@ -529,6 +534,102 @@ func (m *operandMove) verifyDuckdb(analytics string) {
 	}
 }
 
+// verifyIvm runs the finding's original command and its IMMV consumer
+// (testdata/ivm-maintenance.sql, w8/m110) twice in the moved database: the
+// IMMV must answer every snapshot ivmSnapshots computes on its own, through
+// insert, update and delete, with no refresh, and the rollback must leave
+// nothing. Then an IMMV the owner commits is maintained from a session that
+// never ran CREATE EXTENSION, which is what the preload is for, and refuses
+// direct writes.
+func (m *operandMove) verifyIvm(maintenance string) {
+	t := m.t
+	want := ivmSnapshots()
+	for run := 1; run <= 2; run++ {
+		if got := ivmSnapshotsIn(t, m.run(maintenance)); !slices.EqualFunc(got, want, ivmSnapshot.equal) {
+			t.Fatalf("run %d of the original pg_ivm command and IMMV = %v, want %v", run, got, want)
+		}
+	}
+	for _, step := range []struct{ sql, want string }{
+		{"SELECT count(*) FROM pg_namespace WHERE nspname = 'qa447_ivm'", "0"},
+		{"SELECT count(*) FROM pgivm.pg_ivm_immv", "0"},
+		{"SELECT e.extversion = a.default_version FROM pg_extension e JOIN pg_available_extensions a ON a.name = e.extname WHERE e.extname = 'pg_ivm'", "t"},
+		{operandMoveSuperuser, "f"},
+		{"CREATE TABLE ivm_orders (id int PRIMARY KEY, region text NOT NULL, cents int NOT NULL);" +
+			" INSERT INTO ivm_orders VALUES (1, 'café:李', 1999), (2, 'west', -1);" +
+			" SELECT pgivm.create_immv('ivm_totals', 'SELECT region, count(*) AS cnt, sum(cents) AS total FROM ivm_orders GROUP BY region')", "2"},
+		{"INSERT INTO ivm_orders VALUES (3, 'west', 5); DELETE FROM ivm_orders WHERE id = 1;" +
+			" SELECT string_agg(region || '|' || cnt || '|' || total, ',') FROM ivm_totals", "west|2|4"},
+	} {
+		if out := m.run(step.sql); !strings.HasSuffix(out, step.want) {
+			t.Fatalf("after the original pg_ivm command %s = %q, want %q", step.sql, out, step.want)
+		}
+	}
+	if out := m.superuser("SHOW shared_preload_libraries"); !slices.Contains(strings.Split(out, ","), "pg_ivm") {
+		t.Fatalf("shared_preload_libraries = %q, want pg_ivm among them", out)
+	}
+	if out, err := m.asOwner("INSERT INTO ivm_totals VALUES ('x', 1, 1)"); err == nil || !strings.Contains(out, "cannot change materialized view") {
+		t.Fatalf("the owner's direct write into an IMMV = %v %q, want it refused", err, out)
+	}
+}
+
+// ivmSnapshot is one jsonb snapshot testdata/ivm-maintenance.sql prints.
+type ivmSnapshot struct {
+	Phase string  `json:"phase"`
+	Rows  [][]any `json:"rows"`
+}
+
+func (s ivmSnapshot) equal(o ivmSnapshot) bool { return fmt.Sprint(s) == fmt.Sprint(o) }
+
+// ivmSnapshots computes, without PostgreSQL, what the finding's IMMV holds
+// after each step: region, row count and sum of cents, ordered by bytes.
+func ivmSnapshots() []ivmSnapshot {
+	type row struct {
+		region string
+		cents  int
+	}
+	rows := map[int]row{1: {"north", 1250}, 2: {"north", 725}, 3: {"café:李", 1999}, 4: {"café:李", -499}, 5: {"west", 0}}
+	phases := []string{"initial", "insert", "update", "delete"}
+	out := make([]ivmSnapshot, 0, len(phases))
+	for _, phase := range phases {
+		switch phase {
+		case "insert":
+			rows[6] = row{"north", 300}
+		case "update":
+			rows[2] = row{"south", -125}
+		case "delete":
+			delete(rows, 4)
+		}
+		count, total := map[string]int{}, map[string]int{}
+		for _, r := range rows {
+			count[r.region]++
+			total[r.region] += r.cents
+		}
+		snapshot := ivmSnapshot{Phase: phase}
+		for _, region := range slices.Sorted(maps.Keys(count)) {
+			snapshot.Rows = append(snapshot.Rows, []any{region, float64(count[region]), float64(total[region])})
+		}
+		out = append(out, snapshot)
+	}
+	return out
+}
+
+// ivmSnapshotsIn reads the jsonb snapshots out of psql's output.
+func ivmSnapshotsIn(t *testing.T, out string) []ivmSnapshot {
+	t.Helper()
+	var snapshots []ivmSnapshot
+	for line := range strings.SplitSeq(out, "\n") {
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var snapshot ivmSnapshot
+		if err := json.Unmarshal([]byte(line), &snapshot); err != nil {
+			t.Fatalf("snapshot %q: %v", line, err)
+		}
+		snapshots = append(snapshots, snapshot)
+	}
+	return snapshots
+}
+
 // duckdbOperatorRows is the row count DuckDB's EXPLAIN ANALYZE reports for the
 // first operator named op in its plan, "" when the plan has none.
 func duckdbOperatorRows(plan, op string) string {
@@ -625,6 +726,9 @@ func waitFor(t *testing.T, timeout time.Duration, what string, done func() bool)
 // PGDATA instruction, and logs actionable per-extension errors under
 // logger="extension-upgrade" when an extension is blocked by a dependent view
 // while continuing to update other extensions and keeping the cluster healthy.
+// It also carries the owner's pg_ivm IMMVs across the upgrade (w8/m110,
+// cnpg-1.30.1-bex.3): the views go on following their tables, refuse direct
+// writes, and one refreshed WITH NO DATA stays that way.
 func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 	kubeconfig := os.Getenv("BEX_CNPG_KUBECONFIG")
 	if kubeconfig == "" {
@@ -648,6 +752,7 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 	if out, err := asOwner("CREATE TABLE upgrade_probe (id int primary key, note text); INSERT INTO upgrade_probe VALUES (1, 'm724-ok'); CREATE DATABASE extra_db;"); err != nil {
 		t.Fatalf("seed PG 16 database: %v %s", err, out)
 	}
+	seedIMMVsBeforeUpgrade(t, asOwner)
 	for _, db := range databases {
 		ver, err := execCNPGSuperuserSQL(kubeconfig, ns, db, "SELECT installed_version FROM pg_catalog.pg_available_extensions WHERE name = 'pg_stat_statements'")
 		if err != nil || ver != "1.10" {
@@ -657,6 +762,7 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 
 	upgradeLogs := runCNPGMajorUpgrade16To18(t, ctx, cl, kubeconfig, ns, dbname, owner)
 	verifyPostUpgradeExtensionsOnCNPG(t, kubeconfig, ns, databases, asOwner, upgradeLogs)
+	verifyIMMVsAfterUpgrade(t, kubeconfig, ns, dbname, asOwner, upgradeLogs)
 	verifyPostUpgradeExtensionFailureOnCNPG(t, ctx, cl, kubeconfig, ns)
 }
 
@@ -775,6 +881,77 @@ func verifyPostUpgradeExtensionsOnCNPG(t *testing.T, kubeconfig, ns string, data
 		}
 	}
 	t.Logf("PG 16 -> 18 extension-upgrade info lines (%d): %v", len(infoLines), infoLines)
+}
+
+const (
+	// upgradeIMMVTotals is the IMMV's own answer and upgradeIMMVTruth the
+	// same aggregate computed from its table.
+	upgradeIMMVTotals = `SELECT string_agg(region || '|' || cnt || '|' || total, ',' ORDER BY region COLLATE "C") FROM "Sales"."Totals"`
+	upgradeIMMVTruth  = `SELECT string_agg(region || '|' || cnt || '|' || total, ',' ORDER BY region COLLATE "C")` +
+		` FROM (SELECT region, count(*) AS cnt, sum(cents) AS total FROM "Sales".orders GROUP BY region) q`
+)
+
+// seedIMMVsBeforeUpgrade has the owner make two IMMVs on the PG 16 source: a
+// populated one under a quoted name, and one refreshed WITH NO DATA.
+func seedIMMVsBeforeUpgrade(t *testing.T, asOwner func(string) (string, error)) {
+	t.Helper()
+	seed := `CREATE EXTENSION IF NOT EXISTS pg_ivm;
+		CREATE SCHEMA "Sales";
+		CREATE TABLE "Sales".orders (id int PRIMARY KEY, region text NOT NULL, cents int NOT NULL);
+		INSERT INTO "Sales".orders VALUES (1, 'north', 1250), (2, 'north', 725), (3, 'café:李', 1999), (4, 'café:李', -499), (5, 'west', 0);
+		SELECT pgivm.create_immv('"Sales"."Totals"', 'SELECT region, count(*) AS cnt, sum(cents) AS total FROM "Sales".orders GROUP BY region');
+		SELECT pgivm.create_immv('"Sales".parked', 'SELECT region, count(*) AS cnt FROM "Sales".orders GROUP BY region');
+		SELECT pgivm.refresh_immv('"Sales".parked', false);
+		INSERT INTO "Sales".orders VALUES (6, 'north', 300);`
+	if out, err := asOwner(seed); err != nil {
+		t.Fatalf("seed pg_ivm views on PG 16: %v %s", err, out)
+	}
+	if got, want := mustOwner(t, asOwner, upgradeIMMVTotals), "café:李|2|1500,north|3|2275,west|1|0"; got != want {
+		t.Fatalf("before upgrade: IMMV = %q, want %q", got, want)
+	}
+}
+
+// verifyIMMVsAfterUpgrade checks that the upgraded primary restored both
+// IMMVs: the populated one follows an update and a delete with no refresh and
+// refuses direct writes, and the parked one is still unpopulated.
+func verifyIMMVsAfterUpgrade(t *testing.T, kubeconfig, ns, dbname string, asOwner func(string) (string, error), upgradeLogs string) {
+	t.Helper()
+	waitFor(t, 2*time.Minute, "the primary to restore the pg_ivm views", func() bool {
+		return exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", "pg-1", "-c", "postgres", "--",
+			"sh", "-c", "test ! -e /var/lib/postgresql/data/pgdata/pg_ivm_restore.json").Run() == nil
+	})
+	mustOwner(t, asOwner, `UPDATE "Sales".orders SET region = 'south', cents = -125 WHERE id = 2; DELETE FROM "Sales".orders WHERE id = 4`)
+	want := "café:李|1|1999,north|2|1550,south|1|-125,west|1|0"
+	if got, truth := mustOwner(t, asOwner, upgradeIMMVTotals), mustOwner(t, asOwner, upgradeIMMVTruth); got != want || truth != want {
+		t.Fatalf("after upgrade: IMMV = %q and its table's aggregate = %q, want both %q", got, truth, want)
+	}
+	if out, err := asOwner(`INSERT INTO "Sales"."Totals" VALUES ('x', 1, 1)`); err == nil || !strings.Contains(out, "cannot change materialized view") {
+		t.Fatalf("after upgrade: the owner's direct write into the IMMV = %v %q, want it refused", err, out)
+	}
+	if got := mustOwner(t, asOwner, `SELECT immvrelid::text || '|' || ispopulated FROM pgivm.pg_ivm_immv ORDER BY 1 COLLATE "C"`); got != "\"Sales\".\"Totals\"|t\n\"Sales\".parked|f" {
+		t.Fatalf("after upgrade: pg_ivm's catalog = %q, want the populated and the parked view", got)
+	}
+	if def := mustOwner(t, asOwner, `SELECT pgivm.get_immv_def('"Sales"."Totals"'::regclass)`); !strings.Contains(def, "GROUP BY region") {
+		t.Fatalf("after upgrade: get_immv_def = %q, want the view's query", def)
+	}
+	if !strings.Contains(upgradeLogs, "Reading pg_ivm's incrementally maintained views from the old server") {
+		t.Fatalf("major-upgrade logs do not read pg_ivm's views before pg_upgrade:\n%s", upgradeLogs)
+	}
+	info := extensionUpgradeLogMessages(readCNPGPrimaryLogs(t, kubeconfig, ns), "info")
+	for _, view := range []string{`"Sales"."Totals"`, `"Sales".parked`} {
+		if want := fmt.Sprintf("Restored the incremental maintenance of pg_ivm view %s in database %q", view, dbname); !slices.Contains(info, want) {
+			t.Fatalf("primary extension-upgrade info logs missing %q; got %v", want, info)
+		}
+	}
+}
+
+func mustOwner(t *testing.T, asOwner func(string) (string, error), sql string) string {
+	t.Helper()
+	out, err := asOwner(sql)
+	if err != nil {
+		t.Fatalf("%s: %v %s", sql, err, out)
+	}
+	return out
 }
 
 func verifyPostUpgradeExtensionFailureOnCNPG(t *testing.T, ctx context.Context, cl client.Client, kubeconfig, ns string) {

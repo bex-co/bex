@@ -1,13 +1,13 @@
 # w8 · m110 — Make incremental views usable in managed Postgres
 
-**Worker:** worker8 **Goal:** ordinary applications can use documented incremental views on managed PostgreSQL. **Status:** todo — the shared image and allowlist landed with w21/m584 (2026-11-24); resume at t001
+**Worker:** worker8 **Goal:** ordinary applications can use documented incremental views on managed PostgreSQL. **Status:** in progress (t001, t002 done; t003 in progress: CloudNativePG build `bex.3` carries IMMVs across an in-place major upgrade and awaits its real-CNPG qualification and pin)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Supply pinned CNPG-compatible incremental-view packages](t001.md) | 50m | — |
-| t002 | [Reconcile preload and normal application activation](t002.md) | 45m | t001 |
+| t001 | [Supply pinned CNPG-compatible incremental-view packages](done/t001.md) — **DONE** (carried by w21/m584) | 50m | — |
+| t002 | [Reconcile preload and normal application activation](done/t002.md) — **DONE** (carried by w21/m584) | 45m | t001 |
 | t003 | [Audit lifecycle and incremental-view metadata restoration](t003.md) | 55m | t002 |
 | t004 | [Verify Render capability parity across authoring surfaces](t004.md) | 25m | t003 |
 | t005 | [Simplify incremental-view delivery](t005.md) | 15m | t004 |
@@ -56,3 +56,17 @@ The corrected shared operand/restore source and maintained tests shipped in `fa8
 - **Remaining gates:** none outside this milestone.
 - **Next:** t001: the package is in the image, so verify and record that rather than build it, then t002–t007, including incremental maintenance after a restore and the hosted acceptance.
 
+## Progress — 2026-12-04 (`/loopx w8`)
+
+- **t001, t002: already met** by w21/m584 (the 13–18 operands), w3/m702 and w3/m748 (19). Every pinned digest carries pg_ivm 1.17 with its helper `pg_ivm_dump_metadata`. An ordinary owner's `CREATE EXTENSION IF NOT EXISTS pg_ivm` exits 0 on each one. The finding's IMMV returns every snapshot its independent model expects, through insert, update and delete with no refresh, and is maintained from sessions that never ran `CREATE EXTENSION`. The evidence is in [done/t001.md](done/t001.md) and [done/t002.md](done/t002.md).
+- **t003: one lifecycle gap, an in-place major upgrade.** CloudNativePG's major upgrade (a `PATCH` of `version`) runs `pg_upgrade --link`. That carries the IMMV's rows and its `pgivm.pg_ivm_immv` row, but not its internal triggers, and the row's stored query tree is unreadable on the new major. On the pinned 16 and 18 operands, after `pg_upgrade`, the view stopped following its tables, accepted direct writes, and `pgivm.get_immv_def` failed with `unrecognized token: "TARGETENTRY"`. pg_ivm documents the fix: read the views before `pg_upgrade`, and run `pgivm.restore_immv` after it.
+  - bex's CloudNativePG build now does that, with patch `0003` (`deploy/cnpg-operator`, `BEX_REVISION=3`).
+    - The major-upgrade Job starts the old server privately, reads each view's definition (`pgivm.get_immv_def`) and whether it is populated, stops the server, and records them in `$PGDATA/pg_ivm_restore.json` before `pg_upgrade` runs.
+    - The upgraded primary restores each view in its own transaction, keeps one refreshed `WITH NO DATA` unpopulated, and logs each result under `extension-upgrade`. A view that cannot be restored keeps its rows, and the log gives the exact `DROP TABLE …; SELECT pgivm.create_immv(…)` to recreate it.
+    - A capture failure fails the Job before `pg_upgrade` touches the data, as any other pre-upgrade failure does.
+  - Run on the real pinned 16 and 18 operands with the patch's own Go code, both views came back correct: the populated one is maintained with 8 triggers, and the unpopulated one stays unpopulated. The record was consumed.
+  - The other lifecycle paths need no new code.
+    - A logical export: `deploy/pg-operand/export.sh` writes the `pg_ivm_restore.sql` sidecar, and `bex-postgres-restore` applies it. `check.sh` gates this per major on both architectures.
+    - Point-in-time recovery and replicas copy physical files, so the triggers come with them.
+    - A suspend and resume, and a move onto the operand: a database created before the move never had pg_ivm.
+  - Next: qualify the published `bex.3` build on real CloudNativePG (`cnpg-operator-qualify.yml`, `operator=candidate`), show the failure on `bex.2`, then pin it.

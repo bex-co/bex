@@ -1,0 +1,983 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 4 Dec 2026 13:00:00 -0800
+Subject: [PATCH] feat(instance-manager): carry pg_ivm IMMVs across a major
+ upgrade
+
+pg_ivm keeps each incrementally maintainable materialized view's
+definition in pgivm.pg_ivm_immv as the server's internal query tree, and
+maintains the view with internal triggers on its tables. pg_upgrade
+carries neither in a usable form: the catalog row comes across with the
+old major's tree, which the new major cannot read ("unrecognized token"),
+and internal triggers are not dumped. After an in-place upgrade every
+IMMV kept its old contents, stopped following its tables, and accepted
+direct writes.
+
+Follow pg_ivm's documented procedure (pg_ivm_dump_metadata --pg-upgrade,
+v1.17):
+
+- In the major-upgrade Job, before pg_upgrade, start the old server the
+  way pg_upgrade does (binary-upgrade mode, no TCP, a private socket),
+  read every IMMV with pgivm.get_immv_def in each database that allows
+  connections, stop it cleanly, and record the views in the new PGDATA
+  as pg_ivm_restore.json. A database whose views cannot be read fails
+  the upgrade before pg_upgrade touches the data.
+- On the upgraded primary, after the post-upgrade extension updates,
+  re-register each view as superuser with pgivm.restore_immv(...,
+  populate => true, replace => true), which regenerates its contents and
+  recreates its triggers and index, and return a view refreshed WITH NO
+  DATA to that state. A view that cannot be restored is logged under the
+  extension-upgrade logger with the commands that recreate it, without
+  blocking readiness or the other views; the record is removed once
+  every database was reached.
+---
+ .../manager/instance/upgrade/execute/cmd.go   |  17 ++
+ .../manager/instance/upgrade/execute/immv.go  | 159 ++++++++++++++++++
+ .../instance/upgrade/execute/immv_test.go     | 100 +++++++++++
+ .../management/controller/immv_upgrade.go     | 111 ++++++++++++
+ .../controller/immv_upgrade_test.go           | 148 ++++++++++++++++
+ .../controller/instance_controller.go         |   1 +
+ internal/management/immv/immv.go              | 159 ++++++++++++++++++
+ internal/management/immv/immv_test.go         | 131 +++++++++++++++
+ internal/management/immv/suite_test.go        |  32 ++++
+ 9 files changed, 858 insertions(+)
+ create mode 100644 internal/cmd/manager/instance/upgrade/execute/immv.go
+ create mode 100644 internal/cmd/manager/instance/upgrade/execute/immv_test.go
+ create mode 100644 internal/management/controller/immv_upgrade.go
+ create mode 100644 internal/management/controller/immv_upgrade_test.go
+ create mode 100644 internal/management/immv/immv.go
+ create mode 100644 internal/management/immv/immv_test.go
+ create mode 100644 internal/management/immv/suite_test.go
+
+diff --git a/internal/cmd/manager/instance/upgrade/execute/cmd.go b/internal/cmd/manager/instance/upgrade/execute/cmd.go
+index b394f2b..ec833bf 100644
+--- a/internal/cmd/manager/instance/upgrade/execute/cmd.go
++++ b/internal/cmd/manager/instance/upgrade/execute/cmd.go
+@@ -47,6 +47,7 @@ import (
+ 
+ 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+ 	pluginClient "github.com/cloudnative-pg/cloudnative-pg/internal/cnpi/plugin/client"
++	"github.com/cloudnative-pg/cloudnative-pg/internal/management/immv"
+ 	"github.com/cloudnative-pg/cloudnative-pg/internal/management/istio"
+ 	"github.com/cloudnative-pg/cloudnative-pg/internal/management/linkerd"
+ 	"github.com/cloudnative-pg/cloudnative-pg/pkg/configfile"
+@@ -262,6 +263,22 @@ func (ui upgradeInfo) upgradeSubCommand(ctx context.Context, instance *postgres.
+ 	_ = fileutils.EnsurePgDataPerms(ui.pgData)
+ 	_ = fileutils.EnsurePgDataPerms(newDataDir)
+ 
++	// pg_upgrade carries no pg_ivm IMMV in a usable form; its definitions
++	// are read from the old server now, and the upgraded primary restores
++	// them (package immv).
++	contextLogger.Info("Reading pg_ivm's incrementally maintained views from the old server")
++	views, err := ui.captureIMMVs(ctx)
++	if err != nil {
++		return fmt.Errorf("error while reading pg_ivm's views from the old server: %w", err)
++	}
++	if err := immv.Write(newDataDir, views); err != nil {
++		return fmt.Errorf("error while recording pg_ivm's views: %w", err)
++	}
++	if len(views) > 0 {
++		contextLogger.Info("The upgraded primary will restore the incremental maintenance of pg_ivm's views",
++			"views", len(views))
++	}
++
+ 	contextLogger.Info("Running pg_upgrade")
+ 
+ 	if err := ui.runPgUpgrade(newDataDir); err != nil {
+diff --git a/internal/cmd/manager/instance/upgrade/execute/immv.go b/internal/cmd/manager/instance/upgrade/execute/immv.go
+new file mode 100644
+index 0000000..f0a3b89
+--- /dev/null
++++ b/internal/cmd/manager/instance/upgrade/execute/immv.go
+@@ -0,0 +1,159 @@
++/*
++Copyright © contributors to CloudNativePG, established as
++CloudNativePG a Series of LF Projects, LLC.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++
++SPDX-License-Identifier: Apache-2.0
++*/
++
++package execute
++
++import (
++	"context"
++	"database/sql"
++	"fmt"
++	"os"
++	"os/exec"
++	"path"
++
++	"github.com/cloudnative-pg/machinery/pkg/fileutils"
++	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/stdlib"
++
++	"github.com/cloudnative-pg/cloudnative-pg/internal/management/immv"
++	postgresConfig "github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
++)
++
++// immvCapturePort is the port the old server listens on, on a private socket
++// only, while its IMMVs are read. pg_upgrade itself uses 50432.
++const immvCapturePort = 50431
++
++const accessibleDatabasesSQL = `SELECT datname FROM pg_catalog.pg_database WHERE datallowconn ORDER BY datname`
++
++// captureIMMVs reads pg_ivm's IMMVs from the old server before pg_upgrade
++// runs (see package immv). It starts the old server the way pg_upgrade does
++// (binary-upgrade mode, no TCP, a private socket, the old binaries), reads
++// every database that allows connections, and stops the server again, so
++// pg_upgrade finds it cleanly shut down.
++func (ui upgradeInfo) captureIMMVs(ctx context.Context) (views []immv.View, err error) {
++	if err := fileutils.EnsureDirectoryExists(postgresConfig.TemporaryDirectory); err != nil {
++		return nil, err
++	}
++	socketDir, err := os.MkdirTemp(postgresConfig.TemporaryDirectory, "immv-")
++	if err != nil {
++		return nil, err
++	}
++	defer func() {
++		_ = os.RemoveAll(socketDir)
++	}()
++
++	pgCtl := path.Join(ui.oldBinDir, "pg_ctl")
++	logFile := path.Join(socketDir, "server.log")
++	start := exec.Command(pgCtl, oldServerStartArgs(ui.pgData, socketDir, logFile)...) // #nosec G204
++	if out, startErr := start.CombinedOutput(); startErr != nil {
++		serverLog, _ := os.ReadFile(logFile) // #nosec G304
++		return nil, fmt.Errorf("starting the old server: %w: %s%s", startErr, out, serverLog)
++	}
++	defer func() {
++		stop := exec.Command(pgCtl, "-w", "-D", ui.pgData, "-m", "fast", "stop") // #nosec G204
++		if out, stopErr := stop.CombinedOutput(); stopErr != nil && err == nil {
++			err = fmt.Errorf("stopping the old server: %w: %s", stopErr, out)
++		}
++	}()
++
++	return collectIMMVs(ctx, func(database string) (*sql.DB, error) {
++		config, err := pgx.ParseConfig("")
++		if err != nil {
++			return nil, err
++		}
++		config.Host = socketDir
++		config.Port = immvCapturePort
++		config.User = "postgres"
++		config.Database = database
++		config.TLSConfig = nil
++		config.Fallbacks = nil
++		return sql.Open("pgx", stdlib.RegisterConnConfig(config))
++	})
++}
++
++// oldServerStartArgs are pg_ctl's arguments to start the old server as
++// pg_upgrade's start_postmaster does: -b keeps autovacuum (and, from
++// PostgreSQL 17, the logical replication launcher) off, and only a socket
++// that the postgres user alone can reach accepts connections.
++func oldServerStartArgs(pgData, socketDir, logFile string) []string {
++	return []string{
++		"-w", "-D", pgData, "-l", logFile, "-o",
++		fmt.Sprintf("-p %d -b -c listen_addresses='' -c unix_socket_permissions=0700 -c unix_socket_directories='%s'",
++			immvCapturePort, socketDir),
++		"start",
++	}
++}
++
++// collectIMMVs reads the IMMVs of every database that allows connections.
++func collectIMMVs(ctx context.Context, openDB func(database string) (*sql.DB, error)) ([]immv.View, error) {
++	databases, err := accessibleDatabases(ctx, openDB)
++	if err != nil {
++		return nil, err
++	}
++	var views []immv.View
++	for _, database := range databases {
++		found, err := captureDatabase(ctx, openDB, database)
++		if err != nil {
++			return nil, fmt.Errorf("reading pg_ivm's views in database %q: %w", database, err)
++		}
++		views = append(views, found...)
++	}
++	return views, nil
++}
++
++func accessibleDatabases(ctx context.Context, openDB func(database string) (*sql.DB, error)) ([]string, error) {
++	db, err := openDB("postgres")
++	if err != nil {
++		return nil, err
++	}
++	defer func() {
++		_ = db.Close()
++	}()
++	rows, err := db.QueryContext(ctx, accessibleDatabasesSQL)
++	if err != nil {
++		return nil, fmt.Errorf("listing the databases: %w", err)
++	}
++	defer func() {
++		_ = rows.Close()
++	}()
++	var databases []string
++	for rows.Next() {
++		var name string
++		if err := rows.Scan(&name); err != nil {
++			return nil, err
++		}
++		databases = append(databases, name)
++	}
++	return databases, rows.Err()
++}
++
++func captureDatabase(
++	ctx context.Context,
++	openDB func(database string) (*sql.DB, error),
++	database string,
++) ([]immv.View, error) {
++	db, err := openDB(database)
++	if err != nil {
++		return nil, err
++	}
++	defer func() {
++		_ = db.Close()
++	}()
++	return immv.Capture(ctx, db, database)
++}
+diff --git a/internal/cmd/manager/instance/upgrade/execute/immv_test.go b/internal/cmd/manager/instance/upgrade/execute/immv_test.go
+new file mode 100644
+index 0000000..dfd15e4
+--- /dev/null
++++ b/internal/cmd/manager/instance/upgrade/execute/immv_test.go
+@@ -0,0 +1,100 @@
++/*
++Copyright © contributors to CloudNativePG, established as
++CloudNativePG a Series of LF Projects, LLC.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++
++SPDX-License-Identifier: Apache-2.0
++*/
++
++package execute
++
++import (
++	"database/sql"
++	"errors"
++
++	"github.com/DATA-DOG/go-sqlmock"
++
++	"github.com/cloudnative-pg/cloudnative-pg/internal/management/immv"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++var _ = Describe("capturing pg_ivm's views before pg_upgrade", func() {
++	const (
++		hasPgIvmSQL = `SELECT EXISTS (SELECT FROM pg_catalog.pg_extension WHERE extname = 'pg_ivm')`
++		listSQL     = `SELECT pg_catalog.format('%I.%I', n.nspname, c.relname), pgivm.get_immv_def(c.oid), i.ispopulated
++FROM pgivm.pg_ivm_immv i
++JOIN pg_catalog.pg_class c ON c.oid = i.immvrelid
++JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
++ORDER BY 1`
++		definition = " SELECT region,\n    count(*) AS cnt\n   FROM app.orders\n  GROUP BY region"
++	)
++	newMockDB := func() (*sql.DB, sqlmock.Sqlmock) {
++		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
++		Expect(err).ToNot(HaveOccurred())
++		return db, mock
++	}
++
++	It("starts the old server as pg_upgrade does, on a private socket", func() {
++		Expect(oldServerStartArgs("/var/lib/postgresql/data/pgdata", "/controller/tmp/immv-1", "/controller/tmp/immv-1/server.log")).
++			To(Equal([]string{
++				"-w", "-D", "/var/lib/postgresql/data/pgdata", "-l", "/controller/tmp/immv-1/server.log", "-o",
++				"-p 50431 -b -c listen_addresses='' -c unix_socket_permissions=0700 " +
++					"-c unix_socket_directories='/controller/tmp/immv-1'",
++				"start",
++			}))
++	})
++
++	It("reads every database that allows connections", func(ctx SpecContext) {
++		listing, listingMock := newMockDB()
++		listingMock.ExpectQuery(accessibleDatabasesSQL).
++			WillReturnRows(sqlmock.NewRows([]string{"datname"}).AddRow("postgres").AddRow("shop"))
++		postgresDB, postgresMock := newMockDB()
++		postgresMock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
++		shopDB, shopMock := newMockDB()
++		shopMock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
++		shopMock.ExpectQuery(listSQL).WillReturnRows(sqlmock.NewRows([]string{"name", "def", "populated"}).
++			AddRow("app.totals", definition, true))
++
++		// Each database gets its own connection, closed once it is read.
++		connections := map[string][]*sql.DB{"postgres": {listing, postgresDB}, "shop": {shopDB}}
++		views, err := collectIMMVs(ctx, func(name string) (*sql.DB, error) {
++			next := connections[name][0]
++			connections[name] = connections[name][1:]
++			return next, nil
++		})
++		Expect(err).ToNot(HaveOccurred())
++		Expect(views).To(Equal([]immv.View{{Database: "shop", Name: "app.totals", Definition: definition, Populated: true}}))
++		for _, mock := range []sqlmock.Sqlmock{listingMock, postgresMock, shopMock} {
++			Expect(mock.ExpectationsWereMet()).To(Succeed())
++		}
++	})
++
++	It("fails before pg_upgrade when a database's views cannot be read", func(ctx SpecContext) {
++		postgresDB, postgresMock := newMockDB()
++		shopDB, shopMock := newMockDB()
++		postgresMock.ExpectQuery(accessibleDatabasesSQL).WillReturnRows(sqlmock.NewRows([]string{"datname"}).AddRow("shop"))
++		shopMock.ExpectQuery(hasPgIvmSQL).WillReturnError(errors.New("connection refused"))
++		_, err := collectIMMVs(ctx, func(name string) (*sql.DB, error) {
++			return map[string]*sql.DB{"postgres": postgresDB, "shop": shopDB}[name], nil
++		})
++		Expect(err).To(MatchError(`reading pg_ivm's views in database "shop": connection refused`))
++	})
++
++	It("fails when the databases cannot be listed", func(ctx SpecContext) {
++		_, err := collectIMMVs(ctx, func(string) (*sql.DB, error) { return nil, errors.New("no such socket") })
++		Expect(err).To(MatchError("no such socket"))
++	})
++})
+diff --git a/internal/management/controller/immv_upgrade.go b/internal/management/controller/immv_upgrade.go
+new file mode 100644
+index 0000000..d938f53
+--- /dev/null
++++ b/internal/management/controller/immv_upgrade.go
+@@ -0,0 +1,111 @@
++/*
++Copyright © contributors to CloudNativePG, established as
++CloudNativePG a Series of LF Projects, LLC.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++
++SPDX-License-Identifier: Apache-2.0
++*/
++
++package controller
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"fmt"
++	"os"
++
++	"github.com/cloudnative-pg/machinery/pkg/log"
++	"github.com/lib/pq"
++
++	"github.com/cloudnative-pg/cloudnative-pg/internal/management/immv"
++)
++
++// reconcilePostUpgradeIMMVs restores, on the primary after a major upgrade,
++// the incremental maintenance of the pg_ivm IMMVs the major-upgrade Job read
++// from the old server (package immv). It runs after the post-upgrade
++// extension updates, so pg_ivm is already at the target's version.
++func (r *InstanceReconciler) reconcilePostUpgradeIMMVs(ctx context.Context) {
++	if r.instance == nil || r.instance.PgData == "" {
++		return
++	}
++	reconcilePostUpgradeIMMVs(
++		ctx,
++		log.WithName(extensionUpgradeLoggerName),
++		r.instance.PgData,
++		r.instance.ConnectionPool().Connection,
++	)
++}
++
++// reconcilePostUpgradeIMMVs restores each recorded IMMV on its own, logs an
++// actionable error for one it cannot restore without blocking readiness or
++// the others, and removes the record once every database was reached.
++func reconcilePostUpgradeIMMVs(
++	ctx context.Context,
++	extLog log.Logger,
++	pgData string,
++	openDB func(databaseName string) (*sql.DB, error),
++) {
++	views, err := immv.Read(pgData)
++	if errors.Is(err, os.ErrNotExist) {
++		return
++	}
++	if err != nil {
++		extLog.Warning(fmt.Sprintf("Could not read the pg_ivm views to restore after the major upgrade: %s", err))
++		return
++	}
++
++	unreachable := false
++	for _, view := range views {
++		db, err := openDB(view.Database)
++		if err != nil {
++			unreachable = true
++			extLog.Warning(
++				fmt.Sprintf(
++					"Could not connect to database %q to restore pg_ivm view %s after the major upgrade: %s",
++					view.Database, view.Name, formatExtensionUpdateError(err),
++				),
++				"database", view.Database,
++				"immv", view.Name,
++			)
++			continue
++		}
++		if err := immv.Restore(ctx, db, view); err != nil {
++			extLog.Error(
++				err,
++				fmt.Sprintf(
++					"Could not restore pg_ivm view %s in database %q after the major upgrade: %s. "+
++						"It keeps its contents but no longer follows its tables. Recreate it: "+
++						"DROP TABLE %s; SELECT pgivm.create_immv(%s, %s);",
++					view.Name, view.Database, formatExtensionUpdateError(err),
++					view.Name, pq.QuoteLiteral(view.Name), pq.QuoteLiteral(view.Definition),
++				),
++				"database", view.Database,
++				"immv", view.Name,
++			)
++			continue
++		}
++		extLog.Info(
++			fmt.Sprintf("Restored the incremental maintenance of pg_ivm view %s in database %q", view.Name, view.Database),
++			"database", view.Database,
++			"immv", view.Name,
++		)
++	}
++
++	if !unreachable {
++		if err := immv.Remove(pgData); err != nil {
++			extLog.Warning(fmt.Sprintf("Could not remove %s after restoring pg_ivm views: %s", immv.RestoreFileName, err))
++		}
++	}
++}
+diff --git a/internal/management/controller/immv_upgrade_test.go b/internal/management/controller/immv_upgrade_test.go
+new file mode 100644
+index 0000000..c303c41
+--- /dev/null
++++ b/internal/management/controller/immv_upgrade_test.go
+@@ -0,0 +1,148 @@
++/*
++Copyright © contributors to CloudNativePG, established as
++CloudNativePG a Series of LF Projects, LLC.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++
++SPDX-License-Identifier: Apache-2.0
++*/
++
++package controller
++
++import (
++	"database/sql"
++	"errors"
++	"os"
++	"path/filepath"
++
++	"github.com/DATA-DOG/go-sqlmock"
++
++	"github.com/cloudnative-pg/cloudnative-pg/internal/management/immv"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++var _ = Describe("reconcilePostUpgradeIMMVs", func() {
++	const (
++		restoreSQL    = `SELECT pgivm.restore_immv($1, $2, $3, true)`
++		unpopulateSQL = `SELECT pgivm.refresh_immv($1, false)`
++		definition    = " SELECT region,\n    count(*) AS cnt\n   FROM app.orders\n  GROUP BY region"
++	)
++	var (
++		pgData string
++		recLog *recordingLog
++	)
++
++	BeforeEach(func() {
++		pgData = GinkgoT().TempDir()
++		recLog = &recordingLog{}
++	})
++
++	newMockDB := func() (*sql.DB, sqlmock.Sqlmock) {
++		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
++		Expect(err).ToNot(HaveOccurred())
++		DeferCleanup(func() { _ = db.Close() })
++		return db, mock
++	}
++	recordExists := func() bool {
++		_, err := os.Stat(filepath.Join(pgData, immv.RestoreFileName))
++		return err == nil
++	}
++
++	It("is a no-op when the upgrade recorded no views", func(ctx SpecContext) {
++		reconcilePostUpgradeIMMVs(ctx, recLog, pgData, func(string) (*sql.DB, error) {
++			Fail("connected with nothing to restore")
++			return nil, nil
++		})
++		Expect(recLog.entries).To(BeEmpty())
++	})
++
++	It("restores every view in its own database and removes the record", func(ctx SpecContext) {
++		Expect(immv.Write(pgData, []immv.View{
++			{Database: "shop", Name: `app."Totals"`, Definition: definition, Populated: true},
++			{Database: "shop", Name: "app.empty_totals", Definition: definition},
++			{Database: "reports", Name: "public.daily", Definition: definition, Populated: true},
++		})).To(Succeed())
++		shop, shopMock := newMockDB()
++		reports, reportsMock := newMockDB()
++		shopMock.ExpectBegin()
++		shopMock.ExpectExec(restoreSQL).WithArgs(`app."Totals"`, definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
++		shopMock.ExpectCommit()
++		shopMock.ExpectBegin()
++		shopMock.ExpectExec(restoreSQL).WithArgs("app.empty_totals", definition, false).WillReturnResult(sqlmock.NewResult(0, 1))
++		shopMock.ExpectExec(unpopulateSQL).WithArgs("app.empty_totals").WillReturnResult(sqlmock.NewResult(0, 1))
++		shopMock.ExpectCommit()
++		reportsMock.ExpectBegin()
++		reportsMock.ExpectExec(restoreSQL).WithArgs("public.daily", definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
++		reportsMock.ExpectCommit()
++
++		reconcilePostUpgradeIMMVs(ctx, recLog, pgData, func(name string) (*sql.DB, error) {
++			return map[string]*sql.DB{"shop": shop, "reports": reports}[name], nil
++		})
++
++		Expect(shopMock.ExpectationsWereMet()).To(Succeed())
++		Expect(reportsMock.ExpectationsWereMet()).To(Succeed())
++		Expect(recordExists()).To(BeFalse())
++		Expect(recLog.entries).To(HaveLen(3))
++		Expect(recLog.entries[0].msg).To(Equal(`Restored the incremental maintenance of pg_ivm view app."Totals" in database "shop"`))
++	})
++
++	It("logs a view it cannot restore with the commands that recreate it, and restores the rest", func(ctx SpecContext) {
++		Expect(immv.Write(pgData, []immv.View{
++			{Database: "shop", Name: "app.gone", Definition: "SELECT 'it''s' AS note", Populated: true},
++			{Database: "shop", Name: "app.totals", Definition: definition, Populated: true},
++		})).To(Succeed())
++		shop, mock := newMockDB()
++		mock.ExpectBegin()
++		mock.ExpectExec(restoreSQL).WithArgs("app.gone", "SELECT 'it''s' AS note", true).
++			WillReturnError(errors.New(`relation "app.gone" does not exist`))
++		mock.ExpectRollback()
++		mock.ExpectBegin()
++		mock.ExpectExec(restoreSQL).WithArgs("app.totals", definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
++		mock.ExpectCommit()
++
++		reconcilePostUpgradeIMMVs(ctx, recLog, pgData, func(string) (*sql.DB, error) { return shop, nil })
++
++		Expect(mock.ExpectationsWereMet()).To(Succeed())
++		Expect(recordExists()).To(BeFalse())
++		Expect(recLog.entries).To(HaveLen(2))
++		Expect(recLog.entries[0].level).To(Equal("error"))
++		Expect(recLog.entries[0].msg).To(Equal(`Could not restore pg_ivm view app.gone in database "shop" after the major upgrade: ` +
++			`relation "app.gone" does not exist. It keeps its contents but no longer follows its tables. Recreate it: ` +
++			`DROP TABLE app.gone; SELECT pgivm.create_immv('app.gone', 'SELECT ''it''''s'' AS note');`))
++		Expect(recLog.entries[1].level).To(Equal("info"))
++	})
++
++	It("keeps the record for the next pass when a database cannot be reached", func(ctx SpecContext) {
++		Expect(immv.Write(pgData, []immv.View{{Database: "shop", Name: "app.totals", Definition: definition, Populated: true}})).
++			To(Succeed())
++		reconcilePostUpgradeIMMVs(ctx, recLog, pgData, func(string) (*sql.DB, error) {
++			return nil, errors.New("the database system is starting up")
++		})
++		Expect(recordExists()).To(BeTrue())
++		Expect(recLog.entries).To(HaveLen(1))
++		Expect(recLog.entries[0].level).To(Equal("warning"))
++	})
++
++	It("warns and keeps a record it cannot read", func(ctx SpecContext) {
++		Expect(os.WriteFile(filepath.Join(pgData, immv.RestoreFileName), []byte("["), 0o600)).To(Succeed())
++		reconcilePostUpgradeIMMVs(ctx, recLog, pgData, func(string) (*sql.DB, error) {
++			Fail("connected without a readable record")
++			return nil, nil
++		})
++		Expect(recordExists()).To(BeTrue())
++		Expect(recLog.entries).To(HaveLen(1))
++		Expect(recLog.entries[0].level).To(Equal("warning"))
++	})
++})
+diff --git a/internal/management/controller/instance_controller.go b/internal/management/controller/instance_controller.go
+index 6147d99..4d91383 100644
+--- a/internal/management/controller/instance_controller.go
++++ b/internal/management/controller/instance_controller.go
+@@ -749,6 +749,7 @@ func (r *InstanceReconciler) reconcileDatabases(ctx context.Context, cluster *ap
+ 	r.extensionStatus = extensionStatus
+ 
+ 	r.reconcilePostUpgradeExtensions(ctx, databases)
++	r.reconcilePostUpgradeIMMVs(ctx)
+ 
+ 	return nil
+ }
+diff --git a/internal/management/immv/immv.go b/internal/management/immv/immv.go
+new file mode 100644
+index 0000000..3284941
+--- /dev/null
++++ b/internal/management/immv/immv.go
+@@ -0,0 +1,159 @@
++/*
++Copyright © contributors to CloudNativePG, established as
++CloudNativePG a Series of LF Projects, LLC.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++
++SPDX-License-Identifier: Apache-2.0
++*/
++
++// Package immv carries pg_ivm's incrementally maintainable materialized views
++// (IMMVs) across an in-place major upgrade.
++//
++// pg_ivm keeps each IMMV's definition in pgivm.pg_ivm_immv as the server's
++// internal query tree, and maintains the view with internal triggers on its
++// tables. pg_upgrade carries neither in a usable form: the catalog row comes
++// across with the old major's tree, which the new major cannot read, and
++// internal triggers are not dumped. The view then keeps its old contents and
++// no longer follows its tables. pg_ivm documents the procedure that keeps it
++// maintained (pg_ivm_dump_metadata --pg-upgrade, v1.17): read each definition
++// as SQL on the old server, then re-register it on the new one with
++// pgivm.restore_immv(..., replace => true), as a superuser.
++package immv
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"os"
++	"path/filepath"
++)
++
++// RestoreFileName is the file in PGDATA that carries the IMMVs a major
++// upgrade read from the old server, until the upgraded primary restores them.
++const RestoreFileName = "pg_ivm_restore.json"
++
++// View is one IMMV, as pg_ivm described it on the old server.
++type View struct {
++	// Database is the database the IMMV lives in.
++	Database string `json:"database"`
++	// Name is the IMMV's schema-qualified name, quoted where needed.
++	Name string `json:"name"`
++	// Definition is the IMMV's query, deparsed by pgivm.get_immv_def.
++	Definition string `json:"definition"`
++	// Populated is false for an IMMV refreshed WITH NO DATA.
++	Populated bool `json:"populated"`
++}
++
++const (
++	hasPgIvmSQL = `SELECT EXISTS (SELECT FROM pg_catalog.pg_extension WHERE extname = 'pg_ivm')`
++
++	listSQL = `SELECT pg_catalog.format('%I.%I', n.nspname, c.relname), pgivm.get_immv_def(c.oid), i.ispopulated
++FROM pgivm.pg_ivm_immv i
++JOIN pg_catalog.pg_class c ON c.oid = i.immvrelid
++JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
++ORDER BY 1`
++
++	// restoreSQL re-registers an IMMV whose table pg_upgrade kept: its
++	// metadata, triggers and index. populate regenerates the contents, so
++	// writes made between the upgraded server's start and the restore are
++	// counted; replace overwrites the old major's unreadable catalog row.
++	restoreSQL = `SELECT pgivm.restore_immv($1, $2, $3, true)`
++
++	// unpopulateSQL returns an IMMV that was refreshed WITH NO DATA to that
++	// state: restore_immv marks every IMMV it restores as populated.
++	unpopulateSQL = `SELECT pgivm.refresh_immv($1, false)`
++)
++
++// Capture lists the IMMVs in database, none when pg_ivm is not installed.
++func Capture(ctx context.Context, db *sql.DB, database string) ([]View, error) {
++	var installed bool
++	if err := db.QueryRowContext(ctx, hasPgIvmSQL).Scan(&installed); err != nil {
++		return nil, err
++	}
++	if !installed {
++		return nil, nil
++	}
++	rows, err := db.QueryContext(ctx, listSQL)
++	if err != nil {
++		return nil, err
++	}
++	defer func() {
++		_ = rows.Close()
++	}()
++	var views []View
++	for rows.Next() {
++		view := View{Database: database}
++		if err := rows.Scan(&view.Name, &view.Definition, &view.Populated); err != nil {
++			return nil, err
++		}
++		views = append(views, view)
++	}
++	return views, rows.Err()
++}
++
++// Restore re-registers view on the upgraded server, in one transaction.
++func Restore(ctx context.Context, db *sql.DB, view View) error {
++	tx, err := db.BeginTx(ctx, nil)
++	if err != nil {
++		return err
++	}
++	defer func() {
++		_ = tx.Rollback()
++	}()
++	if _, err := tx.ExecContext(ctx, restoreSQL, view.Name, view.Definition, view.Populated); err != nil {
++		return err
++	}
++	if !view.Populated {
++		if _, err := tx.ExecContext(ctx, unpopulateSQL, view.Name); err != nil {
++			return err
++		}
++	}
++	return tx.Commit()
++}
++
++// Write records views in pgData. It writes nothing when there are none.
++func Write(pgData string, views []View) error {
++	if len(views) == 0 {
++		return nil
++	}
++	content, err := json.Marshal(views)
++	if err != nil {
++		return err
++	}
++	return os.WriteFile(filepath.Join(pgData, RestoreFileName), content, 0o600)
++}
++
++// Read returns the views recorded in pgData, and an error that wraps
++// os.ErrNotExist when there is no record.
++func Read(pgData string) ([]View, error) {
++	content, err := os.ReadFile(filepath.Join(pgData, RestoreFileName)) // #nosec G304
++	if err != nil {
++		return nil, err
++	}
++	var views []View
++	if err := json.Unmarshal(content, &views); err != nil {
++		return nil, fmt.Errorf("reading %s: %w", RestoreFileName, err)
++	}
++	return views, nil
++}
++
++// Remove deletes the record from pgData once its views are restored.
++func Remove(pgData string) error {
++	if err := os.Remove(filepath.Join(pgData, RestoreFileName)); err != nil && !errors.Is(err, os.ErrNotExist) {
++		return err
++	}
++	return nil
++}
+diff --git a/internal/management/immv/immv_test.go b/internal/management/immv/immv_test.go
+new file mode 100644
+index 0000000..b95b66c
+--- /dev/null
++++ b/internal/management/immv/immv_test.go
+@@ -0,0 +1,131 @@
++/*
++Copyright © contributors to CloudNativePG, established as
++CloudNativePG a Series of LF Projects, LLC.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++
++SPDX-License-Identifier: Apache-2.0
++*/
++
++package immv
++
++import (
++	"database/sql"
++	"errors"
++	"os"
++	"path/filepath"
++
++	"github.com/DATA-DOG/go-sqlmock"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++var _ = Describe("pg_ivm IMMVs across a major upgrade", func() {
++	newMockDB := func() (*sql.DB, sqlmock.Sqlmock) {
++		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
++		Expect(err).ToNot(HaveOccurred())
++		DeferCleanup(func() { _ = db.Close() })
++		return db, mock
++	}
++	definition := " SELECT region,\n    count(*) AS cnt\n   FROM app.orders\n  GROUP BY region"
++
++	It("captures nothing from a database without pg_ivm", func(ctx SpecContext) {
++		db, mock := newMockDB()
++		mock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
++		views, err := Capture(ctx, db, "shop")
++		Expect(err).ToNot(HaveOccurred())
++		Expect(views).To(BeEmpty())
++		Expect(mock.ExpectationsWereMet()).To(Succeed())
++	})
++
++	It("captures each IMMV's name, definition and populated state", func(ctx SpecContext) {
++		db, mock := newMockDB()
++		mock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
++		mock.ExpectQuery(listSQL).WillReturnRows(sqlmock.NewRows([]string{"name", "def", "populated"}).
++			AddRow(`app."Totals"`, definition, true).
++			AddRow("app.empty_totals", definition, false))
++		views, err := Capture(ctx, db, "shop")
++		Expect(err).ToNot(HaveOccurred())
++		Expect(views).To(Equal([]View{
++			{Database: "shop", Name: `app."Totals"`, Definition: definition, Populated: true},
++			{Database: "shop", Name: "app.empty_totals", Definition: definition, Populated: false},
++		}))
++		Expect(mock.ExpectationsWereMet()).To(Succeed())
++	})
++
++	It("fails the capture when pg_ivm cannot describe an IMMV", func(ctx SpecContext) {
++		db, mock := newMockDB()
++		mock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
++		mock.ExpectQuery(listSQL).WillReturnError(errors.New("function pgivm.get_immv_def(oid) does not exist"))
++		_, err := Capture(ctx, db, "shop")
++		Expect(err).To(MatchError(ContainSubstring("get_immv_def")))
++	})
++
++	It("restores a populated IMMV with its contents regenerated", func(ctx SpecContext) {
++		db, mock := newMockDB()
++		mock.ExpectBegin()
++		mock.ExpectExec(restoreSQL).WithArgs(`app."Totals"`, definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
++		mock.ExpectCommit()
++		Expect(Restore(ctx, db, View{Database: "shop", Name: `app."Totals"`, Definition: definition, Populated: true})).
++			To(Succeed())
++		Expect(mock.ExpectationsWereMet()).To(Succeed())
++	})
++
++	It("returns an IMMV refreshed WITH NO DATA to that state", func(ctx SpecContext) {
++		db, mock := newMockDB()
++		mock.ExpectBegin()
++		mock.ExpectExec(restoreSQL).WithArgs("app.empty_totals", definition, false).WillReturnResult(sqlmock.NewResult(0, 1))
++		mock.ExpectExec(unpopulateSQL).WithArgs("app.empty_totals").WillReturnResult(sqlmock.NewResult(0, 1))
++		mock.ExpectCommit()
++		Expect(Restore(ctx, db, View{Database: "shop", Name: "app.empty_totals", Definition: definition})).To(Succeed())
++		Expect(mock.ExpectationsWereMet()).To(Succeed())
++	})
++
++	It("rolls a failed restore back", func(ctx SpecContext) {
++		db, mock := newMockDB()
++		mock.ExpectBegin()
++		mock.ExpectExec(restoreSQL).WithArgs("app.totals", definition, true).
++			WillReturnError(errors.New(`relation "app.totals" does not exist`))
++		mock.ExpectRollback()
++		err := Restore(ctx, db, View{Database: "shop", Name: "app.totals", Definition: definition, Populated: true})
++		Expect(err).To(MatchError(ContainSubstring("does not exist")))
++		Expect(mock.ExpectationsWereMet()).To(Succeed())
++	})
++
++	It("records views in PGDATA, reads them back and removes the record", func() {
++		pgData := GinkgoT().TempDir()
++		Expect(Write(pgData, nil)).To(Succeed())
++		_, err := Read(pgData)
++		Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
++
++		views := []View{{Database: "shop", Name: "app.totals", Definition: definition, Populated: true}}
++		Expect(Write(pgData, views)).To(Succeed())
++		info, err := os.Stat(filepath.Join(pgData, RestoreFileName))
++		Expect(err).ToNot(HaveOccurred())
++		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
++		Expect(Read(pgData)).To(Equal(views))
++
++		Expect(Remove(pgData)).To(Succeed())
++		Expect(Remove(pgData)).To(Succeed())
++		_, err = Read(pgData)
++		Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
++	})
++
++	It("refuses a record it cannot parse", func() {
++		pgData := GinkgoT().TempDir()
++		Expect(os.WriteFile(filepath.Join(pgData, RestoreFileName), []byte("{"), 0o600)).To(Succeed())
++		_, err := Read(pgData)
++		Expect(err).To(MatchError(ContainSubstring(RestoreFileName)))
++	})
++})
+diff --git a/internal/management/immv/suite_test.go b/internal/management/immv/suite_test.go
+new file mode 100644
+index 0000000..0dce18f
+--- /dev/null
++++ b/internal/management/immv/suite_test.go
+@@ -0,0 +1,32 @@
++/*
++Copyright © contributors to CloudNativePG, established as
++CloudNativePG a Series of LF Projects, LLC.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++
++SPDX-License-Identifier: Apache-2.0
++*/
++
++package immv
++
++import (
++	"testing"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++func TestIMMV(t *testing.T) {
++	RegisterFailHandler(Fail)
++	RunSpecs(t, "pg_ivm IMMV upgrade Suite")
++}
+-- 
+2.43.0
+

@@ -11,7 +11,15 @@
 # major upgrade (consuming $PGDATA/update_extensions.sql), logs updated
 # extensions and actionable per-extension failures under the
 # `extension-upgrade` logger, and replaces the major-upgrade Job's unreachable
-# PGDATA instruction. Each patch comes out once an upstream release carries an
+# PGDATA instruction.
+#
+# patches/0003-instance-carry-pg-ivm-immvs-across-major-upgrade.patch keeps
+# pg_ivm's incrementally maintainable materialized views maintained through an
+# in-place major upgrade: the major-upgrade Job reads each view's definition
+# from the old server before pg_upgrade, and the upgraded primary re-registers
+# it with pgivm.restore_immv (pg_ivm's documented pg_upgrade procedure), since
+# pg_upgrade carries neither its catalog row in a readable form nor its
+# internal triggers. Each patch comes out once an upstream release carries an
 # equivalent fix.
 #
 # One binary is both the operator and the instance manager CloudNativePG copies
@@ -51,8 +59,8 @@ RUN for patch in /bex/patches/*.patch; do \
 RUN n=0; until go mod download; do n=$((n+1)); [ "$n" -ge 3 ] && exit 1; sleep $((n*15)); done
 # The patched packages' tests, upstream's and the patch's own.
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./internal/management/controller/ ./internal/cmd/manager/instance/upgrade/execute/ \
-    && go test ./internal/management/controller/... ./internal/cmd/manager/instance/upgrade/execute/... ./pkg/postgres/...
+    go vet ./internal/management/controller/ ./internal/management/immv/ ./internal/cmd/manager/instance/upgrade/execute/ \
+    && go test ./internal/management/controller/... ./internal/management/immv/... ./internal/cmd/manager/instance/upgrade/execute/... ./pkg/postgres/...
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
     && commit="$(printf %.9s "$CNPG_COMMIT")-bex.${BEX_REVISION}" \
     && date="$(git log -1 --pretty=format:%ad --date=short "$CNPG_COMMIT")" \

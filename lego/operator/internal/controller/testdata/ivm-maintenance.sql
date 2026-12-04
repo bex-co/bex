@@ -1,0 +1,16 @@
+CREATE EXTENSION IF NOT EXISTS pg_ivm;
+BEGIN;
+SET LOCAL statement_timeout = '20s';
+CREATE SCHEMA qa447_ivm;
+SET LOCAL search_path = qa447_ivm, public;
+CREATE TABLE orders (id integer PRIMARY KEY, region text NOT NULL, cents integer NOT NULL);
+INSERT INTO orders VALUES (1, 'north', 1250), (2, 'north', 725), (3, 'café:李', 1999), (4, 'café:李', -499), (5, 'west', 0);
+SELECT pgivm.create_immv('qa447_ivm.totals', 'SELECT region, count(*) AS cnt, sum(cents) AS total FROM qa447_ivm.orders GROUP BY region');
+SELECT jsonb_build_object('phase', 'initial', 'rows', jsonb_agg(jsonb_build_array(region, cnt, total) ORDER BY region COLLATE "C"))::text FROM qa447_ivm.totals;
+INSERT INTO orders VALUES (6, 'north', 300);
+SELECT jsonb_build_object('phase', 'insert', 'rows', jsonb_agg(jsonb_build_array(region, cnt, total) ORDER BY region COLLATE "C"))::text FROM qa447_ivm.totals;
+UPDATE orders SET region = 'south', cents = -125 WHERE id = 2;
+SELECT jsonb_build_object('phase', 'update', 'rows', jsonb_agg(jsonb_build_array(region, cnt, total) ORDER BY region COLLATE "C"))::text FROM qa447_ivm.totals;
+DELETE FROM orders WHERE id = 4;
+SELECT jsonb_build_object('phase', 'delete', 'rows', jsonb_agg(jsonb_build_array(region, cnt, total) ORDER BY region COLLATE "C"))::text FROM qa447_ivm.totals;
+ROLLBACK;

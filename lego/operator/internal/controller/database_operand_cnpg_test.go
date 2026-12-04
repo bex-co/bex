@@ -113,7 +113,11 @@ func verifyCNPGOperandController(t *testing.T, cl client.Client, server string) 
 		images = append(images, container.Image)
 	}
 	image := qualificationCNPGImage
-	if !slices.Contains(images, image) {
+	if candidate := os.Getenv("BEX_CNPG_QUALIFY_IMAGE"); candidate != "" {
+		// scripts/cnpg-operator-qualify.sh candidate: a published build
+		// qualified before the commit that pins it.
+		image = candidate
+	} else if !slices.Contains(images, image) {
 		image = upstreamCNPGImage
 	}
 	if !slices.Contains(images, image) || !cnpgQualificationRolledOut(deployment) {
