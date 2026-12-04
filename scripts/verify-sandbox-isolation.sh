@@ -1646,18 +1646,20 @@ jq -e --arg g "$group_limit_id" '.sandboxGroupId == $g' "$fixture_dir/group-x3.j
   || fail "the create after the slot was freed answered another group: $(head -c 400 "$fixture_dir/group-x3.json")"
 pass "a group at its concurrencyLimit answers 429 while another admits, and terminating a sandbox frees its slot"
 
-# A paused sandbox does not count against its group, so a create can take the
+# A suspended sandbox does not count against its group, so a create can take the
 # slot; the resume that would exceed the limit is then refused with the same 429
-# and leaves the sandbox paused (w22/m311, Render's limit holds on resume too).
+# and leaves the sandbox suspended (w22/m311, Render's limit holds on resume too).
+# Render's suspend answers 202 and the sandbox reaches suspended afterwards
+# (w4/m596 replaced bex's own /pause, 204, with it).
 echo "==> sandbox groups: a resume into a full group answers 429"
-expect_status 204 "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x3_id/pause?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-pause.json"
+expect_status 202 "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x3_id/suspend?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-suspend.json"
 for _ in $(seq 1 30); do
   expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$group_x3_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-get.json"
   [ "$(jq -r '.status' "$fixture_dir/group-x3-get.json")" = suspended ] && break
   sleep 5
 done
 [ "$(jq -r '.status' "$fixture_dir/group-x3-get.json")" = suspended ] \
-  || fail "sandbox X3 never reached suspended after a pause: $(jq -c '{status}' "$fixture_dir/group-x3-get.json")"
+  || fail "sandbox X3 never reached suspended after a suspend: $(jq -c '{status}' "$fixture_dir/group-x3-get.json")"
 group_x4_id="$(create_sandbox_when_room "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$fixture_dir/group-x4.json" '{"type":"deny-all"}' "\"sandboxGroupId\":\"$group_limit_id\"")"
 resume_status="$(api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x3_id/resume?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-resume-full.json")"
 [ "$resume_status" = 429 ] \
@@ -1678,7 +1680,7 @@ for _ in $(seq 1 12); do
 done
 [ "$resume_status" = 204 ] \
   || fail "a resume after the slot was freed returned $resume_status, want 204: $(head -c 300 "$fixture_dir/group-x3-resume-room.json")"
-pass "a resume into a group at its concurrencyLimit answers 429 and leaves the sandbox paused, and is admitted once a slot is free"
+pass "a resume into a group at its concurrencyLimit answers 429 and leaves the sandbox suspended, and is admitted once a slot is free"
 
 # Workspace B's principal reaches none of workspace A's groups: the answer is the
 # one it gets for an id that does not exist.

@@ -128,7 +128,7 @@ c1="$(pod_cpu "$busy_pod" "$busy_node")"
 [ -n "$c0" ] && [ -n "$c1" ] || fail "the node's cAdvisor has no pod-level CPU row for $busy_pod"
 
 echo "==> pause the busy sandbox: its running interval closes and the meter reads it"
-expect_status 204 POST "/v1/sandboxes/$busy/pause?ownerId=$ws" "$fixture_dir/pause-busy.json"
+expect_status 202 POST "/v1/sandboxes/$busy/suspend?ownerId=$ws" "$fixture_dir/suspend-busy.json"
 wait_status "$busy" suspended 300
 settled=false
 wait_settled "$busy" 600 && settled=true
@@ -196,7 +196,7 @@ echo "==> idle: nothing runs for $idle_seconds s"
 remaining=$((idle_seconds - (SECONDS - idle_from)))
 [ "$remaining" -gt 0 ] && sleep "$remaining"
 refresh_owner_token || true
-expect_status 204 POST "/v1/sandboxes/$idle/pause?ownerId=$ws" "$fixture_dir/pause-idle.json"
+expect_status 202 POST "/v1/sandboxes/$idle/suspend?ownerId=$ws" "$fixture_dir/suspend-idle.json"
 wait_status "$idle" suspended 300
 idle_settled=false
 wait_settled "$idle" 600 && idle_settled=true

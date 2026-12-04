@@ -135,5 +135,30 @@ expect "in_flight starts the next call when one of the running ends, never more 
   "$(run 1 "export FLIGHT='$tmp/flight'; mkdir -p \"\$FLIGHT\"; . '$tmp/flight.sh'; in_flight 5 2 flight_call; flight_report" | tr '\n' ' ')" \
   "calls=5 one-saw-five=yes over-two=no status=0 reads=0 "
 
+# Every sandbox route the live legs and the isolation matrix call is one
+# bex-api mounts (w22/m447). w4/m596 replaced bex's /pause with Render's
+# /suspend, and the matrix went on calling /pause: two scheduled runs
+# (45411453439, 46753963534) failed on its 404, not on any boundary.
+unmounted="$(python3 -I - "$here/../lego/backend/internal/sandbox" "$here"/verify-sandbox-isolation.sh \
+  "$here"/verify-sandbox-pause-resume-live.sh "$here"/measure-sandbox-*.sh "$here"/lib/sandbox-measure.sh <<'PY'
+import pathlib, re, sys
+verbs = r"(GET|POST|PUT|PATCH|DELETE)"
+mounted = set()
+for go in pathlib.Path(sys.argv[1]).glob("*.go"):
+    if not go.name.endswith("_test.go"):
+        for verb, path in re.findall(r'"' + verbs + r' (/v1/sandbox[^"]*)"', go.read_text()):
+            mounted.add((verb, tuple(re.sub(r"\{[^}]*\}", "*", path).split("/"))))
+def is_mounted(verb, segments):
+    return any(v == verb and len(m) == len(segments) and all(a in ("*", b) for a, b in zip(m, segments)) for v, m in mounted)
+for script in sys.argv[2:]:
+    text = re.sub(r"\$\((?:[^()]|\([^()]*\))*\)", "*", pathlib.Path(script).read_text())
+    text = re.sub(r"\$\{?\w+\}?", "*", text)
+    for verb, path in re.findall(r"\b" + verbs + r' "(/v1/sandbox[^"?]*)', text):
+        if not is_mounted(verb, tuple(path.split("/"))):
+            print(f"{pathlib.Path(script).name}: {verb} {path}")
+PY
+)"
+expect "every sandbox route the live scripts call is one bex-api mounts" "$unmounted" ""
+
 [ "$fails" = 0 ] || { echo "$fails case(s) failed"; exit 1; }
 echo "all cases passed"

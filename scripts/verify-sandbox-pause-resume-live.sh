@@ -92,7 +92,7 @@ api POST "/v1/sandboxes/$sandbox_id/exec" \
   "$(jq -cn --arg m "$marker" '{command: ("echo " + $m + " > /root/m42-marker")}')" >/dev/null
 
 echo "==> pause (rootfs snapshot)"
-api POST "/v1/sandboxes/$sandbox_id/pause" >/dev/null
+api POST "/v1/sandboxes/$sandbox_id/suspend" >/dev/null
 wait_status suspended || fail "pause did not reach suspended — the D5 hang shape" \
   "kubectl get sandboxsnapshots -A -o wide | tail -5" \
   "kubectl get jobs -n '$snapshot_ns' | tail -5" \

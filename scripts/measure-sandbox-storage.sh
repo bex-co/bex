@@ -66,7 +66,7 @@ for n in 1 2; do
   cr_of[$id]="$cr"
   sandbox_exec "$id" "dd if=/dev/urandom of=/root/payload bs=1M count=$payload_mb 2>&1 | tail -1; sync" "$fixture_dir/write-$n.txt" \
     || fail "sandbox $id could not write its payload"
-  expect_status 204 POST "/v1/sandboxes/$id/pause?ownerId=$ws" "$fixture_dir/pause-$n.json"
+  expect_status 202 POST "/v1/sandboxes/$id/suspend?ownerId=$ws" "$fixture_dir/suspend-$n.json"
 done
 for id in "$s1" "$s2"; do wait_status "$id" suspended 300; done
 paused_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
