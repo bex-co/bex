@@ -93,6 +93,9 @@ export function NewSandboxGroupPage({
     void warmSandboxGroupLanding(router);
   }, [router]);
   const { create, busy, refusal, clearRefusal } = useCreateSandboxGroup();
+  // From a group's creation until the page leaves: the form stays busy, so
+  // the group is not created twice while the landing gets under way.
+  const [landing, setLanding] = useState(false);
   const [name, setName] = useState("");
   const [projectId, setProjectId] = useState<string | null>(initialProjectId);
   const [environmentId, setEnvironmentId] = useState<string | null>(
@@ -100,7 +103,8 @@ export function NewSandboxGroupPage({
   );
 
   const trimmed = name.trim();
-  const canSubmit = trimmed.length > 0 && !busy;
+  const working = busy || landing;
+  const canSubmit = trimmed.length > 0 && !working;
   const nameRefusal = refusal?.kind === "name" ? refusal.message : null;
   const environmentRefusal =
     refusal?.kind === "environment" ? refusal.message : null;
@@ -112,7 +116,13 @@ export function NewSandboxGroupPage({
     if (!canSubmit) return;
     const group = await create(trimmed, environmentId);
     if (!group) return;
+    setLanding(true);
     void client.refetchQueries({ include: [SandboxGroupsDocument] });
+    // Submitted before the mount's warm-up finished (a deploy's first
+    // visitors fetch the chunks from the origin), the landing would show
+    // RoutePending's spinner until the layout's chunk, which carries its
+    // skeleton, arrives (w1/170). This waits only for what is still loading.
+    await warmSandboxGroupLanding(router);
     void navigate({
       to: "/sandbox-groups/$sandboxGroupId",
       params: { sandboxGroupId: group.id },
@@ -245,14 +255,14 @@ export function NewSandboxGroupPage({
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <Button type="submit" disabled={!canSubmit}>
-                {busy ? <Loader2 className="animate-spin" /> : null}
+                {working ? <Loader2 className="animate-spin" /> : null}
                 {t("sandboxGroups.createSubmit")}
               </Button>
               <Button
                 type="button"
                 variant="outline"
                 onClick={handleCancel}
-                disabled={busy}
+                disabled={working}
               >
                 {t("sandboxGroups.createCancel")}
               </Button>

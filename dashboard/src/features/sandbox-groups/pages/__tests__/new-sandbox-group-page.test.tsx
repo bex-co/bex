@@ -10,7 +10,9 @@ const router = vi.hoisted(() => ({
     "/sandbox-groups_/$sandboxGroupId": { id: "group-layout" },
     "/sandbox-groups_/$sandboxGroupId/": { id: "group-sandboxes" },
   },
-  loadRouteChunk: vi.fn(async () => undefined),
+  loadRouteChunk: vi.fn(
+    async (_route: unknown): Promise<undefined> => undefined,
+  ),
 }));
 const railPreload = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("@/common/components/dashboard-layout/contextual-rails", () => ({
@@ -121,6 +123,7 @@ import { NewSandboxGroupPageSkeleton } from "@/features/sandbox-groups/component
 
 beforeEach(() => {
   vi.clearAllMocks();
+  router.loadRouteChunk.mockImplementation(async () => undefined);
   createState.busy = false;
   createState.refusal = null;
   createState.create.mockResolvedValue({
@@ -204,6 +207,60 @@ describe("NewSandboxGroupPage (w3/156)", () => {
       [router.routesById["/sandbox-groups_/$sandboxGroupId/"]],
     ]);
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("lands only once the group page's code has loaded, the form busy until then (w1/170)", async () => {
+    // The layout's chunk is still downloading when the create answers.
+    let chunkLoaded!: () => void;
+    const layoutChunk = new Promise<undefined>((resolve) => {
+      chunkLoaded = () => resolve(undefined);
+    });
+    router.loadRouteChunk.mockImplementation((route) =>
+      route === router.routesById["/sandbox-groups_/$sandboxGroupId"]
+        ? layoutChunk
+        : Promise.resolve(undefined),
+    );
+    const user = userEvent.setup();
+    render(<NewSandboxGroupPage />);
+
+    await user.type(screen.getByLabelText("Name"), "ci-runners");
+    await user.click(
+      screen.getByRole("button", { name: "Create Sandbox Group" }),
+    );
+
+    await waitFor(() => expect(refetchQueries).toHaveBeenCalledTimes(1));
+    expect(createState.create).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Create Sandbox Group" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+    chunkLoaded();
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/sandbox-groups/$sandboxGroupId",
+        params: { sandboxGroupId: "sbg-new" },
+      }),
+    );
+  });
+
+  it("lands when the group page's code fails to load, leaving it to the navigation (w1/170)", async () => {
+    router.loadRouteChunk.mockRejectedValue(new Error("chunk failed"));
+    const user = userEvent.setup();
+    render(<NewSandboxGroupPage />);
+
+    await user.type(screen.getByLabelText("Name"), "ci-runners");
+    await user.click(
+      screen.getByRole("button", { name: "Create Sandbox Group" }),
+    );
+
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/sandbox-groups/$sandboxGroupId",
+        params: { sandboxGroupId: "sbg-new" },
+      }),
+    );
   });
 
   it("stays on the page when the create is refused (w1/170)", async () => {

@@ -8,8 +8,11 @@ import { CONTEXTUAL_RAILS } from "@/common/components/dashboard-layout/contextua
  * sidebar rail, which the root route waits for before it switches pages. The
  * create page calls this on mount, so the landing goes straight from the form
  * to that frame while the group is read, instead of holding the form and then
- * RoutePending's spinner while the chunks download. A failure is left to the
- * navigation, which loads the same chunks again.
+ * RoutePending's spinner while the chunks download, and awaits it again before
+ * it navigates, for a create submitted before these loads finished (the router
+ * and the rail cache them, so the second call starts nothing new). It never
+ * rejects: a failure is left to the navigation, which loads the same chunks
+ * again.
  */
 export function warmSandboxGroupLanding(
   router: Pick<ReturnType<typeof useRouter>, "loadRouteChunk" | "routesById">,
