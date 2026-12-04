@@ -99,6 +99,11 @@ const (
 // releaseFacts is everything planRelease decides from, gathered once per pass.
 type releaseFacts struct {
 	suspended bool
+	// resume: the release a Resume opened rolls out while the App still reads
+	// suspended (appv1alpha1.AnnotationResumeReleaseGeneration). Nothing served
+	// is started: the suspension parked it, so the release rolls from zero as a
+	// first release does.
+	resume bool
 	// idle: auto-sleep eligible, the idle window elapsed and no traffic since.
 	// desiredReplicas reads traffic only when it can decide the park.
 	idle bool
@@ -182,6 +187,8 @@ func (p releasePlan) deploying() bool {
 func (p releasePlan) nextAct() releaseAct {
 	f := p.facts
 	switch {
+	case f.resume:
+		return actRoll
 	case p.autoHibernating && f.newer && !f.wokeForRelease && f.verdict != verdictFailed && !f.preDeployFailed:
 		return actWake
 	case !f.servedRuntime:
@@ -275,6 +282,10 @@ type releaseObservation struct {
 	// is none: nothing has served, or its Deployment, or a web or private
 	// service's Service, is gone.
 	prior *priorRelease
+	// resume marks the rollout pass of the release a Resume opened
+	// (releaseFacts.resume). A held pass, whose release has no image yet, never
+	// sets it: the suspension keeps the served release parked meanwhile.
+	resume bool
 }
 
 // observeRelease reads the App's Deployment and, for a web or private service,
@@ -313,7 +324,8 @@ func (r *AppReconciler) observeRelease(ctx context.Context, app *appv1alpha1.App
 func (obs releaseObservation) facts(app *appv1alpha1.App) releaseFacts {
 	gen := releaseGeneration(app)
 	f := releaseFacts{
-		suspended:       app.Spec.Suspended,
+		suspended:       app.Spec.Suspended && !obs.resume,
+		resume:          obs.resume,
 		newer:           newerReleaseUnserved(app),
 		servedRuntime:   obs.prior != nil,
 		wokeForRelease:  app.Annotations[annotReleaseWakeGeneration] == strconv.FormatInt(gen, 10),

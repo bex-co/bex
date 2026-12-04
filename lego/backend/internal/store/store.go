@@ -332,11 +332,12 @@ const (
 	// roll and the Deploys tab must be able to tell a restart from a
 	// just-deploy deploy (w4/m106).
 	TriggerRestart = "restart"
-	// TriggerServiceResumed is the deploy a Resume opens on the release the
-	// service was serving when it was suspended (w3/m643), in Render's own
-	// spelling: Render's deploy trigger enum carries service_resumed, and its
-	// dashboard opens the deploy its resume answers. It re-releases what ran,
-	// as a Restart does, so it builds nothing and records no repo or branch.
+	// TriggerServiceResumed is the deploy a Resume opens (w3/m643), in
+	// Render's own spelling: Render's deploy trigger enum carries
+	// service_resumed, and its dashboard opens the deploy its resume answers.
+	// As Render's, it is a new deploy (w5/m773): a repo-backed service builds
+	// the latest commit on its branch, recorded with its repo and branch, and
+	// the service serves again once it is live.
 	TriggerServiceResumed = "service_resumed"
 	// TriggerDeployedByRender is a deploy the platform itself started (the
 	// platform-rebuild fleet rebuild), in Render's own spelling.
@@ -3248,10 +3249,11 @@ func lockAppSource(ctx context.Context, tx pgx.Tx, appID string) (repo, branch s
 }
 
 // deploySource returns the Git repo and branch a deploy row records (w32/m608).
-// Image-backed deploys, image-override deploys, rollbacks, restarts and the
-// deploy a resume opens do not build from a Git repo and record empty strings.
+// Image-backed deploys, image-override deploys, rollbacks and restarts do not
+// build from a Git repo and record empty strings. The deploy a resume opens
+// builds its branch head, as a manual deploy does (w5/m773).
 func deploySource(repo, branch, image, trigger string) (string, string) {
-	if repo == "" || image != "" || trigger == TriggerRollback || trigger == TriggerRestart || trigger == TriggerServiceResumed {
+	if repo == "" || image != "" || trigger == TriggerRollback || trigger == TriggerRestart {
 		return "", ""
 	}
 	return repo, branch

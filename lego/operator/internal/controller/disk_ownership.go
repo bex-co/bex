@@ -179,7 +179,7 @@ func (r *AppReconciler) reconcileDiskOwnerBeforeDispatch(
 	image, configUser string,
 	hasConfigUser bool,
 ) (ctrl.Result, bool, error) {
-	if app.Spec.Disk == nil || r.BackupHelperImage == "" || image == "" || app.Spec.Suspended || !app.RollsDeployment() {
+	if app.Spec.Disk == nil || r.BackupHelperImage == "" || image == "" || parkedBySuspend(app) || !app.RollsDeployment() {
 		return ctrl.Result{}, false, nil
 	}
 	needsOwner, err := r.diskNeedsOwnershipInit(ctx, app)
@@ -213,7 +213,7 @@ func (r *AppReconciler) reconcileDiskOwnerBeforeDispatch(
 // resolveImageNetwork, avoiding a second config GET for root and numeric
 // uid:gid images.
 func (r *AppReconciler) resolveDiskOwner(ctx context.Context, app *appv1alpha1.App, image, configUser string, hasConfigUser bool) error {
-	if app.Spec.Disk == nil || r.BackupHelperImage == "" || image == "" || app.Spec.Suspended || !app.RollsDeployment() {
+	if app.Spec.Disk == nil || r.BackupHelperImage == "" || image == "" || parkedBySuspend(app) || !app.RollsDeployment() {
 		return nil
 	}
 	needs, err := r.diskNeedsOwnershipInit(ctx, app)

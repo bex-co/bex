@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/graphql-go/graphql"
@@ -28,46 +29,53 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w3/m643: with the deploys verb wired, Resume resumes through the deploy it
-// opens (Render's service_resumed) and answers it as LatestDeployID, which
-// GraphQL resumeService reads as latestDeployId.
+// w3/m643, w5/m773: with the deploys verb wired, Resume brings a paid service
+// back through the deploy it opens (Render's service_resumed) and answers it as
+// LatestDeployID, which GraphQL resumeService reads as latestDeployId. The
+// service reads suspended until that deploy is live; a Free web service
+// resumes at once without one.
 
-// resumeHook stands in for deploys.Service.ResumeRelease: it applies the
-// resume's own row write and App change, as the release write does, and
-// answers deployID.
+// resumeHook stands in for deploys.Service.ResumeDeploy: it applies the resume's own
+// App change in the release write, marks the release as the resume's, and
+// answers deployID. pending answers deployID as a resume already in flight,
+// writing nothing.
 type resumeHook struct {
 	cl       client.Client
 	deployID string
+	pending  bool
 	err      error
 	calls    int
 }
 
-func (h *resumeHook) run(ctx context.Context, _ string, a *appv1alpha1.App, writeRow func() error, resume func(*appv1alpha1.App)) (string, error) {
+func (h *resumeHook) run(ctx context.Context, _ string, a *appv1alpha1.App, resume func(*appv1alpha1.App)) (string, bool, error) {
 	h.calls++
-	if h.err != nil || h.deployID == "" {
-		return "", h.err
-	}
-	if err := writeRow(); err != nil {
-		return "", err
+	if h.err != nil || h.deployID == "" || h.pending {
+		return h.deployID, false, h.err
 	}
 	base := client.MergeFrom(a.DeepCopy())
 	resume(a)
+	a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "7"
+	a.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration] = "7"
 	if err := h.cl.Patch(ctx, a, base); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return h.deployID, nil
+	return h.deployID, true, nil
 }
 
+// suspendedManagedApp is a paid web service its crash loop suspended.
 func suspendedManagedApp() *appv1alpha1.App {
 	a := managedApp("web", "srv-1")
+	a.Spec.Tier = "starter"
 	a.Spec.Suspended = true
 	a.Annotations = map[string]string{core.AnnotCrashLoopSuspended: "true"}
 	return a
 }
 
 func TestResumeAnswersTheDeployItOpened(t *testing.T) {
-	rec := &recordingStore{}
-	svc, cl := newService(rec, suspendedManagedApp())
+	st := &loggingStore{recordingStore: &recordingStore{}}
+	svc, cl := newService(st, suspendedManagedApp())
+	sink := &captureAuditSink{}
+	svc.Audit = sink
 	hook := &resumeHook{cl: cl, deployID: "dep-resumed"}
 	svc.ResumeDeploy = hook.run
 
@@ -78,22 +86,43 @@ func TestResumeAnswersTheDeployItOpened(t *testing.T) {
 	if view.LatestDeployID != "dep-resumed" || hook.calls != 1 {
 		t.Errorf("LatestDeployID = %q after %d hook calls, want the deploy the resume opened", view.LatestDeployID, hook.calls)
 	}
-	if view.Suspended {
-		t.Error("the answer still reads suspended")
+	// Render: "Such a service is not serving again until that deploy is
+	// live", so it reads suspended and nothing lifted the row yet.
+	if !view.Suspended {
+		t.Error("the answer reads resumed before its deploy is live")
 	}
-	// The row is written once, by the deploy's release write.
-	if len(rec.calls) != 1 || rec.calls[0].suspended {
-		t.Errorf("row writes = %v, want one resume", rec.calls)
+	if len(st.calls) != 0 || len(st.changes) != 0 {
+		t.Errorf("row writes %v and suspension log %v, want none until the deploy is live", st.calls, st.changes)
 	}
-	if got := getApp(t, cl, "web"); got.Spec.Suspended {
-		t.Error("the App is still suspended")
+	got := getApp(t, cl, "web")
+	if !got.Spec.Suspended || !got.ResumeRolling() || got.Annotations[core.AnnotCrashLoopSuspended] != "" {
+		t.Errorf("App = suspended %v resume rolling %v annotations %v, want suspended, rolling the resume, the crash-loop mark gone",
+			got.Spec.Suspended, got.ResumeRolling(), got.Annotations)
+	}
+	if n := sink.countVerb(core.AuditVerbResume); n != 1 {
+		t.Errorf("resume audit rows = %d, want 1: the user's Resume is recorded when it is made", n)
 	}
 
-	// GraphQL resumeService answers it as latestDeployId.
-	if _, err := svc.Suspend(context.Background(), "web"); err != nil {
-		t.Fatalf("Suspend: %v", err)
+	// A Resume repeated while that deploy is in flight answers it again and
+	// records nothing.
+	hook.pending = true
+	view, err = svc.Resume(context.Background(), "web")
+	if err != nil || view.LatestDeployID != "dep-resumed" {
+		t.Fatalf("repeated Resume = %q, %v; want the deploy in flight", view.LatestDeployID, err)
 	}
-	hook.deployID = "dep-resumed-2"
+	if n := sink.countVerb(core.AuditVerbResume); n != 1 || len(st.calls) != 0 {
+		t.Errorf("a repeated Resume recorded %d resumes and wrote %v", n, st.calls)
+	}
+
+	// GraphQL resumeService answers it as latestDeployId, still suspended.
+	hook.pending, hook.deployID = false, "dep-resumed-2"
+	if err := cl.Delete(context.Background(), got); err != nil {
+		t.Fatal(err)
+	}
+	fresh := suspendedManagedApp()
+	if err := cl.Create(context.Background(), fresh); err != nil {
+		t.Fatal(err)
+	}
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.Boolean}}}),
 		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
@@ -105,9 +134,76 @@ func TestResumeAnswersTheDeployItOpened(t *testing.T) {
 	if len(out.Errors) > 0 {
 		t.Fatalf("resumeService: %v", out.Errors)
 	}
-	got := out.Data.(map[string]any)["resumeService"].(map[string]any)
-	if got["latestDeployId"] != "dep-resumed-2" || got["suspended"] != "not_suspended" {
-		t.Errorf("resumeService = %v, want latestDeployId dep-resumed-2, not_suspended", got)
+	answered := out.Data.(map[string]any)["resumeService"].(map[string]any)
+	if answered["latestDeployId"] != "dep-resumed-2" || answered["suspended"] != "suspended" {
+		t.Errorf("resumeService = %v, want latestDeployId dep-resumed-2, still suspended", answered)
+	}
+}
+
+// A web service on the Free plan resumes without a new deploy, as Render's
+// does (w5/m773): the plain write, logged at once.
+func TestAFreeWebServiceResumesWithoutADeploy(t *testing.T) {
+	a := suspendedManagedApp()
+	a.Spec.Tier = "free"
+	st := &loggingStore{recordingStore: &recordingStore{}}
+	svc, cl := newService(st, a)
+	hook := &resumeHook{cl: cl, deployID: "dep-x"}
+	svc.ResumeDeploy = hook.run
+
+	view, err := svc.Resume(context.Background(), "web")
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if hook.calls != 0 || view.LatestDeployID != "" || view.Suspended {
+		t.Errorf("Free resume asked the deploy verb %d times, answered deploy %q suspended %v; want no deploy, resumed", hook.calls, view.LatestDeployID, view.Suspended)
+	}
+	if got := getApp(t, cl, "web"); got.Spec.Suspended {
+		t.Error("the Free web service is still suspended")
+	}
+	if want := []suspensionChange{{"srv-1", false}}; !slices.Equal(st.changes, want) || len(st.calls) != 1 {
+		t.Errorf("row writes %v, suspension log %v; want one resume each", st.calls, st.changes)
+	}
+}
+
+// A Suspend while a Resume's deploy is in flight ends the resume: the mark
+// goes, which cancels that deploy and parks the service again, and the service,
+// never lifted, stays suspended with no suspension change logged (w5/m773).
+func TestASuspendEndsAResumeInFlight(t *testing.T) {
+	st := &loggingStore{recordingStore: &recordingStore{}}
+	svc, cl := newService(st, suspendedManagedApp())
+	sink := &captureAuditSink{}
+	svc.Audit = sink
+	svc.ResumeDeploy = (&resumeHook{cl: cl, deployID: "dep-resumed"}).run
+	if _, err := svc.Resume(context.Background(), "web"); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+
+	view, err := svc.Suspend(context.Background(), "web")
+	if err != nil {
+		t.Fatalf("Suspend: %v", err)
+	}
+	got := getApp(t, cl, "web")
+	if !view.Suspended || !got.Spec.Suspended || got.ResumeRolling() {
+		t.Errorf("after the Suspend: suspended %v, resume rolling %v; want suspended with the resume ended", got.Spec.Suspended, got.ResumeRolling())
+	}
+	if _, marked := got.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration]; marked {
+		t.Error("the resume's mark is still on the App")
+	}
+	if n := sink.countVerb(core.AuditVerbSuspend); n != 1 || len(st.changes) != 0 || slices.ContainsFunc(st.calls, func(c struct {
+		id        string
+		suspended bool
+	}) bool {
+		return !c.suspended
+	}) {
+		t.Errorf("suspend audit rows %d, row writes %v, log %v; want one audit row, the row left suspended, nothing logged", n, st.calls, st.changes)
+	}
+
+	// Once ended, a second Suspend changes nothing.
+	if _, err := svc.Suspend(context.Background(), "web"); err != nil {
+		t.Fatal(err)
+	}
+	if n := sink.countVerb(core.AuditVerbSuspend); n != 1 {
+		t.Errorf("a Suspend of a suspended service recorded %d suspends", n)
 	}
 }
 
@@ -122,8 +218,8 @@ func TestResumeWithoutADeployStillResumes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
-	if view.LatestDeployID != "" {
-		t.Errorf("LatestDeployID = %q, want none", view.LatestDeployID)
+	if view.LatestDeployID != "" || view.Suspended {
+		t.Errorf("LatestDeployID = %q suspended %v, want none, resumed", view.LatestDeployID, view.Suspended)
 	}
 	got := getApp(t, cl, "web")
 	if got.Spec.Suspended || got.Annotations[core.AnnotCrashLoopSuspended] != "" {
@@ -138,7 +234,7 @@ func TestResumeWithoutADeployStillResumes(t *testing.T) {
 	failed := errors.New("patch refused")
 	svc.ResumeDeploy = (&resumeHook{cl: cl, err: failed}).run
 	if _, err := svc.Resume(context.Background(), "web"); !errors.Is(err, failed) {
-		t.Errorf("Resume = %v, want the deploy's write failure", err)
+		t.Errorf("Resume = %v, want the deploy's failure", err)
 	}
 	if len(failing.calls) != 0 || !getApp(t, cl, "web").Spec.Suspended {
 		t.Errorf("a failed resume was written again without its deploy: %v", failing.calls)

@@ -1,21 +1,21 @@
 # w5 · m773 — A resume comes back through a new deploy, as on Render
 
-**Worker:** worker5 **Goal:** resuming a suspended service on REST, GraphQL, MCP or the dashboard brings it back as Render's API does: a service built from a Git repo comes back through a new deploy of the latest commit on its branch (saved changes apply), it serves again only once that deploy is live, and a service on the free plan resumes without a deploy. **Status:** todo
+**Worker:** worker5 **Goal:** resuming a suspended service on REST, GraphQL, MCP or the dashboard brings it back as Render's API does: a service built from a Git repo comes back through a new deploy of the latest commit on its branch (saved changes apply), it serves again only once that deploy is live, and a service on the free plan resumes without a deploy. **Status:** todo (t001–t006, t009 and t010 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Amend ADR018's Suspend / Resume row with what Render's resume deploys | 30m | — |
-| [t002](t002.md) | A resume opens a `service_resumed` deploy of the branch's latest commit, or of an image service's saved image reference | 1h | t001 |
-| [t003](t003.md) | A Free web service resumes without a deploy | 30m | t002 |
-| [t004](t004.md) | A resumed service serves again only once its resume deploy is live | 1h | t002 |
-| [t005](t005.md) | GraphQL, the dashboard and cron jobs follow the resume's deploy | 45m | t003, t004 |
-| [t006](t006.md) | REST and MCP descriptions and the resume's events say what a resume deploys | 30m | t005 |
+| [t001](done/t001.md) | Amend ADR018's Suspend / Resume row with what Render's resume deploys — **DONE** | 30m | — |
+| [t002](done/t002.md) | A resume opens a `service_resumed` deploy of the branch's latest commit, or of an image service's saved image reference — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | A Free web service resumes without a deploy — **DONE** | 30m | t002 |
+| [t004](done/t004.md) | A resumed service serves again only once its resume deploy is live — **DONE** | 1h | t002 |
+| [t005](done/t005.md) | GraphQL, the dashboard and cron jobs follow the resume's deploy — **DONE** | 45m | t003, t004 |
+| [t006](done/t006.md) | REST and MCP descriptions and the resume's events say what a resume deploys — **DONE** | 30m | t005 |
 | [t007](t007.md) | Production check: a Git service with a commit pushed while suspended, a Free web service, an image service | 45m | t006 |
 | [t008](t008.md) | Render parity | 20m | t007 |
-| [t009](t009.md) | Simplify | 15m | t008 |
-| [t010](t010.md) | Test coverage | 30m | t008, t009 |
+| [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008, t009 |
 | [t011](t011.md) | Closeout | 10m | t010 |
 
 Total: **11 tasks, about 6h15m**.

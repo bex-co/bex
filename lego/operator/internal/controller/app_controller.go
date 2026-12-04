@@ -194,8 +194,12 @@ func (p generationOrDeletionPredicate) Update(e event.UpdateEvent) bool {
 	newApp, _ := e.ObjectNew.(*appv1alpha1.App)
 	platformSuspensionChanged := oldApp != nil && newApp != nil &&
 		oldApp.PlatformSuspended() != newApp.PlatformSuspended()
+	// A resume deploy that failed or was canceled drops its marker, which bumps
+	// no generation: the release it rolled parks again at once (w5/m773).
+	resumeRollingChanged := oldApp != nil && newApp != nil && oldApp.ResumeRolling() != newApp.ResumeRolling()
 	return p.generationDeletionOrFinalizerPredicate.Update(e) ||
-		rotationRequested || scaledSelection || isolationChanged || cancelStamped || keptBuildsChanged || cachePurged || platformSuspensionChanged
+		rotationRequested || scaledSelection || isolationChanged || cancelStamped || keptBuildsChanged || cachePurged || platformSuspensionChanged ||
+		resumeRollingChanged
 }
 
 // labelApp marks the workloads bex creates for an App. It aliases the
@@ -1225,7 +1229,7 @@ func (r *AppReconciler) resolveDeployImage(ctx context.Context, app *appv1alpha1
 	// App reuses that release's image instead of building, and a build that halts
 	// has nothing to roll. Hold the prior release's replicas and routing rather than
 	// writing the unbuilt release onto its template (w1/m157).
-	if app.Spec.Suspended && image != "" && !artifactResolved && app.Spec.Type != appv1alpha1.TypeStaticSite {
+	if parkedBySuspend(app) && image != "" && !artifactResolved && app.Spec.Type != appv1alpha1.TypeStaticSite {
 		if held, res, err := r.holdPendingArtifact(ctx, app, ctrl.Result{}); held {
 			return "", res, true, err
 		}
@@ -3153,6 +3157,8 @@ func (r *AppReconciler) reconcileKubernetesRuntime(ctx context.Context, app *app
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	// Its artifact resolved, the release a Resume opened rolls out (w5/m773).
+	obs.resume = app.ResumeRolling()
 	plan, res, halted, err := r.planReplicas(ctx, app, obs, false)
 	if halted {
 		if err != nil {
@@ -3345,7 +3351,11 @@ func (r *AppReconciler) planReplicas(ctx context.Context, app *appv1alpha1.App, 
 	if err != nil {
 		return replicaPlan{}, ctrl.Result{}, true, &stepFailure{reason: "DeployFailed", err: err}
 	}
-	replicas, autoscaleRequeue, release := r.desiredReplicas(ctx, app, effectiveReplicas(effectiveApp), obs)
+	configured := effectiveReplicas(effectiveApp)
+	if obs.resume {
+		configured = awakeReplicas(effectiveApp)
+	}
+	replicas, autoscaleRequeue, release := r.desiredReplicas(ctx, app, configured, obs)
 
 	// Hibernating drains the App's own Service. Let the public Ingress move to
 	// the activator FIRST and give Traefik a pass to ingest it, because the two
@@ -3395,7 +3405,7 @@ func (r *AppReconciler) deployPreDispatchGates(ctx context.Context, app *appv1al
 // static-site publish Job) to a registry-hosted image, the credential must be
 // proven live. Suspended Apps skip the gate: they scale to zero and pull nothing.
 func (r *AppReconciler) deployRegistryGate(ctx context.Context, app *appv1alpha1.App, image string) (ctrl.Result, bool) {
-	if r.PerAppRegistry == nil || app.Spec.Suspended || !r.registryHosted(image) {
+	if r.PerAppRegistry == nil || parkedBySuspend(app) || !r.registryHosted(image) {
 		return ctrl.Result{}, false
 	}
 	return r.awaitRegistryCredActive(ctx, app, appv1alpha1.PhaseDeploying,
@@ -3410,7 +3420,7 @@ const deployDatastoreWaitRequeue = 5 * time.Second
 // deployDependencyGateEligible reports whether app's current release may wait
 // on a creating linked datastore or Blueprint sibling service before dispatch.
 func deployDependencyGateEligible(app *appv1alpha1.App) bool {
-	if app.Spec.Suspended || app.Spec.Type == appv1alpha1.TypeStaticSite {
+	if parkedBySuspend(app) || app.Spec.Type == appv1alpha1.TypeStaticSite {
 		return false
 	}
 	if releaseHasServed(app) && !newerReleaseUnserved(app) {
@@ -3688,7 +3698,7 @@ func (r *AppReconciler) desiredReplicas(ctx context.Context, app *appv1alpha1.Ap
 	// bumping generation (see annotAutoscaleReplicas).
 	// Web, private, and background_worker all honor autoscaling (w4/m101); cron/static
 	// never reach this path. The API refuses config for types that cannot scale.
-	if autoscalingEnabled(app) && !app.Spec.Suspended {
+	if autoscalingEnabled(app) && !f.suspended {
 		replicas, autoscaleRequeue = r.applyAutoscaling(ctx, app, autoscaleStart(app, configured, obs.dep))
 	} else {
 		r.skipAutoscaling(ctx, app)
@@ -4306,7 +4316,7 @@ func (r *AppReconciler) reconcileWorkerStatus(ctx context.Context, app *appv1alp
 	_ = r.Get(ctx, client.ObjectKeyFromObject(dep), dep)
 	r.reconcilePlatformRedeploy(ctx, app, dep, time.Now().UTC())
 
-	if app.Spec.Suspended {
+	if parkedBySuspend(app) {
 		app.Status.Phase = appv1alpha1.PhaseHibernated
 		meta.SetStatusCondition(&app.Status.Conditions, metav1.Condition{
 			Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reasonSuspended,
@@ -6947,10 +6957,27 @@ func effectiveReplicas(app *appv1alpha1.App) int32 {
 	if app.Spec.Suspended {
 		return 0
 	}
+	return awakeReplicas(app)
+}
+
+// awakeReplicas is spec.replicas (default 1): the size the App runs at when it
+// is not suspended, and the size the release a Resume opened rolls out at
+// while the App still reads suspended (w5/m773).
+func awakeReplicas(app *appv1alpha1.App) int32 {
 	if app.Spec.Replicas == 0 {
 		return 1
 	}
 	return app.Spec.Replicas
+}
+
+// parkedBySuspend reports an App its owner's suspension parks: suspended, and
+// not rolling out the release its Resume opened (appv1alpha1.App.ResumeRolling,
+// w5/m773). That release builds, runs its pre-deploy step and rolls out like any
+// deploy's, while its public host keeps the suspended answer (suspendedRoutable
+// reads spec.suspended alone) until bex-api lifts the suspension once its deploy
+// is live (appv1alpha1.AnnotationResumeReleaseGeneration).
+func parkedBySuspend(app *appv1alpha1.App) bool {
+	return app.Spec.Suspended && !app.ResumeRolling()
 }
 
 // clampReplicas is the operator's last bound on a Deployment replica target:

@@ -163,7 +163,7 @@ func (w *Sweeper) reconcileApp(ctx context.Context, a *appv1alpha1.App, month st
 		}
 		return nil
 	}
-	if core.PaidPlan(running) || (a.Spec.Type != "" && a.Spec.Type != appv1alpha1.TypeWebService) {
+	if !core.FreeWebService(a.Spec.Type, running) {
 		return nil
 	}
 	if !exhausted[a.Labels[core.LabelTenant]] {

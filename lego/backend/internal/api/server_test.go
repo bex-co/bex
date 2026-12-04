@@ -1251,12 +1251,12 @@ func isVerbMethod(recv reflect.Type, m reflect.Method) bool {
 	if recv == reflect.TypeFor[*deploys.Service]() && m.Name == "DeferNewCommit" {
 		return false
 	}
-	// The deploy a Resume opens (w3/m643): apps.Service.Resume authorizes its
-	// caller and runs the resume's guards, then hands it the App it fetched,
-	// never a transport request. Its contracts live in
-	// deploys/resume_release_test.go, apps/resume_deploy_test.go and
+	// The deploy a Resume opens (w3/m643, w5/m773): apps.Service.Resume
+	// authorizes its caller and runs the resume's guards, then hands it the
+	// App it fetched, never a transport request. Its contracts live in
+	// deploys/resume_deploy_test.go, apps/resume_deploy_test.go and
 	// api/resume_deploy_e2e_test.go.
-	if recv == reflect.TypeFor[*deploys.Service]() && m.Name == "ResumeRelease" {
+	if recv == reflect.TypeFor[*deploys.Service]() && m.Name == "ResumeDeploy" {
 		return false
 	}
 	// The deferred-deploy worker's run of an environment "Save and deploy"

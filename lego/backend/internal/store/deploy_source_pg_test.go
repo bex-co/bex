@@ -69,7 +69,7 @@ func TestDeploySourceHelper(t *testing.T) {
 		{"container restart", repo, "main", "registry/app@sha256:1", TriggerRestart, "", ""},
 		{"static restart with empty image", repo, "main", "", TriggerRestart, "", ""},
 		{"container resume", repo, "main", "registry/app@sha256:1", TriggerServiceResumed, "", ""},
-		{"static resume with empty image", repo, "main", "", TriggerServiceResumed, "", ""},
+		{"git resume builds its branch (w5/m773)", repo, "main", "", TriggerServiceResumed, repo, "main"},
 		{"linked build source with no own repo", "", "main", "", TriggerAPI, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -683,6 +683,12 @@ type TriggerParams struct {
 	// deploy, which waits for this very build (BuildSucceeded), so the
 	// fan-out never waits behind it.
 	firstBuild bool
+	// resume marks the deploy a Resume opens (Service.ResumeDeploy, w5/m773): it
+	// is the resume's own App change, run in the release write, which also
+	// marks the release as the resume's and leaves the App suspended until
+	// its deploy is live. ResumeDeploy checked that nothing is in flight, so it
+	// never waits.
+	resume func(*appv1alpha1.App)
 }
 
 // Trigger starts a fresh deploy (Render's POST .../deploys): bumps
@@ -757,6 +763,49 @@ func (s *Service) Rebuild(ctx context.Context, service string) (DeployView, erro
 		return DeployView{}, err
 	}
 	return s.triggerFetched(ctx, service, a, TriggerParams{}, store.TriggerConfigChange)
+}
+
+// ResumeDeploy opens the deploy a user's Resume brings a suspended service back
+// through (w5/m773), as Render's does: "Most services come back through a new
+// deploy, which for a service built from a Git repo builds the latest commit
+// on its branch, so the code that comes back can be newer than what was running
+// when it was suspended. Such a service is not serving again until that deploy
+// is live" (render-oss/render-mcp-server@e293e857, resume_service). It is a
+// deploy as Trigger opens one, recorded as service_resumed with the caller: a
+// repo-backed service builds its branch head, an image-backed one deploys its
+// saved image reference again, a linked one ships its build source's current
+// build, and the changes saved while it was suspended ship with it. resume is
+// the resume's own App change, which rides the release write. The App stays
+// suspended, marked with the release (AnnotationResumeReleaseGeneration), so
+// the operator rolls that release out behind the suspended answer and the
+// control plane lifts the suspension once its deploy is live; a deploy that
+// fails or is canceled leaves the service suspended.
+//
+// "" with opened false and a nil error opens nothing, and the caller resumes
+// the service at once: it is not store-managed, or a deploy is in flight,
+// which brings it back itself. A deploy of this service's resume already in
+// flight is answered as its id with opened false: a repeated Resume changes
+// nothing.
+func (s *Service) ResumeDeploy(ctx context.Context, service string, a *appv1alpha1.App, resume func(*appv1alpha1.App)) (deployID string, opened bool, err error) {
+	appID := appStoreID(a)
+	if s.Store == nil || appID == "" {
+		return "", false, nil
+	}
+	open, err := s.Store.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses(), Limit: 1})
+	if err != nil {
+		return "", false, err
+	}
+	if len(open) > 0 {
+		if pending, ok := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationResumeReleaseGeneration); ok && a.ResumeRolling() && open[0].Generation == pending {
+			return open[0].ID, false, nil
+		}
+		return "", false, nil
+	}
+	d, err := s.triggerFetched(ctx, service, a, TriggerParams{resume: resume}, store.TriggerServiceResumed)
+	if err != nil {
+		return "", false, err
+	}
+	return d.ID, true, nil
 }
 
 // Restart selects the live release's artifact and configuration without changing
@@ -860,7 +909,7 @@ func (s *Service) validateTrigger(service string, a *appv1alpha1.App, p TriggerP
 	if s.Store == nil {
 		return core.ErrDeploysUnavailable
 	}
-	if a.Spec.Suspended && !core.DeployLiftsFreeHoursSuspension(a) {
+	if a.Spec.Suspended && !core.DeployLiftsFreeHoursSuspension(a) && p.resume == nil {
 		return fmt.Errorf("%w: service %q is suspended", core.ErrConflict, service)
 	}
 	if appStoreID(a) == "" {
@@ -1045,7 +1094,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	// adopted selection, which the operator holds; behind a deploy it has not
 	// adopted, the fan-out waits too and then ships the build it named
 	// (w8/390).
-	if !p.restart && !p.firstBuild {
+	if !p.restart && !p.firstBuild && p.resume == nil {
 		req := store.DeferredRequest{ImageURL: p.ImageURL, CommitID: p.CommitID, BuildID: p.BuildID, DeployMode: p.DeployMode, ClearCache: p.ClearCache,
 			DisableAutoDeploy: p.DisableAutoDeploy, Rebuild: trigger == store.TriggerConfigChange}
 		waits := func(a *appv1alpha1.App) (bool, error) {
@@ -1110,7 +1159,8 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	// A service the Free instance hours suspended, with a paid plan saved for
 	// this deploy, runs again on that plan with it (w6/m609). Decided once: the
 	// store write below may reach the App before the release write re-reads it.
-	lift := core.DeployLiftsFreeHoursSuspension(a)
+	// A resume's deploy lifts its suspension once live instead.
+	lift := p.resume == nil && core.DeployLiftsFreeHoursSuspension(a)
 	if lift {
 		writeRow := rowWrite
 		rowWrite = func() error {
@@ -1167,6 +1217,10 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		// image that the projector and subsequent config changes use.
 		if p.ImageURL != "" {
 			a.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: release, Image: p.ImageURL}
+		}
+		if p.resume != nil {
+			p.resume(a)
+			a.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration] = strconv.FormatInt(release, 10)
 		}
 		return nil
 	}, func(ctx context.Context, release int64) (store.Deploy, error) {

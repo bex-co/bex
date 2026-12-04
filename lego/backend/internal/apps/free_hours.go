@@ -62,7 +62,7 @@ const freeHoursExhaustedMessage = "free tier usage quota has been exhausted: thi
 // hours. A service already on Free, saved or running, starts nothing new, so
 // a Blueprint re-sync or a re-sent plan of one is left alone.
 func startsFreeWebService(next appv1alpha1.AppSpec, current *appv1alpha1.App) bool {
-	if core.PaidPlan(next.Tier) || (next.Type != "" && next.Type != appv1alpha1.TypeWebService) {
+	if !core.FreeWebService(next.Type, next.Tier) {
 		return false
 	}
 	return current == nil || (core.PaidPlan(current.Spec.Tier) && core.PaidPlan(current.RunningTier()))

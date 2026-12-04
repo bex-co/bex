@@ -16,13 +16,23 @@ limitations under the License.
 
 package core
 
-import "github.com/bex-co/bex/lego/types/tiers"
+import (
+	"github.com/bex-co/bex/lego/types/tiers"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
 
 // PaidPlan reports whether an already-catalog-validated plan is non-free.
 // Every tier family has the same explicit/default free id in tiers.yaml; the
 // feature owning the family validates/normalizes before calling this helper.
 func PaidPlan(plan string) bool {
 	return plan != "" && plan != "free"
+}
+
+// FreeWebService reports a service of serviceType ("" is a web service) on
+// plan that is a Free web service: only web services run on Free, since a
+// static site has no plan and every other type is paid-only.
+func FreeWebService(serviceType, plan string) bool {
+	return !PaidPlan(plan) && (serviceType == "" || serviceType == appv1alpha1.TypeWebService)
 }
 
 // DefaultPaidComputeTier is the cheapest paid rung of the compute ladder — the

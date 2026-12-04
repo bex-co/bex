@@ -2598,7 +2598,7 @@ func TestCreatePinsTheFirstBuildToTheCommitItsDeployRecords(t *testing.T) {
 }
 
 // loggingStore is a recordingStore that also takes the suspension log, as
-// *store.PGStore does (suspensionLogger).
+// *store.PGStore does (store.SuspensionLogger).
 type loggingStore struct {
 	*recordingStore
 	changes []suspensionChange

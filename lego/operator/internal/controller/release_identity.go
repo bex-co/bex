@@ -866,7 +866,9 @@ func reusableArtifactImage(app *appv1alpha1.App, decision appReleaseDecision) (s
 	if app.Status.ArtifactImage != "" && !decision.artifactChanged {
 		return app.Status.ArtifactImage, true
 	}
-	if app.Spec.Suspended && app.Status.Image != "" {
+	// A suspended App reuses the release it served instead of building, unless
+	// its Resume opened this release, which builds as any deploy does (w5/m773).
+	if parkedBySuspend(app) && app.Status.Image != "" {
 		return app.Status.Image, false
 	}
 	return "", false

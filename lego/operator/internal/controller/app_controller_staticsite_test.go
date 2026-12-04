@@ -225,6 +225,70 @@ var _ = Describe("reconciling a static_site App", func() {
 		Expect(ing.Spec.Rules[0].HTTP.Paths[0].Backend.Service.Name).To(Equal(staticServerAliasName(name)))
 	})
 
+	// w5/m773: a Resume brings a site back through a new deploy that is live
+	// before the site serves again. The release it opened publishes while the
+	// site still reads suspended: it is recorded as the active release, on
+	// Hibernated, with the host still on the suspended answer, which is what
+	// bex-api reads as the deploy going live before it lifts the suspension.
+	It("publishes the release a Resume opened behind the suspended answer (w5/m773)", func() {
+		const name = "site-resume-deploy"
+		nn := types.NamespacedName{Name: name, Namespace: ns}
+		withActivator := func() *AppReconciler {
+			r := staticReconciler()
+			r.ActivatorService = "bex-activator"
+			r.ActivatorNamespace = "bex-system"
+			r.ActivatorPort = 8888
+			return r
+		}
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+			Spec: appv1alpha1.AppSpec{
+				Type:        appv1alpha1.TypeStaticSite,
+				Repo:        "https://github.com/bex-co/site",
+				PublishPath: "dist",
+				Expose:      true,
+				Suspended:   true,
+			},
+		}
+		Expect(k8sClient.Create(ctx, app)).To(Succeed())
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		app.Status.ActiveRevision = revFor(app)
+		Expect(k8sClient.Status().Update(ctx, app)).To(Succeed())
+		reconcileN(withActivator(), nn)
+
+		By("opening the resume's release, its publish done")
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		app.Spec.PublishPath = "public"
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		release := fmt.Sprint(app.Generation)
+		metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, release)
+		metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationResumeReleaseGeneration, release)
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		Expect(app.ResumeRolling()).To(BeTrue())
+		app.Status.ActiveRevision = revFor(app)
+		Expect(k8sClient.Status().Update(ctx, app)).To(Succeed())
+		reconcileN(withActivator(), nn)
+
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseHibernated))
+		Expect(app.Status.ActiveRevision).To(Equal(revFor(app)))
+		Expect(app.Status.ReleaseGeneration).To(Equal(app.Generation), "the resume's release is the one recorded")
+		var ing networkingv1.Ingress
+		Expect(k8sClient.Get(ctx, nn, &ing)).To(Succeed())
+		Expect(ing.Spec.Rules[0].HTTP.Paths[0].Backend.Service.Name).To(Equal(activatorAliasName(name)),
+			"the host keeps the suspended answer until the suspension lifts")
+
+		By("serving it once bex-api lifts the suspension")
+		app.Spec.Suspended = false
+		delete(app.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		reconcileN(withActivator(), nn)
+		Expect(k8sClient.Get(ctx, nn, &ing)).To(Succeed())
+		Expect(ing.Spec.Rules[0].HTTP.Paths[0].Backend.Service.Name).To(Equal(staticServerAliasName(name)))
+	})
+
 	It("keeps an already-published labeled site on the empty/legacy prefix across reconcile", func() {
 		const name = "site-upgrade-prefix"
 		const ws = "tea-aaaaaaaaaaaaaaaaaaaa"

@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/apikeys"
 	"github.com/bex-co/bex/lego/backend/internal/authz"
@@ -34,16 +35,20 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/tenancy"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// TestAResumeOpensAServiceResumedDeployE2E is w3/m643 against REAL Postgres
-// and REAL OpenFGA through the composed REST, GraphQL and MCP surfaces.
-// Render's resume opens a deploy: its deploy trigger enum carries
-// service_resumed, and its dashboard opens the deploy (a cron job's build) its
-// resumeService mutation answers. So a resume on every surface opens exactly
-// one deploy, of the release that was serving, which REST and MCP report as
-// service_resumed and GraphQL resumeService answers as latestDeployId; a
-// resume a Viewer is refused, and one while a deploy is in flight, opens none.
+// TestAResumeOpensAServiceResumedDeployE2E is w3/m643 and w5/m773 against
+// REAL Postgres and REAL OpenFGA through the composed REST, GraphQL and MCP
+// surfaces. Render's resume brings a service back through a new deploy
+// (render-oss/render-mcp-server@e293e857, resume_service), recorded with
+// service_resumed, and the service is "not serving again until that deploy is
+// live". So a resume on every surface opens exactly one deploy, of the saved
+// image reference for an image-backed service, which REST and MCP report as
+// service_resumed and GraphQL resumeService answers as latestDeployId; the
+// service reads suspended until that deploy is live; a Free web service
+// resumes at once without one; a resume a Viewer is refused, and one while a
+// deploy is in flight, opens none.
 //
 //	BEX_TEST_DB_URI=postgres://…/postgres?sslmode=disable \
 //	BEX_TEST_OPENFGA_URL=http://127.0.0.1:58085 \
@@ -146,8 +151,8 @@ func TestAResumeOpensAServiceResumedDeployE2E(t *testing.T) {
 			t.Fatalf("suspend %s: %d %s", service, rec.Code, rec.Body)
 		}
 	}
-	// opened is the one deploy a resume opened since before, of the serving
-	// image, with Render's trigger.
+	// opened is the one deploy a resume opened since before, of the saved
+	// image reference, with Render's trigger.
 	opened := func(service string, before int, image string) store.Deploy {
 		t.Helper()
 		rows := deploys(service)
@@ -161,10 +166,23 @@ func TestAResumeOpensAServiceResumedDeployE2E(t *testing.T) {
 		return d
 	}
 
-	webImage := "docker.io/library/nginx@sha256:" + strings.Repeat("a", 64)
-	cronImage := "docker.io/library/busybox@sha256:" + strings.Repeat("b", 64)
-	web := create(`{"type":"web_service","name":"web-`+run+`","image":{"imagePath":"docker.io/library/nginx:1.27"},"ownerId":"`+ws.ID+`","serviceDetails":{"plan":"starter"}}`, webImage)
-	cron := create(`{"type":"cron_job","name":"cron-`+run+`","image":{"imagePath":"docker.io/library/busybox:1.36"},"ownerId":"`+ws.ID+`","serviceDetails":{"plan":"starter","schedule":"0 9 * * 1-5"}}`, cronImage)
+	// What served before the suspension: the digests the saved tags resolved
+	// to. A resume deploys the saved reference again, as Render's new deploy
+	// does, so a moved tag resolves anew.
+	webServed := "docker.io/library/nginx@sha256:" + strings.Repeat("a", 64)
+	cronServed := "docker.io/library/busybox@sha256:" + strings.Repeat("b", 64)
+	webImage, cronImage := "docker.io/library/nginx:1.27", "docker.io/library/busybox:1.36"
+	suspended := func(service string) string {
+		t.Helper()
+		rec := rest(asAdmin, http.MethodGet, "/v1/services/"+service, "")
+		var got struct{ Suspended string }
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
+			t.Fatalf("GET %s: %d %s", service, rec.Code, rec.Body)
+		}
+		return got.Suspended
+	}
+	web := create(`{"type":"web_service","name":"web-`+run+`","image":{"imagePath":"`+webImage+`"},"ownerId":"`+ws.ID+`","serviceDetails":{"plan":"starter"}}`, webServed)
+	cron := create(`{"type":"cron_job","name":"cron-`+run+`","image":{"imagePath":"`+cronImage+`"},"ownerId":"`+ws.ID+`","serviceDetails":{"plan":"starter","schedule":"0 9 * * 1-5"}}`, cronServed)
 
 	// REST: one deploy each, a cron job's too, read back as Render's trigger.
 	for service, image := range map[string]string{web: webImage, cron: cronImage} {
@@ -174,6 +192,9 @@ func TestAResumeOpensAServiceResumedDeployE2E(t *testing.T) {
 			t.Fatalf("REST resume %s: %d %s", service, rec.Code, rec.Body)
 		}
 		d := opened(service, before, image)
+		if got := suspended(service); got != "suspended" {
+			t.Errorf("%s reads %q while its resume deploy is in flight, want suspended until it is live", service, got)
+		}
 		rec := rest(asAdmin, http.MethodGet, "/v1/services/"+service+"/deploys?limit=1", "")
 		var listed []struct {
 			Deploy struct{ ID, Trigger string }
@@ -189,6 +210,29 @@ func TestAResumeOpensAServiceResumedDeployE2E(t *testing.T) {
 		settle(d.ID, image)
 	}
 
+	// The control plane lifts the suspension once the deploy is live; until
+	// its pass, the row reads suspended. Lift both by hand for the next legs.
+	lift := func(service string) {
+		t.Helper()
+		if err := st.SetAppSuspended(ctx, service, false); err != nil {
+			t.Fatal(err)
+		}
+		var apps appv1alpha1.AppList
+		if err := base.Client.List(ctx, &apps, client.MatchingLabels{store.LabelAppID: service}); err != nil || len(apps.Items) != 1 {
+			t.Fatalf("the App of %s: %d found, %v", service, len(apps.Items), err)
+		}
+		a := &apps.Items[0]
+		if !a.ResumeRolling() {
+			t.Fatalf("%s is not rolling its resume: suspended %v, annotations %v", service, a.Spec.Suspended, a.Annotations)
+		}
+		a.Spec.Suspended = false
+		delete(a.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
+		if err := base.Client.Update(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lift(web)
+
 	// GraphQL resumeService answers the deploy it opened, which deploys() reads.
 	suspend(web)
 	before := len(deploys(web))
@@ -198,15 +242,16 @@ func TestAResumeOpensAServiceResumedDeployE2E(t *testing.T) {
 	}
 	answered, _ := out["data"].(map[string]any)["resumeService"].(map[string]any)
 	d := opened(web, before, webImage)
-	if answered["latestDeployId"] != d.ID || answered["suspended"] != "not_suspended" {
-		t.Errorf("resumeService = %v, want latestDeployId %s", answered, d.ID)
+	if answered["latestDeployId"] != d.ID || answered["suspended"] != "suspended" {
+		t.Errorf("resumeService = %v, want latestDeployId %s, still suspended", answered, d.ID)
 	}
 	out = graphqlDo(t, srv, asAdmin, fmt.Sprintf(`{ deploys(serviceId: %q, limit: 1) { id trigger } }`, web))
 	if rows, _ := out["data"].(map[string]any)["deploys"].([]any); len(rows) != 1 ||
 		rows[0].(map[string]any)["id"] != d.ID || rows[0].(map[string]any)["trigger"] != "service_resumed" {
 		t.Errorf("GraphQL deploys = %v, want %s with trigger service_resumed", out, d.ID)
 	}
-	settle(d.ID, webImage)
+	settle(d.ID, webServed)
+	lift(web)
 
 	// MCP resume_service opens one too.
 	suspend(web)
@@ -214,7 +259,22 @@ func TestAResumeOpensAServiceResumedDeployE2E(t *testing.T) {
 	if res := mcpCall(t, srv, asAdmin, "resume_service", map[string]any{"serviceId": web}); res.IsError {
 		t.Fatalf("MCP resume_service: %s", mcpText(res))
 	}
-	settle(opened(web, before, webImage).ID, webImage)
+	settle(opened(web, before, webImage).ID, webServed)
+	lift(web)
+
+	// A Free web service resumes without a new deploy, as Render's does.
+	free := create(`{"type":"web_service","name":"free-`+run+`","image":{"imagePath":"`+webImage+`"},"ownerId":"`+ws.ID+`","serviceDetails":{"plan":"free"}}`, webServed)
+	suspend(free)
+	before = len(deploys(free))
+	if rec := rest(asAdmin, http.MethodPost, "/v1/services/"+free+"/resume", ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("REST resume of the Free service: %d %s", rec.Code, rec.Body)
+	}
+	if n := len(deploys(free)); n != before {
+		t.Errorf("the Free web service's resume opened %d deploys, want none", n-before)
+	}
+	if got := suspended(free); got != "not_suspended" {
+		t.Errorf("the Free web service reads %q after its resume, want not_suspended at once", got)
+	}
 
 	// A Viewer's resume is refused and opens nothing.
 	suspend(web)
@@ -229,7 +289,7 @@ func TestAResumeOpensAServiceResumedDeployE2E(t *testing.T) {
 	// A resume while a deploy is in flight resumes without opening another:
 	// the deploy in flight brings the service back, and a new release would
 	// replace it.
-	inFlight, err := st.CreateDeploy(ctx, web, store.TriggerAPI, webImage, 99, store.CommitInfo{}, admin)
+	inFlight, err := st.CreateDeploy(ctx, web, store.TriggerAPI, webServed, 99, store.CommitInfo{}, admin)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -58,12 +58,13 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// ResumeDeployFunc resumes the already-authorized App a, named name, with a
-// deploy of the release it was serving (trigger service_resumed) and returns
-// that deploy's id. writeRow and resume are the resume's own row write and App
-// change, which ride the deploy's release write. "" with a nil error means it
-// wrote nothing, and the caller resumes a without a deploy.
-type ResumeDeployFunc func(ctx context.Context, name string, a *appv1alpha1.App, writeRow func() error, resume func(*appv1alpha1.App)) (string, error)
+// ResumeDeployFunc opens the deploy the already-authorized, suspended App a,
+// named name, resumes through (trigger service_resumed, w5/m773) and returns
+// its id with opened true. resume is the resume's own App change, which rides
+// the deploy's release write; the App stays suspended until that deploy is
+// live. An id with opened false is a resume deploy already in flight, and ""
+// with opened false means it wrote nothing: the caller resumes a at once.
+type ResumeDeployFunc func(ctx context.Context, name string, a *appv1alpha1.App, resume func(*appv1alpha1.App)) (deployID string, opened bool, err error)
 
 // Service turns user intent (restart / suspend / resume) into App CR spec
 // patches, and reads Apps as the Render service shape. It is a thin policy layer
@@ -235,9 +236,9 @@ type Service struct {
 	// => Restart only re-rolls the pods on the current spec.
 	RestartDeploy func(ctx context.Context, name string) error
 	// ResumeDeploy, when set (the composition root wires
-	// deploys.Service.ResumeRelease), resumes a service with a deploy of the
-	// release it was serving, as Render's resume opens one (w3/m643). nil
-	// (tests, store off) => Resume opens no deploy.
+	// deploys.Service.ResumeDeploy), resumes a service through a new deploy, as
+	// Render's resume does (w3/m643, w5/m773). nil (tests, store off) =>
+	// Resume opens no deploy.
 	ResumeDeploy ResumeDeployFunc
 	// TriggerSourceDeploy starts one deploy after a dashboard Update Source save
 	// (w4/m593). Wired in the composition root to deploys.Service.TriggerManual
@@ -5128,10 +5129,13 @@ func (s *Service) Suspend(ctx context.Context, name string) (AppView, error) {
 	return s.setSuspended(ctx, name, true)
 }
 
-// Resume brings a suspended App back (spec.suspended = false); the operator
-// restores spec.replicas. With ResumeDeploy wired it does so with a deploy of
-// the release the service was serving, as Render's resume does, and returns
-// that deploy as LatestDeployID so the dashboard can open it (w3/m643).
+// Resume brings a suspended App back. As on Render, most services come back
+// through a new deploy (ResumeDeploy, w5/m773): a service built from a Git repo
+// builds the latest commit on its branch, the App reads suspended and serves
+// nothing until that deploy is live, and the deploy is returned as
+// LatestDeployID so the dashboard can open it (w3/m643). A web service on the
+// Free plan resumes without a deploy, as Render's does, from the release it
+// served (spec.suspended = false; the operator restores spec.replicas).
 func (s *Service) Resume(ctx context.Context, name string) (AppView, error) {
 	return s.setSuspended(ctx, name, false)
 }
@@ -6537,36 +6541,46 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 	// webhooks). The projection disables both (PrecondSuspended /
 	// PrecondNotSuspended), and the sibling Postgres and KeyValue verbs answer
 	// the current state the same way. In particular a resume must not open a
-	// service_resumed deploy for a service that never stopped.
-	if a.Spec.Suspended == suspended {
+	// service_resumed deploy for a service that never stopped. A Suspend while
+	// a Resume's deploy is in flight is the exception (w5/m773): it ends that
+	// resume, dropping its mark, which ends the deploy as a suspend ends any
+	// rollout and parks the service again. No suspension lifted, so it logs no
+	// change.
+	endsResume := suspended && a.ResumeRolling()
+	if a.Spec.Suspended == suspended && !endsResume {
 		return s.view(a), nil
 	}
 	writeRow := func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, suspended) }
 	mutate := func(a *appv1alpha1.App) {
 		a.Spec.Suspended = suspended
+		delete(a.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
 		if !suspended {
-			delete(a.Annotations, core.AnnotFreeHoursSuspended)
-			delete(a.Annotations, core.AnnotBandwidthSuspended)
-			delete(a.Annotations, core.AnnotCrashLoopSuspended)
-			delete(a.Annotations, core.AnnotCrashLoopObserved)
+			clearPlatformSuspension(a)
 		}
 	}
-	var view AppView
+	view, outcome := AppView{}, resumedNow
 	if suspended {
 		view, err = s.writeThroughStoreFetched(ctx, a, writeRow, mutate)
 	} else {
-		view, err = s.resume(ctx, name, a, writeRow, mutate)
+		view, outcome, err = s.resume(ctx, name, a, writeRow, mutate)
 	}
 	if err != nil {
 		return AppView{}, err
+	}
+	// A Resume repeated while its deploy is in flight changes nothing.
+	if outcome == resumePending {
+		return view, nil
 	}
 	s.RecordAppConfigChanged(ctx, a, verb)
 	// Logged after the audit row, so the feed reads "Suspended by" before
 	// "Service suspended" and "Resumed by" before "Service resumed" (w21/065,
 	// from w5/m369 and w4/604). The event projector replays every action in
 	// order, so two actions closer together than one reconcile pass still
-	// report two events each, and push and webhooks send them all.
-	if marker, ok := s.Store.(suspensionLogger); ok {
+	// report two events each, and push and webhooks send them all. A resume
+	// that opened a deploy has not lifted the suspension yet: the control
+	// plane logs the change when it lifts it, once that deploy is live
+	// (w5/m773).
+	if marker, ok := s.Store.(store.SuspensionLogger); ok && outcome == resumedNow && !endsResume {
 		if appID := managedAppID(a); appID != "" {
 			if err := marker.RecordServiceSuspensionChange(ctx, appID, suspended, s.Now()); err != nil {
 				log.Printf("apps: %s: %v", name, err)
@@ -6579,42 +6593,60 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 	return view, nil
 }
 
-// resume writes a's resume through the deploy ResumeDeploy opens, returned as
-// LatestDeployID, or, when it opens none, as the plain write every other
-// intent verb makes.
-func (s *Service) resume(ctx context.Context, name string, a *appv1alpha1.App, writeRow func(context.Context, string) error, mutate func(*appv1alpha1.App)) (AppView, error) {
-	if id := managedAppID(a); s.ResumeDeploy != nil && s.Store != nil && id != "" {
+// clearPlatformSuspension drops the platform's suspension marks, which a
+// user's Resume lifts with its own.
+func clearPlatformSuspension(a *appv1alpha1.App) {
+	delete(a.Annotations, core.AnnotFreeHoursSuspended)
+	delete(a.Annotations, core.AnnotBandwidthSuspended)
+	delete(a.Annotations, core.AnnotCrashLoopSuspended)
+	delete(a.Annotations, core.AnnotCrashLoopObserved)
+}
+
+// resumeOutcome is how a Resume was written.
+type resumeOutcome int
+
+const (
+	// resumedNow: the suspension lifted in this write.
+	resumedNow resumeOutcome = iota
+	// resumeOpened: a deploy opened, and the suspension lifts once it is live.
+	resumeOpened
+	// resumePending: a deploy of an earlier Resume is in flight; nothing was
+	// written.
+	resumePending
+)
+
+// resume writes a's resume. Most services come back through the deploy
+// ResumeDeploy opens, returned as LatestDeployID, as on Render (w5/m773). A
+// Free web service resumes without one, as Render's "A service on the free
+// plan resumes without a new deploy": its plan is the one it reports
+// (spec.tier), so one with a paid plan saved comes back through the deploy
+// that applies it. So does a service ResumeDeploy opens none for (a deploy is
+// in flight, or the store is off): the plain write every other intent verb
+// makes.
+func (s *Service) resume(ctx context.Context, name string, a *appv1alpha1.App, writeRow func(context.Context, string) error, mutate func(*appv1alpha1.App)) (AppView, resumeOutcome, error) {
+	if id := managedAppID(a); s.ResumeDeploy != nil && s.Store != nil && id != "" && !core.FreeWebService(a.Spec.Type, a.Spec.Tier) {
 		if err := core.NotFoundIfDeleting(a); err != nil {
-			return AppView{}, err
+			return AppView{}, resumedNow, err
 		}
-		deployID, err := s.ResumeDeploy(ctx, name, a,
-			func() error { return writeRow(ctx, id) },
-			func(a *appv1alpha1.App) {
-				mutate(a)
-				resourcemeta.Touch(a, s.Now())
-			})
+		deployID, opened, err := s.ResumeDeploy(ctx, name, a, func(a *appv1alpha1.App) {
+			clearPlatformSuspension(a)
+			resourcemeta.Touch(a, s.Now())
+		})
 		if err != nil {
-			return AppView{}, err
+			return AppView{}, resumedNow, err
 		}
 		if deployID != "" {
 			view := s.view(a)
 			view.LatestDeployID = deployID
-			return view, nil
+			if !opened {
+				return view, resumePending, nil
+			}
+			return view, resumeOpened, nil
 		}
 	}
-	return s.writeThroughStoreFetched(ctx, a, writeRow, mutate)
+	view, err := s.writeThroughStoreFetched(ctx, a, writeRow, mutate)
+	return view, resumedNow, err
 }
-
-// suspensionLogger is an optional IntentStore extension, implemented by
-// *store.PGStore: each accepted Suspend and Resume logged for the event
-// projector, so its service_suspended/service_resumed events never depend on a
-// reconcile pass sampling the flag between two actions (w21/065).
-type suspensionLogger interface {
-	RecordServiceSuspensionChange(ctx context.Context, appID string, suspended bool, at time.Time) error
-}
-
-// The events go missing silently if the production store stops implementing it.
-var _ suspensionLogger = (*store.PGStore)(nil)
 
 // writeThroughStoreFetched is the shared shape of every intent-field verb
 // with a row as the single writer of truth (suspend/resume, plan, …): for

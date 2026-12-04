@@ -1326,8 +1326,8 @@ func NewServer(base *core.Base, d Deps) *Server {
 	// Without a deploy store there is no live commit, so apps keeps its CR-only
 	// restart.
 	var restartDeploy func(ctx context.Context, service string) error
-	// Every surface's Resume opens a service_resumed deploy of the release the
-	// service was serving, as Render's does (w3/m643).
+	// Every surface's Resume brings a service back through a new
+	// service_resumed deploy, as Render's does (w3/m643, w5/m773).
 	var resumeDeploy apps.ResumeDeployFunc
 	// Settings → Update Source triggers one deploy immediately when deploy=true
 	// (w4/m593), matching Render's dashboard flow while REST/MCP stay save-only.
@@ -1340,7 +1340,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 			_, err := deploysSvc.Restart(ctx, service)
 			return err
 		}
-		resumeDeploy = deploysSvc.ResumeRelease
+		resumeDeploy = deploysSvc.ResumeDeploy
 		triggerSourceDeploy = func(ctx context.Context, service string) (string, error) {
 			dep, err := deploysSvc.TriggerManual(ctx, service, deploys.TriggerParams{})
 			if err != nil {

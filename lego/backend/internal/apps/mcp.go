@@ -949,7 +949,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "resume_service",
-		Description: "Resume a suspended service, restoring its replicas. Opens a deploy of the release it was running (trigger service_resumed), as Render's resume does. bex extension over Render's MCP.",
+		Description: "Resume a suspended service. As on Render, most services come back through a new deploy (trigger service_resumed), which for a service built from a Git repo builds the latest commit on its branch, so the code that comes back can be newer than what was running when it was suspended. Such a service stays suspended and serves nothing until that deploy is live: follow it with list_deploys. A web service on the free plan resumes without a new deploy. bex extension over Render's MCP.",
 	}, s.serviceTool(s.Resume))
 
 	mcputil.AddTool(srv, &mcp.Tool{

@@ -33,13 +33,19 @@ func forEachReleaseFacts(now time.Time, fn func(releaseFacts)) {
 		at       time.Time
 	}{{}, {true, now.Add(-rolloutVerdictGrace / 2)}, {true, now.Add(-rolloutVerdictGrace - time.Minute)}}
 	unavailable := []time.Time{{}, now.Add(-servedWakeBudget / 2), now.Add(-servedWakeBudget - time.Minute)}
-	const flags = 11
+	const flags = 12
 	for mask := range 1 << flags {
 		bit := func(i int) bool { return mask&(1<<i) != 0 }
 		base := releaseFacts{
 			suspended: bit(0), idle: bit(1), newer: bit(2), servedRuntime: bit(3), wokeForRelease: bit(4),
 			preDeployPassed: bit(5), preDeployFailed: bit(6), scaled: bit(7), ready: bit(8), restorable: bit(9),
-			firstReleaseFailed: bit(10),
+			firstReleaseFailed: bit(10), resume: bit(11),
+		}
+		// A resume's rollout pass reads the App as not parked by its
+		// suspension (observeRelease's resume, w5/m773), and spec.suspended
+		// keeps it from ever being sleep-eligible, so never idle.
+		if base.resume && (base.suspended || base.idle) {
+			continue
 		}
 		for _, verdict := range verdicts {
 			for _, template := range templates {
@@ -93,7 +99,9 @@ var releaseInvariants = []struct {
 	holds: func(f releaseFacts, p releasePlan, now time.Time) bool {
 		starting := f.newer && f.servedRuntime && !p.parked && f.template == templateServed && f.replicas > 0 && p.act == actRoll
 		overdue := !f.unavailableSince.IsZero() && now.Sub(f.unavailableSince) > servedWakeBudget
-		return !starting || f.ready || overdue
+		// A resume's served release is parked by the suspension, and it
+		// starts nothing served (w5/m773).
+		return !starting || f.ready || overdue || f.resume
 	},
 }, {
 	// An idle App whose newer release is rolling with no verdict yet is not idle
@@ -114,10 +122,11 @@ var releaseInvariants = []struct {
 	},
 }, {
 	// While a release that served still runs, a newer release whose step has not
-	// passed never reaches the template (w1/m156).
+	// passed never reaches the template (w1/m156). A resume's served release does
+	// not run: the step halts the pass, as a first release's does (w5/m773).
 	name: "unpassed step never rolls over a served release",
 	holds: func(f releaseFacts, p releasePlan, _ time.Time) bool {
-		unpassed := f.servedRuntime && !f.preDeployPassed
+		unpassed := f.servedRuntime && !f.preDeployPassed && !f.resume
 		return !unpassed || p.act != actRoll
 	},
 }, {
@@ -125,10 +134,11 @@ var releaseInvariants = []struct {
 	// fix is removed outright rather than weakened.
 	//
 	// A failed rollout over a served release goes back to the served template
-	// and stays held there (w1/m172).
+	// and stays held there (w1/m172). A resume's failed deploy drops its marker,
+	// and the suspension parks the served template on the next pass (w5/m773).
 	name: "a failed rollout holds the served release",
 	holds: func(f releaseFacts, p releasePlan, _ time.Time) bool {
-		failed := f.servedRuntime && f.preDeployPassed && f.verdict == verdictFailed && f.restorable
+		failed := f.servedRuntime && f.preDeployPassed && f.verdict == verdictFailed && f.restorable && !f.resume
 		return !failed || p.act == actHoldVerdict
 	},
 }, {
@@ -179,6 +189,14 @@ var releaseInvariants = []struct {
 		overdue := f.newer && f.servedRuntime && !p.parked && f.preDeployPassed && f.verdict != verdictFailed &&
 			!f.unavailableSince.IsZero() && now.Sub(f.unavailableSince) > servedWakeBudget
 		return !overdue || p.act == actRoll
+	},
+}, {
+	// The release a Resume opened rolls from zero, awake: nothing served starts
+	// first and nothing parks it, because Render's resumed service "is not
+	// serving again until that deploy is live" (w5/m773).
+	name: "a resume rolls its own release",
+	holds: func(f releaseFacts, p releasePlan, _ time.Time) bool {
+		return !f.resume || p.act == actRoll && !p.parked && !p.autoHibernating
 	},
 }, {
 	// Every hold keeps a runtime that serves the prior release.

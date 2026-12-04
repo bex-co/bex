@@ -621,6 +621,7 @@ func (r *Reconciler) recordObservations(ctx context.Context, d DesiredApp, cur *
 			log.Printf("controlplane: record the unavailable image of %s: %v", d.ID, err)
 		}
 	}
+	r.settleResume(ctx, d.ID, cur)
 	r.recordCanceledPreDeploy(ctx, d.ID, cur)
 	// Before the sampled availability below, which leaves the failure to these
 	// when a process exit explains it.
@@ -636,6 +637,65 @@ func (r *Reconciler) recordObservations(ctx context.Context, d DesiredApp, cur *
 	r.recordAutoscalingFacts(ctx, d.ID, cur.Status.Autoscaling)
 	r.recordPlatformRedeployFacts(ctx, d.ID, cur.Status.PlatformRedeploy)
 	r.recordCronRunFacts(ctx, d.ID, cur.Status.Runs)
+}
+
+// settleResume finishes a Resume once its deploy has closed (w5/m773). Live,
+// the suspension lifts, as Render's resumed service is back once that deploy
+// is live: the row first, as every suspension write goes, logged for the event
+// feed, which reports service_resumed now, then the App, which hands its host
+// from the suspended answer to the release that went live. Any other close (a
+// failed build, pre-deploy step or rollout, a cancel, a timeout) drops the mark
+// and the service stays suspended, as its user left it, so Resume retries. A
+// mark that no longer names the App's rolling release is dropped too. The row
+// is read again rather than taken from this pass's open list, so a close
+// recordDeploy made on this pass, or deploys.Cancel made, settles now, and a
+// release whose row is not written yet waits for it; a write that fails is
+// retried on the next pass while the mark stands.
+func (r *Reconciler) settleResume(ctx context.Context, appID string, app *appv1alpha1.App) {
+	if _, marked := app.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration]; !marked {
+		return
+	}
+	lift := false
+	if pending, ok := app.ResumeRollingRelease(); ok {
+		id, err := r.Store.DeployIDByGeneration(ctx, appID, pending)
+		if err != nil {
+			log.Printf("controlplane: resume deploy of %s: %v", appID, err)
+			return
+		}
+		// The release write lands before its deploy row: wait for the row.
+		if id == "" {
+			return
+		}
+		d, err := r.Store.GetDeploy(ctx, appID, id)
+		if err != nil {
+			log.Printf("controlplane: resume deploy %s: %v", id, err)
+			return
+		}
+		if IsOpenDeployStatus(d.Status) {
+			return
+		}
+		lift = d.Status == DeployLive
+	}
+	if lift {
+		if err := r.Store.SetAppSuspended(ctx, appID, false); err != nil {
+			log.Printf("controlplane: lift the suspension of %s after its resume deploy: %v", appID, err)
+			return
+		}
+		if logger, ok := r.Store.(SuspensionLogger); ok {
+			if err := logger.RecordServiceSuspensionChange(ctx, appID, false, time.Now().UTC()); err != nil {
+				log.Printf("controlplane: log the resume of %s: %v", appID, err)
+			}
+		}
+	}
+	before := app.DeepCopy()
+	delete(app.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
+	if lift {
+		app.Spec.Suspended = false
+	}
+	if err := r.Client.Patch(ctx, app, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
+		log.Printf("controlplane: settle the resume of %s: %v", appID, err)
+		*app = *before
+	}
 }
 
 // recordCanceledPreDeploy gives a canceled release's deploy the verdict of the
@@ -2138,7 +2198,11 @@ func observedDeployStatus(open Deploy, app *appv1alpha1.App, timedOut bool) stri
 		// is Live (w8/106). Only the modern generation-matched proof counts —
 		// the legacy observedGeneration fallback would also match a park that
 		// never served — and a user suspend is settled above, not here.
-		if !app.Spec.Suspended && app.Status.ReleaseGeneration > 0 && releaseIsActive(open, app) {
+		//
+		// A static site or cron job a Resume brings back serves its release
+		// while it still reads Hibernated: its suspension lifts once that
+		// deploy is live (w5/m773).
+		if (!app.Spec.Suspended || IsResumeDeploy(open, app)) && app.Status.ReleaseGeneration > 0 && releaseIsActive(open, app) {
 			return DeployLive
 		}
 	case appv1alpha1.PhaseFailed:
@@ -2174,8 +2238,18 @@ const suspendCancelReason = "Canceled: the service was suspended"
 // health-gate timeout failed it, blaming code that never ran (w4/m171). The
 // release ends with its row (CancelRelease, w5/m114).
 // Auto-hibernate keeps w6/m147's rule: the park defers, the verdict follows.
+//
+// The deploy a Resume opened is the exception: it rolls out while the App
+// still reads suspended, and its going live lifts the suspension (w5/m773).
 func suspendEndsRollout(open Deploy, app *appv1alpha1.App) bool {
-	return app.Spec.Suspended && IsOpenDeployStatus(open.Status) && !releaseIsActive(open, app)
+	return app.Spec.Suspended && IsOpenDeployStatus(open.Status) && !releaseIsActive(open, app) && !IsResumeDeploy(open, app)
+}
+
+// IsResumeDeploy reports that open is the deploy app's Resume opened and is
+// still rolling out (appv1alpha1.App.ResumeRollingRelease, w5/m773).
+func IsResumeDeploy(open Deploy, app *appv1alpha1.App) bool {
+	release, ok := app.ResumeRollingRelease()
+	return ok && open.Generation == release
 }
 
 // supersededCancelReason is the neutral cause stamped on a reconciler cancel
@@ -2826,6 +2900,16 @@ func observedServiceStateFor(appID string, app *appv1alpha1.App, hasOpenDeploy b
 		// Suspend verb does — so this cleanly separates a real suspension from
 		// free-tier idle auto-hibernation, which scales to 0 without it.
 		Suspended: app.Spec.Suspended,
+	}
+	// A service a Resume brings back still answers as suspended while its
+	// deploy rolls out, and is back only once that deploy is live, when the
+	// suspension lifts (w5/m773): until then it reads parked, so the feed
+	// reports no availability edge of a release nobody can reach, and its
+	// service_resumed comes with the lift.
+	if app.ResumeRolling() {
+		obs.ServicePhase = string(appv1alpha1.PhaseHibernated)
+		obs.AvailabilityObserved = app.Spec.Type != appv1alpha1.TypeCronJob
+		return obs
 	}
 	// A cron job has no instance and no health check, so no availability:
 	// Render reports only its failed runs. Its phase still records, for the

@@ -17,10 +17,8 @@ limitations under the License.
 package deploys
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -204,36 +202,22 @@ func (s *Service) retainedStaticPublication(ctx context.Context, a *appv1alpha1.
 type releaseSelector func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error)
 
 // selectedOpening is how openSelectedRelease opens its release: the deploy
-// row's trigger (rollback, restart or service_resumed), whether the release
-// write turns auto-deploy off, and a resume's own row write and App change,
-// which ride that same write.
+// row's trigger (rollback or restart) and whether the release write turns
+// auto-deploy off.
 type selectedOpening struct {
 	rowTrigger        string
 	disableAutoDeploy bool
-	// selectionLost substitutes this error when the serving release can no
-	// longer be selected under the trigger lock, instead of refusing: the
-	// row write already ran, so refusing would leave the row resumed while
-	// the App still reads suspended. nil keeps the refusal (Restart has no
-	// caller fallback). A resume passes errResumeWithoutDeploy, so the
-	// caller resumes without a deploy — exactly as when the unlocked checks
-	// find nothing to re-release.
-	selectionLost error
-	// rowWrite runs under the trigger lock before the release write, as
-	// openRelease's rowWrite does; nil writes no row.
-	rowWrite func() error
-	// mutate changes the App in the release write; nil changes nothing else.
-	mutate func(*appv1alpha1.App)
 }
 
-// openSelectedRelease is shared by rollback, snapshot-backed Restart and the
-// deploy a Resume opens. The selection rides the same optimistic, serialized
-// patch as its release id; saved image, commands, environment and source
-// configuration remain untouched.
+// openSelectedRelease is shared by rollback and snapshot-backed Restart. The
+// selection rides the same optimistic, serialized patch as its release id;
+// saved image, commands, environment and source configuration remain
+// untouched.
 func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, selectRelease releaseSelector, o selectedOpening) (store.Deploy, error) {
 	appID := appStoreID(a)
 	var target store.Deploy
 	var selected *appv1alpha1.ReleaseConfigReference
-	return s.openRelease(ctx, a, appID, o.rowWrite, func(a *appv1alpha1.App, release int64) error {
+	return s.openRelease(ctx, a, appID, nil, func(a *appv1alpha1.App, release int64) error {
 		var err error
 		if target, selected, err = selectRelease(a); err != nil {
 			return err
@@ -246,9 +230,6 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 		if o.disableAutoDeploy {
 			a.Spec.AutoDeploy = false
 		}
-		if o.mutate != nil {
-			o.mutate(a)
-		}
 		return nil
 	}, func(ctx context.Context, release int64) (store.Deploy, error) {
 		// The restored release's build source build travels with its commit.
@@ -259,8 +240,6 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 			return s.Store.CreateRollbackDeploy(ctx, appID, selected.Image, target.ID, release, commit, core.SubjectFrom(ctx))
 		case store.TriggerRestart:
 			return s.Store.CreateRestartDeploy(ctx, appID, selected.Image, release, commit, core.SubjectFrom(ctx))
-		case store.TriggerServiceResumed:
-			return s.Store.CreateDeploy(ctx, appID, o.rowTrigger, selected.Image, release, commit, core.SubjectFrom(ctx))
 		default:
 			return store.Deploy{}, fmt.Errorf("a selected release opens no %q deploy", o.rowTrigger)
 		}
@@ -285,7 +264,7 @@ func (s *Service) restartSelectedRelease(ctx context.Context, service string, a 
 	if !ok || err != nil {
 		return nil, err
 	}
-	return s.openServing(ctx, service, a, refreshed, selectedOpening{rowTrigger: store.TriggerRestart})
+	return s.openServing(ctx, service, a, refreshed)
 }
 
 // selectServing is the unlocked read of the release serving now: false when
@@ -307,9 +286,8 @@ func (s *Service) selectServing(ctx context.Context, service string, a *appv1alp
 }
 
 // openServing opens a new release of the artifact and configuration serving
-// now, selected again under the trigger lock, recorded as o says: Restart's,
-// and the deploy a Resume opens.
-func (s *Service) openServing(ctx context.Context, service string, a *appv1alpha1.App, refreshed refreshedCredentials, o selectedOpening) (*DeployView, error) {
+// now, selected again under the trigger lock, recorded as a restart.
+func (s *Service) openServing(ctx context.Context, service string, a *appv1alpha1.App, refreshed refreshedCredentials) (*DeployView, error) {
 	d, err := s.openSelectedRelease(ctx, a, func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
 		target, selected, err := s.restartSelection(ctx, service, a)
 		if err == nil && selected == nil {
@@ -318,11 +296,8 @@ func (s *Service) openServing(ctx context.Context, service string, a *appv1alpha
 		if err == nil {
 			err = s.refreshRegistryBinding(ctx, a, selected, refreshed)
 		}
-		if err != nil && o.selectionLost != nil {
-			err = o.selectionLost
-		}
 		return target, selected, err
-	}, o)
+	}, selectedOpening{rowTrigger: store.TriggerRestart})
 	if err != nil {
 		return nil, err
 	}
@@ -331,83 +306,6 @@ func (s *Service) openServing(ctx context.Context, service string, a *appv1alpha
 	}
 	result := view(a, d)
 	return &result, nil
-}
-
-// ResumeRelease resumes a suspended service with a deploy of the release it
-// was serving, as Render's resume opens a deploy: Render's deploy trigger enum
-// carries service_resumed, and its dashboard opens the deploy (a cron job's
-// build) its resumeService mutation answers (w3/m643,
-// docs/render-artifacts/cron-dashboard.md). Like Restart it re-releases the
-// artifact and configuration that ran, so nothing builds and saved changes
-// wait for the next deploy. writeRow and resume are the resume's own row write
-// and App change; they ride the release write, so the operator brings the
-// service back once, onto the new release.
-//
-// "" with a nil error opens no deploy, and the caller resumes the service
-// without one: it is not store-managed, a deploy is in flight (which brings
-// it back itself, and a new release would replace it), or its serving
-// release cannot be selected (it never went live, its release predates the
-// records a Restart selects from, or reading it failed) — before the row
-// write, when nothing is written, or after it, when the row already reads
-// resumed and the caller's plain write converges the App onto it. An error
-// is one from the writes themselves, once the serving release was selected
-// under the trigger lock.
-func (s *Service) ResumeRelease(ctx context.Context, service string, a *appv1alpha1.App, writeRow func() error, resume func(*appv1alpha1.App)) (string, error) {
-	appID := appStoreID(a)
-	if s.Store == nil || appID == "" {
-		return "", nil
-	}
-	if inFlight, err := s.deployInFlight(ctx, appID); err != nil || inFlight {
-		return "", err
-	}
-	refreshed, ok, err := s.selectServing(ctx, service, a)
-	if err != nil {
-		logf.FromContext(ctx).Info("resume opens no deploy: the serving release cannot be selected", "app", a.Name, "reason", err.Error())
-	}
-	if !ok || err != nil {
-		return "", nil
-	}
-	d, err := s.openServing(ctx, service, a, refreshed, selectedOpening{
-		rowTrigger: store.TriggerServiceResumed,
-		// Checked again under the trigger lock, on the App as re-read there,
-		// before anything is written: a deploy opened since keeps its
-		// release, and a serving release that can no longer be selected
-		// leaves the resume to the caller.
-		//
-		// Lost again while the release write itself selects, after the row
-		// write ran, selectionLost leaves the resume to the caller too:
-		// refusing then would report a failure that already half-happened
-		// (the row reads resumed while the App still reads suspended).
-		selectionLost: errResumeWithoutDeploy,
-		rowWrite: func() error {
-			if inFlight, err := s.deployInFlight(ctx, appID); err != nil || inFlight {
-				return cmp.Or(err, errResumeWithoutDeploy)
-			}
-			if _, selected, err := s.restartSelection(ctx, service, a); err != nil || selected == nil {
-				return errResumeWithoutDeploy
-			}
-			return writeRow()
-		},
-		mutate: resume,
-	})
-	if errors.Is(err, errResumeWithoutDeploy) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return d.ID, nil
-}
-
-// errResumeWithoutDeploy is ResumeRelease's locked finding that it should open
-// no deploy; it answers "" with no error.
-var errResumeWithoutDeploy = errors.New("the resume opens no deploy")
-
-// deployInFlight reports an open deploy for appID: one executing, queued or
-// waiting.
-func (s *Service) deployInFlight(ctx context.Context, appID string) (bool, error) {
-	open, err := s.Store.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses(), Limit: 1})
-	return len(open) > 0, err
 }
 
 // restartSelectable reports whether Restart can select the release serving

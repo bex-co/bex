@@ -162,7 +162,7 @@ const freeRollbackDepth = 2
 // depth rule. The deploy that is still live is not a step back and is never
 // judged by depth (RollbackActionable decides whether it is a recovery).
 func (s *Service) freeRollbackTargets(ctx context.Context, a *appv1alpha1.App) (ids []string, limited bool, err error) {
-	if core.PaidPlan(a.Spec.Tier) || (a.Spec.Type != "" && a.Spec.Type != appv1alpha1.TypeWebService) {
+	if !core.FreeWebService(a.Spec.Type, a.Spec.Tier) {
 		return nil, false, nil
 	}
 	previous, err := s.Store.ListDeploys(ctx, appStoreID(a), store.DeployFilter{

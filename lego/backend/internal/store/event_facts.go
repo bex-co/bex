@@ -916,6 +916,19 @@ type suspensionChange struct {
 	At        time.Time
 }
 
+// SuspensionLogger is an optional store extension, implemented by *PGStore:
+// each Suspend and each lifted suspension logged for the event projector, so
+// its service_suspended/service_resumed events never depend on a reconcile
+// pass sampling the flag between two actions (w21/065). bex-api logs a
+// Suspend and a Resume that lifts at once; the reconciler logs the lift a
+// Resume's deploy brings once it is live (w5/m773).
+type SuspensionLogger interface {
+	RecordServiceSuspensionChange(ctx context.Context, appID string, suspended bool, at time.Time) error
+}
+
+// The events go missing silently if the production store stops implementing it.
+var _ SuspensionLogger = (*PGStore)(nil)
+
 // RecordServiceSuspensionChange logs an accepted Suspend or Resume for the
 // event projector (w21/065, replacing w5/m369's one-bit mark, from w4/604).
 //

@@ -41,6 +41,8 @@ The operator scales the owned Deployment to **0 replicas** and sets `status.phas
 
 The operator scales back to `spec.replicas`, and the existing readiness gate flips the phase back to `Running` once pods are ready. Cold start on the kubernetes runtime = pod start time (seconds).
 
+**A user's Resume comes back through a new deploy (w5/m773, 2026-12-04).** As Render's does (`render-oss/render-mcp-server@e293e857`, `resume_service`), bex-api opens a `service_resumed` deploy of the branch's latest commit (an image service's saved image reference) and leaves `spec.suspended: true` while it rolls out, marking the release with `app.bex.co/resume-release-generation` (`App.ResumeRolling`). The operator builds and rolls that release out at `spec.replicas` behind the suspended answer, and the control plane clears `spec.suspended` once its deploy is live; a deploy that fails or is canceled drops the mark, and the operator parks the service again on the release it served. A web service on the Free plan, the platform's own resumes and a resume while another deploy is in flight clear `spec.suspended` at once, as described above. See [ADR018's Suspend / Resume row](ADR018/services-lifecycle.md).
+
 ### One contract, two runtimes
 
 The same fields mean the same thing everywhere; only the mechanism differs — this is the point of the CR being the contract:

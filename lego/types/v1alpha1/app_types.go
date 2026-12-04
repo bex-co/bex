@@ -179,6 +179,42 @@ const AnnotationSurvivingReleaseGeneration = "app.bex.co/surviving-release-gener
 // fresh cache, and a later deploy without clear supersedes the marker (w7/m88).
 const AnnotationClearCacheReleaseGeneration = "app.bex.co/clear-cache-release-generation"
 
+// AnnotationResumeReleaseGeneration names the release a user's Resume opened
+// (w5/m773). As on Render, "most services come back through a new deploy …
+// Such a service is not serving again until that deploy is live", so the App
+// stays suspended (spec.suspended) while that release builds and rolls out:
+// the operator builds it and rolls it despite the suspension, its public host
+// keeps the suspended answer, and bex-api lifts the suspension once the
+// release's deploy is live. A deploy that fails or is canceled drops the
+// marker and leaves the service suspended, so Resume is what retries.
+const AnnotationResumeReleaseGeneration = "app.bex.co/resume-release-generation"
+
+// ResumeRolling reports a suspended App whose current release is the one its
+// Resume opened (AnnotationResumeReleaseGeneration), not yet canceled: the
+// release builds and rolls out while the App still reads suspended.
+func (a *App) ResumeRolling() bool {
+	_, ok := a.ResumeRollingRelease()
+	return ok
+}
+
+// ResumeRollingRelease is the release a ResumeRolling App rolls, and whether
+// it is one.
+func (a *App) ResumeRollingRelease() (int64, bool) {
+	if a == nil || !a.Spec.Suspended {
+		return 0, false
+	}
+	resume, ok := GenerationAnnotation(a, AnnotationResumeReleaseGeneration)
+	if !ok {
+		return 0, false
+	}
+	release, _ := GenerationAnnotation(a, AnnotationReleaseGeneration)
+	canceled, _ := GenerationAnnotation(a, AnnotationCanceledReleaseGeneration)
+	if resume != release || canceled == resume {
+		return 0, false
+	}
+	return resume, true
+}
+
 // AnnotationWaitForServices records the comma-separated App CR names of
 // same-sync Blueprint services this App references through fromService
 // (w6/189). Before dispatching a release's build or workload, the operator

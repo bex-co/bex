@@ -71,8 +71,9 @@ const CONVERGED: Record<LifecycleAction, (s: ServiceView) => boolean> = {
  *
  * A resume opens a deploy too, Render's service_resumed (w3/m643): as Render's
  * Resume service does, it toasts "<name> has been resumed." and opens the
- * deploy the mutation answers, staying put when it answers none; a failure
- * toasts Render's "An error occurred while resuming <name>. Please try again."
+ * deploy the mutation answers, staying put when it answers none (a Free web
+ * service resumes without one, w5/m773); a failure toasts Render's "An error
+ * occurred while resuming <name>. Please try again."
  */
 export function useServiceLifecycle(
   opts: UseServiceLifecycleOptions,
@@ -153,7 +154,8 @@ export function useServiceLifecycle(
         const deployId = await mutate[action](service.id, confirmation);
         toast.success(succeeded[action](service.name));
         if (deployId) {
-          // The answer already reads resumed, and the page polled is left.
+          // The service reads suspended until this deploy is live (w5/m773),
+          // so its page is what follows the resume, not the list's poll.
           void navigate({
             to: `${serviceBaseForType(service.type)}/$serviceId/deploys/$deployId`,
             params: { serviceId: service.id, deployId },
