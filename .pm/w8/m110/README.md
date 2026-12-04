@@ -1,6 +1,6 @@
 # w8 · m110 — Make incremental views usable in managed Postgres
 
-**Worker:** worker8 **Goal:** ordinary applications can use documented incremental views on managed PostgreSQL. **Status:** in progress (t001, t002 done; t003 in progress: CloudNativePG build `bex.4` carries IMMVs across an in-place major upgrade and awaits its real-CNPG qualification and pin)
+**Worker:** worker8 **Goal:** ordinary applications can use documented incremental views on managed PostgreSQL. **Status:** in progress (t001–t006 done; t007: the hosted acceptance once production runs CloudNativePG build `bex.4`)
 
 ## Tasks (in order)
 
@@ -8,10 +8,10 @@
 | --- | --- | --- | --- |
 | t001 | [Supply pinned CNPG-compatible incremental-view packages](done/t001.md) — **DONE** (carried by w21/m584) | 50m | — |
 | t002 | [Reconcile preload and normal application activation](done/t002.md) — **DONE** (carried by w21/m584) | 45m | t001 |
-| t003 | [Audit lifecycle and incremental-view metadata restoration](t003.md) | 55m | t002 |
-| t004 | [Verify Render capability parity across authoring surfaces](t004.md) | 25m | t003 |
-| t005 | [Simplify incremental-view delivery](t005.md) | 15m | t004 |
-| t006 | [Test actual immediate maintenance and shared data lifecycles](t006.md) | 75m | t004 |
+| t003 | [Audit lifecycle and incremental-view metadata restoration](done/t003.md) — **DONE** (CloudNativePG patch `0003`, build `bex.4`) | 55m | t002 |
+| t004 | [Verify Render capability parity across authoring surfaces](done/t004.md) — **DONE** | 25m | t003 |
+| t005 | [Simplify incremental-view delivery](done/t005.md) — **DONE** | 15m | t004 |
+| t006 | [Test actual immediate maintenance and shared data lifecycles](done/t006.md) — **DONE** | 75m | t004 |
 | t007 | [Accept unchanged native migrations and close milestone](t007.md) | 20m | t005, t006 |
 
 **Total:**7 tasks/285m.
@@ -70,4 +70,7 @@ The corrected shared operand/restore source and maintained tests shipped in `fa8
     - Point-in-time recovery and replicas copy physical files, so the triggers come with them.
     - A suspend and resume, and a move onto the operand: a database created before the move never had pg_ivm.
   - `/simplify` (t005) moved the Job's database listing onto CloudNativePG's own `GetAllAccessibleDatabases`, so the build that carries patch `0003` is `bex.4`. `bex.3` (`f6e6954e02`) is never pinned.
-  - Next: qualify the published `bex.4` build on real CloudNativePG (`cnpg-operator-qualify.yml`, `operator=candidate`), show the failure on `bex.2`, then pin it.
+  - Qualified on real CloudNativePG, both architectures: `bex.2` failed the new upgrade check (run 47424785241, the IMMV still held its pre-upgrade rows), and `bex.4` passed all three tests (run 47428428060). [done/t006.md](done/t006.md) has the detail.
+- **t004:** consistent with Render. Render documents pg_ivm on 13+ through `CREATE EXTENSION` and nothing else, its API and MCP have no extension operation, and no surface changed ([done/t004.md](done/t004.md)).
+- **t005:** `/simplify` (`8465e401ab`, [done/t005.md](done/t005.md)).
+- **Pinned:** `deploy/gitops/base/cnpg-operator.yaml` names `cnpg-1.30.1-bex.4-8465e401ab…@sha256:76731a8c2bc9…`, which Argo CD syncs from `main` as an in-place manager update with no PostgreSQL restart. t007 checks it on production, then runs the hosted acceptance.

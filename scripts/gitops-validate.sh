@@ -1316,11 +1316,12 @@ yq -r '.spec.source.helm.values' deploy/gitops/base/cnpg-operator.yaml >"$tmp/cn
 helm template cnpg-operator "$cnpg_archive" -n cnpg-system -f "$tmp/cnpg-values.yaml" >"$tmp/cnpg-render.yaml"
 cnpg_image=$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image' "$tmp/cnpg-render.yaml")
 scalar cnpg_image "$cnpg_image"
-# bex's build of 1.30.1 (deploy/cnpg-operator, w21/m606, w3/m724): patch 0001
-# keeps an owner's pgaudit across restarts and patch 0002 updates installed
-# extensions with ALTER EXTENSION ... UPDATE after major upgrades. The operator
+# bex's build of 1.30.1 (deploy/cnpg-operator, w21/m606, w3/m724, w8/m110):
+# patch 0001 keeps an owner's pgaudit across restarts, patch 0002 updates
+# installed extensions with ALTER EXTENSION ... UPDATE after major upgrades, and
+# patch 0003 restores pg_ivm's views after them. The operator
 # image also runs in every Postgres pod, so the env var that names it must match.
-cnpg_bex_image='ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.2-59fb2141f56a5225dcb7c610cc1c355c516db7df@sha256:7bd6714706048080135b75dea6b020618763414a9670d56b3f393f8fb952059f'
+cnpg_bex_image='ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.4-8465e401ab1963cf6d6c1b988c5e3b46b75d9bf8@sha256:76731a8c2bc94ce6ca82645b28dca7b86f4ee666747e1d0bfcfd0f594840d7a8'
 [ "$cnpg_image" = "$cnpg_bex_image" ] \
   || { echo "FAIL: the rendered CNPG Deployment runs $cnpg_image, not bex's build $cnpg_bex_image (w21/m606)" >&2; fail=1; }
 cnpg_operator_image_name=$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "OPERATOR_IMAGE_NAME") | .value' "$tmp/cnpg-render.yaml")

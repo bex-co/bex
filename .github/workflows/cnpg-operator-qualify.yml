@@ -15,9 +15,12 @@ name: CloudNativePG operator qualification (kind)
 # original migration and the partitions it makes and maintains (w8/m104), and
 # pg_duckdb, its original command and grouped totals DuckDB itself computes,
 # with no file or network access (w8/m109), and pg_ivm, its original command
-# and an IMMV that follows insert, update and delete (w8/m110). A
-# CloudNativePG bump that loses bex's patch fails here before it reaches
-# production. Both architectures: production's nodes are amd64, local
+# and an IMMV that follows insert, update and delete (w8/m110). Then
+# TestMajorUpgradeUpdatesExtensionsOnCNPG: an in-place 16 -> 18 upgrade, after
+# which the primary has updated every installed extension (patch 0002,
+# w3/m724) and the owner's pg_ivm views follow their tables again (patch 0003,
+# w8/m110). A CloudNativePG bump that loses one of bex's patches fails here
+# before it reaches production. Both architectures: production's nodes are amd64, local
 # clusters arm64.
 #
 # workflow_dispatch with operator=upstream runs the same test against the
