@@ -45,6 +45,13 @@ var deployGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// triggerDetails is Render's, for its user (w1/m756): who triggered
 		// the deploy, null when nobody did (trigger_user.go).
 		"triggerDetails": gqlutil.Typed(graphql.NewNonNull(deployTriggerDetailsGQLType), func(d DeployView) any { return d }),
+		// canceledBy and canceledWithApiKey are Render's, from its
+		// deploy_ended reason (w1/m762): who canceled the deploy, null when no
+		// person did (trigger_user.go), and whether an API key asked. Render's
+		// page reads them from the event; bex's from the deploy, so the page's
+		// loader adds no read (w1/m659).
+		"canceledBy":         gqlutil.UserRefField(func(d DeployView) *core.UserRef { return d.CancelUser }),
+		"canceledWithApiKey": gqlutil.ReqBoolField(func(d DeployView) any { return d.CanceledWithAPIKey }),
 		// buildAvailable is false when the registry no longer holds the build
 		// this deploy ran on (w8/m156; Render: "You can only roll back to a
 		// particular deploy if its build artifact is still available"). The
@@ -258,7 +265,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.withSelectedTriggerUsers(p, views), nil
+				return s.withSelectedPeople(p, views), nil
 			},
 		},
 		// deployActions projects the deploy verbs' per-service decisions

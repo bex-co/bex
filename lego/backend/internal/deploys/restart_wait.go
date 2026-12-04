@@ -69,7 +69,7 @@ type DeployDeferrer interface {
 // close: a close lands only on a row still waiting.
 type DeferredDeployQueue interface {
 	ListDeferredDeploys(ctx context.Context, limit int) ([]store.DeferredDeploy, error)
-	CancelDeferredDeploy(ctx context.Context, id, reason string) (bool, error)
+	CancelDeferredDeploy(ctx context.Context, id, reason string, by store.DeployCanceler) (bool, error)
 }
 
 // deferredDeployChecker is openRelease's pre-check for a deferred deploy.
@@ -325,7 +325,7 @@ func deferredVerb(trigger string) string {
 // The fixed reasons are worded from the shared templates, which the dashboard
 // words in its own language (w4/591).
 func closeDeferredDeploy(ctx context.Context, queue DeferredDeployQueue, id, reason string) {
-	if _, err := queue.CancelDeferredDeploy(ctx, id, reason); err != nil {
+	if _, err := queue.CancelDeferredDeploy(ctx, id, reason, store.DeployCanceler{}); err != nil {
 		log.Printf("deferred deploy %s: cancel: %v", id, err)
 	}
 }

@@ -1,4 +1,7 @@
-import type { DeployView } from "@/features/deploys/hooks/use-deploy";
+import type {
+  DeployUser,
+  DeployView,
+} from "@/features/deploys/hooks/use-deploy";
 
 /**
  * One entry of a deploy page's Notices (w1/m659): Render's list under the
@@ -15,6 +18,7 @@ export type DeployNotice =
   | { kind: "rolledBackTo"; deployId: string }
   | { kind: "buildGone" }
   | { kind: "syncedFrom"; blueprintId: string }
+  | { kind: "canceledBy"; user: DeployUser; viaApi: boolean }
   | { kind: "cancel"; supersede: boolean; policyLink: boolean }
   | { kind: "queued"; deployId: string; policyLink: boolean }
   | { kind: "healthCheck"; timedOut: boolean; address: string | null }
@@ -171,7 +175,16 @@ export function deployNotices(
   if (deploy.trigger === "blueprint" && deploy.blueprintId) {
     notices.push({ kind: "syncedFrom", blueprintId: deploy.blueprintId });
   }
-  if (deploy.cancelReason) {
+  // Render's cancel entry names the person who canceled the deploy before
+  // any other cause (w1/m762), and a cancel that names neither a person nor
+  // a reason has no entry, as Render's `unknown` cancel has none.
+  if (deploy.canceledBy) {
+    notices.push({
+      kind: "canceledBy",
+      user: deploy.canceledBy,
+      viaApi: deploy.canceledWithApiKey === true,
+    });
+  } else if (deploy.cancelReason) {
     const supersede = isSupersededDeploy(deploy);
     notices.push({
       kind: "cancel",

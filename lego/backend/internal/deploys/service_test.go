@@ -277,7 +277,7 @@ func (f *fakeStore) ListBuildAwaitingDeploys(_ context.Context, buildID string) 
 	return out, nil
 }
 
-func (f *fakeStore) CancelAwaitingBuildDeploy(_ context.Context, id, reason string) (bool, error) {
+func (f *fakeStore) CancelAwaitingBuildDeploy(_ context.Context, id, reason string, by store.DeployCanceler) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := time.Now()
@@ -287,6 +287,7 @@ func (f *fakeStore) CancelAwaitingBuildDeploy(_ context.Context, id, reason stri
 				d.Status = store.DeployCanceled
 				d.AwaitingBuild = false
 				d.CancelReason = reason
+				d.CanceledBy = by
 				d.FinishedAt = &now
 				d.UpdatedAt = now
 				f.byApp[appID][i] = d
@@ -444,6 +445,15 @@ func (f *fakeStore) DeployIDByGeneration(_ context.Context, appID string, genera
 // so the fake exercises the same race-safety Cancel and the reconciler's
 // write-back both rely on.
 func (f *fakeStore) CloseDeploy(_ context.Context, id, status, resolvedImage string) (bool, error) {
+	return f.closeDeploy(id, status, resolvedImage, store.DeployCanceler{})
+}
+
+// CancelDeploy is CloseDeploy's cancel, recording who asked only when it wins.
+func (f *fakeStore) CancelDeploy(_ context.Context, id string, by store.DeployCanceler) (bool, error) {
+	return f.closeDeploy(id, store.DeployCanceled, "", by)
+}
+
+func (f *fakeStore) closeDeploy(id, status, resolvedImage string, by store.DeployCanceler) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for appID, deploys := range f.byApp {
@@ -458,6 +468,7 @@ func (f *fakeStore) CloseDeploy(_ context.Context, id, status, resolvedImage str
 			d.Status = status
 			d.OverlapPending = false
 			d.UpdatedAt = now
+			d.CanceledBy = by
 			if resolvedImage != "" {
 				d.ResolvedImage = resolvedImage
 			}

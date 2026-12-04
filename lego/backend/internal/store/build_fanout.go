@@ -111,15 +111,17 @@ func (s *PGStore) ListBuildAwaitingDeploys(ctx context.Context, buildID string) 
 }
 
 // CancelAwaitingBuildDeploy closes a single awaiting-build deploy row as
-// canceled. Returns false if it was already promoted or closed.
-func (s *PGStore) CancelAwaitingBuildDeploy(ctx context.Context, id, reason string) (bool, error) {
+// canceled, recording who asked for the cancel. Returns false if it was
+// already promoted or closed.
+func (s *PGStore) CancelAwaitingBuildDeploy(ctx context.Context, id, reason string, by DeployCanceler) (bool, error) {
 	tag, err := s.Pool.Exec(ctx,
 		`UPDATE deploys
 		 SET status = $2, awaiting_build = false, cancel_reason = $3,
+		     canceled_by = $5, canceled_with_api_key = $6,
 		     finished_at = clock_timestamp(),
 		     updated_at = GREATEST(updated_at + interval '1 microsecond', clock_timestamp())
 		 WHERE id = $1 AND awaiting_build AND status = $4`,
-		id, DeployCanceled, reason, DeployCreated)
+		id, DeployCanceled, reason, DeployCreated, by.Subject, by.APIKey)
 	if err != nil {
 		return false, classify("deploy", err)
 	}

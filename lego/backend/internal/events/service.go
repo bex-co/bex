@@ -688,6 +688,12 @@ type EndReason struct {
 	Failure     *FailureReason `json:"failure,omitempty"`
 	NewBuild    *EndReasonID   `json:"newBuild,omitempty"`
 	NewDeploy   *EndReasonID   `json:"newDeploy,omitempty"`
+	// CanceledBy and CanceledWithAPIKey are the members Render's dashboard
+	// reads on deploy_ended (w1/m762): the person who canceled the deploy,
+	// as resolveUsers names them, and whether an API key asked. GraphQL only:
+	// Render's public reason has neither, so REST and MCP never send them.
+	CanceledBy         *core.UserRef `json:"-"`
+	CanceledWithAPIKey bool          `json:"-"`
 }
 
 // EndReasonID is Render's buildDeployEndReasonID.
@@ -748,8 +754,10 @@ func memoryKilled(ev Event) bool {
 
 // deployEndReason maps an ended deploy row onto Render's reason (w8/m146):
 // a build failure names its build (bex's build is the deploy's own), a
-// supersede names the newer deploy, and an update_failed rollout reports the
-// operator's structured cause. A crash before the deadline is an early exit.
+// supersede names the newer deploy, a cancel someone asked for names who
+// asked (w1/m762, resolved by resolveUsers), and an update_failed rollout
+// reports the operator's structured cause. A crash before the deadline is an
+// early exit.
 func deployEndReason(r store.ServiceEventRow) *EndReason {
 	switch {
 	case r.Status == store.DeployBuildFailed:
@@ -757,6 +765,9 @@ func deployEndReason(r store.ServiceEventRow) *EndReason {
 	case r.Status == store.DeployCanceled:
 		if id := store.SupersedingDeployID(r.CancelReason); id != "" {
 			return &EndReason{NewDeploy: &EndReasonID{ID: id}}
+		}
+		if by := r.CanceledBy; by.Subject != "" {
+			return &EndReason{CanceledBy: &core.UserRef{ID: by.Subject}, CanceledWithAPIKey: by.APIKey}
 		}
 	case r.Status == store.DeployUpdateFailed:
 		if f := failureFromEnd(r.End); f != nil {
@@ -1196,6 +1207,11 @@ func (s *Service) List(ctx context.Context, service string, filter Filter) ([]Ev
 // email here — the same rule as a deploy's trigger user or a credential's
 // creator (w1/m756): the feed still reads, with ids resolving and emails left
 // empty, the identity-outage shape.
+//
+// A deploy_ended reason's canceledBy (w1/m762) names the person as a
+// deploy's own canceledBy does, in the same read: only a subject that is a
+// person with an email, so it is null for an API key's client, an account
+// since deleted, a failed lookup and a key without View workspace members.
 func (s *Service) resolveUsers(ctx context.Context, events []Event) {
 	var emails core.EmailLookup = s.Identities
 	if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceMembers); err != nil || !granted {
@@ -1203,14 +1219,24 @@ func (s *Service) resolveUsers(ctx context.Context, events []Event) {
 	}
 	var refs []*core.UserRef
 	triggered := make([]string, 0, len(events))
+	cancelers := map[*EndReason]string{}
 	for i := range events {
 		refs = append(refs, events[i].Details.userRefs()...)
 		triggered = append(triggered, events[i].Details.TriggeredByUser)
+		if end := events[i].Details.EndReason; end != nil && end.CanceledBy != nil {
+			cancelers[end] = end.CanceledBy.ID
+			refs = append(refs, end.CanceledBy)
+		}
 	}
 	public := core.ResolveUserRefs(ctx, emails, s.UserIDs, refs, triggered...)
 	for i := range events {
 		if id, ok := public[events[i].Details.TriggeredByUser]; ok {
 			events[i].Details.TriggeredByUser = id
+		}
+	}
+	for end, subject := range cancelers {
+		if _, person := public[subject]; !person || end.CanceledBy.Email == "" {
+			end.CanceledBy = nil
 		}
 	}
 }

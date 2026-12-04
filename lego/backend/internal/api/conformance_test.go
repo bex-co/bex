@@ -97,8 +97,8 @@ func (s *conformDeployStore) DeployIDByGeneration(_ context.Context, appID strin
 	}
 	return "", nil
 }
-func (s *conformDeployStore) CloseDeploy(_ context.Context, _, _, _ string) (bool, error) {
-	return false, errors.New("conformDeployStore: CloseDeploy not expected")
+func (s *conformDeployStore) CancelDeploy(context.Context, string, store.DeployCanceler) (bool, error) {
+	return false, errors.New("conformDeployStore: CancelDeploy not expected")
 }
 func (s *conformDeployStore) SetAppImage(_ context.Context, _, _ string) error {
 	return errors.New("conformDeployStore: SetAppImage not expected")

@@ -95,11 +95,19 @@ export interface DeployView {
    * uploaded avatar. Null when no person did, or the caller may not read
    * people; the Trigger fact then shows the trigger's label.
    */
-  triggerUser?: DeployTriggerUser | null;
+  triggerUser?: DeployUser | null;
+  /**
+   * Who canceled it (Render's canceledBy, w1/m762), as triggerUser. Null when
+   * no person did, or the caller may not read people; the Notices then have
+   * no entry for a cancel with no reason of its own.
+   */
+  canceledBy?: DeployUser | null;
+  /** An API key asked for the cancel (Render's canceledWithApiKey). */
+  canceledWithApiKey?: boolean;
 }
 
-/** The person who triggered a deploy. */
-export interface DeployTriggerUser {
+/** A person a deploy names: who triggered it, or who canceled it. */
+export interface DeployUser {
   email: string;
   /** Their uploaded avatar, else null (their Gravatar or monogram shows). */
   avatarURL: string | null;
@@ -225,11 +233,22 @@ function toDeployView(
     blueprintSyncId: d.blueprintSyncId ?? null,
     timedOutSeconds: d.timedOutSeconds ?? null,
     reservedPort: d.reservedPort ?? null,
-    triggerUser: d.triggerDetails?.user?.email
-      ? {
-          email: d.triggerDetails.user.email,
-          avatarURL: d.triggerDetails.user.avatarDownload?.url ?? null,
-        }
-      : null,
+    triggerUser: toDeployUser(d.triggerDetails?.user),
+    canceledBy: toDeployUser(d.canceledBy),
+    canceledWithApiKey: d.canceledWithApiKey,
   };
+}
+
+function toDeployUser(
+  user:
+    | {
+        email: string | null;
+        avatarDownload: { url: string | null } | null;
+      }
+    | null
+    | undefined,
+): DeployUser | null {
+  return user?.email
+    ? { email: user.email, avatarURL: user.avatarDownload?.url ?? null }
+    : null;
 }

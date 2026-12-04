@@ -11,7 +11,7 @@ import {
   deployTriggerLabel,
 } from "@/features/deploys/lib/deploy-status";
 import type {
-  DeployTriggerUser,
+  DeployUser,
   DeployView,
 } from "@/features/deploys/hooks/use-deploy";
 
@@ -43,7 +43,7 @@ function TriggeredBy({
   user,
   actions,
 }: {
-  user: DeployTriggerUser;
+  user: DeployUser;
   actions: { other: string; you: string };
 }) {
   const viewerEmail = useViewerEmail();

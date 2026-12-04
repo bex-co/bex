@@ -39,41 +39,55 @@ var personTriggers = map[string]bool{
 	store.TriggerConfigChange: true,
 }
 
-// withTriggerUsers names, on each deploy a person triggered, that person:
-// their usr- id and email, resolved from the stored subject in one read of
-// each lookup for every deploy given, as the events feed resolves its trigger
-// user (core.ResolveUserRefs). A deploy names nobody when its trigger is not a
-// person's (personTriggers), when its subject is not a person's (an API key's
-// client, which has no user id) or has no email (an account since deleted),
-// when a lookup fails, and for a scoped API key without View workspace
-// members, the permission that reads people's emails (keyPermissionOps). The
-// deploy read itself never fails on it.
-func (s *Service) withTriggerUsers(ctx context.Context, views []DeployView) {
-	refs := make([]*core.UserRef, len(views))
-	var asked []*core.UserRef
-	for i, v := range views {
+// withPeople names, on each deploy, the people Render's deploy page names:
+// who triggered it, on a deploy a person triggered (personTriggers, w1/m756),
+// and who canceled it, on a canceled deploy (w1/m762). Each is a person's
+// usr- id and email, resolved from the stored subject in one read of each
+// lookup for every deploy given, as the events feed resolves its people
+// (core.ResolveUserRefs). A deploy names nobody when the subject is not a
+// person's (an API key's client, which has no user id) or has no email (an
+// account since deleted), when a lookup fails, and for a scoped API key
+// without View workspace members, the permission that reads people's emails
+// (keyPermissionOps). The deploy read itself never fails on it.
+func (s *Service) withPeople(ctx context.Context, views []DeployView) {
+	type ask struct {
+		subject string
+		ref     *core.UserRef
+		named   **core.UserRef
+	}
+	var asks []ask
+	var refs []*core.UserRef
+	asking := func(subject string, named **core.UserRef) {
+		ref := &core.UserRef{ID: subject}
+		asks = append(asks, ask{subject, ref, named})
+		refs = append(refs, ref)
+	}
+	for i := range views {
+		v := &views[i]
 		if personTriggers[v.Trigger] && v.triggeredBy != "" {
-			refs[i] = &core.UserRef{ID: v.triggeredBy}
-			asked = append(asked, refs[i])
+			asking(v.triggeredBy, &v.TriggerUser)
+		}
+		if v.Status == store.DeployCanceled && v.canceledBy != "" {
+			asking(v.canceledBy, &v.CancelUser)
 		}
 	}
-	if len(asked) == 0 {
+	if len(asks) == 0 {
 		return
 	}
 	if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceMembers); err != nil || !granted {
 		return
 	}
-	people := core.ResolveUserRefs(ctx, s.Emails, s.UserIDs, asked)
-	for i, ref := range refs {
-		if _, person := people[views[i].triggeredBy]; ref != nil && person && ref.Email != "" {
-			views[i].TriggerUser = ref
+	people := core.ResolveUserRefs(ctx, s.Emails, s.UserIDs, refs)
+	for _, a := range asks {
+		if _, person := people[a.subject]; person && a.ref.Email != "" {
+			*a.named = a.ref
 		}
 	}
 }
 
 // deployTriggerDetailsGQLType is Render's deploy triggerDetails (w1/m756)
 // with the member bex's deploy page reads: user, the person who triggered the
-// deploy, or null (withTriggerUsers). The rest of Render's trigger is flat on
+// deploy, or null (withPeople). The rest of Render's trigger is flat on
 // Deploy, as trigger and rollbackOf.
 var deployTriggerDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "DeployTriggerDetails",
@@ -82,20 +96,20 @@ var deployTriggerDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
-// withSelectedTriggerUsers names each deploy's trigger user when the GraphQL
-// selection reads triggerDetails: one read for the page, none otherwise.
-func (s *Service) withSelectedTriggerUsers(p graphql.ResolveParams, views []DeployView) []DeployView {
-	if gqlutil.Selects(p, "triggerDetails") {
-		s.withTriggerUsers(p.Context, views)
+// withSelectedPeople names each deploy's people when the GraphQL selection
+// reads triggerDetails or canceledBy: one read for the page, none otherwise.
+func (s *Service) withSelectedPeople(p graphql.ResolveParams, views []DeployView) []DeployView {
+	if gqlutil.Selects(p, "triggerDetails") || gqlutil.Selects(p, "canceledBy") {
+		s.withPeople(p.Context, views)
 	}
 	return views
 }
 
-// gqlDeploy answers one deploy to a GraphQL selection, its trigger user named
-// when the selection reads it.
+// gqlDeploy answers one deploy to a GraphQL selection, its people named when
+// the selection reads them.
 func (s *Service) gqlDeploy(p graphql.ResolveParams, v DeployView, err error) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.withSelectedTriggerUsers(p, []DeployView{v})[0], nil
+	return s.withSelectedPeople(p, []DeployView{v})[0], nil
 }

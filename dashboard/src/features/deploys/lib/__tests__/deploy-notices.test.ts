@@ -81,6 +81,62 @@ describe("deployNotices", () => {
     ]);
   });
 
+  // w1/m762: Render's cancel entry names the person before any other cause,
+  // after "Synced from", and a cancel that names nobody and no reason has
+  // none (Render's `unknown`).
+  it("names who canceled a deploy, after the sync it came from", () => {
+    const bob = { email: "bob@example.com", avatarURL: null };
+    const canceled = (over: Partial<DeployView> = {}) =>
+      deploy({ status: "canceled", ...over });
+    expect(
+      deployNotices(
+        canceled({ canceledBy: bob, canceledWithApiKey: false }),
+        none,
+      ),
+    ).toEqual([{ kind: "canceledBy", user: bob, viaApi: false }]);
+    expect(
+      deployNotices(
+        canceled({ canceledBy: bob, canceledWithApiKey: true }),
+        none,
+      ),
+    ).toEqual([{ kind: "canceledBy", user: bob, viaApi: true }]);
+    expect(
+      kinds(
+        canceled({
+          trigger: "blueprint",
+          blueprintId: "exs-a",
+          stallReason: "waiting",
+          canceledBy: bob,
+        }),
+      ),
+    ).toEqual(["syncedFrom", "canceledBy", "stall"]);
+    // An API key's cancel names nobody: no entry, flag or not.
+    expect(
+      kinds(canceled({ canceledBy: null, canceledWithApiKey: true })),
+    ).toEqual([]);
+    expect(kinds(canceled())).toEqual([]);
+    // A person is named before any reason, as Render's mapper does.
+    expect(
+      kinds(
+        canceled({
+          canceledBy: bob,
+          cancelReason: "Superseded by dep-newer",
+          cancelReasonTemplate: supersede,
+        }),
+      ),
+    ).toEqual(["canceledBy"]);
+    // A supersede keeps its own entry.
+    expect(
+      deployNotices(
+        canceled({
+          cancelReason: "Superseded by dep-newer",
+          cancelReasonTemplate: supersede,
+        }),
+        none,
+      ),
+    ).toEqual([{ kind: "cancel", supersede: true, policyLink: false }]);
+  });
+
   it("names a platform rebuild as maintenance", () => {
     expect(kinds(deploy({ trigger: "deployed_by_render" }))).toEqual([
       "maintenance",

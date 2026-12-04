@@ -4,6 +4,7 @@ import { Info } from "lucide-react";
 import { useQuery } from "@apollo/client/react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { isViewerEmail, useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { cn } from "@/common/lib/utils/utils";
 import {
@@ -11,6 +12,7 @@ import {
   DeploysDocument,
   WorkspaceOverlappingDeployPolicyDocument,
 } from "@/graphql/definitions";
+import { UserAvatar } from "@/features/avatars/components/avatar";
 import { useServiceBase } from "@/features/services/lib/service-base";
 import type { ServiceView } from "@/features/services/types";
 import {
@@ -25,7 +27,7 @@ import {
   type OverlapPolicy,
   type RebuildSource,
 } from "../lib/deploy-notices";
-import type { DeployView } from "../hooks/use-deploy";
+import type { DeployUser, DeployView } from "../hooks/use-deploy";
 import { DeployFailureReason } from "./deploy-failure-reason";
 import { NOTICE_LINK_CLASS } from "./deploy-page-layout";
 import { RebuildLinkedNotice } from "./rebuild-linked-notice";
@@ -394,6 +396,8 @@ function NoticeText({
           )}
         </p>
       );
+    case "canceledBy":
+      return <CanceledBy user={notice.user} viaApi={notice.viaApi} />;
     case "cancel":
       return (
         <>
@@ -461,6 +465,61 @@ function NoticeText({
         />
       );
   }
+}
+
+/**
+ * Render's cancel entry for a deploy a person canceled (w1/m762,
+ * CancelReasonText): "Canceled by you" to that person; to anyone else
+ * "Canceled by", their avatar at `small` (20 px) and their email, which
+ * truncates with itself as its title; then "via API" when an API key asked.
+ * The line wraps as Render's `flex flex-wrap items-center gap-x-1` does, and
+ * the avatar keeps its circle whichever image answers, so the entry keeps
+ * its height.
+ */
+function CanceledBy({ user, viaApi }: { user: DeployUser; viaApi: boolean }) {
+  const { t } = useTranslations();
+  const viewerEmail = useViewerEmail();
+  if (isViewerEmail(user.email, viewerEmail)) {
+    return (
+      <p>
+        {t(
+          viaApi
+            ? "deploys.noticeCanceledByYouViaApi"
+            : "deploys.noticeCanceledByYou",
+        )}
+      </p>
+    );
+  }
+  return (
+    <p className="flex flex-wrap items-center gap-x-1">
+      {withNodes(
+        {
+          user: (
+            <span
+              className="inline-flex max-w-full min-w-0 items-center gap-x-1"
+              data-testid="deploy-canceled-by-user"
+            >
+              <UserAvatar
+                email={user.email}
+                imageURL={user.avatarURL}
+                size="small"
+              />
+              <span className="truncate" title={user.email}>
+                {user.email}
+              </span>
+            </span>
+          ),
+        },
+        (values) =>
+          t(
+            viaApi
+              ? "deploys.noticeCanceledByViaApi"
+              : "deploys.noticeCanceledBy",
+            values,
+          ),
+      )}
+    </p>
+  );
 }
 
 /**

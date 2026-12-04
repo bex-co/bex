@@ -66,10 +66,11 @@ type DeployStore interface {
 	// DeployIDByGeneration returns appID's deploy id at generation, or "" when
 	// none exists.
 	DeployIDByGeneration(ctx context.Context, appID string, generation int64) (string, error)
-	// CloseDeploy transitions a still-open deploy row terminal, CAS-guarded
-	// (see store.Store.CloseDeploy) — Cancel's write path, and the same method
-	// the reconciler's write-back uses.
-	CloseDeploy(ctx context.Context, id, status, resolvedImage string) (bool, error)
+	// CancelDeploy closes a still-open deploy row canceled, recording who
+	// asked for it (store.PGStore.CancelDeploy, w1/m762): Cancel's write path,
+	// CAS-guarded as the reconciler's write-back is, so whichever closes the
+	// row first wins.
+	CancelDeploy(ctx context.Context, id string, by store.DeployCanceler) (bool, error)
 	// SetAppImage clears a legacy row image when deploying from a repository.
 	// Image overrides and rollbacks select a release without changing this row.
 	SetAppImage(ctx context.Context, id string, image string) error
@@ -207,9 +208,20 @@ type DeployView struct {
 	// triggerDetails.user names the person it resolves to.
 	triggeredBy string
 	// TriggerUser is Render's triggerDetails.user (w1/m756): the person who
-	// triggered the deploy, as withTriggerUsers resolves TriggeredBy; nil
-	// until then, and for a deploy nobody triggered.
+	// triggered the deploy, as withPeople resolves TriggeredBy; nil until
+	// then, and for a deploy nobody triggered.
 	TriggerUser *core.UserRef
+	// canceledBy is the identity subject that asked for the deploy's cancel
+	// (store.Deploy.CanceledBy), "" for none. Never rendered as is: GraphQL's
+	// canceledBy names the person it resolves to.
+	canceledBy string
+	// CanceledWithAPIKey says an API key asked for the cancel (w1/m762),
+	// Render's canceledWithApiKey.
+	CanceledWithAPIKey bool
+	// CancelUser is Render's canceledBy (w1/m762): the person who canceled
+	// the deploy, as withPeople resolves canceledBy; nil until then, and for
+	// a deploy no person canceled.
+	CancelUser *core.UserRef
 }
 
 func view(a *appv1alpha1.App, d store.Deploy) DeployView {
@@ -249,6 +261,8 @@ func view(a *appv1alpha1.App, d store.Deploy) DeployView {
 		TimedOutSeconds:             d.End.TimedOutSeconds,
 		ReservedPort:                reservedPort(d),
 		triggeredBy:                 d.TriggeredBy,
+		canceledBy:                  d.CanceledBy.Subject,
+		CanceledWithAPIKey:          d.CanceledBy.APIKey,
 	}
 }
 
@@ -295,9 +309,9 @@ func imageSHA(d store.Deploy) string {
 type Service struct {
 	*core.Base
 	Store DeployStore
-	// Emails and UserIDs name the person who triggered a deploy (GraphQL's
-	// triggerDetails.user, w1/m756) as the events feed names its trigger
-	// user; nil leaves it null.
+	// Emails and UserIDs name the people who triggered and canceled a deploy
+	// (GraphQL's triggerDetails.user, w1/m756, and canceledBy, w1/m762) as
+	// the events feed names its people; nil leaves them null.
 	Emails  core.EmailLookup
 	UserIDs core.UserIDLookup
 	// Kick asks the store reconciler for an early pass (store.Reconciler.Kick).
@@ -1268,12 +1282,14 @@ func (s *Service) lookupCommit(ctx context.Context, a *appv1alpha1.App, ref stri
 // reached any terminal status is past the cancelable window: Render's 409,
 // never a silent no-op. So is one whose release already serves
 // (store.ErrReleaseServes, w8/265): the deploy is live, and the reconciler
-// closes its row so.
+// closes its row so. Whichever write closes the row records who asked for the
+// cancel in the same statement (w1/m762), and only when it wins.
 func (s *Service) Cancel(ctx context.Context, service, deployID string) (DeployView, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanOperate, service)
 	if err != nil {
 		return DeployView{}, err
 	}
+	by := cancelerFrom(ctx)
 	// Whatever the cancel ended, the row behind it is the next to move.
 	defer s.kickReconciler()
 	if s.Store == nil {
@@ -1296,7 +1312,7 @@ func (s *Service) Cancel(ctx context.Context, service, deployID string) (DeployV
 	// A deferred deploy has no release yet (w5/m284, w4/652): closing its row
 	// is the whole cancel, unless the worker promoted it meanwhile.
 	if q, ok := s.Store.(DeferredDeployQueue); ok && d.Deferred {
-		won, err := q.CancelDeferredDeploy(ctx, deployID, "")
+		won, err := q.CancelDeferredDeploy(ctx, deployID, "", by)
 		if err != nil {
 			return DeployView{}, err
 		}
@@ -1316,7 +1332,7 @@ func (s *Service) Cancel(ctx context.Context, service, deployID string) (DeployV
 	// A deploy waiting on its build source build also has no release yet
 	// (w4/m596 t002): closing its row cancels it before fan-out promotes it.
 	if q, ok := s.Store.(buildAwaitingDeployStore); ok && d.AwaitingBuild {
-		won, err := q.CancelAwaitingBuildDeploy(ctx, deployID, "")
+		won, err := q.CancelAwaitingBuildDeploy(ctx, deployID, "", by)
 		if err != nil {
 			return DeployView{}, err
 		}
@@ -1347,7 +1363,7 @@ func (s *Service) Cancel(ctx context.Context, service, deployID string) (DeployV
 			return DeployView{}, err
 		}
 	}
-	won, err := s.Store.CloseDeploy(ctx, deployID, store.DeployCanceled, "")
+	won, err := s.Store.CancelDeploy(ctx, deployID, by)
 	if err != nil {
 		return DeployView{}, err
 	}
@@ -1374,6 +1390,16 @@ func (s *Service) Cancel(ctx context.Context, service, deployID string) (DeployV
 		return DeployView{}, err
 	}
 	return view(a, d), nil
+}
+
+// cancelerFrom is the caller who asked for a cancel: its identity subject and
+// whether it is an API key, the zero canceler for a caller with no subject.
+func cancelerFrom(ctx context.Context) store.DeployCanceler {
+	id, _ := core.IdentityFrom(ctx)
+	if id.Subject == "" {
+		return store.DeployCanceler{}
+	}
+	return store.DeployCanceler{Subject: id.Subject, APIKey: id.IsAPIKey()}
 }
 
 // cancelSurvivor is the older open deploy a cancel of d leaves running, or nil.

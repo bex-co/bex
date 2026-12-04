@@ -254,4 +254,37 @@ describe("useDeploy", () => {
     renderHook(() => useDeploy("web", "dep-1"));
     expect(stopPolling).toHaveBeenCalledTimes(1);
   });
+
+  // w1/m762: who canceled the deploy, as the trigger's person is mapped.
+  it("maps who canceled the deploy, and names nobody without an email", () => {
+    const read = (over: Record<string, unknown>) => {
+      mockUseQuery.mockReturnValue({
+        data: { deploy: deploy({ status: "canceled", ...over }) },
+        loading: false,
+        error: undefined,
+        previousData: undefined,
+        startPolling,
+        stopPolling,
+      });
+      return renderHook(() => useDeploy("web", "dep-1")).result.current.deploy;
+    };
+    const canceler = {
+      id: "usr-1",
+      email: "bob@example.com",
+      avatarDownload: { url: "/v1/avatars/b1" },
+    };
+    expect(
+      read({ canceledBy: canceler, canceledWithApiKey: true }),
+    ).toMatchObject({
+      canceledBy: { email: "bob@example.com", avatarURL: "/v1/avatars/b1" },
+      canceledWithApiKey: true,
+    });
+    expect(
+      read({ canceledBy: { ...canceler, avatarDownload: null } })?.canceledBy,
+    ).toEqual({ email: "bob@example.com", avatarURL: null });
+    expect(
+      read({ canceledBy: { ...canceler, email: null } })?.canceledBy,
+    ).toBeNull();
+    expect(read({ canceledBy: null })?.canceledBy).toBeNull();
+  });
 });

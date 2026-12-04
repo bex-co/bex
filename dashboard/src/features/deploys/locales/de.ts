@@ -1256,6 +1256,26 @@ const deDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Notices (w1/m659, Render's DeployContainer): a deploy a Blueprint sync opened; {blueprint} is the Blueprint's id, a link",
   },
+  "deploys.noticeCanceledByYou": {
+    message: "Von dir abgebrochen",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy the viewer canceled",
+  },
+  "deploys.noticeCanceledByYouViaApi": {
+    message: "Von dir über die API abgebrochen",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy the viewer canceled with an API key",
+  },
+  "deploys.noticeCanceledBy": {
+    message: "Abgebrochen von {user}",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy another person canceled; {user} is their avatar and email",
+  },
+  "deploys.noticeCanceledByViaApi": {
+    message: "Abgebrochen von {user} über die API",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy another person canceled with an API key; {user} is their avatar and email",
+  },
   "deploys.noticeInProgress": {
     message: "{deploy} läuft gerade",
     description:

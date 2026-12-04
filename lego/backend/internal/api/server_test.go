@@ -162,8 +162,8 @@ func (deployHookStore) DeployIDByGeneration(context.Context, string, int64) (str
 	return "", errors.New("unexpected DeployIDByGeneration")
 }
 
-func (deployHookStore) CloseDeploy(context.Context, string, string, string) (bool, error) {
-	return false, errors.New("unexpected CloseDeploy")
+func (deployHookStore) CancelDeploy(context.Context, string, store.DeployCanceler) (bool, error) {
+	return false, errors.New("unexpected CancelDeploy")
 }
 
 func (deployHookStore) SetAppImage(context.Context, string, string) error {

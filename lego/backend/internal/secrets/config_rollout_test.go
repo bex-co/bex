@@ -280,7 +280,7 @@ func (d *deferringDeploys) CreateDeferredDeploy(ctx context.Context, row store.D
 	return row, true, nil
 }
 
-func (d *deferringDeploys) CancelDeferredDeploy(_ context.Context, id, _ string) (bool, error) {
+func (d *deferringDeploys) CancelDeferredDeploy(_ context.Context, id, _ string, _ store.DeployCanceler) (bool, error) {
 	d.canceled = append(d.canceled, id)
 	return true, nil
 }

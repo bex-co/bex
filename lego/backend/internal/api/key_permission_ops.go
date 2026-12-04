@@ -49,16 +49,18 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // something else answers null, not a refusal, for a key without View
 // workspace members (core.KeyWorkspaceMembers), the permission that lists the
 // workspace's people and their emails (w1/m756). The rest of the read stays
-// the operation's: a deploy's triggerDetails.user under deploy, deploys and
-// the deploy mutations (deploys.withTriggerUsers), and a registry credential's
-// createdByEmail under the registry credential operations
-// (registrycreds.withCreatorEmails). The activity feed (events.resolveUsers)
-// and the audit log (audit.resolveActors) degrade the same way their outage
-// modes do — usr- ids resolving with empty emails — under the monitoring and
-// audit-log operations. The catalog's Workspaces read level
-// grants View registry credentials and View workspace members together, so
-// every key that lists credentials reads its creators; the deploys
-// permissions grant no members, so a key needs both to read who triggered.
+// the operation's: a deploy's triggerDetails.user and canceledBy (w1/m762)
+// under deploy, deploys and the deploy mutations (deploys.withPeople), and a
+// registry credential's createdByEmail under the registry credential
+// operations (registrycreds.withCreatorEmails). The activity feed
+// (events.resolveUsers) and the audit log (audit.resolveActors) degrade the
+// same way their outage modes do — usr- ids resolving with empty emails —
+// under the monitoring and audit-log operations, except a deploy_ended
+// reason's canceledBy, which answers null there too. The catalog's Workspaces
+// read level grants View registry credentials and View workspace members
+// together, so every key that lists credentials reads its creators; the
+// deploys permissions grant no members, so a key needs both to read who
+// triggered or canceled a deploy.
 //
 // A sandbox's cost (Sandbox.cost, w1/m759) answers null, not a refusal, for a
 // key without View workspace settings, plan, and usage

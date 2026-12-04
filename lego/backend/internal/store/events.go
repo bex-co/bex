@@ -120,6 +120,9 @@ type ServiceEventRow struct {
 	// (deploys.build_id, w2/m254, w4/710); attached with End by attachDeployEnds
 	// for deploy rows, empty for deploys not from a build source.
 	DeployBuildID string
+	// CanceledBy is who asked for the deploy's cancel (w1/m762); attached
+	// with End to the ended phase of a deploy row, the zero value otherwise.
+	CanceledBy DeployCanceler
 	// DiskUsage is a disk-usage fact's details (w2/m255), attached after the
 	// page is read; nil on every other row.
 	DiskUsage *DiskUsageDetails
@@ -753,9 +756,10 @@ func (s *PGStore) attachAuditChanges(ctx context.Context, rows []ServiceEventRow
 	return found.Err()
 }
 
-// attachDeployEnds fills End (on ended deploy rows, w8/m146) and DeployBuildID
-// (on deploy rows that shipped a build-source build, w4/710) from their deploy
-// rows in one read, so the feed's UNION projection stays as it is.
+// attachDeployEnds fills End and CanceledBy (on ended deploy rows, w8/m146,
+// w1/m762) and DeployBuildID (on deploy rows that shipped a build-source
+// build, w4/710) from their deploy rows in one read, so the feed's UNION
+// projection stays as it is.
 func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) error {
 	at := map[string][]int{}
 	for i, r := range rows {
@@ -771,7 +775,7 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 		ids = append(ids, id)
 	}
 	found, err := s.Pool.Query(ctx,
-		`SELECT id, end_exit_code, end_oom_killed, end_timed_out_seconds, COALESCE(build_id, '') FROM deploys WHERE id = ANY($1)`, ids)
+		`SELECT id, end_exit_code, end_oom_killed, end_timed_out_seconds, COALESCE(build_id, ''), canceled_by, canceled_with_api_key FROM deploys WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return fmt.Errorf("read deploy end reasons: %w", err)
 	}
@@ -779,12 +783,13 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 	for found.Next() {
 		var id, buildID string
 		var end DeployEnd
-		if err := found.Scan(&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &buildID); err != nil {
+		var by DeployCanceler
+		if err := found.Scan(&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &buildID, &by.Subject, &by.APIKey); err != nil {
 			return fmt.Errorf("read deploy end reasons: %w", err)
 		}
 		for _, i := range at[id] {
 			if rows[i].Phase == EventPhaseEnded {
-				rows[i].End = end
+				rows[i].End, rows[i].CanceledBy = end, by
 			}
 			rows[i].DeployBuildID = buildID
 		}

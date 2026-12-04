@@ -50,6 +50,17 @@ query Deploy($serviceId: String!, $deployId: String!) {
         }
       }
     }
+    # Who canceled the deploy (w1/m762), Render's deploy_ended reason
+    # canceledBy and canceledWithApiKey: the Notices' "Canceled by you", or
+    # their avatar and email, "via API" for a key. Null when no person did.
+    canceledBy {
+      id
+      email
+      avatarDownload {
+        url
+      }
+    }
+    canceledWithApiKey
     # The three sentences by code, worded in the dashboard's language
     # (w4/566, w4/591), a hint's or cause's sentences as parts
     # (w5/m356).

@@ -80,11 +80,11 @@ func (f deferringStore) ListDeferredDeploys(_ context.Context, _ int) ([]store.D
 	return out, nil
 }
 
-func (f deferringStore) CancelDeferredDeploy(_ context.Context, id, reason string) (bool, error) {
+func (f deferringStore) CancelDeferredDeploy(_ context.Context, id, reason string, by store.DeployCanceler) (bool, error) {
 	won := false
 	f.set(id, func(d *store.Deploy) {
 		if d.Deferred && d.Status == store.DeployQueued {
-			d.Status, d.CancelReason, d.OverlapPending, won = store.DeployCanceled, reason, false, true
+			d.Status, d.CancelReason, d.CanceledBy, d.OverlapPending, won = store.DeployCanceled, reason, by, false, true
 		}
 	})
 	return won, nil

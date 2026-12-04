@@ -1138,6 +1138,8 @@ type Build {
 
 type BuildDeployEndReason {
   buildFailed: BuildDeployEndReasonId
+  canceledBy: EventUser
+  canceledWithApiKey: Boolean!
   failure: FailureReason
   newBuild: BuildDeployEndReasonId
   newDeploy: BuildDeployEndReasonId
@@ -1558,6 +1560,8 @@ type Deploy {
   buildId: String
   cancelReason: String
   cancelReasonTemplate: DeployReason
+  canceledBy: EventUser
+  canceledWithApiKey: Boolean!
   clearCache: Boolean!
   commitCreatedAt: String
   commitId: String

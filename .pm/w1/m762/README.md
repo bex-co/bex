@@ -1,19 +1,19 @@
 # w1 · m762 — A deploy a person canceled says who, as Render's "Canceled by you" does
 
-**Worker:** worker1 **Goal:** a canceled deploy's page says who canceled it, as Render's does: "Canceled by you" to the person who canceled it, "Canceled by \<avatar> \<email>" to everyone else who may read members, and "… via API" when an API key did it. bex-api records the canceler on the deploy row and serves it under Render's names, `canceledBy` and `canceledWithApiKey`, on GraphQL `Deploy` and on the `deploy_ended` event's reason. **Status:** todo
+**Worker:** worker1 **Goal:** a canceled deploy's page says who canceled it, as Render's does: "Canceled by you" to the person who canceled it, "Canceled by \<avatar> \<email>" to everyone else who may read members, and "… via API" when an API key did it. bex-api records the canceler on the deploy row and serves it under Render's names, `canceledBy` and `canceledWithApiKey`, on GraphQL `Deploy` and on the `deploy_ended` event's reason. **Status:** in progress (t001–t004 and t006–t008 done; t005's local walk done, its production walk and t009 open)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Store: a person's cancel records who canceled the deploy, and whether with an API key | 1h | — |
-| [t002](t002.md) | GraphQL: `Deploy.canceledBy` and `Deploy.canceledWithApiKey`, resolved by w1/m756's trigger-user path | 1h | t001 |
-| [t003](t003.md) | GraphQL: the `deploy_ended` event's reason gains Render's `canceledBy` and `canceledWithApiKey` | 1h | t001 |
-| [t004](t004.md) | Dashboard: the Notices' cancel entry says who canceled the deploy, with their avatar, in eight locales | 1h15m | t002 |
+| [t001](done/t001.md) | Store: a person's cancel records who canceled the deploy, and whether with an API key — **DONE** | 1h | — |
+| [t002](done/t002.md) | GraphQL: `Deploy.canceledBy` and `Deploy.canceledWithApiKey`, resolved by w1/m756's trigger-user path — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | GraphQL: the `deploy_ended` event's reason gains Render's `canceledBy` and `canceledWithApiKey` — **DONE** | 1h | t001 |
+| [t004](done/t004.md) | Dashboard: the Notices' cancel entry says who canceled the deploy, with their avatar, in eight locales — **DONE** | 1h15m | t002 |
 | [t005](t005.md) | Verify in a real browser: locally, then on production in `bex-canary` | 1h15m | t003, t004 |
-| [t006](t006.md) | Render parity | 30m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, about 7h10m**.

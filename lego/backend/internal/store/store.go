@@ -520,6 +520,10 @@ type Deploy struct {
 	// triggers (git push, deploy hook). Not a Render deploy field — kept off
 	// the REST wire; the events feed projects it as Details.TriggeredByUser.
 	TriggeredBy string `json:"-"`
+	// CanceledBy is who asked for this deploy's cancel (w1/m762), recorded by
+	// the write that closed it; the zero value for every other deploy. Not a
+	// Render deploy field: GraphQL serves the person it resolves to.
+	CanceledBy DeployCanceler `json:"-"`
 	// ClearCache records that this deploy was opened with Render's
 	// clearCache=clear (w4/413), so the events feed can report it long after
 	// the release-scoped App annotation has moved on.
@@ -3288,16 +3292,17 @@ func (s *PGStore) CheckDeferredDeploy(ctx context.Context, id, appID string) err
 	return deferredDeployWaiting(ctx, s.Pool, id, appID, false)
 }
 
-// CancelDeferredDeploy closes a deferred deploy only while it still waits;
-// false means it already ran or closed.
-func (s *PGStore) CancelDeferredDeploy(ctx context.Context, id, reason string) (bool, error) {
+// CancelDeferredDeploy closes a deferred deploy only while it still waits,
+// recording who asked for the cancel; false means it already ran or closed.
+func (s *PGStore) CancelDeferredDeploy(ctx context.Context, id, reason string, by DeployCanceler) (bool, error) {
 	tag, err := s.Pool.Exec(ctx,
 		`UPDATE deploys
 		 SET status = $2, cancel_reason = $3, overlap_pending = false,
+		     canceled_by = $5, canceled_with_api_key = $6,
 		     updated_at = GREATEST(updated_at + interval '1 microsecond', clock_timestamp()),
 		     finished_at = clock_timestamp()
 		 WHERE id = $1 AND restart_deferred AND status = $4`,
-		id, DeployCanceled, reason, DeployQueued)
+		id, DeployCanceled, reason, DeployQueued, by.Subject, by.APIKey)
 	if err != nil {
 		return false, classify("deploy", err)
 	}
@@ -3774,7 +3779,7 @@ func pageKeyset(query string, args []any, table, sortCol, cursor string, limit i
 	return query, args
 }
 
-const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition`
+const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key`
 
 // scanDeploy scans deployColumns, then any extra columns a query appends.
 func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
@@ -3782,7 +3787,7 @@ func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
 	err := row.Scan(append([]any{&d.ID, &d.AppID, &d.Trigger, &d.Image, &d.ResolvedImage, &d.Repo, &d.Branch, &d.ImageSHA, &d.RollbackOf, &d.Generation, &d.Commit, &d.CommitMessage, &d.CommitAuthorAt, &d.TriggeredBy, &d.ClearCache, &d.Status, &d.OverlapPending, &d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt, &d.PreDeployStatus, &d.FailureReason, &d.CancelReason, &d.StallReason, &d.PortScanSince, &d.PortScanUntil, &d.PortScanFound, &d.PortScanFoundAt, &d.DetectedHTTPPort, &d.BuildID, &d.Deferred, &d.BuildDeployScope, &d.AwaitingBuild, &d.End.ExitCode, &d.End.OOMKilled, &d.End.TimedOutSeconds,
 		&d.Rollout.StartedAt, &d.Rollout.AppStarts, &d.Rollout.Command, &d.Rollout.WebConcurrency, &d.Rollout.InstanceAnnounces, &d.Rollout.FirstExitAt, &d.Rollout.FirstExitCode, &d.LiveURLs,
 		&d.PreDeployRun.StartedAt, &d.PreDeployRun.ContainerStartedAt, &d.PreDeployRun.FinishedAt, &d.PreDeployRun.Command, &d.PreDeployRun.Native,
-		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition}, extra...)...)
+		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey}, extra...)...)
 	return d, err
 }
 
@@ -3929,11 +3934,27 @@ type DeployEnd struct {
 	TimedOutSeconds int32
 }
 
+// DeployCanceler is who asked for a deploy's cancel (w1/m762), Render's
+// deploy_ended reason canceledBy and canceledWithApiKey: the caller's identity
+// subject, in triggered_by's form, and whether that caller was an API key.
+// The zero value is a cancel nobody asked for: a supersede, a suspend, the
+// platform's own. Each closing write records it only when its close wins.
+type DeployCanceler struct {
+	Subject string
+	APIKey  bool
+}
+
 func (s *PGStore) TransitionDeploy(ctx context.Context, id, status string, ran RanImage, failureReason, failureCode, cancelReason string, startedAt *time.Time, end ...DeployEnd) (bool, error) {
 	var ended DeployEnd
 	if len(end) > 0 {
 		ended = end[0]
 	}
+	return s.transitionDeploy(ctx, id, status, ran, failureReason, failureCode, cancelReason, startedAt, ended, DeployCanceler{})
+}
+
+// transitionDeploy is TransitionDeploy, also recording who asked for a cancel
+// in the same write (CancelDeploy); the zero canceler records none.
+func (s *PGStore) transitionDeploy(ctx context.Context, id, status string, ran RanImage, failureReason, failureCode, cancelReason string, startedAt *time.Time, ended DeployEnd, by DeployCanceler) (bool, error) {
 	var liveURLs []string // NULL, not an empty array, when there is none
 	if len(ran.URLs) > 0 {
 		liveURLs = ran.URLs
@@ -3989,6 +4010,9 @@ func (s *PGStore) TransitionDeploy(ctx context.Context, id, status string, ran R
 			     end_oom_killed = end_oom_killed OR $20,
 			     end_timed_out_seconds = GREATEST(end_timed_out_seconds, $21),
 			     cancel_reason = COALESCE(NULLIF($8, ''), cancel_reason),
+			     -- w1/m762: who asked for the cancel, set only by CancelDeploy.
+			     canceled_by = COALESCE(NULLIF($23, ''), canceled_by),
+			     canceled_with_api_key = canceled_with_api_key OR $24,
 			     -- A terminal row's story is failure_reason/cancel_reason; the
 			     -- in-flight stall observation is over, so clear it (w4/m112).
 			     stall_reason = CASE WHEN $5 THEN '' ELSE stall_reason END,
@@ -4007,7 +4031,7 @@ func (s *PGStore) TransitionDeploy(ctx context.Context, id, status string, ran R
 			 WHERE id = $1`,
 			id, status, ran.Ref, stampNow, terminal, failureReason, DeployQueued, cancelReason, startedAt,
 			PreDeployRunning, DeployLive, PreDeploySucceeded, PreDeployCanceled, DeployPreDeployFailed, PreDeployFailed, ran.SHA, ran.DetectedHTTPPort, ran.Commit,
-			ended.ExitCode, ended.OOMKilled, ended.TimedOutSeconds, liveURLs); err != nil {
+			ended.ExitCode, ended.OOMKilled, ended.TimedOutSeconds, liveURLs, by.Subject, by.APIKey); err != nil {
 			return err
 		}
 		if status == DeployLive {
@@ -4064,6 +4088,13 @@ func (s *PGStore) CloseDeploy(ctx context.Context, id, status, resolvedImage str
 		return false, nil
 	}
 	return s.TransitionDeploy(ctx, id, status, RanImage{Ref: resolvedImage}, "", "", "", nil)
+}
+
+// CancelDeploy closes a still-open deploy canceled at its caller's request
+// (deploys.Cancel), CAS-guarded as CloseDeploy is, and records who asked in
+// the same write (w1/m762): a close the reconciler won records nothing.
+func (s *PGStore) CancelDeploy(ctx context.Context, id string, by DeployCanceler) (bool, error) {
+	return s.transitionDeploy(ctx, id, DeployCanceled, RanImage{}, "", "", "", nil, DeployEnd{}, by)
 }
 
 // LiveDeployBuildID returns the build-source build id (bld-...) shipped by

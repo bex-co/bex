@@ -1196,6 +1196,26 @@ const zhDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Notices (w1/m659, Render's DeployContainer): a deploy a Blueprint sync opened; {blueprint} is the Blueprint's id, a link",
   },
+  "deploys.noticeCanceledByYou": {
+    message: "已由你取消",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy the viewer canceled",
+  },
+  "deploys.noticeCanceledByYouViaApi": {
+    message: "已由你通过 API 取消",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy the viewer canceled with an API key",
+  },
+  "deploys.noticeCanceledBy": {
+    message: "已由 {user} 取消",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy another person canceled; {user} is their avatar and email",
+  },
+  "deploys.noticeCanceledByViaApi": {
+    message: "已由 {user} 通过 API 取消",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy another person canceled with an API key; {user} is their avatar and email",
+  },
   "deploys.noticeInProgress": {
     message: "{deploy}正在进行中",
     description:

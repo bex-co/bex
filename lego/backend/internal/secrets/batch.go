@@ -529,7 +529,7 @@ func (s *Service) selectServedBuild(ctx context.Context, a *appv1alpha1.App) err
 // (*store.PGStore); without it a "Save and deploy" deploys at once.
 type deployDeferrer interface {
 	CreateDeferredDeploy(ctx context.Context, d store.Deploy, req store.DeferredRequest) (store.Deploy, bool, error)
-	CancelDeferredDeploy(ctx context.Context, id, reason string) (bool, error)
+	CancelDeferredDeploy(ctx context.Context, id, reason string, by store.DeployCanceler) (bool, error)
 }
 
 func (s *Service) deployDeferrer() deployDeferrer {
@@ -570,7 +570,7 @@ func (s *Service) deferServedBuildDeploy(ctx context.Context, a *appv1alpha1.App
 
 // cancelWaitingDeploy closes the waiting deploy of a save that did not deploy.
 func (s *Service) cancelWaitingDeploy(ctx context.Context, id string) {
-	if _, err := s.deployDeferrer().CancelDeferredDeploy(ctx, id, ""); err != nil {
+	if _, err := s.deployDeferrer().CancelDeferredDeploy(ctx, id, "", store.DeployCanceler{}); err != nil {
 		log.Printf("secrets: cancel the waiting deploy %s of an environment save: %v", id, err)
 	}
 }

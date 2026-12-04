@@ -1418,6 +1418,8 @@ export type Build = {
 export type BuildDeployEndReason = {
   __typename: 'BuildDeployEndReason';
   buildFailed: Maybe<BuildDeployEndReasonId>;
+  canceledBy: Maybe<EventUser>;
+  canceledWithApiKey: Scalars['Boolean']['output'];
   failure: Maybe<FailureReason>;
   newBuild: Maybe<BuildDeployEndReasonId>;
   newDeploy: Maybe<BuildDeployEndReasonId>;
@@ -1889,6 +1891,8 @@ export type Deploy = {
   buildId: Maybe<Scalars['String']['output']>;
   cancelReason: Maybe<Scalars['String']['output']>;
   cancelReasonTemplate: Maybe<DeployReason>;
+  canceledBy: Maybe<EventUser>;
+  canceledWithApiKey: Scalars['Boolean']['output'];
   clearCache: Scalars['Boolean']['output'];
   commitCreatedAt: Maybe<Scalars['String']['output']>;
   commitId: Maybe<Scalars['String']['output']>;

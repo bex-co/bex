@@ -136,7 +136,7 @@ type TriggerBuildResult struct {
 type buildAwaitingDeployStore interface {
 	CreateAwaitingBuildDeploy(ctx context.Context, appID, trigger, buildID string, commit store.CommitInfo, triggeredBy string) (store.Deploy, error)
 	ListBuildAwaitingDeploys(ctx context.Context, buildID string) ([]store.Deploy, error)
-	CancelAwaitingBuildDeploy(ctx context.Context, id, reason string) (bool, error)
+	CancelAwaitingBuildDeploy(ctx context.Context, id, reason string, by store.DeployCanceler) (bool, error)
 	CheckAwaitingBuildDeploy(ctx context.Context, id, appID string) error
 	DeferAwaitingBuildDeploy(ctx context.Context, id, appID string, req store.DeferredRequest) (store.Deploy, bool, error)
 }
@@ -599,7 +599,7 @@ func (s *Service) fanoutPlannedBuildDeploys(ctx context.Context, b store.BuiltSo
 		return nil
 	}
 	cancelPlanned := func(id, reason string) {
-		if _, err := aw.CancelAwaitingBuildDeploy(ctx, id, reason); err != nil {
+		if _, err := aw.CancelAwaitingBuildDeploy(ctx, id, reason, store.DeployCanceler{}); err != nil {
 			log.Printf("deploys: cancel planned build deploy %s: %v", id, err)
 		}
 	}

@@ -1232,6 +1232,26 @@ const koDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Notices (w1/m659, Render's DeployContainer): a deploy a Blueprint sync opened; {blueprint} is the Blueprint's id, a link",
   },
+  "deploys.noticeCanceledByYou": {
+    message: "내가 취소함",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy the viewer canceled",
+  },
+  "deploys.noticeCanceledByYouViaApi": {
+    message: "내가 API로 취소함",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy the viewer canceled with an API key",
+  },
+  "deploys.noticeCanceledBy": {
+    message: "{user}님이 취소함",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy another person canceled; {user} is their avatar and email",
+  },
+  "deploys.noticeCanceledByViaApi": {
+    message: "{user}님이 API로 취소함",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy another person canceled with an API key; {user} is their avatar and email",
+  },
   "deploys.noticeInProgress": {
     message: "{deploy}가 진행 중입니다",
     description:

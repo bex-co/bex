@@ -133,7 +133,7 @@ func TestPGDeferredRestartWaitsThenPromotes(t *testing.T) {
 	if err := st.CheckDeferredDeploy(ctx, restart.ID, row.ID); !errors.Is(err, ErrDeferredDeployGone) {
 		t.Errorf("check after promotion: err = %v, want ErrDeferredDeployGone", err)
 	}
-	if won, err := st.CancelDeferredDeploy(ctx, restart.ID, "late"); err != nil || won {
+	if won, err := st.CancelDeferredDeploy(ctx, restart.ID, "late", DeployCanceler{}); err != nil || won {
 		t.Errorf("cancel after promotion: won=%v err=%v, want a no-op", won, err)
 	}
 	if _, err := st.CreateRestartDeploy(WithDeferredDeploy(ctx, restart.ID), row.ID, "img", executing.Generation+4, CommitInfo{}, ""); !errors.Is(err, ErrDeferredDeployGone) {
@@ -174,14 +174,14 @@ func TestPGCancelDeferredDeploy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if won, err := st.CancelDeferredDeploy(ctx, restart.ID, "gave up"); err != nil || !won {
+	if won, err := st.CancelDeferredDeploy(ctx, restart.ID, "gave up", DeployCanceler{}); err != nil || !won {
 		t.Fatalf("cancel: won=%v err=%v", won, err)
 	}
 	got, _ := st.GetDeploy(ctx, row.ID, restart.ID)
 	if got.Status != DeployCanceled || got.CancelReason != "gave up" || got.FinishedAt == nil || got.OverlapPending {
 		t.Fatalf("canceled = %+v", got)
 	}
-	if won, _ := st.CancelDeferredDeploy(ctx, restart.ID, "again"); won {
+	if won, _ := st.CancelDeferredDeploy(ctx, restart.ID, "again", DeployCanceler{}); won {
 		t.Error("a second cancel landed")
 	}
 }

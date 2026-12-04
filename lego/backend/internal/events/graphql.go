@@ -120,6 +120,11 @@ var endReasonGQLType = graphql.NewObject(graphql.ObjectConfig{
 			}
 			return *r.Failure
 		})},
+		// The canceler Render's dashboard reads on deploy_ended (w1/m762):
+		// the person who canceled the deploy, else null, and whether an API
+		// key asked. REST and MCP keep Render's public reason, without them.
+		"canceledBy":         gqlutil.UserRefField(func(r EndReason) *core.UserRef { return r.CanceledBy }),
+		"canceledWithApiKey": gqlutil.ReqBoolField(func(r EndReason) any { return r.CanceledWithAPIKey }),
 	},
 })
 

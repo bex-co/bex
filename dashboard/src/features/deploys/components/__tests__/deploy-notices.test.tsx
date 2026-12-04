@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import i18n from "@/i18n/init";
+import i18n, { switchLanguage } from "@/i18n/init";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 import type { DeployResults } from "@/features/build-sources/lib/linked-services";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -9,6 +9,7 @@ import type { DeployView } from "@/features/deploys/hooks/use-deploy";
 import type { ServiceView } from "@/features/services/types";
 import { ServiceBaseProvider } from "@/features/services/lib/service-base";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
+import { stubGravatar } from "@/test/gravatar";
 import {
   DeployNotices,
   FREE_PLANS_URL,
@@ -19,9 +20,17 @@ import {
 // The deploy page's Notices (w1/m659), Render's words and links as
 // docs/render-artifacts/deploy-detail-page.md § Notices records them.
 
+vi.mock("@/config/config", () => ({
+  config: { apiBaseUrl: "https://api.bex.test" },
+}));
+
 const navigate = vi.hoisted(() => vi.fn());
+const viewer = { email: "me@example.com" };
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigate,
+  useRouteContext: () => ({
+    session: { identity: { traits: { email: viewer.email } } },
+  }),
   Link: ({
     to,
     params,
@@ -648,6 +657,140 @@ describe("the Rebuild and deploy entry", () => {
           "重新构建最新提交，并将其部署到此服务和其他关联服务。" +
           "重新构建并部署",
       );
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+});
+
+// w1/m762: a deploy a person canceled says who, in Render's forms: "Canceled
+// by you" to that person, their avatar and email to anyone else, "via API"
+// for a key.
+describe("the canceler entry", () => {
+  const gravatar = stubGravatar();
+  const bob = { email: "bob@example.com", avatarURL: null };
+  const canceled = (over: Partial<DeployView> = {}) =>
+    deploy({ status: "canceled", ...over });
+  const monogram = (container: HTMLElement) =>
+    container.querySelector('[data-slot="monogram"]');
+  // Each entry as it reads: the monogram's letter is decoration.
+  const entries = () =>
+    screen.getAllByRole("listitem").map((li) => {
+      const read = li.cloneNode(true) as Element;
+      read.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+      return read.textContent;
+    });
+
+  it("says 'Canceled by you' to the person who canceled it, with no avatar", () => {
+    const { container } = renderNotices(
+      canceled({ canceledBy: { email: "Me@Example.com", avatarURL: null } }),
+    );
+    expect(entries()).toEqual(["Canceled by you"]);
+    expect(monogram(container)).toBeNull();
+    expect(gravatar.probes).toEqual([]);
+  });
+
+  it("adds 'via API' when the person used an API key", () => {
+    renderNotices(
+      canceled({
+        canceledBy: { email: "me@example.com", avatarURL: null },
+        canceledWithApiKey: true,
+      }),
+    );
+    expect(entries()).toEqual(["Canceled by you via API"]);
+    cleanup();
+    renderNotices(canceled({ canceledBy: bob, canceledWithApiKey: true }));
+    expect(entries()).toEqual(["Canceled by bob@example.com via API"]);
+  });
+
+  it("shows another member's upload and email", () => {
+    const { container } = renderNotices(
+      canceled({
+        canceledBy: { email: "bob@example.com", avatarURL: "/v1/avatars/b1" },
+      }),
+    );
+    expect(entries()).toEqual(["Canceled by bob@example.com"]);
+    const img = screen.getByRole("img", {
+      name: "User-uploaded Avatar for bob@example.com",
+    });
+    expect(img).toHaveAttribute("src", "https://api.bex.test/v1/avatars/b1");
+    expect(gravatar.probes).toEqual([]);
+    expect(monogram(container)).toBeNull();
+    const user = screen.getByTestId("deploy-canceled-by-user");
+    expect(within(user).getByText("bob@example.com")).toHaveAttribute(
+      "title",
+      "bob@example.com",
+    );
+  });
+
+  it("shows their Gravatar when the email has one", async () => {
+    gravatar.answer(true);
+    renderNotices(canceled({ canceledBy: bob }));
+    expect(
+      await screen.findByRole("img", { name: "Gravatar for bob@example.com" }),
+    ).toBeInTheDocument();
+    expect(gravatar.probes).toHaveLength(1);
+  });
+
+  it("shows their monogram when they have no Gravatar, at 20 px", async () => {
+    const { container } = renderNotices(canceled({ canceledBy: bob }));
+    await act(async () => {});
+    expect(gravatar.probes).toHaveLength(1);
+    expect(monogram(container)).toHaveTextContent("B");
+    expect(monogram(container)).toHaveClass("size-5");
+  });
+
+  it("has no entry for a cancel that names nobody, and keeps a supersede's", () => {
+    const { container } = renderNotices(canceled({ canceledWithApiKey: true }));
+    expect(container).toBeEmptyDOMElement();
+    cleanup();
+    renderNotices(
+      canceled({
+        cancelReason: "Superseded by dep-d4newer",
+        cancelReasonTemplate: {
+          code: "superseded_by",
+          params: { deploy: "dep-d4newer" },
+          parts: [],
+          remainder: "",
+        },
+      }),
+    );
+    expect(entries()).toEqual(["Superseded by dep-d4newer"]);
+  });
+
+  it("puts the person where Render does, after the sync the deploy came from", () => {
+    renderNotices(
+      canceled({ trigger: "blueprint", blueprintId: "exs-a", canceledBy: bob }),
+    );
+    expect(entries()).toEqual([
+      "Synced from exs-a",
+      "Canceled by bob@example.com",
+    ]);
+  });
+
+  it("words each form in every language, the person where the language puts them", async () => {
+    const want: Record<string, [string, string]> = {
+      de: [
+        "Von dir abgebrochen",
+        "Abgebrochen von bob@example.com über die API",
+      ],
+      es: ["Cancelado por ti", "Cancelado por bob@example.com mediante la API"],
+      ja: ["あなたがキャンセル", "bob@example.com が API 経由でキャンセル"],
+      ko: ["내가 취소함", "bob@example.com님이 API로 취소함"],
+      pt: ["Cancelado por você", "Cancelado por bob@example.com via API"],
+      ru: ["Отменён вами", "Отменён пользователем bob@example.com через API"],
+      zh: ["已由你取消", "已由 bob@example.com 通过 API 取消"],
+    };
+    try {
+      for (const [lang, [you, other]] of Object.entries(want)) {
+        await switchLanguage(lang);
+        renderNotices(
+          canceled({ canceledBy: { email: viewer.email, avatarURL: null } }),
+        );
+        renderNotices(canceled({ canceledBy: bob, canceledWithApiKey: true }));
+        expect(entries()).toEqual([you, other]);
+        cleanup();
+      }
     } finally {
       await i18n.changeLanguage("en");
     }

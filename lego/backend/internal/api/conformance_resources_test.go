@@ -792,13 +792,13 @@ func (s *conformMutableDeployStore) GetDeploy(_ context.Context, appID, deployID
 	return store.Deploy{}, core.ErrNotFound
 }
 
-func (s *conformMutableDeployStore) CloseDeploy(_ context.Context, deployID, status, _ string) (bool, error) {
+func (s *conformMutableDeployStore) CancelDeploy(_ context.Context, deployID string, _ store.DeployCanceler) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for appID := range s.byApp {
 		for i := range s.byApp[appID] {
 			if s.byApp[appID][i].ID == deployID {
-				s.byApp[appID][i].Status = status
+				s.byApp[appID][i].Status = store.DeployCanceled
 				fin := conformEpoch.Add(time.Minute)
 				s.byApp[appID][i].FinishedAt = &fin
 				return true, nil

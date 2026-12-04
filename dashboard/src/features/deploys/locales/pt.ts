@@ -1264,6 +1264,26 @@ const ptDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Notices (w1/m659, Render's DeployContainer): a deploy a Blueprint sync opened; {blueprint} is the Blueprint's id, a link",
   },
+  "deploys.noticeCanceledByYou": {
+    message: "Cancelado por você",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy the viewer canceled",
+  },
+  "deploys.noticeCanceledByYouViaApi": {
+    message: "Cancelado por você via API",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy the viewer canceled with an API key",
+  },
+  "deploys.noticeCanceledBy": {
+    message: "Cancelado por {user}",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy another person canceled; {user} is their avatar and email",
+  },
+  "deploys.noticeCanceledByViaApi": {
+    message: "Cancelado por {user} via API",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy another person canceled with an API key; {user} is their avatar and email",
+  },
   "deploys.noticeInProgress": {
     message: "{deploy} está em andamento",
     description:

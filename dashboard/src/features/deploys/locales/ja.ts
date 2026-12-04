@@ -1240,6 +1240,26 @@ const jaDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Notices (w1/m659, Render's DeployContainer): a deploy a Blueprint sync opened; {blueprint} is the Blueprint's id, a link",
   },
+  "deploys.noticeCanceledByYou": {
+    message: "あなたがキャンセル",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy the viewer canceled",
+  },
+  "deploys.noticeCanceledByYouViaApi": {
+    message: "あなたが API 経由でキャンセル",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy the viewer canceled with an API key",
+  },
+  "deploys.noticeCanceledBy": {
+    message: "{user} がキャンセル",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy another person canceled; {user} is their avatar and email",
+  },
+  "deploys.noticeCanceledByViaApi": {
+    message: "{user} が API 経由でキャンセル",
+    description:
+      "Deploy page Notices (w1/m762, Render's CancelReasonText): a deploy another person canceled with an API key; {user} is their avatar and email",
+  },
   "deploys.noticeInProgress": {
     message: "{deploy}が進行中です",
     description:
