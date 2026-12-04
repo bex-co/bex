@@ -168,7 +168,7 @@ describe("SandboxLogViewer", () => {
     );
     act(() => undefined);
     expect(streams).toHaveLength(1);
-    const params = new URL(streams[0]).searchParams;
+    const params = new URL(streams[0], "http://x").searchParams;
     expect([params.get("resource"), params.get("sandbox")]).toEqual([
       GROUP,
       SANDBOX,
