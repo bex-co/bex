@@ -1,6 +1,6 @@
 # w1 · m762 — A deploy a person canceled says who, as Render's "Canceled by you" does
 
-**Worker:** worker1 **Goal:** a canceled deploy's page says who canceled it, as Render's does: "Canceled by you" to the person who canceled it, "Canceled by \<avatar> \<email>" to everyone else who may read members, and "… via API" when an API key did it. bex-api records the canceler on the deploy row and serves it under Render's names, `canceledBy` and `canceledWithApiKey`, on GraphQL `Deploy` and on the `deploy_ended` event's reason. **Status:** todo (t001–t004 and t006–t008 done; t005's local walk done, its production walk found a defect now fixed, its re-walk and t009 open)
+**Worker:** worker1 **Goal:** a canceled deploy's page says who canceled it, as Render's does: "Canceled by you" to the person who canceled it, "Canceled by \<avatar> \<email>" to everyone else who may read members, and "… via API" when an API key did it. bex-api records the canceler on the deploy row and serves it under Render's names, `canceledBy` and `canceledWithApiKey`, on GraphQL `Deploy` and on the `deploy_ended` event's reason. **Status:** blocked (pin must carry `0d8a55fd19`; t001–t004 and t006–t008 done, t005's local walk and first production walk done, its re-walk of the fix and t009 open)
 
 ## Tasks (in order)
 
