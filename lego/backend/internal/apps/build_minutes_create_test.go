@@ -50,6 +50,15 @@ func stoppedSibling(name, tenant, mark string, deleting bool) *appv1alpha1.App {
 	return a
 }
 
+// stoppedCarrier is stoppedSibling as a build-source carrier: the sweeper
+// marks carriers too, and the interactive create inherits from them through
+// the tenant listing.
+func stoppedCarrier(name, tenant, mark string, deleting bool) *appv1alpha1.App {
+	a := stoppedSibling(name, tenant, mark, deleting)
+	a.Spec.Type = appv1alpha1.TypeBuildSource
+	return a
+}
+
 func createIn(t *testing.T, svc *Service, name string) {
 	t.Helper()
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
@@ -69,6 +78,11 @@ func TestCreateInheritsStoppedBuildMinutesMark(t *testing.T) {
 		{
 			name:     "stopped sibling marks the newborn",
 			siblings: []*appv1alpha1.App{stoppedSibling("old", "tea-a", month, false)},
+			wantMark: month,
+		},
+		{
+			name:     "a carrier-held stop marks the newborn",
+			siblings: []*appv1alpha1.App{stoppedCarrier("builder", "tea-a", month, false)},
 			wantMark: month,
 		},
 		{
@@ -145,6 +159,29 @@ func TestStackCreateInheritsStoppedBuildMinutesMark(t *testing.T) {
 	}
 }
 
+// A build-source carrier carries the stop like a service does: the sweeper
+// marks every App (services and carriers alike), and a carrier can be the only
+// marked sibling — a workspace with just a carrier that exhausted the month's
+// pipeline minutes. A Blueprint sync that creates a service then must stamp
+// the newborn too, or its first build runs in a stopped month while an
+// interactive create in the same workspace is refused.
+func TestStackCreateInheritsCarrierHeldStoppedBuildMinutesMark(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	month := appv1alpha1.BuildMinutesMonth(now)
+	carrier := webApp("tea-a", "builder", "nginx:1")
+	carrier.Spec.Type = appv1alpha1.TypeBuildSource
+	carrier.Annotations = map[string]string{appv1alpha1.AnnotationBuildMinutesExhausted: month}
+	svc, cl, ctx := tenantStackService(carrier)
+	svc.Clock = func() time.Time { return now }
+	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: webStack}); err != nil {
+		t.Fatalf("deploy: %v", err)
+	}
+	a := getTenantApp(t, cl, "tea-a", "web")
+	if got := a.Annotations[appv1alpha1.AnnotationBuildMinutesExhausted]; got != month {
+		t.Errorf("stack-created web mark = %q, want %q: the stop is carrier-held", got, month)
+	}
+}
+
 // TestCreateStopMarkMatchesSiblings pins the inheritance rule as a property:
 // over generated sibling sets the newborn is marked exactly when a
 // non-deleting same-workspace sibling carries the current month's mark.
@@ -172,7 +209,14 @@ func TestCreateStopMarkMatchesSiblings(t *testing.T) {
 				mark = stale
 			}
 			deleting := rng.Intn(5) == 0
-			siblings = append(siblings, stoppedSibling(fmt.Sprintf("sib-%d", j), tenant, mark, deleting))
+			sib := stoppedSibling(fmt.Sprintf("sib-%d", j), tenant, mark, deleting)
+			if rng.Intn(3) == 0 {
+				// Carriers carry the stop like services do: the sweeper
+				// marks every App, and the tenant listing the interactive
+				// create inherits through keeps them.
+				sib.Spec.Type = appv1alpha1.TypeBuildSource
+			}
+			siblings = append(siblings, sib)
 			if tenant == "tea-a" && !deleting && mark == month {
 				want = month
 			}

@@ -1150,6 +1150,12 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err != nil {
 		return res, err
 	}
+	// The stop-mark assessment's siblings beside services: the sweeper marks
+	// carriers too. From the snapshot's shared listing, so no extra read.
+	carriers, err := snap.carriers(ctx)
+	if err != nil {
+		return res, err
+	}
 	// Sibling slugs for fromService host/hostport refs (ADR041 D3): a target
 	// that already exists resolves before its referrer is written — no spec
 	// churn — and the apply creates a new target before its referrer
@@ -1168,7 +1174,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.requireBlueprintExecution(ctx, req); err != nil {
 		return res, err
 	}
-	deferred, err := s.applyStackServices(ctx, st, appsByName, assignments, dbRefs, kvCRNames, serviceApps, lookupTarget, moving, &groupLinks, &res)
+	deferred, err := s.applyStackServices(ctx, st, appsByName, carriers, assignments, dbRefs, kvCRNames, serviceApps, lookupTarget, moving, &groupLinks, &res)
 	if err != nil {
 		return res, err
 	}
@@ -1474,7 +1480,7 @@ type deferredService struct {
 // with every already-resolvable reference on its env and its applied view
 // appended onto res; the services whose host refs were forward references are
 // returned for the post-create patch pass.
-func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsByName map[string]*appv1alpha1.App, assignments map[string]core.EnvironmentAssignment, dbRefs map[string]databaseRef, kvCRNames map[string]string, serviceApps map[string]*appv1alpha1.App, lookupTarget func(string) *appv1alpha1.App, moving map[string]bool, groupLinks *[]deferredGroupLink, res *StackResult) ([]deferredService, error) {
+func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsByName map[string]*appv1alpha1.App, carriers []*appv1alpha1.App, assignments map[string]core.EnvironmentAssignment, dbRefs map[string]databaseRef, kvCRNames map[string]string, serviceApps map[string]*appv1alpha1.App, lookupTarget func(string) *appv1alpha1.App, moving map[string]bool, groupLinks *[]deferredGroupLink, res *StackResult) ([]deferredService, error) {
 	var deferred []deferredService
 	type appliedTarget struct {
 		ctx context.Context
@@ -1525,7 +1531,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		svc.req.initialSeedEnv = firstEnv[svc.req.Name]
 		svc.req.waitForServices = waitForServiceCRNames(acyclicDeps[svc.req.Name], lookupTarget)
 		seededAtCreate := created && s.CreateSecrets != nil
-		v, app, err := s.applyStackService(ctx, svc.req, svc.fields, appsByName)
+		v, app, err := s.applyStackService(ctx, svc.req, svc.fields, appsByName, carriers)
 		if err != nil {
 			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 			return nil, err
@@ -1800,7 +1806,7 @@ func (s *Service) patchDeferredStackServices(ctx context.Context, deferred []def
 		// The first pass wrote this service, so it is re-applied to that App.
 		// The first pass recorded its setting changes, if any.
 		d.req.referencePass = true
-		if _, _, err := s.applyStackService(ctx, d.req, d.fields, map[string]*appv1alpha1.App{d.req.Name: d.app}); err != nil {
+		if _, _, err := s.applyStackService(ctx, d.req, d.fields, map[string]*appv1alpha1.App{d.req.Name: d.app}, nil); err != nil {
 			tracker.fail(ctx, BlueprintResourceService, d.req.Name, err)
 			return err
 		}
@@ -4425,9 +4431,12 @@ func manifestType(t, runtime string) (string, error) {
 // appsByName is the workspace's Apps keyed by manifest name
 // (workspaceSnapshot.services), the resolution the plan used, so the service
 // it updates is the one the plan named: never another workspace's, nor one
-// only displayed under the name (w5/m133). It returns the App it wrote, which
-// the stack's next by-name verbs address through stackServiceTarget.
-func (s *Service) applyStackService(ctx context.Context, req CreateRequest, fields map[string]BlueprintField, appsByName map[string]*appv1alpha1.App) (AppView, *appv1alpha1.App, error) {
+// only displayed under the name (w5/m133). carriers is the workspace's
+// build-source carriers (workspaceSnapshot.carriers): the stop-mark
+// assessment's siblings beside services, since the sweeper marks carriers
+// too. It returns the App it wrote, which the stack's next by-name verbs
+// address through stackServiceTarget.
+func (s *Service) applyStackService(ctx context.Context, req CreateRequest, fields map[string]BlueprintField, appsByName map[string]*appv1alpha1.App, carriers []*appv1alpha1.App) (AppView, *appv1alpha1.App, error) {
 	if err := s.claimBlueprintResourceName(ctx, store.BlueprintClaimService, req.Name); err != nil {
 		return AppView{}, nil, err
 	}
@@ -4450,13 +4459,15 @@ func (s *Service) applyStackService(ctx context.Context, req CreateRequest, fiel
 	if existing == nil {
 		// A service born into a stopped month carries the stop from birth,
 		// assessed here from the apply's shared listing so the write adds no
-		// read per created service (a carrier-only stop still converges on
-		// the next sweep, as before).
+		// read per created service. The siblings are services and carriers
+		// alike: the sweeper marks carriers too, and a carrier can be the
+		// only marked App.
 		if req.buildMinutesStop == nil {
-			siblings := make([]*appv1alpha1.App, 0, len(appsByName))
+			siblings := make([]*appv1alpha1.App, 0, len(appsByName)+len(carriers))
 			for _, sib := range appsByName {
 				siblings = append(siblings, sib)
 			}
+			siblings = append(siblings, carriers...)
 			stop := inheritedBuildMinutesStop(siblings, appv1alpha1.BuildMinutesMonth(s.Now()))
 			req.buildMinutesStop = &stop
 		}

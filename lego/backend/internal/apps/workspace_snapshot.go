@@ -245,6 +245,27 @@ func (snap *workspaceSnapshot) services(ctx context.Context) (map[string]*appv1a
 	return byName, nil
 }
 
+// carriers lists the workspace's build-source carriers: the stop-mark
+// assessment's siblings beside services. The sweeper marks carriers too, and
+// a carrier can be the only marked App — a workspace with just a carrier
+// that exhausted its pipeline minutes — so a services-only listing would miss
+// a stop the interactive create inherits. Pointers into the snapshot's one
+// listing, read-only like services' readers hold.
+func (snap *workspaceSnapshot) carriers(ctx context.Context) ([]*appv1alpha1.App, error) {
+	apps, err := snap.allApps(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []*appv1alpha1.App
+	for i := range apps.Items {
+		app := &apps.Items[i]
+		if core.IsBuildSource(app) && app.Labels[core.LabelTenant] == snap.tenantID {
+			out = append(out, app)
+		}
+	}
+	return out, nil
+}
+
 func (snap *workspaceSnapshot) databases(ctx context.Context) (*appv1alpha1.DatabaseList, error) {
 	if snap.databaseList == nil {
 		list, err := snap.s.listWorkspaceDatabases(ctx, snap.tenantID)
