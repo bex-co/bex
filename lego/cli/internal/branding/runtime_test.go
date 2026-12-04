@@ -352,6 +352,44 @@ func TestWizardOutputRewritesTheInteractiveScreenOnly(t *testing.T) {
 	}
 }
 
+// w8/419 (D2=A): `keyvalues create` opens its text, --confirm and wizard
+// output with "Created Render Key Value". Only that opening heading changes;
+// API data, even data that repeats the heading, stays byte-exact.
+func TestHeadingOutputRebrandsOnlyTheOpeningHeading(t *testing.T) {
+	root := &cobra.Command{Use: "bex"}
+	kv := &cobra.Command{Use: "keyvalues", Aliases: []string{"kv", "keyvalue"}}
+	create := &cobra.Command{Use: "create", RunE: func(c *cobra.Command, args []string) error {
+		_, err := io.WriteString(c.OutOrStdout(), args[0])
+		return err
+	}}
+	kv.AddCommand(create)
+	root.AddCommand(kv, &cobra.Command{Use: "services"})
+	brandRuntimeOutput(root)
+
+	const detail = "Name: Created Render Key Value\nID: red-1\nWorkspace: render-x (tea-1)\n`render services`\n"
+	for _, tc := range []struct {
+		format  command.Output
+		in, out string
+	}{
+		{command.TEXT, "Created Render Key Value\n\n" + detail + "\n", "Created Bex Key Value\n\n" + detail + "\n"},
+		{command.Interactive, "Created Render Key Value\n\n" + detail + "\n", "Created Bex Key Value\n\n" + detail + "\n"},
+		// Upstream's heading only ever opens a write; anywhere else it is data.
+		{command.TEXT, detail, detail},
+		{command.Interactive, "\x1b[2K✓ Name  Created Render Key Value\n", "\x1b[2K✓ Name  Created Render Key Value\n"},
+		{command.TEXT, "Created Render Key Values\n", "Created Render Key Values\n"},
+		{command.JSON, `{"data":{"name":"Created Render Key Value\n"}}`, `{"data":{"name":"Created Render Key Value\n"}}`},
+		{command.YAML, "data:\n    name: |\n        Created Render Key Value\n", "data:\n    name: |\n        Created Render Key Value\n"},
+	} {
+		format := tc.format
+		create.SetContext(command.SetFormatInContext(context.Background(), &format))
+		var out bytes.Buffer
+		create.SetOut(&out)
+		if err := create.RunE(create, []string{tc.in}); err != nil || out.String() != tc.out {
+			t.Errorf("%s: Write(%q) = %q, %v; want %q", tc.format, tc.in, out.String(), err, tc.out)
+		}
+	}
+}
+
 type fakeTerminal struct {
 	bytes.Buffer
 	fd uintptr

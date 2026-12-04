@@ -46,7 +46,8 @@ import (
 // actually has, at a line start or after a backtick, quote or "| ". URLs
 // (render.com), file names (render.yaml) and RENDER_* variables never match.
 // "Render" as the product name changes only in the exact upstream phrases of
-// runtimeProse (w2/073, extending D4=A). A RENDER_* variable is renamed only
+// runtimeProse (w2/073, extending D4=A) and the opening headings of
+// runtimeHeadings (w8/419). A RENDER_* variable is renamed only
 // in the phrases of NameBexInputs, and only when the launcher filled it from
 // the Bex variable the user set (w32/009).
 const runtimeWrapped = "bex.co/runtime-output"
@@ -144,6 +145,16 @@ var runtimeStdout = map[string]stdoutMode{
 	"logout":                plainOutput,
 	// The interactive wizard's success screen ends "Run `render pg get <name>`".
 	"postgres create": wizardOutput,
+	// Every non-JSON/YAML create opens "Created Render Key Value" (w8/419).
+	"keyvalues create": headingOutput,
+}
+
+// runtimeHeadings is upstream success copy that names Render as the product in
+// the heading a command prints above its API data (D2=A, w8/419). Upstream
+// writes the heading and the data in one write, so a heading changes only
+// where it opens a write, and the data below it stays byte-exact.
+var runtimeHeadings = map[string]string{
+	"Created Render Key Value\n": "Created Bex Key Value\n", // cmd/kvcreate.go:142
 }
 
 type stdoutMode int
@@ -160,6 +171,10 @@ const (
 	// (workspace, project and environment names), which only a real
 	// `render <command>` reference or a runtimeProse phrase would change.
 	wizardOutput
+	// headingOutput rewrites only a runtimeHeadings heading that opens a
+	// write, in every format: a JSON or YAML document never opens with one,
+	// and the wizard frames drawn before it never do either.
+	headingOutput
 )
 
 func brandRuntimeOutput(root *cobra.Command) {
@@ -251,6 +266,9 @@ func keepTerminal(w *runtimeOutput, out io.Writer) io.Writer {
 // Write rewrites one upstream write. PrintData emits a whole JSON, YAML or
 // text document in a single write, and Println a whole line.
 func (w *runtimeOutput) Write(p []byte) (int, error) {
+	if w.mode == headingOutput {
+		return writeBranded(w.Writer, p, rewriteHeading(p))
+	}
 	known := knownCommands(w.root)
 	rewrite := func(s string) string {
 		s = runtimeProse.Replace(RewriteCommandRefs(s, known))
@@ -281,6 +299,16 @@ func (w *runtimeOutput) Write(p []byte) (int, error) {
 		}
 	}
 	return writeBranded(w.Writer, p, branded)
+}
+
+// rewriteHeading swaps the runtimeHeadings heading that p opens with, if any.
+func rewriteHeading(p []byte) []byte {
+	for upstream, bex := range runtimeHeadings {
+		if rest, ok := bytes.CutPrefix(p, []byte(upstream)); ok {
+			return append([]byte(bex), rest...)
+		}
+	}
+	return p
 }
 
 func outputFormat(c *cobra.Command) command.Output {

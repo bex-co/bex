@@ -185,6 +185,51 @@ func TestBlueprintApproveNextStepNamesBex(t *testing.T) {
 	}
 }
 
+// w8/419 (D2=A): `keyvalues create` (and its `kv` alias) opens with "Created
+// Bex Key Value", from --output text, from --confirm in a terminal (forced
+// here with -o interactive) and from the wizard, which prints the same
+// heading. JSON and YAML stay byte-exact, as does a name that repeats the
+// heading.
+func TestKeyValueCreateHeadingNamesBex(t *testing.T) {
+	const name = "Created Render Key Value render-x"
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/key-value" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "red-runtime1", "name": name, "plan": "free", "region": "oregon", "status": "creating",
+			"owner":   map[string]any{"id": "tea-bex", "name": "render-x", "type": "team"},
+			"options": map[string]any{"maxmemoryPolicy": "allkeys_lru"}, "ipAllowList": []any{},
+			"version": "8", "createdAt": "2026-12-04T00:00:00Z", "updatedAt": "2026-12-04T00:00:00Z",
+		})
+	}))
+	t.Cleanup(api.Close)
+	for _, resource := range []string{"keyvalues", "kv"} {
+		create := []string{resource, "create", "--name", name, "--plan", "free", "--confirm"}
+		for _, output := range []string{"text", "interactive"} {
+			stdout, stderr := runAgainst(t, api.URL, append(create, "-o", output)...)
+			want := "Created Bex Key Value\n\nName: " + name + "\nID: red-runtime1\nWorkspace: render-x (tea-bex)\n"
+			if !strings.HasPrefix(stdout, want) || strings.Count(stdout, "Created Render Key Value") != 1 {
+				t.Errorf("bex %s create -o %s: stdout = %q, want it to open %q\nstderr: %s", resource, output, stdout, want, stderr)
+			}
+		}
+
+		stdout, stderr := runAgainst(t, api.URL, append(create, "-o", "json")...)
+		var doc struct{ Data struct{ Name string } }
+		if err := json.Unmarshal([]byte(stdout), &doc); err != nil || doc.Data.Name != name || strings.Contains(stdout, "Bex") {
+			t.Errorf("bex %s create -o json: %v, stdout = %s\nstderr: %s", resource, err, stdout, stderr)
+		}
+		stdout, stderr = runAgainst(t, api.URL, append(create, "-o", "yaml")...)
+		var ydoc struct{ Data struct{ Name string } }
+		if err := yaml.Unmarshal([]byte(stdout), &ydoc); err != nil || ydoc.Data.Name != name || strings.Contains(stdout, "Bex") {
+			t.Errorf("bex %s create -o yaml: %v, stdout = %s\nstderr: %s", resource, err, stdout, stderr)
+		}
+	}
+}
+
 // logoutCommand is `bex logout` against api in a fresh home, which holds a
 // stored login when stored is set, with env added to a RENDER_*-free
 // environment.
