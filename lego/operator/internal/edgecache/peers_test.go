@@ -73,13 +73,19 @@ type replica struct {
 }
 
 func newTier(t *testing.T, app http.Handler) (a, b *replica) {
+	return newTierWithConfig(t, app, func() Config {
+		return Config{Profile: ProfileAll, MaxBytes: 1 << 20, MaxObjectBytes: 1 << 16}
+	})
+}
+
+func newTierWithConfig(t *testing.T, app http.Handler, makeCfg func() Config) (a, b *replica) {
 	t.Helper()
 	upstream := httptest.NewServer(app)
 	t.Cleanup(upstream.Close)
 	u, _ := url.Parse(upstream.URL)
 	tier := []*replica{{}, {}}
 	for _, rep := range tier {
-		rep.h = mustNew(t, u, Config{Profile: ProfileAll, MaxBytes: 1 << 20, MaxObjectBytes: 1 << 16})
+		rep.h = mustNew(t, u, makeCfg())
 		rep.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rep.served.Add(1)
 			if r.Header.Get(HopHeader) != "" {
@@ -388,4 +394,100 @@ func TestRunPeersFollowsTheTiersAddresses(t *testing.T) {
 	if !slices.Equal(logged, want) {
 		t.Fatalf("logged\n  %q\nwant\n  %q", logged, want)
 	}
+}
+
+func assertPeerAnswer(t *testing.T, rep *replica, path, wantStatus, wantBody string) *http.Response {
+	t.Helper()
+	resp, body := rep.do(t, path, nil)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get(StatusHeader) != wantStatus || body != wantBody {
+		t.Fatalf("peer answer = %d %s %q, want 200 %s %q", resp.StatusCode, resp.Header.Get(StatusHeader), body, wantStatus, wantBody)
+	}
+	return resp
+}
+
+func TestPeerTierRevalidationSWRAndSIE(t *testing.T) {
+	clk := newSyncedClock(time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC))
+	var (
+		mode    atomic.Int32 // 0=normal, 1=304, 2=503, 3=swr-v2
+		inSWR   = make(chan struct{})
+		release = make(chan struct{})
+	)
+	const policyHeader = "max-age=60, stale-while-revalidate=30, stale-if-error=300"
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case 1:
+			if r.Header.Get("If-None-Match") == `"v1"` {
+				w.Header().Set("Cache-Control", policyHeader)
+				w.Header().Set("X-Rev", "reval")
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		case 2:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		case 3:
+			close(inSWR)
+			<-release
+			w.Header().Set("Cache-Control", policyHeader)
+			w.Header().Set("ETag", `"v2"`)
+			_, _ = w.Write([]byte("peer-v2"))
+			return
+		}
+		w.Header().Set("Cache-Control", policyHeader)
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("X-Rev", "1")
+		_, _ = w.Write([]byte("peer-v1"))
+	})
+	a, b := newTierWithConfig(t, app, func() Config {
+		return Config{Profile: ProfileAll, MaxBytes: 1 << 20, MaxObjectBytes: 1 << 16, Dir: t.TempDir(), Now: clk.Now}
+	})
+	// Pick a path owned by b so requests to a forward to b and requests to b hit owner directly.
+	path := ownedBy(t, b, a, ".css")
+
+	// Seed via forwarding replica a.
+	assertPeerAnswer(t, a, path, statusMiss, "peer-v1")
+	if ownerStored(b.h, 1) != 1 {
+		t.Fatal("owner did not store seeded entry")
+	}
+
+	// 1. Conditional origin 304 revalidation (past SWR window, within validator grace) via forwarding replica a.
+	clk.Advance(95 * time.Second)
+	mode.Store(1)
+	if resp := assertPeerAnswer(t, a, path, statusRevalidated, "peer-v1"); resp.Header.Get("X-Rev") != "reval" {
+		t.Fatalf("forwarded REVALIDATED X-Rev=%q, want reval", resp.Header.Get("X-Rev"))
+	}
+	for _, rep := range []*replica{b, a} {
+		if resp := assertPeerAnswer(t, rep, path, statusHit, "peer-v1"); resp.Header.Get("X-Rev") != "reval" {
+			t.Fatalf("post-revalidation HIT X-Rev=%q, want reval", resp.Header.Get("X-Rev"))
+		}
+	}
+
+	// 2. stale-if-error via forwarder a and owner b when origin returns 503 past SWR window.
+	clk.Advance(95 * time.Second)
+	mode.Store(2)
+	for _, rep := range []*replica{a, b} {
+		assertPeerAnswer(t, rep, path, statusStale, "peer-v1")
+	}
+
+	// 3. Revalidate fresh via b, then expire into SWR window and trigger coalesced background refresh via a.
+	mode.Store(1)
+	assertPeerAnswer(t, b, path, statusRevalidated, "peer-v1")
+	clk.Advance(70 * time.Second) // inside 30s SWR window
+	mode.Store(3)
+	assertPeerAnswer(t, a, path, statusUpdating, "peer-v1")
+	<-inSWR
+	assertPeerAnswer(t, b, path, statusUpdating, "peer-v1")
+	close(release)
+	b.h.waitBackground()
+
+	// Both replicas now serve refreshed peer-v2 as HIT.
+	for _, rep := range []*replica{a, b} {
+		assertPeerAnswer(t, rep, path, statusHit, "peer-v2")
+	}
+
+	// 4. Purge across both replicas empties the tier.
+	a.h.Purge()
+	b.h.Purge()
+	mode.Store(0)
+	assertPeerAnswer(t, a, path, statusMiss, "peer-v1")
 }

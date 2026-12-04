@@ -29,17 +29,22 @@ import (
 // (2^31 - 1 seconds, matching upstreamAge's 31-bit clamp).
 const maxFreshnessTTL = time.Duration(math.MaxInt32) * time.Second
 
-// cacheDirectives holds the parsed RFC 9111 §5.2 response directives from a
-// Cache-Control or CDN-Cache-Control header field.
+// cacheDirectives holds the parsed RFC 9111 §5.2 / RFC 5861 response
+// directives from a Cache-Control or CDN-Cache-Control header field.
 type cacheDirectives struct {
-	noStore bool
-	private bool
-	noCache bool
-	public  bool
-	hasSMax bool
-	sMaxAge time.Duration
-	hasMax  bool
-	maxAge  time.Duration
+	noStore              bool
+	private              bool
+	noCache              bool
+	public               bool
+	mustRevalidate       bool
+	hasSMax              bool
+	sMaxAge              time.Duration
+	hasMax               bool
+	maxAge               time.Duration
+	hasSWR               bool
+	staleWhileRevalidate time.Duration
+	hasSIE               bool
+	staleIfError         time.Duration
 }
 
 func (d cacheDirectives) disablesCache() bool {
@@ -140,10 +145,16 @@ func applyDirective(d *cacheDirectives, name, val string, hasVal, valValid bool)
 		d.noCache = true
 	case "public":
 		d.public = true
+	case "must-revalidate", "proxy-revalidate":
+		d.mustRevalidate = true
 	case "max-age":
 		recordDelta(&d.maxAge, &d.hasMax, hasVal, valValid, val)
 	case "s-maxage":
 		recordDelta(&d.sMaxAge, &d.hasSMax, hasVal, valValid, val)
+	case "stale-while-revalidate":
+		recordDelta(&d.staleWhileRevalidate, &d.hasSWR, hasVal, valValid, val)
+	case "stale-if-error":
+		recordDelta(&d.staleIfError, &d.hasSIE, hasVal, valValid, val)
 	}
 }
 

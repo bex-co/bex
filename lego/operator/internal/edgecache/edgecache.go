@@ -35,14 +35,23 @@ limitations under the License.
 //   - HEAD (w3/075): a HEAD is answered from a stored GET; a miss is filled
 //     with a GET whose header fields alone the client gets, as Cloudflare
 //     fills one.
-//   - TTL: CDN-Cache-Control beats Cache-Control when it carries caching
-//     directives, s-maxage beats max-age, and Expires (relative to Date or
-//     now) applies when neither is set; no-store, private and no-cache
-//     disable caching, and without a directive the status's default applies
-//     (200/206/301: 120 minutes, 302/303: 20 minutes, 404/410: 3 minutes).
-//   - CF-Cache-Status: HIT, MISS, EXPIRED, BYPASS (response opted out or
-//     non-default status with no caching directive) or DYNAMIC (request not
-//     eligible, event stream, or body over the object cap).
+//   - TTL & revalidation (w2/m766, w2/m767): CDN-Cache-Control beats
+//     Cache-Control when it carries caching directives, s-maxage beats max-age,
+//     and Expires (relative to Date or now) applies when neither is set;
+//     no-store, private and no-cache disable caching, and without a directive
+//     the status's default applies (200/206/301: 120 minutes, 302/303: 20
+//     minutes, 404/410: 3 minutes). Expired entries carrying ETag or
+//     Last-Modified revalidate conditionally against the origin (upstream 304
+//     refreshes metadata in place as REVALIDATED). stale-while-revalidate
+//     serves stale immediately (UPDATING/STALE) while coalescing one
+//     asynchronous background refresh (blocked by must-revalidate/
+//     proxy-revalidate); stale-if-error serves stale (STALE) on upstream
+//     500/502/503/504 or transport errors even when must-revalidate is set
+//     (RFC 5861 §4).
+//   - CF-Cache-Status: HIT, MISS, EXPIRED, REVALIDATED, UPDATING, STALE,
+//     BYPASS (response opted out or non-default status with no caching
+//     directive) or DYNAMIC (request not eligible, event stream, or body over
+//     the object cap).
 //   - Concurrent misses for one key collapse into a single upstream request.
 //   - Conditional requests (w3/m488): a client whose If-None-Match or
 //     If-Modified-Since matches the page gets 304 Not Modified, from a stored
@@ -70,6 +79,7 @@ import (
 	"bytes"
 	"container/list"
 	"context"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -96,13 +106,30 @@ const (
 // StatusHeader is the response header Render reports cache status in, and
 // these its values.
 const (
-	StatusHeader  = "CF-Cache-Status"
-	statusHit     = "HIT"
-	statusMiss    = "MISS"
-	statusExpired = "EXPIRED"
-	statusBypass  = "BYPASS"
-	statusDynamic = "DYNAMIC"
+	StatusHeader      = "CF-Cache-Status"
+	statusHit         = "HIT"
+	statusMiss        = "MISS"
+	statusExpired     = "EXPIRED"
+	statusRevalidated = "REVALIDATED"
+	statusUpdating    = "UPDATING"
+	statusStale       = "STALE"
+	statusBypass      = "BYPASS"
+	statusDynamic     = "DYNAMIC"
 )
+
+const (
+	// validatorGraceWindow bounds how long an expired entry carrying an ETag or
+	// Last-Modified validator stays retainable for conditional origin
+	// revalidation (still subject to LRU eviction and immediate Purge removal).
+	validatorGraceWindow = 24 * time.Hour
+	// bgRefreshTimeout bounds an asynchronous stale-while-revalidate refresh so
+	// a hanging origin cannot pin a fill slot or goroutine indefinitely.
+	bgRefreshTimeout = 30 * time.Second
+)
+
+// errServeStaleIfError signals ReverseProxy to discard an upstream 5xx response
+// body and invoke ErrorHandler so stale-if-error can serve the retained entry.
+var errServeStaleIfError = errors.New("edgecache: serve stale-if-error")
 
 // staticExtensions is Render's "common static files" list.
 var staticExtensions = map[string]bool{}
@@ -167,14 +194,29 @@ type Handler struct {
 	// are charged against MaxIndexBytes (disk mode only): see charge.
 	size, index int64
 	flights     map[string]*flight
-	// unlinked holds the body files of entries that left while mu was held;
-	// unlock removes them.
+	// fileRefs counts active owners of each stored disk body file (cached
+	// entries and in-flight revalidations) under mu; a file is queued for
+	// unlink only when its count reaches zero.
+	fileRefs map[string]int
+	// unlinked holds the body files whose refcount reached zero while mu was
+	// held; unlock removes them.
 	unlinked []string
 	// generation counts purges: a fill started under an older one is not
 	// stored, so a purge empties the cache of responses fetched before it. It
 	// changes only under mu, and a fill in flight reads it without the lock to
 	// drop its temporary file at once.
 	generation atomic.Uint64
+	// bgWG tracks in-flight asynchronous stale-while-revalidate goroutines.
+	bgWG sync.WaitGroup
+}
+
+// responsePolicy is the parsed freshness and revalidation policy for a
+// cacheable response.
+type responsePolicy struct {
+	ttl                  time.Duration
+	staleWhileRevalidate time.Duration
+	staleIfError         time.Duration
+	mustRevalidate       bool
 }
 
 type entry struct {
@@ -189,20 +231,89 @@ type entry struct {
 	// born is when the upstream generated the response: the time it was
 	// stored less the Age the upstream gave it (RFC 9111 §4.2.3).
 	born, expires time.Time
+	// Revalidation policy parsed from CDN-Cache-Control / Cache-Control.
+	staleWhileRevalidate time.Duration
+	staleIfError         time.Duration
+	mustRevalidate       bool
+	// retainUntil is the latest instant an expired entry remains addressable
+	// for stale-while-revalidate, stale-if-error, or conditional origin
+	// revalidation (still subject to LRU eviction and immediate Purge removal).
+	retainUntil time.Time
+}
+
+func (e *entry) isFresh(now time.Time) bool {
+	return now.Before(e.expires)
+}
+
+func (e *entry) canServeSWR(now time.Time) bool {
+	return !e.mustRevalidate && e.staleWhileRevalidate > 0 && now.Before(e.expires.Add(e.staleWhileRevalidate))
+}
+
+func (e *entry) canServeSIE(now time.Time) bool {
+	return e.staleIfError > 0 && now.Before(e.expires.Add(e.staleIfError))
+}
+
+func (e *entry) isRetainable(now time.Time) bool {
+	return now.Before(e.retainUntil)
+}
+
+func hasOriginValidators(header http.Header) bool {
+	return strings.TrimSpace(header.Get("ETag")) != "" || strings.TrimSpace(header.Get("Last-Modified")) != ""
+}
+
+func newEntry(key string, status int, header http.Header, body []byte, file string, size int64, now time.Time, pol responsePolicy) *entry {
+	expires := now.Add(pol.ttl)
+	return &entry{
+		key:                  key,
+		status:               status,
+		header:               header,
+		body:                 body,
+		file:                 file,
+		size:                 size,
+		born:                 now.Add(-upstreamAge(header)),
+		expires:              expires,
+		staleWhileRevalidate: pol.staleWhileRevalidate,
+		staleIfError:         pol.staleIfError,
+		mustRevalidate:       pol.mustRevalidate,
+		retainUntil:          computeRetainUntil(expires, header, pol),
+	}
+}
+
+func computeRetainUntil(expires time.Time, header http.Header, p responsePolicy) time.Time {
+	until := expires
+	if !p.mustRevalidate && p.staleWhileRevalidate > 0 {
+		if t := expires.Add(p.staleWhileRevalidate); t.After(until) {
+			until = t
+		}
+	}
+	if p.staleIfError > 0 {
+		if t := expires.Add(p.staleIfError); t.After(until) {
+			until = t
+		}
+	}
+	if hasOriginValidators(header) {
+		if t := expires.Add(validatorGraceWindow); t.After(until) {
+			until = t
+		}
+	}
+	return until
 }
 
 // flight is one upstream fetch other requests for the key wait on. done
-// closes as soon as the leader knows whether it will store the response;
-// stored then holds the entry, or nil when the response is not kept.
+// closes as soon as the leader knows whether it will store or reuse a response;
+// stored then holds the entry (with status naming the CF-Cache-Status for
+// waiters, typically HIT or STALE), or nil when no cached entry answers them.
 type flight struct {
 	done   chan struct{}
 	once   sync.Once
 	stored *entry
+	status string
 }
 
-func (f *flight) settle(e *entry) {
+func (f *flight) settle(e *entry, status string) {
 	f.once.Do(func() {
 		f.stored = e
+		f.status = status
 		close(f.done)
 	})
 }
@@ -214,14 +325,24 @@ type fill struct {
 	key, fetched string
 	flight       *flight
 	// client is the leader's own request header, validators and all; the
-	// upstream sees none, so the body it sends suits every client.
-	client http.Header
+	// upstream sees none (except the stored entry's validators on conditional
+	// revalidation), so the body it sends suits every client.
+	client    http.Header
+	method    string
+	clientCtx context.Context
 	// head marks a HEAD leader, which is sent the GET's header fields alone.
-	head   bool
-	keep   bool
-	ttl    time.Duration
-	status int
-	header http.Header
+	head       bool
+	background bool
+	// stale is the retained expired entry being revalidated or held for
+	// stale-if-error fallback; its disk body file is refcounted in h.fileRefs
+	// for the lifetime of this fill.
+	stale           *entry
+	revalidating    bool
+	handledInDecide bool
+	keep            bool
+	policy          responsePolicy
+	status          int
+	header          http.Header
 	// The copy kept for storing, at most maxBody bytes: in body, or in disk
 	// mode in a temporary file under dir, created at the first byte. A longer
 	// body, a purge or a disk failure discards it, and nothing is stored.
@@ -279,7 +400,7 @@ func (st *fill) discard() {
 	}
 	st.body = bytes.Buffer{}
 	st.discarded = true
-	st.flight.settle(nil)
+	st.flight.settle(nil, "")
 }
 
 // entry is the kept response as an entry to store, its temporary file closed
@@ -288,21 +409,21 @@ func (st *fill) entry(now time.Time) *entry {
 	if !st.keep || st.discarded {
 		return nil
 	}
-	e := &entry{
-		key: st.key, status: st.status, header: st.header, size: st.written,
-		born: now.Add(-upstreamAge(st.header)), expires: now.Add(st.ttl),
-	}
+	var (
+		body []byte
+		file string
+	)
 	if st.file != nil {
 		if err := st.file.Close(); err != nil {
 			st.discard()
 			return nil
 		}
-		e.file = st.file.Name()
+		file = st.file.Name()
 		st.file = nil
 	} else if st.dir == "" {
-		e.body = st.body.Bytes()
+		body = st.body.Bytes()
 	}
-	return e
+	return newEntry(st.key, st.status, st.header, body, file, st.written, now, st.policy)
 }
 
 // New returns a Handler proxying to upstream (e.g. http://127.0.0.1:10000).
@@ -324,7 +445,8 @@ func New(upstream *url.URL, cfg Config) (*Handler, error) {
 	}
 	h := &Handler{
 		cfg: cfg, fills: make(chan struct{}, cfg.MaxFills),
-		entries: map[string]*list.Element{}, lru: list.New(), flights: map[string]*flight{},
+		entries: map[string]*list.Element{}, lru: list.New(),
+		flights: map[string]*flight{}, fileRefs: map[string]int{},
 	}
 	h.profile.Store(&cfg.Profile)
 	h.proxy = &httputil.ReverseProxy{
@@ -344,6 +466,7 @@ func New(upstream *url.URL, cfg Config) (*Handler, error) {
 		// Flush as bytes arrive, so streamed and long-poll responses flow.
 		FlushInterval:  -1,
 		ModifyResponse: h.decide,
+		ErrorHandler:   h.handleProxyError,
 	}
 	h.forwarder = newForwarder(h)
 	return h, nil
@@ -438,19 +561,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, key)
 }
 
-// serve answers an eligible request from this replica's own cache, filling it
-// on a miss.
+// serve answers an eligible request from this replica's own cache, filling or
+// revalidating it on a miss or expiry.
 func (h *Handler) serve(w http.ResponseWriter, r *http.Request, key string) {
-	e, body, expired := h.lookup(key)
-	if e == nil {
-		e, body = h.unencodedVariant(r)
+	state, e, body, cacheStatus, bg := h.lookupForServe(key)
+	if bg != nil {
+		h.startBackgroundRefresh(r, key, bg)
 	}
-	if e != nil {
-		h.writeEntry(w, r, e, body)
+	if state == lookupFresh || (state == lookupStale && e != nil) {
+		h.writeEntryWithStatus(w, r.Method, r.Header, e, body, cacheStatus)
 		return
 	}
+	if state == lookupMiss {
+		if alt, altBody := h.unencodedVariant(r); alt != nil {
+			h.writeEntryWithStatus(w, r.Method, r.Header, alt, altBody, statusHit)
+			return
+		}
+	}
 	fetched := statusMiss
-	if expired {
+	if state == lookupExpired || state == lookupStale {
 		fetched = statusExpired
 	}
 	h.fetch(w, r, key, fetched)
@@ -473,24 +602,32 @@ func (h *Handler) SetProfile(profile string) bool {
 	return true
 }
 
-// Purge empties the cache: every stored entry leaves, its body file with it,
-// and a fill already in flight is served to its own client but not stored.
+// Purge empties the cache: every stored entry leaves, its body file with it
+// (once no in-flight revalidation holds a reference), and any fill or
+// background refresh already in flight is discarded rather than stored.
 func (h *Handler) Purge() {
 	h.mu.Lock()
 	defer h.unlock()
 	for el := h.lru.Front(); el != nil; el = el.Next() {
-		h.unlinkLocked(el.Value.(*entry))
+		h.releaseFileLocked(el.Value.(*entry).file)
 	}
 	clear(h.entries)
+	clear(h.flights)
 	h.lru.Init()
 	h.size, h.index = 0, 0
 	h.generation.Add(1)
 }
 
-// unlock releases h.mu, then removes the body files of the entries that left
+// waitBackground waits for any in-flight asynchronous stale-while-revalidate
+// refreshes to finish.
+func (h *Handler) waitBackground() {
+	h.bgWG.Wait()
+}
+
+// unlock releases h.mu, then removes the body files whose refcount reached zero
 // while it was held: no request waits on the disk behind the lock, and a file
-// out of the index is never opened again (one a request already has open
-// stays readable until it closes it).
+// out of the index with zero remaining owners is never opened again (one a
+// request already has open stays readable until it closes it).
 func (h *Handler) unlock() {
 	files := h.unlinked
 	h.unlinked = nil
@@ -500,9 +637,38 @@ func (h *Handler) unlock() {
 	}
 }
 
+func (h *Handler) retainFileLocked(name string) {
+	if name != "" {
+		h.fileRefs[name]++
+	}
+}
+
+func (h *Handler) releaseFileLocked(name string) {
+	if name == "" {
+		return
+	}
+	if n := h.fileRefs[name] - 1; n > 0 {
+		h.fileRefs[name] = n
+		return
+	}
+	delete(h.fileRefs, name)
+	h.unlinked = append(h.unlinked, name)
+}
+
 func (h *Handler) unlinkLocked(e *entry) {
 	if e.file != "" {
 		h.unlinked = append(h.unlinked, e.file)
+	}
+}
+
+func (h *Handler) evictIfSame(key string, target *entry, generation uint64) {
+	h.mu.Lock()
+	defer h.unlock()
+	if generation != h.generation.Load() {
+		return
+	}
+	if el, ok := h.entries[key]; ok && el.Value.(*entry) == target {
+		h.removeLocked(el)
 	}
 }
 
@@ -596,7 +762,7 @@ func (h *Handler) unencodedVariant(r *http.Request) (*entry, *os.File) {
 	if !acceptsIdentity(accept) {
 		return nil, nil
 	}
-	e, body, _ := h.lookup(variantKey(resourceKey(r), !acceptsGzip(accept)))
+	e, body := h.lookupFresh(variantKey(resourceKey(r), !acceptsGzip(accept)))
 	if e == nil || unencoded(e.header) {
 		return e, body
 	}
@@ -618,29 +784,104 @@ func unencoded(header http.Header) bool {
 	return true
 }
 
-// lookup is the live entry for key, its body file open when it has one, or
-// nil and whether an expired entry was dropped. The file is opened under h.mu,
-// so an eviction cannot unlink it first; an entry whose file will not open is
-// dropped and the request is a miss.
-func (h *Handler) lookup(key string) (*entry, *os.File, bool) {
+type lookupState int
+
+const (
+	lookupMiss lookupState = iota
+	lookupFresh
+	lookupStale
+	lookupExpired
+)
+
+type bgRefreshPlan struct {
+	stale      *entry
+	flight     *flight
+	generation uint64
+}
+
+// lookupFresh returns a fresh entry for key with its open body file, or nil.
+// Retainable stale entries are left intact for requests on their own key;
+// entries past retainUntil are evicted.
+func (h *Handler) lookupFresh(key string) (*entry, *os.File) {
 	h.mu.Lock()
 	defer h.unlock()
 	el, ok := h.entries[key]
 	if !ok {
-		return nil, nil, false
+		return nil, nil
 	}
 	e := el.Value.(*entry)
-	if !h.cfg.Now().Before(e.expires) {
-		h.removeLocked(el)
-		return nil, nil, true
+	now := h.cfg.Now()
+	if !e.isFresh(now) {
+		if !e.isRetainable(now) {
+			h.removeLocked(el)
+		}
+		return nil, nil
 	}
 	body, err := openBody(e)
 	if err != nil {
 		h.removeLocked(el)
-		return nil, nil, false
+		return nil, nil
 	}
 	h.lru.MoveToFront(el)
-	return e, body, false
+	return e, body
+}
+
+// lookupForServe inspects key under h.mu and returns:
+//   - lookupFresh + e + open body + statusHit when fresh;
+//   - lookupStale + e + open body + statusUpdating/statusStale (+ optional
+//     bgRefreshPlan to launch) when expired within stale-while-revalidate;
+//   - lookupStale + nil when expired outside SWR but still retainable for
+//     conditional revalidation or stale-if-error;
+//   - lookupExpired + nil when expired beyond retention and removed now;
+//   - lookupMiss + nil when absent.
+func (h *Handler) lookupForServe(key string) (lookupState, *entry, *os.File, string, *bgRefreshPlan) {
+	h.mu.Lock()
+	defer h.unlock()
+	el, ok := h.entries[key]
+	if !ok {
+		return lookupMiss, nil, nil, "", nil
+	}
+	e := el.Value.(*entry)
+	now := h.cfg.Now()
+	if e.isFresh(now) {
+		body, err := openBody(e)
+		if err != nil {
+			h.removeLocked(el)
+			return lookupMiss, nil, nil, "", nil
+		}
+		h.lru.MoveToFront(el)
+		return lookupFresh, e, body, statusHit, nil
+	}
+	if !e.isRetainable(now) {
+		h.removeLocked(el)
+		return lookupExpired, nil, nil, "", nil
+	}
+	if e.canServeSWR(now) {
+		body, err := openBody(e)
+		if err != nil {
+			h.removeLocked(el)
+			return lookupExpired, nil, nil, "", nil
+		}
+		if _, inFlight := h.flights[key]; inFlight {
+			return lookupStale, e, body, statusUpdating, nil
+		}
+		select {
+		case h.fills <- struct{}{}:
+			f := &flight{done: make(chan struct{})}
+			h.flights[key] = f
+			generation := h.generation.Load()
+			h.retainFileLocked(e.file)
+			h.bgWG.Add(1)
+			return lookupStale, e, body, statusUpdating, &bgRefreshPlan{
+				stale: e, flight: f, generation: generation,
+			}
+		default:
+			// All fill slots are busy: serve the stale copy immediately without
+			// blocking the client; a subsequent request will trigger refresh.
+			return lookupStale, e, body, statusStale, nil
+		}
+	}
+	return lookupStale, nil, nil, "", nil
 }
 
 // openStored opens the body of e, the entry a fill stored, for a request that
@@ -667,11 +908,26 @@ func openBody(e *entry) (*os.File, error) {
 	return os.Open(e.file)
 }
 
-// fetch fetches key once, however many requests miss it at the same time.
+// fetch fetches or revalidates key once, however many requests miss or expire
+// on it at the same time.
 func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key, fetched string) {
 	h.mu.Lock()
+	// A concurrent refresh may have stored a fresh entry since lookupForServe.
+	if el, ok := h.entries[key]; ok {
+		e := el.Value.(*entry)
+		now := h.cfg.Now()
+		if e.isFresh(now) {
+			if body, err := openBody(e); err == nil {
+				h.lru.MoveToFront(el)
+				h.unlock()
+				h.writeEntryWithStatus(w, r.Method, r.Header, e, body, statusHit)
+				return
+			}
+			h.removeLocked(el)
+		}
+	}
 	if f, ok := h.flights[key]; ok {
-		h.mu.Unlock()
+		h.unlock()
 		select {
 		case <-f.done:
 		case <-r.Context().Done():
@@ -679,7 +935,11 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key, fetched str
 		}
 		if e := f.stored; e != nil {
 			if body, ok := h.openStored(e); ok {
-				h.writeEntry(w, r, e, body)
+				status := f.status
+				if status == "" {
+					status = statusHit
+				}
+				h.writeEntryWithStatus(w, r.Method, r.Header, e, body, status)
 				return
 			}
 		}
@@ -687,11 +947,22 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key, fetched str
 		h.proxy.ServeHTTP(w, r)
 		return
 	}
+	var stale *entry
+	if el, ok := h.entries[key]; ok {
+		e := el.Value.(*entry)
+		if e.isRetainable(h.cfg.Now()) {
+			stale = e
+			fetched = statusExpired
+		} else {
+			h.removeLocked(el)
+			fetched = statusExpired
+		}
+	}
 	select {
 	case h.fills <- struct{}{}:
 	default:
 		// Too many responses buffering already: serve this one uncached.
-		h.mu.Unlock()
+		h.unlock()
 		w.Header().Set(StatusHeader, statusMiss)
 		h.proxy.ServeHTTP(w, r)
 		return
@@ -699,10 +970,64 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key, fetched str
 	f := &flight{done: make(chan struct{})}
 	h.flights[key] = f
 	generation := h.generation.Load()
-	h.mu.Unlock()
+	if stale != nil {
+		h.retainFileLocked(stale.file)
+	}
+	h.unlock()
+	h.runFlight(w, r, key, fetched, stale, f, generation, false)
+}
+
+// startBackgroundRefresh launches a detached, coalesced background revalidation
+// for an expired stale-while-revalidate entry. The caller has already acquired
+// h.fills, installed bg.flight in h.flights, retained bg.stale.file, and added
+// to h.bgWG.
+func (h *Handler) startBackgroundRefresh(r *http.Request, key string, bg *bgRefreshPlan) {
+	// Clone the minimal request fields needed by ReverseProxy before ServeHTTP
+	// returns and the HTTP server can reuse r.
+	u := *r.URL
+	bgReq := &http.Request{
+		Method:     http.MethodGet,
+		URL:        &u,
+		Proto:      "HTTP/1.1",
+		ProtoMajor: 1,
+		ProtoMinor: 1,
+		Header:     r.Header.Clone(),
+		Body:       http.NoBody,
+		Host:       r.Host,
+		RemoteAddr: r.RemoteAddr,
+	}
+	bgCtx := context.WithoutCancel(r.Context())
+	bgReq = bgReq.WithContext(bgCtx)
+	go func() {
+		defer h.bgWG.Done()
+		ctx, cancel := context.WithTimeout(bgReq.Context(), bgRefreshTimeout)
+		defer cancel()
+		h.runFlight(&discardResponseWriter{header: http.Header{}}, bgReq.WithContext(ctx), key, statusExpired, bg.stale, bg.flight, bg.generation, true)
+	}()
+}
+
+// runFlight executes one coalesced upstream fill or revalidation, foreground
+// or background, releasing the fill slot, flight map entry, and any retained
+// stale body file reference when done.
+func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key, fetched string, stale *entry, f *flight, generation uint64, background bool) {
+	var clientHeader http.Header
+	if !background {
+		clientHeader = r.Header
+	}
 	st := &fill{
-		key: key, fetched: fetched, flight: f, client: r.Header, head: r.Method == http.MethodHead,
-		dir: h.cfg.Dir, maxBody: h.cfg.MaxObjectBytes, generation: generation, purges: &h.generation,
+		key:        key,
+		fetched:    fetched,
+		flight:     f,
+		client:     clientHeader,
+		method:     r.Method,
+		clientCtx:  r.Context(),
+		head:       !background && r.Method == http.MethodHead,
+		background: background,
+		stale:      stale,
+		dir:        h.cfg.Dir,
+		maxBody:    h.cfg.MaxObjectBytes,
+		generation: generation,
+		purges:     &h.generation,
 	}
 	defer func() {
 		// A temporary file the store did not take is removed, whether the
@@ -712,15 +1037,21 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key, fetched str
 		}
 		<-h.fills
 		h.mu.Lock()
-		delete(h.flights, key)
-		h.mu.Unlock()
-		f.settle(nil)
+		if h.flights[key] == f {
+			delete(h.flights, key)
+		}
+		if stale != nil {
+			h.releaseFileLocked(stale.file)
+		}
+		h.unlock()
+		f.settle(nil, "")
 	}()
 
 	// The stored body must suit every client the key covers, so the upstream
-	// sees one canonical encoding preference and no validators (a 304 is not
-	// a page); decide answers the leader's own validators. A HEAD is filled
-	// with a GET, as Cloudflare fills one
+	// sees one canonical encoding preference and never the client's own
+	// validators; when revalidating an expired entry with stored validators,
+	// send the stored entry's validators instead so the origin can answer 304.
+	// A HEAD is filled with a GET, as Cloudflare fills one
 	// (developers.cloudflare.com/cache/concepts/cache-behavior): the page is
 	// stored, and decide sends the leader its header fields alone.
 	out := r.Clone(context.WithValue(r.Context(), fillKey{}, nil))
@@ -728,42 +1059,76 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key, fetched str
 	out.Method = http.MethodGet
 	out.Header.Del("If-None-Match")
 	out.Header.Del("If-Modified-Since")
+	if stale != nil {
+		if etag := strings.TrimSpace(stale.header.Get("ETag")); etag != "" {
+			out.Header.Set("If-None-Match", etag)
+			st.revalidating = true
+		}
+		if lm := strings.TrimSpace(stale.header.Get("Last-Modified")); lm != "" {
+			out.Header.Set("If-Modified-Since", lm)
+			st.revalidating = true
+		}
+	}
 	if acceptsGzip(r.Header.Get("Accept-Encoding")) {
 		out.Header.Set("Accept-Encoding", "gzip")
 	} else {
 		out.Header.Set("Accept-Encoding", "identity")
 	}
 	h.proxy.ServeHTTP(&teeWriter{ResponseWriter: w, st: st}, out)
-	if e := st.entry(h.cfg.Now()); e != nil && h.store(e, generation) {
-		f.settle(e)
+	if st.handledInDecide {
+		return
+	}
+	if e := st.entry(h.cfg.Now()); e != nil && h.store(e, generation, false) {
+		f.settle(e, statusHit)
+		return
+	}
+	if stale != nil {
+		h.evictIfSame(key, stale, generation)
 	}
 }
 
+// discardResponseWriter discards response output for asynchronous background
+// refreshes while allowing teeWriter to capture the upstream body.
+type discardResponseWriter struct {
+	header http.Header
+}
+
+func (d *discardResponseWriter) Header() http.Header         { return d.header }
+func (d *discardResponseWriter) WriteHeader(int)             {}
+func (d *discardResponseWriter) Write(p []byte) (int, error) { return len(p), nil }
+
 // decide is the ReverseProxy's ModifyResponse: for a leader's fetch it
-// decides whether to keep the response, and releases waiters at once when
-// not, so a stream or an uncacheable page never holds them up. A leader whose
-// own validators match the response gets a 304, as the app would have sent
-// it, and a HEAD leader the header fields alone; either way a kept body is
-// read into the store here, since the leader is sent none of it, and one not
-// kept is not read at all.
+// decides whether to keep the response, handles conditional 304 revalidation
+// and stale-if-error 5xx interception, and releases waiters at once when
+// nothing is stored. A leader whose own validators match the response gets a
+// 304, as the app would have sent it, and a HEAD leader the header fields
+// alone; either way a kept body is read into the store here, since the leader
+// is sent none of it, and one not kept is not read at all.
 func (h *Handler) decide(resp *http.Response) error {
 	st, _ := resp.Request.Context().Value(fillKey{}).(*fill)
 	if st == nil {
 		return nil
 	}
-	ttl, status := responseTTLAt(resp.StatusCode, resp.Header, h.cfg.Now())
-	if ttl > 0 && resp.ContentLength <= h.cfg.MaxObjectBytes {
-		st.keep, st.ttl, st.status, st.header = true, ttl, resp.StatusCode, resp.Header.Clone()
+	now := h.cfg.Now()
+	if resp.StatusCode == http.StatusNotModified && st.revalidating && st.stale != nil {
+		return h.handleNotModified(resp, st, now)
+	}
+	if isStaleIfErrorStatus(resp.StatusCode) && st.stale != nil && st.stale.canServeSIE(now) {
+		return errServeStaleIfError
+	}
+	pol, status := responsePolicyAt(resp.StatusCode, resp.Header, now)
+	if pol.ttl > 0 && resp.ContentLength <= h.cfg.MaxObjectBytes {
+		st.keep, st.policy, st.status, st.header = true, pol, resp.StatusCode, resp.Header.Clone()
 		status = st.fetched
 	} else {
 		if status == "" {
 			status = statusDynamic
 		}
-		st.flight.settle(nil)
+		st.flight.settle(nil, "")
 	}
 	resp.Header.Set(StatusHeader, status)
-	unmodified := notModified(st.client, resp.StatusCode, resp.Header)
-	if !unmodified && !st.head {
+	unmodified := !st.background && notModified(st.client, resp.StatusCode, resp.Header)
+	if !unmodified && !st.head && !st.background {
 		return nil
 	}
 	if st.keep {
@@ -779,6 +1144,149 @@ func (h *Handler) decide(resp *http.Response) error {
 		notModifiedHeader(resp.Header)
 	}
 	return nil
+}
+
+// handleNotModified processes an upstream 304 Not Modified response for a
+// conditional revalidation: it merges headers per RFC 9111 §3.2, refreshes the
+// stored entry in place without re-writing the body file (or evicts if the 304
+// opted out), and rewrites resp for the client with CF-Cache-Status:
+// REVALIDATED.
+func (h *Handler) handleNotModified(resp *http.Response, st *fill, now time.Time) error {
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	resp.Body = http.NoBody
+
+	merged := mergeNotModifiedHeaders(st.stale.header, resp.Header)
+	pol, _ := responsePolicyAt(st.stale.status, merged, now)
+	if pol.ttl > 0 {
+		refreshed := newEntry(st.key, st.stale.status, merged, st.stale.body, st.stale.file, st.stale.size, now, pol)
+		if h.store(refreshed, st.generation, refreshed.file != "") {
+			st.flight.settle(refreshed, statusHit)
+		} else {
+			st.flight.settle(nil, "")
+		}
+	} else {
+		h.evictIfSame(st.key, st.stale, st.generation)
+		st.flight.settle(nil, "")
+	}
+	st.handledInDecide = true
+	if st.background {
+		return nil
+	}
+
+	resp.Header = merged.Clone()
+	resp.Header.Set(StatusHeader, statusRevalidated)
+	resp.TransferEncoding = nil
+	if notModified(st.client, st.stale.status, resp.Header) {
+		resp.StatusCode, resp.ContentLength = http.StatusNotModified, 0
+		notModifiedHeader(resp.Header)
+		return nil
+	}
+	if st.stale.status == http.StatusNoContent {
+		resp.StatusCode, resp.ContentLength = http.StatusNoContent, 0
+		resp.Header.Del("Content-Length")
+		return nil
+	}
+	resp.StatusCode = st.stale.status
+	resp.Header.Set("Content-Length", strconv.FormatInt(st.stale.size, 10))
+	resp.ContentLength = st.stale.size
+	if st.head {
+		return nil
+	}
+	if st.stale.file != "" {
+		// st.stale.file is retained in h.fileRefs for the duration of runFlight,
+		// so concurrent eviction or Purge cannot unlink it before Open.
+		body, err := os.Open(st.stale.file)
+		if err != nil {
+			return err
+		}
+		resp.Body = body
+		return nil
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(st.stale.body))
+	return nil
+}
+
+// handleProxyError serves the retained stale entry on upstream 500/502/503/504
+// or transport errors when stale-if-error applies (RFC 5861 §4), settling
+// waiting followers with STALE too; otherwise it answers 502 Bad Gateway.
+func (h *Handler) handleProxyError(rw http.ResponseWriter, out *http.Request, err error) {
+	st, _ := out.Context().Value(fillKey{}).(*fill)
+	if st != nil && st.stale != nil && st.stale.canServeSIE(h.cfg.Now()) &&
+		(errors.Is(err, errServeStaleIfError) || st.background || st.clientCtx.Err() == nil) {
+		st.handledInDecide = true
+		st.flight.settle(st.stale, statusStale)
+		if st.background {
+			return
+		}
+		if tw, ok := rw.(*teeWriter); ok {
+			rw = tw.ResponseWriter
+		}
+		if body, openErr := openBody(st.stale); openErr == nil {
+			h.writeEntryWithStatus(rw, st.method, st.client, st.stale, body, statusStale)
+			return
+		}
+	}
+	if st != nil {
+		st.flight.settle(nil, "")
+	}
+	if out.Context().Err() == nil {
+		rw.WriteHeader(http.StatusBadGateway)
+	}
+}
+
+// isStaleIfErrorStatus reports whether code is one of the RFC 5861 §4 error
+// statuses eligible for stale-if-error fallback.
+func isStaleIfErrorStatus(code int) bool {
+	switch code {
+	case http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// mergeNotModifiedHeaders merges updated headers from an upstream 304 Not
+// Modified response into a clone of the stored entry's headers per RFC 9111
+// §3.2, skipping hop-by-hop headers, Content-Length, and CF-Cache-Status.
+func mergeNotModifiedHeaders(stored, incoming http.Header) http.Header {
+	merged := stored.Clone()
+	merged.Del("Age")
+	merged.Del(StatusHeader)
+	connSkip := map[string]bool{}
+	for _, v := range incoming.Values("Connection") {
+		for field := range strings.SplitSeq(v, ",") {
+			if name := http.CanonicalHeaderKey(strings.TrimSpace(field)); name != "" {
+				connSkip[name] = true
+			}
+		}
+	}
+	for k, vs := range incoming {
+		ck := http.CanonicalHeaderKey(k)
+		if isHopByHopHeader(ck) || connSkip[ck] || ck == "Content-Length" || ck == http.CanonicalHeaderKey(StatusHeader) {
+			continue
+		}
+		merged[ck] = slices.Clone(vs)
+	}
+	return merged
+}
+
+func isHopByHopHeader(canonicalName string) bool {
+	switch canonicalName {
+	case "Connection",
+		"Keep-Alive",
+		"Proxy-Authenticate",
+		"Proxy-Authorization",
+		"Proxy-Connection",
+		"Te",
+		"Trailer",
+		"Transfer-Encoding",
+		"Upgrade":
+		return true
+	}
+	return false
 }
 
 // notModified reports whether a GET or HEAD carrying reqHeader is answered 304
@@ -863,23 +1371,28 @@ func ResponseTTL(code int, header http.Header) (time.Duration, string) {
 }
 
 func responseTTLAt(code int, header http.Header, now time.Time) (time.Duration, string) {
+	pol, status := responsePolicyAt(code, header, now)
+	return pol.ttl, status
+}
+
+func responsePolicyAt(code int, header http.Header, now time.Time) (responsePolicy, string) {
 	// 1xx, 5xx (never cached regardless of Cache-Control), 304 (must never be
 	// stored standalone), and 401 (authentication challenge) always bypass.
 	if code < 200 || code >= 500 || code == http.StatusNotModified || code == http.StatusUnauthorized {
-		return 0, statusBypass
+		return responsePolicy{}, statusBypass
 	}
 	if len(header.Values("Set-Cookie")) > 0 {
-		return 0, statusBypass
+		return responsePolicy{}, statusBypass
 	}
 	for _, v := range header.Values("Vary") {
 		for field := range strings.SplitSeq(v, ",") {
 			if f := strings.TrimSpace(field); f != "" && !strings.EqualFold(f, "Accept-Encoding") {
-				return 0, statusBypass
+				return responsePolicy{}, statusBypass
 			}
 		}
 	}
 	if ct, _, _ := mime.ParseMediaType(header.Get("Content-Type")); ct == "text/event-stream" {
-		return 0, statusDynamic
+		return responsePolicy{}, statusDynamic
 	}
 
 	cdn := parseCacheControl(header.Values("CDN-Cache-Control"))
@@ -890,27 +1403,47 @@ func responseTTLAt(code int, header http.Header, now time.Time) (time.Duration, 
 		active = cc
 	}
 	if active.disablesCache() {
-		return 0, statusBypass
+		return responsePolicy{}, statusBypass
+	}
+
+	pol := responsePolicy{
+		staleWhileRevalidate: active.staleWhileRevalidate,
+		staleIfError:         active.staleIfError,
+		mustRevalidate:       active.mustRevalidate,
+	}
+	if !cdn.hasControl() {
+		if cdn.hasSWR {
+			pol.staleWhileRevalidate = cdn.staleWhileRevalidate
+		}
+		if cdn.hasSIE {
+			pol.staleIfError = cdn.staleIfError
+		}
+		if cdn.mustRevalidate {
+			pol.mustRevalidate = true
+		}
 	}
 
 	if ttl, ok := active.freshness(); ok {
 		if ttl <= 0 || !statusAllowsExplicitCache(code, active.public) {
-			return 0, statusBypass
+			return responsePolicy{}, statusBypass
 		}
-		return ttl, ""
+		pol.ttl = ttl
+		return pol, ""
 	}
 
 	if ttl, ok := parseExpires(header, now); ok {
 		if ttl <= 0 || !statusAllowsExplicitCache(code, cdn.public || cc.public) {
-			return 0, statusBypass
+			return responsePolicy{}, statusBypass
 		}
-		return ttl, ""
+		pol.ttl = ttl
+		return pol, ""
 	}
 
 	if ttl := defaultTTL(code); ttl > 0 {
-		return ttl, ""
+		pol.ttl = ttl
+		return pol, ""
 	}
-	return 0, statusBypass
+	return responsePolicy{}, statusBypass
 }
 
 // statusAllowsExplicitCache reports whether a response with status code
@@ -957,14 +1490,18 @@ func (t *teeWriter) Flush() {
 func (t *teeWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 
 // store keeps e, fetched under generation, unless it is larger than the
-// cache's bounds; a body file it does not keep it removes. It reports whether
-// e answers the requests waiting on its fill: not when a purge came after the
-// fetch began (nothing is kept then), and not when its body file is gone.
-func (h *Handler) store(e *entry, generation uint64) bool {
+// cache's bounds; a newly created body file it does not keep it removes
+// (reusedFile=true means the caller's fill holds a fileRefs count on e.file).
+// It reports whether e answers the requests waiting on its fill: not when a
+// purge came after the fetch began (nothing is kept then), and not when its
+// body file is gone.
+func (h *Handler) store(e *entry, generation uint64, reusedFile bool) bool {
 	h.mu.Lock()
 	defer h.unlock()
 	if generation != h.generation.Load() {
-		h.unlinkLocked(e)
+		if !reusedFile {
+			h.unlinkLocked(e)
+		}
 		return false
 	}
 	if old, ok := h.entries[e.key]; ok {
@@ -972,13 +1509,16 @@ func (h *Handler) store(e *entry, generation uint64) bool {
 	}
 	size, index := h.charge(e)
 	if !h.within(size, index) {
-		h.unlinkLocked(e)
+		if !reusedFile {
+			h.unlinkLocked(e)
+		}
 		return e.file == ""
 	}
-	// Expired entries leave first, from the cold end, whether or not their key
-	// is ever asked for again; then the least recently used make room.
+	// Entries past their retention deadline leave first from the cold end,
+	// whether or not their key is ever asked for again; then the least
+	// recently used entries make room.
 	now := h.cfg.Now()
-	for el := h.lru.Back(); el != nil && !now.Before(el.Value.(*entry).expires); el = h.lru.Back() {
+	for el := h.lru.Back(); el != nil && !el.Value.(*entry).isRetainable(now); el = h.lru.Back() {
 		h.removeLocked(el)
 	}
 	for !h.within(h.size+size, h.index+index) && h.lru.Len() > 0 {
@@ -987,6 +1527,7 @@ func (h *Handler) store(e *entry, generation uint64) bool {
 	h.entries[e.key] = h.lru.PushFront(e)
 	h.size += size
 	h.index += index
+	h.retainFileLocked(e.file)
 	return true
 }
 
@@ -997,7 +1538,7 @@ func (h *Handler) removeLocked(el *list.Element) {
 	size, index := h.charge(e)
 	h.size -= size
 	h.index -= index
-	h.unlinkLocked(e)
+	h.releaseFileLocked(e.file)
 }
 
 // within reports whether size bytes against MaxBytes and index bytes against
@@ -1051,11 +1592,12 @@ func metaCost(e *entry) int64 {
 	return cost
 }
 
-// writeEntry answers r from a stored page: 304 Not Modified when r's
-// validators match it, the page otherwise. Either carries the page's Age, in
-// place of any it was stored with (RFC 9111 §4, §5.1). body is the page's open
-// body file, when it has one; writeEntry closes it.
-func (h *Handler) writeEntry(w http.ResponseWriter, r *http.Request, e *entry, body *os.File) {
+// writeEntryWithStatus answers a request from a stored page: 304 Not Modified
+// when reqHeader's validators match it, the page otherwise. Either carries
+// cacheStatus in CF-Cache-Status and the page's Age, in place of any it was
+// stored with (RFC 9111 §4, §5.1). body is the page's open body file, when it
+// has one; writeEntryWithStatus closes it.
+func (h *Handler) writeEntryWithStatus(w http.ResponseWriter, method string, reqHeader http.Header, e *entry, body *os.File, cacheStatus string) {
 	if body != nil {
 		defer func() { _ = body.Close() }()
 	}
@@ -1063,9 +1605,9 @@ func (h *Handler) writeEntry(w http.ResponseWriter, r *http.Request, e *entry, b
 	for k, vs := range e.header {
 		header[k] = append([]string(nil), vs...)
 	}
-	header.Set(StatusHeader, statusHit)
+	header.Set(StatusHeader, cacheStatus)
 	header.Set("Age", strconv.FormatInt(int64(max(h.cfg.Now().Sub(e.born), 0)/time.Second), 10))
-	if notModified(r.Header, e.status, header) {
+	if notModified(reqHeader, e.status, header) {
 		notModifiedHeader(header)
 		w.WriteHeader(http.StatusNotModified)
 		return
@@ -1078,7 +1620,7 @@ func (h *Handler) writeEntry(w http.ResponseWriter, r *http.Request, e *entry, b
 	header.Set("Content-Length", strconv.FormatInt(e.size, 10))
 	w.WriteHeader(e.status)
 	switch {
-	case r.Method == http.MethodHead:
+	case method == http.MethodHead:
 	case body != nil:
 		// The file was opened before any eviction could unlink it, and an
 		// open file stays readable after its name is gone.
