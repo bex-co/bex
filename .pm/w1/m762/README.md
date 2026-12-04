@@ -1,0 +1,72 @@
+# w1 · m762 — A deploy a person canceled says who, as Render's "Canceled by you" does
+
+**Worker:** worker1 **Goal:** a canceled deploy's page says who canceled it, as Render's does: "Canceled by you" to the person who canceled it, "Canceled by \<avatar> \<email>" to everyone else who may read members, and "… via API" when an API key did it. bex-api records the canceler on the deploy row and serves it under Render's names, `canceledBy` and `canceledWithApiKey`, on GraphQL `Deploy` and on the `deploy_ended` event's reason. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | Store: a person's cancel records who canceled the deploy, and whether with an API key | 1h | — |
+| [t002](t002.md) | GraphQL: `Deploy.canceledBy` and `Deploy.canceledWithApiKey`, resolved by w1/m756's trigger-user path | 1h | t001 |
+| [t003](t003.md) | GraphQL: the `deploy_ended` event's reason gains Render's `canceledBy` and `canceledWithApiKey` | 1h | t001 |
+| [t004](t004.md) | Dashboard: the Notices' cancel entry says who canceled the deploy, with their avatar, in eight locales | 1h15m | t002 |
+| [t005](t005.md) | Verify in a real browser: locally, then on production in `bex-canary` | 1h15m | t003, t004 |
+| [t006](t006.md) | Render parity | 30m | t005 |
+| [t007](t007.md) | Simplify | 15m | t006 |
+| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t009](t009.md) | Closeout | 10m | t007, t008 |
+
+Total: **9 tasks, about 7h10m**.
+
+## Definition of done
+
+1. Every cancel a caller asks for through `deploys.Cancel` (REST `POST …/deploys/{id}/cancel`, GraphQL `cancelDeploy`, MCP), whichever of its three paths closes the row (a deferred deploy, one waiting on its build, one with a release), records the caller's subject and whether the caller is an API key, in the same write that closes the row. A cancel nobody asked for (a supersede, a suspend, the platform's own) records no canceler. The columns come from a new migration; no old one is edited.
+2. GraphQL `deploy` and `deploys` answer `canceledBy { id email avatarDownload { url } }` and `canceledWithApiKey` for a deploy a person canceled, and `canceledBy: null` otherwise, resolved through w1/m756's path (`lego/backend/internal/deploys/trigger_user.go`): one lookup per page for trigger and canceler together, a former member still named by email, an API key's client never named, and `null` for a scoped key without View workspace members. The `deploy_ended` event's GraphQL `details.reason` answers the same two fields. REST and MCP are unchanged, as Render's public API has neither.
+3. Backend tests prove the email never reaches a caller who cannot read members: a scoped key with the deploys permissions only reads `canceledBy: null` on `deploy`, `deploys`, the cancel mutation's answer and the event's reason; a key that also has View workspace members, and a key with All, read the person.
+4. A canceled deploy's Notices read "Canceled by you" to its canceler, "Canceled by \<avatar> \<email>" to another member, and add "via API" when `canceledWithApiKey`, in all eight locales; a canceled deploy with no named canceler and no other cancel reason has no cancel entry, as on Render. Component tests cover each form and the avatar's three cases.
+5. The deploy page's loading frame matches its ready state at 1440 and 390 px in all eight locales (the avatar's circle reserved), nothing moves after mounting when the avatar or the Gravatar answers, and the window cannot scroll sideways. The loader still waits for the Notices' reads (w1/m659): the canceler arrives on the deploy's own read, so no read is added.
+6. `cd lego/backend && go test ./...`, `make lint` (all modules), `yarn lint` and `yarn test` pass.
+7. Production serves the commits, and the QA user in `bex-canary` cancels a disposable deploy and reads "Canceled by you" on its page.
+
+## What Render does
+
+Read 2026-12-04 from Render's public dashboard bundle (entry `index-BKQZv9BH.js`; an untrusted copy, grepped, never executed). Chunk hashes change with every deploy, so find the code by the strings below.
+
+- **The read.** The entry chunk's `ServerDeployEndedEvents` query reads `serviceEvents(serviceId, include: ["DeployEnded"], limit: 30) { events { id … on DeployEnded { deployId reason { newDeploy { id } canceledBy { id email avatarDownload { url } } canceledWithApiKey suspended } } } }`, keyed by `deployId`.
+- **The kind** (`FailureReasonFragment-*.js`, the reason mapper): when `canceledBy` resolves to a user, the kind is `api` if `canceledWithApiKey` else `user`; otherwise `superseded` for a `newDeploy`, `suspended` for `suspended`, else `unknown`. So "via API" never stands without a person.
+- **The sentence** (`CancelReasonText-*.js`): `user` and `api` read "Canceled by", then "you" when the user's email is the viewer's, else `Avatar` `avatarOnly` at `small` (20 px) and the email in a `flex items-center gap-x-1` span, then "via API" for `api`; the whole line is `flex flex-wrap items-center gap-x-1`. `suspended` reads "Canceled when the service was suspended", `unknown` "Canceled".
+- **The Notices** (`DeployContainer-*.js`): the cancel entry stands only for the kinds `user`, `api` and `suspended`, after "Synced from" and before "Another deploy started". An `unknown` cancel has no entry. This is entry 10 of [deploy-detail-page.md § Notices](../../../docs/render-artifacts/deploy-detail-page.md#notices) (entry 9 when w1/167 was filed, before w3/177 added the Rebuild and deploy entry).
+- **Render's API keys belong to a user**, so its "via API" names the key's owner. bex's do not yet name anyone: see § Identity and privacy.
+
+## bex today
+
+Verified 2026-12-04 on main `75296f6e15`.
+
+- **The cancel.** `deploys.Cancel` (`lego/backend/internal/deploys/service.go:1272`) closes the row through `CancelDeferredDeploy(ctx, id, "")` (`lego/backend/internal/store/store.go:3293`), `CancelAwaitingBuildDeploy(ctx, id, "")` (`lego/backend/internal/store/build_fanout.go:115`) or `CloseDeploy(ctx, id, DeployCanceled, "")` (`store.go:4062`). None records who asked, and `cancel_reason` stays empty for a person's cancel (w6/m52). REST (`deploys/rest.go:304`), MCP (`deploys/mcp.go:169`) and GraphQL (`deploys/graphql.go:413`) all call it.
+- **The trigger's precedent.** A deploy records its opener as `deploys.triggered_by` from `core.SubjectFrom(ctx)` (migration `0119_deploy_triggered_by`). w1/m756 serves it as `Deploy.triggerDetails.user` through `withTriggerUsers` (`lego/backend/internal/deploys/trigger_user.go`): `core.ResolveUserRefs` (`lego/backend/internal/core/userids.go:71`), one lookup per page, only when the selection asks; a person only for a person's subject with an email; `null` for a scoped key without `core.KeyWorkspaceMembers` (`s.KeyGrantAllows`). The rule is recorded in the header of `lego/backend/internal/api/key_permission_ops.go`.
+- **The event.** `deployEndReason` (`lego/backend/internal/events/service.go`) maps a canceled row to `newDeploy` for a supersede and to an empty reason otherwise. `EndReason` is shared with REST's JSON, so a GraphQL-only member must stay out of REST and MCP. The feed resolves its users in `resolveUsers` (`events/service.go:1199`), which degrades to `usr-` ids with empty emails for a key without View workspace members.
+- **The page.** `deployNotices` (`dashboard/src/features/deploys/lib/deploy-notices.ts`) adds the `cancel` entry only when `deploy.cancelReason` is set, and `deploy-notices.tsx:397` words that reason. A person's cancel has none, so its page has no cancel entry. `DeployTriggerValue` (`dashboard/src/features/deploys/components/deploy-trigger.tsx`) is m756's "by you" / avatar-and-email pattern, with `useViewerEmail` / `isViewerEmail` and `UserAvatar`.
+- **Cron runs** already record their canceler (`cron_run_actors.canceled_by`, migration `0259`), from `core.SubjectFrom(ctx)` as well.
+
+## Identity and privacy
+
+These follow w1/m756, which decided how a deploy's trigger person is exposed. The canceler reuses that path; a second resolver is not added.
+
+- **A scoped key reads the person only with View workspace members.** `Deploy.canceledBy` is `null` without it, as `triggerDetails.user` is. The event's reason follows the events feed's own mode. Either way the email never reaches a caller who cannot read members, and backend tests prove it on every operation that returns a deploy and on the event (DoD 3).
+- **An API key's cancel names nobody**, as an API key's deploy does: the row stores the key's client as the subject, which has no user id, so `canceledBy` is `null` and, as Render's mapper does with no person, the Notices have no cancel entry. `canceledWithApiKey` is still recorded and served, so the "via API" form appears as soon as a key's cancel resolves to a person. Naming a key's creator is a privacy decision w1/221 owns for the trigger ("Decide first", ADR018 § Avatars); when it lands, the same resolver names the creator for both the trigger and the cancel. Never serve a key's raw client id as a user id (w31/142).
+- **A former member still shows with their email**, resolved from the stored subject as the trigger is, with their own `avatarDownload`, else their Gravatar or monogram (w1/m648).
+- **The dashboard adds no read** that reveals membership: the canceler comes on the deploy's own read.
+
+## Safety
+
+- A production check uses the QA user (`scripts/qa-login.sh`, account language English) in `bex-canary` only, with disposable fixtures recorded by id and deleted by id after a name and workspace check, the deletion confirmed. Re-check that `bex-canary`'s billing is still `excluded` before creating anything that would otherwise cost money; if it is not, park with the cost stated. Never change a plan, billing, spend or role, and never upload an avatar to a shared account. Log out and confirm 401. On the first `429`, stop and back off.
+- Locally, use an unused `dev-N` stack or the offline stub; never another workstream's.
+
+## Source + Goal linkage
+
+- **Source:** [w1/167](../done/167.md), found by w1/m659 t007 (2026-11-26). Promoted 2026-12-04 by `/loopx w1`: a new migration and a write on all three cancel paths, two GraphQL surfaces with a scoped-key decision and tests, and a Notices entry with an avatar in eight locales, a frame and a production walk, more than one sitting.
+- **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first)). It finishes the people Render's deploy page names with an avatar, after w1/m756's trigger.
+- **Expected outcome:** a member who opens a deploy someone canceled sees who did it, as on Render, and a teammate sees that it was them.
+- **Why now:** w1/m756 just built the resolver, the scoped-key rule and the "by you" pattern this needs, so the canceler reuses them instead of growing its own. Every cancel until this ships is lost for good, since the row does not record it.
+- **Render parity task included:** the milestone changes GraphQL and the dashboard. Render's public REST deploy, its `deploy_ended` reason and its MCP server carry no canceler, so t006 checks that REST and MCP did not gain one.
+- **Not duplicated (checked 2026-12-04 across every workstream, open, blocked and done):** w1/221 names an API key's creator on the trigger and mentions this cancel; w31/142 is the raw client id that API-key rows record; w31/454 is the cron runs' canceler withheld from scoped keys. None records a deploy's canceler.
