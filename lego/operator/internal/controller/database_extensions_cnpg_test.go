@@ -23,6 +23,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -240,11 +241,7 @@ const (
 
 func (m *operandMove) run(sql string) string {
 	m.t.Helper()
-	out, err := m.asOwner(sql)
-	if err != nil {
-		m.t.Fatalf("%s: %v %q", sql, err, out)
-	}
-	return out
+	return mustOwner(m.t, m.asOwner, sql)
 }
 
 func (m *operandMove) superuser(sql string) string {
@@ -545,7 +542,7 @@ func (m *operandMove) verifyIvm(maintenance string) {
 	t := m.t
 	want := ivmSnapshots()
 	for run := 1; run <= 2; run++ {
-		if got := ivmSnapshotsIn(t, m.run(maintenance)); !slices.EqualFunc(got, want, ivmSnapshot.equal) {
+		if got := ivmSnapshotsIn(t, m.run(maintenance)); !reflect.DeepEqual(got, want) {
 			t.Fatalf("run %d of the original pg_ivm command and IMMV = %v, want %v", run, got, want)
 		}
 	}
@@ -577,8 +574,6 @@ type ivmSnapshot struct {
 	Phase string  `json:"phase"`
 	Rows  [][]any `json:"rows"`
 }
-
-func (s ivmSnapshot) equal(o ivmSnapshot) bool { return fmt.Sprint(s) == fmt.Sprint(o) }
 
 // ivmSnapshots computes, without PostgreSQL, what the finding's IMMV holds
 // after each step: region, row count and sum of cents, ordered by bytes.
@@ -727,7 +722,7 @@ func waitFor(t *testing.T, timeout time.Duration, what string, done func() bool)
 // logger="extension-upgrade" when an extension is blocked by a dependent view
 // while continuing to update other extensions and keeping the cluster healthy.
 // It also carries the owner's pg_ivm IMMVs across the upgrade (w8/m110,
-// cnpg-1.30.1-bex.3): the views go on following their tables, refuse direct
+// cnpg-1.30.1-bex.4): the views go on following their tables, refuse direct
 // writes, and one refreshed WITH NO DATA stays that way.
 func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 	kubeconfig := os.Getenv("BEX_CNPG_KUBECONFIG")
@@ -949,7 +944,7 @@ func mustOwner(t *testing.T, asOwner func(string) (string, error), sql string) s
 	t.Helper()
 	out, err := asOwner(sql)
 	if err != nil {
-		t.Fatalf("%s: %v %s", sql, err, out)
+		t.Fatalf("%s: %v %q", sql, err, out)
 	}
 	return out
 }

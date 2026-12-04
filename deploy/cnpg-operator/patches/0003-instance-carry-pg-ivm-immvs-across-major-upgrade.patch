@@ -32,15 +32,15 @@ v1.17):
   every database was reached.
 ---
  .../manager/instance/upgrade/execute/cmd.go   |  17 ++
- .../manager/instance/upgrade/execute/immv.go  | 159 ++++++++++++++++++
- .../instance/upgrade/execute/immv_test.go     | 100 +++++++++++
+ .../manager/instance/upgrade/execute/immv.go  | 152 +++++++++++++++++
+ .../instance/upgrade/execute/immv_test.go     | 105 ++++++++++++
  .../management/controller/immv_upgrade.go     | 111 ++++++++++++
  .../controller/immv_upgrade_test.go           | 148 ++++++++++++++++
  .../controller/instance_controller.go         |   1 +
  internal/management/immv/immv.go              | 159 ++++++++++++++++++
  internal/management/immv/immv_test.go         | 131 +++++++++++++++
  internal/management/immv/suite_test.go        |  32 ++++
- 9 files changed, 858 insertions(+)
+ 9 files changed, 856 insertions(+)
  create mode 100644 internal/cmd/manager/instance/upgrade/execute/immv.go
  create mode 100644 internal/cmd/manager/instance/upgrade/execute/immv_test.go
  create mode 100644 internal/management/controller/immv_upgrade.go
@@ -86,10 +86,10 @@ index b394f2b..ec833bf 100644
  	if err := ui.runPgUpgrade(newDataDir); err != nil {
 diff --git a/internal/cmd/manager/instance/upgrade/execute/immv.go b/internal/cmd/manager/instance/upgrade/execute/immv.go
 new file mode 100644
-index 0000000..f0a3b89
+index 0000000..2c5db38
 --- /dev/null
 +++ b/internal/cmd/manager/instance/upgrade/execute/immv.go
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,152 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -114,6 +114,7 @@ index 0000000..f0a3b89
 +import (
 +	"context"
 +	"database/sql"
++	"errors"
 +	"fmt"
 +	"os"
 +	"os/exec"
@@ -124,14 +125,13 @@ index 0000000..f0a3b89
 +	"github.com/jackc/pgx/v5/stdlib"
 +
 +	"github.com/cloudnative-pg/cloudnative-pg/internal/management/immv"
++	postgresutils "github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/utils"
 +	postgresConfig "github.com/cloudnative-pg/cloudnative-pg/pkg/postgres"
 +)
 +
 +// immvCapturePort is the port the old server listens on, on a private socket
 +// only, while its IMMVs are read. pg_upgrade itself uses 50432.
 +const immvCapturePort = 50431
-+
-+const accessibleDatabasesSQL = `SELECT datname FROM pg_catalog.pg_database WHERE datallowconn ORDER BY datname`
 +
 +// captureIMMVs reads pg_ivm's IMMVs from the old server before pg_upgrade
 +// runs (see package immv). It starts the old server the way pg_upgrade does
@@ -217,22 +217,15 @@ index 0000000..f0a3b89
 +	defer func() {
 +		_ = db.Close()
 +	}()
-+	rows, err := db.QueryContext(ctx, accessibleDatabasesSQL)
++	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 +	if err != nil {
-+		return nil, fmt.Errorf("listing the databases: %w", err)
++		return nil, err
 +	}
 +	defer func() {
-+		_ = rows.Close()
++		_ = tx.Rollback()
 +	}()
-+	var databases []string
-+	for rows.Next() {
-+		var name string
-+		if err := rows.Scan(&name); err != nil {
-+			return nil, err
-+		}
-+		databases = append(databases, name)
-+	}
-+	return databases, rows.Err()
++	databases, errs := postgresutils.GetAllAccessibleDatabases(tx, "datallowconn")
++	return databases, errors.Join(errs...)
 +}
 +
 +func captureDatabase(
@@ -251,10 +244,10 @@ index 0000000..f0a3b89
 +}
 diff --git a/internal/cmd/manager/instance/upgrade/execute/immv_test.go b/internal/cmd/manager/instance/upgrade/execute/immv_test.go
 new file mode 100644
-index 0000000..dfd15e4
+index 0000000..b70c3f2
 --- /dev/null
 +++ b/internal/cmd/manager/instance/upgrade/execute/immv_test.go
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,105 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -296,7 +289,8 @@ index 0000000..dfd15e4
 +JOIN pg_catalog.pg_class c ON c.oid = i.immvrelid
 +JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 +ORDER BY 1`
-+		definition = " SELECT region,\n    count(*) AS cnt\n   FROM app.orders\n  GROUP BY region"
++		definition   = " SELECT region,\n    count(*) AS cnt\n   FROM app.orders\n  GROUP BY region"
++		databasesSQL = "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn"
 +	)
 +	newMockDB := func() (*sql.DB, sqlmock.Sqlmock) {
 +		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
@@ -316,8 +310,10 @@ index 0000000..dfd15e4
 +
 +	It("reads every database that allows connections", func(ctx SpecContext) {
 +		listing, listingMock := newMockDB()
-+		listingMock.ExpectQuery(accessibleDatabasesSQL).
++		listingMock.ExpectBegin()
++		listingMock.ExpectQuery(databasesSQL).
 +			WillReturnRows(sqlmock.NewRows([]string{"datname"}).AddRow("postgres").AddRow("shop"))
++		listingMock.ExpectRollback()
 +		postgresDB, postgresMock := newMockDB()
 +		postgresMock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 +		shopDB, shopMock := newMockDB()
@@ -342,7 +338,9 @@ index 0000000..dfd15e4
 +	It("fails before pg_upgrade when a database's views cannot be read", func(ctx SpecContext) {
 +		postgresDB, postgresMock := newMockDB()
 +		shopDB, shopMock := newMockDB()
-+		postgresMock.ExpectQuery(accessibleDatabasesSQL).WillReturnRows(sqlmock.NewRows([]string{"datname"}).AddRow("shop"))
++		postgresMock.ExpectBegin()
++		postgresMock.ExpectQuery(databasesSQL).WillReturnRows(sqlmock.NewRows([]string{"datname"}).AddRow("shop"))
++		postgresMock.ExpectRollback()
 +		shopMock.ExpectQuery(hasPgIvmSQL).WillReturnError(errors.New("connection refused"))
 +		_, err := collectIMMVs(ctx, func(name string) (*sql.DB, error) {
 +			return map[string]*sql.DB{"postgres": postgresDB, "shop": shopDB}[name], nil

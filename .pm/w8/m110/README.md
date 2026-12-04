@@ -1,6 +1,6 @@
 # w8 · m110 — Make incremental views usable in managed Postgres
 
-**Worker:** worker8 **Goal:** ordinary applications can use documented incremental views on managed PostgreSQL. **Status:** in progress (t001, t002 done; t003 in progress: CloudNativePG build `bex.3` carries IMMVs across an in-place major upgrade and awaits its real-CNPG qualification and pin)
+**Worker:** worker8 **Goal:** ordinary applications can use documented incremental views on managed PostgreSQL. **Status:** in progress (t001, t002 done; t003 in progress: CloudNativePG build `bex.4` carries IMMVs across an in-place major upgrade and awaits its real-CNPG qualification and pin)
 
 ## Tasks (in order)
 
@@ -69,4 +69,5 @@ The corrected shared operand/restore source and maintained tests shipped in `fa8
     - A logical export: `deploy/pg-operand/export.sh` writes the `pg_ivm_restore.sql` sidecar, and `bex-postgres-restore` applies it. `check.sh` gates this per major on both architectures.
     - Point-in-time recovery and replicas copy physical files, so the triggers come with them.
     - A suspend and resume, and a move onto the operand: a database created before the move never had pg_ivm.
-  - Next: qualify the published `bex.3` build on real CloudNativePG (`cnpg-operator-qualify.yml`, `operator=candidate`), show the failure on `bex.2`, then pin it.
+  - `/simplify` (t005) moved the Job's database listing onto CloudNativePG's own `GetAllAccessibleDatabases`, so the build that carries patch `0003` is `bex.4`. `bex.3` (`f6e6954e02`) is never pinned.
+  - Next: qualify the published `bex.4` build on real CloudNativePG (`cnpg-operator-qualify.yml`, `operator=candidate`), show the failure on `bex.2`, then pin it.
