@@ -1,6 +1,6 @@
 # w1 · m762 — A deploy a person canceled says who, as Render's "Canceled by you" does
 
-**Worker:** worker1 **Goal:** a canceled deploy's page says who canceled it, as Render's does: "Canceled by you" to the person who canceled it, "Canceled by \<avatar> \<email>" to everyone else who may read members, and "… via API" when an API key did it. bex-api records the canceler on the deploy row and serves it under Render's names, `canceledBy` and `canceledWithApiKey`, on GraphQL `Deploy` and on the `deploy_ended` event's reason. **Status:** in progress (t001–t004 and t006–t008 done; t005's local walk done, its production walk and t009 open)
+**Worker:** worker1 **Goal:** a canceled deploy's page says who canceled it, as Render's does: "Canceled by you" to the person who canceled it, "Canceled by \<avatar> \<email>" to everyone else who may read members, and "… via API" when an API key did it. bex-api records the canceler on the deploy row and serves it under Render's names, `canceledBy` and `canceledWithApiKey`, on GraphQL `Deploy` and on the `deploy_ended` event's reason. **Status:** blocked (pin must carry `7d1f10fac8`; t001–t004 and t006–t008 done, t005's local walk done, its production walk and t009 open)
 
 ## Tasks (in order)
 
@@ -35,7 +35,7 @@ Read 2026-12-04 from Render's public dashboard bundle (entry `index-BKQZv9BH.js`
 - **The read.** The entry chunk's `ServerDeployEndedEvents` query reads `serviceEvents(serviceId, include: ["DeployEnded"], limit: 30) { events { id … on DeployEnded { deployId reason { newDeploy { id } canceledBy { id email avatarDownload { url } } canceledWithApiKey suspended } } } }`, keyed by `deployId`.
 - **The kind** (`FailureReasonFragment-*.js`, the reason mapper): when `canceledBy` resolves to a user, the kind is `api` if `canceledWithApiKey` else `user`; otherwise `superseded` for a `newDeploy`, `suspended` for `suspended`, else `unknown`. So "via API" never stands without a person.
 - **The sentence** (`CancelReasonText-*.js`): `user` and `api` read "Canceled by", then "you" when the user's email is the viewer's, else `Avatar` `avatarOnly` at `small` (20 px) and the email in a `flex items-center gap-x-1` span, then "via API" for `api`; the whole line is `flex flex-wrap items-center gap-x-1`. `suspended` reads "Canceled when the service was suspended", `unknown` "Canceled".
-- **The Notices** (`DeployContainer-*.js`): the cancel entry stands only for the kinds `user`, `api` and `suspended`, after "Synced from" and before "Another deploy started". An `unknown` cancel has no entry. This is entry 10 of [deploy-detail-page.md § Notices](../../../docs/render-artifacts/deploy-detail-page.md#notices) (entry 9 when w1/167 was filed, before w3/177 added the Rebuild and deploy entry).
+- **The Notices** (`DeployContainer-*.js`): the cancel entry stands only for the kinds `user`, `api` and `suspended`, after "Synced from" and before "Another deploy started". An `unknown` cancel has no entry. This is entry 10 of [deploy-detail-page.md § Notices](../../../../docs/render-artifacts/deploy-detail-page.md#notices) (entry 9 when w1/167 was filed, before w3/177 added the Rebuild and deploy entry).
 - **Render's API keys belong to a user**, so its "via API" names the key's owner. bex's do not yet name anyone: see § Identity and privacy.
 
 ## bex today
@@ -64,8 +64,8 @@ These follow w1/m756, which decided how a deploy's trigger person is exposed. Th
 
 ## Source + Goal linkage
 
-- **Source:** [w1/167](../done/167.md), found by w1/m659 t007 (2026-11-26). Promoted 2026-12-04 by `/loopx w1`: a new migration and a write on all three cancel paths, two GraphQL surfaces with a scoped-key decision and tests, and a Notices entry with an avatar in eight locales, a frame and a production walk, more than one sitting.
-- **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first)). It finishes the people Render's deploy page names with an avatar, after w1/m756's trigger.
+- **Source:** [w1/167](../../done/167.md), found by w1/m659 t007 (2026-11-26). Promoted 2026-12-04 by `/loopx w1`: a new migration and a write on all three cancel paths, two GraphQL surfaces with a scoped-key decision and tests, and a Notices entry with an avatar in eight locales, a frame and a production walk, more than one sitting.
+- **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)). It finishes the people Render's deploy page names with an avatar, after w1/m756's trigger.
 - **Expected outcome:** a member who opens a deploy someone canceled sees who did it, as on Render, and a teammate sees that it was them.
 - **Why now:** w1/m756 just built the resolver, the scoped-key rule and the "by you" pattern this needs, so the canceler reuses them instead of growing its own. Every cancel until this ships is lost for good, since the row does not record it.
 - **Render parity task included:** the milestone changes GraphQL and the dashboard. Render's public REST deploy, its `deploy_ended` reason and its MCP server carry no canceler, so t006 checks that REST and MCP did not gain one.
