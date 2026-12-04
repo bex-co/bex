@@ -1217,7 +1217,7 @@ func (s *Service) LinkService(ctx context.Context, gid, service string, mode Dep
 	if err != nil {
 		return LinkStarted{}, err
 	}
-	return s.linkFetched(ctx, gid, a, true, ownerMode(a, mode))
+	return s.linkFetched(ctx, gid, a, true, mode)
 }
 
 // linkFetched is LinkService's post-authorize body, shared with LinkEnvGroup (the
@@ -1246,11 +1246,16 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	}
 	// Guard order: both objects authorized above (the service by the caller,
 	// the group here), so the mode is judged only now. Judging it first would
-	// answer an unauthorized caller with 400 instead of 403/404. The resolved
-	// mode carries the caller's string through (ownerMode passes an unknown
-	// request on), so this refuses exactly what the old top-of-verb check did.
+	// answer an unauthorized caller with 400 instead of 403/404. What is
+	// judged is the requested mode, before ownerMode resolves it: resolving
+	// first would launder an unknown request into NO_DEPLOY on a suspended
+	// service or a build source, which the unlink's check of the requested
+	// mode refuses. A Blueprint sync passes gatedMode, which always validates.
 	if err := mode.validate(); err != nil {
 		return LinkStarted{}, err
+	}
+	if owner {
+		mode = ownerMode(a, mode)
 	}
 	if err = s.withGroupContent(ctx, gid, func(_ context.Context, fresh store.EnvGroup) error {
 		g = fresh

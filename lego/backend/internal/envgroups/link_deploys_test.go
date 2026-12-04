@@ -532,6 +532,99 @@ func TestAnUnknownModeIsRefused(t *testing.T) {
 	}
 }
 
+// A link refuses a mode Render does not have on every service kind, as an
+// unlink does: ownerMode resolves the effective mode only for a requested
+// mode that validates, so an unknown one is never laundered into NO_DEPLOY
+// on a suspended service or a build source. Either verb refuses before
+// anything is written, and a refused unlink leaves the link standing.
+func TestAnUnknownModeIsRefusedOnEveryServiceKind(t *testing.T) {
+	apps := map[string]func() *appv1alpha1.App{
+		"suspended web service": func() *appv1alpha1.App {
+			a := trackedRepoApp("off", false)
+			a.Spec.Suspended = true
+			return a
+		},
+		"build source": func() *appv1alpha1.App { return trackedBuildSource("bds") },
+	}
+	serviceName := map[string]string{
+		"suspended web service": "off",
+		"build source":          "bds",
+	}
+	wantRefused := func(t *testing.T, err error, verb string) {
+		t.Helper()
+		var coded *core.CodedError
+		if err == nil {
+			t.Fatalf("%s took an unknown mode", verb)
+		} else if !errors.As(err, &coded) || coded.Code != "ENV_GROUP_DEPLOY_MODE_INVALID" || !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("%s = %v, want ENV_GROUP_DEPLOY_MODE_INVALID (400)", verb, err)
+		}
+	}
+	ctxFor := func(name string) context.Context {
+		if name == "build source" {
+			return core.WithBuildSources(testCtx())
+		}
+		return testCtx()
+	}
+	for name, makeApp := range apps {
+		t.Run(name+" link", func(t *testing.T) {
+			rec := &recordingDeploys{}
+			svc := recordedService(rec, makeApp())
+			group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
+			if err != nil {
+				t.Fatalf("create group: %v", err)
+			}
+			_, err = svc.LinkService(ctxFor(name), group.ID, serviceName[name], "BOGUS")
+			wantRefused(t, err, "link")
+			if links := getGroup(t, svc, group.ID).ServiceLinks; len(links) != 0 {
+				t.Fatalf("a refused link wrote links %v", links)
+			}
+			if len(rec.rows) != 0 {
+				t.Fatalf("a refused link opened deploys %+v", rec.rows)
+			}
+		})
+		t.Run(name+" unlink", func(t *testing.T) {
+			rec := &recordingDeploys{}
+			svc := recordedService(rec, makeApp())
+			group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
+			if err != nil {
+				t.Fatalf("create group: %v", err)
+			}
+			if _, err := svc.LinkService(ctxFor(name), group.ID, serviceName[name], DeployModeNoDeploy); err != nil {
+				t.Fatalf("stage the link: %v", err)
+			}
+			rec.rows = nil
+			_, err = svc.UnlinkService(ctxFor(name), group.ID, serviceName[name], "BOGUS")
+			wantRefused(t, err, "unlink")
+			if links := getGroup(t, svc, group.ID).ServiceLinks; len(links) != 1 {
+				t.Fatalf("a refused unlink moved the link: links %v", links)
+			}
+			if len(rec.rows) != 0 {
+				t.Fatalf("a refused unlink opened deploys %+v", rec.rows)
+			}
+		})
+	}
+	// MCP's deployMode is a JSON-schema hint, not a gate: a raw string
+	// reaches the verb, so a suspended link must refuse it there.
+	t.Run("suspended MCP link", func(t *testing.T) {
+		a := trackedRepoApp("off", false)
+		a.Spec.Suspended = true
+		svc := recordedService(&recordingDeploys{}, a)
+		group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
+		if err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+		res, err := mcpSession(t, svc).CallTool(testCtx(), &mcp.CallToolParams{
+			Name: "link_env_group", Arguments: map[string]any{"id": group.ID, "serviceId": "off", "deployMode": "BOGUS"},
+		})
+		if err == nil && (res == nil || !res.IsError) {
+			t.Fatalf("a suspended MCP link took deployMode BOGUS")
+		}
+		if links := getGroup(t, svc, group.ID).ServiceLinks; len(links) != 0 {
+			t.Fatalf("a refused MCP link wrote links %v", links)
+		}
+	})
+}
+
 // Authorization runs before deployMode validation, on both verbs: a caller
 // who may not touch the service or the group learns that (403/404), not that
 // their mode string is unknown (400). The mode check stays where an
