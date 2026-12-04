@@ -1268,7 +1268,11 @@ func (h *Handler) handleNotModified(resp *http.Response, st *fill, now time.Time
 
 	merged := mergeNotModifiedHeaders(st.stale.header, resp.Header)
 	pol, _ := responsePolicyAt(st.stale.status, merged, now)
-	if pol.ttl > 0 && codingFitsBucket(merged, st.bucket) {
+	// The 304 carries no representation, so a Content-Encoding it names can
+	// never describe the stored bytes: refreshing or answering with it would
+	// relabel those bytes for the wrong codec (w2/m769 poisoning guard).
+	// Only a match keeps the stored labeling byte-true.
+	if pol.ttl > 0 && codingFitsBucket(merged, st.bucket) && sameContentEncoding(st.stale.header, merged) {
 		refreshed := newEntry(st.key, st.stale.status, merged, st.stale.body, st.stale.file, st.stale.size, now, pol)
 		if h.store(refreshed, st.generation, refreshed.file != "") {
 			st.flight.settle(refreshed, statusHit)
@@ -1278,6 +1282,13 @@ func (h *Handler) handleNotModified(resp *http.Response, st *fill, now time.Time
 	} else {
 		h.evictIfSame(st.key, st.stale, st.generation)
 		st.flight.settle(nil, "")
+		// Answer the leader from the stored labeling: the bytes served are
+		// the stale's, whatever the 304 claimed.
+		if ce, ok := st.stale.header["Content-Encoding"]; ok {
+			merged["Content-Encoding"] = slices.Clone(ce)
+		} else {
+			merged.Del("Content-Encoding")
+		}
 	}
 	st.handledInDecide = true
 	if st.background {
