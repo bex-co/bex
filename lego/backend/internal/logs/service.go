@@ -209,7 +209,9 @@ type LogEntry struct {
 	Labels    map[string]string `json:"labels,omitempty"`
 	// idStamp is the moment logID names the line by when it is not Timestamp:
 	// a verdict held after its build's last line is named by its close
-	// (closeAfterBuild). "" for every other line.
+	// (closeAfterBuild), and a rollout line held after a first exit's verdict
+	// by its moment without the verdict (rolloutLinesWith, w6/m772). "" for
+	// every other line.
 	idStamp string
 }
 

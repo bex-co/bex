@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,8 @@ import (
 
 	"github.com/bex-co/bex/lego/types/deploybudgets"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
 // w32/m560: the reconciler copies the operator's record of a release's
@@ -173,5 +176,70 @@ func TestReconcilerCopiesFirstExitBeforeClosingUpdateFailed(t *testing.T) {
 	}
 	if d := m.deploys["dep-2"]; !d.Rollout.FirstExitAt.Equal(firstEnd.Time) || *d.Rollout.FirstExitCode != 0 {
 		t.Fatalf("closed row changed first exit: (%v, %v)", d.Rollout.FirstExitAt, d.Rollout.FirstExitCode)
+	}
+}
+
+// w6/m772: the reconciler copies each restart the operator recorded onto the
+// release's open row, naming its pod by the public instance id the service's
+// instances, logs and metrics carry, and keeps them once the row closes. A
+// row already holding a restart is not written again, and one at its bound
+// takes no more.
+func TestReconcilerCopiesEachRestartWithItsPublicInstanceID(t *testing.T) {
+	ctx := context.Background()
+	m := newMemStore()
+	m.deploys["dep-2"] = Deploy{ID: "dep-2", AppID: "srv-d4restart0000000000", Generation: 2, Status: DeployUpdateInProgress, CreatedAt: time.Now()}
+	r := &Reconciler{Store: m, DeployGateTimeout: deploybudgets.DeployGateTimeout}
+	started := time.Date(2026, 12, 4, 21, 9, 17, 97000000, time.UTC)
+	first, again := metav1.NewTime(started.Add(4*time.Second).Truncate(time.Second)), metav1.NewTime(started.Add(5*time.Second).Truncate(time.Second))
+	app := &appv1alpha1.App{}
+	app.Generation = 2
+	app.Status.ReleaseGeneration = 2
+	app.Status.Phase = appv1alpha1.PhaseDeploying
+	app.Status.ReleaseRollout = &appv1alpha1.ReleaseRolloutStatus{
+		Generation: 2, StartedAt: metav1.NewMicroTime(started),
+		AppStarts:   []metav1.Time{first, again},
+		AppRestarts: []appv1alpha1.ReleaseRolloutRestart{{StartedAt: again, Instance: "web-7d9c5-x2x7q"}},
+	}
+	r.recordDeploy(ctx, DesiredApp{}, m.deploys["dep-2"], app)
+	want := []AppRestart{{At: again.Time, Instance: ids.ServiceInstanceID("srv-d4restart0000000000", "web-7d9c5-x2x7q")}}
+	if got := m.deploys["dep-2"].Rollout.AppRestarts; !slices.EqualFunc(got, want, AppRestart.equal) {
+		t.Fatalf("restarts = %+v, want %+v: the restart with the pod's public instance id", got, want)
+	}
+	if !strings.HasPrefix(want[0].Instance, "srv-d4restart0000000000-") || len(want[0].Instance) != len("srv-d4restart0000000000-")+ids.InstanceSlugLen {
+		t.Fatalf("instance id %q is not the service's public instance id", want[0].Instance)
+	}
+
+	row := m.deploys["dep-2"].Rollout
+	rec, ok := releaseRolloutFor(app, "srv-d4restart0000000000", 2)
+	if !ok || !row.holds(rec) {
+		t.Fatalf("a row holding the record must not be written again: holds(%+v) on %+v", rec, row)
+	}
+	later := metav1.NewTime(again.Add(20 * time.Second))
+	app.Status.ReleaseRollout.AppRestarts = append(app.Status.ReleaseRollout.AppRestarts, appv1alpha1.ReleaseRolloutRestart{StartedAt: later, Instance: "web-7d9c5-x2x7q"})
+	if rec, _ := releaseRolloutFor(app, "srv-d4restart0000000000", 2); row.holds(rec) {
+		t.Fatal("a new restart must be written")
+	}
+	full := DeployRollout{StartedAt: row.StartedAt}
+	for i := range appv1alpha1.MaxReleaseRolloutAppStarts {
+		full.AppRestarts = append(full.AppRestarts, AppRestart{At: started.Add(time.Duration(i) * time.Second), Instance: "x"})
+	}
+	if !full.holds(DeployRollout{StartedAt: row.StartedAt, AppRestarts: []AppRestart{{At: started.Add(time.Hour), Instance: "x"}}}) {
+		t.Error("a row at its bound takes no more restarts")
+	}
+
+	// The pass that closes the row keeps what it had; a later record does not
+	// reach it.
+	if err := m.SetDeployRollout(ctx, "dep-2", DeployRollout{StartedAt: row.StartedAt, AppRestarts: []AppRestart{{At: later.Time, Instance: "y"}}}); err != nil {
+		t.Fatal(err)
+	}
+	closed := m.deploys["dep-2"]
+	now := time.Now()
+	closed.FinishedAt = &now
+	m.deploys["dep-2"] = closed
+	if err := m.SetDeployRollout(ctx, "dep-2", DeployRollout{StartedAt: row.StartedAt, AppRestarts: []AppRestart{{At: later.Add(time.Minute), Instance: "z"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.deploys["dep-2"].Rollout.AppRestarts; len(got) != 2 {
+		t.Fatalf("a closed row grew: %+v", got)
 	}
 }

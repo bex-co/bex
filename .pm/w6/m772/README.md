@@ -1,20 +1,20 @@
 # w6 · m772 — A start command that exits reads as Render's: Application exited early, and Instance restarted
 
-**Worker:** worker6 **Goal:** a start command that exits with status 0 during a deploy logs Render's `==> Application exited early` and the troubleshooting line instead of `==> Exited with status 0`, and each restart the platform makes of a crashed instance during a deploy logs Render's `==> Instance <instance id> restarted`, in the order Render's logs show. **Status:** todo
+**Worker:** worker6 **Goal:** a start command that exits with status 0 during a deploy logs Render's `==> Application exited early` and the troubleshooting line instead of `==> Exited with status 0`, and each restart the platform makes of a crashed instance during a deploy logs Render's `==> Instance <instance id> restarted`, in the order Render's logs show. **Status:** todo (t001–t005, t008, t009 done; t006, t007 and t010 wait for production to run the change)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Pin Render's exit-0 and restart lines from public deploy logs | 40m | — |
-| [t002](t002.md) | A start command that exits 0 logs `Application exited early` | 45m | t001 |
-| [t003](t003.md) | The operator records each restart's instance with its start | 1h | t001 |
-| [t004](t004.md) | The narrator writes `Instance <id> restarted` for each restart | 45m | t003 |
-| [t005](t005.md) | ADR018 records both lines | 15m | t002, t004 |
+| [t001](done/t001.md) | Pin Render's exit-0 and restart lines from public deploy logs — **DONE** | 40m | — |
+| [t002](done/t002.md) | A start command that exits 0 logs `Application exited early` — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | The operator records each restart's instance with its start — **DONE** | 1h | t001 |
+| [t004](done/t004.md) | The narrator writes `Instance <id> restarted` for each restart — **DONE** | 45m | t003 |
+| [t005](done/t005.md) | ADR018 records both lines — **DONE** | 15m | t002, t004 |
 | [t006](t006.md) | Ship it and read both lines on production on every surface | 40m | t005 |
 | [t007](t007.md) | Render parity | 20m | t006 |
-| [t008](t008.md) | Simplify | 15m | t007 |
-| [t009](t009.md) | Test coverage | 30m | t007 |
+| [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
 | [t010](t010.md) | Closeout | 10m | t008, t009 |
 
 Total: **10 tasks, about 5h20m**.

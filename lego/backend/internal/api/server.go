@@ -956,6 +956,16 @@ func hostOf(rawURL string) string {
 	return u.Hostname()
 }
 
+// instanceRestarts is a deploy row's recorded restarts as the deploy log
+// narrates them (w6/m772).
+func instanceRestarts(restarts []store.AppRestart) []logs.InstanceRestart {
+	var out []logs.InstanceRestart
+	for _, r := range restarts {
+		out = append(out, logs.InstanceRestart{At: r.At, Instance: r.Instance})
+	}
+	return out
+}
+
 // datastoreLogsAdapter projects the shared log service onto the datastore log
 // seam. Postgres and Key Value both alias datastorelogs.Query/Entry, so one
 // concrete adapter serves both fields rather than a copy per datastore.
@@ -1114,7 +1124,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 				out = append(out, logs.DeployProgress{ID: r.ID, Generation: r.Generation, Status: r.Status, Image: store.PublicImageRef(r.Image), PlatformImage: store.PlatformImage(r.Image), Repo: r.Repo, Branch: r.Branch, Commit: r.Commit, FailureReason: r.FailureReason, DetectedHTTPPort: r.DetectedHTTPPort, CreatedAt: r.CreatedAt, Built: built[r.ID],
 					StartedAt: at(r.StartedAt), FinishedAt: at(r.FinishedAt), PortScanSince: at(r.PortScanSince), PortScanUntil: at(r.PortScanUntil),
 					PortScanFound: r.PortScanFound, PortScanFoundAt: at(r.PortScanFoundAt), TimedOut: r.End.TimedOutSeconds > 0, ExitCode: r.End.ExitCode, OOMKilled: r.End.OOMKilled,
-					RolloutStartedAt: at(r.Rollout.StartedAt), AppStartedAt: r.Rollout.AppStarts, StartCommand: r.Rollout.Command, InstanceAnnounces: r.Rollout.InstanceAnnounces, WebConcurrencyDefault: r.Rollout.WebConcurrency, FirstExitAt: at(r.Rollout.FirstExitAt), FirstExitCode: r.Rollout.FirstExitCode, LiveURLs: r.LiveURLs, CloneLines: r.CloneLines,
+					RolloutStartedAt: at(r.Rollout.StartedAt), AppStartedAt: r.Rollout.AppStarts, AppRestarts: instanceRestarts(r.Rollout.AppRestarts), StartCommand: r.Rollout.Command, InstanceAnnounces: r.Rollout.InstanceAnnounces, WebConcurrencyDefault: r.Rollout.WebConcurrency, FirstExitAt: at(r.Rollout.FirstExitAt), FirstExitCode: r.Rollout.FirstExitCode, LiveURLs: r.LiveURLs, CloneLines: r.CloneLines,
 					PreDeploy: logs.PreDeployRun{Status: r.PreDeployStatus, StartedAt: at(r.PreDeployRun.StartedAt), ContainerStartedAt: at(r.PreDeployRun.ContainerStartedAt), FinishedAt: at(r.PreDeployRun.FinishedAt),
 						Command: r.PreDeployRun.Command, Native: r.PreDeployRun.Native, ExitCode: r.PreDeployRun.ExitCode, OOMKilled: r.PreDeployRun.OOMKilled},
 					ReadAt: readAt})

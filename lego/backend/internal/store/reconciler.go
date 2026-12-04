@@ -1169,7 +1169,7 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 	// the row, so a rollout that went live between two passes keeps its lines,
 	// and from the record's generation alone: a superseded row's rollout is
 	// still its own.
-	if rollout, ok := releaseRolloutFor(cur, open.Generation); ok && !open.Rollout.holds(rollout) {
+	if rollout, ok := releaseRolloutFor(cur, open.AppID, open.Generation); ok && !open.Rollout.holds(rollout) {
 		if err := r.Store.SetDeployRollout(ctx, open.ID, rollout); err != nil {
 			log.Printf("controlplane: set deploy rollout %s: %v", open.ID, err)
 		}
@@ -1369,8 +1369,10 @@ func cloneLinesFor(app *appv1alpha1.App, generation int64) string {
 
 // releaseRolloutFor is the operator's record of one deploy row's release
 // rollout (status.releaseRollout, w32/m560). ok is false when the record is
-// another release's, or there is none.
-func releaseRolloutFor(app *appv1alpha1.App, generation int64) (DeployRollout, bool) {
+// another release's, or there is none. Each restart names its pod by the
+// public instance id of service appID, the one `bex services instances`, logs
+// and metrics use (w6/m772).
+func releaseRolloutFor(app *appv1alpha1.App, appID string, generation int64) (DeployRollout, bool) {
 	rec := app.Status.ReleaseRollout
 	if generation == 0 || rec == nil || rec.Generation != generation || rec.StartedAt.IsZero() {
 		return DeployRollout{}, false
@@ -1379,6 +1381,9 @@ func releaseRolloutFor(app *appv1alpha1.App, generation int64) (DeployRollout, b
 	out := DeployRollout{StartedAt: &started, Command: rec.Command, InstanceAnnounces: rec.InstanceAnnounces, WebConcurrency: rec.WebConcurrency}
 	for _, t := range rec.AppStarts {
 		out.AppStarts = append(out.AppStarts, t.Time)
+	}
+	for _, r := range rec.AppRestarts {
+		out.AppRestarts = append(out.AppRestarts, AppRestart{At: r.StartedAt.Time, Instance: ids.ServiceInstanceID(appID, r.Instance)})
 	}
 	if rec.FirstExit != nil && !rec.FirstExit.FinishedAt.IsZero() {
 		finished := rec.FirstExit.FinishedAt.Time
@@ -1390,8 +1395,8 @@ func releaseRolloutFor(app *appv1alpha1.App, generation int64) (DeployRollout, b
 
 // holds reports that a row's rollout already carries everything rec would
 // add (SetDeployRollout): its start, its first non-OOM exit (unless rec
-// carries an even earlier one), and each of rec's app starts unless the row's
-// are at their bound.
+// carries an even earlier one), each of rec's app starts unless the row's are
+// at their bound, and each of rec's restarts unless the row's are.
 func (r DeployRollout) holds(rec DeployRollout) bool {
 	if r.StartedAt == nil {
 		return false
@@ -1400,15 +1405,25 @@ func (r DeployRollout) holds(rec DeployRollout) bool {
 		(r.FirstExitAt == nil || rec.FirstExitAt.Before(*r.FirstExitAt)) {
 		return false
 	}
-	if len(r.AppStarts) >= appv1alpha1.MaxReleaseRolloutAppStarts {
-		return true
+	if len(r.AppStarts) < appv1alpha1.MaxReleaseRolloutAppStarts {
+		for _, t := range rec.AppStarts {
+			if !slices.ContainsFunc(r.AppStarts, t.Equal) {
+				return false
+			}
+		}
 	}
-	for _, t := range rec.AppStarts {
-		if !slices.ContainsFunc(r.AppStarts, t.Equal) {
-			return false
+	if len(r.AppRestarts) < appv1alpha1.MaxReleaseRolloutAppStarts {
+		for _, x := range rec.AppRestarts {
+			if !slices.ContainsFunc(r.AppRestarts, x.equal) {
+				return false
+			}
 		}
 	}
 	return true
+}
+
+func (x AppRestart) equal(y AppRestart) bool {
+	return x.Instance == y.Instance && x.At.Equal(y.At)
 }
 
 // preDeployRunFor is the operator's record of one deploy row's pre-deploy

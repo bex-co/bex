@@ -280,13 +280,12 @@ func TestFirstExitVerdictSuppressionAndFallbacks(t *testing.T) {
 			slices.Concat(built, []string{rendersDeploying, rendersWebConc1, rendersRunning, rendersLive}),
 		},
 		{
-			"exit code 0 is preserved at first exit",
+			"exit code 0 at first exit reads Application exited early (w6/m772)",
 			with(nativeRollout("update_failed"), func(d *DeployProgress) {
 				d.FirstExitAt, d.FirstExitCode = run1Exit, &exit0
 				d.ExitCode = &exit1
 			}),
-			slices.Concat(built, []string{rendersDeploying, rendersWebConc1, rendersRunning,
-				renderlog.PlatformFailure.Line("Exited with status 0"), rendersTroubleshoot}),
+			slices.Concat(built, []string{rendersDeploying, rendersWebConc1, rendersRunning, exitedEarly, rendersTroubleshoot}),
 		},
 		{
 			"OOMKilled keeps existing closing line even if FirstExitAt was recorded",
@@ -543,6 +542,8 @@ func TestFirstExitVerdictReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	d.FinishedAt = closedAt
 	d.InstanceAnnounces = true
 	d.AppStartedAt = []time.Time{run1Start, run2Start}
+	// w6/m772: the restart line reads the same on every surface too.
+	d.AppRestarts = []InstanceRestart{{At: run2Start, Instance: restartInstance}}
 	d.FirstExitAt, d.FirstExitCode = run1Exit, &code1
 	d.ExitCode = &code1
 
@@ -572,7 +573,7 @@ func TestFirstExitVerdictReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	extract := func(rows []verdictRow) []verdictRow {
 		var out []verdictRow
 		for _, r := range rows {
-			if r.msg == rendersExited1 || r.msg == rendersTroubleshoot {
+			if r.msg == rendersExited1 || r.msg == rendersTroubleshoot || r.msg == restartedLine(restartInstance) {
 				out = append(out, r)
 			}
 		}
@@ -590,8 +591,10 @@ func TestFirstExitVerdictReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 		restRows = append(restRows, verdictRow{l.ID, l.Timestamp, l.Message})
 	}
 	restVerdict := extract(restRows)
-	if len(restVerdict) != 2 {
-		t.Fatalf("REST verdict = %+v, want 2 lines", restVerdict)
+	if len(restVerdict) != 3 || !slices.ContainsFunc(restVerdict, func(r verdictRow) bool {
+		return r.msg == restartedLine(restartInstance) && r.ts == run2Start.Format(time.RFC3339Nano)
+	}) {
+		t.Fatalf("REST verdict = %+v, want the pair and the restart line at run 2's start", restVerdict)
 	}
 
 	// GraphQL

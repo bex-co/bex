@@ -2101,6 +2101,16 @@ type ReleaseRolloutStatus struct {
 	// +kubebuilder:validation:MaxItems=10
 	AppStarts []metav1.Time `json:"appStarts,omitempty"`
 
+	// AppRestarts are the restarts among AppStarts, oldest first, at most
+	// MaxReleaseRolloutAppStarts: each start of the app container after its
+	// first run on the same pod, with that pod (w6/m772). The deploy log
+	// writes Render's `==> Instance <instance id> restarted` at each. A record
+	// written before the field existed has none and writes no such line.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=10
+	AppRestarts []ReleaseRolloutRestart `json:"appRestarts,omitempty"`
+
 	// Command is the start command the release's app container launched on a
 	// native image, as configured ($PORT unexpanded); empty for any other
 	// launch (a Docker image, with or without a Docker Command, a prebuilt
@@ -2131,6 +2141,19 @@ type ReleaseRolloutStatus struct {
 	// and a newer release's rollout replaces the whole ReleaseRolloutStatus.
 	// +optional
 	FirstExit *ReleaseRolloutExitStatus `json:"firstExit,omitempty"`
+}
+
+// ReleaseRolloutRestart is one restart of a release's app container while its
+// rollout ran (w6/m772): the run's start and the pod it restarted on.
+type ReleaseRolloutRestart struct {
+	// StartedAt is when the restarted run started, in whole seconds as the
+	// kubelet reports it; the same moment AppStarts records.
+	StartedAt metav1.Time `json:"startedAt"`
+
+	// Instance is the pod whose app container restarted. bex-api names it by
+	// the pod's public instance id.
+	// +kubebuilder:validation:MaxLength=253
+	Instance string `json:"instance"`
 }
 
 // ReleaseRolloutExitStatus is the first non-OOM exit of a release's app

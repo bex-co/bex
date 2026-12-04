@@ -327,3 +327,96 @@ func TestPGDeployRolloutPersistsFirstNonOOMExit(t *testing.T) {
 		t.Fatalf("closed row changed first exit: (%v, %v)", r.FirstExitAt, r.FirstExitCode)
 	}
 }
+
+// w6/m772: an open row takes its release's restarts with their instances. They
+// merge distinct by moment and instance, oldest first, up to the bound,
+// whatever order the record is read in, without touching updated_at; a
+// terminal row keeps what it had. A row with no record reads none.
+func TestPGDeployRolloutMergesTheRestartsWithTheirInstances(t *testing.T) {
+	ctx := context.Background()
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	if err := Migrate(uri); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	st := NewPGStore(pool)
+	ten, err := st.CreateWorkspace(ctx, fmt.Sprintf("restarts-%d", time.Now().UnixNano()), PlanHobby, "test-restarts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.DeleteTenant(ctx, ten.ID) }()
+	app, err := st.CreateApp(ctx, App{
+		TenantID: ten.ID, Name: "web", Image: "busybox:1.36", Type: "web_service",
+		Branch: "main", Port: 10000, Replicas: 1, Tier: "starter",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.TransitionDeploy(ctx, app.FirstDeployID, DeployUpdateInProgress, RanImage{}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("start rollout = (%v, %v)", ok, err)
+	}
+	read := func() Deploy {
+		t.Helper()
+		d, err := st.GetDeploy(ctx, app.ID, app.FirstDeployID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	set := func(r DeployRollout) {
+		t.Helper()
+		if err := st.SetDeployRollout(ctx, app.FirstDeployID, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(s int) time.Time {
+		return time.Date(2026, 12, 4, 21, 9, 22, 0, time.UTC).Add(time.Duration(s) * time.Second)
+	}
+	a, b := app.ID+"-mk74w", app.ID+"-7gvr2"
+	started := time.Date(2026, 12, 4, 21, 9, 17, 97382000, time.UTC)
+
+	set(DeployRollout{StartedAt: &started})
+	if d := read(); d.Rollout.AppRestarts != nil {
+		t.Fatalf("a row with no restart reads %+v", d.Rollout.AppRestarts)
+	}
+	updated := read().UpdatedAt
+
+	set(DeployRollout{StartedAt: &started, AppRestarts: []AppRestart{{At: at(20), Instance: a}, {At: at(0), Instance: a}}})
+	if got, want := read().Rollout.AppRestarts, []AppRestart{{At: at(0), Instance: a}, {At: at(20), Instance: a}}; !slices.EqualFunc(got, want, AppRestart.equal) {
+		t.Fatalf("restarts = %+v, want %+v oldest first", got, want)
+	}
+	// Read again with another instance's restart in the same second: each is
+	// kept once, ordered by moment, then instance.
+	set(DeployRollout{StartedAt: &started, AppRestarts: []AppRestart{{At: at(20), Instance: a}, {At: at(0), Instance: b}, {At: at(0), Instance: a}}})
+	want := []AppRestart{{At: at(0), Instance: b}, {At: at(0), Instance: a}, {At: at(20), Instance: a}} // "-7gvr2" < "-mk74w"
+	if got := read().Rollout.AppRestarts; !slices.EqualFunc(got, want, AppRestart.equal) {
+		t.Fatalf("restarts = %+v, want %+v", got, want)
+	}
+	var many []AppRestart
+	for i := range 2 * appv1alpha1.MaxReleaseRolloutAppStarts {
+		many = append(many, AppRestart{At: at(100 + i), Instance: a})
+	}
+	set(DeployRollout{StartedAt: &started, AppRestarts: many})
+	got := read().Rollout.AppRestarts
+	if len(got) != appv1alpha1.MaxReleaseRolloutAppStarts || !got[0].At.Equal(at(0)) || !got[3].At.Equal(at(100)) {
+		t.Fatalf("bounded restarts = %+v, want the oldest %d", got, appv1alpha1.MaxReleaseRolloutAppStarts)
+	}
+	if d := read(); !d.UpdatedAt.Equal(updated) {
+		t.Fatalf("updated_at moved from %v to %v: an observation is not a transition", updated, d.UpdatedAt)
+	}
+
+	if ok, err := st.TransitionDeploy(ctx, app.FirstDeployID, DeployUpdateFailed, RanImage{}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("close = (%v, %v)", ok, err)
+	}
+	set(DeployRollout{StartedAt: &started, AppRestarts: []AppRestart{{At: at(-5), Instance: b}}})
+	if d := read(); !slices.EqualFunc(d.Rollout.AppRestarts, got, AppRestart.equal) {
+		t.Fatalf("a closed row changed: %+v", d.Rollout.AppRestarts)
+	}
+}

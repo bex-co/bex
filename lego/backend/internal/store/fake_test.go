@@ -1005,8 +1005,8 @@ func (m *memStore) SetDeployStallReason(_ context.Context, id, reason string) er
 }
 
 // SetDeployRollout mirrors PGStore: open rows only, the start, command,
-// whether the instance names it and the default once, the app starts merged
-// distinct, oldest first and bounded.
+// whether the instance names it and the default once, the app starts and the
+// restarts among them merged distinct, oldest first and bounded.
 func (m *memStore) SetDeployRollout(_ context.Context, id string, rollout DeployRollout) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1023,6 +1023,15 @@ func (m *memStore) SetDeployRollout(_ context.Context, id string, rollout Deploy
 	slices.SortFunc(starts, time.Time.Compare)
 	starts = slices.CompactFunc(starts, time.Time.Equal)
 	d.Rollout.AppStarts = starts[:min(len(starts), appv1alpha1.MaxReleaseRolloutAppStarts)]
+	restarts := slices.Concat(d.Rollout.AppRestarts, rollout.AppRestarts)
+	slices.SortFunc(restarts, func(a, b AppRestart) int {
+		if c := a.At.Compare(b.At); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Instance, b.Instance)
+	})
+	restarts = slices.CompactFunc(restarts, AppRestart.equal)
+	d.Rollout.AppRestarts = restarts[:min(len(restarts), appv1alpha1.MaxReleaseRolloutAppStarts)]
 	if rollout.FirstExitAt != nil && rollout.FirstExitCode != nil &&
 		(d.Rollout.FirstExitAt == nil || rollout.FirstExitAt.Before(*d.Rollout.FirstExitAt)) {
 		finished := *rollout.FirstExitAt

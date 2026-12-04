@@ -48,6 +48,9 @@ const (
 	rendersPortDocs         = "\x1b[0;31m\x1b[1m==> Docs on specifying a port: https://render.com/docs/web-services#port-binding\x1b[0m"
 	rendersDetectedPort     = "\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1mDetected service running on port 8080\x1b[0m"
 	rendersDetectedPortDocs = "\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1mDocs on specifying a port: https://render.com/docs/web-services#port-binding\x1b[0m"
+	// exitedEarly is Render's verdict for a start command that exited 0
+	// (w6/m772), plain until a capture shows its codes (w32/085).
+	exitedEarly = "==> Application exited early"
 )
 
 // rendersURLLine is the block's URL line for url, green as the live line.

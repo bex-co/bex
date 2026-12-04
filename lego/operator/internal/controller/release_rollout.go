@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -46,8 +47,9 @@ import (
 // container launched through native-init, whether that native-init names it
 // itself (announces: the image's label, w32/m575) and its WEB_CONCURRENCY
 // default; while the rollout runs, each pass adds the starts of the app
-// container its pods show. A cancel's restore writes the served release's
-// template and is not recorded: the caller passes only its own projections.
+// container its pods show, and which of them restarted a pod (w6/m772). A
+// cancel's restore writes the served release's template and is not recorded:
+// the caller passes only its own projections.
 func (r *AppReconciler) recordReleaseRollout(ctx context.Context, app *appv1alpha1.App, dep *appsv1.Deployment, command string, announces bool, webConcurrency int) {
 	stampReleaseRollout(app, dep.Spec.Template, command, announces, webConcurrency, time.Now())
 	if !releaseRolloutRunning(app, dep) || dep.Spec.Selector == nil || len(dep.Spec.Selector.MatchLabels) == 0 {
@@ -60,6 +62,7 @@ func (r *AppReconciler) recordReleaseRollout(ctx context.Context, app *appv1alph
 	rec := app.Status.ReleaseRollout
 	rev := releaseRevision(app)
 	rec.AppStarts = withAppStarts(rec.AppStarts, pods.Items, rev)
+	rec.AppRestarts = withAppRestarts(rec.AppRestarts, pods.Items, rev)
 	rec.FirstExit = withFirstAppExit(rec.FirstExit, pods.Items, rev)
 }
 
@@ -132,31 +135,74 @@ func withAppStarts(recorded []metav1.Time, pods []corev1.Pod, revision string) [
 			found = append(found, t)
 		}
 	}
-	for i := range pods {
-		pod := &pods[i]
-		if pod.Labels[labelRevision] != revision || !pod.DeletionTimestamp.IsZero() {
-			continue
+	eachAppContainer(pods, revision, func(_ *corev1.Pod, cs *corev1.ContainerStatus) {
+		if t := cs.LastTerminationState.Terminated; t != nil {
+			add(t.StartedAt)
 		}
-		for _, cs := range pod.Status.ContainerStatuses {
-			if cs.Name != appContainerName {
-				continue
-			}
-			if t := cs.LastTerminationState.Terminated; t != nil {
-				add(t.StartedAt)
-			}
-			if run := cs.State.Running; run != nil {
-				add(run.StartedAt)
-			}
-			if t := cs.State.Terminated; t != nil {
-				add(t.StartedAt)
-			}
+		if run := cs.State.Running; run != nil {
+			add(run.StartedAt)
 		}
-	}
+		if t := cs.State.Terminated; t != nil {
+			add(t.StartedAt)
+		}
+	})
 	if len(found) == 0 {
 		return recorded
 	}
 	all := append(slices.Clone(recorded), found...)
 	slices.SortFunc(all, func(a, b metav1.Time) int { return a.Compare(b.Time) })
+	return all[:min(len(all), appv1alpha1.MaxReleaseRolloutAppStarts)]
+}
+
+// withAppRestarts adds the restarts of revision's app container its pods show
+// to recorded, each with its pod, oldest first, keeping the oldest
+// appv1alpha1.MaxReleaseRolloutAppStarts (w6/m772): Render's deploy log
+// names the instance at each restart. The kubelet numbers a container's runs
+// by its restart count: the current run (running, or exited and not yet
+// waiting to restart) is run RestartCount, so a restart when that is at least
+// 1, and the run before it a restart when it is at least 2. A container
+// waiting out a crash loop's back-off may count its exited run either way, so
+// its run before is taken as a restart only at 2 or more as well: the run that
+// read 1 was a running one first. It returns recorded itself when the pods
+// show nothing new, so an unchanged status is not rewritten.
+func withAppRestarts(recorded []appv1alpha1.ReleaseRolloutRestart, pods []corev1.Pod, revision string) []appv1alpha1.ReleaseRolloutRestart {
+	if len(recorded) >= appv1alpha1.MaxReleaseRolloutAppStarts {
+		return recorded
+	}
+	var found []appv1alpha1.ReleaseRolloutRestart
+	add := func(pod string, t metav1.Time) {
+		r := appv1alpha1.ReleaseRolloutRestart{StartedAt: t, Instance: pod}
+		same := func(k appv1alpha1.ReleaseRolloutRestart) bool {
+			return k.Instance == r.Instance && k.StartedAt.Time.Equal(r.StartedAt.Time)
+		}
+		if !t.IsZero() && !slices.ContainsFunc(recorded, same) && !slices.ContainsFunc(found, same) {
+			found = append(found, r)
+		}
+	}
+	eachAppContainer(pods, revision, func(pod *corev1.Pod, cs *corev1.ContainerStatus) {
+		if t := cs.LastTerminationState.Terminated; t != nil && cs.RestartCount >= 2 {
+			add(pod.Name, t.StartedAt)
+		}
+		if cs.RestartCount < 1 {
+			return
+		}
+		if run := cs.State.Running; run != nil {
+			add(pod.Name, run.StartedAt)
+		}
+		if t := cs.State.Terminated; t != nil {
+			add(pod.Name, t.StartedAt)
+		}
+	})
+	if len(found) == 0 {
+		return recorded
+	}
+	all := append(slices.Clone(recorded), found...)
+	slices.SortFunc(all, func(a, b appv1alpha1.ReleaseRolloutRestart) int {
+		if c := a.StartedAt.Compare(b.StartedAt.Time); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Instance, b.Instance)
+	})
 	return all[:min(len(all), appv1alpha1.MaxReleaseRolloutAppStarts)]
 }
 
@@ -175,18 +221,26 @@ func withFirstAppExit(recorded *appv1alpha1.ReleaseRolloutExitStatus, pods []cor
 			best = &appv1alpha1.ReleaseRolloutExitStatus{FinishedAt: t.FinishedAt, ExitCode: t.ExitCode}
 		}
 	}
+	eachAppContainer(pods, revision, func(_ *corev1.Pod, cs *corev1.ContainerStatus) {
+		consider(cs.LastTerminationState.Terminated)
+		consider(cs.State.Terminated)
+	})
+	return best
+}
+
+// eachAppContainer calls fn with the app container's status on each of
+// revision's pods that is not being deleted: a sidecar, another release's
+// pod and a pod on its way out are not the release's app.
+func eachAppContainer(pods []corev1.Pod, revision string, fn func(pod *corev1.Pod, cs *corev1.ContainerStatus)) {
 	for i := range pods {
 		pod := &pods[i]
 		if pod.Labels[labelRevision] != revision || !pod.DeletionTimestamp.IsZero() {
 			continue
 		}
-		for _, cs := range pod.Status.ContainerStatuses {
-			if cs.Name != appContainerName {
-				continue
+		for j := range pod.Status.ContainerStatuses {
+			if cs := &pod.Status.ContainerStatuses[j]; cs.Name == appContainerName {
+				fn(pod, cs)
 			}
-			consider(cs.LastTerminationState.Terminated)
-			consider(cs.State.Terminated)
 		}
 	}
-	return best
 }

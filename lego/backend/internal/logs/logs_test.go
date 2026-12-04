@@ -1188,7 +1188,8 @@ func TestClosingLinesCloseAFailedBuildAndAnExitAsRendersDo(t *testing.T) {
 		{"a build with no reason", DeployProgress{Status: "build_failed"}, []string{"==> Build failed"}},
 		{"a start command that exited 1", DeployProgress{Status: "update_failed", FailureReason: crash, ExitCode: exit(1)}, exited("1")},
 		{"a start command that exited 2", DeployProgress{Status: "update_failed", FailureReason: crash, ExitCode: exit(2)}, exited("2")},
-		{"a start command that exited 0", DeployProgress{Status: "update_failed", FailureReason: crash, ExitCode: exit(0)}, exited("0")},
+		// w6/m772: Render's verdict for status 0 (Ebook-creator#7).
+		{"a start command that exited 0", DeployProgress{Status: "update_failed", FailureReason: crash, ExitCode: exit(0)}, []string{exitedEarly, rendersTroubleshoot}},
 		{"an exit and then the budget ran out", DeployProgress{Status: "update_failed", FailureReason: crash, ExitCode: exit(0), TimedOut: true}, rendersTimeout},
 		{"killed for memory", DeployProgress{Status: "update_failed", FailureReason: oom, ExitCode: exit(137), OOMKilled: true},
 			[]string{"==> Deploy failed: " + oom}},

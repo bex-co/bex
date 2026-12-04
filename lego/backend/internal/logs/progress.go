@@ -115,8 +115,13 @@ type DeployProgress struct {
 	// and WebConcurrencyDefault the WEB_CONCURRENCY default it got
 	// (status.releaseRollout, w32/m560). Zero values are none. They time
 	// Render's rollout lines (rolloutLines).
-	RolloutStartedAt      time.Time
-	AppStartedAt          []time.Time
+	RolloutStartedAt time.Time
+	AppStartedAt     []time.Time
+	// AppRestarts are the starts among AppStartedAt that restarted an
+	// instance, each with that instance's public id (w6/m772); nil for a row
+	// an older control plane stamped. Each writes Render's `==> Instance <id>
+	// restarted` at its start.
+	AppRestarts           []InstanceRestart
 	StartCommand          string
 	InstanceAnnounces     bool
 	WebConcurrencyDefault int32
@@ -142,6 +147,14 @@ type DeployProgress struct {
 	// (w32/m572); the zero value is no step, or one an older operator ran.
 	PreDeploy PreDeployRun
 	ReadAt    time.Time
+}
+
+// InstanceRestart is one restart of a deploy's app container while its rollout
+// ran, as its row recorded it (w6/m772): the restarted run's start, in whole
+// seconds as the kubelet reports it, and the instance's public id.
+type InstanceRestart struct {
+	At       time.Time
+	Instance string
 }
 
 // PreDeployRun is a deploy's pre-deploy step as its row recorded it from the
@@ -842,6 +855,14 @@ const (
 	deployingLine            = "==> Deploying..."
 	webConcurrencyLineFormat = "==> Setting WEB_CONCURRENCY=%d by default, based on available CPUs in the instance"
 	runningLineFormat        = "==> Running '%s'"
+	// w6/m772: Render's line at each restart of an instance during a deploy,
+	// after the exit's verdict and before the restarted run's `==> Running`
+	// (BirkeHealth/moc#15; aulak11238-eng/meovv#1, 0.5 s after the exit, a
+	// Dockerfile service with no `Running`; render-examples/
+	// workflow-agents-workshop-ts#1). The id is the instance's public id,
+	// Render's `srv-…-<5 characters>`. No capture shows its colour codes, so
+	// it stays plain (w32/085).
+	instanceRestartedLineFormat = "==> Instance %s restarted"
 	// rolloutLineStep is how far a rollout line is held after the line before
 	// it when their moments do not order them.
 	rolloutLineStep = time.Millisecond
@@ -863,9 +884,12 @@ func hasFirstExitVerdict(d DeployProgress) bool {
 // bex's own line at its start), the
 // WEB_CONCURRENCY line when the release's instance got that default, one
 // `==> Running '<command>'` at each recorded start of a native start command
-// whose instance does not write that line itself, and — for a failed rollout
+// whose instance does not write that line itself, `==> Instance <id>
+// restarted` at each recorded restart of an instance, before that start's
+// `Running` line and on every runtime (w6/m772), and — for a failed rollout
 // with a recorded first non-OOM exit (w32/m591) — its single `==> Exited with
-// status N` and troubleshooting pair right after run 1's exit. An image built
+// status N` (`==> Application exited early` for status 0) and troubleshooting
+// pair right after run 1's exit. An image built
 // since w32/m575 writes `==> Running` itself from native-init, in the
 // instance's own stream with its labels, where Render's line is
 // (ivanseibel/tretta's log capture), so the deploy views that interleave the
@@ -886,16 +910,28 @@ func rolloutLinesWith(d DeployProgress, deploying, includeClosing bool) []LogEnt
 		return nil
 	}
 	var out []LogEntry
-	last := d.StartedAt
-	add := func(t time.Time, msg string) {
-		if !last.IsZero() && !t.After(last) {
-			t = last.Add(rolloutLineStep)
+	hold := func(t, after time.Time) time.Time {
+		if !after.IsZero() && !t.After(after) {
+			t = after.Add(rolloutLineStep)
 		}
 		if !d.FinishedAt.IsZero() && t.After(d.FinishedAt) {
 			t = d.FinishedAt
 		}
-		last = t
-		out = append(out, progressEntry(d.ID, t, msg))
+		return t
+	}
+	// last is the moment of the line before; unheld is the same without the
+	// first exit's verdict. A line the verdict holds later keeps the id it
+	// has without it (idStamp): the live tail sent it before the deploy
+	// settled, and must not send it again (w6/m772).
+	last, unheld := d.StartedAt, d.StartedAt
+	add := func(t time.Time, msg string) {
+		at, own := hold(t, last), hold(t, unheld)
+		last, unheld = at, own
+		e := progressEntry(d.ID, at, msg)
+		if !at.Equal(own) {
+			e.idStamp = own.UTC().Format(time.RFC3339Nano)
+		}
+		out = append(out, e)
 	}
 	emitVerdict := func() {
 		at := d.FirstExitAt
@@ -913,8 +949,9 @@ func rolloutLinesWith(d DeployProgress, deploying, includeClosing bool) []LogEnt
 			at = d.FinishedAt
 		}
 		last = at
+		exited, form := appExitLine(*d.FirstExitCode)
 		out = append(out,
-			progressEntry(d.ID, at, styled(renderlog.PlatformFailure, fmt.Sprintf(exitedLineFormat, *d.FirstExitCode))),
+			progressEntry(d.ID, at, styled(form, exited)),
 			progressEntry(d.ID, at, styled(renderlog.PlatformStep, troubleshootLine)),
 		)
 	}
@@ -926,7 +963,8 @@ func rolloutLinesWith(d DeployProgress, deploying, includeClosing bool) []LogEnt
 			add(d.RolloutStartedAt, styled(renderlog.PlatformStep, fmt.Sprintf(webConcurrencyLineFormat, d.WebConcurrencyDefault)))
 		}
 	}
-	if !hasRollout || d.StartCommand == "" || d.InstanceAnnounces {
+	narrateRunning := d.StartCommand != "" && !d.InstanceAnnounces
+	if !hasRollout || (!narrateRunning && len(d.AppRestarts) == 0) {
 		if verdict {
 			emitVerdict()
 		}
@@ -937,14 +975,35 @@ func rolloutLinesWith(d DeployProgress, deploying, includeClosing bool) []LogEnt
 		if !d.FinishedAt.IsZero() && start.After(d.FinishedAt) {
 			break
 		}
+		restarted := restartedInstances(d.AppRestarts, start)
+		if !narrateRunning && len(restarted) == 0 {
+			continue
+		}
 		if verdict && !emittedVerdict && (i > 0 || start.After(d.FirstExitAt)) {
 			emitVerdict()
 			emittedVerdict = true
 		}
-		add(start, runningLine(d.StartCommand))
+		for _, instance := range restarted {
+			add(start, fmt.Sprintf(instanceRestartedLineFormat, instance))
+		}
+		if narrateRunning {
+			add(start, runningLine(d.StartCommand))
+		}
 	}
 	if verdict && !emittedVerdict {
 		emitVerdict()
+	}
+	return out
+}
+
+// restartedInstances are the instances restarts records as restarted at start,
+// in the order recorded.
+func restartedInstances(restarts []InstanceRestart, start time.Time) []string {
+	var out []string
+	for _, r := range restarts {
+		if r.At.Equal(start) && r.Instance != "" {
+			out = append(out, r.Instance)
+		}
 	}
 	return out
 }
@@ -1174,13 +1233,29 @@ func storyEnd(d DeployProgress, h hookRun) time.Time {
 // (thedimlebowski/soakup#35, thephm/the-beans#417, zerot-atomic/
 // TaskManagerDevOps#20), and a start command that exited `==> Exited with
 // status N` (rkendel1/freq#187 and #191, darthjee/ward#109; w8/393), as does
-// a pre-deploy command that exited (w32/m572).
+// a pre-deploy command that exited (w32/m572). A start command that exited
+// with status 0 reads `==> Application exited early` instead, with the same
+// troubleshooting line after it (alessandroledda-del/Ebook-creator#7, with
+// timestamps; danchik1407/dan4Bot#50; aniketjumde/AgriRent#20; w6/m772).
 const (
 	timedOutLine     = "==> Timed Out"
 	buildFailedLine  = "==> Build failed 😞"
 	exitedLineFormat = "==> Exited with status %d"
+	exitedEarlyLine  = "==> Application exited early"
 	troubleshootLine = "==> Common ways to troubleshoot your deploy: https://render.com/docs/troubleshooting-deploys"
 )
+
+// appExitLine is Render's verdict for a start command that exited with code,
+// and its form: `==> Application exited early` for status 0, plain until a
+// capture of Render's log API shows its codes (w32/085), and `==> Exited with
+// status N` in red otherwise (w32/m576). A pre-deploy command's exit keeps
+// `Exited with status N` whatever its status (w32/m572).
+func appExitLine(code int32) (string, renderlog.Form) {
+	if code == 0 {
+		return exitedEarlyLine, renderlog.Plain
+	}
+	return fmt.Sprintf(exitedLineFormat, code), renderlog.PlatformFailure
+}
 
 // Render's primary URL block (w32/m567), from deploy logs users quoted in
 // GitHub issues (docs/ADR018/logs.md, Build logs): six lines
@@ -1285,7 +1360,7 @@ func rendersVerdict(d DeployProgress, serviceType string) (verdict string, form 
 		case d.TimedOut:
 			return timedOutLine, renderlog.PlatformFailure
 		case d.ExitCode != nil && !d.OOMKilled:
-			return fmt.Sprintf(exitedLineFormat, *d.ExitCode), renderlog.PlatformFailure
+			return appExitLine(*d.ExitCode)
 		}
 	}
 	return "", renderlog.Plain

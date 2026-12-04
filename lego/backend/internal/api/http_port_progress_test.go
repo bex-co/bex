@@ -173,3 +173,37 @@ func TestRolloutRunningLineReadsEachDeploysOwnRecord(t *testing.T) {
 		t.Fatalf("narrated Running lines by deploy = %q, want only dep-old's %q", running, want)
 	}
 }
+
+// w6/m772: the composition root hands the narration each deploy row's
+// recorded restarts, so a deploy's log names the instance at each restart of
+// its own, and a row with none writes no such line.
+func TestRestartLineReadsEachDeploysOwnRestarts(t *testing.T) {
+	at := time.Date(2026, 12, 4, 21, 9, 0, 0, time.UTC)
+	started, restart := at.Add(-40*time.Second), at.Add(-20*time.Second)
+	end := at
+	latest := store.Deploy{ID: "dep-new", Status: store.DeployLive, CreatedAt: at.Add(-90 * time.Second), FinishedAt: &end,
+		Rollout: store.DeployRollout{StartedAt: &started, AppStarts: []time.Time{at.Add(-30 * time.Second), restart},
+			AppRestarts: []store.AppRestart{{At: restart, Instance: "srv-d4restart0000000000-mk74w"}}}}
+	oldEnd := at.Add(-time.Minute)
+	oldStarted := at.Add(-2 * time.Minute)
+	old := store.Deploy{ID: "dep-old", Status: store.DeployDeactivated, CreatedAt: at.Add(-3 * time.Minute), FinishedAt: &oldEnd,
+		Rollout: store.DeployRollout{StartedAt: &oldStarted, AppStarts: []time.Time{oldStarted.Add(5 * time.Second), oldStarted.Add(9 * time.Second)}}}
+	server := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{
+		DeployStore: &conformDeployStore{byApp: map[string][]store.Deploy{"web": {latest, old}}},
+		LogHistory:  func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) { return nil, nil },
+	})
+	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{App: "web", Types: []string{logs.LogTypeBuild}, Since: at.Add(-4 * time.Minute), End: at.Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := map[string][]string{}
+	for _, e := range entries {
+		if strings.Contains(e.Message, " restarted") {
+			restarted[e.Labels[logs.LabelBuild]] = append(restarted[e.Labels[logs.LabelBuild]], e.Message+" @ "+e.Timestamp)
+		}
+	}
+	want := []string{"==> Instance srv-d4restart0000000000-mk74w restarted @ " + restart.Format(time.RFC3339Nano)}
+	if len(restarted) != 1 || !slices.Equal(restarted["dep-new"], want) {
+		t.Fatalf("restart lines by deploy = %q, want only dep-new's %q", restarted, want)
+	}
+}
