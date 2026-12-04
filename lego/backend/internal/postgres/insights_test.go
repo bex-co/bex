@@ -212,9 +212,8 @@ func TestMCPInsightTools(t *testing.T) {
 
 // --- Live-DB integration (hermetic-by-default) --------------------------------
 //
-// BEX_TEST_DB_URI points at a throwaway database, e.g.
-// `docker run --rm -e POSTGRES_PASSWORD=pw -p 5433:5432 postgres:17`
-// → postgres://postgres:pw@localhost:5433/postgres?sslmode=disable
+// BEX_TEST_DB_URI points at a throwaway database that serves TLS (testDBURI
+// says how to start one).
 
 // TestProcessesIntegration asserts that at least one process appears in
 // pg_stat_activity. The platform's own sessions are filtered out (w21/026), so

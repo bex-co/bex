@@ -28,10 +28,13 @@ package postgres
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -370,12 +373,15 @@ func queryRowValues(rows pgx.Rows, typeMap *pgtype.Map, fields []pgconn.FieldDes
 
 // buildQueryConnConfig pins the session's safety rails onto the connection
 // itself — the read-only default and the server-side statement timeout — so they
-// apply from the first statement rather than depending on a later SET.
+// apply from the first statement rather than depending on a later SET. Every
+// connection bex-api opens to a managed database is built here, and every one
+// is encrypted (requireTLS).
 func buildQueryConnConfig(connString string, lim queryLimits, readOnly bool) (*pgx.ConnConfig, error) {
 	cfg, err := pgx.ParseConfig(connString)
 	if err != nil {
 		return nil, errQueryConnClose
 	}
+	requireTLS(cfg)
 	if cfg.RuntimeParams == nil {
 		cfg.RuntimeParams = map[string]string{}
 	}
@@ -391,6 +397,37 @@ func buildQueryConnConfig(connString string, lim queryLimits, readOnly bool) (*p
 	}
 	cfg.BuildFrontend = queryFrontend(wireCap)
 	return cfg, nil
+}
+
+// requireTLS leaves cfg with encrypted connection attempts only, as Render's
+// MCP server dials query_render_postgres (render-oss/render-mcp-server #280).
+// CloudNativePG's application Secret carries a uri with no sslmode, which pgx
+// reads as libpq's prefer: TLS first, then the same host again in plaintext,
+// password included, when the handshake fails. The attempts that carry a TLS
+// config are kept as parsed, so a mode that verifies the server (verify-ca,
+// verify-full) still does, and the plaintext ones are dropped. A string with
+// no encrypted attempt at all (sslmode=disable, written or from PGSSLMODE) is
+// dialed as sslmode=require would.
+func requireTLS(cfg *pgx.ConnConfig) {
+	attempts := append([]*pgconn.FallbackConfig{{Host: cfg.Host, Port: cfg.Port, TLSConfig: cfg.TLSConfig}}, cfg.Fallbacks...)
+	encrypted := func(a *pgconn.FallbackConfig) bool { return a.TLSConfig != nil }
+	if !slices.ContainsFunc(attempts, encrypted) {
+		for _, a := range attempts {
+			a.TLSConfig = requireModeTLS(a.Host)
+		}
+	}
+	attempts = slices.DeleteFunc(attempts, func(a *pgconn.FallbackConfig) bool { return !encrypted(a) })
+	cfg.Host, cfg.Port, cfg.TLSConfig, cfg.Fallbacks = attempts[0].Host, attempts[0].Port, attempts[0].TLSConfig, attempts[1:]
+}
+
+// requireModeTLS is the TLS config pgx builds for sslmode=require: the session
+// is encrypted and the server's certificate is not verified.
+func requireModeTLS(host string) *tls.Config {
+	cfg := &tls.Config{InsecureSkipVerify: true}
+	if net.ParseIP(host) == nil {
+		cfg.ServerName = host // SNI is for names only (RFC 6066)
+	}
+	return cfg
 }
 
 // queryFrontend builds the protocol reader that refuses any message body over

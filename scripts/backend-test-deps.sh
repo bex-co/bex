@@ -94,8 +94,10 @@ up() {
   fga_image=$(pin 'openfga/openfga:[^ @]+')
   bao_image=$(pin 'quay.io/openbao/openbao:[^ @]+')
   loki_image=$(pin 'grafana/loki:[^ @]+')
-  # wal_level=logical as in CI and on CloudNativePG (w34/m541).
-  start "$prefix-postgres" "$pg_image" -e POSTGRES_PASSWORD=pw -p 127.0.0.1::5432 -- -c wal_level=logical
+  # wal_level=logical (w34/m541) and TLS on the image's own self-signed
+  # certificate (w3/178), as in CI and on CloudNativePG.
+  start "$prefix-postgres" "$pg_image" -e POSTGRES_PASSWORD=pw -p 127.0.0.1::5432 -- -c wal_level=logical \
+    -c ssl=on -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem -c ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
   start "$prefix-openbao" "$bao_image" -e BAO_DEV_ROOT_TOKEN_ID=$bao_token -p 127.0.0.1::8200 \
     -- server -dev -dev-listen-address=0.0.0.0:8200
   start "$prefix-openfga" "$fga_image" -e OPENFGA_DATASTORE_ENGINE=memory -p 127.0.0.1::8080 -- run

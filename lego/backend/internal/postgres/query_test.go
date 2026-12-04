@@ -28,6 +28,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -421,8 +422,13 @@ func TestExecuteQueryErrorSurfacesRESTAndGraphQL(t *testing.T) {
 
 // --- Live-Postgres integration (hermetic-by-default) ---------------------------
 
-// BEX_TEST_DB_URI points at a throwaway database, e.g.
-// `docker run --rm -e POSTGRES_PASSWORD=pw -p 5433:5432 postgres:17`
+// BEX_TEST_DB_URI points at a throwaway database that serves TLS, as
+// CloudNativePG does: every dial of the code under test requires it
+// (requireTLS), whatever sslmode the URI names. scripts/backend-test-deps.sh
+// starts one, or
+// `docker run --rm -e POSTGRES_PASSWORD=pw -p 5433:5432 postgres:17 -c ssl=on
+// -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem
+// -c ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key`
 // → postgres://postgres:pw@localhost:5433/postgres?sslmode=disable
 func testDBURI(t *testing.T) string {
 	t.Helper()
@@ -430,8 +436,25 @@ func testDBURI(t *testing.T) string {
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
 	}
+	if !testDBServesTLS() {
+		testenv.Skip(t, "the test PostgreSQL does not serve TLS (backend-test.yml and scripts/backend-test-deps.sh start it with ssl=on)")
+	}
 	return uri
 }
+
+// testDBServesTLS asks the test PostgreSQL, once. One that cannot be asked
+// counts as serving it, so the test reports the connection failure itself.
+var testDBServesTLS = sync.OnceValue(func() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, os.Getenv("BEX_TEST_DB_URI"))
+	if err != nil {
+		return true
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	var ssl string
+	return conn.QueryRow(ctx, "SHOW ssl").Scan(&ssl) != nil || ssl == "on"
+})
 
 // seedDatabaseAt seeds a Ready Database whose "<name>-app" Secret uri points at
 // the given target, so svc.Query exercises the full secret→dial→execute stack.
