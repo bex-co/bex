@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  isCancelableDeployStatus,
+  isFailedDeployStatus,
+} from "../deploy-status";
+import {
   deployScaling,
   isInProgressDeployStatus,
   scalesOut,
@@ -175,6 +179,78 @@ describe("scalingShows", () => {
     expect(isInProgressDeployStatus("update_in_progress")).toBe(true);
     expect(isInProgressDeployStatus("created")).toBe(true);
     expect(isInProgressDeployStatus("live")).toBe(false);
+  });
+});
+
+// The deploy page's Scaling fact (scalingShows, w1/m661) and the service
+// header's Instances fact (scalingBarShows, w1/168) must open on the same
+// deploys: an open deploy shows on both, a failed one only in the header, a
+// live one only on the page, and anything else on neither. The header's
+// loading skeleton (useCachedLatestDeploy) predicts the bar's fresh answer,
+// so the three gates partition the vocabulary three ways and a status added
+// to one set but not the other splits the surfaces. The whole vocabulary is
+// pinned here, not per gate.
+describe("scaling show agreement (page fact vs header bar)", () => {
+  const page = (status: string) => scalingShows(status, false);
+  const bar = (status: string) => scalingBarShows(status, false);
+  it.each([
+    ["created", true, true],
+    ["queued", true, true],
+    ["build_in_progress", true, true],
+    ["pre_deploy_in_progress", true, true],
+    ["update_in_progress", true, true],
+    ["live", true, false],
+    ["build_failed", false, true],
+    ["pre_deploy_failed", false, true],
+    ["update_failed", false, true],
+    ["canceled", false, false],
+    ["deactivated", false, false],
+    ["succeeded", false, false],
+    ["", false, false],
+    ["bogus", false, false],
+  ] as const)("%s opens the page fact %s and the header bar %s", (status, onPage, onBar) => {
+    expect(page(status)).toBe(onPage);
+    expect(bar(status)).toBe(onBar);
+  });
+
+  it("keeps showing on every status once it has shown", () => {
+    for (const status of [
+      "created",
+      "queued",
+      "build_in_progress",
+      "pre_deploy_in_progress",
+      "update_in_progress",
+      "live",
+      "build_failed",
+      "pre_deploy_failed",
+      "update_failed",
+      "canceled",
+      "deactivated",
+      "succeeded",
+    ]) {
+      expect(scalingShows(status, true)).toBe(true);
+      expect(scalingBarShows(status, true)).toBe(true);
+    }
+  });
+
+  it("partitions the status sets: failed is not cancelable and live is neither", () => {
+    for (const status of [
+      "build_failed",
+      "pre_deploy_failed",
+      "update_failed",
+      "live",
+    ]) {
+      expect(isCancelableDeployStatus(status)).toBe(false);
+    }
+    for (const status of [
+      "created",
+      "queued",
+      "build_in_progress",
+      "pre_deploy_in_progress",
+      "update_in_progress",
+    ]) {
+      expect(isFailedDeployStatus(status)).toBe(false);
+    }
   });
 });
 
