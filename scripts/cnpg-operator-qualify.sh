@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # cnpg-operator-qualify.sh — run a real-CloudNativePG operator test on a
 # disposable kind cluster with production's CloudNativePG operator and the
-# pinned bex operand of one major (w21/m606 t003). The test is
+# pinned bex operand of one major (w21/m606 t003). The tests are
 # TestApplicationDatabaseExtensionsOnCNPG (every admitted extension, the
 # owner's export and restore, and the owner's pgaudit across an instance pod
-# restart; w21/124) unless BEX_CNPG_QUALIFY_TEST names another, such as
-# TestOwnerPgauditAcrossRestartOnCNPG, the restart step alone.
+# restart; w21/124) and TestAnExistingDatabaseMovesOntoTheOperandOnCNPG (a
+# database made on the upstream image keeps its data and extensions through
+# the operator's move onto the operand, then runs PostGIS; w8/m92), unless
+# BEX_CNPG_QUALIFY_TEST names others (a regular expression's alternatives),
+# such as TestOwnerPgauditAcrossRestartOnCNPG, the restart step alone.
 #
 #   bash scripts/cnpg-operator-qualify.sh [pinned|upstream]
 #
@@ -32,7 +35,7 @@ die() {
 
 operator=${1:-pinned}
 major=${BEX_CNPG_MAJORS:-18}
-test_name=${BEX_CNPG_QUALIFY_TEST:-TestApplicationDatabaseExtensionsOnCNPG}
+test_name=${BEX_CNPG_QUALIFY_TEST:-TestApplicationDatabaseExtensionsOnCNPG|TestAnExistingDatabaseMovesOntoTheOperandOnCNPG}
 cluster=${BEX_CNPG_QUALIFY_CLUSTER:-bex-cnpg-qualify}
 node_image=kindest/node:v1.36.1
 
@@ -51,8 +54,14 @@ esac
 case "$major" in
   *,*) die "BEX_CNPG_MAJORS names one major per run, not $major" ;;
 esac
-operand=$(sed -nE "s/^[[:space:]]*\"$major\": \"([^\"]+)\",?$/\\1/p" lego/operator/internal/controller/database_operand.go)
+# pinned_image FILE: the image FILE's pin map names for $major.
+pinned_image() {
+  sed -nE "s/^[[:space:]]*\"$major\": \"([^\"]+)\",?$/\\1/p" "lego/operator/internal/controller/$1"
+}
+operand=$(pinned_image database_operand.go)
 [ -n "$operand" ] || die "bexOperandImages pins no PG$major operand"
+upstream_image=$(pinned_image database_exports.go)
+[ -n "$upstream_image" ] || die "cnpgExportImages pins no PG$major upstream image"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/bex-cnpg-qualify.XXXXXX")
 kubeconfig="$work/kubeconfig"
@@ -95,19 +104,21 @@ for attempt in $(seq 1 30); do
   sleep 5
 done
 
-# The operand is large; pull it before the test's five-minute wait for the
-# cluster starts.
-echo "==> PG$major operand $operand"
-for attempt in 1 2 3; do
-  docker exec "$cluster-control-plane" crictl pull "$operand" >/dev/null && break
-  [ "$attempt" -lt 3 ] || die "could not pull $operand"
-  sleep $((attempt * 20))
+# The operand is large; pull it, and the upstream image a database moves
+# from, before the test's five-minute wait for the cluster starts.
+for image in "$operand" "$upstream_image"; do
+  echo "==> PG$major image $image"
+  for attempt in 1 2 3; do
+    docker exec "$cluster-control-plane" crictl pull "$image" >/dev/null && break
+    [ "$attempt" -lt 3 ] || die "could not pull $image"
+    sleep $((attempt * 20))
+  done
 done
 
 echo "==> $test_name/PG$major against $operator"
 rc=0
 (cd lego/operator && GOWORK=off BEX_CNPG_KUBECONFIG="$kubeconfig" BEX_PG_OPERAND_IMAGES="$major=$operand" BEX_CNPG_MAJORS="$major" \
-  go test ./internal/controller -run "^$test_name$/^PG$major$" -count=1 -v -timeout 40m) || rc=$?
+  go test ./internal/controller -run "^($test_name)$/^PG$major$" -count=1 -v -timeout 50m) || rc=$?
 if [ "$rc" -ne 0 ]; then
   # The test deletes its namespace; the operator's log is what is left.
   echo "==> CloudNativePG operator log (test failed)"

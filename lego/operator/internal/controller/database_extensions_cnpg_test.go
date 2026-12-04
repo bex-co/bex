@@ -162,6 +162,247 @@ func TestApplicationDatabaseVectorOnCNPG(t *testing.T) {
 	}
 }
 
+// TestAnExistingDatabaseMovesOntoTheOperandOnCNPG is w8/m92's existing-parent
+// transition, on the same real CloudNativePG and operands as
+// TestApplicationDatabaseExtensionsOnCNPG. A database created on the upstream
+// image, as every cluster was before w21/m584 and as ADR092 D4's rollback
+// leaves one, holds rows, the vector its CNPG Database child preinstalled
+// (w8/m84) behind an HNSW index, hstore, and CloudNativePG's
+// pg_stat_statements, and its owner cannot create PostGIS. The operator's
+// projection then moves it onto the bex operand as production did: the image
+// first, with the connection preload held while the instance still runs the
+// upstream image (holdConnectionPreload, w21/125), so CloudNativePG rolls it
+// with one restart; then the preload by reload with no second restart; and the
+// child released (w21/m586). Afterwards every row, installed extension version
+// and index answer is unchanged, and the owner runs m92's original PostGIS
+// migration and a GiST-indexed geography table in the same database.
+func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
+	cl, kubeconfig, operands := operandQualificationCluster(t)
+	migration, err := os.ReadFile("testdata/postgis-migration.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, major := range slices.Sorted(maps.Keys(operands)) {
+		t.Run("PG"+major, func(t *testing.T) {
+			db := operandMove{t: t, ctx: context.Background(), cl: cl, kubeconfig: kubeconfig, major: major,
+				dbname: "shop_prod", owner: "shop_app", operands: operands}
+			withBexOperands(t, map[string]string{})
+			db.ns, db.asOwner = startCNPGDatabase(t, cl, kubeconfig, "bex-transition-it", major, db.dbname, db.owner, nil)
+			child, before := db.preFix()
+			withBexOperands(t, operands)
+			db.move(child, before.startedAt)
+			db.verifyKept(before)
+			db.verifyPostGIS(string(migration))
+		})
+	}
+}
+
+// operandMove drives one database through TestAnExistingDatabaseMovesOntoTheOperandOnCNPG.
+type operandMove struct {
+	t                     *testing.T
+	ctx                   context.Context
+	cl                    client.Client
+	kubeconfig, ns, major string
+	dbname, owner         string
+	operands              map[string]string
+	asOwner               func(sql string) (string, error)
+}
+
+// operandMoveSnapshot is what the database held on the upstream image.
+type operandMoveSnapshot struct{ rows, extensions, startedAt string }
+
+const (
+	operandMoveRows      = "SELECT count(*), md5(string_agg(note, ',' ORDER BY id)) FROM orders"
+	operandMoveNearest   = "SET enable_seqscan = off; SELECT id FROM items ORDER BY embedding <-> '[1,1,2]' LIMIT 1"
+	operandMoveInstalled = "SELECT string_agg(extname || ' ' || extversion, ',' ORDER BY extname) FROM pg_extension"
+	operandMoveStartedAt = "SELECT pg_postmaster_start_time()"
+	operandMovePreload   = "SHOW local_preload_libraries"
+	operandMoveSuperuser = "SELECT rolsuper FROM pg_roles WHERE rolname = current_user"
+)
+
+func (m *operandMove) run(sql string) string {
+	m.t.Helper()
+	out, err := m.asOwner(sql)
+	if err != nil {
+		m.t.Fatalf("%s: %v %q", sql, err, out)
+	}
+	return out
+}
+
+func (m *operandMove) superuser(sql string) string {
+	m.t.Helper()
+	out, err := execCNPGSuperuserSQL(m.kubeconfig, m.ns, m.dbname, sql)
+	if err != nil {
+		m.t.Fatalf("%s: %v %q", sql, err, out)
+	}
+	return out
+}
+
+// preFix makes the database a pre-fix one: vector installed by the CNPG
+// Database child (w8/m84), rows, an HNSW index and hstore, and no PostGIS in
+// the image.
+func (m *operandMove) preFix() (*unstructured.Unstructured, operandMoveSnapshot) {
+	t := m.t
+	child := &unstructured.Unstructured{}
+	child.SetGroupVersionKind(cnpgDatabaseGVK)
+	child.SetName("pg-app")
+	child.SetNamespace(m.ns)
+	child.Object["spec"] = applicationDatabaseSpec("pg", m.dbname, m.owner)
+	if err := m.cl.Create(m.ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 2*time.Minute, "CNPG to apply the application database", func() bool {
+		return m.cl.Get(m.ctx, client.ObjectKeyFromObject(child), child) == nil &&
+			extensionsVerdict.condition(child, 1, nil).Status == metav1.ConditionTrue
+	})
+	m.run("CREATE TABLE orders (id int PRIMARY KEY, note text);" +
+		" INSERT INTO orders SELECT g, md5(g::text) FROM generate_series(1, 1000) g;" +
+		" CREATE TABLE items (id int PRIMARY KEY, embedding vector(3));" +
+		" INSERT INTO items VALUES (1, '[1,2,3]'), (2, '[4,5,6]'), (3, '[1,1,1]');" +
+		" CREATE INDEX ON items USING hnsw (embedding vector_l2_ops);" +
+		" CREATE EXTENSION hstore; CREATE TABLE attrs (id int PRIMARY KEY, a hstore); INSERT INTO attrs VALUES (1, 'color=>red')")
+	// 15 and later say the extension "is not available"; 13 and 14 name the
+	// control file they could not open.
+	if out, err := m.asOwner("CREATE EXTENSION postgis"); err == nil ||
+		!strings.Contains(out, `extension "postgis" is not available`) && !strings.Contains(out, "postgis.control") {
+		t.Fatalf("on the upstream image the owner's CREATE EXTENSION postgis = %v %q, want PostGIS missing from the image", err, out)
+	}
+	before := operandMoveSnapshot{rows: m.run(operandMoveRows), extensions: m.superuser(operandMoveInstalled), startedAt: m.run(operandMoveStartedAt)}
+	if !strings.Contains(before.extensions, "vector ") || !strings.Contains(before.extensions, "pg_stat_statements ") {
+		t.Fatalf("before the move the database has %q, want vector and pg_stat_statements", before.extensions)
+	}
+	if out := m.run(operandMoveNearest); !strings.HasSuffix(out, "3") {
+		t.Fatalf("before the move the HNSW nearest neighbour = %q, want 3", out)
+	}
+	return child, before
+}
+
+// project writes what reconcileCluster writes on one pass, and returns the
+// Cluster it wrote and whether the connection preload was held.
+func (m *operandMove) project() (*unstructured.Unstructured, bool) {
+	t := m.t
+	t.Helper()
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	if err := m.cl.Get(m.ctx, client.ObjectKey{Namespace: m.ns, Name: "pg"}, cluster); err != nil {
+		t.Fatal(err)
+	}
+	plan, _ := resolvePlan(appv1alpha1.DatabaseSpec{})
+	spec := cnpgClusterSpec(clusterParams{plan: plan, storageGB: 1, version: m.major, dbname: m.dbname, owner: m.owner, namespace: m.ns})
+	delete(spec["storage"].(map[string]any), "storageClass")
+	held, err := (&DatabaseReconciler{Client: m.cl}).holdConnectionPreload(m.ctx, cluster, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := projectUnstructuredSpec(cluster, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.cl.Update(m.ctx, cluster); err != nil {
+		t.Fatal(err)
+	}
+	return cluster, held
+}
+
+// move is the operator's move onto the adopted operand: the image with the
+// connection preload held while pg-1 runs the upstream image (w21/125), one
+// restart, then the preload by reload with none, then the child released
+// (w21/m586).
+func (m *operandMove) move(child *unstructured.Unstructured, upstreamStart string) {
+	t := m.t
+	if _, held := m.project(); !held {
+		t.Fatal("the first pass onto the operand did not hold the connection preload while pg-1 runs the upstream image")
+	}
+	waitFor(t, 10*time.Minute, "CloudNativePG to roll pg-1 onto the operand", func() bool {
+		var pod corev1.Pod
+		if m.cl.Get(m.ctx, client.ObjectKey{Namespace: m.ns, Name: "pg-1"}, &pod) != nil || !podReady(&pod) {
+			return false
+		}
+		c := postgresContainer(&pod)
+		return c != nil && c.Image == m.operands[m.major]
+	})
+	waitFor(t, 2*time.Minute, "the owner to connect to the rolled instance", func() bool {
+		out, err := m.asOwner(operandMoveStartedAt)
+		return err == nil && out != upstreamStart
+	})
+	rolledStart := m.run(operandMoveStartedAt)
+	if out := m.run(operandMovePreload); out != "" {
+		t.Fatalf("before the second pass local_preload_libraries = %q, want it held", out)
+	}
+	// The image now carries PostGIS; without pgextwlist the owner still cannot
+	// create it, so the allowlist is what lets the owner do so.
+	if out, err := m.asOwner("CREATE EXTENSION postgis"); err == nil || !strings.Contains(out, `permission denied to create extension "postgis"`) {
+		t.Fatalf("on the operand with the preload held the owner's CREATE EXTENSION postgis = %v %q, want permission denied", err, out)
+	}
+	live, held := m.project()
+	if held {
+		t.Fatal("the pass after the roll still held the connection preload")
+	}
+	waitFor(t, 2*time.Minute, "the reload to apply the connection preload", func() bool {
+		out, err := m.asOwner(operandMovePreload)
+		return err == nil && out == "pgextwlist"
+	})
+	if out := m.run(operandMoveStartedAt); out != rolledStart {
+		t.Fatalf("the preload restarted the server: started %s after the roll, now %s", rolledStart, out)
+	}
+	if !allowlistAdmits(live, "vector") {
+		t.Fatal("the operand's allowlist does not admit vector, so the operator would keep the child")
+	}
+	if err := m.cl.Delete(m.ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, time.Minute, "the child to be deleted", func() bool {
+		return apierrors.IsNotFound(m.cl.Get(m.ctx, client.ObjectKeyFromObject(child), child.DeepCopy()))
+	})
+}
+
+// verifyKept: the rows, every installed extension and version, and the
+// index answers are those of the upstream image.
+func (m *operandMove) verifyKept(before operandMoveSnapshot) {
+	t := m.t
+	if out := m.run(operandMoveRows); out != before.rows {
+		t.Fatalf("after the move orders = %q, want %q", out, before.rows)
+	}
+	if out := m.superuser(operandMoveInstalled); out != before.extensions {
+		t.Fatalf("after the move the installed extensions are %q, want %q", out, before.extensions)
+	}
+	for _, step := range []struct{ sql, want string }{
+		{operandMoveNearest, "3"},
+		{"SELECT a -> 'color' FROM attrs", "red"},
+		{"CREATE EXTENSION IF NOT EXISTS vector; SELECT count(*) FROM items", "3"},
+		{"SELECT count(*) > 0 FROM pg_stat_statements", "t"},
+		{operandMoveSuperuser, "f"},
+	} {
+		if out := m.run(step.sql); !strings.HasSuffix(out, step.want) {
+			t.Fatalf("after the move %s = %q, want suffix %q", step.sql, out, step.want)
+		}
+	}
+}
+
+// verifyPostGIS: the PostGIS the upstream image could not supply, in the same
+// database: m92's original migration, unchanged, then a committed geography
+// table behind a GiST index, with the owner still no superuser.
+func (m *operandMove) verifyPostGIS(migration string) {
+	t := m.t
+	if out := m.run(migration); !strings.Contains(out, `"distance_m": 111319.491`) || !strings.Contains(out, `"wkt": "POINT(0 0)"`) {
+		t.Fatalf("after the move the original PostGIS migration = %q", out)
+	}
+	for _, step := range []struct{ sql, want string }{
+		{"CREATE EXTENSION postgis; CREATE TABLE places (id int PRIMARY KEY, at geography(Point, 4326));" +
+			" INSERT INTO places VALUES (1, 'SRID=4326;POINT(0 0)'), (2, 'SRID=4326;POINT(1 0)'), (3, 'SRID=4326;POINT(5 5)');" +
+			" CREATE INDEX places_at ON places USING gist (at);" +
+			" SELECT round(ST_Distance(a.at, b.at)::numeric, 3) FROM places a, places b WHERE a.id = 1 AND b.id = 2", "111319.491"},
+		{"SET enable_seqscan = off; SELECT string_agg(id::text, ',' ORDER BY id) FROM places WHERE ST_DWithin(at, 'SRID=4326;POINT(0 0)'::geography, 200000)", "1,2"},
+		{"SET enable_seqscan = off; EXPLAIN (COSTS OFF) SELECT id FROM places WHERE ST_DWithin(at, 'SRID=4326;POINT(0 0)'::geography, 200000)", "places_at"},
+	} {
+		if out := m.run(step.sql); !strings.Contains(out, step.want) {
+			t.Fatalf("after the move %s = %q, want %q", step.sql, out, step.want)
+		}
+	}
+	if out := m.run(operandMoveSuperuser); out != "f" {
+		t.Fatalf("after the owner created PostGIS rolsuper = %q, want f", out)
+	}
+}
+
 // startCNPGDatabase runs bex's own Cluster projection for a Free database on
 // major in a fresh namespace, minus what only the hosted platform provides (its
 // storage class, plan sizing), so the pg_stat_statements management, roles,
