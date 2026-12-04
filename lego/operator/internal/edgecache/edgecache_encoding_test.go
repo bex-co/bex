@@ -526,6 +526,132 @@ func TestConditional304WithIncompatibleEncodingEvictsInsteadOfPoisoning(t *testi
 	}
 }
 
+func TestRevalidationKeepsTheStoredBytesLabeling(t *testing.T) {
+	// A 304 carries no representation, so a Content-Encoding it names can never
+	// describe the stored bytes it revalidates: the refreshed entry and the
+	// leader's answer must both keep the stored body's labeling, or a client
+	// decodes the bytes with the wrong codec (fitting mutation poisons the
+	// entry for every later client of that bucket; any mutation mislabels the
+	// leader's answer).
+	present := func(s string) *string { return &s }
+	cells := []struct {
+		name    string
+		staleCE string // "" = unencoded fill
+		revalCE *string
+		ae      string
+		mutated bool
+	}{
+		{"fitting br mutation of gzip bytes", "gzip", present("br"), "gzip, br", true},
+		{"fitting gzip mutation of br bytes", "br", present("gzip"), "gzip, br", true},
+		{"fitting gzip mutation of identity bytes", "", present("gzip"), "gzip, br", true},
+		{"nonfitting br mutation of gzip bytes", "gzip", present("br"), "gzip", true},
+		{"multi-coding mutation of br bytes", "br", present("br, gzip"), "gzip, br", true},
+		{"unsupported mutation of gzip bytes", "gzip", present("deflate"), "gzip, br", true},
+		{"unchanged gzip survives", "gzip", present("gzip"), "gzip, br", false},
+		{"absent stays absent", "", nil, "gzip", false},
+	}
+	stored, evicted := 0, 0
+	seenStale, seenReval := map[string]bool{}, map[string]bool{}
+	for _, disk := range []bool{false, true} {
+		for _, tc := range cells {
+			name := tc.name
+			if disk {
+				name += "/disk"
+			} else {
+				name += "/memory"
+			}
+			t.Run(name, func(t *testing.T) {
+				clock := time.Unix(1_800_000_000, 0)
+				now := func() time.Time { return clock }
+				staleBody := "PAYLOAD:" + tc.staleCE
+				if tc.staleCE == "" {
+					staleBody = "PAYLOAD:identity"
+				}
+				app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("ETag", `"v1"`)
+					if r.Header.Get("If-None-Match") != "" {
+						if tc.revalCE != nil {
+							w.Header().Set("Content-Encoding", *tc.revalCE)
+						}
+						w.Header().Set("Cache-Control", "max-age=600")
+						w.WriteHeader(http.StatusNotModified)
+						return
+					}
+					w.Header().Set("Cache-Control", "max-age=10")
+					if tc.staleCE != "" {
+						w.Header().Set("Content-Encoding", tc.staleCE)
+					}
+					_, _ = w.Write([]byte(staleBody))
+				})
+				srv := httptest.NewServer(app)
+				t.Cleanup(srv.Close)
+				u, _ := url.Parse(srv.URL)
+				var dir string
+				if disk {
+					dir = t.TempDir()
+				}
+				h := mustNew(t, u, Config{Profile: ProfileAll, MaxBytes: 1 << 20, MaxObjectBytes: 1 << 16, Now: now, Dir: dir})
+
+				w := get(h, "GET", "http://app.test/a.js", map[string]string{"Accept-Encoding": tc.ae})
+				if w.Header().Get(StatusHeader) != statusMiss || w.Body.String() != staleBody {
+					t.Fatalf("fill = %s %q, want MISS %q", w.Header().Get(StatusHeader), w.Body.String(), staleBody)
+				}
+				clock = clock.Add(15 * time.Second)
+				w = get(h, "GET", "http://app.test/a.js", map[string]string{"Accept-Encoding": tc.ae})
+				if w.Header().Get(StatusHeader) != statusRevalidated {
+					t.Fatalf("revalidation = %s, want REVALIDATED", w.Header().Get(StatusHeader))
+				}
+				if got := w.Header().Values("Content-Encoding"); tc.staleCE == "" {
+					if len(got) != 0 {
+						t.Fatalf("leader Content-Encoding = %q, want absent (identity bytes)", got)
+					}
+				} else if len(got) != 1 || !strings.EqualFold(got[0], tc.staleCE) {
+					t.Fatalf("leader Content-Encoding = %q, want %q (stored bytes)", got, tc.staleCE)
+				}
+				if w.Body.String() != staleBody {
+					t.Fatalf("leader body = %q, want %q", w.Body.String(), staleBody)
+				}
+				h.mu.Lock()
+				remaining := len(h.entries)
+				h.mu.Unlock()
+				if tc.mutated && remaining != 0 {
+					t.Fatalf("entries after mutating 304 = %d, want 0 (evicted, not relabeled)", remaining)
+				}
+				if !tc.mutated && remaining != 1 {
+					t.Fatalf("entries after agreeing 304 = %d, want 1 (refreshed)", remaining)
+				}
+			})
+		}
+	}
+	for _, tc := range cells {
+		seenStale[tc.staleCE] = true
+		seenReval[strings.ToLower(strings.Join([]string{func() string {
+			if tc.revalCE == nil {
+				return "<absent>"
+			}
+			return *tc.revalCE
+		}()}, ","))] = true
+		if tc.mutated {
+			evicted++
+		} else {
+			stored++
+		}
+	}
+	if stored == 0 || evicted == 0 {
+		t.Fatalf("stored=%d evicted=%d, want both branches exercised", stored, evicted)
+	}
+	for _, ce := range []string{"gzip", "br", ""} {
+		if !seenStale[ce] {
+			t.Fatalf("stale Content-Encoding %q never exercised", ce)
+		}
+	}
+	for _, ce := range []string{"gzip", "br", "<absent>", "deflate", "br, gzip"} {
+		if !seenReval[ce] {
+			t.Fatalf("304 Content-Encoding %q never exercised", ce)
+		}
+	}
+}
+
 func TestUnencodedAssetSingleFillAcrossAllBuckets(t *testing.T) {
 	for _, assetPath := range []string{"/hero.png", "/plain.css"} {
 		t.Run(assetPath, func(t *testing.T) {

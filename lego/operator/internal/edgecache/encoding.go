@@ -278,6 +278,38 @@ func codingFitsBucket(header http.Header, bucket encodingMask) bool {
 	return ok && (coding == 0 || bucket&coding != 0)
 }
 
+// sameContentEncoding reports whether a and b name the same content codings
+// in the same order, ignoring case and identity tokens (which decode to
+// nothing). A 304 carries no representation, so only a match keeps the stored
+// bytes' labeling byte-true; anything else is a relabeling, not a refresh.
+func sameContentEncoding(a, b http.Header) bool {
+	ac := codingTokens(a)
+	bc := codingTokens(b)
+	if len(ac) != len(bc) {
+		return false
+	}
+	for i := range ac {
+		if ac[i] != bc[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// codingTokens is the sequence of non-identity content codings a header names,
+// lower-cased, in order (order is significant for decoding).
+func codingTokens(header http.Header) []string {
+	var out []string
+	for _, v := range header.Values("Content-Encoding") {
+		for raw := range strings.SplitSeq(v, ",") {
+			if c := strings.ToLower(strings.TrimSpace(raw)); c != "" && c != codingIdentity {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
 // unencoded reports a header that names no content coding beyond identity.
 func unencoded(header http.Header) bool {
 	for _, v := range header.Values("Content-Encoding") {
