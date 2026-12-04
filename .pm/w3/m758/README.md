@@ -1,13 +1,13 @@
 # w3 · m758 — An instance keeps at most 6,000 application log lines in any rolling 60-second window, as Render's Logging page states, and a live tail still shows the lines history keeps
 
-**Worker:** worker3 **Goal:** a flood that follows a quiet spell keeps 6,000 lines in its first minute, where bex's token bucket keeps up to 12,000, on every surface that reads application logs; and the log shipper and bex-api's live tail still keep the same lines as each other, for a tail opened at any point of a flood. **Status:** todo
+**Worker:** worker3 **Goal:** a flood that follows a quiet spell keeps 6,000 lines in its first minute, where bex's token bucket keeps up to 12,000, on every surface that reads application logs; and the log shipper and bex-api's live tail still keep the same lines as each other, for a tail opened at any point of a flood. **Status:** todo (t001, t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | bex-api: the rolling-window rule in Go, a property test that holds it to the cap and to a late reader, and its shared table | 1h30m | — |
-| [t002](t002.md) | Alloy patch: `stage.limit` runs the same rule on each entry's own timestamp, tested against the shared table in the image build | 1h15m | t001 |
+| [t001](done/t001.md) | bex-api: the rolling-window rule in Go, a property test that holds it to the cap and to a late reader, and its shared table — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | Alloy patch: `stage.limit` runs the same rule on each entry's own timestamp, tested against the shared table in the image build — **DONE** | 1h15m | t001 |
 | [t003](t003.md) | One commit switches both: the pinned image and `app_logs`, the tail's `lineCap` and its warm-up, the shipper harness and the pins | 1h15m | t001, t002 |
 | [t004](t004.md) | ADR010, ADR018 § Logs and the docs-pages `logging` row describe the window and the edges that remain | 30m | t003 |
 | [t005](t005.md) | Live check on production: a flood after a quiet spell, and a tail opened late in it | 45m | t004 |

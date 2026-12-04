@@ -11,8 +11,8 @@ on:
     paths:
       - "deploy/log-shipper/**"
       # The limit patch's test reads the table bex-api's line cap is tested
-      # against (w8/m525).
-      - "lego/backend/internal/logs/testdata/linecap-shared.json"
+      # against (w3/m758).
+      - "lego/backend/internal/logs/testdata/linewindow-shared.json"
       - ".github/workflows/log-shipper-image.yml"
   workflow_dispatch: {}
 

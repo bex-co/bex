@@ -1,12 +1,17 @@
 Upstream: github.com/grafana/alloy v1.11.3 (091a20eb3eb50a968f129d6094455962e9dd328e).
-w8/m525: stage.limit can refill each bucket by the entry's own timestamp (opt-in refill_by_entry_timestamp).
-Its test reads testdata/linecap-shared.json, which deploy/log-shipper/Dockerfile copies in.
+w3/m758: stage.limit can keep at most `burst` entries in any rolling `entry_window` of the entries' own
+timestamps, rebuilt every `entry_window_reseed` (opt-in; it replaces w8/m525's refill_by_entry_timestamp).
+Its test reads testdata/linewindow-shared.json, which deploy/log-shipper/Dockerfile copies in.
 
 diff --git a/internal/component/loki/process/stages/limit.go b/internal/component/loki/process/stages/limit.go
-index 93642af..b0acd8a 100644
+index 93642af..eeaf9cd 100644
 --- a/internal/component/loki/process/stages/limit.go
 +++ b/internal/component/loki/process/stages/limit.go
-@@ -4,6 +4,7 @@ import (
+@@ -1,9 +1,11 @@
+ package stages
+ 
+ import (
++	"container/list"
  	"context"
  	"errors"
  	"fmt"
@@ -14,73 +19,80 @@ index 93642af..b0acd8a 100644
  
  	"github.com/go-kit/log"
  	"github.com/grafana/alloy/internal/runtime/logging/level"
-@@ -14,9 +15,10 @@ import (
- 
- // Configuration errors.
+@@ -16,6 +18,9 @@ import (
  var (
--	ErrLimitStageInvalidRateOrBurst = errors.New("limit stage failed to parse rate or burst")
--	ErrLimitStageByLabelMustDrop    = errors.New("when ratelimiting by label, drop must be true")
--	ratelimitDropReason             = "ratelimit_drop_stage"
-+	ErrLimitStageInvalidRateOrBurst  = errors.New("limit stage failed to parse rate or burst")
-+	ErrLimitStageByLabelMustDrop     = errors.New("when ratelimiting by label, drop must be true")
-+	ErrLimitStageByEntryTimeMustDrop = errors.New("when refilling by entry timestamp, drop must be true")
-+	ratelimitDropReason              = "ratelimit_drop_stage"
+ 	ErrLimitStageInvalidRateOrBurst = errors.New("limit stage failed to parse rate or burst")
+ 	ErrLimitStageByLabelMustDrop    = errors.New("when ratelimiting by label, drop must be true")
++	ErrLimitStageWindowMustDrop     = errors.New("when limiting by a window of entry timestamps, drop must be true")
++	ErrLimitStageWindowReseed       = errors.New("when limiting by a window of entry timestamps, entry_window_reseed must be at least entry_window")
++	ErrLimitStageWindowRate         = errors.New("when limiting by a window of entry timestamps, rate must be burst divided by entry_window in seconds")
+ 	ratelimitDropReason             = "ratelimit_drop_stage"
  )
  
- // MinReasonableMaxDistinctLabels provides a sensible default.
-@@ -29,6 +31,9 @@ type LimitConfig struct {
+@@ -29,6 +34,11 @@ type LimitConfig struct {
  	Drop              bool    `alloy:"drop,attr,optional"`
  	ByLabelName       string  `alloy:"by_label_name,attr,optional"`
  	MaxDistinctLabels int     `alloy:"max_distinct_labels,attr,optional"`
-+	// RefillByEntryTimestamp refills by each entry's own timestamp instead
-+	// of the clock at the moment the stage sees it (entryBucket).
-+	RefillByEntryTimestamp bool `alloy:"refill_by_entry_timestamp,attr,optional"`
++	// EntryWindow replaces the token bucket with a rolling window of the
++	// entries' own timestamps, at most Burst entries in any one, rebuilt
++	// every EntryWindowReseed (entryWindow).
++	EntryWindow       time.Duration `alloy:"entry_window,attr,optional"`
++	EntryWindowReseed time.Duration `alloy:"entry_window_reseed,attr,optional"`
  }
  
  func newLimitStage(logger log.Logger, cfg LimitConfig, registerer prometheus.Registerer) (Stage, error) {
-@@ -52,12 +57,20 @@ func newLimitStage(logger log.Logger, cfg LimitConfig, registerer prometheus.Reg
+@@ -52,12 +62,21 @@ func newLimitStage(logger log.Logger, cfg LimitConfig, registerer prometheus.Reg
  		dropCount: getDropCountMetric(registerer),
  	}
  
 -	if cfg.ByLabelName != "" {
 +	switch {
-+	case cfg.ByLabelName != "" && cfg.RefillByEntryTimestamp:
++	case cfg.ByLabelName != "" && cfg.EntryWindow > 0:
 +		r.dropCountByLabel = getDropCountByLabelMetric(registerer)
-+		newBucket := func() *entryBucket { return newEntryBucket(cfg.Rate, cfg.Burst) }
++		newWindow := func() *entryWindow { return &entryWindow{} }
 +		gcCb := func() { r.dropCountByLabel.Reset() }
-+		r.bucketByLabel = NewGenMap[model.LabelValue, *entryBucket](cfg.MaxDistinctLabels, newBucket, gcCb)
++		r.windowByLabel = NewGenMap[model.LabelValue, *entryWindow](cfg.MaxDistinctLabels, newWindow, gcCb)
++		r.windowHolders = list.New()
 +	case cfg.ByLabelName != "":
  		r.dropCountByLabel = getDropCountByLabelMetric(registerer)
  		newRateLimiter := func() *rate.Limiter { return rate.NewLimiter(rate.Limit(cfg.Rate), cfg.Burst) }
  		gcCb := func() { r.dropCountByLabel.Reset() }
  		r.rateLimiterByLabel = NewGenMap[model.LabelValue, *rate.Limiter](cfg.MaxDistinctLabels, newRateLimiter, gcCb)
 -	} else {
-+	case cfg.RefillByEntryTimestamp:
-+		r.bucket = newEntryBucket(cfg.Rate, cfg.Burst)
++	case cfg.EntryWindow > 0:
++		r.window = &entryWindow{}
 +	default:
  		r.rateLimiter = rate.NewLimiter(rate.Limit(cfg.Rate), cfg.Burst)
  	}
  
-@@ -72,6 +85,9 @@ func validateLimitConfig(cfg LimitConfig) error {
+@@ -72,6 +91,16 @@ func validateLimitConfig(cfg LimitConfig) error {
  	if cfg.ByLabelName != "" && !cfg.Drop {
  		return ErrLimitStageByLabelMustDrop
  	}
-+	if cfg.RefillByEntryTimestamp && !cfg.Drop {
-+		return ErrLimitStageByEntryTimeMustDrop
++	if cfg.EntryWindow > 0 {
++		switch {
++		case !cfg.Drop:
++			return ErrLimitStageWindowMustDrop
++		case cfg.EntryWindowReseed < cfg.EntryWindow:
++			return ErrLimitStageWindowReseed
++		case cfg.Rate*cfg.EntryWindow.Seconds() != float64(cfg.Burst):
++			return ErrLimitStageWindowRate
++		}
 +	}
  	return nil
  }
  
-@@ -81,6 +97,8 @@ type limitStage struct {
+@@ -81,6 +110,9 @@ type limitStage struct {
  	cfg                LimitConfig
  	rateLimiter        *rate.Limiter
  	rateLimiterByLabel GenerationalMap[model.LabelValue, *rate.Limiter]
-+	bucket             *entryBucket
-+	bucketByLabel      GenerationalMap[model.LabelValue, *entryBucket]
++	window             *entryWindow
++	windowByLabel      GenerationalMap[model.LabelValue, *entryWindow]
++	windowHolders      *list.List // the windows by label that hold stamps, the latest to count an entry first
  	dropCount          *prometheus.CounterVec
  	dropCountByLabel   *prometheus.CounterVec
  }
-@@ -90,7 +108,7 @@ func (m *limitStage) Run(in chan Entry) chan Entry {
+@@ -90,7 +122,7 @@ func (m *limitStage) Run(in chan Entry) chan Entry {
  	go func() {
  		defer close(out)
  		for e := range in {
@@ -89,7 +101,7 @@ index 93642af..b0acd8a 100644
  				out <- e
  				continue
  			}
-@@ -99,14 +117,17 @@ func (m *limitStage) Run(in chan Entry) chan Entry {
+@@ -99,14 +131,19 @@ func (m *limitStage) Run(in chan Entry) chan Entry {
  	return out
  }
  
@@ -102,75 +114,153 @@ index 93642af..b0acd8a 100644
  		}
 -		rl := m.rateLimiterByLabel.GetOrCreate(labelValue)
 -		if rl.Allow() {
-+		if m.cfg.RefillByEntryTimestamp {
-+			if m.bucketByLabel.GetOrCreate(labelValue).allow(at) {
++		if m.cfg.EntryWindow > 0 {
++			w := m.windowByLabel.GetOrCreate(labelValue)
++			m.holdWindow(w)
++			if w.allow(at, m.cfg) {
 +				return false
 +			}
 +		} else if m.rateLimiterByLabel.GetOrCreate(labelValue).Allow() {
  			return false
  		}
  		m.dropCount.WithLabelValues(ratelimitDropReason).Inc()
-@@ -115,7 +136,11 @@ func (m *limitStage) shouldThrottle(labels model.LabelSet) bool {
+@@ -115,7 +152,11 @@ func (m *limitStage) shouldThrottle(labels model.LabelSet) bool {
  	}
  
  	if m.cfg.Drop {
 -		if m.rateLimiter.Allow() {
-+		if m.cfg.RefillByEntryTimestamp {
-+			if m.bucket.allow(at) {
++		if m.cfg.EntryWindow > 0 {
++			if m.window.allow(at, m.cfg) {
 +				return false
 +			}
 +		} else if m.rateLimiter.Allow() {
  			return false
  		}
  		m.dropCount.WithLabelValues(ratelimitDropReason).Inc()
-@@ -125,6 +150,45 @@ func (m *limitStage) shouldThrottle(labels model.LabelSet) bool {
+@@ -125,6 +166,121 @@ func (m *limitStage) shouldThrottle(labels model.LabelSet) bool {
  	return false
  }
  
-+// entryBucket is a token bucket refilled by each entry's own timestamp, not
-+// by the clock when the stage sees the entry: rate.Limiter refills by the
-+// wall clock at the moment a file tailer hands the pipeline a batch, so which
-+// lines of a flood it keeps depends on read timing. Tokens are whole, one per
-+// 1/rate step of the timestamp on a grid fixed to the Unix epoch, capped at
-+// burst. A bucket starts full at its first entry's step, and an entry stamped
-+// at or before the last step it counted (stderr behind stdout, equal stamps)
-+// refills nothing. Two such buckets fed the same entries keep the same ones
-+// once a flood has drained both or a quiet spell has filled both, however
-+// late each reads them: their difference is a whole number of tokens that
-+// never grows and shrinks each time only one of them admits.
-+type entryBucket struct {
-+	step          int64 // nanoseconds per token
-+	burst, tokens int64
-+	last          int64 // the step of the latest entry counted
-+	started       bool
++// entryWindow keeps an entry while fewer than Burst entries were kept in the
++// EntryWindow before it, by the entries' own timestamps: a kept entry leaves
++// the window a whole window after its stamp. rate.Limiter counts by the wall
++// clock at the moment a file tailer hands the pipeline a batch, so which
++// entries of a flood it keeps depends on read timing.
++//
++// A window's state is the entries it kept, which depends on when a flood
++// began, so a second reader of the same entries that starts later would keep
++// other ones for as long as the flood lasts. So at every EntryWindowReseed
++// boundary, on a grid fixed to the Unix epoch, the window is replaced by its
++// seed: the stamps of the last Burst entries stamped in the window before the
++// boundary, kept or not. The seed depends on those entries alone, so a reader
++// that starts one window before a boundary holds, from the boundary on, the
++// window every other reader holds. It never holds fewer entries after any
++// instant than the window it replaces (the entries kept in one window number
++// at most Burst and are among the entries read), so no window keeps more than
++// Burst; a stream that stays under Burst keeps every entry, because its seed
++// is its window.
++//
++// An entry stamped behind the one before it (stderr behind stdout) is
++// counted at the latest stamp.
++type entryWindow struct {
++	kept    entryStamps // the entries kept in the window before last
++	seed    entryStamps // the last Burst entries stamped in the window before next
++	last    int64       // the latest stamp counted, in Unix nanoseconds
++	next    int64       // the next boundary
++	started bool
++	held    *list.Element // its place in limitStage.windowHolders
 +}
 +
-+func newEntryBucket(rate float64, burst int) *entryBucket {
-+	return &entryBucket{step: max(int64(float64(time.Second)/rate), 1), burst: int64(burst)}
-+}
-+
-+// allow spends a token on an entry stamped at, after the refill its step
-+// brings, and reports whether there was one.
-+func (b *entryBucket) allow(at time.Time) bool {
-+	step := at.UnixNano() / b.step
++// allow counts an entry stamped at and reports whether it is kept.
++func (w *entryWindow) allow(stamp time.Time, cfg LimitConfig) bool {
++	at, window, reseed := stamp.UnixNano(), int64(cfg.EntryWindow), int64(cfg.EntryWindowReseed)
 +	switch {
-+	case !b.started:
-+		b.tokens, b.last, b.started = b.burst, step, true
-+	case step > b.last:
-+		b.tokens, b.last = min(b.burst, b.tokens+step-b.last), step
++	case !w.started:
++		w.started, w.last, w.next = true, at, at-at%reseed+reseed
++	case at > w.last:
++		w.last = at
++	default:
++		at = w.last
 +	}
-+	if b.tokens < 1 {
++	if at >= w.next {
++		// The seed is of the window before the boundary just passed. After a
++		// silence that passed an earlier boundary too it is of an older
++		// window, whose stamps the line below drops: a boundary is at least
++		// a window after the one before it.
++		w.kept, w.seed = w.seed, w.kept
++		w.seed.clear()
++		w.next = at - at%reseed + reseed
++	}
++	if at >= w.next-window {
++		w.seed.push(at, cfg.Burst)
++	}
++	w.kept.dropThrough(at - window)
++	if w.kept.n == cfg.Burst {
 +		return false
 +	}
-+	b.tokens--
++	w.kept.push(at, cfg.Burst)
 +	return true
 +}
++
++// limitWindowHolders is how many windows by label hold stamps at once: more
++// than the pods a node runs (the kubelet's default limit is 110). A flooding
++// pod's window holds two queues of Burst stamps, and the generational map
++// keeps a pod's window long after the pod is gone, so without a bound a node
++// that ran many flooding pods would hold all of their stamps.
++const limitWindowHolders = 256
++
++// holdWindow marks w as the latest window to count an entry. Past
++// limitWindowHolders, the window that has waited longest is emptied: its
++// label starts again as a new reader would, which keeps the same entries
++// unless its next entry is stamped within a window of its last one.
++func (m *limitStage) holdWindow(w *entryWindow) {
++	if w.held != nil {
++		m.windowHolders.MoveToFront(w.held)
++		return
++	}
++	w.held = m.windowHolders.PushFront(w)
++	if m.windowHolders.Len() > limitWindowHolders {
++		*m.windowHolders.Remove(m.windowHolders.Back()).(*entryWindow) = entryWindow{}
++	}
++}
++
++// entryStamps is entry stamps, oldest first. It grows as they arrive, so only
++// a label that floods holds Burst of them.
++type entryStamps struct {
++	buf     []int64
++	head, n int
++}
++
++// push adds a stamp, dropping the oldest of a queue that holds most.
++func (q *entryStamps) push(at int64, most int) {
++	if q.n == most {
++		q.head, q.n = (q.head+1)%len(q.buf), q.n-1
++	}
++	if q.n == len(q.buf) {
++		grown := make([]int64, min(most, max(64, 2*len(q.buf))))
++		for i := range q.n {
++			grown[i] = q.buf[(q.head+i)%len(q.buf)]
++		}
++		q.buf, q.head = grown, 0
++	}
++	q.buf[(q.head+q.n)%len(q.buf)] = at
++	q.n++
++}
++
++// dropThrough drops the stamps at or before at.
++func (q *entryStamps) dropThrough(at int64) {
++	for q.n > 0 && q.buf[q.head] <= at {
++		q.head, q.n = (q.head+1)%len(q.buf), q.n-1
++	}
++}
++
++func (q *entryStamps) clear() { q.head, q.n = 0, 0 }
 +
  // Name implements Stage
  func (m *limitStage) Name() string {
  	return StageTypeLimit
 diff --git a/internal/component/loki/process/stages/limit_test.go b/internal/component/loki/process/stages/limit_test.go
-index d1800c6..1756120 100644
+index d1800c6..2b9d0b8 100644
 --- a/internal/component/loki/process/stages/limit_test.go
 +++ b/internal/component/loki/process/stages/limit_test.go
 @@ -1,6 +1,9 @@
@@ -183,37 +273,40 @@ index d1800c6..1756120 100644
  	"testing"
  	"time"
  
-@@ -145,3 +148,69 @@ func TestLimitByLabelPipeline(t *testing.T) {
+@@ -145,3 +148,107 @@ func TestLimitByLabelPipeline(t *testing.T) {
  	assert.True(t, hasTotal)
  	assert.True(t, hasByLabel)
  }
 +
-+// The table bex's live tail is checked against too
-+// (lego/backend/internal/logs/testdata/linecap-shared.json in bex-co/bex,
++// The table bex-api's line cap is checked against too
++// (lego/backend/internal/logs/testdata/linewindow-shared.json in bex-co/bex,
 +// copied in by deploy/log-shipper/Dockerfile): stamped lines in file order and
-+// whether each pod's bucket keeps them.
-+type limitEntryTimeTable struct {
-+	Rate  float64 `json:"rate"`
-+	Burst int     `json:"burst"`
-+	Lines []struct {
++// whether each pod's window keeps them.
++type limitEntryWindowTable struct {
++	Limit  int    `json:"limit"`
++	Window string `json:"window"`
++	Reseed string `json:"reseed"`
++	Lines  []struct {
 +		Pod   string    `json:"pod"`
 +		TS    time.Time `json:"ts"`
 +		Admit bool      `json:"admit"`
 +	} `json:"lines"`
 +}
 +
-+func TestLimitRefillByEntryTimestamp(t *testing.T) {
-+	raw, err := os.ReadFile("testdata/linecap-shared.json")
++func TestLimitEntryWindow(t *testing.T) {
++	raw, err := os.ReadFile("testdata/linewindow-shared.json")
 +	require.NoError(t, err)
-+	var table limitEntryTimeTable
++	var table limitEntryWindowTable
 +	require.NoError(t, json.Unmarshal(raw, &table))
 +	require.NotEmpty(t, table.Lines)
++	window, err := time.ParseDuration(table.Window)
++	require.NoError(t, err)
 +
 +	// limit runs every table line of the pods kept through one stage.limit,
 +	// handed over at once as a file tailer hands over a backlog, and returns
 +	// the lines it keeps.
 +	limit := func(args string, keep func(pod string) bool) []string {
-+		cfg := fmt.Sprintf("stage.limit {\n\trate = %v\n\tburst = %d\n\tdrop = true\n%s\n}", table.Rate, table.Burst, args)
++		cfg := fmt.Sprintf("stage.limit {\n\trate = %v\n\tburst = %d\n\tdrop = true\n%s\n}", float64(table.Limit)/window.Seconds(), table.Limit, args)
 +		pl, err := NewPipeline(util_log.Logger, loadConfig(cfg), &plName, prometheus.NewRegistry(), featuregate.StabilityGenerallyAvailable)
 +		require.NoError(t, err)
 +		var entries []Entry
@@ -238,18 +331,53 @@ index d1800c6..1756120 100644
 +		return out
 +	}
 +	every := func(string) bool { return true }
-+	first := func(pod string) bool { return pod == table.Lines[0].Pod }
++	flood := func(pod string) bool { return pod == "web-1" }
++	require.NotEmpty(t, want(flood))
 +
-+	byLabel := "\tby_label_name = \"pod\"\n\trefill_by_entry_timestamp = true"
-+	assert.Equal(t, want(every), limit(byLabel, every), "each pod's bucket must keep the table's lines")
-+	assert.Equal(t, want(first), limit("\trefill_by_entry_timestamp = true", first), "one bucket must keep the table's lines of one pod")
-+	// The wall clock keeps a different set of the same batch: the table
-+	// tells the two rules apart.
++	byWindow := fmt.Sprintf("\tentry_window = %q\n\tentry_window_reseed = %q", table.Window, table.Reseed)
++	assert.Equal(t, want(every), limit("\tby_label_name = \"pod\"\n"+byWindow, every), "each pod's window must keep the table's lines")
++	assert.Equal(t, want(flood), limit(byWindow, flood), "one window must keep the table's lines of one pod")
++	// The token bucket keeps other lines of the same batch, and so does a
++	// window re-seeded on another grid: the table tells the rules apart.
 +	assert.NotEqual(t, want(every), limit("\tby_label_name = \"pod\"", every))
++	assert.NotEqual(t, want(flood), limit(fmt.Sprintf("\tentry_window = %q\n\tentry_window_reseed = \"1h\"", table.Window), flood))
 +}
 +
-+func TestLimitRefillByEntryTimestampMustDrop(t *testing.T) {
-+	err := validateLimitConfig(LimitConfig{Rate: 1, Burst: 1, RefillByEntryTimestamp: true})
-+	assert.ErrorIs(t, err, ErrLimitStageByEntryTimeMustDrop)
-+	assert.NoError(t, validateLimitConfig(LimitConfig{Rate: 1, Burst: 1, Drop: true, RefillByEntryTimestamp: true}))
++func TestLimitEntryWindowConfig(t *testing.T) {
++	cfg := LimitConfig{Rate: 100, Burst: 6000, Drop: true, EntryWindow: time.Minute, EntryWindowReseed: 5 * time.Minute}
++	assert.NoError(t, validateLimitConfig(cfg))
++	for want, change := range map[error]func(*LimitConfig){
++		ErrLimitStageWindowMustDrop: func(c *LimitConfig) { c.Drop = false },
++		ErrLimitStageWindowReseed:   func(c *LimitConfig) { c.EntryWindowReseed = 59 * time.Second },
++		ErrLimitStageWindowRate:     func(c *LimitConfig) { c.Rate = 50 },
++	} {
++		changed := cfg
++		change(&changed)
++		assert.ErrorIs(t, validateLimitConfig(changed), want)
++	}
++	// Without entry_window the stage is upstream's, whatever the interval.
++	assert.NoError(t, validateLimitConfig(LimitConfig{Rate: 1, Burst: 1, EntryWindowReseed: time.Second}))
++}
++
++// A pod's window holds its stamps only while it is one of the latest
++// limitWindowHolders to write: the pod that has waited longest starts again.
++func TestLimitEntryWindowHoldsTheLatestPods(t *testing.T) {
++	cfg := LimitConfig{Rate: 1, Burst: 2, Drop: true, ByLabelName: "pod", EntryWindow: 2 * time.Second, EntryWindowReseed: 10 * time.Second}
++	at := time.Unix(1_800_000_000, 0)
++	for others, wantKept := range map[int]bool{limitWindowHolders - 1: false, limitWindowHolders: true} {
++		stage, err := newLimitStage(util_log.Logger, cfg, prometheus.NewRegistry())
++		require.NoError(t, err)
++		m := stage.(*limitStage)
++		throttled := func(pod string) bool {
++			return m.shouldThrottle(model.LabelSet{"pod": model.LabelValue(pod)}, at)
++		}
++		assert.False(t, throttled("flood"))
++		assert.False(t, throttled("flood"))
++		assert.True(t, throttled("flood"), "the third line of a full window")
++		for i := range others {
++			assert.False(t, throttled(fmt.Sprintf("pod-%d", i)))
++		}
++		assert.Equal(t, !wantKept, throttled("flood"), "after %d other pods wrote", others)
++		assert.LessOrEqual(t, m.windowHolders.Len(), limitWindowHolders)
++	}
 +}

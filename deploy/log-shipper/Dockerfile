@@ -1,4 +1,4 @@
-# Grafana Alloy v1.11.3 with three carried patches, w4/m199, w8/m525 and w32/128.
+# Grafana Alloy v1.11.3 with three carried patches, w4/m199, w3/m758 and w32/128.
 #
 # v1.11.3, not the chart-default v1.11.2 (w4/m174): v1.11.2's loki.source.file
 # re-applies its readers on every target change through a temporary drain
@@ -22,16 +22,23 @@
 # v1.19.2 — drop the patch once a release carries the fix and the
 # scripts/test_log_shipper.py replay passes on it.
 #
-# Upstream stage.limit refills its token buckets by the wall clock when the
-# file tailer hands the pipeline a batch, so during a flood history keeps a
-# different set of lines than bex-api's live tail, which counts each line at
-# its own timestamp: on production 37.7% of a tail's lines were missing from
-# history although the counts matched (w8/341). patches/limit-entry-timestamp.patch
-# adds an opt-in `refill_by_entry_timestamp` that refills each bucket by the
-# entry's own (CRI write) timestamp, in whole tokens on a grid fixed to the
-# Unix epoch, the rule lego/backend/internal/logs/linecap.go runs. Its test
-# reads the table linecap_test.go reads, copied in from the `linecap` build
-# context; unset, the stage is upstream's (sandbox_pods keeps it so).
+# Upstream stage.limit is a token bucket filled by the wall clock when the
+# file tailer hands the pipeline a batch. Render caps an instance at 6,000
+# application lines "in any rolling 60-second window" (render.com/docs/logging),
+# which a bucket does not hold: after a quiet spell it passes one burst and a
+# minute's refill. And bex-api's live tail, which counts each line at its own
+# timestamp, must keep the lines history keeps: with the wall-clock bucket
+# 37.7% of a tail's lines were missing from history on production although
+# the counts matched (w8/341). patches/limit-entry-timestamp.patch adds an
+# opt-in `entry_window`: at most `burst` entries in any window of the entries'
+# own (CRI write) timestamps, rebuilt every `entry_window_reseed` on a grid
+# fixed to the Unix epoch from the window's last entries alone, so a reader
+# that starts late holds the same window (w3/m758). It is the rule in
+# lego/backend/internal/logs/linecap.go. Its test reads the table
+# linecap_test.go reads, copied in from the `linecap` build context; unset,
+# the stage is upstream's (sandbox_pods keeps it so). It replaces w8/m525's
+# `refill_by_entry_timestamp` bucket, which images up to
+# sha256:284932149951 carry.
 #
 # Upstream batches every discovery component's updates for 5 s
 # (discovery.MaxUpdateFrequency). A new pod is a target only once it has an
@@ -76,7 +83,7 @@ COPY patches/cri-first-chunk-timestamp.patch patches/limit-entry-timestamp.patch
 RUN cd alloy && git apply --stat --apply /tmp/cri-first-chunk-timestamp.patch \
     && git apply --stat --apply /tmp/limit-entry-timestamp.patch \
     && git apply --stat --apply /tmp/discovery-update-frequency.patch
-COPY --from=linecap linecap-shared.json /src/alloy/internal/component/loki/process/stages/testdata/
+COPY --from=linecap linewindow-shared.json /src/alloy/internal/component/loki/process/stages/testdata/
 
 FROM --platform=$BUILDPLATFORM grafana/alloy-build-image:v0.1.21@sha256:36b1e621f32f46aa1de58843b885f0885faabe7b29468462d36a60bea1245e33 AS ui-build
 COPY --from=source /src/alloy/internal/web/ui /ui
@@ -98,7 +105,7 @@ ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-    RELEASE_BUILD=1 VERSION=v1.11.3-bex-cri-first-ts-limit-entry-ts-discovery-250ms \
+    RELEASE_BUILD=1 VERSION=v1.11.3-bex-cri-first-ts-limit-entry-window-discovery-250ms \
     GO_TAGS="netgo builtinassets promtail_journal_enabled" \
     make alloy
 
