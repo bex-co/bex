@@ -1,6 +1,6 @@
 # w3 · m758 — An instance keeps at most 6,000 application log lines in any rolling 60-second window, as Render's Logging page states, and a live tail still shows the lines history keeps
 
-**Worker:** worker3 **Goal:** a flood that follows a quiet spell keeps 6,000 lines in its first minute, where bex's token bucket keeps up to 12,000, on every surface that reads application logs; and the log shipper and bex-api's live tail still keep the same lines as each other, for a tail opened at any point of a flood. **Status:** blocked (pin must carry `b2fce2f96d`: nothing is needed from the user. Once production runs it (bex-api rolls with the pin; the log-shipper DaemonSet follows `main` and rolls sooner), a worker runs t005 in `bex-canary` as the QA user: a fresh free native Python fixture (disposable) that stays quiet for two minutes after its deploy and then prints about 190 numbered lines a second for at least 8 minutes. History keeps at most 6,000 lines in the flood's first 60 seconds and in every 60-second window of it, and a 40-second `bex logs --tail` opened at least 400 s into the flood shows lines of which at most 2% are missing from history, which holds at most 2% the tail lacks. The same window read through REST, GraphQL, MCP and the CLI returns the same lines (t006's step 1). The worker records the numbers in ADR010 and ADR018 and the flood's pod and window in the README, and deletes the fixture (404). Then t009. t001–t004, t007 and t008 are done, shipped in `75e369bbd0`, `a433961082` and `b2fce2f96d`)
+**Worker:** worker3 **Goal:** a flood that follows a quiet spell keeps 6,000 lines in its first minute, where bex's token bucket keeps up to 12,000, on every surface that reads application logs; and the log shipper and bex-api's live tail still keep the same lines as each other, for a tail opened at any point of a flood. **Status:** done (2026-12-04: the production flood of t005 and the four-surface read of t006 on pin `3c628aa47aea`, below; t001–t004, t007 and t008 shipped in `75e369bbd0`, `a433961082` and `b2fce2f96d`)
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | [t002](done/t002.md) | Alloy patch: `stage.limit` runs the same rule on each entry's own timestamp, tested against the shared table in the image build — **DONE** | 1h15m | t001 |
 | [t003](done/t003.md) | One commit switches both: the pinned image and `app_logs`, the tail's `lineCap` and its warm-up, the shipper harness and the pins — **DONE** | 1h15m | t001, t002 |
 | [t004](done/t004.md) | ADR010, ADR018 § Logs and the docs-pages `logging` row describe the window and the edges that remain — **DONE** | 30m | t003 |
-| [t005](t005.md) | Live check on production: a flood after a quiet spell, and a tail opened late in it | 45m | t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
+| [t005](done/t005.md) | Live check on production: a flood after a quiet spell, and a tail opened late in it — **DONE** | 45m | t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006, t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 6h35m**.
 
@@ -111,10 +111,33 @@ Not modelled, for t001:
   - A Render sandbox's command output (`render_sandbox_logs`, w1/m757) takes the same window per sandbox. It set the bucket's argument, which the new image refuses.
   - A deployment without Loki shows fewer lines of a flood than a store would hold, never more.
 - **DoD 5 as it stands:** request, Postgres, Key Value, build and platform lines are uncapped; `sandbox_logs` keeps upstream's limiter; the drop counters and `AppLogLinesRateLimited` keep their names and expressions. The alert's annotations and the Grafana panel's description now say "rolling 60 seconds".
-- **Open:** t005 (the production flood), [t006](t006.md)'s step 1 (one flood window read through each history surface, which is t005's flood), and t009.
+- **Open:** t005 (the production flood), [t006](done/t006.md)'s step 1 (one flood window read through each history surface, which is t005's flood), and t009.
 
 ## Parked (2026-12-03, `/loopx w3`)
 
 - **Gate:** production's pin must carry `b2fce2f96d`, the switch. It clears by itself.
 - **What rolls when:** the log-shipper Application follows `main`, so the DaemonSet takes the new image and `entry_window` when Argo CD syncs that commit. bex-api's tail takes the window with the next production pin. In between, a flooding instance's tail keeps the token bucket's lines and its history the window's.
-- **Next:** t005 as its file says, with one flood serving [t006](t006.md)'s step 1 too, then t009. Confirm first that the DaemonSet runs `bex-alloy@sha256:eaaa321baf4d` (`alloy_build_info{version="v1.11.3-bex-cri-first-ts-limit-entry-window-discovery-250ms"}`).
+- **Next:** t005 as its file says, with one flood serving [t006](done/t006.md)'s step 1 too, then t009. Confirm first that the DaemonSet runs `bex-alloy@sha256:eaaa321baf4d` (`alloy_build_info{version="v1.11.3-bex-cri-first-ts-limit-entry-window-discovery-250ms"}`).
+
+## Unblocked (2026-12-04, `/loopx w3`)
+
+- **Affected:** t005, t006 (step 1) and t009.
+- **Source:** verified evidence; the gate named no user decision and no date. Production's pin `3c628aa47aea` (`2bcc8dd147`, 15:16 UTC) carries the switch: `git merge-base --is-ancestor b2fce2f96d 3c628aa47aea` succeeds.
+- **Both sides run the rule.** Read with the production kubeconfig before the flood:
+  - The `log-shipper` DaemonSet is 16 of 16 on `bex-alloy@sha256:eaaa321baf4d…` (its pods started between 03:20 and 03:28 UTC), and its live ConfigMap's `app_logs` `stage.limit` carries `entry_window = "60s"` and `entry_window_reseed = "5m"`.
+  - Both `bex-api` pods run `bex-operator@sha256:ded0ee6daeb7…`, the digest the pin commit set, since 15:21 UTC.
+  - `alloy_build_info`, which the park record above names, is not in production's Prometheus: the `alloy` scrape job keeps a fixed list of series (`deploy/gitops/base/prometheus.yaml`). The DaemonSet's digest is the check.
+- **Remaining gates:** none.
+- **Next:** t005, t006's step 1 and t009, done in the same run (below).
+
+## Production check (2026-12-04, pin `3c628aa47aea`, `/loopx w3`)
+
+- **Fixture:** `qa-20261204-m758-py` (`srv-dc9g5m1fkllc73alpl5g`, free native Python web service, `render-examples/flask-hello-world@main`, `autoDeploy` off, bex-canary; deploy `dep-dc9g5m1fkllc73alpl60`, live 18:16:45 UTC). Created at 18:13:44 UTC and deleted at 18:45:01 UTC (`GET` 404).
+- **The flood, for a reader of the drop counters.** Instance `srv-dc9g5m1fkllc73alpl5g-5c84n`, pod `tea-daif693dqjvc73e7as3g-qa-20261204-m758-py-6f4b9785f8-hjlv2`, from 18:19:35.869 to 18:29:35.081 UTC on 2026-12-04. It wrote 117,241 `FLOOD758` lines (195.7 a second) after 2 minutes 9 seconds of silence. History kept 59,741 of them, and `loki_process_dropped_lines_by_label_total` for the pod read 57,500, every line history lacks. It is a deliberate test flood: exclude it from a read of customer drops, or report it separately. `AppLogLinesRateLimited` did not fire.
+- **DoD 1, the window.** History holds 6,000 lines of the flood's first 60 seconds (`seq` 1 to 6,000, then none until the first is a minute old) and never more than 6,000 in any 60 seconds of it, by the lines' own stamps. The token bucket, modelled on the same stamps, keeps 11,740 in that first minute.
+- **History is the rule, line for line.** `lineCap.keep`, ported and run over the pod's own 117,248 stamped lines (`kubectl logs --timestamps`), keeps 59,748. History (GraphQL `logs`, 598 pages) holds each of them and no other.
+- **The 5-minute re-seed.** It changed nothing at 18:20:00, 24 seconds into the flood, when the window was not yet full. At 18:25:00 it cost 1,320 lines once: history kept none from 18:24:59.956 to 18:25:29.499, where a window never rebuilt keeps on to 18:25:06.825. After it the kept part of each minute ended on the grid. Over the whole flood history kept 99.6% of what a never-rebuilt window keeps on the same stamps (59,741 of 60,000), and every clock minute from 18:20 to 18:28 holds 5,980 to 6,000 lines. The fewest in any 60 seconds inside the flood is 4,680, across that quiet half-minute.
+- **DoD 3, the tail.** A 40-second `bex logs --tail` opened 404 seconds into the flood showed 5,940 lines. None is missing from history, and history holds no other line for the same stamps (0.0% both ways; 2% allowed). A second tail, opened 494 seconds in across the end of a kept part, and a 12-second one opened 14 seconds in also differ from history in no line.
+- **t006, the surfaces.** REST `GET /v1/logs`, GraphQL `logs`, MCP `list_logs` and `bex logs` each return the same 5,960 lines for 18:26:20 to 18:27:00 UTC, with the same ids in the same order.
+- **The stop-and-start shapes were not flooded on production.** The fourth shape's 87.7% to 92.6% beside a never-rebuilt window is still [t001](done/t001.md)'s number, below this README's 90%. The user has been told and has not answered; this run changed neither the interval nor the bar.
+- **Detail:** [t005](done/t005.md) and [t006](done/t006.md). The numbers are also in [ADR010 § Per-instance line cap](../../../../docs/ADR010-observability.md#per-instance-line-cap) and [ADR018 § Logs](../../../../docs/ADR018/logs.md).
