@@ -20,7 +20,10 @@ export const Route = createFileRoute(
   loader: (args) =>
     Promise.all([
       loadCreateEnvironment(args),
-      prefetchCreatePage(args, { catalog: DatabaseInstanceTypesDocument }),
+      prefetchCreatePage(args, {
+        catalog: DatabaseInstanceTypesDocument,
+        framed: true,
+      }),
     ]),
   head: ({ match }) => translatedTitleHead("databases.createTitle", match),
 });

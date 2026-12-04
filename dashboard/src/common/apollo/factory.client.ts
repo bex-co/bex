@@ -35,8 +35,14 @@ function createTerminatingLink() {
   };
   return ApolloLink.split(
     // A batch uses its first operation's signal for every member. Independent
-    // cancellation leases must never share that request (or its retry).
-    (operation) => !!operation.getContext().fetchOptions?.signal,
+    // cancellation leases must never share that request (or its retry). A read
+    // whose answer is wanted before its batch's slowest member also goes alone
+    // (`unbatched`): a create page's plan catalog, which the page's loading
+    // frame reserves its rows from while the environments load (w1/182).
+    (operation) => {
+      const context = operation.getContext();
+      return !!context.fetchOptions?.signal || context.unbatched === true;
+    },
     new HttpLink(options),
     new BatchHttpLink({
       ...options,

@@ -82,6 +82,7 @@ import { useOverviewShape } from "@/features/onboarding/hooks/use-overview-shape
 import { proFeaturesPlan } from "@/features/workspaces/types";
 import {
   CreateActionBarSkeleton,
+  CREATE_INPUT_CLASS,
   CreateField,
   CreateFieldSkeleton,
   ProjectSelectsSkeleton,
@@ -166,6 +167,12 @@ import { RecoveryPanelSkeleton } from "@/features/databases/components/recovery-
 import { defaultPostgresDatabaseName } from "@/features/databases/lib/identifiers";
 import { useOptionalDatabaseDetail } from "@/features/databases/lib/database-detail";
 import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
+import {
+  useCachedDatabasePlans,
+  useCachedKeyValuePlans,
+} from "@/common/hooks/use-cached-datastore-plans";
+import { FixedDiskNote } from "@/features/databases/components/fixed-disk-note";
+import { planStorageFixed } from "@/features/databases/lib/storage";
 import {
   isUpgradeClone,
   upgradeAvailable,
@@ -2303,10 +2310,23 @@ function ProjectRowSkeleton({ environmentChosen }: DatastoreCreateFrameProps) {
   );
 }
 
+/**
+ * Whether the plan a datastore form preselects, the catalog's first, is Free:
+ * assumed while the loader's catalog read has not landed, as the form assumes
+ * it while its catalog loads.
+ */
+function preselectsFree(plans: readonly { id: string; name: string }[]) {
+  const plan = plans.at(0);
+  return plan == null || isFreeDatastorePlan(plan.id, plan.name);
+}
+
 export function KeyValueCreatePageSkeleton({
   environmentChosen,
 }: DatastoreCreateFrameProps) {
   const { t } = useTranslations();
+  // The loader's catalog read, once it lands (w1/182).
+  const plans = useCachedKeyValuePlans();
+  const free = preselectsFree(plans);
   return (
     <PageFrame
       pending="keyvalue-create"
@@ -2345,7 +2365,11 @@ export function KeyValueCreatePageSkeleton({
         <Region name="persistence">
           <CreateFieldSkeleton
             label={t("keyvalue.fieldPersistenceMode")}
-            description={t("keyvalue.persistenceFreeHint")}
+            description={t(
+              free
+                ? "keyvalue.persistenceFreeHint"
+                : "keyvalue.fieldPersistenceModeHint",
+            )}
           />
         </Region>
         <Region name="plan-picker">
@@ -2353,12 +2377,15 @@ export function KeyValueCreatePageSkeleton({
             label={t("keyvalue.fieldPlan")}
             description={t("keyvalue.fieldPlanDescription")}
           >
+            {/* Each row's specs, connection limit and price wrap onto a
+                second line at 390 px: reserved once the catalog is read. */}
             <PlanTierSlots
               count={KEY_VALUE_PLAN_SLOTS}
               connections
               collapsedCount={CREATE_PLAN_ROWS}
+              tiers={plans}
             />
-            <FreePlanNote note={t("keyvalue.freePlanNote")} />
+            {free ? <FreePlanNote note={t("keyvalue.freePlanNote")} /> : null}
           </CreateFieldSkeleton>
         </Region>
         <Region name="public-access">
@@ -2378,6 +2405,10 @@ export function DatabaseCreatePageSkeleton({
   environmentChosen,
 }: DatastoreCreateFrameProps) {
   const { t } = useTranslations();
+  // The loader's catalog read, once it lands (w1/182): the form preselects
+  // its first plan, whose disk and high availability decide two rows.
+  const plans = useCachedDatabasePlans();
+  const plan = plans.at(0);
   return (
     <PageFrame
       pending="database-create"
@@ -2431,10 +2462,13 @@ export function DatabaseCreatePageSkeleton({
             <PlanTierSlots
               count={POSTGRES_PLAN_SLOTS}
               collapsedCount={CREATE_PLAN_ROWS}
+              tiers={plans}
             />
             {/* Free, the preselected plan, carries Render's note under the
                 list (w4/m727). */}
-            <FreePlanNote note={t("databases.planPickerFree")} />
+            {preselectsFree(plans) ? (
+              <FreePlanNote note={t("databases.planPickerFree")} />
+            ) : null}
           </CreateFieldSkeleton>
         </Region>
         <Region name="storage">
@@ -2442,7 +2476,19 @@ export function DatabaseCreatePageSkeleton({
             label={t("databases.fieldDisk")}
             description={t("databases.fieldDiskDescription")}
           >
-            <Skeleton className="h-11 w-40 rounded-md sm:h-9" />
+            {/* A fixed disk (Free's) is a sentence that wraps at 390 px;
+                any other plan's is the size input. */}
+            {plan && planStorageFixed(plan) ? (
+              <FixedDiskNote>
+                <span className="relative">
+                  <ReservedText>
+                    {t("databases.fieldDiskFixed", { size: plan.storageGB })}
+                  </ReservedText>
+                </span>
+              </FixedDiskNote>
+            ) : (
+              <Skeleton className={cn(CREATE_INPUT_CLASS, "w-40 rounded-md")} />
+            )}
           </CreateFieldSkeleton>
         </Region>
         <Region name="high-availability">
@@ -2451,10 +2497,21 @@ export function DatabaseCreatePageSkeleton({
             description={t("databases.fieldHighAvailabilityHint")}
           >
             <SwitchSkeleton />
-            {/* The plan decides whether a reason follows: hold its line, as the form does until the catalog loads. */}
-            <span aria-hidden className="flex h-5 items-center">
-              <Skeleton className="h-3.5 w-3/4" />
-            </span>
+            {plan == null ? (
+              // The plan decides whether a reason follows: hold its line, as
+              // the form does until the catalog loads.
+              <span aria-hidden className="flex h-5 items-center">
+                <Skeleton className="h-3.5 w-3/4" />
+              </span>
+            ) : plan.supportsHighAvailability ? null : (
+              <p className="relative text-sm">
+                <ReservedText>
+                  {t("databases.fieldHighAvailabilityPlanUnsupported", {
+                    name: plan.name,
+                  })}
+                </ReservedText>
+              </p>
+            )}
           </CreateFieldSkeleton>
         </Region>
         <Region name="public-access">

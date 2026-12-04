@@ -1,6 +1,5 @@
 import { useId, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Info } from "lucide-react";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -44,6 +43,7 @@ import {
   isValidPostgresIdentifier,
 } from "@/features/databases/lib/identifiers";
 import { planStorageFixed } from "@/features/databases/lib/storage";
+import { FixedDiskNote } from "@/features/databases/components/fixed-disk-note";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
 import { useFirstProject } from "@/features/projects/hooks/use-first-project";
 
@@ -341,13 +341,9 @@ export function NewDatabasePage({
             ) : diskFixed ? (
               // A fixed disk is a fact of the plan, not a field: no input
               // that looks editable but ignores typing (w4/376) — a note.
-              <p className="flex min-h-11 items-start gap-2 py-2.5 text-sm sm:min-h-9 sm:py-2">
-                <Info
-                  aria-hidden
-                  className="text-muted-foreground mt-0.5 size-4 shrink-0"
-                />
+              <FixedDiskNote>
                 {t("databases.fieldDiskFixed", { size: diskFloor })}
-              </p>
+              </FixedDiskNote>
             ) : (
               <>
                 <div className="flex items-center gap-2">

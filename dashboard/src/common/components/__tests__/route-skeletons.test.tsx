@@ -50,6 +50,14 @@ import {
   WorkspaceSettingsPageSkeleton,
 } from "@/common/components/route-skeletons";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
+import { SwitchSkeleton } from "@/common/components/create-form";
+import { Switch } from "@/common/components/ui/switch";
+import {
+  useCachedDatabasePlans,
+  useCachedKeyValuePlans,
+} from "@/common/hooks/use-cached-datastore-plans";
+import type { DatabaseInstanceTypeView } from "@/features/databases/types";
+import type { KeyValueInstanceTypeView } from "@/features/keyvalue/types";
 import { Route as EnvironmentDatabaseRoute } from "@/routes/project.$projectId_.environment.$environmentId.new.database";
 import { Route as EnvironmentKeyValueRoute } from "@/routes/project.$projectId_.environment.$environmentId.new.redis";
 import { Route as DatabaseCreateRoute } from "@/routes/new.database";
@@ -650,6 +658,152 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
       "Free databases expire after 30 days and are intended for testing and prototyping.",
     );
     unmount();
+  });
+
+  // w1/182: once the loader's catalog read lands, the frames reserve what the
+  // preselected plan (the catalog's first) puts in three rows that wrap at
+  // 390 px. Production's first Postgres plan is Free: a fixed 1 GB disk, no
+  // high availability.
+  const POSTGRES_PLAN: DatabaseInstanceTypeView = {
+    id: "free",
+    name: "Free",
+    cpu: "100m",
+    memory: "256Mi",
+    storageGB: 1,
+    maxStorageGB: 1,
+    supportsDiskAutoscaling: false,
+    supportsConnectionPooling: false,
+    maxReadReplicas: 0,
+    readReplicaMinStorageGB: 10,
+    supportsHighAvailability: false,
+    monthlyUsd: "0.00",
+    storageMonthlyUsdPerGB: "0.00",
+  };
+  const PAID_POSTGRES_PLAN: DatabaseInstanceTypeView = {
+    ...POSTGRES_PLAN,
+    id: "1c-2g",
+    name: "1c-2g",
+    cpu: "1",
+    memory: "2Gi",
+    storageGB: 10,
+    maxStorageGB: 16384,
+    supportsHighAvailability: true,
+    monthlyUsd: "28.00",
+  };
+  function databaseFrameRows() {
+    const { container, unmount } = render(<DatabaseCreatePageSkeleton />);
+    const region = (name: string) =>
+      container.querySelector<HTMLElement>(`[data-skeleton-region="${name}"]`)!;
+    return {
+      picker: region("plan-picker"),
+      storage: region("storage"),
+      ha: region("high-availability"),
+      unmount,
+    };
+  }
+
+  it("reserves New Postgres's fixed-disk sentence and HA reason from the read catalog", () => {
+    vi.mocked(useCachedDatabasePlans).mockReturnValue([
+      POSTGRES_PLAN,
+      PAID_POSTGRES_PLAN,
+    ]);
+    const { picker, storage, ha, unmount } = databaseFrameRows();
+    expect(storage).toHaveTextContent(
+      "This plan includes a fixed 1 GB disk. Choose a larger plan to set storage yourself.",
+    );
+    expect(storage.querySelector(".h-11.w-40")).toBeNull();
+    expect(ha).toHaveTextContent(
+      "Free does not offer high availability. Choose a plan with at least 1 CPU.",
+    );
+    expect(ha.querySelector(".w-3\\/4")).toBeNull();
+    expect(picker).toHaveTextContent("Free databases expire after 30 days");
+    unmount();
+  });
+
+  it("draws the size input and no reason for a preselected plan that grows and offers HA", () => {
+    vi.mocked(useCachedDatabasePlans).mockReturnValue([PAID_POSTGRES_PLAN]);
+    const { picker, storage, ha, unmount } = databaseFrameRows();
+    expect(storage.querySelector(".h-11.w-40")).not.toBeNull();
+    expect(storage).not.toHaveTextContent("fixed");
+    expect(ha).not.toHaveTextContent("does not offer");
+    expect(ha.querySelector(".w-3\\/4")).toBeNull();
+    expect(picker).not.toHaveTextContent("Free databases expire");
+    unmount();
+  });
+
+  it("holds the Storage input's and the HA reason's line until the catalog is read", () => {
+    const { storage, ha, unmount } = databaseFrameRows();
+    expect(storage.querySelector(".h-11.w-40")).not.toBeNull();
+    expect(storage).not.toHaveTextContent("fixed");
+    expect(ha.querySelector(".w-3\\/4")).not.toBeNull();
+    unmount();
+  });
+
+  // At 390 px the ready Switch's inline 20 px box, with a reason under it,
+  // sets the High Availability row's height: the frame's switch is that box.
+  it("draws a Switch row's control as the ready Switch's own inline box", () => {
+    const box = (element: Element) =>
+      ["inline-flex", "h-5", "w-9", "shrink-0", "items-center", "border-2"]
+        .filter((name) => element.classList.contains(name))
+        .join(" ");
+    const ready = render(<Switch />);
+    const readySwitch = ready.container.querySelector('[data-slot="switch"]')!;
+    const frame = render(<SwitchSkeleton />);
+    const pending = frame.container.firstElementChild!;
+    expect(box(pending)).toBe(box(readySwitch));
+    expect(box(pending)).toBe(
+      "inline-flex h-5 w-9 shrink-0 items-center border-2",
+    );
+    // The thumb, which gives the inline box its baseline.
+    expect(pending.firstElementChild).toHaveClass("block", "size-4");
+    expect(readySwitch.firstElementChild).toHaveClass("block", "h-4", "w-4");
+  });
+
+  it("reserves each Key Value plan row's connections from the read catalog", () => {
+    const tier = (
+      id: string,
+      name: string,
+      memory: string,
+      connectionLimit: number,
+      monthlyUsd: string,
+    ): KeyValueInstanceTypeView => ({
+      id,
+      name,
+      cpu: "100m",
+      memory,
+      storageGB: 0,
+      monthlyUsd,
+      connectionLimit,
+      available: true,
+      unavailableReason: "",
+    });
+    const plans = [
+      tier("free", "Free", "25Mi", 50, "0.00"),
+      tier("starter", "Starter", "256Mi", 250, "7.00"),
+      tier("standard", "Standard", "1Gi", 1000, "14.00"),
+      tier("3g", "3 GB", "3Gi", 3000, "42.00"),
+      tier("pro", "Pro", "5Gi", 5000, "70.00"),
+      tier("pro_plus", "Pro Plus", "10Gi", 10000, "140.00"),
+    ];
+    const rowsText = () => {
+      const { container, unmount } = render(<KeyValueCreatePageSkeleton />);
+      const list = container.querySelector(
+        '[data-skeleton-region="plan-picker"] [aria-hidden="true"]',
+      )!;
+      const rows = [...list.children].map((row) => row.textContent);
+      unmount();
+      return rows;
+    };
+    // Before the read: bars only, four rows and the Show all plans button.
+    expect(rowsText()).toEqual(["", "", "", "", ""]);
+    vi.mocked(useCachedKeyValuePlans).mockReturnValue(plans);
+    expect(rowsText()).toEqual([
+      "0.1 CPU25 MB RAM50 connections$0.00/month",
+      "0.1 CPU256 MB RAM250 connections$7.00/month",
+      "0.1 CPU1 GB RAM1,000 connections$14.00/month",
+      "0.1 CPU3 GB RAM3,000 connections$42.00/month",
+      "",
+    ]);
   });
 
   // w1/m686: a frame has the Project row exactly where its form does, which

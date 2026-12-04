@@ -129,6 +129,22 @@ afterEach(() => {
   }
 });
 
+// The Postgres and Key Value create frames read their loader's plan catalog
+// from the cache (w1/182) through Apollo's useQuery, so every test that renders
+// one would otherwise need an ApolloProvider. Default to "not read yet", the
+// frame's state while the catalog read is in flight; tests of the frames
+// override per file with vi.mocked(…).mockReturnValue, which the reset below
+// undoes after each test, and the hooks' own test unmocks them.
+vi.mock("@/common/hooks/use-cached-datastore-plans", () => ({
+  useCachedDatabasePlans: vi.fn(() => []),
+  useCachedKeyValuePlans: vi.fn(() => []),
+}));
+afterEach(() => {
+  for (const hook of [useCachedDatabasePlans, useCachedKeyValuePlans]) {
+    if (vi.isMockFunction(hook)) vi.mocked(hook).mockReset();
+  }
+});
+
 // The signed-in shell binds the account's theme (w3/m531) through Apollo's
 // useQuery, so every test that renders the root shell would otherwise need an
 // ApolloProvider. Default to "no account bound"; the hook's own test unmocks
@@ -209,6 +225,10 @@ afterEach(() => {
 import i18n from "@/i18n/init";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
+import {
+  useCachedDatabasePlans,
+  useCachedKeyValuePlans,
+} from "@/common/hooks/use-cached-datastore-plans";
 import { useInboundIPLevels } from "@/common/hooks/use-inbound-ip-levels";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";

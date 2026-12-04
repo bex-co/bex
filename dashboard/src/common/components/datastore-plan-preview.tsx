@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -11,7 +12,11 @@ import { RadioDot } from "@/common/components/radio-dot";
 import {
   COMPUTE_PLAN_LIST_CLASS,
   COMPUTE_PLAN_ROW_CLASS,
+  type ComputePlanTier,
 } from "@/common/components/compute-plan-list";
+import { usePlanRowWords } from "@/common/hooks/use-plan-row-words";
+import { ReservedText } from "@/common/components/reserved-skeleton";
+import { cn } from "@/common/lib/utils/utils";
 import {
   computePlanRowClasses,
   planListCollapses,
@@ -26,55 +31,106 @@ import { FreePlanNote } from "@/common/components/free-plan-note";
  * keeps its geometry while the catalog loads (w4/m208). `connections` adds
  * the connection-limit column every Key Value row carries (w6/m459);
  * `collapsedCount` stands for the rows a collapsed create list shows and its
- * "Show all plans" button.
+ * "Show all plans" button. With the catalog's `tiers` already read, each slot
+ * reserves its row's own words instead, so it wraps as the row will at this
+ * width and in this language (w1/182).
  */
 export function PlanTierSlots({
   count = 3,
   connections = false,
   collapsedCount,
+  tiers = [],
 }: {
   count?: number;
   connections?: boolean;
   collapsedCount?: number;
+  tiers?: readonly ComputePlanTier[];
 }) {
-  const collapses = planListCollapses(count, collapsedCount);
-  const rows = collapses ? (collapsedCount ?? count) : count;
+  const words = usePlanRowWords();
+  const known = tiers.length > 0;
+  const total = known ? tiers.length : count;
+  const collapses = planListCollapses(total, collapsedCount);
+  const rows = collapses ? (collapsedCount ?? total) : total;
   // The ready row's own layout classes, so each slot takes the row's shape.
-  const row = computePlanRowClasses(connections);
+  const row = computePlanRowClasses(
+    known ? tiers.some((it) => it.connectionLimit) : connections,
+  );
   return (
     <div className={COMPUTE_PLAN_LIST_CLASS} aria-hidden="true">
-      {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className={`${COMPUTE_PLAN_ROW_CLASS} border-transparent`}>
-          <RadioDot checked={false} />
-          <span className={row.specs}>
-            <span className={`flex h-6 items-center ${row.name}`}>
-              <Skeleton className="h-4 w-24" />
-            </span>
-            <span className={`min-h-5 items-center ${row.specLine}`}>
-              <span className={`flex h-5 items-center ${row.cpu}`}>
-                <Skeleton className="h-3.5 w-12" />
+      {Array.from({ length: rows }, (_, i) => {
+        const tier = tiers.at(i);
+        const text = tier ? words(tier) : undefined;
+        return (
+          <div
+            key={i}
+            className={`${COMPUTE_PLAN_ROW_CLASS} flex-wrap border-transparent`}
+          >
+            <RadioDot checked={false} />
+            <span className={row.specs}>
+              <span className={`flex h-6 items-center ${row.name}`}>
+                <Skeleton className="h-4 w-24" />
               </span>
-              <span className={`flex h-5 items-center ${row.ram}`}>
-                <Skeleton className="h-3.5 w-16" />
-              </span>
-              {connections ? (
-                <span className={`flex h-5 items-center ${row.conn}`}>
-                  <Skeleton className="h-3.5 w-24" />
+              {text ? (
+                <span className={row.specLine}>
+                  <Reserved className={row.cpu}>{text.cpu}</Reserved>
+                  <Reserved className={row.ram}>{text.ram}</Reserved>
+                  {text.connections ? (
+                    <Reserved className={row.conn}>{text.connections}</Reserved>
+                  ) : null}
                 </span>
-              ) : null}
+              ) : (
+                <span className={`min-h-5 items-center ${row.specLine}`}>
+                  <span className={`flex h-5 items-center ${row.cpu}`}>
+                    <Skeleton className="h-3.5 w-12" />
+                  </span>
+                  <span className={`flex h-5 items-center ${row.ram}`}>
+                    <Skeleton className="h-3.5 w-16" />
+                  </span>
+                  {connections ? (
+                    <span className={`flex h-5 items-center ${row.conn}`}>
+                      <Skeleton className="h-3.5 w-24" />
+                    </span>
+                  ) : null}
+                </span>
+              )}
             </span>
-          </span>
-          <span className={`flex justify-end ${row.price}`}>
-            <Skeleton className="h-4 w-16" />
-          </span>
-        </div>
-      ))}
+            <span className={`flex justify-end ${row.price}`}>
+              {text ? (
+                <Reserved>{text.price}</Reserved>
+              ) : (
+                <Skeleton className="h-4 w-16" />
+              )}
+            </span>
+            {tier?.available === false && tier.unavailableReason ? (
+              // A paused row's reason, on its own line as on the ready row.
+              <span className="basis-full ps-7 text-sm">
+                <Reserved className="block">{tier.unavailableReason}</Reserved>
+              </span>
+            ) : null}
+          </div>
+        );
+      })}
       {collapses ? (
         <div className="px-1.5 pt-1 pb-0.5">
           <Skeleton className="h-11 w-36 rounded-md sm:h-9" />
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** A slot's words, laid out invisibly under a bar the size of their box. */
+function Reserved({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span className={cn("relative", className)}>
+      <ReservedText>{children}</ReservedText>
+    </span>
   );
 }
 

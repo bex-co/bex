@@ -25,10 +25,16 @@ export function prefetchCreatePage(
   }: { context: RouterContext; cause: "preload" | "enter" | "stay" },
   {
     catalog,
+    framed = false,
     git = false,
     firstResource = false,
   }: {
     catalog?: DocumentNode;
+    /** The page's loading frame reserves rows from the catalog, read from the
+     *  cache (the Postgres and Key Value forms, w1/182): it goes in a request
+     *  of its own, so it lands without waiting for the batch's slower reads
+     *  (an environment URL's environments). */
+    framed?: boolean;
     git?: boolean;
     /** The form may be the workspace's first resource's: no environment is
      *  chosen by its URL. */
@@ -38,15 +44,21 @@ export function prefetchCreatePage(
   const ownerId = context.workspaceId;
   const fetchPolicy = titleLoaderFetchPolicy(cause);
   const query =
-    (document: DocumentNode, variables?: { ownerId: string }) => () =>
+    (
+      document: DocumentNode,
+      variables?: { ownerId: string },
+      unbatched = false,
+    ) =>
+    () =>
       context.client.query({
         query: document,
         variables,
         fetchPolicy,
         errorPolicy: "all",
+        ...(unbatched ? { context: { unbatched } } : {}),
       });
   return prefetchInParallel([
-    ...(catalog ? [query(catalog)] : []),
+    ...(catalog ? [query(catalog, undefined, framed)] : []),
     ...(ownerId == null
       ? []
       : [

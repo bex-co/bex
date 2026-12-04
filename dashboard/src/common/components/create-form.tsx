@@ -17,7 +17,7 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import { ReservedText } from "@/common/components/reserved-skeleton";
-import { Skeleton } from "@/common/components/ui/skeleton";
+import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
 import type { ComputePlanTier } from "@/common/components/compute-plan-list";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { planPriceLabel } from "@/common/lib/plan-list";
@@ -550,13 +550,19 @@ export function ProjectSelectsSkeleton() {
   );
 }
 
-/** A Switch row's control, pending: the Switch's own 32×18 box in the 24px
- *  line the inline Switch sits on, which sets the row's height on a phone. */
+/** A Switch row's control, pending: the ready Switch's own inline 36×20 box,
+ *  thumb included (it sets the box's baseline), so the line the box sits on,
+ *  which sets the row's height on a phone, and a note under it fall where the
+ *  ready ones do (w1/182). */
 export function SwitchSkeleton() {
   return (
-    <div className="flex h-6 items-center">
-      <Skeleton className="h-[1.15rem] w-8 rounded-full" />
-    </div>
+    <span
+      aria-hidden
+      className="relative inline-flex h-5 w-9 shrink-0 items-center border-2 border-transparent"
+    >
+      <span className="block size-4" />
+      <SkeletonSpan className="rounded-full" />
+    </span>
   );
 }
 

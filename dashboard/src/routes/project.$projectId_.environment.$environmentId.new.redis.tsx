@@ -20,7 +20,10 @@ export const Route = createFileRoute(
   loader: (args) =>
     Promise.all([
       loadCreateEnvironment(args),
-      prefetchCreatePage(args, { catalog: KeyValueInstanceTypesDocument }),
+      prefetchCreatePage(args, {
+        catalog: KeyValueInstanceTypesDocument,
+        framed: true,
+      }),
     ]),
   head: ({ match }) => translatedTitleHead("keyvalue.createTitle", match),
 });

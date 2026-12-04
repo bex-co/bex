@@ -4,6 +4,7 @@ import { render, within } from "@testing-library/react";
 import {
   KEY_VALUE_PLAN_SLOTS,
   POSTGRES_PLAN_SLOTS,
+  PlanTierSlots,
 } from "../datastore-plan-preview";
 import {
   DatabasePlanSkeleton,
@@ -13,6 +14,8 @@ import {
 import {
   COMPUTE_PLAN_LIST_CLASS,
   COMPUTE_PLAN_ROW_CLASS,
+  ComputePlanList,
+  type ComputePlanTier,
 } from "../compute-plan-list";
 
 // w4/m208: a datastore plan region keeps the ready card's anatomy while its
@@ -112,4 +115,81 @@ describe("datastore plan preview", () => {
       expect(within(region).queryByRole("radio", { hidden: true })).toBeNull();
     });
   }
+});
+
+// w1/182: with the catalog read, each slot reserves its ready row's own words
+// after the name (a bar), so it wraps where the row does: Key Value's
+// connection limit put every row on a second line at 390 px.
+describe("plan tier slots with the catalog read", () => {
+  const PAUSED = 'Key Value plan "Pro Ultra" is temporarily unavailable.';
+  const tiers: ComputePlanTier[] = [
+    {
+      id: "free",
+      name: "Free",
+      cpu: "100m",
+      memory: "25Mi",
+      monthlyUsd: "0.00",
+      connectionLimit: 50,
+    },
+    {
+      id: "3g",
+      name: "3 GB",
+      cpu: "1",
+      memory: "3Gi",
+      monthlyUsd: "42.00",
+      connectionLimit: 3000,
+    },
+    {
+      id: "pro_ultra",
+      name: "Pro Ultra",
+      cpu: "4",
+      memory: "40Gi",
+      monthlyUsd: "420.00",
+      connectionLimit: 40000,
+      available: false,
+      unavailableReason: PAUSED,
+    },
+    {
+      id: "basic-1gb",
+      name: "Basic 1GB",
+      cpu: "500m",
+      memory: "1Gi",
+      monthlyUsd: "13.30",
+    },
+  ];
+
+  it("reserves each ready row's words, a paused row's reason included", () => {
+    const ready = render(
+      <ComputePlanList
+        instanceTypes={tiers}
+        value="free"
+        onChange={() => {}}
+        ariaLabel="Plan"
+      />,
+    );
+    const rows = ready.getAllByRole("radio").map((row) => row.textContent);
+    ready.unmount();
+    const { container } = render(<PlanTierSlots tiers={tiers} />);
+    const slots = [
+      ...container.querySelector('[aria-hidden="true"]')!.children,
+    ];
+    expect(slots.map((slot, i) => tiers[i].name + slot.textContent)).toEqual(
+      rows,
+    );
+    expect(rows[2]).toContain(PAUSED);
+    // The row's shape, with its words under bars.
+    for (const slot of slots) {
+      expect(slot.className).toContain(COMPUTE_PLAN_ROW_CLASS);
+    }
+  });
+
+  it("follows the read catalog's length, not the slot count", () => {
+    const { container } = render(
+      <PlanTierSlots count={9} connections collapsedCount={1} tiers={tiers} />,
+    );
+    const list = container.querySelector('[aria-hidden="true"]')!;
+    // One row, then the Show all plans button: four tiers fold at one.
+    expect(list.children).toHaveLength(2);
+    expect(list.children[0]).toHaveTextContent("50 connections");
+  });
 });

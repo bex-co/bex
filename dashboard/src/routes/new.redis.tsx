@@ -20,6 +20,7 @@ export const Route = createFileRoute("/new/redis")({
   loader: (args) =>
     prefetchCreatePage(args, {
       catalog: KeyValueInstanceTypesDocument,
+      framed: true,
       firstResource: true,
     }),
   head: ({ match }) => translatedTitleHead("keyvalue.createTitle", match),

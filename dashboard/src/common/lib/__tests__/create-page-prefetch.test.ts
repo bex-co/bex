@@ -75,6 +75,32 @@ describe("prefetchCreatePage", () => {
     );
   });
 
+  // w1/182: the Postgres and Key Value frames reserve rows from the catalog,
+  // so it goes alone and lands before an environment URL's environments; every
+  // other read, and any other page's catalog, keeps the batch.
+  it.each([
+    [true, { unbatched: true }],
+    [false, undefined],
+  ])(
+    "sends a framed page's catalog in a request of its own (framed: %s)",
+    async (framed, catalogContext) => {
+      const { context, query } = contextWith("tea-1");
+      await prefetchCreatePage(
+        { context, cause: "enter" },
+        {
+          catalog: DatabaseInstanceTypesDocument,
+          framed,
+          firstResource: true,
+        },
+      );
+      expect(query.mock.calls.map(([options]) => options.context)).toEqual([
+        catalogContext,
+        undefined,
+        undefined,
+      ]);
+    },
+  );
+
   it("never blocks the page on a failed read", async () => {
     const { context, query } = contextWith("tea-1");
     query.mockRejectedValue(new Error("offline"));

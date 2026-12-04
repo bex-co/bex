@@ -1,7 +1,10 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
 import { useCatalogRetry } from "@/common/hooks/use-catalog-retry";
-import { DatabaseInstanceTypesDocument } from "@/graphql/definitions";
+import {
+  DatabaseInstanceTypesDocument,
+  type DatabaseInstanceTypesQuery,
+} from "@/graphql/definitions";
 import type { DatabaseInstanceTypeView } from "@/features/databases/types";
 
 export interface UseDatabaseInstanceTypesResult {
@@ -27,28 +30,31 @@ export function useDatabaseInstanceTypes(): UseDatabaseInstanceTypesResult {
   );
   const { retry, retrying } = useCatalogRetry(refetch);
 
-  const instanceTypes = useMemo<DatabaseInstanceTypeView[]>(
-    () =>
-      (data?.databaseInstanceTypes ?? [])
-        .filter((t): t is NonNullable<typeof t> => t?.id != null)
-        .map((t) => ({
-          id: t.id!,
-          name: t.name ?? t.id!,
-          cpu: t.cpu ?? "",
-          memory: t.memory ?? "",
-          storageGB: t.storageGB ?? 0,
-          maxStorageGB: t.maxStorageGB ?? null,
-          supportsDiskAutoscaling: t.supportsDiskAutoscaling ?? false,
-          supportsConnectionPooling: t.supportsConnectionPooling ?? false,
-          maxReadReplicas: t.maxReadReplicas ?? 0,
-          readReplicaMinStorageGB: t.readReplicaMinStorageGB ?? 0,
-          supportsHighAvailability: t.supportsHighAvailability ?? false,
-          monthlyUsd: t.monthlyUsd ?? "",
-          storageMonthlyUsdPerGB: t.storageMonthlyUsdPerGB ?? "",
-          maxConnections: t.maxConnections > 0 ? t.maxConnections : undefined,
-        })),
-    [data],
-  );
+  const instanceTypes = useMemo(() => toDatabaseInstanceTypes(data), [data]);
 
   return { instanceTypes, loading, error, retry, retrying };
+}
+
+/** The catalog's plans as the dashboard reads them, in ladder order. */
+export function toDatabaseInstanceTypes(
+  data: DatabaseInstanceTypesQuery | undefined,
+): DatabaseInstanceTypeView[] {
+  return (data?.databaseInstanceTypes ?? [])
+    .filter((t): t is NonNullable<typeof t> => t?.id != null)
+    .map((t) => ({
+      id: t.id!,
+      name: t.name ?? t.id!,
+      cpu: t.cpu ?? "",
+      memory: t.memory ?? "",
+      storageGB: t.storageGB ?? 0,
+      maxStorageGB: t.maxStorageGB ?? null,
+      supportsDiskAutoscaling: t.supportsDiskAutoscaling ?? false,
+      supportsConnectionPooling: t.supportsConnectionPooling ?? false,
+      maxReadReplicas: t.maxReadReplicas ?? 0,
+      readReplicaMinStorageGB: t.readReplicaMinStorageGB ?? 0,
+      supportsHighAvailability: t.supportsHighAvailability ?? false,
+      monthlyUsd: t.monthlyUsd ?? "",
+      storageMonthlyUsdPerGB: t.storageMonthlyUsdPerGB ?? "",
+      maxConnections: t.maxConnections > 0 ? t.maxConnections : undefined,
+    }));
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -9,12 +9,8 @@ import { Button } from "@/common/components/ui/button";
 import {
   computePlanRowClasses,
   planListCollapses,
-  planPriceLabel,
 } from "@/common/lib/plan-list";
-import {
-  formatInstanceCPU,
-  formatInstanceMemory,
-} from "@/features/services/lib/instance-type";
+import { usePlanRowWords } from "@/common/hooks/use-plan-row-words";
 
 /** The subset of a catalog tier a row renders — services, Postgres and Key
  *  Value all satisfy it. */
@@ -93,12 +89,9 @@ export function ComputePlanList({
   runTimePricing = false,
   collapsedCount,
 }: ComputePlanListProps) {
-  const { t, i18n } = useTranslations();
+  const { t } = useTranslations();
+  const words = usePlanRowWords(runTimePricing);
   const [expanded, setExpanded] = useState(false);
-  const number = useMemo(
-    () => new Intl.NumberFormat(i18n.language),
-    [i18n.language],
-  );
   const collapses = planListCollapses(instanceTypes.length, collapsedCount);
   const shown =
     collapses && !expanded
@@ -126,7 +119,7 @@ export function ComputePlanList({
         {shown.map((it) => {
           const selected = it.id === value;
           const unavailable = it.available === false;
-          const price = planPriceLabel(it, runTimePricing, t);
+          const text = words(it);
           return (
             <button
               key={it.id}
@@ -158,30 +151,23 @@ export function ComputePlanList({
                   className={cn(row.name, "[&_.font-mono]:text-[0.875em]")}
                 />
                 <span className={row.specLine}>
-                  <span className={row.cpu}>{formatInstanceCPU(it.cpu)}</span>
-                  <span className={row.ram}>
-                    {formatInstanceMemory(it.memory)} RAM
-                  </span>
-                  {it.connectionLimit ? (
-                    <span className={row.conn}>
-                      {t("common.planConnections", {
-                        count: it.connectionLimit,
-                        formatted: number.format(it.connectionLimit),
-                      })}
-                    </span>
+                  <span className={row.cpu}>{text.cpu}</span>
+                  <span className={row.ram}>{text.ram}</span>
+                  {text.connections ? (
+                    <span className={row.conn}>{text.connections}</span>
                   ) : null}
                 </span>
               </span>
-              {unavailable ? (
-                // In the price's slot, so a paused row keeps its shape.
-                <span
-                  className={cn(row.price, "text-muted-foreground font-normal")}
-                >
-                  {t("common.planUnavailable")}
-                </span>
-              ) : (
-                <span className={row.price}>{price}</span>
-              )}
+              {/* A paused row's "Unavailable" sits in the price's slot, so the
+                  row keeps its shape. */}
+              <span
+                className={cn(
+                  row.price,
+                  unavailable && "text-muted-foreground font-normal",
+                )}
+              >
+                {text.price}
+              </span>
               {unavailable && it.unavailableReason ? (
                 // Why, on a line of its own under the row's columns, at the
                 // muted text's full contrast (the row itself is dimmed).
