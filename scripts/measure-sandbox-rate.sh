@@ -3,10 +3,14 @@
 # and per operation at Render's documented rates (render.com/docs/sandboxes-limits),
 # not by bex-api's general budget.
 #
-#   1. 600 execs in one sandbox inside a minute, through the public path the
-#      Render CLI and SDK use (mint a run connect token, redeem it): none is
-#      rate limited. Before w22/m443 the mints shared the general 500 a minute
-#      and the redeems an IP budget of 60 a minute.
+#   1. 600 execs inside a minute, spread over three sandboxes of the one user,
+#      through the public path the Render CLI and SDK use (mint a run connect
+#      token, redeem it): none is rate limited, and the ssh-gateway refuses
+#      none. Before w22/m443 the mints shared the general 500 a minute and the
+#      redeems an IP budget of 60 a minute; before w22/m623 the gateway held
+#      one user to 5 concurrent streams a replica. Both bounds are per user,
+#      so three sandboxes test them as one would, without one sandbox's own
+#      CPU deciding the time (see exec_sandboxes below).
 #   2. A burst of creates inside a few seconds, alternating between two API
 #      keys of one user: the first 100 are not rate limited, and creates past
 #      the user's bucket are refused with the rate limiter's 429
@@ -18,7 +22,7 @@
 #      buckets plus their refill over the seconds the burst took.
 #
 # The creates start no sandbox: the group is first held at a concurrencyLimit
-# of 1 by the leg's one running sandbox, so every create the rate limiter
+# of 1 by the leg's running sandboxes, so every create the rate limiter
 # admits is refused by the group with its own 429 (its message names the group's
 # concurrency limit; REST carries only Render's codes, w8/411). The rate limit
 # is charged before that check, which is what makes the two 429s
@@ -26,7 +30,7 @@
 #
 # Run by sandbox-measure.yml (leg `rate`) through
 # scripts/verify-sandbox-isolation-live.sh with BEX_VERIFY_SHARED_USER_KEYS=1,
-# which makes workspace A's owner one user with two API keys. One sandbox,
+# which makes workspace A's owner one user with two API keys. Three sandboxes,
 # everything printed as `MEASURE <name> <json>`.
 
 cd "$(dirname "$0")/.."
@@ -38,9 +42,13 @@ printf 'header = "Authorization: Bearer %s"\n' "$BEX_WS_A_OWNER_SECOND_TOKEN" >"
 
 execs="${BEX_MEASURE_RATE_EXECS:-600}"
 # How many execs the client keeps in flight, as an agent running commands in
-# parallel does. Waves of 20 sent 600 in 88 s on production (run 45408380111:
-# 30 waves of about 2.9 s, every exec answered); 40 in flight fit a minute.
+# parallel does, and over how many sandboxes. In one sandbox, waves of 20 sent
+# 600 in 88 s (run 45408380111) and 40 in flight 600 in 70 s (run 45410280739),
+# every exec answered both times: an exec of `true` costs a gVisor sandbox about
+# 0.12 s of its own CPU, and the sandbox sat at its 1 CPU limit for the whole
+# burst, so one sandbox runs about 520 a minute however many are in flight.
 exec_parallel="${BEX_MEASURE_RATE_EXEC_PARALLEL:-40}"
+exec_sandboxes="${BEX_MEASURE_RATE_EXEC_SANDBOXES:-3}"
 # One bucket per bex-api replica, and one more for a rollout's surge pod.
 replicas="${BEX_MEASURE_RATE_REPLICAS:-$(kubectl -n "${BEX_API_NAMESPACE:-bex-system}" get deployment bex-api -o jsonpath='{.spec.replicas}' 2>/dev/null || true)}"
 [[ "$replicas" =~ ^[1-9][0-9]*$ ]] || replicas=1
@@ -54,19 +62,27 @@ rate_limited() {
   [ "$1" = 429 ] && [ "$(jq -r '.id // empty' "$2" 2>/dev/null)" = rate_limited ]
 }
 
-echo "==> one running sandbox"
-sandbox_id="$(create_sandbox "$fixture_dir/sandbox.json" '{"type":"deny-all"}')"
-wait_status "$sandbox_id" running 300
-group_id="$(jq -er '.sandboxGroupId' "$fixture_dir/sandbox.json")"
-sandbox_exec "$sandbox_id" true "$fixture_dir/warm.txt" || fail "the first exec in sandbox $sandbox_id did not complete: $(head -c 300 "$fixture_dir/warm.txt.sse" 2>/dev/null)"
+echo "==> $exec_sandboxes running sandboxes in one group"
+sandbox_ids=("$(create_sandbox "$fixture_dir/sandbox-1.json" '{"type":"deny-all"}')")
+group_id="$(jq -er '.sandboxGroupId' "$fixture_dir/sandbox-1.json")"
+for i in $(seq 2 "$exec_sandboxes"); do
+  sandbox_ids+=("$(create_sandbox "$fixture_dir/sandbox-$i.json" '{"type":"deny-all"}' "\"sandboxGroupId\":\"$group_id\"")")
+done
+# create_sandbox registers each for termination in the subshell that $(…) runs
+# it in, which the parent never sees: register them here.
+measure_ids+=("${sandbox_ids[@]}")
+for sandbox_id in "${sandbox_ids[@]}"; do
+  wait_status "$sandbox_id" running 300
+  sandbox_exec "$sandbox_id" true "$fixture_dir/warm-$sandbox_id.txt" || fail "the first exec in sandbox $sandbox_id did not complete: $(head -c 300 "$fixture_dir/warm-$sandbox_id.txt.sse" 2>/dev/null)"
+done
 
-echo "==> $execs execs inside a minute, $exec_parallel in flight"
+echo "==> $execs execs inside a minute, $exec_parallel in flight over $exec_sandboxes sandboxes"
 mkdir "$fixture_dir/exec"
-# one_exec <n>: mint and redeem one `true`, and write "<mint status> <redeem
-# status> <limited|ok|failed>" to exec/<n>.result.
+# one_exec <n>: mint and redeem one `true` in sandbox n mod $exec_sandboxes, and
+# write "<mint status> <redeem status> <limited|ok|failed>" to exec/<n>.result.
 one_exec() {
   trap - ERR # a failed request is a recorded result here, not an error to report
-  local out="$fixture_dir/exec/$1" mint redeem=000 verdict=failed
+  local out="$fixture_dir/exec/$1" sandbox_id="${sandbox_ids[$(($1 % exec_sandboxes))]}" mint redeem=000 verdict=failed
   mint="$(curl --config "$fixture_dir/owner.curl" --silent --show-error --max-time 60 --request POST \
     --header 'Content-Type: application/json' --data '{"command":"true"}' \
     --output "$out.mint" --write-out '%{http_code}' \
@@ -92,8 +108,9 @@ exec_seconds=$((SECONDS - exec_started))
 exec_ok="$(cat "$fixture_dir"/exec/*.result | grep -c ' ok$' || true)"
 exec_limited="$(cat "$fixture_dir"/exec/*.result | grep -c ' limited$' || true)"
 measure execs "$(jq -cn --argjson sent "$execs" --argjson ok "$exec_ok" --argjson limited "$exec_limited" --argjson s "$exec_seconds" \
+  --argjson sandboxes "$exec_sandboxes" --argjson inFlight "$exec_parallel" \
   --arg statuses "$(cat "$fixture_dir"/exec/*.result | awk '{print $1 "/" $2}' | sort | uniq -c | awk '{printf "%s x%s ", $2, $1}')" \
-  '{sent: $sent, completed: $ok, rateLimited: $limited, seconds: $s, mintAndRedeemStatuses: $statuses}')"
+  '{sent: $sent, sandboxes: $sandboxes, inFlight: $inFlight, completed: $ok, rateLimited: $limited, seconds: $s, mintAndRedeemStatuses: $statuses}')"
 check "the $execs execs were sent inside a minute" "$([ "$exec_seconds" -le 60 ] && echo true || echo false)" "they took $exec_seconds s; raise BEX_MEASURE_RATE_EXEC_PARALLEL"
 check "none of the $execs execs was rate limited" "$([ "$exec_limited" = 0 ] && echo true || echo false)" "$exec_limited were"
 check "at least 95% of the execs completed with exit code 0" "$([ "$exec_ok" -ge $((execs * 95 / 100)) ] && echo true || echo false)" "$exec_ok of $execs"
@@ -157,7 +174,7 @@ check "every create was answered by the rate limiter, the group limit or a 201" 
 
 echo "==> the leg leaves no sandbox behind"
 expect_status 200 GET "/v1/sandboxes?ownerId=$BEX_WORKSPACE_A&limit=100" "$fixture_dir/list.json"
-listed="$(jq -c --arg keep "$sandbox_id" '[.[].sandbox | select(.id != $keep) | {id, status}]' "$fixture_dir/list.json")"
+listed="$(jq -c --arg keep " ${sandbox_ids[*]} " '[.[].sandbox | select(.id as $id | $keep | contains(" \($id) ") | not) | {id, status}]' "$fixture_dir/list.json")"
 unregistered=0
 for id in $(jq -r '.[].id' <<<"$listed"); do
   case " ${measure_ids[*]} " in *" $id "*) ;; *) unregistered=$((unregistered + 1)) ;; esac
