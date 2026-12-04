@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -562,6 +563,115 @@ func TestACommandStoppedBeforeItStartsNeverRuns(t *testing.T) {
 	}
 	if ran := f.executor.calls.Load(); ran != 0 {
 		t.Fatalf("the stopped execution's command reached the sandbox (%d commands ran)", ran)
+	}
+}
+
+// gateRoundTripper parks the first gateway request until released and lets
+// every later one through: it holds a redeem's dial in flight while the test
+// stops the execution through the same client.
+type gateRoundTripper struct {
+	base    http.RoundTripper
+	started chan struct{}
+	release chan struct{}
+	mu      sync.Mutex
+	count   int
+}
+
+func (g *gateRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	g.mu.Lock()
+	g.count++
+	first := g.count == 1
+	g.mu.Unlock()
+	if first {
+		close(g.started)
+		<-g.release
+	}
+	return g.base.RoundTrip(r)
+}
+
+// A stop that lands while the redeem's gateway dial is still in flight closes
+// the record before the command starts: the redeem must then refuse with 409
+// SANDBOX_EXECUTION_STOPPED and stream nothing, exactly as when the stop
+// lands before the redeem. The dial's pre-check alone cannot see a stop that
+// lands after it, so the dial re-checks once the gateway answers.
+func TestAStopDuringTheRedeemDialStillRefusesTheStart(t *testing.T) {
+	c := loadExecContract(t)
+	f := newConnectFixture(t, "id-a", nil)
+	execs := &fakeExecutions{}
+	f.svc.Executions = execs
+	_, out := f.mint(t, c.Connect.Path+"?"+c.Connect.Query, c.Command)
+	executionID, _ := out["executionId"].(string)
+	uri, _ := out["uri"].(string)
+	token, _ := out["token"].(string)
+	if executionID == "" || uri == "" || token == "" {
+		t.Fatalf("mint = %v, want an execution id, uri and token", out)
+	}
+
+	base := f.svc.Exec.Client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	gate := &gateRoundTripper{base: base, started: make(chan struct{}), release: make(chan struct{})}
+	var relOnce sync.Once
+	release := func() { relOnce.Do(func() { close(gate.release) }) }
+	t.Cleanup(release)
+	f.svc.Exec.Client = &http.Client{Transport: gate}
+
+	type redeemOutcome struct {
+		status int
+		body   string
+		err    error
+	}
+	redeemed := make(chan redeemOutcome, 1)
+	go func() {
+		payload, _ := json.Marshal(map[string]string{"command": c.Command})
+		req, err := http.NewRequest(http.MethodPost, uri, bytes.NewReader(payload))
+		if err != nil {
+			redeemed <- redeemOutcome{err: err}
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			redeemed <- redeemOutcome{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		redeemed <- redeemOutcome{status: resp.StatusCode, body: string(raw)}
+	}()
+
+	select {
+	case <-gate.started:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the redeem never reached the gateway")
+	}
+	// The registry knows nothing of the execution yet: the stop closes its
+	// record with no exit code.
+	if err := f.svc.StopExecution(identityCtx("id-a"), "os-1", executionID); err != nil {
+		t.Fatal(err)
+	}
+	stopped := execs.snapshot()
+	if len(stopped) != 1 || stopped[0].StoppedAt == nil || stopped[0].ExitCode != nil {
+		t.Fatalf("record = %+v, want stopped with no exit code", stopped)
+	}
+	release()
+	var got redeemOutcome
+	select {
+	case got = <-redeemed:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the redeem never answered")
+	}
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if got.status != http.StatusConflict || !strings.Contains(got.body, CodeSandboxExecutionStopped) {
+		t.Fatalf("redeem of a stopped execution = %d %s, want 409 %s", got.status, got.body, CodeSandboxExecutionStopped)
+	}
+	if rows := execs.snapshot(); !rows[0].StoppedAt.Equal(*stopped[0].StoppedAt) || rows[0].ExitCode != nil {
+		t.Fatalf("record = %+v, want the stop's end standing with no exit code", rows[0])
 	}
 }
 

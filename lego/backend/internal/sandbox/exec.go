@@ -277,6 +277,16 @@ func (s *Service) dialGateway(ctx context.Context, req ExecRequest) (*http.Respo
 		release()
 		return nil, nil, execTarget{}, err
 	}
+	// A stop that landed after the pre-dial check closed the record without
+	// reaching a command (the registry never knew it): starting the command
+	// now would run what the stop refused. Refuse instead, before the first
+	// byte streams; the record the stop closed stays standing. Direct execs
+	// carry no execution id, so this re-check is a no-op for them.
+	if err := s.stoppedBeforeStart(ctx, ws, canonicalID(raw), req.ExecutionID); err != nil {
+		release()
+		_ = resp.Body.Close()
+		return nil, nil, execTarget{}, err
+	}
 	return resp, release, target, nil
 }
 
