@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -179,7 +180,8 @@ func TestApplicationDatabaseVectorOnCNPG(t *testing.T) {
 // runs m92's original PostGIS migration and a GiST-indexed geography table,
 // then m104's original pg_partman migration and partitions pg_partman makes
 // and maintains, then m109's original pg_duckdb command and analytics DuckDB
-// executes, in the same database.
+// executes, then m110's pg_ivm views and m111's pg_similarity distances and
+// operators, in the same database.
 func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
 	cl, kubeconfig, operands := operandQualificationCluster(t)
 	migration, err := os.ReadFile("testdata/postgis-migration.sql")
@@ -198,6 +200,10 @@ func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	similarity, err := os.ReadFile("testdata/similarity-levenshtein.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, major := range slices.Sorted(maps.Keys(operands)) {
 		t.Run("PG"+major, func(t *testing.T) {
 			db := operandMove{t: t, ctx: context.Background(), cl: cl, kubeconfig: kubeconfig, major: major,
@@ -212,6 +218,7 @@ func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
 			db.verifyPartman(string(partman))
 			db.verifyDuckdb(string(analytics))
 			db.verifyIvm(string(maintenance))
+			db.verifySimilarity(string(similarity))
 		})
 	}
 }
@@ -255,7 +262,7 @@ func (m *operandMove) superuser(sql string) string {
 
 // preFix makes the database a pre-fix one: vector installed by the CNPG
 // Database child (w8/m84), rows, an HNSW index and hstore, and none of
-// PostGIS, pg_partman, pg_duckdb and pg_ivm in the image.
+// PostGIS, pg_partman, pg_duckdb, pg_ivm and pg_similarity in the image.
 func (m *operandMove) preFix() (*unstructured.Unstructured, operandMoveSnapshot) {
 	t := m.t
 	child := &unstructured.Unstructured{}
@@ -276,7 +283,7 @@ func (m *operandMove) preFix() (*unstructured.Unstructured, operandMoveSnapshot)
 		" INSERT INTO items VALUES (1, '[1,2,3]'), (2, '[4,5,6]'), (3, '[1,1,1]');" +
 		" CREATE INDEX ON items USING hnsw (embedding vector_l2_ops);" +
 		" CREATE EXTENSION hstore; CREATE TABLE attrs (id int PRIMARY KEY, a hstore); INSERT INTO attrs VALUES (1, 'color=>red')")
-	for _, name := range []string{"postgis", "pg_partman", "pg_duckdb", "pg_ivm"} {
+	for _, name := range []string{"postgis", "pg_partman", "pg_duckdb", "pg_ivm", "pg_similarity"} {
 		if out, err := m.asOwner("CREATE EXTENSION " + name); !missingFromImage(name, out, err) {
 			t.Fatalf("on the upstream image the owner's CREATE EXTENSION %s = %v %q, want it missing from the image", name, err, out)
 		}
@@ -542,7 +549,7 @@ func (m *operandMove) verifyIvm(maintenance string) {
 	t := m.t
 	want := ivmSnapshots()
 	for run := 1; run <= 2; run++ {
-		if got := ivmSnapshotsIn(t, m.run(maintenance)); !reflect.DeepEqual(got, want) {
+		if got := jsonLinesIn[ivmSnapshot](t, m.run(maintenance)); !reflect.DeepEqual(got, want) {
 			t.Fatalf("run %d of the original pg_ivm command and IMMV = %v, want %v", run, got, want)
 		}
 	}
@@ -608,21 +615,166 @@ func ivmSnapshots() []ivmSnapshot {
 	return out
 }
 
-// ivmSnapshotsIn reads the jsonb snapshots out of psql's output.
-func ivmSnapshotsIn(t *testing.T, out string) []ivmSnapshot {
+// jsonLinesIn reads the jsonb lines a testdata script prints out of psql's
+// output, skipping its command tags.
+func jsonLinesIn[T any](t *testing.T, out string) []T {
 	t.Helper()
-	var snapshots []ivmSnapshot
+	var rows []T
 	for line := range strings.SplitSeq(out, "\n") {
 		if !strings.HasPrefix(line, "{") {
 			continue
 		}
-		var snapshot ivmSnapshot
-		if err := json.Unmarshal([]byte(line), &snapshot); err != nil {
-			t.Fatalf("snapshot %q: %v", line, err)
+		var row T
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatalf("line %q: %v", line, err)
 		}
-		snapshots = append(snapshots, snapshot)
+		rows = append(rows, row)
 	}
-	return snapshots
+	return rows
+}
+
+// verifySimilarity: the pg_similarity the upstream image could not supply
+// (w8/m111), in the same database, on 13-15, the majors whose operand carries
+// it (ADR092 D1; w3/183 owns Render's table no longer bounding it). The
+// finding's original command and Levenshtein cases
+// (testdata/similarity-levenshtein.sql) run twice and roll back, and each run
+// must print exactly what similarityCases computes on its own: raw and
+// normalized distances, and the ~== operator at its default threshold and a
+// lowered one. Then sessions that never ran CREATE EXTENSION call lev() and
+// query a committed table through the extension's GIN operator class. The
+// owner's plain DROP EXTENSION is refused while that index needs it, and
+// CASCADE drops the index and keeps the rows, which is what an in-place
+// upgrade to 16 or later asks of the owner first (w3/m676); the owner then
+// creates it again. Nothing preloads it.
+func (m *operandMove) verifySimilarity(cases string) {
+	t := m.t
+	if major, _ := strconv.Atoi(m.major); major >= 16 {
+		if out, err := m.asOwner("CREATE EXTENSION pg_similarity"); !missingFromImage("pg_similarity", out, err) {
+			t.Fatalf("on %s the owner's CREATE EXTENSION pg_similarity = %v %q, want it missing from the operand, which carries it on 13-15", m.major, err, out)
+		}
+		return
+	}
+	want := similarityCases()
+	for run := 1; run <= 2; run++ {
+		if got := jsonLinesIn[similarityCase](t, m.run(cases)); !reflect.DeepEqual(got, want) {
+			t.Fatalf("run %d of the original pg_similarity command and cases = %v, want %v", run, got, want)
+		}
+	}
+	euler := strconv.FormatFloat(similarityLev("Euler", "Euller", true), 'g', -1, 64)
+	for _, step := range []struct{ sql, want string }{
+		{"SELECT count(*) FROM pg_namespace WHERE nspname = 'qa450_similarity'", "0"},
+		{"SELECT (e.extversion = a.default_version) || ' ' || e.extnamespace::regnamespace FROM pg_extension e" +
+			" JOIN pg_available_extensions a ON a.name = e.extname WHERE e.extname = 'pg_similarity'", "true public"},
+		{operandMoveSuperuser, "f"},
+		{"SELECT lev('Euler', 'Euller') || ' ' || ('Euler' ~== 'Euller')", euler + " true"},
+		{"CREATE TABLE similar_words (w text NOT NULL);" +
+			" INSERT INTO similar_words SELECT 'word ' || g FROM generate_series(1, 2000) g;" +
+			" INSERT INTO similar_words VALUES ('kitten sat'), ('kitten sitting');" +
+			" CREATE INDEX similar_words_gin ON similar_words USING gin (w gin_similarity_ops); ANALYZE similar_words;" +
+			" SELECT count(*) FROM similar_words", "2002"},
+		{"SET enable_seqscan = off; SELECT string_agg(w, ',' ORDER BY w) FROM similar_words WHERE w ~?? 'kitten sitting'", "kitten sitting"},
+	} {
+		if out := m.run(step.sql); !strings.HasSuffix(out, step.want) {
+			t.Fatalf("after the original pg_similarity command %s = %q, want suffix %q", step.sql, out, step.want)
+		}
+	}
+	if out := m.run("SET enable_seqscan = off; EXPLAIN (COSTS OFF) SELECT w FROM similar_words WHERE w ~?? 'kitten sitting'"); !strings.Contains(out, "Index Scan on similar_words_gin") {
+		t.Fatalf("the jaccard query's plan = %q, want the GIN index", out)
+	}
+	if out := m.superuser("SHOW shared_preload_libraries"); slices.Contains(strings.Split(out, ","), "pg_similarity") {
+		t.Fatalf("shared_preload_libraries = %q, want no pg_similarity: its functions load it", out)
+	}
+	if out, err := m.asOwner("DROP EXTENSION pg_similarity"); err == nil || !strings.Contains(out, "other objects depend on it") {
+		t.Fatalf("the owner's DROP EXTENSION pg_similarity with its GIN index = %v %q, want it refused", err, out)
+	}
+	for _, step := range []struct{ sql, want string }{
+		{"DROP EXTENSION pg_similarity CASCADE; SELECT count(*) || ' ' || (SELECT count(*) FROM pg_class WHERE relname = 'similar_words_gin')" +
+			" || ' ' || (SELECT count(*) FROM pg_extension WHERE extname = 'pg_similarity') FROM similar_words", "2002 0 0"},
+		{"CREATE EXTENSION pg_similarity; SELECT 'kitten' ~== 'sitting'", "f"},
+		{operandMoveSuperuser, "f"},
+	} {
+		if out := m.run(step.sql); !strings.HasSuffix(out, step.want) {
+			t.Fatalf("%s = %q, want suffix %q", step.sql, out, step.want)
+		}
+	}
+}
+
+// similarityCase is one jsonb line testdata/similarity-levenshtein.sql prints.
+type similarityCase struct {
+	Case string  `json:"case"`
+	Rows [][]any `json:"rows"`
+}
+
+// similarityPairs are the SQL file's pairs, by id: the finding's three ASCII
+// pairs, identical Unicode and the empty pair, then an accented pair that
+// differs.
+var similarityPairs = [][2]string{{"kitten", "sitting"}, {"book", "back"}, {"Euler", "Euller"}, {"café:李", "café:李"}, {"", ""}, {"café", "cafe"}}
+
+// similarityLev computes, without PostgreSQL, what pg_similarity's lev()
+// answers: the edit distance over bytes, since it measures strlen and not
+// characters, or 1 minus that distance over the longer length when
+// normalized; and 1 for two empty strings in either mode, upstream's
+// convention (levenshtein.c: "if one string has zero length then return
+// one").
+func similarityLev(a, b string, normalized bool) float64 {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			substitute := prev[j-1]
+			if a[i-1] != b[j-1] {
+				substitute++
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, substitute)
+		}
+		prev = cur
+	}
+	longest, distance := float64(max(len(a), len(b))), float64(prev[len(b)])
+	switch {
+	case longest == 0:
+		return 1
+	case normalized:
+		return 1 - distance/longest
+	default:
+		return distance
+	}
+}
+
+// similarityCases is what the SQL file prints for every pair: lev() raw, then
+// normalized, then a ~== b, which compares the normalized value with
+// pg_similarity.levenshtein_threshold, at its default 0.7 and at 0.5.
+func similarityCases() []similarityCase {
+	cases := []similarityCase{{Case: "raw"}, {Case: "normalized"}, {Case: "threshold 0.7"}, {Case: "threshold 0.5"}}
+	for i, pair := range similarityPairs {
+		id, normalized := float64(i+1), similarityLev(pair[0], pair[1], true)
+		cases[0].Rows = append(cases[0].Rows, []any{id, similarityLev(pair[0], pair[1], false)})
+		cases[1].Rows = append(cases[1].Rows, []any{id, normalized})
+		cases[2].Rows = append(cases[2].Rows, []any{id, normalized >= 0.7})
+		cases[3].Rows = append(cases[3].Rows, []any{id, normalized >= 0.5})
+	}
+	return cases
+}
+
+// TestSimilarityCasesAreTheFindings holds similarityCases to the values
+// w8/m111's finding worked out by hand and its local reference printed:
+// kitten/sitting 3 and 4/7, book/back 2 and 0.5, Euler/Euller 1 and 5/6,
+// identical Unicode 0 and 1, and upstream's 1 for the empty pair. café/cafe
+// is 2 and 0.6 because pg_similarity counts bytes (é is two), where
+// characters would give 1 and 0.75.
+func TestSimilarityCasesAreTheFindings(t *testing.T) {
+	want := []similarityCase{
+		{"raw", [][]any{{1.0, 3.0}, {2.0, 2.0}, {3.0, 1.0}, {4.0, 0.0}, {5.0, 1.0}, {6.0, 2.0}}},
+		{"normalized", [][]any{{1.0, 0.5714285714285714}, {2.0, 0.5}, {3.0, 0.8333333333333334}, {4.0, 1.0}, {5.0, 1.0}, {6.0, 0.6}}},
+		{"threshold 0.7", [][]any{{1.0, false}, {2.0, false}, {3.0, true}, {4.0, true}, {5.0, true}, {6.0, false}}},
+		{"threshold 0.5", [][]any{{1.0, true}, {2.0, true}, {3.0, true}, {4.0, true}, {5.0, true}, {6.0, true}}},
+	}
+	if got := similarityCases(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("similarityCases() = %v, want %v", got, want)
+	}
 }
 
 // duckdbOperatorRows is the row count DuckDB's EXPLAIN ANALYZE reports for the

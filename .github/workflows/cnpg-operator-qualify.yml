@@ -15,7 +15,9 @@ name: CloudNativePG operator qualification (kind)
 # original migration and the partitions it makes and maintains (w8/m104), and
 # pg_duckdb, its original command and grouped totals DuckDB itself computes,
 # with no file or network access (w8/m109), and pg_ivm, its original command
-# and an IMMV that follows insert, update and delete (w8/m110). Then
+# and an IMMV that follows insert, update and delete (w8/m110), and, on 13-15,
+# pg_similarity, its original command and the distances and operators an
+# independent model computes (w8/m111). Then
 # TestMajorUpgradeUpdatesExtensionsOnCNPG: an in-place 16 -> 18 upgrade, after
 # which the primary has updated every installed extension (patch 0002,
 # w3/m724) and the owner's pg_ivm views follow their tables again (patch 0003,
@@ -27,7 +29,9 @@ name: CloudNativePG operator qualification (kind)
 # release the bex build patches, where it is expected to fail at the restart.
 # operator=candidate with image=<a build cnpg-operator-image.yml published>
 # qualifies that build before the commit that pins it; tests narrows or widens
-# the tests run (scripts/cnpg-operator-qualify.sh BEX_CNPG_QUALIFY_TEST).
+# the tests run (scripts/cnpg-operator-qualify.sh BEX_CNPG_QUALIFY_TEST); major
+# picks the operand they run on (BEX_CNPG_MAJORS, 18 on a push), so a
+# pg_similarity check, which needs 13-15, runs on a dispatch with major 15.
 
 on:
   pull_request:
@@ -46,6 +50,7 @@ on:
       - "lego/operator/internal/controller/testdata/partman-migration.sql"
       - "lego/operator/internal/controller/testdata/duckdb-analytics.sql"
       - "lego/operator/internal/controller/testdata/ivm-maintenance.sql"
+      - "lego/operator/internal/controller/testdata/similarity-levenshtein.sql"
       - "scripts/cnpg-operator-qualify.sh"
       - "scripts/lib/helm-pinned.sh"
       - ".github/workflows/cnpg-operator-qualify.yml"
@@ -66,6 +71,7 @@ on:
       - "lego/operator/internal/controller/testdata/partman-migration.sql"
       - "lego/operator/internal/controller/testdata/duckdb-analytics.sql"
       - "lego/operator/internal/controller/testdata/ivm-maintenance.sql"
+      - "lego/operator/internal/controller/testdata/similarity-levenshtein.sql"
       - "scripts/cnpg-operator-qualify.sh"
       - "scripts/lib/helm-pinned.sh"
       - ".github/workflows/cnpg-operator-qualify.yml"
@@ -84,6 +90,11 @@ on:
         description: "test names, as alternatives of a regular expression (empty: the script's default)"
         type: string
         default: ""
+      major:
+        description: "the PostgreSQL major whose pinned operand the tests run on (pg_similarity needs 13, 14 or 15)"
+        type: choice
+        options: ["18", "13", "14", "15", "16", "17", "19"]
+        default: "18"
 
 permissions:
   contents: read
@@ -131,6 +142,7 @@ jobs:
           OPERATOR: ${{ inputs.operator || 'pinned' }}
           BEX_CNPG_QUALIFY_IMAGE: ${{ inputs.image }}
           BEX_CNPG_QUALIFY_TEST: ${{ inputs.tests }}
+          BEX_CNPG_MAJORS: ${{ inputs.major || '18' }}
         run: bash scripts/cnpg-operator-qualify.sh "$OPERATOR"
 
   amd64:
@@ -169,4 +181,5 @@ jobs:
           OPERATOR: ${{ inputs.operator || 'pinned' }}
           BEX_CNPG_QUALIFY_IMAGE: ${{ inputs.image }}
           BEX_CNPG_QUALIFY_TEST: ${{ inputs.tests }}
+          BEX_CNPG_MAJORS: ${{ inputs.major || '18' }}
         run: bash scripts/cnpg-operator-qualify.sh "$OPERATOR"

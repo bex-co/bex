@@ -1,0 +1,15 @@
+CREATE EXTENSION IF NOT EXISTS pg_similarity;
+BEGIN;
+SET LOCAL statement_timeout = '20s';
+CREATE SCHEMA qa450_similarity;
+SET LOCAL search_path = qa450_similarity, public;
+CREATE TABLE pairs (id integer PRIMARY KEY, a text NOT NULL, b text NOT NULL);
+INSERT INTO pairs VALUES (1, 'kitten', 'sitting'), (2, 'book', 'back'), (3, 'Euler', 'Euller'), (4, 'café:李', 'café:李'), (5, '', ''), (6, 'café', 'cafe');
+SET LOCAL pg_similarity.levenshtein_is_normalized = false;
+SELECT jsonb_build_object('case', 'raw', 'rows', jsonb_agg(jsonb_build_array(id, lev(a, b)) ORDER BY id))::text FROM pairs;
+SET LOCAL pg_similarity.levenshtein_is_normalized = true;
+SELECT jsonb_build_object('case', 'normalized', 'rows', jsonb_agg(jsonb_build_array(id, lev(a, b)) ORDER BY id))::text FROM pairs;
+SELECT jsonb_build_object('case', 'threshold 0.7', 'rows', jsonb_agg(jsonb_build_array(id, a ~== b) ORDER BY id))::text FROM pairs;
+SET LOCAL pg_similarity.levenshtein_threshold = 0.5;
+SELECT jsonb_build_object('case', 'threshold 0.5', 'rows', jsonb_agg(jsonb_build_array(id, a ~== b) ORDER BY id))::text FROM pairs;
+ROLLBACK;

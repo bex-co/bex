@@ -1,16 +1,16 @@
 # w8 · m111 — Make documented text similarity usable in managed Postgres
 
-**Worker:** worker8 **Goal:** ordinary applications can use documented PostgreSQL13–15 text-similarity functions and operators. **Status:** todo — the shared image and allowlist landed with w21/m584 (2026-11-24); resume at t001
+**Worker:** worker8 **Goal:** ordinary applications can use documented PostgreSQL13–15 text-similarity functions and operators. **Status:** todo (t001–t005 done; t006 waits for its 13–15 real-CloudNativePG run; t007's hosted acceptance passed)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Supply pinned pg_similarity for the documented PostgreSQL majors](t001.md) | 40m | — |
-| t002 | [Make text matching usable through normal application connections](t002.md) | 35m | t001 |
-| t003 | [Audit the shared supplier and database lifecycles](t003.md) | 35m | t002 |
-| t004 | [Verify Render parity across database authoring surfaces](t004.md) | 20m | t003 |
-| t005 | [Simplify managed text-matching delivery](t005.md) | 15m | t004 |
+| t001 | [Supply pinned pg_similarity for the documented PostgreSQL majors](done/t001.md) — **DONE** (carried by w21/m584) | 40m | — |
+| t002 | [Make text matching usable through normal application connections](done/t002.md) — **DONE** (carried by w21/m584) | 35m | t001 |
+| t003 | [Audit the shared supplier and database lifecycles](done/t003.md) — **DONE** (Blueprint gap filed as w8/422) | 35m | t002 |
+| t004 | [Verify Render parity across database authoring surfaces](done/t004.md) — **DONE** | 20m | t003 |
+| t005 | [Simplify managed text-matching delivery](done/t005.md) — **DONE** | 15m | t004 |
 | t006 | [Test actual similarity functions, operators and lifecycle neighbors](t006.md) | 55m | t004 |
 | t007 | [Accept both native migrations and close milestone](t007.md) | 20m | t005, t006 |
 
@@ -22,7 +22,7 @@ On the documented managed PostgreSQL13–15 operands, both unchanged native clie
 
 ## Source + Goal linkage
 
-- **Source:** [Functional native CLI sweep450 finding](finding.md), [complete evidence](evidence/cli-sweep450/README.md): both migrations exit1 with missing package/control file, both ordinary SQL controls and a real source-compiled local function/operator reference pass.
+- **Source:** [Functional native CLI sweep450 finding](finding.md), complete evidence (`evidence/cli-sweep450/`, purged from git 2026-11-04): both migrations exit1 with missing package/control file, both ordinary SQL controls and a real source-compiled local function/operator reference pass.
 - **Goal linkage:** [ADR008 usable hosting](../../../docs/ADR008-vision.md), [ADR009 managed PostgreSQL](../../../docs/ADR009-postgresql-management.md), [ADR018 Render compatibility](../../../docs/ADR018-render-parity.md).
 - **Expected outcome:** Applications can use documented text-similarity migrations and SQL through their existing database and unchanged clients.
 - **Why now:** Both native consumers connect and execute ordinary SQL, but the documented module is absent. Package delivery, normal usability and lifecycle/major compatibility require coordinated work.
@@ -55,4 +55,13 @@ The corrected shared operand/restore source and maintained tests shipped in `fa8
 - **Finding:** w8/m92/t008 was the gate: qualified per-major operand images and the allowlist. [w21/m584](../../w21/done/m584/README.md) carried it and closed. `pg-operand-image.yml` run `45254127793` gated every major on arm64 and amd64, each extension's owner restore on its own (`deploy/pg-operand/matrix.json`). Production runs the six digests on every managed cluster since pin `f46c44d9ddb1` (2026-11-24). `pg_similarity` is admitted on 13–15 (`admittedExtensions`, `lego/operator/internal/controller/database_operand.go`). The ADR092 D4 restart is spent, so using it needs no other restart.
 - **Remaining gates:** none outside this milestone.
 - **Next:** t001: the package is in the image, so verify and record that rather than build it, then t002–t007 and the hosted acceptance.
+
+## Progress — 2026-12-04 (`/loopx w8`)
+
+- **t001, t002: already met** by w21/m584. The pinned 13, 14 and 15 operands carry PGDG's `postgresql-<major>-similarity` `1.0-9.pgdg12+2`, and the allowlist admits it there. On each digest, under the operator's Free projection, an ordinary owner's original `CREATE EXTENSION IF NOT EXISTS pg_similarity;` exits 0. The finding's Levenshtein cases equal an independent byte-level model. CloudNativePG's upstream 15 image fails with the finding's missing control file ([done/t001.md](done/t001.md), [done/t002.md](done/t002.md)).
+- **t003: the 13–15 → 16+ upgrade needs nothing new.** No operand from 16 carries pg_similarity, and `pg_upgrade` refuses a cluster that references its library. w3/m676 already refuses that upgrade before any downtime on REST, GraphQL and MCP (409 `POSTGRES_UPGRADE_EXTENSIONS_BLOCKED`), and `databaseExtensions` marks it blocking. The owner drops it first, and `CASCADE` keeps the rows. pg_similarity has no metadata to carry, unlike m110's IMMVs. One path skips the check: a Blueprint's `postgresMajorVersion` move, filed as [w8/422](../422.md). Documented in [ADR009 § pg_similarity](../../../docs/ADR009-postgresql-management.md#pg_similarity-text-similarity-on-postgresql-1315-w8m111) ([done/t003.md](done/t003.md)).
+- **t004:** consistent with Render. Render's table now lists pg_similarity on 13+ with no 16+ note, which [w3/183](../../w3/183.md) owns ([done/t004.md](done/t004.md)).
+- **t005:** `/simplify` ([done/t005.md](done/t005.md)).
+- **t006:** `TestAnExistingDatabaseMovesOntoTheOperandOnCNPG` now runs the finding's command and cases in the moved database on 13–15, after checking that the upstream image lacks pg_similarity. `cnpg-operator-qualify.yml` gains a `major` input so the test can run on 15. Its run on real CloudNativePG, on both architectures, comes after this push.
+- **t007:** accepted on production through both native clients, on 15 (custom names), 14 and 13 (default names), including the upgrade refusal on every surface and a 15 → 18 upgrade after the drop ([t007.md](t007.md)).
 
