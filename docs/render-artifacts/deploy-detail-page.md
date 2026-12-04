@@ -122,6 +122,18 @@ Recorded 2026-11-26 for `w1/m661` from Render's public dashboard bundle (entry `
 - **Freshness.** The page reads the instances every 3 seconds while the deploy is queued or in progress, once more the moment it leaves that state, and at the page's 25-second baseline after, where Render is pushed each change (`serviceInstancesUpdated`).
 - **Measured on dev-1 (2026-11-26)**, a 2-instance Starter web service (disposable): a restart's page read "0 of 2", "1 of 2" 10 seconds later and "2 of 2" as it went live, without a reload. An image deploy, which starts every new instance at once (w4/571), read "0 of 2" and then "2 of 2" when both were Ready, 15 seconds before it went live. A single-instance service and a deactivated deploy showed no fact, and the single-instance service read "1 of 2 instances" once autoscaling with a minimum of 2 was on.
 
+## Breadcrumb
+
+Recorded 2026-12-03 for `w1/165` from Render's public dashboard bundle (entry `index-BKQZv9BH.js`, read the same day): the `useDeployDetails` chunk (the segment), `DeployContainer` and `CronJobDeployContainer` (where a deploy page sets it) and the entry's topbar and `ServerDeploysProvider`.
+
+**Render.** A deploy's page, a cron job's included, ends its breadcrumb with a deploy segment after the service: the deploy's id with Render's Deploy icon, linking the deploy's page. Its menu is titled **Switch Deploy** and lists the ids of the service's deploys as the service's deploys context holds them (`deploysMinimal`, `limit: 30`, every status, newest first, kept current by `deployCreated` and `deployUpdated` subscriptions), each with the Deploy icon and linking that deploy's page. The open deploy is the menu's selected entry when it is among them. **All deploys** sits at the foot as the menu's action, linking the service's deploy list. Until that list has loaded the segment has no menu.
+
+**bex.** The trail on a web service's, private service's, worker's, cron job's or static site's deploy page, and on its Confirm Rollback page, ends `… › service ▾ › 🚀 dep-… ▾`. The crumb is drawn from the URL alone, so a route's loading frame and its ready page carry the same trail. Its menu is headed "Switch deploy", checks the open deploy (whose entry, on a Confirm Rollback page, is the way back to the deploy's page) and ends with "All deploys", in all eight languages.
+
+- **The list** is the Deploys list's own first page: `deploys(serviceId, limit: 20)`, the read `useDeploys` makes with no filter. A deploy opened from that list finds it in the cache and the menu costs no request. The page's load makes no read for it: the crumb reads it, cache-first, once it is hovered, focused or opened, and shows a loading row until it answers, or a row saying it could not be read, which opening the menu reads again. A Billing member, who views no deploys, gets only All deploys and no read.
+- **Width.** The id shows from 1280 px (`xl`), where the trail has room for it, and gives way before the project, environment and service names do. Narrower, the crumb is its icon and chevron, its accessible name still the id: cut beside the service's name at 390 px both read nothing ("e… › dep-…"), and the deploy page's own header shows the id in full.
+- **Known differences.** Render lists 30 deploys, bex the 20 its Deploys list shows first. Render's menu exists once its list has loaded; bex's crumb always opens one, filled on intent.
+
 ## Recorded drift
 
 The lifecycle/timestamp gap recorded by `w5/m29` is closed by `w2/m38`. The commit-author timestamp drift is closed by `w2/m42`: bex captures the resolved Git author timestamp once at deploy-open and exposes it on REST, GraphQL, MCP, and the dashboard, while still omitting it when resolution is unavailable. Remaining drift is explicit:

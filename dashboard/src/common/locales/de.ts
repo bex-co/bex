@@ -336,6 +336,25 @@ const deCommon: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the breadcrumb menu that switches to another Blueprint ({name} = the open Blueprint's name)",
   },
+  "common.topbarSwitchDeploy": {
+    message: "Deployment wechseln",
+    description: "Heading in a deploy breadcrumb dropdown (w1/165)",
+  },
+  "common.topbarDeploySwitcher": {
+    message: "{id}: Deployment wechseln",
+    description:
+      "Accessible name of the breadcrumb menu that switches to another deploy of the service ({id} = the open deploy's id)",
+  },
+  "common.topbarAllDeploys": {
+    message: "Alle Deployments",
+    description: "Deploy breadcrumb menu link to the service's deploy list",
+  },
+  "common.topbarDeploysLoadError": {
+    message:
+      "Deployments konnten nicht geladen werden. Schließe und öffne das Menü erneut, um es noch einmal zu versuchen.",
+    description:
+      "Row in the deploy breadcrumb menu when the service's recent deploys could not be read; reopening the menu reads them again",
+  },
   "common.topbarAllResources": {
     message: "Alle Ressourcen",
     description: "Service breadcrumb menu link back to workspace resources",

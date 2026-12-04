@@ -330,6 +330,24 @@ const zhCommon: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the breadcrumb menu that switches to another Blueprint ({name} = the open Blueprint's name)",
   },
+  "common.topbarSwitchDeploy": {
+    message: "切换部署",
+    description: "Heading in a deploy breadcrumb dropdown (w1/165)",
+  },
+  "common.topbarDeploySwitcher": {
+    message: "{id}：切换部署",
+    description:
+      "Accessible name of the breadcrumb menu that switches to another deploy of the service ({id} = the open deploy's id)",
+  },
+  "common.topbarAllDeploys": {
+    message: "所有部署",
+    description: "Deploy breadcrumb menu link to the service's deploy list",
+  },
+  "common.topbarDeploysLoadError": {
+    message: "无法加载部署。关闭后重新打开即可重试。",
+    description:
+      "Row in the deploy breadcrumb menu when the service's recent deploys could not be read; reopening the menu reads them again",
+  },
   "common.topbarAllResources": {
     message: "所有资源",
     description: "Service breadcrumb menu link back to workspace resources",

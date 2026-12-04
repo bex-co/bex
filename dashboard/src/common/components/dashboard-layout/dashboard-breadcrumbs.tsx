@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, useParams, useRouterState } from "@tanstack/react-router";
 import {
   Bell,
@@ -16,8 +17,11 @@ import {
   Globe2,
   KeyRound,
   Layers,
+  List,
+  Loader2,
   Package,
   Plus,
+  Rocket,
   Settings,
   UserRound,
   Webhook,
@@ -47,6 +51,9 @@ import { useEnvGroup } from "@/features/env-groups/hooks/use-env-groups";
 import { useBuildSource } from "@/features/build-sources/hooks/use-build-source";
 import { useBlueprint } from "@/features/blueprints/hooks/use-blueprint";
 import { useBlueprints } from "@/features/blueprints/hooks/use-blueprints";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { useRecentDeployIds } from "@/features/deploys/hooks/use-recent-deploy-ids";
+import type { ServiceBase } from "@/features/services/lib/service-base";
 import { canonicalBlueprintLinkId } from "@/features/blueprints/lib/link-id";
 import {
   CREATE_TYPE_ITEMS,
@@ -66,6 +73,7 @@ import { workspaceAliasLandingPath } from "@/common/lib/render-alias";
 type DashboardParams = {
   agentSessionId?: string;
   serviceId?: string;
+  deployId?: string;
   projectId?: string;
   environmentId?: string;
   databaseId?: string;
@@ -100,7 +108,12 @@ export function DashboardBreadcrumbs() {
     );
   }
   if (params.serviceId) {
-    return <ServiceBreadcrumbs serviceId={params.serviceId} />;
+    return (
+      <ServiceBreadcrumbs
+        serviceId={params.serviceId}
+        deployId={params.deployId}
+      />
+    );
   }
   if (params.projectId) {
     // An environment's settings page adds the environment, as Render's
@@ -146,7 +159,14 @@ export function DashboardBreadcrumbs() {
   return <PageBreadcrumb pathname={pathname} params={params} />;
 }
 
-function ServiceBreadcrumbs({ serviceId }: { serviceId: string }) {
+function ServiceBreadcrumbs({
+  serviceId,
+  deployId,
+}: {
+  serviceId: string;
+  /** A deploy's page or its Confirm Rollback page adds the deploy (w1/165). */
+  deployId?: string;
+}) {
   const { t } = useTranslations();
   const { service, loading } = useServer(serviceId, { poll: false });
   // While the read loads, the cached name the sidebar and the header's frame
@@ -243,7 +263,129 @@ function ServiceBreadcrumbs({ serviceId }: { serviceId: string }) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {deployId ? (
+        <>
+          <BreadcrumbSeparator />
+          <DeployMenu serviceId={serviceId} deployId={deployId} />
+        </>
+      ) : null}
     </nav>
+  );
+}
+
+/**
+ * A deploy's crumb, Render's "Switch Deploy" menu (w1/165): the service's
+ * recent deploys, the open one checked, each entry opening its deploy page,
+ * and All deploys at the foot. The crumb itself is drawn from the URL alone,
+ * so the route's loading frame and its ready page carry the same trail. The
+ * list is the Deploys list's own first page (`useRecentDeployIds`), read once
+ * the crumb is hovered, focused or opened: the page's load makes no request
+ * for it.
+ */
+function DeployMenu({
+  serviceId,
+  deployId,
+}: {
+  serviceId: string;
+  deployId: string;
+}) {
+  const { t } = useTranslations();
+  // The route tree the page renders under, from the same matches the params
+  // come from: a static site's deploys live under /static.
+  const base: ServiceBase = useRouterState({
+    select: (state) =>
+      state.matches.some((match) =>
+        match.routeId.startsWith("/static/$serviceId"),
+      )
+        ? "/static"
+        : "/services",
+  });
+  // A Billing member views no deploys (w9/m621): bex-api would only refuse
+  // the read, so the menu offers the list page alone.
+  const activityDenied = useCapabilities().denied("can_view_activity");
+  // Keyed by service, so another service's crumb waits for its own intent.
+  const [wantedFor, setWantedFor] = useState<string | null>(null);
+  const want = () => setWantedFor(serviceId);
+  const { deployIds, loading, error, retry } = useRecentDeployIds(serviceId, {
+    skip: wantedFor !== serviceId || activityDenied,
+  });
+
+  return (
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (!open) return;
+        want();
+        if (error) retry();
+      }}
+    >
+      <DropdownMenuTrigger asChild>
+        {/* The id shows from xl, where the whole trail has room for it, and
+            gives way before the names do. Narrower, the crumb is its icon,
+            whole: the id cut beside them named nothing ("e… › dep-…" at
+            390 px), and the page's own header shows it in full. */}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="min-w-0 max-w-64 shrink-0 gap-1 px-2 font-medium xl:shrink-[100]"
+          aria-label={t("common.topbarDeploySwitcher", { id: deployId })}
+          onPointerEnter={want}
+          onFocus={want}
+        >
+          <Rocket aria-hidden="true" className="shrink-0" />
+          <span className="hidden truncate xl:inline">{deployId}</span>
+          <ChevronDown aria-hidden="true" className="shrink-0" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-72">
+        <DropdownMenuLabel>{t("common.topbarSwitchDeploy")}</DropdownMenuLabel>
+        {loading ? (
+          <DropdownMenuItem disabled className="justify-center">
+            <Loader2 aria-hidden="true" className="animate-spin" />
+            {t("common.loading")}
+          </DropdownMenuItem>
+        ) : error ? (
+          <DropdownMenuItem disabled>
+            {t("common.topbarDeploysLoadError")}
+          </DropdownMenuItem>
+        ) : (
+          deployIds.map((id) => {
+            const selected = id === deployId;
+            return (
+              <DropdownMenuItem key={id} asChild>
+                <Link
+                  to={`${base}/$serviceId/deploys/$deployId`}
+                  params={{ serviceId, deployId: id }}
+                  aria-current={selected ? "page" : undefined}
+                  className={cn("min-w-0", selected && "font-medium")}
+                >
+                  <Rocket aria-hidden="true" />
+                  <span className="truncate">{id}</span>
+                  {selected ? (
+                    <Check
+                      aria-hidden="true"
+                      className="ml-auto text-primary"
+                    />
+                  ) : null}
+                </Link>
+              </DropdownMenuItem>
+            );
+          })
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link
+            to={`${base}/$serviceId/deploys`}
+            params={{ serviceId }}
+            // Not the current page: the router would mark the list current
+            // under every deploy's path.
+            activeOptions={{ exact: true }}
+          >
+            <List aria-hidden="true" />
+            {t("common.topbarAllDeploys")}
+          </Link>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

@@ -331,6 +331,24 @@ const koCommon: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the breadcrumb menu that switches to another Blueprint ({name} = the open Blueprint's name)",
   },
+  "common.topbarSwitchDeploy": {
+    message: "배포 전환",
+    description: "Heading in a deploy breadcrumb dropdown (w1/165)",
+  },
+  "common.topbarDeploySwitcher": {
+    message: "{id}: 배포 전환",
+    description:
+      "Accessible name of the breadcrumb menu that switches to another deploy of the service ({id} = the open deploy's id)",
+  },
+  "common.topbarAllDeploys": {
+    message: "모든 배포",
+    description: "Deploy breadcrumb menu link to the service's deploy list",
+  },
+  "common.topbarDeploysLoadError": {
+    message: "배포를 불러오지 못했습니다. 닫았다가 다시 열면 재시도합니다.",
+    description:
+      "Row in the deploy breadcrumb menu when the service's recent deploys could not be read; reopening the menu reads them again",
+  },
   "common.topbarAllResources": {
     message: "모든 리소스",
     description: "Service breadcrumb menu link back to workspace resources",

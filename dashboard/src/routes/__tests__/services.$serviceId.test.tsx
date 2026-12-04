@@ -127,6 +127,15 @@ vi.mock("@/features/environments/hooks/use-environments", () => ({
     refetch: vi.fn(async () => undefined),
   }),
 }));
+// A deploy's page adds its crumb, whose menu reads the recent deploys (w1/165).
+vi.mock("@/features/deploys/hooks/use-recent-deploy-ids", () => ({
+  useRecentDeployIds: () => ({
+    deployIds: [],
+    loading: false,
+    error: undefined,
+    retry: vi.fn(),
+  }),
+}));
 const NO_LATEST_DEPLOY = { deploy: null, loading: false, error: undefined };
 vi.mock("@/features/deploys/hooks/use-latest-deploy", () => ({
   useLatestDeploy: vi.fn(() => NO_LATEST_DEPLOY),
