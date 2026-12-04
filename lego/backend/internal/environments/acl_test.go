@@ -153,6 +153,7 @@ func TestSetACL_TogglingIsolationSyncsExistingMembers(t *testing.T) {
 func TestDelete_ClearsLabelsFromMembers(t *testing.T) {
 	st := newFakeStore()
 	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	st.addSibling("prj-1")
 	svc, cl := newServiceWithClient(st, sampleApp("web"))
 
 	e, _ := svc.Create(ctxAs("user-a"), "prj-1", "staging")
@@ -173,6 +174,7 @@ func TestDelete_ClearsLabelsFromMembers(t *testing.T) {
 func TestIsolationIsEnforcedThroughPoliciesAndEnvironmentLabel(t *testing.T) {
 	st := newFakeStore()
 	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	st.addSibling("prj-1")
 	svc, cl := newServiceWithClient(st, sampleApp("web"))
 	var ensured []string
 	svc.EnforceIsolation = func(_ context.Context, workspaceID string) error {
@@ -312,6 +314,7 @@ func TestDeleteACLBearerEnvironmentRequiresCanManage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
 			st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+			st.addSibling("prj-1")
 			admin, cl := newServiceWithClient(st, sampleApp("web"))
 			dev := &Service{Base: &core.Base{Authz: developerChecker{}}, Store: st}
 			ctx := ctxAs("user-a")
@@ -357,6 +360,7 @@ func TestDeleteACLBearerEnvironmentRequiresCanManage(t *testing.T) {
 func TestDeletePlainEnvironmentStaysDeveloperLevel(t *testing.T) {
 	st := newFakeStore()
 	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	st.addSibling("prj-1")
 	dev := &Service{Base: &core.Base{Authz: developerChecker{}}, Store: st}
 
 	e, err := dev.Create(ctxAs("user-a"), "prj-1", "staging")
@@ -875,6 +879,7 @@ func (r *recordingServiceDeleter) Delete(_ context.Context, name string) error {
 func TestDeleteEnvironmentDeletesItsServices(t *testing.T) {
 	st := newFakeStore()
 	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	st.addSibling("prj-1")
 	svc, _ := newServiceWithClient(st, sampleApp("web"))
 	del := &recordingServiceDeleter{}
 	svc.Services = del
@@ -897,6 +902,7 @@ func TestDeleteEnvironmentDeletesItsServices(t *testing.T) {
 func TestDeleteEnvironmentKeepsTheRowWhenAServiceDeleteFails(t *testing.T) {
 	st := newFakeStore()
 	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	st.addSibling("prj-1")
 	svc, _ := newServiceWithClient(st, sampleApp("web"))
 	boom := errors.New("injected service delete failure")
 	svc.Services = &recordingServiceDeleter{err: boom}

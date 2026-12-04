@@ -76,6 +76,20 @@ func (f *groupFixture) environmentOf(t *testing.T, workspace, name string, prote
 	return f.lastEnvironment
 }
 
+// addSibling gives env's project another environment, so env may be deleted:
+// a project's only environment cannot be (w1/181).
+func (f *groupFixture) addSibling(t *testing.T, env string) {
+	t.Helper()
+	ctx := context.Background()
+	row, err := f.st.GetEnvironment(ctx, ids.EnvironmentStorageID(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.CreateEnvironment(ctx, row.ProjectID, row.TenantID, "sibling"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // environment is environmentOf the fixture's own workspace.
 func (f *groupFixture) environment(t *testing.T, name string, protected bool) string {
 	t.Helper()
@@ -213,6 +227,7 @@ func TestDeletingTheEnvironmentKeepsTheGroupAndItsSandboxes(t *testing.T) {
 	g := f.mustCreateGroupIn(t, "survivor", env)
 	box := f.mustCreate(t, g.ID)
 
+	f.addSibling(t, env)
 	if err := f.st.DeleteEnvironment(context.Background(), ids.EnvironmentStorageID(env)); err != nil {
 		t.Fatal(err)
 	}

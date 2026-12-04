@@ -168,6 +168,7 @@ func TestSetServices_MissingAppCRSkipsRecordingWithoutFailing(t *testing.T) {
 func TestOneMoveAndOneDeleteRecordOneRowEach(t *testing.T) {
 	st := newFakeStore()
 	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	st.addSibling("prj-1")
 	svc, _ := newServiceWithClient(st, sampleApp("web"))
 	sink := &recordingSink{}
 	svc.Audit = sink

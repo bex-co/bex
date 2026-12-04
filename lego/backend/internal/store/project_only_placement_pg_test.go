@@ -164,6 +164,7 @@ func TestPGNoPlacementWriteLeavesAProjectOnlyService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	addSiblingEnvironment(t, st, production)
 	var services []string
 	for _, name := range []string{"web", "worker", "cron"} {
 		a, err := st.CreateApp(ctx, App{TenantID: tenant.ID, Name: name, Image: "nginx:1", Type: "web_service", Branch: "main", Port: 80, Replicas: 1, Tier: "starter"})

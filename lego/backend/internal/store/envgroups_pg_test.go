@@ -254,6 +254,11 @@ func TestEnvGroupCascadesFromTenantAndEnvironment(t *testing.T) {
 	if _, err := st.InsertEnvGroup(ctx, g); err != nil {
 		t.Fatal(err)
 	}
+	env, err := st.GetEnvironment(ctx, envID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addSiblingEnvironment(t, st, env)
 	if err := st.DeleteEnvironment(ctx, envID); err != nil {
 		t.Fatalf("delete environment: %v", err)
 	}

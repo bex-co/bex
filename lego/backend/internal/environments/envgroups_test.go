@@ -131,6 +131,7 @@ func TestSetEnvGroups_ReplacesMembershipAndReadsBack(t *testing.T) {
 
 func TestDeleteEnvironmentClearsEnvGroupMembership(t *testing.T) {
 	svc, idx, e := envGroupFixture(t)
+	svc.Store.(*fakeStore).addSibling("prj-alpha")
 	if err := svc.Delete(ctxAs("user-a"), e.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}

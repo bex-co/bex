@@ -17,10 +17,14 @@ limitations under the License.
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
@@ -45,8 +49,13 @@ func TestLinkedEnvGroupDoesNotBlockGroupingDeletion(t *testing.T) {
 				groupings := &datastorePlacementStore{newConformProjectStore(
 					store.Project{ID: projectID, TenantID: owner.ID, Name: "target", CreatedAt: conformEpoch, UpdatedAt: conformEpoch},
 				)}
+				// The sibling lets the target go: a project's only environment
+				// cannot be deleted (w1/181).
 				groupings.envs[projectID] = []store.Environment{{
 					ID: id.EnvironmentStorageID(envID), ProjectID: projectID, TenantID: owner.ID, Name: "target-env",
+					ProtectedStatus: core.ProtectedStatusUnprotected,
+				}, {
+					ID: id.EnvironmentStorageID(id.New(id.Environment)), ProjectID: projectID, TenantID: owner.ID, Name: "sibling",
 					ProtectedStatus: core.ProtectedStatusUnprotected,
 				}}
 				webID := id.New(id.Service)
@@ -106,5 +115,57 @@ func TestLinkedEnvGroupDoesNotBlockGroupingDeletion(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// w1/181: Render's projects require at least one environment, and its server
+// refuses deleting the only one with "project contains only this environment",
+// which its dashboard matches. Every surface refuses it and the environment
+// stays: REST with a 409 (Render's error body, which carries no code), GraphQL
+// and MCP with LAST_ENVIRONMENT.
+func TestEverySurfaceRefusesDeletingAProjectsOnlyEnvironment(t *testing.T) {
+	const words = "project contains only this environment"
+	ws := newFakeWSStore()
+	owner := mustCreate(t, ws, "last-env", store.PlanHobby, "client-1")
+	projectID, envID := id.New(id.Project), id.New(id.Environment)
+	groupings := &datastorePlacementStore{newConformProjectStore(
+		store.Project{ID: projectID, TenantID: owner.ID, Name: "target", CreatedAt: conformEpoch, UpdatedAt: conformEpoch},
+	)}
+	groupings.envs[projectID] = []store.Environment{{
+		ID: id.EnvironmentStorageID(envID), ProjectID: projectID, TenantID: owner.ID, Name: "production",
+		ProtectedStatus: core.ProtectedStatusUnprotected,
+	}}
+	h, srv := serverWith(t, serverBase(t, ws), Deps{WorkspaceStore: ws, ProjectsStore: groupings, EnvironmentsStore: groupings})
+
+	rec := do(t, h, http.MethodDelete, "/v1/environments/"+envID, testToken, "")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), words) {
+		t.Fatalf("REST delete = %d %s, want 409 with %q", rec.Code, rec.Body.String(), words)
+	}
+
+	body, _ := json.Marshal(map[string]string{"query": fmt.Sprintf(`mutation { deleteEnvironment(id: %q) }`, envID)})
+	rec = do(t, h, http.MethodPost, "/graphql", testToken, string(body))
+	var out struct {
+		Errors []struct {
+			Message    string         `json:"message"`
+			Extensions map[string]any `json:"extensions"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Errors) != 1 ||
+		out.Errors[0].Extensions["code"] != "LAST_ENVIRONMENT" || !strings.Contains(out.Errors[0].Message, words) {
+		t.Fatalf("GraphQL deleteEnvironment = %s, want one LAST_ENVIRONMENT error", rec.Body.String())
+	}
+
+	res, err := mcpSessionAs(t, srv, "client-1").CallTool(context.Background(),
+		&mcp.CallToolParams{Name: "delete_environment", Arguments: map[string]any{"id": envID}})
+	if err != nil || !res.IsError || len(res.Content) == 0 {
+		t.Fatalf("MCP delete_environment = %+v, %v; want a tool error", res, err)
+	}
+	if text, _ := res.Content[0].(*mcp.TextContent); text == nil ||
+		!strings.HasPrefix(text.Text, "LAST_ENVIRONMENT: ") || !strings.Contains(text.Text, words) {
+		t.Fatalf("MCP delete_environment error = %+v, want LAST_ENVIRONMENT with %q", res.Content[0], words)
+	}
+
+	if rec := do(t, h, http.MethodGet, "/v1/environments/"+envID, testToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("the refused environment answers %d: %s", rec.Code, rec.Body.String())
 	}
 }

@@ -77,6 +77,11 @@ func TestEnvironmentDeleteWithoutAServiceDeleterUngroupsItsServicesPG(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The sibling lets staging go: a project's only environment cannot be
+	// deleted (w1/181).
+	if _, err := pg.CreateEnvironment(ctx, project.ID, workspaceID, "production"); err != nil {
+		t.Fatal(err)
+	}
 	web := createPlacementApp(t, pg, workspaceID, "web-"+stamp)
 	svc, cl := newServiceWithClient(pg, sampleApp(web.ID))
 	stagingID := ids.EnvironmentPublicID(staging.ID)

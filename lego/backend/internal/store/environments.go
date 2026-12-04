@@ -172,16 +172,43 @@ func setEnvironmentACL(ctx context.Context, q aclExecer, id, protectedStatus str
 	return nil
 }
 
+// ErrLastEnvironment refuses deleting a project's only environment: Render's
+// projects require at least one environment (w1/181).
+var ErrLastEnvironment = fmt.Errorf("%w: the project contains only this environment", ErrConflict)
+
 // DeleteEnvironment deletes the environment, and takes a service still in it
 // out of its project in the same transaction: on Render a resource belongs to
 // a project only through one of its environments (w1/m764), and
-// apps.environment_id's ON DELETE SET NULL alone would keep the project. The
-// environment row is locked first, so a service a concurrent write places in
-// it waits for the delete and is then refused by its foreign key.
+// apps.environment_id's ON DELETE SET NULL alone would keep the project. It
+// refuses the project's only environment with ErrLastEnvironment: the project
+// row is locked first, so two deletes of its last two environments take turns
+// and the second finds only its own. The environment row is locked next, so a
+// service a concurrent write places in it waits for the delete and is then
+// refused by its foreign key.
 func (s *PGStore) DeleteEnvironment(ctx context.Context, id string) error {
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var projectID string
+		if err := tx.QueryRow(ctx, `SELECT project_id FROM environments WHERE id = $1`, id).Scan(&projectID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("environment: %w", ErrNotFound)
+			}
+			return err
+		}
+		// NO KEY UPDATE: a concurrent environment create's foreign-key check
+		// on the project does not wait for it.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM projects WHERE id = $1 FOR NO KEY UPDATE`, projectID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM environments WHERE id = $1 FOR UPDATE`, id); err != nil {
 			return err
+		}
+		var others int
+		if err := tx.QueryRow(ctx,
+			`SELECT count(*) FROM environments WHERE project_id = $1 AND id <> $2`, projectID, id).Scan(&others); err != nil {
+			return err
+		}
+		if others == 0 {
+			return ErrLastEnvironment
 		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE apps SET environment_id = NULL, project_id = NULL, updated_at = now() WHERE environment_id = $1`, id); err != nil {

@@ -144,8 +144,16 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 		t.Fatalf("an Admin's create = %v, want environmentId %s", admin, prod)
 	}
 
-	// Deleting the environment keeps the group and clears the field.
-	if err := st.DeleteEnvironment(ctx, ids.EnvironmentStorageID(staging)); err != nil {
+	// Deleting the environment keeps the group and clears the field. A sibling
+	// lets it go: a project's only environment cannot be deleted (w1/181).
+	stagingRow, err := st.GetEnvironment(ctx, ids.EnvironmentStorageID(staging))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateEnvironment(ctx, stagingRow.ProjectID, mine.ID, "sibling"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteEnvironment(ctx, stagingRow.ID); err != nil {
 		t.Fatal(err)
 	}
 	after := decodeObject(t, do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+restID, testToken, "").Body.Bytes())

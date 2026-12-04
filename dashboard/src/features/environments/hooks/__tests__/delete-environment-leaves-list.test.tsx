@@ -33,6 +33,8 @@ interface FakeServer {
   /** List reads after the delete fail at the transport. */
   failListsAfterDelete: number;
   deleteRefusal?: string;
+  /** The refusal's code; FORBIDDEN when unset. */
+  deleteRefusalCode?: string;
   deleted: boolean;
   held: Array<() => void>;
 }
@@ -82,7 +84,7 @@ const link = new ApolloLink(
             errors: [
               {
                 message: server.deleteRefusal,
-                extensions: { code: "FORBIDDEN" },
+                extensions: { code: server.deleteRefusalCode ?? "FORBIDDEN" },
               },
             ],
           });
@@ -303,5 +305,27 @@ describe("deleting an environment removes it from the list once the delete settl
     expect(toast.success).not.toHaveBeenCalled();
     expect(names(result.current.list.environments)).toEqual(["stage", "dev"]);
     expect(server.log.filter((e) => e === "→Environments")).toHaveLength(reads);
+  });
+
+  it("a refused last environment answers with Render's sentence, not the server's words (w1/181)", async () => {
+    server.environments = ["dev"];
+    server.deleteRefusal =
+      "cannot delete the last environment in a project: the project contains only this environment; you can still delete the entire project";
+    server.deleteRefusalCode = "LAST_ENVIRONMENT";
+    const { result } = renderDelete();
+    await waitFor(() =>
+      expect(names(result.current.list.environments)).toEqual(["dev"]),
+    );
+
+    let outcome: DeleteEnvironmentResult | undefined;
+    await act(async () => {
+      outcome = await result.current.deleter.remove("evm-dev", "dev");
+    });
+    expect(outcome).toEqual({
+      ok: false,
+      message:
+        "Cannot delete the last environment in a project. You can still delete the entire project.",
+    });
+    expect(names(result.current.list.environments)).toEqual(["dev"]);
   });
 });

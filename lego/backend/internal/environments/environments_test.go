@@ -54,6 +54,14 @@ func newFakeStore() *fakeStore {
 
 func (f *fakeStore) addProject(p store.Project) { f.projs[p.ID] = p }
 
+// addSibling gives the project another environment, so a test may delete the
+// one it made: a project's only environment cannot be deleted (w1/181).
+func (f *fakeStore) addSibling(projectID string) {
+	if _, err := f.CreateEnvironment(context.Background(), projectID, f.projs[projectID].TenantID, "sibling"); err != nil {
+		panic(err)
+	}
+}
+
 func (f *fakeStore) GetProject(_ context.Context, id string) (store.Project, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -573,6 +581,7 @@ func TestRenameOntoATakenEnvironmentNameIsANamedConflict(t *testing.T) {
 func TestDeleteEnvironment_NotFoundAfterDelete(t *testing.T) {
 	st := newFakeStore()
 	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	st.addSibling("prj-1")
 	svc := newService(st)
 	e, _ := svc.Create(ctxAs("user-a"), "prj-1", "staging")
 	if err := svc.Delete(ctxAs("user-a"), e.ID); err != nil {

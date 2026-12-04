@@ -128,6 +128,7 @@ func TestEnvironmentListDropUngroupsADatastoreOnEverySurface(t *testing.T) {
 func TestEnvironmentDeleteWithoutDeletersLeavesNoDatastoreInTheProject(t *testing.T) {
 	st := newFakeStore()
 	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "stack"})
+	st.addSibling("prj-1")
 	svc := newService(st)
 	dbs, kvs := newDatabaseIndex(), newKeyValueIndex()
 	dbs.add(postgres.PostgresView{ID: "dpg-a", OwnerID: "tea-a"})

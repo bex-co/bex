@@ -1076,6 +1076,9 @@ func TestRenderConformanceEnvGroupsProjectsEnvironments(t *testing.T) {
 	conformDo(t, h, http.MethodPatch, "/v1/environments/"+env.ID, `{"name":"production"}`, http.StatusOK)
 	conformDo(t, h, http.MethodPost, "/v1/environments/"+env.ID+"/resources", `{"resourceIds":["`+svcID+`"]}`, http.StatusCreated)
 	conformDo(t, h, http.MethodDelete, "/v1/environments/"+env.ID+"/resources?resourceIds="+svcID, "", http.StatusNoContent)
+	// A project's only environment cannot be deleted, as on Render (w1/181).
+	conformDo(t, h, http.MethodDelete, "/v1/environments/"+env.ID, "", http.StatusConflict)
+	conformDo(t, h, http.MethodPost, "/v1/environments", `{"name":"staging","projectId":"`+prj.ID+`"}`, http.StatusCreated)
 	conformDo(t, h, http.MethodDelete, "/v1/environments/"+env.ID, "", http.StatusNoContent)
 	conformDo(t, h, http.MethodDelete, "/v1/projects/"+prj.ID, "", http.StatusNoContent)
 }

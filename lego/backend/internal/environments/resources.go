@@ -55,6 +55,20 @@ func NotEmptyError(kind, id string) error {
 		map[string]any{"id": id})
 }
 
+// codeLastEnvironment names the refusal to delete a project's only
+// environment, which Render's server refuses too (w1/181).
+const codeLastEnvironment = "LAST_ENVIRONMENT"
+
+// lastEnvironmentError is every surface's refusal to delete a project's only
+// environment: a 409 on REST, as for an occupied one. Its message carries
+// Render's server words, "project contains only this environment", which
+// Render's dashboard matches.
+func lastEnvironmentError(id string) error {
+	return core.NewConflictError(codeLastEnvironment,
+		"cannot delete the last environment in a project: the project contains only this environment; you can still delete the entire project",
+		map[string]any{"id": id})
+}
+
 // resourceKinds groups requested ids by the member kind their prefix names.
 type resourceKinds struct{ services, databases, keyValues, envGroups, sandboxGroups []string }
 

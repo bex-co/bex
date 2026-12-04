@@ -2,11 +2,21 @@ import { useCallback, useState } from "react";
 import { useApolloClient, useMutation } from "@apollo/client/react";
 import { DeleteEnvironmentDocument } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { relayableReason } from "@/common/lib/graphql-error";
+import {
+  hasGraphQLErrorCode,
+  relayableReason,
+} from "@/common/lib/graphql-error";
 import {
   DELETED_RESOURCE_QUERIES,
   publishEnvironments,
 } from "@/features/environments/lib/refresh-environments";
+
+/**
+ * bex-api's refusal to delete a project's only environment, as Render's server
+ * refuses it (w1/181). The card's own notice prevents it; this answers a stale
+ * page, after another tab deleted the project's other environment.
+ */
+const LAST_ENVIRONMENT_CODE = "LAST_ENVIRONMENT";
 
 export type DeleteEnvironmentResult =
   | { ok: true }
@@ -52,7 +62,11 @@ export function useDeleteEnvironment(
         try {
           await mutate({ variables: { id } });
         } catch (err) {
-          return { ok: false, message: relayableReason(err) };
+          // Render's dashboard reads its server's refusal as this sentence.
+          const message = hasGraphQLErrorCode(err, LAST_ENVIRONMENT_CODE)
+            ? t("environments.deleteLastEnvironmentRefused")
+            : relayableReason(err);
+          return { ok: false, message };
         }
         client
           .refetchQueries({ include: DELETED_RESOURCE_QUERIES })

@@ -1156,7 +1156,9 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 // authorizedForDelete authorizes an environment delete twice (the workspace
 // relation, then the environment's own) with their allowed rows deferred, so
 // the delete records one row once it has happened (w4/m321). The returned
-// context does not defer: a cascade's own verbs record as usual.
+// context does not defer: a cascade's own verbs record as usual. It then
+// refuses a project's only environment before anything is deleted, as Render
+// does (w1/181); the store's delete refuses it again under the project's lock.
 func (s *Service) authorizedForDelete(ctx context.Context, id string) (context.Context, store.Environment, error) {
 	ctx, err := s.scopeEnvironment(ctx, id)
 	if err != nil {
@@ -1167,7 +1169,17 @@ func (s *Service) authorizedForDelete(ctx context.Context, id string) (context.C
 		return ctx, store.Environment{}, err
 	}
 	e, err := s.requireEnvironment(deferred, core.RelCanCreate, id)
-	return ctx, e, err
+	if err != nil {
+		return ctx, store.Environment{}, err
+	}
+	inProject, err := s.Store.ListEnvironments(ctx, e.ProjectID)
+	if err != nil {
+		return ctx, store.Environment{}, store.MapError(err)
+	}
+	if !slices.ContainsFunc(inProject, func(o store.Environment) bool { return o.ID != e.ID }) {
+		return ctx, store.Environment{}, lastEnvironmentError(ids.EnvironmentPublicID(e.ID))
+	}
+	return ctx, e, nil
 }
 
 func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, deleteServices bool) error {
@@ -1204,6 +1216,9 @@ func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, de
 	}
 	// The row's delete takes any service still in it out of the project too.
 	if err := s.Store.DeleteEnvironment(ctx, e.ID); err != nil {
+		if errors.Is(err, store.ErrLastEnvironment) {
+			return lastEnvironmentError(ids.EnvironmentPublicID(e.ID))
+		}
 		return store.MapError(err)
 	}
 	// An isolated environment's boundary goes with it, now rather than at the

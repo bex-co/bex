@@ -3819,6 +3819,19 @@ function resolveGraphQL({ operationName, variables = {} }) {
     }
     case "DeleteEnvironment": {
       const i = ENVIRONMENTS.findIndex((e) => e.id === variables.id);
+      // bex-api refuses a project's only environment, as Render does (w1/181).
+      if (
+        i >= 0 &&
+        !ENVIRONMENTS.some(
+          (other, j) =>
+            j !== i && other.projectId === ENVIRONMENTS[i].projectId,
+        )
+      ) {
+        throw codedError(
+          "cannot delete the last environment in a project: the project contains only this environment; you can still delete the entire project",
+          { code: "LAST_ENVIRONMENT", id: variables.id },
+        );
+      }
       if (i >= 0) ENVIRONMENTS.splice(i, 1);
       return { deleteEnvironment: variables.id };
     }

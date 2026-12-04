@@ -781,6 +781,12 @@ const koEnvironments: Record<string, TranslationEntry> = {
     description:
       "Error in the delete dialog when the delete failed for a reason the server did not name (Render's words, w1/m683)",
   },
+  "environments.deleteLastEnvironmentRefused": {
+    message:
+      "프로젝트의 마지막 환경은 삭제할 수 없습니다. 프로젝트 전체는 삭제할 수 있습니다.",
+    description:
+      "Error in the delete dialog when bex-api refuses deleting a project's only environment (LAST_ENVIRONMENT), as after another tab deleted its other one (Render's words, w1/181)",
+  },
   "environments.deleteCardDenied": {
     message: "환경 삭제",
     description:

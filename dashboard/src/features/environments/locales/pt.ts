@@ -841,6 +841,12 @@ const ptEnvironments: Record<string, TranslationEntry> = {
     description:
       "Error in the delete dialog when the delete failed for a reason the server did not name (Render's words, w1/m683)",
   },
+  "environments.deleteLastEnvironmentRefused": {
+    message:
+      "Não é possível excluir o último ambiente de um projeto. Você ainda pode excluir o projeto inteiro.",
+    description:
+      "Error in the delete dialog when bex-api refuses deleting a project's only environment (LAST_ENVIRONMENT), as after another tab deleted its other one (Render's words, w1/181)",
+  },
   "environments.deleteCardDenied": {
     message: "Exclusão do ambiente",
     description:

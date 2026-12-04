@@ -822,6 +822,12 @@ const deEnvironments: Record<string, TranslationEntry> = {
     description:
       "Error in the delete dialog when the delete failed for a reason the server did not name (Render's words, w1/m683)",
   },
+  "environments.deleteLastEnvironmentRefused": {
+    message:
+      "Die letzte Umgebung eines Projekts kann nicht gelöscht werden. Du kannst aber das gesamte Projekt löschen.",
+    description:
+      "Error in the delete dialog when bex-api refuses deleting a project's only environment (LAST_ENVIRONMENT), as after another tab deleted its other one (Render's words, w1/181)",
+  },
   "environments.deleteCardDenied": {
     message: "Löschen der Umgebung",
     description:

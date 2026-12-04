@@ -439,6 +439,7 @@ func TestChangeResourcesFailureLeavesWhatAConcurrentRequestMoved(t *testing.T) {
 func TestDeleteIfEmptyRefusesAnOccupiedEnvironment(t *testing.T) {
 	st := newFakeStore()
 	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "stack"})
+	st.addSibling("prj-1")
 	dbA := ids.New(ids.Postgres)
 	dbs := newDatabaseIndex()
 	dbs.add(postgres.PostgresView{ID: dbA, OwnerID: "tea-a"})

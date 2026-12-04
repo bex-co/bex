@@ -789,6 +789,7 @@ func TestDeletingAnEnvironmentKeepsItsSandboxGroupsPG(t *testing.T) {
 	st := openLifecyclePG(t)
 	ws := lifecycleTenant(t, st, "sandbox-group-env-delete").ID
 	env := sandboxGroupEnvironment(t, st, ws, "doomed")
+	addSiblingEnvironment(t, st, env)
 	other := sandboxGroupEnvironment(t, st, ws, "kept")
 
 	// Two groups in the doomed environment, one in another, one in none.
