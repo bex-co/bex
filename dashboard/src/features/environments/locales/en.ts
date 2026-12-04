@@ -294,21 +294,6 @@ const enEnvironments: Record<string, TranslationEntry> = {
     description:
       "Toast shown when updating an environment's key-value instances fails",
   },
-  "environments.assignEnvGroupsSuccess": {
-    message: 'Environment groups for "{name}" updated.',
-    description: "Toast shown after environment-group membership is updated",
-  },
-  "environments.assignEnvGroupsPlacementUnread": {
-    message:
-      'Couldn\'t confirm where the groups for "{name}" are now. Try again or reload before moving them again.',
-    description:
-      "Warning after an environment-group move failed and re-reading the groups' placement failed too; its action re-reads, it never moves again (w4/m206)",
-  },
-  "environments.assignEnvGroupsError": {
-    message: 'Failed to update environment groups for "{name}".',
-    description:
-      "Toast shown when environment-group membership fails to update",
-  },
   "environments.settingsAction": {
     message: "All settings",
     description: "Environment overflow-menu action opening ACL settings",

@@ -4,8 +4,6 @@ import { useApolloClient } from "@apollo/client/react";
 import { useRouter } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
-  EnvGroupsDocument,
-  MoveEnvGroupDocument,
   SetProjectDatabasesDocument,
   SetProjectKeyValuesDocument,
   SetProjectServicesDocument,
@@ -43,7 +41,8 @@ export interface UngroupResources {
  * Render's Move to the workspace, which ungroups the selection. Services,
  * Postgres and Key Value leave by their project's member list, so that is read
  * first and nothing is written when it cannot be; a sandbox group leaves its
- * environment, and an env group becomes the workspace's.
+ * environment. An env group is never in the selection: it leaves from its own
+ * page (Manage, then Move group), as on Render (w1/177).
  *
  * A row that is in no environment in the read afterwards has left, whatever
  * its write answered. That read answers the project's members together with
@@ -75,12 +74,6 @@ export function useUngroupResources(): UngroupResources {
         const environmentNow = await rereadPlacement(client, ownerId, rows, t);
         for (const row of failures.keys()) {
           if (environmentNow && !environmentNow(row)) failures.delete(row);
-        }
-        // Its answer leaves out the group's new revision.
-        if (rows.some((row) => row.kind === "envgroup")) {
-          client
-            .refetchQueries({ include: [EnvGroupsDocument] })
-            .catch(() => undefined);
         }
         void router.invalidate().catch(() => undefined);
 
@@ -147,17 +140,6 @@ async function writeUngrouped(
         ),
       );
     }),
-    ...rows
-      .filter((row) => row.kind === "envgroup")
-      .map((row) =>
-        attempt([row], () =>
-          client.mutate({
-            mutation: MoveEnvGroupDocument,
-            // The workspace's, in no environment.
-            variables: { id: row.id, environmentId: "" },
-          }),
-        ),
-      ),
     ...rows
       .filter((row) => row.kind === "sandboxgroup")
       .map((row) =>

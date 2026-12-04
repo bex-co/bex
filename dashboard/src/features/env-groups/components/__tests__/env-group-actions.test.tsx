@@ -41,14 +41,23 @@ const WORKSPACE_GROUP: EnvGroupView = {
   secretFileNames: [],
 };
 
-function renderActions(group: EnvGroupView) {
+function renderActions(
+  group: EnvGroupView,
+  moveGroup: (
+    id: string,
+    environmentId: string | null,
+  ) => Promise<boolean> = vi.fn(),
+) {
   return render(
     <EnvGroupActions
       group={group}
-      environments={[{ id: "env-1", name: "prod" } as never]}
+      environments={[
+        { id: "env-1", name: "prod" } as never,
+        { id: "env-2", name: "staging" } as never,
+      ]}
       projects={[]}
       renameGroup={vi.fn()}
-      moveGroup={vi.fn()}
+      moveGroup={moveGroup}
       cloneGroup={vi.fn()}
       deleteGroup={vi.fn()}
       busy={false}
@@ -104,6 +113,35 @@ describe("EnvGroupActions — Move dialog (w6/m48)", () => {
     expect(
       await screen.findByRole("combobox", { name: /environment/i }),
     ).toHaveTextContent("prod");
+  });
+});
+
+// w1/177: Render moves an env group between environments only from its own
+// page (Manage, then Move group), so this is where bex moves one too: to
+// another environment, or out of every environment to the workspace.
+describe("EnvGroupActions — Move group is where an env group moves (w1/177)", () => {
+  it.each([
+    ["another environment", "staging", "env-2"],
+    ["the workspace", "Workspace (no Environment)", null],
+  ])("moves an environment's group to %s", async (_, option, target) => {
+    const user = userEvent.setup();
+    const moveGroup = vi.fn(async () => true);
+    renderActions({ ...WORKSPACE_GROUP, environmentId: "env-1" }, moveGroup);
+
+    await user.click(screen.getByRole("button", { name: /manage/i }));
+    await user.click(screen.getByRole("menuitem", { name: "Move group" }));
+    const dialog = await screen.findByRole("dialog");
+    const submit = within(dialog).getByRole("button", { name: "Move group" });
+    // Its own environment is no move.
+    expect(submit).toBeDisabled();
+    await user.click(
+      within(dialog).getByRole("combobox", { name: /environment/i }),
+    );
+    await user.click(await screen.findByRole("option", { name: option }));
+    await user.click(submit);
+
+    expect(moveGroup).toHaveBeenCalledExactlyOnceWith("eg-1", target);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

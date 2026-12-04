@@ -269,21 +269,6 @@ const koEnvironments: Record<string, TranslationEntry> = {
     description:
       "Toast shown when updating an environment's key-value instances fails",
   },
-  "environments.assignEnvGroupsSuccess": {
-    message: "“{name}”의 환경 그룹을 업데이트했습니다.",
-    description: "Toast shown after environment-group membership is updated",
-  },
-  "environments.assignEnvGroupsPlacementUnread": {
-    message:
-      "“{name}”의 그룹이 현재 어디에 있는지 확인하지 못했습니다. 그룹을 다시 이동하기 전에 다시 시도하거나 페이지를 새로 고치세요.",
-    description:
-      "Warning after an environment-group move failed and re-reading the groups' placement failed too; its action re-reads, it never moves again (w4/m206)",
-  },
-  "environments.assignEnvGroupsError": {
-    message: "“{name}”의 환경 그룹을 업데이트하지 못했습니다.",
-    description:
-      "Toast shown when environment-group membership fails to update",
-  },
   "environments.settingsAction": {
     message: "모든 설정",
     description: "Environment overflow-menu action opening ACL settings",

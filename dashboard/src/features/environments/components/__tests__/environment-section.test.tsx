@@ -98,7 +98,6 @@ vi.mock("@/features/workspaces/context", () => ({
 const setServices = vi.fn();
 const setDatabases = vi.fn();
 const setKeyValues = vi.fn();
-const setEnvGroups = vi.fn();
 vi.mock("@/features/environments/hooks/use-set-environment-services", () => ({
   useSetEnvironmentServices: () => ({ setServices, busyId: null }),
 }));
@@ -107,9 +106,6 @@ vi.mock("@/features/environments/hooks/use-set-environment-databases", () => ({
 }));
 vi.mock("@/features/environments/hooks/use-set-environment-keyvalues", () => ({
   useSetEnvironmentKeyValues: () => ({ setKeyValues, busyId: null }),
-}));
-vi.mock("@/features/environments/hooks/use-set-environment-env-groups", () => ({
-  useSetEnvironmentEnvGroups: () => ({ setEnvGroups, busyId: null }),
 }));
 // w22/m603: a selected sandbox group moves through its own writer.
 const setGroupsEnvironment = vi.fn(async () => new Set<string>());
@@ -159,7 +155,8 @@ vi.mock("@/features/projects/components/resource-table", () => ({
   resourceSelectionKey: (row: { kind: string; id: string }) =>
     `${row.kind}:${row.id}`,
   // The section draws two tables (w1/m682): its resources, and its env
-  // groups. Each adds to the one selection, as the real table's checkboxes do.
+  // groups. A table given the selection adds to it, as the real table's
+  // checkboxes do; as on Render, the env groups table is given none (w1/177).
   ResourceTable: ({
     rows,
     envGroupColumns,
@@ -180,7 +177,10 @@ vi.mock("@/features/projects/components/resource-table", () => ({
         ]),
       );
     return (
-      <div data-testid={envGroupColumns ? "env-group-table" : "resource-table"}>
+      <div
+        data-testid={envGroupColumns ? "env-group-table" : "resource-table"}
+        data-selectable={onSelectedKeysChange ? "true" : "false"}
+      >
         {rows.map((row) => row.name).join(",")}
         {onSelectedKeysChange && rows[0] ? (
           <>
@@ -286,12 +286,7 @@ beforeEach(() => {
   update.mockResolvedValue({ ok: true });
   toast.success.mockReset();
   toast.error.mockReset();
-  for (const mutate of [
-    setServices,
-    setDatabases,
-    setKeyValues,
-    setEnvGroups,
-  ]) {
+  for (const mutate of [setServices, setDatabases, setKeyValues]) {
     mutate.mockReset();
     mutate.mockResolvedValue(true);
   }
@@ -555,10 +550,7 @@ describe("EnvironmentSection", () => {
     expect(ungroup).toHaveBeenCalledWith({ id: "prj-1", name: "shop" }, [
       expect.objectContaining({ kind: "service", id: "srv-api" }),
     ]);
-    expect(strandedFor).toHaveBeenCalledWith(["srv-api"], null, {
-      groupIds: [],
-      destinationServiceIds: [],
-    });
+    expect(strandedFor).toHaveBeenCalledWith(["srv-api"], null);
     expect(setServices).not.toHaveBeenCalled();
     expect(screen.getByText("Selected: 0")).toBeInTheDocument();
   });
@@ -718,37 +710,13 @@ describe("EnvironmentSection", () => {
     expect(screen.getByText("Selected: 1")).toBeInTheDocument();
   });
 
-  // w4/564: a group selected with its services moves with them — the guard
-  // is told so — and its write waits for theirs, since bex-api refuses a
-  // group whose linked services are still elsewhere.
-  it("moves a service with its group, the group after the service", async () => {
+  // w1/177: Render's env groups table has no checkboxes. An env group moves
+  // from its own page (Manage, then Move group), never with the section's
+  // Move, so the selection and its toolbar belong to the resource table.
+  it("keeps env groups out of the selection, as Render's table does", async () => {
     strandedFor.mockReset();
     strandedFor.mockReturnValue([]);
-    let serviceSettled = false;
-    setServices.mockImplementation(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      serviceSettled = true;
-      return true;
-    });
-    let groupStartedAfterService: boolean | null = null;
-    setEnvGroups.mockImplementation(async () => {
-      groupStartedAfterService = serviceSettled;
-      return true;
-    });
     const user = userEvent.setup();
-    const linked: EnvGroupView = {
-      id: "evg-shared",
-      name: "shared",
-      ownerId: "tea-1",
-      environmentId: env.id,
-      createdAt: null,
-      updatedAt: null,
-      revision: "1",
-      availability: null,
-      serviceLinks: ["srv-api"],
-      envVarKeys: [],
-      secretFileNames: [],
-    };
     const source: EnvironmentView = {
       ...env,
       serviceIds: ["srv-api"],
@@ -761,13 +729,21 @@ describe("EnvironmentSection", () => {
     };
     renderSection({
       services: [apiService],
-      envGroups: [linked],
+      envGroups: [sharedGroup],
       environment: source,
       allEnvironments: [source, production],
     });
 
+    expect(screen.getByTestId("resource-table")).toHaveAttribute(
+      "data-selectable",
+      "true",
+    );
+    expect(screen.getByTestId("env-group-table")).toHaveAttribute(
+      "data-selectable",
+      "false",
+    );
     await user.click(screen.getByRole("button", { name: "select all rows" }));
-    await user.click(screen.getByRole("button", { name: "select all groups" }));
+    expect(screen.getByText("Selected: 1")).toBeInTheDocument();
     await user.click(
       screen.getByRole("combobox", {
         name: "Move selected resources to environment",
@@ -776,67 +752,74 @@ describe("EnvironmentSection", () => {
     await user.click(screen.getByRole("option", { name: "production" }));
     await user.click(screen.getByRole("button", { name: "Move" }));
 
-    await waitFor(() => expect(setEnvGroups).toHaveBeenCalled());
-    expect(strandedFor).toHaveBeenCalledWith(["srv-api"], "env-2", {
-      groupIds: ["evg-shared"],
-      destinationServiceIds: [],
-    });
-    expect(groupStartedAfterService).toBe(true);
-    expect(
-      screen.queryByText("This move leaves linked groups behind"),
-    ).not.toBeInTheDocument();
+    expect(setServices).toHaveBeenCalledWith("env-2", "production", [
+      "srv-api",
+    ]);
+    expect(strandedFor).toHaveBeenCalledWith(["srv-api"], "env-2");
   });
 
-  // w4/m206: a two-group move timed out after moving one group. The next
-  // read removed that group from this environment, but its selection key
-  // survived: one row on screen, "Selected: 2", Move enabled.
-  it("counts only selections still in this environment once a failed move has partly applied", async () => {
-    setEnvGroups.mockResolvedValue(false);
+  it("draws no selection toolbar over the env groups alone", async () => {
     const user = userEvent.setup();
-    const group = (id: string, name: string): EnvGroupView => ({
-      id,
-      name,
-      ownerId: "tea-1",
-      environmentId: env.id,
-      createdAt: null,
-      updatedAt: null,
-      revision: "1",
-      availability: null,
-      serviceLinks: [],
-      envVarKeys: [],
-      secretFileNames: [],
+    renderSection({
+      envGroups: [sharedGroup],
+      environment: { ...env, envGroupIds: ["evg-shared"] },
     });
-    const envGroups = [
-      group("evg-first", "first"),
-      group("evg-second", "second"),
-    ];
+    // All: the resources' empty state, then the env groups table.
+    expect(screen.getByTestId("env-group-table")).toHaveTextContent("shared");
+    expect(screen.queryByText(/^Selected:/)).toBeNull();
+
+    await user.click(switcherButton(/^Env Groups/));
+    expect(screen.getByTestId("env-group-table")).toHaveAttribute(
+      "data-selectable",
+      "false",
+    );
+    expect(screen.queryByText(/^Selected:/)).toBeNull();
+    expect(
+      screen.queryByRole("combobox", {
+        name: "Move selected resources to environment",
+      }),
+    ).toBeNull();
+  });
+
+  // w4/m206: a two-resource move timed out after moving one. The next read
+  // removed that one from this environment, but its selection key survived:
+  // one row on screen, "Selected: 2", Move enabled.
+  it("counts only selections still in this environment once a failed move has partly applied", async () => {
+    strandedFor.mockReset();
+    strandedFor.mockReturnValue([]);
+    setServices.mockResolvedValue(false);
+    const user = userEvent.setup();
+    const worker: ServiceView = {
+      ...apiService,
+      id: "srv-worker",
+      name: "Worker",
+    };
     const right: EnvironmentView = { ...env, id: "env-2", name: "right" };
-    const left = (envGroupIds: string[]): EnvironmentView => ({
+    const left = (serviceIds: string[]): EnvironmentView => ({
       ...env,
-      envGroupIds,
+      serviceIds,
     });
     const card = (source: EnvironmentView) => (
       <EnvironmentSection
         projectName="shop"
         environment={source}
-        services={[]}
+        services={[apiService, worker]}
         databases={[]}
         keyValues={[]}
-        envGroups={envGroups}
         allEnvironments={[source, right]}
         servicePending={null}
         onRunServiceAction={vi.fn()}
       />
     );
-    const { rerender } = render(card(left(["evg-first", "evg-second"])));
+    const { rerender } = render(card(left(["srv-api", "srv-worker"])));
 
-    await user.click(screen.getByRole("button", { name: "select all groups" }));
+    await user.click(screen.getByRole("button", { name: "select all rows" }));
     expect(screen.getByText("Selected: 2")).toBeInTheDocument();
     // A row hidden only by the search stays selected.
     const search = screen.getByRole("searchbox", {
       name: "Search resources in staging",
     });
-    await user.type(search, "second");
+    await user.type(search, "worker");
     expect(screen.getByText("Selected: 2")).toBeInTheDocument();
     await user.clear(search);
 
@@ -847,19 +830,19 @@ describe("EnvironmentSection", () => {
     );
     await user.click(screen.getByRole("option", { name: "right" }));
     await user.click(screen.getByRole("button", { name: "Move" }));
-    expect(setEnvGroups).toHaveBeenCalledWith("env-2", "right", [
-      "evg-first",
-      "evg-second",
+    expect(setServices).toHaveBeenCalledWith("env-2", "right", [
+      "srv-api",
+      "srv-worker",
     ]);
     // The write failed as far as the client knows: both stay selected…
     expect(screen.getByText("Selected: 2")).toBeInTheDocument();
 
-    // …until the placement read shows the first group has left.
-    rerender(card(left(["evg-second"])));
+    // …until the placement read shows the first service has left.
+    rerender(card(left(["srv-worker"])));
     expect(screen.getByText("Selected: 1")).toBeInTheDocument();
-    setEnvGroups.mockClear();
+    setServices.mockClear();
     await user.click(screen.getByRole("button", { name: "Move" }));
-    expect(setEnvGroups).toHaveBeenCalledWith("env-2", "right", ["evg-second"]);
+    expect(setServices).toHaveBeenCalledWith("env-2", "right", ["srv-worker"]);
 
     // The acknowledgment-lost case: both arrived, nothing is left to move.
     rerender(card(left([])));

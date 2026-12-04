@@ -90,10 +90,9 @@ describe("useUngroupResources", () => {
       row("service", "web"),
       row("database", "db"),
       row("keyvalue", "kv"),
-      row("envgroup", "evg"),
       row("sandboxgroup", "agents"),
     ];
-    expect(await ungroup(...all)).toEqual(["web", "db", "kv", "evg", "agents"]);
+    expect(await ungroup(...all)).toEqual(["web", "db", "kv", "agents"]);
 
     expect(server.projects.shop).toMatchObject({
       serviceIds: ["loose", "api", "canary"],
@@ -101,19 +100,21 @@ describe("useUngroupResources", () => {
       keyValueIds: [],
     });
     expect(server.environments.staging.serviceIds).toEqual(["canary"]);
-    expect(server.envGroups.evg.environmentId).toBeNull();
     expect(server.sandboxGroups.agents).toBeNull();
+    // The env group stays: it leaves from its own page, as on Render (w1/177).
+    expect(server.envGroups.evg.environmentId).toBe("production");
     // The section shows it, and the page's project is read again.
     await waitFor(() =>
       expect(hook.result.current.environments[0]).toMatchObject({
         serviceIds: ["api"],
         databaseIds: [],
         keyValueIds: [],
-        envGroupIds: [],
+        envGroupIds: ["evg"],
       }),
     );
+    expect(server.log.map(({ op }) => op)).not.toContain("MoveEnvGroup");
     expect(invalidate).toHaveBeenCalledOnce();
-    // "Moved 5 services out of shop.", into no environment.
+    // "Moved 4 services out of shop.", into no environment.
     expect(toast.success).toHaveBeenCalledOnce();
     expect(toast.success.mock.calls[0][0].props).toStrictEqual({
       rows: all,
@@ -166,7 +167,6 @@ describe("useUngroupResources", () => {
 
   it.each([
     ["SetProjectServices", row("service", "web")],
-    ["MoveEnvGroup", row("envgroup", "evg")],
     ["SetSandboxGroupEnvironment", row("sandboxgroup", "agents")],
   ])(
     "counts a %s whose answer was lost, once it reads that it landed",

@@ -173,7 +173,10 @@ export function EnvironmentSection({
     sandboxGroups,
   ]);
   // Render keeps the env groups in a table of their own under the rest.
-  const resourceRows = rows.filter((row) => row.kind !== "envgroup");
+  const resourceRows = useMemo(
+    () => rows.filter((row) => row.kind !== "envgroup"),
+    [rows],
+  );
   // Render's environment menu exports the services and datastores, not the
   // env groups (w3/m681).
   const environmentExport = exportableResources(resourceRows);
@@ -185,8 +188,10 @@ export function EnvironmentSection({
     matchesResourceQuery(row, query),
   );
   // Judged against the whole membership, so a row merely hidden by the search
-  // or the switcher stays selected (useResourceSelection).
-  const selection = useResourceSelection(rows);
+  // or the switcher stays selected (useResourceSelection). Render selects only
+  // in the resource table: an env group moves from its own page (Manage, then
+  // Move group), never with the section's Move (w1/177).
+  const selection = useResourceSelection(resourceRows);
   // Families this environment has members of whose list has not answered:
   // their rows are unknown, so neither they nor the total can read as zero.
   const memberIds = environmentMemberIds(environment);
@@ -244,27 +249,7 @@ export function EnvironmentSection({
 
   const sectionRef = useFocusedSection(focused, rows.length);
 
-  const tableProps = {
-    servicePending,
-    onRunServiceAction,
-    selectedKeys: selection.selected,
-    onSelectedKeysChange: selection.setSelected,
-  };
   const isProtected = environment.protectedStatus === "protected";
-  // One selection toolbar for both tables, over the first one shown.
-  const toolbarOverResources = showResources && visibleResources.length > 0;
-  const toolbar = (
-    <BulkResourceToolbar
-      selection={selection}
-      moveTargets={moveTargets.map((target) => ({
-        environment: target,
-        label: target.name,
-      }))}
-      ungroupFrom={{ id: environment.projectId, name: projectName }}
-      moveReason={placementReason}
-      protectedEnvironment={isProtected}
-    />
-  );
 
   return (
     <section
@@ -333,8 +318,23 @@ export function EnvironmentSection({
           <div className="space-y-3">
             {visibleResources.length > 0 ? (
               <>
-                {toolbar}
-                <ResourceTable rows={visibleResources} {...tableProps} />
+                <BulkResourceToolbar
+                  selection={selection}
+                  moveTargets={moveTargets.map((target) => ({
+                    environment: target,
+                    label: target.name,
+                  }))}
+                  ungroupFrom={{ id: environment.projectId, name: projectName }}
+                  moveReason={placementReason}
+                  protectedEnvironment={isProtected}
+                />
+                <ResourceTable
+                  rows={visibleResources}
+                  servicePending={servicePending}
+                  onRunServiceAction={onRunServiceAction}
+                  selectedKeys={selection.selected}
+                  onSelectedKeysChange={selection.setSelected}
+                />
               </>
             ) : null}
             {createReasonKey === undefined ? (
@@ -358,10 +358,12 @@ export function EnvironmentSection({
         <NoEnvGroups environment={environment} reason={placeReason} />
       ) : null}
       {showGroups && visibleGroups.length > 0 ? (
-        <div className="space-y-3">
-          {toolbarOverResources ? null : toolbar}
-          <ResourceTable rows={visibleGroups} envGroupColumns {...tableProps} />
-        </div>
+        <ResourceTable
+          rows={visibleGroups}
+          envGroupColumns
+          servicePending={servicePending}
+          onRunServiceAction={onRunServiceAction}
+        />
       ) : null}
       {noMatches ? <NoMatchingResources /> : null}
 

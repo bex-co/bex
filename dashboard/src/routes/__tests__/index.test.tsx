@@ -228,9 +228,6 @@ vi.mock("@/features/environments/hooks/use-set-environment-databases", () => ({
 vi.mock("@/features/environments/hooks/use-set-environment-keyvalues", () => ({
   useSetEnvironmentKeyValues: () => ({ setKeyValues, busyId: null }),
 }));
-vi.mock("@/features/environments/hooks/use-set-environment-env-groups", () => ({
-  useSetEnvironmentEnvGroups: () => ({ setEnvGroups: vi.fn(), busyId: null }),
-}));
 vi.mock(
   "@/features/sandbox-groups/hooks/use-set-sandbox-group-environment",
   () => ({

@@ -86,10 +86,3 @@ mutation SetEnvironmentKeyValues($id: String!, $keyValueIds: [String!]!) {
     ...EnvironmentFields
   }
 }
-
-mutation SetEnvironmentEnvGroups($id: String!, $envGroupIds: [String!]!) {
-  setEnvironmentEnvGroups(id: $id, envGroupIds: $envGroupIds) {
-    ...EnvironmentFields
-  }
-}
-

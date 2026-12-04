@@ -90,7 +90,7 @@ Re-read for w1/m685 (2026-11-29) from the same entry chunk: the modal and its pi
 - **Submit** reads `Move service`, or `Move <n> services` for two or more, and is disabled with none.
 - **The move** is one mutation, `changeEnvironmentForResources(resourceIDs, environmentID)`. On success the modal closes and a toast says `Moved <resource | n services> into the <env> environment of <project>.`, with a lone resource and the project linked.
 - **An error** shows `An error occurred.` with `Error: <message>`, and the selection stays. The message is `Couldn't move service. Please try again in a bit. Sorry!` (`services` for several), or, when the server answers `cannot move service out of environment with linked env groups`, `Cannot move service with linked environment groups. Consider creating a new service instead.`
-- **Where Render moves things out.** The action bar's Move (entry chunk) offers, on a `/project/…` page, the workspace's name above the projects, which ungroups the selection: `Moved <…> out of <project>.` An env group moves from its own page: Manage, then `Move group`, to another environment or to the workspace.
+- **Where Render moves things out.** The action bar's Move (entry chunk) offers, on a `/project/…` page, the workspace's name above the projects, which ungroups the selection: `Moved <…> out of <project>.` An env group moves from its own page: Manage, then `Move group`, to another environment or to the workspace. Re-read 2026-12-04 for w1/177 (entry `index-uNvfmGEn.js`): the `EditableEnvGroup-*.js` header's `Manage` dropdown lists `Move group`, `Clone group` and `Delete group`, and the section draws its env groups table with only `hiddenColumnKeys` and `envGroups`, so no env group is ever in the action bar's selection.
 
 ## For w1/m686: a workspace's first resource
 
@@ -121,7 +121,6 @@ Read 2026-12-04 for w1/m764 from Render's public dashboard bundle, without signi
 The dashboard's project page draws this page, with these differences:
 
 - **Every project resource is in one of its environments**, as on Render ([w1/m764](../../.pm/w1/blocked/m764/README.md)), so the page has only its environments' sections. A resource that a read still returns in the project but in none of its environments is not drawn.
-- **Selection.** bex's env groups table keeps row selection, so an env group still moves with the section's Move toolbar (w4/564).
 - **Plan.** bex's environment limit is Hobby's two (ADR030); the paywall's Upgrade opens Render's plan page on Pro, `/billing/update-plan?plan=professional&next=<page>` (w3/m708), and Learn more opens bex's projects and environments docs.
 - **Old links.** `?env=<id>` redirects to the environment's URL, and `?q=` and `?kind=` are dropped. An id the project has no environment for, the retired `unassigned` included, lands on the project's page.
 
@@ -149,7 +148,7 @@ The New row and its menu, the create URLs, the chooser and the New Environment G
 
 ## What bex does (w1/m685)
 
-The Move Services modal is Render's, as read above, from both entries, and the Manage resources checklist is gone. Each of its jobs that Render has too has Render's control: the modal brings resources in, sandbox groups included; each row's Move (Render's project and environment menu since w1/m764) and the toolbar's Move take them out; and an env group moves from its own page. Every project resource is in one of its environments ([w1/m764](../../.pm/w1/blocked/m764/README.md)). The toolbar's Move had no way out of a project, so it now offers the workspace on a project's page, as Render's does. The differences:
+The Move Services modal is Render's, as read above, from both entries, and the Manage resources checklist is gone. Each of its jobs that Render has too has Render's control: the modal brings resources in, sandbox groups included; each row's Move (Render's project and environment menu since w1/m764) and the toolbar's Move take them out; and an env group moves from its own page, the only place it moves, since the env groups table has no checkboxes, as on Render (w1/177). Every project resource is in one of its environments ([w1/m764](../../.pm/w1/blocked/m764/README.md)). The toolbar's Move had no way out of a project, so it now offers the workspace on a project's page, as Render's does. The differences:
 
 - **A refusal is per resource.** What can move moves, and each refused resource stays chosen with its own reason (`<name>: <reason>`), because the refusal depends on the environment it leaves. Render's one mutation moves all or none. Only a failure that moved nothing reads `Error: <message>`.
 - **Full replacement.** The modal uses bex's `setEnvironment*` writes, which replace a whole member list. It first reads where everything is, and writes nothing when it cannot. A member another session added after the page was read is therefore kept. It writes each kind once per source environment, and after a write that failed it reads the members again before the next. A last read settles any write whose answer was lost.

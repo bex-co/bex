@@ -62,10 +62,11 @@ export interface ResourceTableProps {
    * An environment section's env groups table (w1/m682, w3/m721): Render's Env
    * Groups list columns without its Environment column — Env Group Name,
    * conditional Env Vars / Secret Files counts, and Updated. Every row is an
-   * env group.
+   * env group, and, as on Render, none is selectable (w1/177).
    */
   envGroupColumns?: boolean;
-  /** Supplying both selection props enables accessible row/select-visible-all checkboxes. */
+  /** Supplying both selection props enables accessible row/select-visible-all
+   *  checkboxes, except in the env groups table. */
   selectedKeys?: ReadonlySet<string>;
   onSelectedKeysChange?: (keys: Set<string>) => void;
 }
@@ -142,7 +143,8 @@ export function ResourceTable({
     t,
   ]);
 
-  const selectable = selectedKeys != null && onSelectedKeysChange != null;
+  const selectable =
+    !envGroupColumns && selectedKeys != null && onSelectedKeysChange != null;
   const visibleKeys = sortedRows.map(resourceSelectionKey);
   const selectedVisibleCount = selectable
     ? visibleKeys.filter((key) => selectedKeys.has(key)).length
@@ -257,8 +259,6 @@ export function ResourceTable({
                   row={row}
                   showEnvVars={showEnvVars}
                   showSecretFiles={showSecretFiles}
-                  checked={checked}
-                  onCheckedChange={onCheckedChange}
                 />
               ) : (
                 <ResourceTableRow
@@ -286,28 +286,15 @@ function EnvGroupTableRow({
   row,
   showEnvVars,
   showSecretFiles,
-  checked,
-  onCheckedChange,
 }: {
   row: ResourceRow;
   showEnvVars: boolean;
   showSecretFiles: boolean;
-  checked: boolean;
-  onCheckedChange?: (checked: boolean) => void;
 }) {
   const { t } = useTranslations();
   const group = row.envGroup;
   return (
-    <TableRow data-state={checked ? "selected" : undefined}>
-      {onCheckedChange ? (
-        <TableCell className="w-10">
-          <Checkbox
-            aria-label={t("projects.selectResource", { name: row.name })}
-            checked={checked}
-            onCheckedChange={(value) => onCheckedChange(value === true)}
-          />
-        </TableCell>
-      ) : null}
+    <TableRow>
       <TableCell className="min-w-0 font-medium">
         <ResourceLink row={row} className={NAME_LINK} />
         <p className="max-w-64 truncate font-mono text-xs font-normal text-muted-foreground">

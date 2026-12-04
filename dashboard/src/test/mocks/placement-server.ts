@@ -24,7 +24,7 @@ interface Environment extends Members {
 export type Interception =
   { error: Error } | { lost: true } | { after: number };
 
-const isWrite = (op: string) => /^(Set|Move)/.test(op);
+const isWrite = (op: string) => op.startsWith("Set");
 
 const WRITES: Record<string, { on: "environment" | "project"; field: Field }> =
   {
@@ -231,24 +231,6 @@ export function placementServer() {
     if (op === "SetSandboxGroupEnvironment") {
       sandboxGroups[id] = vars.environmentId as string | null;
       return { [root]: sandboxGroupAnswer(id) };
-    }
-    if (op === "MoveEnvGroup") {
-      const environmentId = (vars.environmentId as string) || null;
-      envGroups[id].environmentId = environmentId;
-      for (const [key, environment] of Object.entries(environments)) {
-        environment.envGroupIds = environment.envGroupIds.filter(
-          (group) => group !== id,
-        );
-        if (key === environmentId) environment.envGroupIds.push(id);
-      }
-      return {
-        [root]: {
-          __typename: "EnvGroup",
-          id,
-          environmentId,
-          updatedAt: "2026-11-02T00:00:00Z",
-        },
-      };
     }
     const { on, field } = WRITES[op];
     const current = (on === "environment" ? environments : projects)[id][field];

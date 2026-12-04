@@ -251,10 +251,9 @@ describe("ResourceTable", () => {
         .map((r) => within(r).getAllByRole("link")[0].textContent);
 
     // Default sort is Updated descending (Cache Jul 2 → API Jul 1 → Main DB null last).
-    expect(screen.getByRole("columnheader", { name: "Updated" })).toHaveAttribute(
-      "aria-sort",
-      "descending",
-    );
+    expect(
+      screen.getByRole("columnheader", { name: "Updated" }),
+    ).toHaveAttribute("aria-sort", "descending");
     expect(rowOrder()).toEqual(["Cache", "API", "Main DB"]);
 
     // Select API before sorting.
@@ -279,9 +278,7 @@ describe("ResourceTable", () => {
     expect(rowOrder()).toEqual(["Main DB", "Cache", "API"]);
 
     // Selection remains bound to service:srv-api after re-sorting.
-    expect(
-      screen.getByRole("checkbox", { name: "Select API" }),
-    ).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select API" })).toBeChecked();
     expect(screen.getByLabelText("selection")).toHaveTextContent(
       "service:srv-api",
     );
@@ -402,6 +399,49 @@ describe("ResourceTable", () => {
     const batch = screen.getByRole("row", { name: /batch/ });
     expect(within(batch).queryByText("Default")).toBeNull();
     expect(within(batch).getByText("Ready")).toBeInTheDocument();
+  });
+
+  // w1/177: Render's env groups table (`hiddenColumnKeys: ["environment"]`)
+  // takes no selection: an env group moves from its own page.
+  it("draws the env groups table without checkboxes, even when given a selection", () => {
+    const group: ResourceRow = {
+      kind: "envgroup",
+      id: "evg-shared",
+      name: "Shared config",
+      createdAt,
+      updatedAt,
+      runtime: null,
+      region: null,
+      envGroup: {
+        id: "evg-shared",
+        name: "Shared config",
+        ownerId: "tea-1",
+        environmentId: "evm-1",
+        createdAt,
+        updatedAt,
+        revision: "1",
+        availability: null,
+        serviceLinks: [],
+        envVarKeys: [],
+        secretFileNames: [],
+      },
+    };
+    render(
+      <ResourceTable
+        rows={[group]}
+        envGroupColumns
+        selectedKeys={new Set(["envgroup:evg-shared"])}
+        onSelectedKeysChange={vi.fn()}
+        {...commonProps}
+      />,
+    );
+    expect(screen.queryAllByRole("checkbox")).toEqual([]);
+    expect(
+      screen.getAllByRole("columnheader").map((head) => head.textContent),
+    ).toEqual(["Env Group Name", "Updated", "Actions"]);
+    expect(
+      screen.getByRole("row", { name: /Shared config/ }),
+    ).not.toHaveAttribute("data-state");
   });
 
   it("omits unused Env Vars and Secret Files columns in envGroupColumns mode", () => {

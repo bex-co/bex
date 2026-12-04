@@ -271,21 +271,6 @@ const jaEnvironments: Record<string, TranslationEntry> = {
     description:
       "Toast shown when updating an environment's key-value instances fails",
   },
-  "environments.assignEnvGroupsSuccess": {
-    message: "「{name}」の環境グループを更新しました。",
-    description: "Toast shown after environment-group membership is updated",
-  },
-  "environments.assignEnvGroupsPlacementUnread": {
-    message:
-      "「{name}」のグループが現在どこにあるかを確認できませんでした。もう一度移動する前に、再試行するか再読み込みしてください。",
-    description:
-      "Warning after an environment-group move failed and re-reading the groups' placement failed too; its action re-reads, it never moves again (w4/m206)",
-  },
-  "environments.assignEnvGroupsError": {
-    message: "「{name}」の環境グループを更新できませんでした。",
-    description:
-      "Toast shown when environment-group membership fails to update",
-  },
   "environments.settingsAction": {
     message: "すべての設定",
     description: "Environment overflow-menu action opening ACL settings",

@@ -326,21 +326,6 @@ const ptEnvironments: Record<string, TranslationEntry> = {
     description:
       "Toast shown when updating an environment's key-value instances fails",
   },
-  "environments.assignEnvGroupsSuccess": {
-    message: "Grupos de ambiente de “{name}” atualizados.",
-    description: "Toast shown after environment-group membership is updated",
-  },
-  "environments.assignEnvGroupsPlacementUnread": {
-    message:
-      "Não foi possível confirmar onde estão agora os grupos de “{name}”. Tente novamente ou recarregue antes de movê-los de novo.",
-    description:
-      "Warning after an environment-group move failed and re-reading the groups' placement failed too; its action re-reads, it never moves again (w4/m206)",
-  },
-  "environments.assignEnvGroupsError": {
-    message: "Falha ao atualizar os grupos de ambiente de “{name}”.",
-    description:
-      "Toast shown when environment-group membership fails to update",
-  },
   "environments.settingsAction": {
     message: "Todas as configurações",
     description: "Environment overflow-menu action opening ACL settings",

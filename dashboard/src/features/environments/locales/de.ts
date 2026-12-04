@@ -302,21 +302,6 @@ const deEnvironments: Record<string, TranslationEntry> = {
     description:
       "Toast shown when updating an environment's key-value instances fails",
   },
-  "environments.assignEnvGroupsSuccess": {
-    message: "Umgebungsgruppen für „{name}“ aktualisiert.",
-    description: "Toast shown after environment-group membership is updated",
-  },
-  "environments.assignEnvGroupsPlacementUnread": {
-    message:
-      "Es konnte nicht bestätigt werden, wo die Gruppen für „{name}“ jetzt sind. Versuche es erneut oder lade die Seite neu, bevor du sie noch einmal verschiebst.",
-    description:
-      "Warning after an environment-group move failed and re-reading the groups' placement failed too; its action re-reads, it never moves again (w4/m206)",
-  },
-  "environments.assignEnvGroupsError": {
-    message: "Umgebungsgruppen für „{name}“ konnten nicht aktualisiert werden.",
-    description:
-      "Toast shown when environment-group membership fails to update",
-  },
   "environments.settingsAction": {
     message: "Alle Einstellungen",
     description: "Environment overflow-menu action opening ACL settings",

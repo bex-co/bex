@@ -348,21 +348,6 @@ const ruEnvironments: Record<string, TranslationEntry> = {
     description:
       "Toast shown when updating an environment's key-value instances fails",
   },
-  "environments.assignEnvGroupsSuccess": {
-    message: "Группы окружения для «{name}» обновлены.",
-    description: "Toast shown after environment-group membership is updated",
-  },
-  "environments.assignEnvGroupsPlacementUnread": {
-    message:
-      "Не удалось подтвердить, где сейчас находятся группы для «{name}». Повторите попытку или перезагрузите страницу, прежде чем перемещать их снова.",
-    description:
-      "Warning after an environment-group move failed and re-reading the groups' placement failed too; its action re-reads, it never moves again (w4/m206)",
-  },
-  "environments.assignEnvGroupsError": {
-    message: "Не удалось обновить группы окружения для «{name}».",
-    description:
-      "Toast shown when environment-group membership fails to update",
-  },
   "environments.settingsAction": {
     message: "Все настройки",
     description: "Environment overflow-menu action opening ACL settings",
