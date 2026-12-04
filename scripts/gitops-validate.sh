@@ -2078,33 +2078,42 @@ if [ -f "$LOGSHIP" ]; then
     # wrapper's copies), each sandbox capped at Render's per-instance rate
     # (w1/m757). An unmarked line must be dropped before it spends the cap.
     if [ "$logs" = render_sandbox_logs ]; then
-      required_stages+=('stage.limit {' 'by_label_name             = "sandbox"' 'drop_counter_reason = "not_command_output"')
+      required_stages+=('stage.limit {' 'by_label_name       = "sandbox"' 'drop_counter_reason = "not_command_output"')
       awk '/drop_counter_reason = "not_command_output"/ {drop=NR} /stage\.limit \{/ {limit=NR} END {exit !(drop && limit && drop < limit)}' <<<"$block" \
         || { echo "FAIL: log-shipper.yaml render_sandbox_logs must drop lines the exec wrapper did not mark before its per-sandbox stage.limit (w1/m757)" >&2; fail=1; }
     fi
-    # Only app_logs refills by the line's own timestamp (w8/m525): the
-    # sandbox cap keeps upstream's wall-clock limiter.
-    [ "$logs" = sandbox_logs ] && grep -qF 'refill_by_entry_timestamp' <<<"$block" \
-      && { echo "FAIL: log-shipper.yaml sandbox_logs must keep upstream's stage.limit (no refill_by_entry_timestamp); only app_logs shares the tail's bucket" >&2; fail=1; }
+    # Only Render's per-instance cap counts by the line's own timestamp
+    # (w8/m525, w3/m758): the agent sandbox cap keeps upstream's wall-clock
+    # limiter.
+    [ "$logs" = sandbox_logs ] && grep -qF 'entry_window' <<<"$block" \
+      && { echo "FAIL: log-shipper.yaml sandbox_logs must keep upstream's stage.limit (no entry_window); only Render's per-instance cap is a window of the lines' own timestamps" >&2; fail=1; }
     for required in "${required_stages[@]}"; do
       grep -qF "$required" <<<"$block" \
         || { echo "FAIL: log-shipper.yaml $logs lost required stage: $required" >&2; fail=1; }
     done
-    # Render's per-instance cap (w3/m506): 6,000 application lines a minute
-    # per pod, dropped and counted before the severity parse. bex-api's live
-    # tail keeps the same bucket (appLineRate/appLineBurst, checked below),
-    # and both count each line at its own timestamp (w8/m525).
-    [ "$logs" = app_logs ] || continue
+    # Render's per-instance cap (w3/m506, w3/m758): 6,000 application lines
+    # in any rolling 60 seconds per pod, dropped and counted before the
+    # severity parse. bex-api's live tail keeps the same window (appLineLimit,
+    # appLineWindow and appLineReseed, checked below), and both count each
+    # line at its own timestamp (w8/m525). A Render sandbox's command output
+    # gets the same cap per sandbox (w1/m757).
+    [ "$logs" = app_logs ] || [ "$logs" = render_sandbox_logs ] || continue
+    by=pod
+    [ "$logs" = render_sandbox_logs ] && by=sandbox
     limit="$(awk '/stage\.limit \{/{on=1} on{gsub(/^[ \t]+|[ \t]+$/, ""); gsub(/[ \t]+/, " "); print} on&&/^\}$/{exit}' <<<"$block" | tr '\n' ';')"
-    if [ "$limit" != 'stage.limit {;rate = 100;burst = 6000;by_label_name = "pod";max_distinct_labels = 10000;drop = true;refill_by_entry_timestamp = true;};' ] \
-      || ! awk '/stage\.limit \{/ {limit=NR} /stage\.json \{/ && !json {json=NR} END {exit !(limit && json && limit < json)}' <<<"$block"; then
-      echo "FAIL: log-shipper.yaml app_logs must cap each pod at Render's 6,000 lines a minute (stage.limit rate 100, burst 6000, by pod, drop, refilled by the line's own timestamp) before the severity parse (w3/m506, w8/m525); got '$limit'" >&2
+    if [ "$limit" != 'stage.limit {;rate = 100;burst = 6000;by_label_name = "'"$by"'";max_distinct_labels = 10000;drop = true;entry_window = "60s";entry_window_reseed = "5m";};' ]; then
+      echo "FAIL: log-shipper.yaml $logs must cap each $by at Render's 6,000 lines in any rolling 60 seconds (stage.limit rate 100, burst 6000, by $by, drop, entry_window 60s re-seeded every 5m) (w3/m758); got '$limit'" >&2
+      fail=1
+    fi
+    [ "$logs" = app_logs ] || continue
+    if ! awk '/stage\.limit \{/ {limit=NR} /stage\.json \{/ && !json {json=NR} END {exit !(limit && json && limit < json)}' <<<"$block"; then
+      echo "FAIL: log-shipper.yaml app_logs must cap each pod before the severity parse (w3/m506)" >&2
       fail=1
     fi
   done
-  for tail_cap in 'appLineRate  = 100 ' 'appLineBurst = 6000 '; do
+  for tail_cap in 'appLineLimit  = 6000 ' 'appLineWindow = time.Minute' 'appLineReseed = 5 * time.Minute'; do
     grep -qF "$tail_cap" lego/backend/internal/logs/linecap.go \
-      || { echo "FAIL: bex-api's live tail must keep the shipper's per-instance bucket ($tail_cap in lego/backend/internal/logs/linecap.go), or a tail shows lines history never stored (w3/m506)" >&2; fail=1; }
+      || { echo "FAIL: bex-api's live tail must keep the shipper's per-instance window ($tail_cap in lego/backend/internal/logs/linecap.go), or a tail shows lines history never stored (w3/m506, w3/m758)" >&2; fail=1; }
   done
   [ "$(echo "$vals" | yq '.alloy.storagePath')" = "/var/lib/alloy" ] \
     && [ "$(echo "$vals" | yq '.controller.volumes.extra[] | select(.name == "alloy-storage") | .hostPath.path')" = "/var/lib/bex-log-shipper" ] \

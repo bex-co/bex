@@ -129,21 +129,27 @@
 # a file that lives 1 s, and log-shipper-kind-replay.py --probe crashloop
 # checks a real kubelet's crash loops end to end.
 #
-# RENDER'S PER-INSTANCE CAP (w3/m506): "Render processes a maximum of 6,000
-# application-generated log lines per minute for each running instance. Excess
-# lines are dropped" (render.com/docs/logging). app_logs keeps a token bucket
-# per pod (100 lines/s, a 6,000-line burst) and drops the rest before any
-# parsing, so one service printing in a loop loses only its own excess and
-# never fills Loki's ingestion limit (loki.yaml) for every tenant. Drops are
-# counted in loki_process_dropped_lines_total{reason="ratelimit_drop_stage"}
-# and, per pod, loki_process_dropped_lines_by_label_total (AppLogLinesRateLimited).
+# RENDER'S PER-INSTANCE CAP (w3/m506, w3/m758): "Render processes a maximum
+# of 6,000 application-generated log lines in any rolling 60-second window
+# for each running instance of a service. If an instance generates logs in
+# excess of this limit, Render drops the excess log lines"
+# (render.com/docs/logging). app_logs keeps that window per pod, by each
+# line's own CRI timestamp, and drops the rest before any parsing, so one
+# service printing in a loop loses only its own excess and never fills Loki's
+# ingestion limit (loki.yaml) for every tenant. Drops are counted in
+# loki_process_dropped_lines_total{reason="ratelimit_drop_stage"} and, per
+# pod, loki_process_dropped_lines_by_label_total (AppLogLinesRateLimited).
 # Request lines (request_logs) and Postgres/Key Value logs are platform-
-# generated and stay uncapped. bex-api's live tail applies the same bucket
-# (lego/backend/internal/logs, appLineRate), and both count each line at its
-# own CRI timestamp, in whole tokens on a fixed 10 ms grid
-# (refill_by_entry_timestamp, the carried limit-entry-timestamp.patch;
-# w8/m525): upstream refills by the clock when the file tailer hands Alloy a
-# batch, so history kept other lines than the tail. Edges:
+# generated and stay uncapped. bex-api's live tail keeps the same window
+# (lego/backend/internal/logs, appLineLimit), so it shows the lines history
+# keeps: every 5 minutes on the Unix epoch's grid a pod's window is rebuilt
+# from the last 6,000 lines it wrote in the minute before, which a tail that
+# starts late can rebuild too (entry_window and entry_window_reseed, the
+# carried limit-entry-timestamp.patch). Upstream's token bucket counts by the
+# clock when the file tailer hands Alloy a batch, so history kept other lines
+# than the tail (w8/m525), and it passes up to 12,000 lines in the first
+# minute of a flood. `rate` is upstream's required argument; the stage holds
+# it to burst / entry_window. Edges:
 # docs/ADR010-observability.md § Per-instance line cap.
 #
 # AGENT SANDBOX PODS: the sandbox_pods pipeline tails their CRI files (a
@@ -180,8 +186,8 @@
 # which bex never shows. Level comes from the line's own JSON or logfmt
 # severity, as a service line's does, else `unknown`; credential-shaped lines
 # are kept, as a service's are on Render. Each sandbox gets Render's
-# per-instance cap, 100 lines/s with a 6,000-line burst, counted at each
-# line's own timestamp, and the excess is dropped. Retention is the store's
+# per-instance cap, 6,000 lines in any rolling 60 seconds of the lines' own
+# timestamps, and the excess is dropped. Retention is the store's
 # 30 days, and bex-api floors each read at the workspace plan's window. Cost
 # against loki.yaml's 20Gi: the sandbox pool holds fewer than 30 sandboxes
 # at a time, so even all of them flooding at the cap for a day is ~250M
@@ -268,7 +274,7 @@ spec:
       values: |
         fullnameOverride: log-shipper
         # Alloy v1.11.3 plus the carried CRI first-chunk-timestamp (w4/m199),
-        # limit-entry-timestamp (w8/m525) and discovery-update-frequency
+        # limit-entry-timestamp (w3/m758) and discovery-update-frequency
         # (w32/128, see DISCOVERY SWEEP above) patches, built and published
         # from deploy/log-shipper/ (rationale in its Dockerfile). v1.11.3, not v1.11.2: v1.11.2's loki.source.file
         # dropped lines on target churn (w4/m174 t007). Verify a new digest
@@ -277,7 +283,7 @@ spec:
         image:
           registry: ghcr.io
           repository: bex-co/bex-alloy
-          digest: sha256:2849321499511aacdee610bb078d4113819ce5d29f1c9aa220fa5211eeb5bfdf
+          digest: sha256:eaaa321baf4dc0589e4b3c0d2cec080f77bd5482c4ca3d7bf1eaec8f83181647
         controller:
           type: daemonset
           # w1/m19 t003: DaemonSet exception — must tail logs on EVERY node
@@ -411,16 +417,18 @@ spec:
                 // Render's per-instance cap: see RENDER'S PER-INSTANCE CAP at
                 // the top of this file. Before the severity parse, so a
                 // flooding pod's excess costs nothing downstream. 10,000
-                // buckets (~1 MiB) is Alloy's floor; set, so it logs no
-                // adjustment warning. Each bucket refills by the line's own
-                // timestamp, as the tail's does (bex-alloy's carried patch).
+                // label values is Alloy's floor; set, so it logs no
+                // adjustment warning. The window counts each line at its own
+                // timestamp, as the tail's does (bex-alloy's carried patch),
+                // and only the 256 pods that wrote last hold their stamps.
                 stage.limit {
-                  rate                      = 100
-                  burst                     = 6000
-                  by_label_name             = "pod"
-                  max_distinct_labels       = 10000
-                  drop                      = true
-                  refill_by_entry_timestamp = true
+                  rate                = 100
+                  burst               = 6000
+                  by_label_name       = "pod"
+                  max_distinct_labels = 10000
+                  drop                = true
+                  entry_window        = "60s"
+                  entry_window_reseed = "5m"
                 }
 
                 // Both spellings seen in the wild: `level` (slog/zap/logrus, and
@@ -1374,12 +1382,13 @@ spec:
                 // Render's per-instance cap, per sandbox: see RENDER'S
                 // PER-INSTANCE CAP at the top of this file.
                 stage.limit {
-                  rate                      = 100
-                  burst                     = 6000
-                  by_label_name             = "sandbox"
-                  max_distinct_labels       = 10000
-                  drop                      = true
-                  refill_by_entry_timestamp = true
+                  rate                = 100
+                  burst               = 6000
+                  by_label_name       = "sandbox"
+                  max_distinct_labels = 10000
+                  drop                = true
+                  entry_window        = "60s"
+                  entry_window_reseed = "5m"
                 }
                 // A line's own severity, as app_logs reads it.
                 stage.json {

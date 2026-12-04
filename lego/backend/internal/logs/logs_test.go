@@ -1895,9 +1895,11 @@ func TestSubscribeResumesFromLastEventID(t *testing.T) {
 	req.Header.Set("Last-Event-ID", "2026-07-05T00:00:02Z")
 	serveSubscribe(mux, rec, req)
 
-	// The follow opens the line cap's warm-up before the bound (w8/341).
-	if len(since) != 1 || !since[0].Equal(time.Date(2026, 7, 5, 0, 0, 2, 0, time.UTC).Add(-capWarmUp)) {
-		t.Fatalf("follow opened with since=%v, want the Last-Event-ID bound less the cap's warm-up", since)
+	// The follow opens where the line cap's replay starts: a minute before
+	// the latest five-minute boundary at or before the bound (w8/341,
+	// w3/m758).
+	if len(since) != 1 || !since[0].Equal(time.Date(2026, 7, 4, 23, 59, 0, 0, time.UTC)) {
+		t.Fatalf("follow opened with since=%v, want 23:59:00, a minute before the boundary at or before the Last-Event-ID bound", since)
 	}
 	body := rec.Body.String()
 	if strings.Contains(body, "live one") {
@@ -1950,8 +1952,8 @@ func TestATailWithNoStartTimeBeginsWhenItOpens(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(since) == 0 || !since[0].Equal(opened.Add(-time.Second-capWarmUp)) {
-		t.Fatalf("follow opened with since=%v, want one second and the cap's warm-up before the tail opened", since)
+	if len(since) == 0 || !since[0].Equal(newLineCap().replayFrom(opened.Add(-time.Second))) {
+		t.Fatalf("follow opened with since=%v, want the cap's replay point for one second before the tail opened", since)
 	}
 }
 
@@ -2004,9 +2006,9 @@ func TestExplicitStartTimeWinsOverLastEventID(t *testing.T) {
 	req.Header.Set("Last-Event-ID", "2026-07-05T00:00:02Z")
 	serveSubscribe(mux, rec, req)
 
-	want := time.Date(2026, 7, 5, 0, 0, 5, 0, time.UTC).Add(-capWarmUp)
+	want := newLineCap().replayFrom(time.Date(2026, 7, 5, 0, 0, 5, 0, time.UTC))
 	if len(since) != 1 || !since[0].Equal(want) {
-		t.Fatalf("follow opened with since=%v, want the explicit startTime less the cap's warm-up, %v", since, want)
+		t.Fatalf("follow opened with since=%v, want the cap's replay point for the explicit startTime, %v", since, want)
 	}
 }
 
@@ -2034,9 +2036,9 @@ func TestReconnectAdvancesPastStartTime(t *testing.T) {
 	req.Header.Set("Last-Event-ID", "2026-07-05T00:00:08Z")
 	serveSubscribe(mux, rec, req)
 
-	want := time.Date(2026, 7, 5, 0, 0, 8, 0, time.UTC).Add(-capWarmUp)
+	want := newLineCap().replayFrom(time.Date(2026, 7, 5, 0, 0, 8, 0, time.UTC))
 	if len(since) != 1 || !since[0].Equal(want) {
-		t.Fatalf("follow opened with since=%v, want the later Last-Event-ID less the cap's warm-up, %v (the window is a floor, not a re-read)", since, want)
+		t.Fatalf("follow opened with since=%v, want the cap's replay point for the later Last-Event-ID, %v (the window is a floor, not a re-read)", since, want)
 	}
 }
 

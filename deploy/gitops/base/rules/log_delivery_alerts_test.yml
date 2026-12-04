@@ -1729,8 +1729,8 @@ tests:
               service: log-shipper
               pod: tea-x-web-7d9f-x2
             exp_annotations:
-              summary: Instance tea-x-web-7d9f-x2 prints more than 6,000 application log lines a minute
-              description: For 15 minutes the log shipper has dropped lines of instance tea-x-web-7d9f-x2 beyond Render's per-instance limit of 6,000 application lines a minute. Its history and live tail keep the first 6,000 and then 100 a second; other instances lose nothing. The service is likely logging in a loop.
+              summary: Instance tea-x-web-7d9f-x2 prints more than 6,000 application log lines in a rolling 60 seconds
+              description: For 15 minutes the log shipper has dropped lines of instance tea-x-web-7d9f-x2 beyond Render's per-instance limit of 6,000 application lines in any rolling 60-second window. Its history and live tail keep 6,000 lines and then none until those are 60 seconds old; other instances lose nothing. The service is likely logging in a loop.
               runbook_url: docs/ADR010-observability.md#per-instance-line-cap
       - eval_time: 30m
         alertname: LogDeliveryEntriesDropped

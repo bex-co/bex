@@ -4,6 +4,7 @@ Run: python3 -m unittest scripts/test_log_shipper.py -v
 Requires Docker, Helm, and yq v4; no cluster or credentials.
 """
 
+from collections import deque
 import json
 import os
 from datetime import datetime, timezone
@@ -801,8 +802,8 @@ class RenderSandboxLogsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="bex-log-shipper-") as tmp:
             config, _ = render_alloy(Path(tmp))
         pipeline = re.search(r'^loki\.process "render_sandbox_logs" \{\n.*?^\}', config, re.M | re.S).group()
-        for required in ('by_label_name             = "sandbox"', "refill_by_entry_timestamp = true", "rate                      = 100",
-                         "burst                     = 6000"):
+        for required in ('by_label_name       = "sandbox"', 'entry_window        = "60s"', 'entry_window_reseed = "5m"',
+                         "rate                = 100", "burst               = 6000"):
             self.assertIn(required, pipeline)
         self.assertLess(pipeline.index("stage.drop {"), pipeline.index("stage.limit {"),
                         "a line that is not a command's must not spend the sandbox's cap")
@@ -817,10 +818,10 @@ def metric_samples(response, name):
             for labels, value in re.findall(r'^%s\{([^}]*)\} (\S+)$' % re.escape(name), response, re.M)}
 
 
-# w8/m525: one instance's line cap, shared with the patched stage.limit's own
+# w3/m758: one instance's line cap, shared with the patched stage.limit's own
 # test in the image build and with bex-api's tail (lego/backend/internal/logs,
 # linecap_test.go): stamped lines in file order and whether each is kept.
-LINECAP_TABLE = json.loads((ROOT / "lego/backend/internal/logs/testdata/linecap-shared.json").read_text())
+LINECAP_TABLE = json.loads((ROOT / "lego/backend/internal/logs/testdata/linewindow-shared.json").read_text())
 
 
 def stamp_ns(stamp):
@@ -830,22 +831,35 @@ def stamp_ns(stamp):
     return seconds * 10**9 + int(fraction.ljust(9, "0")[:9])
 
 
-def line_cap(lines, rate, burst):
-    """The lines one bucket per pod keeps, by the rule linecap.go and the
-    carried limit-entry-timestamp.patch run: whole tokens, one per 1/rate step
-    of a line's own stamp on a grid fixed to the Unix epoch, capped at burst,
-    full at a pod's first step, and no refill at or before the last step.
-    lines are (pod, stamp, text) in file order."""
-    step, buckets, kept = 10**9 // rate, {}, []
+def duration_ns(text):
+    """Nanoseconds of a whole-second or whole-minute duration such as "60s"."""
+    return int(text[:-1]) * {"s": 1, "m": 60}[text[-1]] * 10**9
+
+
+def line_cap(lines, limit, window, reseed):
+    """The lines one window per pod keeps, by the rule linecap.go and the
+    carried limit-entry-timestamp.patch run. A line is kept while fewer than
+    limit of its pod's lines were kept in the window before it, by the lines'
+    own stamps. At every reseed boundary on a grid fixed to the Unix epoch the
+    window is replaced by the stamps of the last limit lines the pod wrote in
+    the window before the boundary, kept or not. A line stamped behind the one
+    before it is counted at that line's stamp. lines are (pod, stamp, text) in
+    file order; window and reseed are nanoseconds."""
+    windows, kept = {}, []
     for pod, stamp, text in lines:
-        at = stamp_ns(stamp) // step
-        bucket = buckets.get(pod)
-        if bucket is None:
-            bucket = buckets[pod] = [burst, at]
-        elif at > bucket[1]:
-            bucket[:] = [min(burst, bucket[0] + at - bucket[1]), at]
-        if bucket[0] >= 1:
-            bucket[0] -= 1
+        at = stamp_ns(stamp)
+        w = windows.get(pod)
+        if w is None:
+            w = windows[pod] = {"kept": deque(), "seed": deque(maxlen=limit), "last": at, "next": at - at % reseed + reseed}
+        at = w["last"] = max(at, w["last"])
+        if at >= w["next"]:
+            w["kept"], w["seed"], w["next"] = deque(w["seed"]), deque(maxlen=limit), at - at % reseed + reseed
+        if at >= w["next"] - window:
+            w["seed"].append(at)
+        while w["kept"] and w["kept"][0] <= at - window:
+            w["kept"].popleft()
+        if len(w["kept"]) < limit:
+            w["kept"].append(at)
             kept.append(text)
     return kept
 
@@ -856,30 +870,35 @@ def cri_stamp(ns):
 
 
 class AppLogLineCapTest(unittest.TestCase):
-    """w3/m506: Render keeps at most 6,000 application lines a minute for each
-    running instance and drops the rest (render.com/docs/logging). app_logs
-    keeps a token bucket per pod, 100 lines/s with a 6,000-line burst, and
-    counts each line at its own CRI timestamp (w8/m525), so it keeps the lines
+    """w3/m506, w3/m758: Render keeps at most 6,000 application lines in any
+    rolling 60-second window for each running instance and drops the rest
+    (render.com/docs/logging). app_logs keeps that window per pod and counts
+    each line at its own CRI timestamp (w8/m525), so it keeps the lines
     bex-api's live tail keeps however late Alloy reads them: its excess is
     counted under its own pod, and a neighbor on the node loses nothing."""
 
-    RATE, BURST, QUIET = 100, 6000, 60
+    LIMIT, WINDOW, RESEED, QUIET = 6000, "60s", "5m", 60
 
     def test_the_rule_keeps_the_shared_tables_lines(self):
         lines = [(row["pod"], row["ts"], f'{row["pod"]} {i}') for i, row in enumerate(LINECAP_TABLE["lines"])]
         want = [text for (_, _, text), row in zip(lines, LINECAP_TABLE["lines"]) if row["admit"]]
-        self.assertEqual(line_cap(lines, LINECAP_TABLE["rate"], LINECAP_TABLE["burst"]), want)
+        kept = line_cap(lines, LINECAP_TABLE["limit"], duration_ns(LINECAP_TABLE["window"]), duration_ns(LINECAP_TABLE["reseed"]))
+        self.assertEqual(kept, want)
 
     def flood(self):
-        """Two minutes of the w8/341 replay's flood, framed as the kubelet's
-        CRI file: 20-line bursts every 105.3 ms, off the 10 ms grid, with a
-        stderr line written after every 50th burst but stamped 3 ms before it,
-        and a line split into two chunks a step apart, stamped with its first.
-        Returns the file's lines and the (pod, stamp, text) records Alloy
-        reassembles from them."""
-        start = stamp_ns("2026-11-20T04:35:00.703700000Z")
-        framed, records = [], []
-        for k in range(1140):
+        """A flood that follows a quiet spell and crosses a re-seed boundary,
+        framed as the kubelet's CRI file: one line, then three and a half
+        minutes of the w8/341 replay's flood from 04:33:30.7 (20-line bursts
+        every 105.3 ms, about 190 lines a second), so the boundary at
+        04:35:00 falls 90 seconds into it. A stderr line is written after
+        every 50th burst but stamped 3 ms before it, and one line is split
+        into two chunks 10 ms apart, stamped with its first. Returns the
+        file's lines, the (pod, stamp, text) records Alloy reassembles from
+        them, and the flood's first stamp."""
+        start = stamp_ns("2026-11-20T04:33:30.703700000Z")
+        at = cri_stamp(start - 150 * 10**9)
+        framed, records = [f"{at} stdout F booted"], [("web-flood", at, "booted")]
+        for k in range(1995):
             base = start + k * 105_300_000
             for j in range(20):
                 at = cri_stamp(base + j * 23_700)
@@ -895,16 +914,33 @@ class AppLogLineCapTest(unittest.TestCase):
                 at = cri_stamp(base - 3_000_000)
                 framed.append(f"{at} stderr F flood stderr {k}")
                 records.append(("web-flood", at, f"flood stderr {k}"))
-        return framed, records
+        return framed, records, start
 
     def test_a_flooding_pod_keeps_the_lines_the_tail_keeps_and_its_neighbor_every_line(self):
-        framed, records = self.flood()
-        want = line_cap(records, self.RATE, self.BURST)
+        framed, records, start = self.flood()
+        window = duration_ns(self.WINDOW)
+        want = line_cap(records, self.LIMIT, window, duration_ns(self.RESEED))
         # The file is written before Alloy starts, so it hands the whole flood
-        # over in a few batches: a bucket refilled by the wall clock keeps one
-        # burst of it and little more, one refilled by the lines' own stamps
-        # keeps the burst plus two minutes of refill.
-        self.assertGreater(len(want), self.BURST + 100 * self.RATE)
+        # over in a few batches: a limiter that counts by the wall clock keeps
+        # one burst of it and little more, the window of the lines' own stamps
+        # keeps the cap in each of the flood's minutes. The first minute after
+        # the quiet spell keeps exactly the cap, where the token bucket this
+        # replaced kept twice that, and no rolling 60 seconds holds more.
+        stamps = {text: stamp_ns(stamp) for _, stamp, text in records}
+        self.assertGreater(len(want), 3 * self.LIMIT)
+        self.assertEqual(sum(start <= stamps[text] < start + window for text in want), self.LIMIT)
+        kept_at, oldest, most = [stamps[text] for text in want], 0, 0
+        for newest, at in enumerate(kept_at):
+            # A late stderr line is kept at its neighbors' time, 3 ms after
+            # its own stamp, so the stamps are in order to within that.
+            while kept_at[oldest] <= at - window:
+                oldest += 1
+            most = max(most, newest - oldest + 1)
+        self.assertEqual(most, self.LIMIT)
+        # The window is not a plain sliding one: the boundary 90 seconds into
+        # the flood re-seeds it, and a window that is never re-seeded keeps
+        # other lines from there on.
+        self.assertNotEqual(want, line_cap(records, self.LIMIT, window, 10**30))
         with tempfile.TemporaryDirectory(prefix="bex-log-cap-") as directory:
             tmp = Path(directory)
             config, image = render_alloy(tmp)
@@ -977,18 +1013,19 @@ loki.source.file "test" {
         limit = re.search(r'stage\.limit \{\n(.*?)\n\s*\}', pipeline, re.S)
         self.assertIsNotNone(limit, "app_logs lost Render's per-instance cap")
         self.assertEqual(dict(re.findall(r'(\w+)\s*=\s*(\S+)', limit.group(1))),
-                         {"rate": str(self.RATE), "burst": str(self.BURST), "by_label_name": '"pod"',
-                          "max_distinct_labels": "10000", "drop": "true", "refill_by_entry_timestamp": "true"})
+                         {"rate": str(self.LIMIT * 10**9 // duration_ns(self.WINDOW)), "burst": str(self.LIMIT),
+                          "by_label_name": '"pod"', "max_distinct_labels": "10000", "drop": "true",
+                          "entry_window": f'"{self.WINDOW}"', "entry_window_reseed": f'"{self.RESEED}"'})
         self.assertLess(pipeline.index("stage.limit {"), pipeline.index("stage.json {"))
         # Request lines and datastore logs are platform-generated: uncapped.
         for uncapped in ("request_logs", "database_logs", "keyvalue_logs", "build_logs"):
             block = re.search(r'^loki\.process "%s" \{\n.*?^\}' % uncapped, config, re.M | re.S).group()
             self.assertNotIn("stage.limit", block, uncapped)
-        # Agent sandboxes keep upstream's wall-clock limiter: the argument is
-        # opt-in for the bucket the tail shares.
+        # Agent sandboxes keep upstream's wall-clock limiter: the window is
+        # opt-in, for the cap the tail shares.
         sandbox = re.search(r'^loki\.process "sandbox_logs" \{\n.*?^\}', config, re.M | re.S).group()
         self.assertIn("stage.limit {", sandbox)
-        self.assertNotIn("refill_by_entry_timestamp", sandbox)
+        self.assertNotIn("entry_window", sandbox)
 
 
 class ZotGCMetricsTest(unittest.TestCase):

@@ -437,10 +437,11 @@ func TestTheLiveTailStartsNoEarlierThanThePlansWindow(t *testing.T) {
 			if len(stream.sinces) == 0 {
 				t.Fatal("the tail never followed the pod")
 			}
-			// An App tail opens the line cap's warm-up early (w8/341); the
+			// An App tail opens at the line cap's replay point, up to a
+			// re-seed interval and a window early (w8/341, w3/m758); the
 			// ages above show it emits none of those lines.
 			for _, since := range stream.sinces {
-				if floor := now.Add(-14 * day); since.Before(floor.Add(-capWarmUp - time.Minute)) {
+				if floor := now.Add(-14 * day); since.Before(floor.Add(-appLineReseed - appLineWindow - time.Minute)) {
 					t.Errorf("kubelet asked from %s, before the floor %s", since.UTC(), floor.UTC())
 				}
 			}

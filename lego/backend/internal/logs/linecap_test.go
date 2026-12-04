@@ -36,8 +36,9 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// w3/m506: a live tail drops what the shipper drops for history — an
-// instance's application lines beyond Render's 6,000 a minute.
+// w3/m506, w3/m758: a live tail drops what the shipper drops for history,
+// an instance's application lines beyond Render's 6,000 in any rolling
+// 60-second window.
 
 var capEpoch = time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 
@@ -68,7 +69,7 @@ func perMinute(t *testing.T, entries []LogEntry) map[int]int {
 	return counts
 }
 
-func TestLineCapKeepsOneBurstThenRendersRateAndNothingOfANeighbor(t *testing.T) {
+func TestLineCapKeepsTheCapEachMinuteAndEveryLineOfANeighbor(t *testing.T) {
 	// Three minutes at 20,000 lines a minute, beside a neighbor printing a
 	// line a second.
 	flood := floodLines("web-1", 60000, 3*time.Minute)
@@ -88,76 +89,17 @@ func TestLineCapKeepsOneBurstThenRendersRateAndNothingOfANeighbor(t *testing.T) 
 			keptQuiet = append(keptQuiet, e)
 		}
 	}
+	// Render's 6,000 in the first minute after a quiet spell, where the
+	// token bucket kept 12,000, and in every later one: the first 18 seconds
+	// of each.
 	got := perMinute(t, kept)
-	// The first minute: the 6,000-line burst plus a minute of refill; every
-	// later minute: the refill alone, Render's 6,000.
-	if got[0] < 11990 || got[0] > appLineBurst+60*appLineRate {
-		t.Errorf("first minute kept %d lines, want one burst plus a minute's refill (≈12,000)", got[0])
-	}
-	for minute := 1; minute < 3; minute++ {
-		if got[minute] < 5990 || got[minute] > 6001 {
+	for minute := range 3 {
+		if got[minute] != appLineLimit {
 			t.Errorf("minute %d kept %d lines, want Render's 6,000", minute, got[minute])
 		}
 	}
 	if len(keptQuiet) != len(quiet) {
 		t.Errorf("the neighbor kept %d of %d lines; one instance's flood must cost only its own lines", len(keptQuiet), len(quiet))
-	}
-}
-
-func TestLineCapCountsByTheLinesOwnTime(t *testing.T) {
-	c := newLineCap()
-	// 20,000 lines written in the same instant keep exactly the burst,
-	// however long the tail takes to read them.
-	burst := floodLines("web-1", 20000, 0)
-	kept := 0
-	for _, e := range burst {
-		if c.admit(e) {
-			kept++
-		}
-	}
-	if kept != appLineBurst {
-		t.Fatalf("an instant flood kept %d lines, want the %d-line burst", kept, appLineBurst)
-	}
-	// A line stamped earlier (stderr behind stdout) refills nothing; the rest
-	// of a split line, which carries no stamp, is counted at the last time.
-	for _, e := range []LogEntry{appLine("web-1", capEpoch.Add(-time.Second), "older"),
-		newLogEntry("web", "web-1", core.AppContainer, LogTypeApp, "", "unstamped rest")} {
-		if c.admit(e) {
-			t.Errorf("%q passed an empty bucket", e.Message)
-		}
-	}
-	// One second later the bucket holds a second's refill.
-	later := floodLines("web-1", 200, 0)
-	kept = 0
-	for _, e := range later {
-		e.Timestamp = capEpoch.Add(time.Second).Format(time.RFC3339Nano)
-		if c.admit(e) {
-			kept++
-		}
-	}
-	if kept != appLineRate {
-		t.Fatalf("a second later %d lines passed, want the %d-line refill", kept, appLineRate)
-	}
-}
-
-func TestLineCapLeavesPlatformGeneratedLinesUncapped(t *testing.T) {
-	c := newLineCap()
-	for _, e := range floodLines("web-1", appLineBurst, 0) {
-		c.admit(e)
-	}
-	at := capEpoch.Format(time.RFC3339Nano)
-	for name, e := range map[string]LogEntry{
-		"request line":    {Timestamp: at, Message: "GET /", Labels: map[string]string{LabelType: LogTypeRequest, LabelInstance: "web-1"}},
-		"postgres line":   newLogEntry("dpg", "web-1", "postgres", "postgres", at, "checkpoint"),
-		"key value line":  newLogEntry("red", "web-1", "valkey", "keyvalue", at, "saved"),
-		"build line":      newLogEntry("web", "web-1", "build", LogTypeBuild, at, "step 1"),
-		"bex's own line":  newLogEntry("web", "web-1", progressContainer, LogTypeApp, at, logsGoneMessage),
-		"other instance":  appLine("web-2", capEpoch, "neighbor"),
-		"capped instance": appLine("web-1", capEpoch, "over the cap"),
-	} {
-		if want := name != "capped instance"; c.admit(e) != want {
-			t.Errorf("%s: admit = %v, want %v", name, !want, want)
-		}
 	}
 }
 
@@ -214,7 +156,7 @@ func byPod(entries []LogEntry) map[string][]LogEntry {
 }
 
 // The cap applies on the tail path itself: a follow of an instance printing
-// 20,000 lines a minute passes at most the cap and its neighbor everything,
+// 20,000 lines a minute passes the cap each minute and its neighbor everything,
 // and a text filter selects among the capped lines, as a history read does.
 func TestAppTailDropsAnInstancesExcessAsHistoryDoes(t *testing.T) {
 	stream := func(lines []LogEntry) string {
@@ -235,8 +177,8 @@ func TestAppTailDropsAnInstancesExcessAsHistoryDoes(t *testing.T) {
 		got := byPod(settledTail(t, svc, q, nil))
 		if q.Search == nil {
 			for minute, n := range perMinute(t, got["web-1"]) {
-				if minute == 0 && n > appLineBurst+60*appLineRate || minute > 0 && n > 6001 {
-					t.Errorf("minute %d of the flood passed %d lines", minute, n)
+				if n != appLineLimit {
+					t.Errorf("minute %d of the flood passed %d lines, want the cap", minute, n)
 				}
 			}
 		}
@@ -244,9 +186,9 @@ func TestAppTailDropsAnInstancesExcessAsHistoryDoes(t *testing.T) {
 	}
 
 	all := tail(LogQuery{App: "web"})
-	// One burst, then two minutes of refill.
-	if n := len(all["web-1"]); n < appLineBurst+120*appLineRate-1 || n > appLineBurst+120*appLineRate {
-		t.Errorf("the flooding instance's tail passed %d of 40,000 lines, want %d", n, appLineBurst+120*appLineRate)
+	// The cap in each of the flood's two minutes.
+	if n := len(all["web-1"]); n != 2*appLineLimit {
+		t.Errorf("the flooding instance's tail passed %d of 40,000 lines, want %d", n, 2*appLineLimit)
 	}
 	if n := len(all["web-2"]); n != 120 {
 		t.Errorf("the neighbor's tail passed %d of 120 lines", n)
@@ -296,7 +238,8 @@ func (r *endReader) Read(p []byte) (int, error) {
 }
 
 // keptFrom is what the shipper keeps of one instance's whole log, from its
-// first line, stamped at or after from: the lines' messages, in order.
+// first line, stamped at or after from: the lines' messages, sorted as
+// messages sorts a tail's.
 func keptFrom(lines []LogEntry, from time.Time) []string {
 	c := newLineCap()
 	var kept []string
@@ -305,13 +248,14 @@ func keptFrom(lines []LogEntry, from time.Time) []string {
 			kept = append(kept, e.Message)
 		}
 	}
+	slices.Sort(kept)
 	return kept
 }
 
 // burstLines is instance's flood in the w8/341 replay's shape: bursts of size
 // lines from a shell loop that sleeps 0.1 s between them, so one every
 // 105.3 ms (about 190 lines a second at 20 a burst), the lines of a burst
-// 23.7 µs apart, off the 10 ms grid.
+// 23.7 µs apart.
 func burstLines(instance string, bursts, size int) []LogEntry {
 	out := make([]LogEntry, 0, bursts*size)
 	for k := range bursts {
@@ -323,17 +267,18 @@ func burstLines(instance string, bursts, size int) []LogEntry {
 	return out
 }
 
-// w8/341: a tail opened while an instance floods starts with the bucket the
-// shipper has for it, not a full one. A pod that has printed 20-line bursts
-// every 105 ms for five minutes passes the lines history keeps from the
-// moment the tail opens, the same lines and not only as many (w8/m525); it
-// used to pass a fresh 6,000-line burst on top, and then 37.7% other lines.
-// A quiet pod still passes its whole burst, and nothing written before the
+// w8/341, w8/m525, w3/m758: a tail opened while an instance floods holds the
+// window the shipper holds for it, not an empty one. A pod that has printed
+// 20-line bursts every 105 ms for 7 minutes 40 seconds, so since long before
+// the tail's replay starts, passes the lines history keeps from the moment
+// the tail opens, the same lines and not only as many; a tail that started
+// empty passed up to 6,000 lines history had dropped. A quiet pod passes the
+// cap less the lines of its last minute, and nothing written before the
 // tail's bound is shown.
 func TestATailOpenedMidFloodShowsWhatHistoryKeeps(t *testing.T) {
-	opened := capEpoch.Add(5 * time.Minute)
-	flood := burstLines("web-1", 3420, 20)           // 190 a second for 6 minutes
-	quiet := floodLines("web-2", 300, 5*time.Minute) // one a second
+	opened := capEpoch.Add(7*time.Minute + 40*time.Second)
+	flood := burstLines("web-1", 5130, 20)                          // 190 a second for 9 minutes
+	quiet := floodLines("web-2", 460, 7*time.Minute+40*time.Second) // one a second
 	for i := range 20000 {
 		quiet = append(quiet, appLine("web-2", opened, fmt.Sprintf("web-2 burst %d", i)))
 	}
@@ -350,15 +295,75 @@ func TestATailOpenedMidFloodShowsWhatHistoryKeeps(t *testing.T) {
 			}
 		}
 	}
-	// History keeps about 100 of each second's 190 lines: the first 10 or 11
-	// of each burst.
-	if want, kept := keptFrom(flood, opened), messages(got["web-1"]); !slices.Equal(kept, want) {
+	// History keeps the first 6,000 lines of each minute's flood, about 31.6
+	// seconds of it, and none of the rest.
+	want := keptFrom(flood, opened)
+	if kept := messages(got["web-1"]); !slices.Equal(kept, want) {
 		t.Errorf("the flooding instance's tail passed %d lines, %d of them missing from the %d history keeps",
 			len(kept), notIn(kept, want), len(want))
 	}
-	if n := len(got["web-2"]); n != appLineBurst {
-		t.Errorf("the quiet instance's tail passed %d of its 20,000-line burst, want the %d-line burst", n, appLineBurst)
+	if len(want) < appLineLimit {
+		t.Fatalf("history keeps %d lines of the flood after the tail opened; the test expects the cap at least once", len(want))
 	}
+	if kept, want := messages(got["web-2"]), keptFrom(quiet, opened); !slices.Equal(kept, want) || len(want) != appLineLimit-59 {
+		t.Errorf("the quiet instance's tail passed %d of its 20,000-line burst, history keeps %d, want the cap less the 59 lines of the minute before", len(kept), len(want))
+	}
+}
+
+// The kubelet serves a follow from the container's current log file. When
+// that file begins after the tail's replay point (it rotated during a
+// flood), the tail's window starts empty where the shipper's does not, and
+// the tail keeps other lines. It keeps history's lines again from the next
+// boundary: by then it has read the whole window that seeds it.
+func TestATailWithoutItsReplayMatchesHistoryFromTheNextBoundary(t *testing.T) {
+	opened := capEpoch.Add(7*time.Minute + 40*time.Second)
+	rotated := opened.Add(-10 * time.Second)
+	boundary := capEpoch.Add(10 * time.Minute)
+	flood := burstLines("web-1", 7410, 20) // 190 a second for 13 minutes
+	var current []LogEntry
+	for _, e := range flood {
+		if at, _ := time.Parse(time.RFC3339Nano, e.Timestamp); !at.Before(rotated) {
+			current = append(current, e)
+		}
+	}
+	stream, read := sinceStream(map[string][]LogEntry{"web-1": current})
+	svc := tailService(stream, sampleApp("web"), appPodIn("web", "web-1", corev1.PodRunning, containerRunning, 0))
+	got := settledTail(t, svc, LogQuery{App: "web", Since: opened}, read)
+
+	var before, after []LogEntry
+	for _, e := range got {
+		if at, _ := time.Parse(time.RFC3339Nano, e.Timestamp); at.Before(boundary) {
+			before = append(before, e)
+		} else {
+			after = append(after, e)
+		}
+	}
+	if kept, want := messages(after), keptFrom(flood, boundary); !slices.Equal(kept, want) || len(want) == 0 {
+		t.Errorf("from the boundary on the tail passed %d lines, %d of them missing from the %d history keeps",
+			len(kept), notIn(kept, want), len(want))
+	}
+	// Before it, the tail's empty window passes the cap at once, where
+	// history's was full.
+	if kept, want := messages(before), keptFrom(flood, opened); notIn(kept, want) == 0 {
+		t.Errorf("before the boundary the tail passed %d lines, all of them history's: the test expects a tail without its replay to differ", len(kept))
+	}
+	if most := mostInAWindow(stampsOf(t, got), appLineWindow); most > appLineLimit {
+		t.Errorf("the tail passed %d lines in one rolling minute, over the cap", most)
+	}
+}
+
+// stampsOf is the stamps of entries, which are in order.
+func stampsOf(t *testing.T, entries []LogEntry) []int64 {
+	t.Helper()
+	out := make([]int64, len(entries))
+	for i, e := range entries {
+		at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+		if err != nil {
+			t.Fatalf("unstamped line %+v", e)
+		}
+		out[i] = at.UnixNano()
+	}
+	return out
 }
 
 // A deployment without the durable store reads history from the pods. It keeps
@@ -402,12 +407,15 @@ func tailedLogs(lines map[string][]LogEntry) PodLogSource {
 	}
 }
 
-// w8/341: the store-less history read asks the kubelet for an instance's last
-// lines, and those lines' bucket is the one the flood before them emptied. Of
-// the last 100 lines of a pod printing 200 a second, it keeps the half the
-// store would hold; it used to keep all 100.
+// w8/341, w3/m758: the store-less history read asks the kubelet for an
+// instance's last lines by count, so it cannot start a window before a
+// boundary. It counts the cap's worth of lines before the ones it shows,
+// which fills its window as a re-seed would. Of the last 100 lines of a pod
+// printing 200 a second it shows none, where the store may hold them: never
+// more than the store, which is what it used to show. A read long enough to
+// pass a boundary shows the store's lines from the boundary on.
 func TestStorelessHistoryCountsTheFloodBeforeItsLines(t *testing.T) {
-	flood := floodLines("web-1", 60000, 5*time.Minute) // 200 a second
+	flood := floodLines("web-1", 69000, 5*time.Minute+45*time.Second) // 200 a second, across 12:05:00
 	svc := &Service{
 		Base:    &core.Base{Client: fakeClientWith(sampleApp("web"), podFor("web", "web-1")), Namespace: "default"},
 		PodLogs: tailedLogs(map[string][]LogEntry{"web-1": flood}),
@@ -416,10 +424,22 @@ func TestStorelessHistoryCountsTheFloodBeforeItsLines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryLogs: %v", err)
 	}
-	last100 := flood[len(flood)-100:]
-	first, _ := time.Parse(time.RFC3339Nano, last100[0].Timestamp)
-	if want := keptFrom(flood, first); !slices.Equal(messages(entries), want) {
-		t.Fatalf("store-less history kept %d of the last 100 lines, want the %d the store holds: %q", len(entries), len(want), messages(entries))
+	// The store holds the last 100 lines: after the boundary it keeps the
+	// 15 seconds from 12:05:30.
+	last100, _ := time.Parse(time.RFC3339Nano, flood[len(flood)-100].Timestamp)
+	if stored := keptFrom(flood, last100); len(entries) != 0 || len(stored) != 100 {
+		t.Fatalf("store-less history kept %d of the last 100 lines, want none of the %d the store holds: its window is full of the 6,000 lines before them", len(entries), len(stored))
+	}
+
+	// The last 10,000 lines begin at 12:04:55; the 6,000 counted before them
+	// reach back to 12:04:25, more than the cap before the boundary.
+	entries, err = svc.readPodLogs(context.Background(), "default", "web", "web-1", 10000)
+	if err != nil {
+		t.Fatalf("readPodLogs: %v", err)
+	}
+	first, _ := time.Parse(time.RFC3339Nano, flood[len(flood)-10000].Timestamp)
+	if want := keptFrom(flood, first); !slices.Equal(messages(entries), want) || len(want) != 3000 {
+		t.Fatalf("store-less history kept %d of the last 10,000 lines, want the %d the store holds (3,000 after the boundary)", len(entries), len(want))
 	}
 	for _, e := range entries {
 		if at, _ := time.Parse(time.RFC3339Nano, e.Timestamp); at.Before(first) {
@@ -443,112 +463,18 @@ func notIn(a, b []string) int {
 	return n
 }
 
-// lineCapTable is testdata/linecap-shared.json: stamped lines in file order
-// and whether their pod's bucket keeps each one. The log shipper's patched
-// stage.limit is tested against the same table in its image build
-// (deploy/log-shipper/Dockerfile), and scripts/test_log_shipper.py replays
-// it, so the tail and history keep the same lines (w8/m525).
-type lineCapTable struct {
-	Rate  int64 `json:"rate"`
-	Burst int64 `json:"burst"`
-	Lines []struct {
-		Pod   string    `json:"pod"`
-		TS    time.Time `json:"ts"`
-		Admit bool      `json:"admit"`
-	} `json:"lines"`
-}
-
-func TestLineCapKeepsTheShippersLines(t *testing.T) {
-	raw, err := os.ReadFile("testdata/linecap-shared.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var table lineCapTable
-	if err := json.Unmarshal(raw, &table); err != nil {
-		t.Fatal(err)
-	}
-	c := lineCapOf(table.Rate, table.Burst)
-	kept := 0
-	for i, l := range table.Lines {
-		if got := c.admit(appLine(l.Pod, l.TS, fmt.Sprintf("%s %d", l.Pod, i))); got != l.Admit {
-			t.Errorf("line %d (%s at %s): admit = %v, want %v", i, l.Pod, l.TS, got, l.Admit)
-		}
-		if l.Admit {
-			kept++
-		}
-	}
-	// The table must tell a full bucket from an empty one.
-	if kept == 0 || kept == len(table.Lines) {
-		t.Fatalf("the table keeps %d of %d lines; it must keep some and drop some", kept, len(table.Lines))
-	}
-}
-
-// The tail's bucket for an instance starts full wherever its read starts,
-// while the shipper's has been counting since the pod's first line. Once a
-// flood has drained the tail's, both make the same decision on every line:
-// whole tokens on one grid leave nothing between them, where fractional
-// tokens refilled by elapsed time stayed out of step for good.
-func TestLineCapBucketsConvergeOnceAFloodDrainsThem(t *testing.T) {
-	flood := burstLines("web-1", 1710, 20) // 190 a second for 3 minutes
-	shipper, tail := newLineCap(), newLineCap()
-	tailFrom := len(flood) / 3 // the tail's bucket starts full a minute in
-	drained, differed := -1, false
-	for i, e := range flood {
-		kept := shipper.admit(e)
-		if i < tailFrom {
-			continue
-		}
-		tailKept := tail.admit(e)
-		switch {
-		case drained >= 0 && tailKept != kept:
-			t.Fatalf("line %d (%s): the tail kept %v and the shipper %v after both drained at line %d", i, e.Message, tailKept, kept, drained)
-		case drained < 0 && !tailKept:
-			drained = i
-		case tailKept != kept:
-			differed = true
-		}
-	}
-	if drained < 0 || !differed {
-		t.Fatalf("the tail's bucket never drained (%d) or never differed from the shipper's (%v): the flood proves nothing", drained, differed)
-	}
-}
-
-// The kubelet stamps a split line once, with its first chunk's time, as the
-// shipper does (cri-first-chunk-timestamp.patch). A follow that skipped the
-// first chunk as older gets the rest unstamped: it is counted at its
-// bucket's last step and refills nothing.
-func TestLineCapCountsAnUnstampedRestAtTheLastStep(t *testing.T) {
-	c := lineCapOf(appLineRate, 2)
-	rest := newLogEntry("web", "web-1", core.AppContainer, LogTypeApp, "", "rest of a split line")
-	for i, tc := range []struct {
-		e    LogEntry
-		want bool
-	}{
-		{appLine("web-1", capEpoch, "first chunk"), true},
-		{rest, true},
-		{rest, false},
-		// One step later, one token.
-		{appLine("web-1", capEpoch.Add(10*time.Millisecond), "next line"), true},
-		{rest, false},
-	} {
-		if got := c.admit(tc.e); got != tc.want {
-			t.Errorf("line %d (%q): admit = %v, want %v", i, tc.e.Message, got, tc.want)
-		}
-	}
-}
-
 // w3/m758: Render's cap is 6,000 lines "in any rolling 60-second window".
-// The tests below hold windowCap to that window, to a stream under the cap
-// and to a reader that starts late, on the shapes the milestone modelled and
-// on random streams, beside the two rules it replaces or rejects: today's
-// bucket, which keeps twice the cap after a quiet spell, and a plain sliding
-// window, which a late reader cannot rebuild.
+// The tests below hold lineCap to that window, to a stream under the cap and
+// to a reader that starts late, on the shapes the milestone modelled and on
+// random streams, beside the rule it rejects: a plain sliding window, which a
+// late reader cannot rebuild. (The token bucket this replaced kept 11,990
+// lines in the first rolling minute of the first shape.)
 
 // A lineRule decides one instance's stamped lines, in order.
 type lineRule func(at int64) bool
 
-func windowRule() lineRule {
-	c, w := windowCapOf(appLineLimit, appLineWindow, appLineReseed), &instanceWindow{}
+func capRule() lineRule {
+	c, w := newLineCap(), &instanceWindow{}
 	return func(at int64) bool { return c.keep(w, at) }
 }
 
@@ -566,11 +492,6 @@ func plainWindowRule() lineRule {
 		kept = append(kept, at)
 		return true
 	}
-}
-
-func bucketRule() lineRule {
-	c := newLineCap()
-	return func(at int64) bool { return c.admit(appLine("web-1", time.Unix(0, at), "")) }
 }
 
 // keptOf is the stamps rule keeps of an instance's lines.
@@ -652,12 +573,12 @@ func TestTheWindowKeepsAtMostTheCapInAnyRollingMinute(t *testing.T) {
 	for _, shape := range floodShapes {
 		for _, start := range floodStarts() {
 			stamps := shape.stamps(start)
-			kept := keptOf(windowRule(), stamps)
+			kept := keptOf(capRule(), stamps)
 			if most := mostInAWindow(kept, appLineWindow); most > appLineLimit {
 				t.Errorf("%s from %s: %d lines kept in one rolling minute, over the cap", shape.name, clock(start), most)
 			}
-			// A flood's first minute keeps the cap, where the bucket kept
-			// one burst and a minute's refill.
+			// A flood's first minute keeps the cap, where the token bucket
+			// kept one burst and a minute's refill.
 			first := 0
 			for _, at := range kept {
 				if at < start+int64(appLineWindow) {
@@ -668,15 +589,6 @@ func TestTheWindowKeepsAtMostTheCapInAnyRollingMinute(t *testing.T) {
 				t.Errorf("%s from %s: the first minute kept %d lines, want the cap", shape.name, clock(start), first)
 			}
 		}
-	}
-}
-
-// Today's bucket is why this milestone exists: a quiet instance starts with a
-// full burst and refills while it floods.
-func TestTodaysBucketKeepsTwiceTheCapInAFloodsFirstMinute(t *testing.T) {
-	stamps := floodShapes[0].stamps(floodStarts()[1])
-	if most := mostInAWindow(keptOf(bucketRule(), stamps[:len(stamps)/10]), appLineWindow); most < 11990 {
-		t.Fatalf("the bucket kept at most %d lines in a rolling minute; this test expects its 12,000", most)
 	}
 }
 
@@ -710,7 +622,7 @@ func lateReaderDiffers(rule func() lineRule, stamps []int64, opened, from int64)
 }
 
 func TestAReaderThatStartsLateKeepsTheSameLines(t *testing.T) {
-	c := windowCapOf(appLineLimit, appLineWindow, appLineReseed)
+	c := newLineCap()
 	for _, shape := range floodShapes {
 		for _, start := range floodStarts() {
 			stamps := shape.stamps(start)
@@ -720,7 +632,7 @@ func TestAReaderThatStartsLateKeepsTheSameLines(t *testing.T) {
 				if opened-from > int64(appLineReseed+appLineWindow) {
 					t.Fatalf("a tail opened at %d replays from %d, more than a boundary's interval and a window", opened, from)
 				}
-				if differ, shown := lateReaderDiffers(windowRule, stamps, opened, from); differ != 0 || shown == 0 && shape.sustained {
+				if differ, shown := lateReaderDiffers(capRule, stamps, opened, from); differ != 0 || shown == 0 && shape.sustained {
 					t.Errorf("%s from %s, a tail opened %d s in: %d of the %d lines shown are kept by one reader only",
 						shape.name, clock(start), open, differ, shown)
 				}
@@ -755,7 +667,7 @@ func TestTheWindowKeepsWhatAPlainWindowKeeps(t *testing.T) {
 	for _, shape := range floodShapes {
 		for _, start := range floodStarts() {
 			stamps := shape.stamps(start)
-			kept, plain := keptOf(windowRule(), stamps), keptOf(plainWindowRule(), stamps)
+			kept, plain := keptOf(capRule(), stamps), keptOf(plainWindowRule(), stamps)
 			// A sustained flood pays for the re-seed once: its kept half-minute
 			// then ends on the grid. An on/off flood pays at each boundary:
 			// the seed is the fullest window its last minute allows. The
@@ -824,19 +736,19 @@ func randomStream(r *rand.Rand, start int64) []int64 {
 }
 
 func TestTheWindowOnRandomStreams(t *testing.T) {
-	c := windowCapOf(appLineLimit, appLineWindow, appLineReseed)
+	c := newLineCap()
 	for seed := range uint64(120) {
 		r := rand.New(rand.NewPCG(seed, 758))
 		start := capGrid + r.Int64N(int64(appLineReseed))
 		stamps := randomStream(r, start)
-		kept := keptOf(windowRule(), stamps)
+		kept := keptOf(capRule(), stamps)
 		if most := mostInAWindow(kept, appLineWindow); most > appLineLimit {
 			t.Fatalf("stream %d: %d lines kept in one rolling minute, over the cap", seed, most)
 		}
 		// Nothing under the cap is lost: a stream thinned to fit the cap is
 		// kept whole.
 		under := keptOf(plainWindowRule(), stamps)
-		if n := len(keptOf(windowRule(), under)); n != len(under) {
+		if n := len(keptOf(capRule(), under)); n != len(under) {
 			t.Fatalf("stream %d: %d of %d lines kept of a stream that never passes the cap", seed, n, len(under))
 		}
 		// A reader that starts anywhere keeps the first reader's lines from
@@ -848,7 +760,7 @@ func TestTheWindowOnRandomStreams(t *testing.T) {
 		if back := c.replayFrom(time.Unix(0, same)).UnixNano(); back < from {
 			t.Fatalf("stream %d: a reader from %d is held to the boundary %d, which replays from %d", seed, from, same, back)
 		}
-		whole, late := windowRule(), windowRule()
+		whole, late := capRule(), capRule()
 		for i, at := range stamps {
 			if keptWhole := whole(at); at >= from && late(at) != keptWhole && at >= same {
 				t.Fatalf("stream %d, line %d: a reader from %d kept %v where the first reader kept %v, after the boundary at %d", seed, i, from, !keptWhole, keptWhole, same)
@@ -876,19 +788,34 @@ func TestAStreamUnderTheCapIsKeptWhole(t *testing.T) {
 			for i := range stamps {
 				stamps[i] += start
 			}
-			if n := len(keptOf(windowRule(), stamps)); n != tc.kept {
+			if n := len(keptOf(capRule(), stamps)); n != tc.kept {
 				t.Errorf("%s, from %s: kept %d of %d lines, want %d", name, clock(start), n, len(stamps), tc.kept)
 			}
 		}
 	}
 }
 
-// The window counts what the bucket counted: an App container's own lines,
-// by instance. A neighbor of a flooding instance keeps every line, and a
-// line stamped behind the last one, or not stamped at all, is counted at the
-// last stamp.
-func TestWindowCapCountsAnInstancesOwnApplicationLines(t *testing.T) {
-	c := windowCapOf(appLineLimit, appLineWindow, appLineReseed)
+// After a silence that passes several boundaries the next boundary is the
+// one after the line that breaks it, not the one after the last boundary
+// counted: a window that caught up one boundary a line would be replaced by
+// its seed again on each of the next lines, and forget the first of them.
+func TestLineCapStartsAgainAfterASilenceAcrossBoundaries(t *testing.T) {
+	for _, boundaries := range []int64{1, 2, 3, 7} {
+		stamps := []int64{capGrid - int64(time.Second)}
+		after := capGrid + (boundaries-1)*int64(appLineReseed) + int64(appLineWindow)
+		stamps = append(stamps, slices.Repeat([]int64{after}, appLineLimit+1)...)
+		if n := len(keptOf(capRule(), stamps)); n != 1+appLineLimit {
+			t.Errorf("after a silence across %d boundaries, %d of %d lines at once were kept, want the cap", boundaries, n-1, appLineLimit+1)
+		}
+	}
+}
+
+// The cap counts an App container's own lines, by instance. Request,
+// datastore, build and bex's own lines pass, a neighbor of a flooding
+// instance keeps every line, and a line stamped behind the last one, or not
+// stamped at all, is counted at the last stamp.
+func TestLineCapCountsAnInstancesOwnApplicationLines(t *testing.T) {
+	c := newLineCap()
 	kept := 0
 	for _, e := range floodLines("web-1", 20000, 0) {
 		if c.admit(e) {
@@ -932,18 +859,18 @@ func TestWindowCapCountsAnInstancesOwnApplicationLines(t *testing.T) {
 	}
 	// A reader's first line can be the unstamped rest of a line that began
 	// before its read: there is no stamp to count it at.
-	if fresh := windowCapOf(1, appLineWindow, appLineReseed); !fresh.admit(rest) || !fresh.admit(rest) {
+	if fresh := lineCapOf(1, appLineWindow, appLineReseed); !fresh.admit(rest) || !fresh.admit(rest) {
 		t.Error("an unstamped line before any stamped one was dropped")
 	}
 }
 
-// windowCapTable is testdata/linewindow-shared.json: stamped lines in file
+// lineCapTable is testdata/linewindow-shared.json: stamped lines in file
 // order and whether their pod's window keeps each one, on a small cap, window
 // and re-seed interval of its own. The log shipper's patched stage.limit is
 // tested against the same table in its image build
-// (deploy/log-shipper/Dockerfile), so history and the tail keep the same
-// lines.
-type windowCapTable struct {
+// (deploy/log-shipper/Dockerfile), and scripts/test_log_shipper.py replays
+// it, so history and the tail keep the same lines.
+type lineCapTable struct {
 	Limit  int      `json:"limit"`
 	Window duration `json:"window"`
 	Reseed duration `json:"reseed"`
@@ -962,22 +889,22 @@ func (d *duration) UnmarshalText(text []byte) error {
 	return err
 }
 
-func readWindowCapTable(t *testing.T) windowCapTable {
+func readLineCapTable(t *testing.T) lineCapTable {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/linewindow-shared.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var table windowCapTable
+	var table lineCapTable
 	if err := json.Unmarshal(raw, &table); err != nil {
 		t.Fatal(err)
 	}
 	return table
 }
 
-func TestWindowCapKeepsTheShippersLines(t *testing.T) {
-	table := readWindowCapTable(t)
-	c := windowCapOf(table.Limit, time.Duration(table.Window), time.Duration(table.Reseed))
+func TestLineCapKeepsTheShippersLines(t *testing.T) {
+	table := readLineCapTable(t)
+	c := lineCapOf(table.Limit, time.Duration(table.Window), time.Duration(table.Reseed))
 	kept := map[string]int{}
 	for i, l := range table.Lines {
 		if got := c.admit(appLine(l.Pod, l.TS, fmt.Sprintf("%s %d", l.Pod, i))); got != l.Admit {
@@ -996,8 +923,8 @@ func TestWindowCapKeepsTheShippersLines(t *testing.T) {
 // The table tells the rule from a window that is never re-seeded, which
 // keeps other lines of it.
 func TestTheSharedTableTellsTheRuleFromAPlainWindow(t *testing.T) {
-	table := readWindowCapTable(t)
-	c := windowCapOf(table.Limit, time.Duration(table.Window), 1<<62)
+	table := readLineCapTable(t)
+	c := lineCapOf(table.Limit, time.Duration(table.Window), 1<<62)
 	differ := 0
 	for i, l := range table.Lines {
 		if c.admit(appLine(l.Pod, l.TS, fmt.Sprintf("%s %d", l.Pod, i))) != l.Admit {

@@ -2290,16 +2290,24 @@ func (s *Service) followPods(ctx context.Context, q LogQuery, selectors []string
 	ch := make(chan LogEntry, 64)
 	ended := make(chan followEnd, 8)
 	follows := make(map[string]*podFollow, len(pods))
-	// An App container's follow opens capWarmUp before the tail's bound. Its
-	// earlier lines pass the line cap below and then fail q.keep's bound, so
-	// a tail opened mid-flood starts with the shipper's bucket, not a full one
-	// (w8/341). The kubelet serves a follow from the container's current log
-	// file, which bounds the replay. A follow from offset 0 replays the whole
-	// file anyway.
+	// Render's per-instance line cap, as the shipper keeps it for history
+	// (linecap.go). It is applied before the filters: the cap drops lines
+	// whatever the viewer asked for, so a filtered tail shows what a filtered
+	// history read does.
+	capped := newLineCap()
+	// An App container's follow opens where the cap's replay starts, up to
+	// appLineReseed and appLineWindow before the tail's bound. Its earlier
+	// lines pass the cap and then fail q.keep's bound, so a tail opened
+	// mid-flood holds the shipper's window, not an empty one (w8/341,
+	// w3/m758). The kubelet serves a follow from the container's current log
+	// file, which bounds the replay: a tail that gets less keeps the
+	// shipper's lines again from the next boundary before which it has read
+	// a whole window or appLineLimit lines. A follow from offset 0 replays
+	// the whole file anyway.
 	openFrom := q.readFrom()
 	warming := target.logType == LogTypeApp && !openFrom.IsZero()
 	if warming {
-		openFrom = openFrom.Add(-capWarmUp)
+		openFrom = capped.replayFrom(openFrom)
 	}
 
 	attach := func(pods []corev1.Pod) {
@@ -2349,12 +2357,6 @@ func (s *Service) followPods(ctx context.Context, q LogQuery, selectors []string
 		defer ticker.Stop()
 		beat = ticker.C
 	}
-	// Render's per-instance line cap, as the shipper keeps it for history
-	// (linecap.go). Before the filters: the cap drops lines whatever the
-	// viewer asked for, so a filtered tail shows what a filtered history read
-	// does.
-	capped := newLineCap()
-
 	for {
 		select {
 		case <-ctx.Done():
@@ -3087,12 +3089,15 @@ func (s *Service) appPodNames(ctx context.Context, namespace string, q LogQuery)
 
 // readPodLogs is the store-less history read of one App pod. It keeps the
 // shipper's per-instance line cap (linecap.go), so a deployment without Loki
-// shows what one with it stores. A read of the last tail lines asks for
-// capWarmUpLines more (w8/341). When the kubelet sends them all, more log lies
-// before them, so they only count: a flood that began before the last tail
-// lines has emptied the bucket, as it emptied the shipper's. A shorter answer
-// is the container's whole log, whose bucket starts at its first line, as the
-// shipper's did, so every line it holds counts and shows.
+// never shows more of a flood than one with it stores. A read of the last
+// tail lines asks for capWarmUpLines more (w8/341). When the kubelet sends
+// them all, more log lies before them, so they only count: they fill the
+// window as a re-seed would, with the last lines written before the ones
+// shown. That is the fullest the shipper's window can be, so during a flood
+// this read can show fewer lines than the store holds, until its lines pass a
+// boundary. A shorter answer is the container's whole log, whose window
+// starts at its first line, as the shipper's did, so every line it holds
+// counts and shows.
 func (s *Service) readPodLogs(ctx context.Context, namespace, service, pod string, tail int64) ([]LogEntry, error) {
 	read := tail
 	if tail > 0 {
@@ -3200,8 +3205,9 @@ func (s *Service) collectPreDeployLogs(ctx context.Context, appNS, resource stri
 }
 
 // streamContainerLogs follows one container's log from since onto ch. warming
-// says the follow opens capWarmUp before the tail's own bound (followPods), so
-// its first line can be older than anything the tail shows.
+// says the follow opens at the line cap's replay point, before the tail's own
+// bound (followPods), so its first line can be older than anything the tail
+// shows.
 func (s *Service) streamContainerLogs(ctx context.Context, namespace, service, pod, container, logType string, since time.Time, warming bool, ch chan<- LogEntry, opened *atomic.Bool) {
 	rc, err := s.PodLogsFollow(ctx, namespace, pod, container, since)
 	if err != nil {

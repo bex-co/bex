@@ -64,14 +64,17 @@ spec:
           # 2026-11-19: peak 3.3 MB and 38,172 lines in one minute (0.06 MB/s),
           # 267 active streams, 21 running instances, app lines 151 B on
           # average, and no 429 or discarded sample. The shipper caps each
-          # instance at 100 lines/s with a 6,000-line burst (log-shipper.yaml,
+          # instance at 6,000 lines in any rolling 60 seconds (log-shipper.yaml,
           # RENDER'S PER-INSTANCE CAP), so the worst case is every instance
-          # flooding at once: 21 × 100 × 1 KiB lines = 2.1 MB/s, one
-          # instance's burst 6 MB. 8 MB/s holds that 4× over; 16 MB absorbs
-          # two instances' bursts together. Per stream (one instance's
-          # pod/container/level), 3 MB/s is 30× a capped instance's 1 KiB-line
-          # rate and the 15 MB burst holds its whole burst at up to ~2.5 KiB a
-          # line. A push over these is refused 429 and retried by the shipper;
+          # flooding at once: 21 × 6,000 × 1 KiB lines a minute = 2.1 MB/s on
+          # average, one instance's minute 6 MB at once. 8 MB/s holds the
+          # average 4× over; 16 MB absorbs two instances' 6,000 lines arriving
+          # together. More can: instances that flood through a re-seed
+          # boundary keep the same part of each minute. Per stream (one
+          # instance's pod/container/level), 3 MB/s is 30× a capped instance's
+          # average 1 KiB-line rate and the 15 MB burst holds its whole minute
+          # at up to ~2.5 KiB a line. A push over these is refused 429 and
+          # retried by the shipper, so it arrives late, not never;
           # LogDeliveryLokiRejected and LogDeliveryRetriesPersistent fire on it.
           limits_config:
             retention_period: 720h

@@ -1,6 +1,6 @@
 # w3 · m758 — An instance keeps at most 6,000 application log lines in any rolling 60-second window, as Render's Logging page states, and a live tail still shows the lines history keeps
 
-**Worker:** worker3 **Goal:** a flood that follows a quiet spell keeps 6,000 lines in its first minute, where bex's token bucket keeps up to 12,000, on every surface that reads application logs; and the log shipper and bex-api's live tail still keep the same lines as each other, for a tail opened at any point of a flood. **Status:** todo (t001, t002 done)
+**Worker:** worker3 **Goal:** a flood that follows a quiet spell keeps 6,000 lines in its first minute, where bex's token bucket keeps up to 12,000, on every surface that reads application logs; and the log shipper and bex-api's live tail still keep the same lines as each other, for a tail opened at any point of a flood. **Status:** todo (t001 to t004, t007 and t008 done; t005, t006 and t009 open)
 
 ## Tasks (in order)
 
@@ -8,12 +8,12 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | bex-api: the rolling-window rule in Go, a property test that holds it to the cap and to a late reader, and its shared table — **DONE** | 1h30m | — |
 | [t002](done/t002.md) | Alloy patch: `stage.limit` runs the same rule on each entry's own timestamp, tested against the shared table in the image build — **DONE** | 1h15m | t001 |
-| [t003](t003.md) | One commit switches both: the pinned image and `app_logs`, the tail's `lineCap` and its warm-up, the shipper harness and the pins | 1h15m | t001, t002 |
-| [t004](t004.md) | ADR010, ADR018 § Logs and the docs-pages `logging` row describe the window and the edges that remain | 30m | t003 |
+| [t003](done/t003.md) | One commit switches both: the pinned image and `app_logs`, the tail's `lineCap` and its warm-up, the shipper harness and the pins — **DONE** | 1h15m | t001, t002 |
+| [t004](done/t004.md) | ADR010, ADR018 § Logs and the docs-pages `logging` row describe the window and the edges that remain — **DONE** | 30m | t003 |
 | [t005](t005.md) | Live check on production: a flood after a quiet spell, and a tail opened late in it | 45m | t004 |
 | [t006](t006.md) | Render parity | 20m | t005 |
-| [t007](t007.md) | Simplify | 20m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006, t007 |
+| [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006, t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
 Total: **9 tasks, about 6h35m**.
@@ -99,3 +99,17 @@ Not modelled, for t001:
 - **Why now:** Render's Logging page now states its window (w3/m746's re-read, 2026-12-03), which removes ADR010's reason for the bucket ("Render does not document its window"). ADR018's application-logs row and the docs-pages `logging` row now record a difference with no sign-off, which the parity rule does not let stand.
 - **Render parity included:** the cap decides what every application-log surface returns (REST `GET /v1/logs` and `/v1/logs/subscribe`, GraphQL `logs`, MCP `list_logs`, the CLI's `bex logs`, the dashboard's explorer and live viewer, the project views). t006 walks them.
 - **Test floods on production:** each flood counts against the drop counters and `AppLogLinesRateLimited`. t005 records its pod and window in this README, as [w8/342](../../w8/done/342.md) did for w8/341's replay.
+
+## Shipped (2026-12-03, `/loopx w3`)
+
+- **`75e369bbd0` and `a433961082` (t001, t002):** the rule beside the bucket in `linecap.go` with its property test and shared table, and the same rule in the carried Alloy patch. They switched nothing. Run 47252310194 published `bex-alloy@sha256:eaaa321baf4dc0589e4b3c0d2cec080f77bd5482c4ca3d7bf1eaec8f83181647` from them.
+- **The switch (t003, t004, t007, t008), one commit:** the pinned image and `entry_window` on `app_logs`, `lineCap` and the tail's replay, the harness, the validators and the documents. Its sha is in the workstream line's gate.
+- **The rule is t001's:** the window alone, re-seeded every 5 epoch minutes. [t001](done/t001.md) has what the property test measured. DoD 4's 90% holds on four of the five shapes at every start; the fourth keeps 87.7% to 92.6% depending on where the flood begins on the grid, and t001 records why the interval stays at 5 minutes.
+- **Choices the user has not made**, all recommendations, each in ADR010 § Per-instance line cap:
+  - Which lines of a flood are kept: the first 6,000, then none until those are a minute old, where the bucket kept about every second line throughout.
+  - The 5-minute interval.
+  - A Render sandbox's command output (`render_sandbox_logs`, w1/m757) takes the same window per sandbox. It set the bucket's argument, which the new image refuses.
+  - A deployment without Loki shows fewer lines of a flood than a store would hold, never more.
+- **DoD 5 as it stands:** request, Postgres, Key Value, build and platform lines are uncapped; `sandbox_logs` keeps upstream's limiter; the drop counters and `AppLogLinesRateLimited` keep their names and expressions. The alert's annotations and the Grafana panel's description now say "rolling 60 seconds".
+- **Open:** t005 (the production flood), [t006](t006.md)'s step 1 (one flood window read through each history surface, which is t005's flood), and t009.
+
