@@ -194,6 +194,88 @@ func TestImageInUseNamesSandboxesThenSnapshots(t *testing.T) {
 	}
 }
 
+// w22/025: the delete gate reads the sandbox's live substrate state, not its
+// record, and a snapshot's status at the delete. A suspended sandbox still
+// holds its image, terminated and errored ones release it, and a snapshot
+// still being captured holds it too: it is unexpired and has not failed.
+func TestImageDeleteAgreesWithSandboxLifecycle(t *testing.T) {
+	buildPath := func(f *snapshotFixture, buildID string) string {
+		return "/v1/sandbox-groups/" + f.group.ID + "/builds/" + buildID
+	}
+	tryDelete := func(t *testing.T, f *snapshotFixture, buildID string) (int, string) {
+		t.Helper()
+		return f.do(t, http.MethodDelete, buildPath(f, buildID), "")
+	}
+	tryGet := func(t *testing.T, f *snapshotFixture, buildID string) (int, string) {
+		t.Helper()
+		return f.do(t, http.MethodGet, buildPath(f, buildID), "")
+	}
+	refusalMessage := func(t *testing.T, body string) string {
+		t.Helper()
+		var refusal struct {
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal([]byte(body), &refusal); err != nil {
+			t.Fatalf("refusal is not JSON: %v: %s", err, body)
+		}
+		return refusal.Message
+	}
+
+	t.Run("suspended holds", func(t *testing.T) {
+		f := newSnapshotFixture(t)
+		b := f.seedBuild(t, "lifecycle", store.SandboxBuildSucceeded)
+		sb := f.sandbox(t, fmt.Sprintf(`"buildId":%q`, b.ID))
+		f.suspend(t, sb)
+		code, body := tryDelete(t, f, b.ID)
+		if code != http.StatusConflict || errCode(body) != CodeImageInUse || !strings.Contains(body, sb.ID) {
+			t.Fatalf("delete with %s suspended = %d %s, want 409 %s naming it", sb.ID, code, body, CodeImageInUse)
+		}
+		if code, body := tryGet(t, f, b.ID); code != http.StatusOK {
+			t.Errorf("get after the refused delete = %d %s, want 200", code, body)
+		}
+	})
+	t.Run("errored releases", func(t *testing.T) {
+		f := newSnapshotFixture(t)
+		b := f.seedBuild(t, "lifecycle", store.SandboxBuildSucceeded)
+		sb := f.sandbox(t, fmt.Sprintf(`"buildId":%q`, b.ID))
+		f.os.set(f.os.idOf(sb.ID), func(b *fakeBox) { b.state = "Error" })
+		code, body := tryDelete(t, f, b.ID)
+		if code != http.StatusNoContent || body != "" {
+			t.Fatalf("delete with %s errored = %d %q, want 204 and no body", sb.ID, code, body)
+		}
+		if code, body := tryGet(t, f, b.ID); code != http.StatusNotFound || errCode(body) != CodeBuildNotFound {
+			t.Errorf("get after delete = %d %s, want 404 %s", code, body, CodeBuildNotFound)
+		}
+	})
+	t.Run("terminated releases", func(t *testing.T) {
+		f := newSnapshotFixture(t)
+		b := f.seedBuild(t, "lifecycle", store.SandboxBuildSucceeded)
+		sb := f.sandbox(t, fmt.Sprintf(`"buildId":%q`, b.ID))
+		f.terminate(t, sb.ID)
+		code, body := tryDelete(t, f, b.ID)
+		if code != http.StatusNoContent || body != "" {
+			t.Fatalf("delete with %s terminated = %d %q, want 204 and no body", sb.ID, code, body)
+		}
+		if code, body := tryGet(t, f, b.ID); code != http.StatusNotFound || errCode(body) != CodeBuildNotFound {
+			t.Errorf("get after delete = %d %s, want 404 %s", code, body, CodeBuildNotFound)
+		}
+	})
+	t.Run("capturing holds", func(t *testing.T) {
+		f := newSnapshotFixture(t)
+		b := f.seedBuild(t, "lifecycle", store.SandboxBuildSucceeded)
+		sb := f.sandbox(t, fmt.Sprintf(`"buildId":%q`, b.ID))
+		snap := f.mustCapture(t, sb.ID, `{"kind":"filesystem"}`)
+		code, body := tryDelete(t, f, b.ID)
+		if code != http.StatusConflict || errCode(body) != CodeImageInUse || !strings.Contains(body, snap.ID) ||
+			!strings.HasPrefix(refusalMessage(t, body), "snapshots that have not expired") {
+			t.Fatalf("delete while %s is capturing = %d %s, want 409 %s naming it", snap.ID, code, body, CodeImageInUse)
+		}
+		if code, body := tryGet(t, f, b.ID); code != http.StatusOK {
+			t.Errorf("get after the refused delete = %d %s, want 200", code, body)
+		}
+	})
+}
+
 // A build reads Render's failureCode: null while it runs or once it has
 // succeeded, and the kind of failure once it failed. The classifier names
 // source-registry refusals by kind and anything bex's own side did as
