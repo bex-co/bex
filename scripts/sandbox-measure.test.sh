@@ -27,6 +27,25 @@ case " $* " in
       echo 'container_cpu_usage_seconds_total{container="",id="/kubepods.slice/new",name="",namespace="ws-sandbox",pod="new-0"} 0.947664 1'
     fi
     ;;
+  *" port-forward pod/gone "*) echo 'error: pods "gone" not found' >&2; exit 1 ;;
+  *" port-forward "*)
+    # A bex-api pod's :8091: listens first, then says so, as kubectl does.
+    echo "$$" >"$STATE/forward.pid"
+    exec python3 -I -c '
+import http.server, os
+body = open(os.environ["METRICS"], "rb").read()
+class Metrics(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == "/metrics" else 404)
+        self.end_headers()
+        self.wfile.write(body if self.path == "/metrics" else b"")
+    def log_message(self, *args):
+        pass
+server = http.server.HTTPServer(("127.0.0.1", 0), Metrics)
+print(f"Forwarding from 127.0.0.1:{server.server_address[1]} -> 8091", flush=True)
+server.serve_forever()
+'
+    ;;
   *) echo "stub kubectl: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -110,6 +129,31 @@ expect "dd's work is the byte count GNU dd prints on SIGUSR1" \
   "$(run 1 "echo \$(load_work syscall <'$tmp/dd-gnu.out') \$(load_own_cpu syscall <'$tmp/dd-gnu.out')" | tr '\n' ' ')" "12082652 4.501 status=0 reads=0 "
 expect "a dd that printed no count reports no work, so the leg fails by name instead of pricing zero bytes" \
   "$(run 1 "echo \"[\$(load_work syscall <'$tmp/dd-silent.out')]\"" | tr '\n' ' ')" "[] status=0 reads=0 "
+
+# The rate leg's creates meet one bucket whichever bex-api replica serves them
+# (w8/m579, w22/021), which the leg shows only when every replica served some:
+# it reads each pod's own count of POST /v1/sandboxes before and after.
+cat >"$tmp/metrics.txt" <<'METRICS'
+# TYPE bex_api_http_requests_total counter
+bex_api_http_requests_total{method="POST",route="POST /v1/sandboxes",status="201",surface="rest"} 13
+bex_api_http_requests_total{method="POST",route="POST /v1/sandboxes",status="429",surface="rest"} 50
+bex_api_http_requests_total{method="POST",route="POST /v1/sandboxes",status="404",surface="rest"} 2
+bex_api_http_requests_total{method="POST",route="POST /v1/sandboxes/{id}/resume",status="429",surface="rest"} 1
+bex_api_http_requests_total{method="POST",route="POST /v1/sandbox-groups",status="201",surface="rest"} 4
+bex_api_http_requests_total{method="POST",route="POST /v1/sandboxes",status="201",surface="internal"} 9
+bex_api_http_request_duration_seconds_count{method="POST",route="POST /v1/sandboxes",status="201",surface="rest"} 13
+METRICS
+expect "route_requests sums every status of the one route on the REST surface" \
+  "$(run 1 "route_requests 'POST /v1/sandboxes' <'$tmp/metrics.txt'" | tr '\n' ' ')" "65 status=0 reads=0 "
+expect "a pod that serves no such route has served 0" \
+  "$(run 1 "route_requests 'POST /v1/sandboxes/{id}/exec' <'$tmp/metrics.txt'" | tr '\n' ' ')" "0 status=0 reads=0 "
+expect "a pod that could not be read is unknown, not 0" \
+  "$(run 1 "echo \"[\$(route_requests 'POST /v1/sandboxes' </dev/null)]\"" | tr '\n' ' ')" "[] status=0 reads=0 "
+expect "api_pod_requests reads the pod's counter through a forward it ends before returning" \
+  "$(run 1 "export METRICS='$tmp/metrics.txt'; n=\$(api_pod_requests api-0 'POST /v1/sandboxes'); pid=\$(cat \"\$STATE/forward.pid\"); sleep 0.2
+    echo \"n=\$n forward=\$(kill -0 \"\$pid\" 2>/dev/null && echo running || echo ended)\"" | tr '\n' ' ')" "n=65 forward=ended status=0 reads=0 "
+expect "a pod whose forward fails is unknown at once, not after the forward's 20 s" \
+  "$(run 1 "s=\$SECONDS; n=\$(api_pod_requests gone 'POST /v1/sandboxes'); echo \"n=[\$n] waited=\$(((SECONDS - s) > 3 ? 1 : 0))\"" | tr '\n' ' ')" "n=[] waited=0 status=0 reads=0 "
 
 # The rate leg's execs (w22/m623 t005). Waves of 20 that each waited for their
 # slowest exec sent 600 in 88 s, every one answered (run 45408380111). Call 1

@@ -298,21 +298,30 @@ load_own_cpu() {
   esac
 }
 
+# forward_port <log> <pid>: the local port the `kubectl port-forward` running
+# as <pid> printed to <log>, waited for up to 20 s. Prints nothing when it never
+# said, or exited first (the pod or service is gone).
+forward_port() {
+  local port
+  for _ in $(seq 1 40); do
+    port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$1" 2>/dev/null | head -1 || true)" # a poll: a failed read is tried again
+    [ -n "$port" ] && { echo "$port"; return 0; }
+    kill -0 "$2" 2>/dev/null || return 0
+    sleep 0.5
+  done
+}
+
 # prom_forward: start a port-forward to Prometheus and set $prom_url ("" when
 # it did not start). The apiserver service proxy times out for the monitoring
 # namespace (Cilium remote-node denial; scripts/alerting-heartbeat.sh), so use
 # a port-forward as that script does.
 prom_url=""
 prom_forward() {
-  local log="$fixture_dir/prom-pf.log" i port
+  local log="$fixture_dir/prom-pf.log" port
   kubectl -n monitoring port-forward svc/prometheus-server :80 --request-timeout=20s >"$log" 2>&1 &
   measure_pf_pids+=("$!")
-  for i in $(seq 1 40); do
-    port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" 2>/dev/null | head -1 || true)" # a poll: a failed read is tried again
-    [ -n "$port" ] && { prom_url="http://127.0.0.1:$port"; return 0; }
-    sleep 0.5
-  done
-  prom_url=""
+  port="$(forward_port "$log" "$!")"
+  prom_url="${port:+http://127.0.0.1:$port}"
 }
 
 # prom_query <expr>: the instant-query result array as compact JSON ("[]" on any failure).
@@ -320,6 +329,34 @@ prom_query() {
   [ -n "$prom_url" ] || { echo '[]'; return; }
   curl -sS --fail --max-time 20 --get --data-urlencode "query=$1" "$prom_url/api/v1/query" 2>/dev/null \
     | jq -c '.data.result // []' 2>/dev/null || echo '[]'
+}
+
+# route_requests <route>: the requests a bex-api pod has answered on the REST
+# route <route> (its registered pattern, such as "POST /v1/sandboxes"), every
+# status summed, from the pod's Prometheus text on stdin. Prints nothing when
+# stdin is empty, so a pod that could not be read is unknown rather than 0.
+route_requests() {
+  awk -v series="route=\"$1\"" '
+    index($0, "bex_api_http_requests_total{") == 1 && index($0, series) && index($0, "surface=\"rest\"") { n += $NF }
+    END { if (NR) printf "%d\n", n }'
+}
+
+# api_pod_requests <pod> <route>: route_requests read from bex-api pod <pod>'s
+# own counters on its internal listener (:8091/metrics). The apiserver's pod
+# proxy times out there, as it does for Prometheus, so it reads through a
+# port-forward, which it ends before returning: a forward left running would
+# hold in_flight's last `wait` forever. Prints nothing when the pod could not
+# be read.
+api_pod_requests() {
+  local log="$fixture_dir/pf-$1-$RANDOM.log" pid port
+  kubectl -n "${BEX_API_NAMESPACE:-bex-system}" port-forward "pod/$1" :8091 --request-timeout=20s >"$log" 2>&1 &
+  pid=$!
+  port="$(forward_port "$log" "$pid")"
+  if [ -n "$port" ]; then
+    curl --silent --max-time 20 "http://127.0.0.1:$port/metrics" 2>/dev/null | route_requests "$2" || true
+  fi
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
 }
 
 # db_query [psql args]: a read-only query as the bex-db superuser, SQL on stdin
@@ -337,19 +374,16 @@ db_query() {
 # in $fixture_dir/zot.curl holding the read-only meter user (never printed).
 zot_url=""
 zot_forward() {
-  local log="$fixture_dir/zot-pf.log" i port user pass
+  local log="$fixture_dir/zot-pf.log" port user pass
   user="$(kubectl -n bex-registry get secret bex-sandbox-registry -o jsonpath='{.data.reader-username}' | base64 -d)"
   pass="$(kubectl -n bex-registry get secret bex-sandbox-registry -o jsonpath='{.data.reader-password}' | base64 -d)"
   [ -n "$user" ] && [ -n "$pass" ] || fail "the Secret bex-registry/bex-sandbox-registry has no reader credentials"
   printf 'user = "%s:%s"\n' "$user" "$pass" >"$fixture_dir/zot.curl"
   kubectl -n bex-registry port-forward svc/zot :5000 --request-timeout=20s >"$log" 2>&1 &
   measure_pf_pids+=("$!")
-  for i in $(seq 1 40); do
-    port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" 2>/dev/null | head -1 || true)" # a poll: a failed read is tried again
-    [ -n "$port" ] && { zot_url="http://127.0.0.1:$port"; return 0; }
-    sleep 0.5
-  done
-  fail "port-forward to the registry did not start"
+  port="$(forward_port "$log" "$!")"
+  [ -n "$port" ] || fail "port-forward to the registry did not start"
+  zot_url="http://127.0.0.1:$port"
 }
 
 # zot_get <path> <output>: GET /v2/... with the reader; prints the HTTP status.

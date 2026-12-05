@@ -15,11 +15,14 @@
 #      keys of one user: the first 100 are not rate limited, and creates past
 #      the user's bucket are refused with the rate limiter's 429
 #      (`id: rate_limited`, with Retry-After), on both keys. The class is a
-#      token bucket of 100 that refills at 100 a minute, and each bex-api
-#      replica keeps its own (ADR006: the limiters are in-process), so the leg
-#      does not expect exactly 100: it sends 100 more creates than every
-#      replica's bucket holds together, and bounds what is admitted by the
-#      buckets plus their refill over the seconds the burst took.
+#      token bucket of 100 that refills at 100 a minute, so the leg does not
+#      expect exactly 100: it sends 100 more creates than the bucket holds,
+#      and bounds what is admitted by the bucket plus its refill over the
+#      seconds the burst took. Every bex-api replica takes from that one
+#      bucket, kept in control-plane Postgres (w8/m579, w22/021), and the leg
+#      reads each replica's own request counter before and after the burst to
+#      show that each served its share of the creates: a burst one replica
+#      served alone would pass the bound with buckets kept per replica.
 #
 # The creates start no sandbox: the group is first held at a concurrencyLimit
 # of 1 by the leg's running sandboxes, so every create the rate limiter
@@ -49,11 +52,7 @@ execs="${BEX_MEASURE_RATE_EXECS:-600}"
 # burst, so one sandbox runs about 520 a minute however many are in flight.
 exec_parallel="${BEX_MEASURE_RATE_EXEC_PARALLEL:-40}"
 exec_sandboxes="${BEX_MEASURE_RATE_EXEC_SANDBOXES:-3}"
-# One bucket per bex-api replica, and one more for a rollout's surge pod.
-replicas="${BEX_MEASURE_RATE_REPLICAS:-$(kubectl -n "${BEX_API_NAMESPACE:-bex-system}" get deployment bex-api -o jsonpath='{.spec.replicas}' 2>/dev/null || true)}"
-[[ "$replicas" =~ ^[1-9][0-9]*$ ]] || replicas=1
-buckets=$((replicas + 1))
-creates="${BEX_MEASURE_RATE_CREATES:-$((buckets * 100 + 100))}"
+creates="${BEX_MEASURE_RATE_CREATES:-200}"
 create_parallel="${BEX_MEASURE_RATE_CREATE_PARALLEL:-30}"
 
 # rate_limited <status> <body file>: true when the answer is the rate limiter's
@@ -115,7 +114,9 @@ check "the $execs execs were sent inside a minute" "$([ "$exec_seconds" -le 60 ]
 check "none of the $execs execs was rate limited" "$([ "$exec_limited" = 0 ] && echo true || echo false)" "$exec_limited were"
 check "at least 95% of the execs completed with exit code 0" "$([ "$exec_ok" -ge $((execs * 95 / 100)) ] && echo true || echo false)" "$exec_ok of $execs"
 
-echo "==> hold the group at one slot, then $creates creates across the user's two API keys ($replicas bex-api replicas)"
+read -r -a api_pods <<<"$(kubectl -n "${BEX_API_NAMESPACE:-bex-system}" get pods -l app.kubernetes.io/name=bex-api \
+  --field-selector=status.phase=Running -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)"
+echo "==> hold the group at one slot, then $creates creates across the user's two API keys (${#api_pods[@]} bex-api replicas)"
 expect_status 200 PATCH "/v1/sandbox-groups/$group_id" "$fixture_dir/group.json" \
   --header 'Content-Type: application/json' --data '{"concurrencyLimit":1}'
 mkdir "$fixture_dir/create"
@@ -138,9 +139,26 @@ one_create() {
   fi
   printf '%s %s %s\n' "$status" "$verdict" "$(($1 % 2))" >"$out.result"
 }
+served_before=()
+for pod in "${api_pods[@]}"; do served_before+=("$(api_pod_requests "$pod" 'POST /v1/sandboxes')"); done
 create_started="$(date +%s.%N)"
 in_flight "$creates" "$create_parallel" one_create
 create_seconds="$(awk -v a="$create_started" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }')"
+# What each replica served of the burst: its counter's rise, or null when a read
+# failed. Another caller's creates in those seconds count too, which only adds.
+served_by_replica=()
+for i in "${!api_pods[@]}"; do
+  after="$(api_pod_requests "${api_pods[$i]}" 'POST /v1/sandboxes')"
+  if [ -n "${served_before[$i]}" ] && [ -n "$after" ]; then served_by_replica+=("$((after - served_before[i]))"); else served_by_replica+=(null); fi
+done
+# At least half an even share each: round robin gives each about the whole share.
+spread=false share=$((creates / (2 * (${#api_pods[@]} > 2 ? ${#api_pods[@]} : 2))))
+if [ "${#api_pods[@]}" -ge 2 ]; then
+  spread=true
+  for served in "${served_by_replica[@]}"; do
+    { [ "$served" != null ] && [ "$served" -ge "$share" ]; } || spread=false
+  done
+fi
 # A create the group admitted after all started a sandbox: end it on exit.
 for created in "$fixture_dir"/create/*.json; do
   [ "$(awk '{print $2}' "${created%.json}.result")" = created ] && measure_ids+=("$(jq -r '.id' "$created")")
@@ -151,8 +169,8 @@ limited="$(count limited)"
 admitted=$(($(count group) + $(count created)))
 limited_first_key="$(cat "$fixture_dir"/create/*.result | awk '$2 == "limited" && $3 == 1' | wc -l | tr -d ' ')"
 limited_second_key="$(cat "$fixture_dir"/create/*.result | awk '$2 == "limited" && $3 == 0' | wc -l | tr -d ' ')"
-# What that many buckets of 100, each refilling at 100 a minute, can admit in that long.
-ceiling="$(awk -v s="$create_seconds" -v b="$buckets" 'BEGIN { printf "%d", b * (100 + s * 100 / 60) + 2 }')"
+# What one bucket of 100, refilling at 100 a minute, can admit in that long.
+ceiling="$(awk -v s="$create_seconds" 'BEGIN { printf "%d", 100 + s * 100 / 60 + 2 }')"
 retry_after=""
 for result in "$fixture_dir"/create/*.result; do
   if [ "$(awk '{print $2}' "$result")" = limited ]; then
@@ -162,12 +180,13 @@ for result in "$fixture_dir"/create/*.result; do
 done
 measure creates "$(jq -cn --argjson sent "$creates" --argjson limited "$limited" --argjson group "$(count group)" --argjson created "$(count created)" \
   --argjson other "$(count other)" --arg s "$create_seconds" --argjson ceiling "$ceiling" --argjson k1 "$limited_first_key" --argjson k2 "$limited_second_key" \
-  --argjson replicas "$replicas" --arg retry "$retry_after" --arg statuses "$(cat "$fixture_dir"/create/*.result | awk '{print $1 "/" $2}' | sort | uniq -c | awk '{printf "%s x%s ", $2, $1}')" \
+  --argjson replicas "${#api_pods[@]}" --argjson served "[$(IFS=,; echo "${served_by_replica[*]}")]" --arg retry "$retry_after" --arg statuses "$(cat "$fixture_dir"/create/*.result | awk '{print $1 "/" $2}' | sort | uniq -c | awk '{printf "%s x%s ", $2, $1}')" \
   '{sent: $sent, rateLimited: $limited, rateLimitedByKey: [$k1, $k2], refusedByGroupLimit: $group, created: $created, other: $other,
-    seconds: ($s | tonumber), apiReplicas: $replicas, admittedCeiling: $ceiling, retryAfter: $retry, statuses: $statuses}')"
+    seconds: ($s | tonumber), apiReplicas: $replicas, servedByReplica: $served, admittedCeiling: $ceiling, retryAfter: $retry, statuses: $statuses}')"
 check "the first 100 creates were not rate limited" "$([ "$admitted" -ge 100 ] && echo true || echo false)" "only $admitted of $creates were admitted by the rate limiter"
-check "creates past the user's bucket were refused with the rate limiter's 429" "$([ "$limited" -ge 1 ] && echo true || echo false)" "none of $creates creates in $create_seconds s was rate limited: two keys of one user do not share a bucket, or the limit is not Render's 100 for each of $replicas replicas"
-check "no more creates were admitted than $buckets buckets of 100 hold over $create_seconds s" "$([ "$admitted" -le "$ceiling" ] && echo true || echo false)" "$admitted admitted, ceiling $ceiling"
+check "creates past the user's bucket were refused with the rate limiter's 429" "$([ "$limited" -ge 1 ] && echo true || echo false)" "none of $creates creates in $create_seconds s was rate limited: two keys of one user do not share a bucket, or the limit is not Render's 100"
+check "at least two bex-api replicas served the creates, each at least $share of them" "$spread" "served by replica: $(IFS=' '; echo "${served_by_replica[*]:-none}") of ${#api_pods[@]} running pods; one replica alone cannot show the bucket is shared"
+check "no more creates were admitted than the user's one bucket of 100 holds over $create_seconds s, whichever replica served them" "$([ "$admitted" -le "$ceiling" ] && echo true || echo false)" "$admitted admitted, ceiling $ceiling: each replica keeps a bucket of its own"
 check "both API keys were refused by the one bucket" "$([ "$limited_first_key" -ge 1 ] && [ "$limited_second_key" -ge 1 ] && echo true || echo false)" "rate limited: first key $limited_first_key, second key $limited_second_key"
 check "the rate limiter's 429 carries Retry-After" "$([ -n "$retry_after" ] && [ "$retry_after" -ge 1 ] 2>/dev/null && echo true || echo false)" "Retry-After '$retry_after'"
 check "every create was answered by the rate limiter, the group limit or a 201" "$([ "$(count other)" = 0 ] && echo true || echo false)" "$(count other) other answers"
