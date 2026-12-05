@@ -153,9 +153,15 @@ function MoveSubmenu({
   );
 }
 
-/** A long list scrolls inside the space Radix reports. */
+/**
+ * A long list scrolls inside the space Radix reports, and a submenu is no
+ * wider than the room on the side it opens to: on a phone the projects list
+ * opens to the left of the row menu, where long names would push it past the
+ * screen's edge (w1/m764 t006). Names truncate, with the full name in their
+ * title.
+ */
 const SUB_CONTENT_CLASS =
-  "max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] max-w-72 overflow-y-auto";
+  "max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] max-w-[min(18rem,var(--radix-dropdown-menu-content-available-width))] overflow-y-auto";
 
 const LABEL_CLASS = "text-xs font-normal text-muted-foreground";
 

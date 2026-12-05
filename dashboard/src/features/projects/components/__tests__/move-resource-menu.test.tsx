@@ -187,6 +187,20 @@ describe("the row menu's Move (w1/m764)", () => {
     ).not.toHaveAttribute("data-disabled");
   });
 
+  // w1/m764 t006: on production at 390 px the projects list opened to the
+  // row menu's left 51 px past the screen's edge. jsdom has no layout, so this
+  // pins the bound that keeps each submenu inside the room Radix reports on
+  // the side it opens to (checked in a browser at 390 and 1440 px).
+  it("keeps each submenu within the room on the side it opens to", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+    await user.click(screen.getByText("open"));
+    const bound =
+      "max-w-[min(18rem,var(--radix-dropdown-menu-content-available-width))]";
+    expect(await submenu(user, "Move")).toHaveClass(bound);
+    expect(await submenu(user, "shop")).toHaveClass(bound);
+  });
+
   it("says a project has no environment to move into", async () => {
     const user = userEvent.setup();
     renderMenu();
