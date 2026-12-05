@@ -54,7 +54,7 @@ func TestReconcileRestoresHealthWhenLastInvalidKeyValueIsDeleted(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	meter := sniproxy.NewByteMeter(registry, "kv_proxy", "key_value")
 	meter.SetHealthy(true)
-	watcher := &kvWatcher{Client: cl, router: newRouter("kv.bex.co"), meter: meter}
+	watcher := &kvWatcher{Client: cl, router: newRouter("kv.bex.co"), meter: meter, loaded: &sniproxy.Loaded{}}
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "broken"}}
 	ctx := context.Background()
 

@@ -450,7 +450,7 @@ jq -n '{items: [
 jq -n '{items: [{type: "Warning", reason: "FailedCreate", count: 3, lastTimestamp: "2026-11-29T14:08:30Z",
   message: "Error creating: pods \"bex-pg-sni-proxy-\" is forbidden: SECRET-QUOTA-TEXT"}]}' >"$tmp/k8s/events/bex-pg-sni-proxy"
 cat >"$tmp/k8s/logs/$new" <<'LOG'
-{"level":"info","ts":"2026-11-29T14:12:00Z","logger":"pg-sni-proxy","msg":"cache synced, starting TCP listener","addr":":5432"}
+{"level":"info","ts":"2026-11-29T14:12:00Z","logger":"pg-sni-proxy","msg":"routes loaded, accepting clients","addr":":5432"}
 {"level":"error","ts":"2026-11-29T14:12:01Z","logger":"controller-runtime.source.Kind","msg":"failed to get informer from cache","error":"failed to get server groups: Get \"https://10.96.0.1:443/api\": dial tcp 10.96.0.1:443: connect: connection refused","stacktrace":"SECRET-STACK"}
 {"level":"error","ts":"2026-11-29T14:12:11Z","logger":"controller-runtime.source.Kind","msg":"failed to get informer from cache","error":"failed to get server groups: Get \"https://10.96.0.1:443/api\": dial tcp 10.96.0.1:443: connect: connection refused"}
 {"level":"error","ts":"2026-11-29T14:12:12Z","msg":"Reconciler error","Database":{"name":"dpg-c0ffee0000000000000b","namespace":"tea-c0ffee00000000000001"},"error":"invalid allowlist CIDR \"203.0.113.64/99\""}
@@ -488,7 +488,7 @@ if pods_case "Postgres's failed wait still exits 1 with its diagnostics" 1; then
     "event Warning FailedMount x1 (" "ago): i/o timeout, volume mount failed" \
     "ago): 0/9 nodes are available: 1 Insufficient memory on ip#"
   want "it shows the current log's known messages, and only counts the rest" \
-    '    info "cache synced, starting TCP listener" x1 at 2026-11-29T14:12:00Z' \
+    '    info "routes loaded, accepting clients" x1 at 2026-11-29T14:12:00Z' \
     '    error "failed to get informer from cache" (connection refused) x2 from 2026-11-29T14:12:01Z to 2026-11-29T14:12:11Z' \
     '    error "Reconciler error" (error text not shown) x1 at 2026-11-29T14:12:12Z' '    - "manager exited" x1 at -' \
     "    7 other lines not shown"
@@ -580,7 +580,10 @@ from sni_proxy_diagnose_public import PROXY_MESSAGES
 operator = scripts.parent / "lego/operator"
 source = "".join(
     (operator / path).read_text()
-    for path in ("cmd/pg-sni-proxy/main.go", "cmd/kv-sni-proxy/main.go", "internal/sniproxy/env.go")
+    for path in (
+        "cmd/pg-sni-proxy/main.go", "cmd/kv-sni-proxy/main.go",
+        "internal/sniproxy/env.go", "internal/sniproxy/startup.go",
+    )
 )
 print("\n".join(sorted(m for m in PROXY_MESSAGES if f'"{m}"' not in source)), end="")
 PY

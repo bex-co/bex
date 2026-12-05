@@ -32,7 +32,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"strings"
@@ -40,6 +39,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -47,6 +47,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -317,32 +318,67 @@ type dbWatcher struct {
 	client.Client
 	router *dbRouter
 	meter  *sniproxy.ByteMeter
+	loaded *sniproxy.Loaded
 }
 
 func (w *dbWatcher) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 	var db sniproxy.Database
-	if err := w.Get(ctx, req.NamespacedName, &db); err != nil {
-		if apierrors.IsNotFound(err) {
-			w.router.delete(req.Name)
-			w.meter.SetHealthy(w.router.healthy())
-		}
-		return reconcile.Result{}, client.IgnoreNotFound(err)
-	}
-	if !db.DeletionTimestamp.IsZero() {
-		w.router.delete(db.Name)
-	} else if err := w.router.set(&db); err != nil {
-		w.meter.SetHealthy(w.router.healthy())
+	err := w.Get(ctx, req.NamespacedName, &db)
+	switch {
+	case apierrors.IsNotFound(err):
+		w.router.delete(req.Name)
+		err = nil
+	case err != nil:
 		return reconcile.Result{}, err
+	case !db.DeletionTimestamp.IsZero():
+		w.router.delete(db.Name)
+	default:
+		err = w.router.set(&db)
 	}
 	w.meter.SetHealthy(w.router.healthy())
-	return reconcile.Result{}, nil
+	// A malformed allowlist leaves the database unrouted, and that counts as
+	// applied: one tenant's CR must not hold every node's new pod unready.
+	w.loaded.Applied(req.NamespacedName)
+	return reconcile.Result{}, err
+}
+
+// proxy is the configuration main reads from the environment.
+type proxy struct {
+	addr, metricsAddr string
+	router            *dbRouter
+	trustedProxyCIDRs []netip.Prefix
+	limiter           *sniproxy.Limiter
+	noSNITLS          *tls.Config
+	idle, maxLifetime time.Duration
+	drainTimeout      time.Duration
+}
+
+// process sets up the Database watcher on mgr and returns the process main
+// runs, which opens no listener until every Database has its route (w1/196).
+func (p *proxy) process(mgr manager.Manager, log logr.Logger) (*sniproxy.Process, error) {
+	registry := prometheus.NewRegistry()
+	meter := sniproxy.NewByteMeter(registry, "pg_proxy", "postgres")
+	loaded := &sniproxy.Loaded{}
+	if err := ctrl.NewControllerManagedBy(mgr).
+		For(&sniproxy.Database{}).
+		Complete(&dbWatcher{Client: mgr.GetClient(), router: p.router, meter: meter, loaded: loaded}); err != nil {
+		return nil, fmt.Errorf("set up the Database watcher: %w", err)
+	}
+	return &sniproxy.Process{
+		Manager: mgr, Routes: &sniproxy.DatabaseList{}, Loaded: loaded,
+		Addr: p.addr, MetricsAddr: p.metricsAddr,
+		Limiter: p.limiter, Meter: meter, Gatherer: registry,
+		DrainTimeout: p.drainTimeout, Log: log,
+		Handle: func(conn net.Conn) {
+			handleConn(conn, p.router, meter, p.trustedProxyCIDRs, p.limiter, p.noSNITLS, p.idle, p.maxLifetime, log)
+		},
+	}, nil
 }
 
 func main() {
 	ctrl.SetLogger(zap.New())
 	log := ctrl.Log.WithName("pg-sni-proxy")
 
-	addr := env.Or("BEX_PROXY_ADDR", defaultAddr)
 	domain := os.Getenv("BEX_DB_DOMAIN")
 	if domain == "" {
 		log.Info("BEX_DB_DOMAIN is unset — proxy will refuse all connections (no routing table)")
@@ -365,19 +401,15 @@ func main() {
 		log.Error(err, "invalid drain bound")
 		os.Exit(1)
 	}
-
-	router := newRouter(domain)
 	noSNITLS, err := newNoSNITLSConfig()
 	if err != nil {
 		log.Error(err, "failed to generate no-SNI self-signed certificate")
 		os.Exit(1)
 	}
-	registry := prometheus.NewRegistry()
-	meter := sniproxy.NewByteMeter(registry, "pg_proxy", "postgres")
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme: scheme,
-		// Dedicated plaintext Prometheus listener below; disable controller-runtime's.
+		// sniproxy.Process runs the plaintext Prometheus listener; disable controller-runtime's.
 		Metrics:        metricsserver.Options{BindAddress: "0"},
 		LeaderElection: false,
 	})
@@ -385,70 +417,25 @@ func main() {
 		log.Error(err, "unable to create manager")
 		os.Exit(1)
 	}
-
-	if err := ctrl.NewControllerManagedBy(mgr).
-		For(&sniproxy.Database{}).
-		Complete(&dbWatcher{Client: mgr.GetClient(), router: router, meter: meter}); err != nil {
-		log.Error(err, "unable to set up Database watcher")
-		os.Exit(1)
-	}
-
-	// The first SIGTERM or SIGINT ends stopping: the manager stops, which
-	// freezes the routing table, and the listener drains (w6/m515).
-	// controller-runtime exits at once on a second signal. ctx is the hard
-	// stop, for a manager or metrics listener that fails on its own.
-	stopping := ctrl.SetupSignalHandler()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	// Start the manager (and its cache) in the background.
-	mgrErrCh := make(chan error, 1)
-	go func() { mgrErrCh <- mgr.Start(stopping) }()
-
-	// Wait for the cache to sync before accepting connections, so the first
-	// connection doesn't race with the initial list.
-	if !mgr.GetCache().WaitForCacheSync(stopping) {
-		log.Error(fmt.Errorf("cache sync timed out"), "failed to sync Database cache")
-		os.Exit(1)
-	}
-	meter.SetHealthy(true)
-	metricsAddr := env.Or("BEX_PROXY_METRICS_ADDR", defaultMetricsAddr)
-	metricsServer := &http.Server{
-		Addr: metricsAddr, Handler: meter.Handler(registry),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	go func() {
-		if err := metricsServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Error(err, "metrics listener failed", "addr", metricsAddr)
-			cancel()
-		}
-	}()
-	defer func() { _ = metricsServer.Close() }()
-	log.Info("cache synced, starting TCP listener", "addr", addr)
-
-	ln, err := net.Listen("tcp", addr)
+	process, err := (&proxy{
+		addr:              env.Or("BEX_PROXY_ADDR", defaultAddr),
+		metricsAddr:       env.Or("BEX_PROXY_METRICS_ADDR", defaultMetricsAddr),
+		router:            newRouter(domain),
+		trustedProxyCIDRs: trustedProxyCIDRs,
+		limiter:           limiter,
+		noSNITLS:          noSNITLS,
+		idle:              idleTimeout,
+		maxLifetime:       maxLifetime,
+		drainTimeout:      drainTimeout,
+	}).process(mgr, log)
 	if err != nil {
-		log.Error(err, "failed to listen", "addr", addr)
+		log.Error(err, "unable to set up the proxy")
 		os.Exit(1)
 	}
-	go sniproxy.HardStopOnManagerExit(stopping, mgrErrCh, cancel, func(err error) {
-		log.Error(err, "manager exited")
-	})
-
-	// Serve admits each connection through the global cap BEFORE dispatching a
-	// handler goroutine, shedding overload at accept time (finding 6), and
-	// returns once a drain's last stream has ended.
-	drain := sniproxy.Drain{Start: stopping.Done(), Timeout: drainTimeout}
-	sniproxy.Serve(ctx, ln, limiter, meter, drain, func(conn net.Conn) {
-		handleConn(conn, router, meter, trustedProxyCIDRs, limiter, noSNITLS, idleTimeout, maxLifetime, log)
-	}, func(err error) {
-		log.Error(err, "accept error")
-	})
-	// A drained process exits just after a Prometheus scrape, which reads the
-	// bytes its last streams and the bound's closes counted (w6/151). A hard
-	// stop exits at once.
-	if ctx.Err() == nil {
-		log.Info("drained", "scraped", meter.AwaitFinalScrape(sniproxy.FinalScrapeWait))
+	// controller-runtime exits at once on a second signal.
+	if err := process.Run(ctrl.SetupSignalHandler()); err != nil {
+		log.Error(err, "proxy stopped")
+		os.Exit(1)
 	}
 }
 

@@ -51,17 +51,14 @@ TEMPLATE_ANNOTATION = "deprecated.daemonset.template.generation"
 PROXY_MESSAGES = frozenset({
     # cmd/pg-sni-proxy
     "BEX_DB_DOMAIN is unset — proxy will refuse all connections (no routing table)",
-    "unable to create manager", "unable to set up Database watcher",
+    "unable to create manager", "unable to set up the proxy",
     "failed to generate no-SNI self-signed certificate",
-    "failed to sync Database cache", "cache synced, starting TCP listener",
-    "failed to listen", "accept error",
     # cmd/kv-sni-proxy
-    "BEX_KV_DOMAIN is unset; proxy has no public routes",
-    "create manager", "set up KeyValue watcher", "sync KeyValue cache", "listen", "accept",
+    "BEX_KV_DOMAIN is unset; proxy has no public routes", "create manager", "set up the proxy",
     # both, and internal/sniproxy
     "invalid BEX_PROXY_PROTOCOL_TRUSTED_CIDRS", "invalid drain bound",
     "invalid integer env var; using default", "invalid duration env var; using default",
-    "metrics listener failed", "manager exited", "drained",
+    "routes loaded, accepting clients", "accept error", "manager exited", "drained", "proxy stopped",
 })
 LOG_MESSAGES = PROXY_MESSAGES | {
     # controller-runtime and client-go

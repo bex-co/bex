@@ -22,17 +22,16 @@ package main
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -40,6 +39,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -206,29 +206,63 @@ type kvWatcher struct {
 	client.Client
 	router *kvRouter
 	meter  *sniproxy.ByteMeter
+	loaded *sniproxy.Loaded
 }
 
 func (w *kvWatcher) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 	var kv sniproxy.KeyValue
-	if err := w.Get(ctx, req.NamespacedName, &kv); err != nil {
-		if apierrors.IsNotFound(err) {
-			w.router.delete(req.Name)
-			w.meter.SetHealthy(w.router.healthy())
-		}
-		return reconcile.Result{}, client.IgnoreNotFound(err)
-	}
-	// Deletion clears the invalid mark too, so health must be re-published on
-	// this path as well (w1/m76 t006 — the pg twin's ordering): an early return
-	// here left bex_kv_proxy_healthy stuck at 0 after the last malformed
-	// KeyValue was deleted, until an unrelated reconcile happened to fire.
-	if !kv.DeletionTimestamp.IsZero() {
-		w.router.delete(kv.Name)
-	} else if err := w.router.set(&kv); err != nil {
-		w.meter.SetHealthy(w.router.healthy())
+	err := w.Get(ctx, req.NamespacedName, &kv)
+	switch {
+	case apierrors.IsNotFound(err):
+		w.router.delete(req.Name)
+		err = nil
+	case err != nil:
 		return reconcile.Result{}, err
+	case !kv.DeletionTimestamp.IsZero():
+		w.router.delete(kv.Name)
+	default:
+		err = w.router.set(&kv)
 	}
+	// Deletion clears the invalid mark too, so health is re-published on
+	// every path (w1/m76 t006): an early return on deletion left
+	// bex_kv_proxy_healthy stuck at 0 after the last malformed KeyValue was
+	// deleted, until an unrelated reconcile happened to fire.
 	w.meter.SetHealthy(w.router.healthy())
-	return reconcile.Result{}, nil
+	// A malformed allowlist leaves the store unrouted, and that counts as
+	// applied: one tenant's CR must not hold every node's new pod unready.
+	w.loaded.Applied(req.NamespacedName)
+	return reconcile.Result{}, err
+}
+
+// proxy is the configuration main reads from the environment.
+type proxy struct {
+	addr, metricsAddr string
+	router            *kvRouter
+	trustedProxyCIDRs []netip.Prefix
+	limiter           *sniproxy.Limiter
+	idle, maxLifetime time.Duration
+	drainTimeout      time.Duration
+}
+
+// process sets up the KeyValue watcher on mgr and returns the process main
+// runs, which opens no listener until every KeyValue has its route (w1/196).
+func (p *proxy) process(mgr manager.Manager, logger logr.Logger) (*sniproxy.Process, error) {
+	registry := prometheus.NewRegistry()
+	meter := sniproxy.NewByteMeter(registry, "kv_proxy", "key_value")
+	loaded := &sniproxy.Loaded{}
+	if err := ctrl.NewControllerManagedBy(mgr).For(&sniproxy.KeyValue{}).
+		Complete(&kvWatcher{Client: mgr.GetClient(), router: p.router, meter: meter, loaded: loaded}); err != nil {
+		return nil, fmt.Errorf("set up the KeyValue watcher: %w", err)
+	}
+	return &sniproxy.Process{
+		Manager: mgr, Routes: &sniproxy.KeyValueList{}, Loaded: loaded,
+		Addr: p.addr, MetricsAddr: p.metricsAddr,
+		Limiter: p.limiter, Meter: meter, Gatherer: registry,
+		DrainTimeout: p.drainTimeout, Log: logger,
+		Handle: func(conn net.Conn) {
+			handleConn(conn, p.router, meter, p.trustedProxyCIDRs, p.limiter, p.idle, p.maxLifetime, logger)
+		},
+	}, nil
 }
 
 func main() {
@@ -256,9 +290,6 @@ func main() {
 		logger.Error(err, "invalid drain bound")
 		os.Exit(1)
 	}
-	registry := prometheus.NewRegistry()
-	meter := sniproxy.NewByteMeter(registry, "kv_proxy", "key_value")
-	router := newRouter(domain)
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}, LeaderElection: false,
 	})
@@ -266,61 +297,24 @@ func main() {
 		logger.Error(err, "create manager")
 		os.Exit(1)
 	}
-	if err := ctrl.NewControllerManagedBy(mgr).For(&sniproxy.KeyValue{}).
-		Complete(&kvWatcher{Client: mgr.GetClient(), router: router, meter: meter}); err != nil {
-		logger.Error(err, "set up KeyValue watcher")
-		os.Exit(1)
-	}
-	// The first SIGTERM or SIGINT ends stopping: the manager stops, which
-	// freezes the routing table, and the listener drains (w6/m515).
-	// controller-runtime exits at once on a second signal. ctx is the hard
-	// stop, for a manager or metrics listener that fails on its own.
-	stopping := ctrl.SetupSignalHandler()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	managerErrors := make(chan error, 1)
-	go func() { managerErrors <- mgr.Start(stopping) }()
-	if !mgr.GetCache().WaitForCacheSync(stopping) {
-		logger.Error(errors.New("cache sync failed"), "sync KeyValue cache")
-		os.Exit(1)
-	}
-	meter.SetHealthy(true)
-
-	metricsAddr := env.Or("BEX_KV_PROXY_METRICS_ADDR", defaultMetricsAddr)
-	metricsServer := &http.Server{
-		Addr: metricsAddr, Handler: meter.Handler(registry),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	go func() {
-		if err := metricsServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			logger.Error(err, "metrics listener failed")
-			cancel()
-		}
-	}()
-	defer func() { _ = metricsServer.Close() }()
-
-	listener, err := net.Listen("tcp", env.Or("BEX_KV_PROXY_ADDR", defaultAddr))
+	process, err := (&proxy{
+		addr:              env.Or("BEX_KV_PROXY_ADDR", defaultAddr),
+		metricsAddr:       env.Or("BEX_KV_PROXY_METRICS_ADDR", defaultMetricsAddr),
+		router:            newRouter(domain),
+		trustedProxyCIDRs: trustedProxyCIDRs,
+		limiter:           limiter,
+		idle:              idleTimeout,
+		maxLifetime:       maxLifetime,
+		drainTimeout:      drainTimeout,
+	}).process(mgr, logger)
 	if err != nil {
-		logger.Error(err, "listen")
+		logger.Error(err, "set up the proxy")
 		os.Exit(1)
 	}
-	go sniproxy.HardStopOnManagerExit(stopping, managerErrors, cancel, func(err error) {
-		logger.Error(err, "manager exited")
-	})
-	// Serve admits each connection through the global cap BEFORE dispatching a
-	// handler goroutine, shedding overload at accept time (finding 6), and
-	// returns once a drain's last stream has ended.
-	drain := sniproxy.Drain{Start: stopping.Done(), Timeout: drainTimeout}
-	sniproxy.Serve(ctx, listener, limiter, meter, drain, func(conn net.Conn) {
-		handleConn(conn, router, meter, trustedProxyCIDRs, limiter, idleTimeout, maxLifetime, logger)
-	}, func(err error) {
-		logger.Error(err, "accept")
-	})
-	// A drained process exits just after a Prometheus scrape, which reads the
-	// bytes its last streams and the bound's closes counted (w6/151). A hard
-	// stop exits at once.
-	if ctx.Err() == nil {
-		logger.Info("drained", "scraped", meter.AwaitFinalScrape(sniproxy.FinalScrapeWait))
+	// controller-runtime exits at once on a second signal.
+	if err := process.Run(ctrl.SetupSignalHandler()); err != nil {
+		logger.Error(err, "proxy stopped")
+		os.Exit(1)
 	}
 }
 
