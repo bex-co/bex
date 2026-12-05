@@ -398,6 +398,26 @@ describe("ProjectPage", () => {
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
+  // w1/m764 t006: on production at 390 px a long project name widened its
+  // link to its whole text in the header's column, and the page scrolled
+  // sideways by the overflow. jsdom has no layout, so this pins the bound
+  // that keeps the link inside the column and cuts the name short (checked
+  // in a browser at 390 and 1440 px).
+  it("keeps a long name's link within the header", async () => {
+    projectsState.projects = [storefront];
+    renderProjectPage();
+
+    const heading = await screen.findByRole("heading", {
+      level: 1,
+      name: "storefront",
+    });
+    const link = screen.getByRole("link", {
+      name: "storefront Edit project name",
+    });
+    expect(link).toHaveClass("min-w-0", "max-w-full");
+    expect(heading).toHaveClass("truncate");
+  });
+
   it("opens the new-environment dialog below the plan's limit", async () => {
     projectsState.projects = [storefront];
     environmentsState.environments = [environment("evm-1", "production")];

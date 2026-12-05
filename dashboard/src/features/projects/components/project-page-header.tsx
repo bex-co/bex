@@ -40,7 +40,7 @@ export function ProjectPageHeader({
           to="/project/$projectId/settings"
           params={{ projectId }}
           search={{ edit: "name" }}
-          className="group inline-flex min-w-0 items-center gap-2 rounded-md"
+          className="group inline-flex min-w-0 max-w-full items-center gap-2 rounded-md"
         >
           <h1 className="truncate text-xl font-semibold group-hover:underline">
             {name}
