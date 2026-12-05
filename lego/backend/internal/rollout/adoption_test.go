@@ -18,6 +18,8 @@ package rollout
 
 import (
 	"context"
+	"reflect"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -231,133 +233,238 @@ func TestAStagedRollingWriteWaitsOnTheLiveApp(t *testing.T) {
 	}
 }
 
-// w6/163: a change saved for the next deploy (Render's Update Service) behind
-// a deploy the operator has not adopted yet waits for that adoption, under
-// either overlap policy, then holds itself without stamping a release. Held
-// first, it held the deploy ahead too: the operator releases no deploy
-// stamped below a pending save, so that deploy stayed created until another
-// deploy canceled it.
-func TestASavedOnlyWriteWaitsForTheDeployAheadToBeAdopted(t *testing.T) {
+// stamp marks release gen requested on the live App: a deploy verb opened it
+// and the operator has not adopted it unless status says so.
+func stamp(t *testing.T, cl client.Client, a *appv1alpha1.App, gen int64, mutate func(*appv1alpha1.App)) {
+	t.Helper()
+	live := &appv1alpha1.App{}
+	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(a), live); err != nil {
+		t.Fatal(err)
+	}
+	if live.Annotations == nil {
+		live.Annotations = map[string]string{}
+	}
+	live.Annotations[appv1alpha1.AnnotationReleaseGeneration] = strconv.FormatInt(gen, 10)
+	if mutate != nil {
+		mutate(live)
+	}
+	if err := cl.Update(context.Background(), live); err != nil {
+		t.Fatal(err)
+	}
+	live.DeepCopyInto(a)
+}
+
+// requestedRelease reads the record a held write left on a.
+func requestedRelease(t *testing.T, a *appv1alpha1.App) *appv1alpha1.RequestedRelease {
+	t.Helper()
+	rec, err := appv1alpha1.RequestedReleaseOf(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// w22/m787: a change saved for the next deploy (Render's Update Service)
+// behind a deploy the operator has not adopted yet answers at once, under
+// either overlap policy, even when the operator never adopts that deploy. The
+// same write records the spec the deploy was requested with, which the
+// operator runs it on; held without the record, the save held the deploy too
+// (w6/163). That covers a deploy executing unadopted, and one waiting in the
+// latest-pending slot behind an adopted release still rolling out. The save
+// holds itself without stamping a release or opening a row.
+func TestAHeldWriteRecordsTheDeployAheadAndAnswersAtOnce(t *testing.T) {
 	policies := map[string]map[string]string{
 		"wait":     nil,
 		"override": {appv1alpha1.LabelOverlappingDeployPolicy: appv1alpha1.OverlappingDeployPolicyOverride},
 	}
-	for name, patch := range trackerPatches {
-		for policy, labels := range policies {
-			t.Run(name+"/"+policy, func(t *testing.T) {
-				cl, a, ds, patchedAt := adoptionFixture(t, labels)
-				adoptAfter(t, cl, a, 2, 300*time.Millisecond)
-				start := time.Now()
-				if err := patch(&Tracker{Store: ds, AdoptionWait: 10 * time.Second}, WithSaveOnly(context.Background()), cl, a, healthCheck); err != nil {
-					t.Fatal(err)
-				}
-				if got := patchedAt.Load(); got != 2 || time.Since(start) < 250*time.Millisecond {
-					t.Fatalf("the save reached the App with release %d adopted after %s; want it after the operator adopted release 2", got, time.Since(start))
-				}
-				_, stamped := a.Annotations[appv1alpha1.AnnotationReleaseGeneration]
-				if len(ds.created) != 0 || stamped || a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" {
-					t.Fatalf("rows %d, annotations %v; want the save held for the next deploy, with no row and no release stamp", len(ds.created), a.Annotations)
-				}
-			})
-		}
-	}
-}
-
-// A held change behind two deploys — an adopted release still rolling out
-// with a newer release waiting unadopted in the latest-pending slot — waits
-// for the waiting release's adoption, under either overlap policy. The
-// adopted-but-unserved executing row is not the all-clear: written now, the
-// save lands before the waiting release is adopted, and that release runs the
-// save's settings although it was requested before the save. The save then
-// holds itself without stamping a release.
-func TestAHeldWriteWaitsForAPendingDeployBehindAnAdoptedOne(t *testing.T) {
-	policies := map[string]map[string]string{
-		"wait":     nil,
-		"override": {appv1alpha1.LabelOverlappingDeployPolicy: appv1alpha1.OverlappingDeployPolicyOverride},
-	}
-	for name, patch := range trackerPatches {
-		for policy, labels := range policies {
-			t.Run(name+"/"+policy, func(t *testing.T) {
-				cl, a, ds, patchedAt := adoptionFixture(t, labels)
-				a.Status.ReleaseGeneration = 2
-				a.Status.ActiveRevision = "rev-1"
-				if err := cl.Update(context.Background(), a); err != nil {
-					t.Fatal(err)
-				}
-				ds.open = []store.Deploy{
-					{ID: "dep-ahead", Status: store.DeployBuildInProgress, Generation: 2},
-					{ID: "dep-pending", Status: store.DeployQueued, Generation: 3, OverlapPending: true},
-				}
-				adoptAfter(t, cl, a, 3, 300*time.Millisecond)
-				start := time.Now()
-				if err := patch(&Tracker{Store: ds, AdoptionWait: 10 * time.Second}, WithSaveOnly(context.Background()), cl, a, healthCheck); err != nil {
-					t.Fatal(err)
-				}
-				if got := patchedAt.Load(); got != 3 || time.Since(start) < 250*time.Millisecond {
-					t.Fatalf("the save reached the App with release %d adopted after %s; want it after the operator adopted the waiting release 3", got, time.Since(start))
-				}
-				_, stamped := a.Annotations[appv1alpha1.AnnotationReleaseGeneration]
-				if len(ds.created) != 0 || stamped || a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" {
-					t.Fatalf("rows %d, annotations %v; want the save held for the next deploy, with no row and no release stamp", len(ds.created), a.Annotations)
-				}
-			})
-		}
-	}
-}
-
-// A held change with the pending release already adopted writes through at
-// once: no unadopted release ahead can consume it.
-func TestAHeldWriteBehindAnAdoptedPendingDeployDoesNotWait(t *testing.T) {
-	cl, a, ds, patchedAt := adoptionFixture(t, nil)
-	a.Status.ReleaseGeneration = 3
-	a.Status.ActiveRevision = "rev-2"
-	if err := cl.Update(context.Background(), a); err != nil {
-		t.Fatal(err)
-	}
-	ds.open = []store.Deploy{
-		{ID: "dep-ahead", Status: store.DeployBuildInProgress, Generation: 2},
-		{ID: "dep-pending", Status: store.DeployQueued, Generation: 3, OverlapPending: true},
-	}
-	start := time.Now()
-	if err := (&Tracker{Store: ds, AdoptionWait: 10 * time.Second}).PatchLocked(WithSaveOnly(context.Background()), cl, a, store.TriggerSettingsChange, healthCheck); err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(start); took > 2*time.Second || patchedAt.Load() != 3 {
-		t.Fatalf("the held save took %s and reached the App with release %d adopted; want it at once", took, patchedAt.Load())
-	}
-	if a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" || len(ds.created) != 0 {
-		t.Fatalf("annotations %v, rows %d; want the change held for the next deploy", a.Annotations, len(ds.created))
-	}
-}
-
-// w6/163: a suspended service deploys nothing, so a change held there has no
-// deploy ahead to wait for, and a save-only write the deploy ahead was
-// already adopted for writes through at once.
-func TestAHeldWriteWithNothingToHoldDoesNotWait(t *testing.T) {
-	cases := map[string]struct {
-		suspended bool
-		adopted   int64
+	ahead := map[string]struct {
+		adopted, stamped int64
+		open             []store.Deploy
 	}{
-		"suspended":       {suspended: true, adopted: 1},
-		"already adopted": {adopted: 2},
+		"executing": {adopted: 1, stamped: 2},
+		"waiting behind an adopted release": {adopted: 2, stamped: 3, open: []store.Deploy{
+			{ID: "dep-ahead", Status: store.DeployBuildInProgress, Generation: 2},
+			{ID: "dep-pending", Status: store.DeployQueued, Generation: 3, OverlapPending: true},
+		}},
+	}
+	for name, patch := range trackerPatches {
+		for policy, labels := range policies {
+			for where, tc := range ahead {
+				t.Run(name+"/"+policy+"/"+where, func(t *testing.T) {
+					cl, a, ds, patchedAt := adoptionFixture(t, labels)
+					if tc.open != nil {
+						ds.open = tc.open
+					}
+					stamp(t, cl, a, tc.stamped, func(live *appv1alpha1.App) { live.Status.ReleaseGeneration = tc.adopted })
+					requested := a.Spec
+					start := time.Now()
+					if err := patch(&Tracker{Store: ds, AdoptionWait: 10 * time.Second}, WithSaveOnly(context.Background()), cl, a, healthCheck); err != nil {
+						t.Fatal(err)
+					}
+					if took := time.Since(start); took > time.Second || patchedAt.Load() != tc.adopted {
+						t.Fatalf("the save took %s and reached the App with release %d adopted; want it at once, before the operator adopted release %d", took, patchedAt.Load(), tc.stamped)
+					}
+					if len(ds.created) != 0 || a.Annotations[appv1alpha1.AnnotationReleaseGeneration] != strconv.FormatInt(tc.stamped, 10) ||
+						a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" || a.Spec.HealthCheckPath != "/healthz" {
+						t.Fatalf("rows %d, annotations %v, healthCheckPath %q; want the save held for the next deploy, with no row and the deploy's stamp kept",
+							len(ds.created), a.Annotations, a.Spec.HealthCheckPath)
+					}
+					if rec := requestedRelease(t, a); rec == nil || rec.Generation != tc.stamped || !reflect.DeepEqual(rec.Spec, requested) {
+						t.Fatalf("record %+v; want release %d with the spec before the save %+v", rec, tc.stamped, requested)
+					}
+				})
+			}
+		}
+	}
+}
+
+// w22/m787: the spec before the first held save is the deploy's own, so a
+// second save behind the same deploy keeps the first record. A save behind a
+// deploy stamped since replaces it with the spec that deploy was requested
+// with, which includes the first save: that deploy consumed it.
+func TestAHeldWriteKeepsTheFirstRecordUntilANewerDeploy(t *testing.T) {
+	cl, a, ds, _ := adoptionFixture(t, nil)
+	stamp(t, cl, a, 2, nil)
+	requested := a.Spec
+	tr := &Tracker{Store: ds}
+	ctx := WithSaveOnly(context.Background())
+	if err := tr.PatchLocked(ctx, cl, a, store.TriggerSettingsChange, healthCheck); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.PatchLocked(ctx, cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+		a.Spec.StartCommand = "node next.js"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := requestedRelease(t, a); rec == nil || rec.Generation != 2 || !reflect.DeepEqual(rec.Spec, requested) {
+		t.Fatalf("record after a second save %+v; want release 2's own spec %+v", rec, requested)
+	}
+
+	stamp(t, cl, a, 4, func(live *appv1alpha1.App) { live.Spec.RestartedAt = "deploy 4" })
+	consumed := a.Spec
+	if err := tr.PatchLocked(ctx, cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+		a.Spec.HealthCheckPath = "/ready"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := requestedRelease(t, a); rec == nil || rec.Generation != 4 || !reflect.DeepEqual(rec.Spec, consumed) {
+		t.Fatalf("record after a newer deploy %+v; want release 4 with the saves it consumed %+v", rec, consumed)
+	}
+}
+
+// w22/m787: a held save with no unadopted deploy ahead records nothing, and
+// drops a record left from an earlier one: nothing was ever requested, the
+// deploy ahead is adopted already and runs its adopted spec, or the service
+// is suspended and deploys nothing. Each answers at once.
+func TestAHeldWriteWithNothingAheadRecordsNothing(t *testing.T) {
+	cases := map[string]struct {
+		stamped, adopted int64
+		suspended        bool
+	}{
+		"nothing requested": {adopted: 1},
+		"already adopted":   {stamped: 2, adopted: 2},
+		"suspended":         {stamped: 2, adopted: 1, suspended: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			cl, a, ds, patchedAt := adoptionFixture(t, nil)
-			a.Spec.Suspended = tc.suspended
-			a.Status.ReleaseGeneration = tc.adopted
-			if err := cl.Update(context.Background(), a); err != nil {
+			cl, a, ds, _ := adoptionFixture(t, nil)
+			live := a.DeepCopy()
+			if err := appv1alpha1.SetRequestedRelease(live, 1, live.Spec); err != nil {
 				t.Fatal(err)
 			}
+			if tc.stamped > 0 {
+				live.Annotations[appv1alpha1.AnnotationReleaseGeneration] = strconv.FormatInt(tc.stamped, 10)
+			}
+			live.Spec.Suspended = tc.suspended
+			live.Status.ReleaseGeneration = tc.adopted
+			if err := cl.Update(context.Background(), live); err != nil {
+				t.Fatal(err)
+			}
+			live.DeepCopyInto(a)
 			start := time.Now()
 			if err := (&Tracker{Store: ds, AdoptionWait: 10 * time.Second}).PatchLocked(WithSaveOnly(context.Background()), cl, a, store.TriggerSettingsChange, healthCheck); err != nil {
 				t.Fatal(err)
 			}
-			if took := time.Since(start); took > 2*time.Second || patchedAt.Load() != tc.adopted {
-				t.Fatalf("the held save took %s and reached the App with release %d adopted; want it at once", took, patchedAt.Load())
+			if took := time.Since(start); took > time.Second {
+				t.Fatalf("the held save took %s; want it at once", took)
 			}
-			if a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" || len(ds.created) != 0 {
-				t.Fatalf("annotations %v, rows %d; want the change held for the next deploy", a.Annotations, len(ds.created))
+			if _, recorded := a.Annotations[appv1alpha1.AnnotationRequestedRelease]; recorded || a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" || len(ds.created) != 0 {
+				t.Fatalf("annotations %v, rows %d; want the change held with no record", a.Annotations, len(ds.created))
+			}
+		})
+	}
+}
+
+// w22/m787: a staged patch (Render's Update Service) publishes its held
+// change once, and a publish that loses the App race decides the record again
+// against the live App, as it stamps the pending marker again: live's own
+// record of the deploy it stamps is kept, a deploy stamped since gets the
+// spec it was requested with, which the patch has not touched, and a deploy
+// adopted since gets none.
+func TestAStagedHeldWriteDecidesItsRecordAgainstTheLiveApp(t *testing.T) {
+	other := appv1alpha1.AppSpec{Image: "web:recorded"}
+	cases := map[string]struct {
+		race func(live *appv1alpha1.App)
+		want func(live *appv1alpha1.App) *appv1alpha1.RequestedRelease
+	}{
+		"no race": {
+			want: func(live *appv1alpha1.App) *appv1alpha1.RequestedRelease {
+				return &appv1alpha1.RequestedRelease{Generation: 2, Spec: appv1alpha1.AppSpec{Image: "web:v1"}}
+			},
+		},
+		"live recorded the deploy": {
+			race: func(live *appv1alpha1.App) {
+				if err := appv1alpha1.SetRequestedRelease(live, 2, other); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: func(*appv1alpha1.App) *appv1alpha1.RequestedRelease {
+				return &appv1alpha1.RequestedRelease{Generation: 2, Spec: other}
+			},
+		},
+		"a deploy stamped since": {
+			race: func(live *appv1alpha1.App) {
+				live.Spec.RestartedAt = "deploy 3"
+				live.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "3"
+			},
+			want: func(*appv1alpha1.App) *appv1alpha1.RequestedRelease {
+				return &appv1alpha1.RequestedRelease{Generation: 3, Spec: appv1alpha1.AppSpec{Image: "web:v1", RestartedAt: "deploy 3"}}
+			},
+		},
+		"the deploy adopted since": {
+			race: func(live *appv1alpha1.App) { live.Status.ReleaseGeneration = 2 },
+			want: func(*appv1alpha1.App) *appv1alpha1.RequestedRelease { return nil },
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cl, a, ds, _ := adoptionFixture(t, nil)
+			stamp(t, cl, a, 2, nil)
+			stage := NewStage(cl, a)
+			if err := (&Tracker{Store: ds}).Patch(WithSaveOnly(context.Background()), stage, a.DeepCopy(), store.TriggerSettingsChange, healthCheck); err != nil {
+				t.Fatal(err)
+			}
+			if tc.race != nil {
+				live := &appv1alpha1.App{}
+				if err := cl.Get(context.Background(), client.ObjectKeyFromObject(a), live); err != nil {
+					t.Fatal(err)
+				}
+				tc.race(live)
+				if err := cl.Update(context.Background(), live); err != nil {
+					t.Fatal(err)
+				}
+			}
+			published, err := stage.Publish(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if published.Spec.HealthCheckPath != "/healthz" || published.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" {
+				t.Fatalf("published spec %+v, annotations %v; want the held change saved and pending", published.Spec, published.Annotations)
+			}
+			if got, want := requestedRelease(t, published), tc.want(published); !reflect.DeepEqual(got, want) {
+				t.Fatalf("record %+v, want %+v", got, want)
 			}
 		})
 	}

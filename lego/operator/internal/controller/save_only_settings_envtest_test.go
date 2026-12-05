@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/bex-co/bex/lego/operator/internal/build"
 	"github.com/bex-co/bex/lego/operator/internal/predeploy"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -86,6 +87,22 @@ var _ = Describe("Saved settings wait for the next deploy (w8/m135)", func() {
 			metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration, fmt.Sprint(app.Generation+1))
 		})
 	}
+	// heldSave is saveOnly as bex-api writes it since w22/m787: behind a
+	// release stamped and not yet adopted, the first held save also records
+	// the spec that release was requested with (rollout.RecordRequestedRelease).
+	heldSave := func(mutate func(*appv1alpha1.AppSpec)) {
+		GinkgoHelper()
+		update(func(app *appv1alpha1.App) {
+			stamp, _ := appv1alpha1.GenerationAnnotation(app, appv1alpha1.AnnotationReleaseGeneration)
+			rec, err := appv1alpha1.RequestedReleaseOf(app)
+			Expect(err).NotTo(HaveOccurred())
+			if stamp > app.Status.ReleaseGeneration && (rec == nil || rec.Generation != stamp) {
+				Expect(appv1alpha1.SetRequestedRelease(app, stamp, app.Spec)).To(Succeed())
+			}
+			mutate(&app.Spec)
+			metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration, fmt.Sprint(app.Generation+1))
+		})
+	}
 	// deploy is a deploy verb: it stamps the generation it opens. selecting,
 	// when set, selects a recorded release as a Restart or rollback does.
 	deploy := func(selecting func(app *appv1alpha1.App, gen int64)) int64 {
@@ -117,8 +134,10 @@ var _ = Describe("Saved settings wait for the next deploy (w8/m135)", func() {
 		}
 		background := metav1.DeletePropagationBackground
 		for gen := range 8 {
-			_ = k8sClient.Delete(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: predeploy.JobName(name, fmt.Sprintf("gen-%d", gen)), Namespace: "default"}},
-				&client.DeleteOptions{PropagationPolicy: &background})
+			for _, job := range []string{predeploy.JobName(name, fmt.Sprintf("gen-%d", gen)), build.JobName(name, fmt.Sprintf("gen-%d", gen))} {
+				_ = k8sClient.Delete(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: job, Namespace: "default"}},
+					&client.DeleteOptions{PropagationPolicy: &background})
+			}
 		}
 	})
 
@@ -198,12 +217,11 @@ var _ = Describe("Saved settings wait for the next deploy (w8/m135)", func() {
 	})
 
 	// w6/163: a dashboard Settings save deploys at once, and an Update Service
-	// save seconds later waits in bex-api until the operator has adopted that
-	// deploy (rollout.AwaitAdoptionBeforeHold). Written in that order, the
-	// deploy reaches live with the shutdown delay it was opened for, and the
-	// later save waits for the next deploy. Written before the adoption, the
-	// save held the deploy, which stayed created until another deploy
-	// canceled it.
+	// save seconds later holds its change for the next deploy. Written after
+	// the operator adopted that deploy, the save leaves the deploy running the
+	// shutdown delay it was opened for, and waits for the next deploy. Written
+	// before the adoption, it needs the record of that deploy's spec (below,
+	// w22/m787).
 	It("runs a deploy adopted before a later save with its own settings, and holds the save (w6/163)", func() {
 		use("save-behind-adopted-deploy")
 		Expect(k8sClient.Create(ctx, &appv1alpha1.App{
@@ -246,6 +264,192 @@ var _ = Describe("Saved settings wait for the next deploy (w8/m135)", func() {
 		Expect(delay()).To(Equal(int64(120)))
 		Expect(undeployed()).To(BeFalse())
 	})
+
+	// w22/m787: Render's Update Service answers at once behind a deploy the
+	// operator has not adopted yet, and that deploy still runs the settings
+	// it was requested with. bex-api no longer waits for the adoption: the
+	// save records the deploy's spec, and the operator adopts the deploy on
+	// it. Without the record, the operator releases no deploy stamped below a
+	// pending save, so the deploy was held with the save (w6/163).
+	It("runs a deploy stamped before a save on the spec it was requested with, and holds the save (w22/m787)", func() {
+		use("save-before-adoption")
+		Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default",
+				Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}},
+			Spec: appv1alpha1.AppSpec{Image: "busybox:1.36", Port: 3000, Replicas: 1},
+		})).To(Succeed())
+		pass(3)
+		markEnvtestDeploymentReady(nn)
+		pass(2)
+		Expect(getApp().Status.ActiveRevision).To(Equal("rev-1"), "precondition: generation 1 serves")
+		served := *template().Spec.TerminationGracePeriodSeconds
+		delay := func() int64 { GinkgoHelper(); return *template().Spec.TerminationGracePeriodSeconds - served + 30 }
+		command := func() string { GinkgoHelper(); c := appContainer(template()); return fmt.Sprint(c.Command, c.Args) }
+
+		By("a Settings save deploys 300 seconds; an Update Service save lands before the operator adopts it")
+		update(func(app *appv1alpha1.App) {
+			app.Spec.MaxShutdownDelaySeconds = new(int32(300))
+			metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, fmt.Sprint(app.Generation+1))
+		})
+		settings := getApp().Generation
+		heldSave(func(spec *appv1alpha1.AppSpec) {
+			spec.MaxShutdownDelaySeconds = new(int32(120))
+			spec.StartCommand = "node next.js"
+		})
+		Expect(getApp().Status.ReleaseGeneration).To(Equal(int64(1)), "precondition: the operator has not adopted the deploy")
+
+		By("the operator adopts the deploy on its own settings, and it reaches live")
+		pass(3)
+		markEnvtestDeploymentReady(nn)
+		pass(2)
+		app := getApp()
+		Expect(app.Status.ReleaseGeneration).To(Equal(settings), "the deploy is adopted, not held with the save")
+		Expect(app.Status.ActiveRevision).To(Equal(fmt.Sprintf("rev-%d", settings)))
+		Expect(delay()).To(Equal(int64(300)), "the deploy runs the delay it was requested with")
+		Expect(command()).NotTo(ContainSubstring("node next.js"), "the deploy does not run the start command saved after it")
+		Expect(app.Spec.StartCommand).To(Equal("node next.js"), "the save stays saved")
+		Expect(undeployed()).To(BeTrue(), "the save waits for the next deploy")
+
+		By("the next deploy applies the save")
+		next := deploy(nil)
+		pass(3)
+		markEnvtestDeploymentReady(nn)
+		pass(2)
+		Expect(getApp().Status.ActiveRevision).To(Equal(fmt.Sprintf("rev-%d", next)))
+		Expect(delay()).To(Equal(int64(120)))
+		Expect(command()).To(ContainSubstring("node next.js"))
+		Expect(undeployed()).To(BeFalse())
+	})
+
+	// An App a save held before w22/m787 has no record of the deploy's spec:
+	// the operator keeps today's hold, and the next deploy runs the save.
+	It("holds a deploy stamped before a save with no record of its spec until the next deploy", func() {
+		use("save-before-adoption-unrecorded")
+		Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default",
+				Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}},
+			Spec: appv1alpha1.AppSpec{Image: "busybox:1.36", Port: 3000, Replicas: 1},
+		})).To(Succeed())
+		pass(3)
+		markEnvtestDeploymentReady(nn)
+		pass(2)
+		Expect(getApp().Status.ActiveRevision).To(Equal("rev-1"), "precondition: generation 1 serves")
+		served := template()
+
+		update(func(app *appv1alpha1.App) {
+			app.Spec.MaxShutdownDelaySeconds = new(int32(300))
+			metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, fmt.Sprint(app.Generation+1))
+		})
+		saveOnly(func(spec *appv1alpha1.AppSpec) { spec.MaxShutdownDelaySeconds = new(int32(120)) })
+		pass(3)
+		app := getApp()
+		Expect(app.Status.ReleaseGeneration).To(Equal(int64(1)), "with no record the deploy is held with the save")
+		Expect(app.Status.PendingReleaseGeneration).To(BeZero(), "and owed nothing")
+		Expect(equality.Semantic.DeepEqual(*served, *template())).To(BeTrue())
+
+		next := deploy(nil)
+		pass(3)
+		markEnvtestDeploymentReady(nn)
+		pass(2)
+		Expect(getApp().Status.ActiveRevision).To(Equal(fmt.Sprintf("rev-%d", next)))
+		Expect(*template().Spec.TerminationGracePeriodSeconds).To(Equal(*served.Spec.TerminationGracePeriodSeconds+90),
+			"the next deploy runs the 120-second save")
+	})
+
+	// w22/m787, Run K's order: a build is in progress, a deploy is queued
+	// behind it in the latest-pending slot, and an Update Service save of the
+	// branch and the shutdown delay lands before the queued deploy is adopted,
+	// after the operator saw the deploy or before it did. The build in
+	// progress finishes on its own settings, the pass that serves it comes
+	// back for the queued deploy at once, which builds its own branch and runs
+	// its own delay, and the save waits for the deploy after it.
+	DescribeTable("runs a deploy queued behind a build on its own settings after a save, then the next deploy runs the save (w22/m787)",
+		func(app string, operatorSawTheDeploy bool) {
+			use(app)
+			const commitX = "1111111111111111111111111111111111111111"
+			Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default",
+					Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}},
+				Spec: appv1alpha1.AppSpec{Repo: "https://github.com/bex-co/hello", Branch: "main", BuildCommit: commitX,
+					Builder: "dockerfile", Port: 3000, Replicas: 1},
+			})).To(Succeed())
+			pass(3)
+			completeBuildJob(name, "gen-1")
+			pass(1)
+			markEnvtestDeploymentReady(nn)
+			pass(2)
+			Expect(getApp().Status.ActiveRevision).To(Equal("rev-1"), "precondition: generation 1 serves")
+			served := *template().Spec.TerminationGracePeriodSeconds
+			delay := func() int64 { GinkgoHelper(); return *template().Spec.TerminationGracePeriodSeconds - served + 30 }
+			ref := func(gen int64) string {
+				GinkgoHelper()
+				j, err := buildJobFor(name, fmt.Sprintf("gen-%d", gen))
+				Expect(err).NotTo(HaveOccurred(), "generation %d's build was dispatched", gen)
+				for _, c := range append(j.Spec.Template.Spec.InitContainers, j.Spec.Template.Spec.Containers...) {
+					if v := envValue(c.Env, "REF"); v != "" {
+						return v
+					}
+				}
+				return ""
+			}
+			// serveBuild finishes gen's build and rollout, and answers the
+			// result of the pass that records it serving.
+			serveBuild := func(gen int64) reconcile.Result {
+				GinkgoHelper()
+				completeBuildJob(name, fmt.Sprintf("gen-%d", gen))
+				pass(1)
+				markEnvtestDeploymentReady(nn)
+				res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(getApp().Status.ActiveRevision).To(Equal(fmt.Sprintf("rev-%d", gen)), "generation %d serves", gen)
+				return res
+			}
+
+			By("generation 2 builds; a deploy of 300 seconds is queued behind it")
+			building := deploy(func(app *appv1alpha1.App, _ int64) { app.Spec.BuildCommit = "" })
+			pass(1)
+			Expect(getApp().Status.ReleaseGeneration).To(Equal(building), "precondition: generation 2 is building")
+			queued := deploy(func(app *appv1alpha1.App, _ int64) { app.Spec.MaxShutdownDelaySeconds = new(int32(300)) })
+			if operatorSawTheDeploy {
+				pass(1)
+				Expect(getApp().Status.PendingReleaseGeneration).To(Equal(queued), "precondition: the deploy waits in the latest-pending slot")
+			}
+
+			By("an Update Service save of the branch and 120 seconds lands while the deploy waits")
+			heldSave(func(spec *appv1alpha1.AppSpec) {
+				spec.Branch = "next"
+				spec.MaxShutdownDelaySeconds = new(int32(120))
+			})
+			pass(2)
+			Expect(getApp().Status.ReleaseGeneration).To(Equal(building), "the build in progress keeps running")
+			Expect(getApp().Status.PendingReleaseGeneration).To(Equal(queued), "the queued deploy is owed behind it")
+
+			By("the build in progress serves, then the queued deploy builds its own branch and runs its own delay")
+			Expect(serveBuild(building).RequeueAfter).To(Equal(pendingReleaseRequeue), "the pass that serves comes back for the queued deploy")
+			pass(1)
+			Expect(getApp().Status.ReleaseGeneration).To(Equal(queued), "the queued deploy is adopted once the build ahead serves")
+			Expect(ref(queued)).To(Equal("main"), "the queued deploy builds the branch it was requested with")
+			serveBuild(queued)
+			pass(1)
+			Expect(delay()).To(Equal(int64(300)), "the queued deploy runs the delay it was requested with")
+			Expect(getApp().Spec.Branch).To(Equal("next"), "the save stays saved")
+			Expect(undeployed()).To(BeTrue(), "the save waits for the next deploy")
+			pass(2)
+			_, err := buildJobFor(name, fmt.Sprintf("gen-%d", getApp().Generation))
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the save builds nothing until a deploy")
+
+			By("the next deploy builds the saved branch and runs the saved delay")
+			next := deploy(nil)
+			pass(1)
+			Expect(ref(next)).To(Equal("next"))
+			serveBuild(next)
+			pass(1)
+			Expect(delay()).To(Equal(int64(120)))
+			Expect(undeployed()).To(BeFalse())
+		},
+		Entry("after the operator saw the queued deploy", "save-behind-queued-deploy", true),
+		Entry("before the operator saw the queued deploy", "save-before-queued-deploy-seen", false),
+	)
 
 	// runsPlan reads the plan the serving template runs from its app
 	// container's CPU and memory, its serving pool and WEB_CONCURRENCY.

@@ -5861,20 +5861,24 @@ func (s *Service) recordSourceChanged(ctx context.Context, a *appv1alpha1.App, f
 // markSourcePending stamps the generation a source change will land at, so the
 // operator keeps the active release serving until a deploy verb stamps
 // AnnotationReleaseGeneration at that generation or newer. Behind a deploy
-// the operator has not adopted yet it waits for that adoption first, or the
-// marker would hold that deploy too (rollout.AwaitAdoptionBeforeHold, w6/163).
-// A suspended service deploys nothing, so it has no deploy ahead to wait for.
+// the operator has not adopted yet, the same write records the spec that
+// deploy was requested with, which a's spec still is, so the operator runs
+// it on that spec rather than holding it with the marker
+// (rollout.RecordRequestedRelease, w22/m787). It never waits.
 func (s *Service) markSourcePending(ctx context.Context, a *appv1alpha1.App) error {
-	if !a.Spec.Suspended {
-		lister, _ := s.Store.(rollout.DeployLister)
-		if err := rollout.AwaitAdoptionBeforeHold(ctx, s.Client, lister, a, 0); err != nil {
-			return err
-		}
-	}
-	base := client.MergeFrom(a.DeepCopy())
+	before := a.DeepCopy()
 	metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration,
 		strconv.FormatInt(a.Generation+1, 10))
-	return s.Client.Patch(ctx, a, base)
+	if err := rollout.RecordRequestedRelease(a, a.Spec); err != nil {
+		return err
+	}
+	// Under a rollout.Stage a is the staged copy, which may already carry the
+	// record an earlier held row of the same patch decided. This write goes
+	// straight to the API server, so it carries the record whatever a held.
+	if _, recorded := a.Annotations[appv1alpha1.AnnotationRequestedRelease]; recorded {
+		delete(before.Annotations, appv1alpha1.AnnotationRequestedRelease)
+	}
+	return s.Client.Patch(ctx, a, client.MergeFrom(before))
 }
 
 func sameStringPtr(a, b *string) bool {

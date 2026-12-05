@@ -1,13 +1,13 @@
 # w22 · m787 — An Update Service behind a queued deploy answers at once, and the queued deploy still runs the settings it was requested with
 
-**Worker:** worker22 **Goal:** a REST `PATCH /v1/services/{id}`, an MCP `update_service` or a dashboard Update Source that holds settings for the next deploy answers within a second or two behind a queued deploy, as Render's Update Service does (200 in 0.98 s in its own Terraform recording). Today each held setting waits up to 15 s in the request for the operator to adopt the deploy ahead, so two settings answer 503 after 28 s and leave the service half changed. The queued deploy must still run the settings it was requested with, which is what the wait was added to protect (w6/163, #230). **Status:** todo
+**Worker:** worker22 **Goal:** a REST `PATCH /v1/services/{id}`, an MCP `update_service` or a dashboard Update Source that holds settings for the next deploy answers within a second or two behind a queued deploy, as Render's Update Service does (200 in 0.98 s in its own Terraform recording). Today each held setting waits up to 15 s in the request for the operator to adopt the deploy ahead, so two settings answer 503 after 28 s and leave the service half changed. The queued deploy must still run the settings it was requested with, which is what the wait was added to protect (w6/163, #230). **Status:** todo (t001, t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The operator runs a stamped release that a later save waits behind with the spec recorded for it, instead of holding it | 2h | — |
-| [t002](t002.md) | bex-api records the queued release's spec with every held save and stops waiting for its adoption | 1h30m | t001 |
+| [t001](done/t001.md) | The operator runs a stamped release that a later save waits behind with the spec recorded for it, instead of holding it — **DONE** | 2h | — |
+| [t002](done/t002.md) | bex-api records the queued release's spec with every held save and stops waiting for its adoption — **DONE** | 1h30m | t001 |
 | [t003](t003.md) | On a dev stack: `TestWebServiceResource_RuntimeUpdate` passes all four steps, the hand reproduction answers at once, and the checklist, ADR018 and ADR004 say so | 1h15m | t002 |
 | [t004](t004.md) | Render parity | 25m | t003 |
 | [t005](t005.md) | Simplify | 20m | t004 |

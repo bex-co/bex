@@ -800,10 +800,11 @@ func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		return ctrl.Result{}, err
 	}
 	stampReleaseStart(&app, dispatched, time.Now())
-	if view != nil && releaseDecision.pinned {
+	if view != nil && (releaseDecision.pinned || releaseDecision.requested != nil) {
 		// The pinned release builds and runs as it was adopted; the saved spec
-		// waits behind it (w8/m121). In memory only: no App spec write follows
-		// the release decision.
+		// waits behind it (w8/m121). So does a release adopted on the spec it
+		// was requested with, ahead of a save that landed first (w22/m787). In
+		// memory only: no App spec write follows the release decision.
 		ctx = withViewedRelease(ctx, &app, *view)
 	} else if releaseDecision.sourcePending {
 		// A saved change waits for a deploy: the current release keeps running

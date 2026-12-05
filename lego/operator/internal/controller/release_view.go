@@ -48,19 +48,32 @@ func releaseView(saved, adopted appv1alpha1.AppSpec) appv1alpha1.AppSpec {
 }
 
 // decideRelease takes the pass's release decision (prepareAppReleaseDecision)
-// over the release in flight's view, which it also returns. A static Rollback
-// it adopts then carries its restored publication's settings, which only that
-// publication's record holds (carryRestoredPublicationSettings, w32/055).
+// over the release in flight's view, which it also returns, or the view of a
+// release it adopted on the spec it was requested with (w22/m787). A static
+// Rollback it adopts then carries its restored publication's settings, which
+// only that publication's record holds (carryRestoredPublicationSettings,
+// w32/055).
 func (r *AppReconciler) decideRelease(ctx context.Context, app *appv1alpha1.App) (appReleaseDecision, *appv1alpha1.AppSpec, error) {
 	view, err := r.heldReleaseView(ctx, app)
 	if err != nil {
 		return appReleaseDecision{}, nil, err
 	}
-	decision := prepareAppReleaseDecision(app, view)
-	if decision.releaseChanged {
-		err = r.carryRestoredPublicationSettings(ctx, app)
+	if releaseUnadopted(app) && sourceUpdatePending(app) {
+		if _, err := appv1alpha1.RequestedReleaseOf(app); err != nil {
+			logf.FromContext(ctx).Error(err, "read the spec a release was requested with; holding it with the saved change until the next deploy", "app", app.Name)
+		}
 	}
-	return decision, view, err
+	decision := prepareAppReleaseDecision(app, view)
+	if !decision.releaseChanged {
+		return decision, view, nil
+	}
+	if decision.requested == nil {
+		return decision, view, r.carryRestoredPublicationSettings(ctx, app)
+	}
+	err = onSpec(app, *decision.requested, func(requested *appv1alpha1.App) error {
+		return r.carryRestoredPublicationSettings(ctx, requested)
+	})
+	return decision, decision.requested, err
 }
 
 // heldReleaseView is the spec the release in flight was adopted with, viewed

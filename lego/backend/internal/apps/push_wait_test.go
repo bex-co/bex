@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -204,76 +205,100 @@ func TestWritesThroughNameTheReleaseTheAppAdopted(t *testing.T) {
 	})
 }
 
-// w6/163: Render's Update Service (REST PATCH /v1/services/{id}, MCP
-// update_service) saved within seconds of a dashboard Settings save that
-// deploys waits for the operator to adopt that deploy before it holds its own
-// change for the next deploy. Held first, the change held that deploy too:
-// the operator releases no deploy stamped below a pending save, so it stayed
-// created until another deploy canceled it. A saved setting and a saved
-// source (Update Source) wait alike, and the deploy ahead keeps its stamp. A
-// plan saves only too (w6/m609), so it waits alike and stays pending behind
-// that deploy.
-func TestAnUpdateServiceSaveWaitsForTheDeployAheadToBeAdopted(t *testing.T) {
-	delay, image, plan := int32(120), "new:1", "standard"
-	for name, patch := range map[string]ServicePatch{
-		"setting": {MaxShutdownDelaySeconds: &delay},
-		"source":  {Image: &image},
-		"plan":    {Plan: &plan},
+// w22/m787: Render's Update Service (REST PATCH /v1/services/{id}, MCP
+// update_service) answers at once behind a deploy the operator has not
+// adopted yet: 200 in 0.98 s in Render's own recording of the Terraform
+// provider's TestWebServiceResource_RuntimeUpdate, whose step 3 sends a new
+// repo and runtime seconds after a deploy queued behind a build in progress.
+// bex-api waited up to 15 s for that adoption per held setting, so the two
+// answered 503 after 28 s and left the service half changed (w22/037). Each
+// held setting now saves at once, and the patch's one App write records the
+// spec the queued deploy was requested with, which the operator runs it on
+// (w6/163). The operator here never adopts the deploy. A saved setting, a
+// saved source (Update Source) and a plan (w6/m609) hold alike.
+func TestAnUpdateServiceSaveBehindAnUnadoptedDeployAnswersAtOnce(t *testing.T) {
+	delay, image, plan, repo, runtime := int32(120), "new:1", "standard", "https://github.com/render-examples/bun-docker", "docker"
+	imageApp := func() *appv1alpha1.App {
+		a := managedApp("web", "srv-1")
+		a.Spec.Image = "old:1"
+		return a
+	}
+	nativeApp := func() *appv1alpha1.App {
+		a := manage(repoApp("web", "https://github.com/render-examples/express-hello-world", "main"), "srv-1")
+		a.Spec.Runtime, a.Spec.Builder, a.Spec.StartCommand = "node", "buildpacks", "node app.js"
+		return a
+	}
+	for name, tc := range map[string]struct {
+		app   func() *appv1alpha1.App
+		patch ServicePatch
+		saved func(appv1alpha1.AppSpec) bool
+	}{
+		"setting": {imageApp, ServicePatch{MaxShutdownDelaySeconds: &delay},
+			func(s appv1alpha1.AppSpec) bool {
+				return s.MaxShutdownDelaySeconds != nil && *s.MaxShutdownDelaySeconds == delay
+			}},
+		"source": {imageApp, ServicePatch{Image: &image}, func(s appv1alpha1.AppSpec) bool { return s.Image == image }},
+		"plan":   {imageApp, ServicePatch{Plan: &plan}, func(s appv1alpha1.AppSpec) bool { return s.Tier == plan }},
+		"repo and runtime": {nativeApp, ServicePatch{Repo: &repo, Runtime: &runtime},
+			func(s appv1alpha1.AppSpec) bool { return s.Repo == repo && s.Runtime == runtime }},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ls := &listingStore{recordingStore: &recordingStore{}, open: []store.Deploy{{ID: "dep-settings", Status: store.DeployCreated, Generation: 3}}}
-			a := managedApp("web", "srv-1")
-			a.Spec.Image = "old:1"
+			// Release 2 builds, and release 3 waits behind it in the
+			// latest-pending slot.
+			ls := &listingStore{recordingStore: &recordingStore{}, open: []store.Deploy{
+				{ID: "dep-building", Status: store.DeployBuildInProgress, Generation: 2},
+				{ID: "dep-queued", Status: store.DeployQueued, Generation: 3, OverlapPending: true},
+			}}
+			a := tc.app()
 			a.Generation = 3
 			a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "3"}
-			a.Status.ReleaseGeneration = 1
+			a.Status.ReleaseGeneration = 2
 			svc, cl := newService(ls, a)
+			requested := getApp(t, cl, "web").Spec
+			svc.GitHub = &fakeCloneTokens{ok: true}
 			var mu sync.Mutex
-			var writtenAt []int64
+			var specWrites int
 			svc.Client = interceptor.NewClient(cl.(client.WithWatch), interceptor.Funcs{
 				Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
-					stored := &appv1alpha1.App{}
-					if err := c.Get(ctx, client.ObjectKeyFromObject(obj), stored); err != nil {
+					before := &appv1alpha1.App{}
+					if err := c.Get(ctx, client.ObjectKeyFromObject(obj), before); err != nil {
+						return err
+					}
+					if err := c.Patch(ctx, obj, patch, opts...); err != nil {
 						return err
 					}
 					// The preflight's admission dry-run writes nothing.
 					var po client.PatchOptions
-					if po.ApplyOptions(opts); len(po.DryRun) == 0 {
+					if po.ApplyOptions(opts); len(po.DryRun) == 0 && !reflect.DeepEqual(before.Spec, obj.(*appv1alpha1.App).Spec) {
 						mu.Lock()
-						writtenAt = append(writtenAt, stored.Status.ReleaseGeneration)
+						specWrites++
 						mu.Unlock()
 					}
-					return c.Patch(ctx, obj, patch, opts...)
+					return nil
 				},
 			})
-			go func() {
-				time.Sleep(300 * time.Millisecond)
-				adopted := getApp(t, cl, "web")
-				adopted.Status.ReleaseGeneration = 3
-				if err := cl.Update(context.Background(), adopted); err != nil {
-					t.Error(err)
-				}
-			}()
 			start := time.Now()
-			if _, err := svc.ApplyServicePatch(context.Background(), "web", patch); err != nil {
+			if _, err := svc.ApplyServicePatch(context.Background(), "web", tc.patch); err != nil {
 				t.Fatalf("ApplyServicePatch: %v", err)
 			}
-			mu.Lock()
-			defer mu.Unlock()
-			if took := time.Since(start); len(writtenAt) == 0 || took < 250*time.Millisecond {
-				t.Fatalf("the save wrote the App %d times after %s; want it written after the operator adopted release 3", len(writtenAt), took)
-			}
-			for _, gen := range writtenAt {
-				if gen != 3 {
-					t.Fatalf("the save wrote the App with releases %v adopted; want every write after release 3 was", writtenAt)
-				}
+			if took := time.Since(start); took > 2*time.Second {
+				t.Fatalf("the save took %s; want Render's answer at once", took)
 			}
 			got := getApp(t, cl, "web")
+			mu.Lock()
+			defer mu.Unlock()
+			if !tc.saved(got.Spec) || specWrites != 1 {
+				t.Fatalf("spec %+v in %d spec writes; want every setting saved in one App write", got.Spec, specWrites)
+			}
 			if got.Annotations[appv1alpha1.AnnotationReleaseGeneration] != "3" || got.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] != "4" || len(ls.deployCalls) != 0 {
 				t.Fatalf("annotations %v, rows %d; want release 3 still stamped and the save pending at 4, with no deploy of its own", got.Annotations, len(ls.deployCalls))
 			}
-			if patch.Plan != nil && got.Spec.Tier != plan {
-				t.Fatalf("spec.tier = %q, want the saved %q", got.Spec.Tier, plan)
+			rec, err := appv1alpha1.RequestedReleaseOf(got)
+			if err != nil || rec == nil || rec.Generation != 3 {
+				t.Fatalf("record %+v, %v; want the spec release 3 was requested with", rec, err)
+			}
+			if !reflect.DeepEqual(rec.Spec, requested) {
+				t.Fatalf("recorded spec %+v; want the spec before the patch %+v", rec.Spec, requested)
 			}
 		})
 	}

@@ -111,18 +111,16 @@ type Tracker struct {
 	AdoptionWait time.Duration
 }
 
-// awaitAdoption holds a write through this Tracker, as Stamp decided it,
-// behind a deploy the operator has not adopted: one that rolls a release
-// (AwaitAdoption), or one that held its change for the next deploy and would
-// otherwise hold that deploy too (AwaitAdoptionBeforeHold, w6/163).
+// awaitAdoption holds a write through this Tracker that rolls a release, as
+// Stamp decided it, behind a deploy the operator has not adopted
+// (AwaitAdoption). A write that holds its change for the next deploy answers
+// at once: it records the spec of the deploy ahead instead
+// (RecordRequestedRelease, w22/m787).
 func (t *Tracker) awaitAdoption(ctx context.Context, cl client.Reader, a *appv1alpha1.App, before *Snapshot) error {
-	if t == nil || (!before.rolls && !before.pends) {
+	if t == nil || !before.rolls {
 		return nil
 	}
 	lister, _ := t.Store.(DeployLister)
-	if before.pends {
-		return AwaitAdoptionBeforeHold(ctx, cl, lister, a, t.AdoptionWait)
-	}
 	return AwaitAdoption(ctx, cl, lister, a, t.AdoptionWait)
 }
 
@@ -188,9 +186,6 @@ type Snapshot struct {
 	// saveOnly holds a rolling change for the next deploy instead of
 	// stamping one (WithSaveOnly).
 	saveOnly bool
-	// pends is Stamp's verdict for a save-only write to a service that
-	// deploys: it held a rolling change for the next deploy.
-	pends bool
 }
 
 type saveOnlyKey struct{}
@@ -252,14 +247,16 @@ func beforeIn(ctx context.Context, a *appv1alpha1.App) Snapshot {
 // history to keep, so it is left alone. On a suspended App, and for a
 // save-only write (WithSaveOnly), a rolling change is held for the next deploy
 // instead (the pending-source annotation), and Stamp reports false: nothing
-// deploys while the service is suspended, or until the caller deploys.
-func (s *Snapshot) Stamp(a *appv1alpha1.App) bool {
+// deploys while the service is suspended, or until the caller deploys. A
+// held change behind a deploy the operator has not adopted yet records that
+// deploy's spec (RecordRequestedRelease), so the deploy still runs it.
+func (s *Snapshot) Stamp(a *appv1alpha1.App) (bool, error) {
 	if s == nil || a == nil || s.appID == "" {
-		return false
+		return false, nil
 	}
 	s.rolls = appv1alpha1.SpecRollsRelease(s.spec, a.Spec)
 	if !s.rolls {
-		return false
+		return false, nil
 	}
 	if a.Annotations == nil {
 		a.Annotations = map[string]string{}
@@ -273,15 +270,14 @@ func (s *Snapshot) Stamp(a *appv1alpha1.App) bool {
 		// the annotation the source-update hold (apps.markSourcePending) writes.
 		a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = strconv.FormatInt(s.generation+1, 10)
 		s.rolls = false
-		s.pends = !a.Spec.Suspended
-		return false
+		return false, RecordRequestedRelease(a, s.spec)
 	}
 	// The release this write mints carries the env-group links staged while the
 	// service had Auto-Deploy off (w4/m239), its group refs in creation order
 	// (w4/m355).
 	PrepareGroupRefsForRelease(a)
 	a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = strconv.FormatInt(s.generation+1, 10)
-	return true
+	return true, nil
 }
 
 // Patch is the whole dance in one call: snapshot a, apply mutate, stamp the
@@ -305,7 +301,10 @@ func (t *Tracker) Patch(ctx context.Context, cl client.Client, a *appv1alpha1.Ap
 	if err := t.keepSelectedImage(ctx, trigger, before, a); err != nil {
 		return err
 	}
-	tracked := before.Stamp(a)
+	tracked, err := before.Stamp(a)
+	if err != nil {
+		return err
+	}
 	if err := t.refresh(ctx, &cloneRefresh{}, before, a); err != nil {
 		return err
 	}
@@ -340,7 +339,10 @@ func (t *Tracker) PatchLocked(ctx context.Context, cl client.Client, a *appv1alp
 		if err := t.keepSelectedImage(ctx, trigger, before, a); err != nil {
 			return err
 		}
-		tracked = before.Stamp(a)
+		var err error
+		if tracked, err = before.Stamp(a); err != nil {
+			return err
+		}
 		if err := t.refresh(ctx, &clone, before, a); err != nil {
 			return err
 		}

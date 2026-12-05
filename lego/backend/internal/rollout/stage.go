@@ -233,7 +233,11 @@ func (s *Stage) Publish(ctx context.Context) (*appv1alpha1.App, error) {
 // rebase re-applies the staged change on top of live — on the first attempt
 // live is original, so the result is exactly the staged App. The pending-source
 // marker a setter stamps names "the generation my write produces", which after
-// a lost race is live's next one, not original's. Every staged write is
+// a lost race is live's next one, not original's. The record of the spec a
+// release ahead was requested with is decided against live too
+// (RecordRequestedRelease): live's own record of the release it stamps is
+// kept, a release stamped since gets live's spec, which this change has not
+// touched, and a release adopted since gets none. Every staged write is
 // save-only (ApplyServicePatch, rollout.WithSaveOnly), so none stamps a release
 // or selects a release image for rebase to carry.
 func (s *Stage) rebase(live *appv1alpha1.App) (*appv1alpha1.App, error) {
@@ -261,8 +265,20 @@ func (s *Stage) rebase(live *appv1alpha1.App) (*appv1alpha1.App, error) {
 	if err := json.Unmarshal(merged, next); err != nil {
 		return nil, err
 	}
-	if s.staged.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] != s.original.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] {
-		metav1.SetMetaDataAnnotation(&next.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration, strconv.FormatInt(live.Generation+1, 10))
+	pending, requested := appv1alpha1.AnnotationPendingSourceGeneration, appv1alpha1.AnnotationRequestedRelease
+	held := s.staged.Annotations[pending] != s.original.Annotations[pending]
+	if held {
+		metav1.SetMetaDataAnnotation(&next.ObjectMeta, pending, strconv.FormatInt(live.Generation+1, 10))
+	}
+	if !held && s.staged.Annotations[requested] == s.original.Annotations[requested] {
+		return next, nil
+	}
+	delete(next.Annotations, requested)
+	if rec, ok := live.Annotations[requested]; ok {
+		metav1.SetMetaDataAnnotation(&next.ObjectMeta, requested, rec)
+	}
+	if err := RecordRequestedRelease(next, live.Spec); err != nil {
+		return nil, err
 	}
 	return next, nil
 }

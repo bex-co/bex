@@ -48,12 +48,15 @@ import (
 //     and pends behind the operator's pin.
 //   - A change saved for the next deploy (Render's Update Service and Update
 //     Source: a save-only write through a Tracker, the source-pending
-//     marker) waits the same way under either policy
-//     (AwaitAdoptionBeforeHold, w6/163). The operator releases no deploy
-//     stamped below a pending save, so written first the save held the
-//     deploy ahead too, left created until another deploy canceled it.
-//     Written once that deploy is adopted, the save leaves it running the
-//     settings it was requested with and waits for the next deploy.
+//     marker) never waits, as Render's Update Service answers at once
+//     behind a queued deploy (w22/m787). The operator releases no deploy
+//     stamped below a pending save, so a save written before the deploy
+//     ahead is adopted records the spec that deploy was requested with
+//     (RecordRequestedRelease), in the same write, and the operator runs
+//     the deploy on it. Without the record the save held that deploy too,
+//     left created until another deploy canceled it (w6/163); waiting for
+//     the adoption instead ran out behind any build longer than the wait,
+//     and two held settings outlasted the request (w22/037).
 
 // DeployLister is the deploy-history read ServedRelease and the Wait rule
 // need; *store.PGStore provides it.
@@ -78,25 +81,8 @@ func DeployAheadUnadopted(ctx context.Context, lister DeployLister, a *appv1alph
 	return executing || (aheadEnded && waiting), nil
 }
 
-// HoldAheadUnadopted reports that a change held for a's next deploy must wait:
-// an executing release the operator has not adopted, or a release waiting in
-// the latest-pending slot it has not adopted. Unlike DeployAheadUnadopted it
-// does not ask whether the deploy ahead has ended: a held change starts no
-// release, so it replaces nothing, and written before the waiting release is
-// adopted the pending save holds that release too — or, once the deploy ahead
-// is adopted, the waiting release runs and consumes the save, deploying
-// settings it was requested without. The executing row's adoption is not the
-// all-clear while a newer release still waits unadopted behind it.
-func HoldAheadUnadopted(ctx context.Context, lister DeployLister, a *appv1alpha1.App) (bool, error) {
-	executing, waiting, _, err := scanAhead(ctx, lister, a)
-	if err != nil {
-		return false, err
-	}
-	return executing || waiting, nil
-}
-
 // scanAhead reads a's open deploys once and reports the three facts the wait
-// rules decide on: an executing release ahead of the adopted one, a release
+// rule decides on: an executing release ahead of the adopted one, a release
 // waiting in the latest-pending slot ahead of it, and whether the deploy
 // ahead has ended (no row executing, or the App serving the still-recorded
 // row's release).
@@ -139,40 +125,16 @@ const adoptionPoll = 200 * time.Millisecond
 // then pends behind the release in flight instead of replacing it.
 //
 // It never refuses the write: a read that fails, a service the operator has
-// never adopted a release of, and Render's Override policy (the newest
-// release replaces the one in flight at once) write through as before. A
-// service's first release reads the settings saved before it starts
+// never adopted a release of, Render's Override policy (the newest release
+// replaces the one in flight at once) and a wait that runs out write through
+// as before, so a stuck operator cannot wedge saves. A service's first
+// release reads the settings saved before it starts
 // (firstReleaseReadsSavedSource in the operator), so the settings a create
 // writes after its first deploy opened, such as a Blueprint's copied
 // values, still reach that deploy. a itself is not changed.
 func AwaitAdoption(ctx context.Context, cl client.Reader, lister DeployLister, a *appv1alpha1.App, wait time.Duration) error {
-	if a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] == appv1alpha1.OverlappingDeployPolicyOverride {
-		return nil
-	}
-	return awaitAdoption(ctx, cl, lister, a, wait, DeployAheadUnadopted)
-}
-
-// AwaitAdoptionBeforeHold is AwaitAdoption for a write that holds a change for
-// a's next deploy (w6/163): a save-only write, or the source-pending marker.
-// It waits under Render's Override policy too, since a held change starts no
-// release that could replace the deploy ahead; it would only hold it. And it
-// waits on the hold rule (HoldAheadUnadopted) rather than the deploy-ahead
-// rule: a rolling write pends behind the release in flight, but a held change
-// starts no release, so the executing row's adoption is not its all-clear
-// while a newer release still waits unadopted behind it.
-func AwaitAdoptionBeforeHold(ctx context.Context, cl client.Reader, lister DeployLister, a *appv1alpha1.App, wait time.Duration) error {
-	return awaitAdoption(ctx, cl, lister, a, wait, HoldAheadUnadopted)
-}
-
-// awaitAdoption holds the calling write while ahead reports an unadopted
-// release ahead of a, re-reading the App until none is, or wait has passed
-// (DefaultAdoptionWait when zero, no wait when negative).
-//
-// It never refuses the write: a read that fails, a service the operator has
-// never adopted a release of, and a wait that runs out write through as
-// before, so a stuck operator cannot wedge saves. a itself is not changed.
-func awaitAdoption(ctx context.Context, cl client.Reader, lister DeployLister, a *appv1alpha1.App, wait time.Duration, ahead func(context.Context, DeployLister, *appv1alpha1.App) (bool, error)) error {
-	if wait < 0 || lister == nil || a.Labels[store.LabelAppID] == "" {
+	if a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] == appv1alpha1.OverlappingDeployPolicyOverride ||
+		wait < 0 || lister == nil || a.Labels[store.LabelAppID] == "" {
 		return nil
 	}
 	if wait == 0 {
@@ -191,7 +153,7 @@ func awaitAdoption(ctx context.Context, cl client.Reader, lister DeployLister, a
 		if live.Status.ReleaseGeneration == 0 {
 			return nil
 		}
-		behind, err := ahead(ctx, lister, live)
+		behind, err := DeployAheadUnadopted(ctx, lister, live)
 		if err != nil || !behind {
 			return ctx.Err()
 		}
@@ -209,4 +171,28 @@ func awaitAdoption(ctx context.Context, cl client.Reader, lister DeployLister, a
 			return ctx.Err()
 		}
 	}
+}
+
+// RecordRequestedRelease records, on a write that holds a change for a's next
+// deploy, the spec the release stamped ahead of it was requested with
+// (appv1alpha1.AnnotationRequestedRelease, w22/m787): before, a's spec just
+// before the write's change. It needs no deploy history and never waits. The
+// record is for the release AnnotationReleaseGeneration stamps while the
+// operator has not adopted it (status.releaseGeneration below the stamp). A
+// record for that release already there is kept: the spec before the first
+// held save is the release's own, and a later save's is not. Any other record
+// is dropped, and a release the operator adopted, or a suspended service,
+// which deploys nothing, gets none. A stale status read can only record a
+// release the operator has adopted already, and the operator ignores that
+// record.
+func RecordRequestedRelease(a *appv1alpha1.App, before appv1alpha1.AppSpec) error {
+	stamped, ok := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
+	if !ok || stamped <= a.Status.ReleaseGeneration || a.Spec.Suspended {
+		delete(a.Annotations, appv1alpha1.AnnotationRequestedRelease)
+		return nil
+	}
+	if rec, err := appv1alpha1.RequestedReleaseOf(a); err == nil && rec != nil && rec.Generation == stamped {
+		return nil
+	}
+	return appv1alpha1.SetRequestedRelease(a, stamped, before)
 }

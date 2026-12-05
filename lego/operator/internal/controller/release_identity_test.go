@@ -732,6 +732,146 @@ func TestPendingReleaseOwedAfterTheCurrentReleaseSettles(t *testing.T) {
 	}
 }
 
+// requestedReleaseCase is a service that serves release 2, with release 3
+// stamped and not adopted and a save pending at generation 4 (w22/m787):
+// served is release 2's spec, requested release 3's and saved the spec after
+// the save. record writes the record bex-api keeps of release gen's spec.
+type requestedReleaseCase struct {
+	served, requested, saved appv1alpha1.AppSpec
+}
+
+func newRequestedReleaseCase() requestedReleaseCase {
+	c := requestedReleaseCase{served: appv1alpha1.AppSpec{Repo: "https://github.com/acme/web", Branch: "main", HealthCheckPath: "/", RestartedAt: "t2"}}
+	c.requested = c.served
+	c.requested.RestartedAt, c.requested.MaxShutdownDelaySeconds = "t3", new(int32(300))
+	c.saved = c.requested
+	c.saved.Branch, c.saved.MaxShutdownDelaySeconds = "next", new(int32(120))
+	return c
+}
+
+func (c requestedReleaseCase) record(t *testing.T, gen int64) string {
+	t.Helper()
+	app := &appv1alpha1.App{}
+	if err := appv1alpha1.SetRequestedRelease(app, gen, c.requested); err != nil {
+		t.Fatal(err)
+	}
+	return app.Annotations[appv1alpha1.AnnotationRequestedRelease]
+}
+
+// app is the service with rec as its record ("" for none).
+func (c requestedReleaseCase) app(rec string) *appv1alpha1.App {
+	id := desiredAppReleaseIdentity(c.served)
+	a := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Generation: 4, Annotations: map[string]string{
+			appv1alpha1.AnnotationReleaseGeneration:       "3",
+			appv1alpha1.AnnotationPendingSourceGeneration: "4",
+		}},
+		Spec: c.saved,
+		Status: appv1alpha1.AppStatus{
+			Phase: appv1alpha1.PhaseRunning, Image: "registry.example/acme/web@sha256:two", ActiveRevision: "rev-2",
+			ReleaseGeneration: 2, ArtifactFingerprint: id.artifact, ReleaseArtifactFingerprint: id.artifact, ReleaseFingerprint: id.release,
+		},
+	}
+	if rec != "" {
+		a.Annotations[appv1alpha1.AnnotationRequestedRelease] = rec
+	}
+	return a
+}
+
+// w22/m787: a deploy stamped before a save held for the next deploy, which the
+// operator had not adopted when the save landed, runs on the spec bex-api
+// recorded it was requested with, and the save still reads as not deployed.
+func TestARequestedReleaseRunsOnTheSpecItWasRequestedWith(t *testing.T) {
+	c := newRequestedReleaseCase()
+	view := releaseView(c.saved, c.requested)
+	want := desiredAppReleaseIdentity(view)
+	a := c.app(c.record(t, 3))
+	decision := prepareAppReleaseDecision(a, nil)
+	if decision.requested == nil || !decision.releaseChanged || decision.sourcePending {
+		t.Fatalf("decision = %+v, want release 3 adopted on its requested spec", decision)
+	}
+	if decision.requested.Branch != "main" || *decision.requested.MaxShutdownDelaySeconds != 300 {
+		t.Fatalf("the pass runs branch %q, delay %d; want the requested main and 300", decision.requested.Branch, *decision.requested.MaxShutdownDelaySeconds)
+	}
+	if a.Status.ReleaseGeneration != 3 || a.Status.ReleaseFingerprint != want.release || a.Status.ReleaseArtifactFingerprint != want.artifact ||
+		decision.desired != want || !decision.artifactChanged {
+		t.Fatalf("status %+v, decision %+v; want release 3 with its requested identity %+v", a.Status, decision, want)
+	}
+	if a.Status.ReleaseSettingsFingerprint != releaseSettingsFingerprint(view) || a.Status.ReleaseSettingsFingerprint == releaseSettingsFingerprint(c.saved) {
+		t.Fatal("the release's settings must be its requested ones, so the save still reads as not deployed")
+	}
+	if a.Spec.Branch != "next" {
+		t.Fatal("the decision must not write the saved spec")
+	}
+}
+
+// w22/m787: only a record of the stamped release counts. One for an older
+// stamp, an unreadable one or none keeps today's hold: the release is held
+// with the save and owed nothing.
+func TestARequestedReleaseWithoutItsRecordIsHeldWithTheSave(t *testing.T) {
+	c := newRequestedReleaseCase()
+	for name, rec := range map[string]string{
+		"a record of an older release": c.record(t, 2),
+		"an unreadable record":         "{",
+		"no record":                    "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := c.app(rec)
+			decision := prepareAppReleaseDecision(a, nil)
+			if decision.requested != nil || !decision.sourcePending || a.Status.ReleaseGeneration != 2 || a.Status.PendingReleaseGeneration != 0 {
+				t.Fatalf("decision = %+v, release %d pending %d; want release 3 held with the save", decision, a.Status.ReleaseGeneration, a.Status.PendingReleaseGeneration)
+			}
+		})
+	}
+}
+
+// w22/m787: a record never overrides a canceled request, a suspended service
+// or a first release, which reads the saved source (w21/051).
+func TestARequestedReleaseYieldsToACancelASuspendAndAFirstRelease(t *testing.T) {
+	c := newRequestedReleaseCase()
+	t.Run("a canceled request", func(t *testing.T) {
+		a := c.app(c.record(t, 3))
+		a.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = "3"
+		if decision := prepareAppReleaseDecision(a, nil); decision.requested != nil || !decision.canceled || a.Status.ReleaseGeneration != 2 {
+			t.Fatalf("decision = %+v, release %d; want the cancel to keep release 2", decision, a.Status.ReleaseGeneration)
+		}
+	})
+	t.Run("a suspended service", func(t *testing.T) {
+		a := c.app(c.record(t, 3))
+		a.Spec.Suspended = true
+		if decision := prepareAppReleaseDecision(a, nil); decision.requested != nil || a.Status.ReleaseGeneration != 2 {
+			t.Fatalf("decision = %+v, release %d; want nothing adopted while suspended", decision, a.Status.ReleaseGeneration)
+		}
+	})
+	t.Run("a first release reads the saved source", func(t *testing.T) {
+		a := c.app(c.record(t, 1))
+		a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "1"
+		a.Status = appv1alpha1.AppStatus{}
+		decision := prepareAppReleaseDecision(a, nil)
+		if decision.requested != nil || decision.desired != desiredAppReleaseIdentity(c.saved) || a.Status.ReleaseGeneration != 1 {
+			t.Fatalf("decision = %+v, release %d; want release 1 from the saved spec (w21/051)", decision, a.Status.ReleaseGeneration)
+		}
+	})
+}
+
+// w22/m787: behind a release in flight the requested release waits in the
+// latest-pending slot, owed, so the pass that settles the release in flight
+// comes back for it. Without a record it is owed nothing, as before.
+func TestARequestedReleaseIsOwedBehindAReleaseInFlight(t *testing.T) {
+	c := newRequestedReleaseCase()
+	for rec, owed := range map[string]int64{c.record(t, 3): 3, "": 0} {
+		a := c.app(rec)
+		a.Status.Phase = appv1alpha1.PhaseDeploying
+		a.Status.ActiveRevision = "rev-1"
+		heldView := c.served
+		decision := prepareAppReleaseDecision(a, &heldView)
+		if !decision.pinned || decision.requested != nil || a.Status.ReleaseGeneration != 2 || a.Status.PendingReleaseGeneration != owed {
+			t.Fatalf("recorded %v: decision = %+v, release %d pending %d; want release 2 pinned with %d owed",
+				rec != "", decision, a.Status.ReleaseGeneration, a.Status.PendingReleaseGeneration, owed)
+		}
+	}
+}
+
 // TestStampReleaseStart pins w4/449's dispatch record: a forward move of the
 // release generation stamps that generation's start, while a cancel's revert,
 // a survivor's redispatch, an unchanged generation and a re-stamp of an

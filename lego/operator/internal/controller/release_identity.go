@@ -486,6 +486,9 @@ type appReleaseDecision struct {
 	// pinned keeps the release in flight on its own identity; with a view
 	// (heldReleaseView) the rest of the pass runs on it.
 	pinned bool
+	// requested is the view of a release adopted on the spec it was requested
+	// with (adoptRequestedRelease); the rest of the pass runs on it.
+	requested *appv1alpha1.AppSpec
 }
 
 // releaseInFlight reports whether a source, saved-image or selected release is
@@ -623,6 +626,10 @@ func prepareAppReleaseDecision(app *appv1alpha1.App, view *appv1alpha1.AppSpec) 
 		return decision
 	}
 	if sourceUpdatePending(app) {
+		// A release stamped before the save, which the operator had not
+		// adopted when the save landed, runs on the spec it was requested
+		// with, which bex-api recorded with the save (w22/m787).
+		requested := requestedReleaseView(app)
 		// A release in flight keeps building and rolling its own source; the
 		// saved source waits for a deploy behind it (w8/124). It reads that
 		// source from its adopted view (w8/m121), or, adopted before views were
@@ -630,12 +637,23 @@ func prepareAppReleaseDecision(app *appv1alpha1.App, view *appv1alpha1.AppSpec) 
 		// artifact is built — since an undispatched build would read the saved
 		// source.
 		if releaseInFlight(held) && (view != nil || releaseSourceFixed(app)) {
+			if requested != nil {
+				// The requested release waits in the latest-pending slot, owed
+				// once the release in flight settles: a settle pass writes
+				// only status, which wakes no reconcile on its own.
+				owePendingRelease(app)
+			}
 			return pinnedReleaseDecision(app)
+		}
+		if requested != nil {
+			return adoptRequestedRelease(app, *requested)
 		}
 		// The release settled. A newer generation the pending slot coalesced
 		// while it ran is the save itself, which only a deploy consumes, so it
 		// is owed nothing: left there it requeued the settled release every
-		// second until the next deploy (w8/m460).
+		// second until the next deploy (w8/m460). A release stamped before the
+		// save with no record of its spec, written before w22/m787, is held
+		// with the save until the next deploy.
 		app.Status.PendingReleaseGeneration = 0
 		pinned := appReleaseIdentity{
 			artifact: app.Status.ArtifactFingerprint,
@@ -657,15 +675,71 @@ func prepareAppReleaseDecision(app *appv1alpha1.App, view *appv1alpha1.AppSpec) 
 	// cancel-the-running-build newest-wins, which livelocked under sustained
 	// pushes.
 	if app.Status.ReleaseFingerprint != desired.release && releaseInFlight(held) {
-		if pending := requestedReleaseGeneration(app); pending > app.Status.PendingReleaseGeneration {
-			// A genuinely newer generation coalesced into the pending slot. Meter it
-			// once per new pending generation — the tripwire that separates a
-			// supersede (expected) from a user Cancel (canceled) in the SLIs.
-			recordBuildOutcome(buildOutcomeSuperseded)
-			app.Status.PendingReleaseGeneration = pending
-		}
+		owePendingRelease(app)
 		return pinnedReleaseDecision(app)
 	}
+	return adoptRelease(app, desired)
+}
+
+// owePendingRelease coalesces the requested release into the latest-pending
+// slot behind the release in flight (ADR060 §D1a).
+func owePendingRelease(app *appv1alpha1.App) {
+	if pending := requestedReleaseGeneration(app); pending > app.Status.PendingReleaseGeneration {
+		// A genuinely newer generation coalesced into the pending slot. Meter it
+		// once per new pending generation — the tripwire that separates a
+		// supersede (expected) from a user Cancel (canceled) in the SLIs.
+		recordBuildOutcome(buildOutcomeSuperseded)
+		app.Status.PendingReleaseGeneration = pending
+	}
+}
+
+// requestedReleaseView is the release bex-api stamped and the operator has not
+// adopted, viewed through the spec bex-api recorded it was requested with
+// (AnnotationRequestedRelease, w22/m787) and the saved spec's operational
+// fields, as releaseView keeps them. It is nil when the record names another
+// release or does not parse, and on a suspended service, which deploys
+// nothing.
+func requestedReleaseView(app *appv1alpha1.App) *appv1alpha1.AppSpec {
+	if !releaseUnadopted(app) || app.Spec.Suspended {
+		return nil
+	}
+	rec, err := appv1alpha1.RequestedReleaseOf(app)
+	if stamped, _ := stampedReleaseGeneration(app); err != nil || rec == nil || rec.Generation != stamped {
+		return nil
+	}
+	view := releaseView(app.Spec, rec.Spec)
+	return &view
+}
+
+// adoptRequestedRelease adopts the release requestedReleaseView names, as
+// adoptRelease adopts the saved spec's, on the spec it was requested
+// with: a save held for the next deploy landed before the operator adopted it
+// (w22/m787). The pass then runs on that view (decision.requested), so the
+// release builds, records and runs its own settings, and from the next pass
+// the adopted view carries it as any release in flight (w8/m121) while the
+// save keeps waiting.
+func adoptRequestedRelease(app *appv1alpha1.App, view appv1alpha1.AppSpec) appReleaseDecision {
+	decision := onSpec(app, view, func(viewed *appv1alpha1.App) appReleaseDecision {
+		return adoptRelease(viewed, desiredAppReleaseIdentity(view))
+	})
+	decision.requested = &view
+	return decision
+}
+
+// onSpec runs f on app with spec in place of its saved spec, and keeps the
+// status f writes: a decision on a view mutates only operator-owned status,
+// never the saved spec.
+func onSpec[T any](app *appv1alpha1.App, spec appv1alpha1.AppSpec, f func(*appv1alpha1.App) T) T {
+	viewed := *app
+	viewed.Spec = spec
+	out := f(&viewed)
+	app.Status = viewed.Status
+	return out
+}
+
+// adoptRelease adopts the release app's spec requests, whose identity is
+// desired, when it is not the current one.
+func adoptRelease(app *appv1alpha1.App, desired appReleaseIdentity) appReleaseDecision {
 	app.Status.PendingReleaseGeneration = 0
 
 	artifactChanged := app.Status.ArtifactFingerprint != desired.artifact
