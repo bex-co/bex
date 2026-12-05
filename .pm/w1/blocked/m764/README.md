@@ -1,6 +1,6 @@
 # w1 · m764 — Every project resource is in one of its environments, as on Render
 
-**Worker:** worker1 **Goal:** no REST, GraphQL, MCP or dashboard write leaves a service, Postgres or Key Value in a project without one of its environments. Production's existing ones are placed, and the project page's `Unassigned` section and the Move Services modal's `Unassigned` group are gone. **Status:** blocked (pin must carry `96aa1cc6b8`, then t006's check of the project page's header at 390 px; t004's workspace-wide production counts need `HCLOUD_TOKEN` in this checkout's `.env`, from the user. t001–t003, t005 and t007–t009 done; t006's walk on pin `ff009a4e12d5` found two 390 px defects, and its re-check on pin `34931b9411e2` found them fixed and a third, a long project name widening the header, that `96aa1cc6b8` fixes)
+**Worker:** worker1 **Goal:** no REST, GraphQL, MCP or dashboard write leaves a service, Postgres or Key Value in a project without one of its environments. Production's existing ones are placed, and the project page's `Unassigned` section and the Move Services modal's `Unassigned` group are gone. **Status:** blocked (t004's workspace-wide production counts need `HCLOUD_TOKEN` in this checkout's `.env`, from the user; then t010. t001–t003 and t005–t009 done; t006 ended on pin `5d12d65a8c7e`, where the project page's header at 390 px cuts a long project name short beside its gear with no sideways scroll in eight locales)
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | Each row's Move is Render's project and environment menu — **DONE** | 1h30m | — |
 | [t004](t004.md) | Place production's project-only resources, and keep new ones from appearing | 2h | t001, t002, t003 |
 | [t005](done/t005.md) | Retire the `Unassigned` section and group — **DONE** | 1h | t004 |
-| [t006](t006.md) | Walk every surface on a dev-N stack, then on production | 1h15m | t005 |
+| [t006](done/t006.md) | Walk every surface on a dev-N stack, then on production — **DONE** | 1h15m | t005 |
 | [t007](done/t007.md) | Render parity — **DONE** | 20m | t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007 |
@@ -45,7 +45,7 @@ Total: **10 tasks, about 10h15m**.
 - **Source:** verified evidence, `/loopx w1`. The pin gate cleared by itself: `chore(deploy): pin platform images to ff009a4e12d5` (`4278f65466`) carries `a5bae0d13c` (`git merge-base --is-ancestor a5bae0d13c ff009a4e12d5`). It is the first pin that does: `3c628aa47aea` and `5eeb1d06dec8` do not.
 - **The deploy.** `deploy.yml` run 47428430591 ran `build` (21:27:52–21:45:30Z) and `deploy` (21:53:16–22:01:03Z), both successful. It was the newest pin at the sign-in (23:35Z) and after the logout (00:23Z). The sign-in page's 11 files, all 299 scripts of the pinned dashboard image (`bex-dashboard@sha256:e4b14cd9…`, amd64 layers) and the 33 files the dashboard walk loaded were byte for byte the image's, and every frame run loaded only the image's files, some of them in no earlier pin. No served script carries `environments.unassignedOption` or `environments.unassignedDescription` in any locale.
 - **The repair, as far as the API shows.** bex-api serves the commit: every project membership write below answers `PROJECT_MEMBER_NEEDS_ENVIRONMENT`, which only `a5bae0d13c` has. The repair runs at each bex-api start (`cmd/api/main.go`), so it ran with the 21:53–22:01Z rollout. Its rows cannot be read workspace-wide without the database ([t004](t004.md)). In `bex-canary`, which held no project before the walk, the audit log has none: 761 events from 21:00Z to 23:44Z, no row from `placement-repair`. A read-only recount there at 00:19Z found 0 project-only resources among its 3 project members.
-- **The walk** ([t006](t006.md#production-walk-2026-12-04-pin-ff009a4e12d5)): REST, GraphQL and MCP held in all 63 steps; the dashboard held at 1440 px; at 390 px the moves held but the row Move's projects list opened 50–51 px past the screen's left edge, and the section's loading table was 4–8.5 px shorter than ready in all eight locales. Both are fixed: `3b0321c6d9` (each Move submenu is bounded by the room on its side) and `b2ec9ce8ab` (the loading table's header row stands at the touch height).
+- **The walk** ([t006](done/t006.md#production-walk-2026-12-04-pin-ff009a4e12d5)): REST, GraphQL and MCP held in all 63 steps; the dashboard held at 1440 px; at 390 px the moves held but the row Move's projects list opened 50–51 px past the screen's left edge, and the section's loading table was 4–8.5 px shorter than ready in all eight locales. Both are fixed: `3b0321c6d9` (each Move submenu is bounded by the room on its side) and `b2ec9ce8ab` (the loading table's header row stands at the touch height).
 - **What remains.**
   - Once a pin carries `b2ec9ce8ab`, nothing is needed from the user: t006's re-check at 390 px (the row Move's submenus on screen, and the section's loading table at its ready height in eight locales) as the QA user in `bex-canary`. Done on pin `34931b9411e2`, below.
   - From the user: `HCLOUD_TOKEN` in this checkout's `.env` for t004's workspace-wide counts (the repair's `placement-repair` rows by verb and first-party workspace, and the recount of `apps` rows and Database and KeyValue CRs, which must be zero). `/unblock w1`.
@@ -55,11 +55,26 @@ Total: **10 tasks, about 10h15m**.
 
 - **Source:** verified evidence, `/loopx w1`. The pin gate cleared by itself: `chore(deploy): pin platform images to 34931b9411e2` (`d5946b6034`) carries `b2ec9ce8ab` and `3b0321c6d9` (`git merge-base --is-ancestor`). It is the first pin that does: `ff009a4e12d5` carries neither.
 - **The deploy.** `deploy.yml` run 47475877868, on the push of `34931b9411e2`, passed its four test suites, then ran `build` (03:58:15–04:21:09Z) and `deploy` (04:21:16–04:28:52Z), both successful. It was the newest pin at the sign-in (05:01Z) and after the logout (05:28Z). The sign-in page's 11 files and all 297 files of the pinned dashboard image (`bex-dashboard@sha256:fb25de85…`, amd64 layers), 277 of them in no earlier pin, were served byte for byte the image's, and every page of the walk loaded only the image's files. The served bundle carries the Move submenus' bound (`max-w-[min(18rem,var(--radix-dropdown-menu-content-available-width))]`), and no served file carries `environments.unassignedOption` or `environments.unassignedDescription`.
-- **The re-check** ([t006](t006.md#390-px-re-check-2026-12-05-pin-34931b9411e2)): both defects of the first walk are gone. In all eight locales at 390 px, each kind's row Move kept every submenu on screen, with long project and environment names cut short and the full name in each item's title, and a real move went there and back; the section's loading table was 227 px, its header row 44.5 px, as ready, in all 24 frame runs (eight locales, held, hovered and direct), with no movement after mounting.
+- **The re-check** ([t006](done/t006.md#390-px-re-check-2026-12-05-pin-34931b9411e2)): both defects of the first walk are gone. In all eight locales at 390 px, each kind's row Move kept every submenu on screen, with long project and environment names cut short and the full name in each item's title, and a real move went there and back; the section's loading table was 227 px, its header row 44.5 px, as ready, in all 24 frame runs (eight locales, held, hovered and direct), with no movement after mounting.
 - **Found and fixed:** with an 82-character project name the header's name link was 861.5 px wide at 390 px, and the page scroller could be scrolled 487 px sideways in every locale. `96aa1cc6b8` bounds the link by the header's column, so the name is cut short with an ellipsis.
 - **What remains.**
-  - Once a pin carries `96aa1cc6b8`, nothing is needed from the user: the project page's header at 390 px with a long project name in eight locales, as the QA user in `bex-canary` ([t006 § Next](t006.md#next-once-the-pin-carries-96aa1cc6b8)). Then t006 is done.
+  - Once a pin carries `96aa1cc6b8`, nothing is needed from the user: the project page's header at 390 px with a long project name in eight locales, as the QA user in `bex-canary` ([t006 § Next](done/t006.md#next-once-the-pin-carries-96aa1cc6b8)). Then t006 is done. Done on pin `5d12d65a8c7e`, below.
   - From the user, unchanged: `HCLOUD_TOKEN` in this checkout's `.env` for t004's workspace-wide counts. `/unblock w1`.
+  - Then t010.
+
+## Unblock record and header check (2026-12-05, pin `5d12d65a8c7e`)
+
+- **Source:** verified evidence, `/loopx w1`. The pin gate cleared by itself: `chore(deploy): pin platform images to 5d12d65a8c7e` (`85273133c8`) carries `96aa1cc6b8` (`git merge-base --is-ancestor 96aa1cc6b8 5d12d65a8c7e`). It is the first pin that does: `34931b9411e2` does not.
+- **The deploy.** `deploy.yml` run 47509633786, on the push of `5d12d65a8c7e`, passed its four test suites. It then ran `build` (10:30:16–10:59:18Z) and `deploy` (10:59:24–11:07:15Z), both successful. It was the newest pin at the sign-in (11:45Z) and after the logout (12:06Z).
+- **The served files.** The sign-in page's 11 files and all 296 files of the pinned dashboard image (`bex-dashboard@sha256:365770d5…`, amd64 layers), 276 of them in no earlier pin, were served byte for byte the image's. Every page of the walk loaded only the image's files. The served project page bundle carries the bounded name link (`group inline-flex min-w-0 max-w-full items-center gap-2 rounded-md`), and no served file carries the unbounded one.
+- **The check** ([t006](done/t006.md#header-check-2026-12-05-pin-5d12d65a8c7e)): the last finding of t006 is gone.
+  - In all eight locales at 390 px, held, hovered and direct, an 82-character project name was cut short with an ellipsis. Its link was 16..374 px and its gear 358..374 px, beside it.
+  - Neither the page scroller nor the window had sideways room in any frame. The last walk found 487 px.
+  - At 1440 px the header is as before.
+  - The project page's loading frames still match the ready page in all 48 runs (1440 and 390 px), with the section's loading table at its ready height and no movement after mounting. One direct load's first frame drew the table only in part while the document was still arriving; three repeats did not ([t006](done/t006.md#header-check-2026-12-05-pin-5d12d65a8c7e)).
+  - t006 is done.
+- **What remains.**
+  - From the user, unchanged: `HCLOUD_TOKEN` in this checkout's `.env` for t004's workspace-wide counts. These are the repair's `placement-repair` rows by verb and first-party workspace, and the recount of `apps` rows and Database and KeyValue CRs, which must be zero. Run `/unblock w1`.
   - Then t010.
 
 ## Choices made for this milestone (w1/176's triage, 2026-12-04)
