@@ -14,7 +14,8 @@ import { useCallback } from "react";
  * tab closes, never synced or sent to a server. A short TTL bounds how long a
  * draft lingers, and the caller clears it on a successful save. Only user-typed
  * working values ever reach here — never a secret fetched from the API purely to
- * display it (those are revealed on demand and never enter the draft).
+ * display it: the Environment editor strips a value it loaded only to show it
+ * before storing its draft (w1/207).
  */
 const PREFIX = "bex:reauth-draft:";
 const DEFAULT_TTL_MS = 60 * 60 * 1000; // 1h

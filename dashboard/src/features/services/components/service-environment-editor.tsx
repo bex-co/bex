@@ -108,6 +108,8 @@ import {
   MASKED_VALUE,
   reidentifyDraft,
   validateEnvironmentDraft,
+  withLoadedValue,
+  withoutLoadedValues,
   type EnvDraftRow,
   type EnvironmentDraft,
   type SecretFileDraftRow,
@@ -546,18 +548,19 @@ export function EnvironmentEditor({
     consumeRestored,
   } = useReauthDraft<EnvironmentDraft>(`env:${resourceId}`);
   const [restoredDraft, setRestoredDraft] = useState(false);
+  const revealFailed = (kind: RevealKind, err: unknown) =>
+    toast.error(
+      isAdminOnlyRefusal(err)
+        ? t("capabilities.actionAdminOnly")
+        : t(
+            kind === "env"
+              ? "services.envRevealError"
+              : "services.secretFileRevealError",
+          ),
+    );
   const reveals = useSensitiveReveals(
     { env: revealEnv, file: revealFile },
-    (kind, err) =>
-      toast.error(
-        isAdminOnlyRefusal(err)
-          ? t("capabilities.actionAdminOnly")
-          : t(
-              kind === "env"
-                ? "services.envRevealError"
-                : "services.secretFileRevealError",
-            ),
-      ),
+    revealFailed,
   );
   const [importOpen, setImportOpen] = useState(false);
   const [contentRowID, setContentRowID] = useState<string | null>(null);
@@ -586,6 +589,11 @@ export function EnvironmentEditor({
     ) : undefined;
   const mainBlocked = mainChoice ? minutesReason(mainChoice.id) : undefined;
   const [exporting, setExporting] = useState(false);
+  // The saved values Edit is loading, each `<session>:<row id>`: the ref
+  // starts a row's one load (Render's `z` skips a row loading or loaded), the
+  // state draws its spinner (w1/207).
+  const valueLoads = useRef(new Set<string>());
+  const [loadingValues, setLoadingValues] = useState<readonly string[]>([]);
 
   // Each list's rows as its card shows them, a staged delete and a new row
   // included: Render's compact lists count the same (w1/178).
@@ -621,18 +629,24 @@ export function EnvironmentEditor({
     );
   const shownValue = (kind: RevealKind, name: string) =>
     sensitiveDenied ? null : (reveals.value(kind, name) ?? null);
+  // The draft as the cards show it: a member who may no longer read values
+  // loses the ones loaded to show them, as the read view's reveals are lost.
+  const shownDraft = useMemo(
+    () => (draft && sensitiveDenied ? withoutLoadedValues(draft) : draft),
+    [draft, sensitiveDenied],
+  );
   const envOidc = recommendOidc
     ? oidcFound(
-        draft
-          ? draft.envVars
+        shownDraft
+          ? shownDraft.envVars
           : envKeys.map(({ key }) => ({ key, value: shownValue("env", key) })),
         false,
       )
     : [];
   const filesOidc = recommendOidc
     ? oidcFound(
-        draft
-          ? draft.secretFiles.map(({ name, content, deleted }) => ({
+        shownDraft
+          ? shownDraft.secretFiles.map(({ name, content, deleted }) => ({
               key: name,
               value: content,
               deleted,
@@ -680,9 +694,10 @@ export function EnvironmentEditor({
 
   // Mirror the live draft to sessionStorage while it holds unsaved changes, and
   // drop it the moment there's nothing to preserve (saved, cancelled, or clean).
-  // Reuses the render-scope `dirty` rather than rebuilding the patch here.
+  // Reuses the render-scope `dirty` rather than rebuilding the patch here. A
+  // value loaded only to be shown stays out: storage holds what was typed.
   useEffect(() => {
-    if (draft && dirty) persistDraft(draft);
+    if (draft && dirty) persistDraft(withoutLoadedValues(draft));
     else clearPersistedDraft();
   }, [draft, dirty, persistDraft, clearPersistedDraft]);
 
@@ -695,6 +710,7 @@ export function EnvironmentEditor({
       envKeys.map((entry) => entry.key),
       secretFileNames.map((entry) => entry.name),
       blueprintManagedKeys,
+      (key) => shownValue("env", key),
     );
     // Captured with the names snapshot, in the same click: the draft's base is
     // the state the user saw when they chose Edit, never a later poll (w4/m161).
@@ -731,6 +747,35 @@ export function EnvironmentEditor({
           }
         : current,
     );
+  }
+
+  // Loads a saved row's value into the draft, where it can be changed, as
+  // Render's editor loads it on Show and on focusing the row's key or masked
+  // value (w1/207). One audited reveal per row and edit: none for a row
+  // loading or loaded, and the edit must still be the one that asked.
+  function loadValue(row: EnvDraftRow) {
+    const key = row.originalKey;
+    if (sensitiveDenied || key == null || row.value != null) return;
+    const { session } = editor;
+    const load = `${session}:${row.id}`;
+    if (valueLoads.current.has(load)) return;
+    valueLoads.current.add(load);
+    setLoadingValues((loads) => [...loads, load]);
+    revealEnv(key)
+      .then((value) =>
+        setEditor((state) =>
+          state.session === session
+            ? editDraft(state, (current) =>
+                current ? withLoadedValue(current, row.id, value) : current,
+              )
+            : state,
+        ),
+      )
+      .catch((err: unknown) => revealFailed("env", err))
+      .finally(() => {
+        valueLoads.current.delete(load);
+        setLoadingValues((loads) => loads.filter((other) => other !== load));
+      });
   }
 
   // `entering`: called in the same click as beginEdit, before the draft it
@@ -997,7 +1042,9 @@ export function EnvironmentEditor({
     }
   }
 
-  const contentRow = draft?.secretFiles.find((row) => row.id === contentRowID);
+  const contentRow = shownDraft?.secretFiles.find(
+    (row) => row.id === contentRowID,
+  );
 
   async function copyFresh(kind: "env" | "file", name: string) {
     if (sensitiveDenied) return;
@@ -1186,8 +1233,8 @@ export function EnvironmentEditor({
         isEmpty={envRowCount === 0}
         list={lists.env}
       >
-        {draft
-          ? draft.envVars.map((row) => (
+        {shownDraft
+          ? shownDraft.envVars.map((row) => (
               <EnvDraftItem
                 key={row.id}
                 row={row}
@@ -1195,6 +1242,12 @@ export function EnvironmentEditor({
                 disabled={createDenied}
                 permissionDescriptionID={writeReasonID}
                 externalUrlScope={externalUrlScope}
+                revealDisabled={sensitiveDenied}
+                revealReason={sensitiveReason}
+                loadingValue={loadingValues.includes(
+                  `${editor.session}:${row.id}`,
+                )}
+                onLoadValue={() => loadValue(row)}
                 onChange={(update) => updateRow("envVars", row.id, update)}
                 onPasteEntries={(entries) => pasteVariables(row.id, entries)}
               />
@@ -1332,8 +1385,8 @@ export function EnvironmentEditor({
         isEmpty={fileRowCount === 0}
         list={lists.files}
       >
-        {draft
-          ? draft.secretFiles.map((row) => (
+        {shownDraft
+          ? shownDraft.secretFiles.map((row) => (
               <FileDraftItem
                 key={row.id}
                 row={row}
@@ -1877,6 +1930,10 @@ function EnvDraftItem({
   disabled,
   permissionDescriptionID,
   externalUrlScope,
+  revealDisabled,
+  revealReason,
+  loadingValue,
+  onLoadValue,
   onChange,
   onPasteEntries,
 }: {
@@ -1885,6 +1942,13 @@ function EnvDraftItem({
   disabled: boolean;
   permissionDescriptionID?: string;
   externalUrlScope?: ExternalUrlScope;
+  /** The member may not read values: a saved one stays a blank to replace. */
+  revealDisabled: boolean;
+  revealReason?: string;
+  /** This row's saved value is being loaded. */
+  loadingValue: boolean;
+  /** Load this row's saved value into the draft, once (w1/207). */
+  onLoadValue: () => void;
   onChange: (update: Partial<EnvDraftRow>) => void;
   /** A .env pasted into the Key field, which replaces this row. */
   onPasteEntries: (entries: DotenvEntry[]) => void;
@@ -1895,6 +1959,19 @@ function EnvDraftItem({
   // yet: the rule renders as neutral helper text until the user types or
   // leaves the field, as a secret file's name does (w6/057, w4/543).
   const [touched, setTouched] = useState(false);
+  // Render's value field (`H` in its `evcommon` chunk, w1/207): a saved value
+  // starts masked, unless the read view showed it; Show, or a click or focus
+  // on the mask, shows it, loading it first. Focusing the key loads it and
+  // leaves it masked. Hide masks it again and keeps it in the draft. Until it
+  // is loaded and shown the field cannot be typed in.
+  const saved = !isNewDraftRow(row);
+  const [shown, setShown] = useState(!saved || row.value != null);
+  const masked = saved && !revealDisabled && !(shown && row.value != null);
+  const offersReveal = masked || revealDisabled;
+  const show = () => {
+    setShown(true);
+    onLoadValue();
+  };
   // The value rules (only whitespace, a NUL, an entry over the process limit,
   // a PORT the operator will not serve on) mark the value, not the key
   // (w21/047).
@@ -1936,6 +2013,7 @@ function EnvDraftItem({
             const entries = takeDotenvPaste(event);
             if (entries.length > 0) onPasteEntries(entries);
           }}
+          onFocus={onLoadValue}
           onBlur={() => setTouched(true)}
           className="min-w-0 font-mono text-sm"
           // Key keeps the generic column name — its own value *is* the
@@ -1977,38 +2055,92 @@ function EnvDraftItem({
         ) : null}
       </div>
       <div className="col-span-2 row-start-2 min-w-0 space-y-1 @2xl/page:col-span-1 @2xl/page:row-start-auto">
-        <AutoTextarea
-          value={row.value ?? ""}
-          disabled={disabled}
-          aria-describedby={
-            valueRule
-              ? valueErrorId
-              : disabled
-                ? permissionDescriptionID
-                : undefined
-          }
-          aria-invalid={valueRule ? true : undefined}
-          onChange={(event) =>
-            onChange({
-              value: event.target.value,
-              valueChanged: true,
-              generateValue: false,
-            })
-          }
-          // Its 20 px line keeps AutoTextarea's desktop padding at every
-          // width, where the phone's 5 px pads a 24 px line.
-          className="min-w-0 py-1.5 font-mono text-sm"
-          aria-label={
-            key
-              ? t("services.envValueFor", { name: key })
-              : t("services.envColValue")
-          }
-          placeholder={
-            row.originalKey && !row.valueChanged
-              ? t("services.environmentUnchangedMasked")
-              : t("services.envValuePlaceholder")
-          }
-        />
+        <div className="flex min-w-0 items-start gap-1">
+          <AutoTextarea
+            value={masked ? "" : (row.value ?? "")}
+            disabled={disabled}
+            readOnly={masked}
+            onFocus={masked ? show : undefined}
+            onClick={masked ? show : undefined}
+            aria-describedby={
+              valueRule
+                ? valueErrorId
+                : disabled
+                  ? permissionDescriptionID
+                  : undefined
+            }
+            aria-invalid={valueRule ? true : undefined}
+            onChange={(event) =>
+              onChange({
+                value: event.target.value,
+                valueChanged: true,
+                generateValue: false,
+              })
+            }
+            // Its 20 px line keeps AutoTextarea's desktop padding at every
+            // width, where the phone's 5 px pads a 24 px line. The mask
+            // reads as the read view's does, not as a hint.
+            className={cn(
+              "min-w-0 flex-1 py-1.5 font-mono text-sm",
+              masked && "placeholder:text-foreground",
+            )}
+            aria-label={
+              key
+                ? t("services.envValueFor", { name: key })
+                : t("services.envColValue")
+            }
+            placeholder={
+              masked
+                ? MASKED_VALUE
+                : saved && !row.valueChanged && row.value == null
+                  ? t("services.environmentUnchangedMasked")
+                  : t("services.envValuePlaceholder")
+            }
+          />
+          {saved ? (
+            <PermissionTooltip
+              reason={revealDisabled ? revealReason : undefined}
+            >
+              <Button
+                size="icon"
+                variant="ghost"
+                className="shrink-0"
+                disabled={revealDisabled || loadingValue}
+                aria-label={
+                  key
+                    ? t(
+                        offersReveal
+                          ? "services.envRevealOne"
+                          : "services.envHideOne",
+                        { name: key },
+                      )
+                    : t(
+                        offersReveal
+                          ? "services.envReveal"
+                          : "services.envHide",
+                      )
+                }
+                onClick={masked ? show : () => setShown(false)}
+              >
+                {loadingValue ? (
+                  <Loader2 className="animate-spin" />
+                ) : offersReveal ? (
+                  <Eye />
+                ) : (
+                  <EyeOff />
+                )}
+              </Button>
+            </PermissionTooltip>
+          ) : (
+            // A new row's value has no saved one to show; its edges line up
+            // with the saved rows' all the same.
+            <span
+              data-touch-spacer=""
+              aria-hidden
+              className="size-9 shrink-0"
+            />
+          )}
+        </div>
         {valueRule ? (
           <p
             id={valueErrorId}

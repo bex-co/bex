@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { loadSavedValue, replaceSavedValue } from "@/test/env-draft";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -34,6 +35,7 @@ const envSaveMock = vi.hoisted(() =>
   vi.fn(async () => ({ refreshFailed: false, rolledOut: false })),
 );
 const envGroupLinkMock = vi.hoisted(() => vi.fn(async () => true));
+const revealEnvMock = vi.hoisted(() => vi.fn(async () => "secret-val"));
 const downloadTextFile = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastWarning = vi.hoisted(() => vi.fn());
@@ -138,7 +140,7 @@ vi.mock("@/features/services/hooks/use-environment-draft-save", () => ({
   }),
 }));
 vi.mock("@/features/build-sources/hooks/use-build-source-env", () => ({
-  useRevealBuildSourceEnvVar: () => vi.fn(async () => "secret-val"),
+  useRevealBuildSourceEnvVar: () => revealEnvMock,
   useRevealBuildSourceSecretFile: () => vi.fn(async () => "file-content"),
 }));
 vi.mock(
@@ -436,7 +438,8 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     const user = userEvent.setup();
     renderTab(<BuildSourceEnvironmentTab />);
     await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for API_TOKEN" }),
       "fake-token",
     );
@@ -457,6 +460,20 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     }
   });
 
+  // w1/207: a saved value is shown in its row while editing, through the
+  // build source's own audited reveal, as Render's build source editor does.
+  it("shows a saved value in Edit through the build source's reveal", async () => {
+    revealEnvMock.mockClear();
+    const user = userEvent.setup();
+    renderTab(<BuildSourceEnvironmentTab />);
+    await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
+    const value = screen.getByRole("textbox", { name: "Value for API_TOKEN" });
+    expect(value).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Reveal API_TOKEN" }));
+    await waitFor(() => expect(value).toHaveValue("secret-val"));
+    expect(revealEnvMock).toHaveBeenCalledExactlyOnceWith("API_TOKEN");
+  });
+
   // A build source's builds get no OIDC token (ADR116 D12), so its tab
   // never recommends OIDC, whatever it holds, and reads no provider list
   // (w1/m701).
@@ -468,10 +485,11 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     const user = userEvent.setup();
     renderTab(<BuildSourceEnvironmentTab />);
     await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
-    await user.click(
-      screen.getByRole("textbox", { name: "Value for API_TOKEN" }),
-    );
+    const value = screen.getByRole("textbox", { name: "Value for API_TOKEN" });
+    await loadSavedValue(user, value);
+    await user.clear(value);
     await user.paste(FAKE.openai);
+    expect(value).toHaveValue(FAKE.openai);
     expect(
       screen.queryByText("Use OIDC for more secure authentication"),
     ).toBeNull();

@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { loadSavedValue, replaceSavedValue } from "@/test/env-draft";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
@@ -272,7 +273,8 @@ describe("ServiceEnvironmentEditor", () => {
     const user = userEvent.setup();
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getAllByRole("textbox", { name: /Value for / })[0],
       "pending",
     );
@@ -283,7 +285,8 @@ describe("ServiceEnvironmentEditor", () => {
     // This last pre-revocation input event schedules the component render that
     // observes the freshly denied capability; all subsequent handlers are the
     // guarded versions.
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getAllByRole("textbox", { name: /Value for / })[0],
       "x",
     );
@@ -366,7 +369,7 @@ describe("ServiceEnvironmentEditor", () => {
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     const valueInputs = screen.getAllByRole("textbox", { name: /Value for / });
-    await user.type(valueInputs[0], "changed");
+    await replaceSavedValue(user, valueInputs[0], "changed");
     expect(save).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(save).not.toHaveBeenCalled();
@@ -387,7 +390,10 @@ describe("ServiceEnvironmentEditor", () => {
     await user.clear(key);
     await user.type(key, "ALPHA");
     expect(submit).toBeDisabled();
-    expect(revealEnv).not.toHaveBeenCalled();
+    // Focusing the key loaded its value once, as Render's editor does
+    // (w1/207); unchanged, it is still not sent.
+    expect(revealEnv).toHaveBeenCalledTimes(1);
+    expect(revealEnv).toHaveBeenCalledWith("ALPHA");
     expect(save).not.toHaveBeenCalled();
   });
 
@@ -396,7 +402,7 @@ describe("ServiceEnvironmentEditor", () => {
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     const valueInputs = screen.getAllByRole("textbox", { name: /Value for / });
-    await user.type(valueInputs[0], "replacement");
+    await replaceSavedValue(user, valueInputs[0], "replacement");
     await user.click(screen.getByRole("button", { name: "Save and deploy" }));
 
     await waitFor(() =>
@@ -428,7 +434,7 @@ describe("ServiceEnvironmentEditor", () => {
       const valueInputs = screen.getAllByRole("textbox", {
         name: /Value for /,
       });
-      await user.type(valueInputs[0], "replacement");
+      await replaceSavedValue(user, valueInputs[0], "replacement");
       expect(
         screen.queryByRole("button", { name: "Environment save options" }),
       ).toBeNull();
@@ -455,7 +461,8 @@ describe("ServiceEnvironmentEditor", () => {
     const user = userEvent.setup();
     renderEditor({ service: null });
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getAllByRole("textbox", { name: /Value for / })[0],
       "replacement",
     );
@@ -485,7 +492,8 @@ describe("ServiceEnvironmentEditor", () => {
       const user = userEvent.setup();
       renderEditor();
       await user.click(await screen.findByRole("button", { name: "Edit" }));
-      await user.type(
+      await replaceSavedValue(
+        user,
         screen.getAllByRole("textbox", { name: /Value for / })[0],
         "same",
       );
@@ -499,7 +507,8 @@ describe("ServiceEnvironmentEditor", () => {
     const user = userEvent.setup();
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for ALPHA" }),
       "saved-v2",
     );
@@ -537,7 +546,8 @@ describe("ServiceEnvironmentEditor", () => {
     const user = userEvent.setup();
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for ALPHA" }),
       "saved-v2",
     );
@@ -566,7 +576,8 @@ describe("ServiceEnvironmentEditor", () => {
     const user = userEvent.setup();
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for ALPHA" }),
       "unsaved-v2",
     );
@@ -702,7 +713,8 @@ describe("ServiceEnvironmentEditor", () => {
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     const value = screen.getAllByRole("textbox", { name: /Value for / })[0];
-    await user.click(value);
+    await loadSavedValue(user, value);
+    await user.clear(value);
     await user.paste("first\nsecond\nthird");
 
     expect((value as HTMLTextAreaElement).value).toBe("first\nsecond\nthird");
@@ -821,7 +833,8 @@ describe("ServiceEnvironmentEditor", () => {
   // One rebuild save now does both, recorded as a configuration change.
   async function rebuildSave(user: ReturnType<typeof userEvent.setup>) {
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getAllByRole("textbox", { name: /Value for / })[0],
       "replacement",
     );
@@ -1061,7 +1074,8 @@ describe("ServiceEnvironmentEditor", () => {
     expect(screen.getAllByText("Managed by blueprint")).toHaveLength(1);
     expect(screen.getAllByText(note)).toHaveLength(1);
 
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for MESSAGE" }),
       "changed",
     );
@@ -1423,7 +1437,8 @@ describe("ServiceEnvironmentEditor menus across a capability refresh (w4/260)", 
     const user = userEvent.setup();
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for ALPHA" }),
       "v2",
     );
@@ -2360,7 +2375,8 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
       const user = userEvent.setup();
       renderEditor({ service: REPO_SERVICE });
       await user.click(await screen.findByRole("button", { name: "Edit" }));
-      await user.type(
+      await replaceSavedValue(
+        user,
         screen.getAllByRole("textbox", { name: /Value for / })[0],
         "replacement",
       );
@@ -2414,7 +2430,8 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
   describe("Render's save choices", () => {
     async function openDraft(user: ReturnType<typeof userEvent.setup>) {
       await user.click(await screen.findByRole("button", { name: "Edit" }));
-      await user.type(
+      await replaceSavedValue(
+        user,
         screen.getAllByRole("textbox", { name: /Value for / })[0],
         "replacement",
       );
@@ -2668,7 +2685,8 @@ describe("ServiceEnvironmentEditor with a long list (w1/178)", () => {
     );
     const scrollTo = placeList(container);
     await user.click(screen.getByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getAllByRole("textbox", { name: /Value for / })[0],
       "replacement",
     );
@@ -2717,5 +2735,100 @@ describe("ServiceEnvironmentEditor with a long list (w1/178)", () => {
     expect(within(rows).queryByText("ALPHA")).toBeNull();
     await user.click(more);
     expect(capped(rows)).toBe(false);
+  });
+});
+
+// w1/207: in Edit a saved value can be shown in its row, as Render's editor
+// loads it, through the one audited reveal the read view uses.
+describe("ServiceEnvironmentEditor saved values in Edit (w1/207)", () => {
+  const value = (name: string) =>
+    screen.getByRole("textbox", { name: `Value for ${name}` });
+
+  it("keeps a value the read view shows, with no second reveal", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    const alpha = (await screen.findByText("ALPHA")).closest("div");
+    await user.click(within(alpha!).getByRole("button", { name: /^Reveal / }));
+    expect(await screen.findByText("ALPHA-value")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(value("ALPHA")).toHaveValue("ALPHA-value");
+    expect(value("ALPHA")).not.toHaveAttribute("readonly");
+    expect(value("BETA")).toHaveValue("");
+    expect(revealEnv).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a failed load, keeps the row masked, and loads again on Reveal", async () => {
+    revealEnv.mockRejectedValueOnce(new Error("store unavailable"));
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(value("ALPHA"));
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith("Couldn't load the value."),
+    );
+    expect(value("ALPHA")).toHaveValue("");
+    expect(value("ALPHA")).toHaveAttribute("readonly");
+
+    await user.click(screen.getByRole("button", { name: "Reveal ALPHA" }));
+    await waitFor(() => expect(value("ALPHA")).toHaveValue("ALPHA-value"));
+    expect(revealEnv).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops a load the edit that asked for it no longer waits for", async () => {
+    let finish: (value: string) => void = () => undefined;
+    revealEnv.mockImplementationOnce(
+      () => new Promise<string>((resolve) => (finish = resolve)),
+    );
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Reveal ALPHA" }));
+    expect(screen.getByRole("button", { name: "Reveal ALPHA" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+
+    await act(async () => finish("late-value"));
+    expect(value("ALPHA")).toHaveValue("");
+    expect(screen.queryByDisplayValue("late-value")).toBeNull();
+    // This edit loads its own.
+    await user.click(screen.getByRole("button", { name: "Reveal ALPHA" }));
+    await waitFor(() => expect(value("ALPHA")).toHaveValue("ALPHA-value"));
+    expect(revealEnv).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a loaded value out of the tab's stored draft", async () => {
+    sessionStorage.clear();
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Reveal ALPHA" }));
+    await waitFor(() => expect(value("ALPHA")).toHaveValue("ALPHA-value"));
+    await replaceSavedValue(user, value("BETA"), "typed-beta");
+
+    const stored = sessionStorage.getItem("bex:reauth-draft:env:web");
+    expect(stored).toContain("typed-beta");
+    expect(stored).not.toContain("ALPHA-value");
+    expect(stored).not.toContain("BETA-value");
+  });
+
+  it("masks loaded values again when the member may no longer read them", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Reveal ALPHA" }));
+    await waitFor(() => expect(value("ALPHA")).toHaveValue("ALPHA-value"));
+    await replaceSavedValue(user, value("BETA"), "typed-beta");
+
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ canViewSensitive: false }),
+    );
+    // The input event schedules the render that sees the refusal.
+    await user.type(value("BETA"), "!");
+    expect(value("ALPHA")).toHaveValue("");
+    expect(value("ALPHA")).toHaveAttribute("placeholder", "Unchanged (masked)");
+    expect(screen.getByRole("button", { name: "Reveal ALPHA" })).toBeDisabled();
+    // What the member typed stays theirs.
+    expect(value("BETA")).toHaveValue("typed-beta!");
   });
 });

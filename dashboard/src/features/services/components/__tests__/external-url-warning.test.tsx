@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { loadSavedValue, replaceSavedValue } from "@/test/env-draft";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -20,6 +21,7 @@ import type { ExternalUrlScope } from "@/features/services/lib/external-url";
 // Every credential and host here is fake.
 
 const save = vi.fn();
+const revealEnv = vi.fn();
 const toastError = vi.fn();
 let envKeys: Array<{ id: string; key: string; managedBy?: string | null }> = [];
 let fileNames: Array<{ id: string; name: string }> = [];
@@ -38,7 +40,7 @@ vi.mock("@/features/services/hooks/use-env-vars", () => ({
     error: undefined,
     refetch: vi.fn(),
   }),
-  useRevealEnvVar: () => vi.fn(),
+  useRevealEnvVar: () => revealEnv,
 }));
 vi.mock("@/features/services/hooks/use-secret-files", () => ({
   useSecretFileNames: () => ({
@@ -144,7 +146,8 @@ async function editAndPaste(
 ) {
   await user.click(await screen.findByRole("button", { name: "Edit" }));
   const input = screen.getAllByRole("textbox", { name: /Value for / })[index];
-  await user.click(input);
+  await loadSavedValue(user, input);
+  await user.clear(input);
   await user.paste(value);
   return input;
 }
@@ -159,6 +162,7 @@ beforeEach(() => {
   databasesAnswer = { data: { databases: [database] } };
   keyValuesAnswer = { data: { keyValues: [keyValue] } };
   useQuery.mockClear();
+  revealEnv.mockReset().mockImplementation(async (key: string) => `${key}-v1`);
   save.mockReset().mockResolvedValue({
     envVarKeys: [],
     secretFileNames: [],
@@ -173,7 +177,7 @@ describe("External URL warning", () => {
     renderEditor();
     const input = await editAndPaste(user, PG_EXTERNAL);
     const other = screen.getAllByRole("textbox", { name: /Value for / })[1];
-    await user.type(other, "unchanged");
+    await replaceSavedValue(user, other, "unchanged");
 
     expect(await screen.findByText(WARNING)).toBeInTheDocument();
     expect(
@@ -371,5 +375,112 @@ describe("External URL warning", () => {
     expect(
       screen.queryByRole("button", { name: "Use Internal URL" }),
     ).toBeNull();
+  });
+});
+
+// w1/207: Render's editor loads a saved value into its row on Show, or on
+// focusing the row's key or its masked value, and then checks it. bex loads it
+// through the same audited reveal as the read view's, once per row.
+describe("External URL warning on a saved value", () => {
+  beforeEach(() => {
+    revealEnv.mockImplementation(async (key: string) =>
+      key === "DATABASE_URL" ? PG_EXTERNAL : `${key}-v1`,
+    );
+  });
+
+  it("warns once Show loads the value, which stays in the row when hidden and is loaded once", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const input = screen.getByRole("textbox", {
+      name: "Value for DATABASE_URL",
+    });
+    // Masked and not yet read: nothing to check.
+    expect(input).toHaveValue("");
+    expect(input).toHaveAttribute("readonly");
+    expect(input).toHaveAttribute("placeholder", "••••••••••••");
+    expect(screen.queryByText(WARNING)).toBeNull();
+    expect(revealEnv).not.toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole("button", { name: "Reveal DATABASE_URL" }),
+    );
+    await waitFor(() => expect(input).toHaveValue(PG_EXTERNAL));
+    expect(input).not.toHaveAttribute("readonly");
+    expect(revealEnv).toHaveBeenCalledExactlyOnceWith("DATABASE_URL");
+    expect(await screen.findByText(WARNING)).toBeInTheDocument();
+
+    // Hide masks it and keeps it, so the warning stays; Show again reads
+    // nothing more.
+    await user.click(screen.getByRole("button", { name: "Hide DATABASE_URL" }));
+    expect(input).toHaveValue("");
+    expect(screen.getByText(WARNING)).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Reveal DATABASE_URL" }),
+    );
+    expect(input).toHaveValue(PG_EXTERNAL);
+    expect(revealEnv).toHaveBeenCalledTimes(1);
+
+    // Update puts the Internal URL in the row; Save sends it.
+    await user.click(screen.getByRole("button", { name: "Use Internal URL" }));
+    const dialog = await screen.findByRole("dialog", { name: "Review fix" });
+    await user.click(within(dialog).getByRole("button", { name: "Update" }));
+    expect(input).toHaveValue(PG_INTERNAL);
+    expect(screen.queryByText(WARNING)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        "web",
+        {
+          envVars: [{ key: "DATABASE_URL", value: PG_INTERNAL }],
+          secretFiles: [],
+        },
+        "deploy",
+      ),
+    );
+    expect(revealEnv).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads the value on focusing its key and warns while it stays masked", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByDisplayValue("DATABASE_URL"));
+    expect(await screen.findByText(WARNING)).toBeInTheDocument();
+    expect(revealEnv).toHaveBeenCalledExactlyOnceWith("DATABASE_URL");
+    const input = screen.getByRole("textbox", {
+      name: "Value for DATABASE_URL",
+    });
+    expect(input).toHaveValue("");
+    expect(input).toHaveAttribute("readonly");
+
+    // A click on the mask shows the value already loaded.
+    await user.click(input);
+    expect(input).toHaveValue(PG_EXTERNAL);
+    expect(revealEnv).toHaveBeenCalledTimes(1);
+    // Loaded but unchanged, it is nothing to save.
+    expect(
+      screen.getByRole("button", { name: "Save and deploy" }),
+    ).toBeDisabled();
+  });
+
+  it("loads nothing for a member who may not read values", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ canViewSensitive: false }),
+    );
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByDisplayValue("DATABASE_URL"));
+    const reveal = screen.getByRole("button", { name: "Reveal DATABASE_URL" });
+    expect(reveal).toBeDisabled();
+    // The row stays a blank to replace, as before.
+    const input = screen.getByRole("textbox", {
+      name: "Value for DATABASE_URL",
+    });
+    expect(input).not.toHaveAttribute("readonly");
+    expect(input).toHaveAttribute("placeholder", "Unchanged (masked)");
+    expect(revealEnv).not.toHaveBeenCalled();
+    expect(screen.queryByText(WARNING)).toBeNull();
   });
 });

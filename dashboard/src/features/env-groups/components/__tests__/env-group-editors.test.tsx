@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import userEvent from "@testing-library/user-event";
+import { loadSavedValue, replaceSavedValue } from "@/test/env-draft";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -189,9 +190,26 @@ describe("EnvGroupEditors — role-gated writes", () => {
     const value = screen.getByRole("textbox", { name: "Value for FOO" });
     expect(value.tagName).toBe("TEXTAREA");
 
-    await user.click(value);
+    await loadSavedValue(user, value);
+    await user.clear(value);
     await user.paste("first\nsecond\nthird");
     expect((value as HTMLTextAreaElement).value).toBe("first\nsecond\nthird");
+  });
+
+  // w1/207: the group's editor shows a saved value in its row too, through
+  // the group's own audited reveal, once per row.
+  it("shows a saved value in Edit through the group's reveal", async () => {
+    const user = userEvent.setup();
+    renderEditors();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const value = screen.getByRole("textbox", { name: "Value for FOO" });
+    expect(value).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Reveal FOO" }));
+    await waitFor(() => expect(value).toHaveValue("secret"));
+    await user.click(screen.getByRole("button", { name: "Hide FOO" }));
+    await user.click(screen.getByRole("button", { name: "Reveal FOO" }));
+    expect(value).toHaveValue("secret");
+    expect(revealEnv).toHaveBeenCalledExactlyOnceWith("FOO");
   });
 
   // w4/772: the group editor adds an imported or pasted key it holds as a row
@@ -312,7 +330,8 @@ describe("EnvGroupEditors save choices (w1/m700)", () => {
       const user = userEvent.setup();
       renderEditors({ ...GROUP, revision: "egr1_A" }, autoDeploy);
       await user.click(await screen.findByRole("button", { name: "Edit" }));
-      await user.type(
+      await replaceSavedValue(
+        user,
         screen.getByRole("textbox", { name: "Value for FOO" }),
         "changed",
       );
@@ -405,7 +424,7 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
 
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     const value = screen.getByRole("textbox", { name: "Value for FOO" });
-    await user.type(value, "tab-a");
+    await replaceSavedValue(user, value, "tab-a");
 
     poll("egr1_B"); // tab B saved; tab A's poll reads it
     // The poll neither drops the draft nor steals its focus.
@@ -440,7 +459,8 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
     // Explicit discard, then a fresh edit starts from the latest read.
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(screen.getByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for FOO" }),
       "fresh",
     );
@@ -459,7 +479,8 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
 
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     poll("egr1_B");
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for FOO" }),
       "late",
     );
@@ -505,7 +526,8 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
     renderEditors({ ...GROUP, revision: "egr1_A" });
 
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for FOO" }),
       "rolled",
     );
@@ -532,7 +554,8 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
     renderEditors({ ...GROUP, revision: "egr1_A" });
 
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for FOO" }),
       "rolled",
     );
@@ -554,7 +577,8 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
     renderEditors({ ...GROUP, revision: "egr1_A" });
 
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for FOO" }),
       "kept",
     );
@@ -574,7 +598,8 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
     const user = userEvent.setup();
     const first = renderEditors({ ...GROUP, revision: "egr1_A" });
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for FOO" }),
       "before-login",
     );
@@ -626,7 +651,8 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
       screen.getByRole("button", { name: "Discard restored changes" }),
     );
     await user.click(screen.getByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for FOO" }),
       "fresh",
     );
@@ -667,7 +693,8 @@ describe("EnvGroupEditors deploy feedback with Auto-Deploy-off links (w4/224)", 
     const user = userEvent.setup();
     renderEditors({ ...GROUP, revision: "egr1_A" });
     await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.type(
+    await replaceSavedValue(
+      user,
       screen.getByRole("textbox", { name: "Value for FOO" }),
       "changed",
     );

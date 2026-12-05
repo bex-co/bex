@@ -207,17 +207,23 @@ export function reidentifyDraft(
   };
 }
 
+/**
+ * The draft Edit opens. A saved value starts unloaded (`null`), unless the read
+ * view already shows it (`revealed`): Render's form keeps a value its Show
+ * loaded when the card turns to Edit (w1/207).
+ */
 export function createEnvironmentDraft(
   envKeys: readonly string[],
   fileNames: readonly string[],
   blueprintManagedKeys: ReadonlySet<string> = new Set(),
+  revealed: (key: string) => string | null = () => null,
 ): EnvironmentDraft {
   return {
     envVars: envKeys.map((key) => ({
       id: `env:${key}`,
       originalKey: key,
       key,
-      value: null,
+      value: revealed(key),
       valueChanged: false,
       generateValue: false,
       blueprintManaged: blueprintManagedKeys.has(key),
@@ -231,6 +237,47 @@ export function createEnvironmentDraft(
       contentChanged: false,
       deleted: false,
     })),
+  };
+}
+
+/**
+ * Puts a saved value its row loaded into the draft, as Render's `z` does: only
+ * into a value still unloaded, so one the user has typed is never replaced
+ * (w1/207). The value stays unchanged, so the save leaves it out.
+ */
+export function withLoadedValue(
+  draft: EnvironmentDraft,
+  rowID: string,
+  value: string,
+): EnvironmentDraft {
+  return {
+    ...draft,
+    envVars: draft.envVars.map((row) =>
+      row.id === rowID && row.value == null ? { ...row, value } : row,
+    ),
+  };
+}
+
+/**
+ * The draft without the saved values and contents it holds only because they
+ * were loaded to be shown, not changed (w1/207). It is the copy kept in the
+ * tab's storage, which holds only what the user typed, and what a member who
+ * may no longer read values sees, as the read view's reveals are cleared
+ * (w6/m144).
+ */
+export function withoutLoadedValues(draft: EnvironmentDraft): EnvironmentDraft {
+  return {
+    ...draft,
+    envVars: draft.envVars.map((row) =>
+      row.originalKey != null && !row.valueChanged && row.value != null
+        ? { ...row, value: null }
+        : row,
+    ),
+    secretFiles: draft.secretFiles.map((row) =>
+      row.originalName != null && !row.contentChanged && row.content != null
+        ? { ...row, content: null }
+        : row,
+    ),
   };
 }
 
