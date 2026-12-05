@@ -49,6 +49,15 @@ func TestANewPodOpensNothingWhileItCannotListKeyValues(t *testing.T) {
 	sniproxytest.RequireNothingOpensWhileTheListFails(t, "keyvalues", startupProcess(newRouter("kv.bex.co")))
 }
 
+// An empty table is already loaded: with no store to route, the pod opens at
+// once instead of waiting out the cache sync timeout (w1/196).
+func TestANewPodWithNoKeyValueOpensAtOnce(t *testing.T) {
+	t.Parallel()
+	api := sniproxytest.API{Mode: sniproxytest.Answers, Resource: "keyvalues"}
+	s := sniproxytest.Start(t, api.Start(t), time.Minute, startupProcess(newRouter("kv.bex.co")))
+	s.AwaitOpen(t, 30*time.Second)
+}
+
 // The list answers late, so a proxy that opens before it has every route
 // opens before it has any. A malformed allowlist leaves its store unrouted and
 // must not hold the rest back.
