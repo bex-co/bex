@@ -18,6 +18,7 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import type { LinkChoice } from "@/features/env-groups/hooks/use-env-groups";
+import { DeployChoiceIcon } from "@/features/services/components/deploy-choice-icon";
 import {
   defaultDeployChoice,
   deployChoices,
@@ -126,7 +127,9 @@ export function LinkChoiceButton({
           </Button>
         </DropdownMenuTrigger>
       </div>
-      <DropdownMenuContent align="end">
+      {/* A long choice wraps inside the page's gutter on a phone, as the
+          Environment save menu's does, rather than run off the screen. */}
+      <DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
         {choices.map((choice) => (
           <DropdownMenuItem
             key={choice.id}
@@ -135,6 +138,7 @@ export function LinkChoiceButton({
               pick(choice);
             }}
           >
+            <DeployChoiceIcon mode={choice.id} />
             {t(choice.labelKey)}
           </DropdownMenuItem>
         ))}

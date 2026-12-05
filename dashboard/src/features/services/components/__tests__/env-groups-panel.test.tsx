@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import i18n from "@/i18n/init";
+import { menuItemIcons } from "@/test/menu-icons";
 
 // Control the data/behavior the panel sees by mocking the feature hooks.
 const mockUseEnvGroups = vi.fn();
@@ -369,6 +370,22 @@ describe("EnvGroupsPanel", () => {
       expect(await menuItems(user)).toEqual(items);
     });
 
+    // Render's split button draws its mode's icon beside each choice (`Mt`,
+    // w1/209), the same as the Environment save menu's.
+    it("marks each choice with its mode's icon", async () => {
+      serviceKind.autoDeploy = true;
+      oneGroup();
+      const user = userEvent.setup();
+      render(<EnvGroupsPanel serviceId="web" />);
+
+      await menuItems(user);
+      expect(menuItemIcons()).toEqual([
+        ["Link, rebuild, and deploy", "lucide-hammer", "true"],
+        ["Link and deploy", "lucide-rocket", "true"],
+        ["Link only", "lucide-clock", "true"],
+      ]);
+    });
+
     it("gives a suspended service one plain Link, which links only", async () => {
       serviceKind.suspended = true;
       serviceKind.autoDeploy = true;
@@ -420,12 +437,10 @@ describe("EnvGroupsPanel", () => {
     await user.click(
       screen.getByRole("button", { name: "More ways to unlink shared" }),
     );
-    expect(
-      screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual([
-      "Unlink, rebuild, and deploy",
-      "Unlink and deploy",
-      "Unlink only",
+    expect(menuItemIcons()).toEqual([
+      ["Unlink, rebuild, and deploy", "lucide-hammer", "true"],
+      ["Unlink and deploy", "lucide-rocket", "true"],
+      ["Unlink only", "lucide-clock", "true"],
     ]);
     await user.click(screen.getByRole("menuitem", { name: "Unlink only" }));
     expect(mockUnlinkGroup).toHaveBeenCalledWith("eg1", "web", {

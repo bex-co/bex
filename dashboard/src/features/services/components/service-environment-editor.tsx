@@ -169,6 +169,7 @@ import {
   type SaveChoiceTarget,
 } from "@/features/services/lib/deploy-choices";
 import { useOpenStarted } from "@/features/env-groups/hooks/use-open-started";
+import { DeployChoiceIcon } from "@/features/services/components/deploy-choice-icon";
 import type { ServiceView } from "@/features/services/types";
 import { isStaticSiteType } from "@/features/services/lib/service-type";
 import { DeployMode } from "@/graphql/schema-types";
@@ -1550,6 +1551,7 @@ export function EnvironmentEditor({
                           void commit(choice.id);
                         }}
                       >
+                        <DeployChoiceIcon mode={choice.id} />
                         {t(choice.labelKey)}
                       </PermissionMenuItem>
                     ))}

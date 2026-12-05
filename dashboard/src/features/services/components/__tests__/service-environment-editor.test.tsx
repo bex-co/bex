@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { loadSavedValue, replaceSavedValue } from "@/test/env-draft";
+import { menuItemIcons } from "@/test/menu-icons";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
@@ -2555,6 +2556,22 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
         expect(save.mock.calls[0][2]).toBe(mode);
       },
     );
+
+    // Render's split button draws its mode's icon beside each choice (`Mt`,
+    // w1/209), hidden from assistive technology: the label names it.
+    it("marks each choice with its mode's icon", async () => {
+      const user = userEvent.setup();
+      renderEditor({ service: REPO_SERVICE });
+      await openDraft(user);
+      await user.click(
+        screen.getByRole("button", { name: "Environment save options" }),
+      );
+      expect(menuItemIcons()).toEqual([
+        ["Save, rebuild, and deploy", "lucide-hammer", "true"],
+        ["Save and deploy", "lucide-rocket", "true"],
+        ["Save only", "lucide-clock", "true"],
+      ]);
+    });
 
     it("runs a choice picked from the menu at once and keeps it on the main button", async () => {
       save.mockResolvedValue({
