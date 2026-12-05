@@ -1,6 +1,6 @@
 # w10 · m778 — A control-plane restore or a wrong database never deletes a running service
 
-**Worker:** worker10 **Goal:** bex-api's projector and namespace pruner delete an App CR or a tenant namespace only when the control-plane database records that the service or workspace was deleted. Pointing bex-api at an empty, re-created, restored-to-an-earlier-time or foreign database deletes nothing: every tenant pod keeps running, the refusal is counted and alerts, and an ordinary delete still removes its App within one pass. **Status:** todo (t001–t008 done)
+**Worker:** worker10 **Goal:** bex-api's projector and namespace pruner delete an App CR or a tenant namespace only when the control-plane database records that the service or workspace was deleted. Pointing bex-api at an empty, re-created, restored-to-an-earlier-time or foreign database deletes nothing: every tenant pod keeps running, the refusal is counted and alerts, and an ordinary delete still removes its App within one pass. **Status:** blocked (t001–t008 done; t009 waits for production, DoD 5)
 
 ## Tasks (in order)
 
@@ -29,7 +29,7 @@ Total: **9 tasks, about 6h25m**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm for w10 for only one aspect of render parity (focus on the deep core values)` (2026-12-04, Render's "the service stays up" promise, item 1), filed by `/pmx 1,2,5 to w10` after a re-verification on `origin/main` `e9f9c5a1fa`: `reconciler.go:903-928` and `namespaces.go:477-509` delete on a bare not-found; `store.go:1780` hard-deletes; ownership is `BEX_CP_IDENTITY` alone; the re-verification also found that `bex-db` bootstraps with `initdb` and has no Argo CD `Delete=false` (`deploy/gitops/charts/bex-postgres/cluster.yaml:41`), so an empty database is reachable without any restore.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first): Render's platform maintenance "never changes a service's configuration details or compute plan" ([platform-maintenance](https://render.com/docs/platform-maintenance)); an operation on bex's own database must never delete a customer's service.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): Render's platform maintenance "never changes a service's configuration details or compute plan" ([platform-maintenance](https://render.com/docs/platform-maintenance)); an operation on bex's own database must never delete a customer's service.
 - **Expected outcome:** Restoring the control-plane database to an earlier time, re-creating it empty, or pointing bex-api at the wrong one raises an alert and deletes nothing; the operator decides each kept orphan with the runbook.
 - **Why now:** A namespace delete takes the workspace's datastores and their volumes, so this failure loses data, not only uptime; registration is open, so the workspaces at risk are customers'; the fix is about 6 h.
 - **Recommendations recorded (not user decisions):** Tombstone-based deletion replaces the proposal's install-id label (t001 confirms or reverses it), on the principle that an absent row is not evidence of a delete; the breaker bound is t001's choice.
@@ -46,3 +46,7 @@ bex-api built from this milestone's tree on `dev-10` (`BEX_CP_IDENTITY=dev-10`; 
 5. **Cleanup.** Workspaces A and C deleted through `deleteWorkspace`, the identity deleted through Kratos' admin API, the three drill databases dropped; dev-10's `bex` database holds no tenant or app.
 
 Definition of done: items 1 and 2 hold on dev-10 (steps 1 to 4); item 3 holds (`go test ./...` with real Postgres, `make test`, `make lint`); item 4 holds (`docs/runbooks/control-plane-restore.md`, ADR031's link, `Delete=false`); item 5 waits for production.
+
+## Parked 2026-12-04
+
+t001–t008 are done and on `main` (`4789412657`). DoD 1–4 hold (the drill record above, the suites, the runbook and `Delete=false`). DoD 5 needs production: the pin must carry `4789412657`, and `bex_controlplane_prune_refused_total` must stay 0 through 24 h of normal traffic after that rollout. When the gate clears: confirm the pin's `deploy.yml` run deployed bex-api, read `sum by (kind, reason) (increase(bex_controlplane_prune_refused_total[24h]))` from production Prometheus for the 24 h after the rollout (`bash scripts/fetch-app-kubeconfig.sh`, then a port-forward to the `monitoring` Prometheus), and triage any non-zero value with [the runbook](../../../../docs/runbooks/control-plane-restore.md) before closing. A delete committed before migration 0364 left no tombstone, so an object still standing from one shows up as `no_tombstone` at the rollout. Also confirm `schema_migrations` reached 363 and the live `bex-db` Cluster carries `Delete=false`, then run t009.
