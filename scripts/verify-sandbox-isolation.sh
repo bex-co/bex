@@ -827,6 +827,27 @@ expect_status 404 "$fixture_dir/owner-c.curl" POST \
   --header 'Content-Type: application/json' --data '{"command":"true"}'
 pass "owner/admin exec succeeds while cross-owner and cross-workspace exec hide existence"
 
+echo "==> a command silent for 60 s keeps its stream through the public edge (w22/028)"
+# The Render SDK gives up on a stream silent for 45 s, so the gateway sends a
+# keep-alive every 15 s (w32/m284). On 2026-11-23 the public path reset such
+# streams 15 to 46 s in, before any keep-alive reached the client (w22/028);
+# the failure prints what curl saw, so a run names the hop's symptoms.
+silent_body='{"command":"sleep 60; printf m35-silent"}'
+expect_status 201 "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$sandbox_a_id/runs/stream/token?ownerId=$BEX_WORKSPACE_A" \
+  "$fixture_dir/silent.mint" --header 'Content-Type: application/json' --data "$silent_body"
+write_auth_config "$(jq -er '.token' "$fixture_dir/silent.mint")" "$fixture_dir/silent.curl"
+silent_seen="$(curl --config "$fixture_dir/silent.curl" --silent --show-error --max-time 120 \
+  --request POST --header 'Accept: text/event-stream' --header 'Content-Type: application/json' \
+  --data "$silent_body" --output "$fixture_dir/silent.sse" \
+  --write-out 'HTTP/%{http_version} %{http_code}, first byte at %{time_starttransfer} s, ended at %{time_total} s after %{size_download} bytes' \
+  "$(jq -er '.uri' "$fixture_dir/silent.mint")" 2>&1)" || true
+silent_seen="${silent_seen//$'\n'/; }"
+silent_keepalives="$(grep -c '^: keep-alive' "$fixture_dir/silent.sse" 2>/dev/null || true)"
+grep -q '"data":"m35-silent"' "$fixture_dir/silent.sse" 2>/dev/null && grep -q '"exit_code":0' "$fixture_dir/silent.sse" \
+  && [ "${silent_keepalives:-0}" -ge 3 ] \
+  || fail "a command silent for 60 s lost its stream: ${silent_seen:-no response}; ${silent_keepalives:-0} keep-alives; $(tail -c 300 "$fixture_dir/silent.sse" 2>/dev/null | tr '\n' ' ')"
+pass "a command silent for 60 s completed through $api_url with $silent_keepalives keep-alives ($silent_seen)"
+
 exec_a() { kubectl -n "$namespace_a" exec "$pod_a" -c "$container_a" -- "$@"; }
 exec_b() { kubectl -n "$namespace_a" exec "$pod_b" -c "$container_b" -- "$@"; }
 exec_d() { kubectl -n "$namespace_a" exec "$pod_d" -c "$container_d" -- "$@"; }
