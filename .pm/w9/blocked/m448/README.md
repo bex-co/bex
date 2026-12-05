@@ -1,6 +1,6 @@
 # w9 · m448 — Every cron job is charged at least $1 a month, as on Render
 
-**Worker:** worker9 **Goal:** a cron job whose runs cost less than $1 in a billing month is charged up to $1 on that month's invoice, and one whose runs cost $1 or more is charged nothing extra, as Render's "minimum monthly charge of $1 per cron job service" **Status:** blocked (t001–t009 done; t010 waits for the production pin and the first charged month)
+**Worker:** worker9 **Goal:** a cron job whose runs cost less than $1 in a billing month is charged up to $1 on that month's invoice, and one whose runs cost $1 or more is charged nothing extra, as Render's "minimum monthly charge of $1 per cron job service" **Status:** blocked (t001–t009 done; November 2026 sweep verified live in `bex-canary`, t010 blocked on verifying a real Stripe invoice item)
 
 ## Tasks (in order)
 
@@ -44,3 +44,22 @@
   1. The production pin must carry this milestone's commit. Check `git merge-base --is-ancestor "$(git log -1 --format=%H --grep="w9/m448" origin/main -- lego/backend)" <the newest "pin platform images to" commit on main>`.
   2. Then a calendar month has to close with a cron job in a paid workspace. November 2026 is charged from 2026-12-03 01:00 UTC.
   3. Then t010 checks the Stripe invoice item on that workspace's Subscription and the `cron_minimum_microusd` row (one per cron job, none for a cron job whose runs cost $0.70 or more), and confirms a second sweep added nothing.
+
+## Unblock & production check (2026-12-05, `/pm unblock w9/m448`, verified evidence)
+
+- **Affected:** t010. **Source:** verified evidence, not a user decision.
+- **Prior gate cleared:** production pin `4216b9728a2c` (`d4544d820c`) carries both `70a8575b3` and `71e50bee4` (`git merge-base --is-ancestor` exits 0 for both), and `2026-12-03T01:00Z` has passed.
+- **Verified live on production (2026-12-05, read-only queries on `bex-db-1`, plus live REST/GraphQL as the QA user):**
+  - `usage_meter_cursors` has `cron_minimum_microusd` at `2026-11-01 00:00:00+00`.
+  - `cron_minimum_months` for `2026-11-01` recorded 11 active cron jobs, all in `bex-canary` (`tea-daif693dqjvc73e7as3g`).
+  - `usage_hourly` (`kind = 'cron_minimum_microusd'`, `window_start = '2026-11-30 23:00:00+00'`) holds 11 rows totaling `7,696,523` micro-USD (`$7.70`), matching exact micro-USD top-ups to `$0.70` across zero-run and partial-run cron jobs (e.g. `700000` for 0s runs; `697651` for 1260s starter; `699217` for 420s starter; `699832` for 90s starter; `699912` for 47s; `699950` for 27s; `699961` for 21s).
+  - Subsequent hourly sweeps (>50 hours since `2026-12-03T01:00Z`) wrote nothing further (still 11 rows, cursor unchanged, 0 `billing_export_issues` rows).
+  - Live REST `GET /v1/usage?ownerId=tea-daif693dqjvc73e7as3g&period=2026-11` and GraphQL `usage(ownerId: "tea-daif693dqjvc73e7as3g", period: "2026-11")` both report the `cron_minimum_microusd` meter (`$7.70`) and all 11 retired cron job resources with retained names and `$0.70` total each.
+- **Why t010 remains blocked:**
+  - All 11 November 2026 cron jobs belonged to `bex-canary` (`tea-daif693dqjvc73e7as3g`), which has `billing_excluded = true`. Because the billing outbox intentionally skips `billing_excluded` workspaces, all 11 rows stay `billing_export_state = 'pending'` and never reached Stripe.
+  - Zero non-excluded (`billing_excluded = false`) workspaces had a cron job active in November 2026 (`0` rows in `cron_minimum_months` for `billing_excluded = false`), and zero cron jobs currently exist on production (`apps WHERE type = 'cron_job'` is `0`, `cron_minimum_months` for `2026-12-01` is `0`).
+  - `addCronMinimumItem` (`lego/backend/internal/billing/cron_minimum.go`) has therefore never run against real Stripe (neither in Stripe sandbox — no `BEX_TEST_STRIPE_KEY` is present in this checkout — nor in production Stripe), and t004 deferred its Stripe sandbox criterion to t010.
+- **Remaining gate (needs the user via `/unblock w9`):** choose one to unblock t010:
+  1. Provide a Stripe test-mode key (`BEX_TEST_STRIPE_KEY`) so t010 can exercise `addCronMinimumItem` against Stripe sandbox and confirm the `"Cron job minimum: <name>, <Month YYYY>"` invoice item end to end;
+  2. Authorize creating a cron job in a non-excluded billable workspace (e.g. `bex`, `tea-d98210cbbpdc73dcrkvg`, incurring $0.70 when the calendar month closes) and waiting for that month's close to observe the live Stripe invoice item; or
+  3. Decide that the live November 2026 sweep + REST/GraphQL verification in `bex-canary` (alongside t004's stub-Stripe tests and t006's real-Postgres tests) is sufficient to close `w9/m448` without a live Stripe invoice item.
