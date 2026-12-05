@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
@@ -84,7 +83,7 @@ func TestBusyMaintenanceFetchWithNoSnapshotAnswersTheDefaultPage(t *testing.T) {
 	rr := httptest.NewRecorder()
 	start := time.Now()
 	serveMaintenanceWithFetcher(rr, req, app, c.fetcher(nil))
-	if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "<!DOCTYPE html>") {
+	if rr.Code != http.StatusServiceUnavailable || rr.Body.String() != maintenancePage {
 		t.Fatalf("response = %d %q, want the default maintenance page", rr.Code, rr.Body.String())
 	}
 	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {

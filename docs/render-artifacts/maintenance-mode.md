@@ -1,6 +1,6 @@
 # Render maintenance mode contract
 
-**Captured:** 2026-07-15 **Counterpart:** tenant-facing Maintenance Mode for a web service, not Render's platform-scheduled `/maintenance` runs.
+**Captured:** 2026-07-15; live default-page capture 2026-12-05 (`https://maintenance-mode-example.onrender.com/`, `w9/146`) **Counterpart:** tenant-facing Maintenance Mode for a web service, not Render's platform-scheduled `/maintenance` runs.
 
 This record pins the public Render contract used by bex's implementation. The primary sources are Render's current [Maintenance Mode documentation](https://render.com/docs/maintenance-mode), [Blueprint reference](https://render.com/docs/blueprint-spec), [public OpenAPI](https://api-docs.render.com/openapi/render-public-api-1.json), [webhook catalog](https://render.com/docs/webhooks), and [audit-log catalog](https://render.com/docs/audit-logs). Claims not stated by one of those sources are labeled as observations, inferences, or bex policy; they are not presented as captured Render behavior.
 
@@ -12,11 +12,27 @@ This record pins the public Render contract used by bex's implementation. The pr
 - A custom page is an absolute URL and must not be a URL of the service being maintained. Render recommends hosting it on a static site.
 - Render fetches the custom content: the visitor is not redirected to the custom URL. A failing custom origin is returned as that error instead of silently falling back to the default page.
 
-The documentation does not specify exact default-page HTML, headers beyond the status, method-specific behavior, fetch caching, redirect limits, timeout, body limit, DNS/IP policy, or whether every header from a custom origin is forwarded. The dated dashboard/default-page images establish appearance and information architecture, not a byte-stable HTML contract.
+The documentation does not specify custom-page fetch caching, redirect limits, timeout, body limit, DNS/IP policy, or whether every header from a custom origin is forwarded.
+
+### Live default-page capture (2026-12-05, `w9/146`)
+
+Captured via read-only `curl` against Render's official demo host `https://maintenance-mode-example.onrender.com/` on 2026-12-05 (20:34 UTC):
+
+- **Status and headers** (identical across `GET`, `HEAD`, `POST`, and `Accept: application/json`):
+  - `HTTP/2 503`
+  - `content-type: text/html; charset=utf-8`
+  - `cf-cache-status: DYNAMIC`
+  - **No `x-render-routing` header**, **no `cache-control` header**, **no `retry-after` header**
+  - `HEAD` returns no body.
+- **HTML structure and copy:**
+  - `<title>Under Maintenance</title>`
+  - `<h1>This site is currently under maintenance.</h1>`
+  - `<p>The site’s owner will restore access as soon as maintenance is finished. Please check back soon.</p>`
+  - `<footer>` with `Powered by` and the platform brand mark/link (bex renders `Powered by <a href="https://bex.co">bex</a>`).
 
 ### bex serving decisions where Render is silent
 
-bex applies maintenance routing to every path and method on both the platform hostname and all custom domains. The public Ingress is repointed to the existing activator responder; the tenant Deployment, pod template, Kubernetes Service, readiness probe, and private DNS path are not changed. Because a standard Ingress backend cannot name a Service in another namespace, an App outside `bex-system` receives an App-owned `ExternalName` routing alias to the fixed platform responder. Traefik accepts these operator-controlled aliases; tenants cannot select their target. The default response is a small neutral HTML page with status 503, `Content-Type: text/html; charset=utf-8`, and `Cache-Control: no-store`.
+bex applies maintenance routing to every path and method on both the platform hostname and all custom domains. The public Ingress is repointed to the existing activator responder; the tenant Deployment, pod template, Kubernetes Service, readiness probe, and private DNS path are not changed. Because a standard Ingress backend cannot name a Service in another namespace, an App outside `bex-system` receives an App-owned `ExternalName` routing alias to the fixed platform responder. Traefik accepts these operator-controlled aliases; tenants cannot select their target. The default response matches Render's live capture above: status `503`, `Content-Type: text/html; charset=utf-8`, `Content-Length` matching the HTML body (empty body on `HEAD`), no `X-Render-Routing`, no `Cache-Control`, and no `Retry-After`, with Render's title/heading/copy and a `Powered by bex` footer (`w9/146`). Custom-page responses keep `Cache-Control: no-store` and carry no `X-Render-Routing`.
 
 For custom pages, a successful 2xx/3xx origin body is served with status 503 and its content type. A 4xx/5xx origin status and body pass through. Fetches have a five-second timeout, five-redirect maximum, and 1 MiB response limit. Credentials in URLs, non-HTTP(S) schemes, the maintained service at any redirect hop, and loopback/private/link-local/multicast/unspecified IPs are rejected. Fetch failure, timeout, or oversize returns an explicit 502 rather than the default page. These limits are intentional SSRF/resource-exhaustion hardening where Render publishes no counterpart behavior.
 

@@ -188,8 +188,10 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 
 		// Maintenance routing is a public interstitial only. Do not touch the App,
 		// Deployment, or wake annotations: its workload remains exactly as it was.
+		// Render's default maintenance response carries no X-Render-Routing header
+		// and no Cache-Control header (w9/146, captured on
+		// maintenance-mode-example.onrender.com).
 		if app.Spec.MaintenanceMode != nil && app.Spec.MaintenanceMode.Enabled {
-			setRouting(w, routingNoServer)
 			serveMaintenance(w, r, app, cache.claims)
 			return
 		}
@@ -621,23 +623,39 @@ func (e customPageEntry) response() *http.Response {
 	}
 }
 
+// writeDefaultMaintenancePage writes Render's default maintenance response
+// (w9/146, captured on maintenance-mode-example.onrender.com): 503 HTML with
+// no X-Render-Routing and no Cache-Control, and an empty body on HEAD.
+func writeDefaultMaintenancePage(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Del("Cache-Control")
+	h.Del("Retry-After")
+	h.Del(routingHeader)
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Length", strconv.Itoa(len(maintenancePage)))
+	w.WriteHeader(http.StatusServiceUnavailable)
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, maintenancePage)
+	}
+}
+
 func serveMaintenanceWithFetcher(
 	w http.ResponseWriter,
 	r *http.Request,
 	app *appv1alpha1.App,
 	fetch func(context.Context, *appv1alpha1.App, string) (*http.Response, error),
 ) {
-	w.Header().Set("Cache-Control", "no-store")
 	if app.Spec.MaintenanceMode.URI == "" {
-		notserving.WriteHTMLPage(w, r, http.StatusServiceUnavailable, maintenancePage)
+		writeDefaultMaintenancePage(w, r)
 		return
 	}
 
 	resp, err := fetch(r.Context(), app, app.Spec.MaintenanceMode.URI)
 	if errors.Is(err, errCustomPageFetchBusy) {
-		notserving.WriteHTMLPage(w, r, http.StatusServiceUnavailable, maintenancePage)
+		writeDefaultMaintenancePage(w, r)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	if err != nil {
 		http.Error(w, "custom maintenance page unavailable", http.StatusBadGateway)
 		return
@@ -866,20 +884,41 @@ func (h *hostCache) lookup(host string) (*appv1alpha1.App, bool) {
 	return app.DeepCopy(), true
 }
 
-const maintenancePage = `<!DOCTYPE html>
+const maintenancePage = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Under maintenance</title>
+  <title>Under Maintenance</title>
   <style>
-    body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;
-      background:#111827;color:#f9fafb}
-    main{max-width:36rem;padding:2rem;text-align:center}h1{font-size:1.75rem}p{color:#d1d5db;line-height:1.6}
+    *{margin:0;padding:0;box-sizing:border-box}
+    :root{--text-strong:#0d0d0d;--text-primary:#272727;--text-secondary:#6b6b6b;--page-primary:#fff}
+    @media (prefers-color-scheme: dark){
+      :root{color-scheme:dark;--text-strong:#fff;--text-primary:#f0f0f0;--text-secondary:#c7c7c7;--page-primary:#0d0d0d}
+    }
+    body{font-family:system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;text-align:center;
+      min-height:100vh;padding:0 1rem;background:var(--page-primary);color:var(--text-strong)}
+    .site-content{margin:auto;max-width:36rem}
+    header{margin:1.5rem 0}
+    h1{font-size:1.75rem;font-weight:400;line-height:2rem}
+    main p{color:var(--text-primary);font-size:.875rem;line-height:1.25rem}
+    footer{padding:1.75rem 0;color:var(--text-secondary);font-size:.875rem;line-height:1.25rem}
+    a{color:inherit;font-weight:600;text-decoration:none}
   </style>
 </head>
-<body><main><h1>This site is currently under maintenance.</h1>
-<p>The owner will restore service as soon as possible. Please try again later.</p></main></body>
+<body>
+  <div class="site-content">
+    <header>
+      <h1>This site is currently under maintenance.</h1>
+    </header>
+    <main>
+      <p>The site’s owner will restore access as soon as maintenance is finished. Please check back soon.</p>
+    </main>
+  </div>
+  <footer>
+    <div>Powered by <a href="https://bex.co">bex</a></div>
+  </footer>
+</body>
 </html>`
 
 const wakePage = `<!DOCTYPE html>

@@ -79,8 +79,17 @@ func TestMaintenanceHandlerDoesNotWakeOrMutateWorkload(t *testing.T) {
 	if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "currently under maintenance") {
 		t.Fatalf("response = %d %q", rr.Code, rr.Body.String())
 	}
-	if got := rr.Header().Get("Cache-Control"); got != "no-store" {
-		t.Fatalf("Cache-Control = %q, want no-store", got)
+	if got := rr.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+		t.Fatalf("Content-Type = %q, want text/html; charset=utf-8", got)
+	}
+	if got := rr.Header().Get(routingHeader); got != "" {
+		t.Fatalf("%s = %q, want absent", routingHeader, got)
+	}
+	if got := rr.Header().Get("Cache-Control"); got != "" {
+		t.Fatalf("Cache-Control = %q, want absent", got)
+	}
+	if got := rr.Header().Get("Retry-After"); got != "" {
+		t.Fatalf("Retry-After = %q, want absent", got)
 	}
 	var got appsv1.Deployment
 	if err := cl.Get(context.Background(), clientKey("web"), &got); err != nil {
@@ -232,6 +241,95 @@ func TestMaintenanceHandlerCoversPlatformAndCustomHostsOnEveryMethod(t *testing.
 	}
 }
 
+// TestDefaultMaintenancePageMatchesRender pins w9/146: Render's default
+// maintenance page (maintenance-mode-example.onrender.com) answers 503
+// text/html; charset=utf-8 with no X-Render-Routing, no Cache-Control, and no
+// Retry-After across methods and Accept headers, empty body on HEAD, and exact
+// title/h1/paragraph/footer copy — including when custom-page fetch capacity
+// falls back to the default page.
+func TestDefaultMaintenancePageMatchesRender(t *testing.T) {
+	app := maintenanceApp("")
+	cache, cl := primedHostCache(t, app)
+	handler := newHandler(cl, cache, logr.Discard())
+
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+		for _, accept := range []string{"text/html", "application/json", "*/*", ""} {
+			t.Run(method+" "+accept, func(t *testing.T) {
+				req := httptest.NewRequest(method, "https://web.onbex.co/", nil)
+				if accept != "" {
+					req.Header.Set("Accept", accept)
+				}
+				rr := httptest.NewRecorder()
+				handler.ServeHTTP(rr, req)
+
+				if rr.Code != http.StatusServiceUnavailable {
+					t.Fatalf("status = %d, want 503", rr.Code)
+				}
+				if got := rr.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+					t.Fatalf("Content-Type = %q, want text/html; charset=utf-8", got)
+				}
+				if got := rr.Header().Get("Content-Length"); got != strconv.Itoa(len(maintenancePage)) {
+					t.Fatalf("Content-Length = %q, want %d", got, len(maintenancePage))
+				}
+				if got := rr.Header().Get(routingHeader); got != "" {
+					t.Fatalf("%s = %q, want absent", routingHeader, got)
+				}
+				if got := rr.Header().Get("Cache-Control"); got != "" {
+					t.Fatalf("Cache-Control = %q, want absent", got)
+				}
+				if got := rr.Header().Get("Retry-After"); got != "" {
+					t.Fatalf("Retry-After = %q, want absent", got)
+				}
+				if method == http.MethodHead {
+					if rr.Body.Len() != 0 {
+						t.Fatalf("HEAD body len = %d, want 0", rr.Body.Len())
+					}
+					return
+				}
+				body := rr.Body.String()
+				if body != maintenancePage {
+					t.Fatalf("body != maintenancePage: got %q", body)
+				}
+				for _, want := range []string{
+					"<title>Under Maintenance</title>",
+					"<h1>This site is currently under maintenance.</h1>",
+					"<p>The site’s owner will restore access as soon as maintenance is finished. Please check back soon.</p>",
+					"<footer>",
+					`Powered by <a href="https://bex.co">bex</a>`,
+					"</footer>",
+				} {
+					if !strings.Contains(body, want) {
+						t.Errorf("default maintenance page missing %q", want)
+					}
+				}
+			})
+		}
+	}
+
+	// Custom-page fetch capacity fallback also serves the default page without
+	// Cache-Control or X-Render-Routing and honors HEAD.
+	busyApp := maintenanceApp("https://status.example.com/page")
+	busyFetch := func(context.Context, *appv1alpha1.App, string) (*http.Response, error) {
+		return nil, errCustomPageFetchBusy
+	}
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		rr := httptest.NewRecorder()
+		serveMaintenanceWithFetcher(rr, httptest.NewRequest(method, "https://web.onbex.co/", nil), busyApp, busyFetch)
+		if rr.Code != http.StatusServiceUnavailable ||
+			rr.Header().Get("Content-Type") != "text/html; charset=utf-8" ||
+			rr.Header().Get("Cache-Control") != "" ||
+			rr.Header().Get(routingHeader) != "" {
+			t.Fatalf("busy fallback %s = %d headers=%v", method, rr.Code, rr.Header())
+		}
+		if method == http.MethodHead && rr.Body.Len() != 0 {
+			t.Fatalf("busy fallback HEAD body len = %d, want 0", rr.Body.Len())
+		}
+		if method == http.MethodGet && rr.Body.String() != maintenancePage {
+			t.Fatalf("busy fallback GET body != maintenancePage")
+		}
+	}
+}
+
 func TestCustomMaintenancePageSuccessAndOriginError(t *testing.T) {
 	app := maintenanceApp("https://status.example.com/page")
 	for _, tc := range []struct {
@@ -252,7 +350,10 @@ func TestCustomMaintenancePageSuccessAndOriginError(t *testing.T) {
 			}
 			rr := httptest.NewRecorder()
 			serveMaintenanceWithFetcher(rr, httptest.NewRequest(http.MethodGet, "/anything", nil), app, fetch)
-			if rr.Code != tc.wantCode || rr.Body.String() != "custom body" || rr.Header().Get("Content-Type") != "text/html" {
+			if rr.Code != tc.wantCode || rr.Body.String() != "custom body" ||
+				rr.Header().Get("Content-Type") != "text/html" ||
+				rr.Header().Get("Cache-Control") != "no-store" ||
+				rr.Header().Get(routingHeader) != "" {
 				t.Fatalf("response = %d %q %#v", rr.Code, rr.Body.String(), rr.Header())
 			}
 		})
@@ -1215,7 +1316,7 @@ func TestFirstDeployYieldsToEveryOwnerChoice(t *testing.T) {
 		}, http.StatusBadGateway, routingNoDeploy, noDeployText},
 		{"maintenance", func(a *appv1alpha1.App) {
 			a.Spec.MaintenanceMode = &appv1alpha1.MaintenanceModeSpec{Enabled: true}
-		}, http.StatusServiceUnavailable, routingNoServer, "under maintenance"},
+		}, http.StatusServiceUnavailable, "", "under maintenance"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := firstDeployApp()
@@ -1419,7 +1520,7 @@ func TestPlatformResponsesCarryRenderRouting(t *testing.T) {
 		},
 		{"hibernated wake", []client.Object{hibernated, hibernatedDep}, "sleeping.onbex.co", "/", routingWake},
 		{"awake unready", []client.Object{awakeUnready, awakeUnreadyDep}, "sleeping.onbex.co", "/", routingNoDeploy},
-		{"maintenance", []client.Object{maintenanceApp("")}, "web.onbex.co", "/", routingNoServer},
+		{"maintenance is untagged", []client.Object{maintenanceApp("")}, "web.onbex.co", "/", ""},
 		{"first deploy", []client.Object{firstDeployApp()}, "first.onbex.co", "/", routingNoDeploy},
 		{"failed first release", []client.Object{failedFirst}, "first.onbex.co", "/", routingNoDeploy},
 		{"canceled first release", []client.Object{canceledFirst}, "first.onbex.co", "/", routingNoDeploy},
