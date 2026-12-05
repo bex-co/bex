@@ -54,8 +54,9 @@ export interface BulkResourceToolbarProps {
  * Move, Generate Blueprint (w3/m681), and Render's Resume and Suspend. On a
  * project's page, Move also offers the workspace, as Render's does, which
  * takes the selection out of the project (w1/m685). Resume
- * shows while a selected resource is suspended and Suspend while one is
- * running, both in a mixed selection, as on Render; a refusal disables the
+ * shows while a selected resource is suspended by a user (w5/m776) and
+ * Suspend while one is running, both in a mixed selection, as on Render; a
+ * refusal disables the
  * action with its reason rather than dropping rows
  * (docs/render-artifacts/service-list-bulk-actions.md). Generate Blueprint
  * shows while a resource it can export is selected and opens the Create

@@ -36,9 +36,10 @@ export function isSuspended(suspended: string | null): boolean {
 
 type Suspenders = readonly (string | null)[] | null | undefined;
 
-/** Who suspended it, from Render's `suspenders`: bex reports "user",
- *  "billing" or "stuck_crashlooping" (`core.SuspendersFor`), and for
- *  "billing" which allowance in `billingSuspension` (w3/125). */
+/** Who holds its suspension, from Render's `suspenders`: bex lists every
+ *  holder of "billing", "user" and "stuck_crashlooping" (`core.SuspendersFor`,
+ *  w5/m776), and for "billing" which allowance in `billingSuspension`
+ *  (w3/125). */
 function suspendedBy(
   suspenders: Suspenders,
   billingSuspension: string | null | undefined,
@@ -332,9 +333,7 @@ function toCronRuns(runs: ServerNode["runs"]): CronRunView[] {
 export function toServiceViews(
   nodes: ServicesQuery["services"] | undefined,
 ): ServiceView[] {
-  return (nodes ?? [])
-    .filter((s) => s != null)
-    .map(toServiceView);
+  return (nodes ?? []).filter((s) => s != null).map(toServiceView);
 }
 
 const PENDING: ServiceStatus = { key: "pending", variant: "outline" };

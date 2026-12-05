@@ -680,7 +680,11 @@ func (r *Reconciler) settleResume(ctx context.Context, appID string, app *appv1a
 		}
 		lift = d.Status == DeployLive
 	}
-	if lift {
+	// Live, the resume lifts its owner's hold, and the service comes back
+	// unless a platform hold added while the deploy rolled still keeps it
+	// down (w5/m776).
+	resumed := lift && !app.SuspensionHeldWithout(appv1alpha1.AnnotationUserSuspended)
+	if resumed {
 		if err := r.Store.SetAppSuspended(ctx, appID, false); err != nil {
 			log.Printf("controlplane: lift the suspension of %s after its resume deploy: %v", appID, err)
 			return
@@ -694,7 +698,7 @@ func (r *Reconciler) settleResume(ctx context.Context, appID string, app *appv1a
 	before := app.DeepCopy()
 	delete(app.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
 	if lift {
-		app.Spec.Suspended = false
+		app.LiftSuspension(appv1alpha1.AnnotationUserSuspended)
 	}
 	if err := r.Client.Patch(ctx, app, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 		log.Printf("controlplane: settle the resume of %s: %v", appID, err)

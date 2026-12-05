@@ -44,7 +44,7 @@ func TestCrashLoopSuspensionReportsAndResumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(core.SuspendersFor(v.Suspended, v.BillingSuspension != "", v.CrashLoopSuspended), ","); got != "stuck_crashlooping" {
+	if got := strings.Join(v.Suspenders(), ","); got != "stuck_crashlooping" {
 		t.Fatalf("suspenders = %q, want stuck_crashlooping", got)
 	}
 	if got := toRenderService(v).Suspenders; strings.Join(got, ",") != "stuck_crashlooping" {
@@ -60,7 +60,7 @@ func TestCrashLoopSuspensionReportsAndResumes(t *testing.T) {
 	}
 
 	// A user suspension stays "user".
-	if got := core.SuspendersFor(true, false, false); strings.Join(got, ",") != "user" {
+	if got := core.SuspendersFor(true, true, false, false); strings.Join(got, ",") != "user" {
 		t.Errorf("user suspenders = %v", got)
 	}
 }

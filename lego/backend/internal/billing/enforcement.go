@@ -181,6 +181,7 @@ func (e *KubernetesEnforcer) enforceOne(ctx context.Context, obj client.Object, 
 			}
 		}
 	}
+	before := appSuspenders(obj)
 	base := client.MergeFrom(obj.DeepCopyObject().(client.Object))
 	annotations := obj.GetAnnotations()
 	if annotations == nil {
@@ -189,7 +190,33 @@ func (e *KubernetesEnforcer) enforceOne(ctx context.Context, obj client.Object, 
 	annotations[BillingEnforcementAnnotation] = entry.MarkerID
 	obj.SetAnnotations(annotations)
 	setSuspended(obj, true)
-	return e.Client.Patch(ctx, obj, base)
+	if err := e.Client.Patch(ctx, obj, base); err != nil {
+		return err
+	}
+	e.recordSuspenders(ctx, obj, before)
+	return nil
+}
+
+// appSuspenders is obj's suspenders when it is an App (core.AppSuspenders),
+// nil otherwise: a datastore's suspension has no event feed.
+func appSuspenders(obj client.Object) []string {
+	if a, ok := obj.(*appv1alpha1.App); ok {
+		return core.AppSuspenders(a)
+	}
+	return nil
+}
+
+// recordSuspenders records the billing suspender an enforcement added to or
+// lifted from an App's suspension, against its suspenders before it, as
+// Render's suspender_added / suspender_removed (w5/m776). It needs a store
+// that writes event facts (the production one).
+func (e *KubernetesEnforcer) recordSuspenders(ctx context.Context, obj client.Object, before []string) {
+	a, ok := obj.(*appv1alpha1.App)
+	facts, writes := e.Store.(store.EventFactWriter)
+	if !ok || !writes || a.Labels[store.LabelAppID] == "" {
+		return
+	}
+	store.RecordPlatformSuspenders(ctx, facts, a.Labels[store.LabelAppID], before, core.AppSuspenders(a), e.now())
 }
 
 func (e *KubernetesEnforcer) Recover(ctx context.Context, state store.BillingLifecycle) error {
@@ -266,21 +293,28 @@ func (e *KubernetesEnforcer) recoverOne(ctx context.Context, entry store.Billing
 	if obj.GetAnnotations()[BillingEnforcementAnnotation] != entry.MarkerID {
 		return markRecovered()
 	}
+	before := appSuspenders(obj)
 	base := client.MergeFrom(obj.DeepCopyObject().(client.Object))
-	annotations := obj.GetAnnotations()
-	delete(annotations, BillingEnforcementAnnotation)
-	obj.SetAnnotations(annotations)
-	// An App additionally carries its suspended state as a control-plane row.
+	// An App additionally carries its suspended state as a control-plane row,
+	// and stays suspended while another hold keeps it: its owner's, a spent
+	// allowance's or a crash loop's (w5/m776).
 	if a, ok := obj.(*appv1alpha1.App); ok {
+		held := a.SuspensionHeldWithout(BillingEnforcementAnnotation)
 		if id := a.Labels[store.LabelAppID]; a.Labels[store.LabelManagedBy] == store.ManagedByValue && id != "" {
-			if err := e.Store.SetAppSuspended(ctx, id, false); err != nil {
+			if err := e.Store.SetAppSuspended(ctx, id, held); err != nil {
 				return err
 			}
 		}
+		a.LiftSuspension(BillingEnforcementAnnotation)
+	} else {
+		annotations := obj.GetAnnotations()
+		delete(annotations, BillingEnforcementAnnotation)
+		obj.SetAnnotations(annotations)
+		setSuspended(obj, false)
 	}
-	setSuspended(obj, false)
 	if err := e.Client.Patch(ctx, obj, base); err != nil {
 		return err
 	}
+	e.recordSuspenders(ctx, obj, before)
 	return markRecovered()
 }

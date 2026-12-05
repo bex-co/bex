@@ -81,7 +81,9 @@ func TestEverySurfaceRecordsWhereTheCallerActedFrom(t *testing.T) {
 		t.Run(s.name, func(t *testing.T) {
 			// Ensure the service is running before each suspend so every
 			// surface executes a real state transition rather than a no-op.
-			call(traefikPod, http.MethodPost, "/v1/services/web/resume", "", edge(bearer))
+			// GraphQL's resume answers a running service as it is, where
+			// REST's refuses it 400 as Render's API does (w5/m776).
+			call(traefikPod, http.MethodPost, "/graphql", `{"query":"mutation { resumeService(id:\"web\") { id } }"}`, edge(session))
 			sink.events = nil
 			call(traefikPod, s.method, s.path, s.body, s.headers)
 			if len(sink.events) == 0 {

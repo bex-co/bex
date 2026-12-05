@@ -20,11 +20,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // ServiceEventFactType is the closed vocabulary persisted outside deploy and
@@ -77,6 +81,13 @@ const (
 	// a node roll or Cluster Autoscaler scale-down (w4/m504).
 	EventFactZeroDowntimeRedeployStarted ServiceEventFactType = "zero_downtime_redeploy_started"
 	EventFactZeroDowntimeRedeployEnded   ServiceEventFactType = "zero_downtime_redeploy_ended"
+	// A platform hold added to or lifted from a service's suspension
+	// (w5/m776): Render's suspender_added / suspender_removed with the
+	// suspender kind (billing, stuck_crashlooping) as its ReasonCode, read
+	// out as the event's actor. The owner's hold is the audit arm's
+	// apps.Suspend / apps.Resume, which names the caller.
+	EventFactSuspenderAdded   ServiceEventFactType = "suspender_added"
+	EventFactSuspenderRemoved ServiceEventFactType = "suspender_removed"
 )
 
 var serviceEventFactTypes = map[ServiceEventFactType]bool{
@@ -106,6 +117,8 @@ var serviceEventFactTypes = map[ServiceEventFactType]bool{
 	EventFactPipelineMinutesExhausted:    true,
 	EventFactZeroDowntimeRedeployStarted: true,
 	EventFactZeroDowntimeRedeployEnded:   true,
+	EventFactSuspenderAdded:              true,
+	EventFactSuspenderRemoved:            true,
 }
 
 // Closed lifecycle-step outcomes for a *_ended fact's Status column — the same
@@ -165,6 +178,45 @@ var serviceEventReasonCodes = map[string]bool{
 	EventReasonEarlyExit:         true,
 	EventReasonNodeReplacement:   true,
 	EventReasonNodeConsolidation: true,
+	core.SuspenderBilling:        true,
+	core.SuspenderCrashLoop:      true,
+}
+
+// PlatformSuspenderFacts are the suspender_added / suspender_removed facts for
+// a platform action that moved appID's suspenders from before to after
+// (core.AppSuspenders), one per platform suspender that changed, dated at.
+// The owner's suspender is left out: the caller's own Suspend or Resume
+// records it on the audit arm.
+func PlatformSuspenderFacts(appID string, before, after []string, at time.Time) []ServiceEventFact {
+	at = at.UTC()
+	var facts []ServiceEventFact
+	diff := func(from, to []string, typ ServiceEventFactType) {
+		for _, suspender := range to {
+			if suspender == core.SuspenderUser || slices.Contains(from, suspender) {
+				continue
+			}
+			facts = append(facts, ServiceEventFact{
+				SourceKey:  fmt.Sprintf("suspender:%s:%s:%s:%d", appID, typ, suspender, at.UnixNano()),
+				AppID:      appID,
+				Type:       typ,
+				At:         at,
+				ReasonCode: suspender,
+			})
+		}
+	}
+	diff(before, after, EventFactSuspenderAdded)
+	diff(after, before, EventFactSuspenderRemoved)
+	return facts
+}
+
+// RecordPlatformSuspenders writes PlatformSuspenderFacts through w. A failure
+// is logged, not returned: the platform action it records already stands.
+func RecordPlatformSuspenders(ctx context.Context, w EventFactWriter, appID string, before, after []string, at time.Time) {
+	for _, fact := range PlatformSuspenderFacts(appID, before, after, at) {
+		if _, err := w.InsertServiceEventFact(ctx, fact); err != nil {
+			log.Printf("store: %s: record %s %s: %v", appID, fact.Type, fact.ReasonCode, err)
+		}
+	}
 }
 
 // ServiceEventFact is a closed, non-secret event record. SourceKey is a stable

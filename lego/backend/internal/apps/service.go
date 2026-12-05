@@ -643,6 +643,9 @@ type AppView struct {
 	// CrashLoopSuspended: the platform suspended the service after it failed
 	// to start and become healthy for a whole window (w2/m253).
 	CrashLoopSuspended bool `json:"-"`
+	// UserSuspended: its owner holds a suspension (App.UserSuspended), beside
+	// any of the platform's above (w5/m776).
+	UserSuspended bool `json:"-"`
 	// ResumeRolling: a Resume's deploy is rolling while the service still
 	// reads suspended (App.ResumeRolling, w5/m773). A Suspend now ends that
 	// resume, so MCP's suspend_service suspends it rather than answer
@@ -1363,6 +1366,7 @@ func view(a *appv1alpha1.App) AppView {
 		BillingSuspension:    billingSuspension(a),
 		BillingEnforced:      a.Annotations[core.AnnotBillingEnforcement] != "",
 		CrashLoopSuspended:   a.Annotations[core.AnnotCrashLoopSuspended] != "",
+		UserSuspended:        a.UserSuspended(),
 		ResumeRolling:        a.ResumeRolling(),
 		Schedule:             a.Spec.Schedule,
 		Command:              cronCommand(a.Spec),
@@ -1476,10 +1480,10 @@ func publicRoutingNotice(a *appv1alpha1.App) string {
 	return c.Message
 }
 
-// Suspenders is Render's suspenders array for v: who holds its suspension
-// (core.SuspendersFor), the one REST, GraphQL and MCP report.
+// Suspenders is Render's suspenders array for v: every holder of its
+// suspension (core.SuspendersFor), the one REST, GraphQL and MCP report.
 func (v AppView) Suspenders() []string {
-	return core.SuspendersFor(v.Suspended, v.BillingSuspension != "" || v.BillingEnforced, v.CrashLoopSuspended)
+	return core.SuspendersFor(v.Suspended, v.UserSuspended, v.BillingSuspension != "" || v.BillingEnforced, v.CrashLoopSuspended)
 }
 
 func publicID(a *appv1alpha1.App) string {
@@ -5176,9 +5180,19 @@ func cronRunNotFound(runID string) error {
 	)
 }
 
-// Suspend parks the App (spec.suspended = true): scaled to 0, host/certs kept.
+// Suspend adds its owner's hold to the App's suspension (spec.suspended =
+// true): scaled to 0, host/certs kept. Beside a platform hold it keeps the
+// service down once the platform lifts its own (w5/m776).
+//
+// Under Render's API rules (withAPIRules, REST's) it reports whether it
+// changed anything: Render's API answers 200 instead of 202 when a user
+// already held the suspension and nothing was done (#291).
 func (s *Service) Suspend(ctx context.Context, name string) (AppView, error) {
-	return s.setSuspended(ctx, name, true)
+	view, changed, err := s.suspend(ctx, name)
+	if rules := apiRulesFrom(ctx); rules != nil {
+		rules.changed = changed
+	}
+	return view, err
 }
 
 // Resume brings a suspended App back. As on Render, most services come back
@@ -5188,8 +5202,31 @@ func (s *Service) Suspend(ctx context.Context, name string) (AppView, error) {
 // LatestDeployID so the dashboard can open it (w3/m643). A web service on the
 // Free plan resumes without a deploy, as Render's does, from the release it
 // served (spec.suspended = false; the operator restores spec.replicas).
+//
+// It lifts its owner's hold and a crash loop's, as Render's dashboard resumes
+// a crash-looped service, and refuses while a billing hold still applies,
+// saying what lifts it. Under Render's API rules (withAPIRules, REST's) it
+// answers as Render's API does instead (resumeService).
 func (s *Service) Resume(ctx context.Context, name string) (AppView, error) {
-	return s.setSuspended(ctx, name, false)
+	return s.resumeService(ctx, name, apiRulesFrom(ctx) != nil)
+}
+
+// apiRules marks a Suspend or Resume made through Render's REST API (w5/m776)
+// and carries what the call did back to the handler that answers it.
+type apiRules struct{ changed bool }
+
+type apiRulesKey struct{}
+
+// withAPIRules is ctx under Render's API rules for Suspend and Resume, and a
+// func that reports, once Suspend returns, whether it changed anything.
+func withAPIRules(ctx context.Context) (context.Context, func() bool) {
+	rules := &apiRules{}
+	return context.WithValue(ctx, apiRulesKey{}, rules), func() bool { return rules.changed }
+}
+
+func apiRulesFrom(ctx context.Context) *apiRules {
+	rules, _ := ctx.Value(apiRulesKey{}).(*apiRules)
+	return rules
 }
 
 // SetPlan changes the App's instance size (Render's `plan`, spelled per
@@ -6554,77 +6591,132 @@ func checkDisplayName(a *appv1alpha1.App, value string) (string, error) {
 	return core.CheckLabel(value)
 }
 
-// setSuspended flips suspension with the row as the single writer of intent.
-// Restart needs no row write: spec.restartedAt is not projection-owned.
-// Suspending (not resuming) a member App of a protectedStatus=protected
-// Environment is guarded (w6/m19, requireUnprotected) — resume is never
-// blocked, since it restores availability rather than taking it away.
-func (s *Service) setSuspended(ctx context.Context, name string, suspended bool) (AppView, error) {
-	// Deferred audit (w4/m122): both guards below run AFTER authorization, and
-	// both refuse in ordinary use — suspending a member of a protected
-	// environment without confirmation, and resuming into a delinquent
-	// workspace. Either used to put "Service suspended" / "Service resumed" in
-	// the feed for a service whose state never moved.
+// The REST resume's refusals (w5/m776). Render's API resumes a service only
+// when a user is one of its suspenders, and answers anything else, a service
+// that is not suspended included, with a 400 (#291, read from its API source).
+const (
+	ResumeErrorNotSuspended     = "SERVICE_NOT_SUSPENDED"
+	ResumeErrorNotUserSuspended = "SERVICE_NOT_SUSPENDED_BY_USER"
+)
+
+// suspend adds its owner's hold to name's suspension, with the row as the
+// single writer of intent. changed is false when the owner already held it:
+// nothing is written, which Render's API answers 200 instead of 202 (#291,
+// w5/m776). On a service the platform suspended, it adds the owner's hold
+// beside the platform's, as Render's API does, so the service stays down once
+// the platform lifts its own. Suspending a member App of a
+// protectedStatus=protected Environment is guarded (w6/m19,
+// requireUnprotected).
+func (s *Service) suspend(ctx context.Context, name string) (view AppView, changed bool, err error) {
+	// Deferred audit (w4/m122): the guard below runs AFTER authorization and
+	// refuses in ordinary use (suspending a member of a protected environment
+	// without confirmation), which used to put "Service suspended" in the feed
+	// for a service whose state never moved.
+	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanOperate, name)
+	if err != nil {
+		return AppView{}, false, err
+	}
+	if err := s.requireUnprotected(ctx, a, "suspend"); err != nil {
+		return AppView{}, false, err
+	}
+	// Already the owner's: a repeated suspend changes nothing, so it writes
+	// nothing, logs no suspension event and emits no audit/activity-feed
+	// entry, matching Scale and setMaintenanceMode (no-op writes must not
+	// amplify events or webhooks). The sibling Postgres and KeyValue verbs
+	// answer the current state the same way. A Suspend while a Resume's
+	// deploy is in flight is the exception (w5/m773): it ends that resume,
+	// dropping its mark, which ends the deploy as a suspend ends any rollout
+	// and parks the service again.
+	endsResume := a.ResumeRolling()
+	if a.UserSuspended() && !endsResume {
+		return s.view(a), false, nil
+	}
+	wasSuspended := a.Spec.Suspended
+	// A suspend cancels a cron job's run in progress in its own write, as
+	// Render's does (#291, w5/m775).
+	cancelRun := s.suspendCancelsCronRun(ctx, a)
+	now := s.Now()
+	view, err = s.writeThroughStoreFetched(ctx, a,
+		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, true) },
+		func(a *appv1alpha1.App) {
+			a.HoldSuspension(core.AnnotUserSuspended, now.UTC().Format(time.RFC3339), now)
+			delete(a.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
+			if cancelRun != nil {
+				a.Spec.CancelRun = cancelRun
+			}
+		})
+	if err != nil {
+		return AppView{}, false, err
+	}
+	s.RecordAppConfigChanged(ctx, a, core.AuditVerbSuspend)
+	// A service that was running stops: logged after the audit row, so the
+	// feed reads "Suspended by" before "Service suspended" (w21/065). One the
+	// platform or a rolling resume already held suspended changes no state.
+	if !wasSuspended {
+		s.logSuspensionChange(ctx, name, a, true)
+	}
+	if s.Kick != nil {
+		s.Kick()
+	}
+	return view, true, nil
+}
+
+// resumeService lifts the holds a resume lifts from name's suspension: its
+// owner's and a crash loop's, as Render's resume does, and a spent
+// allowance's or an unpaid invoice's once it no longer applies (the month
+// ended, the service runs a paid plan, the workspace can pay). Once no hold
+// remains the service comes back (resume).
+//
+// api selects Render's API rules (#291, w5/m776), REST's: a service that is
+// not suspended, or whose owner holds no suspension (a crash loop or a billing
+// hold alone), is refused 400, and a billing hold that still applies stays,
+// so the call is accepted and the service stays suspended by it. Otherwise
+// (GraphQL, MCP, the dashboard) a running service is answered as it is, a
+// crash loop alone is resumed as Render's dashboard resumes it, and a billing
+// hold that still applies refuses the resume with what lifts it.
+func (s *Service) resumeService(ctx context.Context, name string, api bool) (AppView, error) {
+	// Deferred audit (w4/m122): the guards below run AFTER authorization, and
+	// refuse in ordinary use (resuming into a delinquent workspace), which
+	// used to put "Service resumed" in the feed for a service whose state
+	// never moved.
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanOperate, name)
 	if err != nil {
 		return AppView{}, err
 	}
-	if suspended {
-		if err := s.requireUnprotected(ctx, a, "suspend"); err != nil {
+	if err := s.requireUnprotected(ctx, a, "resume"); err != nil {
+		return AppView{}, err
+	}
+	if api {
+		if err := apiResumeRefusal(a); err != nil {
 			return AppView{}, err
 		}
-	} else if err := s.requireUnprotected(ctx, a, "resume"); err != nil {
-		return AppView{}, err
-	} else if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
-		return AppView{}, err
-	} else if err := s.requireFreeHoursAvailable(a); err != nil {
-		return AppView{}, err
-	} else if err := s.requireBandwidthAvailable(ctx, a); err != nil {
+	}
+	lifted, err := s.resumeLifts(ctx, a, api)
+	if err != nil {
 		return AppView{}, err
 	}
-	verb := core.AuditVerbResume
-	if suspended {
-		verb = core.AuditVerbSuspend
-	}
-	// Already there: a suspend of a suspended service and a resume of a
-	// running one change nothing, so they write nothing, open no deploy,
-	// log no suspension event and emit no audit/activity-feed entry — matching
-	// Scale and setMaintenanceMode (no-op writes must not amplify events or
-	// webhooks). The projection disables both (PrecondSuspended /
-	// PrecondNotSuspended), and the sibling Postgres and KeyValue verbs answer
-	// the current state the same way. In particular a resume must not open a
-	// service_resumed deploy for a service that never stopped. A Suspend while
-	// a Resume's deploy is in flight is the exception (w5/m773): it ends that
-	// resume, dropping its mark, which ends the deploy as a suspend ends any
-	// rollout and parks the service again. No suspension lifted, so it logs no
-	// change.
-	endsResume := suspended && a.ResumeRolling()
-	if a.Spec.Suspended == suspended && !endsResume {
+	// Already running: a resume changes nothing, so it writes nothing, opens
+	// no deploy, and logs no event. The projection disables it
+	// (PrecondNotSuspended). In particular it must not open a service_resumed
+	// deploy for a service that never stopped.
+	if !a.Spec.Suspended {
 		return s.view(a), nil
 	}
-	// A suspend cancels a cron job's run in progress in its own write, as
-	// Render's does (#291, w5/m775).
-	var cancelRun *appv1alpha1.CronRunCancellation
-	if suspended {
-		cancelRun = s.suspendCancelsCronRun(ctx, a)
-	}
-	writeRow := func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, suspended) }
-	mutate := func(a *appv1alpha1.App) {
-		a.Spec.Suspended = suspended
-		delete(a.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
-		if cancelRun != nil {
-			a.Spec.CancelRun = cancelRun
+	if a.SuspensionHeldWithout(lifted...) {
+		// A billing hold that still applies keeps the service down: the
+		// resume lifts the owner's hold, and the crash loop's, and nothing
+		// comes back.
+		view, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) { a.LiftSuspension(lifted...) })
+		if err != nil {
+			return AppView{}, err
 		}
-		if !suspended {
-			clearPlatformSuspension(a)
+		s.RecordAppConfigChanged(ctx, a, core.AuditVerbResume)
+		if s.Kick != nil {
+			s.Kick()
 		}
+		return view, nil
 	}
-	view, outcome := AppView{}, resumedNow
-	if suspended {
-		view, err = s.writeThroughStoreFetched(ctx, a, writeRow, mutate)
-	} else {
-		view, outcome, err = s.resume(ctx, name, a, writeRow, mutate)
-	}
+	view, outcome, err := s.resume(ctx, name, a, lifted)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -6632,21 +6724,13 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 	if outcome == resumePending {
 		return view, nil
 	}
-	s.RecordAppConfigChanged(ctx, a, verb)
-	// Logged after the audit row, so the feed reads "Suspended by" before
-	// "Service suspended" and "Resumed by" before "Service resumed" (w21/065,
-	// from w5/m369 and w4/604). The event projector replays every action in
-	// order, so two actions closer together than one reconcile pass still
-	// report two events each, and push and webhooks send them all. A resume
-	// that opened a deploy has not lifted the suspension yet: the control
-	// plane logs the change when it lifts it, once that deploy is live
-	// (w5/m773).
-	if marker, ok := s.Store.(store.SuspensionLogger); ok && outcome == resumedNow && !endsResume {
-		if appID := managedAppID(a); appID != "" {
-			if err := marker.RecordServiceSuspensionChange(ctx, appID, suspended, s.Now()); err != nil {
-				log.Printf("apps: %s: %v", name, err)
-			}
-		}
+	s.RecordAppConfigChanged(ctx, a, core.AuditVerbResume)
+	// Logged after the audit row, so the feed reads "Resumed by" before
+	// "Service resumed" (w21/065, from w5/m369 and w4/604). A resume that
+	// opened a deploy has not lifted the suspension yet: the control plane
+	// logs the change when it lifts it, once that deploy is live (w5/m773).
+	if outcome == resumedNow {
+		s.logSuspensionChange(ctx, name, a, false)
 	}
 	if s.Kick != nil {
 		s.Kick()
@@ -6654,13 +6738,78 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 	return view, nil
 }
 
-// clearPlatformSuspension drops the platform's suspension marks, which a
-// user's Resume lifts with its own.
-func clearPlatformSuspension(a *appv1alpha1.App) {
-	delete(a.Annotations, core.AnnotFreeHoursSuspended)
-	delete(a.Annotations, core.AnnotBandwidthSuspended)
-	delete(a.Annotations, core.AnnotCrashLoopSuspended)
-	delete(a.Annotations, core.AnnotCrashLoopObserved)
+// apiResumeRefusal is Render's API's 400 for a resume of a: one that is not
+// suspended, and one whose owner holds no suspension.
+func apiResumeRefusal(a *appv1alpha1.App) error {
+	id := publicID(a)
+	if !a.Spec.Suspended {
+		return core.NewBadRequestError(ResumeErrorNotSuspended,
+			fmt.Sprintf("service %s is not suspended, so there is nothing to resume", id),
+			map[string]any{"serviceId": id})
+	}
+	if !a.UserSuspended() {
+		suspenders := core.AppSuspenders(a)
+		return core.NewBadRequestError(ResumeErrorNotUserSuspended,
+			fmt.Sprintf("service %s is suspended, but not by a user (suspenders: %s); the API resumes only "+
+				"a service a user suspended", id, strings.Join(suspenders, ", ")),
+			map[string]any{"serviceId": id, "suspenders": suspenders})
+	}
+	return nil
+}
+
+// resumeLifts is the marks a resume of a lifts. The dunning gate refuses a
+// resume while the workspace's invoices are overdue, so past it an
+// overdue-invoice hold no longer applies and goes with the rest. A spent
+// allowance's hold goes once it no longer applies; while it does, it refuses
+// the resume with what lifts it, or under api stays in place.
+func (s *Service) resumeLifts(ctx context.Context, a *appv1alpha1.App, api bool) ([]string, error) {
+	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
+		return nil, err
+	}
+	lifted := []string{core.AnnotUserSuspended, core.AnnotCrashLoopSuspended, core.AnnotCrashLoopObserved, core.AnnotBillingEnforcement}
+	for _, allowance := range []struct {
+		annotation string
+		check      func() error
+	}{
+		{core.AnnotFreeHoursSuspended, func() error { return s.requireFreeHoursAvailable(a) }},
+		{core.AnnotBandwidthSuspended, func() error { return s.requireBandwidthAvailable(ctx, a) }},
+	} {
+		err := allowance.check()
+		var coded *core.CodedError
+		switch {
+		case err == nil:
+			lifted = append(lifted, allowance.annotation)
+		case !api || !errors.As(err, &coded) || (coded.Code != FreeHoursErrorCode && coded.Code != BandwidthErrorCode):
+			return nil, err
+		}
+	}
+	return lifted, nil
+}
+
+// logSuspensionChange logs a's suspension moving to suspended for the event
+// feed, which replays every action in order, so two actions closer together
+// than one reconcile pass still report two events each, and push and
+// webhooks send them all.
+func (s *Service) logSuspensionChange(ctx context.Context, name string, a *appv1alpha1.App, suspended bool) {
+	marker, ok := s.Store.(store.SuspensionLogger)
+	if !ok {
+		return
+	}
+	if appID := managedAppID(a); appID != "" {
+		if err := marker.RecordServiceSuspensionChange(ctx, appID, suspended, s.Now()); err != nil {
+			log.Printf("apps: %s: %v", name, err)
+		}
+	}
+}
+
+// dropPlatformMarks deletes the marks of lifted other than its owner's, which
+// stays until the suspension lifts (the resume deploy's settle, w5/m773).
+func dropPlatformMarks(a *appv1alpha1.App, lifted []string) {
+	for _, key := range lifted {
+		if key != core.AnnotUserSuspended {
+			delete(a.Annotations, key)
+		}
+	}
 }
 
 // resumeOutcome is how a Resume was written.
@@ -6676,21 +6825,22 @@ const (
 	resumePending
 )
 
-// resume writes a's resume. Most services come back through the deploy
-// ResumeDeploy opens, returned as LatestDeployID, as on Render (w5/m773). A
-// Free web service resumes without one, as Render's "A service on the free
-// plan resumes without a new deploy": its plan is the one it reports
-// (spec.tier), so one with a paid plan saved comes back through the deploy
-// that applies it. So does a service ResumeDeploy opens none for (a deploy is
-// in flight, or the store is off): the plain write every other intent verb
-// makes.
-func (s *Service) resume(ctx context.Context, name string, a *appv1alpha1.App, writeRow func(context.Context, string) error, mutate func(*appv1alpha1.App)) (AppView, resumeOutcome, error) {
+// resume writes a's resume, lifting the marks lifted, once none of its holds
+// remains. Most services come back through the deploy ResumeDeploy opens,
+// returned as LatestDeployID, as on Render (w5/m773); its owner's mark stays
+// until that deploy settles. A Free web service resumes without one, as
+// Render's "A service on the free plan resumes without a new deploy": its
+// plan is the one it reports (spec.tier), so one with a paid plan saved comes
+// back through the deploy that applies it. So does a service ResumeDeploy
+// opens none for (a deploy is in flight, or the store is off): the plain write
+// every other intent verb makes.
+func (s *Service) resume(ctx context.Context, name string, a *appv1alpha1.App, lifted []string) (AppView, resumeOutcome, error) {
 	if id := managedAppID(a); s.ResumeDeploy != nil && s.Store != nil && id != "" && !core.FreeWebService(a.Spec.Type, a.Spec.Tier) {
 		if err := core.NotFoundIfDeleting(a); err != nil {
 			return AppView{}, resumedNow, err
 		}
 		deployID, opened, err := s.ResumeDeploy(ctx, name, a, func(a *appv1alpha1.App) {
-			clearPlatformSuspension(a)
+			dropPlatformMarks(a, lifted)
 			resourcemeta.Touch(a, s.Now())
 		})
 		if err != nil {
@@ -6705,7 +6855,12 @@ func (s *Service) resume(ctx context.Context, name string, a *appv1alpha1.App, w
 			return view, resumeOpened, nil
 		}
 	}
-	view, err := s.writeThroughStoreFetched(ctx, a, writeRow, mutate)
+	view, err := s.writeThroughStoreFetched(ctx, a,
+		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, false) },
+		func(a *appv1alpha1.App) {
+			a.LiftSuspension(lifted...)
+			delete(a.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
+		})
 	return view, resumedNow, err
 }
 

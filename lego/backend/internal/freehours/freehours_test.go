@@ -130,8 +130,10 @@ func TestSweepWarnsThenSuspendsFreeWebServicesOnly(t *testing.T) {
 			t.Errorf("%s must keep running", kept)
 		}
 	}
-	if user := get(t, cl, "tea-b", "user-b"); user.Annotations[core.AnnotFreeHoursSuspended] != "" {
-		t.Error("an owner's own suspension must not be re-labelled")
+	// w5/m776: an owner's suspension takes the Free hours' hold beside its
+	// own, as Render's suspenders hold together, and keeps the owner's.
+	if user := get(t, cl, "tea-b", "user-b"); !user.Spec.Suspended || user.Annotations[core.AnnotFreeHoursSuspended] != "2026-10" || !user.UserSuspended() {
+		t.Errorf("an owner's suspension = %v / %v, want the Free hours' hold beside the owner's", user.Spec.Suspended, user.Annotations)
 	}
 	if len(notes.stages) != 2 || notes.stages[0] == notes.stages[1] {
 		t.Errorf("each workspace gets exactly one email: %v", notes.stages)

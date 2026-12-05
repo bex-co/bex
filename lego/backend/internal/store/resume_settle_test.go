@@ -182,6 +182,58 @@ func TestAResumeDeployGoingLiveLiftsTheSuspension(t *testing.T) {
 	}
 }
 
+// w5/m776: a live resume deploy lifts its user's hold and its mark with it,
+// and a platform hold added while the deploy rolled keeps the service
+// suspended by the platform alone.
+func TestAResumeDeployGoingLiveLiftsOnlyTheUsersHold(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		platform  map[string]string
+		suspended bool
+	}{
+		{"the user's hold alone", nil, false},
+		{"a billing hold added while it rolled", map[string]string{appv1alpha1.AnnotationFreeHoursSuspended: "2026-12"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			app := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService}, Status: appv1alpha1.AppStatus{
+				Phase: appv1alpha1.PhaseRunning, ReleaseGeneration: 7, ActiveRevision: "rev-7",
+				Conditions: resumeReady(metav1.ConditionTrue, "Ready"),
+			}}
+			rec, st, cl, row, open := resumeFixture(t, app)
+			before := app.DeepCopy()
+			app.Annotations[appv1alpha1.AnnotationUserSuspended] = "2026-12-04T00:00:00Z"
+			for key, value := range tc.platform {
+				app.Annotations[key] = value
+			}
+			if err := cl.Patch(ctx, app, client.MergeFrom(before)); err != nil {
+				t.Fatal(err)
+			}
+			rec.recordObservations(ctx, DesiredApp{App: row}, app, []Deploy{open})
+
+			desired, err := st.GetApp(ctx, row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stored appv1alpha1.App
+			if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored.Spec.Suspended != tc.suspended || desired.Suspended != tc.suspended {
+				t.Fatalf("App suspended %v, row %v; want %v", stored.Spec.Suspended, desired.Suspended, tc.suspended)
+			}
+			if stored.Annotations[appv1alpha1.AnnotationUserSuspended] != "" || stored.UserSuspended() {
+				t.Fatalf("the live resume left the user's hold: %v", stored.Annotations)
+			}
+			for key := range tc.platform {
+				if stored.Annotations[key] == "" {
+					t.Fatalf("the live resume lifted the platform's %s", key)
+				}
+			}
+		})
+	}
+}
+
 // A resume deploy that fails or is canceled leaves the service suspended, as
 // its user left it, so Resume is what retries: the mark goes, nothing lifts.
 func TestAFailedResumeDeployLeavesTheServiceSuspended(t *testing.T) {

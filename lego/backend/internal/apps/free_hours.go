@@ -24,6 +24,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // FreeHoursMonth is the UTC calendar month ("2006-01") the Free instance-hours
@@ -119,41 +120,59 @@ func billingSuspension(a *appv1alpha1.App) string {
 	return ""
 }
 
-// suspendForBilling suspends a for a spent monthly allowance, recording month
-// under annotation (core.AnnotFreeHoursSuspended or
+// suspendForBilling adds a spent monthly allowance's hold to a's suspension,
+// recording month under annotation (core.AnnotFreeHoursSuspended or
 // core.AnnotBandwidthSuspended). It is an internal worker verb: no caller
-// identity, no audit row. A service already suspended, by its owner or another
-// allowance, is left alone, so the owner's suspension survives the month
-// rollover.
+// identity, no audit row; the "billing" suspender it adds is its
+// suspender_added event (w5/m776). A service its owner suspended takes the
+// hold beside the owner's, as Render's suspenders hold together, so a resume
+// of it lifts only the owner's until the allowance's hold lifts, and the
+// owner's survives the month rollover.
 func (s *Service) suspendForBilling(ctx context.Context, a *appv1alpha1.App, annotation, month string) error {
-	if a.Spec.Suspended || a.Annotations[annotation] != "" {
+	if a.Annotations[annotation] != "" {
 		return nil
 	}
+	before := core.AppSuspenders(a)
+	now := s.Now()
 	_, err := s.writeThroughStoreFetched(ctx, a,
 		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, true) },
-		func(a *appv1alpha1.App) {
-			a.Spec.Suspended = true
-			if a.Annotations == nil {
-				a.Annotations = map[string]string{}
-			}
-			a.Annotations[annotation] = month
-		})
-	return err
+		func(a *appv1alpha1.App) { a.HoldSuspension(annotation, month, now) })
+	if err != nil {
+		return err
+	}
+	s.recordPlatformSuspenders(ctx, a, before)
+	return nil
 }
 
-// resumeFromBilling lifts a suspension suspendForBilling recorded under
-// annotation. A service not suspended by that allowance is untouched.
+// resumeFromBilling lifts the hold suspendForBilling recorded under
+// annotation. A service another hold keeps (its owner's, another
+// allowance's) stays suspended by it (w5/m776); one that allowance does not
+// hold is untouched.
 func (s *Service) resumeFromBilling(ctx context.Context, a *appv1alpha1.App, annotation string) error {
 	if a.Annotations[annotation] == "" {
 		return nil
 	}
+	before := core.AppSuspenders(a)
+	held := a.SuspensionHeldWithout(annotation)
 	_, err := s.writeThroughStoreFetched(ctx, a,
-		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, false) },
-		func(a *appv1alpha1.App) {
-			a.Spec.Suspended = false
-			delete(a.Annotations, annotation)
-		})
-	return err
+		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, held) },
+		func(a *appv1alpha1.App) { a.LiftSuspension(annotation) })
+	if err != nil {
+		return err
+	}
+	s.recordPlatformSuspenders(ctx, a, before)
+	return nil
+}
+
+// recordPlatformSuspenders records, for the event feed, each platform
+// suspender a platform action added to or lifted from a's suspension, against
+// its suspenders before it (store.RecordPlatformSuspenders, w5/m776).
+func (s *Service) recordPlatformSuspenders(ctx context.Context, a *appv1alpha1.App, before []string) {
+	appID := managedAppID(a)
+	if s.EventFacts == nil || appID == "" {
+		return
+	}
+	store.RecordPlatformSuspenders(ctx, s.EventFacts, appID, before, core.AppSuspenders(a), s.Now())
 }
 
 // requireFreeHoursAvailable refuses a manual resume of a service the budget

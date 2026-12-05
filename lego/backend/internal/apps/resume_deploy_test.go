@@ -292,8 +292,9 @@ func TestAPlatformResumeOpensNoDeploy(t *testing.T) {
 	}
 }
 
-// A suspend of a suspended service and a resume of a running one change
-// nothing: no deploy, no row write, no App patch. The projection already
+// A suspend of a service its user already suspended and a resume of a
+// running one change nothing: no deploy, no row write, no App patch. The
+// projection already
 // disables both (PrecondSuspended / PrecondNotSuspended), and the sibling
 // Postgres and KeyValue verbs answer the current state the same way —
 // in particular a resume must not open a service_resumed deploy for a
@@ -325,9 +326,11 @@ func TestSuspendResumeOnMatchingStateIsANoOp(t *testing.T) {
 		}
 	})
 
-	t.Run("suspend a suspended service writes nothing", func(t *testing.T) {
+	t.Run("suspend a service its user suspended writes nothing", func(t *testing.T) {
 		rec := &recordingStore{}
-		svc, _ := newService(rec, suspendedManagedApp())
+		a := suspendedManagedApp()
+		a.Annotations = map[string]string{core.AnnotUserSuspended: "2026-12-04T10:00:00Z"}
+		svc, _ := newService(rec, a)
 		svc.ResumeDeploy = (&resumeHook{deployID: "dep-x"}).run
 
 		view, err := svc.Suspend(ctx, "web")

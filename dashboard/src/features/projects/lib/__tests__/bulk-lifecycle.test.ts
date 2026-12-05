@@ -32,8 +32,9 @@ function target(
   kind: LifecycleTarget["kind"],
   id: string,
   suspended = false,
+  userSuspended = suspended,
 ): LifecycleTarget {
-  return { key: `${kind}:${id}`, kind, id, name: id, suspended };
+  return { key: `${kind}:${id}`, kind, id, name: id, suspended, userSuspended };
 }
 
 describe("lifecycleTargets", () => {
@@ -91,6 +92,31 @@ describe("targetsFor", () => {
       "site",
     ]);
     expect(targetsFor("resume", mixed).map((t) => t.id)).toEqual(["worker"]);
+  });
+
+  // w5/m776: Resume lists the services a user is among the suspenders of,
+  // as Render's does; one only the platform holds is neither resumed nor
+  // suspended again.
+  it("offers Resume only where a user holds the suspension", () => {
+    const held = (id: string, by: Partial<ServiceView>): ResourceRow => ({
+      ...serviceRow(id, true),
+      service: { id, name: id, suspended: true, ...by } as ServiceView,
+    });
+    const targets = lifecycleTargets([
+      held("paused", { manuallySuspended: true }),
+      held("legacy", {}),
+      held("billed", { billingSuspended: true }),
+      held("looping", { crashLoopSuspended: true }),
+      held("both", { manuallySuspended: true, billingSuspended: true }),
+      held("crashed", { manuallySuspended: true, crashLoopSuspended: true }),
+    ]);
+    expect(targetsFor("resume", targets).map((t) => t.id)).toEqual([
+      "paused",
+      "legacy",
+      "both",
+      "crashed",
+    ]);
+    expect(targetsFor("suspend", targets)).toEqual([]);
   });
 });
 

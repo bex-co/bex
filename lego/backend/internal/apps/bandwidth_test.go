@@ -42,7 +42,7 @@ func TestBandwidthSuspensionRules(t *testing.T) {
 		t.Fatalf("suspend: %v", err)
 	}
 	v, err := svc.Get(ctx, "web")
-	if err != nil || !v.Suspended || strings.Join(core.SuspendersFor(v.Suspended, v.BillingSuspension != "", false), ",") != "billing" {
+	if err != nil || !v.Suspended || strings.Join(v.Suspenders(), ",") != "billing" {
 		t.Fatalf("view = %+v err=%v, want suspended by billing", v, err)
 	}
 	var coded *core.CodedError
@@ -83,8 +83,8 @@ func TestBandwidthSuspensionRules(t *testing.T) {
 	}
 }
 
-// The worker never takes over an owner's suspension, so the owner's survives
-// the month turn.
+// The worker's hold sits beside an owner's suspension and its lift leaves the
+// owner's, so the owner's survives the month's turn (w5/m776).
 func TestBandwidthWorkerLeavesAnOwnersSuspension(t *testing.T) {
 	ctx := context.Background()
 	owner := sampleApp("paused")

@@ -37,8 +37,10 @@ limitations under the License.
 //
 //	deploy_started              deploys row opened (details.triggeredByUser = opener when known)
 //	deploy_ended                deploys row closed (details.deployStatus succeeded|failed; triggeredByUser as above)
-//	suspender_added             apps.Suspend      (details.actor = the caller)
-//	suspender_removed           apps.Resume       (details.actor = the caller)
+//	suspender_added             apps.Suspend      (details.actor = "user", suspendedByUser = the caller),
+//	                            or a platform hold added (fact; details.actor = billing | stuck_crashlooping, w5/m776)
+//	suspender_removed           apps.Resume       (details.actor = "user", resumedByUser = the caller),
+//	                            or a platform hold lifted (fact; details.actor as above)
 //	server_restarted            apps.Restart      (details.triggeredByUser = the caller)
 //	plan_changed                apps.SetPlan, or a Blueprint sync or deploy that changed the plan (details.from/to = plan name strings)
 //	instance_count_changed      apps.Scale        (details.from/to = instance counts)
@@ -557,6 +559,10 @@ var (
 		TypePipelineMinutesExhausted,
 		TypeZeroDowntimeRedeployStarted,
 		TypeZeroDowntimeRedeployEnded,
+		// A platform hold's suspender_added / suspender_removed (w5/m776);
+		// the owner's are apps.Suspend / apps.Resume audit rows.
+		TypeSuspenderAdded,
+		TypeSuspenderRemoved,
 	}
 )
 
@@ -607,10 +613,12 @@ func pushDownOne(eventType string) store.ServiceEventFilter {
 	case TypeEdgeCacheDisabled:
 		return store.ServiceEventFilter{Verbs: core.EdgeCacheToggleVerbs, EdgeCache: store.EdgeCacheFilterDisabled}
 	}
-	if slices.Contains(allFactTypes, eventType) {
-		return store.ServiceEventFilter{FactTypes: []string{eventType}}
-	}
+	// A type may come from both arms: suspender_added is the owner's audit
+	// row and a platform hold's fact (w5/m776).
 	var f store.ServiceEventFilter
+	if slices.Contains(allFactTypes, eventType) {
+		f.FactTypes = []string{eventType}
+	}
 	for _, verb := range allVerbs {
 		if eventTypes[verb] == eventType {
 			f.Verbs = append(f.Verbs, verb)
@@ -1564,6 +1572,11 @@ func view(r store.ServiceEventRow, service string) Event {
 			ev.Details.RedeployTrigger = r.ReasonCode
 			ev.Details.ReasonCode = ""
 		case TypeZeroDowntimeRedeployEnded:
+			ev.Details.ReasonCode = ""
+		case TypeSuspenderAdded, TypeSuspenderRemoved:
+			// A platform hold: the fact's reason is the suspender kind,
+			// Render's required actor (w5/m776).
+			ev.Details.Actor = r.ReasonCode
 			ev.Details.ReasonCode = ""
 		case TypeArtifactFetchFailed:
 			ev.Details.BuildID = r.ArtifactBuildID

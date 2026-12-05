@@ -160,23 +160,25 @@ func CrashLoopObservedAt(a *appv1alpha1.App) (time.Time, bool) {
 }
 
 // suspendForCrashLoop suspends a for a crash loop. It is an internal worker
-// verb: no caller identity, no audit row (the observed service_suspended event
-// records it). A service already parked is left alone.
+// verb: no caller identity, no audit row (the observed service_suspended
+// event and the stuck_crashlooping suspender_added event record it, w5/m776).
+// A service already parked is left alone: it runs no instance to crash.
 func (s *Service) suspendForCrashLoop(ctx context.Context, a *appv1alpha1.App, at time.Time) error {
 	if a.Spec.Suspended || a.Annotations[core.AnnotCrashLoopSuspended] != "" {
 		return nil
 	}
+	before := core.AppSuspenders(a)
 	_, err := s.writeThroughStoreFetched(ctx, a,
 		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, true) },
 		func(a *appv1alpha1.App) {
-			a.Spec.Suspended = true
-			if a.Annotations == nil {
-				a.Annotations = map[string]string{}
-			}
-			a.Annotations[core.AnnotCrashLoopSuspended] = at.UTC().Format(time.RFC3339)
+			a.HoldSuspension(core.AnnotCrashLoopSuspended, at.UTC().Format(time.RFC3339), at)
 			delete(a.Annotations, core.AnnotCrashLoopObserved)
 		})
-	return err
+	if err != nil {
+		return err
+	}
+	s.recordPlatformSuspenders(ctx, a, before)
+	return nil
 }
 
 // observeCrashLoop sets (or, with value "", removes) a's sighting annotation.

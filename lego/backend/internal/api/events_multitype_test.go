@@ -45,13 +45,16 @@ import (
 
 // assertMultiTypePushDown checks what `deploy_ended,server_failed,suspender_added`
 // pushes down: one of each source kind, so a surface dropping any member shows.
+// suspender_added reads both arms: the user's apps.Suspend audit row and a
+// platform hold's fact (w5/m776).
 func assertMultiTypePushDown(t *testing.T, surface string, got store.ServiceEventFilter) {
 	t.Helper()
+	facts := []string{events.TypeServerFailed, events.TypeSuspenderAdded}
 	if !slices.Equal(got.Phases, []string{store.EventPhaseEnded}) ||
-		!slices.Equal(got.FactTypes, []string{events.TypeServerFailed}) ||
+		!slices.Equal(got.FactTypes, facts) ||
 		!slices.Equal(got.Verbs, []string{"apps.Suspend"}) {
-		t.Errorf("%s pushed down verbs=%v phases=%v facts=%v, want the union [apps.Suspend] [%s] [%s]",
-			surface, got.Verbs, got.Phases, got.FactTypes, store.EventPhaseEnded, events.TypeServerFailed)
+		t.Errorf("%s pushed down verbs=%v phases=%v facts=%v, want the union [apps.Suspend] [%s] %v",
+			surface, got.Verbs, got.Phases, got.FactTypes, store.EventPhaseEnded, facts)
 	}
 }
 

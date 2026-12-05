@@ -87,6 +87,9 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeZeroDowntimeRedeployEnded}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.Suspend", Caller: "usr-1"}, missing: []string{"suspendedByUser/email"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.Resume", Caller: "usr-1"}, missing: []string{"resumedByUser/email"}},
+		// w5/m776: a platform hold's suspender, its kind as the actor.
+		{row: store.ServiceEventRow{Key: "suspender:billing", Source: store.EventSourceFact, FactType: TypeSuspenderAdded, ReasonCode: core.SuspenderBilling}},
+		{row: store.ServiceEventRow{Key: "suspender:crash", Source: store.EventSourceFact, FactType: TypeSuspenderRemoved, ReasonCode: core.SuspenderCrashLoop}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.Restart", Caller: "usr-1"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.SetPlan", PlanFrom: new("starter"), PlanTo: new("standard")}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.Scale", InstanceCountFrom: &two, InstanceCountTo: &three}},

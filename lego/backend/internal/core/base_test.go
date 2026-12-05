@@ -438,3 +438,38 @@ func TestWriteRelationsRefuseMalformedObjectsAsForbidden(t *testing.T) {
 		t.Errorf("outage = %v, want authz unavailable", err)
 	}
 }
+
+// w5/m776: suspenders list every holder of an App's suspension in Render's
+// suspenderType enum order, and a deploy that applies a saved paid plan lifts
+// the Free instance hours only when they are the suspension's sole hold.
+func TestAppSuspendersAndTheDeploysLift(t *testing.T) {
+	app := func(annotations map[string]string) *appv1alpha1.App {
+		a := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Suspended: true, Tier: "starter"}}
+		a.Annotations = annotations
+		a.Status.ServedTier = "free"
+		return a
+	}
+	for _, tc := range []struct {
+		name        string
+		annotations map[string]string
+		suspenders  string
+		lifts       bool
+	}{
+		{"legacy", nil, "user", false},
+		{"free hours", map[string]string{AnnotFreeHoursSuspended: "2026-12"}, "billing", true},
+		{"free hours and the user", map[string]string{AnnotFreeHoursSuspended: "2026-12", AnnotUserSuspended: "x"}, "billing,user", false},
+		{"free hours and an unpaid invoice", map[string]string{AnnotFreeHoursSuspended: "2026-12", AnnotBillingEnforcement: "enf"}, "billing", false},
+		{"every holder", map[string]string{AnnotUserSuspended: "x", AnnotCrashLoopSuspended: "t", AnnotBandwidthSuspended: "2026-12"}, "billing,user,stuck_crashlooping", false},
+	} {
+		a := app(tc.annotations)
+		if got := strings.Join(AppSuspenders(a), ","); got != tc.suspenders {
+			t.Errorf("%s: suspenders = %q, want %q", tc.name, got, tc.suspenders)
+		}
+		if got := DeployLiftsFreeHoursSuspension(a); got != tc.lifts {
+			t.Errorf("%s: the deploy lifts = %v, want %v", tc.name, got, tc.lifts)
+		}
+	}
+	if got := SuspendersFor(false, true, true, true); got == nil || len(got) != 0 {
+		t.Errorf("a running App's suspenders = %#v, want an empty array", got)
+	}
+}

@@ -1047,8 +1047,14 @@ func (s *Service) registerServiceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+servicesBase+"/{id}/shell-ticket", shellTicket)
 	mux.HandleFunc("PATCH "+servicesBase+"/{id}", s.patchService)
 	mux.HandleFunc("DELETE "+servicesBase+"/{id}", deleteSvc) // Render: delete => 204
-	mux.HandleFunc("POST "+servicesBase+"/{id}/suspend", s.restVerb(http.StatusAccepted, s.Suspend))
-	mux.HandleFunc("POST "+servicesBase+"/{id}/resume", s.restVerb(http.StatusAccepted, s.Resume))
+	mux.HandleFunc("POST "+servicesBase+"/{id}/suspend", s.restSuspend)
+	// Render: resume => 202, or 400 unless a user is one of its suspenders
+	// (Resume under Render's API rules, w5/m776).
+	mux.HandleFunc("POST "+servicesBase+"/{id}/resume", core.HandleNoBody(http.StatusAccepted, func(r *http.Request) error {
+		ctx, _ := withAPIRules(confirmed(r))
+		_, err := s.Resume(ctx, r.PathValue("id"))
+		return err
+	}))
 	mux.HandleFunc("POST "+servicesBase+"/{id}/restart", s.restVerb(http.StatusOK, s.Restart)) // Render: restart => 200
 	mux.HandleFunc("POST "+servicesBase+"/{id}/scale", scale)                                  // Render: scale => 202
 	// Render's purge-cache (w5/m151): 202, no body.
@@ -1058,18 +1064,39 @@ func (s *Service) registerServiceRoutes(mux *http.ServeMux) {
 	}))
 }
 
-// restVerb maps a Service lifecycle action (suspend/resume/restart) to a
-// handler with Render's status code and empty response body (w4/756; errors
-// keep their JSON shapes). ?confirm=<phrase> rides the context on every verb
-// (core.WithConfirm) — a no-op for most of them, but it's what arms Suspend's
-// protected-environment guard (w6/m19, ProtectedConfirmation) without needing a
-// bespoke handler alongside Restart/Resume.
+// restVerb maps a Service lifecycle action (restart) to a handler with
+// Render's status code and empty response body (w4/756; errors keep their JSON
+// shapes).
 func (s *Service) restVerb(status int, fn func(context.Context, string) (AppView, error)) http.HandlerFunc {
 	return core.HandleNoBody(status, func(r *http.Request) error {
-		ctx := core.WithConfirm(r.Context(), r.URL.Query().Get("confirm"))
+		ctx := confirmed(r)
 		_, err := fn(ctx, r.PathValue("id"))
 		return err
 	})
+}
+
+// confirmed is r's context carrying its ?confirm=<phrase> (core.WithConfirm)
+// for the lifecycle verbs: a no-op for most, it arms the protected-environment
+// guard on suspend and resume (w6/m19, ProtectedConfirmation).
+func confirmed(r *http.Request) context.Context {
+	return core.WithConfirm(r.Context(), r.URL.Query().Get("confirm"))
+}
+
+// restSuspend serves POST /v1/services/{id}/suspend with Render's codes and
+// an empty body (w4/756): 202 once it adds the user's suspension, 200 when a
+// user already held it and nothing was done (Suspend under Render's API rules,
+// #291, w5/m776).
+func (s *Service) restSuspend(w http.ResponseWriter, r *http.Request) {
+	ctx, changed := withAPIRules(confirmed(r))
+	if _, err := s.Suspend(ctx, r.PathValue("id")); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	if changed() {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
 }
 
 // getService serves GET /v1/services/{id}.

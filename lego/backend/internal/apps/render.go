@@ -146,9 +146,10 @@ type renderService struct {
 	// existing bex clients symmetric.
 	RegistryCredentialID string `json:"registryCredentialId,omitempty"`
 	// Suspenders is who suspended it (Render's array; w4/014, core.SuspendersFor):
-	// ["user"] for an owner suspension, ["billing"] for a platform billing
-	// suspension (a spent allowance or overdue-invoice enforcement),
-	// ["stuck_crashlooping"] for a crash loop, [] otherwise. Free-tier idle
+	// every holder while suspended (w5/m776) — "billing" for a platform
+	// billing suspension (a spent allowance or overdue-invoice enforcement),
+	// "user" for an owner suspension, "stuck_crashlooping" for a crash loop,
+	// e.g. ["billing","user"] — and [] otherwise. Free-tier idle
 	// auto-hibernation is NOT suspension: it scales the Deployment to 0 and
 	// observes phase Hibernated without touching spec.suspended, so an
 	// auto-slept service reports no suspenders. The event vocabulary keeps the

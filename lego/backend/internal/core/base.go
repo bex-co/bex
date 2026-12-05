@@ -361,7 +361,7 @@ const (
 // Suspenders is Render's required suspenders array: who suspended a resource.
 // It is ["user"] while suspended and [] (never null) otherwise (w4/014,
 // w8/129); a caller with a platform marker replaces it (billing, Postgres's
-// full-storage "admin", SuspendersFor's for Apps). Enum values bex has no
+// full-storage "admin", SuspendersFor's set for Apps). Enum values bex has no
 // source for (parent_service, …) are omitted, never faked.
 func Suspenders(suspended bool) []string {
 	if suspended {
@@ -385,9 +385,12 @@ const AnnotFreeHoursSuspended = appv1alpha1.AnnotationFreeHoursSuspended
 // change until the first successful deploy after you update it"
 // (render.com/docs/compute-plans). A plan that applies at once (the dashboard's
 // Compute page) lifts it at once instead (apps.SetPlan).
+//
+// The Free instance hours must be the suspension's only hold: a deploy lifts
+// none of the others, its owner's included (w5/m776).
 func DeployLiftsFreeHoursSuspension(a *appv1alpha1.App) bool {
 	return a.Spec.Suspended && a.Annotations[AnnotFreeHoursSuspended] != "" &&
-		a.Annotations[AnnotBandwidthSuspended] == "" && a.Annotations[AnnotCrashLoopSuspended] == "" &&
+		!a.SuspensionHeldWithout(AnnotFreeHoursSuspended) &&
 		PaidPlan(a.Spec.Tier) && !PaidPlan(a.RunningTier())
 }
 
@@ -402,8 +405,10 @@ const AnnotBandwidthSuspended = appv1alpha1.AnnotationBandwidthSuspended
 // suspended (billing.BillingEnforcementAnnotation); its value is the
 // enforcement marker id. Such a resource reports the "billing" suspender
 // with no named allowance, cannot be resumed by hand while enforcement
-// holds, and is released by the enforcer's recovery, never by a manual
-// resume (which leaves this marker alone).
+// holds, and is released by the enforcer's recovery. An App's manual resume
+// past the dunning gate lifts it with the rest (the enforcer's recovery
+// releases a marker it no longer finds), and a recovery leaves an App its
+// owner also suspended suspended (w5/m776).
 const AnnotBillingEnforcement = appv1alpha1.AnnotationBillingEnforcement
 
 // AnnotCrashLoopSuspended marks an App the platform suspended because it
@@ -426,17 +431,40 @@ const AnnotCrashLoopObserved = "app.bex.co/crashloop-observed"
 // CRs; both datastore services alias this instead of hand-writing the key.
 const AnnotationRestartFreeGeneration = "app.bex.co/restart-free-generation"
 
-// SuspendersFor is Suspenders for an App the platform may have suspended
-// rather than its owner: for a billing cause (a spent monthly allowance or
-// overdue-invoice enforcement), or for a crash loop.
-func SuspendersFor(suspended, billing, crashLoop bool) []string {
-	switch {
-	case suspended && billing:
-		return []string{SuspenderBilling}
-	case suspended && crashLoop:
-		return []string{SuspenderCrashLoop}
+// AnnotUserSuspended marks an App its owner suspended (w5/m776), the "user"
+// suspender, kept beside the platform's marks so a platform lift leaves it in
+// place (App.UserSuspended reads a suspension with no mark at all as the
+// owner's too).
+const AnnotUserSuspended = appv1alpha1.AnnotationUserSuspended
+
+// SuspendersFor is Suspenders for an App, whose suspension is a set of holds
+// (w5/m776): its owner's (user), a billing cause (a spent monthly allowance or
+// overdue-invoice enforcement) and a crash loop, each listed once while it
+// holds, in the order Render's suspenderType enum lists them. A running App
+// has none.
+func SuspendersFor(suspended, user, billing, crashLoop bool) []string {
+	out := []string{}
+	if !suspended {
+		return out
 	}
-	return Suspenders(suspended)
+	if billing {
+		out = append(out, SuspenderBilling)
+	}
+	if user {
+		out = append(out, SuspenderUser)
+	}
+	if crashLoop {
+		out = append(out, SuspenderCrashLoop)
+	}
+	return out
+}
+
+// AppSuspenders is SuspendersFor read from a's marks: the platform event
+// producers diff it around a hold they add or lift (w5/m776).
+func AppSuspenders(a *appv1alpha1.App) []string {
+	billing := a.Annotations[AnnotFreeHoursSuspended] != "" || a.Annotations[AnnotBandwidthSuspended] != "" ||
+		a.Annotations[AnnotBillingEnforcement] != ""
+	return SuspendersFor(a.Spec.Suspended, a.UserSuspended(), billing, a.Annotations[AnnotCrashLoopSuspended] != "")
 }
 
 // Base is the shared kernel every feature service embeds: the apiserver-thin

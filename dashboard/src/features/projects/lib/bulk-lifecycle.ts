@@ -13,6 +13,7 @@ import {
   resourceSelectionKey,
   type ResourceRow,
 } from "@/features/projects/types";
+import type { ServiceView } from "@/features/services/types";
 
 export type BulkLifecycleAction = "suspend" | "resume";
 
@@ -23,6 +24,12 @@ export interface LifecycleTarget {
   id: string;
   name: string;
   suspended: boolean;
+  /**
+   * A user is one of its suspenders, so Resume may act on it: Render's
+   * `suspenders` include `User` (or the legacy `Suspended`). A service only
+   * the platform holds, for billing or a crash loop, is not offered.
+   */
+  userSuspended: boolean;
 }
 
 /** Render's batch width: at most 10 calls in flight (`Math.min(10, n)`). */
@@ -37,32 +44,56 @@ export function lifecycleTargets(rows: ResourceRow[]): LifecycleTarget[] {
   return rows.flatMap((row): LifecycleTarget[] => {
     const base = { key: resourceSelectionKey(row), id: row.id, name: row.name };
     if (row.kind === "service" && row.service)
-      return [{ ...base, kind: "service", suspended: row.service.suspended }];
-    if (row.kind === "database" && row.database)
       return [
         {
           ...base,
-          kind: "database",
-          suspended: isDatabaseSuspended(row.database),
+          kind: "service",
+          suspended: row.service.suspended,
+          userSuspended: row.service.suspended && userHolds(row.service),
         },
       ];
-    if (row.kind === "keyvalue" && row.keyValue)
-      return [{ ...base, kind: "keyvalue", suspended: row.keyValue.suspended }];
+    if (row.kind === "database" && row.database) {
+      const suspended = isDatabaseSuspended(row.database);
+      return [
+        { ...base, kind: "database", suspended, userSuspended: suspended },
+      ];
+    }
+    if (row.kind === "keyvalue" && row.keyValue) {
+      const { suspended } = row.keyValue;
+      return [
+        { ...base, kind: "keyvalue", suspended, userSuspended: suspended },
+      ];
+    }
     return [];
   });
 }
 
+/** A user holds the service's suspension: `user` is among its suspenders,
+ *  or none is named, which is the legacy owner's suspension (w5/m776). */
+function userHolds(
+  service: Pick<
+    ServiceView,
+    "manuallySuspended" | "billingSuspended" | "crashLoopSuspended"
+  >,
+): boolean {
+  return (
+    !!service.manuallySuspended ||
+    !(service.billingSuspended || service.crashLoopSuspended)
+  );
+}
+
 /**
  * The targets an action changes: Suspend lists the running ones and Resume the
- * suspended ones. Render leaves the others out of its dialog rather than
- * reporting them, so a mixed selection offers both actions.
+ * ones a user suspended, whatever else holds them. Render leaves the others
+ * out of its dialog rather than reporting them, so a mixed selection offers
+ * both actions.
  */
 export function targetsFor(
   action: BulkLifecycleAction,
   targets: LifecycleTarget[],
 ): LifecycleTarget[] {
   return targets.filter((target) =>
-    action === "suspend" ? !target.suspended : target.suspended,
+    action === "suspend" ? !target.suspended : target.userSuspended,
   );
 }
 
@@ -105,7 +136,8 @@ export function bulkLifecycleReason(
   if (operateKey) return t(operateKey);
   if (!capabilities.canOperate) return t("capabilities.actionChecking");
   if (!protectedEnvironment) return undefined;
-  if (capabilities.denied("can_manage")) return t("capabilities.actionAdminOnly");
+  if (capabilities.denied("can_manage"))
+    return t("capabilities.actionAdminOnly");
   const manageKey = capabilities.reasonKey("can_manage");
   if (manageKey) return t(manageKey);
   return capabilities.canManage ? undefined : t("capabilities.actionChecking");

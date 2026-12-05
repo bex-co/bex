@@ -476,17 +476,98 @@ const (
 	AnnotationBillingEnforcement = "billing.bex.co/enforcement"
 )
 
+// AnnotationUserSuspended marks an App its owner suspended, Render's "user"
+// suspender (w5/m776); its value is the RFC 3339 time the hold was recorded.
+// A service's suspension is a set of holds, as Render's suspenders are: the
+// owner's sits beside the platform's above, and each is added and lifted on
+// its own, so the owner's survives the platform lifting its own. spec.suspended
+// stays the one flag the operator reads, true while any hold is in place.
+const AnnotationUserSuspended = "app.bex.co/user-suspended"
+
+// platformSuspensionAnnotations are the platform's holds, in no order.
+var platformSuspensionAnnotations = [...]string{
+	AnnotationFreeHoursSuspended,
+	AnnotationBandwidthSuspended,
+	AnnotationCrashLoopSuspended,
+	AnnotationBillingEnforcement,
+}
+
+func (a *App) platformHeld() bool {
+	for _, key := range platformSuspensionAnnotations {
+		if a.Annotations[key] != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // PlatformSuspended reports whether a is suspended by the platform (a spent
-// monthly allowance, overdue billing enforcement, or a crash loop) rather than
-// by its owner.
+// monthly allowance, overdue billing enforcement, or a crash loop), whether or
+// not its owner holds a suspension too.
 func (a *App) PlatformSuspended() bool {
+	return a != nil && a.Spec.Suspended && a.platformHeld()
+}
+
+// UserSuspended reports whether a's owner holds its suspension: the
+// AnnotationUserSuspended mark, or a suspension no platform hold explains,
+// which is how a suspension written before the mark existed reads (w5/m776),
+// and how one whose Resume deploy is still rolling or failed reads.
+func (a *App) UserSuspended() bool {
 	if a == nil || !a.Spec.Suspended {
 		return false
 	}
-	return a.Annotations[AnnotationFreeHoursSuspended] != "" ||
-		a.Annotations[AnnotationBandwidthSuspended] != "" ||
-		a.Annotations[AnnotationCrashLoopSuspended] != "" ||
-		a.Annotations[AnnotationBillingEnforcement] != ""
+	return a.Annotations[AnnotationUserSuspended] != "" || !a.platformHeld()
+}
+
+// SuspensionHeldWithout reports whether a stays suspended once the holds
+// marked by lifted are lifted: its owner's hold (AnnotationUserSuspended in
+// lifted lifts it) or a platform hold not in lifted remains.
+func (a *App) SuspensionHeldWithout(lifted ...string) bool {
+	if a == nil || !a.Spec.Suspended {
+		return false
+	}
+	if a.UserSuspended() && !slices.Contains(lifted, AnnotationUserSuspended) {
+		return true
+	}
+	for _, key := range platformSuspensionAnnotations {
+		if a.Annotations[key] != "" && !slices.Contains(lifted, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// HoldSuspension adds the hold annotation marks, with value, and suspends a.
+// An owner's hold that only the absence of platform marks shows is written
+// down first (at), so adding a platform hold on top does not erase it, and an
+// owner's mark left on a running App is dropped, as it holds nothing.
+func (a *App) HoldSuspension(annotation, value string, at time.Time) {
+	if a.Annotations == nil {
+		a.Annotations = map[string]string{}
+	}
+	switch {
+	case !a.Spec.Suspended:
+		delete(a.Annotations, AnnotationUserSuspended)
+	case annotation != AnnotationUserSuspended && a.UserSuspended() && a.Annotations[AnnotationUserSuspended] == "":
+		a.Annotations[AnnotationUserSuspended] = at.UTC().Format(time.RFC3339)
+	}
+	a.Annotations[annotation] = value
+	a.Spec.Suspended = true
+}
+
+// LiftSuspension lifts the holds marked by lifted and reports whether a stays
+// suspended by another (SuspensionHeldWithout). Once none remains, a resumes
+// and its owner's mark goes with the last hold.
+func (a *App) LiftSuspension(lifted ...string) bool {
+	held := a.SuspensionHeldWithout(lifted...)
+	for _, key := range lifted {
+		delete(a.Annotations, key)
+	}
+	if !held {
+		delete(a.Annotations, AnnotationUserSuspended)
+	}
+	a.Spec.Suspended = held
+	return held
 }
 
 // Build-progress condition reasons, the PhaseBuilding half of the same

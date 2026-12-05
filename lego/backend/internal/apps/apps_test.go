@@ -310,22 +310,34 @@ func TestSlugPresentOnAllThreeSurfaces(t *testing.T) {
 }
 
 // TestSuspendersPresentOnAllThreeSurfaces is w4/014's adapter-parity check:
-// Render's suspenders array reads ["user"] while an App is suspended (the
-// user-driven suspend verb is bex's only suspend path) and [] otherwise —
-// always an array, never null, and never a faked value bex has no source
-// for (admin, billing, …). Same three-surface shape as the slug test above.
+// Render's suspenders array lists every holder of an App's suspension
+// (w5/m776), in Render's enum order, and [] otherwise — always an array,
+// never null, and never a faked value bex has no source for (admin, …). A
+// suspension written before the owner's mark existed reads ["user"]. Same
+// three-surface shape as the slug test above.
 func TestSuspendersPresentOnAllThreeSurfaces(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		suspended bool
-		want      []string
+		name        string
+		suspended   bool
+		annotations map[string]string
+		want        []string
 	}{
 		{name: "running-app-empty-array", suspended: false, want: []string{}},
 		{name: "user-suspended-app", suspended: true, want: []string{"user"}},
+		{name: "running-app-stale-marks", suspended: false,
+			annotations: map[string]string{core.AnnotUserSuspended: "x", core.AnnotFreeHoursSuspended: "2020-01"}, want: []string{}},
+		{name: "user-and-billing", suspended: true,
+			annotations: map[string]string{core.AnnotUserSuspended: "x", core.AnnotFreeHoursSuspended: "2026-12"}, want: []string{"billing", "user"}},
+		{name: "user-and-crash-loop", suspended: true,
+			annotations: map[string]string{core.AnnotUserSuspended: "x", core.AnnotCrashLoopSuspended: "2026-12-04T00:00:00Z"}, want: []string{"user", "stuck_crashlooping"}},
+		{name: "every-holder", suspended: true,
+			annotations: map[string]string{core.AnnotUserSuspended: "x", core.AnnotBillingEnforcement: "enf-1", core.AnnotCrashLoopSuspended: "2026-12-04T00:00:00Z"},
+			want:        []string{"billing", "user", "stuck_crashlooping"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := sampleApp("web")
 			app.Spec.Suspended = tc.suspended
+			app.Annotations = tc.annotations
 			svc, _ := newService(nil, app)
 			ctx := context.Background()
 
@@ -345,7 +357,7 @@ func TestSuspendersPresentOnAllThreeSurfaces(t *testing.T) {
 			if !ok {
 				t.Fatalf("REST suspenders = %v (%T), want a JSON array (never null)", restBody["suspenders"], restBody["suspenders"])
 			}
-			if len(got) != len(tc.want) || (len(tc.want) == 1 && got[0] != tc.want[0]) {
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
 				t.Errorf("REST suspenders = %v, want %v", got, tc.want)
 			}
 
@@ -365,7 +377,7 @@ func TestSuspendersPresentOnAllThreeSurfaces(t *testing.T) {
 			if !ok {
 				t.Fatalf("GraphQL suspenders not a list")
 			}
-			if len(gqlGot) != len(tc.want) || (len(tc.want) == 1 && gqlGot[0] != tc.want[0]) {
+			if fmt.Sprint(gqlGot) != fmt.Sprint(tc.want) {
 				t.Errorf("GraphQL suspenders = %v, want %v", gqlGot, tc.want)
 			}
 
@@ -378,7 +390,7 @@ func TestSuspendersPresentOnAllThreeSurfaces(t *testing.T) {
 			if mcpService.Suspenders == nil {
 				t.Fatalf("MCP suspenders = nil, want an array (never null)")
 			}
-			if len(mcpService.Suspenders) != len(tc.want) || (len(tc.want) == 1 && mcpService.Suspenders[0] != tc.want[0]) {
+			if !slices.Equal(mcpService.Suspenders, tc.want) {
 				t.Errorf("MCP suspenders = %v, want %v", mcpService.Suspenders, tc.want)
 			}
 		})

@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -53,4 +54,68 @@ func TestAppPlatformSuspended(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAppSuspensionHolds pins the set of holds (w5/m776): the owner's hold
+// sits beside the platform's, a lift removes only its own, and a suspension
+// written before the owner's mark existed reads as the owner's.
+func TestAppSuspensionHolds(t *testing.T) {
+	at := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	app := func(suspended bool, annotations map[string]string) *App {
+		return &App{ObjectMeta: metav1.ObjectMeta{Annotations: annotations}, Spec: AppSpec{Suspended: suspended}}
+	}
+
+	t.Run("legacy suspension is the owner's", func(t *testing.T) {
+		a := app(true, nil)
+		if !a.UserSuspended() || a.PlatformSuspended() {
+			t.Fatalf("UserSuspended=%v PlatformSuspended=%v, want true false", a.UserSuspended(), a.PlatformSuspended())
+		}
+		if (&App{}).UserSuspended() || (*App)(nil).UserSuspended() {
+			t.Fatal("a running or nil App has no owner's hold")
+		}
+	})
+
+	t.Run("a platform hold on a legacy suspension keeps the owner's", func(t *testing.T) {
+		a := app(true, nil)
+		a.HoldSuspension(AnnotationFreeHoursSuspended, "2026-12", at)
+		if got := a.Annotations[AnnotationUserSuspended]; got != "2026-12-04T10:00:00Z" {
+			t.Fatalf("owner's mark = %q, want it written down at the platform hold", got)
+		}
+		if !a.UserSuspended() || !a.PlatformSuspended() {
+			t.Fatal("both holds must read")
+		}
+		if held := a.LiftSuspension(AnnotationFreeHoursSuspended); !held || !a.Spec.Suspended {
+			t.Fatal("lifting the platform's hold must leave the owner's in place")
+		}
+		if a.Annotations[AnnotationFreeHoursSuspended] != "" || !a.UserSuspended() || a.PlatformSuspended() {
+			t.Fatalf("after the lift: annotations %v", a.Annotations)
+		}
+		if held := a.LiftSuspension(AnnotationUserSuspended); held || a.Spec.Suspended || a.Annotations[AnnotationUserSuspended] != "" {
+			t.Fatalf("lifting the owner's last hold must resume: %v %v", a.Spec.Suspended, a.Annotations)
+		}
+	})
+
+	t.Run("a platform hold alone is not the owner's", func(t *testing.T) {
+		a := app(false, nil)
+		a.HoldSuspension(AnnotationCrashLoopSuspended, at.Format(time.RFC3339), at)
+		if a.UserSuspended() || a.Annotations[AnnotationUserSuspended] != "" || !a.Spec.Suspended {
+			t.Fatalf("a crash loop on a running service must not record an owner's hold: %v", a.Annotations)
+		}
+		if a.SuspensionHeldWithout(AnnotationCrashLoopSuspended) {
+			t.Fatal("nothing holds it once the crash loop lifts")
+		}
+		if held := a.LiftSuspension(AnnotationCrashLoopSuspended); held || a.Spec.Suspended {
+			t.Fatal("lifting the only hold must resume")
+		}
+	})
+
+	t.Run("the owner's lift leaves another platform hold", func(t *testing.T) {
+		a := app(true, map[string]string{AnnotationUserSuspended: "x", AnnotationBillingEnforcement: "tea-1:3"})
+		if !a.SuspensionHeldWithout(AnnotationUserSuspended, AnnotationCrashLoopSuspended) {
+			t.Fatal("billing enforcement still holds it")
+		}
+		if held := a.LiftSuspension(AnnotationUserSuspended); !held || a.UserSuspended() {
+			t.Fatalf("held=%v UserSuspended=%v, want true false", held, a.UserSuspended())
+		}
+	})
 }

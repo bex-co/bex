@@ -797,8 +797,10 @@ func TestMultiTypeFilterIsTheUnionPushedDown(t *testing.T) {
 		wantFacts  []string
 		wantAuto   store.AutoDeployFilter
 	}{
+		// suspender_added is the owner's audit row and a platform hold's fact
+		// (w5/m776).
 		{"one source each", []string{TypeDeployEnded, TypeSuspenderAdded, TypeServerFailed},
-			[]string{"apps.Suspend"}, []string{store.EventPhaseEnded}, []string{TypeServerFailed}, store.AutoDeployFilterNone},
+			[]string{"apps.Suspend"}, []string{store.EventPhaseEnded}, []string{TypeSuspenderAdded, TypeServerFailed}, store.AutoDeployFilterNone},
 		{"both deploy phases", []string{TypeDeployStarted, TypeDeployEnded},
 			nil, []string{store.EventPhaseStarted, store.EventPhaseEnded}, nil, store.AutoDeployFilterNone},
 		// Two auto-deploy sub-types share one verb: the verb appears once and the
@@ -806,9 +808,9 @@ func TestMultiTypeFilterIsTheUnionPushedDown(t *testing.T) {
 		{"two auto-deploy sub-types", []string{TypeAutoDeployEnabled, TypeAutoDeployDisabled},
 			[]string{"apps.SetAutoDeploy"}, nil, nil, store.AutoDeployFilterEnabled | store.AutoDeployFilterDisabled},
 		{"auto-deploy plus another verb", []string{TypeAutoDeployEnabled, TypeSuspenderAdded},
-			[]string{"apps.SetAutoDeploy", "apps.Suspend"}, nil, nil, store.AutoDeployFilterEnabled},
+			[]string{"apps.SetAutoDeploy", "apps.Suspend"}, nil, []string{TypeSuspenderAdded}, store.AutoDeployFilterEnabled},
 		{"a repeated type is asked for once", []string{TypeSuspenderAdded, TypeSuspenderAdded},
-			[]string{"apps.Suspend"}, nil, nil, store.AutoDeployFilterNone},
+			[]string{"apps.Suspend"}, nil, []string{TypeSuspenderAdded}, store.AutoDeployFilterNone},
 		// Validation is the single-type filter's: an unknown type contributes
 		// nothing, so it neither widens the query nor voids its known siblings.
 		{"unknown beside a known type", []string{"no_such_type", TypeDeployEnded},

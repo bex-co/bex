@@ -202,6 +202,13 @@ describe("suspendedNoticeKind", () => {
     [["billing", "user"], "free_tier_usage_exceeded", "freeUsage"],
     [["billing", "stuck_crashlooping"], "monthly_quota_exceeded", "bandwidth"],
     [["stuck_crashlooping", "user"], null, "crashLoop"],
+    // w5/m776: the whole set, in Render's enum order, as bex-api lists it.
+    [["user", "stuck_crashlooping"], null, "crashLoop"],
+    [
+      ["billing", "user", "stuck_crashlooping"],
+      "free_tier_usage_exceeded",
+      "freeUsage",
+    ],
     // An allowance names a billing suspension only.
     [["user"], "free_tier_usage_exceeded", "manual"],
     [["stuck_crashlooping"], "monthly_quota_exceeded", "crashLoop"],

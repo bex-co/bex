@@ -341,10 +341,10 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"type":        gqlutil.StrField(func(a AppView) any { return a.Type }),
 		"suspended":   gqlutil.StrField(func(a AppView) any { return core.SuspendedEnum(a.Suspended) }),
 		// suspenders lists WHO suspended the service (Render's array; w4/014):
-		// ["user"], ["billing"] (spent Free instance hours, included
-		// bandwidth without a payment method, or overdue-invoice enforcement)
-		// or ["stuck_crashlooping"] (w2/m253) while suspended, and []
-		// otherwise.
+		// every holder while suspended (w5/m776), in Render's enum order —
+		// "billing" (spent Free instance hours, included bandwidth without a
+		// payment method, or overdue-invoice enforcement), "user" and
+		// "stuck_crashlooping" (w2/m253) — and [] otherwise.
 		"suspenders": gqlutil.StrsField(func(a AppView) any { return a.Suspenders() }),
 		// billingSuspension says which allowance a "billing" suspender is for,
 		// in Render's dashboard words: "free_tier_usage_exceeded" (spent Free

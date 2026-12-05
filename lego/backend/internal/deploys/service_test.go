@@ -733,11 +733,34 @@ func TestTriggerAppliesASavedPaidPlanOverTheFreeHoursSuspension(t *testing.T) {
 	if len(ds.resumed) != 1 || ds.resumed[0] != "srv-up" {
 		t.Fatalf("store resumes = %v, want srv-up", ds.resumed)
 	}
+	// w5/m776: the lift is one billing suspender_removed.
+	var lifts []store.ServiceEventFact
+	for _, f := range ds.facts {
+		if f.Type == store.EventFactSuspenderRemoved || f.Type == store.EventFactSuspenderAdded {
+			lifts = append(lifts, f)
+		}
+	}
+	if len(lifts) != 1 || lifts[0].Type != store.EventFactSuspenderRemoved || lifts[0].ReasonCode != core.SuspenderBilling || lifts[0].AppID != "srv-up" {
+		t.Fatalf("suspender facts = %+v, want one billing suspender_removed", lifts)
+	}
 	if _, err := svc.Trigger(ctx, "still", TriggerParams{}); !errors.Is(err, core.ErrConflict) {
 		t.Fatalf("deploy of a service still saved on Free: want core.ErrConflict, got %v", err)
 	}
 	if !getApp(t, cl, "still").Spec.Suspended || len(ds.resumed) != 1 {
 		t.Fatal("a refused deploy must leave the suspension alone")
+	}
+	// w5/m776: a deploy lifts no user's hold, so a service its user also
+	// suspended stays suspended and refuses the deploy.
+	held := capped("held", "srv-held", "starter")
+	held.Annotations[core.AnnotUserSuspended] = "2026-11-30T00:00:00Z"
+	if err := cl.Create(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Trigger(ctx, "held", TriggerParams{}); !errors.Is(err, core.ErrConflict) {
+		t.Fatalf("deploy of a service its user also suspended: want core.ErrConflict, got %v", err)
+	}
+	if !getApp(t, cl, "held").Spec.Suspended || len(ds.resumed) != 1 {
+		t.Fatal("the deploy lifted a suspension its user holds")
 	}
 }
 

@@ -24,13 +24,19 @@ import (
 )
 
 // TestPushDownRoutesEveryFactType keeps the fact vocabulary consistent: every
-// type in allFactTypes must push down to a single-fact-type store filter (never
-// an audit-verb or deploy-phase filter), so a type filter selects exactly its
-// rows. A type that fell out of the switch would silently match nothing.
+// type in allFactTypes must push down to its single fact type, and to no
+// deploy-phase filter, so a type filter selects exactly its rows. A type that
+// fell out of the switch would silently match nothing. Only the suspender
+// pair also comes from the audit arm (the owner's apps.Suspend and
+// apps.Resume, w5/m776), and only there may a fact type carry verbs too.
 func TestPushDownRoutesEveryFactType(t *testing.T) {
+	alsoAudited := map[string][]string{
+		TypeSuspenderAdded:   {"apps.Suspend"},
+		TypeSuspenderRemoved: {"apps.Resume"},
+	}
 	for _, ft := range allFactTypes {
 		f := pushDown([]string{ft})
-		if len(f.Verbs) != 0 || len(f.Phases) != 0 || f.AutoDeploy != store.AutoDeployFilterNone || f.EdgeCache != store.EdgeCacheFilterNone {
+		if !slices.Equal(f.Verbs, alsoAudited[ft]) || len(f.Phases) != 0 || f.AutoDeploy != store.AutoDeployFilterNone || f.EdgeCache != store.EdgeCacheFilterNone {
 			t.Errorf("%s: pushDown returned non-fact filters verbs=%v phases=%v ad=%v ec=%v", ft, f.Verbs, f.Phases, f.AutoDeploy, f.EdgeCache)
 		}
 		if len(f.FactTypes) != 1 || f.FactTypes[0] != ft {
@@ -107,6 +113,23 @@ func TestObservedDatastoreTypesStayOutOfTheServiceFeed(t *testing.T) {
 	} {
 		if slices.Contains(allFactTypes, ft) {
 			t.Errorf("%s is in allFactTypes — the service feed would filter service_event_facts by a datastore fact type and match nothing", ft)
+		}
+	}
+}
+
+// w5/m776: a platform hold's suspender fact reads as Render's suspender_added
+// / suspender_removed with the suspender kind as its actor, and no reason
+// code of its own.
+func TestPlatformSuspenderFactsReadTheirActor(t *testing.T) {
+	for _, tc := range []struct {
+		fact, actor string
+	}{
+		{TypeSuspenderAdded, "billing"},
+		{TypeSuspenderRemoved, "stuck_crashlooping"},
+	} {
+		ev := view(store.ServiceEventRow{Key: "k", Source: store.EventSourceFact, FactType: tc.fact, ReasonCode: tc.actor}, "srv-1")
+		if ev.Type != tc.fact || ev.Details.Actor != tc.actor || ev.Details.ReasonCode != "" || ev.Details.SuspendedByUser != nil {
+			t.Errorf("%s fact = type %q actor %q reason %q, want actor %q alone", tc.fact, ev.Type, ev.Details.Actor, ev.Details.ReasonCode, tc.actor)
 		}
 	}
 }

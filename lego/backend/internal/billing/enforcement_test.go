@@ -152,6 +152,67 @@ func TestKubernetesEnforcerPreservesDataAndOnlyRecoversOwnedIntent(t *testing.T)
 	}
 }
 
+// factCapture is enforcementCapture with the production store's event-fact
+// writer, which records the billing suspender the enforcer adds and lifts.
+type factCapture struct {
+	*enforcementCapture
+	facts []store.ServiceEventFact
+}
+
+func (s *factCapture) InsertServiceEventFact(_ context.Context, f store.ServiceEventFact) (bool, error) {
+	s.facts = append(s.facts, f)
+	return true, nil
+}
+
+// w5/m776: a user who suspends a service the enforcer suspended keeps it
+// suspended after the enforcer's recovery lifts its own hold, and each
+// billing hold the enforcer adds or lifts is one suspender event.
+func TestRecoveryLeavesTheUsersSuspension(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	_ = appv1alpha1.AddToScheme(scheme)
+	labels := map[string]string{core.LabelTenant: "tea-a", store.LabelManagedBy: store.ManagedByValue, store.LabelAppID: "srv-web"}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		&appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a", Labels: labels}},
+	).Build()
+	capture := &factCapture{enforcementCapture: &enforcementCapture{entries: map[string]store.BillingEnforcement{}}}
+	enforcer := &KubernetesEnforcer{Client: cl, Store: capture, Namespace: "apps", Clock: func() time.Time {
+		return time.Date(2026, 12, 4, 1, 0, 0, 0, time.UTC)
+	}}
+	if err := enforcer.Enforce(ctx, store.BillingLifecycle{WorkspaceID: "tea-a", TransitionVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	var app appv1alpha1.App
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "tea-a", Name: "web"}, &app); err != nil {
+		t.Fatal(err)
+	}
+	// The user suspends it too.
+	base := app.DeepCopy()
+	app.HoldSuspension(appv1alpha1.AnnotationUserSuspended, "2026-12-04T02:00:00Z", time.Now())
+	if err := cl.Patch(ctx, &app, client.MergeFrom(base)); err != nil {
+		t.Fatal(err)
+	}
+	if err := enforcer.Recover(ctx, store.BillingLifecycle{WorkspaceID: "tea-a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "tea-a", Name: "web"}, &app); err != nil {
+		t.Fatal(err)
+	}
+	if !app.Spec.Suspended || app.Annotations[BillingEnforcementAnnotation] != "" || !app.UserSuspended() {
+		t.Fatalf("recovery left suspended=%v %v, want suspended by the user alone", app.Spec.Suspended, app.Annotations)
+	}
+	if want := []bool{true, true}; len(capture.rowWrites) != 2 || capture.rowWrites[1] != want[1] {
+		t.Fatalf("row writes = %v, want the recovery to keep the row suspended", capture.rowWrites)
+	}
+	var got []string
+	for _, f := range capture.facts {
+		got = append(got, string(f.Type)+":"+f.ReasonCode)
+	}
+	if want := []string{"suspender_added:billing", "suspender_removed:billing"}; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("facts = %v, want %v", got, want)
+	}
+}
+
 // TestEnforceRefusesOpsWorkspace is the ADR088 §4 suspension guard: dunning
 // enforcement against the pinned ops workspace fails with the stable
 // OPS_WORKSPACE_PROTECTED code (409-class conflict) BEFORE touching any CR,

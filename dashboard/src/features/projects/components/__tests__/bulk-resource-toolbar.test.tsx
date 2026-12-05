@@ -291,6 +291,49 @@ describe("BulkResourceToolbar Suspend and Resume (w4/m550)", () => {
     });
   });
 
+  // w5/m776: Render's Resume lists the services a user suspended, whatever
+  // else holds them, and is not offered for those only the platform holds.
+  it("resumes the services a user suspended and leaves the platform's", async () => {
+    const held = (id: string, by: Partial<ServiceView>): ResourceRow => ({
+      ...service(id, "web_service", true),
+      service: { id, name: id, suspended: true, ...by } as ServiceView,
+    });
+    const billed = held("billed", { billingSuspended: true });
+    const looping = held("looping", { crashLoopSuspended: true });
+    const both = held("both", {
+      manuallySuspended: true,
+      billingSuspended: true,
+    });
+    const user = await selectAll([billed, looping, both]);
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).queryByText("billed")).toBeNull();
+    expect(within(dialog).queryByText("looping")).toBeNull();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Resume services" }),
+    );
+    await waitFor(() => expect(client.mutate).toHaveBeenCalledTimes(1));
+    expect(client.mutate).toHaveBeenCalledWith({
+      mutation: ResumeServiceDocument,
+      variables: { id: "both" },
+    });
+  });
+
+  it("offers no Resume for services only the platform holds", async () => {
+    const billed: ResourceRow = {
+      ...service("billed", "web_service", true),
+      service: {
+        id: "billed",
+        name: "billed",
+        suspended: true,
+        billingSuspended: true,
+      } as ServiceView,
+    };
+    await selectAll([billed]);
+    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Suspend" })).toBeNull();
+  });
+
   it("keeps a failed row selected with its reason, while the others complete", async () => {
     client.mutate.mockImplementation(
       async ({ variables }: { variables: { id: string } }) => {

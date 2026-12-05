@@ -1175,8 +1175,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	disabledTrigger := ""
 	d, err := s.openRelease(ctx, a, appID, rowWrite, func(a *appv1alpha1.App, release int64) error {
 		if lift {
-			a.Spec.Suspended = false
-			delete(a.Annotations, core.AnnotFreeHoursSuspended)
+			a.LiftSuspension(core.AnnotFreeHoursSuspended)
 		}
 		core.StampReleaseGeneration(a, release)
 		stampClearCacheRelease(a, release, p.ClearCache)
@@ -1238,6 +1237,10 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	}
 	if disabledTrigger != "" {
 		s.RecordAutoDeployDisabled(ctx, a, disabledTrigger, core.AutoDeployReasonManualDeploy)
+	}
+	if lift {
+		// The billing suspender the deploy lifted (w5/m776).
+		store.RecordPlatformSuspenders(ctx, s.Store, appID, []string{core.SuspenderBilling}, core.AppSuspenders(a), s.Now())
 	}
 	if store.IsOpenDeployStatus(d.Status) {
 		s.notifyDeployStarted(ctx, a)
