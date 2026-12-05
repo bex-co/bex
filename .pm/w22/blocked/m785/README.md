@@ -1,6 +1,6 @@
 # w22 · m785 — A sandbox image import that Render fails with `unsupported_platform`, `missing_boot_tools` or `invalid_image` answers 201 and then fails with that code, as on Render
 
-**Worker:** worker22 **Goal:** an import of an image that cannot run as a sandbox answers as Render's does. The import is accepted (201, `pending`), and the build then reads `failed` with Render's `failureCode` (`unsupported_platform`, `missing_boot_tools` or `invalid_image`) and a `failureReason` that names the problem. Render's SDK `waitUntilReady()` then raises `SandboxImageFailedError` / `ImageFailedError`, where today bex refuses an image with no linux/amd64 variant with a 400 (a plain `ClientError` at `import()`), and imports an image with no `/bin/sh` as `succeeded` so that it fails only when a sandbox starts from it. **Status:** todo (t001–t003 and t005–t007 done; t004 and t008 wait for production to run them)
+**Worker:** worker22 **Goal:** an import of an image that cannot run as a sandbox answers as Render's does. The import is accepted (201, `pending`), and the build then reads `failed` with Render's `failureCode` (`unsupported_platform`, `missing_boot_tools` or `invalid_image`) and a `failureReason` that names the problem. Render's SDK `waitUntilReady()` then raises `SandboxImageFailedError` / `ImageFailedError`, where today bex refuses an image with no linux/amd64 variant with a 400 (a plain `ClientError` at `import()`), and imports an image with no `/bin/sh` as `succeeded` so that it fails only when a sandbox starts from it. **Status:** blocked (t001–t003 and t005–t007 done, shipped in `6123a49016`; t004 and t008 wait for production to run it)
 
 ## Tasks (in order)
 
@@ -44,9 +44,16 @@ The note's premise holds at `origin/main` `bd140b8c4d`:
 
 ## Choices this milestone makes, for the workers to confirm and report
 
-- **Render's six tools, nothing more.** The import requires exactly Render's list. bex's entrypoint today also needs `sleep`, so until [w3/m765](../../w3/blocked/m765/README.md) lands, an image with the six and no `sleep` imports `succeeded` and still fails to start, as it does today. w3/m765's stashed change makes such an image start. Requiring `sleep` here as well would refuse an image Render accepts. Report it in `decisions:`.
+- **Render's six tools, nothing more.** The import requires exactly Render's list. bex's entrypoint today also needs `sleep`, so until [w3/m765](../../../w3/blocked/m765/README.md) lands, an image with the six and no `sleep` imports `succeeded` and still fails to start, as it does today. w3/m765's stashed change makes such an image start. Requiring `sleep` here as well would refuse an image Render accepts. Report it in `decisions:`.
 - **Where the tools are looked for.** `/bin/sh` at that path; the other five on the image's `PATH` (its config's `Env`), or the standard `PATH` (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`) when it names none. Render does not say how it looks. Report it in `decisions:`.
 - **Where the check runs.** In the background import, after the 201, from the image bex copies. `mutate.Extract` (go-containerregistry, already in the module) flattens the layers with their whiteouts. A failed check deletes what the copy wrote, as the `!settled` path does.
+
+## Parked (2026-12-05, `/loopx w22`)
+
+The code shipped in `6123a49016` (t001–t003, t005–t007; the dashboard test of the three reason forms in the commit after it). t004 is a production walk, so the milestone waits for a deploy whose pin carries `6123a49016`, then runs t004 and t008.
+
+- **Evidence found while working:** bex's dashboard already words a failed build from Render's reason texts (`imageFailureKey`, from Render's dashboard bundle via w1/m658): `source image is <platform>; only linux/amd64 is supported`, `image lacks <what>, which sandbox boot requires`, `read image tar…`. Render's dashboard wording a *build's* `failureReason` this way supports the triage's basis that Render fails these after the 201, and bex's reasons now start with the same texts.
+- **The choices above, as shipped:** Render's six tools only (no `sleep`); `/bin/sh` at its path and the other five on the config's `PATH` or the default one; the check reads the copy back from the sandbox registry after the write. An index's platforms are comma-separated with no space in the reason, so both dashboards read them as one platform field.
 
 ## Coordination
 
@@ -55,8 +62,8 @@ The note's premise holds at `origin/main` `bd140b8c4d`:
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w22/032](../done/032.md) (found by w22/m445 t007, 2026-11-23, from Render's SDK v1.10.0 `failureCode` vocabulary) on 2026-12-05 by `/loopx w22`.
-- **Goal linkage:** Render parity is the top product principle ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first)). [ADR104 § Images](../../../docs/ADR104-sandbox-render-parity.md#images-w2m358) grades bex's imported images against Render's contract, and D9's SDK fixture names the three codes bex never records.
+- **Source:** promoted from inbox note [w22/032](../../done/032.md) (found by w22/m445 t007, 2026-11-23, from Render's SDK v1.10.0 `failureCode` vocabulary) on 2026-12-05 by `/loopx w22`.
+- **Goal linkage:** Render parity is the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)). [ADR104 § Images](../../../../docs/ADR104-sandbox-render-parity.md#images-w2m358) grades bex's imported images against Render's contract, and D9's SDK fixture names the three codes bex never records.
 - **Expected outcome:** code written for Render's SDKs that imports an image and waits for it gets the same error, at the same call, on bex: `SandboxImageFailedError` / `ImageFailedError` from `waitUntilReady()` with Render's code, never a `ClientError` from `import()` for the platform, and never a sandbox that fails to start because its image had no shell. The dashboard's image list shows the failed build and its reason, as it does for other failed imports.
 - **Why now:** Render announced custom base images on 2026-11-25 (render.com/changelog, "Use custom base images with Render Sandboxes") and its § Image requirements went up on 2026-12-03, so users now import their own images following Render's docs. An arm64 image built on an Apple Silicon laptop is the most common way to hit `unsupported_platform`.
 - **Render parity task:** included (t005). The import is served on REST, GraphQL (`importSandboxImage`) and MCP (`import_sandbox_image`), all through `Service.ImportImage`, and read on the dashboard's image pages (`dashboard/src/features/sandbox-group-pages/components/images-page.tsx`, which shows `failureReason`).
