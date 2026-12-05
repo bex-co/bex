@@ -11,7 +11,7 @@ import {
   SERVICE_TYPE_CREATE_COPY,
   serviceTypeFromCreatePath,
 } from "@/features/services/lib/create-context";
-import { environmentCreatePath } from "@/features/environments/lib/environment-create-paths";
+import { environmentSlugCreatePath } from "@/features/environments/lib/environment-create-paths";
 import { loadCreateEnvironment } from "@/features/environments/lib/environment-create-loader";
 import { canonicalEnvironmentLinkId } from "@/features/environments/lib/link-id";
 
@@ -20,8 +20,8 @@ import { canonicalEnvironmentLinkId } from "@/features/environments/lib/link-id"
  * `/project/<id>/environment/<envId>/<type>/new` (w1/m684): the same page as
  * `/web/new` …, with the project and environment chosen. A type switch
  * changes only the slug, so the page stays mounted and keeps its draft. Any
- * other slug lands where Render's aliases send it (`postgres` on Postgres),
- * else on the environment's service-type chooser.
+ * other slug leaves the environment, as on Render (w1/183): an alias opens
+ * its page (`postgres` on `/new/database`), and an unknown name `/new`.
  */
 export const Route = createFileRoute(
   "/project/$projectId_/environment/$environmentId/$serviceTypeSlug/new",
@@ -36,7 +36,10 @@ export const Route = createFileRoute(
     // A type's own slug is this page; any other names another one. Judged by
     // the slug alone: ids are decoded here and escaped in the pathname.
     if (!serviceTypeFromCreatePath(`/${slug}/new`)) {
-      redirectPreservingSuffix(environmentCreatePath(slug, params), location);
+      redirectPreservingSuffix(
+        environmentSlugCreatePath(slug, params),
+        location,
+      );
     }
   },
   loader: (args) =>

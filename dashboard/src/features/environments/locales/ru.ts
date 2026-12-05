@@ -977,6 +977,16 @@ const ruEnvironments: Record<string, TranslationEntry> = {
     description:
       "Description on the chooser's background_worker card (Render's words, w1/m684)",
   },
+  "environments.chooserCard.background_worker.link": {
+    message: "Новый Worker",
+    description:
+      "Link on the chooser's background_worker card, apart from the create page's heading (Render's words, w1/183)",
+  },
+  "environments.chooserCard.background_worker.type": {
+    message: "Worker",
+    description:
+      "The chooser heading's {type} with the pointer on the background_worker card: its link's words after 'New' (Render's words, w1/183)",
+  },
   "environments.chooserCard.cron_job.title": {
     message: "Cron Jobs",
     description:
@@ -1009,6 +1019,16 @@ const ruEnvironments: Record<string, TranslationEntry> = {
       "Управляемое хранилище, совместимое с Redis®. Подходит в качестве общего кэша, брокера сообщений или очереди заданий.",
     description:
       "Description on the chooser's keyvalue card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.keyvalue.link": {
+    message: "Новый инстанс Key Value",
+    description:
+      "Link on the chooser's keyvalue card, apart from the create page's heading (Render's words, w1/183)",
+  },
+  "environments.chooserCard.keyvalue.type": {
+    message: "инстанс Key Value",
+    description:
+      "The chooser heading's {type} with the pointer on the keyvalue card: its link's words after 'New' (Render's words, w1/183)",
   },
   "environments.chooserCard.sandbox-group.title": {
     message: "Группа песочниц",

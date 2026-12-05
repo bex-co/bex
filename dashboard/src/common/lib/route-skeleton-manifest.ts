@@ -890,12 +890,6 @@ export const ROUTE_SKELETON_MANIFEST = {
     shape: "service-create",
     regions: ["page-header", "service-form", "source-picker"],
   },
-  "/project/$projectId/environment/$environmentId/new/$serviceTypeSlug": {
-    kind: "redirect",
-    owner:
-      "routes/project.$projectId_.environment.$environmentId.new.$serviceTypeSlug.tsx",
-    destination: "the type's create page in the environment, else its chooser",
-  },
   "/project/$projectId/environment/$environmentId/new/database": {
     kind: "render",
     owner:

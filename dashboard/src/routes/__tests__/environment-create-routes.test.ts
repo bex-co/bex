@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "@tanstack/react-router";
 import { routeTree } from "@/routeTree.gen";
 import { Route as ServiceRoute } from "../project.$projectId_.environment.$environmentId.$serviceTypeSlug.new";
-import { Route as SlugRoute } from "../project.$projectId_.environment.$environmentId.new.$serviceTypeSlug";
 import { Route as ChooserRoute } from "../project.$projectId_.environment.$environmentId.new.index";
 import { Route as SandboxRoute } from "../project.$projectId_.environment.$environmentId.sandbox-group.new";
 
@@ -44,7 +43,6 @@ describe("environment create routes", () => {
     ["/new/database", "new/database"],
     ["/new/redis", "new/redis"],
     ["/new/env-group", "new/env-group"],
-    ["/new/web", "new/$serviceTypeSlug"],
     ["/sandbox-group/new", "sandbox-group/new"],
   ])("serves %s outside the project's own layout", (suffix, route) => {
     const matches = match(`${PREFIX}${suffix}`);
@@ -56,6 +54,14 @@ describe("environment create routes", () => {
     expect(matches.map((entry) => entry.routeId)).not.toContain(
       "/project/$projectId",
     );
+  });
+
+  // Render routes no `…/new/<type>` (a breadcrumb pattern only), so it falls
+  // to its `*` route, the home page; bex's `routes/$.tsx` draws it (w1/183).
+  it("leaves …/new/<type> to the home page, as Render does", () => {
+    for (const suffix of ["/new/web", "/new/postgres", "/new/bogus"]) {
+      expect(match(`${PREFIX}${suffix}`).at(-1)?.routeId).toBe("/$");
+    }
   });
 
   it("keeps the environment's own pages where they were", () => {
@@ -71,7 +77,7 @@ describe("environment create routes", () => {
     expect(match("/new/env-group").at(-1)?.routeId).toBe("/new/env-group");
   });
 
-  it("renders a service type's own slug, and redirects the rest in the environment", () => {
+  it("renders a service type's own slug, and sends the rest where Render does", () => {
     const before = ServiceRoute.options.beforeLoad;
     const slug = (serviceTypeSlug: string) =>
       redirectOf(before, {
@@ -83,10 +89,17 @@ describe("environment create routes", () => {
       href: `${PREFIX}/web/new?ref=docs`,
       replace: true,
     });
+    // An alias and an unknown name leave the environment (w1/183).
     expect(slug("postgres")).toMatchObject({
-      href: `${PREFIX}/new/database?ref=docs`,
+      href: "/new/database?ref=docs",
     });
-    expect(slug("bogus")).toMatchObject({ href: `${PREFIX}/new?ref=docs` });
+    expect(slug("background-worker")).toMatchObject({
+      href: "/worker/new?ref=docs",
+    });
+    expect(slug("env-group")).toMatchObject({
+      href: "/new/env-group?ref=docs",
+    });
+    expect(slug("bogus")).toMatchObject({ href: "/new?ref=docs" });
   });
 
   // The router decodes params but not the pathname: judged by its path, an id
@@ -102,17 +115,6 @@ describe("environment create routes", () => {
         href: "/project/a%20b/environment/%C3%A9vm/web/new",
       }),
     ).toBeNull();
-  });
-
-  it("redirects new/<type> to the type's page in the environment", () => {
-    const slug = (serviceTypeSlug: string) =>
-      redirectOf(SlugRoute.options.beforeLoad, {
-        params: { ...params, serviceTypeSlug },
-        href: `${PREFIX}/new/${serviceTypeSlug}`,
-      });
-    expect(slug("cron")).toMatchObject({ href: `${PREFIX}/cron/new` });
-    expect(slug("kv")).toMatchObject({ href: `${PREFIX}/new/redis` });
-    expect(slug("bogus")).toMatchObject({ href: `${PREFIX}/new` });
   });
 
   it("serves the sandbox group create page directly in the environment", () => {

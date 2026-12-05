@@ -873,6 +873,16 @@ const zhEnvironments: Record<string, TranslationEntry> = {
     description:
       "Description on the chooser's background_worker card (Render's words, w1/m684)",
   },
+  "environments.chooserCard.background_worker.link": {
+    message: "新建工作进程",
+    description:
+      "Link on the chooser's background_worker card, apart from the create page's heading (Render's words, w1/183)",
+  },
+  "environments.chooserCard.background_worker.type": {
+    message: "工作进程",
+    description:
+      "The chooser heading's {type} with the pointer on the background_worker card: its link's words after 'New' (Render's words, w1/183)",
+  },
   "environments.chooserCard.cron_job.title": {
     message: "定时任务",
     description:
@@ -902,6 +912,16 @@ const zhEnvironments: Record<string, TranslationEntry> = {
     message: "托管的 Redis® 兼容存储。适合用作共享缓存、消息代理或任务队列。",
     description:
       "Description on the chooser's keyvalue card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.keyvalue.link": {
+    message: "新建 Key Value 实例",
+    description:
+      "Link on the chooser's keyvalue card, apart from the create page's heading (Render's words, w1/183)",
+  },
+  "environments.chooserCard.keyvalue.type": {
+    message: "Key Value 实例",
+    description:
+      "The chooser heading's {type} with the pointer on the keyvalue card: its link's words after 'New' (Render's words, w1/183)",
   },
   "environments.chooserCard.sandbox-group.title": {
     message: "沙箱组",

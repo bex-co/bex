@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   environmentCreatePath,
+  environmentSlugCreatePath,
   isEnvironmentCreatePath,
 } from "@/features/environments/lib/environment-create-paths";
 import { splitEnvironmentPath } from "@/features/environments/lib/environment-path";
@@ -11,7 +12,37 @@ const scope = { projectId: "prj-1", environmentId: "evm-1" };
 const PREFIX = "/project/prj-1/environment/evm-1";
 
 describe("environment create paths (w1/m684)", () => {
-  // Render's `serviceTypeSlug` aliases, each landing in the environment.
+  // `…/environment/<envId>/<slug>/new` (w1/183): Render's loader keeps a
+  // service type's own slug, in any case, in the environment, and sends every
+  // other name where the workspace's `/<slug>/new` does.
+  it.each([
+    ["web", `${PREFIX}/web/new`],
+    ["WEB", `${PREFIX}/web/new`],
+    ["pserv", `${PREFIX}/pserv/new`],
+    ["Worker", `${PREFIX}/worker/new`],
+    ["cron", `${PREFIX}/cron/new`],
+    ["static", `${PREFIX}/static/new`],
+    ["background-worker", "/worker/new"],
+    ["background-workers", "/worker/new"],
+    ["database", "/new/database"],
+    ["postgres", "/new/database"],
+    ["PostgreSQL", "/new/database"],
+    ["redis", "/new/redis"],
+    ["kv", "/new/redis"],
+    ["key-value", "/new/redis"],
+    ["env-group", "/new/env-group"],
+    ["env-groups", "/new/env-group"],
+    ["blueprint", "/blueprint/new"],
+    ["blueprints", "/blueprint/new"],
+    ["workflow", "/new"],
+    ["bogus", "/new"],
+    ["constructor", "/new"],
+  ])("…/%s/new leads to %s", (slug, path) => {
+    expect(environmentSlugCreatePath(slug, scope)).toBe(path);
+  });
+
+  // `…/environment/<envId>/select-repo?type=<slug>` (w3/148): Render's
+  // repository picker is in the environment, so bex's stand-in stays there.
   it.each([
     ["web", "/web/new"],
     ["WEB", "/web/new"],
@@ -33,11 +64,11 @@ describe("environment create paths (w1/m684)", () => {
     ["workflow", "/new"],
     ["bogus", "/new"],
     ["constructor", "/new"],
-  ])("%s opens %s in the environment", (slug, suffix) => {
+  ])("select-repo?type=%s opens %s in the environment", (slug, suffix) => {
     expect(environmentCreatePath(slug, scope)).toBe(`${PREFIX}${suffix}`);
   });
 
-  it("sends a Blueprint to its own page, which has no environment", () => {
+  it("sends a Blueprint's select-repo to its own page, which has no environment", () => {
     for (const slug of ["blueprint", "blueprints"]) {
       expect(environmentCreatePath(slug, scope)).toBe("/blueprint/new");
     }

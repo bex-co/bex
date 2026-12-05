@@ -894,6 +894,16 @@ const koEnvironments: Record<string, TranslationEntry> = {
     description:
       "Description on the chooser's background_worker card (Render's words, w1/m684)",
   },
+  "environments.chooserCard.background_worker.link": {
+    message: "새 Worker",
+    description:
+      "Link on the chooser's background_worker card, apart from the create page's heading (Render's words, w1/183)",
+  },
+  "environments.chooserCard.background_worker.type": {
+    message: "Worker",
+    description:
+      "The chooser heading's {type} with the pointer on the background_worker card: its link's words after 'New' (Render's words, w1/183)",
+  },
   "environments.chooserCard.cron_job.title": {
     message: "Cron Jobs",
     description:
@@ -925,6 +935,16 @@ const koEnvironments: Record<string, TranslationEntry> = {
       "관리형 Redis® 호환 저장소입니다. 공유 캐시, 메시지 브로커, 작업 큐로 사용하기에 적합합니다.",
     description:
       "Description on the chooser's keyvalue card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.keyvalue.link": {
+    message: "새 Key Value 인스턴스",
+    description:
+      "Link on the chooser's keyvalue card, apart from the create page's heading (Render's words, w1/183)",
+  },
+  "environments.chooserCard.keyvalue.type": {
+    message: "Key Value 인스턴스",
+    description:
+      "The chooser heading's {type} with the pointer on the keyvalue card: its link's words after 'New' (Render's words, w1/183)",
   },
   "environments.chooserCard.sandbox-group.title": {
     message: "샌드박스 그룹",

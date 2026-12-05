@@ -60,10 +60,10 @@ describe("NewServiceChooserPage (/new, w3/154)", () => {
       ["Static Sites", "New Static Site", "/static/new"],
       ["Web Services", "New Web Service", "/web/new"],
       ["Private Services", "New Private Service", "/pserv/new"],
-      ["Background Workers", "New Background Worker", "/worker/new"],
+      ["Background Workers", "New Worker", "/worker/new"],
       ["Cron Jobs", "New Cron Job", "/cron/new"],
       ["Postgres", "New Postgres", "/new/database"],
-      ["Key Value", "New Key Value", "/new/redis"],
+      ["Key Value", "New Key Value Instance", "/new/redis"],
       ["Sandbox Group", "New Sandbox Group", "/sandbox-group/new"],
     ];
 
@@ -102,6 +102,14 @@ describe("NewServiceChooserPage (/new, w3/154)", () => {
     fireEvent.mouseEnter(items[5]!);
     expect(heading()).toHaveTextContent("Create a new Postgres");
 
+    // The heading takes the link's words after "New", as Render's does
+    // (w1/183): Worker and Key Value Instance, not the create pages' names.
+    fireEvent.mouseEnter(items[3]!);
+    expect(heading()).toHaveTextContent("Create a new Worker");
+
+    fireEvent.mouseEnter(items[6]!);
+    expect(heading()).toHaveTextContent("Create a new Key Value Instance");
+
     fireEvent.mouseLeave(list);
     expect(heading()).toHaveTextContent("Create a new Service");
 
@@ -127,9 +135,15 @@ describe("NewServiceChooserPage (/new, w3/154)", () => {
       "href",
       "/project/prj-1/environment/evm-staging/new/database",
     );
-    expect(screen.getByRole("link", { name: "New Key Value" })).toHaveAttribute(
+    expect(
+      screen.getByRole("link", { name: "New Key Value Instance" }),
+    ).toHaveAttribute(
       "href",
       "/project/prj-1/environment/evm-staging/new/redis",
+    );
+    expect(screen.getByRole("link", { name: "New Worker" })).toHaveAttribute(
+      "href",
+      "/project/prj-1/environment/evm-staging/worker/new",
     );
     expect(
       screen.getByRole("link", { name: "New Sandbox Group" }),
@@ -159,6 +173,9 @@ describe("NewServiceChooserPage (/new, w3/154)", () => {
     );
     expect(pendingGrid).toHaveClass(CHOOSER_CLASS.grid);
     expect(pendingGrid?.children).toHaveLength(CHOOSER_CARDS.length);
+    // The frame reserves each link's own words, Render's included (w1/183).
+    expect(pendingGrid).toHaveTextContent("New Worker");
+    expect(pendingGrid).toHaveTextContent("New Key Value Instance");
     expect(ready.querySelector("ul")).toHaveClass(CHOOSER_CLASS.grid);
     expect(ready.querySelectorAll("ul > li")).toHaveLength(
       CHOOSER_CARDS.length,

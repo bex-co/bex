@@ -25,7 +25,9 @@ describe("route skeleton manifest (w5/m79)", () => {
     const classified = Object.keys(ROUTE_SKELETON_MANIFEST).sort();
 
     expect(classified).toEqual(generated);
-    // 191: + a service's Shell on one instance, Render's `/shell/:instanceId` (w1/m691).
+    // 190: - the redirect at an environment's `…/new/<type>`, which Render
+    // routes nowhere, so it draws the home page as `/$` (w1/183).
+    // 191 before it: + a service's Shell on one instance, Render's `/shell/:instanceId` (w1/m691).
     // 190 before it: + Render's `/organization/$orgId/new/workspace` create page (`routes/organization.$orgId.new.workspace.tsx`, w3/157).
     // 189 before it: + Render's `/sandbox-group/new` create page (`routes/sandbox-group.new.tsx`, w3/156).
     // 188 before it: + Render's `/new` service-type chooser (`routes/new.index.tsx`, w3/154).
@@ -64,7 +66,7 @@ describe("route skeleton manifest (w5/m79)", () => {
     // 116 before them: + /build-sources/$buildSourceId detail layout, Builds index,
     // Build Detail, Services, Environment, and Settings routes (w2/m614).
     // 110 before them: + /build-sources and /build-sources/new (w2/m613).
-    expect(classified).toHaveLength(191);
+    expect(classified).toHaveLength(190);
   });
 
   it("points every classification at a real route owner", () => {

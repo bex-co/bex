@@ -11,26 +11,40 @@ export type ServiceChooserKind = Exclude<EnvironmentCreateKind, "env-group">;
 export interface ChooserCard {
   kind: ServiceChooserKind;
   icon: LucideIcon;
-  /** The type's name, as the heading takes it on hover. */
+  /** The type's name, as the heading takes it on hover: the link's words
+   *  after "New", as Render's `data-item-title` is. */
   typeKey: string;
-  /** Its link, the type's create page's heading ("New Static Site"). */
+  /** Its link, mostly the type's create page's heading ("New Static Site"). */
   buttonKey: string;
   beta?: boolean;
 }
 
+/** The cards whose link Render words apart from the create page's heading:
+ *  `New Worker` and `New Key Value Instance` (w1/183). */
+const OWN_LINK_WORDS = new Set<ServiceChooserKind>([
+  "background_worker",
+  "keyvalue",
+]);
+
 /**
- * Render's chooser cards (`NewResource` → `yz` in Render's dashboard bundle),
- * shared by `/new` (w3/154) and `/project/<id>/environment/<envId>/new`
- * (w1/m684): the service types, the datastores, then Sandbox Group (Beta).
- * Workflows are a non-goal (DO_NOT_DO).
+ * Render's chooser cards (`SK` in Render's dashboard bundle, read
+ * 2026-12-04), shared by `/new` (w3/154) and
+ * `/project/<id>/environment/<envId>/new` (w1/m684): the service types, the
+ * datastores, then Sandbox Group (Beta). Workflows are a non-goal
+ * (DO_NOT_DO).
  */
 export const CHOOSER_CARDS: ChooserCard[] = [
-  ...CREATE_TYPE_ITEMS.map((item) => ({
-    kind: item.id,
-    icon: item.icon,
-    typeKey: item.labelKey,
-    buttonKey: item.titleKey,
-  })),
+  ...CREATE_TYPE_ITEMS.map((item) => {
+    const own = OWN_LINK_WORDS.has(item.id);
+    return {
+      kind: item.id,
+      icon: item.icon,
+      typeKey: own ? `environments.chooserCard.${item.id}.type` : item.labelKey,
+      buttonKey: own
+        ? `environments.chooserCard.${item.id}.link`
+        : item.titleKey,
+    };
+  }),
   {
     kind: "sandbox-group",
     icon: Boxes,

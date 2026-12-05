@@ -407,6 +407,11 @@ const SAME_AS_EN = new Set<string>([
   "environments.chooserCard.private_service.title",
   "environments.chooserCard.background_worker.title",
   "environments.chooserCard.cron_job.title",
+  // Render's `Key Value Instance`, the chooser heading's word on hover
+  // (w1/183): es and pt keep it in English, as they keep the type names, so
+  // the heading's masculine "un nuevo" / "um novo" fits it; the other
+  // languages translate it.
+  "environments.chooserCard.keyvalue.type",
   // Feature names.
   "deploys.triggerDeployHook",
   "services.deployHookTitle",

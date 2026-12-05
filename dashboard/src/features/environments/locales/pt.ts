@@ -954,6 +954,16 @@ const ptEnvironments: Record<string, TranslationEntry> = {
     description:
       "Description on the chooser's background_worker card (Render's words, w1/m684)",
   },
+  "environments.chooserCard.background_worker.link": {
+    message: "Novo Worker",
+    description:
+      "Link on the chooser's background_worker card, apart from the create page's heading (Render's words, w1/183)",
+  },
+  "environments.chooserCard.background_worker.type": {
+    message: "Worker",
+    description:
+      "The chooser heading's {type} with the pointer on the background_worker card: its link's words after 'New' (Render's words, w1/183)",
+  },
   "environments.chooserCard.cron_job.title": {
     message: "Cron Jobs",
     description:
@@ -986,6 +996,16 @@ const ptEnvironments: Record<string, TranslationEntry> = {
       "Armazenamento gerenciado compatível com Redis®. Ideal como cache compartilhado, broker de mensagens ou fila de jobs.",
     description:
       "Description on the chooser's keyvalue card (Render's words, w1/m684)",
+  },
+  "environments.chooserCard.keyvalue.link": {
+    message: "Novo Key Value Instance",
+    description:
+      "Link on the chooser's keyvalue card, apart from the create page's heading (Render's words, w1/183)",
+  },
+  "environments.chooserCard.keyvalue.type": {
+    message: "Key Value Instance",
+    description:
+      "The chooser heading's {type} with the pointer on the keyvalue card: its link's words after 'New' (Render's words, w1/183)",
   },
   "environments.chooserCard.sandbox-group.title": {
     message: "Grupo de sandbox",
