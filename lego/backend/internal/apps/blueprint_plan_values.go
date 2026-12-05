@@ -240,8 +240,6 @@ func enrichDatabaseFieldChanges(changes []BlueprintFieldChange, live, probe appv
 			changes[i].From, changes[i].To = cmp.Or(live.Plan, "free"), cmp.Or(probe.Plan, "free")
 		case "diskSizeGB":
 			changes[i].From, changes[i].To = strconv.Itoa(int(live.StorageGB)), strconv.Itoa(int(probe.StorageGB))
-		case "postgresMajorVersion":
-			changes[i].From, changes[i].To = live.Version, probe.Version
 		case "highAvailability":
 			changes[i].From, changes[i].To = strconv.FormatBool(live.HighAvailability), strconv.FormatBool(probe.HighAvailability)
 		case "storageAutoscalingEnabled":

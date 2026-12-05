@@ -2303,14 +2303,11 @@ func (s *Service) validateVersionUpgrade(ctx context.Context, d *appv1alpha1.Dat
 	return s.upgradeLogicalSlotsNotice(ctx, d, currentMajor, target)
 }
 
-// CheckVersionUpgradeTarget is the I/O-free prefix of the version-upgrade
+// checkVersionUpgradeTarget is the I/O-free prefix of the version-upgrade
 // gate (checkVersionUpgrade): unknown majors, a retarget while an upgrade is
 // already running, an unobserved current version, a target no newer than the
-// current major, and a target below the in-place floor. The Blueprint sync
-// judges a declared postgresMajorVersion move by this same helper, so a file
-// refuses exactly what the API's upgrade verbs refuse (the backup and
-// extension gates stay I/O-bound in checkVersionUpgrade).
-func CheckVersionUpgradeTarget(db *appv1alpha1.Database, target string) error {
+// current major, and a target below the in-place floor or above the ceiling.
+func checkVersionUpgradeTarget(db *appv1alpha1.Database, target string) error {
 	if !postgresVersionKnown(target) {
 		return UnknownVersionError(target)
 	}
@@ -2362,16 +2359,16 @@ func CheckVersionUpgradeTarget(db *appv1alpha1.Database, target string) error {
 const PostgresUpgradeTargetUnsupportedCode = "POSTGRES_UPGRADE_TARGET_UNSUPPORTED"
 
 // UpgradeBeyondInPlaceMessage is the one sentence for an in-place upgrade to a
-// major that only new databases get (PostgreSQL 19): REST, GraphQL, MCP, a
-// Blueprint's postgresMajorVersion move and the dashboard all answer it. It
-// names the way there Render names, migrating to a new instance.
+// major that only new databases get (PostgreSQL 19): REST, GraphQL, MCP and
+// the dashboard all answer it. It names the way there Render names, migrating
+// to a new instance.
 func UpgradeBeyondInPlaceMessage(current, target string) string {
 	return fmt.Sprintf("PostgreSQL %s cannot be upgraded in place to %s yet: in-place upgrades go up to PostgreSQL %s. Move this database to PostgreSQL %s by migrating to a new instance.",
 		current, target, InPlaceUpgradeTarget(), target)
 }
 
 func (s *Service) checkVersionUpgrade(ctx context.Context, d *appv1alpha1.Database, target string, patchedPlan *string) error {
-	if err := CheckVersionUpgradeTarget(d, target); err != nil {
+	if err := checkVersionUpgradeTarget(d, target); err != nil {
 		return err
 	}
 	requiresBackup := planRequiresUpgradeBackup(d.Spec.Plan)
@@ -2427,7 +2424,7 @@ func (s *Service) patchDatabaseObj(ctx context.Context, d *appv1alpha1.Database,
 	mutate(d)
 	// A write that moves spec.version starts a major-version upgrade: record
 	// its attempt (w3/m676), whichever surface accepted it.
-	StampUpgradeRun(before, d, s.Now())
+	stampUpgradeRun(before, d, s.Now())
 	SyncFreeClock(before.Spec.Plan, d, s.Now())
 	// The mark names the generation this write lands at (before+1). This is
 	// a plain merge patch, not KV's optimistic-locked one: a write that

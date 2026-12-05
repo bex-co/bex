@@ -149,10 +149,8 @@ func TestSetVersionValidationAndBackupGuard(t *testing.T) {
 	}
 }
 
-// CheckVersionUpgradeTarget is the I/O-free prefix of the gate SetVersion
-// runs: the Blueprint sync judges a declared postgresMajorVersion move by
-// this same helper, so the file refuses exactly what the API refuses. Each
-// cell pins the code SetVersion answers for the same live state.
+// checkVersionUpgradeTarget is the I/O-free prefix of the gate SetVersion
+// runs. Each cell pins the code SetVersion answers for the same live state.
 func TestCheckVersionUpgradeTargetMatrix(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
@@ -177,7 +175,7 @@ func TestCheckVersionUpgradeTargetMatrix(t *testing.T) {
 			db := versionDatabase("upgrade-db", "free", tt.spec, false)
 			db.Status.CurrentVersion = tt.current
 			db.Status.Phase = tt.phase
-			if got := codedErrorCode(CheckVersionUpgradeTarget(db, tt.target)); got != tt.wantCode {
+			if got := codedErrorCode(checkVersionUpgradeTarget(db, tt.target)); got != tt.wantCode {
 				t.Fatalf("code = %q, want %q", got, tt.wantCode)
 			}
 		})

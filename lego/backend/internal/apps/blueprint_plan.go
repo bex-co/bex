@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -712,20 +713,17 @@ func ApplyBlueprintDatabaseSpec(db *appv1alpha1.Database, want appv1alpha1.Datab
 	if present("plan") {
 		dst.Plan = want.Plan
 	}
+	// postgresMajorVersion names the major the database already has, and a
+	// declaration of it is a no-op; any other is refused, as databaseName and
+	// user are. Render's Blueprint spec: "You can't modify this value after
+	// creation", and its in-place upgrade is the dashboard's guided page.
+	// Until w8/422 a sync upgraded the database, skipping the upgrade verb's
+	// backup, extension and logical-slot checks, so a database with
+	// pg_similarity went down for an upgrade pg_upgrade then refused.
 	if present("postgresMajorVersion") {
-		// A move away from a version already in effect is a major-version
-		// upgrade, judged by the API's upgrade rule (postgres.
-		// CheckVersionUpgradeTarget) so the file refuses exactly what the
-		// API's upgrade verbs refuse: downgrades, retargets below the
-		// in-place floor, moves while an upgrade runs, and moves off an
-		// unobserved version. A create only names its birth version, which
-		// the gate does not judge.
-		if want.Version != db.Spec.Version && db.Spec.Version != "" {
-			if err := postgres.CheckVersionUpgradeTarget(db, want.Version); err != nil {
-				return false, &BlueprintFieldConflictError{Path: "postgresMajorVersion", Message: err.Error()}
-			}
+		if inEffect := blueprintDatabaseVersion(db); want.Version != inEffect {
+			return false, &BlueprintFieldConflictError{Path: "postgresMajorVersion", Message: blueprintVersionImmutableMessage(inEffect)}
 		}
-		dst.Version = want.Version
 	}
 	if present("diskSizeGB") {
 		if dst.StorageGB > 0 && want.StorageGB < dst.StorageGB {
@@ -791,6 +789,21 @@ func ApplyBlueprintDatabaseSpec(db *appv1alpha1.Database, want appv1alpha1.Datab
 		postgres.StampStorageIncrease(db, now)
 	}
 	return !reflect.DeepEqual(before, *dst), nil
+}
+
+// blueprintDatabaseVersion is the major an existing database has: its stored
+// version, or, for one stored without a version (created by a Blueprint that
+// named none, or before w4/m378), the major the operator observed, or the
+// default the operator gave it.
+func blueprintDatabaseVersion(db *appv1alpha1.Database) string {
+	return cmp.Or(db.Spec.Version, db.Status.CurrentVersion, appv1alpha1.DefaultPostgresVersion)
+}
+
+// blueprintVersionImmutableMessage refuses another postgresMajorVersion for
+// an existing database in Render's Blueprint-spec sentence, naming the value
+// the file can declare and where an upgrade runs instead.
+func blueprintVersionImmutableMessage(inEffect string) string {
+	return fmt.Sprintf("You can't modify this value after creation. This database is on PostgreSQL %s, so declare %q or leave postgresMajorVersion out, and upgrade it from its Upgrade version page or the API.", inEffect, inEffect)
 }
 
 func blueprintDatabaseAdmissionConflict(err error, fields map[string]BlueprintField) *BlueprintFieldConflictError {

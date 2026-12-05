@@ -18,7 +18,6 @@ package apps
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -28,20 +27,18 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/postgres"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// A Blueprint's postgresMajorVersion move is a major-version upgrade, judged
-// by the same rule as the API's upgrade verbs (REST PATCH, GraphQL
-// updateDatabaseVersion/upgradeDatabase, MCP update_postgres): the file plans
-// exactly what the API accepts, and an accepted sync records the run the
-// dashboard's lastUpgradeRun and acknowledge read. Until this was pinned the
-// Blueprint path set spec.version with only the schema enum and admission
-// behind it, so a file could downgrade a live database (16 -> 15) or retarget
-// below the in-place floor (16 -> 14) — both refused on every API surface —
-// with no run recorded, and the operator projected the older image onto the
-// cluster.
+// A Blueprint never changes an existing database's major version. Render's
+// Blueprint spec says of postgresMajorVersion: "You can't modify this value
+// after creation", and its in-place upgrade is the dashboard's guided page.
+// From #265 until w8/422 a raised value upgraded the database through the
+// sync, judged only by the upgrade verb's I/O-free checks: a database with
+// pg_similarity installed went down for an upgrade pg_upgrade then refused,
+// and an unbacked durable one upgraded with no backup to return to.
 func versionedLiveDB(version, current, phase string) *appv1alpha1.Database {
 	return &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default"},
@@ -78,81 +75,175 @@ func storedBlueprintDB(t *testing.T, cl client.Client) *appv1alpha1.Database {
 	return &db
 }
 
-func TestBlueprintPostgresMajorVersionFollowsTheUpgradeGate(t *testing.T) {
+// The truth table crosses the version the database has (stored; mid-upgrade;
+// stored without one, observed or not) with the declaration: the major it has
+// is a no-op that never rewrites the spec, and every other value, higher or
+// lower, is refused in Render's sentence naming the major the file may
+// declare, with the spec untouched.
+func TestBlueprintPostgresMajorVersionIsImmutable(t *testing.T) {
 	t.Parallel()
 	fields := map[string]BlueprintField{"postgresMajorVersion": {}}
 	for _, tc := range []struct {
-		name    string
-		live    *appv1alpha1.Database
-		want    string
-		changed bool
-		refused bool
+		name     string
+		live     *appv1alpha1.Database
+		declared string
+		has      string // the major the database has; "" when the declaration is accepted
 	}{
-		{name: "upgrade 16 to 17 applies", live: versionedLiveDB("16", "16", ""), want: "17", changed: true},
-		{name: "same version is a no-op", live: versionedLiveDB("16", "16", ""), want: "16"},
-		{name: "downgrade 16 to 15 is refused", live: versionedLiveDB("16", "16", ""), want: "15", refused: true},
-		{name: "below-floor 14 to 15 is refused", live: versionedLiveDB("14", "14", ""), want: "15", refused: true},
-		{name: "below-floor 16 to 14 is refused", live: versionedLiveDB("16", "16", ""), want: "14", refused: true},
-		{name: "a running upgrade blocks a retarget", live: versionedLiveDB("17", "16", "Upgrading"), want: "18", refused: true},
-		{name: "an unobserved version blocks a move", live: versionedLiveDB("16", "", ""), want: "17", refused: true},
-		{name: "an unknown major is refused", live: versionedLiveDB("16", "16", ""), want: "20", refused: true},
-		{name: "a move from 16 to 19 is not an in-place upgrade", live: versionedLiveDB("16", "16", ""), want: "19", refused: true},
-		{name: "a move from 18 to 19 is not an in-place upgrade", live: versionedLiveDB("18", "18", ""), want: "19", refused: true},
+		{name: "the stored major", live: versionedLiveDB("16", "16", ""), declared: "16"},
+		{name: "an upgrade 16 to 17", live: versionedLiveDB("16", "16", ""), declared: "17", has: "16"},
+		{name: "an upgrade 15 to 18", live: versionedLiveDB("15", "15", ""), declared: "18", has: "15"},
+		{name: "a downgrade 16 to 15", live: versionedLiveDB("16", "16", ""), declared: "15", has: "16"},
+		{name: "a move from 18 to 19", live: versionedLiveDB("18", "18", ""), declared: "19", has: "18"},
+		{name: "mid-upgrade: the target", live: versionedLiveDB("18", "15", "Upgrading"), declared: "18"},
+		{name: "mid-upgrade: the source", live: versionedLiveDB("18", "15", "Upgrading"), declared: "15", has: "18"},
+		{name: "unversioned: the observed major", live: versionedLiveDB("", "16", ""), declared: "16"},
+		{name: "unversioned: an upgrade", live: versionedLiveDB("", "16", ""), declared: "18", has: "16"},
+		{name: "unversioned and unobserved: the default", live: versionedLiveDB("", "", ""), declared: appv1alpha1.DefaultPostgresVersion},
+		{name: "unversioned and unobserved: another major", live: versionedLiveDB("", "", ""), declared: "16", has: appv1alpha1.DefaultPostgresVersion},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			before := tc.live.Spec.DeepCopy()
-			beforeStatus := tc.live.Status
-			changed, err := ApplyBlueprintDatabaseSpec(tc.live, appv1alpha1.DatabaseSpec{Version: tc.want}, fields, blueprintTestNow)
-			if tc.refused {
+			want := appv1alpha1.DatabaseSpec{Version: tc.declared}
+			probe := tc.live.DeepCopy()
+			changed, err := ApplyBlueprintDatabaseSpec(probe, want, fields, blueprintTestNow)
+			if tc.has != "" {
 				var conflict *BlueprintFieldConflictError
 				if !errors.As(err, &conflict) || conflict.Path != "postgresMajorVersion" {
 					t.Fatalf("want a postgresMajorVersion conflict, got changed=%v err=%v", changed, err)
 				}
-				// The file refuses in the API's own words: the conflict
-				// carries the gate's message for the same live state.
-				probe := &appv1alpha1.Database{Spec: appv1alpha1.DatabaseSpec{Version: before.Version}, Status: beforeStatus}
-				if apiErr := postgres.CheckVersionUpgradeTarget(probe, tc.want); apiErr == nil || conflict.Message != apiErr.Error() {
-					t.Fatalf("conflict message = %q, API gate = %v", conflict.Message, apiErr)
+				if conflict.Message != blueprintVersionImmutableMessage(tc.has) ||
+					!strings.HasPrefix(conflict.Message, "You can't modify this value after creation.") ||
+					!strings.Contains(conflict.Message, `declare "`+tc.has+`"`) {
+					t.Fatalf("refusal = %q, want Render's sentence naming %s", conflict.Message, tc.has)
 				}
-				if !reflect.DeepEqual(tc.live.Spec, *before) {
-					t.Fatalf("refusal mutated the spec: %#v", tc.live.Spec)
+				if !reflect.DeepEqual(probe.Spec, tc.live.Spec) || !reflect.DeepEqual(probe.Annotations, tc.live.Annotations) {
+					t.Fatalf("the refusal mutated the database: %#v", probe)
 				}
 				return
 			}
-			if err != nil || changed != tc.changed {
-				t.Fatalf("changed=%v err=%v, want changed=%v", changed, err, tc.changed)
+			if err != nil || changed || !reflect.DeepEqual(probe.Spec, tc.live.Spec) {
+				t.Fatalf("declaring the major the database has: changed=%v err=%v spec=%#v", changed, err, probe.Spec)
 			}
-			if tc.live.Spec.Version != tc.want {
-				t.Fatalf("spec.version = %q, want %q", tc.live.Spec.Version, tc.want)
-			}
+			blueprintDatabaseAgreement(t, tc.live, want, fields)
 		})
 	}
 }
 
-// A create names its birth version; only a move away from a version already
-// in effect is an upgrade the gate judges.
-func TestBlueprintPostgresMajorVersionCreateIsNotAnUpgrade(t *testing.T) {
-	t.Parallel()
-	live := &appv1alpha1.Database{Spec: appv1alpha1.DatabaseSpec{Name: "db", Plan: "basic-1gb", StorageGB: 10}}
-	changed, err := ApplyBlueprintDatabaseSpec(live,
-		appv1alpha1.DatabaseSpec{Version: "13"},
-		map[string]BlueprintField{"postgresMajorVersion": {}}, blueprintTestNow)
-	if err != nil || !changed || live.Spec.Version != "13" {
-		t.Fatalf("birth version refused: changed=%v err=%v spec=%#v", changed, err, live.Spec)
+// The finding (w8/422): a basic database on 15 with pg_similarity installed,
+// whose file is raised to 18. The API's upgrade verb refuses that upgrade
+// before any downtime (TestUpgradeRefusedWhileABlockingExtensionIsInstalled);
+// the Blueprint refuses any raise without reading the database at all, so
+// what the database has installed, or whether it has a backup, cannot let one
+// through. Validate, plan, manual sync, the one-step deploy and auto-sync all
+// refuse at databases[0].postgresMajorVersion, and nothing is written: the
+// database keeps its spec, its resourceVersion and no upgrade run.
+func TestBlueprintRaisingPostgresMajorVersionIsRefusedBeforeAnyWrite(t *testing.T) {
+	svc, fs := ownershipService(t)
+	ctx := ownershipCtx()
+	const created = "databases:\n  - name: db\n    plan: basic-256mb\n    postgresMajorVersion: \"15\"\n"
+	svc.GitFetcher = fakeBlueprintFetcher{contents: created}
+	bp, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/similarity", Branch: "main"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// The operator reports the database running 15.
+	var list appv1alpha1.DatabaseList
+	if err := svc.Client.List(context.Background(), &list); err != nil || len(list.Items) != 1 {
+		t.Fatalf("databases = %+v, %v; want the one the Blueprint created", list.Items, err)
+	}
+	live := list.Items[0]
+	live.Status.CurrentVersion, live.Status.Phase = "15", appv1alpha1.DBPhaseReady
+	if err := svc.Client.Update(context.Background(), &live); err != nil {
+		t.Fatal(err)
+	}
+	key := client.ObjectKeyFromObject(&live)
+	var before appv1alpha1.Database
+	if err := svc.Client.Get(context.Background(), key, &before); err != nil || before.Spec.Version != "15" {
+		t.Fatalf("seeded database = %+v, %v; want spec.version 15", before.Spec, err)
+	}
+
+	raised := strings.Replace(created, `"15"`, `"18"`, 1)
+	svc.GitFetcher = fakeBlueprintFetcher{contents: raised}
+	sentence := blueprintVersionImmutableMessage("15")
+
+	v, err := svc.ValidateBlueprint(ctx, "", raised, bp.ID)
+	if err != nil || v.Valid || len(v.Errors) != 1 {
+		t.Fatalf("validate = %+v, %v; want the one version refusal", v, err)
+	}
+	if e := v.Errors[0]; e.Path == nil || *e.Path != "databases[0].postgresMajorVersion" || !strings.Contains(e.Error, sentence) {
+		t.Fatalf("validate refusal = %q at %v, want %q at databases[0].postgresMajorVersion", e.Error, ptrValue(e.Path), sentence)
+	}
+
+	planned, err := svc.PlanBlueprint(ctx, bp.ID, "tea-a")
+	if err != nil || planned.PlanningOutcome != PlanningFailed || len(planned.Notices) != 1 ||
+		!strings.Contains(planned.Notices[0].Message, sentence) {
+		t.Fatalf("plan = %+v, %v; want failed with the version refusal", planned, err)
+	}
+
+	if _, err := svc.SyncBlueprint(ctx, bp.ID, "tea-a", "", "", nil); err == nil || !strings.Contains(err.Error(), sentence) {
+		t.Fatalf("sync err = %v, want the version refusal", err)
+	}
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: raised}); err == nil || !strings.Contains(err.Error(), sentence) {
+		t.Fatalf("deploy err = %v, want the version refusal", err)
+	}
+	// Auto-sync runs the same sync, unattended.
+	if !autoSyncRefuses(t, svc, fs, bp.ID, sentence) {
+		t.Fatalf("auto-sync history = %+v, want a failed run with the version refusal", fs.syncs)
+	}
+
+	var after appv1alpha1.Database
+	if err := svc.Client.Get(context.Background(), key, &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.ResourceVersion != before.ResourceVersion || after.Spec.Version != "15" ||
+		after.Annotations["app.bex.co/upgrade-run"] != "" {
+		t.Fatalf("a refused raise wrote the database: resourceVersion %s -> %s, spec.version %q, upgrade run %q",
+			before.ResourceVersion, after.ResourceVersion, after.Spec.Version, after.Annotations["app.bex.co/upgrade-run"])
+	}
+
+	// The file that declares the major the database has syncs cleanly.
+	svc.GitFetcher = fakeBlueprintFetcher{contents: created}
+	if v, err := svc.ValidateBlueprint(ctx, "", created, bp.ID); err != nil || !v.Valid {
+		t.Fatalf("validate of the database's own major = %+v, %v; want valid", v, err)
+	}
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: created}); err != nil {
+		t.Fatalf("deploy of the database's own major: %v", err)
 	}
 }
 
-// A downgrade file is invalid on every validation surface, naming the field
-// the sync would refuse.
-func TestBlueprintPostgresDowngradeInvalidOnEverySurface(t *testing.T) {
+// autoSyncRefuses runs one auto-sync of the Blueprint and reports whether it
+// failed with message.
+func autoSyncRefuses(t *testing.T, svc *Service, fs *fakeBlueprintStore, blueprintID, message string) bool {
+	t.Helper()
+	ctx := context.Background()
+	storageID := ids.BlueprintStorageID(blueprintID)
+	fs.mu.Lock()
+	row := fs.blueprints[storageID]
+	row.AutoSync = true
+	fs.blueprints[storageID] = row
+	fs.mu.Unlock()
+	if _, err := fs.EnqueueBlueprintAutoSyncIntent(ctx, store.BlueprintAutoSyncIntent{BlueprintID: row.ID, TenantID: row.TenantID, DeliveryDigest: "push-1", CommitSHA: testCommitSHA, Path: row.Path}); err != nil {
+		t.Fatal(err)
+	}
+	intents, err := fs.ClaimBlueprintAutoSyncIntents(ctx, 1, 0)
+	if err != nil || len(intents) != 1 {
+		t.Fatalf("claim = %+v, %v", intents, err)
+	}
+	(&BlueprintAutoSyncWorker{Svc: svc}).process(ctx, intents[0])
+	return autoSyncFailedWith(fs, row.ID, message)
+}
+
+// A stale file, one that still names the major a database had before an
+// upgrade through the dashboard or the API, is refused on every validation
+// surface, naming the major the file may declare.
+func TestBlueprintPostgresStaleMajorInvalidOnEverySurface(t *testing.T) {
 	manifest := "databases:\n  - name: db\n    plan: basic-1gb\n    postgresMajorVersion: \"15\"\n"
 	svc, _ := versionedBlueprintService(seededVersionedDB())
 	for _, surface := range blueprintValidationSurfaces(t, svc) {
 		t.Run(surface.name, func(t *testing.T) {
 			out := surface.validate(t, manifest)
 			if out["valid"] != false {
-				t.Fatalf("a downgrade file validated: %+v", out)
+				t.Fatalf("a stale file validated: %+v", out)
 			}
 		})
 	}
@@ -164,53 +255,27 @@ func TestBlueprintPostgresDowngradeInvalidOnEverySurface(t *testing.T) {
 		t.Fatalf("errors = %+v, want the one version refusal", v.Errors)
 	}
 	e := v.Errors[0]
-	if e.Path == nil || *e.Path != "databases[0].postgresMajorVersion" || !strings.Contains(e.Error, "upward-only") {
-		t.Fatalf("refusal = %q at %v, want the upward-only rule at databases[0].postgresMajorVersion", e.Error, ptrValue(e.Path))
+	if e.Path == nil || *e.Path != "databases[0].postgresMajorVersion" || !strings.Contains(e.Error, blueprintVersionImmutableMessage("16")) {
+		t.Fatalf("refusal = %q at %v, want Render's sentence at databases[0].postgresMajorVersion", e.Error, ptrValue(e.Path))
 	}
 }
 
-// An accepted Blueprint upgrade records its run on the sync, as the API's
-// upgrade verbs do: from the observed major, to the declared one.
-func TestBlueprintUpgradeStampsItsRunOnSync(t *testing.T) {
-	svc, cl := versionedBlueprintService(seededVersionedDB())
-	manifest := "databases:\n  - name: db\n    plan: basic-1gb\n    postgresMajorVersion: \"17\"\n"
-	if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	stored := storedBlueprintDB(t, cl)
-	if stored.Spec.Version != "17" {
-		t.Fatalf("spec.version = %q, want 17", stored.Spec.Version)
-	}
-	var record struct {
-		RunID       string `json:"runId"`
-		FromVersion string `json:"fromVersion"`
-		ToVersion   string `json:"toVersion"`
-		StartedAt   string `json:"startedAt"`
-	}
-	raw := stored.Annotations["app.bex.co/upgrade-run"]
-	if err := json.Unmarshal([]byte(raw), &record); err != nil ||
-		record.RunID == "" || record.FromVersion != "16" || record.ToVersion != "17" || record.StartedAt == "" {
-		t.Fatalf("upgrade-run record = %q (err %v), want a 16 -> 17 run", raw, err)
-	}
-	// A re-sync of the same file keeps the run instead of stamping a new one.
-	if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err != nil {
-		t.Fatalf("re-sync: %v", err)
-	}
-	again := storedBlueprintDB(t, cl)
-	if again.Annotations["app.bex.co/upgrade-run"] != raw {
-		t.Fatalf("re-sync restamped the run:\n first: %s\nsecond: %s", raw, again.Annotations["app.bex.co/upgrade-run"])
-	}
-}
-
-// A downgrade sync is refused before any write, like the API's verbs.
-func TestBlueprintDowngradeSyncWritesNothing(t *testing.T) {
-	svc, cl := versionedBlueprintService(seededVersionedDB())
-	manifest := "databases:\n  - name: db\n    plan: basic-1gb\n    postgresMajorVersion: \"15\"\n"
-	if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err == nil ||
-		!strings.Contains(err.Error(), "postgresMajorVersion") {
-		t.Fatalf("sync err = %v, want a postgresMajorVersion refusal", err)
-	}
-	if got := storedBlueprintDB(t, cl).Spec.Version; got != "16" {
-		t.Fatalf("refused sync moved spec.version to %q", got)
+// A refused sync writes nothing, whichever way the file moves the major.
+func TestBlueprintPostgresMajorVersionSyncWritesNothing(t *testing.T) {
+	for _, declared := range []string{"15", "17", "18"} {
+		t.Run(declared, func(t *testing.T) {
+			svc, cl := versionedBlueprintService(seededVersionedDB())
+			before := storedBlueprintDB(t, cl)
+			manifest := "databases:\n  - name: db\n    plan: basic-1gb\n    postgresMajorVersion: \"" + declared + "\"\n"
+			if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err == nil ||
+				!strings.Contains(err.Error(), blueprintVersionImmutableMessage("16")) {
+				t.Fatalf("sync err = %v, want the version refusal", err)
+			}
+			after := storedBlueprintDB(t, cl)
+			if after.ResourceVersion != before.ResourceVersion || after.Spec.Version != "16" || after.Annotations["app.bex.co/upgrade-run"] != "" {
+				t.Fatalf("the refused sync wrote version %q, run %q (resourceVersion %s -> %s)",
+					after.Spec.Version, after.Annotations["app.bex.co/upgrade-run"], before.ResourceVersion, after.ResourceVersion)
+			}
+		})
 	}
 }

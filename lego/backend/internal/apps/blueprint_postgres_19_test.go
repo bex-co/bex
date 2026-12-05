@@ -23,7 +23,6 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -75,12 +74,13 @@ func TestBlueprintWithoutAVersionStillLeavesTheDefault(t *testing.T) {
 	}
 }
 
-// A file that raises an existing database to 19 asks for an in-place upgrade
-// Render does not offer yet ("Until Render supports in-place upgrades to
-// PostgreSQL 19, you can move an existing database to version 19 by migrating
-// to a new instance"). It is refused at the field in the API's own sentence
-// on every validation surface, and its sync writes nothing.
-func TestBlueprintMoveToPostgres19IsRefusedAsTheAPIRefusesIt(t *testing.T) {
+// A file that raises an existing database to 19 is refused like any other
+// change to its major: Render's Blueprint spec says of postgresMajorVersion
+// "You can't modify this value after creation" (w8/422), and Render reaches
+// 19 from an existing database only by "migrating to a new instance". It is
+// refused at the field on every validation surface, and its sync writes
+// nothing.
+func TestBlueprintMoveToPostgres19IsRefused(t *testing.T) {
 	const manifest = "databases:\n  - name: db\n    plan: basic-1gb\n    postgresMajorVersion: \"19\"\n"
 	svc, cl := versionedBlueprintService(versionedLiveDB("18", "18", ""))
 	for _, surface := range blueprintValidationSurfaces(t, svc) {
@@ -99,19 +99,14 @@ func TestBlueprintMoveToPostgres19IsRefusedAsTheAPIRefusesIt(t *testing.T) {
 		t.Fatalf("errors = %+v, want the one version refusal", v.Errors)
 	}
 	e := v.Errors[0]
-	want := postgres.UpgradeBeyondInPlaceMessage("18", "19")
+	want := blueprintVersionImmutableMessage("18")
 	if !strings.Contains(e.Error, want) || e.Path == nil || *e.Path != "databases[0].postgresMajorVersion" {
 		t.Fatalf("refusal = %q at %v, want %q at databases[0].postgresMajorVersion", e.Error, ptrValue(e.Path), want)
-	}
-	for _, part := range []string{"PostgreSQL 18", "19", "migrating to a new instance"} {
-		if !strings.Contains(e.Error, part) {
-			t.Errorf("refusal %q does not name %q", e.Error, part)
-		}
 	}
 
 	if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err == nil ||
 		!strings.Contains(err.Error(), want) {
-		t.Fatalf("sync err = %v, want the in-place refusal", err)
+		t.Fatalf("sync err = %v, want the version refusal", err)
 	}
 	stored := storedBlueprintDB(t, cl)
 	if stored.Spec.Version != "18" || stored.Annotations["app.bex.co/upgrade-run"] != "" {
