@@ -265,10 +265,21 @@ func TestImageDeleteAgreesWithSandboxLifecycle(t *testing.T) {
 		b := f.seedBuild(t, "lifecycle", store.SandboxBuildSucceeded)
 		sb := f.sandbox(t, fmt.Sprintf(`"buildId":%q`, b.ID))
 		snap := f.mustCapture(t, sb.ID, `{"kind":"filesystem"}`)
+		// The running source and its capturing snapshot each hold the
+		// image, so the refusal names both.
 		code, body := tryDelete(t, f, b.ID)
 		if code != http.StatusConflict || errCode(body) != CodeImageInUse || !strings.Contains(body, snap.ID) ||
-			!strings.HasPrefix(refusalMessage(t, body), "snapshots that have not expired") {
-			t.Fatalf("delete while %s is capturing = %d %s, want 409 %s naming it", snap.ID, code, body, CodeImageInUse)
+			!strings.Contains(body, sb.ID) || !strings.HasPrefix(refusalMessage(t, body),
+			"sandboxes that have not terminated and snapshots that have not expired") {
+			t.Fatalf("delete while %s is capturing = %d %s, want 409 %s naming it and %s", snap.ID, code, body, CodeImageInUse, sb.ID)
+		}
+		// Once the source has terminated, the capturing snapshot alone
+		// still holds it.
+		f.terminate(t, sb.ID)
+		code, body = tryDelete(t, f, b.ID)
+		if code != http.StatusConflict || errCode(body) != CodeImageInUse || !strings.Contains(body, snap.ID) ||
+			strings.Contains(body, sb.ID) || !strings.HasPrefix(refusalMessage(t, body), "snapshots that have not expired") {
+			t.Fatalf("delete after the source terminated = %d %s, want 409 %s naming only %s", code, body, CodeImageInUse, snap.ID)
 		}
 		if code, body := tryGet(t, f, b.ID); code != http.StatusOK {
 			t.Errorf("get after the refused delete = %d %s, want 200", code, body)
