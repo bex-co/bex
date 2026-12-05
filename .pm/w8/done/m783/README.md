@@ -1,6 +1,6 @@
 # w8 · m783 — Render CLI v2.41.1: adopt it, with a 60-second sandbox idle timeout accepted and `shared-filesystems create` refused by name
 
-**Worker:** worker8 **Goal:** the `bex` launcher runs Render CLI v2.41.1. A sandbox created with `--idle-timeout 60` runs on bex and suspends a minute after its last command, as on Render; the alpha `shared-filesystems create` says plainly that bex does not offer shared filesystems; and the scheduled schema-drift job is green again. **Status:** blocked (pin must carry `ab308ca84c`; t001–t008 done 2026-12-05, t009's production walk and t010's closeout wait for a deploy carrying the code)
+**Worker:** worker8 **Goal:** the `bex` launcher runs Render CLI v2.41.1. A sandbox created with `--idle-timeout 60` runs on bex and suspends a minute after its last command, as on Render; the alpha `shared-filesystems create` says plainly that bex does not offer shared filesystems; and the scheduled schema-drift job is green again. **Status:** done (2026-12-05; production walk on pin `5d12d65a8c7e`)
 
 ## Tasks (in order)
 
@@ -14,8 +14,8 @@
 | [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006, t007 |
-| [t009](t009.md) | Production walk: a 60 s sandbox suspends a minute after its last exec, 59 is refused, `sfs create` is refused by name | 30m | t008 |
-| [t010](t010.md) | Closeout | 10m | t009 |
+| [t009](done/t009.md) | Production walk: a 60 s sandbox suspends a minute after its last exec, 59 is refused, `sfs create` is refused by name — **DONE** | 30m | t008 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t009 |
 
 Total: **10 tasks, about 5h10m**.
 
@@ -23,11 +23,11 @@ Total: **10 tasks, about 5h10m**.
 
 1. `bex --version` names v2.41.1. `lego/cli/go.mod`, `lego/cli/UPSTREAM_RENDER_CLI.md` and `scripts/bex-cli-validate.sh` pin commit `3b196c743abfc16e1894d0cf776a20dcbe08a725`, and `lego/cli/README.md` names v2.41.1. `cd lego/cli && go test ./...` and `bash scripts/bex-cli-validate.sh` pass.
 2. `bash scripts/render-schema-drift.sh` exits 0.
-3. `bex sandboxes create --idle-timeout 60` succeeds against bex, and the sandbox reads `idleTimeoutSeconds: 60` on REST, GraphQL and MCP. `idleTimeoutSeconds: 59` is refused with `400 SANDBOX_IDLE_TIMEOUT_INVALID` on REST, GraphQL `createSandbox` and MCP `spawn_sandbox` (the pinned CLI refuses 59 itself before it sends anything). On production, that sandbox goes `suspending` about a minute after its last exec, and the next exec resumes it.
+3. `bex sandboxes create --idle-timeout 60` succeeds against bex, and the sandbox reads `idleTimeoutSeconds: 60` on REST, GraphQL and MCP. `idleTimeoutSeconds: 59` is refused: `400` with the range in its message and `minimumNonZero: 60` on REST, and Render's `invalid_idle_timeout_seconds` on GraphQL `createSandbox` and MCP `spawn_sandbox` (the pinned CLI refuses 59 itself before it sends anything). The code was `SANDBOX_IDLE_TIMEOUT_INVALID` until w8/424 (`f3dc598d1e`); REST carries no code while Render's public OpenAPI pin lacks it (w8/411). On production, that sandbox goes `suspending` about a minute after its last exec, and the next exec resumes it.
 4. `bex shared-filesystems create --name <name>` and `bex sfs create --name <name>` print a refusal naming the feature with `SHARED_FILESYSTEMS_UNSUPPORTED` and exit non-zero, never a bare 404. A contract test drives the pinned command, and another replays the request against bex-api's composed server.
 5. `docs/cli-compatibility-checklist.md` has a row for every command and flag v2.41.0 and v2.41.1 added or changed. ADR018's `idleTimeoutSeconds` row says 60–86400 and names the sources read, ADR018 § Render operation omissions names the shared-filesystem create, and `docs/ADR018/surface-pins-and-corrections.md` records the bump.
 
-## Outcome so far (2026-12-05)
+## Outcome (2026-12-05)
 
 **Triage:** work. On `71f771d8c1` the premise held: `render-oss/cli`'s newest release was still v2.41.1 (`3b196c743abf`), the pin was v2.40.0 (`lego/cli/go.mod:16`), `minIdleTimeout` was 300 (`lego/backend/internal/sandbox/idle.go:42`), and `NotOfferedRoutes` had no `POST /v1/shared-filesystems` (`notoffered.go:54`).
 
@@ -77,9 +77,31 @@ The REST 400 for 59 is the DoD's `SANDBOX_IDLE_TIMEOUT_INVALID` in its message a
 
 **No dev environment.** `bash scripts/dev-env.sh 8 status` finds nothing up, and it cannot come up on this host: `kind`, `kubectl` and `helm` are not installed and `fs.inotify.max_user_instances` is 128 (the AGENTS.md floor is 512, the same gate as w8/m160 and w8/m161). The two-sided contract stands in for t003's dev walk, and t009 walks production.
 
+**t009: production walk** (2026-12-05 12:00–12:09 UTC, pin `5d12d65a8c7e`, unchanged through the walk; QA user in `bex-canary`, `bex` built from `main` at `dc6b0f8b44`, `bex vdev`, "compatible with Render CLI v2.41.1"). One sandbox, `sbx-dc9vptddeenc73d9r2b0` (`m783-idle60`, default plan `1c-2g`, the workspace's default group, `--timeout 3600` as a safety net), terminated at the end.
+
+| Check | Result |
+| --- | --- |
+| `bex sandboxes create --idle-timeout 60 --wait` | `running` in 7 s, `idleTimeoutSeconds: 60`; REST `GET /v1/sandboxes/{id}`, GraphQL `sandbox(id:)` and MCP `list_sandboxes` all read 60 |
+| Idle suspend after the first exec | exec ended 12:01:16; the sweeper's `Suspended` event 12:02:23 and REST `suspending` at +67 s, `suspended` at +77 s |
+| Resume | the next `bex sandboxes exec` ran and exited 0 in 5.0 s (`Resuming` event, then the command) |
+| Idle suspend after a resumed exec (two more cycles) | the sweeper suspended 64 s and 68 s after the exec, inside the window, but both suspends were lost and the sandbox stayed `running`; the next sweep's suspend took, so `suspending` came at +96 s and +116 s. That is the open w3/194 (a suspend of a resumed sandbox is accepted and lost), not the floor: the timeline (GraphQL `sandboxEvents`) shows each lost `Suspended` event and the retry 30 s and 47 s later |
+| `idleTimeoutSeconds: 59` | the pinned CLI refuses it itself (`invalid idle timeout 59: use 0 to disable, or 60 to 86400 seconds`, exit 1); REST `400 bad_request` with the range and `params.minimumNonZero: 60`, no code; GraphQL `createSandbox` `invalid_idle_timeout_seconds` with `minimumNonZero: 60`; MCP `spawn_sandbox` `invalid_idle_timeout_seconds: …`. REST, GraphQL and MCP lists then held only the 60 s sandbox |
+| `bex sfs create --name m783-probe`, `bex shared-filesystems create --name m783-probe` | both `Error: received response code 404 (SHARED_FILESYSTEMS_UNSUPPORTED): shared filesystems are not available on bex yet`, exit 1, in json and text output; REST `POST /v1/shared-filesystems` the same 404 and code |
+| Cleanup | `bex sandboxes stop` exit 0; REST and GraphQL read `terminated` at 12:08:40. `bex logout` revoked the CLI's device grant, the Kratos session was logged out, and the jars and config were deleted |
+
+**t010: closeout.** On 2026-12-05: `bash scripts/render-schema-drift.sh` exits 0, `cd lego/cli && go test ./...` and `bash scripts/bex-cli-validate.sh` pass, the pin files name `3b196c743abf…`, and the documents of the definition of done's item 5 carry the bump.
+
+## Unblock (2026-12-05, verified evidence, not a user decision)
+
+- **Affected:** t009, then t010; the definition of done's item 3.
+- **Finding:** the gate `pin must carry ab308ca84c` holds. The newest pin on `origin/main` is `85273133c8` (`chore(deploy): pin platform images to 5d12d65a8c7e`, 2026-12-05 11:00Z), and `git merge-base --is-ancestor ab308ca84c 5d12d65a8c7e` succeeds. The same pin carries w8/424's `f3dc598d1e`.
+- **Expectation amended:** w8/424 ([done/424.md](../424.md)) moved the GraphQL and MCP refusal of an out-of-range idle timeout to Render's `invalid_idle_timeout_seconds` (Render's SDK schema names it for a value outside 60–86400). The definition of done's item 3 and t009's step 3 now expect that code on GraphQL and MCP, and on REST the codeless `400` with the range and `minimumNonZero: 60`, which is what w8/424 shipped. The refusal itself is unchanged.
+- **Status:** pending verification. A deployed pin is not proof that the definition of done holds on production.
+- **Remaining gates:** none. **Next:** t009 as the QA user in `bex-canary` (default plan, terminate the sandbox, log out), then t010.
+
 ## Source + Goal linkage
 
-- **Source:** inbox note [w8/423](../../done/423.md), filed by `/loopx w8` while closing w8/m442 on 2026-12-05, and promoted by `/loopx w8` the same day.
+- **Source:** inbox note [w8/423](../423.md), filed by `/loopx w8` while closing w8/m442 on 2026-12-05, and promoted by `/loopx w8` the same day.
 - **Triage evidence (2026-12-05, `34931b9411`):**
   - **The pin is behind.** `lego/cli/UPSTREAM_RENDER_CLI.md:5` and `scripts/bex-cli-validate.sh:9-11` name v2.40.0 (`ef8c8b9e…`). `render-oss/cli`'s newest release is v2.41.1 (`3b196c743abfc16e1894d0cf776a20dcbe08a725`, published 2026-12-03 23:30 UTC); v2.41.0 came out 2026-12-03 21:57 UTC.
   - **v2.41.0** adds alpha `render shared-filesystems create` (alias `sfs create`), which takes `--name` and no argument (`cmd/sharedfilesystemscreate.go`, `Args: cobra.NoArgs`), and sends `POST /shared-filesystems` (`pkg/client/client_gen.go` `NewCreateSharedFilesystemRequest`). Render's create is idempotent by name, 201 then 200 (`pkg/sharedfilesystem/repo.go`). bex routes only `GET /v1/shared-filesystems` to `SHARED_FILESYSTEMS_UNSUPPORTED` (`lego/backend/internal/sandbox/notoffered.go:54`), so the create meets the router's bare 404.
