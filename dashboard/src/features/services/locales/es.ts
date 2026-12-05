@@ -254,12 +254,14 @@ const esServices: Record<string, TranslationEntry> = {
       "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellConnecting": {
-    message: "Conectando a una instancia en ejecución…",
-    description: "Web shell status while the terminal is connecting",
+    message: "Conectando…",
+    description:
+      "Web shell: beside the spinner at the terminal's cursor while a session starts (Render's words, w1/203)",
   },
-  "services.shellConnected": {
-    message: "Conectado",
-    description: "Web shell status when the terminal stream is live",
+  "services.shellStillConnecting": {
+    message: "Todavía conectando…",
+    description:
+      "Web shell: replaces services.shellConnecting beside the spinner once a session has been starting for 6 seconds (Render's words, w1/203)",
   },
   "services.shellReconnecting": {
     message: "Reconectando…",
@@ -297,22 +299,6 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Button that takes a maximized web shell terminal back into the page, beside its Maximize (Render's word)",
   },
-  "services.shellEndRevoked": {
-    message: "Tu acceso a este servicio terminó.",
-    description:
-      "Web shell end reason: the caller lost access to the service mid-session (deliberately unspecific)",
-  },
-  "services.shellEndSuspended": {
-    message:
-      "El servicio se suspendió, lo que terminó esta sesión. Reanúdalo para abrir una nueva.",
-    description: "Web shell end reason: the service was suspended",
-  },
-  "services.shellEndIneligible": {
-    message:
-      "Este servicio ya no tiene acceso a shell (cambió su plan o tipo), lo que terminó esta sesión.",
-    description:
-      "Web shell end reason: the service moved to the Free plan or a type without instances",
-  },
   "services.shellConnect": {
     message: "Iniciar shell",
     description: "Button that opens a web shell session",
@@ -320,13 +306,29 @@ const esServices: Record<string, TranslationEntry> = {
   "services.shellErrorGeneric": {
     message: "No se pudo iniciar el shell.",
     description:
-      "Web shell line when the ticket mint failed with no reason of its own, or the last reconnect try's shell never started (Render's words)",
+      "Web shell status bar line when the last reconnect try's shell never started (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message:
-      "El shell en el navegador no está activado en esta plataforma. Usa el comando SSH de abajo.",
+      "El shell en el navegador no está activado en esta plataforma. Usa el comando SSH de arriba.",
     description:
-      "Web shell error when the browser transport is unconfigured (503)",
+      "Web shell: the reason shown as services.shellRefusedError's {message} when the browser transport is unconfigured (503); the SSH command is in the header above the terminal",
+  },
+  "services.shellRefusedForbidden": {
+    message: "No tienes permiso para abrir un shell en este servicio.",
+    description:
+      "Web shell: in the terminal's place when bex-api refused the caller a shell ticket (Render's words, w1/203)",
+  },
+  "services.shellRefusedGeneric": {
+    message:
+      "No pudimos iniciar tu shell. Prueba a recargar la página o a desplegar de nuevo tu servicio manualmente.",
+    description:
+      "Web shell: in the terminal's place when bex-api refused a shell ticket for any other reason (Render's words, w1/203)",
+  },
+  "services.shellRefusedError": {
+    message: "Error: {message}",
+    description:
+      "Web shell: under services.shellRefusedGeneric; {message} is the server's reason for refusing the shell ticket (Render's words, w1/203)",
   },
   "services.shellInstanceLabel": {
     message: "Instancia",

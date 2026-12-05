@@ -253,12 +253,14 @@ const ruServices: Record<string, TranslationEntry> = {
       "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellConnecting": {
-    message: "Подключение к работающему инстансу…",
-    description: "Web shell status while the terminal is connecting",
+    message: "Подключение…",
+    description:
+      "Web shell: beside the spinner at the terminal's cursor while a session starts (Render's words, w1/203)",
   },
-  "services.shellConnected": {
-    message: "Подключено",
-    description: "Web shell status when the terminal stream is live",
+  "services.shellStillConnecting": {
+    message: "Подключение всё ещё идёт…",
+    description:
+      "Web shell: replaces services.shellConnecting beside the spinner once a session has been starting for 6 seconds (Render's words, w1/203)",
   },
   "services.shellReconnecting": {
     message: "Повторное подключение…",
@@ -295,22 +297,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Button that takes a maximized web shell terminal back into the page, beside its Maximize (Render's word)",
   },
-  "services.shellEndRevoked": {
-    message: "Ваш доступ к этому сервису закончился.",
-    description:
-      "Web shell end reason: the caller lost access to the service mid-session (deliberately unspecific)",
-  },
-  "services.shellEndSuspended": {
-    message:
-      "Сервис был приостановлен, из-за чего эта сессия завершилась. Возобновите его, чтобы открыть новую.",
-    description: "Web shell end reason: the service was suspended",
-  },
-  "services.shellEndIneligible": {
-    message:
-      "У этого сервиса больше нет доступа к shell (изменился его тариф или тип), из-за чего эта сессия завершилась.",
-    description:
-      "Web shell end reason: the service moved to the Free plan or a type without instances",
-  },
   "services.shellConnect": {
     message: "Запустить оболочку",
     description: "Button that opens a web shell session",
@@ -318,13 +304,29 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.shellErrorGeneric": {
     message: "Не удалось запустить оболочку.",
     description:
-      "Web shell line when the ticket mint failed with no reason of its own, or the last reconnect try's shell never started (Render's words)",
+      "Web shell status bar line when the last reconnect try's shell never started (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message:
-      "Оболочка в браузере не включена на этой платформе. Используйте команду SSH ниже.",
+      "Оболочка в браузере не включена на этой платформе. Используйте команду SSH выше.",
     description:
-      "Web shell error when the browser transport is unconfigured (503)",
+      "Web shell: the reason shown as services.shellRefusedError's {message} when the browser transport is unconfigured (503); the SSH command is in the header above the terminal",
+  },
+  "services.shellRefusedForbidden": {
+    message: "У вас нет прав на открытие оболочки для этого сервиса.",
+    description:
+      "Web shell: in the terminal's place when bex-api refused the caller a shell ticket (Render's words, w1/203)",
+  },
+  "services.shellRefusedGeneric": {
+    message:
+      "Не удалось запустить оболочку. Обновите страницу или снова разверните сервис вручную.",
+    description:
+      "Web shell: in the terminal's place when bex-api refused a shell ticket for any other reason (Render's words, w1/203)",
+  },
+  "services.shellRefusedError": {
+    message: "Ошибка: {message}",
+    description:
+      "Web shell: under services.shellRefusedGeneric; {message} is the server's reason for refusing the shell ticket (Render's words, w1/203)",
   },
   "services.shellInstanceLabel": {
     message: "Инстанс",

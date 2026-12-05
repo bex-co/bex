@@ -111,7 +111,11 @@ import {
 import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
 import { formatDateLong } from "@/common/lib/format";
 import { MaximizeButton } from "@/common/components/maximize-button";
-import { ShellFrame, ShellOverlay } from "@/common/components/shell-frame";
+import {
+  ShellFrame,
+  ShellOverlay,
+  ShellStarting,
+} from "@/common/components/shell-frame";
 import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row";
 import {
   ReservedBadge,
@@ -4120,10 +4124,11 @@ export function ServiceShellSkeleton({
  * bar for its line (w1/198), as the page does until the shell decision and
  * the caller's SSH keys answer. The terminal's box is measured by the page's
  * rule, beside a disabled Maximize, or over the whole window under a disabled
- * Minimize (w1/m763). Before the service's first release goes live, the
- * shell decision can only refuse, so the card is the page's refused one, in
- * the page whatever the URL's `mode`: the line's sentence, the empty picker
- * row and the refusal's box (w1/201).
+ * Minimize (w1/m763), and shows Render's starting spinner, whose clock the
+ * page's carries on (w1/203). Before the service's first release goes live,
+ * the shell decision can only refuse, so the card is the page's refused one,
+ * in the page whatever the URL's `mode`: the line's sentence, the empty
+ * picker row and the refusal's box (w1/201).
  */
 export function ServiceShellCardsSkeleton({
   access = null,
@@ -4139,7 +4144,7 @@ export function ServiceShellCardsSkeleton({
     // page, so the frame leaves it out.
     return (
       <Region name="sample-terminal">
-        <ShellFrame bar={false} size="sample">
+        <ShellFrame size="sample">
           <Skeleton className="absolute inset-2 bg-zinc-800" />
         </ShellFrame>
       </Region>
@@ -4216,17 +4221,15 @@ export function ServiceShellCardsSkeleton({
                 />
               )}
             </div>
-            {/* The terminal over its status bar, in the box the page draws
-                (w1/m692). */}
+            {/* The terminal's box as it starts, with Render's spinner and
+                "Connecting…" at its first cell and no status bar, as the
+                page draws it until the shell writes (w1/203). */}
             <ShellOverlay
               maximized={maximized}
               minimize={<MaximizeButton surface="shell" maximized disabled />}
             >
-              <ShellFrame
-                size={maximized ? "maximized" : "page"}
-                bar={<Skeleton className="h-4 w-48 bg-zinc-800" />}
-              >
-                <Skeleton className="absolute inset-2 bg-zinc-800" />
+              <ShellFrame size={maximized ? "maximized" : "page"}>
+                <ShellStarting />
               </ShellFrame>
             </ShellOverlay>
           </div>

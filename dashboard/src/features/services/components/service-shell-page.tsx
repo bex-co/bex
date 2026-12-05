@@ -73,7 +73,7 @@ export function ServiceShellPage({
   /** Replaces the URL with `mode` set or removed. */
   onMaximizedChange?: (maximized: boolean) => void;
 }) {
-  const { service, loading } = useServer(serviceId, { poll: false });
+  const { service, loading, refetch } = useServer(serviceId, { poll: false });
   const { t } = useTranslations();
   const eligible = Boolean(service?.sshAddress);
   // A Free service opens Render's upgrade dialog over a sample terminal
@@ -163,6 +163,13 @@ export function ServiceShellPage({
               shell={shell}
               maximized={maximized}
               onMaximizedChange={onMaximizedChange}
+              onAccessEnded={() => {
+                // Render's page draws what the service's state says, so a
+                // suspension, a plan change or a refusal replaces the
+                // terminal, as on a fresh load.
+                void shell.refresh();
+                refetch().catch(() => {});
+              }}
               unreleased={unreleased}
             />
           </CardContent>

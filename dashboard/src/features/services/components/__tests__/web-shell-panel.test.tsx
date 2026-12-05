@@ -12,20 +12,31 @@ import i18n, { ensureLanguage } from "@/i18n/init";
 import { WebShellPanel } from "@/features/services/components/web-shell-panel";
 import { ServiceShellSkeleton } from "@/common/components/route-skeletons";
 import type { ShellGate } from "@/features/services/hooks/use-shell-gate";
-import { useShellInstance } from "@/features/services/hooks/use-shell-instance";
+import {
+  type ShellInstance,
+  useShellInstance,
+} from "@/features/services/hooks/use-shell-instance";
 
-const allowed: ShellGate = { gate: { kind: "ready" }, reason: undefined };
+const refresh = async () => {};
+const allowed: ShellGate = {
+  gate: { kind: "ready" },
+  reason: undefined,
+  refresh,
+};
 const checking: ShellGate = {
   gate: { kind: "checking" },
   reason: "Checking whether you can perform this action…",
+  refresh,
 };
 const adminOnly: ShellGate = {
   gate: { kind: "denied", reasonKey: "capabilities.actionAdminOnly" },
   reason: "This action is limited to admins.",
+  refresh,
 };
 const unconfirmed: ShellGate = {
   gate: { kind: "unavailable", reasonKey: "capabilities.actionUnavailable" },
   reason: "The server could not confirm this action right now. Try again.",
+  refresh,
 };
 const noReleaseYet: ShellGate = {
   gate: {
@@ -35,6 +46,7 @@ const noReleaseYet: ShellGate = {
   },
   reason:
     "The service has no running instance yet. Wait for the current deploy to go live.",
+  refresh,
 };
 
 // The list useServiceInstances reads, and what a refetch answers.
@@ -59,12 +71,14 @@ vi.mock("@/features/services/components/web-shell-terminal", async () => {
     WebShellTerminal: ({
       instanceId,
       onInstanceGone,
-      onRefusedChange,
+      onAccessEnded,
+      onRefused,
       maximized,
     }: {
       instanceId?: string;
       onInstanceGone: (instanceId: string) => void;
-      onRefusedChange: (refused: boolean) => void;
+      onAccessEnded?: () => void;
+      onRefused: () => void;
       maximized: boolean;
     }) => {
       useEffect(() => {
@@ -78,12 +92,8 @@ vi.mock("@/features/services/components/web-shell-terminal", async () => {
           <button onClick={() => instanceId && onInstanceGone(instanceId)}>
             gateway: instance_gone
           </button>
-          <button onClick={() => onRefusedChange(true)}>
-            bex-api: mint refused
-          </button>
-          <button onClick={() => onRefusedChange(false)}>
-            Start a new shell
-          </button>
+          <button onClick={() => onRefused()}>bex-api: mint refused</button>
+          <button onClick={() => onAccessEnded?.()}>gateway: revoked</button>
           {/* What xterm.js does with a key it handles (w1/m763). */}
           <textarea
             aria-label="Terminal input"
@@ -305,11 +315,15 @@ describe("the Shell's instance", () => {
     const { rerender } = render(<Panel param="pod02" />);
     expect(screen.queryByTestId("terminal-target")).toBeNull();
     // The terminal's own box, the size the terminal and its loading frame
-    // take (w1/m692): measured by Render's rule in the page (w1/m763).
-    expect(screen.getByTestId("web-shell-awaiting-instances")).toHaveAttribute(
-      "data-shell-box",
-      "page",
+    // take (w1/m692): measured by Render's rule in the page (w1/m763). It
+    // shows Render's starting spinner and "Connecting…", with no status bar,
+    // as the frame and the terminal do while a shell starts (w1/203).
+    const waiting = screen.getByTestId("web-shell-awaiting-instances");
+    expect(waiting).toHaveAttribute("data-shell-box", "page");
+    expect(waiting.querySelector("[data-shell-starting]")).toHaveTextContent(
+      "Connecting…",
     );
+    expect(waiting.querySelector(':scope > [role="status"]')).toBeNull();
     expect(onParamChange).not.toHaveBeenCalled();
 
     list.answered = true;
@@ -765,7 +779,7 @@ describe("WebShellPanel's Maximize", () => {
     expect(overlay()).toBeNull();
   });
 
-  it("is not drawn after a refused ticket mint, until a new shell is tried", async () => {
+  it("is not drawn after a refused ticket mint", async () => {
     render(<Panel maximized />);
     await userEvent.click(
       screen.getByRole("button", { name: "bex-api: mint refused" }),
@@ -775,12 +789,32 @@ describe("WebShellPanel's Maximize", () => {
     // The refusal reads in the page, in the same terminal.
     expect(overlay()).toBeNull();
     expect(terminals.mounted).toBe(1);
+  });
 
-    await userEvent.click(
-      screen.getByRole("button", { name: "Start a new shell" }),
+  // w1/203: the gateway ended the session because access to it ended, so
+  // the page reads what decides it again.
+  it("tells the page when a session's access ended", async () => {
+    const onAccessEnded = vi.fn();
+    const instance: ShellInstance = {
+      instances: ["srv-x-pod01"],
+      selected: "srv-x-pod01",
+      named: null,
+      select: () => {},
+      drop: () => {},
+      refresh: () => {},
+    };
+    render(
+      <WebShellPanel
+        serviceId="srv-x"
+        instance={instance}
+        shell={allowed}
+        onAccessEnded={onAccessEnded}
+      />,
     );
-    expect(minimize()).toBeEnabled();
-    expect(overlay()).not.toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "gateway: revoked" }),
+    );
+    expect(onAccessEnded).toHaveBeenCalledOnce();
   });
 
   it("gives another instance's terminal its own try after a refused mint", async () => {

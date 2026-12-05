@@ -16,8 +16,11 @@ const h = vi.hoisted(() => {
     onData: (cb: (d: string) => void) => {
       dataCb = cb;
     },
-    write: (d: Uint8Array | string) => {
+    onResize: () => ({ dispose: () => {} }),
+    // xterm.js calls back once it has parsed a write.
+    write: (d: Uint8Array | string, done?: () => void) => {
       writes.push(d);
+      done?.();
     },
     focus: vi.fn(),
     dispose: vi.fn(),
@@ -118,6 +121,21 @@ const stdin = (ws: FakeWebSocket) =>
     .filter((m) => typeof m !== "string")
     .map((m) => new TextDecoder().decode(m as ArrayBufferView));
 
+/** What the shell's output put in the terminal, write by write. */
+const printed = () =>
+  h.writes
+    .filter((w): w is Uint8Array => typeof w !== "string")
+    .map((w) => new TextDecoder().decode(w));
+
+const HIDE_CURSOR = "\x1b[?25l";
+const SHOW_CURSOR = "\x1b[?25h";
+
+/** Render's starting indicator in the box (w1/203). */
+const starting = () => document.querySelector("[data-shell-starting]");
+/** The box's status bar, which shows only while a try is under way or after
+ *  an end (w1/203). */
+const bar = () => document.querySelector('[data-shell-box] > [role="status"]');
+
 /** Runs pending promises and any timer due within `ms`, inside act. */
 async function advance(ms = 0) {
   await act(async () => {
@@ -125,12 +143,14 @@ async function advance(ms = 0) {
   });
 }
 
-/** Opens the current socket and has the shell write its prompt. */
+/** Opens the current socket and has the shell write its prompt, and lets
+ *  the frame after it pass, when the starting indicator goes. */
 async function live() {
   await act(async () => {
     lastSocket().open();
     lastSocket().output("$ ");
   });
+  await advance(16);
 }
 
 let visibility: DocumentVisibilityState = "visible";
@@ -166,9 +186,9 @@ describe("WebShellTerminal", () => {
     // must ride the Sec-WebSocket-Protocol offer instead.
     expect(ws.url).toBe("wss://ssh.bex.co/shell");
     expect(ws.protocols).toEqual(["bex.shell", "bex.ticket.tkt-1"]);
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Connecting to a running instance…",
-    );
+    // Render's spinner and "Connecting…" at the cursor, and no bar (w1/203).
+    expect(starting()).toHaveTextContent("Connecting…");
+    expect(bar()).toBeNull();
     await act(async () => ws.open());
     // On open it sends an initial resize control frame.
     expect(
@@ -176,89 +196,222 @@ describe("WebShellTerminal", () => {
         (m) => typeof m === "string" && m.includes('"type":"resize"'),
       ),
     ).toBe(true);
-    // Connected once the shell writes: the gateway can still refuse after
+    // Starting until the shell writes: the gateway can still refuse after
     // the socket opens.
-    expect(screen.getByRole("status")).not.toHaveTextContent("Connected");
-    await act(async () => ws.output("$ "));
-    expect(screen.getByRole("status")).toHaveTextContent("Connected");
+    expect(starting()).not.toBeNull();
+    await live();
+    expect(starting()).toBeNull();
+    expect(bar()).toBeNull();
   });
 
-  it("draws the terminal over its status bar in the box its frames use", async () => {
+  it("draws the terminal in the box its frames use", async () => {
     render(<WebShellTerminal serviceId="srv-x" />);
     await advance();
     // ShellFrame: the box the loading frame and the panel's waits draw, at
     // Render's height in the page (w1/m763).
-    expect(screen.getByRole("status").parentElement).toHaveAttribute(
+    expect(starting()!.closest("[data-shell-box]")).toHaveAttribute(
       "data-shell-box",
       "page",
     );
   });
 
-  // w1/200: the route's frame and the terminal reserve the same space for the
-  // box and its bar at every step, so a status that comes, goes or wraps
-  // moves neither the page nor the terminal's bottom.
-  it("keeps its frame's box and bar at every step, with a long line clamped", async () => {
+  // w1/203, keeping w1/200's fixed box: the route's frame and the terminal
+  // draw the same box at every step, Render's starting indicator where the
+  // frame draws it, and Render's bar only while a try is under way or after
+  // an end, so the page never moves and only the terminal refits.
+  it("keeps its frame's box at every step, with Render's bar only while it reconnects or after an end", async () => {
     const space = (box: Element) => ({
       box: box.className,
       height: (box as HTMLElement).style.height,
       terminal: box.firstElementChild!.className,
-      bar: box.querySelector(':scope > [role="status"]')!.className,
     });
     const frame = render(
       <ServiceShellCardsSkeleton access={{ eligible: true }} />,
     );
-    const reserved = space(
-      frame.container.querySelector('[data-shell-box="page"]')!,
-    );
+    const frameBox = frame.container.querySelector('[data-shell-box="page"]')!;
+    const reserved = space(frameBox);
+    const frameStarting = frameBox.querySelector(
+      "[data-shell-starting]",
+    )!.outerHTML;
+    expect(frameStarting).toContain("Connecting…");
+    expect(frameBox.querySelector(':scope > [role="status"]')).toBeNull();
     frame.unmount();
-    // A height of its own, not a least one its line can outgrow.
-    expect(reserved.bar.split(" ")).toEqual(
+
+    render(<WebShellTerminal serviceId="srv-x" />);
+    const box = () => document.querySelector('[data-shell-box="page"]')!;
+    await advance();
+    expect(space(box())).toEqual(reserved);
+    // The frame's indicator, where the frame drew it.
+    expect(starting()!.outerHTML).toBe(frameStarting);
+    expect(bar()).toBeNull();
+
+    await live();
+    expect(space(box())).toEqual(reserved);
+    expect(starting()).toBeNull();
+    expect(bar()).toBeNull();
+
+    await act(async () => lastSocket().drop(1006));
+    expect(bar()).toHaveTextContent("Reconnecting…");
+    // A height of its own (w1/200), not a least one its line can outgrow.
+    expect(bar()!.className.split(" ")).toEqual(
       expect.arrayContaining([
         "h-[49px]",
         "max-lg:h-[61px]",
         "pointer-coarse:h-[61px]",
       ]),
     );
-    expect(reserved.bar).not.toMatch(/min-h-/);
+    expect(bar()!.className).not.toMatch(/min-h-/);
+    // The spinner stays at the cursor, with no words beside it.
+    expect(starting()).not.toBeNull();
+    expect(starting()).not.toHaveTextContent("Connecting…");
+    expect(space(box())).toEqual(reserved);
 
-    render(<WebShellTerminal serviceId="srv-x" />);
-    const status = () => screen.getByRole("status");
-    const step = (line: string) => {
-      expect(status()).toHaveTextContent(line);
-      expect(space(status().parentElement!)).toEqual(reserved);
-      // At most the bar's two lines, whatever the language or the width.
-      expect(within(status()).getByText(line)).toHaveClass("line-clamp-2");
-    };
-    await advance();
-    step("Connecting to a running instance…");
-    await live();
-    step("Connected");
-    await act(async () => lastSocket().drop(1006));
-    step("Reconnecting…");
     await advance(1000);
     await live();
-    const ineligible =
-      "This service no longer has shell access (its plan or type changed), which ended this session.";
-    await act(async () =>
-      lastSocket().frame({ type: "error", reason: "ineligible" }),
-    );
-    step(ineligible);
-    // A clamped line's tooltip holds all of it.
-    expect(within(status()).getByText(ineligible)).toHaveAttribute(
-      "title",
-      ineligible,
-    );
+    expect(bar()).toBeNull();
+    expect(starting()).toBeNull();
 
-    createShellSession.mockRejectedValueOnce(
-      new ShellUnavailableError("web shell transport not configured"),
-    );
-    await act(async () => {
-      screen.getByRole("button", { name: "Start a new shell" }).click();
+    const ended = "The shell exited with code 3.";
+    await act(async () => lastSocket().frame({ type: "exit", code: 3 }));
+    expect(space(box())).toEqual(reserved);
+    // Render's one line, cut with an ellipsis, and its labelled button.
+    const line = within(bar() as HTMLElement).getByText(ended);
+    expect(line).toHaveClass("truncate");
+    expect(line).not.toHaveAttribute("title");
+    const button = within(bar() as HTMLElement).getByRole("button", {
+      name: "Start a new shell",
     });
+    expect(button).toHaveTextContent("Start a new shell");
+    expect(button.querySelector(".sr-only, [class*='sr-only']")).toBeNull();
+    expect(button).not.toHaveAttribute("title");
+  });
+
+  it("hides the cursor while it starts, and holds output that draws nothing until the shell writes something visible", async () => {
+    render(<WebShellTerminal serviceId="srv-x" />);
     await advance();
-    step(
-      "The in-browser shell isn't enabled on this platform. Use the SSH command below instead.",
-    );
+    // Render's terminal hides its cursor before it first draws.
+    expect(h.writes).toEqual([HIDE_CURSOR]);
+    const ws = lastSocket();
+    await act(async () => {
+      ws.open();
+      // Bracketed paste on, and a carriage return: nothing to see yet.
+      ws.output("\x1b[?2004h\r");
+    });
+    await advance(16);
+    expect(printed()).toEqual([]);
+    expect(starting()).toHaveTextContent("Connecting…");
+
+    await act(async () => ws.output("$ "));
+    // The cursor comes back with the first visible output, before it.
+    expect(h.writes.filter((w) => typeof w === "string")).toEqual([
+      HIDE_CURSOR,
+      SHOW_CURSOR,
+    ]);
+    expect(h.writes.indexOf(SHOW_CURSOR)).toBe(1);
+    expect(printed()).toEqual(["\x1b[?2004h\r", "$ "]);
+    await advance(16);
+    expect(starting()).toBeNull();
+    await act(async () => ws.output("ls\r\n"));
+    expect(printed()).toEqual(["\x1b[?2004h\r", "$ ", "ls\r\n"]);
+  });
+
+  it("shows the spinner again, unlabelled, while a try waits, and hides the cursor until the next shell writes", async () => {
+    render(<WebShellTerminal serviceId="srv-x" />);
+    await advance();
+    await live();
+    h.writes.length = 0;
+    await act(async () => lastSocket().drop());
+    // Render's reset after a session that wrote (w1/202), then the cursor
+    // goes.
+    expect(h.writes).toEqual([
+      "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[!p" + HIDE_CURSOR,
+    ]);
+    expect(bar()).toHaveTextContent("Reconnecting…");
+    expect(starting()).not.toBeNull();
+    // Only the bar speaks while it reconnects.
+    expect(screen.getAllByRole("status")).toEqual([bar()]);
+    await advance(1000);
+    await live();
+    expect(h.writes.at(-2)).toBe(SHOW_CURSOR);
+    expect(bar()).toBeNull();
+    expect(starting()).toBeNull();
+  });
+
+  // Render's: measured from xterm.js's screen, its cell size and the cursor.
+  it("puts the spinner in the cursor's cell once the terminal says where it is", async () => {
+    const term = h.term as typeof h.term & { element?: unknown };
+    const active = h.term.buffer.active as Record<string, unknown>;
+    term.element = {
+      // 90 × 30 cells of 10 × 15 px, 8 px in from the container.
+      querySelector: () => ({
+        getBoundingClientRect: () => ({
+          left: 8,
+          top: 8,
+          width: 900,
+          height: 450,
+        }),
+      }),
+    };
+    Object.assign(active, { cursorX: 4, cursorY: 2, baseY: 5, viewportY: 5 });
+    try {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance(16);
+      const cell = starting()!.querySelector<HTMLElement>(
+        '[aria-hidden="true"] > span',
+      )!;
+      expect(cell.style.left).toBe("calc(48px)");
+      expect(cell.style.top).toBe("38px");
+      expect(cell.style.width).toBe("10px");
+      expect(cell.style.height).toBe("15px");
+      // "Connecting…" two cells to its right.
+      expect(
+        starting()!.querySelector<HTMLElement>(
+          ".animate-shell-connecting-first",
+        )!.style.left,
+      ).toBe("calc(68px)");
+    } finally {
+      delete term.element;
+      for (const key of ["cursorX", "cursorY", "baseY", "viewportY"])
+        delete active[key];
+    }
+  });
+
+  it("says Connecting… and Still connecting… in Render's words, in each of the eight languages", async () => {
+    const words: Record<string, [string, string]> = {
+      en: ["Connecting…", "Still connecting…"],
+      de: [
+        "Verbindung wird hergestellt…",
+        "Verbindung wird weiterhin hergestellt…",
+      ],
+      es: ["Conectando…", "Todavía conectando…"],
+      ja: ["接続しています…", "まだ接続しています…"],
+      ko: ["연결하는 중…", "아직 연결하는 중…"],
+      pt: ["Conectando…", "Ainda conectando…"],
+      ru: ["Подключение…", "Подключение всё ещё идёт…"],
+      zh: ["正在连接…", "仍在连接…"],
+    };
+    try {
+      for (const [lang, [first, later]] of Object.entries(words)) {
+        await switchLanguage(lang);
+        const view = render(<WebShellTerminal serviceId="srv-x" />);
+        await advance();
+        const shown = starting()!;
+        // "Connecting…" for 6 s, then "Still connecting…", as Render's
+        // animations step between them; assistive technology hears the first.
+        expect(
+          shown.querySelector(".animate-shell-connecting-first"),
+        ).toHaveTextContent(first);
+        expect(
+          shown.querySelector(".animate-shell-connecting-later"),
+        ).toHaveTextContent(later);
+        expect(
+          within(shown as HTMLElement).getByRole("status"),
+        ).toHaveTextContent(first);
+        view.unmount();
+      }
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   // w1/m763: Render's Maximize moves the box; the session goes on.
@@ -266,7 +419,7 @@ describe("WebShellTerminal", () => {
     const { rerender } = render(<WebShellTerminal serviceId="srv-x" />);
     await advance();
     await live();
-    const box = screen.getByRole("status").parentElement!;
+    const box = document.querySelector("[data-shell-box]")!;
     const resizes = () =>
       lastSocket().sent.filter(
         (m) => typeof m === "string" && m.includes('"type":"resize"'),
@@ -284,7 +437,7 @@ describe("WebShellTerminal", () => {
 
     rerender(<WebShellTerminal serviceId="srv-x" />);
     await advance(20);
-    expect(screen.getByRole("status").parentElement).toBe(box);
+    expect(document.querySelector("[data-shell-box]")).toBe(box);
     expect(box).toHaveAttribute("data-shell-box", "page");
     expect(h.term.focus).toHaveBeenCalledTimes(2);
     expect(resizes()).toBe(before + 2);
@@ -294,23 +447,22 @@ describe("WebShellTerminal", () => {
     expect(h.term.dispose).not.toHaveBeenCalled();
   });
 
-  it("reports a refused ticket mint, and a new shell tried after it", async () => {
-    const onRefusedChange = vi.fn();
+  // w1/203: Render's error page has no button; it says to refresh.
+  it("reports a refused ticket mint once, and offers nothing that tries again", async () => {
+    const onRefused = vi.fn();
     createShellSession.mockRejectedValueOnce(
       codedGraphQLError("FORBIDDEN", {}, "forbidden"),
     );
-    render(
-      <WebShellTerminal serviceId="srv-x" onRefusedChange={onRefusedChange} />,
-    );
+    render(<WebShellTerminal serviceId="srv-x" onRefused={onRefused} />);
     await advance();
-    expect(onRefusedChange).toHaveBeenCalledExactlyOnceWith(true);
-    await act(async () => {
-      screen.getByRole("button", { name: "Start a new shell" }).click();
-    });
-    expect(onRefusedChange).toHaveBeenLastCalledWith(false);
-    await advance();
-    await live();
-    expect(onRefusedChange).toHaveBeenCalledTimes(2);
+    expect(onRefused).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(starting()).toBeNull();
+    expect(bar()).toBeNull();
+    act(() => h.typeInto("x"));
+    await advance(60_000);
+    expect(createShellSession).toHaveBeenCalledTimes(1);
+    expect(sockets()).toHaveLength(0);
   });
 
   it("passes a pinned instance id to the ticket mint", async () => {
@@ -323,9 +475,7 @@ describe("WebShellTerminal", () => {
     render(<WebShellTerminal serviceId="srv-x" />);
     await advance();
     await live();
-    expect(
-      h.writes.map((w) => new TextDecoder().decode(w as Uint8Array)),
-    ).toEqual(["$ "]);
+    expect(printed()).toEqual(["$ "]);
     act(() => h.typeInto("ls\n"));
     expect(stdin(lastSocket())).toEqual(["ls\n"]);
   });
@@ -371,9 +521,10 @@ describe("WebShellTerminal", () => {
       // Sent before the output reaches the terminal, as Render's are, so
       // they reach the shell before the terminal answers anything it asked.
       const sentAtWrite: string[][] = [];
-      const write = vi
-        .spyOn(h.term, "write")
-        .mockImplementation(() => void sentAtWrite.push(stdin(ws)));
+      // The shell's output, not the cursor coming back before it (w1/203).
+      const write = vi.spyOn(h.term, "write").mockImplementation((data) => {
+        if (typeof data !== "string") sentAtWrite.push(stdin(ws));
+      });
       try {
         await act(async () => ws.output("$ "));
       } finally {
@@ -427,10 +578,10 @@ describe("WebShellTerminal", () => {
       act(() => h.typeInto("ls\r"));
       await act(async () => {
         lastSocket().open();
-        lastSocket().frame({ type: "error", reason: "revoked" });
+        lastSocket().frame({ type: "error", reason: "no_shell" });
       });
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "Your access to this service ended.",
+      expect(bar()).toHaveTextContent(
+        "This image has no /bin/sh, so the shell can't start.",
       );
       await act(async () => {
         screen.getByRole("button", { name: "Start a new shell" }).click();
@@ -470,14 +621,12 @@ describe("WebShellTerminal", () => {
       await advance();
       act(() => h.typeInto("ls\r"));
       await mint.refuse(codedGraphQLError("FORBIDDEN", {}, "forbidden"));
-      expect(screen.getByRole("status")).toHaveTextContent("Forbidden");
-      await act(async () => {
-        screen.getByRole("button", { name: "Start a new shell" }).click();
-      });
-      await advance();
-      await live();
-      expect(sockets()).toHaveLength(1);
-      expect(stdin(lastSocket())).toEqual([]);
+      expect(screen.getByTestId("web-shell-mint-refused")).toHaveTextContent(
+        "You don't have permission to open a shell for this service.",
+      );
+      act(() => h.typeInto("pwd\r"));
+      await advance(60_000);
+      expect(sockets()).toHaveLength(0);
     });
   });
 
@@ -489,7 +638,7 @@ describe("WebShellTerminal", () => {
 
       for (const [n, wait] of [1000, 2000, 4000, 8000, 16000].entries()) {
         await act(async () => lastSocket().drop());
-        expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+        expect(bar()).toHaveTextContent("Reconnecting…");
         expect(createShellSession).toHaveBeenCalledTimes(n + 1);
         await advance(wait - 1);
         expect(
@@ -571,6 +720,10 @@ describe("WebShellTerminal", () => {
       ],
       ["an error with no reason", { type: "error", message: "lost" }],
       ["a reason it doesn't know", { type: "error", reason: "something_new" }],
+      // w1/203: Render has no named ends, so these try again too.
+      ["access that ended", { type: "error", reason: "revoked" }],
+      ["a suspension", { type: "error", reason: "suspended" }],
+      ["a plan or type change", { type: "error", reason: "ineligible" }],
       // w1/174: the gateway's exec failures other than no /bin/sh.
       ["a lost stream", { type: "error", reason: "stream_lost" }],
       [
@@ -623,60 +776,40 @@ describe("WebShellTerminal", () => {
       expect(createShellSession).toHaveBeenCalledTimes(1);
     });
 
-    // w4/m352: these keep bex's own sentences, in the reader's language.
-    const finalReasons: [string, string, string][] = [
-      [
-        "revoked",
-        "Your access to this service ended.",
-        "你对此服务的访问权限已结束。",
-      ],
-      [
-        "suspended",
-        "The service was suspended, which ended this session. Resume it to open a new one.",
-        "服务已暂停，此会话随之结束。恢复服务后即可打开新会话。",
-      ],
-      [
-        "ineligible",
-        "This service no longer has shell access (its plan or type changed), which ended this session.",
-        "此服务已不再支持 Shell 访问（其实例类型或服务类型已变更），此会话随之结束。",
-      ],
-    ];
-    it.each(finalReasons)(
-      "ends for good when the gateway says %s, in en and zh",
-      async (reason, en, zh) => {
-        const frame = {
-          type: "error",
-          reason,
-          message: "the gateway's english sentence",
-        };
-        const view = render(<WebShellTerminal serviceId="srv-x" />);
+    // w1/203: Render ends these through its page, which draws what the
+    // service's state says. The session tries again, as Render's rule reads
+    // any other close, the page is told so that it reads the service again,
+    // and the next try's refused ticket shows in the terminal's place.
+    it.each(["revoked", "suspended", "ineligible"])(
+      "tries again when the gateway says %s, and tells the page",
+      async (reason) => {
+        const onAccessEnded = vi.fn();
+        render(
+          <WebShellTerminal serviceId="srv-x" onAccessEnded={onAccessEnded} />,
+        );
         await advance();
         await live();
-        await act(async () => lastSocket().frame(frame));
-        expect(screen.getByRole("status")).toHaveTextContent(en);
+        await act(async () =>
+          lastSocket().frame({
+            type: "error",
+            reason,
+            message: "the gateway's english sentence",
+          }),
+        );
+        expect(onAccessEnded).toHaveBeenCalledOnce();
+        expect(bar()).toHaveTextContent("Reconnecting…");
         expect(screen.queryByText(/english sentence/)).toBeNull();
-        await advance(60_000);
-        expect(createShellSession).toHaveBeenCalledTimes(1);
-        // A key does not start one; only the button does.
-        act(() => h.typeInto("x"));
-        await advance();
-        expect(createShellSession).toHaveBeenCalledTimes(1);
-        view.unmount();
-
-        const i18n = (await import("@/i18n/init")).default;
-        await i18n.changeLanguage("zh");
-        try {
-          render(<WebShellTerminal serviceId="srv-x" />);
-          await advance();
-          await live();
-          await act(async () => lastSocket().frame(frame));
-          expect(screen.getByRole("status")).toHaveTextContent(zh);
-          expect(
-            screen.getByRole("button", { name: "启动新的 Shell" }),
-          ).toBeInTheDocument();
-        } finally {
-          await i18n.changeLanguage("en");
-        }
+        createShellSession.mockRejectedValueOnce(
+          codedGraphQLError("FORBIDDEN", {}, "forbidden"),
+        );
+        await advance(1000);
+        expect(createShellSession).toHaveBeenCalledTimes(2);
+        expect(screen.getByTestId("web-shell-mint-refused")).toHaveTextContent(
+          "You don't have permission to open a shell for this service.",
+        );
+        expect(bar()).toBeNull();
+        await advance(120_000);
+        expect(createShellSession).toHaveBeenCalledTimes(2);
       },
     );
 
@@ -893,7 +1026,9 @@ describe("WebShellTerminal", () => {
       await act(async () => lastSocket().drop());
       await advance(1000);
       expect(createShellSession).toHaveBeenCalledTimes(2);
-      expect(screen.getByRole("status")).toHaveTextContent("Forbidden");
+      expect(screen.getByTestId("web-shell-mint-refused")).toHaveTextContent(
+        "You don't have permission to open a shell for this service.",
+      );
       expect(sockets()).toHaveLength(1);
       await advance(120_000);
       expect(createShellSession).toHaveBeenCalledTimes(2);
@@ -908,9 +1043,9 @@ describe("WebShellTerminal", () => {
       await act(async () => {
         screen.getByRole("button", { name: "Start a new shell" }).click();
       });
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "Connecting to a running instance…",
-      );
+      // Render's spinner and "Connecting…" at the cursor, and no bar.
+      expect(starting()).toHaveTextContent("Connecting…");
+      expect(bar()).toBeNull();
       await advance();
       expect(createShellSession).toHaveBeenCalledTimes(2);
       expect(lastSocket().protocols).toEqual(["bex.shell", "bex.ticket.tkt-2"]);
@@ -932,7 +1067,8 @@ describe("WebShellTerminal", () => {
         // As Render's does: a mouse report or bracketed paste the program
         // turned on would otherwise wrap a key typed while it waits.
         expect(h.writes.at(-1)).toBe(
-          "\x1b[?1047l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[!p\r\n",
+          "\x1b[?1047l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[!p\r\n" +
+            HIDE_CURSOR,
         );
         const written = h.writes.length;
         await advance(1000);
@@ -959,9 +1095,7 @@ describe("WebShellTerminal", () => {
           await advance(wait);
         }
         await act(async () => lastSocket().drop());
-        expect(screen.getByRole("status")).toHaveTextContent(
-          "The shell disconnected.",
-        );
+        expect(bar()).toHaveTextContent("The shell disconnected.");
       }
       const before = createShellSession.mock.calls.length;
       act(() => h.typeInto("a"));
@@ -984,8 +1118,10 @@ describe("WebShellTerminal", () => {
     });
   });
 
-  // w4/m352: a refused mint shows the server's own sentence, not generic copy.
-  it("shows a 409 mint refusal's own reason, and does not try again", async () => {
+  // w1/203: a refused mint shows Render's error page in the terminal's
+  // place, with the server's own reason (w4/m352) as its error.
+  const refusedPage = () => screen.getByTestId("web-shell-mint-refused");
+  it("shows a 409 mint refusal in Render's words, with its own reason, and does not try again", async () => {
     createShellSession.mockRejectedValueOnce(
       codedGraphQLError(
         "CONFLICT",
@@ -995,41 +1131,55 @@ describe("WebShellTerminal", () => {
     );
     render(<WebShellTerminal serviceId="srv-x" />);
     await advance();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "The service has no running instance yet; wait for the current deploy to go live",
+    expect(refusedPage()).toHaveTextContent(
+      "We were unable to launch your shell. Try refreshing the page or manually deploying your service again.",
     );
-    expect(screen.queryByText("The shell couldn't start.")).toBeNull();
+    expect(refusedPage()).toHaveTextContent(
+      "Error: The service has no running instance yet; wait for the current deploy to go live",
+    );
+    // In the terminal's place: the terminal is kept, hidden, with no bar.
+    expect(refusedPage().closest("[data-shell-box]")).toHaveAttribute(
+      "data-shell-box",
+      "page",
+    );
+    expect(bar()).toBeNull();
+    expect(starting()).toBeNull();
     await advance(60_000);
     expect(createShellSession).toHaveBeenCalledTimes(1);
     expect(sockets()).toHaveLength(0);
   });
 
-  // w4/728: a protected environment's coded refusal of a non-Admin reads as
-  // Render's admin-only reason, not the server's words.
-  it("reads a protected environment's mint refusal as admin-only", async () => {
-    createShellSession.mockRejectedValueOnce(
+  // Render reads any 403 as `forbidden`: a protected environment's coded
+  // refusal of a non-Admin (w4/728) too.
+  it.each([
+    ["a refused caller", codedGraphQLError("FORBIDDEN", {}, "forbidden")],
+    [
+      "a protected environment's non-Admin",
       codedGraphQLError(
         "PROTECTED_ENVIRONMENT_ADMIN_REQUIRED",
         { environmentId: "evm-1" },
         "only workspace Admins can open a shell in a protected environment",
       ),
-    );
+    ],
+  ])("says %s may not open a shell, in Render's words", async (_, err) => {
+    createShellSession.mockRejectedValueOnce(err);
     render(<WebShellTerminal serviceId="srv-x" />);
     await advance();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "This action is limited to admins.",
+    expect(refusedPage()).toHaveTextContent(
+      "You don't have permission to open a shell for this service.",
     );
-    expect(screen.queryByText(/only workspace Admins/)).toBeNull();
+    expect(refusedPage()).not.toHaveTextContent(/Error:|only workspace/);
     expect(sockets()).toHaveLength(0);
   });
 
-  it("says Render's The shell couldn't start. for a mint failure with no reason", async () => {
+  it("gives no error line for a mint failure with no reason of its own", async () => {
     createShellSession.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     render(<WebShellTerminal serviceId="srv-x" />);
     await advance();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "The shell couldn't start.",
+    expect(refusedPage()).toHaveTextContent(
+      "We were unable to launch your shell. Try refreshing the page or manually deploying your service again.",
     );
+    expect(refusedPage()).not.toHaveTextContent(/Error:|Failed to fetch/);
   });
 
   // w1/m691: the page moves to another instance, whether the shell could not
@@ -1086,22 +1236,86 @@ describe("WebShellTerminal", () => {
     );
     render(<WebShellTerminal serviceId="srv-x" />);
     await advance();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      /isn't enabled on this platform/i,
+    // The command is in the header, above the terminal (w1/198).
+    expect(refusedPage()).toHaveTextContent(
+      "Error: The in-browser shell isn't enabled on this platform. Use the SSH command above instead.",
     );
     expect(sockets()).toHaveLength(0);
+  });
+
+  it("says why a ticket was refused in each of the eight languages", async () => {
+    const words: Record<string, [string, string]> = {
+      en: [
+        "You don't have permission to open a shell for this service.",
+        "Error: The service has no running instance yet",
+      ],
+      de: [
+        "Du hast keine Berechtigung, für diesen Service eine Shell zu öffnen.",
+        "Fehler: The service has no running instance yet",
+      ],
+      es: [
+        "No tienes permiso para abrir un shell en este servicio.",
+        "Error: The service has no running instance yet",
+      ],
+      ja: [
+        "このサービスでシェルを開く権限がありません。",
+        "エラー: The service has no running instance yet",
+      ],
+      ko: [
+        "이 서비스에서 셸을 열 권한이 없습니다.",
+        "오류: The service has no running instance yet",
+      ],
+      pt: [
+        "Você não tem permissão para abrir um shell neste serviço.",
+        "Erro: The service has no running instance yet",
+      ],
+      ru: [
+        "У вас нет прав на открытие оболочки для этого сервиса.",
+        "Ошибка: The service has no running instance yet",
+      ],
+      zh: [
+        "你没有为此服务打开 Shell 的权限。",
+        "错误：The service has no running instance yet",
+      ],
+    };
+    try {
+      for (const [lang, [forbiddenLine, errorLine]] of Object.entries(words)) {
+        await switchLanguage(lang);
+        createShellSession.mockRejectedValueOnce(
+          codedGraphQLError("FORBIDDEN", {}, "forbidden"),
+        );
+        const first = render(<WebShellTerminal serviceId="srv-x" />);
+        await advance();
+        expect(refusedPage()).toHaveTextContent(forbiddenLine);
+        first.unmount();
+        createShellSession.mockRejectedValueOnce(
+          codedGraphQLError(
+            "CONFLICT",
+            {},
+            "conflict: the service has no running instance yet",
+          ),
+        );
+        const second = render(<WebShellTerminal serviceId="srv-x" />);
+        await advance();
+        expect(refusedPage()).toHaveTextContent(errorLine);
+        expect(refusedPage().querySelector("p")!.textContent).toBe(
+          i18n.t("services.shellRefusedGeneric"),
+        );
+        second.unmount();
+      }
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("starts over at Connecting when pointed at another service", async () => {
     const { rerender } = render(<WebShellTerminal serviceId="srv-x" />);
     await advance();
     await live();
-    expect(screen.getByRole("status")).toHaveTextContent("Connected");
+    expect(starting()).toBeNull();
 
     rerender(<WebShellTerminal serviceId="srv-y" />);
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Connecting to a running instance…",
-    );
+    expect(starting()).toHaveTextContent("Connecting…");
     await advance();
     expect(createShellSession).toHaveBeenLastCalledWith("srv-y", undefined);
   });

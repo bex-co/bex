@@ -1,8 +1,13 @@
-import type { ReactNode } from "react";
+import { type ReactNode, type Ref, useLayoutEffect, useRef } from "react";
 import {
   type ShellBoxSize,
   useShellBoxHeight,
 } from "@/common/hooks/use-shell-box-height";
+import { useTranslations } from "@/common/hooks/use-translations";
+import {
+  joinStartingClock,
+  leaveStartingClock,
+} from "@/common/lib/shell-starting-clock";
 import { cn } from "@/common/lib/utils/utils";
 
 // What the box draws until it is measured (the server render): Render's rule
@@ -17,16 +22,121 @@ const ESTIMATE_CLASS: Record<ShellBoxSize, string> = {
   sample: "h-[300px]",
 };
 
-/** A status bar's line: at most the two lines its bar holds (w1/200). */
-export const STATUS_LINE_CLASS = "line-clamp-2 min-w-0 flex-1 break-words";
+/** A status bar's line: one line, cut with an ellipsis, as Render's. */
+export const STATUS_LINE_CLASS = "min-w-0 flex-1 truncate";
+
+/** Where the terminal's text starts in the box (`inset-2`). */
+export const SHELL_TERMINAL_INSET = "absolute inset-2";
+
+/** A character cell of the terminal, relative to its container. */
+export interface ShellCell {
+  left: number;
+  top: number;
+  width: number | string;
+  height: number;
+}
+
+// The first cell, where the starting indicator sits until the terminal says
+// where its cursor is: the 13 px font's cell, as xterm.js lays it out.
+const FIRST_CELL: ShellCell = { left: 0, top: 0, width: "1ch", height: 15 };
+// Render's spinner: eight braille frames stepped across one cell.
+const SPINNER_FRAMES = [..."⣾⣽⣻⢿⡿⣟⣯⣷"];
+const STARTING_TEXT =
+  "absolute font-mono text-[13px] whitespace-nowrap text-neutral-400";
+
+/**
+ * Render's sign that a shell is starting (docs/render-artifacts/
+ * shell-page.md § Starting): a braille spinner in the terminal's cursor
+ * cell, and, unless the shell is reconnecting (`labelled` false),
+ * "Connecting…" two cells to its right, which becomes "Still connecting…"
+ * after 6 s. It fades in after 150 ms, so a shell that is quick to start
+ * never shows it. Every copy keeps one clock (`joinStartingClock`).
+ */
+export function ShellStarting({
+  cell = FIRST_CELL,
+  labelled = true,
+  ref,
+}: {
+  cell?: ShellCell;
+  labelled?: boolean;
+  ref?: Ref<HTMLDivElement>;
+}) {
+  const { t } = useTranslations();
+  const drawn = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const since = joinStartingClock();
+    const layer = drawn.current?.parentElement;
+    for (const animation of layer?.getAnimations?.({ subtree: true }) ?? []) {
+      animation.startTime = since;
+    }
+    return leaveStartingClock;
+  }, []);
+  const width = typeof cell.width === "number" ? `${cell.width}px` : cell.width;
+  const at = (cells: number) => ({
+    left: `calc(${cell.left}px + ${cells} * ${width})`,
+    top: cell.top,
+    lineHeight: `${cell.height}px`,
+  });
+  return (
+    <div
+      ref={ref}
+      data-shell-starting=""
+      className={cn(
+        SHELL_TERMINAL_INSET,
+        "animate-shell-starting-enter pointer-events-none overflow-hidden",
+      )}
+    >
+      <div ref={drawn} aria-hidden="true">
+        <span
+          className={cn(STARTING_TEXT, "overflow-hidden")}
+          style={{ ...at(0), width, height: cell.height }}
+        >
+          <span className="animate-shell-spinner flex motion-reduce:animate-none">
+            {SPINNER_FRAMES.map((frame) => (
+              <span
+                key={frame}
+                className="relative -top-[2px] w-[1ch] shrink-0 text-center"
+              >
+                {frame}
+              </span>
+            ))}
+          </span>
+        </span>
+        {labelled ? (
+          <>
+            <span
+              className={cn(STARTING_TEXT, "animate-shell-connecting-first")}
+              style={at(2)}
+            >
+              {t("services.shellConnecting")}
+            </span>
+            <span
+              className={cn(STARTING_TEXT, "animate-shell-connecting-later")}
+              style={at(2)}
+            >
+              {t("services.shellStillConnecting")}
+            </span>
+          </>
+        ) : null}
+      </div>
+      {labelled ? (
+        <span role="status" className="sr-only">
+          {t("services.shellConnecting")}
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * The service Shell's terminal box (w1/m692): the terminal over Render's
- * status bar, in one box, so a status that comes, goes or wraps never moves
- * the page, nor, as the bar's height is fixed (w1/200), the terminal's
- * bottom. The terminal, the waits before it opens, the refusal in its place
- * and the route's loading frames all draw this box, so each has the same
- * outer size. It imports no xterm.js, so the loading frame can draw it.
+ * status bar, in one box, so the page never moves when the bar comes or
+ * goes: the terminal refits to the room the bar leaves, as Render's does.
+ * The bar shows only while a shell reconnects or after it ended (w1/203),
+ * and its height is fixed (w1/200). The terminal, the waits before it opens,
+ * the refusal in its place and the route's loading frames all draw this box,
+ * so each has the same outer size. It imports no xterm.js, so the loading
+ * frame can draw it.
  *
  * Its height is Render's (w1/m763, `useShellBoxHeight`): in the page, down to
  * the window's bottom less what follows it in its card (`data-shell-card`)
@@ -34,17 +144,17 @@ export const STATUS_LINE_CLASS = "line-clamp-2 min-w-0 flex-1 break-words";
  * never under 300 px. A Free service's sample terminal is Render's fixed
  * 300 px.
  *
- * `bar` is the status bar's content; null keeps its row empty, and false
- * leaves the row out, giving `children` the whole box.
+ * `bar` is the status bar's content, or nothing for no bar, giving
+ * `children` the whole box.
  */
 export function ShellFrame({
   children,
-  bar = null,
+  bar,
   testId,
   size = "page",
 }: {
   children?: ReactNode;
-  bar?: ReactNode | false;
+  bar?: ReactNode;
   testId?: string;
   size?: ShellBoxSize;
 }) {
@@ -61,18 +171,17 @@ export function ShellFrame({
       )}
     >
       <div className="relative min-h-0 flex-1">{children}</div>
-      {bar !== false && (
-        // One height in every state and in the frames (w1/200), border
-        // included: two lines beside the "Start a new shell" button (44 px on
-        // touch layouts), so the terminal keeps its rows whatever the bar
-        // says. Its line is clamped to those two lines (`STATUS_LINE_CLASS`).
+      {bar ? (
+        // One height in every state (w1/200), border included: the "Start a
+        // new shell" button (44 px on touch layouts) and its padding, as
+        // Render's. Its line is cut to one line (`STATUS_LINE_CLASS`).
         <div
           role="status"
           className="flex h-[49px] shrink-0 items-center gap-3 border-t border-neutral-800 px-3 py-1 text-sm text-neutral-200 max-lg:h-[61px] pointer-coarse:h-[61px]"
         >
           {bar}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

@@ -26,7 +26,7 @@ export function ShellSampleTerminal({ serviceId }: { serviceId: string }) {
     `${serviceId}:/#`,
   ];
   return (
-    <ShellFrame testId="shell-sample-terminal" bar={false} size="sample">
+    <ShellFrame testId="shell-sample-terminal" size="sample">
       <div className="absolute inset-0 overflow-hidden p-2.5 font-mono text-[13px] whitespace-pre-wrap break-words text-[#e5e5e5]">
         {lines.map((line, index) => (
           // A fixed list that never reorders, so its index is its key.

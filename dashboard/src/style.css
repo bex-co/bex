@@ -264,6 +264,48 @@
   }
 }
 
+/* The Shell's starting indicator (w1/203), Render's: a braille spinner
+   stepped across one cell, a fade-in after 150 ms, and "Connecting…" giving
+   way to "Still connecting…" after 6 s. */
+@theme {
+  --animate-shell-spinner: shell-spinner 1.2s steps(8, end) infinite;
+  --animate-shell-starting-enter: shell-starting-enter 0.2s ease-out 0.15s both;
+  --animate-shell-connecting-first: shell-connecting-first 6s linear both;
+  --animate-shell-connecting-later: shell-connecting-later 6s linear both;
+
+  @keyframes shell-spinner {
+    to {
+      transform: translateX(-8ch);
+    }
+  }
+  @keyframes shell-starting-enter {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes shell-connecting-first {
+    0%,
+    99.99% {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes shell-connecting-later {
+    0%,
+    99.99% {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -634,9 +676,14 @@
    skeleton stops pulsing, and smooth scrolling jumps. Durations collapse to
    0.01ms rather than `none`, so Radix still receives the animationend that
    unmounts a closing layer. A spinner (`animate-spin`) keeps turning: it is
-   the only sign that work is in flight. */
+   the only sign that work is in flight. The Shell's "Connecting…" keeps its
+   6 s before "Still connecting…": a timer, not a motion. */
 @media (prefers-reduced-motion: reduce) {
-  *:not(.animate-spin),
+  *:not(
+    .animate-spin,
+    .animate-shell-connecting-first,
+    .animate-shell-connecting-later
+  ),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;

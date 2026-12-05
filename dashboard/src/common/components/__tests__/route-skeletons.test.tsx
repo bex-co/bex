@@ -1565,11 +1565,16 @@ describe("service shell frame (w3/124)", () => {
     expect(maximize).toBeDisabled();
     expect(maximize.parentElement).toBe(picker.parentElement);
     expect(maximize).toHaveClass("ml-auto");
-    // The terminal over its status bar, in the page's own box (w1/m692),
-    // measured as the page's is, in a card marked for it (w1/m763), with
-    // nothing under it in the card.
+    // The terminal's box as it starts, Render's spinner and "Connecting…" at
+    // its first cell and no status bar (w1/203), in the page's own box
+    // (w1/m692), measured as the page's is, in a card marked for it
+    // (w1/m763), with nothing under it in the card.
     const box = terminal.querySelector('[data-shell-box="page"]');
-    expect(box?.querySelector('[role="status"]')).not.toBeNull();
+    expect(box?.querySelector("[data-shell-starting]")).toHaveTextContent(
+      en["services.shellConnecting"],
+    );
+    expect(box?.querySelector(':scope > [role="status"]')).toBeNull();
+    expect(box?.querySelector('[data-slot="skeleton"]')).toBeNull();
     const card = box?.closest("[data-shell-card]");
     expect(card).not.toBeNull();
     expect(
@@ -1650,7 +1655,9 @@ describe("service shell frame (w3/124)", () => {
       }),
     ).toBeDisabled();
     expect(
-      overlay.querySelector('[data-shell-box="maximized"] [role="status"]'),
+      overlay.querySelector(
+        '[data-shell-box="maximized"] [data-shell-starting]',
+      ),
     ).not.toBeNull();
     // The picker's row stays behind, with no Maximize.
     expect(overlay).not.toContainElement(

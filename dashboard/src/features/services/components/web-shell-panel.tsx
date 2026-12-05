@@ -1,6 +1,10 @@
 import { useEffect, useEffectEvent, useId, useState } from "react";
 import { MaximizeButton } from "@/common/components/maximize-button";
-import { ShellFrame, ShellOverlay } from "@/common/components/shell-frame";
+import {
+  ShellFrame,
+  ShellOverlay,
+  ShellStarting,
+} from "@/common/components/shell-frame";
 import {
   Select,
   SelectContent,
@@ -42,6 +46,9 @@ import type { ShellInstance } from "@/features/services/hooks/use-shell-instance
  * xterm.js stops the keys it handles, so an Escape typed into the terminal
  * goes to the shell. It is not drawn where no terminal can open: a refusal,
  * or a ticket mint that was refused.
+ *
+ * `onAccessEnded` is told when the gateway ended a session because access
+ * to it ended, so the page can read what decides it again (w1/203).
  */
 export function WebShellPanel({
   serviceId,
@@ -49,6 +56,7 @@ export function WebShellPanel({
   shell,
   maximized = false,
   onMaximizedChange,
+  onAccessEnded,
   unreleased = false,
 }: {
   serviceId: string;
@@ -59,6 +67,7 @@ export function WebShellPanel({
   /** `?mode=maximize` is in the URL. */
   maximized?: boolean;
   onMaximizedChange?: (maximized: boolean) => void;
+  onAccessEnded?: () => void;
 }) {
   const { instances, selected } = instance;
   // Which service's terminal the decision has let open: keyed, so another
@@ -119,8 +128,8 @@ export function WebShellPanel({
         {/* Keyed by the instance, so another one closes this terminal and
             opens a fresh one against its pod. */}
         {awaitingDecision || instances === null ? (
-          // Empty until the shell decision allows it and the instance list
-          // says which pod to open on.
+          // Starting, as Render's frame draws it, until the shell decision
+          // allows it and the instance list says which pod to open on.
           <ShellFrame
             size={shown ? "maximized" : "page"}
             testId={
@@ -128,16 +137,17 @@ export function WebShellPanel({
                 ? "web-shell-awaiting-instances"
                 : "web-shell-awaiting-decision"
             }
-          />
+          >
+            <ShellStarting />
+          </ShellFrame>
         ) : (
           <WebShellTerminal
             key={selected}
             serviceId={serviceId}
             instanceId={selected ?? undefined}
             onInstanceGone={instance.drop}
-            onRefusedChange={(refusedNow) =>
-              setMintRefusedOn(refusedNow ? selected : undefined)
-            }
+            onAccessEnded={onAccessEnded}
+            onRefused={() => setMintRefusedOn(selected)}
             maximized={shown}
           />
         )}

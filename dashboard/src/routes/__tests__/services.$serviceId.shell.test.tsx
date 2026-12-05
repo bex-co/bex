@@ -16,6 +16,9 @@ import { ServiceShellPage } from "@/features/services/components/service-shell-p
 import { ServiceShellSkeleton } from "@/common/components/route-skeletons";
 import { useShellGate } from "@/features/services/hooks/use-shell-gate";
 
+/** The shell decision's re-ask (w1/203). */
+const refreshShellGate = vi.fn(async () => {});
+
 const serverState: UseServerResult = {
   service: null,
   loading: false,
@@ -62,6 +65,7 @@ vi.mock("@/features/services/components/web-shell-panel", () => ({
     shell,
     maximized,
     onMaximizedChange,
+    onAccessEnded,
     unreleased,
   }: {
     serviceId: string;
@@ -69,6 +73,7 @@ vi.mock("@/features/services/components/web-shell-panel", () => ({
     shell: { gate: { kind: string } };
     maximized: boolean;
     onMaximizedChange: (maximized: boolean) => void;
+    onAccessEnded: () => void;
     unreleased: boolean;
   }) => (
     <div
@@ -88,6 +93,7 @@ vi.mock("@/features/services/components/web-shell-panel", () => ({
       <button onClick={() => onMaximizedChange(!maximized)}>
         toggle maximize
       </button>
+      <button onClick={() => onAccessEnded()}>gateway: access ended</button>
     </div>
   ),
 }));
@@ -156,6 +162,7 @@ beforeEach(() => {
   onInstanceChange.mockClear();
   onMaximizedChange.mockClear();
   vi.mocked(useShellGate).mockReturnValue({
+    refresh: refreshShellGate,
     gate: { kind: "ready" },
     reason: undefined,
   });
@@ -173,6 +180,20 @@ describe("service Shell page", () => {
       screen.getByRole("button", { name: "toggle maximize" }),
     );
     expect(onMaximizedChange).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  // w1/203: Render's page draws what the service's state says, so a session
+  // whose access ended has the page read the decision and the service again.
+  it("reads the shell decision and the service again when a session's access ended", async () => {
+    renderPage();
+    await screen.findByTestId("web-shell-terminal");
+    refreshShellGate.mockClear();
+    vi.mocked(serverState.refetch).mockClear();
+    await userEvent.click(
+      screen.getByRole("button", { name: "gateway: access ended" }),
+    );
+    expect(refreshShellGate).toHaveBeenCalledOnce();
+    expect(serverState.refetch).toHaveBeenCalledOnce();
   });
 
   it("draws its frame maximized while the service loads", async () => {
@@ -306,6 +327,7 @@ describe("the Shell's header line (w1/198)", () => {
   it("waits for the shell decision's first answer, and keeps its line through a re-check", async () => {
     instances.ids = ["srv-example-one", "srv-example-two"];
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: { kind: "checking" },
       reason: undefined,
     });
@@ -317,6 +339,7 @@ describe("the Shell's header line (w1/198)", () => {
     expect(screen.queryByText(/^ssh /)).toBeNull();
 
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: { kind: "ready" },
       reason: undefined,
     });
@@ -325,6 +348,7 @@ describe("the Shell's header line (w1/198)", () => {
 
     // A routine re-check (focus, poll) keeps the command.
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: { kind: "checking" },
       reason: undefined,
     });
@@ -336,6 +360,7 @@ describe("the Shell's header line (w1/198)", () => {
 
     // A re-check that refuses drops it.
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: { kind: "denied", reasonKey: "capabilities.actionAdminOnly" },
       reason: "This action is limited to admins.",
     });
@@ -347,6 +372,7 @@ describe("the Shell's header line (w1/198)", () => {
 
   it("keeps the command while the decision cannot be read, as it is only text", async () => {
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: {
         kind: "unavailable",
         reasonKey: "capabilities.actionUnavailable",
@@ -367,6 +393,7 @@ describe("the Shell before the first release goes live (w1/201)", () => {
   const unreleased = () => {
     serverState.service = { ...serverState.service!, revision: "" };
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: { kind: "checking" },
       reason: undefined,
     });
@@ -395,6 +422,7 @@ describe("the Shell before the first release goes live (w1/201)", () => {
     await screen.findByRole("heading", { name: "Web Shell" });
     const line = commandLine().innerHTML;
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: {
         kind: "blocked",
         precondition: "no_running_instance",
@@ -430,6 +458,7 @@ describe("the Shell before the first release goes live (w1/201)", () => {
   it("waits for the decision as before once a release is live", async () => {
     serverState.service = { ...serverState.service!, revision: "rev-1" };
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: { kind: "checking" },
       reason: undefined,
     });
@@ -514,6 +543,7 @@ describe("a Free service's Shell (w1/m693)", () => {
     };
     // bex-api's answer for a caller who may open a shell on a Free service.
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: {
         kind: "blocked",
         precondition: "paid_plan_required",
@@ -581,6 +611,7 @@ describe("a Free service's Shell (w1/m693)", () => {
   it("names a refused caller's reason first, with no dialog", async () => {
     free();
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: { kind: "denied", reasonKey: "capabilities.actionAdminOnly" },
       reason: "This action is limited to admins.",
     });
@@ -611,6 +642,7 @@ describe("a Free service's Shell (w1/m693)", () => {
   it("waits for the decision before it opens the dialog", async () => {
     free();
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: { kind: "checking" },
       reason: undefined,
     });
@@ -625,6 +657,7 @@ describe("a Free service's Shell (w1/m693)", () => {
   it("opens the dialog when the decision cannot be read", async () => {
     free();
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: {
         kind: "unavailable",
         reasonKey: "capabilities.actionUnavailable",
@@ -668,6 +701,7 @@ describe("service Shell page remedies (w4/143)", () => {
 describe("service Shell page in a protected environment", () => {
   it("hands the shell decision to the terminal and keeps the command from the header's line", async () => {
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: { kind: "denied", reasonKey: "capabilities.actionAdminOnly" },
       reason: "This action is limited to admins.",
     });
@@ -695,6 +729,7 @@ describe("service Shell page in a protected environment", () => {
 
   it("names no command to a refused caller with no key either", async () => {
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: {
         kind: "blocked",
         precondition: "suspended",

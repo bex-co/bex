@@ -24,6 +24,9 @@ import {
   hydrateAcrossEnvironments,
 } from "@/test/hydration";
 
+/** The shell decision's re-ask (w1/203). */
+const refreshShellGate = vi.fn(async () => {});
+
 // The instance-type chip and the Manual Deploy button both go through Apollo;
 // stub them at the hook boundary (the pattern every other panel's test uses) so
 // this render needs no ApolloProvider.
@@ -95,6 +98,7 @@ vi.mock("@apollo/client/react", async (importOriginal) => ({
 beforeEach(() => {
   resourceActions = mockAllowedResourceActions("app");
   vi.mocked(useShellGate).mockReturnValue({
+    refresh: refreshShellGate,
     gate: { kind: "ready" },
     reason: undefined,
   });
@@ -336,6 +340,7 @@ describe("ServiceDetailHeader", () => {
   // protected environment, so Connect says why instead of offering either.
   it("shows a refused caller the reason instead of the SSH command", async () => {
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: { kind: "denied", reasonKey: "capabilities.actionAdminOnly" },
       reason: "This action is limited to admins.",
     });
@@ -359,6 +364,7 @@ describe("ServiceDetailHeader", () => {
   // gateway would refuse.
   it("shows a blocked caller the reason instead of the SSH command", async () => {
     vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
       gate: {
         kind: "blocked",
         precondition: "no_running_instance",

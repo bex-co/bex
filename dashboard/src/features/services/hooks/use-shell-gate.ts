@@ -19,6 +19,8 @@ export type ShellGate = {
   gate: ActionGate;
   /** Why the shell cannot open now, or undefined when it may. */
   reason: string | undefined;
+  /** Asks again, as after a session whose access ended (w1/203). */
+  refresh: () => Promise<void>;
 };
 
 /** The shell decision for `serviceId`; a null id asks nothing. */
@@ -37,5 +39,5 @@ export function useShellGate(serviceId: string | null): ShellGate {
       : null,
     actions.status,
   );
-  return { gate, reason: gateReason(gate, t) };
+  return { gate, reason: gateReason(gate, t), refresh: actions.refresh };
 }

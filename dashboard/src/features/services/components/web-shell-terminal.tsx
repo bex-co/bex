@@ -1,10 +1,13 @@
+import { CircleAlert } from "lucide-react";
 import { useCallback } from "react";
 import {
   ReconnectingShellTerminal,
   type ShellReconnectCopy,
 } from "@/common/components/shell-terminal";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
+import { isForbiddenError, relayableReason } from "@/common/lib/graphql-error";
+import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
+import { ShellRefusalReason } from "@/features/services/components/shell-refusal";
 import {
   ShellUnavailableError,
   useShellSession,
@@ -14,15 +17,22 @@ import {
 const INSTANCE_GONE = "instance_gone";
 
 /**
- * A service's Shell words: Render's status bar (w1/m692) with its lines for
- * an image with no /bin/sh and a shell that couldn't start (w1/174), and the
- * reasons the gateway ends a session for good with (w4/m352). Its other
- * reasons, such as an instance that stopped or the gateway's drain bound, try
- * again.
+ * The gateway's reasons for a session whose access ended (w4/m352): the
+ * caller's, or the service's by a suspension or a plan or type change.
+ * They try again, as any other reason does under Render's rule, and the
+ * page reads the shell decision and the service again (w1/203).
+ */
+const ACCESS_ENDS: ReadonlySet<string> = new Set([
+  "revoked",
+  "suspended",
+  "ineligible",
+]);
+
+/**
+ * A service's Shell words: Render's status bar (w1/m692), with its lines for
+ * an image with no /bin/sh and a shell that couldn't start (w1/174).
  */
 const SERVICE_SHELL_COPY: ShellReconnectCopy = {
-  connecting: "services.shellConnecting",
-  connected: "services.shellConnected",
   reconnecting: "services.shellReconnecting",
   disconnected: "services.shellDisconnected",
   exited: "services.shellExited",
@@ -30,63 +40,97 @@ const SERVICE_SHELL_COPY: ShellReconnectCopy = {
   noShell: "services.shellNoShell",
   couldntStart: "services.shellErrorGeneric",
   startNew: "services.shellStartNew",
-  finalReasons: {
-    revoked: "services.shellEndRevoked",
-    suspended: "services.shellEndSuspended",
-    ineligible: "services.shellEndIneligible",
-  },
 };
+
+/** bex-api refused the caller: Render's `forbidden`, a 403. */
+function forbidden(err: unknown): boolean {
+  return isForbiddenError(err) || isAdminOnlyRefusal(err);
+}
+
+/**
+ * A refused ticket mint, in the terminal's place, as Render's Shell shows a
+ * failed `startShell` (w1/203): for a refused caller, that they may not open
+ * a shell here; otherwise Render's sentence, over the server's reason as
+ * "Error: {message}" when it gives one (w4/506). Render's pointer to its
+ * community forum has no bex counterpart.
+ */
+function ShellMintRefusal({ error }: { error: unknown }) {
+  const { t } = useTranslations();
+  if (forbidden(error)) {
+    return (
+      <ShellRefusalReason
+        testId="web-shell-mint-refused"
+        reason={t("services.shellRefusedForbidden")}
+      />
+    );
+  }
+  const reason =
+    error instanceof ShellUnavailableError
+      ? t("services.shellErrorUnavailable")
+      : relayableReason(error);
+  return (
+    <div
+      data-testid="web-shell-mint-refused"
+      className="absolute inset-0 flex items-center justify-center overflow-y-auto p-4"
+    >
+      <div className="max-w-sm space-y-4 text-center text-sm text-neutral-200">
+        <p>{t("services.shellRefusedGeneric")}</p>
+        {reason ? (
+          <p className="flex items-start justify-center gap-2 text-left text-red-400">
+            <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>{t("services.shellRefusedError", { message: reason })}</span>
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+const shellMintRefusal = (error: unknown) => <ShellMintRefusal error={error} />;
 
 /**
  * A service's Browser Web Shell terminal (w2/m55, docs/ADR035-ssh.md
  * § Browser Web Shell): the shared terminal over the service's
  * `createShellSession` ticket, on one instance, which reconnects by itself as
  * Render's does (w1/m692). With none listed it names none, as Render's does,
- * and the server opens one or says why it can't. `maximized` and
- * `onRefusedChange` are the terminal's own (w1/m763).
+ * and the server opens one or says why it can't. `maximized` is the
+ * terminal's own (w1/m763).
  */
 export function WebShellTerminal({
   serviceId,
   instanceId,
   onInstanceGone,
-  onRefusedChange,
+  onAccessEnded,
+  onRefused,
   maximized = false,
 }: {
   serviceId: string;
   instanceId?: string;
   /** The instance is gone: the shell could not open on it, or it stopped. */
   onInstanceGone?: (instanceId: string) => void;
-  /** Its ticket mint was refused, or a new shell is tried after that. */
-  onRefusedChange?: (refused: boolean) => void;
+  /** The gateway ended the session because access to it ended. */
+  onAccessEnded?: () => void;
+  /** Its ticket mint was refused, which no try repeats. */
+  onRefused?: () => void;
   maximized?: boolean;
 }) {
-  const { t } = useTranslations();
   const { createShellSession } = useShellSession();
   const mint = useCallback(
     () => createShellSession(serviceId, instanceId),
     [createShellSession, serviceId, instanceId],
   );
-  // A refusal names its own blocker (suspended, Free, a first deploy not yet
-  // live; w4/506): show that sentence, not generic copy (w4/m352). A protected
-  // environment's refusal of a non-Admin reads as Render's admin-only reason
-  // (w4/728).
-  const mintErrorMessage = useCallback(
-    (err: unknown) =>
-      err instanceof ShellUnavailableError
-        ? t("services.shellErrorUnavailable")
-        : adminOnlyErrorMessage(err, t("services.shellErrorGeneric"), t),
-    [t],
-  );
   return (
     <ReconnectingShellTerminal
       mint={mint}
-      mintErrorMessage={mintErrorMessage}
+      refusal={shellMintRefusal}
       copy={SERVICE_SHELL_COPY}
       maximized={maximized}
-      onRefusedChange={onRefusedChange}
+      onRefused={onRefused}
       onEnd={(reason) => {
         if (reason === INSTANCE_GONE && instanceId) {
           onInstanceGone?.(instanceId);
+        } else if (ACCESS_ENDS.has(reason)) {
+          onAccessEnded?.();
         }
       }}
     />

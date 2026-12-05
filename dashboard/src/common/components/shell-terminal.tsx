@@ -16,7 +16,13 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
-import { ShellFrame, STATUS_LINE_CLASS } from "@/common/components/shell-frame";
+import {
+  SHELL_TERMINAL_INSET,
+  type ShellCell,
+  ShellFrame,
+  ShellStarting,
+  STATUS_LINE_CLASS,
+} from "@/common/components/shell-frame";
 import { Button } from "@/common/components/ui/button";
 import {
   type Translate,
@@ -31,6 +37,7 @@ import {
   type ShellClose,
   START_FAILED,
 } from "@/common/lib/shell-reconnect";
+import { restartStartingClock } from "@/common/lib/shell-starting-clock";
 import { cn } from "@/common/lib/utils/utils.ts";
 
 type Status =
@@ -398,13 +405,10 @@ function StatusBadge({
 }
 
 /**
- * The words of a service Shell's status bar (w1/m692), as catalog keys.
- * `finalReasons` names each reason the gateway ends a session with that ends
- * it for good, with its sentence; the gateway's other reasons try again.
+ * The words of a service Shell's status bar (w1/m692), as catalog keys. The
+ * starting indicator's are `ShellStarting`'s own.
  */
 export interface ShellReconnectCopy {
-  connecting: CopyKey;
-  connected: CopyKey;
   reconnecting: CopyKey;
   disconnected: CopyKey;
   exited: CopyKey;
@@ -415,15 +419,39 @@ export interface ShellReconnectCopy {
   /** The last try's shell never started (`start_failed`, w1/174). */
   couldntStart: CopyKey;
   startNew: CopyKey;
-  finalReasons: Record<string, CopyKey>;
 }
 
 type Tone = "neutral" | "warning" | "critical";
 
-/** What the status bar under the terminal says. */
-type Bar =
-  | { kind: "connecting" | "connected" | "reconnecting" }
-  | { kind: "ended"; line: string; tone: Tone };
+/**
+ * What the box shows (w1/203, Render's): the starting indicator at the
+ * cursor while a session starts, until its shell writes something visible;
+ * the "Reconnecting…" bar while a try waits or connects; the end's bar; or,
+ * once a ticket mint is refused, the refusal in the terminal's place.
+ */
+interface View {
+  /** The indicator: where, and which showing of it (a new one remounts). */
+  starting: { cell?: ShellCell; key: number } | null;
+  reconnecting: boolean;
+  ended: { line: string; tone: Tone } | null;
+  refused: { error: unknown } | null;
+}
+
+const STARTED: View = {
+  starting: { key: 0 },
+  reconnecting: false,
+  ended: null,
+  refused: null,
+};
+
+const HIDE_CURSOR = "\x1b[?25l";
+const SHOW_CURSOR = "\x1b[?25h";
+// Render's test for output that draws nothing: escape sequences that only
+// move or set modes, and carriage returns.
+// eslint-disable-next-line no-control-regex
+const DRAWS_NOTHING = /\x1b\[[0-9;?!]*[@-~]|\x1b[78=>]|\r/g;
+const drawsSomething = (text: string) =>
+  text.replace(DRAWS_NOTHING, "").trim() !== "";
 
 /**
  * What Render's terminal writes before a new session in the same terminal:
@@ -440,31 +468,59 @@ function newSessionReset(term: XTerminal): string {
   );
 }
 
+/** The cursor's cell, relative to the terminal's container, as Render's. */
+function cursorCell(
+  term: XTerminal,
+  container: HTMLElement,
+): ShellCell | undefined {
+  const screen = term.element?.querySelector(".xterm-screen");
+  if (!screen || !term.cols || !term.rows) return undefined;
+  const drawn = screen.getBoundingClientRect();
+  const origin = container.getBoundingClientRect();
+  const width = drawn.width / term.cols;
+  const height = drawn.height / term.rows;
+  if (!width || !height) return undefined;
+  const buffer = term.buffer.active;
+  const row = buffer.baseY - buffer.viewportY + buffer.cursorY;
+  return {
+    left: drawn.left - origin.left + buffer.cursorX * width,
+    top: drawn.top - origin.top + row * height,
+    width,
+    height,
+  };
+}
+
 /**
  * A service's Shell terminal (w1/m692): `ShellTerminal`'s connection, which
- * also reconnects by itself, with Render's rule and status bar
- * (docs/render-artifacts/shell-page.md § Reconnecting).
+ * also reconnects by itself, with Render's rule, its starting indicator and
+ * its status bar (docs/render-artifacts/shell-page.md § Reconnecting).
  *
+ * - While a session starts, Render's spinner sits at the cursor, with
+ *   "Connecting…" beside it, and the cursor is hidden, until the shell writes
+ *   something visible (w1/203). Output that draws nothing waits for it.
  * - A session that drops tries again up to five times, waiting 1, 2, 4, 8 and
  *   16 s, and then ends with "The shell disconnected.". Typing resets the
  *   count, and a try that comes due while the tab is hidden waits until it is
- *   shown.
+ *   shown. Meanwhile the bar says "Reconnecting…" and the spinner, unlabelled,
+ *   sits at the cursor.
  * - Every try mints a new ticket, so the server authorizes it again and
- *   records it as a session of its own. A refused mint ends the session with
- *   its reason, and is never tried again.
+ *   records it as a session of its own. A refused mint is never tried again:
+ *   `refusal` draws why in the terminal's place, as Render's error page.
  * - The session ends for good when the shell exits (other than 137 or 143,
- *   which a stopping instance gives), when the image has no /bin/sh, and for
- *   the reasons in `finalReasons`. A shell that could not start tries again,
- *   and says so if the last try could not start either (w1/174).
+ *   which a stopping instance gives) and when the image has no /bin/sh. A
+ *   shell that could not start tries again, and says so if the last try
+ *   could not start either (w1/174). Any other reason the gateway gives tries
+ *   again, as Render's rule reads it.
  * - The terminal, with its scrollback, stays across tries and restarts.
  *   "Start a new shell", or any key after the shell exited or gave up, opens
  *   a new session in it.
  * - Keys typed while a session connects or a try waits are sent, in order,
  *   once its shell first writes (w1/202). A session that ends drops them.
  *
- * `onEnd` is told every reason the gateway gives, as `ShellTerminal`'s is.
- * `onRefusedChange` is told when a ticket mint is refused, which no try
- * repeats, and when "Start a new shell" tries again after one.
+ * The bar shows only while a try is under way or after an end, and the
+ * terminal refits to the room it leaves in the box. `onEnd` is told every
+ * reason the gateway gives, as `ShellTerminal`'s is, and `onRefused` that a
+ * ticket mint was refused.
  *
  * `maximized` puts its box over the whole window (w1/m763). After each
  * toggle the terminal refits and takes focus, on the next frame, as Render's
@@ -472,48 +528,41 @@ function newSessionReset(term: XTerminal): string {
  */
 export function ReconnectingShellTerminal({
   mint,
-  mintErrorMessage,
+  refusal,
   copy,
   onEnd,
-  onRefusedChange,
+  onRefused,
   maximized = false,
 }: {
   mint: () => Promise<ShellTicket>;
-  mintErrorMessage: (err: unknown) => string;
+  /** What a refused ticket mint shows in the terminal's place. */
+  refusal: (err: unknown) => ReactNode;
   copy: ShellReconnectCopy;
   onEnd?: (reason: string) => void;
-  onRefusedChange?: (refused: boolean) => void;
+  onRefused?: () => void;
   maximized?: boolean;
 }) {
   const { t, i18n } = useTranslations();
   const language = i18n.language;
   const ended = useEffectEvent((reason: string) => onEnd?.(reason));
-  const refusedChange = useEffectEvent((refused: boolean) =>
-    onRefusedChange?.(refused),
-  );
+  const refused = useEffectEvent(() => onRefused?.());
   const containerRef = useRef<HTMLDivElement>(null);
+  const startingRef = useRef<HTMLDivElement>(null);
   const restart = useRef<() => void>(() => {});
   const refit = useRef<() => void>(() => {});
-  const [bar, setBar] = useState<Bar>({ kind: "connecting" });
+  const [view, setView] = useState<View>(STARTED);
 
   // As ShellTerminal's: a change to the effect's inputs opens a new session,
-  // so the bar starts over. Keep this list in step with its dependencies.
-  const [session, setSession] = useState({
-    mint,
-    mintErrorMessage,
-    copy,
-    t,
-    language,
-  });
+  // so the view starts over. Keep this list in step with its dependencies.
+  const [session, setSession] = useState({ mint, copy, t, language });
   if (
     session.mint !== mint ||
-    session.mintErrorMessage !== mintErrorMessage ||
     session.copy !== copy ||
     session.t !== t ||
     session.language !== language
   ) {
-    setSession({ mint, mintErrorMessage, copy, t, language });
-    setBar({ kind: "connecting" });
+    setSession({ mint, copy, t, language });
+    setView(STARTED);
   }
 
   useEffect(() => {
@@ -536,6 +585,13 @@ export function ReconnectingShellTerminal({
     // Keys typed before this session's shell wrote anything, or while no
     // socket is open, as Render's terminal keeps them (w1/202).
     let typedAhead: string[] = [];
+    // Render's starting state: the indicator shows and the cursor is hidden
+    // until the shell writes something visible; output before that which
+    // draws nothing is held. `shown` counts the indicator's showings.
+    let starting = true;
+    let shown = 0;
+    let held: Uint8Array[] = [];
+    let decoder = new TextDecoder();
 
     const resize = () => {
       if (!term || !fit) return;
@@ -545,6 +601,14 @@ export function ReconnectingShellTerminal({
           JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }),
         );
       }
+    };
+    // Puts the indicator at the cursor.
+    const place = () => {
+      const container = containerRef.current;
+      if (!starting || !term || !container) return;
+      const cell = cursorCell(term, container);
+      const key = shown;
+      setView((v) => ({ ...v, starting: { cell, key } }));
     };
     // Lets the current socket go without hearing from it again.
     const release = () => {
@@ -558,20 +622,45 @@ export function ReconnectingShellTerminal({
       timer = undefined;
       waitingForTab = false;
     };
-    // Leaves what the last session's programs turned on, as Render does when
-    // a try starts to wait and before each new session: a mouse report or a
-    // bracketed paste typed meanwhile would reach the next shell as garbage.
-    const leaveSession = () => {
-      if (term && hasOutput) term.write(newSessionReset(term));
+    // Render's `show`, as a try starts to wait and before each new session:
+    // it leaves what the last session's programs turned on, so a mouse
+    // report or a bracketed paste typed meanwhile does not reach the next
+    // shell as garbage (w1/202), hides the cursor and shows the indicator
+    // at it.
+    const showStarting = () => {
+      if (!term) return;
+      const reset = hasOutput ? newSessionReset(term) : "";
       hasOutput = false;
+      held = [];
+      if (starting) {
+        if (reset) term.write(reset);
+        return;
+      }
+      starting = true;
+      shown += 1;
+      restartStartingClock();
+      term.write(reset + HIDE_CURSOR, place);
     };
-    const finish = (line: string, tone: Tone, restartOnKey = false) => {
+    // The shell wrote something visible, or the session ended: the cursor
+    // shows again.
+    const stopStarting = () => {
+      if (starting) term?.write(SHOW_CURSOR);
+      starting = false;
+      held = [];
+    };
+    const end = (
+      next: Pick<View, "ended" | "refused">,
+      restartOnKey = false,
+    ) => {
       release();
       stopWaiting();
       typedAhead = [];
       over = { restartOnKey };
-      setBar({ kind: "ended", line, tone });
+      stopStarting();
+      setView({ starting: null, reconnecting: false, ...next });
     };
+    const finish = (line: string, tone: Tone, restartOnKey = false) =>
+      end({ ended: { line, tone }, refused: null }, restartOnKey);
     const due = () => {
       timer = undefined;
       if (cancelled || over) return;
@@ -591,10 +680,6 @@ export function ReconnectingShellTerminal({
     const settle = (close: ShellClose) => {
       release();
       const reason = close.kind === "error" ? close.reason : undefined;
-      if (reason && Object.hasOwn(copy.finalReasons, reason)) {
-        finish(t(copy.finalReasons[reason]), "warning");
-        return;
-      }
       if (endsSession(close, hasOutput)) {
         // An image with no /bin/sh: a key does not start another shell,
         // which would fail the same way. The button still does.
@@ -612,8 +697,8 @@ export function ReconnectingShellTerminal({
         else finish(t(copy.disconnected), "warning", true);
         return;
       }
-      leaveSession();
-      setBar({ kind: "reconnecting" });
+      showStarting();
+      setView((v) => ({ ...v, reconnecting: true }));
       timer = setTimeout(due, reconnectDelay(tries));
       tries += 1;
     };
@@ -621,16 +706,16 @@ export function ReconnectingShellTerminal({
     async function connect() {
       const current = ++sessions;
       release();
-      leaveSession();
+      showStarting();
+      decoder = new TextDecoder();
       let ticket: ShellTicket;
       try {
         ticket = await mint();
       } catch (err) {
         if (cancelled || current !== sessions) return;
-        // A refusal names its own blocker (w4/506), and is never retried:
-        // the next try would be refused the same way.
-        finish(mintErrorMessage(err), "critical");
-        refusedChange(true);
+        // Never tried again: the next try would be refused the same way.
+        end({ ended: null, refused: { error: err } });
+        refused();
         return;
       }
       if (cancelled || current !== sessions) return;
@@ -639,23 +724,44 @@ export function ReconnectingShellTerminal({
       socket.onopen = resize;
       socket.onmessage = (event) => {
         if (typeof event.data !== "string") {
-          // Connected once the shell writes, as Render's bar clears then: the
-          // gateway can still refuse after the socket opens.
+          const bytes = new Uint8Array(event.data as ArrayBuffer);
           if (!hasOutput) {
             hasOutput = true;
-            setBar({ kind: "connected" });
             for (const data of typedAhead) socket.send(encoder.encode(data));
             typedAhead = [];
           }
-          term?.write(new Uint8Array(event.data as ArrayBuffer));
+          if (!starting) {
+            term?.write(bytes);
+            return;
+          }
+          if (!drawsSomething(decoder.decode(bytes, { stream: true }))) {
+            held.push(bytes);
+            return;
+          }
+          // The shell is up: the cursor comes back with its first visible
+          // output, and the indicator goes, then the bar, as Render's.
+          const chunks = held;
+          stopStarting();
+          for (const chunk of chunks) term?.write(chunk);
+          const showing = shown;
+          term?.write(bytes, () => {
+            if (startingRef.current)
+              startingRef.current.style.visibility = "hidden";
+            requestAnimationFrame(() => {
+              if (cancelled || starting || shown !== showing) return;
+              restartStartingClock();
+              setView((v) => ({ ...v, starting: null, reconnecting: false }));
+            });
+          });
           return;
         }
         const msg = parseControl(event.data);
         if (msg?.type === "exit") {
           settle({ kind: "exit", code: msg.code ?? 0 });
         } else if (msg?.type === "error") {
-          // The page moves off an instance that is gone (w1/m691) before
-          // this terminal would try it again.
+          // The page moves off an instance that is gone (w1/m691), and reads
+          // the service again after an end of access (w1/203), before this
+          // terminal would try again.
           if (msg.reason) ended(msg.reason);
           settle({ kind: "error", reason: msg.reason });
         }
@@ -668,8 +774,7 @@ export function ReconnectingShellTerminal({
       over = null;
       tries = 0;
       stopWaiting();
-      setBar({ kind: "connecting" });
-      refusedChange(false);
+      setView((v) => ({ ...v, ended: null, reconnecting: false }));
       void connect();
       term.focus();
     };
@@ -680,8 +785,14 @@ export function ReconnectingShellTerminal({
 
     void (async () => {
       const open = await loadTerminal();
-      if (cancelled || !containerRef.current) return;
-      ({ term, fit } = open(containerRef.current));
+      const container = containerRef.current;
+      if (cancelled || !container) return;
+      // Render's terminal hides its cursor before it first draws.
+      container.style.opacity = "0";
+      ({ term, fit } = open(container));
+      term.write(HIDE_CURSOR, () => {
+        container.style.opacity = "";
+      });
       // Keystrokes and paste go to the shell as binary stdin frames, or wait
       // for its first output. Any key resets the count of tries, and one typed
       // after the shell exited or gave up starts a new shell, as on Render.
@@ -697,8 +808,10 @@ export function ReconnectingShellTerminal({
           typedAhead.push(data);
         }
       });
+      term.onResize(() => requestAnimationFrame(place));
+      requestAnimationFrame(place);
       observer = new ResizeObserver(resize);
-      observer.observe(containerRef.current);
+      observer.observe(container);
       document.addEventListener("visibilitychange", onVisibility);
       void connect();
     })();
@@ -711,7 +824,7 @@ export function ReconnectingShellTerminal({
       release();
       term?.dispose();
     };
-  }, [mint, mintErrorMessage, copy, t, language]);
+  }, [mint, copy, t, language]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => refit.current());
@@ -722,14 +835,32 @@ export function ReconnectingShellTerminal({
     <ShellFrame
       size={maximized ? "maximized" : "page"}
       bar={
-        <StatusBarContent
-          bar={bar}
-          copy={copy}
-          onRestart={() => restart.current()}
-        />
+        view.refused ? null : view.ended ? (
+          <EndedBar
+            line={view.ended.line}
+            tone={view.ended.tone}
+            startNew={t(copy.startNew)}
+            onRestart={() => restart.current()}
+          />
+        ) : view.reconnecting ? (
+          <ReconnectingBar line={t(copy.reconnecting)} />
+        ) : null
       }
     >
-      <div ref={containerRef} className="absolute inset-2" />
+      {/* Render hides the terminal, and keeps it, where a refusal shows. */}
+      <div
+        ref={containerRef}
+        className={cn(SHELL_TERMINAL_INSET, view.refused && "invisible")}
+      />
+      {view.starting && !view.refused ? (
+        <ShellStarting
+          key={view.starting.key}
+          ref={startingRef}
+          cell={view.starting.cell}
+          labelled={!view.reconnecting}
+        />
+      ) : null}
+      {view.refused ? refusal(view.refused.error) : null}
     </ShellFrame>
   );
 }
@@ -744,61 +875,39 @@ const TONE_ICONS: Record<Tone, ReactNode> = {
   ),
 };
 
-/** Render's status bar, plus bex's connecting and connected states. */
-function StatusBarContent({
-  bar,
-  copy,
+/** Render's bar after an end: its tone, its line and "Start a new shell". */
+function EndedBar({
+  line,
+  tone,
+  startNew,
   onRestart,
 }: {
-  bar: Bar;
-  copy: ShellReconnectCopy;
+  line: string;
+  tone: Tone;
+  startNew: string;
   onRestart: () => void;
 }) {
-  const { t } = useTranslations();
-  if (bar.kind === "ended") {
-    return (
-      <>
-        {TONE_ICONS[bar.tone]}
-        {/* A line longer than the bar's two lines, such as a named end in
-            German on a phone, is clamped there (w1/200): its tooltip and
-            assistive technology still read all of it. */}
-        <p className={STATUS_LINE_CLASS} title={bar.line}>
-          {bar.line}
-        </p>
-        {/* On a phone the label would leave the line a narrow column (a
-            Russian end line took 15 rows), so the button keeps only its
-            icon there, and the label stays its accessible name. */}
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={onRestart}
-          title={t(copy.startNew)}
-        >
-          <RotateCw />
-          <span className="max-sm:sr-only">{t(copy.startNew)}</span>
-        </Button>
-      </>
-    );
-  }
   return (
     <>
-      <span className="flex size-4 shrink-0 items-center justify-center">
-        {bar.kind === "reconnecting" ? (
-          <LoaderCircle
-            className="size-4 animate-spin text-neutral-400"
-            aria-hidden
-          />
-        ) : (
-          <span
-            className={cn(
-              "size-2 rounded-full",
-              bar.kind === "connected" ? "bg-emerald-500" : "bg-amber-500",
-            )}
-            aria-hidden
-          />
-        )}
-      </span>
-      <p className={STATUS_LINE_CLASS}>{t(copy[bar.kind])}</p>
+      {TONE_ICONS[tone]}
+      <p className={STATUS_LINE_CLASS}>{line}</p>
+      <Button variant="secondary" size="sm" onClick={onRestart}>
+        <RotateCw />
+        {startNew}
+      </Button>
+    </>
+  );
+}
+
+/** Render's bar while a try waits or connects. */
+function ReconnectingBar({ line }: { line: string }) {
+  return (
+    <>
+      <LoaderCircle
+        className="size-4 shrink-0 animate-spin text-neutral-400"
+        aria-hidden
+      />
+      <p className={STATUS_LINE_CLASS}>{line}</p>
     </>
   );
 }

@@ -252,12 +252,14 @@ const jaServices: Record<string, TranslationEntry> = {
       "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellConnecting": {
-    message: "稼働中のインスタンスに接続しています…",
-    description: "Web shell status while the terminal is connecting",
+    message: "接続しています…",
+    description:
+      "Web shell: beside the spinner at the terminal's cursor while a session starts (Render's words, w1/203)",
   },
-  "services.shellConnected": {
-    message: "接続済み",
-    description: "Web shell status when the terminal stream is live",
+  "services.shellStillConnecting": {
+    message: "まだ接続しています…",
+    description:
+      "Web shell: replaces services.shellConnecting beside the spinner once a session has been starting for 6 seconds (Render's words, w1/203)",
   },
   "services.shellReconnecting": {
     message: "再接続しています…",
@@ -294,22 +296,6 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Button that takes a maximized web shell terminal back into the page, beside its Maximize (Render's word)",
   },
-  "services.shellEndRevoked": {
-    message: "このサービスへのアクセス権がなくなりました。",
-    description:
-      "Web shell end reason: the caller lost access to the service mid-session (deliberately unspecific)",
-  },
-  "services.shellEndSuspended": {
-    message:
-      "サービスが一時停止されたため、このセッションは終了しました。再開すると新しいセッションを開けます。",
-    description: "Web shell end reason: the service was suspended",
-  },
-  "services.shellEndIneligible": {
-    message:
-      "このサービスはシェルアクセスの対象外になった（プランまたはタイプが変更された）ため、このセッションは終了しました。",
-    description:
-      "Web shell end reason: the service moved to the Free plan or a type without instances",
-  },
   "services.shellConnect": {
     message: "シェルを開始",
     description: "Button that opens a web shell session",
@@ -317,13 +303,29 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.shellErrorGeneric": {
     message: "シェルを開始できませんでした。",
     description:
-      "Web shell line when the ticket mint failed with no reason of its own, or the last reconnect try's shell never started (Render's words)",
+      "Web shell status bar line when the last reconnect try's shell never started (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message:
-      "このプラットフォームではブラウザー内シェルが有効になっていません。代わりに下の SSH コマンドを使用してください。",
+      "このプラットフォームではブラウザー内シェルが有効になっていません。代わりに上の SSH コマンドを使用してください。",
     description:
-      "Web shell error when the browser transport is unconfigured (503)",
+      "Web shell: the reason shown as services.shellRefusedError's {message} when the browser transport is unconfigured (503); the SSH command is in the header above the terminal",
+  },
+  "services.shellRefusedForbidden": {
+    message: "このサービスでシェルを開く権限がありません。",
+    description:
+      "Web shell: in the terminal's place when bex-api refused the caller a shell ticket (Render's words, w1/203)",
+  },
+  "services.shellRefusedGeneric": {
+    message:
+      "シェルを起動できませんでした。ページを再読み込みするか、サービスをもう一度手動でデプロイしてください。",
+    description:
+      "Web shell: in the terminal's place when bex-api refused a shell ticket for any other reason (Render's words, w1/203)",
+  },
+  "services.shellRefusedError": {
+    message: "エラー: {message}",
+    description:
+      "Web shell: under services.shellRefusedGeneric; {message} is the server's reason for refusing the shell ticket (Render's words, w1/203)",
   },
   "services.shellInstanceLabel": {
     message: "インスタンス",

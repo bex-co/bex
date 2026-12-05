@@ -245,12 +245,14 @@ const zhServices: Record<string, TranslationEntry> = {
       "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellConnecting": {
-    message: "正在连接到运行中的实例…",
-    description: "Web shell status while the terminal is connecting",
+    message: "正在连接…",
+    description:
+      "Web shell: beside the spinner at the terminal's cursor while a session starts (Render's words, w1/203)",
   },
-  "services.shellConnected": {
-    message: "已连接",
-    description: "Web shell status when the terminal stream is live",
+  "services.shellStillConnecting": {
+    message: "仍在连接…",
+    description:
+      "Web shell: replaces services.shellConnecting beside the spinner once a session has been starting for 6 seconds (Render's words, w1/203)",
   },
   "services.shellReconnecting": {
     message: "正在重新连接…",
@@ -287,21 +289,6 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Button that takes a maximized web shell terminal back into the page, beside its Maximize (Render's word)",
   },
-  "services.shellEndRevoked": {
-    message: "你对此服务的访问权限已结束。",
-    description:
-      "Web shell end reason: the caller lost access to the service mid-session (deliberately unspecific)",
-  },
-  "services.shellEndSuspended": {
-    message: "服务已暂停，此会话随之结束。恢复服务后即可打开新会话。",
-    description: "Web shell end reason: the service was suspended",
-  },
-  "services.shellEndIneligible": {
-    message:
-      "此服务已不再支持 Shell 访问（其实例类型或服务类型已变更），此会话随之结束。",
-    description:
-      "Web shell end reason: the service moved to the Free plan or a type without instances",
-  },
   "services.shellConnect": {
     message: "启动 Shell",
     description: "Button that opens a web shell session",
@@ -309,12 +296,27 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.shellErrorGeneric": {
     message: "无法启动 Shell。",
     description:
-      "Web shell line when the ticket mint failed with no reason of its own, or the last reconnect try's shell never started (Render's words)",
+      "Web shell status bar line when the last reconnect try's shell never started (Render's words)",
   },
   "services.shellErrorUnavailable": {
-    message: "此平台未启用浏览器内 Shell。请改用下方的 SSH 命令。",
+    message: "此平台未启用浏览器内 Shell。请改用上方的 SSH 命令。",
     description:
-      "Web shell error when the browser transport is unconfigured (503)",
+      "Web shell: the reason shown as services.shellRefusedError's {message} when the browser transport is unconfigured (503); the SSH command is in the header above the terminal",
+  },
+  "services.shellRefusedForbidden": {
+    message: "你没有为此服务打开 Shell 的权限。",
+    description:
+      "Web shell: in the terminal's place when bex-api refused the caller a shell ticket (Render's words, w1/203)",
+  },
+  "services.shellRefusedGeneric": {
+    message: "无法启动你的 Shell。请尝试刷新页面，或再次手动部署你的服务。",
+    description:
+      "Web shell: in the terminal's place when bex-api refused a shell ticket for any other reason (Render's words, w1/203)",
+  },
+  "services.shellRefusedError": {
+    message: "错误：{message}",
+    description:
+      "Web shell: under services.shellRefusedGeneric; {message} is the server's reason for refusing the shell ticket (Render's words, w1/203)",
   },
   "services.shellInstanceLabel": {
     message: "实例",

@@ -252,12 +252,14 @@ const koServices: Record<string, TranslationEntry> = {
       "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellConnecting": {
-    message: "실행 중인 인스턴스에 연결하는 중…",
-    description: "Web shell status while the terminal is connecting",
+    message: "연결하는 중…",
+    description:
+      "Web shell: beside the spinner at the terminal's cursor while a session starts (Render's words, w1/203)",
   },
-  "services.shellConnected": {
-    message: "연결됨",
-    description: "Web shell status when the terminal stream is live",
+  "services.shellStillConnecting": {
+    message: "아직 연결하는 중…",
+    description:
+      "Web shell: replaces services.shellConnecting beside the spinner once a session has been starting for 6 seconds (Render's words, w1/203)",
   },
   "services.shellReconnecting": {
     message: "다시 연결하는 중…",
@@ -294,22 +296,6 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Button that takes a maximized web shell terminal back into the page, beside its Maximize (Render's word)",
   },
-  "services.shellEndRevoked": {
-    message: "이 서비스에 대한 접근 권한이 종료되었습니다.",
-    description:
-      "Web shell end reason: the caller lost access to the service mid-session (deliberately unspecific)",
-  },
-  "services.shellEndSuspended": {
-    message:
-      "서비스가 일시 중지되어 이 세션이 종료되었습니다. 재개하면 새 세션을 열 수 있습니다.",
-    description: "Web shell end reason: the service was suspended",
-  },
-  "services.shellEndIneligible": {
-    message:
-      "이 서비스는 더 이상 셸 접근을 지원하지 않아(요금제 또는 유형이 변경됨) 이 세션이 종료되었습니다.",
-    description:
-      "Web shell end reason: the service moved to the Free plan or a type without instances",
-  },
   "services.shellConnect": {
     message: "셸 시작",
     description: "Button that opens a web shell session",
@@ -317,13 +303,29 @@ const koServices: Record<string, TranslationEntry> = {
   "services.shellErrorGeneric": {
     message: "셸을 시작하지 못했습니다.",
     description:
-      "Web shell line when the ticket mint failed with no reason of its own, or the last reconnect try's shell never started (Render's words)",
+      "Web shell status bar line when the last reconnect try's shell never started (Render's words)",
   },
   "services.shellErrorUnavailable": {
     message:
-      "이 플랫폼에서는 브라우저 셸이 활성화되어 있지 않습니다. 아래 SSH 명령을 대신 사용하세요.",
+      "이 플랫폼에서는 브라우저 셸이 활성화되어 있지 않습니다. 위의 SSH 명령을 대신 사용하세요.",
     description:
-      "Web shell error when the browser transport is unconfigured (503)",
+      "Web shell: the reason shown as services.shellRefusedError's {message} when the browser transport is unconfigured (503); the SSH command is in the header above the terminal",
+  },
+  "services.shellRefusedForbidden": {
+    message: "이 서비스에서 셸을 열 권한이 없습니다.",
+    description:
+      "Web shell: in the terminal's place when bex-api refused the caller a shell ticket (Render's words, w1/203)",
+  },
+  "services.shellRefusedGeneric": {
+    message:
+      "셸을 실행하지 못했습니다. 페이지를 새로고침하거나 서비스를 수동으로 다시 배포해 보세요.",
+    description:
+      "Web shell: in the terminal's place when bex-api refused a shell ticket for any other reason (Render's words, w1/203)",
+  },
+  "services.shellRefusedError": {
+    message: "오류: {message}",
+    description:
+      "Web shell: under services.shellRefusedGeneric; {message} is the server's reason for refusing the shell ticket (Render's words, w1/203)",
   },
   "services.shellInstanceLabel": {
     message: "인스턴스",
