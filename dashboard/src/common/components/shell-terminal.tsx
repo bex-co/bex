@@ -459,6 +459,8 @@ function newSessionReset(term: XTerminal): string {
  * - The terminal, with its scrollback, stays across tries and restarts.
  *   "Start a new shell", or any key after the shell exited or gave up, opens
  *   a new session in it.
+ * - Keys typed while a session connects or a try waits are sent, in order,
+ *   once its shell first writes (w1/202). A session that ends drops them.
  *
  * `onEnd` is told every reason the gateway gives, as `ShellTerminal`'s is.
  * `onRefusedChange` is told when a ticket mint is refused, which no try
@@ -531,6 +533,9 @@ export function ReconnectingShellTerminal({
     // dropped; and whether the current one has written anything.
     let sessions = 0;
     let hasOutput = false;
+    // Keys typed before this session's shell wrote anything, or while no
+    // socket is open, as Render's terminal keeps them (w1/202).
+    let typedAhead: string[] = [];
 
     const resize = () => {
       if (!term || !fit) return;
@@ -553,9 +558,17 @@ export function ReconnectingShellTerminal({
       timer = undefined;
       waitingForTab = false;
     };
+    // Leaves what the last session's programs turned on, as Render does when
+    // a try starts to wait and before each new session: a mouse report or a
+    // bracketed paste typed meanwhile would reach the next shell as garbage.
+    const leaveSession = () => {
+      if (term && hasOutput) term.write(newSessionReset(term));
+      hasOutput = false;
+    };
     const finish = (line: string, tone: Tone, restartOnKey = false) => {
       release();
       stopWaiting();
+      typedAhead = [];
       over = { restartOnKey };
       setBar({ kind: "ended", line, tone });
     };
@@ -599,6 +612,7 @@ export function ReconnectingShellTerminal({
         else finish(t(copy.disconnected), "warning", true);
         return;
       }
+      leaveSession();
       setBar({ kind: "reconnecting" });
       timer = setTimeout(due, reconnectDelay(tries));
       tries += 1;
@@ -607,8 +621,7 @@ export function ReconnectingShellTerminal({
     async function connect() {
       const current = ++sessions;
       release();
-      hasOutput = false;
-      if (current > 1 && term) term.write(newSessionReset(term));
+      leaveSession();
       let ticket: ShellTicket;
       try {
         ticket = await mint();
@@ -631,6 +644,8 @@ export function ReconnectingShellTerminal({
           if (!hasOutput) {
             hasOutput = true;
             setBar({ kind: "connected" });
+            for (const data of typedAhead) socket.send(encoder.encode(data));
+            typedAhead = [];
           }
           term?.write(new Uint8Array(event.data as ArrayBuffer));
           return;
@@ -667,16 +682,20 @@ export function ReconnectingShellTerminal({
       const open = await loadTerminal();
       if (cancelled || !containerRef.current) return;
       ({ term, fit } = open(containerRef.current));
-      // Keystrokes and paste go to the shell as binary stdin frames. Any key
-      // resets the count of tries, and one typed after the shell exited or
-      // gave up starts a new shell, as on Render.
+      // Keystrokes and paste go to the shell as binary stdin frames, or wait
+      // for its first output. Any key resets the count of tries, and one typed
+      // after the shell exited or gave up starts a new shell, as on Render.
       term.onData((data) => {
         tries = 0;
         if (over) {
           if (over.restartOnKey) restart.current();
           return;
         }
-        if (ws?.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
+        if (hasOutput && ws?.readyState === WebSocket.OPEN) {
+          ws.send(encoder.encode(data));
+        } else {
+          typedAhead.push(data);
+        }
       });
       observer = new ResizeObserver(resize);
       observer.observe(containerRef.current);

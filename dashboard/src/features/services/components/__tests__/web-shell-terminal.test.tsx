@@ -112,6 +112,11 @@ class FakeWebSocket {
 
 const sockets = () => FakeWebSocket.instances;
 const lastSocket = () => sockets()[sockets().length - 1]!;
+/** What a socket carried to the shell's stdin, frame by frame. */
+const stdin = (ws: FakeWebSocket) =>
+  ws.sent
+    .filter((m) => typeof m !== "string")
+    .map((m) => new TextDecoder().decode(m as ArrayBufferView));
 
 /** Runs pending promises and any timer due within `ms`, inside act. */
 async function advance(ms = 0) {
@@ -322,12 +327,158 @@ describe("WebShellTerminal", () => {
       h.writes.map((w) => new TextDecoder().decode(w as Uint8Array)),
     ).toEqual(["$ "]);
     act(() => h.typeInto("ls\n"));
-    const stdin = lastSocket().sent.find((m) => typeof m !== "string");
-    expect(
-      stdin,
-      "keystrokes should be sent as a binary stdin frame",
-    ).toBeDefined();
-    expect(new TextDecoder().decode(stdin as ArrayBufferView)).toBe("ls\n");
+    expect(stdin(lastSocket())).toEqual(["ls\n"]);
+  });
+
+  // w1/202: Render's terminal keeps keys typed before a session's first
+  // output, or while no socket is open, and sends them with that output.
+  describe("keys typed before the shell writes (w1/202)", () => {
+    /** Holds the next ticket mint until it is granted or refused. */
+    function holdMint() {
+      let settle!: { grant: () => void; refuse: (err: unknown) => void };
+      createShellSession.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            settle = {
+              grant: () =>
+                resolve({
+                  ticket: "tkt-held",
+                  url: "wss://ssh.bex.co/shell",
+                  expiresAt: "",
+                }),
+              refuse: reject,
+            };
+          }),
+      );
+      return {
+        grant: () => act(async () => settle.grant()),
+        refuse: (err: unknown) => act(async () => settle.refuse(err)),
+      };
+    }
+
+    it("sends them once, in order, with the shell's first output", async () => {
+      const mint = holdMint();
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      act(() => h.typeInto("ec")); // while the ticket is minted
+      await mint.grant();
+      const ws = lastSocket();
+      act(() => h.typeInto("ho")); // while the socket opens
+      await act(async () => ws.open());
+      act(() => h.typeInto(" hi\r")); // open, but the shell has not written
+      expect(stdin(ws)).toEqual([]);
+
+      // Sent before the output reaches the terminal, as Render's are, so
+      // they reach the shell before the terminal answers anything it asked.
+      const sentAtWrite: string[][] = [];
+      const write = vi
+        .spyOn(h.term, "write")
+        .mockImplementation(() => void sentAtWrite.push(stdin(ws)));
+      try {
+        await act(async () => ws.output("$ "));
+      } finally {
+        write.mockRestore();
+      }
+      expect(sentAtWrite).toEqual([["ec", "ho", " hi\r"]]);
+      // And never again.
+      await act(async () => ws.output("hi\r\n$ "));
+      act(() => h.typeInto("x"));
+      expect(stdin(ws)).toEqual(["ec", "ho", " hi\r", "x"]);
+    });
+
+    it("keeps keys typed while it reconnects for the next session's first output", async () => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      await live();
+      const first = lastSocket();
+      await act(async () => first.drop());
+      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+      act(() => h.typeInto("l"));
+      act(() => h.typeInto("s\r"));
+      await advance(1000);
+      const next = lastSocket();
+      expect(next).not.toBe(first);
+      act(() => h.typeInto("pwd\r")); // while the next try connects
+      await act(async () => next.open());
+      expect(stdin(next)).toEqual([]);
+      await act(async () => next.output("$ "));
+      expect(stdin(next)).toEqual(["l", "s\r", "pwd\r"]);
+      expect(stdin(first)).toEqual([]);
+    });
+
+    it("keeps them across a try that closed before the shell wrote", async () => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      act(() => h.typeInto("ls\r"));
+      await act(async () => {
+        lastSocket().open();
+        lastSocket().drop();
+      });
+      await advance(1000);
+      await live();
+      expect(sockets()).toHaveLength(2);
+      expect(stdin(sockets()[0]!)).toEqual([]);
+      expect(stdin(lastSocket())).toEqual(["ls\r"]);
+    });
+
+    it("sends nothing to the next session after one that ended for good", async () => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      act(() => h.typeInto("ls\r"));
+      await act(async () => {
+        lastSocket().open();
+        lastSocket().frame({ type: "error", reason: "revoked" });
+      });
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Your access to this service ended.",
+      );
+      await act(async () => {
+        screen.getByRole("button", { name: "Start a new shell" }).click();
+      });
+      await advance();
+      await live();
+      expect(sockets()).toHaveLength(2);
+      expect(stdin(sockets()[0]!)).toEqual([]);
+      expect(stdin(lastSocket())).toEqual([]);
+    });
+
+    it("drops keys typed while it reconnected once it gives up", async () => {
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      await live();
+      await act(async () => lastSocket().drop());
+      // The key also resets the count, so five more tries follow.
+      act(() => h.typeInto("ls\r"));
+      for (const wait of [1000, 1000, 2000, 4000, 8000, 16000]) {
+        await advance(wait);
+        await act(async () => lastSocket().drop());
+      }
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "The shell disconnected.",
+      );
+      // A key starts a new shell, and neither it nor the keys before reach it.
+      act(() => h.typeInto("a"));
+      await advance();
+      await live();
+      expect(sockets()).toHaveLength(8);
+      for (const ws of sockets()) expect(stdin(ws)).toEqual([]);
+    });
+
+    it("drops them when the ticket is refused", async () => {
+      const mint = holdMint();
+      render(<WebShellTerminal serviceId="srv-x" />);
+      await advance();
+      act(() => h.typeInto("ls\r"));
+      await mint.refuse(codedGraphQLError("FORBIDDEN", {}, "forbidden"));
+      expect(screen.getByRole("status")).toHaveTextContent("Forbidden");
+      await act(async () => {
+        screen.getByRole("button", { name: "Start a new shell" }).click();
+      });
+      await advance();
+      await live();
+      expect(sockets()).toHaveLength(1);
+      expect(stdin(lastSocket())).toEqual([]);
+    });
   });
 
   describe("reconnecting (w1/m692, Render's rule)", () => {
@@ -770,7 +921,7 @@ describe("WebShellTerminal", () => {
       expect(createShellSession).toHaveBeenCalledTimes(3);
     });
 
-    it("leaves a full-screen program's screen before the next session writes", async () => {
+    it("leaves a full-screen program's screen as the try starts to wait, before keys typed meanwhile", async () => {
       render(<WebShellTerminal serviceId="srv-x" />);
       await advance();
       await live();
@@ -778,10 +929,15 @@ describe("WebShellTerminal", () => {
       h.term.buffer.normal.cursorX = 4;
       try {
         await act(async () => lastSocket().drop());
-        await advance(1000);
+        // As Render's does: a mouse report or bracketed paste the program
+        // turned on would otherwise wrap a key typed while it waits.
         expect(h.writes.at(-1)).toBe(
           "\x1b[?1047l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[!p\r\n",
         );
+        const written = h.writes.length;
+        await advance(1000);
+        expect(createShellSession).toHaveBeenCalledTimes(2);
+        expect(h.writes).toHaveLength(written);
       } finally {
         h.term.buffer.active.type = "normal";
         h.term.buffer.normal.cursorX = 0;
@@ -813,6 +969,8 @@ describe("WebShellTerminal", () => {
       expect(createShellSession).toHaveBeenCalledTimes(before + 1);
       // The key starts the shell; it is not typed into it.
       expect(lastSocket().sent).toEqual([]);
+      await live();
+      expect(stdin(lastSocket())).toEqual([]);
     });
 
     it("stops trying once unmounted", async () => {

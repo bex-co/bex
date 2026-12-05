@@ -136,8 +136,16 @@ So an exit of 137 or 143 (a signal, such as the container stopping) tries again,
 - Each try calls `startShell` again and opens a new socket.
 - A try that comes due while the tab is hidden (`document.visibilityState`) waits until the tab is shown, then runs.
 - Any key typed into the terminal resets the count, and so does "Start a new shell". A connection that opens does not.
-- The terminal and its scrollback stay across tries and restarts. Before a new session it leaves the alternate screen, turns mouse reporting off, soft-resets (`\x1b[?1047l`, `\x1b[?1000l` … `\x1b[!p`) and starts a new line, so a shell that dropped inside a full-screen program comes back clean.
+- The terminal and its scrollback stay across tries and restarts. When a try starts to wait, and again before a new session, it leaves the alternate screen, turns mouse reporting off, soft-resets (`\x1b[?1047l`, `\x1b[?1000l` … `\x1b[!p`) and starts a new line, so a shell that dropped inside a full-screen program comes back clean (the first of these read 2026-12-05, w1/202).
 - Each socket sends a keep-alive every 30 seconds.
+
+### Keys typed before the shell writes (w1/202)
+
+**Read** 2026-12-05 from Render's public dashboard bundle, without signing in: entry chunk `index-N7T1WV1W.js`, in the terminal hook a service's and a sandbox's Shell share. No flag gates it.
+
+- A key typed before the session's shell first writes, or while its socket is not open, is kept, in order. That covers a session that is connecting and a try that waits ("Reconnecting…"). A try that closes before its shell writes keeps them for the next.
+- With the session's first output, before that output reaches the terminal, the kept keys are sent and forgotten. A shell that asks the terminal something in its first output (busybox `ash` asks where the cursor is) gets the keys before the answer.
+- A session that ends drops them. A key after an end starts a new shell and is not sent (§ The status bar).
 
 ### The status bar
 
@@ -183,7 +191,7 @@ Differences, which [w1/203](../../.pm/w1/203.md) asks the user to keep or match:
 
 **The bar's height** (w1/200) is fixed, which the first difference above calls for: 49 px with a mouse from 1024 px wide, and 61 px otherwise, for the 44 px touch button, border included, in every state and in the route's frames. It holds two lines beside the button. A longer line is clamped there with an ellipsis, and its tooltip and assistive technology read all of it. Render's bar grows with its line instead, and its terminal refits. Measured locally on 2026-12-05 at 390 px, the clamped lines take three or four: a session ended by a suspension (all languages but Chinese) or by a plan or type change (all), the browser shell not enabled (all but Chinese), a ticket refused with bex-api's English reason, and the no-`/bin/sh` line in German, Portuguese and Russian. Every other line takes one or two, and at 1440 px every line takes one.
 
-**Filed, not matched here:** keys typed while a session connects are dropped, where Render's terminal sends them once the shell writes ([w1/202](../../.pm/w1/202.md)).
+**Keys typed before the shell writes** (w1/202, 2026-12-05) are kept and sent as § Keys typed before the shell writes says, each as the binary stdin frame it was typed as. The agent session's Terminal (`ShellTerminal`) still drops a key typed before its socket opens; its reference is Devin, not Render. Checked locally against busybox `ash` that asks where the cursor is: the keys reached the shell ahead of the terminal's answer, and ran ([w1/202](../../.pm/w1/done/202.md)).
 
 ### Why a shell failed (w1/174)
 
