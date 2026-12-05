@@ -17,6 +17,8 @@ limitations under the License.
 package sandbox
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,6 +37,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -46,8 +49,12 @@ import (
 // § Images): Render's sandbox builds. An import resolves the caller's OCI
 // reference to a digest while the request waits, so the build Render returns
 // always names its digest, then copies the linux/amd64 image into the group's
-// repository in the sandbox registry in the background. A sandbox create that
-// names the build (buildId) or its name (buildName) starts from that copy.
+// repository in the sandbox registry in the background and checks it has the
+// tools Render requires (image_check.go). A source with no linux/amd64 image,
+// or an image the check refuses, is accepted and its build fails with
+// Render's code, as Render's conversion fails it after the 201 (w22/m785). A
+// sandbox create that names the build (buildId) or its name (buildName)
+// starts from that copy.
 
 // Codes. Render's errorCode vocabulary names some of these refusals; the rest
 // are bex's, because Render documents a message only.
@@ -459,10 +466,18 @@ type resolvedSource struct {
 	ref    name.Digest // repository@digest (an index's digest, when it is one)
 	image  v1.Hash     // the linux/amd64 image checked here, which the copy must write
 	size   int64       // the linux/amd64 image's compressed size, as its manifest declares
+	// failed is how a source Render accepts and then fails to convert
+	// settles, right after its 201 and with nothing copied: no linux/amd64
+	// image (unsupported_platform), or a config that is not an image's
+	// (invalid_image). The build carries Render's code, as an SDK's
+	// waitUntilReady reads it (w22/m785).
+	failed *buildFailure
 }
 
 // resolveSource resolves ref to its digest and checks the image it names can
-// run in a sandbox: linux/amd64 and within the size cap.
+// be copied: within the size cap, with every blob bex would hold. A source
+// with no linux/amd64 image, or whose config is not an image's, resolves
+// too, to a build that fails with Render's code (resolvedSource.failed).
 func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryCredential) (resolvedSource, error) {
 	parsed, err := name.ParseReference(strings.TrimSpace(ref))
 	if err != nil {
@@ -489,23 +504,48 @@ func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryC
 	if err != nil {
 		return resolvedSource{}, unavailable(err)
 	}
+	registry := parsed.Context().RegistryStr()
+	if registry == name.DefaultRegistry {
+		registry = "docker.io" // the name people write; the API host is index.docker.io
+	}
+	src := resolvedSource{
+		source: BuildSource{Repository: registry, Image: parsed.Context().RepositoryStr(), Reference: parsed.Identifier()},
+		ref:    parsed.Context().Digest(desc.Digest.String()),
+	}
+	failed := func(code, reason string) (resolvedSource, error) {
+		src.failed = &buildFailure{code: code, reason: reason}
+		return src, nil
+	}
 	img, err := desc.Image() // an index picks its linux/amd64 child (WithPlatform)
 	if err != nil {
+		if platforms, ok := indexWithoutLinuxAMD64(desc); ok {
+			return failed(buildFailedPlatform, unsupportedPlatform(platforms))
+		}
 		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
-			fmt.Sprintf("%s has no linux/amd64 image, the platform sandboxes run: %v", parsed, err), map[string]any{"field": "sourceImage"})
+			fmt.Sprintf("%s could not be read as an image: %v", parsed, err), map[string]any{"field": "sourceImage"})
 	}
 	if err := registryread.CheckConfigSize(img); err != nil {
 		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
 			fmt.Sprintf("%s: %v", parsed, err), map[string]any{"field": "sourceImage"})
 	}
-	cfg, err := img.ConfigFile()
+	manifest, err := img.Manifest()
+	if err != nil {
+		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
+			fmt.Sprintf("%s has an unreadable manifest: %v", parsed, err), map[string]any{"field": "sourceImage"})
+	}
+	if mt := manifest.Config.MediaType; mt != "" && mt != types.OCIConfigJSON && mt != types.DockerConfigJSON {
+		return failed(buildFailedInvalid, fmt.Sprintf("source image is not a container image: its config is %s, not an image config", mt))
+	}
+	raw, err := img.RawConfigFile()
 	if err != nil {
 		return resolvedSource{}, unavailable(err)
 	}
+	cfg, err := v1.ParseConfigFile(bytes.NewReader(raw))
+	if err != nil {
+		return failed(buildFailedInvalid, fmt.Sprintf("source image config is not an image config: %v", err))
+	}
 	if cfg.OS != linuxAMD64.OS || cfg.Architecture != linuxAMD64.Architecture {
-		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
-			fmt.Sprintf("%s is a %s/%s image; sandboxes run linux/amd64 images", parsed, cfg.OS, cfg.Architecture),
-			map[string]any{"field": "sourceImage", "platform": cfg.OS + "/" + cfg.Architecture})
+		return failed(buildFailedPlatform, unsupportedPlatform(platformName(v1.Platform{OS: cfg.OS, Architecture: cfg.Architecture, Variant: cfg.Variant})))
 	}
 	size, err := imageBytes(img)
 	if err != nil {
@@ -531,16 +571,58 @@ func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryC
 			fmt.Sprintf("%s is %s compressed; sandbox images are limited to %s", parsed, formatGB(size), formatGB(im.maxBytes())),
 			map[string]any{"field": "sourceImage", "sizeBytes": size, "limitBytes": im.maxBytes()})
 	}
-	registry := parsed.Context().RegistryStr()
-	if registry == name.DefaultRegistry {
-		registry = "docker.io" // the name people write; the API host is index.docker.io
+	src.image, src.size = checked, size
+	return src, nil
+}
+
+// unsupportedPlatform is the failureReason of a source of another platform,
+// in the words of Render's own, which its dashboard (and bex's,
+// imageFailureKey) rewords from the text: "source image is linux/arm64; only
+// linux/amd64 is supported" (Render's dashboard bundle, recorded by w1/m658).
+func unsupportedPlatform(platforms string) string {
+	return fmt.Sprintf("source image is %s; only linux/amd64 is supported", platforms)
+}
+
+// indexWithoutLinuxAMD64 reports an index none of whose children is a
+// linux/amd64 image, with the platforms it does name, comma-separated with no
+// space so the text reads as one platform field; false for an image, or
+// an index whose linux/amd64 child failed to load for another reason. A child
+// with no platform counts as linux/amd64, as the pick in desc.Image does, and
+// attestations (unknown/unknown) are left out of the list.
+func indexWithoutLinuxAMD64(desc *remote.Descriptor) (string, bool) {
+	if !desc.MediaType.IsIndex() {
+		return "", false
 	}
-	return resolvedSource{
-		source: BuildSource{Repository: registry, Image: parsed.Context().RepositoryStr(), Reference: parsed.Identifier()},
-		ref:    parsed.Context().Digest(desc.Digest.String()),
-		image:  checked,
-		size:   size,
-	}, nil
+	idx, err := desc.ImageIndex()
+	if err != nil {
+		return "", false
+	}
+	manifest, err := idx.IndexManifest()
+	if err != nil {
+		return "", false
+	}
+	var platforms []string
+	for _, child := range manifest.Manifests {
+		if child.Platform == nil || child.Platform.Satisfies(linuxAMD64) {
+			return "", false
+		}
+		if p := platformName(*child.Platform); p != "unknown/unknown" && !slices.Contains(platforms, p) {
+			platforms = append(platforms, p)
+		}
+	}
+	if len(platforms) == 0 {
+		return "unknown/unknown", true
+	}
+	return strings.Join(platforms, ","), true
+}
+
+// platformName is a platform as people write it: os/architecture[/variant].
+func platformName(p v1.Platform) string {
+	name := cmp.Or(p.OS, "unknown") + "/" + cmp.Or(p.Architecture, "unknown")
+	if p.Variant != "" {
+		name += "/" + p.Variant
+	}
+	return name
 }
 
 func (im *Images) sourceOptions(ctx context.Context, cred *RegistryCredential) []remote.Option {
@@ -614,7 +696,7 @@ func (s *Service) ImportImage(ctx context.Context, groupID string, req ImportIma
 	if created {
 		// The request's context ends with the response, so the copy fetches the
 		// pinned digest again on its own; the credential travels in memory only.
-		go s.Images.run(b, src.ref, src.image, req.RegistryCredential)
+		go s.Images.run(b, src, req.RegistryCredential)
 	}
 	return buildView(b), nil
 }
@@ -889,7 +971,14 @@ func displayImage(uri string) string {
 // worker slot; the heartbeat keeps a queued or running build fresh for the
 // sweeper, and stops the import when the sweeper (or anything else) has
 // settled the build already.
-func (im *Images) run(b store.SandboxBuild, ref name.Digest, image v1.Hash, cred *RegistryCredential) {
+func (im *Images) run(b store.SandboxBuild, src resolvedSource, cred *RegistryCredential) {
+	if src.failed != nil {
+		// Render accepts the import and fails its build: nothing to copy.
+		settle, done := context.WithTimeout(context.Background(), 30*time.Second)
+		defer done()
+		im.failBuild(settle, b.ID, src.failed)
+		return
+	}
 	alive, stop := context.WithCancel(context.Background())
 	defer stop()
 	go core.Heartbeat(alive, "sandbox images "+b.ID, importHeartbeat, stop, func(ctx context.Context) (bool, error) {
@@ -914,17 +1003,21 @@ func (im *Images) run(b store.SandboxBuild, ref name.Digest, image v1.Hash, cred
 		}
 		return
 	}
-	digest, size, err := im.copy(ctx, b, ref, image, cred)
+	digest, size, err := im.copy(ctx, b, src.ref, src.image, cred)
+	written := err == nil
+	if written {
+		err = im.checkImported(ctx, b, digest)
+	}
 	// The settle must land even when the copy used up the import's deadline.
 	settle, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer done()
 	if err != nil {
-		reason := "the image could not be copied: " + err.Error()
-		if errors.Is(err, context.DeadlineExceeded) {
-			reason = fmt.Sprintf("the import did not finish within %s", importTimeout)
-		}
-		if ferr := im.Store.FailSandboxBuild(settle, b.ID, buildFailureCode(err), reason); ferr != nil {
-			log.Printf("sandbox images: fail %s: %v", b.ID, ferr)
+		im.failBuild(settle, b.ID, err)
+		if written {
+			// The check refused what the copy wrote: no build names it.
+			if err := im.deleteImported(settle, b.WorkspaceID, []string{b.ID}); err != nil {
+				log.Printf("sandbox images: delete the refused image of %s: %v", b.ID, err)
+			}
 		}
 		return
 	}
@@ -958,14 +1051,33 @@ func (im *Images) deleteImported(ctx context.Context, workspace string, buildIDs
 	return errors.Join(errs...)
 }
 
-// Render's sandboxBuildFailureCode values bex records (its SDK's enum, 2026-11-13).
+// failBuild settles a build as failed with the code and reason of err.
+func (im *Images) failBuild(ctx context.Context, id string, err error) {
+	code, reason := buildFailureOf(err)
+	if ferr := im.Store.FailSandboxBuild(ctx, id, code, reason); ferr != nil {
+		log.Printf("sandbox images: fail %s: %v", id, ferr)
+	}
+}
+
+// Render's sandboxBuildFailureCode values: every one of its SDK's enum
+// (2026-11-13), which bex records.
 const (
 	buildFailedDeadline     = "deadline_exceeded"
 	buildFailedAccessDenied = "image_access_denied"
 	buildFailedNotFound     = "image_not_found"
 	buildFailedPull         = "image_pull_failed"
 	buildFailedInternal     = "internal_error"
+	buildFailedInvalid      = "invalid_image"
+	buildFailedBootTools    = "missing_boot_tools"
+	buildFailedPlatform     = "unsupported_platform"
 )
+
+// buildFailure is an image Render accepts and then fails to convert into a
+// sandbox image: the build fails with Render's code and this reason, which
+// names the problem (w22/m785).
+type buildFailure struct{ code, reason string }
+
+func (e *buildFailure) Error() string { return e.reason }
 
 // sourceError is a failure reading the source image, as opposed to writing the
 // sandbox registry: the source's fault, which Render names by kind.
@@ -981,26 +1093,34 @@ func fromOtherHost(err error, host string) bool {
 	return errors.As(err, &terr) && terr.Request != nil && terr.Request.URL != nil && terr.Request.URL.Host != host
 }
 
-// buildFailureCode classifies an import failure. Platform and size problems are
-// refused before the import starts, so they never reach here.
-func buildFailureCode(err error) string {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return buildFailedDeadline
+// buildFailureOf is the failureCode and failureReason an import failure
+// reads: the image's own (a buildFailure) as it names them, the deadline, a
+// source registry's refusal by kind, and anything on bex's side as
+// internal_error. Size and blob problems are refused before the import
+// starts, so they never reach here.
+func buildFailureOf(err error) (code, reason string) {
+	var refused *buildFailure
+	if errors.As(err, &refused) {
+		return refused.code, refused.reason
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return buildFailedDeadline, fmt.Sprintf("the import did not finish within %s", importTimeout)
+	}
+	reason = "the image could not be imported: " + err.Error()
 	var src sourceError
 	if !errors.As(err, &src) {
-		return buildFailedInternal
+		return buildFailedInternal, reason
 	}
 	var terr *transport.Error
 	if errors.As(err, &terr) {
 		switch terr.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
-			return buildFailedAccessDenied
+			return buildFailedAccessDenied, reason
 		case http.StatusNotFound:
-			return buildFailedNotFound
+			return buildFailedNotFound, reason
 		}
 	}
-	return buildFailedPull
+	return buildFailedPull, reason
 }
 
 // copy writes the linux/amd64 image at ref to the build's repository under

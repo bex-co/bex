@@ -44,6 +44,17 @@ Create "starts converting an OCI image into a sandbox image, and returns the bui
 - List: `400 invalid_sandbox_group_id`, `invalid_status`, `invalid_cursor`, `invalid_limit`.
 - Retrieve: `404 build_not_found` when the build "doesn't exist or belongs to another sandbox group"; `400 invalid_sandbox_group_id`, or `invalid build ID` for a malformed `sbb-` id.
 
+## Image requirements
+
+Render's [sandboxes-creating](https://render.com/docs/sandboxes-creating) § Image requirements, added after this file was first captured (read 2026-12-03 by `w3/m746`, page hash `b4cf31dd961b`; re-read unchanged 2026-12-05 for `w22/m785`):
+
+- Platform: "`linux/amd64`".
+- "Custom images must include the following:" `/bin/sh`, `cat`, `mkdir`, `mount`, `pivot_root`, `umount`.
+- "Most common Debian- and Alpine-based images include the required shell and utilities."
+- "To use a minimal ("distroless") image, ensure that it includes the shell and utilities listed above."
+
+The page does not say when these are checked or what a failed import reads. The build's `failureCode` (the pinned OpenAPI: "A machine-readable reason the build failed. Null unless the status is `failed`. See `sandboxBuildFailureCode` for known codes. Treat unrecognized codes as `internal_error`") takes its values from Render's generated Go clients (`render-oss/sdk` `go/pkg/render/internal/client/sandboxes/sandboxes_gen.go`, `render-oss/cli` `pkg/client/sandboxes/sandboxes_gen.go`): `deadline_exceeded`, `image_access_denied`, `image_not_found`, `image_pull_failed`, `internal_error`, `invalid_image`, `missing_boot_tools`, `unsupported_platform`. bex records each one; [ADR104 § Images](../ADR104-sandbox-render-parity.md#images-w2m358) "Failure codes" says when.
+
 ## CLI v2.36
 
 - `render sandbox-groups images import <source> --name <n> [--group <sbg>] [--registry-username <u> --registry-password-stdin] [--wait]`. "Uses the active workspace's default sandbox group unless --group is provided. Registry credentials are used for this import only and never stored." `--wait` polls until `succeeded`.
@@ -54,4 +65,5 @@ Create "starts converting an OCI image into a sandbox image, and returns the bui
 
 - `sandbox_group_suspended` is never produced: bex has no suspended sandbox groups.
 - `invalid_cursor` and `invalid_limit` (w22/004 and w22/016): a limit outside 1 to 100 or not a number is `400 invalid_limit`, and a cursor that is not an `sbb-` id (the pin says "malformed") is `400 invalid_cursor`; a well-formed cursor naming no build is an empty page, Render's end of list. GraphQL and MCP keep clamping, as Render has neither surface.
-- A refused image (no linux/amd64 image, over the size cap) is a `400 SANDBOX_IMAGE_INVALID` with no build; an unreachable source is `400 SANDBOX_IMAGE_UNAVAILABLE`; the in-flight limit is `429 SANDBOX_BUILD_LIMIT`.
+- A refused image (a manifest that cannot be read, a blob bex would not hold, over the size cap) is a `400 SANDBOX_IMAGE_INVALID` with no build; an unreachable source is `400 SANDBOX_IMAGE_UNAVAILABLE`; the in-flight limit is `429 SANDBOX_BUILD_LIMIT`.
+- A source with no linux/amd64 image, without the six tools, or whose config or layers cannot be read is accepted (`201`, `pending`) and its build fails with `unsupported_platform`, `missing_boot_tools` or `invalid_image` and a `failureReason` naming the problem (w22/m785). Whether Render refuses some sources with no linux/amd64 image at the request instead is not established; see ADR104 § Images.

@@ -1,18 +1,18 @@
 # w22 · m785 — A sandbox image import that Render fails with `unsupported_platform`, `missing_boot_tools` or `invalid_image` answers 201 and then fails with that code, as on Render
 
-**Worker:** worker22 **Goal:** an import of an image that cannot run as a sandbox answers as Render's does. The import is accepted (201, `pending`), and the build then reads `failed` with Render's `failureCode` (`unsupported_platform`, `missing_boot_tools` or `invalid_image`) and a `failureReason` that names the problem. Render's SDK `waitUntilReady()` then raises `SandboxImageFailedError` / `ImageFailedError`, where today bex refuses an image with no linux/amd64 variant with a 400 (a plain `ClientError` at `import()`), and imports an image with no `/bin/sh` as `succeeded` so that it fails only when a sandbox starts from it. **Status:** todo
+**Worker:** worker22 **Goal:** an import of an image that cannot run as a sandbox answers as Render's does. The import is accepted (201, `pending`), and the build then reads `failed` with Render's `failureCode` (`unsupported_platform`, `missing_boot_tools` or `invalid_image`) and a `failureReason` that names the problem. Render's SDK `waitUntilReady()` then raises `SandboxImageFailedError` / `ImageFailedError`, where today bex refuses an image with no linux/amd64 variant with a 400 (a plain `ClientError` at `import()`), and imports an image with no `/bin/sh` as `succeeded` so that it fails only when a sandbox starts from it. **Status:** todo (t001–t003 and t005–t007 done; t004 and t008 wait for production to run them)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | An image with no linux/amd64 variant is imported (201) and then fails with `unsupported_platform` | 1h | — |
-| [t002](t002.md) | An image without Render's six boot tools fails with `missing_boot_tools`, and one whose layers or config cannot be read fails with `invalid_image` | 2h | t001 |
-| [t003](t003.md) | ADR104 § Images, the sandbox-images artifact, ADR018, the SDK checklist and the MCP tool's description say what ships | 30m | t001, t002 |
+| [t001](done/t001.md) | An image with no linux/amd64 variant is imported (201) and then fails with `unsupported_platform` — **DONE** | 1h | — |
+| [t002](done/t002.md) | An image without Render's six boot tools fails with `missing_boot_tools`, and one whose layers or config cannot be read fails with `invalid_image` — **DONE** | 2h | t001 |
+| [t003](done/t003.md) | ADR104 § Images, the sandbox-images artifact, ADR018, the SDK checklist and the MCP tool's description say what ships — **DONE** | 30m | t001, t002 |
 | [t004](t004.md) | On production: an arm64-only image and a distroless image fail with their codes through the pinned CLI and both SDKs | 40m | t003 |
-| [t005](t005.md) | Render parity | 25m | t003 |
-| [t006](t006.md) | Simplify | 20m | t005 |
-| [t007](t007.md) | Test coverage | 40m | t005, t006 |
+| [t005](done/t005.md) | Render parity — **DONE** | 25m | t003 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005, t006 |
 | [t008](t008.md) | Closeout | 10m | t004, t007 |
 
 Total: **8 tasks, about 5h45m**.

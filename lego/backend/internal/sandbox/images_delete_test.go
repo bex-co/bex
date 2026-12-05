@@ -311,10 +311,14 @@ func TestBuildFailureCode(t *testing.T) {
 		{sourceError{errors.New("connection reset")}, "image_pull_failed"},
 		{fmt.Errorf("copy: %w", context.DeadlineExceeded), "deadline_exceeded"},
 		{&transport.Error{StatusCode: http.StatusNotFound}, "internal_error"}, // the sandbox registry's own 404
+		// The image's own failure keeps Render's code, however it is wrapped (w22/m785).
+		{fmt.Errorf("check: %w", &buildFailure{code: buildFailedBootTools, reason: "image lacks cat"}), "missing_boot_tools"},
+		{&buildFailure{code: buildFailedPlatform, reason: "source image is linux/arm64"}, "unsupported_platform"},
+		{fmt.Errorf("read the imported image's layers: %w", registryReadError{errors.New("unexpected EOF")}), "internal_error"},
 		{errors.New("the sandbox registry credential is unavailable"), "internal_error"},
 	} {
-		if got := buildFailureCode(tc.err); got != tc.want {
-			t.Errorf("buildFailureCode(%v) = %q, want %q", tc.err, got, tc.want)
+		if got, _ := buildFailureOf(tc.err); got != tc.want {
+			t.Errorf("buildFailureOf(%v) = %q, want %q", tc.err, got, tc.want)
 		}
 	}
 	// A source layer read inside the write (the source image is lazy) is the

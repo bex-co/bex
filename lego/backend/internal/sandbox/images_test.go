@@ -74,7 +74,8 @@ func newImageFixture(t *testing.T) *imageFixture {
 
 func hostOf(s *httptest.Server) string { return strings.TrimPrefix(s.URL, "http://") }
 
-// pushImage puts a random image with the given platform at ref on the source
+// pushImage puts a random image with the given platform, holding the tools
+// Render requires of a sandbox image (bootToolsLayer), at ref on the source
 // registry and returns its digest.
 func pushImage(t *testing.T, ref string, platform v1.Platform, layerBytes int64) (v1.Image, string) {
 	t.Helper()
@@ -82,24 +83,26 @@ func pushImage(t *testing.T, ref string, platform v1.Platform, layerBytes int64)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if img, err = mutate.AppendLayers(img, bootToolsLayer(t)); err != nil {
+		t.Fatal(err)
+	}
+	img = onPlatform(t, img, platform)
+	return img, pushTo(t, ref, img)
+}
+
+// onPlatform is img with its config naming platform.
+func onPlatform(t *testing.T, img v1.Image, platform v1.Platform) v1.Image {
+	t.Helper()
 	cfg, err := img.ConfigFile()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg = cfg.DeepCopy()
-	cfg.OS, cfg.Architecture = platform.OS, platform.Architecture
+	cfg.OS, cfg.Architecture, cfg.Variant = platform.OS, platform.Architecture, platform.Variant
 	if img, err = mutate.ConfigFile(img, cfg); err != nil {
 		t.Fatal(err)
 	}
-	r, err := name.ParseReference(ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := remote.Write(r, img); err != nil {
-		t.Fatal(err)
-	}
-	d, _ := img.Digest()
-	return img, d.String()
+	return img
 }
 
 func (f *imageFixture) importImage(t *testing.T, body string) (int, string) {
@@ -230,30 +233,27 @@ func mustRandom(t *testing.T, p v1.Platform) v1.Image {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, _ := img.ConfigFile()
-	cfg = cfg.DeepCopy()
-	cfg.OS, cfg.Architecture = p.OS, p.Architecture
-	img, err = mutate.ConfigFile(img, cfg)
-	if err != nil {
+	if img, err = mutate.AppendLayers(img, bootToolsLayer(t)); err != nil {
 		t.Fatal(err)
 	}
-	return img
+	return onPlatform(t, img, p)
 }
 
+// What stays a 400 before any build exists (w22/m785 line 4): a malformed
+// reference, a reference the registry cannot serve, the size cap and a name
+// Render refuses. An image of another platform is a build that fails
+// (TestImportFailsAsRendersConversionDoes).
 func TestImportRefusesImagesASandboxCannotRun(t *testing.T) {
 	f := newImageFixture(t)
 	f.svc.Images.MaxBytes = 4096
-	arm := hostOf(f.source) + "/acme/arm:1"
-	pushImage(t, arm, v1.Platform{OS: "linux", Architecture: "arm64"}, 256)
 	big := hostOf(f.source) + "/acme/big:1"
 	pushImage(t, big, linuxAMD64, 8192)
 
 	for _, tc := range []struct{ body, code, mentions string }{
-		{fmt.Sprintf(`{"name":"arm","sourceImage":%q}`, arm), CodeSandboxImageInvalid, "linux/amd64"},
 		{fmt.Sprintf(`{"name":"big","sourceImage":%q}`, big), CodeSandboxImageInvalid, "limited to"},
 		{fmt.Sprintf(`{"name":"gone","sourceImage":%q}`, hostOf(f.source)+"/acme/missing:1"), CodeSandboxImageUnavailable, "could not serve"},
 		{`{"name":"bad","sourceImage":"UPPER/Case::x"}`, CodeSandboxImageInvalid, "not an image reference"},
-		{fmt.Sprintf(`{"name":"","sourceImage":%q}`, arm), CodeSandboxImageInvalid, "name must be"},
+		{fmt.Sprintf(`{"name":"","sourceImage":%q}`, big), CodeSandboxImageInvalid, "name must be"},
 		// Render reserves the build-id prefix (w8/m442).
 		{fmt.Sprintf(`{"name":"sbb-anything","sourceImage":%q}`, big), CodeSandboxImageInvalid, "the prefix reserved for build IDs"},
 	} {

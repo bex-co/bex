@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -725,9 +726,16 @@ func TestTheSDKImageListAndDeleteRequests(t *testing.T) {
 	if codes[first.ID] != nil || codes[newest.ID] != nil {
 		t.Errorf("succeeded images read %s %v and %v, want null", c.Image.FailureCode.Field, codes[first.ID], codes[newest.ID])
 	}
-	for _, recorded := range []string{buildFailedDeadline, buildFailedAccessDenied, buildFailedNotFound, buildFailedPull, buildFailedInternal} {
-		if !slices.Contains(c.Image.FailureCode.Values, recorded) {
-			t.Errorf("bex records failureCode %q, which the SDKs' vocabulary does not have", recorded)
+	recorded := []string{buildFailedDeadline, buildFailedAccessDenied, buildFailedNotFound, buildFailedPull, buildFailedInternal,
+		buildFailedInvalid, buildFailedBootTools, buildFailedPlatform}
+	for _, code := range recorded {
+		if !slices.Contains(c.Image.FailureCode.Values, code) {
+			t.Errorf("bex records failureCode %q, which the SDKs' vocabulary does not have", code)
+		}
+	}
+	for _, code := range c.Image.FailureCode.Values {
+		if !slices.Contains(recorded, code) {
+			t.Errorf("the SDKs' vocabulary has failureCode %q, which bex never records", code)
 		}
 	}
 
@@ -743,6 +751,63 @@ func TestTheSDKImageListAndDeleteRequests(t *testing.T) {
 	unknown := bindSDK(del.Path, map[string]string{"$GROUP": f.group.ID, "$IMAGE": ids.SandboxBuild.Prefix() + "-" + strings.Repeat("a", 20)})
 	if code, body := f.do(t, del.Method, unknown, ""); code != http.StatusNotFound || errCode(body) != CodeBuildNotFound {
 		t.Errorf("images.delete of an image the group never had = %d %s, want 404 %s", code, body, CodeBuildNotFound)
+	}
+}
+
+// images.import and images.waitUntilReady as both SDKs send them, for each
+// image Render's conversion fails (w22/m785): the import answers 201 pending
+// with its sourceDigest, as import() returns it, and the poll reads failed
+// with that code, one of the SDKs' vocabulary, and the failureReason
+// SandboxImageFailedError and ImageFailedError carry. Before, import() raised
+// a ClientError for an arm64 image, and a distroless one read succeeded.
+func TestTheSDKImageImportFailsWithRendersCodes(t *testing.T) {
+	c := loadSDKContract(t)
+	imp, wait := c.request(t, "images.import"), c.request(t, "images.waitUntilReady")
+	f := newImageFixture(t)
+	src := hostOf(f.source)
+	for _, tc := range []struct {
+		code, ref string
+		push      func(ref string)
+	}{
+		{buildFailedPlatform, src + "/sdk/arm:1", func(ref string) { pushImage(t, ref, v1.Platform{OS: "linux", Architecture: "arm64"}, 128) }},
+		{buildFailedBootTools, src + "/sdk/distroless:1", func(ref string) { pushTo(t, ref, imageOf(t, tarLayer(t, file("app")))) }},
+		{buildFailedInvalid, src + "/sdk/chart:1", func(ref string) {
+			pushRawConfig(t, ref, []byte(`{"name":"chart"}`), "application/vnd.cncf.helm.config.v1+json")
+		}},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			tc.push(tc.ref)
+			vars := map[string]string{"$GROUP": f.group.ID, "$SOURCE": tc.ref}
+			code, body := f.do(t, imp.Method, bindSDK(imp.Path, vars), bindVars(string(imp.Body), vars))
+			var image Build
+			if err := json.Unmarshal([]byte(body), &image); !slices.Contains(imp.Success, code) || err != nil ||
+				image.Status != store.SandboxBuildPending || image.SourceDigest == "" {
+				t.Fatalf("images.import = %d %s, want %v, pending, with its sourceDigest", code, body, imp.Success)
+			}
+			vars["$IMAGE"] = image.ID
+			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				code, body := f.do(t, wait.Method, bindSDK(wait.Path, vars), "")
+				var read map[string]any
+				if err := json.Unmarshal([]byte(body), &read); !slices.Contains(wait.Success, code) || err != nil {
+					t.Fatalf("waitUntilReady's read = %d %s", code, body)
+				}
+				switch read["status"] {
+				case store.SandboxBuildFailed:
+					got, _ := read[c.Image.FailureCode.Field].(string)
+					reason, _ := read["failureReason"].(string)
+					if got != tc.code || !slices.Contains(c.Image.FailureCode.Values, got) || reason == "" {
+						t.Fatalf("the failed image reads %s %q and failureReason %q, want %s, one of %v, and a reason",
+							c.Image.FailureCode.Field, got, reason, tc.code, c.Image.FailureCode.Values)
+					}
+					return
+				case store.SandboxBuildSucceeded:
+					t.Fatalf("the image succeeded: %s", body)
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("the image is still %v", read["status"])
+				}
+			}
+		})
 	}
 }
 

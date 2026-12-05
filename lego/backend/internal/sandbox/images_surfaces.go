@@ -192,7 +192,7 @@ type importImageArgs struct {
 }
 
 func (s *Service) registerImageMCP(server *mcp.Server) {
-	addTool(s, server, &mcp.Tool{Name: "import_sandbox_image", Description: "Import an OCI image (sourceImage, by tag or digest, e.g. python:3.13) into a sandbox group under a name, so sandboxes can start from it (spawn_sandbox buildId or buildName). Returns at once with status pending or running; poll get_sandbox_image until it is succeeded or failed (failureReason says why). Only linux/amd64 images run. registryCredential {username, password} pulls from a private registry and is used for this import only, never stored. Importing a name and digest the group already has returns that image."},
+	addTool(s, server, &mcp.Tool{Name: "import_sandbox_image", Description: "Import an OCI image (sourceImage, by tag or digest, e.g. python:3.13) into a sandbox group under a name, so sandboxes can start from it (spawn_sandbox buildId or buildName). Returns at once with status pending or running; poll get_sandbox_image until it is succeeded or failed (failureCode and failureReason say why). An image must be linux/amd64 and include /bin/sh, cat, mkdir, mount, pivot_root and umount: one that is not fails with unsupported_platform, one without them with missing_boot_tools, and one whose config or layers cannot be read with invalid_image. registryCredential {username, password} pulls from a private registry and is used for this import only, never stored. Importing a name and digest the group already has returns that image."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in importImageArgs) (*mcp.CallToolResult, Build, error) {
 			b, err := s.ImportImage(ctx, in.SandboxGroupID, in.ImportImageRequest)
 			return nil, b, err
