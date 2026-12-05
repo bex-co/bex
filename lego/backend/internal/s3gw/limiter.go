@@ -90,6 +90,9 @@ type requestLimits struct {
 	perWorkspace *core.KeyedRateLimiter[string]
 	perKey       *core.KeyedRateLimiter[string]
 	listings     *core.KeyedRateLimiter[string]
+	// now is the clock the budgets refill by. A test freezes it, so a burst
+	// meets exactly its budget however slowly the host serves it.
+	now func() time.Time
 }
 
 func newRequestLimits() *requestLimits {
@@ -97,16 +100,18 @@ func newRequestLimits() *requestLimits {
 		perWorkspace: core.NewKeyedRateLimiter[string](objectstorage.S3RequestsPerSecondPerWorkspace*60, objectstorage.S3RequestBurstPerWorkspace, 10*time.Minute, time.Minute),
 		perKey:       core.NewKeyedRateLimiter[string](objectstorage.S3RequestsPerSecondPerKey*60, objectstorage.S3RequestBurstPerKey, 10*time.Minute, time.Minute),
 		listings:     core.NewKeyedRateLimiter[string](objectstorage.ListingsPerSecondPerWorkspace*60, objectstorage.ListingsPerSecondPerWorkspace, 10*time.Minute, time.Minute),
+		now:          time.Now,
 	}
 }
 
 // allow spends one request of the key's and the workspace's budgets.
 func (l *requestLimits) allow(keyID, workspaceID string) bool {
-	return l.perKey.Bucket(keyID).Allow() && l.perWorkspace.Bucket(workspaceID).Allow()
+	now := l.now()
+	return l.perKey.Bucket(keyID).AllowN(now, 1) && l.perWorkspace.Bucket(workspaceID).AllowN(now, 1)
 }
 
 // allowListing spends one listing of the workspace's budget: Wasabi counts what a
 // listing reads as egress, so listings are capped on their own.
 func (l *requestLimits) allowListing(workspaceID string) bool {
-	return l.listings.Bucket(workspaceID).Allow()
+	return l.listings.Bucket(workspaceID).AllowN(l.now(), 1)
 }

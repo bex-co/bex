@@ -217,6 +217,11 @@ func TestDownloadsArePacedPerWorkspaceAndTenParallelRangesAreNeverRefused(t *tes
 
 func TestRequestRatesAreCappedPerWorkspaceAndPerKeyWithSlowDownNever429(t *testing.T) {
 	p := newPGRig(t)
+	// The budgets refill at 50 and 100 a second, so on a loaded host the burst
+	// below outlasted the refill and every request was served. With the clock
+	// frozen nothing refills: the burst meets exactly its budget.
+	frozen := time.Now()
+	p.gw.limits.now = func() time.Time { return frozen }
 	k := p.newKey(objectstorage.KeyPermissionRead, 0)
 	other := p.newKey(objectstorage.KeyPermissionRead, 0)
 	refused, ok := 0, 0
