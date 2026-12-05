@@ -18,11 +18,16 @@ package logs
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/types/renderlog"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -41,6 +46,7 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 		commit = "90aff00645fe42f60ab68fb4ce96e527c081c95c"
 	)
 	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	notice := renderlog.Plain.Line(renderlog.LostRepoAccess)
 	cloning := renderlog.BuildShell.Line("Cloning from https://github.com/bex-co/hello-go")
 	checkout := renderlog.BuildShell.Line("Checking out commit " + commit + " in branch main")
 	empty := "\x1b[34m\x1b[1m==>\x1b(B\x1b[m \x1b[1mEmpty build command; skipping build\x1b(B\x1b[m"
@@ -54,6 +60,10 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 		if status != deployStatusBuildInProgress {
 			d.FinishedAt = base.Add(30 * time.Second)
 		}
+		return d
+	}
+	lost := func(d DeployProgress) DeployProgress {
+		d.CloneAccessLost = true
 		return d
 	}
 	at := func(lines []LogEntry, msg string) int {
@@ -86,6 +96,16 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 			row(appv1alpha1.CloneLinesNarration, deployStatusCanceled, "", commit), []string{cloning}},
 		"a direct publish of an unresolved tip": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, "live", "", ""), []string{cloning, empty}},
+		// w6/223: a direct publish whose installation lost access logs
+		// Render's plain notice before Cloning from, then publishes a public
+		// repository or fails a private fetch; a build whose own clone step
+		// writes the notice does not duplicate it here.
+		"a direct publish with lost access that went live": {appv1alpha1.TypeStaticSite,
+			lost(row(appv1alpha1.CloneLinesNarration, "live", "", commit)), []string{notice, cloning, checkout, empty}},
+		"a direct publish with lost access that could not fetch": {appv1alpha1.TypeStaticSite,
+			lost(row(appv1alpha1.CloneLinesNarration, "build_failed", `could not fetch "main" from this service's repository`, commit)), []string{notice, cloning}},
+		"a direct publish with lost access still cloning": {appv1alpha1.TypeStaticSite,
+			lost(row(appv1alpha1.CloneLinesNarration, deployStatusBuildInProgress, "", commit)), []string{notice, cloning}},
 		// w6/m786: a direct publish whose root directory holds a dependency
 		// manifest hands its release to the native build, and its row is
 		// restamped build: the build's log writes the clone lines, the
@@ -93,6 +113,8 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 		// failure, so this log writes none of them.
 		"a release the direct publish handed to the build": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesBuild, "live", "", commit), nil},
+		"a handed-over release with lost access writes no narrated notice": {appv1alpha1.TypeStaticSite,
+			lost(row(appv1alpha1.CloneLinesBuild, "live", "", commit)), nil},
 		"a handed-over release missing its publish directory": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesBuild, "build_failed", handedOverMissingDir, commit), nil},
 		"a handed-over release still building": {appv1alpha1.TypeStaticSite,
@@ -172,5 +194,123 @@ func TestProgressFollowerEmitsTheEmptyBuildLineOnceTheCloneCheckedOut(t *testing
 	at := slices.Index(got, empty)
 	if at < 0 || slices.Index(got[at+1:], empty) >= 0 || slices.Index(got, checkout) != at-1 {
 		t.Fatalf("want the line once, right after %q: %q", checkout, got)
+	}
+}
+
+// w6/223: a direct publish whose installation lost access logs Render's plain
+// notice before Cloning from on REST, GraphQL and MCP (and the live tail),
+// while a site whose grant holds logs no notice.
+func TestDirectPublishLostAccessNoticeReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
+	const (
+		repo   = "https://github.com/bex-co/site"
+		commit = "90aff00645fe42f60ab68fb4ce96e527c081c95c"
+	)
+	base := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	notice := renderlog.Plain.Line(renderlog.LostRepoAccess)
+	cloning := renderlog.BuildShell.Line(renderlog.CloningFrom(repo))
+
+	for name, accessLost := range map[string]bool{"lost access": true, "grant holds": false} {
+		t.Run(name, func(t *testing.T) {
+			d := DeployProgress{
+				ID: "dep-site", Status: "live", Built: true, Repo: repo, Branch: "main", Commit: commit,
+				CreatedAt: base, StartedAt: base.Add(2 * time.Second), FinishedAt: base.Add(15 * time.Second),
+				CloneLines: appv1alpha1.CloneLinesNarration, CloneAccessLost: accessLost,
+			}
+			app := sampleApp("site")
+			app.Spec.Type, app.Spec.Image, app.Spec.Repo = appv1alpha1.TypeStaticSite, "", repo
+			svc := newService(nil, app)
+			svc.PodLogs, svc.PodLogsFollow = nil, nil
+			svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
+			svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{d}, nil }
+
+			start, end := base.Add(-time.Second).Format(time.RFC3339), base.Add(time.Minute).Format(time.RFC3339)
+			check := func(surface string, msgs []string) {
+				t.Helper()
+				ci := slices.Index(msgs, cloning)
+				ni := slices.Index(msgs, notice)
+				if ci < 0 {
+					t.Fatalf("%s missing Cloning from: %q", surface, msgs)
+				}
+				if accessLost {
+					if ni < 0 || ni != ci-1 {
+						t.Fatalf("%s: want plain lost-access notice directly before Cloning from (notice=%d cloning=%d): %q", surface, ni, ci, msgs)
+					}
+				} else if ni >= 0 {
+					t.Fatalf("%s: granted site must not log lost-access notice: %q", surface, msgs)
+				}
+			}
+
+			// REST (also what `bex logs` reads)
+			rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=site&type=build&direction=forward&startTime="+start+"&endTime="+end)
+			var restEnv renderLogList
+			if err := json.Unmarshal(rec.Body.Bytes(), &restEnv); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("REST = %d %s (%v)", rec.Code, rec.Body, err)
+			}
+			var restMsgs []string
+			for _, l := range restEnv.Logs {
+				restMsgs = append(restMsgs, l.Message)
+			}
+			check("REST", restMsgs)
+
+			// GraphQL (also what the dashboard reads)
+			schema, err := gqlSchema(svc)
+			if err != nil {
+				t.Fatalf("schema: %v", err)
+			}
+			data := runQuery(t, schema, `{ logs(resource:"site", type:"build", direction:"forward", startTime:"`+start+`", endTime:"`+end+`") { logs { message } } }`)
+			var gqlMsgs []string
+			for _, row := range data["logs"].(map[string]any)["logs"].([]any) {
+				gqlMsgs = append(gqlMsgs, row.(map[string]any)["message"].(string))
+			}
+			check("GraphQL", gqlMsgs)
+			if !slices.Equal(gqlMsgs, restMsgs) {
+				t.Fatalf("GraphQL %q != REST %q", gqlMsgs, restMsgs)
+			}
+
+			// MCP
+			srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+			svc.RegisterMCP(srv)
+			serverT, clientT := mcp.NewInMemoryTransports()
+			ctx := context.Background()
+			if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+				t.Fatal(err)
+			}
+			cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cs.Close() })
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
+				"resource": []string{"site"}, "type": []string{LogTypeBuild}, "direction": "forward", "startTime": start, "endTime": end,
+			}})
+			if err != nil || res.IsError {
+				t.Fatalf("list_logs: %v %+v", err, res)
+			}
+			var mcpEnv renderLogList
+			rendertest.DecodeMCPText(t, res, &mcpEnv)
+			var mcpMsgs []string
+			for _, l := range mcpEnv.Logs {
+				mcpMsgs = append(mcpMsgs, l.Message)
+			}
+			check("MCP", mcpMsgs)
+			if !slices.Equal(mcpMsgs, restMsgs) {
+				t.Fatalf("MCP %q != REST %q", mcpMsgs, restMsgs)
+			}
+
+			// Live tail (progressFollower)
+			follower := svc.newProgressFollower(LogQuery{App: "site", Types: []string{LogTypeBuild}}, "site", progressContext{serviceType: appv1alpha1.TypeStaticSite})
+			var tailMsgs []string
+			emit := func(e LogEntry) error { tailMsgs = append(tailMsgs, e.Message); return nil }
+			if err := follower.emitReached(ctx, emit); err != nil {
+				t.Fatal(err)
+			}
+			if err := follower.emitReached(ctx, emit); err != nil {
+				t.Fatal(err)
+			}
+			check("tail", tailMsgs)
+			if accessLost && slices.Index(tailMsgs[slices.Index(tailMsgs, notice)+1:], notice) >= 0 {
+				t.Fatalf("tail emitted lost-access notice more than once: %q", tailMsgs)
+			}
+		})
 	}
 }

@@ -143,6 +143,12 @@ type DeployProgress struct {
 	// direct static publish cloned it and this log writes them; "" for a row
 	// an older operator built, which keeps `==> Building from`.
 	CloneLines string
+	// CloneAccessLost reports that the release's clone Secret carried
+	// CloneAccessLost (w6/223): the workspace's GitHub installation no longer
+	// grants a repository the service was connected through. A direct static
+	// publish narrates Render's plain lost-access notice before `==> Cloning
+	// from`.
+	CloneAccessLost bool
 	// PreDeploy is the deploy's pre-deploy step as its row recorded it
 	// (w32/m572); the zero value is no step, or one an older operator ran.
 	PreDeploy PreDeployRun
@@ -573,12 +579,18 @@ func sourceLines(d DeployProgress, repo, branch string) []string {
 	return []string{buildingFromLine(repo, branch, d.Commit)}
 }
 
-// narratedCloneLines are Render's clone lines for a direct publish: the
-// repository it cloned, then the commit it checked out once its row shows
-// the clone got past the checkout (cloneCheckedOut) and records the full
-// commit. Both in Render's BuildShell form, as the build's clone writes them.
+// narratedCloneLines are Render's clone lines for a direct publish: Render's
+// plain lost-access notice when the installation no longer grants the
+// repository (w6/223), the repository it cloned, then the commit it checked
+// out once its row shows the clone got past the checkout (cloneCheckedOut)
+// and records the full commit. Cloning from and Checking out commit carry
+// Render's BuildShell form, as the build's clone writes them.
 func narratedCloneLines(d DeployProgress, repo, branch string) []string {
-	lines := []string{renderlog.BuildShell.Line(renderlog.CloningFrom(renderlog.CloneURL(repo)))}
+	var lines []string
+	if d.CloneAccessLost {
+		lines = append(lines, renderlog.Plain.Line(renderlog.LostRepoAccess))
+	}
+	lines = append(lines, renderlog.BuildShell.Line(renderlog.CloningFrom(renderlog.CloneURL(repo))))
 	if core.ValidCommitSHA(d.Commit) && cloneCheckedOut(d) {
 		lines = append(lines, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(d.Commit, cmp.Or(branch, appv1alpha1.DefaultBranch))))
 	}

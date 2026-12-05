@@ -2531,21 +2531,44 @@ func deployBranch(spec appv1alpha1.AppSpec) string {
 // reports whether either changed.
 func recordBuildDispatch(app *appv1alpha1.App, obs build.Observation, now time.Time) bool {
 	holdEnded := endBuildHold(app, now)
-	cloneStamped := obs.CloneLines && stampCloneLines(app, appv1alpha1.CloneLinesBuild)
+	cloneStamped := obs.CloneLines && stampCloneLines(app, appv1alpha1.CloneLinesBuild, false)
 	return holdEnded || cloneStamped
 }
 
 // stampCloneLines records how the current release's source is cloned
-// (status.cloneLines, w6/m771) and reports whether that changed the status.
-// bex-api copies it onto the release's deploy row, whose log then writes no
-// `==> Building from`.
-func stampCloneLines(app *appv1alpha1.App, writer string) bool {
-	next := appv1alpha1.CloneLinesStatus{Generation: releaseGeneration(app), Writer: writer}
+// (status.cloneLines, w6/m771, w6/223) and reports whether that changed the
+// status. bex-api copies it onto the release's deploy row, whose log then
+// writes no `==> Building from`, and for a direct publish writes Render's
+// lost-access notice when accessLost holds.
+func stampCloneLines(app *appv1alpha1.App, writer string, accessLost bool) bool {
+	next := appv1alpha1.CloneLinesStatus{Generation: releaseGeneration(app), Writer: writer, AccessLost: accessLost}
 	if app.Status.CloneLines != nil && *app.Status.CloneLines == next {
 		return false
 	}
 	app.Status.CloneLines = &next
 	return true
+}
+
+// directPublishAccessLost reports whether app's clone Secret carries
+// CloneAccessLost (w6/223): bex-api wrote it when the workspace's GitHub
+// installation no longer grants a repository the service was connected
+// through. Once stamped for this release, the recorded verdict stands without
+// re-reading the Secret on every observe pass.
+func (r *AppReconciler) directPublishAccessLost(ctx context.Context, app *appv1alpha1.App) (bool, error) {
+	if app.Spec.CloneSecret == "" {
+		return false, nil
+	}
+	if rec := app.Status.CloneLines; rec != nil && rec.Generation == releaseGeneration(app) && rec.Writer == appv1alpha1.CloneLinesNarration {
+		return rec.AccessLost, nil
+	}
+	var src corev1.Secret
+	if err := r.buildPlaneClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: app.Spec.CloneSecret}, &src); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return string(src.Data[appv1alpha1.CloneSecretAccessKey]) == appv1alpha1.CloneAccessLost, nil
 }
 
 // buildEnv selects literal App.spec.env entries for the active source builder.
@@ -5435,8 +5458,15 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 	}
 	// A direct publish's clone is the site's build, and its output reaches
 	// no build log: the deploy log writes Render's clone lines for it
-	// (w6/m771).
-	cloneStamped := direct && stampCloneLines(app, appv1alpha1.CloneLinesNarration)
+	// (w6/m771), including Render's lost-access notice when the clone Secret
+	// carries CloneAccessLost (w6/223).
+	var accessLost bool
+	if direct {
+		if accessLost, err = r.directPublishAccessLost(ctx, app); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	cloneStamped := direct && stampCloneLines(app, appv1alpha1.CloneLinesNarration, accessLost)
 	switch obs.Phase {
 	case publish.PhaseSucceeded:
 		return ctrl.Result{}, nil

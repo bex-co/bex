@@ -1211,8 +1211,8 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 	// whose clone writes Render's clone lines never shows `==> Building from`
 	// beside them, not even for a pass. A direct publish that handed its
 	// release to the build restamps the row build (w6/m786).
-	if writer := cloneLinesFor(cur, open.Generation); cloneLinesTakes(open.CloneLines, writer) {
-		if err := r.Store.SetDeployCloneLines(ctx, open.ID, writer); err != nil {
+	if writer, accessLost := cloneLinesFor(cur, open.Generation); cloneLinesTakes(open.CloneLines, writer) {
+		if err := r.Store.SetDeployCloneLines(ctx, open.ID, writer, accessLost); err != nil {
 			log.Printf("controlplane: set deploy clone lines %s: %v", open.ID, err)
 		}
 	}
@@ -1408,15 +1408,15 @@ func deployCloseFailureReason(cur *appv1alpha1.App, open Deploy, status string, 
 }
 
 // cloneLinesFor is how the operator cloned one deploy row's release
-// (status.cloneLines, w6/m771): appv1alpha1.CloneLinesBuild or
-// CloneLinesNarration, "" when the record is another release's or there is
-// none.
-func cloneLinesFor(app *appv1alpha1.App, generation int64) string {
+// (status.cloneLines, w6/m771, w6/223): appv1alpha1.CloneLinesBuild or
+// CloneLinesNarration and whether the clone Secret carried CloneAccessLost,
+// or ("", false) when the record is another release's or there is none.
+func cloneLinesFor(app *appv1alpha1.App, generation int64) (writer string, accessLost bool) {
 	rec := app.Status.CloneLines
 	if rec == nil || generation <= 0 || rec.Generation != generation {
-		return ""
+		return "", false
 	}
-	return rec.Writer
+	return rec.Writer, rec.AccessLost
 }
 
 // releaseRolloutFor is the operator's record of one deploy row's release

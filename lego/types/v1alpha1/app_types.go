@@ -2178,6 +2178,14 @@ type CloneLinesStatus struct {
 	// Writer is CloneLinesBuild or CloneLinesNarration.
 	// +kubebuilder:validation:Enum=build;narration
 	Writer string `json:"writer"`
+
+	// AccessLost reports that the release's clone Secret carried
+	// CloneAccessLost (w6/223): the workspace's GitHub installation no longer
+	// grants a repository the service was connected through. A direct static
+	// publish's deploy log then writes Render's lost-access notice before
+	// `==> Cloning from`.
+	// +optional
+	AccessLost bool `json:"accessLost,omitempty"`
 }
 
 // InstallHandoverStatus records a release whose static site the direct

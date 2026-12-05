@@ -328,4 +328,62 @@ var _ = Describe("a direct static publish (w32/028)", func() {
 			FinishedAt: "2026-11-16T03:06:15Z",
 		}), "the clone step's window is the build the deploy reports")
 	})
+
+	// w6/223: a direct publish whose clone Secret carries CloneAccessLost
+	// records AccessLost on status.cloneLines for its release, so the deploy
+	// log narrates Render's lost-access notice before `==> Cloning from`; a
+	// later release whose grant returned records AccessLost=false.
+	It("records AccessLost on status.cloneLines when the direct publish clone Secret lost access", func() {
+		site := types.NamespacedName{Name: "site-direct-lost-access", Namespace: ns}
+		createSite(site, "main")
+
+		secretName := appv1alpha1.CloneSecretName(site.Name)
+		cloneSecret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: ns},
+			Data: map[string][]byte{
+				"token":                          nil,
+				appv1alpha1.CloneSecretAccessKey: []byte(appv1alpha1.CloneAccessLost),
+			},
+		}
+		Expect(k8sClient.Create(ctx, cloneSecret)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, cloneSecret) })
+
+		app := envtestApp(site)
+		app.Spec.CloneSecret = secretName
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+
+		By("stamping AccessLost on the release dispatched while the grant is lost")
+		reconcileN(site)
+		first := envtestApp(site)
+		firstGen := releaseGeneration(first)
+		Expect(first.Status.CloneLines).To(Equal(&appv1alpha1.CloneLinesStatus{
+			Generation: firstGen,
+			Writer:     appv1alpha1.CloneLinesNarration,
+			AccessLost: true,
+		}))
+
+		By("keeping the first release's verdict while in flight and serving the published site")
+		cloneSecret.Data = map[string][]byte{"token": []byte("ghs_restored")}
+		Expect(k8sClient.Update(ctx, cloneSecret)).To(Succeed())
+		firstJob := job(site)
+		endClone(placePod(firstJob), 0, "", metav1.Now(), metav1.Now())
+		reconcileN(site)
+		Expect(envtestApp(site).Status.CloneLines).To(Equal(&appv1alpha1.CloneLinesStatus{
+			Generation: firstGen,
+			Writer:     appv1alpha1.CloneLinesNarration,
+			AccessLost: true,
+		}))
+		completeEnvtestJob(firstJob, metav1.Now())
+		reconcileN(site)
+		Expect(envtestApp(site).Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
+
+		By("clearing AccessLost on the next release after the grant returned")
+		secondGen := deploy(site, commitB, "2026-12-05T10:00:00Z", nil)
+		reconcileN(site)
+		Expect(envtestApp(site).Status.CloneLines).To(Equal(&appv1alpha1.CloneLinesStatus{
+			Generation: secondGen,
+			Writer:     appv1alpha1.CloneLinesNarration,
+			AccessLost: false,
+		}))
+	})
 })

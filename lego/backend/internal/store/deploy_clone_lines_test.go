@@ -68,26 +68,28 @@ func TestReconcilerCopiesTheReleasesCloneLinesOntoItsOwnRow(t *testing.T) {
 		t.Fatalf("a later record rewrote the row's to %q", got)
 	}
 
-	// w6/m786: a direct publish that handed its release to the native
-	// build (its root directory holds a dependency manifest) restamps its
-	// narrated row build, so the log reads the build's own clone lines alone.
-	app.Status.CloneLines = &appv1alpha1.CloneLinesStatus{Generation: 3, Writer: appv1alpha1.CloneLinesNarration}
+	// w6/m786 + w6/223: a direct publish records AccessLost beside narration;
+	// handing the release over to the native build restamps it build with
+	// AccessLost cleared, so the log reads the build's own clone lines alone.
+	app.Status.CloneLines = &appv1alpha1.CloneLinesStatus{Generation: 3, Writer: appv1alpha1.CloneLinesNarration, AccessLost: true}
 	app.Generation, app.Status.ReleaseGeneration = 3, 3
 	app.Status.Conditions[0].ObservedGeneration = 3
-	if got := pass("dep-3").CloneLines; got != appv1alpha1.CloneLinesNarration {
-		t.Fatalf("the direct publish's row = %q, want %q", got, appv1alpha1.CloneLinesNarration)
+	got3 := pass("dep-3")
+	if got3.CloneLines != appv1alpha1.CloneLinesNarration || !got3.CloneAccessLost {
+		t.Fatalf("the direct publish's row = (%q, accessLost=%v), want (%q, true)", got3.CloneLines, got3.CloneAccessLost, appv1alpha1.CloneLinesNarration)
 	}
-	app.Status.CloneLines.Writer = appv1alpha1.CloneLinesBuild
-	if got := pass("dep-3").CloneLines; got != appv1alpha1.CloneLinesBuild {
-		t.Fatalf("the handed-over row = %q, want the build's %q", got, appv1alpha1.CloneLinesBuild)
+	app.Status.CloneLines.Writer, app.Status.CloneLines.AccessLost = appv1alpha1.CloneLinesBuild, false
+	got3 = pass("dep-3")
+	if got3.CloneLines != appv1alpha1.CloneLinesBuild || got3.CloneAccessLost {
+		t.Fatalf("the handed-over row = (%q, accessLost=%v), want (%q, false)", got3.CloneLines, got3.CloneAccessLost, appv1alpha1.CloneLinesBuild)
 	}
 
 	closed := time.Now()
 	m.deploys["dep-4"] = Deploy{ID: "dep-4", Generation: 4, Status: DeployLive, CreatedAt: closed, FinishedAt: &closed}
-	if err := m.SetDeployCloneLines(ctx, "dep-4", appv1alpha1.CloneLinesBuild); err != nil {
+	if err := m.SetDeployCloneLines(ctx, "dep-4", appv1alpha1.CloneLinesBuild, true); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.deploys["dep-4"].CloneLines; got != "" {
-		t.Fatalf("a closed row took a record: %q", got)
+	if got := m.deploys["dep-4"]; got.CloneLines != "" || got.CloneAccessLost {
+		t.Fatalf("a closed row took a record: %q accessLost=%v", got.CloneLines, got.CloneAccessLost)
 	}
 }

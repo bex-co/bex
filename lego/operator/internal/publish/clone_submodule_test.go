@@ -266,3 +266,29 @@ func TestExtractOfAMissingPublishDirectoryFailsInRendersWords(t *testing.T) {
 		t.Fatalf("termination message = %q, want Render's sentence", raw)
 	}
 }
+
+// w6/223: when a static site's installation lost access to its repository,
+// mintCloneSecret writes an empty token into the clone Secret. The direct
+// publish's clone script skips the credential helper when GIT_AUTH_TOKEN is
+// empty and still clones and stages a public repository.
+func TestDirectPublishWithEmptyTokenClonesAnonymously(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	fixtureRepo(t, repo, "main", map[string]string{"site/index.html": "public-site\n"})
+
+	o := testOptions()
+	o.Image, o.Repo, o.Ref, o.PublishPath, o.CloneSecret = "", "file://"+repo, "main", "site", "web-clone"
+	clone := cloneContainer(o)
+	script := clone.Command[len(clone.Command)-1]
+	if !strings.Contains(script, `if [ -n "${GIT_AUTH_TOKEN:-}" ]; then set -- "$@" -c `) {
+		t.Fatalf("clone script must guard the credential helper on non-empty GIT_AUTH_TOKEN:\n%s", script)
+	}
+	out, msg, code := runClone(t, root, o)
+	if code != 0 || msg != "" {
+		t.Fatalf("anonymous clone exited %d with %q, want 0", code, msg)
+	}
+	got, err := os.ReadFile(filepath.Join(out, "index.html"))
+	if err != nil || string(got) != "public-site\n" {
+		t.Fatalf("staged index.html = %q (%v), want public-site", got, err)
+	}
+}

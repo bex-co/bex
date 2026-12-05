@@ -69,38 +69,43 @@ func TestPGDeployCloneLinesStampsAnOpenRowOnce(t *testing.T) {
 		}
 		return d
 	}
-	set := func(writer string) {
+	set := func(writer string, accessLost bool) {
 		t.Helper()
-		if err := st.SetDeployCloneLines(ctx, app.FirstDeployID, writer); err != nil {
+		if err := st.SetDeployCloneLines(ctx, app.FirstDeployID, writer, accessLost); err != nil {
 			t.Fatal(err)
 		}
 	}
 	before := read()
-	if before.CloneLines != "" {
-		t.Fatalf("a row with no record reads %q", before.CloneLines)
+	if before.CloneLines != "" || before.CloneAccessLost {
+		t.Fatalf("a row with no record reads (%q, accessLost=%v)", before.CloneLines, before.CloneAccessLost)
 	}
 
-	set(appv1alpha1.CloneLinesNarration)
-	if got := read().CloneLines; got != appv1alpha1.CloneLinesNarration {
-		t.Fatalf("clone lines = %q, want the first record %q", got, appv1alpha1.CloneLinesNarration)
+	set(appv1alpha1.CloneLinesNarration, true)
+	if got := read(); got.CloneLines != appv1alpha1.CloneLinesNarration || !got.CloneAccessLost {
+		t.Fatalf("clone lines = (%q, accessLost=%v), want the first record (%q, true)", got.CloneLines, got.CloneAccessLost, appv1alpha1.CloneLinesNarration)
+	}
+	// A second narration stamp does not overwrite the first.
+	set(appv1alpha1.CloneLinesNarration, false)
+	if got := read(); got.CloneLines != appv1alpha1.CloneLinesNarration || !got.CloneAccessLost {
+		t.Fatalf("a later narration stamp rewrote (%q, accessLost=%v)", got.CloneLines, got.CloneAccessLost)
 	}
 	// w6/m786: a direct publish that handed its release to the native build
 	// gives way to the build's record, which then stands.
-	set(appv1alpha1.CloneLinesBuild)
-	set(appv1alpha1.CloneLinesNarration)
+	set(appv1alpha1.CloneLinesBuild, false)
+	set(appv1alpha1.CloneLinesNarration, true)
 	d := read()
-	if d.CloneLines != appv1alpha1.CloneLinesBuild {
-		t.Fatalf("clone lines = %q, want the build's %q over the narration", d.CloneLines, appv1alpha1.CloneLinesBuild)
+	if d.CloneLines != appv1alpha1.CloneLinesBuild || d.CloneAccessLost {
+		t.Fatalf("clone lines = (%q, accessLost=%v), want the build's (%q, false) over the narration", d.CloneLines, d.CloneAccessLost, appv1alpha1.CloneLinesBuild)
 	}
 	if !d.UpdatedAt.Equal(before.UpdatedAt) {
 		t.Errorf("the record moved updated_at from %v to %v", before.UpdatedAt, d.UpdatedAt)
 	}
 
-	if _, err := pool.Exec(ctx, `UPDATE deploys SET clone_lines = NULL, status = 'live', finished_at = now() WHERE id = $1`, app.FirstDeployID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE deploys SET clone_lines = NULL, clone_access_lost = false, status = 'live', finished_at = now() WHERE id = $1`, app.FirstDeployID); err != nil {
 		t.Fatal(err)
 	}
-	set(appv1alpha1.CloneLinesBuild)
-	if got := read().CloneLines; got != "" {
-		t.Fatalf("a terminal row took a record: %q", got)
+	set(appv1alpha1.CloneLinesBuild, true)
+	if got := read(); got.CloneLines != "" || got.CloneAccessLost {
+		t.Fatalf("a terminal row took a record: (%q, accessLost=%v)", got.CloneLines, got.CloneAccessLost)
 	}
 }

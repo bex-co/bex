@@ -131,6 +131,9 @@ func formStory() []LogEntry {
 		{DeployProgress{ID: "dep-rollback", Status: "live", Image: "registry/app@sha256:1", CreatedAt: at(0), StartedAt: at(1), FinishedAt: at(5)}, repo},
 		{DeployProgress{ID: "dep-rollout", Status: "canceled", CreatedAt: at(0), StartedAt: at(1), FinishedAt: at(5)}, repo},
 		{DeployProgress{ID: "dep-site", Status: "live", CreatedAt: at(0), FinishedAt: at(5)}, progressContext{serviceType: appv1alpha1.TypeStaticSite}},
+		{DeployProgress{ID: "dep-site-lost", Status: "live", Built: true, Repo: "https://github.com/bex-co/bex", Branch: "main",
+			Commit: "90aff00645fe42f60ab68fb4ce96e527c081c95c", CreatedAt: at(0), StartedAt: at(1), FinishedAt: at(5),
+			CloneLines: appv1alpha1.CloneLinesNarration, CloneAccessLost: true}, progressContext{serviceType: appv1alpha1.TypeStaticSite}},
 		{DeployProgress{ID: "dep-cron", Status: "live", CreatedAt: at(0), FinishedAt: at(5)}, progressContext{serviceType: appv1alpha1.TypeCronJob}},
 		{DeployProgress{ID: "dep-bds-ok", Status: "live", Built: true, CreatedAt: at(0), StartedAt: at(1), FinishedAt: at(5)}, progressContext{repo: "https://github.com/bex-co/bex", branch: "main", serviceType: appv1alpha1.TypeBuildSource}},
 		{DeployProgress{ID: "dep-bds-cancel", Status: "canceled", CreatedAt: at(0), FinishedAt: at(5)}, progressContext{repo: "https://github.com/bex-co/bex", branch: "main", serviceType: appv1alpha1.TypeBuildSource}},
@@ -168,13 +171,17 @@ func TestEveryPlatformLineCarriesItsForm(t *testing.T) {
 		shown string
 		form  renderlog.Form
 	}
-	step, success, failure, instance, plain := renderlog.PlatformStep, renderlog.PlatformSuccess, renderlog.PlatformFailure, renderlog.Instance, renderlog.Plain
+	step, success, failure, instance, shell, plain := renderlog.PlatformStep, renderlog.PlatformSuccess, renderlog.PlatformFailure, renderlog.Instance, renderlog.BuildShell, renderlog.Plain
 	want := []line{
 		{"==> Build queued", plain},
 		{"==> Deploy queued", plain},
 		{waitLineNeutral, plain},
 		{"==> Building from https://github.com/bex-co/bex@90aff00", plain},
 		{"==> Building from https://github.com/bex-co/bex@main", plain},
+		{"==> " + renderlog.LostRepoAccess, plain},
+		{"==> Cloning from https://github.com/bex-co/bex", shell},
+		{"==> Checking out commit 90aff00645fe42f60ab68fb4ce96e527c081c95c in branch main", shell},
+		{"==> " + renderlog.EmptyBuildCommand, shell},
 		{"==> Deploying image registry/app@sha256:1", plain},
 		{"==> Deploying image registry/app@sha256:2", plain},
 		{"==> Deploying image docker.io/library/busybox:1.36", plain},

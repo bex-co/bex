@@ -938,7 +938,8 @@ fail() { fail_code=$1; shift; printf '%s\n' "$@" > /dev/termination-log; exit "$
 mkdir -p /work && cd /work
 git init -q .
 git remote add origin "$REPO"
-set -- ` + execution.GitHTTPSTransport + ` -c ` + execution.GitHubCredentialHelper + `
+set -- ` + execution.GitHTTPSTransport + `
+if [ -n "${GIT_AUTH_TOKEN:-}" ]; then set -- "$@" -c ` + execution.GitHubCredentialHelper + `; fi
 git "$@" fetch -q --depth 1 origin -- "$REF" || ` + failUserSource + ` "could not fetch \"$REF\" from this service's repository — check that the branch or commit exists and that bex still has access to the repo"
 git checkout -q FETCH_HEAD || fail $? "fetched \"$REF\" but could not check it out"
 ` + directSubmodules + cloneDirectoryChecks + `
@@ -950,6 +951,7 @@ cp -a . ` + outMount + `/ || fail $? "the publish directory \"$SRC_DIR\" exists 
 		{Name: "ROOT_DIR", Value: o.RootDir},
 		{Name: "SRC_DIR", Value: o.srcDir()},
 		{Name: "PUBLISH_PATH", Value: o.PublishPath},
+		{Name: "GIT_TERMINAL_PROMPT", Value: "0"},
 	}
 	// A site publishing its root directory keeps the direct publish whatever
 	// it holds: installed modules would be published with it.

@@ -1309,6 +1309,14 @@ spec:
                   bex-api copies it onto the release's deploy row. Attributed to the
                   release generation, like ReleaseRollout.
                 properties:
+                  accessLost:
+                    description: |-
+                      AccessLost reports that the release's clone Secret carried
+                      CloneAccessLost (w6/223): the workspace's GitHub installation no longer
+                      grants a repository the service was connected through. A direct static
+                      publish's deploy log then writes Render's lost-access notice before
+                      `==> Cloning from`.
+                    type: boolean
                   generation:
                     description: Generation is the release generation the record belongs
                       to.

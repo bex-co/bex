@@ -269,14 +269,17 @@ func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
 	)
 	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	at := func(sec int) *time.Time { ts := base.Add(time.Duration(sec) * time.Second); return &ts }
-	row := func(id string, sec int, writer string) store.Deploy {
+	row := func(id string, sec int, writer string, accessLost bool) store.Deploy {
 		return store.Deploy{ID: id, AppID: "web", Status: store.DeployDeactivated, Repo: repo, Branch: "main", Commit: commit,
-			CreatedAt: *at(sec), StartedAt: at(sec + 2), FinishedAt: at(sec + 20), CloneLines: writer}
+			CreatedAt: *at(sec), StartedAt: at(sec + 2), FinishedAt: at(sec + 20), CloneLines: writer, CloneAccessLost: accessLost}
 	}
-	older, built, published := row("dep-older", 0, ""), row("dep-built", 30, appv1alpha1.CloneLinesBuild), row("dep-published", 60, appv1alpha1.CloneLinesNarration)
+	older := row("dep-older", 0, "", false)
+	built := row("dep-built", 30, appv1alpha1.CloneLinesBuild, false)
+	published := row("dep-published", 60, appv1alpha1.CloneLinesNarration, false)
+	lostAccess := row("dep-lost", 90, appv1alpha1.CloneLinesNarration, true)
 	ds := &builtConformDeployStore{
-		conformDeployStore: conformDeployStore{byApp: map[string][]store.Deploy{"web": {published, built, older}}},
-		built:              map[string]bool{older.ID: true, built.ID: true, published.ID: true},
+		conformDeployStore: conformDeployStore{byApp: map[string][]store.Deploy{"web": {lostAccess, published, built, older}}},
+		built:              map[string]bool{older.ID: true, built.ID: true, published.ID: true, lostAccess.ID: true},
 	}
 	app := sampleApp("web")
 	app.Spec.Image, app.Spec.Repo = "", repo
@@ -285,14 +288,14 @@ func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
 		LogHistory:  func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) { return nil, nil },
 	})
 	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{
-		App: "web", Types: []string{logs.LogTypeBuild}, Since: base.Add(-time.Minute), End: base.Add(2 * time.Minute),
+		App: "web", Types: []string{logs.LogTypeBuild}, Since: base.Add(-time.Minute), End: base.Add(3 * time.Minute),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	started := map[string][]string{}
 	for _, e := range entries {
-		for _, d := range []store.Deploy{older, built, published} {
+		for _, d := range []store.Deploy{older, built, published, lostAccess} {
 			if e.Labels[logs.LabelBuild] == d.ID && e.Timestamp == d.StartedAt.UTC().Format(time.RFC3339Nano) {
 				started[d.ID] = append(started[d.ID], e.Message)
 			}
@@ -303,8 +306,12 @@ func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
 		published.ID: {renderlog.BuildShell.Line("Cloning from " + repo),
 			renderlog.BuildShell.Line("Checking out commit " + commit + " in branch main"),
 			renderlog.BuildShell.Line("Empty build command; skipping build")}, // w6/m782
+		lostAccess.ID: {renderlog.Plain.Line(renderlog.LostRepoAccess),
+			renderlog.BuildShell.Line("Cloning from " + repo),
+			renderlog.BuildShell.Line("Checking out commit " + commit + " in branch main"),
+			renderlog.BuildShell.Line("Empty build command; skipping build")}, // w6/223
 	}
-	for _, id := range []string{older.ID, built.ID, published.ID} {
+	for _, id := range []string{older.ID, built.ID, published.ID, lostAccess.ID} {
 		if !slices.Equal(started[id], want[id]) {
 			t.Errorf("%s's lines at its start = %q, want %q", id, started[id], want[id])
 		}
