@@ -19,6 +19,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +37,7 @@ import (
 // refused the call. Each want is upstream's text at the pinned commit.
 func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{})
+	srv.DashboardURL = testDashboardURL
 	cs := mcpSessionAs(t, srv, "user-1")
 	repo := "https://github.com/acme/app"
 	for _, tc := range []struct {
@@ -72,13 +76,35 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		{"aggregation", "get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}, "cpuUsageAggregationMethod": "P99"}, "invalid cpuUsageAggregationMethod: P99. Must be one of: AVG, MAX, MIN"},
 		{"service plan", "create_web_service", map[string]any{"name": "w", "runtime": "node", "plan": "huge"}, "invalid service plan: huge"},
 		{"key value plan", "create_key_value", map[string]any{"name": "kv", "plan": "huge"}, "invalid Key Value plan: huge"},
+		// A datastore's custom plan names the dashboard page, bex's own
+		// (w5/209).
+		{"custom postgres plan", "create_postgres", map[string]any{"name": "pg", "plan": "custom"}, "MCP server doesn't support custom Postgres plans. If you're looking to create a Postgres instance with a custom plan, use the dashboard at: " + testDashboardURL + "/new/database"},
+		{"custom key value plan", "create_key_value", map[string]any{"name": "kv", "plan": "custom"}, "MCP server doesn't support custom Key Value plans. If you're looking to create a Key Value instance with a custom plan, use the dashboard at: " + testDashboardURL + "/new/redis"},
+		// Render's handlers read get_metrics' resourceId and the logs tools'
+		// resource before anything else, where bex's schema leaves them
+		// optional for its stand-ins (w5/209): the handler's refusal, and
+		// the schema's when it refused something else, are Render's.
+		{"metrics no resource", "get_metrics", map[string]any{"metricTypes": []string{"cpu_usage"}}, "resourceId parameter error: required parameter not present: resourceId"},
+		{"metrics no resource, no types", "get_metrics", map[string]any{"metricTypes": []string{}}, "resourceId parameter error: required parameter not present: resourceId"},
+		{"metrics nothing", "get_metrics", map[string]any{}, "resourceId parameter error: required parameter not present: resourceId"},
+		{"metrics legacy resource", "get_metrics", map[string]any{"resource": []string{"web"}}, "metricTypes parameter error: required parameter not present: metricTypes"},
+		{"logs no resource", "list_logs", map[string]any{"startTime": "yesterday"}, "required parameter not present: resource"},
+		{"logs no resource, bad direction", "list_logs", map[string]any{"direction": "sideways"}, "required parameter not present: resource"},
+		{"label values no resource", "list_log_label_values", map[string]any{"label": "level"}, "required parameter not present: resource"},
+		{"label values forwarded label", "list_log_label_values", map[string]any{"label": "region"}, "required parameter not present: resource"},
+		{"label values nothing", "list_log_label_values", map[string]any{}, "required parameter not present: label"},
+		{"label values mistyped label", "list_log_label_values", map[string]any{"label": 1}, "parameter label is not of expected type: string"},
+		// Render resolves workspaceId through pkg/validate before the tool
+		// runs.
+		{"workspaceId number", "list_services", map[string]any{"workspaceId": 1}, "parameter workspaceId is not of expected type: string"},
+		{"workspaceId null", "get_service", map[string]any{"serviceId": "web", "workspaceId": nil}, "parameter workspaceId is not of expected type: string"},
+		{"workspaceId blank", "list_services", map[string]any{"workspaceId": ""}, "workspaceId cannot be empty"},
 		// Render has no sentence for these, so the SDK's text stays, with
-		// the value redacted: a runtime Render forwards to its REST API, the
-		// custom plan Render answers with its dashboard's URL, a limit only
-		// bex's integer schema refuses, a bex-only argument and a bex-only
-		// tool.
+		// the value redacted: a runtime Render forwards to its REST API
+		// (w5/210), a limit only bex's integer schema refuses, a bex-only
+		// argument and a bex-only tool.
 		{"forwarded enum", "create_web_service", map[string]any{"name": "w", "runtime": "cobol"}, `validating "arguments": validating root: validating /properties/runtime: enum: the value is not allowed`},
-		{"custom plan", "create_postgres", map[string]any{"name": "pg", "plan": "custom"}, `validating "arguments": validating root: validating /properties/plan: enum: the value is not allowed`},
+		{"forwarded label", "list_log_label_values", map[string]any{"label": "region", "resource": []string{"web"}}, `validating "arguments": validating root: validating /properties/label: enum: the value is not allowed`},
 		{"bex narrower", "list_deploys", map[string]any{"serviceId": "web", "limit": 1.5}, `validating "arguments": validating root: validating /properties/limit: type: the value has type "number", want "integer"`},
 		{"bex argument", "create_web_service", map[string]any{"name": "w", "runtime": "image", "image": "nginx", "dryRun": "yes"}, `validating "arguments": validating root: validating /properties/dryRun: type: the value has type "string", want "boolean"`},
 		{"bex tool missing", "get_agent_session", map[string]any{}, `validating "arguments": validating root: required: missing properties: ["id"]`},
@@ -100,19 +126,32 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 	}
 }
 
-// TestRenderEnumRefusalsNameAPinnedEnum keeps renderEnumRefusals on the pin: a
-// key whose tool or argument upstream renamed, or whose argument lost its
-// enum, would never fire again and is stale.
+const testDashboardURL = "https://dashboard.bex.example"
+
+// TestRenderEnumRefusalsNameAPinnedEnum keeps renderEnumRefusals,
+// renderCustomPlans and renderReadsFirst on the pin: a key whose tool or
+// argument upstream renamed, or whose argument lost its enum or its
+// requirement, would never fire again and is stale.
 func TestRenderEnumRefusalsNameAPinnedEnum(t *testing.T) {
 	pin, err := renderMCPPin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key := range renderEnumRefusals {
+	keys := slices.Collect(maps.Keys(renderEnumRefusals))
+	for key := range renderCustomPlans {
+		keys = append(keys, key)
+	}
+	for _, key := range keys {
 		tool, arg, _ := strings.Cut(key, ".")
 		up, ok := pin.Tool(tool)
 		if !ok || len(up.ArgTypes[arg].Enum) == 0 {
 			t.Errorf("%s: the pin has no enum for it", key)
+		}
+	}
+	for tool, names := range renderReadsFirst {
+		up, ok := pin.Tool(tool)
+		if !ok || !slices.Contains(up.Required, names[0]) {
+			t.Errorf("renderReadsFirst[%s]: the pin does not require %s", tool, names[0])
 		}
 	}
 	// list_services' sentence lists upstream's service types.
@@ -136,8 +175,30 @@ func TestRenderArgumentRefusalLeavesOtherTextAlone(t *testing.T) {
 		{"no_such_tool", `validating "arguments": validating root: required: missing properties: ["repoUrl"]`},
 		{"create_blueprint", `validating "arguments": validating root: required: missing properties: ["notUpstream"]`},
 	} {
-		if got, ok := renderArgumentRefusal(tc.tool, args, tc.text); ok {
+		if got, ok := renderArgumentRefusal(tc.tool, args, tc.text, testDashboardURL); ok {
 			t.Errorf("%s %q => %q, want it left alone", tc.tool, tc.text, got)
+		}
+	}
+	// With no dashboard to name, a custom plan keeps the SDK's text.
+	custom := `validating "arguments": validating root: validating /properties/plan: enum: the value is not allowed`
+	if got, ok := renderArgumentRefusal("create_postgres", json.RawMessage(`{"name":"pg","plan":"custom"}`), custom, ""); ok {
+		t.Errorf("custom plan with no dashboard => %q, want it left alone", got)
+	}
+}
+
+// TestMCPResourceRefusalsLeaveRESTAlone: Render's MCP sentence for a call
+// naming no resource is MCP's only; REST keeps naming the project scope bex
+// reads in its place (w5/209).
+func TestMCPResourceRefusalsLeaveRESTAlone(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{})
+	id := core.Identity{Subject: "user-1", Method: "session"}
+	for _, tc := range []struct{ path, want string }{
+		{"/v1/logs", "bad request: resource is required unless project is provided"},
+		{"/v1/metrics/cpu", "bad request: resource is required unless project or environment is provided"},
+	} {
+		status, body := restAs(t, srv, id, http.MethodGet, tc.path, "")
+		if status != http.StatusBadRequest || body["message"] != tc.want {
+			t.Errorf("GET %s = %d %v, want 400 %q", tc.path, status, body, tc.want)
 		}
 	}
 }

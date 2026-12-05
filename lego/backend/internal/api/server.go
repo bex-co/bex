@@ -2634,7 +2634,7 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 	if s.Apps != nil {
 		base = s.Apps.Base
 	}
-	srv.AddReceivingMiddleware(mcpArgumentRefusal)
+	srv.AddReceivingMiddleware(mcpArgumentRefusal(s.DashboardURL))
 	srv.AddReceivingMiddleware(mcpWorkspaceMiddleware(base, s.requireMCPScope))
 	// Outside the workspace and scope gate, as the REST limiter is: a Render
 	// tool call spends its row whether or not the gate then refuses it.
@@ -2658,28 +2658,32 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 // refusal drops the argument value the SDK echoes ("type: <value> has type
 // …"), the MCP side of redactInvalidValue: the value may be a write-only
 // secret (an agent environment's modelApiKey) put in the wrong field.
-func mcpArgumentRefusal(next mcp.MethodHandler) mcp.MethodHandler {
-	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		result, err := next(ctx, method, req)
-		res, ok := result.(*mcp.CallToolResult)
-		if !ok || res == nil || !res.IsError {
-			return result, err
-		}
-		var tool string
-		var args json.RawMessage
-		if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
-			tool, args = call.Params.Name, call.Params.Arguments
-		}
-		for _, c := range res.Content {
-			if text, ok := c.(*mcp.TextContent); ok {
-				if sentence, ok := renderArgumentRefusal(tool, args, text.Text); ok {
-					text.Text = sentence
-				} else {
-					text.Text = redactArgumentValue(text.Text)
+// dashboardURL is BEX_DASHBOARD_URL, which a sentence naming Render's
+// dashboard names instead.
+func mcpArgumentRefusal(dashboardURL string) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			result, err := next(ctx, method, req)
+			res, ok := result.(*mcp.CallToolResult)
+			if !ok || res == nil || !res.IsError {
+				return result, err
+			}
+			var tool string
+			var args json.RawMessage
+			if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
+				tool, args = call.Params.Name, call.Params.Arguments
+			}
+			for _, c := range res.Content {
+				if text, ok := c.(*mcp.TextContent); ok {
+					if sentence, ok := renderArgumentRefusal(tool, args, text.Text, dashboardURL); ok {
+						text.Text = sentence
+					} else {
+						text.Text = redactArgumentValue(text.Text)
+					}
 				}
 			}
+			return result, err
 		}
-		return result, err
 	}
 }
 

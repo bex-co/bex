@@ -35,8 +35,6 @@ func TestGetMetricsArgsAliasPolicy(t *testing.T) {
 	qLegacy := 0.5
 
 	args := getMetricsArgs{
-		ResourceID:          "srv-render",
-		Resource:            []string{"srv-legacy", "srv-other"},
 		Resolution:          &res,
 		ResolutionSeconds:   &legacy,
 		HTTPLatencyQuantile: &qRender,
@@ -45,10 +43,6 @@ func TestGetMetricsArgsAliasPolicy(t *testing.T) {
 		Host:                "legacy.example",
 		HTTPPath:            "/render",
 		Path:                "/legacy",
-	}
-	resources, err := args.resources()
-	if err != nil || len(resources) != 1 || resources[0] != "srv-render" {
-		t.Fatalf("resources() = %v, %v; want [srv-render]", resources, err)
 	}
 	if args.resolutionSeconds() != 30 {
 		t.Errorf("resolutionSeconds() = %d, want 30", args.resolutionSeconds())
@@ -61,10 +55,6 @@ func TestGetMetricsArgsAliasPolicy(t *testing.T) {
 	}
 
 	legacyOnly := getMetricsArgs{Resource: []string{"a", "b"}, ResolutionSeconds: &legacy, Quantile: &qLegacy, Host: "h", Path: "/p"}
-	resources, err = legacyOnly.resources()
-	if err != nil || len(resources) != 2 {
-		t.Fatalf("legacy resources() = %v, %v", resources, err)
-	}
 	if legacyOnly.resolutionSeconds() != 60 || legacyOnly.quantile() != 0.5 {
 		t.Errorf("legacy-only merge failed: res=%d q=%v", legacyOnly.resolutionSeconds(), legacyOnly.quantile())
 	}

@@ -23,6 +23,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 )
 
 // Render's MCP server (render-oss/render-mcp-server, cmd/server.go) checks no
@@ -57,7 +59,8 @@ var renderGoTypes = map[string]string{"string": "string", "number": "float64", "
 // SDK text. Only sentences Render's MCP handler writes itself belong here: an
 // argument Render forwards to its REST API unchecked (region, runtime,
 // autoDeploy, maxmemoryPolicy, persistenceMode, list_log_label_values' label)
-// is refused there, in words this pin does not record.
+// is refused there, as `received response code 400: <message>`, in words this
+// pin does not record (w5/210).
 var renderEnumRefusals = map[string]func(value string) (string, bool){
 	// pkg/blueprint/tools.go validateCreateBlueprintParams.
 	"create_blueprint.existingResources": func(string) (string, bool) {
@@ -80,34 +83,63 @@ var renderEnumRefusals = map[string]func(value string) (string, bool){
 	"get_metrics.aggregateHttpRequestCountsBy": func(v string) (string, bool) {
 		return fmt.Sprintf("invalid aggregateBy: %s. Must be one of: host, statusCode", v), true
 	},
-	// pkg/validate/params.go ServicePlan, KeyValuePlan and PostgresPlan. A
-	// datastore's "custom" plan gets a sentence naming Render's dashboard,
-	// which bex does not repeat.
-	"create_web_service.plan": renderServicePlanRefusal,
-	"create_cron_job.plan":    renderServicePlanRefusal,
-	"create_key_value.plan":   renderDatastorePlanRefusal("Key Value"),
-	"create_postgres.plan":    renderDatastorePlanRefusal("Postgres"),
+	// pkg/validate/params.go ServicePlan, KeyValuePlan and PostgresPlan; a
+	// datastore's "custom" plan is renderCustomPlans'.
+	"create_web_service.plan": renderPlanRefusal("service"),
+	"create_cron_job.plan":    renderPlanRefusal("service"),
+	"create_key_value.plan":   renderPlanRefusal("Key Value"),
+	"create_postgres.plan":    renderPlanRefusal("Postgres"),
+}
+
+// renderCustomPlans is the datastore and the dashboard page pkg/validate's
+// KeyValuePlan and PostgresPlan name for a "custom" plan, which Render's MCP
+// server does not create. bex answers the same sentence with its own
+// dashboard (BEX_DASHBOARD_URL), whose page has the same path.
+var renderCustomPlans = map[string]struct{ kind, page string }{
+	"create_key_value.plan": {"Key Value", "redis"},
+	"create_postgres.plan":  {"Postgres", "database"},
+}
+
+// renderReadsFirst names, per tool, an argument upstream requires and its
+// handler reads before the others, followed by the bex arguments that stand in
+// for it, which is why bex's schema leaves it optional: get_metrics' resourceId
+// (the legacy resource array, the project scope) and the logs tools' resource
+// (the project scope). A call that sends none of them answers that argument's
+// refusal whatever else the schema refused, as Render's handler would; with
+// nothing else wrong, bex's handler answers the same sentence (w5/209).
+var renderReadsFirst = map[string][]string{
+	"get_metrics":           {"resourceId", "resource", "project", "environment", "region"},
+	"list_logs":             {"resource", "project", "environment", "region"},
+	"list_log_label_values": {"resource", "project", "environment", "region"},
 }
 
 func renderLogDirectionRefusal(v string) (string, bool) {
 	return fmt.Sprintf("invalid direction %q: must be one of: backward, forward", v), true
 }
 
-func renderServicePlanRefusal(v string) (string, bool) {
-	return "invalid service plan: " + v, true
+func renderPlanRefusal(kind string) func(string) (string, bool) {
+	return func(v string) (string, bool) {
+		return "invalid " + kind + " plan: " + v, true
+	}
 }
 
-func renderDatastorePlanRefusal(kind string) func(string) (string, bool) {
-	return func(v string) (string, bool) {
-		return "invalid " + kind + " plan: " + v, v != "custom"
+// renderCustomPlanRefusal is pkg/validate's sentence for a datastore's
+// "custom" plan, naming the dashboard page that creates the datastore; false
+// when bex has no dashboard origin to name.
+func renderCustomPlanRefusal(kind, page, dashboardURL string) (string, bool) {
+	url := resourcemeta.Config{DashboardBaseURL: dashboardURL}.DashboardURL("new", page)
+	if url == "" {
+		return "", false
 	}
+	return fmt.Sprintf("MCP server doesn't support custom %s plans. If you're looking to create a %s instance with a custom plan, use the dashboard at: %s", kind, kind, url), true
 }
 
 // renderArgumentRefusal returns the sentence Render's server answers for the
 // call whose arguments the SDK refused with sdkText, or false when the tool is
 // bex's own or Render has no sentence for this refusal. args are the call's
-// arguments as the handler would have received them.
-func renderArgumentRefusal(tool string, args json.RawMessage, sdkText string) (string, bool) {
+// arguments as the handler would have received them; dashboardURL is bex's
+// dashboard origin.
+func renderArgumentRefusal(tool string, args json.RawMessage, sdkText, dashboardURL string) (string, bool) {
 	rest, ok := strings.CutPrefix(sdkText, `validating "arguments": validating root: `)
 	if !ok {
 		return "", false
@@ -119,6 +151,11 @@ func renderArgumentRefusal(tool string, args json.RawMessage, sdkText string) (s
 	up, ok := pin.Tool(tool)
 	if !ok {
 		return "", false
+	}
+	var values map[string]json.RawMessage
+	_ = json.Unmarshal(args, &values)
+	if arg, ok := renderUnsentFirstArgument(tool, values, rest); ok {
+		return renderMissingArgument(tool, arg), true
 	}
 	if m := sdkMissingArguments.FindStringSubmatch(rest); m != nil {
 		// Render's handler names the first argument it reads; the SDK lists
@@ -143,8 +180,6 @@ func renderArgumentRefusal(tool string, args json.RawMessage, sdkText string) (s
 	if nested := sdkNestedPath.FindAllStringSubmatch(m[2], -1); len(nested) > 0 {
 		sub = strings.TrimPrefix(nested[len(nested)-1][1], "/properties/"+arg)
 	}
-	var values map[string]json.RawMessage
-	_ = json.Unmarshal(args, &values)
 	value := values[arg]
 
 	switch {
@@ -170,14 +205,43 @@ func renderArgumentRefusal(tool string, args json.RawMessage, sdkText string) (s
 		}
 		return fmt.Sprintf("parameter %s is not of expected type", arg), true
 	case sub == "" && keyword == "enum":
-		refusal, ok := renderEnumRefusals[tool+"."+arg]
 		var s string
-		if !ok || json.Unmarshal(value, &s) != nil {
+		if json.Unmarshal(value, &s) != nil {
 			return "", false
 		}
-		return refusal(s)
+		if custom, ok := renderCustomPlans[tool+"."+arg]; ok && s == "custom" {
+			return renderCustomPlanRefusal(custom.kind, custom.page, dashboardURL)
+		}
+		if refusal, ok := renderEnumRefusals[tool+"."+arg]; ok {
+			return refusal(s)
+		}
 	}
 	return "", false
+}
+
+// renderUnsentFirstArgument returns the renderReadsFirst argument of a call
+// that sends neither it nor a stand-in, unless the schema refused an argument
+// Render reads before it: list_log_label_values reads label, for presence and
+// type, first.
+func renderUnsentFirstArgument(tool string, values map[string]json.RawMessage, refusal string) (string, bool) {
+	names, ok := renderReadsFirst[tool]
+	if !ok {
+		return "", false
+	}
+	for _, name := range names {
+		if _, sent := values[name]; sent {
+			return "", false
+		}
+	}
+	if tool == "list_log_label_values" {
+		if m := sdkMissingArguments.FindStringSubmatch(refusal); m != nil && strings.Contains(m[1], `"label"`) {
+			return "", false
+		}
+		if strings.HasPrefix(refusal, "validating /properties/label: type: ") {
+			return "", false
+		}
+	}
+	return names[0], true
 }
 
 // renderMissingArgument is Render's refusal of a required argument the call

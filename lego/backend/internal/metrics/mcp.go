@@ -110,11 +110,6 @@ func renderTimeBound(t time.Time) string {
 	return t.Format(time.RFC3339Nano)
 }
 
-// resources applies the w2/m91 alias policy for resourceId vs resource.
-func (a getMetricsArgs) resources() ([]string, error) {
-	return mcputil.ResourceIDs(a.ResourceID, a.Resource, "resourceId", "resource")
-}
-
 func (a getMetricsArgs) resolutionSeconds() int64 {
 	return mcputil.PreferPtrOrZero(a.Resolution, a.ResolutionSeconds)
 }
@@ -219,6 +214,13 @@ func (sc mcpReadScope) forMetric(q MetricQuery, metric string) MetricQuery {
 // its sentence alone (render-mcp-server pkg/metrics/tools.go, w5/207).
 var errNoMetricTypes = core.BadRequestSentence("at least one metric type must be specified")
 
+// errNoResourceID is Render's get_metrics refusal of a call that names no
+// resource: pkg/validate's sentence under the handler's "resourceId parameter
+// error: " lead (render-mcp-server pkg/metrics/tools.go, w5/209). The handler
+// reads resourceId before metricTypes, so it is checked first. MCP only: REST
+// and GraphQL name their own resource arguments.
+var errNoResourceID = core.BadRequestSentence("resourceId parameter error: required parameter not present: resourceId")
+
 // RegisterMCP adds the get_metrics tool to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -229,18 +231,22 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropEnum("cpuUsageAggregationMethod", "AVG", cpuAggregationMax, cpuAggregationMin),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getMetricsArgs) (*mcp.CallToolResult, any, error) {
-		if len(in.MetricTypes) == 0 {
-			return nil, nil, errNoMetricTypes
-		}
 		var explicit []string
 		if in.ResourceID != "" {
 			explicit = []string{in.ResourceID}
 		} else {
 			explicit = nonBlankStrings(in.Resource)
 		}
-		var resources []string
+		byScope := in.Project != "" || in.Environment != "" || in.Region != ""
+		if len(explicit) == 0 && !byScope {
+			return nil, nil, errNoResourceID
+		}
+		if len(in.MetricTypes) == 0 {
+			return nil, nil, errNoMetricTypes
+		}
+		resources := explicit
 		var scoped bool
-		if in.Project != "" || in.Environment != "" || in.Region != "" {
+		if byScope {
 			var keep func(savedsearch.Resource) bool
 			if len(in.MetricTypes) == 1 {
 				if in.MetricTypes[0] == renderActiveConnections {
@@ -260,12 +266,6 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			}
 			resources = resolved.IDs
 			scoped = resolved.Scoped
-		} else {
-			var err error
-			resources, err = in.resources()
-			if err != nil {
-				return nil, nil, err
-			}
 		}
 		cpuAgg, err := parseCPUAggregation("cpuUsageAggregationMethod", in.CPUUsageAggregationMethod)
 		if err != nil {

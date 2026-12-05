@@ -59,18 +59,3 @@ func TestRequireAliasString(t *testing.T) {
 		t.Fatalf("empty: %v", err)
 	}
 }
-
-func TestResourceIDs(t *testing.T) {
-	got, err := ResourceIDs("a", []string{"b", "c"}, "resourceId", "resource")
-	if err != nil || len(got) != 1 || got[0] != "a" {
-		t.Fatalf("primary: %v %v", got, err)
-	}
-	got, err = ResourceIDs("", []string{"b", "c"}, "resourceId", "resource")
-	if err != nil || len(got) != 2 {
-		t.Fatalf("legacy: %v %v", got, err)
-	}
-	_, err = ResourceIDs("", nil, "resourceId", "resource")
-	if !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("empty: %v", err)
-	}
-}

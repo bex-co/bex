@@ -129,6 +129,19 @@ func (f logFilters) query() (LogQuery, error) {
 
 var mcpLogDirections = []string{DirectionBackward, DirectionForward}
 
+// errNoLogResource is Render's refusal of a logs call that names no resource,
+// pkg/validate's sentence alone (render-mcp-server pkg/logs/tools.go, w5/209).
+// Both handlers read resource before any filter, so it is checked first. MCP
+// only: REST and GraphQL keep savedsearch's refusal, which names the project
+// scope.
+var errNoLogResource = core.BadRequestSentence("required parameter not present: resource")
+
+// namesNoResource reports a call that names neither a resource nor the
+// project scope bex reads in its place.
+func (f logFilters) namesNoResource() bool {
+	return len(f.Resource) == 0 && f.Project == "" && f.Environment == "" && f.Region == ""
+}
+
 // RegisterMCP adds the list_logs + list_log_label_values tools to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -143,6 +156,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropEnum("direction", mcpLogDirections...),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listLogsArgs) (*mcp.CallToolResult, renderLogList, error) {
+		if in.namesNoResource() {
+			return nil, renderLogList{}, errNoLogResource
+		}
 		q, err := in.query()
 		if err != nil {
 			return nil, renderLogList{}, err
@@ -198,6 +214,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropEnum("label", DiscoverableLabels...),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listLogLabelValuesArgs) (*mcp.CallToolResult, any, error) {
+		if in.namesNoResource() {
+			return nil, nil, errNoLogResource
+		}
 		q, err := in.query()
 		if err != nil {
 			return nil, nil, err

@@ -255,6 +255,11 @@ func workspaceInputSchema(schema any) any {
 	return object
 }
 
+var (
+	errWorkspaceIDType  = core.BadRequestSentence("parameter workspaceId is not of expected type: string")
+	errWorkspaceIDEmpty = core.BadRequestSentence("workspaceId cannot be empty")
+)
+
 func takeMCPWorkspaceID(req *mcp.CallToolRequest) (*mcp.CallToolRequest, string, error) {
 	var args map[string]json.RawMessage
 	if len(req.Params.Arguments) != 0 {
@@ -274,14 +279,13 @@ func takeMCPWorkspaceID(req *mcp.CallToolRequest) (*mcp.CallToolRequest, string,
 
 	workspaceID := ""
 	if raw, exists := args["workspaceId"]; exists {
-		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-			return req, "", errors.New("workspaceId must be a string")
-		}
-		if err := json.Unmarshal(raw, &workspaceID); err != nil {
-			return req, "", errors.New("workspaceId must be a string")
+		// Render's sentences (render-mcp-server pkg/workspace/tools.go Resolve,
+		// reading workspaceId through pkg/validate before the tool runs, w5/209).
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &workspaceID) != nil {
+			return req, "", errWorkspaceIDType
 		}
 		if strings.TrimSpace(workspaceID) == "" {
-			return req, "", errors.New("workspaceId cannot be empty")
+			return req, "", errWorkspaceIDEmpty
 		}
 		delete(args, "workspaceId")
 	}

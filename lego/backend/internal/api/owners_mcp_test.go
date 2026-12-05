@@ -128,11 +128,11 @@ func TestMCP_ExplicitWorkspaceScopesListServices(t *testing.T) {
 	callToolError(t, cs, "get_service", map[string]any{"serviceId": "second-web", "workspaceId": first.ID})
 }
 
-// TestMCP_WorkspaceIDNullVsEmptyErrors guards w5/200: JSON null is a wrong type
-// ("workspaceId must be a string", matching upstream pkg/validate/params.go and
-// other non-string values), distinct from an empty/blank string ("workspaceId
-// cannot be empty"). Go's json.Unmarshal("null", &s) is a no-op that otherwise
-// fell through to the empty check.
+// TestMCP_WorkspaceIDNullVsEmptyErrors guards w5/200: JSON null is a wrong type,
+// like any other non-string value, answered in upstream pkg/validate/params.go's
+// words since w5/209, distinct from an empty/blank string ("workspaceId cannot
+// be empty"). Go's json.Unmarshal("null", &s) is a no-op that otherwise fell
+// through to the empty check.
 func TestMCP_WorkspaceIDNullVsEmptyErrors(t *testing.T) {
 	st := newFakeWSStore()
 	mustCreate(t, st, "first", "hobby", "client-1")
@@ -164,14 +164,14 @@ func TestMCP_WorkspaceIDNullVsEmptyErrors(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{name: "null", args: map[string]any{"workspaceId": nil}, want: "workspaceId must be a string"},
-		{name: "number", args: map[string]any{"workspaceId": 123}, want: "workspaceId must be a string"},
+		{name: "null", args: map[string]any{"workspaceId": nil}, want: "parameter workspaceId is not of expected type: string"},
+		{name: "number", args: map[string]any{"workspaceId": 123}, want: "parameter workspaceId is not of expected type: string"},
 		{name: "empty", args: map[string]any{"workspaceId": ""}, want: "workspaceId cannot be empty"},
 		{name: "whitespace", args: map[string]any{"workspaceId": "   "}, want: "workspaceId cannot be empty"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := callMsg(t, tc.args)
-			if !strings.Contains(got, tc.want) {
+			if got != tc.want {
 				t.Errorf("list_services %s error = %q, want %q", tc.name, got, tc.want)
 			}
 		})
@@ -184,8 +184,8 @@ func TestMCP_WorkspaceIDNullVsEmptyErrors(t *testing.T) {
 			Arguments: json.RawMessage(`{"workspaceId":  null }`),
 		},
 	})
-	if err == nil || !strings.Contains(err.Error(), "workspaceId must be a string") {
-		t.Errorf("takeMCPWorkspaceID(padded null) = %v, want workspaceId must be a string", err)
+	if err != errWorkspaceIDType {
+		t.Errorf("takeMCPWorkspaceID(padded null) = %v, want %v", err, errWorkspaceIDType)
 	}
 }
 
