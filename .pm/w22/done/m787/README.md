@@ -52,7 +52,7 @@ Measured on dev-10 behind a deploy queued in the latest-pending slot (t003 has t
 | GraphQL `setRepo` / `setImage` with `deploy: true` (the dashboard's Update Source) | 200, the view with `latestDeployId` | 0.23 s | it saves and deploys: its deploy replaces the queued one (closed `canceled`) and goes live after the deploy in flight, as Render's Wait has the most recently triggered deploy run; nothing stays pending |
 | Dashboard `server` query in the window | `undeployedChanges: true`, `saved` | — | `undeployedChangesApplying` read `true` until t004 fixed it (the queued deploy does not carry the save); rechecked `false` with the fix |
 
-Render answers the provider's step 3 `PATCH` 200 in 0.98 s and documents a queued trigger as `202 Queued` (its pinned OpenAPI), as bex answers. Render's recording (2024) started every deploy at once, so it shows no deploy queued behind a save and no evidence on which settings such a deploy runs; bex runs the ones it was requested with (w6/163), and nothing is filed. Drift filed: none open. Found on the dev stack and filed: [w22/045](../../045.md), [w22/046](../../046.md).
+Render answers the provider's step 3 `PATCH` 200 in 0.98 s and documents a queued trigger as `202 Queued` (its pinned OpenAPI), as bex answers. Render's recording (2024) started every deploy at once, so it shows no deploy queued behind a save and no evidence on which settings such a deploy runs; bex runs the ones it was requested with (w6/163), and nothing is filed. Drift filed: none open. Found on the dev stack and filed: [w22/045](../045.md), [w22/046](../../046.md).
 
 ## Coordination
 

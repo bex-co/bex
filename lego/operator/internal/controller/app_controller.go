@@ -8182,9 +8182,10 @@ func (r *AppReconciler) settlePriorRelease(ctx context.Context, app *appv1alpha1
 // before the caller rolls the Deployment to it (w1/m33, docs/ADR004-app-deployment.md).
 // It returns halt=true when the caller must stop this reconcile and return
 // (res, err): either the step failed (err set — the previous revision keeps
-// serving because the Deployment update below never runs) or it is still running
-// (requeue). halt=false lets the rollout proceed — the step is unset or already
-// succeeded for this revision.
+// serving because the Deployment update below never runs), a transient API
+// error stopped it before its Job existed (err set, nothing recorded), or it is
+// still running (requeue). halt=false lets the rollout proceed — the step is
+// unset or already succeeded for this revision.
 //
 // The step is gated per release generation, so operational generations (scale,
 // routing, suspension, autoscaling) never re-run it. It runs once per rollout,
@@ -8242,7 +8243,14 @@ func (r *AppReconciler) reconcilePreDeploy(ctx context.Context, app *appv1alpha1
 	rev := appv1alpha1.BuildRevision(gen)
 	jobName := predeploy.JobName(app.Name, rev)
 	step.Job = jobName
+	// notStarted settles a step that could not be started. A transient API
+	// error is no verdict: a status write that lost a race with another
+	// writer (managedOIDC's), or a busy API server, requeues the pass and the
+	// next one starts the step (w22/045).
 	notStarted := func(err error) (ctrl.Result, bool, error) {
+		if transientAPIError(err) {
+			return ctrl.Result{}, true, err
+		}
 		return r.failPreDeploy(ctx, app, endedStep(step, preDeployNotStarted(ctx, app, err), time.Now()))
 	}
 

@@ -56,6 +56,13 @@ func platformRefusal(err error) bool {
 	return errors.As(err, &status) && admissionDenial.MatchString(status.Status().Message)
 }
 
+// transientAPIError is a refusal the API server expects a retry to clear: a
+// write that lost a race with another writer, or a busy or timed-out server.
+func transientAPIError(err error) bool {
+	return apierrors.IsConflict(err) || apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) ||
+		apierrors.IsTooManyRequests(err) || apierrors.IsServiceUnavailable(err)
+}
+
 // recordedPlatformRefusal is platformRefusal for a refusal another controller
 // recorded as text: a ReplicaSet's FailedCreate, which the Deployment copies
 // into its ReplicaFailure condition, reads `pods "<name>" is forbidden: …`.

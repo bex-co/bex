@@ -20,12 +20,17 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -182,5 +187,57 @@ func TestPreDeployNotStartedIsNotACommandFailure(t *testing.T) {
 	msg := preDeployNotStarted(context.Background(), &appv1alpha1.App{}, errTestNetworkPolicy)
 	if msg != "the pre-deploy command could not be started: network policy write refused" {
 		t.Fatalf("message = %q", msg)
+	}
+}
+
+// A step that could not start because of an error a retry clears is no
+// verdict (w22/045): the pass requeues with nothing recorded, and the next one
+// starts the step. A refusal a retry cannot clear still ends it.
+func TestPreDeployNotStartedOnlyOnAnErrorARetryCannotClear(t *testing.T) {
+	jobs := schema.GroupResource{Group: "batch", Resource: "jobs"}
+	for name, tc := range map[string]struct {
+		err      error
+		requeued bool
+	}{
+		"a busy API server":         {apierrors.NewTooManyRequests("slow down", 1), true},
+		"an unavailable API server": {apierrors.NewServiceUnavailable("etcd leader changed"), true},
+		"a refusal":                 {apierrors.NewForbidden(jobs, "predeploy-web-gen-3", errors.New("not allowed")), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			// Out of build minutes, the step first reads whether its Job
+			// already exists, and that read fails.
+			app := preDeployApp("", "")
+			app.Annotations = map[string]string{appv1alpha1.AnnotationBuildMinutesExhausted: appv1alpha1.BuildMinutesMonth(time.Now())}
+			cl := fake.NewClientBuilder().WithScheme(deletionScheme(t)).
+				WithObjects(app).WithStatusSubresource(&appv1alpha1.App{}).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						if _, ok := obj.(*batchv1.Job); ok {
+							return tc.err
+						}
+						return c.Get(ctx, key, obj, opts...)
+					},
+				}).Build()
+			r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes}
+
+			_, halt, err := r.reconcilePreDeploy(ctx, app, app.Spec.Image, 3000)
+			if !halt || err == nil {
+				t.Fatalf("reconcilePreDeploy = halt %v, err %v; want the rollout held with an error", halt, err)
+			}
+			stored := storedApp(t, cl, app)
+			if !tc.requeued {
+				if pd := stored.Status.PreDeploy; pd == nil || pd.Status != appv1alpha1.PreDeployFailed {
+					t.Fatalf("a refusal left the step %+v, want it Failed", pd)
+				}
+				return
+			}
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v, want %v back so the pass requeues", err, tc.err)
+			}
+			if pd := stored.Status.PreDeploy; pd != nil || stored.Status.Phase == appv1alpha1.PhaseFailed {
+				t.Fatalf("a retryable error was recorded: phase %q, step %+v", stored.Status.Phase, pd)
+			}
+		})
 	}
 }

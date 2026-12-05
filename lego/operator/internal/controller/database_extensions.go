@@ -22,7 +22,6 @@ import (
 	"slices"
 	"strings"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -188,11 +187,4 @@ func (v cnpgChildVerdict) condition(child *unstructured.Unstructured, generation
 		condition.Status, condition.Reason, condition.Message = metav1.ConditionUnknown, v.pending, v.pendingMessage
 	}
 	return condition
-}
-
-// transientAPIError is a write refusal the API server expects a retry to
-// clear.
-func transientAPIError(err error) bool {
-	return apierrors.IsConflict(err) || apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) ||
-		apierrors.IsTooManyRequests(err) || apierrors.IsServiceUnavailable(err)
 }
